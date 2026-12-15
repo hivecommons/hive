@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net/url"
+	"os"
 	"strings"
 )
 
@@ -244,6 +245,62 @@ func (c *Config) validateRepoForges() error {
 		if kind == ForgeForgejo && c.ForgeURLForRepo(rp.Repo) == "" {
 			return fmt.Errorf("%s: repo %q is on forgejo but neither forge_url nor forgejo.forgejo_url is set", field, rp.Repo)
 		}
+	}
+	return nil
+}
+
+// validateForgeTokenTransport refuses a gitea/forgejo instance URL that would
+// send the block's long-lived access token over plain http to a non-loopback
+// host. The REST adapters refuse the same URL at construction
+// (pkg/forge.newGiteaFamilyForge, GHSA-h442-p836-5vh3); checking here as well
+// makes `hive validate` fail at load instead of on the first REST call. Plain
+// http with no token is unchanged, so anonymous reads and a loopback local
+// test instance keep working.
+func (c *Config) validateForgeTokenTransport() error {
+	type target struct{ field, raw, tokenEnv, tokenFile string }
+	var targets []target
+	if raw := strings.TrimSpace(c.Gitea.URL); raw != "" {
+		src := c.Gitea.Credentials().Governor()
+		targets = append(targets, target{"gitea.gitea_url", raw, src.TokenEnv, src.TokenFile})
+	}
+	if raw := strings.TrimSpace(c.Forgejo.URL); raw != "" {
+		src := c.Forgejo.Credentials().Governor()
+		targets = append(targets, target{"forgejo.forgejo_url", raw, src.TokenEnv, src.TokenFile})
+	}
+	for i, rp := range c.Project.RepoPolicies {
+		raw := strings.TrimSpace(rp.ForgeURL)
+		if raw == "" {
+			continue
+		}
+		var tokenEnv, tokenFile string
+		switch c.ForgeKindForRepo(rp.Repo) {
+		case ForgeGitea:
+			src := c.Gitea.Credentials().Governor()
+			tokenEnv, tokenFile = src.TokenEnv, src.TokenFile
+		case ForgeForgejo:
+			src := c.Forgejo.Credentials().Governor()
+			tokenEnv, tokenFile = src.TokenEnv, src.TokenFile
+		default:
+			continue
+		}
+		targets = append(targets, target{fmt.Sprintf("project.repo_policies[%d].forge_url", i), raw, tokenEnv, tokenFile})
+	}
+	for _, t := range targets {
+		if t.tokenFile == "" && os.Getenv(t.tokenEnv) == "" {
+			continue
+		}
+		u, err := url.Parse(t.raw)
+		if err != nil || u.Host == "" {
+			continue // the URL validators report a malformed value
+		}
+		if !strings.EqualFold(u.Scheme, "http") || IsLoopbackHost(u.Hostname()) {
+			continue
+		}
+		host, err := hostPort(t.raw)
+		if err != nil {
+			host = u.Host
+		}
+		return fmt.Errorf("%s refuses to send %s over plain http to %s; use https or a loopback host", t.field, t.tokenEnv, host)
 	}
 	return nil
 }

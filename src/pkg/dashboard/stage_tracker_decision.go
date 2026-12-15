@@ -244,9 +244,12 @@ func stageTrackerDecisionNeededWith(it StageTrackerItem, verdict *review.Aggrega
 		return decisionForOwnerOnlyIssue(it, held)
 	case it.Kind == "issue" && (it.Stage == stagelabels.IssueNeedsDecision.Number() || slices.Contains(it.Modifiers, modNeedsDecision)):
 		return decisionForIssue(it, held)
-	case it.Kind == "issue" && !it.authorTrusted && (it.Stage == stagelabels.TriageNeeded.Number() || slices.Contains(it.Modifiers, modNeedsTriage)):
+	case it.Kind == "issue" && !it.authorTrusted && stageTrackerWaitsOnTriage(&it):
 		// A trusted author's issue is never asked about triage, even on a
 		// 015 the engine has not re-derived yet (hivecommons/hive#13298).
+		// The predicate is the tracker's one triage rule, so a lingering
+		// needs-triage label on an 018 discussion (which the stage engine
+		// deliberately puts past 015) no longer asks to accept triage.
 		return decisionForTriage(it, held)
 	case slices.Contains(it.Modifiers, modNeedsHuman):
 		return decisionForNeedsHuman(it, held)

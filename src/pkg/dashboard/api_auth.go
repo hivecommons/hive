@@ -609,7 +609,14 @@ func (s *Server) handleAuthToken(w http.ResponseWriter, r *http.Request) {
 	// configured=true made the SPA prompt hosted operators for a token they
 	// were never given (and don't need; their hub login already authorizes).
 	if s.directRouteAuthzEnabled() || s.hubProxied() {
-		jsonError(w, "not available on this hive", http.StatusNotFound)
+		// Still never configured=true here (see above), but answer 200
+		// configured:false rather than 404: the SPA reads this endpoint on
+		// every load to decide whether to prompt for a token, and the
+		// expected-on-every-hosted-hive 404 was logged by the browser as a
+		// console error on each load. configured:false and the old 404 carry
+		// the same meaning for both SPA readers ("hosted hive, no token
+		// needed").
+		okResponse(w, map[string]string{"configured": "false"})
 		return
 	}
 	// SECURITY: never return the token VALUE. On a self-hosted (non-direct-route)

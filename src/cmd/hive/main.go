@@ -1019,6 +1019,12 @@ func (b *boot) wireBootClosures() {
 
 	b.heartbeatAgents = func(govState governor.State, currentMode string, includeBlockingChecks bool) []spoke.AgentSummary {
 		statuses := b.agentMgr.AllStatuses()
+		var probed map[string]spoke.AgentActivity
+		if includeBlockingChecks {
+			// All agents at once, so the collect budget pays for the slowest
+			// agent's tmux and lock waits, not their sum (#23939).
+			probed = spoke.AgentActivitiesFor(b.agentMgr, b.cfg, govState, currentMode, statuses, b.onDemandFromPack)
+		}
 		agents := make([]spoke.AgentSummary, 0, len(statuses))
 		for name, proc := range statuses {
 			mode := ""
@@ -1030,7 +1036,7 @@ func (b *boot) wireBootClosures() {
 				laneQueued = b.sched.ReviewerLaneQueuedWork(name)
 			}
 			if includeBlockingChecks {
-				full := spoke.AgentActivityFor(b.agentMgr, b.cfg, govState, currentMode, name, proc, b.onDemandFromPack)
+				full := probed[name]
 				full.LaneQueuedWork = laneQueued
 				agents = append(agents, spoke.NewAgentSummary(name, string(proc.State), mode, full))
 				continue
@@ -1757,6 +1763,7 @@ func (b *boot) newKnowledgePrimer() *knowledge.Primer {
 		MergeStrategy: b.cfg.Knowledge.Primer.MergeStrategy,
 		MaxBytes:      b.cfg.Knowledge.Primer.MaxBytes,
 		MMRLambda:     b.cfg.Knowledge.Primer.MMRLambda,
+		MaxAgeDays:    b.cfg.Knowledge.Primer.MaxAgeDays,
 	}
 	p := knowledge.NewPrimer(layers, primerCfg, b.logger)
 	b.logger.Info("knowledge primer enabled",
@@ -1764,6 +1771,7 @@ func (b *boot) newKnowledgePrimer() *knowledge.Primer {
 		"max_facts", primerCfg.MaxFacts,
 		"max_bytes", p.MaxBytes(),
 		"mmr_lambda", primerCfg.MMRLambda,
+		"max_age_days", primerCfg.EffectiveMaxAgeDays(),
 	)
 	return p
 }
@@ -1954,6 +1962,11 @@ func (b *boot) bootAdvisoryWith(deps bootAdvisoryDeps) bool {
 		SparseCheckoutPatterns: func(agent, repo string) []string {
 			return b.cfg.RepoSparseCheckoutPatterns(repo, agent)
 		},
+		// PR-file field scanning for sandboxed reviewers
+		// (GHSA-p6f6-3vf2-p93w): the same input policy the kick path
+		// applies, judged per field before the PR file is written into the
+		// reviewer's workspace. Nil (ioscan off) is a passthrough.
+		ReviewInputScan:      b.reviewInputScan,
 		PolicyDir:            b.policyDirPath,
 		SharedUIDReadToken:   b.cfg.GitHub.SharedUIDReadToken,
 		AppAuthoredPRs:       b.cfg.GitHub.AppAuthoredPRsEnabled(),
@@ -2793,6 +2806,7 @@ func (b *boot) bootStateWith(deps bootStateDeps) {
 			b.ghClient.SetRepos(b.cfg.Project.Repos)
 			b.observeWritebackRepos()
 			b.ghClient.SetHoldLabels(b.githubHoldLabels())
+			b.reconcileClankerModeEntries()
 			b.ghClient.SetNeverClaimLabels(b.cfg.Governor.Claims.EffectiveNeverClaimLabels())
 			b.ghClient.SetContributorGrace(b.cfg.Governor.Claims.EffectiveContributorGrace())
 			b.ghClient.SetFiledForHelpRelease(b.cfg.Project.EffectiveFiledForHelpRelease())
@@ -2854,6 +2868,11 @@ func (b *boot) bootDashboard() { b.bootDashboardWith(defaultBootDashboardDeps())
 // persistence enables injected; see bootDashboardDeps.
 func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	b.dashSrv = deps.newServer(b.cfg.Dashboard.Port, b.cfg.Dashboard.AuthToken, b.logger)
+	// The dashboard server now exists, so the clanker-requested policy's
+	// mode-entry state and safety-limit seed can be reconciled for a client
+	// configured earlier in boot (#23935).
+	b.reconcileClankerModeEntries()
+	b.seedClankerSafetyLimit(b.ghClient)
 	// Channel for activity-driven agent-status broadcasts (hivecommons/hive#22386).
 	b.agentActivityCh = make(chan struct{}, 16)
 	b.dashSrv.SetIntegrationExecutionEvaluators(b.integrationPreparationEligibility, b.integrationEligibility)
@@ -4792,6 +4811,11 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 			})
 		}
 		b.githubProxy.SetCanaryScanner(b.cfg.Ioscan.IsEnabled() && b.cfg.Ioscan.CanariesEnabled(), b.cfg.Ioscan.FailClosedAtLevel(b.cfg.ACMMLevelOrZero()), ioscan.DefaultCanaries, canaryLeakHandler)
+		// Session taint source S2 (#24004): observe the body of an untrusted
+		// GitHub read after it is relayed and label the consuming session. The
+		// observer is nil unless session_taint.enabled, so an unconfigured
+		// hive relays every byte exactly as before.
+		b.githubProxy.SetResponseBodyTaint(b.taintProxyResponseBody)
 		// REST accounting and the shared core-bucket snapshot the agent
 		// GitHub budget reads live in pkg/github; the proxy takes them through
 		// a seam (#13536).
@@ -6816,6 +6840,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					b.metricsCollector.SetProjectScope(b.cfg.Project.Org, metricsPrimaryRepo(b.cfg.Project), b.cfg.Project.Repos, b.cfg.EffectiveAIAuthor())
 				}
 				b.ghClient.SetHoldLabels(b.githubHoldLabels())
+				b.reconcileClankerModeEntries()
 				b.ghClient.SetNeverClaimLabels(b.cfg.Governor.Claims.EffectiveNeverClaimLabels())
 				b.ghClient.SetContributorGrace(b.cfg.Governor.Claims.EffectiveContributorGrace())
 				b.ghClient.SetFiledForHelpRelease(b.cfg.Project.EffectiveFiledForHelpRelease())

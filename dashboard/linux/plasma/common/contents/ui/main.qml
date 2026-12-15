@@ -10,7 +10,9 @@
 // the key travels only in the X-Hive-Widget-Token header.
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Effects
 import org.kde.plasma.plasmoid
+import org.kde.plasma.core as PlasmaCore
 import org.kde.kirigami as Kirigami
 import "../code/hive-widget-core.js" as Core
 import "../code/config.js" as Cfg
@@ -25,14 +27,30 @@ PlasmoidItem {
     // Plasma's colour scheme decides light or dark: a dark window background
     // picks the skin's dark palette.
     readonly property bool preferDark: Kirigami.Theme.backgroundColor.hslLightness < 0.5
-    readonly property var card: core.card(Cfg.WIDGET_ID, results, skinSpec, preferDark, "qml")
+    // Card opacity in percent: the widget's own setting (Appearance page),
+    // else the default written by the export. The core snaps it to a step and
+    // keeps it above the readability floor (#23879).
+    readonly property int cardOpacity: Plasmoid.configuration.cardOpacity > 0
+        ? Plasmoid.configuration.cardOpacity
+        : (typeof Cfg.OPACITY === "number" ? Cfg.OPACITY : 100)
+    readonly property var card: core.card(Cfg.WIDGET_ID, results, skinSpec, preferDark, "qml", Cfg.HIVE_LABEL, cardOpacity)
     readonly property var pal: card.palette
 
-    Plasmoid.title: card.title
-    toolTipMainText: "Hive · " + card.title
+    Plasmoid.title: card.heading
+    // The desktop's own frame can be switched off from the widget's
+    // toolbar, which is what makes a translucent card see-through.
+    Plasmoid.backgroundHints: PlasmaCore.Types.DefaultBackground | PlasmaCore.Types.ConfigurableBackground
+    toolTipMainText: "Hive · " + card.heading
     toolTipSubText: card.compact.text
-    switchWidth: Kirigami.Units.gridUnit * 10
-    switchHeight: Kirigami.Units.gridUnit * 8
+    // On the desktop always show the full card; only a panel gets the compact
+    // line with its popup. Plasma's default size for a new desktop applet can
+    // fall below the size switch, which left the desktop widget showing only
+    // its compact line (#23878).
+    preferredRepresentation: Plasmoid.formFactor === PlasmaCore.Types.Planar ? fullRepresentation : compactRepresentation
+    // The full card's real minimum (Layout.minimumWidth/Height below), so a
+    // small desktop widget is not forced back to compact.
+    switchWidth: 220
+    switchHeight: 80
 
     // request GETs one read-only widget path and hands back the HTTP status
     // (0 when the hive could not be reached) and the decoded body.
@@ -125,12 +143,21 @@ PlasmoidItem {
             anchors.fill: parent
             anchors.margins: 14
             spacing: 3
+            // A translucent card gets a soft shadow so text stays readable.
+            layer.enabled: root.pal.textShadow
+            layer.effect: MultiEffect {
+                shadowEnabled: true
+                shadowColor: "#99000000"
+                shadowBlur: 0.4
+                shadowHorizontalOffset: 0
+                shadowVerticalOffset: 1
+            }
 
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 6
                 Text {
-                    text: root.card.title
+                    text: root.card.heading
                     color: root.pal.text
                     font.family: root.pal.font
                     font.pixelSize: 13

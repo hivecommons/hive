@@ -271,12 +271,37 @@ func TestCachedClassifierKeyIgnoresScrubbedCanaries(t *testing.T) {
 	}
 }
 
-// Oversized segments are truncated before they reach the model so one giant
-// issue body cannot blow the token budget.
-func TestPrepareClassifierInputTruncatesOversizedText(t *testing.T) {
-	got := prepareClassifierInput(strings.Repeat("x", DefaultClassifierMaxInputChars+500))
-	if len(got) != DefaultClassifierMaxInputChars {
-		t.Fatalf("len = %d, want %d", len(got), DefaultClassifierMaxInputChars)
+// Oversized text is no longer truncated to the first window
+// (GHSA-p6f6-3vf2-p93w): it is split into windows that cover it completely,
+// each no larger than one model call can carry, and text beyond the window
+// budget is refused rather than judged in part. The tail window always
+// carries the end of the text (proved end to end by
+// TestClassifierScoresTailBeyondTruncationPoint).
+func TestClassifierWindowsCoverOversizedText(t *testing.T) {
+	for _, size := range []int{
+		DefaultClassifierMaxInputChars + 500,
+		2 * DefaultClassifierMaxInputChars,
+		maxClassifierWindowCoverage() - 1,
+		maxClassifierWindowCoverage(),
+	} {
+		windows, ok := classifierWindows(strings.Repeat("x", size))
+		if !ok {
+			t.Fatalf("size %d: windows must cover it", size)
+		}
+		if len(windows) > maxClassifierWindows {
+			t.Fatalf("size %d: %d windows exceeds the budget %d", size, len(windows), maxClassifierWindows)
+		}
+		for i, w := range windows {
+			if len(w) > DefaultClassifierMaxInputChars {
+				t.Fatalf("size %d: window %d is %d chars", size, i, len(w))
+			}
+		}
+		if last := windows[len(windows)-1]; !strings.HasSuffix(strings.Repeat("x", size), last) {
+			t.Fatalf("size %d: the last window does not carry the tail of the text", size)
+		}
+	}
+	if _, ok := classifierWindows(strings.Repeat("x", maxClassifierWindowCoverage()+1)); ok {
+		t.Fatal("text beyond the window budget must be refused, not windowed")
 	}
 }
 

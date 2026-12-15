@@ -80,6 +80,9 @@
     let _sessionsCollapsed = {};
     let _sessionsLoaded = false;
     let _sessionsNewOpen = false;
+    // Whether the "Archived (N)" expander lists every archived session (it
+    // starts closed, showing only an archived session that is selected).
+    let _sessionsArchivedOpen = false;
     let _sessionsLogTimerOn = false;
     let _sessionsAssertionTimerOn = false;
     let _sessionsPrepPollOn = false;
@@ -107,7 +110,7 @@
     // the page's script.
     const SESSIONS_PUBLISH_HANDOVER_SCHEMA = '{"kind":"rfc","rfc":{"title":"RFC: Widget export","body":"The spec.\\n\\n\u003c!-- spek:publish name=widget-export artifact_id=hive/spec/widget-export target=github -->"},"plan":[{"id":"t1","title":"Add the export API","body":"Return the report as CSV.","acceptance":["the API returns CSV"]},{"id":"t2","title":"Add the export button","body":"Download the CSV from the report page.","depends_on":["t1"],"acceptance":["the button downloads the CSV"]}],"labels":["v6"]}';
     const SESSIONS_PUBLISH_HANDOVER_KIND = '"kind" is one string: "rfc" (the default) files an RFC for discussion, and the hive files its plan\'s tasks only after a maintainer approves it; "feature" releases the work at once and files a multi-task plan as ordered children. Keep the spec\'s spek:publish umbrella marker (target=github, no task=) in rfc.body, and make every depends_on name the id of another task in the same plan.';
-    const SESSIONS_PUBLISH_HANDOVER_LIMITS = '`plan`, `labels` and `children` with per-child `blocked_by` are optional; `plan` and `children` are mutually exclusive; at most 20 tasks, titles one line of at most 200 runes, bodies at most 48 KiB, optional labels (spektacular\'s publish.github.labels, at most 10) applied when the repository has them, the file at most 1 MiB, and no other fields';
+    const SESSIONS_PUBLISH_HANDOVER_LIMITS = '`plan`, `labels` and `children` with per-child `blocked_by` are optional; `plan` and `children` are mutually exclusive; at most 20 tasks, titles one line of at most 200 runes, bodies at most 48 KiB, the RFC body plus the embedded plan together at most 60 KiB, optional labels (spektacular\'s publish.github.labels, at most 10) applied when the repository has them, the file at most 1 MiB, and no other fields';
     const SESSIONS_PUBLISH_KINDS = [
       { value: 'rfc', label: 'RFC (needs approval before work)' },
       { value: 'feature', label: 'Feature issue (worked once published)' }
@@ -139,6 +142,22 @@
     function sessionsExistingGroups(sessions) {
       return sessionsGroupSessions(sessions).map(function(g) { return g.group; }).filter(Boolean);
     }
+    // Archive (#23858): an archived session (archived_at set) leaves the strip
+    // and its group heading for the "Archived (N)" expander; its record,
+    // files and scrollback stay. Only an ended or failed session is archived,
+    // and Unarchive (or a resume) puts it back in the group it kept.
+    function sessionsIsArchived(s) { return !!(s && s.archived_at); }
+    function sessionsCanArchive(s) {
+      return !!s && (s.status === SESSIONS_STATUS_ENDED || s.status === SESSIONS_STATUS_FAILED);
+    }
+    function sessionsSplitArchived(sessions) {
+      const out = { active: [], archived: [] };
+      (sessions || []).forEach(function(s) {
+        if (s && s.id) (sessionsIsArchived(s) ? out.archived : out.active).push(s);
+      });
+      return out;
+    }
+    function sessionsArchivedLabel(n) { return 'Archived (' + n + ')'; }
     // The wanted tab while it exists. Once it is gone (closed, deleted, or a
     // stale id), prefer a live session so the view never silently lands on
     // an ended one (whose Start again could then be mistaken for New session);
@@ -150,7 +169,8 @@
       const live = list.find(function(s) { return sessionsIsLive(s); });
       if (live) return live.id;
       if (wanted) return '';
-      return list.length ? list[0].id : '';
+      const first = list.find(function(s) { return !sessionsIsArchived(s); });
+      return first ? first.id : '';
     }
     // What to say when the tab being viewed left the list without the user
     // deleting it here ('' when nothing needs saying), so a switch of tab is
@@ -170,14 +190,19 @@
       return 'This creates a new ' + (s.vendor || 'CLI') + ' session copying this ended session\'s settings: name ' + (s.name || s.id)
         + ', ' + (s.group ? 'group ' + s.group : 'no group') + ', ' + share + '. The ended session and its scrollback stay. To choose different settings, use + New session instead.';
     }
-    // Flat tab order as rendered (group order, then session order), used for arrow keys.
-    function sessionsTabOrder(sessions, collapsed, selected) {
+    // Flat tab order as rendered (group order, then session order, then the
+    // archived sessions the Archived expander shows), used for arrow keys.
+    function sessionsTabOrder(sessions, collapsed, selected, archivedOpen) {
       const out = [];
-      sessionsGroupSessions(sessions).forEach(function(g) {
+      const split = sessionsSplitArchived(sessions);
+      sessionsGroupSessions(split.active).forEach(function(g) {
         g.sessions.forEach(function(s) {
           if (collapsed && collapsed[g.group] && s.id !== selected) return;
           out.push(s.id);
         });
+      });
+      split.archived.forEach(function(s) {
+        if (archivedOpen || s.id === selected) out.push(s.id);
       });
       return out;
     }
@@ -712,15 +737,27 @@
         + '<span class="sessions-tab-name">' + esc(s.name || s.id) + '</span>'
         + '<span class="sessions-tab-vendor">' + esc(deleting ? 'deleting…' : (s.vendor || '')) + '</span>' + badge + '</button>';
     }
+    // Archived sessions sit behind one toggle after the groups, built like a
+    // group heading (not a <details>: an open one would stop the strip from
+    // updating, see sessionsPatchRegion).
+    function sessionsArchivedHtml(archived, open, selected) {
+      if (!archived || !archived.length) return '';
+      const tabs = archived.filter(function(s) { return open || s.id === selected; }).map(sessionsTabHtml).join('');
+      return '<div class="sessions-group sessions-archived" role="presentation">'
+        + '<button type="button" class="sessions-group-toggle" data-ux-tier="intermediate" aria-expanded="' + !!open + '" data-action="sessionsToggleArchived" title="' + (open ? 'Hide' : 'Show') + ' archived sessions">'
+        + '<span class="sessions-group-chevron">' + (open ? '▼' : '▶') + '</span>' + esc(sessionsArchivedLabel(archived.length)) + '</button>'
+        + '<div class="sessions-group-tabs" role="presentation">' + tabs + '</div></div>';
+    }
     function sessionsTabsHtml() {
-      return sessionsGroupSessions(_sessionsData.sessions).map(function(g) {
+      const split = sessionsSplitArchived(_sessionsData.sessions);
+      return sessionsGroupSessions(split.active).map(function(g) {
         const collapsed = !!_sessionsCollapsed[g.group];
         const tabs = g.sessions.filter(function(s) { return !collapsed || s.id === _sessionsSelected; }).map(sessionsTabHtml).join('');
         return '<div class="sessions-group" role="presentation">'
           + '<button type="button" class="sessions-group-toggle" aria-expanded="' + !collapsed + '" data-action="sessionsToggleGroup" data-arg0="' + esc(g.group) + '" title="' + (collapsed ? 'Expand' : 'Collapse') + ' the ' + esc(g.label) + ' group">'
           + '<span class="sessions-group-chevron">' + (collapsed ? '▶' : '▼') + '</span>' + esc(g.label) + ' <span class="sessions-group-count">' + g.sessions.length + '</span></button>'
           + '<div class="sessions-group-tabs" role="presentation">' + tabs + '</div></div>';
-      }).join('');
+      }).join('') + sessionsArchivedHtml(split.archived, _sessionsArchivedOpen, _sessionsSelected);
     }
     function sessionsNewFormHtml() {
       const vendors = (_sessionsData.vendors || []).filter(function(v) { return v && v.available; });
@@ -789,6 +826,7 @@
         ? '<details class="sessions-menu"><summary class="hv-btn btn-secondary btn-sm" aria-label="Session actions">⋯</summary><div class="sessions-menu-items">'
           + '<button type="button" data-action="sessionsRename" data-arg0="' + esc(s.id) + '">Rename</button>'
           + '<button type="button" data-action="sessionsRegroup" data-arg0="' + esc(s.id) + '">Change group</button>'
+          + sessionsArchiveItemHtml(s)
           + (sessionsCanPublish(_sessionsData, _sessionsRole, _sessionsUser, s) ? '<button type="button" data-action="sessionsPublish" data-arg0="' + esc(s.id) + '" title="File the RFC and child issues this session handed over in ' + esc(s.workspace_repo) + ', with the hive\'s credential">Publish spec…</button>' : '')
           + closeItem + '</div></details>'
         : '';
@@ -796,6 +834,13 @@
         + '<span class="sessions-pane-meta" title="' + esc(sessionsWorkspaceLabel(sessionsSessionWorkspace(s))) + '">' + esc(s.vendor || '') + ' · started by ' + esc(s.creator || 'unknown') + (s.group ? ' · ' + esc(s.group) : '') + (s.workspace_repo ? ' · ' + esc(s.workspace_repo) : '') + ' · ' + esc(sessionsPublishKindLabel(s.output)) + '</span>'
         + presence + sessionsStartupHtml(s)
         + '<span class="sessions-attached sessions-pane-attached" title="' + esc(SESSIONS_TYPING_NOTE) + '">' + attached + ' attached</span>' + sessionsKeyboardHtml(s) + menu + '</div>';
+    }
+    // Archive or Unarchive in the ⋯ menu, offered only for a finished session.
+    function sessionsArchiveItemHtml(s) {
+      if (!sessionsCanArchive(s)) return '';
+      return sessionsIsArchived(s)
+        ? '<button type="button" data-ux-tier="intermediate" data-action="sessionsUnarchive" data-arg0="' + esc(s.id) + '" title="Put this session back in ' + esc(sessionsGroupLabel(s.group)) + '">Unarchive</button>'
+        : '<button type="button" data-ux-tier="intermediate" data-action="sessionsArchive" data-arg0="' + esc(s.id) + '" title="Move this session to Archived; nothing is deleted">Archive</button>';
     }
     // The pending Send queue under the input bar; Cancel on your own items.
     function sessionsQueueHtml(s) {
@@ -1117,7 +1162,7 @@
     }
     function sessionsTabKey(id, ev) {
       if (!ev) return;
-      const order = sessionsTabOrder(_sessionsData.sessions, _sessionsCollapsed, _sessionsSelected);
+      const order = sessionsTabOrder(_sessionsData.sessions, _sessionsCollapsed, _sessionsSelected, _sessionsArchivedOpen);
       const next = sessionsNextTab(order, id, ev.key);
       if (!next) return;
       ev.preventDefault();
@@ -1128,6 +1173,10 @@
     function sessionsToggleGroup(group) {
       _sessionsCollapsed[group] = !_sessionsCollapsed[group];
       sessionsStoreSet(SESSIONS_COLLAPSED_KEY, JSON.stringify(_sessionsCollapsed));
+      renderSessions();
+    }
+    function sessionsToggleArchived() {
+      _sessionsArchivedOpen = !_sessionsArchivedOpen;
       renderSessions();
     }
     // "+ New session" always opens the form (its Cancel closes it), so a
@@ -1243,6 +1292,26 @@
       const group = await hivePrompt({ title: 'Change group', label: 'Group (leave empty for none)', defaultValue: s.group || '', confirmLabel: 'Move', options: options });
       if (group !== null && group !== undefined && group !== false && group !== (s.group || '')) sessionsPatch(id, { group: group }, group ? 'Moved to ' + group + '.' : 'Removed from its group.');
     }
+    // ── Archive ──
+    // Archive keeps everything and only moves the pill; the archived tab, if
+    // it was the one shown, gives way to another so it really leaves the strip.
+    async function sessionsSetArchived(id, archived) {
+      const s = (_sessionsData.sessions || []).find(function(x) { return x.id === id; });
+      if (!s) return;
+      const name = s.name || id;
+      try {
+        await sessionsApi('/' + encodeURIComponent(id), 'PATCH', { archived: archived });
+        if (archived && _sessionsSelected === id) {
+          const rest = sessionsSplitArchived(_sessionsData.sessions).active.filter(function(x) { return x.id !== id; });
+          _sessionsSelected = sessionsPickSelected(rest, '');
+          sessionsStoreSet(SESSIONS_SELECTED_KEY, _sessionsSelected);
+        }
+        showToast(archived ? 'Archived ' + name + '; it is listed under Archived.' : 'Moved ' + name + ' back to ' + sessionsGroupLabel(s.group) + '.', 'success');
+        await loadSessions();
+      } catch (e) { showToast('Could not ' + (archived ? 'archive ' : 'unarchive ') + name + ': ' + e.message, 'error'); }
+    }
+    function sessionsArchive(id) { return sessionsSetArchived(id, true); }
+    function sessionsUnarchive(id) { return sessionsSetArchived(id, false); }
     // ── Close and delete ──
     // DELETE on a running session closes it: the record stays, `ended`. On an
     // ended or failed one it starts the delete. The hive answers 202 at once
@@ -1331,6 +1400,13 @@
       const requests = data && Array.isArray(data.requests) ? data.requests : [];
       return requests.map(function(x) { return String(x || '').trim(); }).filter(function(n) { return sessionsCheckPublishName(n) === true; });
     }
+    // The RFC title of each handed-over file, as the hive read it (#23881).
+    function sessionsPublishRequestTitles(data) {
+      const t = data && data.titles && typeof data.titles === 'object' ? data.titles : {};
+      const out = {};
+      Object.keys(t).forEach(function(k) { if (typeof t[k] === 'string' && t[k].trim()) out[k] = t[k].trim(); });
+      return out;
+    }
     // Dialog copy when no .hive/outbound/publish-<name>.json exists yet
     // (#23544): never points the person at creation-time guidance the session
     // may not have received, includes the exact schema and limits, and offers
@@ -1392,7 +1468,9 @@
         return;
       }
       const sessionKind = sessionsPublishKind(s.output);
-      const answer = await hivePrompt({ title: 'Publish spec', label: 'Spec this session handed over: ' + requests.map(function(n) { return '.hive/outbound/publish-' + n + '.json'; }).join(', ') + '. The hive pushes ' + 'hive-session/' + s.id + ' and files the spec in ' + s.workspace_repo + '.', confirmLabel: 'Publish', defaultValue: requests.length === 1 ? requests[0] : '', options: requests.map(function(n) { return { value: n, label: '' }; }), select: { label: 'Publish as', value: sessionKind, options: SESSIONS_PUBLISH_KINDS }, validate: sessionsCheckPublishName });
+      const titles = sessionsPublishRequestTitles(listed);
+      const choices = requests.map(function(n) { return { value: n, label: titles[n] ? titles[n] + ' (' + n + ')' : n }; });
+      const answer = await hivePrompt({ title: 'Publish spec', label: 'Spec this session handed over (read-only; the title comes from the file). The hive pushes hive-session/' + s.id + ' and files the spec in ' + s.workspace_repo + '. To change the title, edit the issue after publishing, or ask the session to change it in the file and open Publish spec… again.', confirmLabel: 'Publish', choices: choices, select: { label: 'Publish as', value: sessionKind, options: SESSIONS_PUBLISH_KINDS }, validate: sessionsCheckPublishName });
       if (!answer) return;
       const name = typeof answer === 'string' ? answer : answer.value;
       const kind = (answer && typeof answer === 'object' && answer.select) ? sessionsPublishKind(answer.select) : sessionKind;

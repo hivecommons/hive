@@ -208,6 +208,14 @@ func onlineContributorIDs(profiles []ContributorProfile, lastSeen map[string]tim
 }
 
 func (s *Server) registerContributeRoutes() {
+	// Quarantine any bot/app/test contributor profiles that predate the
+	// registration guard (isBotOrTestLogin). Renames into quarantine/, never
+	// deletes, and is idempotent, so this is a safe boot-time migration.
+	if moved, err := quarantineBotContributorProfiles(); err != nil {
+		s.logger.Error("contributor bot-record quarantine failed", "error", err)
+	} else if len(moved) > 0 {
+		s.logger.Info("quarantined bot/test contributor profiles", "logins", moved)
+	}
 	// Persist legacy token timestamps at migration, not their original signup.
 	for _, p := range listContributorProfiles() {
 		if err := s.contributorTokenPolicy().migrate(&p, time.Now().UTC()); err != nil {
@@ -516,6 +524,13 @@ func (s *Server) handleContributeRegister(w http.ResponseWriter, r *http.Request
 	username := strings.TrimSpace(req.GitHubUsername)
 	if username == "" || !isValidUsername(username) {
 		jsonError(w, "Invalid github_username", http.StatusBadRequest)
+		return
+	}
+	// A GitHub App, bot, or synthetic test/probe login is never a newcomer
+	// contributor. Reject it here so it never becomes a profile record; the
+	// boot-time quarantine cleans up any that predate this guard.
+	if isBotOrTestLogin(username) {
+		jsonError(w, "github_username may not be a bot, app, or test account", http.StatusBadRequest)
 		return
 	}
 

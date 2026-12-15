@@ -476,6 +476,7 @@ type PriorStage struct {
 
 // ReviewFacts is THE "what counts as reviewed" fact (ADR-0025 Decision §6).
 type ReviewFacts struct {
+	ReviewPaused  bool
 	State         stagelabels.VerdictState // folded for HeadSHA
 	Verdict       string                   // raw swarm verdict, "" when none
 	VerdictKnown  bool

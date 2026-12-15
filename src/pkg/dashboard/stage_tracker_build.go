@@ -164,6 +164,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			// "Merging" whatever the record says (hivecommons/hive#15245).
 			attempt, hasAttempt = attempts[stageTrackerMergeAttemptKey(it.Repo, it.Number)]
 			stage = stageTrackerMergeAttemptStage(stage, attempt, hasAttempt)
+			// Defense in depth: whatever the record, label or attempt path
+			// produced, a PR only ever reads a PR stage (stagelabels.Stage.For).
+			stage = stageTrackerPRStage(stage)
 		}
 		it.Stage = stage.Number()
 		it.StageSlug = stage.Slug()
@@ -468,6 +471,13 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			// permission on a fork PR), it is finished work, not a row.
 			return
 		}
+		if ok && !rec.Stage.Applies(stagelabels.PRItem) {
+			// An issue-only stage has no PR meaning (stagelabels.Stage.For):
+			// a record carrying one cannot describe this PR, so the row
+			// falls back to the stage its labels/next pass give it instead
+			// of reading as triage or another issue bay.
+			rec, ok = stagelabels.Record{}, false
+		}
 		it := StageTrackerItem{Repo: repoName, Number: pr.Number, Kind: "pr", Title: pr.Title, Author: pr.Author, Head: pr.HeadSHA,
 			Labels: append([]string(nil), pr.Labels...), CreatedAt: timePtr(pr.CreatedAt), UpdatedAt: timePtr(pr.UpdatedAt),
 			Bucket: bucket, BucketReason: bucketReason,
@@ -493,7 +503,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		it.ChangesAddressedBy = stageTrackerChangesAddressedBy(pr)
 		it.ChangesRequestedBy = stageTrackerChangesRequestedBy(pr)
-		finish(&it, pr.Labels, labelStage(pr.Labels), rec, ok, pr.Draft)
+		// A stage/* label is written by the hive, but a hand-applied or
+		// stale one must not cross kinds either: only PR stages survive.
+		finish(&it, pr.Labels, stageTrackerPRStage(labelStage(pr.Labels)), rec, ok, pr.Draft)
 		stageTrackerSetFinisher(&it, decisions, pr.Draft)
 		stageTrackerSetCIReportingStalled(&it, decisions)
 		stageTrackerSetHiveFixStalled(&it, decisions)
@@ -682,7 +694,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		stageTrackerApplyPersonActsOnPRPill(it)
 	}
 	stageTrackerApplyReauthor(resp.Items, store, status.GitHubBaseURL, now)
-	resp.NeedsHuman, resp.OnHold = stageTrackerHumanCounts(resp.Items)
+	resp.NeedsHuman, resp.OnHold, resp.WaitingOnPR = stageTrackerHumanCounts(resp.Items)
 	resp.WaitingOnHuman = stageTrackerWaitingOnHuman(resp.Items)
 	resp.IntegrationQueues = s.stageTrackerNativeQueues(now)
 	resp.IntegrationExecution = s.stageTrackerIntegrationExecution()
@@ -764,6 +776,12 @@ func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 	if stageTrackerOnHold(it) || it.Advisory != nil {
 		return false
 	}
+	// An issue whose only blocker is the PR covering it is waiting on that
+	// PR, not on a person: the PR row is the one human gate
+	// (stageTrackerIssueWaitingOnCoveringPR), reported in waiting_on_pr.
+	if stageTrackerIssueWaitingOnCoveringPR(it) {
+		return false
+	}
 	if it.BlockedOwnerReason != "" || stageTrackerFiledForHelpStuckReason(it) != "" {
 		return true
 	}
@@ -783,11 +801,12 @@ func stageTrackerOnHold(it StageTrackerItem) bool {
 	return slices.Contains(it.Modifiers, modHold)
 }
 
-// stageTrackerHumanCounts sets every item's NeedsHuman / OnHold flag and
-// returns the two totals for the payload header.
-func stageTrackerHumanCounts(items []StageTrackerItem) (needsHuman, onHold int) {
+// stageTrackerHumanCounts sets every item's NeedsHuman / OnHold / WaitingOnPR
+// flag and returns the three totals for the payload header.
+func stageTrackerHumanCounts(items []StageTrackerItem) (needsHuman, onHold, waitingOnPR int) {
 	for i := range items {
 		items[i].NeedsHumanWhy = stageTrackerNeedsHumanWhyFor(items[i])
+		items[i].WaitingOnPR = stageTrackerIssueWaitingOnCoveringPR(items[i])
 		items[i].NeedsHuman = stageTrackerNeedsHuman(items[i]) || items[i].NeedsHumanWhy != nil
 		items[i].OnHold = stageTrackerOnHold(items[i])
 		if items[i].NeedsHuman {
@@ -796,8 +815,11 @@ func stageTrackerHumanCounts(items []StageTrackerItem) (needsHuman, onHold int) 
 		if items[i].OnHold {
 			onHold++
 		}
+		if items[i].WaitingOnPR {
+			waitingOnPR++
+		}
 	}
-	return needsHuman, onHold
+	return needsHuman, onHold, waitingOnPR
 }
 
 // stageTrackerSunkMods are the modifiers that sink a row to the bottom of

@@ -1,0 +1,1 @@
+- Contributor registration now rejects GitHub App, bot, and synthetic test/probe logins, so an identity such as `kubestellar-bot-zz1` can no longer register as a newcomer; profiles that predate the guard are moved into `contributors/quarantine/` at boot instead of being counted or shown in the Contributors widget.

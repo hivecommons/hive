@@ -138,7 +138,7 @@ func TestSandboxKickCommandJobStreamsAndTees(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want, err := sandboxCommand(c, sandboxPromptRelPath)
+			want, err := sandboxCommand(c, sandboxPromptRelPath, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -154,7 +154,7 @@ func TestSandboxKickCommandJobStreamsAndTees(t *testing.T) {
 
 // Non-claude Job CLIs are teed without claude's stream flags.
 func TestSandboxJobCommandNonClaudeTeesWithoutStreamFlags(t *testing.T) {
-	cmd, err := sandboxJobCommand(configSnapshot{Backend: "copilot"}, sandboxPromptRelPath, "k-1")
+	cmd, err := sandboxJobCommand(configSnapshot{Backend: "copilot"}, sandboxPromptRelPath, "k-1", false)
 	if err != nil {
 		t.Fatal(err)
 	}

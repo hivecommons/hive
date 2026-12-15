@@ -682,9 +682,14 @@
     .settings-skills-warn { min-width: 16px; height: 16px; padding: var(--sp-0) var(--sp-1); border-radius: var(--r-pill); background: var(--status-warn); color: var(--text); font-size: var(--fs-2xs); font-weight: 800; line-height: 16px; text-align: center; }
     .settings-skills-warn[hidden] { display: none; }
     .oc-topbar .git-version { color: var(--muted); }
-    .oc-health-badge, #welcome-topbar-btn, #oc-help-menu-wrap, #oc-gh-avatar-wrap { flex: 0 0 auto; }
-    #oc-gh-avatar-wrap, #oc-help-menu-wrap { position: relative; }
-    #welcome-topbar-btn .nav-chip__caret { font-size: var(--fs-2xs); opacity: 0.8; }
+    .oc-health-badge, #welcome-topbar-btn, #oc-help-menu-wrap, #oc-gh-avatar-wrap, #oc-theme-menu-wrap { flex: 0 0 auto; }
+    #oc-gh-avatar-wrap, #oc-help-menu-wrap, #oc-theme-menu-wrap { position: relative; }
+    #oc-theme-menu-wrap { display: inline-flex; align-items: stretch; }
+    #oc-theme-btn { border-top-right-radius: 0; border-bottom-right-radius: 0; border-right-width: 0; }
+    #oc-theme-menu-btn { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+    #welcome-topbar-btn .nav-chip__caret, .theme-menu-caret { font-size: var(--fs-2xs); opacity: 0.8; }
+    .avatar-menu-item .nav-chip__icon { width: auto; height: auto; margin-right: var(--sp-2); }
+    .avatar-menu-item.gh-budget-chip { white-space: normal; overflow-wrap: anywhere; }
     #oc-gh-avatar-wrap.layout-unsaved::after { content: ''; position: absolute; top: calc(-1 * var(--sp-1)); right: calc(-1 * var(--sp-1)); width: var(--sp-3); height: var(--sp-3); border-radius: var(--r-pill); background: var(--amber); border: var(--line-width) solid var(--panel); box-shadow: var(--shadow-soft); }
     #oc-gh-avatar { object-fit: cover; cursor: pointer; border-color: var(--green); vertical-align: middle; }
     .oc-gh-avatar-btn { display: inline-flex; flex: 0 0 auto; align-items: center; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; line-height: 0; cursor: pointer; border-radius: var(--r-pill); }
@@ -724,6 +729,34 @@
       white-space: nowrap;
     }
     .avatar-menu-item:hover { background: var(--surface-2); }
+    .avatar-menu-item.theme-mode-toggle { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); }
+    #oc-theme-mode-label { flex: 1 1 auto; }
+    .theme-mode-switch {
+      --theme-switch-w: 36px;
+      --theme-switch-h: 20px;
+      --theme-switch-pad: var(--sp-1);
+      display: inline-flex;
+      align-items: center;
+      flex: 0 0 auto;
+      box-sizing: border-box;
+      width: var(--theme-switch-w);
+      height: var(--theme-switch-h);
+      padding: var(--theme-switch-pad);
+      border: var(--line-width) solid var(--line-strong);
+      border-radius: var(--r-pill);
+      background: var(--surface-2);
+      transition: background var(--duration-fast) ease, border-color var(--duration-fast) ease;
+    }
+    .theme-mode-switch__knob {
+      width: calc(var(--theme-switch-h) - 2 * (var(--theme-switch-pad) + var(--line-width)));
+      height: calc(var(--theme-switch-h) - 2 * (var(--theme-switch-pad) + var(--line-width)));
+      border-radius: var(--r-pill);
+      background: var(--muted);
+      transform: translateX(0);
+      transition: transform var(--duration-fast) ease, background var(--duration-fast) ease;
+    }
+    #oc-theme-mode[aria-checked="true"] .theme-mode-switch { background: color-mix(in srgb, var(--green) 30%, transparent); border-color: var(--green); }
+    #oc-theme-mode[aria-checked="true"] .theme-mode-switch__knob { background: var(--green); transform: translateX(calc(var(--theme-switch-w) - var(--theme-switch-h))); }
     .avatar-menu-layout-status { padding: var(--sp-1) var(--sp-6) var(--sp-3); color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
     .avatar-menu-layout-list { display: grid; gap: var(--sp-1); padding: var(--sp-1) var(--sp-6) var(--sp-3); }
     .avatar-menu-layout-snapshot { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: var(--sp-1); align-items: center; color: var(--text); font-size: var(--fs-xs); }
@@ -1451,7 +1484,9 @@
     .ham-row + .ham-row { border-top: var(--line-width) solid var(--line-subtle); }
     .ham-row:hover { background: color-mix(in srgb, var(--text) 4%, transparent); border-radius: var(--r-sm); }
     .ham-row-head { position: relative; display: flex; align-items: flex-start; gap: var(--sp-3); font-size: var(--fs-sm); min-width: 0; line-height: 1.3; }
-    .ham-head-cols { flex: 1 1 auto; min-width: 0; min-height: 1.3em; align-items: flex-start; }
+    .ham-strip-row.ham-head-cols { flex: 1 1 auto; min-width: 0; min-height: 1.3em; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: var(--sp-3); row-gap: var(--sp-1); }
+    .ham-head-cols > .ham-strip { grid-column: 1; grid-row: 1; }
+    .ham-head-cols > .ham-since { grid-column: 2; grid-row: 1; }
     .ham-head-cols .ham-strip { height: auto; }
     .ham-head-cols .ham-seg { background: transparent; clip-path: none; align-items: flex-start; justify-content: flex-start; padding: 0 var(--sp-2) 0 var(--sp-4); white-space: normal; }
     .ham-head-cols .ham-seg.ham-head-lead { grid-column: 1 / var(--ham-pr-start); grid-row: 1; padding: 0 var(--sp-6) 0 0; flex-wrap: wrap; column-gap: var(--sp-2); row-gap: var(--sp-1); }
@@ -1474,8 +1509,11 @@
     .ham-head-main > .ham-badge { flex: 0 1 auto; }
     .ham-head-cols .ham-seg.ham-head-lead > .ham-head-main { min-width: min(100%, 20em); }
     .ham-head-cols .ham-seg.ham-head-lead > .ham-badge { flex: 0 0 auto; white-space: nowrap; overflow-wrap: normal; }
-    .ham-head-main > .ham-title { flex: 1 1 0; min-width: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
-    .ham-head-pr .ham-pr-title { flex: 1 1 0; min-width: min(100%, 8em); white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+    .ham-row-title { grid-column: 1 / -1; grid-row: 2; display: block; min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; line-height: 1.3; }
+    .ham-row-title > .ham-title { display: inline; flex: none; min-width: 0; max-width: none; white-space: nowrap; overflow: visible; text-overflow: clip; overflow-wrap: normal; word-break: normal; }
+    .ham-row-title > .ham-title-tag { margin-right: var(--sp-2); }
+    .ham-head-main > .ham-title { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; }
+    .ham-head-pr .ham-pr-title { flex: 1 1 0; min-width: min(100%, 8em); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; }
     .ham-head-pr .ham-pr-ref, .ham-head-pr .ham-pr-line { flex-wrap: wrap; overflow: visible; }
     .ham-pr-ref { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; max-width: 100%; overflow: hidden; color: var(--muted); text-decoration: none; font-size: var(--fs-xs); }
     .ham-pr-ref:hover { color: var(--text); }
@@ -1494,7 +1532,7 @@
     .ham-repo { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--text-faint); }
     .ham-ref { flex: 0 0 auto; color: var(--muted); text-decoration: none; white-space: nowrap; }
     .ham-ref:hover { text-decoration: underline; color: var(--text); }
-    .ham-title { flex: 0 1 auto; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .ham-title { flex: 0 1 auto; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; overflow-wrap: normal; word-break: normal; }
     .ham-no-issue .ham-kind-ico { opacity: 0.55; }
     .ham-no-issue-t { color: var(--text-faint); font-style: italic; }
     .ham-issue-closed .ham-kind-ico { opacity: 0.55; }
@@ -2045,9 +2083,10 @@
       .ham-active-ico { display: block; }
       .ham-row .ham-actor-ico { display: none; }
       .ham-current-stage { display: block; }
-      .ham-head-cols { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2) var(--sp-3); }
+      .ham-strip-row.ham-head-cols { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2) var(--sp-3); }
       .ham-head-cols > .ham-strip { display: contents; }
       .ham-head-cols .ham-strip > .ham-seg { grid-column: 1 / -1; grid-row: auto; padding: 0; }
+      .ham-head-cols > .ham-row-title { grid-column: 1 / -1; grid-row: auto; }
       .ham-head-cols .ham-head-lead:empty { display: none; }
       .ham-head-cols > .ham-since { display: none; }
       .ham-head-cols .ham-badges > .ham-badge-mod.ham-mod-ask > .ham-mod-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -2093,7 +2132,8 @@
     @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
       #activity-monitor-section .ham-row { padding-block: var(--sp-3); }
       #activity-monitor-section .ham-row > .ham-row-head.ham-row-head, #activity-monitor-section .ham-sub > .ham-row-head.ham-row-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--sp-2); row-gap: var(--sp-1); min-height: 0; line-height: var(--lh-control); }
-      .ham-head-cols, .ham-head-cols > .ham-strip, .ham-head-cols .ham-seg.ham-head-lead, .ham-head-cols .ham-seg.ham-head-pr, .ham-head-cols .ham-pr-line { display: contents; }
+      .ham-strip-row.ham-head-cols, .ham-head-cols > .ham-strip, .ham-head-cols .ham-seg.ham-head-lead, .ham-head-cols .ham-seg.ham-head-pr, .ham-head-cols .ham-pr-line { display: contents; }
+      #activity-monitor-section .ham-row-head .ham-row-title { flex: 1 0 100%; }
       #activity-monitor-section .ham-row-head .ham-head-main, #activity-monitor-section .ham-row-head .ham-pr-ref { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; flex: 1 1 auto; min-width: 0; max-width: 100%; gap: 0; }
       #activity-monitor-section .ham-row-head .ham-head-main:has(> .ham-no-issue-t) { flex: 0 0 auto; }
       #activity-monitor-section .ham-row-head .ham-pr-ref { flex-basis: 10em; font-size: inherit; }
@@ -6743,7 +6783,8 @@
       .oc-waiting-on-you::after {
         content: attr(data-count);
       }
-      .oc-topbar .layout-toggle.nav-chip {
+      .oc-topbar .layout-toggle.nav-chip,
+      #oc-theme-menu-wrap {
         display: none;
       }
       .dash-card,
@@ -7761,6 +7802,8 @@ body.onboarding-gate-open #hive-dashboard-root > [data-dashboard-section] {
 
 body.onboarding-gate-open #acmm-main-badge,
 body.onboarding-gate-open #oc-drawer-toggle,
+body.onboarding-gate-open #oc-theme-menu-wrap,
+body.onboarding-gate-open #oc-gh-menu-activity,
 body.onboarding-gate-open #oc-matrix-tab,
 body.onboarding-gate-open #oc-skin-btn,
 body.onboarding-gate-open [id="feedback-bug-btn"],
@@ -8769,6 +8812,16 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
   font-size: var(--fs-xs);
 }
 
+.skin-menu-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
 .skin-menu-footer {
   display: flex;
   gap: var(--sp-3);
@@ -9403,6 +9456,19 @@ html[data-ff="phone"] .hive-row-menu {
     document.documentElement.removeAttribute('data-skin-id');
     window.__hiveSkinBoot = null;
   }
+
+  // hiveSkinDropBootStyle removes ONLY the pre-paint sheet. The cached sheet
+  // is a first-paint stand-in, so once an authoritative sheet is on the
+  // document (the engine's link or the server-resolved style js/skins.js
+  // writes) the cached copy must go: left in place it keeps winning the
+  // cascade for selectors the new sheet does not repeat, e.g. a previous
+  // light-only skin's literal body background painting over a dark canvas.
+  // The data-skin-active/data-skin-id flags stay: the applied skin still
+  // owns them.
+  window.hiveSkinDropBootStyle = function () {
+    var old = document.getElementById(STYLE_ID);
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+  };
 
   try {
     var safe = false;
@@ -10266,7 +10332,13 @@ html[data-ff="phone"] .hive-row-menu {
       link.rel = 'stylesheet';
       link.onerror = hiveSkinFallback;
       // First moment the computed body background reflects the new look.
-      link.onload = window.hiveSkinSyncThemeColor;
+      // The pre-paint sheet has served its purpose once this one parses:
+      // leaving it would let an earlier skin's rules (a literal body
+      // background, a body.light-mode token block) outrank the new look.
+      link.onload = function(){
+        window.hiveSkinSyncThemeColor();
+        if (typeof window.hiveSkinDropBootStyle === 'function') window.hiveSkinDropBootStyle();
+      };
       var head = document.head || document.getElementsByTagName('head')[0];
       if (!head) return false;
       head.appendChild(link);
@@ -10875,17 +10947,34 @@ html[data-ff="phone"] .hive-row-menu {
     </div>
     <div class="oc-topbar-right">
       <button type="button" class="nav-chip nav-chip--icon nav-chip--action feedback-bug-btn" id="feedback-bug-btn" data-action="openFeedbackModal" data-arg0="submit" title="Report a bug or request a feature" aria-label="Report a bug or request a feature"><span class="nav-chip__icon" aria-hidden="true">🐛</span><span class="feedback-pill" id="feedback-unread-pill" hidden>0</span></button>
-      <button type="button" class="nav-chip nav-chip--icon nav-chip--action" id="oc-skin-btn" data-ux-tier="beginner" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Skins" aria-label="Skins">🎨</button>
-      <button class="nav-chip nav-chip--icon nav-chip--action layout-toggle" data-action="toggleLayout" title="Switch to Dark Mode" aria-label="Switch to Dark Mode">☾</button>
-      <button type="button" data-ux-tier="beginner" class="nav-chip nav-chip--action" id="oc-xp-tier" data-action="cycleExperienceTier" hidden title="Experience layer for this hive. Layers change what you see, never what you may do."><span class="nav-chip__label">View: Beginner</span></button>
-      <button type="button" data-ux-tier="beginner" class="nav-chip nav-chip--action" id="skin-coach-btn" data-action="openSkinCoach" title="Skin Coach: answer four questions and get a proposed look and layer. Nothing applies until you confirm."><span class="nav-chip__icon" aria-hidden="true">✨</span><span class="nav-chip__label">Coach</span></button>
-      <a class="nav-chip nav-chip--action" id="oc-matrix-tab" href="?kiosk=1&amp;view=reader" target="_blank" rel="noopener" title="Code activity — published pushed changes as readable paragraphs (opens in a new tab)" aria-label="Code activity" hidden><span class="nav-chip__label">Code activity</span></a>
+      <!-- Theme control: one segmented group, two independent buttons. The
+           glyph button (#oc-theme-btn) toggles light/dark on a single click
+           and never opens the menu; the adjacent chevron button
+           (#oc-theme-menu-btn, or ArrowDown) opens the dropdown. The menu
+           carries a single light/dark switch plus the View (experience),
+           Coach and Skins entries that used to be standalone nav chips, so
+           the bar stays uncluttered. -->
+      <div id="oc-theme-menu-wrap">
+        <button type="button" class="nav-chip nav-chip--icon nav-chip--action layout-toggle" id="oc-theme-btn" data-ux-tier="beginner" data-action="toggleLayout" title="Switch to Dark Mode" aria-label="Switch to Dark Mode"><span class="theme-menu-glyph" aria-hidden="true">☾</span></button>
+        <button type="button" class="nav-chip nav-chip--icon nav-chip--action theme-menu-open" id="oc-theme-menu-btn" data-ux-tier="beginner" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-theme-menu" title="Theme and view menu" aria-label="Theme and view menu"><span class="theme-menu-caret" aria-hidden="true">▾</span></button>
+        <div id="oc-theme-menu" class="avatar-menu theme-menu" role="menu" aria-label="Theme and view" hidden>
+          <div class="avatar-menu-label">Theme</div>
+          <button type="button" class="avatar-menu-item theme-mode-toggle" role="menuitemcheckbox" id="oc-theme-mode" data-ux-tier="beginner" data-action="hiveToggleThemeMode" aria-checked="true" title="Toggle light and dark mode">
+            <span id="oc-theme-mode-label">Light mode</span>
+            <span class="theme-mode-switch" aria-hidden="true"><span class="theme-mode-switch__knob"></span></span>
+          </button>
+          <div class="avatar-menu-divider"></div>
+          <div class="avatar-menu-label">View and look</div>
+          <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="oc-xp-tier" data-action="cycleExperienceTier" hidden title="Experience layer for this hive. Layers change what you see, never what you may do."><span class="nav-chip__label">View: Beginner</span></button>
+          <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="skin-coach-btn" data-action="openSkinCoach" title="Skin Coach: answer four questions and get a proposed look and layer. Nothing applies until you confirm."><span class="nav-chip__icon" aria-hidden="true">✨</span> Coach</button>
+          <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="oc-skin-btn" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Skins"><span class="nav-chip__icon" aria-hidden="true">🎨</span><span id="oc-skin-btn-label">Skins</span></button>
+        </div>
+      </div>
       <button type="button" class="nav-chip nav-chip--action" id="oc-settings-btn" data-action="openConfigDialog" data-arg0="governor" title="Settings — governor, agents, thresholds, and all hive settings" aria-label="Settings"><span class="nav-chip__icon" aria-hidden="true">⚙</span><span class="nav-chip__label">Settings</span><span class="settings-skills-warn" id="oc-settings-skills-warn" hidden></span></button>
       <span id="dashboard-custom-style-note" class="nav-chip nav-chip--status nav-chip--neutral dashboard-custom-style-note" style="display:none" role="status"></span>
       <!-- Agent Logs hidden (redundant with per-agent output) -->
       <button type="button" id="oc-navbar-upgrade" class="nav-chip nav-chip--status nav-chip--warn oc-navbar-upgrade" data-action="focusVersionBlock" title="Upgrade progress — jump to Version details" aria-label="Upgrade progress" hidden></button>
       <span class="nav-chip nav-chip--status oc-providers-chip" id="oc-providers" data-status="warn" role="status" title="AI providers: all usable" aria-label="AI providers: all usable" hidden></span>
-      <button type="button" data-ux-tier="beginner" class="nav-chip nav-chip--status gh-budget-chip" id="oc-gh-budget" data-action="openGhBudgetDiagnostics" data-status="neutral" aria-label="GitHub API budget" hidden><span class="nav-chip__icon" aria-hidden="true">⏳</span><span class="nav-chip__label"></span></button>
       <button type="button" class="nav-chip nav-chip--status subscription-gauge-chip" id="oc-subscription-gauge" data-action="openSubscriptionGaugeOverview" data-status="neutral" aria-label="Plan usage left" hidden><span class="subscription-gauge-chip__dial" aria-hidden="true"></span><span class="nav-chip__label"></span></button>
       <button type="button" class="nav-chip nav-chip--status nav-chip--attention oc-waiting-on-you" id="oc-waiting-on-you" data-action="showWaitingOnYou" data-count="0" title="Nothing is waiting on you" aria-label="0 waiting on you — show in the activity monitor" hidden><span class="nav-chip__dot" aria-hidden="true">●</span> <span class="nav-chip__label">Waiting on you · 0</span></button>
       <button type="button" class="nav-chip nav-chip--status nav-chip--ok oc-meeting-indicator" id="oc-meeting-indicator" data-action="calendarIndicatorClick" data-target="" aria-label="Not in a meeting" hidden><span class="nav-chip__label"></span></button>
@@ -10939,9 +11028,19 @@ html[data-ff="phone"] .hive-row-menu {
           <a href="/api/docs" target="_blank" class="avatar-menu-item">API Docs ↗</a>
           <button class="avatar-menu-item" type="button" data-action="openFeedbackModal" data-arg0="submit">Feedback</button>
           <button class="avatar-menu-item" type="button" id="oc-gh-menu-settings" data-action="openConfigDialog" data-arg0="governor">Settings</button>
+          <!-- Activity shortcuts that used to be standalone nav chips: Code
+               activity (opens the reader tab) and the GitHub API budget
+               indicator. Both keep their ids and start hidden, driven by the
+               same status payloads as before. -->
+          <div id="oc-gh-menu-activity">
+            <div class="avatar-menu-divider"></div>
+            <div class="avatar-menu-label">Activity</div>
+            <a class="avatar-menu-item" role="menuitem" id="oc-matrix-tab" href="?kiosk=1&amp;view=reader" target="_blank" rel="noopener" title="Code activity — published pushed changes as readable paragraphs (opens in a new tab)" aria-label="Code activity" hidden><span class="nav-chip__label">Code activity</span></a>
+            <button type="button" data-ux-tier="beginner" class="avatar-menu-item gh-budget-chip" id="oc-gh-budget" role="menuitem" data-action="openGhBudgetDiagnostics" data-status="neutral" aria-label="GitHub API budget" hidden><span class="nav-chip__icon" aria-hidden="true">⏳</span><span class="gh-budget-label"></span></button>
+          </div>
           <div class="avatar-menu-divider"></div>
           <div id="oc-gh-menu-export-label" class="avatar-menu-label" hidden>Export</div>
-          <button type="button" id="oc-gh-menu-widget" class="avatar-menu-item" data-action="openWidgetExport" title="Export a ready Übersicht widget with this hive's URL, a read-only token and the current skin">⬇ Widget</button>
+          <button type="button" id="oc-gh-menu-widget" class="avatar-menu-item" data-action="openWidgetExport" title="Export a ready Übersicht widget with this hive's URL, a read-only token and the current skin">⬇ macOS widgets</button>
           <button type="button" id="oc-gh-menu-iphone-widget" class="avatar-menu-item" data-action="openIPhoneWidgetModal" title="Put this hive on your iPhone Home Screen">📱 iPhone widget</button>
           <button data-ux-tier="intermediate" type="button" id="oc-gh-menu-linux-widgets" class="avatar-menu-item" data-action="openLinuxWidgetsDialog" title="Install Hive widgets on KDE Plasma or GNOME">⬇ Linux widgets</button>
           <button type="button" id="oc-gh-menu-download" class="avatar-menu-item" data-action="hiveOpenTextEndpoint" data-arg0="/api/config/download" data-arg1="hive.yaml" data-arg-types="s,s" hidden>View hive.yaml</button>
@@ -11840,6 +11939,47 @@ html[data-ff="phone"] .hive-row-menu {
         detail: 'Your session has expired or you are not signed in to this hive. Sign in again and retry — the request was NOT applied.',
         sign_in: '/'
       });
+
+      /* ---- One session-expired event, not one error per fetch ----
+         The 401 synthesis above made the expired session READABLE, but each
+         of the dozens of fetches a dashboard load makes still surfaced its
+         own failure: the shell rendered, every panel stayed data-dead, and
+         nothing on the page said why. The first opaqueredirect now latches
+         `_sessionExpired` and emits ONE 'hive:session-expired' event on
+         window; js/session-expired.js listens for it, stops the polling
+         intervals and shows the single sign-in affordance.
+
+         Once the latch is set, further guarded /api calls are answered with
+         the same synthetic 401 WITHOUT touching the network, so the pollers
+         (registered intervals, chat's timeout chain, raw setIntervals) stop
+         generating failures the moment the expired session is known. The
+         login machinery is exempt: the device flow is how a self-hosted hive
+         signs back in, and /status is how the session funnel classifies the
+         failure, so a sign-in started from the expired state can complete. */
+      let _sessionExpired = false;
+      const SESSION_EXPIRED_EVENT = 'hive:session-expired';
+      const SESSION_RECOVERY_PATH_PREFIX = '/api/gh-user-auth/';
+      function _sessionExpiredResponse() {
+        return new Response(SESSION_EXPIRED_BODY, {
+          status: 401,
+          statusText: 'Unauthorized',
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      function _markSessionExpired() {
+        if (_sessionExpired) return;
+        _sessionExpired = true;
+        try { window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT)); } catch (e) {}
+      }
+      function _isSessionRecoveryRequest(url) {
+        let href = '';
+        if (typeof url === 'string') href = url;
+        else if (url && typeof url.href === 'string') href = url.href;
+        else if (url && typeof url.url === 'string') href = url.url;
+        let u;
+        try { u = new URL(href, window.location.href); } catch (e) { return false; }
+        return u.pathname.indexOf(SESSION_RECOVERY_PATH_PREFIX) === 0;
+      }
       function _isGuardedApiRequest(url) {
         let href = '';
         if (typeof url === 'string') href = url;
@@ -11856,13 +11996,13 @@ html[data-ff="phone"] .hive-row-menu {
       }
       async function _fetchWithSessionGuard(url, opts) {
         if (!_isGuardedApiRequest(url)) return _origFetch(url, opts);
+        // Known-expired session: answer locally instead of re-asking the
+        // gate. Recovery requests (login machinery) stay on the network.
+        if (_sessionExpired && !_isSessionRecoveryRequest(url)) return _sessionExpiredResponse();
         const res = await _origFetch(url, Object.assign({}, opts || {}, { redirect: 'manual' }));
         if (res.type !== 'opaqueredirect') return res;
-        return new Response(SESSION_EXPIRED_BODY, {
-          status: 401,
-          statusText: 'Unauthorized',
-          headers: { 'Content-Type': 'application/json' }
-        });
+        _markSessionExpired();
+        return _sessionExpiredResponse();
       }
 
       function _attachAuthHeader(opts) {
@@ -11917,7 +12057,13 @@ html[data-ff="phone"] .hive-row-menu {
         // there a 401/403 is a real session/authorization denial), and the
         // retry carries the entered token. A stored-but-stale token is dropped
         // and re-prompted exactly as before.
-        if ((isMutation || isGuarded) && !opts.__hiveAuthRetried &&
+        //
+        // A latched session expiry is NEITHER of those: the gate turned the
+        // request into the synthetic session_expired 401, and no dashboard
+        // token can fix that. Taking this branch anyway would drop a stored
+        // token that is still perfectly valid and prompt for a new one, so
+        // skip it while _sessionExpired is set.
+        if ((isMutation || isGuarded) && !_sessionExpired && !opts.__hiveAuthRetried &&
             (res.status === 401 || res.status === 403)) {
           if (_authToken) {
             try { localStorage.removeItem('hive-token'); } catch {}
@@ -11981,6 +12127,131 @@ html[data-ff="phone"] .hive-row-menu {
     })();
 
 
+    // The dashboard's single session-expired state.
+    //
+    // core.js already turns the auth gate's 302 into a readable synthetic 401
+    // per call (#7433), but with an expired session every one of the dozens
+    // of fetches a dashboard load makes still failed on its own: the shell
+    // rendered, every panel stayed data-dead, and nothing visible said why.
+    // core.js now latches the FIRST opaqueredirect, emits one
+    // 'hive:session-expired' event and answers further guarded /api calls
+    // locally. This module is that event's single listener:
+    //
+    //   - it stops the dashboard's polling interval registry, so pollers that
+    //     go through dashboardSetInterval stop ticking at all (the ones that
+    //     manage their own timers are gated at the fetch layer instead);
+    //   - it shows ONE persistent sign-in affordance, in the toast container
+    //     so it looks like every other dashboard notice.
+    //
+    // Sign-in is a full-page navigation to the current URL, never an XHR:
+    // fetch cannot follow the gate's cross-origin 302 to the login host, a
+    // navigation can, and both recovery paths carry the current page as the
+    // return target - the hosted gate as its redirect parameter, the spoke's
+    // own sign-in page as its post-login return path (data-next, #21120).
+    // The hop is rate-limited here (sessionStorage) and counted server-side
+    // (sso_hop / maxSSOHops in api_auth.go), so a failed hop cannot loop.
+    (function () {
+      const SESSION_EXPIRED_EVENT = 'hive:session-expired';
+      const BANNER_ID = 'hive-session-expired-banner';
+      const SIGN_IN_BUTTON_ID = 'hive-session-expired-sign-in';
+      const HOP_ATTEMPT_STORAGE_KEY = 'hive.session.hop.at';
+      // A failed hop can bounce the browser straight back onto this page;
+      // one attempt per window is enough. The affordance stays clickable
+      // afterwards, and the SSO handoff's own hop counter is the backstop.
+      const HOP_RATE_LIMIT_MS = 15000;
+      const SESSION_EXPIRED_MESSAGE = 'Your session expired - sign in again';
+
+      // stopDashboardPollers clears the shared interval registry
+      // (window.__dashboardIntervals, js/history-sparklines.js): every
+      // dashboardSetInterval poller stops ticking and is removed so a later
+      // re-registration after sign-in starts from a clean slate.
+      function stopDashboardPollers() {
+        const intervals = window.__dashboardIntervals;
+        if (!intervals) return 0;
+        const keys = Object.keys(intervals);
+        keys.forEach(function (key) {
+          const entry = intervals[key];
+          delete intervals[key];
+          if (entry && entry.timer) clearInterval(entry.timer);
+        });
+        return keys.length;
+      }
+
+      // hopAllowed records and rate-limits sign-in navigations. The timestamp
+      // lives in sessionStorage so a bounce-back within the window (a failed
+      // SSO handoff that returns to the dashboard) cannot immediately hop
+      // again; the affordance remains for a deliberate retry after it.
+      function hopAllowed() {
+        let last = 0;
+        try { last = Number(localStorage.getItem(HOP_ATTEMPT_STORAGE_KEY) || 0) || 0; } catch (e) {}
+        const now = Date.now();
+        if (now - last < HOP_RATE_LIMIT_MS) return false;
+        try { localStorage.setItem(HOP_ATTEMPT_STORAGE_KEY, String(now)); } catch (e) {}
+        return true;
+      }
+
+      // Full navigation, not fetch: the browser follows the gate's 302 to the
+      // login host with the current page as the redirect target, or the spoke
+      // answers with its own sign-in page carrying the current path back.
+      function signIn() {
+        if (!hopAllowed()) return false;
+        if (typeof window.location.reload === 'function') window.location.reload();
+        else window.location.href = window.location.href;
+        return true;
+      }
+
+      // One banner for the whole page. It deliberately does NOT go through
+      // showToast: no dismissal path (the x button, a rewrite, the progress
+      // timer) may remove the page's only sign-in affordance while the
+      // session is expired.
+      function showSignInAffordance() {
+        if (document.getElementById(BANNER_ID)) return;
+        let container = document.getElementById('toast-container');
+        if (!container) container = document.body;
+        if (!container) return;
+        const el = document.createElement('div');
+        el.id = BANNER_ID;
+        el.className = 'toast error';
+        el.setAttribute('role', 'alert');
+        el.textContent = SESSION_EXPIRED_MESSAGE;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = SIGN_IN_BUTTON_ID;
+        btn.className = 'nav-chip nav-chip--action toast-action';
+        btn.textContent = 'Sign in';
+        btn.addEventListener('click', function (ev) { ev.stopPropagation(); signIn(); });
+        el.appendChild(btn);
+        container.appendChild(el);
+      }
+
+      function onSessionExpired() {
+        stopDashboardPollers();
+        showSignInAffordance();
+      }
+
+      window.addEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);
+      // Surface for tests and for other modules (the session funnel in
+      // js/tooltips-dialogs.js) to ask or re-run the state transition.
+      window.hiveSessionExpired = {
+        event: SESSION_EXPIRED_EVENT,
+        signIn: signIn,
+        refresh: onSessionExpired
+      };
+    })();
+    // ── Shared ACMM evaluation state ─────────────────────────────────────
+    // These mutable bindings are read by js/sections.js (collapsed advisory
+    // summaries) as well as by js/acmm.js and js/plan-agent-controls.js. They
+    // live here, in a module that loads before every reader, rather than at
+    // the tail of js/plan-agent-controls.js: all sources are concatenated
+    // into one classic script, so a `let`/`const` declared after an earlier
+    // file that reads it is in its temporal dead zone while that file runs.
+    let _acmmEvalData = null;
+    let _acmmSelectedRepo = null; // null = aggregate view
+    const _acmmOpenedIssues = {}; // key: "repo:criterionId" → {number, url, identifier, tracker}
+    // Where "Open Issue" files: null = the server's configured default
+    // (governor.acmm.issue_tracker), else 'github' | 'linear' chosen in the
+    // level dialog's selector. Only offered when the work source is Linear.
+    let _acmmTracker = null;
     // ── hiveChart: the dashboard's chart kinds (RFC #22969 S-12) ──
     // One renderer for the twelve chart kinds a skin may switch a widget to
     // (plus table, the data-table-only view the skin menu offers):
@@ -15446,11 +15717,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const lbl = LAYOUT_LABELS[mode] || LAYOUT_LABELS.dark;
       const ttl = LAYOUT_TITLES[mode] || LAYOUT_TITLES.dark;
       document.querySelectorAll('.layout-toggle').forEach(btn => {
-        btn.textContent = lbl;
+        // The top-bar trigger splits its face into a glyph plus a menu caret;
+        // update only the glyph so the caret survives. Other toggles are
+        // text-only.
+        const glyph = btn.querySelector('.theme-menu-glyph');
+        if (glyph) glyph.textContent = lbl;
+        else btn.textContent = lbl;
         btn.title = ttl;
         btn.setAttribute('aria-label', ttl);
         btn.classList.toggle('active', mode !== 'dark');
       });
+      // Keep the menu's single light/dark switch in step with every entry
+      // point: the glyph button, the switch itself, an explicit choice, or a
+      // boot-time apply. State lives here so the two controls cannot drift.
+      hiveSyncThemeModeSwitch(mode);
       const sidebar = document.getElementById('oc-sidebar');
       if (sidebar) sidebar.style.display = 'flex';
       const h1 = document.querySelector('body > h1');
@@ -15468,6 +15748,126 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         hiveSkinCoachRecordDensityChange();
       }
     }
+    // ── Theme dropdown (light/dark switch + View, Coach, Skins) ──
+    // The glyph button toggles light/dark on its own and never opens this menu;
+    // the adjacent chevron button (or ArrowDown on it) opens the menu. The menu
+    // holds a single light/dark switch plus the View (experience), Coach and
+    // Skins entries that used to be standalone nav chips.
+    function hiveThemeMenuItems() {
+      const menu = document.getElementById('oc-theme-menu');
+      if (!menu) return [];
+      // The light/dark row is a menuitemcheckbox so it can carry aria-checked;
+      // include it in roving focus alongside the plain menuitems.
+      return Array.from(menu.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')).filter(el => !el.hidden);
+    }
+    // The chevron button owns the menu popup affordances; the glyph button is
+    // a plain action toggle and must not advertise a popup.
+    function hiveSyncThemeMenuTrigger() {
+      const menu = document.getElementById('oc-theme-menu');
+      const btn = document.getElementById('oc-theme-menu-btn');
+      if (menu && btn) btn.setAttribute('aria-expanded', menu.hidden ? 'false' : 'true');
+    }
+    // Reflect the current mode in the menu's single switch: checked means
+    // light mode is on, and the label names the mode now in effect.
+    function hiveSyncThemeModeSwitch(mode) {
+      const row = document.getElementById('oc-theme-mode');
+      const label = document.getElementById('oc-theme-mode-label');
+      const light = mode === 'light';
+      if (row) row.setAttribute('aria-checked', light ? 'true' : 'false');
+      if (label) label.textContent = light ? 'Light mode' : 'Dark mode';
+    }
+    function openThemeMenu(focusWhich) {
+      const menu = document.getElementById('oc-theme-menu');
+      if (!menu) return;
+      menu.hidden = false;
+      hiveSyncThemeMenuTrigger();
+      hiveSyncThemeModeSwitch(getLayout());
+      const items = hiveThemeMenuItems();
+      if (focusWhich && items.length) (focusWhich === 'last' ? items[items.length - 1] : items[0]).focus();
+    }
+    function closeThemeMenu(returnFocus) {
+      const menu = document.getElementById('oc-theme-menu');
+      if (!menu || menu.hidden) return;
+      menu.hidden = true;
+      hiveSyncThemeMenuTrigger();
+      if (returnFocus) {
+        const btn = document.getElementById('oc-theme-menu-btn');
+        if (btn) btn.focus();
+      }
+    }
+    function toggleThemeMenu() {
+      const menu = document.getElementById('oc-theme-menu');
+      if (!menu) return;
+      if (menu.hidden) openThemeMenu(null); else closeThemeMenu(false);
+    }
+    // Explicit theme choice from the dropdown. Same persisted mode and side
+    // effects as the one-click toggle, so the two entry points cannot drift.
+    // keepMenuOpen is set by the switch row so the user sees the state change
+    // without the menu vanishing under the pointer.
+    function hiveChooseLayout(mode, keepMenuOpen) {
+      if (mode !== 'light' && mode !== 'dark') return;
+      setLayout(mode);
+      applyLayout(mode);
+      if (!keepMenuOpen) closeThemeMenu(false);
+      if (!(window.hiveDisplayMode && window.hiveDisplayMode()) && typeof hiveSkinCoachRecordDensityChange === 'function') {
+        hiveSkinCoachRecordDensityChange();
+      }
+    }
+    // The menu's single light/dark switch. It flips to the other mode through
+    // the same persisted path as an explicit choice, but keeps the menu open so
+    // the on/off state and label update in view.
+    function hiveToggleThemeMode() {
+      hiveChooseLayout(getLayout() === 'light' ? 'dark' : 'light', true);
+    }
+    (function installThemeMenu() {
+      // Capture phase so the chevron can open the menu without also firing the
+      // glyph's delegated toggleLayout action on the same click.
+      document.addEventListener('click', function(e) {
+        const wrap = document.getElementById('oc-theme-menu-wrap');
+        const menu = document.getElementById('oc-theme-menu');
+        if (!wrap || !menu) return;
+        // The chevron opens or closes the menu whether it is currently open or
+        // shut; it never falls through to a theme toggle.
+        if (e.target.closest && e.target.closest('#oc-theme-menu-btn')) {
+          e.preventDefault();
+          e.stopPropagation();
+          toggleThemeMenu();
+          return;
+        }
+        if (menu.hidden) return;
+        if (!wrap.contains(e.target)) { closeThemeMenu(false); return; }
+        // A click on the glyph button toggles the theme; close the menu so its
+        // state does not outlive the action.
+        if (e.target.closest && e.target.closest('#oc-theme-btn')) { closeThemeMenu(false); return; }
+        // Choosing a one-shot menu item runs its action and closes the menu.
+        // The light/dark switch (menuitemcheckbox) stays open on purpose.
+        if (e.target.closest && e.target.closest('#oc-theme-menu [role="menuitem"]')) closeThemeMenu(false);
+      }, true);
+      document.addEventListener('keydown', function(e) {
+        const menu = document.getElementById('oc-theme-menu');
+        const btn = document.getElementById('oc-theme-menu-btn');
+        if (!menu || !btn) return;
+        if (e.target === btn && menu.hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+          e.preventDefault();
+          openThemeMenu(e.key === 'ArrowUp' ? 'last' : 'first');
+          return;
+        }
+        if (menu.hidden || (!menu.contains(document.activeElement) && document.activeElement !== btn)) return;
+        if (e.key === 'Escape') { e.preventDefault(); closeThemeMenu(true); return; }
+        if (e.key === 'Tab') { closeThemeMenu(false); return; }
+        const items = hiveThemeMenuItems();
+        if (!items.length) return;
+        const idx = items.indexOf(document.activeElement);
+        let next = -1;
+        if (e.key === 'ArrowDown') next = (idx + 1) % items.length;
+        else if (e.key === 'ArrowUp') next = idx <= 0 ? items.length - 1 : idx - 1;
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = items.length - 1;
+        if (next < 0) return;
+        e.preventDefault();
+        items[next].focus();
+      });
+    })();
     // Body scroll-lock while ANY modal overlay is open — otherwise wheel
     // scrolling leaks through the backdrop to the dashboard behind it. A
     // single observer covers every overlay (config, acmm, welcome, gh-auth,
@@ -15550,6 +15950,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
   var TRYON_BAR_ID = 'skin-tryon-bar';
   var TRYON_SAFE_MODE = 'off';
   var RESIZE_DEBOUNCE_MS = 300;
+  // The session funnel (js/tooltips-dialogs.js) names the recovery for an
+  // expired session; these are the codes the /api auth gate and the dashboard
+  // fetch guard use for "you are signed out", never a skin validation error.
+  var SESSION_EXPIRED_MESSAGE = 'Your session expired - sign in again';
+  var SESSION_ERROR_CODES = { session_expired: true, unauthorized: true };
 
   var state = {
     loaded: false,
@@ -15559,8 +15964,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     originalOrder: null,
     collapsedBefore: null,
     resizeTimer: null,
-    error: ''
+    error: '',
+    sessionExpired: false
   };
+
+  // Sections the viewer asked for by clicking their sidebar entry, even though
+  // the current skin hides them (basic-view and the other only-view skins
+  // deliberately hide maintainer machinery). A click is an explicit request for
+  // that destination, so the section stays visible for the session and every
+  // later applySkinLayout keeps it visible. Nothing is persisted: a reload goes
+  // back to the skin's intended default. Without this, ocNavigate scrolled to a
+  // display:none card and the click looked like it did nothing.
+  var revealedSections = Object.create(null);
 
   function safeMode() {
     try { return new URL(window.location.href).searchParams.get('skin') === 'off'; } catch (e) { return false; }
@@ -15675,11 +16090,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // even if a hand-edited document slipped past validation.
     var neverHide = { 'overview-section': true, 'dash-notices': true, 'system-alerts-banner': true, 'gh-auth-banner': true, 'gh-app-install-banner': true, 'writeback-banners': true, 'repos-needs-human': true, 'spoke-upgrade-btn': true, 'oc-navbar-upgrade': true, 'oc-help-menu': true };
     hide.forEach(function (id) {
-      if (byId[id] && !neverHide[id]) byId[id].classList.add('hive-skin-hidden');
+      if (byId[id] && !neverHide[id] && !revealedSections[id]) byId[id].classList.add('hive-skin-hidden');
     });
     if (only) {
       rest.forEach(function (s) {
-        if (!neverHide[s.id]) s.classList.add('hive-skin-hidden');
+        if (!neverHide[s.id] && !revealedSections[s.id]) s.classList.add('hive-skin-hidden');
       });
     }
     if (typeof toggleSection === 'function') {
@@ -15704,8 +16119,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       widgets: layout.widgets && typeof layout.widgets === 'object' ? layout.widgets : {}
     };
     collapse.forEach(function (id) { if (!neverHide[id]) snap.collapsed[id] = true; });
-    hide.forEach(function (id) { if (!neverHide[id]) snap.hidden[id] = true; });
-    if (only) rest.forEach(function (s) { if (!neverHide[s.id]) snap.hidden[s.id] = true; });
+    hide.forEach(function (id) { if (!neverHide[id] && !revealedSections[id]) snap.hidden[id] = true; });
+    if (only) rest.forEach(function (s) { if (!neverHide[s.id] && !revealedSections[s.id]) snap.hidden[s.id] = true; });
     if (typeof dashboardApplySpansRegions === 'function') dashboardApplySpansRegions(snap);
     if (typeof hiveSkinWidgetPrefs === 'function') hiveSkinWidgetPrefs(snap.widgets || {});
     if (typeof dashboardMarkAppliedLayout === 'function') {
@@ -15719,11 +16134,55 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     return effective.layouts[device] || effective.layouts.desktop || effective.layouts.base || null;
   }
 
+  // The Skins row in the theme menu shows what is applied without opening the
+  // picker. A selection id names a specific look; an empty id means the viewer
+  // follows the hive default. Names come from the same catalogue the picker
+  // lists; an id the list omits (a look that vanished) falls back to the id.
+  function skinRowLabel(payload) {
+    var selection = (payload && payload.selection) || {};
+    if (!selection.id) return 'Skins: follow';
+    var skins = (payload && payload.skins) || [];
+    for (var i = 0; i < skins.length; i++) {
+      if (skins[i] && skins[i].id === selection.id) return 'Skins — ' + (skins[i].name || skins[i].id);
+    }
+    return 'Skins — ' + selection.id;
+  }
+
+  function updateThemeSkinRow(payload) {
+    var label = document.getElementById('oc-skin-btn-label');
+    if (label) label.textContent = skinRowLabel(payload);
+  }
+
+  // skinSectionHidden reports whether the current skin is hiding a section
+  // right now (the class applySkinLayout sets for an only-view or hide list).
+  function skinSectionHidden(id) {
+    var el = document.getElementById(id);
+    return !!(el && el.classList && el.classList.contains('hive-skin-hidden'));
+  }
+
+  // revealSection honours an explicit click on a destination the skin hides.
+  // It records the id for the rest of the session so a later applySkinLayout
+  // (a skin refresh, a device change, the level-up repaint) does not hide the
+  // section again, and clears the class immediately. Returns true only when it
+  // actually un-hid something, so the caller can explain what happened.
+  function revealSection(id) {
+    var el = document.getElementById(id);
+    if (!el || !el.classList || !el.classList.contains('hive-skin-hidden')) return false;
+    revealedSections[id] = true;
+    el.classList.remove('hive-skin-hidden');
+    return true;
+  }
+
   // ── Applying a server payload ─────────────────────────────────────────
   function applyPayload(payload) {
     state.payload = payload || null;
+    // Keep the theme menu's Skins row naming the current look. It reads the
+    // same /api/skins payload as the picker: an empty selection id means the
+    // viewer follows the hive default (the server clears it on fallback).
+    updateThemeSkinRow(payload);
     state.loaded = true;
     state.error = '';
+    state.sessionExpired = false;
     if (state.tryOn) {
       // A ?skin= try-on owns this tab's look: the engine applied it before
       // first paint, and this payload describes the STORED look. Touching the
@@ -15739,6 +16198,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     if (safeMode()) effective = {};
     state.device = (payload && payload.device) || deviceClass();
     document.documentElement.setAttribute('data-skin-device', state.device);
+    // The pre-paint sheet js/skin-boot.js wrote is a stand-in for this one.
+    // Drop it in the same synchronous step that applies the authoritative
+    // sheet: a stale copy keeps winning the cascade wherever the new sheet
+    // has no equally specific rule, which is how a previous light-only skin's
+    // body background survived a switch and painted the page canvas light in
+    // dark mode.
+    if (window.hiveSkinDropBootStyle) window.hiveSkinDropBootStyle();
     if (effective.css) {
       styleEl().textContent = effective.css;
       document.documentElement.setAttribute('data-skin-active', 'on');
@@ -15758,10 +16224,64 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     document.dispatchEvent(new CustomEvent('hive-skin-applied', { detail: payload }));
   }
 
+  // ── Session-aware failures ────────────────────────────────────────────
+  // An expired hub session used to reach these two requests as a fetch
+  // REJECTION: the forward-auth gate answers a 302 to the apex login host,
+  // the browser cannot follow it cross-origin for an XHR, and the rejection
+  // text is the browser's own ("Load failed" on Safari, "Failed to fetch" on
+  // Chrome). choose() had no catch, so the menu echoed that raw text and said
+  // nothing about signing in. The same is true of a request aborted mid-flight
+  // (network drop, page transition). Route every failure through the
+  // dashboard's shared session funnel instead, which probes once and shows a
+  // single "Sign in" toast on expiry; a genuine 4xx/5xx still reports the
+  // server's own error text.
+  function isFetchRejection(err) {
+    return err instanceof TypeError || (!!err && err.name === 'TypeError');
+  }
+
+  function isSessionExpiredResponse(res, data) {
+    return (res.status === 401 || res.status === 403) &&
+      !!data && SESSION_ERROR_CODES[data.error] === true;
+  }
+
+  function isSessionExpiredError(err) {
+    return !!err && (err.status === 401 || err.status === 403) &&
+      SESSION_ERROR_CODES[err.code] === true;
+  }
+
+  // reportSkinFailure resolves true when the failure was an expired session
+  // (the funnel has already shown its Sign in toast). Falls back to the
+  // funnel's own affordance, then to a single plain toast, so a stripped
+  // build still never echoes the browser's rejection text.
+  async function reportSkinFailure(context, err) {
+    if (typeof reportFetchFailure === 'function') {
+      return reportFetchFailure(context, err);
+    }
+    if (typeof showSessionExpiredToast === 'function') {
+      showSessionExpiredToast('reload');
+      return true;
+    }
+    toast(context + ' - could not reach this hive', 'error');
+    return false;
+  }
+
+  // An error whose failure was already reported through the funnel: the
+  // callers' catch blocks must not toast it a second time.
+  function reportedError(message) {
+    var err = new Error(message);
+    err.reported = true;
+    return err;
+  }
+
   async function fetchSkins(device) {
     var res = await fetch('/api/skins?device=' + encodeURIComponent(device || deviceClass()), { headers: { 'Accept': 'application/json' } });
     var data = await res.json().catch(function () { return null; });
-    if (!res.ok || !data) throw new Error((data && data.error) || 'could not load skins');
+    if (!res.ok || !data) {
+      var err = new Error((data && data.error) || 'could not load skins');
+      err.status = res.status;
+      err.code = data && data.error;
+      throw err;
+    }
     return data;
   }
 
@@ -15770,19 +16290,49 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       applyPayload(await fetchSkins(state.device || deviceClass()));
     } catch (e) {
       state.error = e.message || String(e);
+      state.sessionExpired = isSessionExpiredError(e);
+      if (!state.sessionExpired && isFetchRejection(e) && typeof probeSession === 'function') {
+        // A rejection is not proof of expiry; the shared probe classifies it
+        // (hosted: the gate bounce; elsewhere: an unreachable hive).
+        try {
+          var session = await probeSession();
+          state.sessionExpired = session && session.state === 'expired';
+        } catch (probeErr) {}
+      }
+      if (state.sessionExpired) state.error = SESSION_EXPIRED_MESSAGE;
+      else if (isFetchRejection(e)) state.error = 'Could not load skins - could not reach this hive';
       renderMenu();
     }
   }
 
   async function choose(skinID, scope) {
     var device = deviceClass();
-    var res = await fetch('/api/skins/selection', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-      body: JSON.stringify({ skin_id: skinID || '', scope: scope || 'person', device: device })
-    });
+    var res;
+    try {
+      res = await fetch('/api/skins/selection', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({ skin_id: skinID || '', scope: scope || 'person', device: device })
+      });
+    } catch (e) {
+      var expired = await reportSkinFailure('Could not change the skin', e);
+      state.sessionExpired = !!expired;
+      // A fixed phrase: never repeat the browser's own rejection text
+      // ("Load failed" / "Failed to fetch") to the user.
+      throw reportedError(expired
+        ? SESSION_EXPIRED_MESSAGE
+        : 'Could not change the skin - could not reach this hive');
+    }
     var data = await res.json().catch(function () { return null; });
-    if (!res.ok) throw new Error((data && data.error) || 'could not change the skin');
+    if (!res.ok) {
+      if (isSessionExpiredResponse(res, data)) {
+        await reportSkinFailure('Could not change the skin', new Error('HTTP ' + res.status));
+        state.sessionExpired = true;
+        throw reportedError(SESSION_EXPIRED_MESSAGE);
+      }
+      // A real answer from the server: keep its own error text.
+      throw new Error((data && data.error) || 'could not change the skin');
+    }
     await refresh();
     toast(skinID ? 'Skin applied' : 'Default look restored', 'success');
     return data;
@@ -15922,7 +16472,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       endTryOn();
       if (state.payload) applyPayload(state.payload);
     } catch (e) {
-      toast(e.message || String(e), 'error');
+      if (!e || !e.reported) toast(e.message || String(e), 'error');
     }
   }
 
@@ -15988,7 +16538,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     skins.forEach(function (s) {
       rows.push('<button type="button" class="skin-menu-row' + (s.id === selected ? ' is-selected' : '') + '" role="menuitem" data-ux-tier="beginner" data-action="hiveSkinChoose" data-skin-id="' + skinEsc(s.id) + '">' + swatchHTML(s.swatches) + '<span class="skin-menu-name">' + skinEsc(s.name || s.id) + '</span><span class="skin-menu-meta">' + skinEsc(s.version || '') + '</span></button>');
     });
-    if (!skins.length) {
+    if (state.sessionExpired) {
+      // The catalogue could not be read because the session is gone: offer the
+      // recovery instead of a raw rejection string or a misleading "no skins".
+      rows.push('<div class="skin-menu-error">' + skinEsc(SESSION_EXPIRED_MESSAGE)
+        + '<button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-action="hiveSkinSignIn">Sign in</button></div>');
+    } else if (state.error) {
+      rows.push('<div class="skin-menu-error">' + skinEsc(state.error) + '</div>');
+    } else if (!skins.length) {
       rows.push('<div class="skin-menu-empty">No skins saved yet. Make one in Settings, Skins, Skin Studio.</div>');
     }
     rows.push('<div class="skin-menu-footer"><button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-action="hiveSkinOpenStudio">Skin Studio</button></div>');
@@ -16027,8 +16584,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     try {
       await choose((target && target.getAttribute ? target.getAttribute('data-skin-id') : '') || '', 'person');
     } catch (e) {
-      toast(e.message, 'error');
+      // A session failure was already reported through the funnel (with the
+      // Sign in action); only genuine server errors are toasted here.
+      if (!e || !e.reported) toast(e.message, 'error');
     }
+  }
+
+  // The recovery for the menu's sign-in row: re-enter the hosted login
+  // redirect (a full navigation the browser CAN follow cross-origin) or the
+  // self-hosted device flow through the shared funnel's signInAgain.
+  function skinSignIn() {
+    closeMenu();
+    if (typeof signInAgain === 'function') { signInAgain(); return; }
+    window.location.reload();
   }
 
   function openStudio() {
@@ -16099,7 +16667,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
   window.hiveSkinRefresh = refresh;
   window.hiveSkinRenderMenu = renderMenu;
   window.hiveSkinApplyLayout = applySkinLayout;
+  window.hiveSkinSectionHidden = skinSectionHidden;
+  window.hiveSkinRevealSection = revealSection;
   window.hiveSkinEsc = skinEsc;
+  window.hiveSkinRowLabel = skinRowLabel;
   window.hiveSkinPaintSwatches = paintSwatches;
   window.hiveSkinTryOnParamFor = tryOnParamFor;
   window.hiveSkinTryOnRefFor = tryOnRefFor;
@@ -16109,6 +16680,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
   // Data-action handlers (dispatched through window[action] by core.js).
   window.toggleSkinMenu = toggleMenu;
   window.hiveSkinChoose = chooseFromMenu;
+  window.hiveSkinSignIn = skinSignIn;
   window.hiveSkinOpenStudio = openStudio;
   window.hiveSkinTryOnCopy = tryOnCopy;
   window.hiveSkinTryOnApply = tryOnApply;
@@ -16116,8 +16688,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
   window.hiveSkinGalleryPreview = galleryPreview;
   window.hiveSkinGalleryPreviewClear = galleryPreviewClear;
 
+  // The dashboard main script is served with `defer` (webstatic
+  // ExternalizeDashboardScript), so readyState is 'interactive' while it
+  // evaluates, not 'loading'. Calling init() inline here would run the
+  // dashboard pipeline before later files in the same concatenated script have
+  // evaluated their top-level declarations (nav-group order, modal-scroll
+  // epsilon, ACMM state), producing a "Cannot access … before initialization"
+  // TDZ boot failure. A microtask runs after the whole script has evaluated,
+  // matching the DOMContentLoaded branch, and still before first paint.
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
-  else init();
+  else queueMicrotask(init);
 })();
 // Skin Studio (RFC #22969, issues #22993 and #23001-#23003).
 //
@@ -17283,11 +17863,36 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       return affected;
     }
+    function ocExplainRevealedSection(section, bySkin) {
+      const navText = document.querySelector(`.oc-nav-item[data-section="${section}"] .oc-nav-text`);
+      const label = (navText && navText.textContent.trim()) || section;
+      let source = '';
+      if (bySkin) {
+        const eff = (window.hiveSkinState && window.hiveSkinState.payload && window.hiveSkinState.payload.effective) || {};
+        source = eff.name || eff.id || 'This skin';
+      } else {
+        source = 'Your current view';
+      }
+      if (typeof showToast !== 'function') return;
+      const opts = typeof openSkinCoach === 'function'
+        ? { actionLabel: 'Change skin', onAction: openSkinCoach }
+        : undefined;
+      showToast(`${source} hides ${label}. Showing it for this session.`, 'info', opts);
+    }
     function ocNavigate(section, skipScroll) {
       section = dashboardAliasSectionId(section);
       if (typeof hiveSkinCoachRecordSection === 'function') hiveSkinCoachRecordSection(section);
       if (dashboardFeatureSectionHidden(section)) return;
       if (dashboardSectionHidden(section)) dashboardSetSectionHidden(section,false);
+      // A skin (basic-view's only-view) or the experience layer may hide this
+      // destination. The sidebar entry is still shown, so a click is an explicit
+      // request: reveal the section for the session and say why it was hidden.
+      // Without this the click scrolled to a display:none card and looked broken.
+      const hiddenBySkin = typeof hiveSkinSectionHidden === 'function' && hiveSkinSectionHidden(section);
+      const hiddenByLayer = typeof hiveExperienceSectionHidden === 'function' && hiveExperienceSectionHidden(section);
+      if (hiddenBySkin && typeof hiveSkinRevealSection === 'function') hiveSkinRevealSection(section);
+      if (hiddenByLayer && typeof hiveExperienceRevealSection === 'function') hiveExperienceRevealSection(section);
+      if (hiddenBySkin || hiddenByLayer) ocExplainRevealedSection(section, hiddenBySkin);
       _ocSelectedAgent = null;
       history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#section-' + section) : '#section-' + section);
       ocStopPanePoll();
@@ -19855,7 +20460,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', initNavGroups);
       } else {
-        initNavGroups();
+        // The main script is deferred, so readyState is 'interactive' here.
+        // Defer to a microtask so every top-level declaration in the rest of
+        // the concatenated script is initialized before this runs (TDZ guard).
+        queueMicrotask(initNavGroups);
       }
     }
     // ── Sparkline helper ──
@@ -24699,10 +25307,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // "[author icon] #N title" for the PR in progress column of the title line.
     // tip, when given, replaces the default "title / Author" hover text.
-    function stageTrackerPRRef(number, url, authorKind, author, title, tip) {
+    // showTitle=false leaves the title off: a PR-only row draws it on the
+    // row's own full-width title line instead of inside this chip.
+    function stageTrackerPRRef(number, url, authorKind, author, title, tip, showTitle) {
       const ak = authorKind || 'hive';
       const who = ak + (author ? ' · @' + author : '');
-      return `<a class="ham-pr-ref" href="${esc(url || '#')}" target="_blank" rel="noopener" title="${esc(tip || ((title ? title + '\n' : '') + 'Author: ' + who))}">${typeof stageTrackerWithPersonCard === 'function' ? stageTrackerWithPersonCard(stageTrackerIcon(ak, 'ham-author-ico ham-author-' + esc(ak), who), author) : stageTrackerIcon(ak, 'ham-author-ico ham-author-' + esc(ak), who)}<span class="ham-pr-num">#${Number(number) || 0}</span>${title ? `<span class="ham-pr-title">${esc(title)}</span>` : ''}</a>`;
+      const titleSpan = showTitle !== false && title ? `<span class="ham-pr-title">${esc(title)}</span>` : '';
+      return `<a class="ham-pr-ref" href="${esc(url || '#')}" target="_blank" rel="noopener" title="${esc(tip || ((title ? title + '\n' : '') + 'Author: ' + who))}">${typeof stageTrackerWithPersonCard === 'function' ? stageTrackerWithPersonCard(stageTrackerIcon(ak, 'ham-author-ico ham-author-' + esc(ak), who), author) : stageTrackerIcon(ak, 'ham-author-ico ham-author-' + esc(ak), who)}<span class="ham-pr-num">#${Number(number) || 0}</span>${titleSpan}</a>`;
     }
 
     // Author kind of whoever must move on the item's current stage ('' = none).
@@ -26983,10 +27594,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // The since column is an empty spacer here (same width as the strip
     // row's, which carries the time on step): a wrapped title must not float
     // the age away from the chevrons it describes.
-    function stageTrackerHeadColsHtml(prRefs, leadHtml, chipsHtml, prTargetKey) {
+    function stageTrackerHeadColsHtml(prRefs, leadHtml, chipsHtml, prTargetKey, titleHtml) {
       const wide = !(prRefs && prRefs.length);
       const prStart = STAGE_TRACKER_PATH.indexOf(STAGE_TRACKER_PR_COLUMN) + 1;
-      return `<div class="ham-strip-row ham-head-cols" data-ham-pr-start="${prStart}"><ol class="ham-strip"><li class="ham-seg ham-head-lead${wide ? ' ham-head-wide' : ''}">${leadHtml || ''}</li><li class="ham-seg ham-head-pr${wide ? ' ham-head-tools' : ''}"${!wide && prTargetKey ? ` data-ham-target-key="${esc(prTargetKey)}"` : ''}>${wide ? '' : prRefs.join('')}<span class="ham-badges">${chipsHtml || ''}</span></li></ol><span class="ham-since"></span></div>`;
+      // The title gets its own full-width line under the chip row so a
+      // crowded metadata cluster cannot squeeze it, and it never breaks
+      // mid-word. Sub-rows pass no titleHtml and keep their inline PR title.
+      const titleLine = titleHtml ? `<div class="ham-row-title">${titleHtml}</div>` : '';
+      return `<div class="ham-strip-row ham-head-cols" data-ham-pr-start="${prStart}"><ol class="ham-strip"><li class="ham-seg ham-head-lead${wide ? ' ham-head-wide' : ''}">${leadHtml || ''}</li><li class="ham-seg ham-head-pr${wide ? ' ham-head-tools' : ''}"${!wide && prTargetKey ? ` data-ham-target-key="${esc(prTargetKey)}"` : ''}>${wide ? '' : prRefs.join('')}<span class="ham-badges">${chipsHtml || ''}</span></li></ol><span class="ham-since"></span>${titleLine}</div>`;
     }
 
     function stageTrackerSinceHtml(item, nowMs) {
@@ -27528,7 +28143,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const nowMs = Number(ctx.nowMs) || Date.now();
       const isIssue = item.kind === 'issue';
       const title = item.title || '';
-      let prRefs = [], shown = item, range = null, subs = '', subRows = null, prTargetKey = '', basePill = '';
+      // The item's own title is drawn on its own full-width line below the
+      // metadata chips (owner, hivecommons/hive#23972): in the chip row a
+      // crowded chip cluster squeezed it into a sliver, and break-anywhere
+      // rules split words mid-word ("reques/ts", "reposi/tory").
+      let titleLine = '', prRefs = [], shown = item, range = null, subs = '', subRows = null, prTargetKey = '', basePill = '';
       // Shared-PR group (stageTrackerSharedPRGroups in ctx.shared): the row
       // heads a group when secondaries are drawn right under it; it is a
       // child when it rides a PR drawn under a row of this list.
@@ -27605,16 +28224,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         leadHtml = `<div class="ham-head-main">
             ${stageTrackerIcon('issue', 'ham-kind-ico')}${chip}
             <a class="ham-ref" href="${esc(item.url || '#')}" target="_blank" rel="noopener" title="${esc(stageTrackerTooltip(shown, nowMs))}">#${Number(item.number) || 0}</a>
-            ${stageTrackerTitleHtml(title)}
             ${typeof stageTrackerCreditHtml === 'function' ? stageTrackerCreditHtml(item.credits) : ''}
             ${item.claim_reference ? `<span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : ''}
             ${typeof stageTrackerLinkedElsewhereHtml === 'function' ? stageTrackerLinkedElsewhereHtml(item) : ''}
             ${item.umbrella ? `<span class="ham-badge" title="${esc('Umbrella (' + String(item.umbrella) + '): the owner and the hive coordinate it; it is not offered to contributors and can still be closed')}">Umbrella · owner${item.children && item.children.total ? ' ' + Number(item.children.completed) + '/' + Number(item.children.total) : ''}</span>` : item.is_tracker ? `<span class="ham-badge">tracker${item.children && item.children.total ? ' ' + Number(item.children.completed) + '/' + Number(item.children.total) : ''}</span>` : ''}
             ${item.owner_only ? `<span class="ham-badge" title="${esc('Owner only (' + String(item.owner_only) + '): waits on a person; it is not offered to contributors')}">Owner only</span>` : ''}
           </div>`;
+        titleLine = stageTrackerTitleHtml(title);
       } else {
         const li = stageTrackerPRIssueSlot(item);
-        prRefs = [stageTrackerPRRef(item.number, item.url, item.author_kind || '', item.author, title, (title ? title + ' · ' : '') + stageTrackerTooltip(shown, nowMs)) + (item.lineage && typeof stageTrackerLineageChipHtml === 'function' ? ' ' + stageTrackerLineageChipHtml(item, nowMs) : '') + (typeof stageTrackerCreditHtml === 'function' && item.credits && item.credits.length ? ' ' + stageTrackerCreditHtml(item.credits) : '')];
+        // The PR's own title moves to the row's full-width title line; the
+        // PR cell keeps its identity (#N, author, lineage, credit) and the
+        // full text stays in the link's title= tooltip.
+        titleLine = title ? stageTrackerTitleHtml(title) : '';
+        prRefs = [stageTrackerPRRef(item.number, item.url, item.author_kind || '', item.author, title, (title ? title + ' · ' : '') + stageTrackerTooltip(shown, nowMs), false) + (item.lineage && typeof stageTrackerLineageChipHtml === 'function' ? ' ' + stageTrackerLineageChipHtml(item, nowMs) : '') + (typeof stageTrackerCreditHtml === 'function' && item.credits && item.credits.length ? ' ' + stageTrackerCreditHtml(item.credits) : '')];
         leadHtml = li.number
           ? `<div class="ham-head-main${li.closed ? ' ham-issue-closed' : ''}">
             ${stageTrackerIcon('issue', 'ham-kind-ico')}${chip}
@@ -27671,7 +28294,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<div class="ham-row${typeof stageTrackerCueClasses === 'function' ? stageTrackerCueClasses(shown, ctx) : ''}${trainClass}${prepClass}${sharedCls}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prs ? ` data-ham-prs="${esc(prs)}"` : ''}${sharedUnder ? ` data-ham-shared-under="${sharedUnder}"` : ''}${trainKey ? ` data-ham-train="${esc(trainKey)}"` : ''}>
         ${stageTrackerRowToolsHtml(item)}
         <div class="ham-row-head">
-          ${stageTrackerHeadColsHtml(prRefs, leadHtml, stageTrackerActedBadgeHtml(item, nowMs) + (typeof stageTrackerWorkflowGapHtml === 'function' ? stageTrackerWorkflowGapHtml(item, ctx.workflows) : '') + stageTrackerChipsHtml(shown, { gate: !!gate }) + (gate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(item, nowMs, subRows) : '')) + (!gate && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(shown) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(item, hamNotesCtx(item)) : ''), prTargetKey)}
+          ${stageTrackerHeadColsHtml(prRefs, leadHtml, stageTrackerActedBadgeHtml(item, nowMs) + (typeof stageTrackerWorkflowGapHtml === 'function' ? stageTrackerWorkflowGapHtml(item, ctx.workflows) : '') + stageTrackerChipsHtml(shown, { gate: !!gate }) + (gate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(item, nowMs, subRows) : '')) + (!gate && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(shown) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(item, hamNotesCtx(item)) : ''), prTargetKey, titleLine)}
         </div>
         <div class="ham-strip-row">
           ${typeof stageTrackerPreparationNodeHtml === 'function' ? stageTrackerPreparationNodeHtml(item, stages, ctx) : ''}
@@ -28969,6 +29592,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // hold, …) never qualify a row. A held row is paused, not waiting.
     function stageTrackerItemNeedsHuman(item) {
       if (!item || item.advisory) return false;
+      // An issue riding the stage of the PR that covers it waits on that PR,
+      // not on a person (Go stageTrackerIssueWaitingOnCoveringPR): the PR's
+      // own row is the human gate and the server counts the issue in
+      // waiting_on_pr, so the chip's count and this filter agree.
+      if (item.waiting_on_pr) return false;
       // The server names every wait on a person (a hive
       // gate, a decision, an approval) in needs_human_why; it outranks a
       // hold the hive itself placed.
@@ -29234,7 +29862,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const ms = Date.parse(n.created_at || '') || 0;
       const mine = !!(ctx && ctx.login) && login.toLowerCase() === String(ctx.login).toLowerCase();
       const canDelete = mine || !!(ctx && ctx.owner);
-      return `<li class="ham-note" data-ham-note-id="${esc(n.id || '')}"><div class="ham-note-meta"><img class="ham-note-avatar" src="https://github.com/${encodeURIComponent(login)}.png?size=${MAINTAINER_NOTES_AVATAR_PX}" alt="" loading="lazy" width="${MAINTAINER_NOTES_AVATAR_PX}" height="${MAINTAINER_NOTES_AVATAR_PX}"><span class="ham-note-author">@${esc(login)}</span><time class="cue-event-age ham-note-when" data-at="${ms}" datetime="${esc(n.created_at || '')}" title="${esc(n.created_at || '')}"></time>${canDelete ? `<button type="button" class="ham-note-del" data-action="hamNoteDelete" data-arg-types="e,t" data-stop="1" data-prevent="1" aria-label="${esc('Delete note by @' + login)}">Delete</button>` : ''}</div><div class="ham-note-text">${esc(n.text || '')}</div></li>`;
+      return `<li class="ham-note" data-ham-note-id="${esc(n.id || '')}"><div class="ham-note-meta"><img class="ham-note-avatar" src="${ghAvatarURL(login, MAINTAINER_NOTES_AVATAR_PX)}" alt="" loading="lazy" width="${MAINTAINER_NOTES_AVATAR_PX}" height="${MAINTAINER_NOTES_AVATAR_PX}"><span class="ham-note-author">@${esc(login)}</span><time class="cue-event-age ham-note-when" data-at="${ms}" datetime="${esc(n.created_at || '')}" title="${esc(n.created_at || '')}"></time>${canDelete ? `<button type="button" class="ham-note-del" data-action="hamNoteDelete" data-arg-types="e,t" data-stop="1" data-prevent="1" aria-label="${esc('Delete note by @' + login)}">Delete</button>` : ''}</div><div class="ham-note-text">${esc(n.text || '')}</div></li>`;
     }
     // Pure: the open expander — the notes, then the composer (a signed-in
     // user without write on the repo reads but cannot add). '' when the
@@ -31255,8 +31883,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // stage 015, or the needs-triage pill on a pre-claim stage (010 / 017 /
     // 045). A needs-triage left on a claimed or covered issue is reported
     // as stale_labels, not a modifier, so no action is offered for it
-    // (hivecommons/hive#14586). Never on a PR.
+    // (hivecommons/hive#14586). 018-open-for-discussion outranks triage in
+    // the stage engine's own rule, so a needs-triage label lingering there
+    // is not an ask. Never on a PR.
     const STAGE_TRACKER_TRIAGE_STAGE = 15;
+    const STAGE_TRACKER_OPEN_FOR_DISCUSSION_STAGE = 18;
     const STAGE_TRACKER_ACTIONABLE_STAGE = 10;
     const STAGE_TRACKER_TRIAGE_LABEL = 'triage/accepted';
     const STAGE_TRACKER_NEW_MOVER_MAINTAINER = 'maintainer';
@@ -31515,7 +32146,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerTriageNeeded(item) {
       if (!item || item.kind === 'pr') return false;
       const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
-      if ((Number(item.stage) || 0) === STAGE_TRACKER_TRIAGE_STAGE || mods.indexOf('needs-triage') >= 0) return true;
+      const stage = Number(item.stage) || 0;
+      if (stage === STAGE_TRACKER_TRIAGE_STAGE) return true;
+      // An 018 discussion is past triage; the label lingers because the
+      // sweep clears it only once a claim settles triage.
+      if (stage !== STAGE_TRACKER_OPEN_FOR_DISCUSSION_STAGE && mods.indexOf('needs-triage') >= 0) return true;
       // A label-less 000-new issue the reporter-trust gate holds for a
       // maintainer (next_mover: maintainer) before the first stage pass
       // has even placed it at 015 (hivecommons/hive#15215).
@@ -37214,7 +37849,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
        The stage tracker payload carries waiting_on_human (stage_tracker_waiting.go):
        every open item parked on the signed-in operator / maintainers, with a
        kind (needs-decision, ready-for-human-merge, approve-needed,
-       returned-to-contributor-offline, re-review-requested,
+       returned-to-contributor, returned-to-contributor-offline,
+       re-review-requested,
        other-human-wait) and who the wait
        is attributed to. Three surfaces read it so a human wait is never
        silent (hivecommons/hive#15638): a second, attention-coloured badge on
@@ -37231,6 +37867,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       'needs-decision': 'needs your decision',
       'ready-for-human-merge': 'ready for you to merge',
       'approve-needed': 'needs your approval',
+      'returned-to-contributor': 'contributor online, grace elapsed — adopt or wait',
       'returned-to-contributor-offline': 'contributor offline — adopt or reroute',
       're-review-requested': 'waiting on a re-review',
       'other-human-wait': 'needs a person',
@@ -49793,8 +50430,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       try {
         const resp = await fetch(`/api/inference/models/${encodeURIComponent(backend)}`);
-        // A non-OK response (404 for a backend with no registered endpoint —
-        // e.g. watsonx/litellm before any gateway is configured) is NOT a
+        // A non-OK response (404 for an unknown backend name) is NOT a
         // discovery result. Caching it as {models:[], fallback:false} made the
         // maybeOpenMethodConfig/ensureGatewayMethodConfigured guards read it
         // as a successful live discovery and silently skip the Model Gateways
@@ -49803,6 +50439,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           return INFERENCE_MODELS[backend] || [];
         }
         const data = await resp.json();
+        // configured:false — a KNOWN backend with no registered endpoint — is
+        // the same non-result: the server answers 200 (instead of the 404 the
+        // browser logged as a console error on every load of an unconfigured
+        // hive) but the answer must never be cached or read as a discovery.
+        if (data && data.configured === false) {
+          return INFERENCE_MODELS[backend] || [];
+        }
         // data.fallback: endpoint discovery failed and the server returned
         // static common aliases — mark them as unverified against the key.
         // data.entitled: the server already narrowed data.models to the set
@@ -49884,6 +50527,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // one hover away from where the owner is already looking instead of only
     // in a server log.
     const BACKEND_MODEL_NOTICES = {};
+    // Backend ids whose EXPECTED notice (see fetchBackendsConfig) has already
+    // been logged once at info this page load.
+    const _expectedModelNoticesLogged = new Set();
 
     // applyModelNoticeTitle puts a backend's notice detail on a model <select>
     // as its tooltip, and clears any stale one when the backend recovers.
@@ -49979,7 +50625,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             : refreshing ? (b.stale ? ` (cached CLI catalog${staleAge ? ', ' + staleAge : ''}, refreshing)` : ' (refreshing)')
             : (b.fallback ? ' (common alias, unverified)' : '');
           if (b.notice && b.notice.detail) {
-            console.warn(`[models] ${b.id}: ${b.notice.detail}`);
+            // An EXPECTED notice (b.notice.expected) describes a property of
+            // the backend, not a failure of this hive — Cline has no CLI
+            // model-catalog command, so its manual list is normal. Log it
+            // once at info, not as a warning on every load; a genuine
+            // (actionable) notice keeps warning each time it is seen.
+            if (b.notice.expected) {
+              if (!_expectedModelNoticesLogged.has(b.id)) {
+                _expectedModelNoticesLogged.add(b.id);
+                console.info(`[models] ${b.id}: ${b.notice.detail}`);
+              }
+            } else {
+              console.warn(`[models] ${b.id}: ${b.notice.detail}`);
+            }
           } else if (discoveryFailed) {
             console.warn(`[models] ${b.id}: model discovery ${b.stale ? 'serving cached catalog' : 'failed'} — ${b.discovery.error}`);
           }
@@ -54553,7 +55211,9 @@ function burnAreaChart() {
     // server; verdict and sentinel.rule narrow the returned hits here, since
     // the endpoint facets on them but does not filter by them. Each project
     // card's health badge reads GET /api/repos/{owner}/{repo}/health (#14638);
-    // a 503 there means search is off, so no card shows one.
+    // a 404 there means search is off or no health is computed yet, so no card
+    // shows one. (Never a 503: the hosted Ingress swaps 503 bodies for its
+    // generic "hive unavailable" page, hiding the real reason.)
     var SEARCH_PANE_FACETS = [
       { field: 'kind', label: 'Kind', server: true },
       { field: 'repo', label: 'Repo', server: true },
@@ -54586,6 +55246,11 @@ function burnAreaChart() {
       if (r.status === 404 || r.status === 403) { searchPaneSetAvailable(false); return null; }
       let body = null;
       try { body = await r.json(); } catch (e) { body = null; }
+      // The availability probe answers {available:false} when the search
+      // index is disabled — the normal unconfigured case, which the server
+      // now reports quietly (200) instead of the 404 the browser logged as a
+      // console error on every dashboard load.
+      if (body && body.available === false) { searchPaneSetAvailable(false); return null; }
       searchPaneSetAvailable(true);
       if (!r.ok) return { error: (body && body.error) || ('Search failed: HTTP ' + r.status) };
       return { dto: body || {} };
@@ -57597,10 +58262,12 @@ function burnAreaChart() {
       // Stats row
       const staleTotal = layers.reduce((sum, l) => sum + (l.stale || 0), 0);
       const orphanedTotal = layers.reduce((sum, l) => sum + (l.orphaned || 0), 0);
+      const agedTotal = layers.reduce((sum, l) => sum + (l.aged || 0), 0);
       html += '<div class="kb-stat-grid kb-summary-stats">';
       html += `<div class="kb-stat"><div class="val">${totalPages}</div><div class="lbl">Total Facts</div>${factSparkSvg()}</div>`;
       html += `<div class="kb-stat" title="Layers are knowledge sources (personal, project, org, community, vaults, or imported docs) that scope where facts come from and where new facts are written."><div class="val">${healthyCount}/${layers.length}</div><div class="lbl">Layers Online</div></div>`;
       html += `<div class="kb-stat"><div class="val">${escapeHtml(_kbCache.engine || 'n/a')}</div><div class="lbl">Engine</div></div>`;
+      if (agedTotal > 0) html += `<div class="kb-stat" title="Entries whose provenance date is older than knowledge.primer.max_age_days (default 180 days). They stay in the store and searchable; kicks carry them marked stale with their date, ranked after fresh entries. This is the re-verification backlog."><div class="val text-warn">${agedTotal}</div><div class="lbl">Aged</div></div>`;
       if (staleTotal > 0) html += `<div class="kb-stat"><div class="val text-warn">${staleTotal}</div><div class="lbl">Stale</div></div>`;
       if (orphanedTotal > 0) html += `<div class="kb-stat"><div class="val text-danger">${orphanedTotal}</div><div class="lbl">Orphaned</div></div>`;
       html += '</div>';
@@ -65337,7 +66004,7 @@ function burnAreaChart() {
       const face = icon || escapeHtml(customersInitial(name));
       let img = '';
       if (login && CUSTOMERS_GITHUB_LOGIN.test(login) && customersAvatarsOn()) {
-        img = '<img class="customers-avatar-img" src="https://github.com/' + encodeURIComponent(login) + '.png?size=' + CUSTOMERS_AVATAR_FETCH_PX + '" alt="' + escapeHtml(name) + '" width="' + CUSTOMERS_AVATAR_PX + '" height="' + CUSTOMERS_AVATAR_PX + '" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-error-action="gh19">';
+        img = '<img class="customers-avatar-img" src="' + ghAvatarURL(login, CUSTOMERS_AVATAR_FETCH_PX) + '" alt="' + escapeHtml(name) + '" width="' + CUSTOMERS_AVATAR_PX + '" height="' + CUSTOMERS_AVATAR_PX + '" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-error-action="gh19">';
       }
       return '<span class="customers-avatar"' + (title ? ' title="' + escapeHtml(title) + '"' : '') + '><span class="customers-initial" aria-hidden="true">' + face + '</span>' + img + '</span>';
     }
@@ -66623,7 +67290,7 @@ function burnAreaChart() {
       var actorLabel = String(e.user_name || e.user || '');
       var face;
       if (!actor) {
-        face = avatarImg(ghProfileURL('ghost') + '.png', AUDIT_AVATAR_PX, 'margin-right:4px');
+        face = avatarImg(ghAvatarURL('ghost'), AUDIT_AVATAR_PX, 'margin-right:4px');
       } else if (actor.indexOf(':') !== -1 || identityKeyProvider(actor) !== 'github') {
         face = accessRowAvatar(actor, actorLabel, AUDIT_AVATAR_PX);
       } else {
@@ -67537,6 +68204,21 @@ function burnAreaChart() {
       return `https://github.com/${encodeURIComponent(String(username || ''))}`;
     }
 
+    /* Canonical avatar IMAGE url for a github.com login. The old form,
+       github.com/<login>.png, answered with a 302 to
+       avatars.githubusercontent.com — a cross-origin redirect Safari and
+       Chrome refuse for image loads ("Origin ... is not allowed by
+       Access-Control-Allow-Origin"), which broke every avatar — and for a
+       login with no github.com account (probe or synthetic hive identities)
+       it 404ed on every load. The CDN form serves the image directly, and
+       serves a generated identicon rather than 404 for an unknown login.
+       px, when given, requests a square render of that size (?s=). */
+    function ghAvatarURL(username, px) {
+      let u = `https://avatars.githubusercontent.com/${encodeURIComponent(String(username || ''))}`;
+      if (px) u += `?s=${px}`;
+      return u;
+    }
+
     /* Wrap avatar markup in a profile anchor.
 
        display:inline-block with line-height:0 stops the anchor contributing a
@@ -67556,9 +68238,10 @@ function burnAreaChart() {
 
     /* Round avatar <img>, at the given rendered size in CSS pixels. src may be
        an explicit avatar_url from the API (GitHub's CDN URL, not derivable from
-       the login) or, when that is absent, github.com/<login>.png. onerror hides
-       a 404 rather than leaving a broken-image glyph — which would read as a
-       dead control now that the image is inside a link. */
+       the login) or, when that is absent, the canonical avatar CDN url
+       (ghAvatarURL). onerror hides a failed load rather than leaving a
+       broken-image glyph — which would read as a dead control now that the
+       image is inside a link. */
     function avatarImg(src, px, extraStyle) {
       return `<img src="${esc(src)}" alt="" width="${px}" height="${px}" ` +
         `style="width:${px}px;height:${px}px;border-radius:50%;vertical-align:middle;` +
@@ -67568,7 +68251,7 @@ function burnAreaChart() {
     /* The common case: a linked, round avatar for a github.com login. avatarURL
        is optional and wins when present. */
     function linkedAvatar(username, px, label, avatarURL, extraStyle) {
-      const src = avatarURL || `${ghProfileURL(username)}.png`;
+      const src = avatarURL || ghAvatarURL(username);
       return avatarProfileLink(username, label, avatarImg(src, px, extraStyle));
     }
 
@@ -67870,6 +68553,16 @@ function burnAreaChart() {
       }).join('');
     }
 
+    // A live relay whose GitHub token lacks the workflow scope (#23930): it
+    // cannot push a branch that carries upstream workflow changes, and the
+    // hive cannot sync its fork when the fork is behind on one.
+    function contributorWorkflowScope(c) {
+      if (c.can_update_workflows !== false) return '';
+      const tooltip = 'The relay reported at start that its GitHub token has no workflow scope. ' +
+        'Pushes and fork syncs that touch .github/workflows/ are refused until the contributor runs: gh auth refresh -h github.com -s workflow';
+      return `<div class="contrib-push-hold" title="${esc(tooltip)}">Token lacks the workflow scope</div>`;
+    }
+
     // The holds that keep this contributor from being offered any task right
     // now because their provider account is out of quota (quota_holds on
     // GET /api/contributors), one row per relay session; the reported reason
@@ -67968,6 +68661,7 @@ function burnAreaChart() {
             </div>
             ${contributorQuotaHolds(c)}
             ${contributorPushHolds(c)}
+            ${contributorWorkflowScope(c)}
             ${(c.active_tasks && c.active_tasks.length > 0) ? '<div style="font-size:0.65rem;color:var(--muted);margin-bottom:var(--sp-1);font-weight:600">Current tasks</div>' + c.active_tasks.map(t => `<div style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:var(--sp-2);padding:6px 10px;background:rgba(56,139,253,0.08);border:1px solid rgba(56,139,253,0.2);border-radius:var(--r-sm);word-wrap:break-word;overflow-wrap:break-word"><span class="text-info">${esc(t.kind)}</span> <a href="https://github.com/${esc(t.repo)}/issues/${t.number}" target="_blank" rel="noopener" style="color:var(--blue);text-decoration:underline;font-weight:600">${esc(t.repo)}#${t.number} ↗</a> — ${esc(t.title)}</div>`).join('') : (c.current_task ? `<div style="font-size:0.65rem;color:var(--muted);margin-bottom:var(--sp-1);font-weight:600">Current task</div><div style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:10px;padding:8px 10px;background:rgba(56,139,253,0.08);border:1px solid rgba(56,139,253,0.2);border-radius:var(--r-sm);word-wrap:break-word;overflow-wrap:break-word"><span class="text-info">${esc(c.current_task.kind)}</span> <a href="https://github.com/${esc(c.current_task.repo)}/issues/${c.current_task.number}" target="_blank" rel="noopener" style="color:var(--blue);text-decoration:underline;font-weight:600">${esc(c.current_task.repo)}#${c.current_task.number} ↗</a> — ${esc(c.current_task.title)}</div>` : (c.last_completed_task ? `<div style="font-size:0.65rem;color:var(--muted);margin-bottom:var(--sp-1);font-weight:600">Last completed</div><div style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:10px;padding:6px 10px;background:rgba(34,197,94,0.08);border:1px solid rgba(34,197,94,0.2);border-radius:var(--r-sm);word-wrap:break-word;overflow-wrap:break-word"><span class="text-success">${esc(c.last_completed_task.kind)}</span> <a href="https://github.com/${esc(c.last_completed_task.repo)}/issues/${c.last_completed_task.number}" target="_blank" rel="noopener" style="color:var(--green);text-decoration:underline">${esc(c.last_completed_task.repo)}#${c.last_completed_task.number} ↗</a> — ${esc(c.last_completed_task.title)}</div>` : (c.active ? '<div style="font-size:var(--fs-sm);color:var(--green);margin-bottom:10px">Idle — waiting for task</div>' : '')))}
             ${c.sessions > 1 ? `<div style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-3)">${c.sessions} active sessions</div>` : ''}
             <div style="display:flex;gap:var(--sp-4);align-items:center;font-size:var(--fs-sm)">
@@ -68057,10 +68751,10 @@ function burnAreaChart() {
       const rows = entries.map(e => {
         /* The face links to the profile; the @username beside it is plain text
            now that the avatar carries the same destination. An entry with no
-           avatar_url still falls back to github.com/<login>.png, so the grey
-           circle is only for entries with no username at all — and that one is
-           deliberately NOT wrapped in an anchor, since there is no profile to
-           point at. */
+           avatar_url still falls back to the canonical avatar CDN url, so the
+           grey circle is only for entries with no username at all — and that
+           one is deliberately NOT wrapped in an anchor, since there is no
+           profile to point at. */
         const avatarHtml = e.github_username
           ? linkedAvatar(e.github_username, CONTRIBUTOR_AVATAR_PX, `@${e.github_username}`, e.avatar_url)
           : `<span style="display:inline-block;width:${CONTRIBUTOR_AVATAR_PX}px;height:${CONTRIBUTOR_AVATAR_PX}px;border-radius:50%;background:var(--border)"></span>`;
@@ -68919,6 +69613,12 @@ function burnAreaChart() {
     var _experienceLoadPromise = null;
     var _experienceLastStatus = null;
     var _experienceFingerprint = '';
+    // Sections the viewer opened by clicking their sidebar entry even though
+    // the current experience layer hides them. Like the skin reveal, this is a
+    // session-only response to an explicit request: the next apply keeps the
+    // section and its nav item visible, and a reload returns to the layer's
+    // intended default.
+    var _experienceRevealed = Object.create(null);
 
     function hiveExperienceHiveID(status) {
       var source = status || window._lastStatus || {};
@@ -69036,13 +69736,13 @@ function burnAreaChart() {
       Object.keys(known).forEach(function (id) {
         var section = document.getElementById(id) || document.querySelector('[data-dashboard-section="' + id + '"]');
         if (!section) return;
-        section.classList.toggle('xp-section-hidden', visible.indexOf(id) < 0);
+        section.classList.toggle('xp-section-hidden', visible.indexOf(id) < 0 && !_experienceRevealed[id]);
       });
       var navItems = document.querySelectorAll('.oc-nav-item[data-section]');
       for (var j = 0; j < navItems.length; j++) {
         var item = navItems[j];
         var navID = item.getAttribute('data-section');
-        item.classList.toggle('xp-nav-hidden', visible.indexOf(navID) < 0);
+        item.classList.toggle('xp-nav-hidden', visible.indexOf(navID) < 0 && !_experienceRevealed[navID]);
       }
       var active = document.querySelector('.oc-nav-item.active[data-section]');
       if (active && active.classList.contains('xp-nav-hidden') && typeof ocNavigate === 'function') {
@@ -69051,6 +69751,24 @@ function burnAreaChart() {
         else ocNavigate(first, true);
       }
       if (typeof navGroupsRefresh === 'function') navGroupsRefresh();
+    }
+    // experienceSectionHidden reports whether the current layer is hiding a
+    // section right now.
+    function hiveExperienceSectionHidden(id) {
+      var section = document.getElementById(id);
+      return !!(section && section.classList && section.classList.contains('xp-section-hidden'));
+    }
+    // revealSection honours an explicit click on a destination the layer hides.
+    // Records the id so the next hiveExperienceApplySections keeps the section
+    // (and its nav entry) visible for the rest of the session.
+    function hiveExperienceRevealSection(id) {
+      var section = document.getElementById(id);
+      if (!section || !section.classList || !section.classList.contains('xp-section-hidden')) return false;
+      _experienceRevealed[id] = true;
+      section.classList.remove('xp-section-hidden');
+      var nav = document.querySelector('.oc-nav-item[data-section="' + id + '"]');
+      if (nav && nav.classList) nav.classList.remove('xp-nav-hidden');
+      return true;
     }
     function hiveExperienceApplyCollapsed(layer, level, tier, hiveID) {
       if (!layer || !Array.isArray(layer.collapsedSections)) return;
@@ -70251,7 +70969,10 @@ function burnAreaChart() {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', initScrollStabilizer);
     } else {
-      initScrollStabilizer();
+      // The main script is deferred, so readyState is 'interactive' here.
+      // Defer to a microtask so every top-level declaration in the rest of the
+      // concatenated script is initialized before this runs (TDZ guard).
+      queueMicrotask(initScrollStabilizer);
     }
     // Dashboard boot hooks that used to share this file with the removed
     // Inception wizard (the section is now Inception (spek), sessions.js).
@@ -71413,6 +72134,9 @@ function burnAreaChart() {
     let _sessionsCollapsed = {};
     let _sessionsLoaded = false;
     let _sessionsNewOpen = false;
+    // Whether the "Archived (N)" expander lists every archived session (it
+    // starts closed, showing only an archived session that is selected).
+    let _sessionsArchivedOpen = false;
     let _sessionsLogTimerOn = false;
     let _sessionsAssertionTimerOn = false;
     let _sessionsPrepPollOn = false;
@@ -71440,7 +72164,7 @@ function burnAreaChart() {
     // the page's script.
     const SESSIONS_PUBLISH_HANDOVER_SCHEMA = '{"kind":"rfc","rfc":{"title":"RFC: Widget export","body":"The spec.\\n\\n\u003c!-- spek:publish name=widget-export artifact_id=hive/spec/widget-export target=github -->"},"plan":[{"id":"t1","title":"Add the export API","body":"Return the report as CSV.","acceptance":["the API returns CSV"]},{"id":"t2","title":"Add the export button","body":"Download the CSV from the report page.","depends_on":["t1"],"acceptance":["the button downloads the CSV"]}],"labels":["v6"]}';
     const SESSIONS_PUBLISH_HANDOVER_KIND = '"kind" is one string: "rfc" (the default) files an RFC for discussion, and the hive files its plan\'s tasks only after a maintainer approves it; "feature" releases the work at once and files a multi-task plan as ordered children. Keep the spec\'s spek:publish umbrella marker (target=github, no task=) in rfc.body, and make every depends_on name the id of another task in the same plan.';
-    const SESSIONS_PUBLISH_HANDOVER_LIMITS = '`plan`, `labels` and `children` with per-child `blocked_by` are optional; `plan` and `children` are mutually exclusive; at most 20 tasks, titles one line of at most 200 runes, bodies at most 48 KiB, optional labels (spektacular\'s publish.github.labels, at most 10) applied when the repository has them, the file at most 1 MiB, and no other fields';
+    const SESSIONS_PUBLISH_HANDOVER_LIMITS = '`plan`, `labels` and `children` with per-child `blocked_by` are optional; `plan` and `children` are mutually exclusive; at most 20 tasks, titles one line of at most 200 runes, bodies at most 48 KiB, the RFC body plus the embedded plan together at most 60 KiB, optional labels (spektacular\'s publish.github.labels, at most 10) applied when the repository has them, the file at most 1 MiB, and no other fields';
     const SESSIONS_PUBLISH_KINDS = [
       { value: 'rfc', label: 'RFC (needs approval before work)' },
       { value: 'feature', label: 'Feature issue (worked once published)' }
@@ -71472,6 +72196,22 @@ function burnAreaChart() {
     function sessionsExistingGroups(sessions) {
       return sessionsGroupSessions(sessions).map(function(g) { return g.group; }).filter(Boolean);
     }
+    // Archive (#23858): an archived session (archived_at set) leaves the strip
+    // and its group heading for the "Archived (N)" expander; its record,
+    // files and scrollback stay. Only an ended or failed session is archived,
+    // and Unarchive (or a resume) puts it back in the group it kept.
+    function sessionsIsArchived(s) { return !!(s && s.archived_at); }
+    function sessionsCanArchive(s) {
+      return !!s && (s.status === SESSIONS_STATUS_ENDED || s.status === SESSIONS_STATUS_FAILED);
+    }
+    function sessionsSplitArchived(sessions) {
+      const out = { active: [], archived: [] };
+      (sessions || []).forEach(function(s) {
+        if (s && s.id) (sessionsIsArchived(s) ? out.archived : out.active).push(s);
+      });
+      return out;
+    }
+    function sessionsArchivedLabel(n) { return 'Archived (' + n + ')'; }
     // The wanted tab while it exists. Once it is gone (closed, deleted, or a
     // stale id), prefer a live session so the view never silently lands on
     // an ended one (whose Start again could then be mistaken for New session);
@@ -71483,7 +72223,8 @@ function burnAreaChart() {
       const live = list.find(function(s) { return sessionsIsLive(s); });
       if (live) return live.id;
       if (wanted) return '';
-      return list.length ? list[0].id : '';
+      const first = list.find(function(s) { return !sessionsIsArchived(s); });
+      return first ? first.id : '';
     }
     // What to say when the tab being viewed left the list without the user
     // deleting it here ('' when nothing needs saying), so a switch of tab is
@@ -71503,14 +72244,19 @@ function burnAreaChart() {
       return 'This creates a new ' + (s.vendor || 'CLI') + ' session copying this ended session\'s settings: name ' + (s.name || s.id)
         + ', ' + (s.group ? 'group ' + s.group : 'no group') + ', ' + share + '. The ended session and its scrollback stay. To choose different settings, use + New session instead.';
     }
-    // Flat tab order as rendered (group order, then session order), used for arrow keys.
-    function sessionsTabOrder(sessions, collapsed, selected) {
+    // Flat tab order as rendered (group order, then session order, then the
+    // archived sessions the Archived expander shows), used for arrow keys.
+    function sessionsTabOrder(sessions, collapsed, selected, archivedOpen) {
       const out = [];
-      sessionsGroupSessions(sessions).forEach(function(g) {
+      const split = sessionsSplitArchived(sessions);
+      sessionsGroupSessions(split.active).forEach(function(g) {
         g.sessions.forEach(function(s) {
           if (collapsed && collapsed[g.group] && s.id !== selected) return;
           out.push(s.id);
         });
+      });
+      split.archived.forEach(function(s) {
+        if (archivedOpen || s.id === selected) out.push(s.id);
       });
       return out;
     }
@@ -72045,15 +72791,27 @@ function burnAreaChart() {
         + '<span class="sessions-tab-name">' + esc(s.name || s.id) + '</span>'
         + '<span class="sessions-tab-vendor">' + esc(deleting ? 'deleting…' : (s.vendor || '')) + '</span>' + badge + '</button>';
     }
+    // Archived sessions sit behind one toggle after the groups, built like a
+    // group heading (not a <details>: an open one would stop the strip from
+    // updating, see sessionsPatchRegion).
+    function sessionsArchivedHtml(archived, open, selected) {
+      if (!archived || !archived.length) return '';
+      const tabs = archived.filter(function(s) { return open || s.id === selected; }).map(sessionsTabHtml).join('');
+      return '<div class="sessions-group sessions-archived" role="presentation">'
+        + '<button type="button" class="sessions-group-toggle" data-ux-tier="intermediate" aria-expanded="' + !!open + '" data-action="sessionsToggleArchived" title="' + (open ? 'Hide' : 'Show') + ' archived sessions">'
+        + '<span class="sessions-group-chevron">' + (open ? '▼' : '▶') + '</span>' + esc(sessionsArchivedLabel(archived.length)) + '</button>'
+        + '<div class="sessions-group-tabs" role="presentation">' + tabs + '</div></div>';
+    }
     function sessionsTabsHtml() {
-      return sessionsGroupSessions(_sessionsData.sessions).map(function(g) {
+      const split = sessionsSplitArchived(_sessionsData.sessions);
+      return sessionsGroupSessions(split.active).map(function(g) {
         const collapsed = !!_sessionsCollapsed[g.group];
         const tabs = g.sessions.filter(function(s) { return !collapsed || s.id === _sessionsSelected; }).map(sessionsTabHtml).join('');
         return '<div class="sessions-group" role="presentation">'
           + '<button type="button" class="sessions-group-toggle" aria-expanded="' + !collapsed + '" data-action="sessionsToggleGroup" data-arg0="' + esc(g.group) + '" title="' + (collapsed ? 'Expand' : 'Collapse') + ' the ' + esc(g.label) + ' group">'
           + '<span class="sessions-group-chevron">' + (collapsed ? '▶' : '▼') + '</span>' + esc(g.label) + ' <span class="sessions-group-count">' + g.sessions.length + '</span></button>'
           + '<div class="sessions-group-tabs" role="presentation">' + tabs + '</div></div>';
-      }).join('');
+      }).join('') + sessionsArchivedHtml(split.archived, _sessionsArchivedOpen, _sessionsSelected);
     }
     function sessionsNewFormHtml() {
       const vendors = (_sessionsData.vendors || []).filter(function(v) { return v && v.available; });
@@ -72122,6 +72880,7 @@ function burnAreaChart() {
         ? '<details class="sessions-menu"><summary class="hv-btn btn-secondary btn-sm" aria-label="Session actions">⋯</summary><div class="sessions-menu-items">'
           + '<button type="button" data-action="sessionsRename" data-arg0="' + esc(s.id) + '">Rename</button>'
           + '<button type="button" data-action="sessionsRegroup" data-arg0="' + esc(s.id) + '">Change group</button>'
+          + sessionsArchiveItemHtml(s)
           + (sessionsCanPublish(_sessionsData, _sessionsRole, _sessionsUser, s) ? '<button type="button" data-action="sessionsPublish" data-arg0="' + esc(s.id) + '" title="File the RFC and child issues this session handed over in ' + esc(s.workspace_repo) + ', with the hive\'s credential">Publish spec…</button>' : '')
           + closeItem + '</div></details>'
         : '';
@@ -72129,6 +72888,13 @@ function burnAreaChart() {
         + '<span class="sessions-pane-meta" title="' + esc(sessionsWorkspaceLabel(sessionsSessionWorkspace(s))) + '">' + esc(s.vendor || '') + ' · started by ' + esc(s.creator || 'unknown') + (s.group ? ' · ' + esc(s.group) : '') + (s.workspace_repo ? ' · ' + esc(s.workspace_repo) : '') + ' · ' + esc(sessionsPublishKindLabel(s.output)) + '</span>'
         + presence + sessionsStartupHtml(s)
         + '<span class="sessions-attached sessions-pane-attached" title="' + esc(SESSIONS_TYPING_NOTE) + '">' + attached + ' attached</span>' + sessionsKeyboardHtml(s) + menu + '</div>';
+    }
+    // Archive or Unarchive in the ⋯ menu, offered only for a finished session.
+    function sessionsArchiveItemHtml(s) {
+      if (!sessionsCanArchive(s)) return '';
+      return sessionsIsArchived(s)
+        ? '<button type="button" data-ux-tier="intermediate" data-action="sessionsUnarchive" data-arg0="' + esc(s.id) + '" title="Put this session back in ' + esc(sessionsGroupLabel(s.group)) + '">Unarchive</button>'
+        : '<button type="button" data-ux-tier="intermediate" data-action="sessionsArchive" data-arg0="' + esc(s.id) + '" title="Move this session to Archived; nothing is deleted">Archive</button>';
     }
     // The pending Send queue under the input bar; Cancel on your own items.
     function sessionsQueueHtml(s) {
@@ -72450,7 +73216,7 @@ function burnAreaChart() {
     }
     function sessionsTabKey(id, ev) {
       if (!ev) return;
-      const order = sessionsTabOrder(_sessionsData.sessions, _sessionsCollapsed, _sessionsSelected);
+      const order = sessionsTabOrder(_sessionsData.sessions, _sessionsCollapsed, _sessionsSelected, _sessionsArchivedOpen);
       const next = sessionsNextTab(order, id, ev.key);
       if (!next) return;
       ev.preventDefault();
@@ -72461,6 +73227,10 @@ function burnAreaChart() {
     function sessionsToggleGroup(group) {
       _sessionsCollapsed[group] = !_sessionsCollapsed[group];
       sessionsStoreSet(SESSIONS_COLLAPSED_KEY, JSON.stringify(_sessionsCollapsed));
+      renderSessions();
+    }
+    function sessionsToggleArchived() {
+      _sessionsArchivedOpen = !_sessionsArchivedOpen;
       renderSessions();
     }
     // "+ New session" always opens the form (its Cancel closes it), so a
@@ -72576,6 +73346,26 @@ function burnAreaChart() {
       const group = await hivePrompt({ title: 'Change group', label: 'Group (leave empty for none)', defaultValue: s.group || '', confirmLabel: 'Move', options: options });
       if (group !== null && group !== undefined && group !== false && group !== (s.group || '')) sessionsPatch(id, { group: group }, group ? 'Moved to ' + group + '.' : 'Removed from its group.');
     }
+    // ── Archive ──
+    // Archive keeps everything and only moves the pill; the archived tab, if
+    // it was the one shown, gives way to another so it really leaves the strip.
+    async function sessionsSetArchived(id, archived) {
+      const s = (_sessionsData.sessions || []).find(function(x) { return x.id === id; });
+      if (!s) return;
+      const name = s.name || id;
+      try {
+        await sessionsApi('/' + encodeURIComponent(id), 'PATCH', { archived: archived });
+        if (archived && _sessionsSelected === id) {
+          const rest = sessionsSplitArchived(_sessionsData.sessions).active.filter(function(x) { return x.id !== id; });
+          _sessionsSelected = sessionsPickSelected(rest, '');
+          sessionsStoreSet(SESSIONS_SELECTED_KEY, _sessionsSelected);
+        }
+        showToast(archived ? 'Archived ' + name + '; it is listed under Archived.' : 'Moved ' + name + ' back to ' + sessionsGroupLabel(s.group) + '.', 'success');
+        await loadSessions();
+      } catch (e) { showToast('Could not ' + (archived ? 'archive ' : 'unarchive ') + name + ': ' + e.message, 'error'); }
+    }
+    function sessionsArchive(id) { return sessionsSetArchived(id, true); }
+    function sessionsUnarchive(id) { return sessionsSetArchived(id, false); }
     // ── Close and delete ──
     // DELETE on a running session closes it: the record stays, `ended`. On an
     // ended or failed one it starts the delete. The hive answers 202 at once
@@ -72664,6 +73454,13 @@ function burnAreaChart() {
       const requests = data && Array.isArray(data.requests) ? data.requests : [];
       return requests.map(function(x) { return String(x || '').trim(); }).filter(function(n) { return sessionsCheckPublishName(n) === true; });
     }
+    // The RFC title of each handed-over file, as the hive read it (#23881).
+    function sessionsPublishRequestTitles(data) {
+      const t = data && data.titles && typeof data.titles === 'object' ? data.titles : {};
+      const out = {};
+      Object.keys(t).forEach(function(k) { if (typeof t[k] === 'string' && t[k].trim()) out[k] = t[k].trim(); });
+      return out;
+    }
     // Dialog copy when no .hive/outbound/publish-<name>.json exists yet
     // (#23544): never points the person at creation-time guidance the session
     // may not have received, includes the exact schema and limits, and offers
@@ -72725,7 +73522,9 @@ function burnAreaChart() {
         return;
       }
       const sessionKind = sessionsPublishKind(s.output);
-      const answer = await hivePrompt({ title: 'Publish spec', label: 'Spec this session handed over: ' + requests.map(function(n) { return '.hive/outbound/publish-' + n + '.json'; }).join(', ') + '. The hive pushes ' + 'hive-session/' + s.id + ' and files the spec in ' + s.workspace_repo + '.', confirmLabel: 'Publish', defaultValue: requests.length === 1 ? requests[0] : '', options: requests.map(function(n) { return { value: n, label: '' }; }), select: { label: 'Publish as', value: sessionKind, options: SESSIONS_PUBLISH_KINDS }, validate: sessionsCheckPublishName });
+      const titles = sessionsPublishRequestTitles(listed);
+      const choices = requests.map(function(n) { return { value: n, label: titles[n] ? titles[n] + ' (' + n + ')' : n }; });
+      const answer = await hivePrompt({ title: 'Publish spec', label: 'Spec this session handed over (read-only; the title comes from the file). The hive pushes hive-session/' + s.id + ' and files the spec in ' + s.workspace_repo + '. To change the title, edit the issue after publishing, or ask the session to change it in the file and open Publish spec… again.', confirmLabel: 'Publish', choices: choices, select: { label: 'Publish as', value: sessionKind, options: SESSIONS_PUBLISH_KINDS }, validate: sessionsCheckPublishName });
       if (!answer) return;
       const name = typeof answer === 'string' ? answer : answer.value;
       const kind = (answer && typeof answer === 'object' && answer.select) ? sessionsPublishKind(answer.select) : sessionKind;
@@ -73192,7 +73991,9 @@ function burnAreaChart() {
       chip.hidden = m.hidden;
       if (m.hidden) return;
       if (chip.dataset.status !== m.status) chip.dataset.status = m.status;
-      const label = chip.querySelector('.nav-chip__label');
+      // The indicator lives in the account menu now and uses a menu-scoped
+      // label class; keep the nav-chip label fallback for older markup.
+      const label = chip.querySelector('.gh-budget-label') || chip.querySelector('.nav-chip__label');
       if (label && label.textContent !== m.label) label.textContent = m.label;
       if (chip.title !== m.title) chip.title = m.title;
       chip.setAttribute('aria-label', m.label + ' — open the GitHub API budget card');
@@ -74214,11 +75015,21 @@ function burnAreaChart() {
         const id = 'hive-prompt-' + Math.random().toString(36).slice(2);
         const errId = id + '-error';
         const selId = id + '-select';
+        // cfg.choices = [{ value, label }] replaces the free-text input with
+        // a read-only choice: one entry is shown as plain text (its value
+        // rides in a hidden input), several as a <select> (#23881).
+        const choices = Array.isArray(cfg.choices) ? cfg.choices.filter(c => c && typeof c.value === 'string') : [];
+        let choiceHtml = '';
+        if (choices.length === 1) {
+          choiceHtml = '<div class="hive-dialog-body">' + hiveDialogEscape(choices[0].label || choices[0].value) + '</div><input id="' + id + '" type="hidden" value="' + hiveDialogEscape(choices[0].value) + '">';
+        } else if (choices.length > 1) {
+          choiceHtml = '<select id="' + id + '" class="hive-dialog-select campaigns-input" aria-describedby="' + errId + '" data-initial-focus>' + choices.map(c => '<option value="' + hiveDialogEscape(c.value) + '">' + hiveDialogEscape(c.label || c.value) + '</option>').join('') + '</select>';
+        }
         overlay.innerHTML = `<div class="hive-dialog" role="dialog" aria-modal="true" aria-labelledby="${id}-title">
           <div id="${id}-title" class="hive-dialog-title">${hiveDialogEscape(cfg.title || 'Input')}</div>
           <label for="${id}" class="hive-dialog-label">${hiveDialogEscape(cfg.label || cfg.message || cfg.title || '')}</label>
-          <input id="${id}" class="hive-dialog-input" type="text" value="${hiveDialogEscape(cfg.defaultValue || '')}" placeholder="${hiveDialogEscape(cfg.placeholder || '')}" autocomplete="off"${Array.isArray(cfg.options) && cfg.options.length ? ' list="' + id + '-list"' : ''} aria-describedby="${errId}" data-initial-focus>
-          ${Array.isArray(cfg.options) && cfg.options.length ? '<datalist id="' + id + '-list">' + cfg.options.map(o => '<option value="' + hiveDialogEscape(o.value) + '">' + hiveDialogEscape(o.label || '') + '</option>').join('') + '</datalist>' : ''}
+          ${choiceHtml || `<input id="${id}" class="hive-dialog-input" type="text" value="${hiveDialogEscape(cfg.defaultValue || '')}" placeholder="${hiveDialogEscape(cfg.placeholder || '')}" autocomplete="off"${Array.isArray(cfg.options) && cfg.options.length ? ' list="' + id + '-list"' : ''} aria-describedby="${errId}" data-initial-focus>`}
+          ${choiceHtml ? '' : Array.isArray(cfg.options) && cfg.options.length ? '<datalist id="' + id + '-list">' + cfg.options.map(o => '<option value="' + hiveDialogEscape(o.value) + '">' + hiveDialogEscape(o.label || '') + '</option>').join('') + '</datalist>' : ''}
           ${sel ? '<label for="' + selId + '" class="hive-dialog-label">' + hiveDialogEscape(sel.label || '') + '</label><select id="' + selId + '" class="hive-dialog-select campaigns-input">' + (Array.isArray(sel.options) ? sel.options : []).map(o => '<option value="' + hiveDialogEscape(o.value) + '"' + (o.value === sel.value ? ' selected' : '') + '>' + hiveDialogEscape(o.label || o.value) + '</option>').join('') + '</select>' : ''}
           <div id="${errId}" class="hive-dialog-error" role="alert"></div>
           ${check ? `<label class="hive-dialog-check"><input type="checkbox" class="hive-dialog-check-input"${check.checked ? ' checked' : ''}>${hiveDialogEscape(check.label || 'Don\'t ask again')}</label>` : ''}
@@ -75799,13 +76610,10 @@ function burnAreaChart() {
       'aef:cross-tool-config': 'Cross-tool agent config so multiple AI tools share the same project conventions.',
       'aef:change-classification': 'Change classification docs that define risk tiers for different types of modifications.'
     };
-    let _acmmEvalData = null;
-    let _acmmSelectedRepo = null; // null = aggregate view
-    const _acmmOpenedIssues = {}; // key: "repo:criterionId" → {number, url, identifier, tracker}
-    // Where "Open Issue" files: null = the server's configured default
-    // (governor.acmm.issue_tracker), else 'github' | 'linear' chosen in the
-    // level dialog's selector. Only offered when the work source is Linear.
-    let _acmmTracker = null;
+    // Shared ACMM mutable state (_acmmEvalData, _acmmSelectedRepo,
+    // _acmmOpenedIssues, _acmmTracker) is declared in js/acmm-state.js, which
+    // loads before the first reader. It must not be declared here: this file
+    // is concatenated after js/sections.js, which reads the state.
 
     function acmmTrackerAvailable() {
       return !!(_acmmEvalData && _acmmEvalData.work_source_type === 'linear');
@@ -98403,7 +99211,7 @@ function burnAreaChart() {
           ${f.customersInferenceEffective !== f.customersInference ? `<p class="config-help">HIVE_CUSTOMERS_INFERENCE_ENABLED (or turning Customers off) overrides this setting: suggestions are currently <b>${f.customersInferenceEffective ? 'on' : 'off'}</b>.</p>` : ''}
           <div class="config-toggle">
             <div class="config-toggle-switch ${f.customersAvatars ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="customersAvatarsEnabled"></div>
-            <span class="config-toggle-label">Customer avatars ${yamlHint('customers.avatars.enabled')} ${settingHelpMark('settings', 'features', 'Customer avatars', `ON by default. The Customers list shows a person's GitHub picture next to their name when they have a confirmed GitHub login. This is the one thing in Customers that leaves your browser: it asks github.com for https://github.com/<login>.png, once per person on screen, and sends no referrer. Nothing goes to the hive's server or the hub, and nobody known only by email is looked up anywhere. Off, the list shows initials and makes no request to github.com. Applies on the next refresh. HIVE_CUSTOMERS_AVATARS_ENABLED overrides it. See src/docs/design/customers.md.`)}</span>
+            <span class="config-toggle-label">Customer avatars ${yamlHint('customers.avatars.enabled')} ${settingHelpMark('settings', 'features', 'Customer avatars', `ON by default. The Customers list shows a person's GitHub picture next to their name when they have a confirmed GitHub login. This is the one thing in Customers that leaves your browser: it asks GitHub's image host for https://avatars.githubusercontent.com/<login>, once per person on screen, and sends no referrer. Nothing goes to the hive's server or the hub, and nobody known only by email is looked up anywhere. Off, the list shows initials and makes no request to GitHub. Applies on the next refresh. HIVE_CUSTOMERS_AVATARS_ENABLED overrides it. See src/docs/design/customers.md.`)}</span>
           </div>
           ${f.customersAvatarsEffective !== f.customersAvatars ? `<p class="config-help">HIVE_CUSTOMERS_AVATARS_ENABLED overrides this setting: avatars are currently <b>${f.customersAvatarsEffective ? 'on' : 'off'}</b>.</p>` : ''}
           <div class="config-toggle">
@@ -105426,7 +106234,7 @@ function burnAreaChart() {
        that key, and it is NOT in the file, so the owner must have it escrowed
        to restore. With no key configured the server refuses (412) rather than
        producing an unencrypted archive. */
-    /* Übersicht widget export (RFC #22969 S-51). The avatar menu's ⬇ Widget
+    /* Übersicht widget export (RFC #22969 S-51). The avatar menu's ⬇ macOS widgets
        row fetches a ready widget file with this hive's origin, a freshly
        minted read-only widget token and the skin choice baked in, and shows
        it in the in-app export viewer (copy-based, like every other export —
@@ -105564,7 +106372,7 @@ function burnAreaChart() {
          falls back to an initials avatar and the server-resolved
          display_name. */
       var ghAvatar = roleData.user.indexOf(':') === -1
-        ? 'https://github.com/' + roleData.user + '.png'
+        ? ghAvatarURL(roleData.user)
         : '';
       showGHAuthState(true, roleData.user, ghAvatar, roleData.role, roleData.display_name);
       return true;
@@ -106234,13 +107042,16 @@ function burnAreaChart() {
        Linux widget key, so a Linux export never disconnects another widget
        (Linux, macOS or iPhone). The same dialog lists the Linux keys and
        revokes any one after an in-app confirmation. Copy-based like every
-       other export: no browser download, no native dialog. The macOS
-       "⬇ Widget" and iPhone entries keep their own code. */
+       other export: no browser download, no native dialog. The
+       "⬇ macOS widgets" and iPhone entries keep their own code. */
     const LINUX_WIDGET_IDS = ['hive-status', 'activity', 'activity-detail', 'contributors', 'cost', 'customers', 'governor'];
     const LINUX_WIDGET_LABELS = {
       'hive-status': 'Hive status', 'activity': 'Activity', 'activity-detail': 'Activity detail',
       'contributors': 'Contributors', 'cost': 'Cost', 'customers': 'Customers', 'governor': 'Governor',
     };
+    // Card opacity steps (KDE only). Pinned to the widget core and the export
+    // API by TestOpacityRulesMatchTheCoreAndDialog in the linuxwidget package.
+    const LINUX_WIDGET_OPACITY_STEPS = [100, 90, 80, 70, 60, 50, 40];
     const LINUX_WIDGET_DESKTOPS = { kde: 'KDE Plasma', gnome: 'GNOME' };
     const LINUX_WIDGET_DOCS_URL = 'https://github.com/hivecommons/hive/blob/v6/src/docs/linux-desktop-widgets.md';
     let linuxWidgetsLastExport = null;
@@ -106274,7 +107085,13 @@ function burnAreaChart() {
             <label class="linux-widgets-choice"><input type="radio" name="linux-widgets-skin" value="follow" checked> Follow the hive's look</label>
             <label class="linux-widgets-choice"><input type="radio" name="linux-widgets-skin" value="pin"> Pin the current skin</label>
           </fieldset>
+          <fieldset class="linux-widgets-group" id="linux-widgets-opacity-group"><legend>Card opacity (KDE)</legend>
+            <select id="linux-widgets-opacity" aria-label="Card opacity">${LINUX_WIDGET_OPACITY_STEPS.map(n => `<option value="${n}">${n === 100 ? '100% (opaque)' : n + '%'}</option>`).join('')}</select>
+            <span class="muted-xs">The default for the card background; changeable later in the widget's settings. Text gets a shadow below 80%.</span>
+          </fieldset>
           <label class="linux-widgets-group">Key name <input type="text" id="linux-widgets-name" maxlength="64" placeholder="KDE" autocomplete="off"></label>
+          <label class="linux-widgets-group">Hive label <input type="text" id="linux-widgets-label" maxlength="24" placeholder="this hive's name" autocomplete="off"></label>
+          <p class="iphone-widget-note">The label is shown small on every card, so widgets from several hives are easy to tell apart. Leave it empty to use the hive's name.</p>
           <p class="iphone-widget-note">Keys are named "&lt;name&gt; · &lt;widget&gt;". Leave the name empty to use the desktop's name.</p>
           <button data-ux-tier="intermediate" type="button" class="hv-btn btn-primary btn-sm" id="linux-widgets-create" data-action="linuxWidgetsCreate">Create keys + commands</button>
           <div id="linux-widgets-results" class="linux-widgets-results" aria-live="polite"></div>
@@ -106288,6 +107105,8 @@ function burnAreaChart() {
         if (e.target && e.target.name === 'linux-widgets-target') {
           const name = document.getElementById('linux-widgets-name');
           if (name) name.placeholder = e.target.value === 'gnome' ? 'GNOME' : 'KDE';
+          const op = document.getElementById('linux-widgets-opacity-group');
+          if (op) op.hidden = e.target.value === 'gnome';
         }
       });
       document.body.appendChild(overlay);
@@ -106322,9 +107141,14 @@ function burnAreaChart() {
         if (skin) params.set('skin', skin);
         else showToast('No skin to pin: the widgets will follow the hive\'s look', 'info');
       }
+      const opacityEl = document.getElementById('linux-widgets-opacity');
+      if (target === 'kde' && opacityEl && opacityEl.value !== '100') params.set('opacity', opacityEl.value);
       const nameEl = document.getElementById('linux-widgets-name');
       const name = nameEl ? nameEl.value.trim() : '';
       if (name) params.set('name', name);
+      const labelEl = document.getElementById('linux-widgets-label');
+      const hiveLabel = labelEl ? labelEl.value.trim() : '';
+      if (hiveLabel) params.set('label', hiveLabel);
       if (btn) btn.dataset.busy = '1';
       let resp;
       try {

@@ -175,6 +175,25 @@ concurrency:
 # with nothing selected succeeds without testing, so `test` and `coverage`
 # never wait on a missing context. Push and scheduled runs are always full.
 #
+# Non-code diff classification, pull requests only: required-context-scope
+# also runs .github/scripts/non-code-diff.sh over the PR's changed paths and
+# exports non-code-diff=true only when EVERY path is provably outside the Go
+# and runtime surface (changelog.d, CHANGELOG.md, docs/, markdown outside
+# src/, and the src/deploy/ci-runners/lke runner-pool provisioning tree).
+# The shard lanes, coverage and patch-coverage then report success without
+# running, with the same "push and scheduled runs test it in full" trade the
+# affected-package selection already makes. The allowlist is deliberately
+# narrow and fails closed toward running: any Go file, Dockerfile, workflow,
+# script, src/ markdown (pkg/config's env-vars.md parity walk reads it) or
+# other src/ path keeps the full current behavior. A PR that edits the
+# classifier itself changes a .github/scripts/** path, which the allowlist
+# does not match, so its own verdict flips to code. The same repo variable
+# that disables the selection (HIVE_AFFECTED_TEST_SELECTION=off) also disables
+# this classification. The skip is always at STEP level inside a lane that
+# still runs and reports success — never at job level — so the aggregate
+# `test` job's fail-closed shard-result check is unchanged (#23910 rule:
+# step-skipped lanes are success, job-skipped lanes are failure).
+#
 # Crux boundary filter (#13536), pull requests only, layered on the selection
 # above and consulted ONLY when it is `partial` (an `all` verdict from the
 # dependency analysis is never narrowed). .github/scripts/crux-scope.sh
@@ -218,12 +237,31 @@ jobs:
     timeout-minutes: 10
     outputs:
       run-tests: ${{ steps.scope.outputs.run-tests }}
+      # Non-code diff classification: true only on a pull request whose every
+      # changed path is provably outside the Go and runtime surface (see
+      # .github/scripts/non-code-diff.sh). Heavy lanes read this to report
+      # success without running; anything unclassifiable stays false.
+      non-code-diff: ${{ steps.scope.outputs.non-code-diff }}
     steps:
+      # Sparse checkout of just the classifier so the scope verdict comes from
+      # one shared script instead of three copies of the allowlist. PRs only:
+      # every other event exits the scope step before the diff is consulted.
+      # A PR that edits the script changes a .github/scripts/** path, which the
+      # allowlist does not match, so its own verdict flips to code and the
+      # heavy lanes run — the classification cannot widen its own skip.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: ${{ !inputs.integration_candidate }}
+          sparse-checkout: |
+            .github/scripts/non-code-diff.sh
+          fetch-depth: 1
       - name: Decide whether the test and coverage gates need the real suite
         id: scope
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          SELECTION_SWITCH: ${{ vars.HIVE_AFFECTED_TEST_SELECTION }}
         run: |
           set -euo pipefail
           if [ "${{ inputs.integration_candidate }}" = true ] &&
@@ -233,6 +271,7 @@ jobs:
           fi
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "run-tests=true" >> "$GITHUB_OUTPUT"
+            echo "non-code-diff=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           : > changed-files.txt
@@ -265,8 +304,21 @@ jobs:
             esac
           done < changed-files.txt
           echo "run-tests=${run}" >> "$GITHUB_OUTPUT"
+          # Non-code diff classification. HIVE_AFFECTED_TEST_SELECTION=off is
+          # the same kill switch the affected-package selection honors: it
+          # forces the full suite, so it also disables this narrowing.
+          non_code=false
+          if [ "${SELECTION_SWITCH:-}" != off ] &&
+             [ "$(bash "$GITHUB_WORKSPACE/.github/scripts/non-code-diff.sh" < changed-files.txt)" = non-code ]; then
+            non_code=true
+          fi
+          echo "non-code-diff=${non_code}" >> "$GITHUB_OUTPUT"
           if [ "$run" = true ]; then
-            echo "v2 test/coverage gates will run real shards."
+            if [ "$non_code" = true ]; then
+              echo "Diff touches only non-code paths; the Go test and coverage lanes will report success without running. Push and scheduled runs test it in full."
+            else
+              echo "v2 test/coverage gates will run real shards."
+            fi
           else
             echo "No v2 test paths changed; required test/coverage contexts will report success without shards."
           fi
@@ -303,8 +355,12 @@ jobs:
         env:
           SELECTION: ${{ needs.list-packages.outputs.selection }}
           RUN_LANE: ${{ needs.list-packages.outputs.run-hub }}
+          NON_CODE: ${{ needs.required-context-scope.outputs.non-code-diff }}
         run: |
-          if [ "$SELECTION" = partial ] && [ "$RUN_LANE" = false ]; then
+          if [ "$NON_CODE" = true ]; then
+            echo "Non-code diff: pkg/hub is not affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          elif [ "$SELECTION" = partial ] && [ "$RUN_LANE" = false ]; then
             echo "Affected-package selection: pkg/hub is not affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
             echo "run=false" >> "$GITHUB_OUTPUT"
           else
@@ -605,13 +661,17 @@ jobs:
           PKG: ${{ matrix.pkg }}
           RUN_DASHBOARD: ${{ needs.list-packages.outputs.run-dashboard }}
           RUN_SCHEDULER: ${{ needs.list-packages.outputs.run-scheduler }}
+          NON_CODE: ${{ needs.required-context-scope.outputs.non-code-diff }}
         run: |
           case "$LANE" in
             dashboard) RUN_LANE=$RUN_DASHBOARD ;;
             scheduler) RUN_LANE=$RUN_SCHEDULER ;;
             *) RUN_LANE=true ;;
           esac
-          if [ "$SELECTION" = partial ] && [ "$RUN_LANE" = false ]; then
+          if [ "$NON_CODE" = true ]; then
+            echo "Non-code diff: $PKG is not affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          elif [ "$SELECTION" = partial ] && [ "$RUN_LANE" = false ]; then
             echo "Affected-package selection: $PKG is not affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
             echo "run=false" >> "$GITHUB_OUTPUT"
           else
@@ -905,8 +965,12 @@ jobs:
         env:
           SELECTION: ${{ needs.list-packages.outputs.selection }}
           RUN_LANE: ${{ needs.list-packages.outputs.run-agent }}
+          NON_CODE: ${{ needs.required-context-scope.outputs.non-code-diff }}
         run: |
-          if [ "$SELECTION" = partial ] && [ "$RUN_LANE" = false ]; then
+          if [ "$NON_CODE" = true ]; then
+            echo "Non-code diff: crux/agent is not affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          elif [ "$SELECTION" = partial ] && [ "$RUN_LANE" = false ]; then
             echo "Affected-package selection: crux/agent is not affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
             echo "run=false" >> "$GITHUB_OUTPUT"
           else
@@ -1513,11 +1577,37 @@ jobs:
         env:
           SELECTION: ${{ needs.list-packages.outputs.selection }}
           PKGS: ${{ matrix.pkgs }}
+          NON_CODE: ${{ needs.required-context-scope.outputs.non-code-diff }}
         run: |
-          if [ "$SELECTION" = partial ] && [ -z "$PKGS" ]; then
+          # Trim whitespace from inputs (defensive: matrix values may carry spaces)
+          SELECTION="${SELECTION#"${SELECTION%%[![:space:]]*}"}"
+          SELECTION="${SELECTION%"${SELECTION##*[![:space:]]}"}"
+          PKGS="${PKGS#"${PKGS%%[![:space:]]*}"}"
+          PKGS="${PKGS%"${PKGS##*[![:space:]]}"}"
+          NON_CODE="${NON_CODE#"${NON_CODE%%[![:space:]]*}"}"
+          NON_CODE="${NON_CODE%"${NON_CODE##*[![:space:]]}"}"
+          # Non-code diff: every changed path is provably outside the Go and
+          # runtime surface (.github/scripts/non-code-diff.sh), so no bucket
+          # has anything to test regardless of what the dependency analysis
+          # selected (it fails closed to the full suite for out-of-src paths).
+          if [ "$NON_CODE" = true ]; then
+            echo "Non-code diff: no Go package is affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          # When selection is partial and this bucket has no packages, the shard
+          # has nothing to do; report success without running tests. This is the
+          # "computed and empty" case: the dependency analysis ran and found no
+          # affected packages in this bucket (e.g. a workflow-only or docs-only PR
+          # whose changed files map to other lanes).
+          elif [ "$SELECTION" = partial ] && [ -z "$PKGS" ]; then
             echo "Affected-package selection: no affected package landed in this bucket; reporting success without running tests. Push and scheduled runs test it in full."
             echo "run=false" >> "$GITHUB_OUTPUT"
           else
+            # Any other case runs the lane. This includes:
+            # - SELECTION=full (push, schedule, or analysis fallback): always run
+            # - SELECTION=partial with non-empty PKGS: affected packages exist
+            # - SELECTION=partial with empty PKGS but selection could not be
+            #   computed (should not happen; analysis failures fall back to full)
+            # - Unexpected SELECTION values: fail closed toward testing
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -1756,8 +1846,12 @@ jobs:
         env:
           SELECTION: ${{ needs.list-packages.outputs.selection }}
           RUN_LANE: ${{ needs.list-packages.outputs.run-dashboard }}
+          NON_CODE: ${{ needs.required-context-scope.outputs.non-code-diff }}
         run: |
-          if [ "$SELECTION" = partial ] && [ "$RUN_LANE" = false ]; then
+          if [ "$NON_CODE" = true ]; then
+            echo "Non-code diff: pkg/dashboard is not affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          elif [ "$SELECTION" = partial ] && [ "$RUN_LANE" = false ]; then
             echo "Affected-package selection: pkg/dashboard is not affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
             echo "run=false" >> "$GITHUB_OUTPUT"
           else
@@ -2012,6 +2106,7 @@ jobs:
           TEST_DASHBOARD_SHUFFLE_RESULT: ${{ needs.test-dashboard-shuffle.result }}
           RUN_TESTS: ${{ needs.required-context-scope.outputs.run-tests }}
           SCOPE_RESULT: ${{ needs.required-context-scope.result }}
+          NON_CODE_DIFF: ${{ needs.required-context-scope.outputs.non-code-diff }}
           SELECTION: ${{ needs.list-packages.outputs.selection }}
           CRUX_SCOPE: ${{ needs.list-packages.outputs.crux-scope }}
           RUN_HUB: ${{ needs.list-packages.outputs.run-hub }}
@@ -2029,6 +2124,15 @@ jobs:
           if [ "${RUN_TESTS:-}" != true ]; then
             echo "No v2 test paths changed; reporting required test context success without running shards."
             exit 0
+          fi
+
+          # Non-code diff classification: every shard above still ran and
+          # reported success (the skip happens at step level inside each
+          # shard, never at job level), so the fail-closed result check below
+          # is unchanged. This line makes the skip auditable from the
+          # aggregate log.
+          if [ "${NON_CODE_DIFF:-}" = true ]; then
+            echo "Non-code diff: every Go shard reported success without testing; push and scheduled runs test it in full."
           fi
 
           # Lanes with nothing selected still ran (and succeeded) — see the
@@ -2267,8 +2371,12 @@ jobs:
         env:
           SELECTION: ${{ needs.list-packages.outputs.selection }}
           SELECTED: ${{ needs.list-packages.outputs.selected }}
+          NON_CODE: ${{ needs.required-context-scope.outputs.non-code-diff }}
         run: |
-          if [ "$SELECTION" = partial ] && [ -z "${SELECTED// /}" ]; then
+          if [ "$NON_CODE" = true ]; then
+            echo "Non-code diff: no Go code changed, so no shard produced a profile; no coverage to score. Push and scheduled runs score the full suite."
+            echo "score=false" >> "$GITHUB_OUTPUT"
+          elif [ "$SELECTION" = partial ] && [ -z "${SELECTED// /}" ]; then
             echo "Affected-package selection chose no Go package; no coverage to score. Push and scheduled runs score the full suite."
             echo "score=false" >> "$GITHUB_OUTPUT"
           else
@@ -2695,7 +2803,7 @@ jobs:
           echo "All packages meet their coverage floor" >> "$GITHUB_STEP_SUMMARY"
 
   patch-coverage:
-    if: ${{ !inputs.integration_candidate && github.event_name == 'pull_request' && needs.coverage.result == 'success' && needs.required-context-scope.outputs.run-tests == 'true' && !cancelled() }}
+    if: ${{ !inputs.integration_candidate && github.event_name == 'pull_request' && needs.coverage.result == 'success' && needs.required-context-scope.outputs.run-tests == 'true' && needs.required-context-scope.outputs.non-code-diff != 'true' && !cancelled() }}
     needs: [coverage, required-context-scope]
     runs-on: ubuntu-latest
     timeout-minutes: 10

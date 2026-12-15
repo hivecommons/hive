@@ -540,6 +540,97 @@ func TestWidgetActivityDetailBacklogSplitAbsentKinds(t *testing.T) {
 	}
 }
 
+// TestWidgetActivityDetailCarriesMergedLedger pins the merge counter data:
+// the widget's merged block is the durable ledger's own all-time/today count
+// (the number the dashboard's Merged chip shows), and its recent list is the
+// monitor's settlement union — the ledger's newest entries plus the tracker's
+// recently_merged window, deduped by repo#number and carrying identities only.
+func TestWidgetActivityDetailCarriesMergedLedger(t *testing.T) {
+	s := govServer(t)
+	seedWidgetTrackerCache(t, s, StageTrackerResponse{
+		Merged: StageTrackerMergedSummary{
+			Today:    3,
+			Total7d:  9,
+			AllTime:  1234,
+			TZ:       "UTC",
+			DayStart: time.Now().UTC(),
+			Recent: []MergedLedgerEntry{
+				{Repo: "hivecommons/hive", Number: 7},
+				{Repo: "acme/widgets", Number: 3},
+			},
+		},
+		RecentlyMerged: []StageTrackerMerged{
+			{Repo: "hivecommons/hive", Number: 7}, // already in the ledger: deduped
+			{Repo: "acme/widgets", Number: 9},
+		},
+	})
+
+	body := callWidgetActivityDetail(t, s)
+	merged, ok := body["merged"].(map[string]any)
+	if !ok {
+		t.Fatalf("merged = %v, want the ledger block", body["merged"])
+	}
+	if got, _ := merged["allTime"].(float64); got != 1234 {
+		t.Errorf("merged.allTime = %v, want 1234 (the ledger's count)", merged["allTime"])
+	}
+	if got, _ := merged["today"].(float64); got != 3 {
+		t.Errorf("merged.today = %v, want 3", merged["today"])
+	}
+	if merged["tz"] != "UTC" {
+		t.Errorf("merged.tz = %v, want UTC", merged["tz"])
+	}
+	recent, _ := merged["recent"].([]any)
+	if len(recent) != 3 {
+		t.Fatalf("merged.recent = %v, want 3 deduped idents", merged["recent"])
+	}
+	first, _ := recent[0].(map[string]any)
+	if first["repo"] != "hivecommons/hive" || first["number"] != float64(7) {
+		t.Errorf("merged.recent[0] = %v, want hivecommons/hive#7", recent[0])
+	}
+	// Identities only: no PR content (title/author/url) rides in the widget.
+	if strings.Contains(widgetEntryJSON(t, merged["recent"]), `"title"`) {
+		t.Error("merged.recent must carry repo/number only, never PR content")
+	}
+}
+
+// TestWidgetActivityDetailMergedAbsentHidesCounter pins the older-hive
+// fallback: a stage-tracker payload with no merged key yields no merged block
+// at all, so the widget hides its counter instead of drawing a fake zero. A
+// present block with a genuine zero all-time count is still reported, because
+// that is a real number, not absence.
+func TestWidgetActivityDetailMergedAbsentHidesCounter(t *testing.T) {
+	s := govServer(t)
+	setWidgetTrackerBody(t, s, []byte(`{"items":[],"lanes":[]}`))
+	body := callWidgetActivityDetail(t, s)
+	if _, present := body["merged"]; present {
+		t.Errorf("merged = %v, want the key absent for an older hive payload", body["merged"])
+	}
+
+	// A present ledger that has counted nothing yet is a real zero.
+	seedWidgetTrackerCache(t, s, StageTrackerResponse{})
+	body = callWidgetActivityDetail(t, s)
+	merged, ok := body["merged"].(map[string]any)
+	if !ok {
+		t.Fatalf("merged = %v, want a present block for a real zero ledger", body["merged"])
+	}
+	if got, _ := merged["allTime"].(float64); got != 0 {
+		t.Errorf("merged.allTime = %v, want 0", merged["allTime"])
+	}
+}
+
+// setWidgetTrackerBody seeds the memo cache with an arbitrary stage-tracker
+// body, for payload shapes (an older hive) StageTrackerResponse no longer
+// emits. The cache is fresh, so the widget handler serves it as-is.
+func setWidgetTrackerBody(t *testing.T, s *Server, body []byte) {
+	t.Helper()
+	s.stageTrackerCacheMu.Lock()
+	s.stageTrackerCache = stageTrackerCache{body: body, etag: "test", generatedAt: time.Now().UTC()}
+	s.stageTrackerCacheMu.Unlock()
+	s.statusMu.Lock()
+	s.status = &StatusPayload{}
+	s.statusMu.Unlock()
+}
+
 // TestWidgetCostUsageHorseshoes: the cost payload carries a bounded usage row,
 // each entry only provider + clamped pctLeft, and an absent headroom source
 // yields an empty array (so the widget hides the row).
@@ -725,5 +816,139 @@ func TestTrimPartialSparkline(t *testing.T) {
 		if trimmed != c.trimmed {
 			t.Fatalf("trim(%v) reported %v, want %v", c.in, trimmed, c.trimmed)
 		}
+	}
+}
+
+// TestWidgetActivityDetailHoldAndDecisions pins the decision contract: a held
+// row carries onHold plus Release hold, a moving row carries the Hold control,
+// and a parked row's allowlisted decision options ride along with the server's
+// own labels and enabled flags. Verbs that need a dashboard dialog (direction,
+// close) stay out of the widget, and a merged row offers no hold control.
+func TestWidgetActivityDetailHoldAndDecisions(t *testing.T) {
+	s := govServer(t)
+	parked := &StageTrackerDecision{Options: []StageTrackerDecisionOption{
+		{Action: decisionActionDelegate, Label: "Let hive decide", Enabled: false, ReasonIfDisabled: "On hold — release the hold first"},
+		{Action: decisionActionApprove, Label: "Approve", Enabled: true},
+		{Action: decisionActionQueueMerge, Label: "Approve and let hive merge", Enabled: true},
+		{Action: decisionActionDirection, Label: "Give direction", Enabled: true},
+	}}
+	seedWidgetTrackerCache(t, s, StageTrackerResponse{
+		Items: []StageTrackerItem{
+			{Repo: "org/repo", Number: 1, Kind: "issue", Title: "held parked issue", Stage: 45,
+				OnHold: true, Modifiers: []string{"hold", "needs-decision"}, DecisionNeeded: parked},
+			{Repo: "org/repo", Number: 2, Kind: "pr", Title: "moving PR", Stage: 30},
+			{Repo: "org/repo", Number: 3, Kind: "pr", Title: "merged PR", Stage: 110},
+		},
+	})
+
+	body := callWidgetActivityDetail(t, s)
+	items, _ := body["items"].([]any)
+	if len(items) != 3 {
+		t.Fatalf("items = %d, want 3", len(items))
+	}
+	byNumber := map[float64]map[string]any{}
+	for _, raw := range items {
+		it, _ := raw.(map[string]any)
+		num, _ := it["number"].(float64)
+		byNumber[num] = it
+	}
+
+	held := byNumber[1]
+	if onHold, _ := held["onHold"].(bool); !onHold {
+		t.Errorf("held row onHold = %v, want true", held["onHold"])
+	}
+	type decision struct {
+		action  string
+		label   string
+		enabled bool
+		reason  string
+	}
+	decode := func(it map[string]any) []decision {
+		list, _ := it["decisions"].([]any)
+		out := make([]decision, 0, len(list))
+		for _, raw := range list {
+			d, _ := raw.(map[string]any)
+			action, _ := d["action"].(string)
+			label, _ := d["label"].(string)
+			enabled, _ := d["enabled"].(bool)
+			reason, _ := d["reason"].(string)
+			out = append(out, decision{action: action, label: label, enabled: enabled, reason: reason})
+		}
+		return out
+	}
+
+	heldDecisions := decode(held)
+	if len(heldDecisions) != 4 {
+		t.Fatalf("held row decisions = %v, want delegate, approve, queue-merge, release", heldDecisions)
+	}
+	if heldDecisions[0].action != decisionActionDelegate || heldDecisions[0].label != "Let hive decide" {
+		t.Errorf("held row first decision = %+v, want Let hive decide", heldDecisions[0])
+	}
+	if heldDecisions[0].enabled || heldDecisions[0].reason != "On hold — release the hold first" {
+		t.Errorf("held row delegate = %+v, want disabled with the server reason", heldDecisions[0])
+	}
+	if heldDecisions[1].action != decisionActionApprove || heldDecisions[1].label != "Approve" || !heldDecisions[1].enabled {
+		t.Errorf("held row approve = %+v, want enabled Approve", heldDecisions[1])
+	}
+	if heldDecisions[2].action != decisionActionQueueMerge || heldDecisions[2].label != "Approve and let hive merge" {
+		t.Errorf("held row queue-merge = %+v, want the monitor's Approve and let hive merge", heldDecisions[2])
+	}
+	if heldDecisions[3].action != decisionActionRelease || heldDecisions[3].label != widgetActivityDetailReleaseLabel {
+		t.Errorf("held row hold control = %+v, want Release hold", heldDecisions[3])
+	}
+	for _, d := range heldDecisions {
+		if d.action == decisionActionDirection {
+			t.Error("the widget must not surface verbs that need a dashboard dialog")
+		}
+	}
+
+	movingDecisions := decode(byNumber[2])
+	if len(movingDecisions) != 1 || movingDecisions[0].action != decisionActionHold || movingDecisions[0].label != widgetActivityDetailHoldLabel {
+		t.Errorf("moving row decisions = %v, want only Hold", movingDecisions)
+	}
+	if onHold, _ := byNumber[2]["onHold"].(bool); onHold {
+		t.Error("a moving row must not carry onHold")
+	}
+
+	for _, d := range decode(byNumber[3]) {
+		if d.action == decisionActionHold || d.action == decisionActionRelease {
+			t.Errorf("merged row offers a hold control: %+v", d)
+		}
+	}
+}
+
+// TestWidgetActivityDetailDecisionsFromPairedPR: an issue row whose own
+// decision field is absent takes the paired PR's decision, so folding the PR
+// into the issue's line never hides its ask.
+func TestWidgetActivityDetailDecisionsFromPairedPR(t *testing.T) {
+	s := govServer(t)
+	prDecision := &StageTrackerDecision{Options: []StageTrackerDecisionOption{
+		{Action: decisionActionDelegate, Label: "Let hive decide", Enabled: true},
+		{Action: decisionActionApprove, Label: "Approve", Enabled: true},
+	}}
+	seedWidgetTrackerCache(t, s, StageTrackerResponse{
+		Items: []StageTrackerItem{
+			{Repo: "org/repo", Number: 10, Kind: "issue", Title: "covered issue", Stage: 10},
+			{Repo: "org/repo", Number: 11, Kind: "pr", Title: "its parked PR", Stage: 85, NestedUnder: 10,
+				NeedsHuman: true, DecisionNeeded: prDecision},
+		},
+	})
+
+	body := callWidgetActivityDetail(t, s)
+	items, _ := body["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("items = %d, want the issue's one folded row", len(items))
+	}
+	row, _ := items[0].(map[string]any)
+	list, _ := row["decisions"].([]any)
+	found := false
+	for _, raw := range list {
+		d, _ := raw.(map[string]any)
+		if action, _ := d["action"].(string); action == decisionActionDelegate {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("paired row decisions = %v, want the nested PR's Let hive decide", list)
 	}
 }

@@ -26,9 +26,14 @@ const (
 	waitKindNeedsDecision = "needs-decision"
 	// waitKindReadyForHumanMerge: 090, a trusted human must press merge.
 	waitKindReadyForHumanMerge = "ready-for-human-merge"
-	// waitKindReturnedOffline: 071 / 072 with the contributor offline past
-	// the grace, so the operator is the fallback (adopt / reroute).
+	// waitKindReturnedOffline: 071 / 072 with the contributor offline (or
+	// their presence unknown) past the grace, so the operator is the
+	// fallback (adopt / reroute).
 	waitKindReturnedOffline = "returned-to-contributor-offline"
+	// waitKindReturned: 071 / 072 past the grace while the contributor is
+	// online: the operator may adopt or reroute, but the contributor's
+	// relay is up (hivecommons/hive#23945).
+	waitKindReturned = "returned-to-contributor"
 	// waitKindApproveNeeded: needs-human or unauthorized — the hive's App
 	// lacks the permission or a lane rule wants a human approval.
 	waitKindApproveNeeded = "approve-needed"
@@ -92,6 +97,11 @@ func stageTrackerWaitKind(it StageTrackerItem) (kind, who string) {
 	if stageTrackerOnHold(it) || it.Advisory != nil || decided || stageTrackerWaitStandingMeta(it) {
 		return "", ""
 	}
+	// An issue riding its covering PR waits on that PR, whose own row names
+	// the decision: listing the issue here too reported one blocker twice.
+	if stageTrackerIssueWaitingOnCoveringPR(it) {
+		return "", ""
+	}
 	switch {
 	case it.Kind == "pr" && it.Stage == stagelabels.NeedsDecision.Number() && stageTrackerReReviewer(it) != "":
 		return waitKindReReview, stageTrackerReReviewer(it)
@@ -111,6 +121,9 @@ func stageTrackerWaitKind(it StageTrackerItem) (kind, who string) {
 		}
 		if who == "" {
 			who = waitWhoOperator
+		}
+		if stageTrackerAuthorOnline(it) {
+			return waitKindReturned, who
 		}
 		return waitKindReturnedOffline, who
 	case it.Stage == stagelabels.TriageNeeded.Number():
@@ -156,6 +169,17 @@ func stageTrackerContributorGraceElapsed(it StageTrackerItem) bool {
 		return true
 	}
 	return it.Presence != nil && it.Presence.Next == presenceNextAdopt
+}
+
+// stageTrackerAuthorOnline reports whether the row's author is online by
+// any of the live presence readouts the row carries (presence, adoption,
+// takeover), so the wait kind never says offline beside an "online"
+// caption (hivecommons/hive#23940 read returned-to-contributor-offline
+// while presence.state was online).
+func stageTrackerAuthorOnline(it StageTrackerItem) bool {
+	return (it.Presence != nil && it.Presence.State == presenceStateOnline) ||
+		(it.Adoption != nil && it.Adoption.AuthorOnline) ||
+		(it.Takeover != nil && it.Takeover.AuthorOnline)
 }
 
 // stageTrackerWaitsOnAuthorOnly reports a row whose Needs human state is

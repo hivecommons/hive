@@ -281,7 +281,7 @@
        that key, and it is NOT in the file, so the owner must have it escrowed
        to restore. With no key configured the server refuses (412) rather than
        producing an unencrypted archive. */
-    /* Übersicht widget export (RFC #22969 S-51). The avatar menu's ⬇ Widget
+    /* Übersicht widget export (RFC #22969 S-51). The avatar menu's ⬇ macOS widgets
        row fetches a ready widget file with this hive's origin, a freshly
        minted read-only widget token and the skin choice baked in, and shows
        it in the in-app export viewer (copy-based, like every other export —
@@ -419,7 +419,7 @@
          falls back to an initials avatar and the server-resolved
          display_name. */
       var ghAvatar = roleData.user.indexOf(':') === -1
-        ? 'https://github.com/' + roleData.user + '.png'
+        ? ghAvatarURL(roleData.user)
         : '';
       showGHAuthState(true, roleData.user, ghAvatar, roleData.role, roleData.display_name);
       return true;

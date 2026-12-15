@@ -156,6 +156,7 @@ func (h *ContributeWSHub) requeueLostRework(user string, sched *fixqueue.Schedul
 		}
 	}
 	open := h.openPRIndex()
+	h.warmReworkPRStatesForUsers([]string{user}, open)
 	now := time.Now()
 	n := 0
 	for _, ai := range owed {
@@ -167,6 +168,9 @@ func (h *ContributeWSHub) requeueLostRework(user string, sched *fixqueue.Schedul
 			continue
 		}
 		if gone := h.reworkCandidateGone(open, repo, number, ai.Record, true, time.Time{}, now); gone != "" {
+			if gone == fleetReworkGoneForgeClosed || gone == fleetReworkGoneLookupClosed {
+				h.forgetClosedStageRecord(repo, number)
+			}
 			continue
 		}
 		head := ai.Record.NudgeHead

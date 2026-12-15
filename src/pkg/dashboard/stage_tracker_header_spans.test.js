@@ -60,19 +60,23 @@ for (const [name, item] of [
   const start = Number(rendered.match(/data-ham-pr-start="(\d+)"/)[1]);
   assert.equal(start, 4, 'PR metadata starts at PR in progress, not Actionable');
   const lead = rendered.match(/<li class="ham-seg ham-head-lead[^"]*">([\s\S]*?)<\/li>/)[1];
+  const titleLine = rendered.match(/<div class="ham-row-title">([\s\S]*?)<\/div>/)[1];
+  assert.ok(titleLine.includes(title), 'the complete primary title rides the full-width line');
   if (name === 'PR-only') {
     assert.match(lead, /no linked issue/);
     assert.doesNotMatch(lead, /#7/);
+    assert.doesNotMatch(titleLine, /ham-title-tag/, 'a PR title is not agent-tagged');
   } else {
     assert.match(lead, /#1/);
-    assert.ok(lead.includes(title), 'complete issue title, not a shortened replacement');
-    assert.match(lead, /ham-title-tag/);
+    assert.doesNotMatch(lead, /class="ham-title"/, 'the primary issue title moved off the chip row');
+    assert.match(titleLine, /ham-title-tag/);
   }
   if (name !== 'issue-only') {
     const ref = rendered.match(/<li class="ham-seg ham-head-pr"[^>]*>([\s\S]*?)<\/li>/)[1];
     assert.match(ref, /#7/);
-    assert.ok(ref.includes(title));
     assert.match(ref, /ham-author-human/);
+    if (name === 'PR-only') assert.doesNotMatch(ref, /ham-pr-title/, 'the PR-only title is drawn once, on the title line');
+    else assert.ok(ref.includes(title), 'a covering PR keeps its own title inline');
     if (name === 'linked issue/PR') assert.match(rendered, /data-ham-target-key="pr:7"/);
   }
   assert.ok(rendered.includes(chips), 'waiting, push, and regression metadata is retained');
@@ -163,21 +167,33 @@ test('chevron height is one caption line (compact strip, single-line clamp) and 
   assert.match(rule('.ham-chevron-info.config-info, .ham-chevron-info.ham-chevron-decision'), /align-items: center; justify-content: center/);
 });
 
-test('the issue title sits inline after its chips on the first line, not on a line of its own', () => {
+test('the issue title rides its own full-width line under the chip row and never breaks mid-word', () => {
   const ctx = load();
   const rendered = ctx.stageTrackerRowHtml({ ...issue, number: 16475 }, [], { nowMs: 1, repoChips: {} });
-  // One flex container holds icon, repo chip, #ref, agent chip and title.
+  // The chip row keeps the icon, repo chip and #ref; the title follows in a
+  // full-width block, not as a flex sibling of the chips.
   const main = rendered.match(/<div class="ham-head-main">([\s\S]*?)<\/div>/)[1];
-  assert.match(main, /ham-kind-ico[\s\S]*ham-repo-chip[\s\S]*ham-ref[\s\S]*#16475[\s\S]*ham-title-tag[\s\S]*class="ham-title"/,
-    'kind icon, repo chip, #ref, agent chip and title render in that order in one container');
-  assert.doesNotMatch(main, /<(div|p|br)\b/, 'no block element splits the title from its chips');
-  const container = rule('.ham-head-main');
-  assert.match(container, /display: flex/);
-  assert.match(container, /flex-wrap: wrap/, 'chips may still wrap when a line is genuinely full');
-  const t = rule('.ham-head-main > .ham-title');
-  assert.match(t, /flex: 1 1 0/, 'a zero flex-basis keeps the title on the chip line and fills the rest of it (a max-content basis drops the whole title to line 2)');
-  assert.match(t, /min-width: 0/);
-  assert.match(t, /white-space: normal/, 'the title wraps its own words only when there is no room');
+  assert.match(main, /ham-kind-ico[\s\S]*ham-repo-chip[\s\S]*ham-ref[\s\S]*#16475/, 'identity chips stay in the lead cell');
+  assert.doesNotMatch(main, /class="ham-title"/, 'no title inside the chip flex row');
+  assert.match(rendered, /<\/ol><span class="ham-since"><\/span><div class="ham-row-title">/, 'the title line is the last child of the header, spanning the row');
+  const titleLine = rendered.match(/<div class="ham-row-title">([\s\S]*?)<\/div>/)[1];
+  assert.match(titleLine, /ham-title-tag[\s\S]*class="ham-title"/, 'the agent tag then the title text on the title line');
+  assert.ok(titleLine.includes(title), 'complete title, not a shortened replacement');
+  assert.match(rendered, /<span class="ham-title" title="\[scanner\] [^"]*"/, 'the full title stays on the title= tooltip');
+  const container = rule('.ham-strip-row.ham-head-cols');
+  assert.match(container, /display: grid/, 'the chip row and the title block are two grid rows');
+  assert.match(container, /grid-template-columns: minmax\(0, 1fr\) auto/, 'the chip row shares row 1 with the since spacer');
+  const t = rule('.ham-row-title');
+  assert.match(t, /grid-column: 1 \/ -1/, 'the title line spans the full row');
+  assert.match(t, /grid-row: 2/, 'the title line is its own row below the chips');
+  assert.match(t, /white-space: nowrap/, 'the title stays one line');
+  assert.match(t, /overflow: hidden/);
+  assert.match(t, /text-overflow: ellipsis/, 'a long title ellipsises instead of wrapping into one-word lines');
+  assert.doesNotMatch(t, /overflow-wrap: anywhere|word-break: break-all/, 'no break-anywhere rule on the title line');
+  const inner = rule('.ham-row-title > .ham-title');
+  assert.match(inner, /display: inline/, 'the title span is inline inside the truncating block, so it is not a flex-shrink victim');
+  assert.match(inner, /flex: none/);
+  assert.doesNotMatch(inner, /flex: 1 1 0|overflow-wrap: anywhere|word-break: break-all/, 'the title never shrinks or breaks mid-word');
   const prRef = rule('.ham-head-cols .ham-seg.ham-head-pr > .ham-pr-ref, .ham-head-cols .ham-seg.ham-head-pr > .ham-pr-line');
   assert.match(prRef, /flex: 1 1 0; min-width: min\(100%, 20em\)/, 'the PR ref shares its line with the right-anchored pills');
   assert.match(rule('.ham-head-pr .ham-pr-title'), /flex: 1 1 0/);
@@ -189,9 +205,12 @@ test('long metadata wraps in bounded slots and the narrow layout resets both gri
   assert.match(rule('.ham-head-cols .ham-seg.ham-head-pr > .ham-badges'), /max-width: 100%/);
   assert.match(rule('.ham-head-cols .ham-seg.ham-head-pr > .ham-badges'), /justify-content: flex-end/);
   assert.match(rule('.ham-head-cols .ham-badge'), /white-space: normal; overflow-wrap: anywhere/);
-  assert.match(html, /\.ham-head-main > \.ham-title \{ flex: 1 1 0; min-width: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; \}/);
-  assert.match(html, /\.ham-head-pr \.ham-pr-title \{ flex: 1 1 0; min-width: min\(100%, 8em\); white-space: normal; overflow: visible; overflow-wrap: anywhere; \}/,
-    'the PR title keeps a minimum width, so a crowded line moves it down instead of drawing it one letter per line (utah-packages#1212)');
+  assert.match(html, /\.ham-row-title \{ grid-column: 1 \/ -1; grid-row: 2;[^}]*white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal;/,
+    'the title line spans the row, truncates with an ellipsis and never breaks a word');
+  assert.match(html, /\.ham-row-title > \.ham-title \{ display: inline; flex: none;[^}]*overflow-wrap: normal; word-break: normal; \}/,
+    'the title itself is inline inside the truncating block, not a shrinking flex item');
+  assert.match(html, /\.ham-head-pr \.ham-pr-title \{ flex: 1 1 0; min-width: min\(100%, 8em\); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; \}/,
+    'the PR title keeps a minimum width and ellipsises instead of drawing one letter per line (utah-packages#1212)');
   assert.match(html, /\.ham-head-cols \.ham-seg\.ham-head-pr > \.ham-pr-line > \.ham-pr-ref \{ flex: 1 1 0; min-width: min\(100%, 12em\); \}/);
   assert.match(html, /@media \(max-width: 1100px\) \{[\s\S]*?\.ham-head-cols \.ham-strip > \.ham-seg \{ grid-column: 1 \/ -1; grid-row: auto; padding: 0; \}/);
   assert.doesNotMatch(html, /\.ham-strip:not\(\.ham-head-cols\)/, 'the old ancestor/element selector mistake must not return');

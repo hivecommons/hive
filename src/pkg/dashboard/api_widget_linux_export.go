@@ -20,10 +20,19 @@ import (
 // Query:
 //
 //	target=kde|gnome   the desktop (KDE Plasma 6 or GNOME Shell 45+)
+//	widget=<name>      exactly one widget by name (linuxwidget.WidgetIDs())
 //	widgets=a,b|all    which of the seven widgets (default all)
 //	skin=<ref>|follow  pin one skin (default follow the hive's current look)
+//	opacity=<percent>  KDE card opacity default, 40..100 in steps of 10 (default 100;
+//	                   the GNOME target ignores it)
 //	name=<label>       key name prefix (default the desktop's name)
+//	label=<text>       hive label shown on every card (default the hive's name)
 //	format=zip         one widget only: the installable archive itself
+//
+// widget=<name> is the same spelling the macOS export accepts, so one query
+// names one widget on every host; it is mutually exclusive with widgets=.
+// Either form returns exactly the selected widgets' packages and install
+// commands.
 //
 // Unlike the macOS export, it validates the whole request before creating
 // anything, then creates one named Linux key per widget, so each installed
@@ -42,6 +51,18 @@ type linuxWidgetExport struct {
 	PackageID      string             `json:"packageId"`
 	Files          []widgetExportFile `json:"files"`
 	InstallCommand string             `json:"installCommand"`
+}
+
+// maxLinuxWidgetLabelRunes bounds the hive label a card header shows.
+const maxLinuxWidgetLabelRunes = 24
+
+// shortHiveLabel clips a hive name to what fits in a card header.
+func shortHiveLabel(name string) string {
+	name = strings.TrimSpace(name)
+	if r := []rune(name); len(r) > maxLinuxWidgetLabelRunes {
+		return strings.TrimSpace(string(r[:maxLinuxWidgetLabelRunes]))
+	}
+	return name
 }
 
 // linuxTargetLabel is the desktop's display name, used in default key names.
@@ -86,6 +107,30 @@ func linuxExportWidgets(raw string) ([]string, error) {
 	return out, nil
 }
 
+// linuxExportSelection resolves the two selector spellings: widget=<name>
+// names exactly one shipped widget (the cross-host spelling), widgets=a,b|all
+// keeps the multi-widget form. Both parse through linuxExportWidgets, so the
+// linuxwidget name set is the one allowlist. Giving both is ambiguous and
+// refused rather than silently preferring one.
+func linuxExportSelection(widget, widgets string) ([]string, error) {
+	widget = strings.TrimSpace(widget)
+	widgets = strings.TrimSpace(widgets)
+	if widget != "" && widgets != "" {
+		return nil, fmt.Errorf("widget and widgets are mutually exclusive; use widget=<name> for one or widgets=<a,b|all> for several")
+	}
+	if widget == "" {
+		return linuxExportWidgets(widgets)
+	}
+	out, err := linuxExportWidgets(widget)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) != 1 {
+		return nil, fmt.Errorf("widget selects exactly one widget; use widgets=%s to export every widget", widget)
+	}
+	return out, nil
+}
+
 // handleLinuxWidgetExport is handleWidgetExport for target=kde|gnome. The
 // caller has already checked the owner role.
 func (s *Server) handleLinuxWidgetExport(w http.ResponseWriter, r *http.Request, target string) {
@@ -95,7 +140,7 @@ func (s *Server) handleLinuxWidgetExport(w http.ResponseWriter, r *http.Request,
 		jsonError(w, linuxTargetLabel(target)+" widgets are not available yet", http.StatusBadRequest)
 		return
 	}
-	selected, err := linuxExportWidgets(q.Get("widgets"))
+	selected, err := linuxExportSelection(q.Get("widget"), q.Get("widgets"))
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -115,12 +160,21 @@ func (s *Server) handleLinuxWidgetExport(w http.ResponseWriter, r *http.Request,
 			return
 		}
 	}
+	opacity := linuxwidget.OpacityMax
+	if raw := strings.TrimSpace(q.Get("opacity")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || !linuxwidget.ValidOpacity(n) {
+			jsonError(w, linuxwidget.OpacityHint(), http.StatusBadRequest)
+			return
+		}
+		opacity = n
+	}
 	format := strings.TrimSpace(q.Get("format"))
 	switch format {
 	case "", "json":
 	case "zip":
 		if len(selected) != 1 {
-			jsonError(w, "format=zip exports exactly one widget; name it in widgets=", http.StatusBadRequest)
+			jsonError(w, "format=zip exports exactly one widget; name it in widget=", http.StatusBadRequest)
 			return
 		}
 	default:
@@ -138,6 +192,18 @@ func (s *Server) handleLinuxWidgetExport(w http.ResponseWriter, r *http.Request,
 	}
 	if name == "" {
 		name = linuxTargetLabel(target)
+	}
+	hiveLabel := strings.TrimSpace(q.Get("label"))
+	if utf8.RuneCountInString(hiveLabel) > maxLinuxWidgetLabelRunes {
+		jsonError(w, fmt.Sprintf("label is longer than %d characters", maxLinuxWidgetLabelRunes), http.StatusBadRequest)
+		return
+	}
+	if strings.ContainsAny(hiveLabel, "\r\n\t") {
+		jsonError(w, "label must be one line", http.StatusBadRequest)
+		return
+	}
+	if hiveLabel == "" {
+		hiveLabel = shortHiveLabel(s.publicHiveName())
 	}
 	hiveURL := widgetHiveURL(r, "")
 
@@ -171,11 +237,13 @@ func (s *Server) handleLinuxWidgetExport(w http.ResponseWriter, r *http.Request,
 	var zipBytes []byte
 	for _, c := range created {
 		pkg, err := linuxwidget.Render(linuxwidget.Config{
-			Target:   target,
-			Widget:   c.Record.Widget,
-			HiveURL:  hiveURL,
-			Key:      c.Token,
-			SkinMode: skinMode,
+			Target:    target,
+			Widget:    c.Record.Widget,
+			HiveURL:   hiveURL,
+			Key:       c.Token,
+			SkinMode:  skinMode,
+			HiveLabel: hiveLabel,
+			Opacity:   opacity,
 		})
 		if err != nil {
 			rollback()

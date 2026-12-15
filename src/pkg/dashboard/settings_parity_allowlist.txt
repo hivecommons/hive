@@ -624,6 +624,12 @@ project.issue_filter.hard_suppress_labels.needs_spec[] # TODO #11854
 project.issue_filter.reporter_trust.awaiting_label # TODO #11854
 project.issue_filter.reporter_trust.clanker_requested # TODO #11854
 project.issue_filter.reporter_trust.clanker_requested_addendum # TODO #11854
+project.issue_filter.reporter_trust.clanker_requested_action # TODO #23935 (dashboard controls pending)
+project.issue_filter.reporter_trust.clanker_requested_approved_tiers[] # TODO #23935 (dashboard controls pending)
+project.issue_filter.reporter_trust.clanker_requested_approved_users[].id # TODO #23935 (dashboard controls pending)
+project.issue_filter.reporter_trust.clanker_requested_approved_users[].login # TODO #23935 (dashboard controls pending)
+project.issue_filter.reporter_trust.clanker_requested_close_message # TODO #23935 (dashboard controls pending)
+project.issue_filter.reporter_trust.clanker_requested_park_message # TODO #23935 (dashboard controls pending)
 project.issue_filter.reporter_trust.clanker_requested_label # TODO #11854
 project.issue_filter.reporter_trust.comment # TODO #11854
 project.issue_filter.reporter_trust.enabled # TODO #11854
@@ -653,6 +659,12 @@ project.repo_policies[].release_on_approve # TODO #12635
 project.repo_policies[].release_version_source # TODO #12635
 project.repo_policies[].label_driven_supersede_park_actors[] # TODO #11854
 project.repo_policies[].repo # TODO #11854
+project.repo_policies[].clanker_requested_action # TODO #23935 (dashboard controls pending)
+project.repo_policies[].clanker_requested_approved_tiers[] # TODO #23935 (dashboard controls pending)
+project.repo_policies[].clanker_requested_approved_users[].id # TODO #23935 (dashboard controls pending)
+project.repo_policies[].clanker_requested_approved_users[].login # TODO #23935 (dashboard controls pending)
+project.repo_policies[].clanker_requested_close_message # TODO #23935 (dashboard controls pending)
+project.repo_policies[].clanker_requested_park_message # TODO #23935 (dashboard controls pending)
 project.repo_policies[].reporter_trust_hold # TODO #11854
 project.repo_policies[].review_event # TODO #20137 (request-changes reviews; Settings control pending)
 project.repo_policies[].draft_first # yaml-only (#22937)

@@ -45,6 +45,11 @@ type FileStore struct {
 	// slash-separated path relative to rootDir) in place of the file mtime.
 	// A git source sets it; a nil map or missing entry means unknown.
 	commitTimes func() map[string]time.Time
+
+	// retired is the store's retirement index (#23961): the union of every
+	// page's `retires:` list, rebuilt on reindex. The primer withholds these
+	// ids from kicks; the entries themselves stay in pages, searchable.
+	retired map[string]bool
 }
 
 type filePage struct {
@@ -70,6 +75,10 @@ type filePage struct {
 	Supersedes   string
 	SupersededBy string
 	Author       string
+
+	// Retires lists entry ids this page retires from kick injection (#23961);
+	// reindex folds every page's list into the store's retirement index.
+	Retires []string
 }
 
 // NewFileStore creates a store that indexes markdown files under rootDir.
@@ -181,6 +190,15 @@ func (s *FileStore) WriteFacts(facts []ExtractedFact) error {
 			fmt.Fprintf(&buf, "related: [%s]\n", sanitizeFrontmatterList(f.Related))
 		}
 		fmt.Fprintf(&buf, "imported: %s\n", time.Now().UTC().Format(time.RFC3339))
+		// Every written entry carries a verifiable provenance timestamp
+		// (#23961): the source's own date when the importer knows one, else
+		// the import time. It parses into the same freshness signal the
+		// confidence scoring reads, so the aging gate needs no second clock.
+		verifiedAt := f.SourceDate
+		if verifiedAt.IsZero() {
+			verifiedAt = time.Now().UTC()
+		}
+		fmt.Fprintf(&buf, "verified_at: %s\n", verifiedAt.Format(time.RFC3339))
 		buf.WriteString("---\n\n")
 		buf.WriteString(f.Body)
 
@@ -282,6 +300,7 @@ func (s *FileStore) reindex() {
 			page.Scope = parsed.scope
 		}
 		page.Author = parsed.author
+		page.Retires = parsed.retires
 		pages[slug] = page
 
 		return nil
@@ -299,6 +318,16 @@ func (s *FileStore) reindex() {
 		pages[slug] = page
 	}
 	s.pages = pages
+	// Fold every page's `retires:` list into the retirement index (#23961).
+	// A registry page in a repository knowledge folder is how an operator
+	// retires documented-stale entries the state API cannot rewrite.
+	retired := make(map[string]bool)
+	for _, page := range pages {
+		for _, id := range page.Retires {
+			retired[id] = true
+		}
+	}
+	s.retired = retired
 	s.lastIndexed = time.Now()
 	s.prevPageCount = len(pages)
 	s.mu.Unlock()
@@ -597,6 +626,41 @@ func (s *FileStore) Reindex() {
 	s.reindex()
 }
 
+// RetiredSlugs returns the ids this store's pages retire from kick injection
+// (#23961): the union of every page's `retires:` list, rebuilt on reindex.
+// The primer withholds these ids from kicks whatever their age or state; the
+// entries themselves stay in the store, searchable.
+func (s *FileStore) RetiredSlugs() map[string]bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]bool, len(s.retired))
+	for id := range s.retired {
+		out[id] = true
+	}
+	return out
+}
+
+// AgedCount returns how many pages are older than the given cut-off by the
+// freshness signal the confidence scoring uses: the frontmatter provenance
+// date (`verified_at:`, `synthesized:`, `imported:`, `synced:`), else the
+// page's update time (file mtime or, for a git source, the last commit that
+// touched it). Pages with no freshness signal do not count as aged (#23961).
+func (s *FileStore) AgedCount(olderThan time.Time) int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n := 0
+	for _, p := range s.pages {
+		when := p.SourceDate
+		if when.IsZero() {
+			when = p.ModTime
+		}
+		if !when.IsZero() && when.Before(olderThan) {
+			n++
+		}
+	}
+	return n
+}
+
 const defaultFactConfidence = 0.8
 
 type parsedObsidianFile struct {
@@ -611,6 +675,7 @@ type parsedObsidianFile struct {
 	source     string
 	sourceURL  string
 	sourceDate time.Time
+	retires    []string
 
 	state        LifecycleState
 	supersedes   string
@@ -637,6 +702,9 @@ func parseObsidianFile(content string, fallbackTitle string) (title string, body
 }
 
 func parseObsidianFileDetailed(content string, fallbackTitle string) parsedObsidianFile {
+	// A file saved with CRLF line endings or a byte order mark parses exactly
+	// like its LF twin, body included.
+	content = normalizeFactText(content)
 	parsed := parsedObsidianFile{title: fallbackTitle, body: content, factType: FactPattern, layer: LayerPersonal}
 	const noConfidenceSentinel = -1.0
 	parsed.confidence = noConfidenceSentinel
@@ -706,10 +774,23 @@ func parseObsidianFileDetailed(content string, fallbackTitle string) parsedObsid
 				if strings.HasPrefix(line, "source_url:") {
 					parsed.sourceURL = strings.Trim(strings.TrimSpace(strings.TrimPrefix(line, "source_url:")), "\"'")
 				}
-				if strings.HasPrefix(line, "synthesized:") || strings.HasPrefix(line, "imported:") || strings.HasPrefix(line, "synced:") {
+				if strings.HasPrefix(line, "synthesized:") || strings.HasPrefix(line, "imported:") || strings.HasPrefix(line, "synced:") || strings.HasPrefix(line, "verified_at:") {
 					_, value, _ := strings.Cut(line, ":")
 					if ts, err := time.Parse(time.RFC3339, strings.Trim(strings.TrimSpace(value), "\"'")); err == nil {
 						parsed.sourceDate = ts
+					}
+				}
+				if strings.HasPrefix(line, "retires:") {
+					relVal := strings.TrimSpace(strings.TrimPrefix(line, "retires:"))
+					if strings.HasPrefix(relVal, "[") {
+						relVal = strings.Trim(relVal, "[]")
+						for _, r := range strings.Split(relVal, ",") {
+							r = strings.TrimSpace(r)
+							r = strings.Trim(r, "\"'")
+							if r != "" {
+								parsed.retires = append(parsed.retires, r)
+							}
+						}
 					}
 				}
 				if strings.HasPrefix(line, "confidence:") {
@@ -800,6 +881,8 @@ func (p filePage) applyLifecycle(f *Fact) {
 	f.Author = p.Author
 	f.State = resolveLifecycleState(p.State, p.Status, p.SupersededBy)
 	f.Updated = p.ModTime
+	f.VerifiedAt = p.SourceDate
+	f.Retires = p.Retires
 	f.BodySize = len(p.Body)
 	f.Origin = p.SourceURL
 	if f.Origin == "" {

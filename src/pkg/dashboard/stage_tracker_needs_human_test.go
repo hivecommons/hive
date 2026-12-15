@@ -49,7 +49,7 @@ func TestStageTrackerNeedsHuman(t *testing.T) {
 	for _, c := range cases {
 		items = append(items, c.it)
 	}
-	nh, oh := stageTrackerHumanCounts(items)
+	nh, oh, _ := stageTrackerHumanCounts(items)
 	if nh != 10 || oh != 2 {
 		t.Fatalf("counts = (%d, %d), want (10, 2)", nh, oh)
 	}

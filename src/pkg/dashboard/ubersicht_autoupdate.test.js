@@ -124,6 +124,20 @@ const STORAGE_KEY = "my-key";
 // OLD BODY CONTENT
 `;
 
+// NEW_BODY_BUILT is the same served source with the built-at line the
+// endpoint stamps; the updater accepts it only when the served build time is
+// strictly newer than the install's.
+const NEW_BODY_BUILT = NEW_BODY.replace(
+  '// hive-widget-version: sha256:newsource',
+  '// hive-widget-version: sha256:newsource\nconst WIDGET_BUILT_AT = 2000;',
+);
+
+// OLD_FILE_BUILT records a build time from an earlier install.
+const OLD_FILE_BUILT = OLD_FILE.replace(
+  '// hive-widget-version: sha256:oldsource',
+  '// hive-widget-version: sha256:oldsource\nconst WIDGET_BUILT_AT = 1000;',
+);
+
 test('every shipped widget carries the updater contract', () => {
   for (const name of WIDGETS) {
     const src = readWidget(name);
@@ -136,10 +150,16 @@ test('every shipped widget carries the updater contract', () => {
       'const UPDATE_INTERVAL_S = 86400;',
       'const UPDATE_MAX_BYTES = ',
       'const UPDATE_BACKUP_SUFFIX = ',
+      'const WIDGET_BUILT_AT = ',
       'const AUTOUPDATE_SCRIPT = `',
     ]) {
       assert.ok(src.includes(needle), `${name} carries ${needle}`);
     }
+    // The monotonic guard reads the served build time and refuses anything
+    // that is not strictly newer than the recorded install time.
+    assert.ok(src.includes('^X-Hive-Widget-Built-At:'), `${name} reads the built-at header`);
+    assert.ok(src.includes('[ "$NEW_BUILT" -gt "$OLD_BUILT" ]'), `${name} compares build times`);
+    assert.ok(src.includes('-z "$OLD_BUILT_LINE"'), `${name} migrates only an unrecorded install`);
     assert.ok(
       src.includes('const updateCmd = (AUTOUPDATE && HIVE_URL && WIDGET_TOKEN)'),
       `${name} gates the updater on the opt-out and a configured hive`,
@@ -216,6 +236,86 @@ test('an oversized payload is refused', (t) => {
   assert.equal(run.read(), OLD_FILE, 'oversized payload left the file untouched');
 });
 
+// The regression this guard exists for: a hive running an OLDER build serves
+// older widget source. Its digest differs, so the old updater replaced the
+// file and silently stripped the newer features. A strictly-older build time
+// must never replace.
+test('an older served build does not downgrade a newer install', (t) => {
+  const installed = OLD_FILE_BUILT
+    .replace('sha256:oldsource', 'sha256:newerinstall')
+    .replace('const WIDGET_BUILT_AT = 1000;', 'const WIDGET_BUILT_AT = 2000;');
+  const run = runUpdater(t, {
+    installed,
+    body: NEW_BODY_BUILT,
+    header: 'X-Hive-Widget-Version: sha256:newsource\nX-Hive-Widget-Built-At: 1500',
+  });
+  assert.equal(run.read(), installed, 'newer install untouched');
+  assert.ok(!fs.existsSync(path.join(run.dir, run.file + '.bak')), 'no backup');
+});
+
+test('a strictly newer served build does replace and records its built-at', (t) => {
+  const run = runUpdater(t, {
+    installed: OLD_FILE_BUILT,
+    body: NEW_BODY_BUILT,
+    header: 'X-Hive-Widget-Version: sha256:newsource\nX-Hive-Widget-Built-At: 2000',
+  });
+  const out = run.read();
+  assert.ok(out.includes('// NEW BODY CONTENT'), 'newer body installed');
+  assert.ok(out.includes('const WIDGET_BUILT_AT = 2000;'), 'new built-at recorded');
+  assert.ok(out.includes('const HIVE_URL = "https://mine.example.test";'), 'config preserved');
+  assert.ok(fs.existsSync(path.join(run.dir, run.file + '.bak')), 'backup written');
+});
+
+test('an equal served build is a no-op even when the digest differs', (t) => {
+  const installed = OLD_FILE_BUILT.replace('sha256:oldsource', 'sha256:somethingelse');
+  const run = runUpdater(t, {
+    installed,
+    body: NEW_BODY_BUILT,
+    header: 'X-Hive-Widget-Version: sha256:newsource\nX-Hive-Widget-Built-At: 1000',
+  });
+  assert.equal(run.read(), installed, 'equal build time leaves the file unchanged');
+});
+
+// One-time migration: a hive too old to send X-Hive-Widget-Built-At may still
+// upgrade an install that has not recorded a built-at. Once recorded, the
+// missing header can never strip it back out.
+test('a missing built-at header migrates an unrecorded install once', (t) => {
+  const run = runUpdater(t, {
+    installed: OLD_FILE,
+    body: NEW_BODY_BUILT,
+    header: 'X-Hive-Widget-Version: sha256:newsource',
+  });
+  const out = run.read();
+  assert.ok(out.includes('// NEW BODY CONTENT'), 'unrecorded install migrated');
+  assert.ok(out.includes('const WIDGET_BUILT_AT = 2000;'), 'built-at recorded from the body');
+});
+
+test('a missing built-at header never downgrades a recorded install', (t) => {
+  const run = runUpdater(t, {
+    installed: OLD_FILE_BUILT,
+    body: NEW_BODY_BUILT,
+    header: 'X-Hive-Widget-Version: sha256:newsource',
+  });
+  assert.equal(run.read(), OLD_FILE_BUILT, 'recorded install untouched by an old hive');
+});
+
+test('a malformed built-at header is ignored safely', (t) => {
+  // Recorded install: a garbage header is treated as unknown, never newer.
+  const run = runUpdater(t, {
+    installed: OLD_FILE_BUILT,
+    body: NEW_BODY_BUILT,
+    header: 'X-Hive-Widget-Version: sha256:newsource\nX-Hive-Widget-Built-At: not-a-number',
+  });
+  assert.equal(run.read(), OLD_FILE_BUILT, 'malformed header cannot downgrade');
+  // Unrecorded install: the same garbage falls back to the one-time migration.
+  const run2 = runUpdater(t, {
+    installed: OLD_FILE,
+    body: NEW_BODY_BUILT,
+    header: 'X-Hive-Widget-Version: sha256:newsource\nX-Hive-Widget-Built-At: 12x',
+  });
+  assert.ok(run2.read().includes('// NEW BODY CONTENT'), 'malformed header still permits the one-time migration');
+});
+
 test('a file that is not a hive widget is never clobbered', (t) => {
   const mine = `// my own widget
 const HIVE_URL = "https://x";
@@ -237,10 +337,12 @@ test('markers inside the updater script are not mistaken for the config block', 
   const real = readWidget('activity');
   const installed = real
     .split('hive-widget-version: sha256:').join('hive-widget-version: sha256:oldinstalled ')
-    .replace(/sha256:oldinstalled [^\n]*/, 'sha256:oldsource');
+    .replace(/sha256:oldinstalled [^\n]*/, 'sha256:oldsource')
+    .replace('const WIDGET_BUILT_AT = 0;', 'const WIDGET_BUILT_AT = 1000;');
   const body = real
     .split('hive-widget-version: sha256:').join('hive-widget-version: sha256:newsource ')
-    .replace(/sha256:newsource [^\n]*/, 'sha256:newsource');
+    .replace(/sha256:newsource [^\n]*/, 'sha256:newsource')
+    .replace('const WIDGET_BUILT_AT = 0;', 'const WIDGET_BUILT_AT = 2000;');
   const run = runUpdater(t, {
     installed,
     body,
@@ -248,6 +350,7 @@ test('markers inside the updater script are not mistaken for the config block', 
     name: 'activity',
     file: 'activity.widget.jsx',
     legacy: '// Hive Activity — Übersicht widget (focused panel)',
+    header: 'X-Hive-Widget-Version: sha256:newsource\nX-Hive-Widget-Built-At: 2000',
   });
   const out = run.read();
   assert.notEqual(out, installed, 'the update applied');

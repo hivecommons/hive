@@ -568,6 +568,14 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 				},
 			}
 		}
+		// Observe (never alter) the body of an untrusted issue/pull/comment
+		// read so the host can taint the consuming session (#24004). The
+		// wrapper relays every byte unchanged and hands the host a bounded
+		// prefix once the body has been read.
+		if p.responseBodyTaint != nil && agentName != internalCallerName &&
+			resp.StatusCode == http.StatusOK && isUntrustedBodyRESTRead(req.Method, req.URL.Path) {
+			resp.Body = responseBodyTaintRead(resp.Body, agentName, req.URL.Path, resp.Header.Get("Content-Encoding"), p.responseBodyTaint)
+		}
 
 		if filterAgentHeaders {
 			stripRelayResponseHeaders(resp)

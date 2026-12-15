@@ -20,6 +20,8 @@ type fakePushRuntime struct {
 	mu     sync.Mutex
 	pushes [][2]string
 	err    error
+	// commit is the commit a push reports, publishTestCommit when empty.
+	commit string
 }
 
 func (f *fakePushRuntime) PushSessionBranch(_ context.Context, id, repo string) (string, error) {
@@ -28,6 +30,9 @@ func (f *fakePushRuntime) PushSessionBranch(_ context.Context, id, repo string) 
 	f.pushes = append(f.pushes, [2]string{id, repo})
 	if f.err != nil {
 		return "", f.err
+	}
+	if f.commit != "" {
+		return f.commit, nil
 	}
 	return publishTestCommit, nil
 }

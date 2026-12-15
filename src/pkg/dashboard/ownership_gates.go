@@ -98,7 +98,13 @@ func decidePROwnershipGated(pr github.PullRequest, verdict *github.MergeVerdict,
 		return parked
 	}
 	if reason, blocks := pr.HumanReviewBlocksMerge(); blocks && !pr.Draft {
-		return reviewDecisionOwnership(reason)
+		// A person's change request against the current head hands the next
+		// move to the author, who must push before any review can approve
+		// (hivecommons/hive#23981). The review rule is for a verdict still
+		// outstanding (an approval needed, or a review of a newer head).
+		if !prChangeRequestOnCurrentHead(pr) {
+			return reviewDecisionOwnership(reason)
+		}
 	}
 	if verdict != nil && verdict.HandMerge && !pr.Draft {
 		// The classifier's Reason already explains the repo switch, or the

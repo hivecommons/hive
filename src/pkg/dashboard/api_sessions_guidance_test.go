@@ -82,6 +82,7 @@ func TestSessionGuidancePublishEnabled(t *testing.T) {
 		"at most 20 tasks",
 		"200 runes",
 		"48 KiB",
+		"60 KiB",
 		"1 MiB",
 		"tell the person the `<name>`",
 	} {

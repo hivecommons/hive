@@ -15,6 +15,21 @@
       return `https://github.com/${encodeURIComponent(String(username || ''))}`;
     }
 
+    /* Canonical avatar IMAGE url for a github.com login. The old form,
+       github.com/<login>.png, answered with a 302 to
+       avatars.githubusercontent.com — a cross-origin redirect Safari and
+       Chrome refuse for image loads ("Origin ... is not allowed by
+       Access-Control-Allow-Origin"), which broke every avatar — and for a
+       login with no github.com account (probe or synthetic hive identities)
+       it 404ed on every load. The CDN form serves the image directly, and
+       serves a generated identicon rather than 404 for an unknown login.
+       px, when given, requests a square render of that size (?s=). */
+    function ghAvatarURL(username, px) {
+      let u = `https://avatars.githubusercontent.com/${encodeURIComponent(String(username || ''))}`;
+      if (px) u += `?s=${px}`;
+      return u;
+    }
+
     /* Wrap avatar markup in a profile anchor.
 
        display:inline-block with line-height:0 stops the anchor contributing a
@@ -34,9 +49,10 @@
 
     /* Round avatar <img>, at the given rendered size in CSS pixels. src may be
        an explicit avatar_url from the API (GitHub's CDN URL, not derivable from
-       the login) or, when that is absent, github.com/<login>.png. onerror hides
-       a 404 rather than leaving a broken-image glyph — which would read as a
-       dead control now that the image is inside a link. */
+       the login) or, when that is absent, the canonical avatar CDN url
+       (ghAvatarURL). onerror hides a failed load rather than leaving a
+       broken-image glyph — which would read as a dead control now that the
+       image is inside a link. */
     function avatarImg(src, px, extraStyle) {
       return `<img src="${esc(src)}" alt="" width="${px}" height="${px}" ` +
         `style="width:${px}px;height:${px}px;border-radius:50%;vertical-align:middle;` +
@@ -46,7 +62,7 @@
     /* The common case: a linked, round avatar for a github.com login. avatarURL
        is optional and wins when present. */
     function linkedAvatar(username, px, label, avatarURL, extraStyle) {
-      const src = avatarURL || `${ghProfileURL(username)}.png`;
+      const src = avatarURL || ghAvatarURL(username);
       return avatarProfileLink(username, label, avatarImg(src, px, extraStyle));
     }
 
@@ -348,6 +364,16 @@
       }).join('');
     }
 
+    // A live relay whose GitHub token lacks the workflow scope (#23930): it
+    // cannot push a branch that carries upstream workflow changes, and the
+    // hive cannot sync its fork when the fork is behind on one.
+    function contributorWorkflowScope(c) {
+      if (c.can_update_workflows !== false) return '';
+      const tooltip = 'The relay reported at start that its GitHub token has no workflow scope. ' +
+        'Pushes and fork syncs that touch .github/workflows/ are refused until the contributor runs: gh auth refresh -h github.com -s workflow';
+      return `<div class="contrib-push-hold" title="${esc(tooltip)}">Token lacks the workflow scope</div>`;
+    }
+
     // The holds that keep this contributor from being offered any task right
     // now because their provider account is out of quota (quota_holds on
     // GET /api/contributors), one row per relay session; the reported reason
@@ -446,6 +472,7 @@
             </div>
             ${contributorQuotaHolds(c)}
             ${contributorPushHolds(c)}
+            ${contributorWorkflowScope(c)}
             ${(c.active_tasks && c.active_tasks.length > 0) ? '<div style="font-size:0.65rem;color:var(--muted);margin-bottom:var(--sp-1);font-weight:600">Current tasks</div>' + c.active_tasks.map(t => `<div style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:var(--sp-2);padding:6px 10px;background:rgba(56,139,253,0.08);border:1px solid rgba(56,139,253,0.2);border-radius:var(--r-sm);word-wrap:break-word;overflow-wrap:break-word"><span class="text-info">${esc(t.kind)}</span> <a href="https://github.com/${esc(t.repo)}/issues/${t.number}" target="_blank" rel="noopener" style="color:var(--blue);text-decoration:underline;font-weight:600">${esc(t.repo)}#${t.number} ↗</a> — ${esc(t.title)}</div>`).join('') : (c.current_task ? `<div style="font-size:0.65rem;color:var(--muted);margin-bottom:var(--sp-1);font-weight:600">Current task</div><div style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:10px;padding:8px 10px;background:rgba(56,139,253,0.08);border:1px solid rgba(56,139,253,0.2);border-radius:var(--r-sm);word-wrap:break-word;overflow-wrap:break-word"><span class="text-info">${esc(c.current_task.kind)}</span> <a href="https://github.com/${esc(c.current_task.repo)}/issues/${c.current_task.number}" target="_blank" rel="noopener" style="color:var(--blue);text-decoration:underline;font-weight:600">${esc(c.current_task.repo)}#${c.current_task.number} ↗</a> — ${esc(c.current_task.title)}</div>` : (c.last_completed_task ? `<div style="font-size:0.65rem;color:var(--muted);margin-bottom:var(--sp-1);font-weight:600">Last completed</div><div style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:10px;padding:6px 10px;background:rgba(34,197,94,0.08);border:1px solid rgba(34,197,94,0.2);border-radius:var(--r-sm);word-wrap:break-word;overflow-wrap:break-word"><span class="text-success">${esc(c.last_completed_task.kind)}</span> <a href="https://github.com/${esc(c.last_completed_task.repo)}/issues/${c.last_completed_task.number}" target="_blank" rel="noopener" style="color:var(--green);text-decoration:underline">${esc(c.last_completed_task.repo)}#${c.last_completed_task.number} ↗</a> — ${esc(c.last_completed_task.title)}</div>` : (c.active ? '<div style="font-size:var(--fs-sm);color:var(--green);margin-bottom:10px">Idle — waiting for task</div>' : '')))}
             ${c.sessions > 1 ? `<div style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-3)">${c.sessions} active sessions</div>` : ''}
             <div style="display:flex;gap:var(--sp-4);align-items:center;font-size:var(--fs-sm)">
@@ -535,10 +562,10 @@
       const rows = entries.map(e => {
         /* The face links to the profile; the @username beside it is plain text
            now that the avatar carries the same destination. An entry with no
-           avatar_url still falls back to github.com/<login>.png, so the grey
-           circle is only for entries with no username at all — and that one is
-           deliberately NOT wrapped in an anchor, since there is no profile to
-           point at. */
+           avatar_url still falls back to the canonical avatar CDN url, so the
+           grey circle is only for entries with no username at all — and that
+           one is deliberately NOT wrapped in an anchor, since there is no
+           profile to point at. */
         const avatarHtml = e.github_username
           ? linkedAvatar(e.github_username, CONTRIBUTOR_AVATAR_PX, `@${e.github_username}`, e.avatar_url)
           : `<span style="display:inline-block;width:${CONTRIBUTOR_AVATAR_PX}px;height:${CONTRIBUTOR_AVATAR_PX}px;border-radius:50%;background:var(--border)"></span>`;

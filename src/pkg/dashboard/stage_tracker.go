@@ -82,6 +82,11 @@ type StageTrackerResponse struct {
 	// filter cannot disagree.
 	NeedsHuman int `json:"needs_human"`
 	OnHold     int `json:"on_hold"`
+	// WaitingOnPR counts Items whose only blocker is the open PR covering
+	// them (StageTrackerItem.WaitingOnPR): an issue riding its covering PR's
+	// human gate. That PR is counted once, on its own row, so these issues
+	// are in this bucket and not in NeedsHuman or on_hold.
+	WaitingOnPR int `json:"waiting_on_pr"`
 	// WaitingOnHuman lists the items parked on the operator / maintainers
 	// (stage_tracker_waiting.go): the sidebar badge, topbar pill and
 	// toast read it so a human wait is never silent.
@@ -497,6 +502,14 @@ type StageTrackerItem struct {
 	// stalled, a handled regression, blocked-on-pr, 040 covered or a PR
 	// ready for auto-merge — the hive advances those (hivecommons/hive#15008).
 	NeedsHuman bool `json:"needs_human,omitempty"`
+	// WaitingOnPR is true on an issue whose only blocker is the open PR
+	// that covers it (stageTrackerIssueWaitingOnCoveringPR): the row rides
+	// its covering PR's stage and reason ("open PR #N covers it (PR at
+	// 085-needs-decision)") and that PR row carries the gate. Counting the
+	// issue too reported one blocker as two human gates, so such an issue
+	// is counted in the payload's waiting_on_pr bucket instead of
+	// needs_human; its reason and caption stay as they were.
+	WaitingOnPR bool `json:"waiting_on_pr,omitempty"`
 	// HumanAttention is the current item's actionable human requirement,
 	// separate from an actor/claimant icon or optional delegation action.
 	HumanAttention *StageTrackerHumanAttention `json:"human_attention,omitempty"`
@@ -516,7 +529,8 @@ type StageTrackerItem struct {
 	// WaitingOnYou is true when the item is parked on the signed-in
 	// operator / maintainers (stage_tracker_waiting.go); WaitKind names
 	// why (needs-decision, ready-for-human-merge, approve-needed,
-	// returned-to-contributor-offline, other-human-wait).
+	// returned-to-contributor, returned-to-contributor-offline,
+	// re-review-requested, other-human-wait).
 	WaitingOnYou bool   `json:"waiting_on_you,omitempty"`
 	WaitKind     string `json:"wait_kind,omitempty"`
 	// Hold says who set the `hold` label and why, when the stage-label

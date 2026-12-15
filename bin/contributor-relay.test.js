@@ -9107,6 +9107,7 @@ test('#5478 redactTokens matches the Go scrubber credential categories', () => {
     ['encrypted PEM key', '-----BEGIN ENCRYPTED PRIVATE KEY-----\nkey-data\n-----END ENCRYPTED PRIVATE KEY-----'],
     ['PGP key', '-----BEGIN PGP PRIVATE KEY BLOCK-----\nkey-data\n-----END PGP PRIVATE KEY BLOCK-----'],
     ['Basic auth header', 'Authorization: Basic aGl2ZTpzM2NyM3QtdmFsdWU='],
+    ['task MCP launch token', `hive_mcp_v1.eyJ${'a'.repeat(30)}.${'b'.repeat(43)}`],
   ];
   try {
     for (const [name, secret] of cases) {
@@ -10789,6 +10790,64 @@ test('#6437 bob is told about its API key, not to type /login', () => {
       'attaching to the pane cannot fix a missing API key, so the banner must not send the operator there');
     assert.ok(!/Waiting for login to complete/.test(text),
       'no login is coming for bob; promising one misdescribes what the relay will do');
+  } finally { teardown(relay); }
+});
+
+// #23921: a host agy signed in via the OS keyring works standalone but has
+// no credential FILE to stage, so the container pane blocks on login while
+// the host looks healthy. The banner must say the keyring is deliberately
+// not mounted (not "your login is broken"), and the agy wait must expire
+// per cycle (the relay re-arms, so the banner must not claim a total bound).
+test('#23921 agy banner explains a keyring-backed host login does not transfer', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    const text = relay.loginBannerLines('agy', 'podman exec -it c tmux attach -t contributor').join('\n');
+    assert.ok(/OS keyring/.test(text),
+      'agy banner must name the OS keyring as the reason a working host login is absent here');
+    assert.ok(/never mounted/.test(text),
+      'agy banner must say the host keyring is deliberately never mounted into the container');
+    assert.ok(/only for this container run/.test(text),
+      'agy banner must say the in-container sign-in lasts only for this run');
+    assert.ok(/sign in again/.test(text),
+      'agy banner must tell the operator re-authentication next run is expected');
+    assert.ok(/expires after/.test(text) && /relay waits again/.test(text),
+      'agy banner must say each wait expires and the relay waits again, not promise a total bound the re-arm contradicts');
+    assert.ok(!/waiting indefinitely/.test(text),
+      'agy banner must not claim the relay stops waiting indefinitely');
+  } finally { teardown(relay); }
+});
+
+test('#23921 agy needs-login timeout message names the keyring limitation and the remedy', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    const minutes = Math.round(relay.CLI_READY_TIMEOUT_MS / 60000);
+    const msg = relay.needsLoginTimeoutMessage('agy');
+    assert.ok(msg.includes('Antigravity (agy) needs authentication'),
+      'the timeout rejection must name agy, not a generic CLI');
+    assert.ok(msg.includes(`${minutes} minutes`),
+      'the timeout rejection must state the bound that expired');
+    assert.ok(/OS keyring/.test(msg) && /never mounted/.test(msg),
+      'the timeout rejection must explain the host keyring is not available in the container');
+    assert.ok(/Sign in inside the container/.test(msg),
+      'the timeout rejection must name the supported remedy');
+    assert.ok(/re-authentication is expected/.test(msg),
+      'the timeout rejection must say the in-container sign-in does not survive the container');
+    // Every other backend keeps the pre-existing generic timeout wording:
+    // only agy has the keyring story, and 'starting' timeouts already use it.
+    assert.ok(/^CLI did not become ready within timeout/.test(relay.needsLoginTimeoutMessage('claude')),
+      'non-agy backends keep the generic readiness-timeout wording');
+  } finally { teardown(relay); }
+});
+
+test('#23921 needs-login timeout applies to agy only, not interactive-login backends', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    assert.strictEqual(relay.needsLoginTimeoutApplies('agy'), true,
+      'agy needs-login waits expire: a keyring-backed host login can never clear the pane');
+    for (const backend of ['claude', 'codex', 'copilot', 'omp', 'litellm']) {
+      assert.strictEqual(relay.needsLoginTimeoutApplies(backend), false,
+        `${backend} needs-login is an operator-interactive login and must not expire into an environment task failure`);
+    }
   } finally { teardown(relay); }
 });
 
@@ -12652,6 +12711,183 @@ test('#18238 a narrow classic token, no token, or a failed probe does not warn',
   } finally {
     console.warn = origWarn;
     teardown(relay);
+  }
+});
+
+// ── #23930: workflow scope probe and fork sync before every task ─────────────
+
+test('#23930 the start probe warns about a classic token without the workflow scope and reports it to the hub', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const origWarn = console.warn;
+  const warnings = [];
+  console.warn = (m) => { warnings.push(String(m)); };
+  try {
+    const got = relay.checkPersonalTokenAtStart(() => ['public_repo', 'read:org'], { GH_TOKEN: 'set' });
+    assert.ok(got.workflow && got.workflow.includes(relay.WORKFLOW_SCOPE_FIX), `expected the workflow warning with its fix, got: ${got.workflow}`);
+    assert.ok(warnings.some(w => /no `workflow` scope/.test(w)), 'the warning never reached the log');
+    assert.strictEqual(relay.detectCapabilities().can_update_workflows, false, 'the hub must see the missing scope');
+  } finally {
+    console.warn = origWarn;
+    teardown(relay);
+  }
+});
+
+test('#23930 the start probe stays silent for a token with the workflow scope, and says nothing it cannot know', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const origWarn = console.warn;
+  const warnings = [];
+  console.warn = (m) => { warnings.push(String(m)); };
+  try {
+    assert.strictEqual(relay.checkPersonalTokenAtStart(() => ['public_repo', 'workflow'], { GH_TOKEN: 'set' }).workflow, null);
+    assert.ok(!warnings.some(w => /workflow/.test(w)), `no workflow warning expected, got: ${warnings}`);
+    assert.strictEqual(relay.detectCapabilities().can_update_workflows, true);
+    assert.strictEqual(relay.workflowScopeWarning(null), null, 'a fine-grained token has no scopes to read');
+    assert.strictEqual(relay.tokenCanUpdateWorkflows(null), undefined);
+  } finally {
+    console.warn = origWarn;
+    teardown(relay);
+  }
+});
+
+const FORK_TASK = { type: 'task_assign', task_id: 't-23930', kind: 'issue', repo: 'up/proj', number: 7, title: 'fork task', prompt: 'do the thing', push_to_fork: true, base_branch: 'v6' };
+
+test('#23930 forkSyncPlan syncs only a fork-backed GitHub issue task of a contributor who is not the owner', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  try {
+    assert.deepStrictEqual(relay.forkSyncPlan(FORK_TASK, 'me'), { repo: 'up/proj', upstreamOwner: 'up', fork: 'me/proj', base: 'v6' });
+    assert.strictEqual(relay.forkSyncPlan({ ...FORK_TASK, push_to_fork: undefined }, 'me'), null, 'an older hub sends no mark: today\'s behaviour');
+    assert.strictEqual(relay.forkSyncPlan({ ...FORK_TASK, kind: 'fix-pr' }, 'me'), null);
+    assert.strictEqual(relay.forkSyncPlan({ ...FORK_TASK, forge: 'forgejo' }, 'me'), null);
+    assert.strictEqual(relay.forkSyncPlan(FORK_TASK, ''), null);
+    assert.strictEqual(relay.forkSyncPlan(FORK_TASK, 'UP'), null, 'the owner works in the repository itself');
+    assert.strictEqual(relay.forkSyncPlan({ ...FORK_TASK, base_branch: 'a..b' }, 'me'), null);
+  } finally { teardown(relay); }
+});
+
+// fakeForkAPI answers the three sync calls from a script and records them.
+function fakeForkAPI({ fork, compare, sync }) {
+  const calls = [];
+  const api = (args, cb) => {
+    calls.push(args);
+    const path = args.find(a => a.startsWith('repos/'));
+    if (/merge-upstream$/.test(path)) cb(sync);
+    else if (/\/compare\//.test(path)) cb(compare);
+    else cb(fork);
+  };
+  return { api, calls };
+}
+const FORK_OK = { ok: true, status: 200, body: { fork: true, parent: { full_name: 'up/proj', default_branch: 'main' } } };
+
+test('#23930 the relay syncs the fork\'s copy of the base branch; fast-forward and already up to date both succeed', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  try {
+    const ff = fakeForkAPI({ fork: FORK_OK, compare: { ok: true, status: 200, body: { ahead_by: 0, behind_by: 483 } }, sync: { ok: true, status: 200, body: { merge_type: 'fast-forward' } } });
+    let got;
+    relay.syncContributorFork(FORK_TASK, r => { got = r; }, ff.api, 'me');
+    assert.strictEqual(got.outcome, 'fast_forwarded');
+    assert.deepStrictEqual(ff.calls[2], ['-X', 'POST', 'repos/me/proj/merge-upstream', '-f', 'branch=v6'], 'the sync API is called for the task\'s base branch');
+    assert.strictEqual(ff.calls[1][0], 'repos/me/proj/compare/up:v6...v6?per_page=1');
+
+    const current = fakeForkAPI({ fork: FORK_OK, compare: { ok: true, status: 200, body: { ahead_by: 0, behind_by: 0 } } });
+    relay.syncContributorFork(FORK_TASK, r => { got = r; }, current.api, 'me');
+    assert.strictEqual(got.outcome, 'up_to_date');
+    assert.strictEqual(current.calls.length, 2, 'a current fork is not synced');
+
+    const noBase = fakeForkAPI({ fork: FORK_OK, compare: { ok: true, status: 200, body: { ahead_by: 0, behind_by: 0 } } });
+    relay.syncContributorFork({ ...FORK_TASK, base_branch: '' }, r => { got = r; }, noBase.api, 'me');
+    assert.strictEqual(got.base, 'main', 'with no base from the hub the upstream default branch is synced');
+  } finally { teardown(relay); }
+});
+
+test('#23930 a diverged fork base is reported, not overwritten', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  try {
+    const f = fakeForkAPI({ fork: FORK_OK, compare: { ok: true, status: 200, body: { ahead_by: 2, behind_by: 40 } } });
+    let got;
+    relay.syncContributorFork(FORK_TASK, r => { got = r; }, f.api, 'me');
+    assert.strictEqual(got.outcome, 'diverged');
+    assert.ok(!f.calls.some(a => a.includes('POST')), 'a fork branch with commits of its own is never synced');
+  } finally { teardown(relay); }
+});
+
+test('#23930 a bare 403 or 422 from the sync is not a workflow-scope refusal, even for a token without the scope', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const origWarn = console.warn;
+  console.warn = () => {};
+  try {
+    relay.checkPersonalTokenAtStart(() => ['public_repo'], { GH_TOKEN: 'set' });
+    assert.strictEqual(relay.detectCapabilities().can_update_workflows, false);
+    for (const refusal of [
+      { ok: false, status: 403, body: null, message: 'API rate limit exceeded for user ID 1. (HTTP 403)' },
+      { ok: false, status: 403, body: null, message: 'Resource protected by organization SAML enforcement. (HTTP 403)' },
+      { ok: false, status: 422, body: null, message: 'Validation Failed (HTTP 422)' },
+    ]) {
+      const f = fakeForkAPI({ fork: FORK_OK, compare: { ok: true, status: 200, body: { ahead_by: 0, behind_by: 9 } }, sync: refusal });
+      let got;
+      relay.syncContributorFork(FORK_TASK, r => { got = r; }, f.api, 'me');
+      assert.strictEqual(got.outcome, 'failed', `${refusal.message} must let the task go ahead, got ${got.outcome}`);
+    }
+  } finally {
+    console.warn = origWarn;
+    teardown(relay);
+  }
+});
+
+test('#23930 a sync refused for the workflow scope ends the task as an environment failure before the agent starts', () => {
+  const relay = loadRelay({ backend: 'claude', execFileResult: { defer: true }, env: { HIVE_CONTRIBUTOR_USERNAME: 'me' } });
+  const origWarn = console.warn; const origErr = console.error; const origLog = console.log;
+  console.warn = () => {}; console.error = () => {}; console.log = () => {};
+  try {
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify(FORK_TASK));
+    const typed = () => relay.__commands.some(c => /send-keys/.test(c) && /do the thing/.test(c));
+    assert.ok(!typed(), 'the prompt waits for the fork sync');
+    relay.__completeDeferredExecFile(null, JSON.stringify(FORK_OK.body), '');
+    relay.__completeDeferredExecFile(null, JSON.stringify({ ahead_by: 0, behind_by: 3517 }), '');
+    const refusal = 'refusing to allow a Personal Access Token to create or update workflow `.github/workflows/ci.yml` without `workflow` scope';
+    relay.__completeDeferredExecFile(Object.assign(new Error('exit 1'), { code: 1 }), JSON.stringify({ message: refusal }), 'gh: ' + refusal + ' (HTTP 422)\n');
+    assert.ok(!typed(), 'no agent run on a branch known to be unpushable');
+    const failed = relay.__sent.filter(m => m.type === 'task_failed');
+    assert.strictEqual(failed.length, 1);
+    assert.strictEqual(failed[0].failure_kind, 'environment');
+    assert.ok(failed[0].reason.includes(refusal), 'GitHub\'s own text is carried');
+    // The hub books the push hold from this reason (contribute_repo_push_hold.go,
+    // forkPushScopeRefusalRE): a push that cannot be made, then the workflow
+    // scope, and the fork named as <login>/<repo>.
+    assert.ok(/cannot push to fork me\/proj: .{0,140}workflow scope/.test(failed[0].reason), failed[0].reason);
+    assert.strictEqual(relay.getCurrentTask(), null);
+  } finally {
+    console.warn = origWarn; console.error = origErr; console.log = origLog;
+    teardown(relay);
+  }
+});
+
+test('#23930 a fast-forwarded fork lets the task go ahead; a failed sync goes ahead as before', () => {
+  const relay = loadRelay({ backend: 'claude', execFileResult: { defer: true }, env: { HIVE_CONTRIBUTOR_USERNAME: 'me' } });
+  const origWarn = console.warn; const origLog = console.log;
+  console.warn = () => {}; console.log = () => {};
+  try {
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify(FORK_TASK));
+    relay.__completeDeferredExecFile(null, JSON.stringify(FORK_OK.body), '');
+    relay.__completeDeferredExecFile(null, JSON.stringify({ ahead_by: 0, behind_by: 5 }), '');
+    relay.__completeDeferredExecFile(null, JSON.stringify({ merge_type: 'fast-forward' }), '');
+    assert.ok(relay.__commands.some(c => /send-keys/.test(c) && /do the thing/.test(c)), 'the prompt goes out after the sync');
+    assert.strictEqual(relay.__sent.filter(m => m.type === 'task_failed').length, 0);
+  } finally {
+    console.warn = origWarn; console.log = origLog;
+    teardown(relay);
+  }
+  const offline = loadRelay({ backend: 'claude', execFileResult: { defer: true }, env: { HIVE_CONTRIBUTOR_USERNAME: 'me' } });
+  console.warn = () => {}; console.log = () => {};
+  try {
+    offline.setCliReady(true);
+    offline.handleMessage(JSON.stringify(FORK_TASK));
+    offline.__completeDeferredExecFile(Object.assign(new Error('exit 1'), { code: 1 }), '', 'gh: Server Error (HTTP 502)\n');
+    assert.ok(offline.__commands.some(c => /send-keys/.test(c) && /do the thing/.test(c)), 'a sync that fails for another reason does not stop the task');
+  } finally {
+    console.warn = origWarn; console.log = origLog;
+    teardown(offline);
   }
 });
 
@@ -15242,6 +15478,28 @@ test('#6938 a repo name that is not owner/name never becomes authorized scope', 
     relay.recordAuthorizedRepo('good-org/good.repo_1');
     assert.deepStrictEqual(relay.getAuthorizedRepos(), ['good-org/good.repo_1']);
   } finally { console.error = orig; teardown(relay); }
+});
+
+// The review prompt tells the agent to run its gh command lines verbatim.
+// An env-var assignment prefix (`GH_TOKEN=$GH_TOKEN gh pr list ...`) adds
+// nothing — gh already reads GH_TOKEN from the environment — but at least one
+// backend renders env-prefixed commands as tool calls whose header prints the
+// EXPANDED value, so the prefix put the contributor's personal token on screen
+// (tmux scrollback, `just contribute-watch`, any screen share) in clear text.
+// No relay-built prompt may carry an env assignment.
+test('the review prompt never carries an env assignment prefix', () => {
+  const relay = loadRelay({});
+  try {
+    relay.clearAuthorizedRepos();
+    ['foo/bar', 'foo/baz'].forEach(relay.recordAuthorizedRepo);
+    const prompt = relay.buildReviewPrompt(['foo/bar'], relay.getAuthorizedRepos(), 'ct-bot');
+    assert.match(prompt, /gh pr list --repo foo\/bar --author ct-bot --state open/,
+      `the gh command itself must survive: ${prompt}`);
+    assert.ok(!prompt.includes('GH_TOKEN=$GH_TOKEN'),
+      `the token-echoing prefix is the bug: ${prompt}`);
+    assert.ok(!/\b[A-Z_]+=\$?[A-Za-z_][A-Za-z0-9_]*\s+gh\b/.test(prompt),
+      `no env assignment may prefix a gh command: ${prompt}`);
+  } finally { teardown(relay); }
 });
 
 test('#6938 buildReviewPrompt re-filters its inputs and the author login', () => {
@@ -23309,6 +23567,43 @@ test('#23358 an omp alias whose response recorded the upstream model reports res
   }
 });
 
+test('#23358 an omp alias whose record carries upstreamModel reports resolved_model', () => {
+  const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn({ upstreamModel: 'meta/muse-ember-1.1:free' })] });
+  fs.writeFileSync(path.join(fx.agentDir, 'models.yml'), OMP_ROUTER_MODELS_YML);
+  const relay = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(authModelFields(relay),
+      { model: '9router/hive-free', model_source: 'router_alias', resolved_model: 'meta/muse-ember-1.1:free' });
+    assert.strictEqual(relay.progressModelFields().resolved_model, 'meta/muse-ember-1.1:free');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+// #23899 follow-up: omp persists the `upstreamModel` key on records whose
+// served model it could not name (the completions paths the relay's docs call
+// out), as null or an empty string. A field present but unusable must not hide
+// the older `responseModel` spelling the same record still carries, or the
+// "falls back for older transcripts" promise is false for exactly those
+// transcripts.
+test('#23358 an unusable upstreamModel does not hide a usable responseModel', () => {
+  for (const extra of [{ upstreamModel: null }, { upstreamModel: '' }]) {
+    const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn({ ...extra, responseModel: 'qwen3-coder-480b' })] });
+    fs.writeFileSync(path.join(fx.agentDir, 'models.yml'), OMP_ROUTER_MODELS_YML);
+    const relay = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+    try {
+      assert.deepStrictEqual(authModelFields(relay),
+        { model: '9router/hive-free', model_source: 'router_alias', resolved_model: 'qwen3-coder-480b' },
+        `upstreamModel ${JSON.stringify(extra.upstreamModel)} must fall through to responseModel`);
+      assert.strictEqual(relay.progressModelFields().resolved_model, 'qwen3-coder-480b');
+    } finally {
+      teardown(relay);
+      fs.rmSync(fx.root, { recursive: true, force: true });
+    }
+  }
+});
+
 test('#23358 an upstream equal to the alias is not resolved_model, and the name alone never makes a router alias', () => {
   const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn({ responseModel: 'hive-free' })] });
   fs.writeFileSync(path.join(fx.agentDir, 'models.yml'), OMP_ROUTER_MODELS_YML);
@@ -23950,5 +24245,30 @@ test('#23658 sustained full memory pressure on an unchanged pane is reported bef
   } finally {
     teardown(relay);
     fs.rmSync(cg.dir, { recursive: true, force: true });
+  }
+});
+
+test('fusionTierFields reports the declared Copilot Fusion tier only for copilot (#23915)', () => {
+  // loadRelay restores process.env once the module is loaded, and
+  // fusionTierFields reads the env at call time, so declare the tier around
+  // the call itself rather than through loadRelay's `env`.
+  const prior = process.env.AGENT_COPILOT_FUSION_TIER;
+  const withTier = (relay, tier) => {
+    if (tier === undefined) delete process.env.AGENT_COPILOT_FUSION_TIER;
+    else process.env.AGENT_COPILOT_FUSION_TIER = tier;
+    return relay.fusionTierFields();
+  };
+  let relay = loadRelay({ backend: 'copilot' });
+  try {
+    assert.deepStrictEqual(withTier(relay, ' High '), { fusion_tier: 'high' });
+    assert.deepStrictEqual(withTier(relay, undefined), {});
+    assert.deepStrictEqual(withTier(relay, 'not a tier!'), {});
+  } finally { teardown(relay); }
+  relay = loadRelay({ backend: 'claude' });
+  try {
+    assert.deepStrictEqual(withTier(relay, 'high'), {});
+  } finally {
+    teardown(relay);
+    if (prior === undefined) delete process.env.AGENT_COPILOT_FUSION_TIER; else process.env.AGENT_COPILOT_FUSION_TIER = prior;
   }
 });

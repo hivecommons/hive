@@ -106,5 +106,8 @@
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', initScrollStabilizer);
     } else {
-      initScrollStabilizer();
+      // The main script is deferred, so readyState is 'interactive' here.
+      // Defer to a microtask so every top-level declaration in the rest of the
+      // concatenated script is initialized before this runs (TDZ guard).
+      queueMicrotask(initScrollStabilizer);
     }

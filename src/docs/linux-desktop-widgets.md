@@ -22,7 +22,7 @@ exception of hive status.
 | --- | --- | --- | --- |
 | Hive status | `/api/widget/summary`, `/api/widget/governor` | Agent states (running out of total, each agent's state), governor status and mode, queue, next kick, budget bar, and the your-turn counts. | 5 s |
 | Activity | `/api/widget/activity` | Merges, opened PRs and created issues, a sparkline, and the latest runs. | 15 s |
-| Activity detail | `/api/widget/activity-detail` | The BP issues/PRs split (or the single backlog number on an older hive), needs-human and moving counts, and each open item with its lane chevrons, NH chip and age. | 30 s |
+| Activity detail | `/api/widget/activity-detail` | The BP issues/PRs split (or the single backlog number on an older hive), needs-human, on-hold and moving counts, and each open item with its lane chevrons, NH and H chips, age, and the row's decision affordances (Let hive decide, Approve / Approve and let hive merge, Accept triage, Hold / Release hold). A decision is a labelled link to that exact item in the dashboard activity monitor — the widget token is read-only, so the action runs there. | 30 s |
 | Contributors | `/api/widget/contributors` | Registered, online, active and PR counters, and the top contributors by PRs. | 30 s |
 | Cost | `/api/widget/cost` | Estimated total, this hour, today and this week, the budget bar with projection, a spend sparkline, and up to four remaining-usage horseshoes. | 30 s |
 | Customers | `/api/widget/customers` | Derived aggregates only: total and 30-day growth, new and active counts, a sparkline, and engagement levels. | 60 s |
@@ -40,6 +40,14 @@ change of look shows up within 10 minutes. It picks the skin's light or dark
 palette from the desktop: Plasma's colour scheme on KDE, the GNOME
 *Appearance* (light/dark) setting on GNOME.
 
+**Card opacity (KDE).** The KDE card can be translucent so the wallpaper shows
+through. Pick the default in the export dialog (*Card opacity (KDE)*, 100% to
+40% in steps of 10) or with `opacity=` on the export API; change it later in the
+widget's own settings (*Configure → Appearance*). 100% keeps the skin's own
+background; lower values scale its alpha, never below the 40% readability
+floor, and below 80% the text gets a shadow so it stays legible. GNOME widgets
+ignore the setting.
+
 **Offline and refused keys.** When the hive cannot be reached, the widget shows
 a plain palette and "no data". When the hive refuses the key (HTTP 401 or
 403, for example because the key was revoked), it shows the plain palette,
@@ -52,7 +60,10 @@ dashboard's **Linux widgets** dialog, which creates a new key.
    (owners only; the export shows a new key's value).
 2. Pick the desktop (**KDE Plasma** or **GNOME**), the widgets (one, several or
    all seven), the skin mode (follow the hive's look, or pin the current skin)
-   and, optionally, a key name.
+   and, optionally, a key name and a hive label. The label (default: the
+   hive's name, shortened) is shown small in each card header, in the tooltip,
+   in the Plasma widget title and in the GNOME indicator name, so widgets from
+   several hives are easy to tell apart.
 3. Choose **Create keys + commands**. Each widget gets its own key and one
    install command. **Copy install command** copies it; **Show command** opens
    it in the in-app viewer; **Files** shows the package files for review.
@@ -95,6 +106,18 @@ command says so, **log out and back in**, then run the printed
 `gnome-extensions enable …` line (or enable it in the *Extensions* app). On
 X11 you can instead restart the Shell with Alt+F2, `r`, Enter.
 
+**Card opacity (GNOME).** Each GNOME widget has its own preferences page
+(*Extensions* app → the widget → *Settings*, or
+`gnome-extensions prefs hive-<widget>@hivecommons.org`) with a **Card
+opacity** choice from 100% (solid, the default) down to 40% in steps of 10,
+the same steps as the KDE card. Below 100% the card background becomes
+translucent and the widget's own dropdown drops the Shell's opaque menu
+background, border and padding, so the desktop shows through; no other Shell
+menu changes. 40% is the readability floor, and below 80% the card's text gets
+a soft shadow. The setting is stored per widget in GSettings
+(`org.gnome.shell.extensions.hive-<widget>`, key `card-opacity`) and applies
+at once, without exporting the widget again.
+
 To remove a GNOME widget:
 
 ```bash
@@ -111,15 +134,25 @@ dashboard's shared token:
 curl -H "Authorization: Bearer $HIVE_TOKEN" \
   "$HIVE/api/widget/export?target=kde&widgets=cost,governor&skin=follow&name=Desk"
 
+# KDE with a translucent card: opacity= is 40..100 in steps of 10 (default 100)
+curl -H "Authorization: Bearer $HIVE_TOKEN" \
+  "$HIVE/api/widget/export?target=kde&widgets=cost&opacity=70"
+
 # One widget as the installable archive (.plasmoid for KDE, .zip for GNOME)
 curl -H "Authorization: Bearer $HIVE_TOKEN" -o hive-cost.plasmoid \
-  "$HIVE/api/widget/export?target=kde&widgets=cost&format=zip"
+  "$HIVE/api/widget/export?target=kde&widget=cost&format=zip"
 kpackagetool6 -t Plasma/Applet -i hive-cost.plasmoid
 
 curl -H "Authorization: Bearer $HIVE_TOKEN" -o hive-cost.zip \
-  "$HIVE/api/widget/export?target=gnome&widgets=cost&format=zip"
+  "$HIVE/api/widget/export?target=gnome&widget=cost&format=zip"
 gnome-extensions install --force hive-cost.zip
 ```
+
+`widget=<name>` names exactly one of the seven widgets — the same spelling the
+macOS export uses — and returns only that widget's package and install
+command. `widgets=a,b|all` still exports several at once; the two selectors
+are mutually exclusive. An unknown name is a 400 that lists the shipped names,
+and a rejected request creates no key.
 
 Each export call creates new keys; the archive and the copy-text view carry
 the same files.

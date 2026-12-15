@@ -298,6 +298,12 @@ type GitHubProxy struct {
 	// installs it with SetGitHubRESTAccounting.
 	restAccounting GitHubRESTAccounting
 
+	// responseBodyTaint observes the relayed body of an untrusted GitHub read
+	// (issue, pull, comment) so the host can taint the consuming session
+	// (#24004). nil until the host installs it with SetResponseBodyTaint; the
+	// observation never changes, delays or blocks the response.
+	responseBodyTaint ResponseBodyTaint
+
 	githubBudget          *agentGitHubBudget
 	githubBudgetCap       func(agentName string) int
 	githubBudgetKey       func(agentName string) string

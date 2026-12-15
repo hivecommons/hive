@@ -288,7 +288,7 @@ that gives the named person's profile the matching GitHub activity.
 
 One part of this section is a request your browser makes, not the hive. The list
 shows a GitHub picture for each person with a confirmed GitHub login. Your
-browser asks `github.com/<login>.png` over https for the people on screen. It does
+browser asks `avatars.githubusercontent.com/<login>` over https for the people on screen. It does
 this late, only for rows you can see, and it sends no referrer. GitHub learns
 your IP address and which logins were asked for. So it can tell you have those
 GitHub users in your customer list. It learns nothing else about them. The hive
@@ -1090,7 +1090,8 @@ found in a session home was adopted into the shared login; session id,
 trigger, the preserved file's path and, for Codex and OpenCode, the vendor and
 file, never token material), `session_created`, `session_started` (the
 outcome of the background start), `session_autostart` (how the startup auto-answer ended and which
-screens it answered), `session_closed`, `session_renamed`, `session_input` and
+screens it answered), `session_closed`, `session_renamed`, `session_archived` (an archive or unarchive of a
+finished session; detail `archived=true` or `archived=false`), `session_input` and
 `session_upload` record the user and session id (never input text).
 `session_publish` records the user, session id, repository, the branch and
 commit pushed, the issues filed and the outcome (or the refused repository).

@@ -96,6 +96,19 @@ function seeded(widget) {
   return out;
 }
 
+test('the card heading carries the hive label in both dialects', () => {
+  for (const id of Core.WIDGET_IDS) {
+    for (const dialect of ['css', 'qml']) {
+      const card = Core.card(id, seeded(id), null, true, dialect, ' knuckle ');
+      assert.equal(card.label, 'knuckle');
+      assert.equal(card.heading, card.title + ' \u00b7 knuckle');
+      const bare = Core.card(id, seeded(id), null, true, dialect);
+      assert.equal(bare.label, '');
+      assert.equal(bare.heading, bare.title);
+    }
+  }
+});
+
 test('the widget list and polled paths match the macOS set', () => {
   assert.deepEqual(Array.from(Core.WIDGET_IDS), ['hive-status', 'activity', 'activity-detail', 'contributors', 'cost', 'customers', 'governor']);
   assert.deepEqual(Array.from(Core.dataPaths('hive-status')), [P.summary, P.governor]);
@@ -342,6 +355,33 @@ test('formatting helpers', () => {
   assert.equal(Core.fmt.usageArc({ pctLeft: -4 }).left, 0);
 });
 
+// GNOME card opacity (#23885): the CSS dialect St parses, one rgba() per step.
+test('GNOME card background is rgba() at every opacity step; text stays opaque', () => {
+  const spec = { skin: 's', dark: { background: '#0f0f19', text: '#e6edf3' }, light: { background: '#ffffff' } };
+  const want = {
+    100: '#0f0f19', 90: 'rgba(15, 15, 25, 0.9)', 80: 'rgba(15, 15, 25, 0.8)', 70: 'rgba(15, 15, 25, 0.7)',
+    60: 'rgba(15, 15, 25, 0.6)', 50: 'rgba(15, 15, 25, 0.5)', 40: 'rgba(15, 15, 25, 0.4)',
+  };
+  assert.deepEqual(Object.keys(want).map(Number).sort((a, b) => b - a), Core.OPACITY_STEPS);
+  for (const step of Core.OPACITY_STEPS) {
+    const pal = Core.palette(spec, true, 'css', step);
+    assert.equal(pal.background, want[step], `step ${step}`);
+    assert.match(pal.background, CSS_COLOR);
+    assert.equal(pal.text, '#e6edf3', `step ${step} text`);
+    assert.equal(pal.opacity, step);
+    assert.equal(pal.textShadow, step < 80, `step ${step} shadow`);
+  }
+  // The light block scales the same way.
+  assert.equal(Core.palette(spec, false, 'css', 50).background, 'rgba(255, 255, 255, 0.5)');
+  // The card the extension renders carries the scaled background and the flags.
+  const card = Core.card('governor', { [P.governor]: ok({}) }, spec, true, 'css', '', 60);
+  assert.equal(card.palette.background, 'rgba(15, 15, 25, 0.6)');
+  assert.equal(card.palette.textShadow, true);
+  // A GSettings value off the steps snaps to one; below the floor stops at it.
+  assert.equal(Core.palette(spec, true, 'css', 85).background, 'rgba(15, 15, 25, 0.9)');
+  assert.equal(Core.palette(spec, true, 'css', 10).background, 'rgba(15, 15, 25, 0.4)');
+});
+
 test('every built-in skin and every recorded panel response (Go-driven)', (t) => {
   const fixturePath = process.env.HIVE_LINUX_WIDGET_FIXTURES;
   if (!fixturePath) return t.skip('HIVE_LINUX_WIDGET_FIXTURES not set: the Go test drives this pass');
@@ -373,4 +413,39 @@ test('every built-in skin and every recorded panel response (Go-driven)', (t) =>
       for (const b of card.blocks) assert.equal(typeof b.type, 'string');
     }
   }
+});
+
+// Card opacity (#23879; the GNOME widgets share these steps, #23885).
+test('opacity steps and floor are shared constants', () => {
+  assert.deepEqual(Core.OPACITY_STEPS, [100, 90, 80, 70, 60, 50, 40]);
+  assert.equal(Core.OPACITY_MIN, 40);
+  assert.equal(Core.normalizeOpacity(undefined), 100);
+  assert.equal(Core.normalizeOpacity('junk'), 100);
+  assert.equal(Core.normalizeOpacity(0), 40);
+  assert.equal(Core.normalizeOpacity(73), 70);
+  assert.equal(Core.normalizeOpacity(250), 100);
+});
+
+test('opacity scales the background alpha in both dialects', () => {
+  const spec = { skin: 's', dark: { background: '#0f0f19' }, light: {} };
+  assert.equal(Core.palette(spec, true, 'qml', 50).background, '#80' + '0f0f19');
+  assert.equal(Core.palette(spec, true, 'css', 50).background, 'rgba(15, 15, 25, 0.5)');
+  // 100 (or unset) leaves the skin colour untouched.
+  assert.equal(Core.palette(spec, true, 'css').background, '#0f0f19');
+  assert.equal(Core.palette(spec, true, 'css', 100).background, '#0f0f19');
+  // the plain background already carries 0.88 alpha; opacity multiplies it.
+  assert.equal(Core.palette(null, true, 'css', 50).background, 'rgba(15, 15, 25, 0.44)');
+  assert.match(Core.palette(null, true, 'qml', 50).background, QML_COLOR);
+  // text colours are never touched
+  assert.equal(Core.palette(spec, true, 'css', 50).text, Core.palette(spec, true, 'css').text);
+});
+
+test('opacity below 80 asks for a text shadow and never drops under the floor', () => {
+  assert.equal(Core.palette(null, true, 'qml', 100).textShadow, false);
+  assert.equal(Core.palette(null, true, 'qml', 80).textShadow, false);
+  assert.equal(Core.palette(null, true, 'qml', 70).textShadow, true);
+  assert.equal(Core.palette(null, true, 'qml', 5).opacity, 40);
+  const card = Core.card('cost', {}, null, true, 'qml', '', 60);
+  assert.equal(card.palette.opacity, 60);
+  assert.equal(card.palette.textShadow, true);
 });

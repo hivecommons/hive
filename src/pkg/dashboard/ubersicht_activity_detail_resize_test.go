@@ -2,17 +2,17 @@ package dashboard
 
 import (
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
 
-// TestActivityDetailWidgetResizesBothAxes pins the activity-detail widget's
-// window-style resizing contract (hivecommons/hive): the bottom-right grip
-// tracks both axes, the card width is a persisted module-scope value separate
-// from the body height, and the scroll body allows horizontal overflow so a
-// wide row scrolls instead of clipping. The widget is an authoring copy, so
-// this reads the source rather than rendering it.
-func TestActivityDetailWidgetResizesBothAxes(t *testing.T) {
+// activityDetailWidgetSource reads the activity-detail widget's authoring copy.
+// The widget is an authoring file rather than a Go asset, so these tests read
+// its source; the embedded copy's equality with it is pinned by
+// ubersichtwidget's drift test.
+func activityDetailWidgetSource(t *testing.T) string {
+	t.Helper()
 	const authoring = "../../../dashboard/ubersicht/activity-detail.widget.jsx"
 	data, err := os.ReadFile(authoring)
 	if err != nil {
@@ -21,15 +21,43 @@ func TestActivityDetailWidgetResizesBothAxes(t *testing.T) {
 		}
 		t.Fatalf("reading %s: %v", authoring, err)
 	}
-	source := string(data)
+	return string(data)
+}
+
+// activityDetailMarkerBlock returns the source between two marker comments,
+// inclusive of neither, or fails when a marker is missing.
+func activityDetailMarkerBlock(t *testing.T, source, start, end string) string {
+	t.Helper()
+	from := strings.Index(source, start)
+	if from < 0 {
+		t.Fatalf("activity-detail widget is missing marker %q", start)
+	}
+	from += len(start)
+	to := strings.Index(source[from:], end)
+	if to < 0 {
+		t.Fatalf("activity-detail widget is missing marker %q", end)
+	}
+	return source[from : from+to]
+}
+
+// TestActivityDetailWidgetResizesBothAxes pins the activity-detail widget's
+// window-style resizing contract (hivecommons/hive): the bottom-right grip
+// tracks both axes, the card width is a persisted module-scope value separate
+// from the body height, and the scroll body allows horizontal overflow so a
+// wide row scrolls instead of clipping. The width floor is high enough for the
+// single line's fixed parts (chevrons, kind column, PR chip, indicators,
+// lane/age and four letter affordances) to leave the title some room.
+func TestActivityDetailWidgetResizesBothAxes(t *testing.T) {
+	source := activityDetailWidgetSource(t)
 
 	// Named constants: the width key, clamp bounds and default must exist so
 	// the clamp is not expressed as a magic number.
 	for _, want := range []string{
 		`const WIDTH_KEY = "hive-activity-detail-widget-width";`,
-		"const WIDTH_MIN = 280;",
+		"const WIDTH_MIN = 380;",
 		"const WIDTH_MAX = 900;",
-		"const WIDTH_DEFAULT = 480;",
+		"const WIDTH_DEFAULT = 560;",
+		"const ROW_LINE_H = 18;",
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("activity-detail widget is missing the width constant %s", want)
@@ -71,10 +99,10 @@ func TestActivityDetailWidgetResizesBothAxes(t *testing.T) {
 		}
 	}
 
-	// The data path stays read-only: no client-side item cap, and rows remain
-	// clickable links. A widened card must give the extra width to the title:
-	// the title column flexes, the kind/number column stays a stable width, and
-	// the label is no longer truncated to a fixed character count.
+	// The data path stays read-only: no client-side item cap, and the width a
+	// drag adds goes to the title: the title column flexes and ellipsises, the
+	// kind/number column stays a stable width, and the label is never
+	// truncated to a fixed character count.
 	if strings.Contains(source, ".slice(0, MAX_ITEMS") {
 		t.Error("activity-detail widget must not cap items client-side")
 	}
@@ -82,8 +110,10 @@ func TestActivityDetailWidgetResizesBothAxes(t *testing.T) {
 		"const KIND_MIN_W = 54;",
 		"minWidth: KIND_MIN_W",
 		`flex: "1 1 auto"`,
+		"textOverflow: \"ellipsis\"",
 		"it.kind === \"pr\" ? \"PR\" : \"issue\"",
 		"{label}",
+		"items.map((it, i)",
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("activity-detail widget row layout is missing %q", want)
@@ -92,61 +122,428 @@ func TestActivityDetailWidgetResizesBothAxes(t *testing.T) {
 	if strings.Contains(source, "TITLE_MAX") {
 		t.Error("activity-detail title must not be truncated to a fixed character count; widen the card instead")
 	}
-	if !strings.Contains(source, "items.map((it, i)") || !strings.Contains(source, "href={href || undefined}") {
-		t.Error("activity-detail widget must keep rendering every item as a clickable row")
+}
+
+// TestActivityDetailWidgetSingleLineRows pins the one-line-per-row contract: a
+// paired row never stacks a second line. The row is a single flex line of a
+// fixed height that cannot wrap, the title ellipsises instead of wrapping, and
+// the paired PR is a compact inline chip whose title lives only in its
+// tooltip. The previous two-line pair layout (pairRow / a stacked second line
+// with a hidden chevron strip) is gone.
+func TestActivityDetailWidgetSingleLineRows(t *testing.T) {
+	source := activityDetailWidgetSource(t)
+
+	// The row line is fixed-height, non-wrapping, clipped: nothing can grow a
+	// second line, and the row holds exactly one horizontal line of content.
+	for _, want := range []string{
+		`const ROW_LINE_H = 18;`,
+		"height: ROW_LINE_H",
+		`flexWrap: "nowrap"`,
+		`whiteSpace: "nowrap"`,
+		`overflow: "hidden"`,
+		"style={rowLine}",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail single-line row is missing %q", want)
+		}
+	}
+
+	// Titles ellipsise, never wrap.
+	for _, want := range []string{
+		"const titleCol = { overflow: \"hidden\", textOverflow: \"ellipsis\", whiteSpace: \"nowrap\"",
+		"{label}",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail title must truncate with an ellipsis, missing %q", want)
+		}
+	}
+
+	// The pair is an inline chip on the row, keyed off the payload's PR
+	// number, with the PR's own title only in the tooltip.
+	for _, want := range []string{
+		"const paired = !!it.PR;",
+		"const prLabel = it.prTitle || `PR #${it.PR}`;",
+		"{paired && prHref && (",
+		"style={pairChip}",
+		"PR #{it.PR}",
+		"title={`PR #${it.PR} — ${prLabel}`}",
+		"data-hive-pair-chip",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail inline PR chip is missing %q", want)
+		}
+	}
+
+	// No stacked pair layout survives: no column-direction row, no second
+	// line, no hidden chevron strip faking an indent.
+	for _, banned := range []string{
+		"pairRow",
+		"flexDirection: \"column\"",
+		"visibility: \"hidden\"",
+		"style={line}",
+	} {
+		if strings.Contains(source, banned) {
+			t.Errorf("activity-detail widget still carries the stacked pair layout (%q)", banned)
+		}
+	}
+	if strings.Count(source, "{label}") != 1 {
+		t.Errorf("activity-detail widget renders the title %d times, want 1 (one line per row)", strings.Count(source, "{label}"))
 	}
 }
 
-// TestActivityDetailWidgetRendersIssuePRPairs pins the paired-row contract: a
-// row whose payload carries a PR renders a second compact line with that PR's
-// number and title, while an unpaired row keeps the single-line layout. Both
-// lines live inside the one row-level link (no nested anchors), and the
-// existing invariants — no client-side cap, clickable rows, flexed ellipsised
-// title — still hold.
-func TestActivityDetailWidgetRendersIssuePRPairs(t *testing.T) {
-	const authoring = "../../../dashboard/ubersicht/activity-detail.widget.jsx"
-	data, err := os.ReadFile(authoring)
-	if err != nil {
-		if os.IsNotExist(err) {
-			t.Skip("authoring activity-detail widget copy not present (module-only checkout)")
-		}
-		t.Fatalf("reading %s: %v", authoring, err)
-	}
-	source := string(data)
+// TestActivityDetailWidgetLetterAffordances pins the action affordances: the
+// four single letters of the operator's key map (a approve, l let hive decide,
+// m merge, h hold), rendered as small outlined chips rather than words, with
+// the full name and what a click does in the tooltip, and a link to the exact
+// item in the dashboard activity monitor where the action runs. Only the verbs
+// the payload offers are drawn; a disabled one is muted text with the server's
+// reason, never a dead link. Verbs outside the key map (accept triage) are not
+// lettered.
+func TestActivityDetailWidgetLetterAffordances(t *testing.T) {
+	source := activityDetailWidgetSource(t)
 
-	// The pair is keyed off the payload's PR number, and the second line is
-	// rendered only when it is set; the single-line row is the default.
 	for _, want := range []string{
-		"const paired = !!it.PR;",
-		"style={paired ? pairRow : linkRow}",
-		"{paired && (",
-		"PR #{it.PR}",
-		"{prLabel}",
-		"it.prTitle",
+		"// hive-widget-actions:start",
+		"// hive-widget-actions:end",
+		`{ action: "decide:approve", letter: "a", name: "Approve" },`,
+		`{ action: "decide:delegate", letter: "l", name: "Let hive decide" },`,
+		`{ action: "decide:merge-now", letter: "m", name: "Merge" },`,
+		`{ action: "decide:queue-merge", letter: "m", name: "Merge" },`,
+		`{ action: "hold", letter: "h", name: "Hold" },`,
+		`{ action: "release", letter: "h", name: "Release hold" },`,
+		"const ACTION_LETTERS = [",
 	} {
 		if !strings.Contains(source, want) {
-			t.Errorf("activity-detail widget pair rendering is missing %q", want)
+			t.Errorf("activity-detail action table is missing %q", want)
 		}
 	}
 
-	// Both lines sit inside the row's single anchor; no nested <a> may appear.
-	if got := strings.Count(source, "<a"); got != 1 {
-		t.Errorf("activity-detail widget has %d <a> tags, want exactly 1 row-level anchor", got)
+	// The row's letters come from the payload (only the actions that apply),
+	// and render as square chips, not words: the letter text is `{act.letter}`
+	// and the full name is the tooltip.
+	for _, want := range []string{
+		"const actions = hiveWidgetRowActions(it);",
+		"{actions.length > 0 && (",
+		"style={actionCluster}",
+		"data-hive-row-actions",
+		"{actions.map((act) => act.enabled ? (",
+		"style={actionChip(true)}",
+		"style={actionChip(false)}",
+		"title={`${act.name} — opens this item in the hive dashboard, where ${act.name} runs`}",
+		"title={`${act.name} — unavailable: ${act.reason || \"not available on this row\"}`}",
+		"href={monitorHref(it)}",
+		"{act.letter}",
+		"data-hive-action={act.letter}",
+		"const ACTION_CHIP_SIZE = 14;",
+		"width: ACTION_CHIP_SIZE, height: ACTION_CHIP_SIZE",
+		"am.kind=",
+		"am.repo=",
+		"am.q=",
+		"#activity-monitor-section",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail letter affordance is missing %q", want)
+		}
+	}
+
+	// The letter is the affordance, so no decision label is rendered as text
+	// on the row any more (labels live in tooltips).
+	if strings.Contains(source, "{dec.label}") {
+		t.Error("activity-detail widget must render decision letters, not decision words")
+	}
+}
+
+// TestActivityDetailWidgetHoldIndicator pins the hold indicator: a row already
+// on hold shows the filled "h" chip with the "On hold" tooltip, drawn only for
+// onHold rows, and it is visually distinct from the outlined letter
+// affordances (filled background vs transparent outline) so the state never
+// reads as the action that toggles it. The h letter is the toggle (release on
+// a held row) where a write path exists; the widget's read-only token means it
+// deep-links instead.
+func TestActivityDetailWidgetHoldIndicator(t *testing.T) {
+	source := activityDetailWidgetSource(t)
+
+	for _, want := range []string{
+		`const HOLD_CHIP = "h";`,
+		"{it.onHold && (",
+		"style={holdIndicator}",
+		"data-hive-hold-indicator",
+		`title="On hold — paused on purpose"`,
+		"{HOLD_CHIP}",
+		"background: C.info",
+		"background: C.warn", // the NH chip stays a distinct colour
+		// Filled indicator vs outlined action chip: the distinction is in the
+		// paint, not only in placement.
+		"border: `1px solid ${enabled ? C.accent : C.border}`",
+		`background: "transparent"`,
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail hold indicator is missing %q", want)
+		}
+	}
+
+	// The indicator sits outside the action cluster, so a held row's state is
+	// not mistaken for one of its letters.
+	cluster := strings.Index(source, "data-hive-row-actions")
+	indicator := strings.Index(source, "data-hive-hold-indicator")
+	if cluster < 0 || indicator < 0 {
+		t.Fatal("activity-detail row lost the hold indicator or the action cluster")
+	}
+	if indicator > cluster {
+		t.Error("the hold indicator must render before (outside) the action cluster")
+	}
+	if !strings.Contains(source, "Release hold") {
+		t.Error("activity-detail widget must name Release hold for a held row's h affordance")
+	}
+}
+
+// TestActivityDetailWidgetRowAnchorsAreSiblings pins the restructured row:
+// the row container is not an anchor. The identity block (chevrons,
+// kind/number, title) is one link, the paired PR chip is another, and the
+// letter affordances are their own small links — three anchor sources, never a
+// nested anchor.
+func TestActivityDetailWidgetRowAnchorsAreSiblings(t *testing.T) {
+	source := activityDetailWidgetSource(t)
+
+	// The row wrapper is a div carrying the merge key and the row marker.
+	for _, want := range []string{
+		"<div key={i} style={rowLine}",
+		"data-hive-merge-key={hiveWidgetMergeKey(it) || undefined}",
+		"data-hive-row",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail row structure is missing %q", want)
+		}
+	}
+
+	// Exactly three anchors: identity, inline PR chip, letter affordances.
+	if got := strings.Count(source, "<a"); got != 3 {
+		t.Errorf("activity-detail widget has %d <a> tags, want 3 (identity, PR chip, letters)", got)
+	}
+	if got := strings.Count(source, "</a>"); got != 3 {
+		t.Errorf("activity-detail widget has %d </a> tags, want 3", got)
 	}
 	for _, want := range []string{
-		"items.map((it, i)",
 		"href={href || undefined}",
-		`flex: "1 1 auto"`,
+		"href={prHref}",
+		"href={monitorHref(it)}",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail widget is missing the anchor %q", want)
+		}
+	}
+
+	// The identity anchor closes before the PR chip and the action cluster
+	// begin, so the letter links are siblings of the identity link rather than
+	// nested inside it.
+	identity := strings.Index(source, "style={identityLink}")
+	firstClose := strings.Index(source, "</a>")
+	pair := strings.Index(source, "data-hive-pair-chip")
+	cluster := strings.Index(source, "data-hive-row-actions")
+	if identity < 0 || firstClose < 0 || pair < 0 || cluster < 0 {
+		t.Fatal("activity-detail row anchors are missing")
+	}
+	if firstClose > pair || firstClose > cluster {
+		t.Error("the identity anchor must close before the PR chip and action cluster (no nested anchors)")
+	}
+
+	// Existing invariants survive the restructure.
+	for _, want := range []string{
 		"minWidth: KIND_MIN_W",
+		`flex: "1 1 auto"`,
+		"items.map((it, i)",
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("activity-detail widget lost an existing invariant %q", want)
 		}
 	}
-	if strings.Contains(source, ".slice(0, MAX_ITEMS") {
-		t.Error("activity-detail widget must not cap items client-side")
+}
+
+// TestActivityDetailWidgetMergeAnimationSurvives pins the merge animation
+// (#23905) and reduced motion after the row restructure: the pure planner
+// markers stay, the header keeps its vanish anchor, the row wrapper carries the
+// identity the animation looks up, and the preference is still honoured.
+func TestActivityDetailWidgetMergeAnimationSurvives(t *testing.T) {
+	source := activityDetailWidgetSource(t)
+	for _, want := range []string{
+		"// hive-widget-merge:start",
+		"// hive-widget-merge:end",
+		"data-hive-merge-header",
+		"data-hive-merge-key={hiveWidgetMergeKey(it) || undefined}",
+		`querySelectorAll("[data-hive-merge-key]")`,
+		"prefers-reduced-motion: reduce",
+		"hiveWidgetReducedMotion()",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail widget lost a merge-animation invariant %q", want)
+		}
 	}
-	if strings.Contains(source, "TITLE_MAX") {
-		t.Error("activity-detail title must not be truncated to a fixed character count")
+}
+
+// TestActivityDetailWidgetActionLetters runs the widget's pure action mapper
+// under node: the four letters come from the payload's decisions in order,
+// verbs outside the key map are not lettered, the merge twins collapse to one
+// m with the enabled twin winning, a disabled letter keeps the server's
+// reason, and a row with no decisions draws no letters.
+func TestActivityDetailWidgetActionLetters(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not on PATH — activity-detail action letters were NOT executed by this run")
+	}
+	source := activityDetailWidgetSource(t)
+	block := activityDetailMarkerBlock(t, source, "// hive-widget-actions:start", "// hive-widget-actions:end")
+	script := "const assert = require('assert');\n" + block + `
+const letters = (it) => hiveWidgetRowActions(it).map(a => a.letter).join('');
+const byLetter = (it) => Object.fromEntries(hiveWidgetRowActions(it).map(a => [a.letter, a]));
+const D = (action, enabled, reason) => ({ action, label: action, enabled: enabled !== false, reason });
+
+// The four letters, in the payload's order.
+assert.strictEqual(letters({ decisions: [D('decide:delegate'), D('decide:approve'), D('decide:queue-merge'), D('hold')] }), 'lamh');
+// A held row offers release instead of hold: still one h, named Release hold.
+const held = byLetter({ decisions: [D('decide:delegate', false, 'On hold — release the hold first'), D('decide:approve'), D('release')] });
+assert.strictEqual(held.h.name, 'Release hold');
+assert.strictEqual(held.h.action, 'release');
+// A disabled letter keeps the server's reason and stays a letter.
+assert.strictEqual(held.l.enabled, false);
+assert.strictEqual(held.l.reason, 'On hold — release the hold first');
+// Merge twins collapse to one m, and the enabled twin wins.
+const both = hiveWidgetRowActions({ decisions: [D('decide:merge-now', false, 'not yet'), D('decide:queue-merge', true)] });
+assert.strictEqual(both.filter(a => a.letter === 'm').length, 1);
+assert.strictEqual(both.find(a => a.letter === 'm').action, 'decide:queue-merge');
+// Verbs outside the key map are not lettered (accept triage lives in the dashboard menu).
+assert.strictEqual(letters({ decisions: [D('accept-triage'), D('hold')] }), 'h');
+// Only the actions that apply: no decisions, no letters; junk is ignored.
+assert.strictEqual(letters({}), '');
+assert.strictEqual(letters(null), '');
+assert.strictEqual(letters({ decisions: 'nope' }), '');
+assert.strictEqual(hiveWidgetActionLetter('decide:direction'), null);
+`
+	cmd := exec.Command(node, "-e", script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("node activity-detail action-letter fixture failed: %v\n%s", err, out)
+	}
+}
+
+// TestActivityDetailWidgetMergeToastAndCounter pins the merge celebration the
+// desktop card shares with the Activity Monitor: a compact all-time merged
+// counter in the header (rendered only when the payload carries the durable
+// ledger, never as a fake zero), a transient "✓ merged · repo#n" toast and a
+// counter roll on a detected merge. It also re-asserts, from the merge side,
+// the one-line layout the card settled on in #23958 — fixed row height, the
+// stable kind/number column, the inline PR chip, the h/NH indicators, the
+// lane/age column, the four letter affordances, the 380/560 width floor and
+// default — plus the standing configuration block, self-updater and
+// WIDGET_BUILT_AT guard, so the new elements cannot silently restructure a row
+// or break the updater.
+func TestActivityDetailWidgetMergeToastAndCounter(t *testing.T) {
+	source := activityDetailWidgetSource(t)
+
+	// Counter: a named marker, an all-time label whose period the tooltip
+	// spells out, and a presence guard so an older hive (no merged block) hides
+	// the counter instead of drawing 0.
+	for _, want := range []string{
+		"data-hive-merged-count",
+		"{mergedShown != null && (",
+		"\"Merged all time: \"",
+		"M {mergedShown.toLocaleString()}",
+		"hiveWidgetMergedNext",
+		"hiveWidgetMergedSummary",
+		"hiveWidgetMergedRoll",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail merged counter is missing %q", want)
+		}
+	}
+	if strings.Contains(source, "mergedShown || 0") {
+		t.Error("activity-detail counter must not fall back to a fake zero")
+	}
+
+	// Toast: a transient, absolutely-positioned node with its own marker, a
+	// named lifetime and the ✓ line. It is an overlay, so it cannot shift the
+	// rows; the Web Animations finish owns its removal (no lingering timer).
+	for _, want := range []string{
+		"data-hive-merge-toast",
+		"const MERGE_TOAST_MS = 4000;",
+		"const MERGE_TOAST_MAX = 3;",
+		"const MERGE_COUNTER_ROLL_MS = 420;",
+		"hiveWidgetMergeToastText",
+		"\"✓ merged · \"",
+		`toast.style.position = "absolute"`,
+		"anim.onfinish = () => { toast.remove(); };",
+		"scheduleMergedCounterRoll",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail merge toast is missing %q", want)
+		}
+	}
+
+	// Reduced motion empties the animated list but the planner still reports
+	// the merge, so the counter rises while no flash or toast plays.
+	for _, want := range []string{
+		"const merges = [];",
+		"return { next, fresh, merges };",
+		"mergePlan.merges",
+		"hiveWidgetMergePlan(mergePrev, items, lanes",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail merge planner lost %q", want)
+		}
+	}
+
+	// The one-line row layout from #23958 survives the added header and toast:
+	// one fixed-height line, no wrapping, the stable kind column, the inline PR
+	// chip (title in its tooltip), the h hold indicator, the NH chip, lane/age
+	// and the four letter affordances.
+	for _, want := range []string{
+		"const ROW_LINE_H = 18;",
+		"height: ROW_LINE_H",
+		"style={rowLine}",
+		"const KIND_MIN_W = 54;",
+		"minWidth: KIND_MIN_W",
+		"data-hive-pair-chip",
+		"PR #{it.PR}",
+		"data-hive-hold-indicator",
+		`const HOLD_CHIP = "h";`,
+		"{NH_CHIP}",
+		"ageWord(it.ageSeconds)",
+		"data-hive-action={act.letter}",
+		"{act.letter}",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail one-line row is missing %q", want)
+		}
+	}
+	if got := strings.Count(source, "{label}"); got != 1 {
+		t.Errorf("activity-detail widget renders the title %d times, want 1 (one line per row)", got)
+	}
+
+	// Width floor and default leave the fixed parts room for the title.
+	for _, want := range []string{
+		"const WIDTH_MIN = 380;",
+		"const WIDTH_DEFAULT = 560;",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail width contract is missing %q", want)
+		}
+	}
+
+	// Standing contracts: the configuration block, the self-updater and the
+	// WIDGET_BUILT_AT monotonic downgrade guard are untouched by the merge
+	// celebration.
+	for _, want := range []string{
+		"// hive-widget-config:start",
+		"// hive-widget-config:end",
+		"const AUTOUPDATE = true;",
+		"const AUTOUPDATE_SCRIPT = `",
+		"const WIDGET_BUILT_AT = 0;",
+		"OLD_BUILT_LINE=$(grep -m1 \"^const WIDGET_BUILT_AT = \" \"$SELF\")",
+		"if [ \"$NEW_BUILT\" -gt \"$OLD_BUILT\" ]; then REPLACE=1; fi",
+		"export const command",
+		"export const refreshFrequency",
+		"export const render",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail widget is missing the source contract %q", want)
+		}
 	}
 }

@@ -8,15 +8,18 @@
 // keeping the configuration block. Files without the hive-widget-name marker
 // (or the original shipped header) are never touched.
 // Install: copy this file into ~/Library/Application Support/Übersicht/widgets/
-// Requires: a Hive dashboard and a read-only widget token (Export → ⬇ Widget).
+// Requires: a Hive dashboard and a read-only widget token (Export → ⬇ macOS widgets).
 //
 // The taller companion to the activity panel: the hive's work lanes (the same
 // chevron columns the Activity Monitor draws — Open → Actionable → Claimed →
 // PR in progress → CI / Review → Merge queue → Merged), every Activity Monitor
-// row as a compact chevron progression with its age in the lane, and the rows
-// parked on a person flagged NH and counted in the header ("3 need you"). The
-// queue count is the monitor's row count (a PR drawn on its issue's row is one
-// row, not two), so it reads what the monitor's header pill reads. Skin-aware
+// row as one compact line — chevrons, kind/number, an ellipsised title, an
+// inline PR chip when the row folds a PR, the lane and age, and the row's
+// decision affordances as single letters (a approve, l let hive decide, m
+// merge, h hold) — and the rows parked on a person flagged NH and counted in
+// the header ("3 need you"). The queue count is the monitor's row count (a PR
+// drawn on its issue's row is one row, not two), so it reads what the
+// monitor's header pill reads. Skin-aware
 // (RFC #22969 S-51): the palette, fonts and radius come from
 // GET /api/widget/skin, re-read at most every SKIN_REFRESH_S seconds. Offline
 // or unauthenticated, the widget keeps the plain palette below and shows
@@ -42,9 +45,14 @@ const STORAGE_KEY = "hive-activity-detail-widget-pos";
 // It only ever rewrites a file that carries this widget's hive-widget-name
 // marker, or, for a pre-updater install, the exact legacy header line below
 // (that install migrates once and then carries the marker). A file with
-// neither is someone else's widget and is never touched. Set AUTOUPDATE =
-// false to opt out. Fail-safe: any fetch, parse or write error leaves this
-// file exactly as it is and the widget keeps rendering.
+// neither is someone else's widget and is never touched. Updates are
+// monotonic: the hive sends its build time in X-Hive-Widget-Built-At and this
+// file records the time it was installed in WIDGET_BUILT_AT; only a strictly
+// newer build replaces it, so a hive running an older build can never
+// downgrade a newer install. A hive too old to send that header may still
+// upgrade a file that has not recorded a built-at yet. Set AUTOUPDATE = false
+// to opt out. Fail-safe: any fetch, parse or write error leaves this file
+// exactly as it is and the widget keeps rendering.
 const AUTOUPDATE = true;
 const UPDATE_INTERVAL_S = 86400; // at most once a day
 const UPDATE_MAX_BYTES = 262144; // the source is ~20-30 KB; cap untrusted input
@@ -55,6 +63,12 @@ const WIDGET_NAME = "activity-detail";
 const WIDGET_FILE = "activity-detail.widget.jsx";
 const UPDATE_STAMP = "/tmp/hive-widget-update-activity-detail.stamp";
 const LEGACY_HEADER = "// Hive Activity Detail — Übersicht widget (focused panel)";
+
+// WIDGET_BUILT_AT: the build time (unix seconds) of the hive that wrote this
+// file, stamped by the export and by every self-update. The updater only
+// accepts a source whose hive is strictly newer, so an older hive cannot
+// downgrade this file. 0 means "not recorded" (an authoring copy).
+const WIDGET_BUILT_AT = 0;
 
 // The updater is plain POSIX shell run by Ubersicht's bash-backed command
 // runner (the command runs with the widgets root as its working directory).
@@ -80,7 +94,27 @@ if [ ! -f "$STAMP" ] || [ $(( NOW - $(stat -f %m "$STAMP" 2>/dev/null || echo 0)
       if [ "$RC" = "0" ] && [ -n "$SIZE" ] && [ "$SIZE" -le __UPDATE_MAX_BYTES__ ]; then
         NEW=$(grep -i "^X-Hive-Widget-Version:" "$HDR" | head -n 1 | tr -d "\\015" | awk "{print \\$2}")
         OLD=$(grep -m1 "^__UPDATE_MARKER__" "$SELF" | awk "{print \\$3}")
-        if [ -n "$NEW" ] && [ "$NEW" != "$OLD" ] && grep -qF "hive-widget-config:start" "$BODY" && grep -qF "hive-widget-config:end" "$BODY" && grep -qF "export const command" "$BODY" && grep -qF "hive-widget-version: $NEW" "$BODY"; then
+        # Monotonic update guard: X-Hive-Widget-Built-At is the hive binary's
+        # build time (unix seconds). A source may replace this file only when
+        # its build is strictly newer than the WIDGET_BUILT_AT this file
+        # records, so a hive running an older build can never downgrade a
+        # newer install. A file with no WIDGET_BUILT_AT line migrates once. A
+        # missing or malformed header is treated as unknown: it can still
+        # perform that one-time migration, but never a downgrade. Any
+        # fetch/parse/compare error leaves the file untouched.
+        NEW_BUILT=$(grep -i "^X-Hive-Widget-Built-At:" "$HDR" | head -n 1 | tr -d "\\015" | awk "{print \\$2}")
+        case "$NEW_BUILT" in ""|*[!0-9]*) NEW_BUILT="" ;; esac
+        OLD_BUILT_LINE=$(grep -m1 "^const WIDGET_BUILT_AT = " "$SELF")
+        OLD_BUILT=$(printf "%s" "$OLD_BUILT_LINE" | tr -cd "0-9")
+        REPLACE=0
+        if [ -n "$NEW" ] && [ "$NEW" != "$OLD" ]; then
+          if [ -n "$NEW_BUILT" ] && [ -n "$OLD_BUILT" ]; then
+            if [ "$NEW_BUILT" -gt "$OLD_BUILT" ]; then REPLACE=1; fi
+          elif [ -z "$OLD_BUILT_LINE" ]; then
+            REPLACE=1
+          fi
+        fi
+        if [ "$REPLACE" = "1" ] && grep -qF "hive-widget-config:start" "$BODY" && grep -qF "hive-widget-config:end" "$BODY" && grep -qF "export const command" "$BODY" && grep -qF "hive-widget-version: $NEW" "$BODY" && ( [ -z "$NEW_BUILT" ] || grep -qF "const WIDGET_BUILT_AT = $NEW_BUILT;" "$BODY" ); then
           CFG=$(mktemp "$DIR/.hive-update-cfg.XXXXXX" 2>/dev/null)
           if [ -n "$CFG" ]; then
             awk -v s="// hive-widget-config:start" -v e="// hive-widget-config:end" '$0==s{f=1;next} $0==e{f=0} f' "$SELF" > "$CFG" 2>/dev/null
@@ -89,7 +123,7 @@ if [ ! -f "$STAMP" ] || [ $(( NOW - $(stat -f %m "$STAMP" 2>/dev/null || echo 0)
               MERGED=$(mktemp "$DIR/.hive-update-merged.XXXXXX" 2>/dev/null)
               if [ -n "$MERGED" ]; then
                 awk -v cfg="$CFG" -v s="// hive-widget-config:start" -v e="// hive-widget-config:end" '$0==s{print;while((getline l<cfg)>0)print l;close(cfg);skip=1;next} $0==e{skip=0;print;next} skip{next} {print}' "$BODY" > "$MERGED" 2>/dev/null
-                if [ -s "$MERGED" ] && grep -qF "hive-widget-config:start" "$MERGED" && grep -qF "export const command" "$MERGED" && grep -qF "hive-widget-version: $NEW" "$MERGED"; then
+                if [ -s "$MERGED" ] && grep -qF "hive-widget-config:start" "$MERGED" && grep -qF "export const command" "$MERGED" && grep -qF "hive-widget-version: $NEW" "$MERGED" && ( [ -z "$NEW_BUILT" ] || grep -qF "const WIDGET_BUILT_AT = $NEW_BUILT;" "$MERGED" ); then
                   SUFFIX="__UPDATE_BACKUP_SUFFIX__"
                   cp -p "$SELF" "$SELF$SUFFIX" 2>/dev/null
                   mv -f "$MERGED" "$SELF" 2>/dev/null
@@ -136,16 +170,285 @@ const HEIGHT_MIN = 120;
 const HEIGHT_MAX = 900;
 const HEIGHT_DEFAULT = 260;
 const WIDTH_KEY = "hive-activity-detail-widget-width";
-const WIDTH_MIN = 280;
+// Every row is one line tall, so the floor is wide enough for the fixed parts
+// of that line (chevrons, kind/number, PR chip, hold/NH indicators, lane/age,
+// four letter affordances) and still leaves the title a few characters.
+const WIDTH_MIN = 380;
 const WIDTH_MAX = 900;
-const WIDTH_DEFAULT = 340;
-const TITLE_MAX = 30;
+const WIDTH_DEFAULT = 560;
+const KIND_MIN_W = 54; // reserve a stable column for "issue #123" / "PR #456"
+const ROW_LINE_H = 18; // one row, one line: a fixed height, never a second line
+const PAIR_CHIP_MAX_W = 64; // "PR #12345" fits; a longer number ellipsises
+const META_MAX_W = 88; // lane name + age ellipsise rather than push the title out
+const ACTION_CHIP_SIZE = 14; // the letter affordance's square, in px
 const CHEVRON_FILLED = "›";
 const CHEVRON_EMPTY = "›";
 const NH_CHIP = "NH";
+const HOLD_CHIP = "h"; // the hold indicator and the hold toggle share the letter
 const AGE_MIN_UNIT = 60;
 const AGE_HOUR_UNIT = 3600;
 const AGE_DAY_UNIT = 86400;
+
+// ── Merge animation ──
+// A row that moved into the final (Merged) lane between two polls plays one
+// short, bounded flourish, then never again: a warm ring on the row (the
+// Activity Monitor's .cue-merged / cue-cap-glow) plus a brief brightness lift,
+// and a small "✓ merged" that rises and fades (its cue-flight glyph,
+// cut down to one line so it never covers a row). State, not timers, decides
+// what is fresh: the last-seen lane per repo#number lives at module scope, so
+// an unchanged poll or a re-render animates nothing, and a row first seen
+// already merged is silent. Reduced motion skips the whole effect. No new
+// dependency: the effect uses the Web Animations API the browser already has.
+let mergePrev = null; // null until the first payload; key → last lane index
+let mergeCounter = null; // null until a merged block arrives; {shown, server}
+
+// hive-widget-merge:start
+const MERGE_FLASH_MS = 900; // the row's amber ring/wash (monitor sweep is ~900 ms)
+const MERGE_FLOURISH_MS = 600; // the "✓ merged" rise-and-fade
+const MERGE_TOAST_MS = 4000; // the card's "✓ merged · repo#n" toast lifetime
+const MERGE_TOAST_MAX = 3; // toasts drawn for one poll; the rest only bump the count
+const MERGE_COUNTER_ROLL_MS = 420; // the header counter's roll when a merge lands
+const MERGE_LANE_NAME = "merged"; // fallback heading for a pre-laneName payload
+
+function hiveWidgetReducedMotion() {
+  try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (e) { return false; }
+}
+
+// A row's stable identity between polls: the same repo#number the payload and
+// the monitor use. An item without both is not tracked (and never animated).
+function hiveWidgetMergeKey(it) {
+  const repo = String((it && it.repo) || "");
+  const number = Number(it && it.number) || 0;
+  return repo && number > 0 ? repo + "#" + number : "";
+}
+
+// True when the item sits in the final lane: the payload's last lane index, or
+// (older hive) a laneName of "Merged".
+function hiveWidgetInMergedLane(it, lanes) {
+  const list = Array.isArray(lanes) ? lanes : [];
+  const lane = Number(it && it.lane);
+  if (list.length > 0) return Number.isFinite(lane) && lane === list.length - 1;
+  return String((it && it.laneName) || "").trim().toLowerCase() === MERGE_LANE_NAME;
+}
+
+// Pure: what one poll changes. prev is the last-seen key → lane map (null on
+// the first paint); items/lanes are the payload's. Returns { next, fresh,
+// merges }: next is the map to remember, merges every merge this poll
+// detected ({key, vanished}, regardless of motion), fresh the subset to
+// animate exactly once. A first paint, an unchanged lane and a newly-seen row
+// all yield no merge; a lane change into merged does, and (on a payload that
+// drops merged rows instead of pinning them) a pre-merge row that vanished
+// does. A truncated payload hides rows for reasons other than a merge, so it
+// never reads a disappearance as one. Reduced motion empties fresh but keeps
+// merges, so the counter still rises while no effect plays.
+function hiveWidgetMergePlan(prev, items, lanes, opts) {
+  const reduced = !!(opts && opts.reducedMotion);
+  const truncated = !!(opts && opts.truncated);
+  const list = Array.isArray(items) ? items : [];
+  const laneCount = Array.isArray(lanes) ? lanes.length : 0;
+  const next = {};
+  const fresh = [];
+  const merges = [];
+  for (const it of list) {
+    const key = hiveWidgetMergeKey(it);
+    if (!key) continue;
+    const lane = Number(it.lane) || 0;
+    next[key] = lane;
+    if (!prev) continue; // first paint: remember, never animate
+    if (!(key in prev)) continue; // first seen already merged: nothing moved
+    if (prev[key] === lane) continue; // unchanged poll
+    if (hiveWidgetInMergedLane(it, lanes)) {
+      merges.push({ key, vanished: false });
+      if (!reduced) fresh.push({ key, vanished: false });
+    }
+  }
+  if (prev && !truncated && laneCount > 0) {
+    for (const key of Object.keys(prev)) {
+      if (key in next) continue;
+      if (hiveWidgetInMergedLane({ lane: prev[key] }, lanes)) continue; // it was already merged
+      merges.push({ key, vanished: true });
+      if (!reduced) fresh.push({ key, vanished: true });
+    }
+  }
+  return { next, fresh, merges };
+}
+
+// Pure: the payload's durable merge-ledger block, or null when the hive's
+// payload carries none (an older hive) or it has no numeric all-time count.
+// Absence is distinct from a legitimate zero: a fresh ledger reports
+// allTime 0 and the counter shows 0.
+function hiveWidgetMergedSummary(d) {
+  const m = d && d.merged;
+  if (!m || typeof m !== "object" || !Number.isFinite(Number(m.allTime))) return null;
+  return m;
+}
+
+// One recent merge's ident, the same repo#number key the row and the monitor
+// use; "" for an entry missing either half.
+function hiveWidgetMergedIdent(e) {
+  const repo = String((e && e.repo) || "");
+  const number = Number(e && e.number) || 0;
+  return repo && number > 0 ? repo + "#" + number : "";
+}
+
+// Pure: the header counter's next state, {shown, server}, or null when the
+// payload has no merged block. prev is the state the last poll rendered (null
+// on the first paint). The shown number is the server's all-time ledger count,
+// plus the merges this card watched that the server has not recorded yet —
+// the same "settle against the recent list" rule the monitor uses — and never
+// below what this card already showed, so it does not flicker down. A first
+// paint shows the server number and never counts a merge; reduced motion is
+// not consulted here, because the number must still rise.
+function hiveWidgetMergedNext(prev, merged, merges) {
+  if (!merged) return null;
+  const allTime = Math.max(0, Math.floor(Number(merged.allTime) || 0));
+  if (!prev) return { shown: allTime, server: allTime };
+  const recent = new Set((Array.isArray(merged.recent) ? merged.recent : []).map(hiveWidgetMergedIdent));
+  const pending = (Array.isArray(merges) ? merges : []).filter((m) => m && m.key && !recent.has(m.key)).length;
+  const serverBefore = Math.max(0, Number(prev.server) || 0);
+  const growth = Math.max(0, allTime - serverBefore);
+  const shown = Math.max(Number(prev.shown) || 0, allTime, (Number(prev.shown) || 0) + Math.max(0, pending - growth));
+  return { shown, server: allTime };
+}
+
+// Pure: whether the counter should roll between two values. Motion is skipped
+// under reduced motion, on the first paint, and on a fall or an unchanged
+// value; the number itself has already been updated by hiveWidgetMergedNext.
+function hiveWidgetMergedRoll(reduced, prevShown, nextShown) {
+  const from = Number(prevShown);
+  const to = Number(nextShown);
+  const hadPrev = prevShown !== null && prevShown !== undefined;
+  const animate = !reduced && hadPrev && Number.isFinite(from) && Number.isFinite(to) && to > from;
+  return { animate, from, to };
+}
+
+// Pure: the toast's one line. The row flash already names the row's title;
+// the toast is the at-a-glance "what just merged".
+function hiveWidgetMergeToastText(key) {
+  return key ? "✓ merged · " + key : "";
+}
+// hive-widget-merge:end
+
+// Play one merge's effect: a ring on the row (or, for a row the payload has
+// already dropped, the card header), then a small "✓ merged" that rises from
+// the row's right edge and fades. Reads the DOM once, writes only fixed-
+// position paint properties, and lets the browser own the animation clock —
+// there is no timer and nothing left behind (the Animation removes its node
+// on finish). Rows are found by identity, not index, so a reordered list
+// still animates the row that merged.
+function animateMergedRow(key, palette) {
+  if (hiveWidgetReducedMotion()) return; // the preference wins even if it flipped mid-poll
+  let el = null;
+  const rows = document.querySelectorAll("[data-hive-merge-key]");
+  for (const row of rows) {
+    if (row.getAttribute("data-hive-merge-key") === key) { el = row; break; }
+  }
+  if (!el) el = document.querySelector("[data-hive-merge-header]");
+  if (!el) return;
+  let rect;
+  try { rect = el.getBoundingClientRect(); } catch (e) { return; }
+  if (typeof el.animate === "function") {
+    el.animate([
+      { boxShadow: `0 0 0 0 ${palette.warn}`, filter: "brightness(1)" },
+      { boxShadow: `0 0 0 2px ${palette.warn}`, filter: "brightness(1.35)", offset: 0.35 },
+      { boxShadow: "0 0 0 0 transparent", filter: "brightness(1)" },
+    ], { duration: MERGE_FLASH_MS, easing: "ease-out" });
+  }
+  const badge = document.createElement("span");
+  badge.textContent = "✓ merged";
+  badge.setAttribute("aria-hidden", "true");
+  badge.style.position = "fixed";
+  badge.style.left = Math.round(rect.right - 58) + "px";
+  badge.style.top = Math.round(rect.top) + "px";
+  badge.style.zIndex = "10000";
+  badge.style.pointerEvents = "none";
+  badge.style.color = palette.warn;
+  badge.style.font = "700 9px " + palette.font;
+  badge.style.opacity = "0";
+  document.body.appendChild(badge);
+  if (typeof badge.animate !== "function") { badge.remove(); return; }
+  const anim = badge.animate([
+    { opacity: 0, transform: "translateY(2px) scale(0.9)" },
+    { opacity: 1, transform: "translateY(-4px) scale(1.06)", offset: 0.3 },
+    { opacity: 0, transform: "translateY(-14px) scale(1)" },
+  ], { duration: MERGE_FLOURISH_MS, easing: "ease-out" });
+  anim.onfinish = () => { badge.remove(); };
+}
+
+// Draw one merge's transient toast in the card's top-right corner. It is a
+// transient, absolutely-positioned overlay (no layout shift), and the Web
+// Animations API owns its lifetime: the fade keyframes run for MERGE_TOAST_MS
+// and onfinish removes the node. There is no timer, and a node never outlives
+// its animation. Reduced motion never reaches here (fresh is empty); when the
+// browser lacks animate() the node is removed at once rather than left up.
+function showMergeToast(key, palette, index) {
+  if (!key) return;
+  const card = document.querySelector("[data-hive-widget]");
+  if (!card) return;
+  const toast = document.createElement("div");
+  toast.setAttribute("data-hive-merge-toast", "");
+  toast.setAttribute("role", "status");
+  toast.setAttribute("aria-live", "polite");
+  toast.textContent = hiveWidgetMergeToastText(key);
+  toast.style.position = "absolute";
+  toast.style.right = "8px";
+  toast.style.top = (24 + Math.max(0, index) * 16) + "px";
+  toast.style.zIndex = "10001";
+  toast.style.pointerEvents = "none";
+  toast.style.padding = "2px 6px";
+  toast.style.borderRadius = "6px";
+  toast.style.background = palette.background;
+  toast.style.border = "1px solid " + palette.ok;
+  toast.style.color = palette.ok;
+  toast.style.font = "700 9px " + palette.font;
+  toast.style.whiteSpace = "nowrap";
+  toast.style.maxWidth = "70%";
+  toast.style.overflow = "hidden";
+  toast.style.textOverflow = "ellipsis";
+  card.appendChild(toast);
+  if (typeof toast.animate !== "function") { toast.remove(); return; }
+  const anim = toast.animate([
+    { opacity: 0, transform: "translateY(-3px)" },
+    { opacity: 1, transform: "translateY(0)", offset: 0.1 },
+    { opacity: 1, transform: "translateY(0)", offset: 0.86 },
+    { opacity: 0, transform: "translateY(-2px)" },
+  ], { duration: MERGE_TOAST_MS, easing: "ease-out" });
+  anim.onfinish = () => { toast.remove(); };
+}
+
+// Roll the header counter from the previous value to the new one. The value
+// is already rendered (hiveWidgetMergedNext updated it); this only slides the
+// new glyph up into place, and only when hiveWidgetMergedRoll says so. One
+// rAF after commit, no timer.
+function scheduleMergedCounterRoll(reduced, prevShown, nextShown) {
+  const plan = hiveWidgetMergedRoll(reduced, prevShown, nextShown);
+  if (!plan.animate) return;
+  const run = () => {
+    const el = document.querySelector("[data-hive-merged-count]");
+    if (!el || typeof el.animate !== "function") return;
+    el.animate([
+      { transform: "translateY(0.6em)", opacity: 0 },
+      { transform: "translateY(0)", opacity: 1 },
+    ], { duration: MERGE_COUNTER_ROLL_MS, easing: "ease-out" });
+  };
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+  else setTimeout(run, 0);
+}
+
+// One frame after the render commits, play the fresh merges: the row flash,
+// the counter's fade and the card's toast. requestAnimationFrame is a single
+// deferred callback, not a timer that outlives the effect; the fallback
+// setTimeout(0) is the same one-shot.
+function scheduleMergeFlourish(fresh, palette) {
+  const run = () => {
+    for (let i = 0; i < fresh.length; i++) {
+      animateMergedRow(fresh[i].key, palette);
+      if (i < MERGE_TOAST_MAX) showMergeToast(fresh[i].key, palette, i);
+    }
+  };
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+  else setTimeout(run, 0);
+}
 
 export const refreshFrequency = REFRESH_MS;
 
@@ -217,6 +520,21 @@ function widgetErrorCard(C, code) {
   );
 }
 
+// monitorHref is the dashboard Activity Monitor filtered to exactly one row:
+// the am.kind / am.repo / am.q parameters (hivecommons/hive#15924) make the
+// monitor show only that item, matched by kind, repo and number. The widget
+// token is read-only by design, so a decision affordance opens this URL and
+// the action runs in the dashboard under the operator's own session.
+const monitorHref = (it) => {
+  const origin = String(HIVE_URL || "").replace(/\/+$/, "");
+  if (!origin) return "#activity-monitor-section";
+  const params = [];
+  if (it && it.kind) params.push("am.kind=" + encodeURIComponent(it.kind));
+  if (it && it.repo) params.push("am.repo=" + encodeURIComponent(it.repo));
+  if (it && it.number) params.push("am.q=" + encodeURIComponent(String(it.number)));
+  return params.length ? `${origin}/?${params.join("&")}#activity-monitor-section` : `${origin}/#activity-monitor-section`;
+};
+
 // ageWord renders a lane age in seconds as a compact "3m" / "2h" / "5d".
 const ageWord = (sec) => {
   const s = Number(sec) || 0;
@@ -236,6 +554,62 @@ const chevrons = (C, laneCount, lane) => {
     </span>
   ));
 };
+
+// ── Decision letters ──
+// Each decision affordance is one letter, matching the operator's key map, so
+// a row's actions read the same in the widget as on the keyboard: a approve,
+// l let hive decide, m merge, h hold (release on a held row). The payload
+// names the actions it offers and whether the server allows them (a held row's
+// "Let hive decide" is off); the widget only letter-izes verbs in this table.
+// A verb outside it — Accept triage, whose dialog the dashboard owns — keeps
+// its home in the dashboard's row menu, reached from the row's identity link.
+// hive-widget-actions:start
+const ACTION_LETTERS = [
+  { action: "decide:approve", letter: "a", name: "Approve" },
+  { action: "decide:delegate", letter: "l", name: "Let hive decide" },
+  { action: "decide:merge-now", letter: "m", name: "Merge" },
+  { action: "decide:queue-merge", letter: "m", name: "Merge" },
+  { action: "hold", letter: "h", name: "Hold" },
+  { action: "release", letter: "h", name: "Release hold" },
+];
+
+// Pure: the table entry for one payload action, or null when the widget does
+// not letter it.
+function hiveWidgetActionLetter(action) {
+  const a = String(action || "");
+  for (let i = 0; i < ACTION_LETTERS.length; i++) {
+    if (ACTION_LETTERS[i].action === a) return ACTION_LETTERS[i];
+  }
+  return null;
+}
+
+// Pure: the letter affordances one row shows, in the payload's order. One
+// chip per letter: merge-now and queue-merge are the same verb to the
+// operator, so an enabled twin replaces a disabled one rather than drawing two
+// `m`s. `enabled` keeps the server's answer; a disabled letter renders muted
+// with the server's reason and links nowhere.
+function hiveWidgetRowActions(it) {
+  const list = Array.isArray(it && it.decisions) ? it.decisions : [];
+  const byLetter = {};
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    const dec = list[i] || {};
+    const spec = hiveWidgetActionLetter(dec.action);
+    if (!spec) continue;
+    const entry = {
+      letter: spec.letter,
+      name: spec.name,
+      action: String(dec.action || ""),
+      enabled: dec.enabled !== false,
+      reason: String(dec.reason || ""),
+    };
+    const at = byLetter[entry.letter];
+    if (at === undefined) { byLetter[entry.letter] = out.length; out.push(entry); continue; }
+    if (!out[at].enabled && entry.enabled) out[at] = entry;
+  }
+  return out;
+}
+// hive-widget-actions:end
 
 let pos = POSITION;
 try { const s = localStorage.getItem(STORAGE_KEY); if (s) pos = JSON.parse(s); } catch (e) { /* ignore */ }
@@ -290,6 +664,34 @@ export const render = ({ output }) => {
   const hidden = Math.max(0, ((d && d.total) || 0) - items.length);
   // BP split is new; older hives report only the single backlog number.
   const haveSplit = d && typeof d.backlogIssues === "number" && typeof d.backlogPRs === "number";
+  // Compare this poll's lanes with the last one seen and animate each newly
+  // merged row once. mergePrev is module scope because render() runs fresh on
+  // every poll; a failed/offline poll (items empty) must not erase it, so only
+  // a real payload updates it.
+  let mergedShown = null; // the counter's number; null = the hive sent no ledger
+  if (fetchOk && online) {
+    const reduced = hiveWidgetReducedMotion();
+    const mergePlan = hiveWidgetMergePlan(mergePrev, items, lanes, {
+      reducedMotion: reduced,
+      truncated: hidden > 0,
+    });
+    mergePrev = mergePlan.next;
+    if (mergePlan.fresh.length) scheduleMergeFlourish(mergePlan.fresh, C);
+    // The counter uses merges, not fresh: reduced motion empties fresh (no
+    // row flash, no toast) but a merge still has to raise the number.
+    const merged = hiveWidgetMergedSummary(d);
+    const nextCounter = hiveWidgetMergedNext(mergeCounter, merged, mergePlan.merges);
+    if (nextCounter) {
+      const prevShown = mergeCounter ? mergeCounter.shown : null;
+      mergeCounter = nextCounter;
+      mergedShown = nextCounter.shown;
+      scheduleMergedCounterRoll(reduced, prevShown, nextCounter.shown);
+    } else {
+      // No merged ledger in the payload (an older hive): show no counter at
+      // all rather than a fake zero, and forget any stale state.
+      mergeCounter = null;
+    }
+  }
 
   const container = {
     position: "fixed", top: pos.top, left: pos.left, width: widgetWidth,
@@ -300,8 +702,55 @@ export const render = ({ output }) => {
   };
   const header = { display: "flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 700, letterSpacing: 1, marginBottom: 8 };
   const summary = { display: "flex", gap: 10, fontSize: 9, color: C.muted, marginBottom: 8 };
-  const row = { display: "flex", alignItems: "baseline", gap: 6, fontSize: 9, marginTop: 3 };
-  const linkRow = { ...row, textDecoration: "none", color: C.text };
+  // One row, one line. The row is a flex line of fixed height with nowrap and
+  // hidden overflow, so nothing can wrap into a second line — a narrow card
+  // ellipsises the title instead. The row container is a div, not an anchor:
+  // the identity (chevrons, kind/number, title) is the identity link, and the
+  // PR chip and the letter affordances are their own sibling anchors.
+  const rowLine = {
+    display: "flex", alignItems: "center", gap: 5, height: ROW_LINE_H,
+    minWidth: 0, flexWrap: "nowrap", whiteSpace: "nowrap", overflow: "hidden",
+    fontSize: 9, marginBottom: 2,
+  };
+  const identityLink = {
+    display: "flex", alignItems: "baseline", gap: 6, flex: "1 1 auto",
+    minWidth: 0, overflow: "hidden", textDecoration: "none", color: C.text,
+  };
+  const kindCol = { flex: "0 0 auto", color: C.muted, fontSize: 8, whiteSpace: "nowrap", minWidth: KIND_MIN_W };
+  const titleCol = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: "1 1 auto", minWidth: 0, color: C.text };
+  const metaCol = {
+    marginLeft: "auto", color: C.muted, fontSize: 8, whiteSpace: "nowrap",
+    flex: "0 0 auto", maxWidth: META_MAX_W, overflow: "hidden", textOverflow: "ellipsis",
+  };
+  const chev = { letterSpacing: 0, fontSize: 10, whiteSpace: "nowrap", flex: "0 0 auto" };
+  // The paired PR is one compact chip on the same line; its title rides in the
+  // tooltip, never on the row.
+  const pairChip = {
+    flex: "0 0 auto", display: "inline-block", boxSizing: "border-box",
+    fontSize: 8, color: C.muted, textDecoration: "none",
+    border: `1px solid ${C.border}`, borderRadius: 4, padding: "0 3px",
+    maxWidth: PAIR_CHIP_MAX_W, overflow: "hidden", textOverflow: "ellipsis",
+    whiteSpace: "nowrap", lineHeight: `${ROW_LINE_H - 6}px`,
+  };
+  // The hold indicator is a filled chip; the hold affordance in the action
+  // cluster is an outlined square, so "this row is held" never reads as the
+  // letter that holds it.
+  const holdIndicator = {
+    flex: "0 0 auto", fontSize: 8, fontWeight: 700, color: C.background,
+    background: C.info, borderRadius: 4, padding: "0 4px",
+    lineHeight: `${ROW_LINE_H - 6}px`,
+  };
+  const nhChip = { flex: "0 0 auto", fontSize: 8, fontWeight: 700, color: C.background, background: C.warn, borderRadius: 6, padding: "0 4px" };
+  const actionCluster = { display: "flex", alignItems: "center", gap: 3, flex: "0 0 auto" };
+  const actionChip = (enabled) => ({
+    flex: "0 0 auto", display: "inline-block", boxSizing: "border-box",
+    width: ACTION_CHIP_SIZE, height: ACTION_CHIP_SIZE, textAlign: "center",
+    lineHeight: `${ACTION_CHIP_SIZE - 2}px`, fontSize: 8, fontWeight: 700,
+    borderRadius: 3, textDecoration: "none", background: "transparent",
+    border: `1px solid ${enabled ? C.accent : C.border}`,
+    color: enabled ? C.accent : C.muted,
+    whiteSpace: "nowrap",
+  });
   // Persisted, drag-resizable body height and card width (bottom-right grip
   // below the rows). The grip tracks both axes: horizontal drag widens the
   // card, vertical drag grows the scroll body.
@@ -330,13 +779,27 @@ export const render = ({ output }) => {
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
   };
-  const chev = { letterSpacing: 0, fontSize: 11, whiteSpace: "nowrap" };
 
   return (
     <div style={container} data-hive-widget>
-      <div style={header}>
+      <div style={header} data-hive-merge-header>
         <span onMouseDown={onDragStart} style={{ cursor: "grab", color: C.muted, userSelect: "none" }}>⋮⋮</span>
         <span>ACTIVITY DETAIL</span>
+        {mergedShown != null && (
+          <span
+            data-hive-merged-count
+            title={
+              "Merged all time: " + mergedShown.toLocaleString() +
+              (d && d.merged && Number.isFinite(Number(d.merged.today))
+                ? " · " + Number(d.merged.today).toLocaleString() + " today" + (d.merged.tz ? " (" + d.merged.tz + ")" : "")
+                : "") +
+              " · the durable ledger count the dashboard's Merged chip shows"
+            }
+            style={{ fontSize: 9, fontWeight: 700, color: C.ok, whiteSpace: "nowrap" }}
+          >
+            M {mergedShown.toLocaleString()}
+          </span>
+        )}
         {nh > 0 && (
           <span style={{ fontSize: 9, fontWeight: 700, color: C.background, background: C.warn, borderRadius: 8, padding: "1px 6px" }}>
             {nh} need you
@@ -362,6 +825,9 @@ export const render = ({ output }) => {
               <span>queue <b style={{ color: C.text }}>{(d && d.backlog) || 0}</b></span>
             )}
             <span>needs human <b style={{ color: nh > 0 ? C.warn : C.text }}>{nh}</b></span>
+            {d && d.onHold > 0 && (
+              <span>on hold <b style={{ color: C.info }}>{d.onHold}</b></span>
+            )}
             <span>moving <b style={{ color: C.ok }}>{(d && d.moving) || 0}</b></span>
           </div>
 
@@ -371,38 +837,98 @@ export const render = ({ output }) => {
           >
             {items.map((it, i) => {
               const label = (it.title || `${it.kind || "item"} #${it.number}`);
-              // Needs-human rows deep-link to the hive's activity monitor where
-              // the real decisions (approve, adopt, let hive decide) live — the
-              // widget token is read-only by design, so it never mutates.
-              const href = it.needsHuman
-                ? `${HIVE_URL}/#activity-monitor-section`
-                : (it.repo && it.number ? `https://github.com/${it.repo}/issues/${it.number}` : null);
+              const paired = !!it.PR;
+              const prLabel = it.prTitle || `PR #${it.PR}`;
+              const actions = hiveWidgetRowActions(it);
+              // Needs-human rows open this exact item in the hive's activity
+              // monitor where the decisions live; other rows open it on
+              // GitHub. The widget token is read-only by design, so the widget
+              // never mutates — every letter affordance below is a link to the
+              // dashboard item, where the action runs under the operator's own
+              // session.
+              const repoHref = it.repo && it.number
+                ? `https://github.com/${it.repo}/${it.kind === "pr" ? "pull" : "issues"}/${it.number}`
+                : null;
+              const href = it.needsHuman ? monitorHref(it) : repoHref;
+              const prHref = paired && it.repo
+                ? `https://github.com/${it.repo}/pull/${it.PR}`
+                : null;
               return (
-                <a
-                  key={i}
-                  href={href || undefined}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={linkRow}
-                  title={
-                    (it.needsHuman ? "Needs you — click to decide in the hive dashboard. " : "") +
-                    (it.needsHumanReason ? it.needsHumanReason + " — " : "") +
-                    (href || label)
-                  }
-                >
-                  <span style={chev}>{chevrons(C, lanes.length, it.lane)}</span>
-                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 200, color: C.text }}>
-                    {label.slice(0, TITLE_MAX)}
-                  </span>
+                <div key={i} style={rowLine} data-hive-merge-key={hiveWidgetMergeKey(it) || undefined} data-hive-row>
+                  <a
+                    href={href || undefined}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={identityLink}
+                    title={
+                      (it.onHold ? "On hold — paused on purpose. " : "") +
+                      (it.needsHuman ? "Needs you — click to open this item in the hive dashboard. " : "") +
+                      (it.needsHumanReason ? it.needsHumanReason + " — " : "") +
+                      (href || label) +
+                      (paired ? " · paired with " + prLabel : "")
+                    }
+                  >
+                    <span style={chev} aria-hidden="true">{chevrons(C, lanes.length, it.lane)}</span>
+                    <span style={kindCol}>
+                      {(it.kind === "pr" ? "PR" : "issue") + (it.number ? ` #${it.number}` : "")}
+                    </span>
+                    <span style={titleCol}>
+                      {label}
+                    </span>
+                  </a>
+                  {paired && prHref && (
+                    <a
+                      href={prHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={pairChip}
+                      title={`PR #${it.PR} — ${prLabel}`}
+                      data-hive-pair-chip
+                    >
+                      PR #{it.PR}
+                    </a>
+                  )}
+                  {it.onHold && (
+                    <span style={holdIndicator} title="On hold — paused on purpose" data-hive-hold-indicator>
+                      {HOLD_CHIP}
+                    </span>
+                  )}
                   {it.needsHuman && (
-                    <span style={{ fontSize: 8, fontWeight: 700, color: C.background, background: C.warn, borderRadius: 6, padding: "0 4px" }}>
+                    <span style={nhChip} title="Needs you">
                       {NH_CHIP}
                     </span>
                   )}
-                  <span style={{ marginLeft: "auto", color: C.muted, fontSize: 8, whiteSpace: "nowrap" }}>
+                  <span style={metaCol}>
                     {it.laneName ? `${it.laneName} · ` : ""}{ageWord(it.ageSeconds)}
                   </span>
-                </a>
+                  {actions.length > 0 && (
+                    <span style={actionCluster} data-hive-row-actions>
+                      {actions.map((act) => act.enabled ? (
+                        <a
+                          key={act.letter}
+                          href={monitorHref(it)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={actionChip(true)}
+                          title={`${act.name} — opens this item in the hive dashboard, where ${act.name} runs`}
+                          data-hive-action={act.letter}
+                        >
+                          {act.letter}
+                        </a>
+                      ) : (
+                        <span
+                          key={act.letter}
+                          style={actionChip(false)}
+                          title={`${act.name} — unavailable: ${act.reason || "not available on this row"}`}
+                          data-hive-action={act.letter}
+                          aria-disabled="true"
+                        >
+                          {act.letter}
+                        </span>
+                      ))}
+                    </span>
+                  )}
+                </div>
               );
             })}
             {items.length === 0 && <div style={{ fontSize: 9, color: C.muted }}>no open work</div>}
