@@ -280,6 +280,17 @@ jobs:
     - name: Guard shared Go cache (fall back when the runner volume is full)
       if: steps.select.outputs.run == 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+    - name: Remote Go build cache (read-only, flag-gated)
+      if: steps.select.outputs.run == 'true'
+      uses: ./.github/actions/gocacheprog
+      with:
+        mode: read
+        flavor: plain
+        enabled: ${{ '' }}
+        endpoint: ${{ '' }}
+        access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+        access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+        head-repo: ${{ github.event.pull_request.head.repo.full_name }}
     - name: Download Go modules (retry transient proxy resets)
       if: steps.select.outputs.run == 'true'
       uses: ./.github/actions/go-mod-download-retry
@@ -1128,6 +1139,17 @@ jobs:
     - name: Guard shared Go cache (fall back when the runner volume is full)
       if: steps.select.outputs.run == 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+    - name: Remote Go build cache (read-only, flag-gated)
+      if: steps.select.outputs.run == 'true'
+      uses: ./.github/actions/gocacheprog
+      with:
+        mode: read
+        flavor: race
+        enabled: ${{ '' }}
+        endpoint: ${{ '' }}
+        access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+        access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+        head-repo: ${{ github.event.pull_request.head.repo.full_name }}
     - name: Download Go modules (retry transient proxy resets)
       if: steps.select.outputs.run == 'true'
       uses: ./.github/actions/go-mod-download-retry
@@ -1330,6 +1352,17 @@ jobs:
     - name: Guard shared Go cache (fall back when the runner volume is full)
       if: steps.select.outputs.run == 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+    - name: Remote Go build cache (read-only, flag-gated)
+      if: steps.select.outputs.run == 'true'
+      uses: ./.github/actions/gocacheprog
+      with:
+        mode: read
+        flavor: race
+        enabled: ${{ '' }}
+        endpoint: ${{ '' }}
+        access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+        access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+        head-repo: ${{ github.event.pull_request.head.repo.full_name }}
     - name: Download Go modules (retry transient proxy resets)
       if: steps.select.outputs.run == 'true'
       uses: ./.github/actions/go-mod-download-retry
@@ -1521,6 +1554,17 @@ jobs:
     - name: Guard shared Go cache (fall back when the runner volume is full)
       if: steps.select.outputs.run == 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+    - name: Remote Go build cache (read-only, flag-gated)
+      if: steps.select.outputs.run == 'true'
+      uses: ./.github/actions/gocacheprog
+      with:
+        mode: read
+        flavor: race
+        enabled: ${{ '' }}
+        endpoint: ${{ '' }}
+        access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+        access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+        head-repo: ${{ github.event.pull_request.head.repo.full_name }}
     - name: Download Go modules (retry transient proxy resets)
       if: steps.select.outputs.run == 'true'
       uses: ./.github/actions/go-mod-download-retry
@@ -1797,6 +1841,17 @@ jobs:
     - name: Guard shared Go cache (fall back when the runner volume is full)
       if: steps.select.outputs.run == 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+    - name: Remote Go build cache (read-only, flag-gated)
+      if: steps.select.outputs.run == 'true'
+      uses: ./.github/actions/gocacheprog
+      with:
+        mode: read
+        flavor: race
+        enabled: ${{ '' }}
+        endpoint: ${{ '' }}
+        access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+        access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+        head-repo: ${{ github.event.pull_request.head.repo.full_name }}
     - name: Download Go modules (retry transient proxy resets)
       if: steps.select.outputs.run == 'true'
       uses: ./.github/actions/go-mod-download-retry
@@ -1965,6 +2020,17 @@ jobs:
     - name: Guard shared Go cache (fall back when the runner volume is full)
       if: steps.select.outputs.run == 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+    - name: Remote Go build cache (read-only, flag-gated)
+      if: steps.select.outputs.run == 'true'
+      uses: ./.github/actions/gocacheprog
+      with:
+        mode: read
+        flavor: race
+        enabled: ${{ '' }}
+        endpoint: ${{ '' }}
+        access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+        access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+        head-repo: ${{ github.event.pull_request.head.repo.full_name }}
     - name: Download Go modules (retry transient proxy resets)
       if: steps.select.outputs.run == 'true'
       uses: ./.github/actions/go-mod-download-retry
@@ -2384,6 +2450,16 @@ jobs:
         go-version-file: src/go.mod
     - name: Guard shared Go cache (fall back when the runner volume is full)
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+    - name: Remote Go build cache (read-only, flag-gated)
+      uses: ./.github/actions/gocacheprog
+      with:
+        mode: read
+        flavor: plain
+        enabled: ${{ '' }}
+        endpoint: ${{ '' }}
+        access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+        access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+        head-repo: ${{ github.event.pull_request.head.repo.full_name }}
     - name: Download Go modules (retry transient proxy resets)
       uses: ./.github/actions/go-mod-download-retry
     - name: Select packages to lint
