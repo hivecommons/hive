@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -407,6 +408,10 @@ func (h *ContributeWSHub) releaseClaimForLease(identity, key, reason string) {
 		}
 		return
 	}
+	if claimKeptOnLeaseRelease(reason) {
+		h.logger.Info("[claims] contributor claim kept after no-work-needed completion", "issue", key, "holder_id", identity, "lease_reason", reason)
+		return
+	}
 	if c, ok := l.LookupKey(key); ok && c.HolderID == identity && c.Kind == claims.KindContributor {
 		if pr, covered := h.coveringPRByHolder(c); covered {
 			if held, ok := l.HoldForPR(identity, key, coveringPRRepo(pr), pr.PRNumber); ok {
@@ -419,6 +424,48 @@ func (h *ContributeWSHub) releaseClaimForLease(identity, key, reason string) {
 	for _, c := range l.ReleaseByHolderID(identity, reason, key) {
 		h.logger.Info("[claims] contributor claim released with lease", "issue", c.Key(), "holder", c.Holder, "reason", reason)
 	}
+}
+
+// claimKeptOnLeaseRelease reports whether a lease ending for reason must
+// leave its contributor claim in place (hivecommons/hive#24247). A
+// no_work_needed completion is the relay's guess, not the work ending: the
+// claim on hivecommons/hive#24200 was dropped four minutes after it was taken
+// while its holder was still working, so the issue read as unclaimed. The
+// claim stays until /unclaim, the issue closing, or its own TTL.
+func claimKeptOnLeaseRelease(reason string) bool {
+	return reason == completionReleaseReason(completionVerdictNoWorkNeeded)
+}
+
+// coveredIssueStillOpen reports whether a PR-held claim must outlive its
+// covering PR because the issue it covers is still open
+// (hivecommons/hive#24247). A covering PR that merged without closing the
+// issue covered only part of it (it is then marked hive/partially-addressed),
+// and one closed unmerged did not finish it either: hivecommons/hive#24114
+// lost a live claim when such a partial PR merged. The claim is then left to
+// /unclaim, the issue closing, or its own TTL. A failed read keeps the claim
+// for this sweep; with no forge client wired there is nothing to read and the
+// sweep releases as before.
+func (h *ContributeWSHub) coveredIssueStillOpen(c claims.Claim) bool {
+	read := h.issueSnapshotReader
+	if read == nil {
+		if h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
+			return false
+		}
+		read = h.server.deps.GHClient.ReadIssueSnapshot
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), claimCommentTimeout)
+	defer cancel()
+	snap, err := read(ctx, c.Repo, c.Issue)
+	if err != nil {
+		h.logger.Warn("[claims] PR-held claim kept: issue state unreadable", "issue", c.Key(), "holder", c.Holder, "error", err)
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(snap.State), "closed") {
+		return false
+	}
+	h.logger.Info("[claims] PR-held claim kept: covering PR done but issue still open", "issue", c.Key(), "holder", c.Holder,
+		"pr", c.PRNumber, "partially_addressed", slices.Contains(snap.Labels, ghpkg.PartiallyAddressedLabel))
+	return true
 }
 
 // coveringPRByHolder reports the open pull request, authored by the claim's
@@ -508,6 +555,9 @@ func (h *ContributeWSHub) sweepPRHeldClaims() int {
 			l.HoldForPR(c.HolderID, c.Key(), coveringPRRepo(pr), pr.PRNumber)
 			continue
 		}
+		if h.coveredIssueStillOpen(c) {
+			continue
+		}
 		for _, r := range l.ReleaseByHolderID(c.HolderID, claims.ReasonCoveringPRDone, c.Key()) {
 			released++
 			h.logger.Info("[claims] PR-held contributor claim released", "issue", r.Key(), "holder", r.Holder, "pr", r.PRNumber)
@@ -530,7 +580,7 @@ func (h *ContributeWSHub) sweepAgentPRHeldClaim(l *claims.Ledger, c claims.Claim
 		l.HoldForPR(c.HolderID, c.Key(), coveringPRRepo(pr), pr.PRNumber)
 		return 0
 	}
-	if c.PRNumber <= 0 {
+	if c.PRNumber <= 0 || h.coveredIssueStillOpen(c) {
 		return 0
 	}
 	released := 0

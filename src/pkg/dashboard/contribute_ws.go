@@ -1681,6 +1681,10 @@ type ContributeWSHub struct {
 	// (hivecommons/hive#8380). Nil means "use the wired GitHub client"; tests
 	// inject a recorder. See contribute_claims.go.
 	claimCommenter planIssueCommenter
+	// issueSnapshotReader reads an issue's live state before a PR-held claim
+	// is released (hivecommons/hive#24247). Nil means "use the wired GitHub
+	// client"; tests inject a fake.
+	issueSnapshotReader func(ctx context.Context, repo string, number int) (ghpkg.IssueSnapshot, error)
 	// unmintableRepos maps "owner/repo" to the instant its post-mint-failure
 	// exclusion lapses (#7869); guarded by its own mutex because it is consulted
 	// inside selectTask's candidate scan, which runs under selectMu, and written

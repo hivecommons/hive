@@ -1,0 +1,1 @@
+- A contributor's issue claim is no longer dropped when its relay reports `no_work_needed`, and a claim held for a covering PR is released only once the issue itself closed, not when a partial PR merges or closes while the issue stays open, so a claimed issue keeps showing as claimed ([#24247](https://github.com/hivecommons/hive/issues/24247)).

@@ -370,13 +370,13 @@ func TestClaims_CompletionReleaseIsNotRecordedAsRevocation(t *testing.T) {
 	}
 
 	claim(1, "t-1")
-	hub.releaseImplementStageUnverified(identity, "t-1", completionReleaseReason(normalizeCompletionVerdict("no_work_needed", false, false, "")))
+	hub.releaseImplementStageUnverified(identity, "t-1", completionReleaseReason(normalizeCompletionVerdict("blocked", false, false, "")))
 	claim(2, "t-2")
 	hub.releaseImplementStageUnverified(identity, "t-2", completionReleaseReason(normalizeCompletionVerdict("", false, false, "")))
 	claim(3, "t-3")
 	hub.revokeLease(identity, "t-3")
 
-	want := []string{"task completed: no_work_needed", "task completed without a PR", "lease revoked"}
+	want := []string{"task completed: blocked", "task completed without a PR", "lease revoked"}
 	if strings.Join(reasons, "|") != strings.Join(want, "|") {
 		t.Fatalf("release reasons = %q, want %q", reasons, want)
 	}
@@ -386,8 +386,90 @@ func TestClaims_CompletionReleaseIsNotRecordedAsRevocation(t *testing.T) {
 		}
 	}
 	got := claims.ReleaseComment(claims.Claim{Holder: "worker", Kind: claims.KindContributor}, reasons[0])
-	if strings.Contains(got, "lease revoked") || !strings.Contains(got, "released (task completed: no_work_needed)") {
+	if strings.Contains(got, "lease revoked") || !strings.Contains(got, "released (task completed: blocked)") {
 		t.Fatalf("completion release comment = %q, want a task-completed reason", got)
+	}
+}
+
+// A no_work_needed completion is a guess, not the work ending: the lease goes
+// but the claim stays, so the issue keeps rendering as claimed
+// (hivecommons/hive#24247, the #24200 case).
+func TestClaims_NoWorkNeededCompletionKeepsClaim(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	s.deps.IssueClaimed = func(string, int) (ghpkg.IssueClaim, bool) { return ghpkg.IssueClaim{}, false }
+	var reasons []string
+	s.InstallClaimHooks(claims.Hooks{OnReleased: func(_ claims.Claim, reason string) {
+		reasons = append(reasons, reason)
+	}})
+	const identity = "c-worker#a"
+	if err := hub.recordLease(identity, "t-1", "myorg/repo1", 1, "contributor", 3, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: 1, Holder: "worker", HolderID: identity, Kind: claims.KindContributor, Session: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	hub.releaseImplementStageUnverified(identity, "t-1", completionReleaseReason(normalizeCompletionVerdict("no_work_needed", false, false, "")))
+	if len(reasons) != 0 {
+		t.Fatalf("no_work_needed completion released the claim: %q", reasons)
+	}
+	if c, ok := l.Lookup("myorg/repo1", 1); !ok || c.HolderID != identity {
+		t.Fatalf("claim after no_work_needed completion = %+v ok=%v, want it kept", c, ok)
+	}
+}
+
+// A PR-held claim whose covering PR is gone is released only once the issue
+// itself closed: a partial PR merging while the issue stays open (the #24114
+// case) or an unreadable issue keeps the claim (hivecommons/hive#24247).
+func TestClaims_PRHeldClaimKeptWhileIssueOpen(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	const identity = "c-karibhou#a"
+	covering := ghpkg.IssueClaim{Repo: "myorg/repo1", Issue: 1, PRRepo: "myorg/repo1", PRNumber: 5,
+		PRURL: "https://github.com/myorg/repo1/pull/5", PRAuthor: "Karibhou", ExternalAuthor: true, Closing: true}
+	open := true
+	s.deps.IssueClaimed = func(repo string, number int) (ghpkg.IssueClaim, bool) {
+		if repo == "myorg/repo1" && number == 1 && open {
+			return covering, true
+		}
+		return ghpkg.IssueClaim{}, false
+	}
+	snap := ghpkg.IssueSnapshot{Repo: "myorg/repo1", Number: 1, State: "open", Labels: []string{ghpkg.PartiallyAddressedLabel}}
+	var readErr error
+	hub.issueSnapshotReader = func(_ context.Context, repo string, number int) (ghpkg.IssueSnapshot, error) {
+		if repo != "myorg/repo1" || number != 1 {
+			t.Fatalf("issue read for %s#%d, want myorg/repo1#1", repo, number)
+		}
+		return snap, readErr
+	}
+	if err := hub.recordLease(identity, "t-1", "myorg/repo1", 1, "contributor", 3, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: 1, Holder: "karibhou", HolderID: identity, Kind: claims.KindContributor, Session: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	hub.revokeLease(identity, "t-1")
+	if c, ok := l.Lookup("myorg/repo1", 1); !ok || c.PRNumber != 5 {
+		t.Fatalf("claim after revoke = %+v ok=%v, want PR-held", c, ok)
+	}
+
+	open = false
+	if n := hub.sweepPRHeldClaims(); n != 0 {
+		t.Fatalf("sweep released %d claims while the issue is open and partially addressed", n)
+	}
+	readErr = errors.New("boom")
+	if n := hub.sweepPRHeldClaims(); n != 0 {
+		t.Fatalf("sweep released %d claims on an unreadable issue", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 1); !ok {
+		t.Fatal("PR-held claim lost while its issue is still open")
+	}
+
+	readErr = nil
+	snap.State = "closed"
+	if n := hub.sweepPRHeldClaims(); n != 1 {
+		t.Fatalf("sweep released %d claims once the issue closed, want 1", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 1); ok {
+		t.Fatal("PR-held claim survived its issue closing")
 	}
 }
 
