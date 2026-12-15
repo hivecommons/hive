@@ -260,6 +260,12 @@ or `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) to send
 deployments do not change. Settings → Security → Input Defense shows and
 saves it as "Endpoint reasoning effort", and the boot log line
 `ioscan semantic classifier enabled` names it in `reasoning_effort`.
+Even with a low effort, a reasoning model can still return a reply with no
+JSON object (logged as `no JSON object in classifier reply`). A small model
+that is not a reasoning model avoids this: set `classifier.model`, which
+Settings → Security → Input Defense shows and saves as "Classifier model".
+That save applies at once, also on a hive that runs from its persisted
+runtime config and so ignores the model in a new config seed.
 
 **Stopped calls.** A `no_endpoint` error, or two `timeout` errors in a row,
 stops classifier calls for the rest of the scheduler pass, so a hung

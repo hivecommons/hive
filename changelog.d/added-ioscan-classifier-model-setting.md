@@ -1,0 +1,1 @@
+- Settings → Security → Input Defense can now show and change `ioscan.classifier.model`, so an operator can switch the input classifier to a small model on a running hive, including one that runs from its persisted runtime config. Before, the "Classifier model" field never rendered and the API ignored the key.
