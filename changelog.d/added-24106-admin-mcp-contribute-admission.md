@@ -1,1 +1,0 @@
-- The admin MCP can now change the contributor model filter and reasoning effort floor with the owner-only `contribute.admission` write operation; its preview shows which recently seen models would be rejected and discloses loosening as widening.
