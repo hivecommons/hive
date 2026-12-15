@@ -1,1 +1,0 @@
-- The "items need your decision" dashboard toast now shows the same countdown bar and hover-pause as other toasts, has a 44px × to dismiss it (so it no longer blocks the header on phones), and does not return for the same item set after you dismiss it.
