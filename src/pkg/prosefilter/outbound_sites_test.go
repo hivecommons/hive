@@ -124,6 +124,7 @@ var outboundSites = map[string]outboundSite{
 
 	// No human-read text.
 	"agent.(*sharedSessionPoolClient).request":           machine(reasonInternalAPI),
+	"rossoctl.(*mocaClient).request":                     machine(reasonModelPrompt),
 	"api.(*Client).request":                              machine(reasonInternalAPI),
 	"askai.(*KapaClient).Chat":                           machine(reasonModelPrompt),
 	"askai.(*RelayAsker).ask":                            machine(reasonSpokeToHub),
