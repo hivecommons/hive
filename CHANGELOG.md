@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v5.482.1)
+
+### Changed
+
+- images: bump claude 2.1.346 -> 2.1.347 (#24066)
+- Refreshed the model list-price table from OpenRouter (1 row moved; list prices as of 2026-12-14); the `kimi-k3` row keeps its vendor rate, since the vendor page does not show the halved OpenRouter quote. The `gpt-5-mini` cached-input rate stays at the vendor's $0.025 per the OpenAI pricing page (2026-05-03 snapshot; the row left the live page with the June 2026 deprecation), not OpenRouter's rounded $0.03.
+
 ## 2026-12-12 (v5.482.0)
 
 ### Added
