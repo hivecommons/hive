@@ -89,6 +89,8 @@ github.com/hivecommons/crux v0.4.1-0.20261212080639-08aaf1b8a6a4 h1:GG/5C0hMow/A
 github.com/hivecommons/crux v0.4.1-0.20261212080639-08aaf1b8a6a4/go.mod h1:0dD5kxnCmSYUAGrjlKCbSrD5ecYHLN68BDsMKNqhIpc=
 github.com/hivecommons/crux v0.4.1-0.20261214143215-61c558fa68c7 h1:mFwhR/MXLz5x5RDVuF0pZkkXGWw5C9rnwfFTN+J9e8o=
 github.com/hivecommons/crux v0.4.1-0.20261214143215-61c558fa68c7/go.mod h1:UFVILCkN+uhfaCopA/J+3Hzxcx9HyVLhDXzmOYvNf2s=
+github.com/hivecommons/crux v0.4.1-0.20261215011617-17c6db788b45 h1:LYnEzIB7gGHNhSltOYunEM4+9gdHGPAAyXtQGzS+59s=
+github.com/hivecommons/crux v0.4.1-0.20261215011617-17c6db788b45/go.mod h1:UFVILCkN+uhfaCopA/J+3Hzxcx9HyVLhDXzmOYvNf2s=
 github.com/inconshreveable/mousetrap v1.1.0 h1:wN+x4NVGpMsO7ErUn/mUI3vEoE6Jt13X2s0bqwp9tc8=
 github.com/inconshreveable/mousetrap v1.1.0/go.mod h1:vpF70FUmC8bwa3OWnCshd2FqLfsEA9PFc4w1p2J65bw=
 github.com/klauspost/compress v1.20.4 h1:dD0v/bvxtjCBqQu6sx1TNWkalEY5lNTIe+HY9w8TeNI=
