@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.228.4)
+
+### Fixed
+
+- A contributor relay refused for an invalid, missing, expired or revoked registration token, or for a revoked account, now stays running and retries the refusing hive after 1 minute, doubling up to 30 minutes. It used to exit, and a supervisor restarted it every couple of seconds. The log keeps the reason and how to fix it on screen, and a reissued token reconnects at once ([#24233](https://github.com/hivecommons/hive/issues/24233)).
+
 ## 2026-12-15 (v6.228.3)
 
 ### Fixed
