@@ -59,9 +59,9 @@ func TestSkinLayoutAppliesLayoutsAndPolicy(t *testing.T) {
 	doc.Spec.Layouts = skin.Layouts{
 		"spoke": {
 			"base": skin.Layout{
-				Order:   []string{"overview-section", "agents-section"},
+				Order:   []string{"overview-section", "agents-section", "runs-section", "repos-section"},
 				Hide:    []string{"cost-panel"},
-				Spans:   map[string]string{"agents-section": "half"},
+				Spans:   map[string]string{"agents-section": "half", "runs-section": "half", "repos-section": "half"},
 				Regions: map[string][]string{"aside": {"token-panel"}},
 				Widgets: map[string]skin.Widget{"throughput.trend": {Chart: "bars"}},
 			},
@@ -97,8 +97,14 @@ func TestSkinLayoutAppliesLayoutsAndPolicy(t *testing.T) {
 	if !snap.Hidden["cost-panel"] {
 		t.Fatalf("cost-panel must be hidden: %v", snap.Hidden)
 	}
-	if snap.Spans["agents-section"] != "half" {
-		t.Fatalf("spans = %v", snap.Spans)
+	// agents-section is reserved full width whatever the skin asks, while an
+	// explicit span on a non-reserved id still applies when its row is filled
+	// (runs + repos are two halves; a lone half would be promoted).
+	if snap.Spans["agents-section"] != "full" {
+		t.Fatalf("agents-section span = %q, want full (reserved width): %v", snap.Spans["agents-section"], snap.Spans)
+	}
+	if snap.Spans["runs-section"] != "half" || snap.Spans["repos-section"] != "half" {
+		t.Fatalf("explicit half spans on non-reserved ids = %v, want half/half", snap.Spans)
 	}
 	if len(snap.Regions["aside"]) != 1 || snap.Regions["aside"][0] != "token-panel" {
 		t.Fatalf("regions = %v", snap.Regions)

@@ -6313,6 +6313,7 @@
     .agent-collapsed-tile:hover, .agent-collapsed-tile:focus-visible, .repo-collapsed-tile:hover, .repo-collapsed-tile:focus-visible { border-color: var(--border); background: var(--surface-2); outline: none; }
     .agent-collapsed-tile.disabled, .repo-collapsed-tile.paused, .repo-collapsed-tile.idle { opacity: 0.58; }
     .agent-collapsed-tile.stopped, .repo-collapsed-tile.error { border-color: color-mix(in srgb, var(--red) 35%, var(--line-subtle)); }
+    .agent-collapsed-tile.starting { border-color: color-mix(in srgb, var(--status-info) 45%, var(--line-subtle)); }
     .agent-collapsed-tile.needs-login, .agent-collapsed-tile.out-of-quota { border-color: color-mix(in srgb, var(--red) 55%, var(--line-subtle)); }
     .agent-collapsed-tile.active, .repo-collapsed-tile.healthy { border-color: color-mix(in srgb, var(--green) 70%, var(--line-subtle)); }
     .repo-collapsed-tile.blocked { border-color: color-mix(in srgb, var(--yellow) 65%, var(--line-subtle)); }
@@ -6329,9 +6330,54 @@
     .agent-up-next { justify-self: end; align-self: center; color: var(--accent); font-size: var(--fs-2xs); font-weight: 900; letter-spacing: 0.04em; text-transform: uppercase; }
     .agent-up-next.running-now { color: var(--green); }
     .agent-tile-next { color: var(--muted); grid-column: 1 / -1; }
+    .dash-card-header { min-width: 0; }
+    .dash-card-header .dash-card-title { flex: 0 1 auto; min-width: 4rem; max-width: 100%; white-space: nowrap; }
+    .dash-card-header .dash-card-title-text { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+    .dash-card-header .dash-card-subtitle { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dash-card-badges, .dash-card-actions { flex: 0 1 auto; min-width: 0; }
+    .dash-card-summary { flex: 1 1 auto; min-width: 0; max-width: 100%; overflow: hidden; justify-content: flex-end; }
+    .dash-card-summary > * { min-width: 0; max-width: 100%; }
+    .dash-card-summary .mini-summary-strip,
+    .dash-card-summary .audit-collapsed-summary {
+      width: auto; max-width: 100%; min-width: 0; flex: 1 1 auto;
+    }
+    .dash-card-summary .agents-collapsed-tiles,
+    .dash-card-summary .repos-collapsed-tiles {
+      width: auto; max-width: 100%; min-width: 0; flex: 1 1 auto;
+      height: auto; padding-block: var(--sp-1); align-items: stretch;
+      overflow-x: auto; overflow-y: hidden; scrollbar-width: thin;
+    }
+    #agents-section {
+      --control-panel-tile-min-w: 9.375rem;
+      --control-panel-tile-w: 11rem;
+      --control-panel-tile-max-w: 12.5rem;
+      --control-panel-tile-h: 2.125rem;
+    }
+    .agent-collapsed-tile, .repo-collapsed-tile {
+      grid-template-rows: auto auto;
+      align-content: center;
+      row-gap: var(--sp-1);
+      min-height: var(--control-panel-tile-h, 2.125rem);
+    }
+    .agent-collapsed-tile {
+      flex-basis: var(--control-panel-tile-w, 11rem);
+      min-width: var(--control-panel-tile-min-w, 9.375rem);
+      max-width: var(--control-panel-tile-max-w, 12.5rem);
+    }
+    .agent-collapsed-tile .agent-tile-name,
+    .agent-collapsed-tile .agent-tile-next,
+    .agent-collapsed-tile .agent-tile-countdown,
+    .agent-collapsed-tile .agent-tile-state,
+    .repo-collapsed-tile .agent-tile-name,
+    .repo-collapsed-tile .agent-tile-next,
+    .repo-collapsed-tile .repo-collapsed-owner,
+    .repo-collapsed-tile .repo-collapsed-icons {
+      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
     .agent-tile-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 1px color-mix(in srgb, var(--green) 40%, transparent); }
     .agent-collapsed-tile.active .agent-tile-dot { animation: green-pulse 2.4s ease-in-out infinite; }
     .agent-collapsed-tile.stopped .agent-tile-dot, .agent-collapsed-tile.needs-login .agent-tile-dot, .agent-collapsed-tile.out-of-quota .agent-tile-dot, .repo-collapsed-tile.error .agent-tile-dot { background: var(--red); box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 40%, transparent); }
+    .agent-collapsed-tile.starting .agent-tile-dot { background: var(--status-info); box-shadow: 0 0 0 1px color-mix(in srgb, var(--status-info) 40%, transparent); animation: oc-pulse 1.5s ease-in-out infinite; }
     .repo-collapsed-tile.blocked .agent-tile-dot { background: var(--yellow); box-shadow: 0 0 0 1px color-mix(in srgb, var(--yellow) 40%, transparent); }
     .agent-collapsed-tile.disabled .agent-tile-dot, .repo-collapsed-tile.paused .agent-tile-dot, .repo-collapsed-tile.idle .agent-tile-dot { background: var(--muted); box-shadow: none; }
     .agent-navbar-upnext {
@@ -6351,6 +6397,7 @@
     .agent-navbar-tile.exiting { opacity: 0; transform: translateY(var(--sp-3)); pointer-events: none; }
     .agent-navbar-tile.active { border-color: color-mix(in srgb, var(--green) 70%, var(--line-subtle)); }
     .agent-navbar-tile.stopped, .agent-navbar-tile.needs-login, .agent-navbar-tile.out-of-quota { border-color: color-mix(in srgb, var(--red) 45%, var(--line-subtle)); }
+    .agent-navbar-tile.starting { border-color: color-mix(in srgb, var(--status-info) 45%, var(--line-subtle)); }
     .agent-navbar-tile .agent-tile-dot { grid-column: 2; grid-row: 1; justify-self: end; }
     .agent-navbar-tile .agent-tile-name { grid-column: 1; grid-row: 1; min-width: max-content; overflow: visible; text-overflow: clip; }
     .agent-navbar-tile .agent-tile-next { grid-column: 1; grid-row: 2; color: var(--muted); }
@@ -6358,6 +6405,7 @@
     .agent-navbar-tile .agent-up-next.running-now { color: var(--green); }
     .agent-navbar-tile.active .agent-tile-dot { animation: green-pulse 2.4s ease-in-out infinite; }
     .agent-navbar-tile.stopped .agent-tile-dot, .agent-navbar-tile.needs-login .agent-tile-dot, .agent-navbar-tile.out-of-quota .agent-tile-dot { background: var(--red); box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 40%, transparent); }
+    .agent-navbar-tile.starting .agent-tile-dot { background: var(--status-info); box-shadow: 0 0 0 1px color-mix(in srgb, var(--status-info) 40%, transparent); animation: oc-pulse 1.5s ease-in-out infinite; }
     .agent-navbar-upnext[data-agent-more]::after { display: none; align-items: center; justify-content: center; min-height: calc(var(--nav-chip-h) + var(--sp-4)); box-sizing: border-box; padding: var(--sp-2) var(--nav-chip-px); border: 1px solid var(--line-subtle); border-radius: var(--r); background: color-mix(in srgb, var(--surface-2) 64%, transparent); color: var(--text); font-size: var(--fs-xs); font-weight: 800; white-space: nowrap; }
     @container navbar-center (width > 340px) {
       .agent-navbar-upnext[data-agent-more]::after { content: attr(data-agent-more); display: inline-flex; flex: 0 0 auto; }
@@ -11985,6 +12033,20 @@ html[data-ff="phone"] .hive-row-menu {
       let _sessionExpired = false;
       const SESSION_EXPIRED_EVENT = 'hive:session-expired';
       const SESSION_RECOVERY_PATH_PREFIX = '/api/gh-user-auth/';
+      /* /api/terminal/assertion/renew is an auth PROBE, not a liveness signal
+         for the page. A visitor who is signed in only through hub SSO has no
+         spoke-local hive_session, so the spoke answers renewal 401 BY DESIGN
+         (see terminal_assertion_renew.go); on a hive whose /api Ingress still
+         carries auth-signin (provisioned before hive-api-xhr) nginx turns that
+         401 into the hub login 302, which under redirect:'manual' is observable
+         as an opaqueredirect. Latching the page-wide expiry on THAT made a
+         signed-in owner look signed out: the renewal was reported as a session
+         expiry and every later guarded call — including the handoff POST that
+         actually opens the terminal — was answered locally as a synthetic 401.
+         Hand the redirect to the caller as a readable 401 WITHOUT latching;
+         the handoff, which authenticates with hub identity rather than a
+         spoke session, is the real authority on whether the session works. */
+      const SESSION_EXPIRED_PROBE_PATHS = ['/api/terminal/assertion/renew'];
       function _sessionExpiredResponse() {
         return new Response(SESSION_EXPIRED_BODY, {
           status: 401,
@@ -12020,6 +12082,16 @@ html[data-ff="phone"] .hive-row-menu {
         if (u.pathname !== '/api' && u.pathname.indexOf('/api/') !== 0) return false;
         return SESSION_REDIRECT_EXEMPT_PATHS.indexOf(u.pathname) === -1;
       }
+      function _isSessionProbeRequest(url) {
+        let href = '';
+        if (typeof url === 'string') href = url;
+        else if (url && typeof url.href === 'string') href = url.href;
+        else if (url && typeof url.url === 'string') href = url.url;
+        else return false;
+        let u;
+        try { u = new URL(href, window.location.href); } catch (e) { return false; }
+        return SESSION_EXPIRED_PROBE_PATHS.indexOf(u.pathname) !== -1;
+      }
       async function _fetchWithSessionGuard(url, opts) {
         if (!_isGuardedApiRequest(url)) return _origFetch(url, opts);
         // Known-expired session: answer locally instead of re-asking the
@@ -12027,6 +12099,11 @@ html[data-ff="phone"] .hive-row-menu {
         if (_sessionExpired && !_isSessionRecoveryRequest(url)) return _sessionExpiredResponse();
         const res = await _origFetch(url, Object.assign({}, opts || {}, { redirect: 'manual' }));
         if (res.type !== 'opaqueredirect') return res;
+        // A probe's redirect is only that path's own "not signed in here"
+        // answer. Surface it as a 401 the caller already handles, but do not
+        // latch the whole page to expired: a probe failing says nothing about
+        // the handoff that follows it.
+        if (_isSessionProbeRequest(url)) return _sessionExpiredResponse();
         _markSessionExpired();
         return _sessionExpiredResponse();
       }
@@ -12174,17 +12251,14 @@ html[data-ff="phone"] .hive-row-menu {
     // navigation can, and both recovery paths carry the current page as the
     // return target - the hosted gate as its redirect parameter, the spoke's
     // own sign-in page as its post-login return path (data-next, #21120).
-    // The hop is rate-limited here (sessionStorage) and counted server-side
-    // (sso_hop / maxSSOHops in api_auth.go), so a failed hop cannot loop.
+    // The hop is recorded here and counted server-side (sso_hop / maxSSOHops in
+    // api_auth.go), so a failed hop cannot loop; the client never blocks a
+    // deliberate click.
     (function () {
       const SESSION_EXPIRED_EVENT = 'hive:session-expired';
       const BANNER_ID = 'hive-session-expired-banner';
       const SIGN_IN_BUTTON_ID = 'hive-session-expired-sign-in';
       const HOP_ATTEMPT_STORAGE_KEY = 'hive.session.hop.at';
-      // A failed hop can bounce the browser straight back onto this page;
-      // one attempt per window is enough. The affordance stays clickable
-      // afterwards, and the SSO handoff's own hop counter is the backstop.
-      const HOP_RATE_LIMIT_MS = 15000;
       const SESSION_EXPIRED_MESSAGE = 'Your session expired - sign in again';
 
       // stopDashboardPollers clears the shared interval registry
@@ -12203,26 +12277,26 @@ html[data-ff="phone"] .hive-row-menu {
         return keys.length;
       }
 
-      // hopAllowed records and rate-limits sign-in navigations. The timestamp
-      // lives in sessionStorage so a bounce-back within the window (a failed
-      // SSO handoff that returns to the dashboard) cannot immediately hop
-      // again; the affordance remains for a deliberate retry after it.
-      function hopAllowed() {
-        let last = 0;
-        try { last = Number(localStorage.getItem(HOP_ATTEMPT_STORAGE_KEY) || 0) || 0; } catch (e) {}
-        const now = Date.now();
-        if (now - last < HOP_RATE_LIMIT_MS) return false;
-        try { localStorage.setItem(HOP_ATTEMPT_STORAGE_KEY, String(now)); } catch (e) {}
-        return true;
+      // hopAllowed records the last sign-in navigation. It is diagnostic only:
+      // an EXPLICIT click is never silently dropped. A user who sees the toast
+      // clicked "Sign in" and nothing happening is the bug this replaced; the
+      // server-side SSP hop counter (sso_hop / maxSSOHops) is the loop backstop,
+      // not a client timer that swallows the operator's click.
+      function recordHop() {
+        try { localStorage.setItem(HOP_ATTEMPT_STORAGE_KEY, String(Date.now())); } catch (e) {}
       }
 
       // Full navigation, not fetch: the browser follows the gate's 302 to the
       // login host with the current page as the redirect target, or the spoke
-      // answers with its own sign-in page carrying the current path back.
+      // answers with its own sign-in page carrying the current path back. A
+      // signed-in owner who landed here from the terminal-prep probe (a false
+      // expiry) navigates back to the same page and the dashboard reloads
+      // normally; a genuinely expired session gets the hub login.
       function signIn() {
-        if (!hopAllowed()) return false;
-        if (typeof window.location.reload === 'function') window.location.reload();
-        else window.location.href = window.location.href;
+        recordHop();
+        const target = window.location.href;
+        if (typeof window.location.assign === 'function') window.location.assign(target);
+        else window.location.href = target;
         return true;
       }
 
@@ -14692,9 +14766,12 @@ html[data-ff="phone"] .hive-row-menu {
         `last kick: ${agentCollapsedTimestampDetail(Number.isFinite(lastMs) ? lastMs : null, a && a.lastKick)}`,
       ].join('\n');
     }
-    function agentCollapsedStateLabel(disabled, isDown, auth) {
+    function agentCollapsedStateLabel(disabled, isDown, auth, isStarting) {
       if (disabled) return 'disabled';
       if (auth && auth.needsLogin) return auth.label;
+      // A launch in flight is not a stopped session (agent-cards.js renders the
+      // same "starting" window); the tile must not read "stopped" there.
+      if (isStarting) return 'starting';
       if (isDown) return 'stopped';
       if (auth && auth.quota) return auth.label;
       return '';
@@ -14749,16 +14826,24 @@ html[data-ff="phone"] .hive-row-menu {
       const key = (a && a.name) || name;
       const replica = agentTileReplicaInfo(a);
       const disabled = agentIsDisabled(a);
-      const isDown = a && a.state !== 'running';
-      const active = tileState.running === true || agentTileIsRunning(a);
+      // Same derivation as the agent card (agent-cards.js): a launch in flight
+      // (a.starting) is a "starting" tile, never a down-red one. The boot
+      // stagger sets it for every queued agent, so this is what keeps a
+      // normal restart from painting the fleet stopped.
+      const isOnDemand = a && a.onDemand === true;
+      const isPaused = a && a.paused === true && !isOnDemand;
+      const isOff = a && agentHeldByMode(a) && !isPaused && !isOnDemand;
+      const isStarting = !!(a && a.starting) && a.state !== 'running' && !isPaused && !isOff;
+      const isDown = a && a.state !== 'running' && !isStarting;
+      const active = !isStarting && (tileState.running === true || agentTileIsRunning(a));
       const auth = agentCollapsedAuthInfo(a || {}, isDown);
-      const power = disabled ? 'disabled' : (isDown ? 'stopped' : 'running');
+      const power = disabled ? 'disabled' : (isStarting ? 'starting' : (isDown ? 'stopped' : 'running'));
       const nextMs = Number.isFinite(tileState.nextMs) ? tileState.nextMs : agentCollapsedNextKickMs(a, nowMs);
       const countdown = tileState.countdown || (active ? agentTileRunningLabel(a, nowMs) : agentTileCadenceLabel(a, nowMs));
-      const state = agentCollapsedStateLabel(disabled, isDown, auth);
+      const state = agentCollapsedStateLabel(disabled, isDown, auth, isStarting);
       const sortKey = tileState.sortKey || agentCollapsedSortKey(a, 0, nowMs);
       const label = tileState.label || null;
-      const classes = ['agent-collapsed-tile', active ? 'active' : '', label === 'running' ? 'running-now' : '', disabled ? 'disabled' : '', isDown && !disabled ? 'stopped' : '', auth.needsLogin ? 'needs-login' : '', auth.quota ? 'out-of-quota' : '', label === 'next' ? 'up-next' : ''].filter(Boolean).join(' ');
+      const classes = ['agent-collapsed-tile', active ? 'active' : '', label === 'running' ? 'running-now' : '', disabled ? 'disabled' : '', isStarting && !disabled ? 'starting' : '', isDown && !disabled ? 'stopped' : '', auth.needsLogin ? 'needs-login' : '', auth.quota ? 'out-of-quota' : '', label === 'next' ? 'up-next' : ''].filter(Boolean).join(' ');
       const title = agentCollapsedTileTitle(a || {}, agentTileTitleName(name, replica), power, auth, nextMs);
       const labelHtml = agentTileLabelHtml(label);
       const stateHtml = state ? `<span class="agent-tile-state"> · ${esc(state)}</span>` : '<span class="agent-tile-state"></span>';
@@ -14817,13 +14902,19 @@ html[data-ff="phone"] .hive-row-menu {
       const name = (a && (a.displayName || a.name)) || 'agent';
       const key = (a && a.name) || name;
       const disabled = agentIsDisabled(a);
-      const isDown = a && a.state !== 'running';
-      const active = tileState.running === true || agentTileIsRunning(a);
+      // Starting is not stopped here either; the navbar tile follows the same
+      // rule as the card and the collapsed tile.
+      const isOnDemand = a && a.onDemand === true;
+      const isPaused = a && a.paused === true && !isOnDemand;
+      const isOff = a && agentHeldByMode(a) && !isPaused && !isOnDemand;
+      const isStarting = !!(a && a.starting) && a.state !== 'running' && !isPaused && !isOff;
+      const isDown = a && a.state !== 'running' && !isStarting;
+      const active = !isStarting && (tileState.running === true || agentTileIsRunning(a));
       const auth = agentCollapsedAuthInfo(a || {}, isDown);
       const nextMs = Number.isFinite(tileState.nextMs) ? tileState.nextMs : agentCollapsedNextKickMs(a, nowMs);
       const countdown = tileState.countdown || (active ? agentTileRunningLabel(a, nowMs) : agentTileCadenceLabel(a, nowMs));
       const label = tileState.label || null;
-      const classes = ['agent-navbar-tile', active ? 'active' : '', label === 'running' ? 'running-now' : '', isDown && !disabled ? 'stopped' : '', auth.needsLogin ? 'needs-login' : '', auth.quota ? 'out-of-quota' : '', label === 'next' ? 'up-next' : ''].filter(Boolean).join(' ');
+      const classes = ['agent-navbar-tile', active ? 'active' : '', label === 'running' ? 'running-now' : '', disabled ? 'disabled' : '', isStarting && !disabled ? 'starting' : '', isDown && !disabled ? 'stopped' : '', auth.needsLogin ? 'needs-login' : '', auth.quota ? 'out-of-quota' : '', label === 'next' ? 'up-next' : ''].filter(Boolean).join(' ');
       const replica = agentTileReplicaInfo(a);
       const title = `${agentTileTitleName(name, replica)}${auth.quota ? '\nprovider: out of quota' : ''}
 next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextKick))}`;
@@ -15491,9 +15582,55 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Spans and regions (RFC #22969 S-16/S-17) ride in the layout snapshot
     // beside order, collapse and hide, so a skin's arrangement and a
     // viewer's tweaks save, export and compare as one document.
-    function dashboardLayoutSpansRead(){var spans={};dashboardLayoutAllIds().forEach(function(id){var el=dashboardCardEl(id);if(!el)return;if(el.classList.contains('span-third'))spans[id]='third';else if(el.classList.contains('span-half'))spans[id]='half';else if(el.classList.contains('span-full'))spans[id]='full';});return spans;}
+    // The Control panel (agents-section) is a reserved full-width card: its
+    // collapsed header carries the per-agent tile strip, which overlaps the
+    // title in a half or third column. A skin cannot narrow it, and a snapshot
+    // saved by an older skin that asked for half still renders full. Keep in
+    // step with FullWidthSections in pkg/dashboard/skin/layout.go.
+    function dashboardReservedFullWidth(id){return id==='agents-section';}
+    function dashboardLayoutSpansRead(){var spans={};dashboardLayoutAllIds().forEach(function(id){var el=dashboardCardEl(id);if(!el)return;// A reserved section is not part of the skin's span document: it always
+      // renders full (dashboardApplySpansRegions), so reporting it here would
+      // make the default layout compare as "custom (unsaved)" after a reset.
+      if(dashboardReservedFullWidth(id))return;if(el.classList.contains('span-third'))spans[id]='third';else if(el.classList.contains('span-half'))spans[id]='half';else if(el.classList.contains('span-full'))spans[id]='full';});return spans;}
     function dashboardLayoutRegionsRead(){var regions={};var aside=dashboardLayoutAllIds().filter(function(id){var el=dashboardCardEl(id);return !!(el&&el.classList.contains('region-aside'));});if(aside.length)regions.aside=aside;return regions;}
-    function dashboardApplySpansRegions(state){var spans=(state&&state.spans)||{},regions=(state&&state.regions)||{},aside=regions.aside||[];dashboardLayoutAllIds().forEach(function(id){var el=dashboardCardEl(id);if(!el)return;el.classList.remove('span-full','span-half','span-third','region-aside');var sp=spans[id];if(sp==='half'||sp==='third'||sp==='full')el.classList.add('span-'+sp);if(aside.indexOf(id)>=0)el.classList.add('region-aside');});}
+    // A half or third span only makes sense when the sections after it fill the
+    // rest of its row; a lone half (or a pair of thirds) leaves an empty gap and
+    // renders full instead. Mirrors fillRowSpans in
+    // pkg/dashboard/skin/layout.go, and runs for saved snapshots too, so an old
+    // snapshot with a lone half is corrected on apply. Regions place sections in
+    // their own container, so aside members are left alone.
+    function dashboardRowFillSpans(order, spans, aside, hidden){
+      var cols={half:6,third:4,full:12},out={},i;
+      hidden=hidden||[];
+      for(i=0;i<order.length;i++)if(Object.prototype.hasOwnProperty.call(spans,order[i]))out[order[i]]=spans[order[i]];
+      function isAway(id){return aside.indexOf(id)>=0;}
+      function isHidden(id){return hidden.indexOf(id)>=0;}
+      function colOf(id){var s=out[id];if(!s)return 12;return cols[s]||0;}
+      function part(id){var s=out[id];return !!s&&(s==='half'||s==='third');}
+      for(i=0;i<order.length;){
+        if(isHidden(order[i])||isAway(order[i])||!part(order[i])){i++;continue;}
+        var total=colOf(order[i]),end=i+1;
+        while(end<order.length&&total<12){
+          if(isHidden(order[end])){end++;continue;}
+          if(isAway(order[end]))break;
+          if(!part(order[end]))break;
+          total+=colOf(order[end]);end++;
+        }
+        if(total!==12)for(var k=i;k<end;k++)if(!isHidden(order[k])&&!isAway(order[k]))out[order[k]]='full';
+        i=end;
+      }
+      return out;
+    }
+    function dashboardApplySpansRegions(state){
+      var spans=(state&&state.spans)||{},regions=(state&&state.regions)||{},aside=regions.aside||[],ids=dashboardLayoutAllIds();
+      var hidden=[],srcHidden=state&&state.hidden;
+      if(srcHidden&&typeof srcHidden==='object')for(var h=0;h<ids.length;h++)if(srcHidden[ids[h]])hidden.push(ids[h]);
+      var base={};
+      for(var b=0;b<ids.length;b++)if(Object.prototype.hasOwnProperty.call(spans,ids[b]))base[ids[b]]=spans[ids[b]];
+      for(var r=0;r<ids.length;r++)if(dashboardReservedFullWidth(ids[r]))base[ids[r]]='full';
+      var resolved=dashboardRowFillSpans(ids,base,aside,hidden);
+      ids.forEach(function(id){var el=dashboardCardEl(id);if(!el)return;el.classList.remove('span-full','span-half','span-third','region-aside');var sp=resolved[id];if(sp==='half'||sp==='third'||sp==='full')el.classList.add('span-'+sp);if(aside.indexOf(id)>=0)el.classList.add('region-aside');});
+    }
     function dashboardNormalizeSnapshot(value){var src=value&&typeof value==='object'?value:{};var layout=src.layout?src.layout:src;var collapsed={},hidden={},extras={},spans={},regions={},widgets={};if(src.collapsed&&typeof src.collapsed==='object'&&!Array.isArray(src.collapsed)){dashboardLayoutAllIds().forEach(function(id){if(src.collapsed[id])collapsed[id]=true;});}if(src.hidden&&typeof src.hidden==='object'&&!Array.isArray(src.hidden)){dashboardLayoutAllIds().forEach(function(id){if(src.hidden[id]&&dashboardCanHideSection(id))hidden[id]=true;});}if(src.extras&&typeof src.extras==='object'&&!Array.isArray(src.extras)){Object.keys(src.extras).forEach(function(k){if(k.indexOf('hive-repos-pill-filter:')===0||/^hive[-.]repo/.test(k)||k.indexOf('hive-agent-card-layout:')===0||k.indexOf(AGENT_COMPACT_LS_PREFIX)===0||k===ALL_AGENTS_COMPACT_KEY)extras[k]=String(src.extras[k]);});}if(src.spans&&typeof src.spans==='object'&&!Array.isArray(src.spans)){dashboardLayoutAllIds().forEach(function(id){var sp=src.spans[id];if(DASHBOARD_LAYOUT_SPANS.indexOf(sp)>=0)spans[id]=sp;});}if(src.regions&&typeof src.regions==='object'&&!Array.isArray(src.regions)){Object.keys(src.regions).forEach(function(r){if(DASHBOARD_LAYOUT_REGIONS.indexOf(r)<0)return;var ids=Array.isArray(src.regions[r])?src.regions[r].filter(function(id){return dashboardLayoutAllIds().indexOf(id)>=0;}):[];if(ids.length)regions[r]=ids;});}if(src.widgets&&typeof src.widgets==='object'&&!Array.isArray(src.widgets)){Object.keys(src.widgets).forEach(function(id){var p=src.widgets[id];if(p&&typeof p==='object'&&typeof p.chart==='string')widgets[id]={chart:p.chart};});}var navGroupOrder=typeof navGroupsNormalizeOrder==='function'?navGroupsNormalizeOrder(Array.isArray(src.navGroupOrder)?src.navGroupOrder:null):[];var navGroupCollapsed=typeof navGroupsNormalizeCollapsed==='function'?navGroupsNormalizeCollapsed(src.navGroupCollapsed&&typeof src.navGroupCollapsed==='object'?src.navGroupCollapsed:null):{};return {v:DASHBOARD_LAYOUT_SNAPSHOT_VERSION,layout:dashboardLayoutNormalize(layout),collapsed:collapsed,hidden:hidden,extras:extras,spans:spans,regions:regions,widgets:widgets,navGroupOrder:navGroupOrder,navGroupCollapsed:navGroupCollapsed};}
     function dashboardSnapshotEquals(a,b){a=dashboardNormalizeSnapshot(a);b=dashboardNormalizeSnapshot(b);if(!dashboardLayoutEquals(a.layout,b.layout))return false;var ac=Object.keys(a.collapsed).sort(),bc=Object.keys(b.collapsed).sort();if(JSON.stringify(ac)!==JSON.stringify(bc))return false;var ah=Object.keys(a.hidden).sort(),bh=Object.keys(b.hidden).sort();if(JSON.stringify(ah)!==JSON.stringify(bh))return false;var ae=Object.keys(a.extras).sort(),be=Object.keys(b.extras).sort();if(JSON.stringify(ae)!==JSON.stringify(be))return false;for(var i=0;i<ae.length;i++){if(a.extras[ae[i]]!==b.extras[ae[i]])return false;}if(JSON.stringify(a.spans)!==JSON.stringify(b.spans))return false;if(JSON.stringify(a.regions)!==JSON.stringify(b.regions))return false;if(JSON.stringify(a.widgets)!==JSON.stringify(b.widgets))return false;if(JSON.stringify(a.navGroupOrder)!==JSON.stringify(b.navGroupOrder))return false;if(JSON.stringify(Object.keys(a.navGroupCollapsed).sort())!==JSON.stringify(Object.keys(b.navGroupCollapsed).sort()))return false;return true;}
     function dashboardLayoutDefaultCollapsed(){var collapsed={};dashboardLayoutAllIds().forEach(function(id){if(dashboardDefaultCollapsed(id))collapsed[id]=true;});return collapsed;}
@@ -18102,7 +18239,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!detail) return;
       const mode = behavior || 'smooth';
       const targetY = () => Math.max(0, detail.getBoundingClientRect().top + window.scrollY - OC_TOPBAR_HEIGHT);
-      ocSettleScroll(targetY, () => window.scrollTo({ top: targetY(), behavior: mode }), OC_SCROLL_SETTLE_MS, null);
+      // Hand the detail to the settle helper as its anchor. captureScrollAnchor
+      // pins it for the whole hold, so a repaint that lands mid-flight measures
+      // the target's own offset instead of whichever section (or #24050 tracker
+      // row) happens to be under the viewport — the latter would read the
+      // in-flight scroll as anchor drift and drag the reader backwards.
+      ocSettleScroll(targetY, () => window.scrollTo({ top: targetY(), behavior: mode }), OC_SCROLL_SETTLE_MS, detail);
+    }
+
+    // True while ocSettleScroll owns the scroll position. Every render-time
+    // anchor restore must stand down for the duration: the settle loop already
+    // recomputes the target's document Y each frame and re-issues the scroll,
+    // so an anchor captured before the click only competes with it.
+    function ocScrollSettleActive() {
+      return !!_ocScrollSettleCancel;
     }
 
     function ocSelectAgent(name) {
@@ -18553,7 +18703,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         </div>
         ${agentNowHtml(a)}
         <div class="oc-detail-blockers">${agentBlockerLineHtml(a)}${neverScheduledChipHtml(a, a.name)}${repeatFailureLineHtml(a)}</div>
-        ${credentialBridgeHintHtml(a)}${terminalCopyHintHtml(needsLoginDown, agentSessionUnavailable(a), a.name, a.loginURL, a.backendAuthStatus, a.backendAuthLastError, a.statusEvidence, a.inferenceLastError)}
+        ${credentialBridgeHintHtml(a)}${terminalCopyHintHtml(needsLoginDown, agentSessionUnavailable(a), a.name, a.loginURL, a.backendAuthStatus, a.backendAuthLastError, a.statusEvidence, a.inferenceLastError, agentProviderFleetLoggedIn(a, (window._lastStatus && Array.isArray(window._lastStatus.ownerProviderLogins)) ? window._lastStatus.ownerProviderLogins : []))}
         ${ocDetailFieldsHtml(a, isPaused, isOff, isOnDemand)}
         ${subAgentModelsHtml(a)}
         <div class="oc-detail-indicators">${agentIndicators(a.name)}</div>
@@ -39183,7 +39333,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const detailHtml = detail ? ` <span class="agent-quota-note-detail">${esc(detail)}</span>` : '';
       return `<div class="agent-quota-note" role="note">Out of provider quota: this agent cannot run until the quota resets or it is moved to another provider.${detailHtml}</div>`;
     }
-    function terminalCopyHintHtml(needsLogin, sessionUnavailable, agentName, loginURL, backendAuthStatus, backendAuthLastError, statusEvidence, inferenceLastError) {
+    function terminalCopyHintHtml(needsLogin, sessionUnavailable, agentName, loginURL, backendAuthStatus, backendAuthLastError, statusEvidence, inferenceLastError, providerFleetAuthed) {
       if (sessionUnavailable) return '';
       /* #11761: inferenceLastError is the FULL error hive's inference proxy
          returned to this agent. Claude Code clips the same text to one pane
@@ -39216,6 +39366,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       const hasLoginURL = typeof loginURL === 'string' && loginURL.trim() !== '';
       if (!hasLoginURL) {
+        /* The pane poller's login prompt can outlive the login itself: a
+           fleet-wide sign-in (dashboard OAuth into /data/claude-user-token)
+           makes ownerProviderLogins name the provider while this agent's pane
+           still shows the stale prompt until it repaints. Telling the operator
+           to "run the login command" then is wrong — they just did. When the
+           provider is positively signed in fleet-wide, say so and point at the
+           restart that makes the agent pick it up, instead of the dead-end
+           "waiting on a login" copy. */
+        if (providerFleetAuthed) {
+          return `<div class="terminal-copy-hint login-satisfied" role="note">This agent's provider is signed in fleet-wide, so no login is needed. Its terminal still shows an older login prompt — restart the agent to pick up the shared sign-in.</div>`;
+        }
         return `<div class="terminal-copy-hint needs-login no-login-url" role="note">This agent is waiting on a login, but no login URL is visible on its terminal right now. Open the terminal and run the login command; do not use a copy-URL button until a URL appears.</div>`;
       }
       const copyBtn = terminalCopyUrlButtonHtml(agentName, hasLoginURL);
@@ -39605,6 +39766,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const down = (isDown === undefined) ? (a.state !== 'running') : isDown;
       return down && a.authKnown === true && a.authAvailable !== true;
     }
+    /* agentProviderFleetLoggedIn mirrors the server's
+       agentProviderOwnerLoggedIn (onboarding_status.go): an agent whose CLI is
+       among the owner's established provider logins (status.ownerProviderLogins)
+       has a working credential even if its own pane still shows a login prompt.
+       The card uses it to keep the "run the login command" copy from outliving
+       the sign-in the operator just completed. */
+    function agentProviderFleetLoggedIn(a, ownerLogins) {
+      if (!a || !Array.isArray(ownerLogins)) return false;
+      const backend = String(a.cli || a.govBackend || '').trim().toLowerCase();
+      if (!backend) return false;
+      return ownerLogins.some(p => String(p || '').trim().toLowerCase() === backend);
+    }
     /* agentOutOfQuota (#18111): the provider refused this agent for quota.
        quotaExhausted is the pane-poll flag that covers every backend (e.g.
        Copilot's "exceeded your monthly quota"); backendAuthStatus 'quota' is
@@ -39880,6 +40053,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       })() : (Array.isArray(agents) ? agents : []);
       refreshSectionCardShell('agents-section');
       setSectionSummary('agents-section', agentsSectionSummary(agents));
+      const ownerProviderLogins = (window._lastStatus && Array.isArray(window._lastStatus.ownerProviderLogins))
+        ? window._lastStatus.ownerProviderLogins : [];
       renderAgentActivity(agents);
       renderAgentNavbarUpNext(agents, Date.now());
       const el = document.getElementById('agents');
@@ -40029,7 +40204,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           ${agentRunLineHtml(a)}
           ${agentBlockerLineHtml(a)}
           ${repeatFailureLineHtml(a)}
-          ${credentialBridgeHintHtml(a)}${terminalCopyHintHtml(needsLogin, agentSessionUnavailable(a), a.name, a.loginURL, a.backendAuthStatus, a.backendAuthLastError, a.statusEvidence, a.inferenceLastError)}
+          ${credentialBridgeHintHtml(a)}${terminalCopyHintHtml(needsLogin, agentSessionUnavailable(a), a.name, a.loginURL, a.backendAuthStatus, a.backendAuthLastError, a.statusEvidence, a.inferenceLastError, agentProviderFleetLoggedIn(a, ownerProviderLogins))}
           ${(() => {
             // Last upstream/launch error stays on its own line below the state
             // badge, never behind the working-indicator dot — previously the
@@ -69452,6 +69627,16 @@ function burnAreaChart() {
     }
 
     function restoreScrollAnchor(anchor) {
+      // A sidebar or agent navigation is settling: ocSettleScroll owns the
+      // scroll until its window ends, recomputing the target's document Y on
+      // every frame. An anchor captured before the click measures the
+      // in-flight scroll as drift, so applying it yanks the reader backwards;
+      // on Safari, which has no native scroll anchoring to mask the move, that
+      // is the visible "dashboard jumps upward" on an agent click. Chrome hides
+      // it behind native anchoring, which is why it reads as Safari-only.
+      // Row anchoring (#24050) is unaffected: an in-section refresh never holds
+      // a navigation, so it still restores against the keyed row below.
+      if (typeof ocScrollSettleActive === 'function' && ocScrollSettleActive()) return;
       if (anchor.rowKey && anchor.el && anchor.el.isConnected) {
         const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.rowKey) : String(anchor.rowKey).replace(/["\\]/g, '\\$&');
         const row = anchor.el.querySelector(`.ham-row[data-ham-key="${safeKey}"]`);
@@ -71344,6 +71529,7 @@ function burnAreaChart() {
         rate_limited: name + ' rate-limited the usage check; hive will try again.',
         timeout: 'The usage check timed out; hive will try again.',
         unrecognized_schema: name + ' changed its usage format, so hive could not read it.',
+        usage_unavailable: name + ' reported no usage figures for this account yet; hive will try again.',
         probe_failed: 'The usage check failed; hive will try again.',
       })[cause];
       const NOT_USED = ['not_installed', 'no_credentials'];
@@ -86426,13 +86612,13 @@ function burnAreaChart() {
         <div class="config-field">
           <label>Allowed Models ${settingHelpMark('contributor-relay', '', 'Allowed Models', `Models matching these patterns are accepted. Supports wildcards (*) and regex (/pattern/). Empty = allow all.`)}</label>
           <div id="hub-allow-models" style="display:flex;flex-wrap:wrap;gap:var(--sp-2);margin-bottom:var(--sp-2)">${allowModels.map(function(m) { return '<span style="display:inline-flex;align-items:center;gap:var(--sp-2);padding:var(--sp-1) var(--sp-4);border-radius:var(--r-pill);font-size:0.72rem;background:rgba(34,197,94,0.15);color:var(--green);border:1px solid rgba(34,197,94,0.3)">' + esc(m) + ' <span data-action="removeHubFilter" data-arg0="contribute_allow_models" data-arg1="' + esc(m) + '" style="cursor:pointer;opacity:0.7">✕</span></span>';}).join('')}</div>
-          <div style="display:flex;flex-wrap:wrap;gap:var(--sp-2);margin-bottom:var(--sp-3)">
-            <button class="hv-btn btn-danger btn-sm" data-action="addModelPreset" data-arg0="claude-opus*">+ opus</button>
-            <button class="hv-btn btn-danger btn-sm" data-action="addModelPreset" data-arg0="claude-sonnet*">+ sonnet</button>
-            <button class="hv-btn btn-danger btn-sm" data-action="addModelPreset" data-arg0="claude-haiku*">+ haiku</button>
-            <button class="hv-btn btn-danger btn-sm" data-action="addModelPreset" data-arg0="gpt-4o*">+ gpt-4o</button>
-            <button class="hv-btn btn-danger btn-sm" data-action="addModelPreset" data-arg0="gemini*">+ gemini</button>
-            <button class="hv-btn btn-danger btn-sm" data-action="addModelPreset" data-arg0="deepseek*">+ deepseek</button>
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2);margin-bottom:var(--sp-3)">
+            <span class="fs-xs text-muted">Add preset:</span>
+            <button class="hv-btn btn-secondary btn-sm" data-action="addModelPreset" data-arg0="claude-opus*" title="Add claude-opus* (also matches provider-prefixed names such as anthropic/claude-opus-…)">+ opus</button>
+            <button class="hv-btn btn-secondary btn-sm" data-action="addModelPreset" data-arg0="claude-sonnet*" title="Add claude-sonnet*">+ sonnet</button>
+            <button class="hv-btn btn-secondary btn-sm" data-action="addModelPreset" data-arg0="gpt-*" title="Add gpt-* (any GPT model)">+ gpt</button>
+            <button class="hv-btn btn-secondary btn-sm" data-action="addModelPreset" data-arg0="gemini*" title="Add gemini*">+ gemini</button>
+            <button class="hv-btn btn-secondary btn-sm" data-action="addModelPreset" data-arg0="deepseek*" title="Add deepseek*">+ deepseek</button>
           </div>
           <div style="display:flex;gap:var(--sp-2)"><input type="text" id="hub-allow-model-input" placeholder="e.g. claude-opus*, /gemini-\\d/" style="flex:1" data-keydown-action="addHubFilter" data-arg0="contribute_allow_models" data-arg1="hub-allow-model-input" data-prevent="1" data-keys="Enter"><button class="hv-btn btn-primary btn-sm" data-action="addHubFilter" data-arg0="contribute_allow_models" data-arg1="hub-allow-model-input">Add</button></div>
         </div>
@@ -90138,6 +90324,7 @@ function burnAreaChart() {
             <div class="config-field"><label>Park notice override</label>
               <input type="text" value="${esc(rcVal.parkMessage || '')}" placeholder="inherit the hive notice" data-ux-tier="advanced" data-change-action="setRepoClankerMessage" data-arg0="${esc(r)}" data-arg1="park" data-arg-types="s,s,v"></div>
             <button class="remove-item" data-ux-tier="advanced" data-action="clearRepoClankerOverrides" data-arg0="${esc(r)}" data-arg-types="s" title="Clear every clanker-requested override for this repo and inherit the hive policy">Clear all overrides</button>
+            ${clankerBacklogButtonHtml(r, rcEff.action)}
           </div>`;
         // Per-repo path ignore list (#21574). One gitignore-style pattern per
         // line; empty means every path in the repo is in scope, which is the
@@ -90862,6 +91049,73 @@ function burnAreaChart() {
       }
       markDirty('repos', 'repoClankerRequested', repoClankerRequestedPayload());
       renderConfigTab('Repos');
+    }
+    // Close the parked clanker-requested backlog on demand (hivecommons/hive#24140).
+    // Offered only to owners on a repository whose effective action is park or
+    // close. The dialog shows the eligible PRs first; the confirm carries the
+    // previewed fingerprint, and a 409 (the list changed) closes nothing and
+    // shows the new list for another decision.
+    const CLANKER_BACKLOG_ACTIONS = ['park', 'close'];
+    function clankerBacklogOffered(action) {
+      return CLANKER_BACKLOG_ACTIONS.includes(String(action || '').toLowerCase());
+    }
+    function clankerBacklogButtonHtml(repo, action) {
+      if (!clankerBacklogOffered(action)) return '';
+      if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'owner')) return '';
+      return `<button class="hv-btn btn-secondary" data-action="openClankerBacklogDialog" data-arg0="${esc(repo)}" data-arg-types="s" title="List this repository's parked clanker-requested PRs and close them after you confirm">Close parked backlog…</button>`;
+    }
+    function clankerBacklogListText(prs) {
+      return prs.map(p => `#${p.number} ${p.title || ''}${p.authorLogin ? ' (@' + p.authorLogin + ')' : ''}`).join('\n');
+    }
+    async function postClankerBacklog(kind, body) {
+      const r = await fetch('/api/clanker-requested/backlog/' + kind, {
+        method: 'POST', headers: _inceptionAuthHeaders(), body: JSON.stringify(body)
+      });
+      const d = await r.json().catch(() => ({}));
+      return { status: r.status, ok: r.ok, data: d };
+    }
+    async function openClankerBacklogDialog(repo) {
+      if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'owner')) {
+        showToast('Owner role is required to close the parked backlog.', 'error');
+        return { closed: false, reason: 'role' };
+      }
+      try {
+        const pv = await postClankerBacklog('preview', { repo });
+        if (!pv.ok) { showToast(pv.data.error || ('Backlog preview failed (' + pv.status + ')'), 'error'); return { closed: false, reason: 'preview' }; }
+        let prs = Array.isArray(pv.data.prs) ? pv.data.prs : [];
+        let fingerprint = pv.data.fingerprint || '';
+        let changed = false;
+        for (;;) {
+          if (!prs.length) {
+            showToast(changed ? `The backlog on ${repo} is now empty; nothing to close.` : `No parked clanker-requested PRs to close on ${repo}.`, 'info');
+            return { closed: false, reason: 'empty' };
+          }
+          const n = prs.length;
+          const lead = changed ? 'The list changed since it was shown, and nothing was closed. Review the new list.\n\n' : '';
+          const ok = await hiveConfirm({
+            title: `Close ${n} parked PR${n === 1 ? '' : 's'} on ${repo}?`,
+            message: lead + clankerBacklogListText(prs) + '\n\nEach PR is re-checked just before it closes and receives the close notice. PRs close at most 10 per poll, after new PRs are handled. The run is recorded as your action.',
+            confirmLabel: `Close ${n} PR${n === 1 ? '' : 's'}`,
+            danger: true,
+            scrollBody: true,
+          });
+          if (!ok) return { closed: false, reason: 'cancelled' };
+          const cf = await postClankerBacklog('confirm', { repo, fingerprint });
+          if (cf.status === 409) {
+            prs = Array.isArray(cf.data.prs) ? cf.data.prs : [];
+            fingerprint = cf.data.fingerprint || '';
+            changed = true;
+            continue;
+          }
+          if (!cf.ok) { showToast(cf.data.error || ('Backlog close failed (' + cf.status + ')'), 'error'); return { closed: false, reason: 'confirm' }; }
+          const q = Number(cf.data.queued) || 0;
+          showToast(`Queued ${q} parked PR${q === 1 ? '' : 's'} on ${repo} to close, at most 10 per poll.`, 'success');
+          return { closed: true, queued: q };
+        }
+      } catch (e) {
+        showToast('Backlog close failed: ' + e.message, 'error');
+        return { closed: false, reason: 'error' };
+      }
     }
     async function addRepoClankerAccount(repo, inputId) {
       const el = document.getElementById(inputId);

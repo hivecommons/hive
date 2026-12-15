@@ -3743,6 +3743,7 @@ function sendTo(hub, msg) {
     }
   }
   if (hub && hub.ws && hub.ws.readyState === WebSocket.OPEN) {
+    if (msg && msg.type === 'ready' && msg.model === undefined) msg = { ...msg, ...readyModelFields() };
     // #7932: a frame the hub cannot read is a frame that never arrives — it is
     // answered with a 1009 close, not an error the relay can see. Bound it HERE,
     // at the one point every frame passes through, rather than at each call site
@@ -3767,6 +3768,18 @@ function sendTo(hub, msg) {
     // dropped on a closed socket does not look like an open question.
     if (msg && msg.type === 'ready') hub.readyOutstanding = true;
   }
+}
+
+// readyModelFields names the model in effect on a `ready`
+// (hivecommons/hive#24113): a hive that only accepts listed models admits a
+// relay that connected before it could name one as pending, and starts
+// handing it work once a `ready` names an accepted model. `ready` goes out on
+// every idle poll, so a model already known is reused; only an unknown one is
+// re-detected, since an idle relay reports nothing else that would carry it.
+// Empty when no model is known yet; an older hub ignores the fields.
+function readyModelFields() {
+  const model = effectiveModel() || refreshDetectedModel();
+  return model ? { model, ...modelSourceFields() } : {};
 }
 
 // send() targets whichever hub is relevant right now: the hub that owns the
@@ -5904,29 +5917,64 @@ function splitOmpSelection(raw) {
   return { model: looksLikeModelName(value) ? value : '', effort };
 }
 
-// parseOmpConfig reads the two things this relay needs from omp's config.yml
-// with the same deliberately small YAML subset omp-backend.js uses: the scalar
-// values under `modelRoles:` and the `enabled:` flag under `advisor:`.
-// Anything else in the file is ignored; a missing file yields empty fields.
-function parseOmpConfig(configFile) {
-  const out = { defaultSelection: '', advisorSelection: '', advisorEnabled: null };
+// parseYamlFlowMapping reads a one-line YAML flow mapping such as
+// `{ default: anthropic/claude-opus-5-5, advisor: openai-codex/gpt-5.6:high }`
+// into [[key, value]] pairs, quotes stripped. omp itself writes modelRoles in
+// this form, so a reader that knew only the block form saw no default at all
+// and the relay connected with no model until omp wrote a session record
+// (hivecommons/hive#24113). Null when the text is not a flat flow mapping.
+function parseYamlFlowMapping(text) {
+  const m = /^\{(.*)\}$/.exec(String(text).trim());
+  if (!m) return null;
+  const pairs = [];
+  for (const part of m[1].split(',')) {
+    if (!part.trim()) continue;
+    const kv = /^([A-Za-z0-9_-]+|"[A-Za-z0-9_-]+"|'[A-Za-z0-9_-]+')\s*:\s*(.*?)$/.exec(part.trim());
+    if (!kv || /[{}[\]]/.test(kv[2])) return null;
+    pairs.push([kv[1].replace(/^["']|["']$/g, ''), kv[2].replace(/^["']|["']$/g, '')]);
+  }
+  return pairs;
+}
+
+// forEachOmpConfigEntry calls visit(section, key, value) for every scalar one
+// level under a top-level mapping of omp's config.yml, in file order, whether
+// the mapping is written in block form (`modelRoles:` then indented lines) or
+// as a one-line flow mapping (`modelRoles: { default: … }`). A top-level
+// scalar is visited with an empty key. Missing file: no visits.
+function forEachOmpConfigEntry(configFile, visit) {
   let text;
-  try { text = fs.readFileSync(configFile, 'utf8'); } catch (_) { return out; }
+  try { text = fs.readFileSync(configFile, 'utf8'); } catch (_) { return; }
   let section = '';
   for (const rawLine of text.split('\n')) {
     const line = rawLine.replace(/\s+#.*$/, '').replace(/\r$/, '');
     if (line.trim() === '') continue;
     if (!/^\s/.test(line)) {
-      section = /^modelRoles:\s*$/.test(line) ? 'modelRoles' : (/^advisor:\s*$/.test(line) ? 'advisor' : '');
+      const top = /^([A-Za-z0-9_-]+):\s*(.*?)\s*$/.exec(line);
+      section = top && !top[2] ? top[1] : '';
+      if (top && top[2]) {
+        const flow = parseYamlFlowMapping(top[2]);
+        if (flow) for (const [key, value] of flow) visit(top[1], key, value);
+        else visit(top[1], '', top[2].replace(/^["']|["']$/g, ''));
+      }
       continue;
     }
     const m = /^\s+([A-Za-z0-9_-]+):\s*(.+?)\s*$/.exec(line);
-    if (!m) continue;
-    const value = m[2].replace(/^["']|["']$/g, '');
-    if (section === 'modelRoles' && m[1] === 'default') out.defaultSelection = value;
-    else if (section === 'modelRoles' && m[1] === 'advisor') out.advisorSelection = value;
-    else if (section === 'advisor' && m[1] === 'enabled') out.advisorEnabled = /^(true|yes|on)$/i.test(value);
+    if (m && section) visit(section, m[1], m[2].replace(/^["']|["']$/g, ''));
   }
+}
+
+// parseOmpConfig reads the two things this relay needs from omp's config.yml
+// with the same deliberately small YAML subset omp-backend.js uses: the scalar
+// values under `modelRoles:` and the `enabled:` flag under `advisor:`, in
+// block or one-line flow form. Anything else in the file is ignored; a
+// missing file yields empty fields.
+function parseOmpConfig(configFile) {
+  const out = { defaultSelection: '', advisorSelection: '', advisorEnabled: null };
+  forEachOmpConfigEntry(configFile, (section, key, value) => {
+    if (section === 'modelRoles' && key === 'default') out.defaultSelection = value;
+    else if (section === 'modelRoles' && key === 'advisor') out.advisorSelection = value;
+    else if (section === 'advisor' && key === 'enabled') out.advisorEnabled = /^(true|yes|on)$/i.test(value);
+  });
   return out;
 }
 
@@ -5938,25 +5986,12 @@ function parseOmpConfig(configFile) {
 // `from` defaults to `@default` and `into` to `@smol`, as in omp.
 function parseOmpPrewalkConfig(configFile) {
   const out = { enabled: false, from: '@default', into: '@smol', roles: {}, defaultThinkingLevel: '' };
-  let text;
-  try { text = fs.readFileSync(configFile, 'utf8'); } catch (_) { return out; }
-  let section = '';
-  for (const rawLine of text.split('\n')) {
-    const line = rawLine.replace(/\s+#.*$/, '').replace(/\r$/, '');
-    if (line.trim() === '') continue;
-    if (!/^\s/.test(line)) {
-      section = /^modelRoles:\s*$/.test(line) ? 'modelRoles' : (/^prewalk:\s*$/.test(line) ? 'prewalk' : '');
-      const top = /^defaultThinkingLevel:\s*(.+?)\s*$/.exec(line);
-      if (top) out.defaultThinkingLevel = top[1].replace(/^["']|["']$/g, '').toLowerCase();
-      continue;
-    }
-    const m = /^\s+([A-Za-z0-9_-]+):\s*(.+?)\s*$/.exec(line);
-    if (!m) continue;
-    const value = m[2].replace(/^["']|["']$/g, '');
-    if (section === 'modelRoles') out.roles[m[1]] = value;
-    else if (section === 'prewalk' && m[1] === 'enabled') out.enabled = /^(true|yes|on)$/i.test(value);
-    else if (section === 'prewalk' && (m[1] === 'from' || m[1] === 'into')) out[m[1]] = value;
-  }
+  forEachOmpConfigEntry(configFile, (section, key, value) => {
+    if (section === 'defaultThinkingLevel' && key === '') out.defaultThinkingLevel = value.toLowerCase();
+    else if (section === 'modelRoles' && key) out.roles[key] = value;
+    else if (section === 'prewalk' && key === 'enabled') out.enabled = /^(true|yes|on)$/i.test(value);
+    else if (section === 'prewalk' && (key === 'from' || key === 'into')) out[key] = value;
+  });
   return out;
 }
 

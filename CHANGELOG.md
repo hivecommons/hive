@@ -11,6 +11,89 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.226.0)
+
+### Added
+
+- The admin MCP's `project.issue_filter` operation now reads and changes every hive-wide clanker-requested PR setting (switch, label, addendum, action, approved tiers, approved accounts and both notices); an added account login is looked up for its GitHub ID and an unknown one is refused, and the preview flags any change that lets more pull requests through.
+- activity-detail widget: odometer counters (total/today/7d) and live merge detection (#24180)
+
+### Changed
+
+- Skip the per-image Docker build legs on pull requests whose Go changes cannot reach that image (dependency closure of each Dockerfile build target, test files ignored); the required docker contexts still report success, and any non-Go or unprovable change builds every image. Revert the PR to restore the old behaviour.
+- Lint only the Go packages a pull request can affect (changed packages plus reverse dependencies, same selection as the test shards) in the golangci-lint job; go.mod, workflows, scripts, internal/ and non-Go src files still run the whole-program lint, as do push and scheduled runs. Revert the PR to restore the old behaviour.
+
+### Fixed
+
+- With **Reject Unknown Models** on, a relay that connects before it has detected its own model is no longer refused at connect: the hive admits it as pending, assigns it no work until a later `ready` names a model, then checks that name against the allowlist and refuses an unlisted one, or one that names none within 5 minutes with a message saying how to set it. The relay now also reads omp's one-line `modelRoles: { default: … }` config form, so a fresh omp relay reports its configured model at connect, and names the model on every `ready` ([#24113](https://github.com/hivecommons/hive/issues/24113)).
+- The inference gateway no longer files a fleet self-report when it refuses translator callers because no UID map was loaded (`reason=no_uid_map`). Like the matching GitHub write-path refusal, that is a deployment shape the startup log already explains (restart with agents configured or set `HIVE_PROXY_ADVISORY_OK=true`), so the WARN stays in local logs only; other refusal reasons still report ([#24122](https://github.com/hivecommons/hive/issues/24122)).
+
+## 2026-12-15 (v6.225.0)
+
+### Added
+
+- Settings → Repos now offers owners a **Close parked backlog…** action on each repository whose clanker-requested action is `park` or `close` (not `report` or `off`). It lists the eligible parked PRs before anything happens; the confirmation carries that list's fingerprint, and when the list changed in the meantime nothing is closed and the new list is shown for another decision. Confirmed PRs close at most 10 per poll behind new PRs, each re-checked and given the close notice, and the run is recorded as the operator's action ([#24140](https://github.com/hivecommons/hive/issues/24140)).
+
+### Fixed
+
+- Test inventory: classify the rossoctl MOCA client request as a machine model-prompt send site, unblocking the outbound-sites inventory test after the MOCA client landed.
+
+## 2026-12-15 (v6.224.0)
+
+### Added
+
+- Add a read-only scheduled CI benchmark that reports queue wait per runner pool, prep share, cancelled minutes and runner minutes per PR head (hot-CI phase 0)
+- Add repository variable HIVE_HOSTED_TO_POOL: per-workflow opt-in to run same-repo PR jobs that hard-code ubuntu-latest on the self-hosted pool; default off keeps current behaviour (hot-CI phase 2)
+
+### Changed
+
+- The example `hive.yaml` and the operator docs now cover every clanker-requested setting: the `park`, `close` and `report` actions, per-repository overrides under `repo_policies`, approval by association, verified trust tier (default `trusted`, `merger`, `advisor`) or account ID, the exemptions, editable notices, the backlog close, the 60-per-hour safety limit, a report-first rollout, and upgrading the hub first on hub-managed hives ([#24148](https://github.com/hivecommons/hive/issues/24148)).
+- Skip the multi-arch image builds, the static security scans and the dupl report on pull requests that change only docs, changelog or runner-provisioning paths; the required `gate` check still reports, and push runs build in full. Revert the PR to restore the old behaviour.
+
+### Fixed
+
+- Log relay auth failures (missing or invalid registration token) as one rate-limited summary per source with count and token fingerprint, so a relay stuck reconnecting is visible (#24132)
+- Contributor knowledge-state updates no longer fail with "contributor profile version conflict" when other profile writes land at the same time. The update now reads, changes and writes the profile under the save lock, and skips the write when the state is unchanged, so busy contributor sessions stop flooding the hive log and the fleet self-report (#24150)
+
+## 2026-12-15 (v6.223.0)
+
+### Added
+
+- A Crux contract conformance suite (`crux/conformance`) scores any `crux.Runtime` backend against the platform contract's R1 to R52 and prints a pass/gap/n/a table with evidence: probes call the runtime's own definition and authorization gates (R11, R12, R13, R14), a panicking or hung probe (30s) is reported as a gap, and a declared pass counts only when its cited evidence verifies. The Crux baseline passes every priority requirement (R1 to R4, R10 to R14, R16 to R18, R43 to R52) ([#24097](https://github.com/hivecommons/hive/issues/24097)).
+- Add a development-only Crux adapter for moca Preview v0.12.1 that starts a new session for every kick. Hive still uses Crux by default ([#24099](https://github.com/hivecommons/hive/issues/24099)).
+- The admin MCP can now change the contributor model filter and reasoning effort floor with the owner-only `contribute.admission` write operation; its preview shows which recently seen models would be rejected and discloses loosening as widening.
+- Owners can grant one contributor a time-limited exception to the Model Filter and effort floor (`PUT/DELETE /api/contributors/{id}/model-exception`), so a model can be tested without opening it to everyone (#24114).
+
+### Fixed
+
+- The dashboard Model Filter now admits provider-prefixed model names (`anthropic/claude-opus-5-5` matches `claude-opus*`), and its presets drop `gpt-4o`/`haiku` for a `gpt-*` preset and read as "add" buttons ([#24108](https://github.com/hivecommons/hive/issues/24108)).
+- `/hive approve` (and `/hive decision`) from a maintainer on an open-for-discussion RFC or proposal now applies `approved-direction` and replies once, so a Spek RFC is released the documented way instead of the command being silently ignored ([#24121](https://github.com/hivecommons/hive/issues/24121)).
+
+## 2026-12-15 (v6.222.3)
+
+### Fixed
+
+- Overview's **Usage left** card no longer says "Claude changed its usage format" when Claude's usage response is the known envelope with no figures in it (`limits: []`, `five_hour: null`, `seven_day: null`): the probe now reports cause `usage_unavailable` and the gauge says Claude reported no usage figures for the account yet. It is still a hold with no windows; other window-less responses stay `unrecognized_schema` ([#23923](https://github.com/hivecommons/hive/issues/23923)).
+- Stop terminal-auth probe from faking a session expiry; fix Sign in + stale login-waiting copy (#24102)
+
+## 2026-12-15 (v6.222.2)
+
+### Fixed
+
+- The issue stage sweep's merged-full-fix-PR close now logs at DEBUG, instead of WARN, when the freshness guard defers the close because the repo's share of the snapshot is last-good data served after a GitHub refusal: that deferral is the guard working as designed (the stale repo is already logged at WARN once where it is produced), and repeating it here at WARN on every pass filed it as an `unclassified_error_repeated` fleet self-report ([#24062](https://github.com/hivecommons/hive/issues/24062)). The sweep still retries the close on its next pass once the snapshot is fresh.
+- A fix-pr dispatch still being sent is no longer released as orphaned, so one PR no longer runs on several relay lanes at once ([#24085](https://github.com/hivecommons/hive/issues/24085)). The hub booked the dispatch in the fix queue, then read the PR from GitHub (title, URL, head, base) before recording it on the relay's connection. A `ready` from another lane of the same contributor in that gap, about a second after a hub restart, saw a dispatch no connection held, put the PR back in the queue and handed it out again, while the first send still went out. After a restart one PR ran four times in parallel and Operations showed four "finished fix attempt" rows for it. A dispatch is now marked as being sent in the same step that books it, and the orphan release skips it until its connection holds it; a dispatch whose connection has dropped is still released at the next `ready`.
+- A terminal proxy that cannot reach ttyd at all (a refused loopback port, or a missing Unix socket in socket mode) now logs the classified `terminal proxy: ttyd unreachable` warning instead of a bare `terminal proxy error` ERROR, and a browser that goes away mid-request logs at DEBUG: the proxy still answers 502 "Terminal unavailable" and the entrypoint respawns ttyd, so a user retrying a dead terminal no longer files an `unclassified_error_repeated` fleet self-report ([#24093](https://github.com/hivecommons/hive/issues/24093)). The named `terminal_proxy_unreachable` class carries the spoke-owner remedy and only a fault while talking to a listening ttyd keeps the generic ERROR.
+
+## 2026-12-15 (v6.222.1)
+
+### Fixed
+
+- Retiring legacy decision labels now stands down quietly when GitHub pacing refuses the carrier list (the API critical reserve, a pacing shed, or a rate-limit response), the same as a deadline: the repository stays unmarked and is retried next cycle, instead of logging a warning every cycle and self-reporting it as `unclassified_error_repeated` ([#24079](https://github.com/hivecommons/hive/issues/24079)).
+- **Slack and Discord webhook alerts now back off on HTTP 429 instead of warning per alert.** A rate-limited webhook starts a per-provider cooldown (honoring `Retry-After`, including Discord's fractional seconds, else a 1m→1h exponential fallback, as ntfy already did); alerts sent during it are dropped and counted, and the 429 is warned once per minute with an INFO summary of what was suppressed. Previously each alert in a burst logged its own `discord webhook send returned status` WARN, which tripped an `unclassified_error_repeated` selfreport (#24081).
+- Reopening an issue after a merged PR now clears the contributor hub's persisted completion cooldown (and any plain pre-reopen `no_work_needed` verdict) on both the webhook and polling reopen paths, and self-heals across restarts from the voided claim ledger entry, without clearing failure quarantine, human holds, or post-reopen completions ([#24084](https://github.com/hivecommons/hive/issues/24084)).
+- Hosted-spoke rolling updates no longer break the audit log hash chain ([#24087](https://github.com/hivecommons/hive/issues/24087)). Pods without the audit writer lease now spill unchained rows (and omit `audit_chain_seq` from heartbeats), reload the canonical chain head from disk when acquiring the lease, and seal spilled rows onto the chain during spill merge; chain verification and head recovery also ignore unmerged spill files.
+- A hive that is shutting down no longer takes contributor relays back after its shutdown drain ([#24088](https://github.com/hivecommons/hive/issues/24088)). Previously the terminating pod kept upgrading and authenticating relay reconnects until the process exited, so a relay that reconnected quickly could land on it again and be dropped a second time with no close frame and no `relay_disconnected` row, and every upgrade bounced relays twice. Once the drain starts, the hive refuses new relay connections with `503` and `Retry-After: 5`, closes a handshake already in flight with the drain's own `1012` close, and fails `/api/readyz` with the reason `shutting down; this hive process is exiting`, so the relay retries into the replacement pod.
+
 ## 2026-12-15 (v6.222.0)
 
 ### Added

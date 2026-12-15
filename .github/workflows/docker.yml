@@ -138,11 +138,23 @@ jobs:
       release_branch: ${{ steps.decide.outputs.release_branch }}
       channels: ${{ steps.decide.outputs.channels }}
       refresh_only: ${{ steps.refresh.outputs.refresh_only }}
+      # true only on a same-repo pull request whose every changed path is
+      # provably outside the Go and image surface (non-code-diff.sh); empty on
+      # any error, which builds.
+      non_code: ${{ steps.noncode.outputs.non_code }}
+      # 'false' only when docker-affected-images.py proved the diff cannot
+      # change that image; empty (error, push, unprovable) means build.
+      build_hive: ${{ steps.noncode.outputs.build_hive }}
+      build_hub: ${{ steps.noncode.outputs.build_hub }}
+      build_contributor: ${{ steps.noncode.outputs.build_contributor }}
+      build_mx: ${{ steps.noncode.outputs.build_mx }}
+      build_relays: ${{ steps.noncode.outputs.build_relays }}
     # Job-level permissions replace the workflow's: gate pushes nothing, and
     # the refresh-only check below reads commits and this workflow's runs.
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     steps:
       - name: Decide push policy
         id: decide
@@ -250,8 +262,52 @@ jobs:
         with:
           path: .refresh-check
           persist-credentials: false
-          sparse-checkout: .github/scripts/refresh-only-head.sh
+          sparse-checkout: |
+            .github/scripts/refresh-only-head.sh
+            .github/scripts/non-code-diff.sh
+            .github/scripts/docker-affected-images.py
+            /src/Dockerfile*
+            /src/**/*.go
+            /src/**/go.mod
           sparse-checkout-cone-mode: false
+
+      # Docs, changelog and runner-provisioning-only pull requests build
+      # nothing: the image cannot change, so the multi-arch build-* jobs skip
+      # and `gate` still reports. Same allowlist, kill switch and fail-closed
+      # behaviour as v2-ci.yml's required-context-scope. A PR that edits
+      # non-code-diff.sh matches no allowlist entry, so it cannot widen its
+      # own skip. Any failure leaves non_code empty, which means "build".
+      - name: Classify non-code diff
+        id: noncode
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SELECTION_SWITCH: ${{ vars.HIVE_AFFECTED_TEST_SELECTION }}
+        run: |
+          set -euo pipefail
+          [ "${SELECTION_SWITCH:-}" != off ] || exit 0
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename' > changed-files.txt
+          if [ "$(bash .refresh-check/.github/scripts/non-code-diff.sh < changed-files.txt)" = non-code ]; then
+            echo "non_code=true" >> "$GITHUB_OUTPUT"
+            echo "Diff touches only non-code paths; the image builds are skipped."
+            exit 0
+          fi
+          # Go-only diffs: skip each image whose Dockerfile build targets do
+          # not depend on a changed package (see docker-affected-images.py;
+          # anything unprovable answers `all`, which sets nothing and builds).
+          images=$(cd .refresh-check && python3 .github/scripts/docker-affected-images.py < ../changed-files.txt) || images=all
+          echo "Affected images: $images"
+          if [ "$images" != all ]; then
+            for i in hive hub contributor mx; do
+              case " $images " in
+                *" $i "*) echo "build_$i=true" >> "$GITHUB_OUTPUT" ;;
+                *) echo "build_$i=false" >> "$GITHUB_OUTPUT" ;;
+              esac
+            done
+            echo "build_relays=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Detect refresh-only head
         id: refresh
@@ -297,7 +353,9 @@ jobs:
       (needs.gate.outputs.push == 'true' ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
-        needs.gate.outputs.refresh_only != 'true')) &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_relays != 'false')) &&
       !startsWith(github.ref, 'refs/heads/release-gate/')
     permissions:
       contents: read
@@ -457,7 +515,9 @@ jobs:
       (needs.gate.outputs.push == 'true' ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
-        needs.gate.outputs.refresh_only != 'true')) &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_hive != 'false')) &&
       !startsWith(github.ref, 'refs/heads/release-gate/')
     strategy:
       matrix:
@@ -948,7 +1008,9 @@ jobs:
       (needs.gate.outputs.push == 'true' ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
-        needs.gate.outputs.refresh_only != 'true')) &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_contributor != 'false')) &&
       !startsWith(github.ref, 'refs/heads/release-gate/')
     strategy:
       matrix:
@@ -1219,7 +1281,9 @@ jobs:
       (needs.gate.outputs.push == 'true' ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
-        needs.gate.outputs.refresh_only != 'true')) &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_hub != 'false')) &&
       !startsWith(github.ref, 'refs/heads/release-gate/')
     strategy:
       matrix:
@@ -1511,7 +1575,9 @@ jobs:
       (needs.gate.outputs.push == 'true' ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
-        needs.gate.outputs.refresh_only != 'true')) &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_mx != 'false')) &&
       !startsWith(github.ref, 'refs/heads/release-gate/')
     strategy:
       matrix:

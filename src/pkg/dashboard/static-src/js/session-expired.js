@@ -19,17 +19,14 @@
     // navigation can, and both recovery paths carry the current page as the
     // return target - the hosted gate as its redirect parameter, the spoke's
     // own sign-in page as its post-login return path (data-next, #21120).
-    // The hop is rate-limited here (sessionStorage) and counted server-side
-    // (sso_hop / maxSSOHops in api_auth.go), so a failed hop cannot loop.
+    // The hop is recorded here and counted server-side (sso_hop / maxSSOHops in
+    // api_auth.go), so a failed hop cannot loop; the client never blocks a
+    // deliberate click.
     (function () {
       const SESSION_EXPIRED_EVENT = 'hive:session-expired';
       const BANNER_ID = 'hive-session-expired-banner';
       const SIGN_IN_BUTTON_ID = 'hive-session-expired-sign-in';
       const HOP_ATTEMPT_STORAGE_KEY = 'hive.session.hop.at';
-      // A failed hop can bounce the browser straight back onto this page;
-      // one attempt per window is enough. The affordance stays clickable
-      // afterwards, and the SSO handoff's own hop counter is the backstop.
-      const HOP_RATE_LIMIT_MS = 15000;
       const SESSION_EXPIRED_MESSAGE = 'Your session expired - sign in again';
 
       // stopDashboardPollers clears the shared interval registry
@@ -48,26 +45,26 @@
         return keys.length;
       }
 
-      // hopAllowed records and rate-limits sign-in navigations. The timestamp
-      // lives in sessionStorage so a bounce-back within the window (a failed
-      // SSO handoff that returns to the dashboard) cannot immediately hop
-      // again; the affordance remains for a deliberate retry after it.
-      function hopAllowed() {
-        let last = 0;
-        try { last = Number(localStorage.getItem(HOP_ATTEMPT_STORAGE_KEY) || 0) || 0; } catch (e) {}
-        const now = Date.now();
-        if (now - last < HOP_RATE_LIMIT_MS) return false;
-        try { localStorage.setItem(HOP_ATTEMPT_STORAGE_KEY, String(now)); } catch (e) {}
-        return true;
+      // hopAllowed records the last sign-in navigation. It is diagnostic only:
+      // an EXPLICIT click is never silently dropped. A user who sees the toast
+      // clicked "Sign in" and nothing happening is the bug this replaced; the
+      // server-side SSP hop counter (sso_hop / maxSSOHops) is the loop backstop,
+      // not a client timer that swallows the operator's click.
+      function recordHop() {
+        try { localStorage.setItem(HOP_ATTEMPT_STORAGE_KEY, String(Date.now())); } catch (e) {}
       }
 
       // Full navigation, not fetch: the browser follows the gate's 302 to the
       // login host with the current page as the redirect target, or the spoke
-      // answers with its own sign-in page carrying the current path back.
+      // answers with its own sign-in page carrying the current path back. A
+      // signed-in owner who landed here from the terminal-prep probe (a false
+      // expiry) navigates back to the same page and the dashboard reloads
+      // normally; a genuinely expired session gets the hub login.
       function signIn() {
-        if (!hopAllowed()) return false;
-        if (typeof window.location.reload === 'function') window.location.reload();
-        else window.location.href = window.location.href;
+        recordHop();
+        const target = window.location.href;
+        if (typeof window.location.assign === 'function') window.location.assign(target);
+        else window.location.href = target;
         return true;
       }
 

@@ -10,7 +10,7 @@ const src = fs.readFileSync(path.join(__dirname, 'static-src', 'js', 'config-gov
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const rank = { read: 1, 'read-write': 2, merger: 3, owner: 4 };
 
-function load(reporterTrust = {}, repos = {}, role = 'owner') {
+function load(reporterTrust = {}, repos = {}, role = 'owner', extra = {}) {
   const markCalls = [];
   const toasts = [];
   const state = {
@@ -21,6 +21,7 @@ function load(reporterTrust = {}, repos = {}, role = 'owner') {
     'reporterTrustState', 'stageReporterTrust', 'setClankerRequestedActionField', 'toggleClankerApprovedTier',
     'removeClankerAccount', 'repoClankerRequestedPayload', 'stageRepoClanker', 'setRepoClankerAction',
     'setRepoClankerTiers', 'setRepoClankerMessage', 'clearRepoClankerOverrides',
+    'clankerBacklogOffered', 'clankerBacklogButtonHtml', 'openClankerBacklogDialog',
   ];
   const win = { _hiveRole: role };
   const ctx = {
@@ -34,7 +35,9 @@ function load(reporterTrust = {}, repos = {}, role = 'owner') {
     settingHelpMark: () => '', yamlHint: () => '', nonNilStrings: v => v || [],
     // The file schedules a stat-sources load at load time; the test does not.
     dashboardScheduleWork: () => Promise.resolve(), fetch: () => Promise.resolve({ ok: false, json: async () => ({}) }),
+    hiveConfirm: async () => false, _inceptionAuthHeaders: () => ({}),
   };
+  Object.assign(ctx, extra);
   const body = src + '\nreturn {' + names.join(',') + ', _configState: undefined};';
   const api = new Function(...Object.keys(ctx), body)(...Object.values(ctx));
   api.state = state;
@@ -134,4 +137,107 @@ test('the controls expose every new settings-parity key', () => {
   ]) {
     assert.ok(src.includes(key), 'control markup references ' + key);
   }
+});
+
+// Close the parked backlog on demand (hivecommons/hive#24140).
+function backlogHarness(responses, answers = []) {
+  const calls = [];
+  const dialogs = [];
+  const fetch = async (url, init) => {
+    calls.push({ url, body: JSON.parse(init.body) });
+    const next = responses.shift();
+    return { ok: next.status >= 200 && next.status < 300, status: next.status, json: async () => next.body };
+  };
+  const hiveConfirm = async cfg => { dialogs.push(cfg); return answers.length ? answers.shift() : true; };
+  return { calls, dialogs, extra: { fetch, hiveConfirm } };
+}
+const pr = (number, login) => ({ number, title: 'PR ' + number, authorLogin: login, authorId: number });
+
+test('the backlog action is offered on park and close repositories only', () => {
+  const api = load();
+  assert.ok(api.clankerBacklogOffered('park'));
+  assert.ok(api.clankerBacklogOffered('close'));
+  assert.ok(!api.clankerBacklogOffered('report'));
+  assert.ok(!api.clankerBacklogOffered('off'));
+  assert.ok(!api.clankerBacklogOffered(''));
+  assert.match(api.clankerBacklogButtonHtml('org/a', 'park'), /data-action="openClankerBacklogDialog"/);
+  assert.match(api.clankerBacklogButtonHtml('org/a', 'close'), /data-arg0="org\/a"/);
+  assert.strictEqual(api.clankerBacklogButtonHtml('org/a', 'report'), '');
+  assert.strictEqual(api.clankerBacklogButtonHtml('org/a', 'off'), '');
+});
+
+test('the backlog action is hidden from and refused to a non-owner', async () => {
+  const h = backlogHarness([]);
+  const api = load({}, {}, 'read-write', h.extra);
+  assert.strictEqual(api.clankerBacklogButtonHtml('org/a', 'park'), '');
+  const res = await api.openClankerBacklogDialog('org/a');
+  assert.strictEqual(res.closed, false);
+  assert.strictEqual(h.calls.length, 0, 'no request is sent');
+});
+
+test('the operator sees the list first and the confirm carries its fingerprint', async () => {
+  const h = backlogHarness([
+    { status: 200, body: { prs: [pr(7, 'bot')], fingerprint: 'fp1' } },
+    { status: 200, body: { queued: 1, fingerprint: 'fp1' } },
+  ]);
+  const api = load({}, {}, 'owner', h.extra);
+  const res = await api.openClankerBacklogDialog('org/a');
+  assert.deepStrictEqual(res, { closed: true, queued: 1 });
+  assert.strictEqual(h.calls[0].url, '/api/clanker-requested/backlog/preview');
+  assert.deepStrictEqual(h.calls[0].body, { repo: 'org/a' });
+  assert.strictEqual(h.dialogs.length, 1);
+  assert.match(h.dialogs[0].message, /#7 PR 7 \(@bot\)/);
+  assert.strictEqual(h.calls[1].url, '/api/clanker-requested/backlog/confirm');
+  assert.deepStrictEqual(h.calls[1].body, { repo: 'org/a', fingerprint: 'fp1' });
+});
+
+test('cancelling the dialog closes nothing', async () => {
+  const h = backlogHarness([{ status: 200, body: { prs: [pr(7, 'bot')], fingerprint: 'fp1' } }], [false]);
+  const api = load({}, {}, 'owner', h.extra);
+  const res = await api.openClankerBacklogDialog('org/a');
+  assert.strictEqual(res.closed, false);
+  assert.strictEqual(h.calls.length, 1, 'only the preview was sent');
+});
+
+test('a changed list is refused, shown again, and confirmed with the new fingerprint', async () => {
+  const h = backlogHarness([
+    { status: 200, body: { prs: [pr(7, 'bot')], fingerprint: 'fp1' } },
+    { status: 409, body: { error: 'changed', prs: [pr(7, 'bot'), pr(9, 'bot2')], fingerprint: 'fp2' } },
+    { status: 200, body: { queued: 2, fingerprint: 'fp2' } },
+  ]);
+  const api = load({}, {}, 'owner', h.extra);
+  const res = await api.openClankerBacklogDialog('org/a');
+  assert.deepStrictEqual(res, { closed: true, queued: 2 });
+  assert.strictEqual(h.dialogs.length, 2, 'the new list is shown before anything closes');
+  assert.match(h.dialogs[1].message, /list changed/);
+  assert.match(h.dialogs[1].message, /#9 PR 9/);
+  assert.deepStrictEqual(h.calls[2].body, { repo: 'org/a', fingerprint: 'fp2' });
+});
+
+test('declining the changed list leaves the backlog untouched', async () => {
+  const h = backlogHarness([
+    { status: 200, body: { prs: [pr(7, 'bot')], fingerprint: 'fp1' } },
+    { status: 409, body: { prs: [pr(9, 'bot2')], fingerprint: 'fp2' } },
+  ], [true, false]);
+  const api = load({}, {}, 'owner', h.extra);
+  const res = await api.openClankerBacklogDialog('org/a');
+  assert.strictEqual(res.closed, false);
+  assert.strictEqual(h.calls.filter(c => c.url.endsWith('/confirm')).length, 1, 'no second confirm');
+});
+
+test('an empty backlog opens no dialog', async () => {
+  const h = backlogHarness([{ status: 200, body: { prs: [], fingerprint: 'e' } }]);
+  const api = load({}, {}, 'owner', h.extra);
+  const res = await api.openClankerBacklogDialog('org/a');
+  assert.strictEqual(res.reason, 'empty');
+  assert.strictEqual(h.dialogs.length, 0);
+});
+
+test('a refused preview (report or off repository) opens no dialog', async () => {
+  const h = backlogHarness([{ status: 400, body: { error: 'not offered' } }]);
+  const api = load({}, {}, 'owner', h.extra);
+  const res = await api.openClankerBacklogDialog('org/a');
+  assert.strictEqual(res.reason, 'preview');
+  assert.strictEqual(h.dialogs.length, 0);
+  assert.ok(api.toasts.some(t => t[0] === 'not offered'));
 });

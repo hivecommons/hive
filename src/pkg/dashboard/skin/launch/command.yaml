@@ -153,7 +153,7 @@ spec:
           runs-section: half
           pr-throughput-section: half
           review-queue-section: half
-          agents-section: half
+          agents-section: full
           advisory-section: full
       desktop:
         order: [activity-monitor-section, overview-section, runs-section, pr-throughput-section, review-queue-section, agents-section, governor, repos-section, inbox-section, advisory-section, cost-panel, token-panel, customers-section]
@@ -163,7 +163,7 @@ spec:
           runs-section: third
           pr-throughput-section: third
           review-queue-section: third
-          agents-section: third
+          agents-section: full
           governor: third
           repos-section: third
           inbox-section: third
@@ -179,7 +179,7 @@ spec:
           runs-section: third
           pr-throughput-section: third
           review-queue-section: third
-          agents-section: third
+          agents-section: full
           governor: third
           repos-section: third
           inbox-section: third
@@ -195,7 +195,7 @@ spec:
           runs-section: half
           pr-throughput-section: third
           review-queue-section: third
-          agents-section: third
+          agents-section: full
   charts:
     defaults:
       series: sparkline

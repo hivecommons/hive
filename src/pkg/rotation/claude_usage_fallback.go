@@ -68,6 +68,42 @@ func claudeUtilizationWindows(fiveHour, sevenDay json.RawMessage) ([]LimitWindow
 	return limits, unreadable
 }
 
+// claudeUsageWindowsAllEmpty reports whether body is the known usage envelope
+// with no figures in it: `limits` is present as an empty array, and
+// `five_hour` and `seven_day` are both present and null, or objects whose
+// utilization is null (hivecommons/hive#23923). A signed-in account can answer
+// this way; it means usage is unavailable, not that the format changed. Any
+// other window-less body (a key missing, limits windows without a percent)
+// stays an unrecognized schema.
+func claudeUsageWindowsAllEmpty(body []byte) bool {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(body, &top) != nil {
+		return false
+	}
+	rawLimits, ok := top["limits"]
+	if !ok {
+		return false
+	}
+	var limits []json.RawMessage
+	if json.Unmarshal(rawLimits, &limits) != nil || limits == nil || len(limits) != 0 {
+		return false
+	}
+	for _, key := range []string{"five_hour", "seven_day"} {
+		raw, ok := top[key]
+		if !ok {
+			return false
+		}
+		if jsonKind(raw) == "null" {
+			continue
+		}
+		var w claudeUtilizationWindow
+		if json.Unmarshal(raw, &w) != nil || jsonKind(raw) != "object" || w.Utilization != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // claudeShapeDepth is how many container levels below the root a shape
 // description expands: a window object inside `limits` shows its fields, and
 // anything deeper shows only its JSON type.
