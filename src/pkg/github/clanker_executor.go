@@ -289,7 +289,7 @@ func (c *Client) evaluateClankerRequestedPRWithEvent(ctx context.Context, repo s
 		c.clearClankerReviewHold(repo, number)
 		return labels
 	}
-	facts, ok, settled := c.gatherClankerFacts(ctx, repo, pr, p, labels, event, sender)
+	facts, ok, settled := c.gatherClankerFacts(ctx, repo, pr, p, labels, event)
 	if !ok {
 		// The read failed: no action this time, and the PR stays held from
 		// review until a later pass can decide.
@@ -299,6 +299,24 @@ func (c *Client) evaluateClankerRequestedPRWithEvent(ctx context.Context, repo s
 		// The policy acted before and the label is gone: released.
 		c.clearClankerReviewHold(repo, number)
 		return labels
+	}
+	// A webhook reopen names its actor even before the issue timeline lists
+	// the reopen, so a maintainer's reopen (a release) is told apart from the
+	// author's own (which follows the current action). The delivery also
+	// proves the reopen, so a lagging timeline does not hide it.
+	if event == ClankerEventReopened {
+		if strings.TrimSpace(facts.ReopenedBy) == "" {
+			facts.ReopenedBy = strings.TrimSpace(sender)
+		}
+		if !facts.HasReopen {
+			facts.HasReopen = true
+			if at := pr.GetUpdatedAt(); !at.IsZero() {
+				facts.ReopenedAt = at.Time
+				if at.Time.After(facts.OpenedAt) {
+					facts.OpenedAt = at.Time
+				}
+			}
+		}
 	}
 	facts.SeenApproved = c.clankerSeenApproved(repo, number)
 	entered, enteredOK := c.clankerEnteredAt(repo, p.Action)
@@ -318,7 +336,7 @@ func (c *Client) evaluateClankerRequestedPRWithEvent(ctx context.Context, repo s
 // when a read failed, in which case the caller takes no action. settled is
 // true when the comments alone settled the outcome (the policy acted on
 // this PR before and its label is gone), so the events are not read at all.
-func (c *Client) gatherClankerFacts(ctx context.Context, repo string, pr *gh.PullRequest, p config.ClankerPolicy, labels []string, event ClankerEvent, sender string) (facts ClankerPRFacts, ok, settled bool) {
+func (c *Client) gatherClankerFacts(ctx context.Context, repo string, pr *gh.PullRequest, p config.ClankerPolicy, labels []string, event ClankerEvent) (facts ClankerPRFacts, ok, settled bool) {
 	owner, repoName := c.splitRepo(repo)
 	number := pr.GetNumber()
 	comments, err := c.listIssueComments(ctx, owner, repoName, number)
@@ -338,21 +356,6 @@ func (c *Client) gatherClankerFacts(ctx context.Context, repo string, pr *gh.Pul
 	if err != nil {
 		c.warnClankerRequested("label history scan failed", repo, number, err)
 		return ClankerPRFacts{}, false, false
-	}
-	// A webhook reopen names its actor even before the issue timeline lists
-	// the reopen, so a maintainer's reopen (a release) is told apart from the
-	// author's own (which follows the current action).
-	if event == ClankerEventReopened {
-		if strings.TrimSpace(reopenedBy) == "" {
-			reopenedBy = strings.TrimSpace(sender)
-		}
-		if !hasReopen {
-			// The delivery proves the reopen; the timeline may lag it.
-			hasReopen = true
-			if at := pr.GetUpdatedAt(); !at.IsZero() {
-				reopenedAt = at.Time
-			}
-		}
 	}
 	user := pr.GetUser()
 	openedAt := time.Time{}
