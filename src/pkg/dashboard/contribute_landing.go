@@ -5941,6 +5941,7 @@ function capabilityLine(caps){
   if(caps.pi_configuration)parts.push('config:'+esc(caps.pi_configuration));
   if(caps.pi_authentication)parts.push('auth:'+esc(caps.pi_authentication));
   if(caps.pi_invocation)parts.push('invoke:'+esc(caps.pi_invocation));
+  if(caps.can_update_workflows===false)parts.push('workflow scope: missing');
   if(!parts.length)return '';
   return '<div class="clanker-sub clanker-declares" title="Self-declared by the client. Advisory only — the hub records and shows it but never routes, gates, or trusts work on it.">declares: '+parts.join(' &middot; ')+'</div>';
 }

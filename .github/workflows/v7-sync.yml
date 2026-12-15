@@ -62,8 +62,9 @@ on:
   push:
     branches: [v6, v7]
   schedule:
-    # Daily safety net for anything the push trigger missed.
-    - cron: '37 7 * * *'
+    # Safety net for anything the push trigger missed, run every 6 hours
+    # (operator request 2026-12-14: keep v7 within ~6h of v6).
+    - cron: '37 */6 * * *'
   workflow_dispatch:
 
 permissions:

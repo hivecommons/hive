@@ -1,1 +1,0 @@
-- The KDE Plasma widget card can now be made translucent: a card opacity setting on the widget's Appearance page (and an export default), with a text shadow so it stays readable ([#23879](https://github.com/hivecommons/hive/issues/23879)).
