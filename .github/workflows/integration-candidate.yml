@@ -653,6 +653,9 @@ jobs:
     - name: ttyd keeps --url-arg when credentialed (#4593)
       working-directory: .
       run: bash src/deploy/test_ttyd_url_arg.sh
+    - name: ttyd transport decision reaches child processes (#23978)
+      working-directory: .
+      run: bash src/deploy/test_ttyd_transport_export.sh
     - name: ttyd attach scrubs the environment before su-exec (GHSA-4gvf-ww8h-xwq9)
       working-directory: .
       run: bash src/deploy/test_ttyd_attach_env_scrub.sh
