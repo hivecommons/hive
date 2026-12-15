@@ -294,7 +294,7 @@
       // no decision closes — hivecommons/docs#612); its reason wins.
       const served = stageTrackerServerDelegate(item);
       const delegateOff = !!served && served.enabled === false;
-      out.push({ id: 'decide:delegate', label: stageTrackerCIVerbLabel('decide:delegate', item) || 'Let hive decide', hint: 'delegate', enabled: enabled && !delegateOff, why: delegateOff ? (served.reason_if_disabled || 'The hive cannot decide this one') : why });
+      out.push({ id: 'decide:delegate', label: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', item) : '') || 'Let hive decide', hint: 'delegate', enabled: enabled && !delegateOff, why: delegateOff ? (served.reason_if_disabled || 'The hive cannot decide this one') : why });
       if (item.kind === 'pr') {
         out.push({ id: 'decide:approve', label: 'Approve (/lgtm + /approve)', enabled, why });
         out.push({ id: 'decide:close-superseded', label: 'Close as superseded by…', enabled, why, danger: true });
@@ -1168,7 +1168,7 @@
           const c = flat[o.action];
           const enabled = !!o.enabled && !!(c && c.enabled);
           const why = enabled ? '' : (o.reason_if_disabled || (c ? c.why : 'Not available on this row') || '');
-          const nudge = stageTrackerCIVerbLabel(o.action, item);
+          const nudge = typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel(o.action, item) : '';
           return { id: o.action, label: nudge || o.label || STAGE_TRACKER_ACTION_LABELS[o.action] || o.action, enabled, why, consequence: o.consequence || '', danger: !!(c && c.danger) || /^decide:close-/.test(o.action), url: o.url || (c && c.url) || '' };
         });
       // "Let hive decide" leads — except where the server's first option
@@ -1658,7 +1658,7 @@
     async function stageTrackerRunActions(items, id, payload, rows) {
       // A CI-blocked delegate is the author nudge, and every toast and
       // summary line reads that name.
-      const nudge = items && items.length && typeof stageTrackerCIBlocksHead === 'function' && items.every(stageTrackerCIBlocksHead) ? stageTrackerCIVerbLabel(id, items[0]) : '';
+      const nudge = items && items.length && typeof stageTrackerCIBlocksHead === 'function' && items.every(stageTrackerCIBlocksHead) ? ((typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel(id, items[0]) : '')) : '';
       const label = nudge || stageTrackerActionLabel(id);
       const prog = stageTrackerProgressToast(label, items.length);
       const results = [];
@@ -1859,9 +1859,9 @@
       const list = (items || []).filter(Boolean);
       if (list.length && typeof stageTrackerCIBlocksHead === 'function' && list.every(stageTrackerCIBlocksHead)) {
         return {
-          title: stageTrackerCIVerbLabel('decide:delegate', list[0]) || 'Ask author to fix CI',
+          title: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', list[0]) : '') || 'Ask author to fix CI',
           message: (sentinel ? sentinel + '\n\n' : '') + 'Ask the author of ' + refs + ' to make CI green? The hive posts one instruction on the PR — make the failing checks pass — and nothing else: nothing is approved, merged, or re-authored. Merge stays with you once the checks pass.',
-          confirmLabel: stageTrackerCIVerbLabel('decide:delegate', list[0]) || 'Ask author to fix CI',
+          confirmLabel: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', list[0]) : '') || 'Ask author to fix CI',
           danger: !!sentinel,
         };
       }
@@ -2341,7 +2341,7 @@
         // not a merge decision: the dialog says so and offers no merge
         //.
         const nudge = items.length > 0 && typeof stageTrackerCIBlocksHead === 'function' && items.every(stageTrackerCIBlocksHead);
-        const nudgeLabel = nudge ? stageTrackerCIVerbLabel('decide:delegate', items[0]) : '';
+        const nudgeLabel = nudge ? ((typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', items[0]) : '')) : '';
         picked = await stageTrackerDelegatePlanDialog(() => Promise.all(items.map(stageTrackerFetchDelegatePlan)), stageTrackerSentinelPreface(items), { subject: stageTrackerDelegatePlanSubject(items), caption, copy: nudge ? { nudge: true, title: nudgeLabel, primary: nudgeLabel } : null, onSettled: () => stageTrackerClearPending(pend) });
       } finally {
         stageTrackerClearPending(pend);
