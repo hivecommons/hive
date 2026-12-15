@@ -88,7 +88,9 @@ func (h *ContributeWSHub) admittedByModelException(p *ContributorProfile, model,
 	if activeModelException(p, time.Now()) == nil {
 		return false
 	}
-	if ok, _ := h.checkModelAllowed(model); !ok {
+	// An empty model that reached this point was admitted pending (#24113),
+	// not by the exception, which only ever admits a named model.
+	if ok, _ := h.checkModelAllowed(model); !ok && model != "" {
 		return true
 	}
 	ok, _ := h.checkEffortAllowed(backend, effort)

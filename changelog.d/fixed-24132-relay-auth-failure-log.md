@@ -1,1 +1,0 @@
-- Log relay auth failures (missing or invalid registration token) as one rate-limited summary per source with count and token fingerprint, so a relay stuck reconnecting is visible (#24132)

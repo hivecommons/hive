@@ -124,6 +124,7 @@ var outboundSites = map[string]outboundSite{
 
 	// No human-read text.
 	"agent.(*sharedSessionPoolClient).request":           machine(reasonInternalAPI),
+	"rossoctl.(*mocaClient).request":                     machine(reasonModelPrompt),
 	"api.(*Client).request":                              machine(reasonInternalAPI),
 	"askai.(*KapaClient).Chat":                           machine(reasonModelPrompt),
 	"askai.(*RelayAsker).ask":                            machine(reasonSpokeToHub),
@@ -203,6 +204,7 @@ var outboundSites = map[string]outboundSite{
 	"retro.(*openAIChatClient).Complete":                 machine(reasonModelPrompt),
 	"reviewpreflight.(*Client).do":                       machine(reasonInternalAPI),
 	"rotation.KiroProber.Probe":                          machine(reasonModelPrompt),
+	"rossoctl.(*mocaClient).request":                     machine(reasonModelPrompt),
 	"sandbox.(*routerBridge).do":                         machine(reasonPlatform),
 	"spoke.SendUpgradingHeartbeat":                       machine(reasonSpokeToHub),
 	"spoke.StartTaskStatusPush":                          machine(reasonSpokeToHub),

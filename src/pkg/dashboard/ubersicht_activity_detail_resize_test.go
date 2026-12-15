@@ -442,10 +442,14 @@ func TestActivityDetailWidgetMergeToastAndCounter(t *testing.T) {
 	// spells out, and a presence guard so an older hive (no merged block) hides
 	// the counter instead of drawing 0.
 	for _, want := range []string{
-		"data-hive-merged-count",
-		"{mergedShown != null && (",
+		"data-hive-merged-counters",
+		"data-hive-merged-counter={spec.key}",
+		"{counterSpecs.length > 0 && (",
+		"hiveWidgetCounterSpecs",
+		"hiveWidgetMergedPeriods",
 		"\"Merged all time: \"",
-		"M {mergedShown.toLocaleString()}",
+		"\"Merged today: \"",
+		"\"Merged in the last 7 days: \"",
 		"hiveWidgetMergedNext",
 		"hiveWidgetMergedSummary",
 		"hiveWidgetMergedRoll",
@@ -456,6 +460,22 @@ func TestActivityDetailWidgetMergeToastAndCounter(t *testing.T) {
 	}
 	if strings.Contains(source, "mergedShown || 0") {
 		t.Error("activity-detail counter must not fall back to a fake zero")
+	}
+
+	// Odometer: per-digit wheels with a named roll/stagger, a real transform
+	// keyframe, and a value-only fallback under reduced motion.
+	for _, want := range []string{
+		"const MERGE_ODOMETER_ROLL_MS = 260;",
+		"const MERGE_ODOMETER_STAGGER_MS = 40;",
+		"hiveWidgetOdometerPlan",
+		"data-hive-odometer-strip",
+		"translateY(",
+		"scheduleOdometerRoll",
+		"fill: \"forwards\"",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail odometer is missing %q", want)
+		}
 	}
 
 	// Toast: a transient, absolutely-positioned node with its own marker, a
@@ -470,7 +490,7 @@ func TestActivityDetailWidgetMergeToastAndCounter(t *testing.T) {
 		"\"✓ merged · \"",
 		`toast.style.position = "absolute"`,
 		"anim.onfinish = () => { toast.remove(); };",
-		"scheduleMergedCounterRoll",
+		"scheduleOdometerRoll",
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("activity-detail merge toast is missing %q", want)
@@ -481,8 +501,10 @@ func TestActivityDetailWidgetMergeToastAndCounter(t *testing.T) {
 	// the merge, so the counter rises while no flash or toast plays.
 	for _, want := range []string{
 		"const merges = [];",
-		"return { next, fresh, merges };",
+		"return { next, fresh, merges, nextRecentKeys: Array.from(recentKeys) };",
 		"mergePlan.merges",
+		"mergedRecent: merged ? merged.recent : null",
+		"prevRecentKeys: mergeRecentKeys",
 		"hiveWidgetMergePlan(mergePrev, items, lanes",
 	} {
 		if !strings.Contains(source, want) {

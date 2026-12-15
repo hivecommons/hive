@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.224.0)
+
+### Added
+
+- Add a read-only scheduled CI benchmark that reports queue wait per runner pool, prep share, cancelled minutes and runner minutes per PR head (hot-CI phase 0)
+- Add repository variable HIVE_HOSTED_TO_POOL: per-workflow opt-in to run same-repo PR jobs that hard-code ubuntu-latest on the self-hosted pool; default off keeps current behaviour (hot-CI phase 2)
+
+### Changed
+
+- The example `hive.yaml` and the operator docs now cover every clanker-requested setting: the `park`, `close` and `report` actions, per-repository overrides under `repo_policies`, approval by association, verified trust tier (default `trusted`, `merger`, `advisor`) or account ID, the exemptions, editable notices, the backlog close, the 60-per-hour safety limit, a report-first rollout, and upgrading the hub first on hub-managed hives ([#24148](https://github.com/hivecommons/hive/issues/24148)).
+- Skip the multi-arch image builds, the static security scans and the dupl report on pull requests that change only docs, changelog or runner-provisioning paths; the required `gate` check still reports, and push runs build in full. Revert the PR to restore the old behaviour.
+
+### Fixed
+
+- Log relay auth failures (missing or invalid registration token) as one rate-limited summary per source with count and token fingerprint, so a relay stuck reconnecting is visible (#24132)
+- Contributor knowledge-state updates no longer fail with "contributor profile version conflict" when other profile writes land at the same time. The update now reads, changes and writes the profile under the save lock, and skips the write when the state is unchanged, so busy contributor sessions stop flooding the hive log and the fleet self-report (#24150)
+
 ## 2026-12-15 (v6.223.0)
 
 ### Added

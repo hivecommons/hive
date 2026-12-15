@@ -330,6 +330,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: ${{ !inputs.integration_candidate }}
+          # Two commits so HEAD^1..HEAD is the PR's change to the base for the
+          # package selection below.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       # Populate the shared node-local Go tool cache under the runner pods'
       # node-wide lock before setup-go, so parallel jobs on a cold cache (a
@@ -349,6 +352,46 @@ jobs:
       - name: Download Go modules (retry transient proxy resets)
         uses: ./.github/actions/go-mod-download-retry
 
+      # Lint only the packages the diff can affect (the same selection the test
+      # shards use, affected-go-packages.sh: changed packages, their reverse
+      # dependencies and the tree-scanning packages). Every fallback in that
+      # script (go.mod, go.sum, workflows, scripts, internal/, non-Go files
+      # under src/, an unreadable diff) means the whole-program lint, and so
+      # do push, schedule, integration-candidate runs, an empty selection and
+      # HIVE_AFFECTED_TEST_SELECTION=off. Any failure here lints everything.
+      - name: Select packages to lint
+        id: lintsel
+        working-directory: src
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SELECTION_SWITCH: ${{ vars.HIVE_AFFECTED_TEST_SELECTION }}
+          INTEGRATION_CANDIDATE: ${{ inputs.integration_candidate }}
+        run: |
+          set -uo pipefail
+          full='./... ./crux/...'
+          args=$full
+          sel=$RUNNER_TEMP/lint-pkgs.txt
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$INTEGRATION_CANDIDATE" != true ] &&
+             [ "${SELECTION_SWITCH:-}" != off ] && [ -n "${PR_HEAD_SHA:-}" ] &&
+             [ "$(git rev-parse -q --verify 'HEAD^2' || true)" = "$PR_HEAD_SHA" ] &&
+             bash "$GITHUB_WORKSPACE/.github/scripts/affected-go-packages.sh" 'HEAD^1' HEAD "$sel" &&
+             [ -s "$sel" ] && [ "$(head -n1 "$sel")" != all ]; then
+            pkgs=()
+            while IFS= read -r l; do pkgs+=("$l"); done < "$sel"
+            dirs=$(go list -f '{{.Dir}}' "${pkgs[@]}" 2>/dev/null) || dirs=
+            rel=
+            for d in $dirs; do
+              r=${d#"$PWD"/}
+              [ "$r" != "$d" ] || { rel=; break; }
+              rel="$rel ./$r"
+            done
+            if [ -n "$rel" ]; then
+              args=${rel# }
+              echo "Linting $(wc -w <<<"$args") affected package dirs."
+            fi
+          fi
+          echo "args=$args" >> "$GITHUB_OUTPUT"
+
       # skip-cache: the action's own cache save/restore is the same multi-GB
       # tar problem as setup-go's; the runners already keep GOCACHE warm.
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
@@ -357,7 +400,7 @@ jobs:
           working-directory: src
           # src/go.work: ./... covers the root module only; the nested Crux
           # module (#13536) is addressed as ./crux/... from src/.
-          args: ./... ./crux/...
+          args: ${{ steps.lintsel.outputs.args }}
           skip-cache: true
 
   action-pins:
