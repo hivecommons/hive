@@ -724,11 +724,19 @@
       return (Array.isArray(ladder) && ladder.length ? ladder : HUB_EXCEPTION_EFFORT_LADDER);
     }
 
+    // Go's encoding/json emits a zero time.Time (the deliberate "no expiry"
+    // sentinel) as "0001-01-01T00:00:00Z" even with omitempty, so anything
+    // before 2000 is no expiry, matching ExpiresAt.IsZero on the server.
+    function hubExceptionExpiry(value) {
+      if (!value) return null;
+      const t = new Date(value).getTime();
+      if (isNaN(t) || t <= Date.UTC(2000, 0, 1)) return null;
+      return t;
+    }
+
     function hubExceptionDate(value) {
-      if (!value) return '';
-      const d = new Date(value);
-      if (isNaN(d.getTime())) return '';
-      return d.toLocaleDateString();
+      if (hubExceptionExpiry(value) === null) return '';
+      return new Date(value).toLocaleDateString();
     }
 
     // hubExceptionState says whether an exception is in force. The server is
@@ -737,11 +745,9 @@
     function hubExceptionState(profile, now) {
       const ex = profile.model_exception || {};
       if (profile.trust_tier === 'revoked') return { active: false, why: 'contributor revoked' };
-      if (ex.expires_at) {
-        const at = new Date(ex.expires_at);
-        if (!isNaN(at.getTime()) && at.getTime() <= now) return { active: false, why: 'expired ' + hubExceptionDate(ex.expires_at) };
-      }
-      return { active: true, why: ex.expires_at ? 'until ' + hubExceptionDate(ex.expires_at) : 'no expiry' };
+      const at = hubExceptionExpiry(ex.expires_at);
+      if (at !== null && at <= now) return { active: false, why: 'expired ' + hubExceptionDate(ex.expires_at) };
+      return { active: true, why: at !== null ? 'until ' + hubExceptionDate(ex.expires_at) : 'no expiry' };
     }
 
     // hubExceptionResult is the short test reading the issue asks for: how the
@@ -775,8 +781,8 @@
         const sa = hubExceptionState(a, now).active ? 0 : 1;
         const sb = hubExceptionState(b, now).active ? 0 : 1;
         if (sa !== sb) return sa - sb;
-        const ea = new Date((a.model_exception.expires_at) || 0).getTime() || 0;
-        const eb = new Date((b.model_exception.expires_at) || 0).getTime() || 0;
+        const ea = hubExceptionExpiry(a.model_exception.expires_at) || 0;
+        const eb = hubExceptionExpiry(b.model_exception.expires_at) || 0;
         return ea - eb || String(a.github_username || '').localeCompare(String(b.github_username || ''));
       });
 

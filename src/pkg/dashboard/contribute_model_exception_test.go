@@ -133,6 +133,15 @@ func TestModelExceptionGovernorViewContract(t *testing.T) {
 	if err := saveContributorProfile(&ContributorProfile{GitHubUsername: "bob", ContributorID: "c-bob", TrustTier: "contributor"}); err != nil {
 		t.Fatal(err)
 	}
+	// A deliberate no-expiry grant has a zero ExpiresAt, which encoding/json
+	// emits as the year-1 sentinel even with omitempty. The Hub panel treats
+	// anything before 2000 as "no expiry"; pin the sentinel it must handle.
+	if err := saveContributorProfile(&ContributorProfile{
+		GitHubUsername: "carol", ContributorID: "c-carol", TrustTier: "contributor",
+		ModelException: &ContributorModelException{Models: []string{"gpt-y"}, GrantedBy: "owner", GrantedAt: granted},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	s, _ := apiServer(t)
 	l := s.clankerLedger()
 	l.NoteGrab("alice", "acme/widget", 7, granted.Add(time.Minute))
@@ -171,6 +180,16 @@ func TestModelExceptionGovernorViewContract(t *testing.T) {
 	if bob := byLogin["bob"]; bob.ModelException != nil {
 		t.Fatalf("bob has an exception: %+v", bob.ModelException)
 	}
+	carol := byLogin["carol"]
+	if carol.ModelException == nil || !carol.ModelException.ExpiresAt.IsZero() {
+		t.Fatalf("carol's no-expiry exception did not round-trip: %+v", carol.ModelException)
+	}
+	// The wire form of that zero time is the year-1 sentinel, not an omitted
+	// field; the panel's hubExceptionExpiry guard depends on this shape.
+	rec = doGet(s, "/api/contributors/c-carol")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"expires_at":"0001-01-01T00:00:00Z"`) {
+		t.Fatalf("no-expiry wire shape changed: %d %s", rec.Code, rec.Body.String())
+	}
 	entry := resp.ClankerStats["alice"]
 	if len(entry.PRs) != 1 || entry.PRs[0].State != clankerPRStateMerged || entry.PRs[0].GrabbedAt == "" {
 		t.Fatalf("the result summary has no per-PR rows to count: %+v", entry.PRs)
@@ -195,6 +214,7 @@ func TestGovernorHubModelExceptionPanelWiring(t *testing.T) {
 		"/model-exception",
 		"no_expiry",
 		"rework_ci",
+		"hubExceptionExpiry",
 	} {
 		if !strings.Contains(hub, want) {
 			t.Errorf("config-hub.js lacks %q", want)
