@@ -173,6 +173,11 @@ func (h *ContributeWSHub) requeueLostRework(user string, sched *fixqueue.Schedul
 			}
 			continue
 		}
+		if _, held := h.contributorRepoPushHeldLogin(user, h.canonicalRepoKey(repo), now); held {
+			// The contributor cannot push there (hivecommons/hive#23927):
+			// the stage engine adopts the PR or hands it to a person.
+			continue
+		}
 		head := ai.Record.NudgeHead
 		if !h.takeFixRecovery(user, ai.Key, head, now) {
 			continue

@@ -89,11 +89,14 @@ func adoptionGrace(rec stagelabels.Record, policy StageLabelPolicy) time.Duratio
 // ContributorPresence is what the hub knows about a contributor's relay:
 // whether they have a contributor profile on this hive at all, whether a
 // relay heartbeat is within the presence window right now, and the last
-// heartbeat seen (zero when none this process).
+// heartbeat seen (zero when none this process). PushHeld says the relay
+// cannot push to the PR's repository (ContributorPushHoldSource); a
+// push-held relay is never Online for that PR.
 type ContributorPresence struct {
 	Registered bool
 	Online     bool
 	LastSeen   time.Time
+	PushHeld   bool
 }
 
 // ContributorPresenceSource is the optional second face of the nudge sink:
@@ -103,11 +106,25 @@ type ContributorPresenceSource interface {
 	Presence(ctx context.Context, login string) ContributorPresence
 }
 
+// ContributorPushHoldSource is the optional third face: whether login's
+// relay is held from pushing to repo ("owner/name") because GitHub refused
+// its push (hivecommons/hive#23927). Such an author cannot act on a PR
+// there however online their relay is, so the PR is adopted at once
+// (AdoptReasonPushHeld) or, where the hive will not adopt it, handed to a
+// person, instead of waiting out the online grace while every pushable side
+// commit restarts the clock.
+type ContributorPushHoldSource interface {
+	PushHeld(ctx context.Context, login, repo string) bool
+}
+
 // Adoption reasons recorded on the store and in the adoption marker.
 const (
 	AdoptReasonOffline      = "contributor-offline"
 	AdoptReasonUnregistered = "contributor-unregistered"
 	AdoptReasonGrace        = "grace-elapsed"
+	// AdoptReasonPushHeld: the author's relay is push-held from the
+	// repository (ContributorPushHoldSource), so it cannot land a fix.
+	AdoptReasonPushHeld = "contributor-push-held"
 	// AdoptReasonOperator is an owner-delegate's `adoption/supersede`
 	// request: no nudge or grace, the operator asked (hivecommons/hive#15135).
 	AdoptReasonOperator = "operator-asked"
@@ -169,14 +186,19 @@ const AdoptionWorkflowRefusedMarker = "<!-- hive:adoption-workflow-refused"
 // is terminal for the head: the escalation holds until the head moves.
 const adoptionWorkflowRefusedReason = stagelabels.LaneReasonAdoptionStalledPrefix + contributorLaneReasonWorkflowPath
 
-// contributorPresence asks the sink for live presence; ok is false when the
-// sink does not provide it.
-func (c *Engine) contributorPresence(ctx context.Context, login string) (ContributorPresence, bool) {
+// contributorPresence asks the sink for live presence of login for a PR in
+// repo ("owner/name"); ok is false when the sink does not provide it. A
+// relay the sink reports push-held from repo is PushHeld and not Online.
+func (c *Engine) contributorPresence(ctx context.Context, login, repo string) (ContributorPresence, bool) {
 	src, ok := c.contributorNudge.(ContributorPresenceSource)
 	if !ok || src == nil || strings.TrimSpace(login) == "" {
 		return ContributorPresence{}, false
 	}
-	return src.Presence(ctx, login), true
+	p := src.Presence(ctx, login)
+	if holds, ok := c.contributorNudge.(ContributorPushHoldSource); ok && strings.TrimSpace(repo) != "" && holds.PushHeld(ctx, login, repo) {
+		p.PushHeld, p.Online = true, false
+	}
+	return p, true
 }
 
 // adoptionDue reports whether the PR at head is due for automatic
@@ -228,6 +250,8 @@ func adoptionRetryReason(presence ContributorPresence, hasPresence bool) string 
 	switch {
 	case !hasPresence:
 		return AdoptReasonGrace
+	case presence.PushHeld:
+		return AdoptReasonPushHeld
 	case presence.Registered:
 		return AdoptReasonOffline
 	}
@@ -239,6 +263,8 @@ func adoptReasonText(reason string, grace time.Duration, online bool, wait adopt
 	switch reason {
 	case AdoptReasonOffline:
 		return "your hive has been offline since the nudge"
+	case AdoptReasonPushHeld:
+		return "GitHub refused your hive's push to this repository, so it cannot land the fix on this branch"
 	case AdoptReasonUnregistered:
 		return "no hive of yours is registered here and nothing moved after the nudge"
 	case AdoptReasonOperator:
@@ -565,6 +591,8 @@ func adoptionBodyCause(reason, forcedBy string, wait adoptionWait) string {
 		return "adopted at an operator's request with Adopt now"
 	case AdoptReasonPersonTimer:
 		return "adopted after its author stayed idle past the repository's takeover timer and its notice"
+	case AdoptReasonPushHeld:
+		return "adopted because GitHub refused the contributor's push to this repository"
 	}
 	switch {
 	case wait.red && len(wait.asks) > 0:
@@ -3485,7 +3513,7 @@ func (c *Engine) escalateUnadoptableFork(ctx context.Context, store *stagelabels
 // queued fix (hivecommons/hive#15018), and without a presence source the
 // hive cannot tell, so the dwell alone decides.
 func (c *Engine) forkAuthorAway(ctx context.Context, rec stagelabels.Record, obs stageObservation, policy StageLabelPolicy, now time.Time) bool {
-	presence, ok := c.contributorPresence(ctx, obs.Author)
+	presence, ok := c.contributorPresence(ctx, obs.Author, obs.Owner+"/"+obs.Repo)
 	return forkAuthorAwayWith(rec, obs.HeadSHA, policy, now, presence, ok)
 }
 

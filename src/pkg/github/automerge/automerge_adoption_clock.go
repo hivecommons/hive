@@ -117,6 +117,10 @@ type AdoptionVerdict struct {
 //     clock counts from min(last heartbeat, nudge+wait), never from every
 //     fresh heartbeat (that is how #15566 slid for an hour);
 //   - an author with no profile here is adopted after AdoptAfterUnregistered;
+//   - a relay push-held from the PR's repository (hivecommons/hive#23927) is
+//     adopted as soon as it was nudged at head: it cannot land a fix there,
+//     and a side commit it could push only moved the head and restarted
+//     the clock;
 //   - without a presence source the nudge-time grace applies.
 //
 // An adoption already recorded for the head that opened nothing is retried
@@ -138,6 +142,8 @@ func AutoAdoption(rec stagelabels.Record, head string, clock AdoptionClock, now 
 			grace = clock.graceOnline()
 		}
 		v = AdoptionVerdict{Running: true, Reason: AdoptReasonGrace, At: start.Add(grace)}
+	case presence.PushHeld:
+		v = AdoptionVerdict{Running: true, Reason: AdoptReasonPushHeld, At: start}
 	case presence.Registered && presence.Online:
 		v = AdoptionVerdict{Running: true, Reason: AdoptReasonGrace, At: start.Add(clock.graceOnline())}
 	case presence.Registered:
