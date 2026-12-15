@@ -393,7 +393,12 @@ jobs:
             export GOWORK=off GOFLAGS=-mod=mod
             go get "github.com/hivecommons/crux@main"
             go mod tidy
-            go build ./...
+            if ! go build ./... 2>&1 | tee "$RUNNER_TEMP/v7-build.log"; then
+              # An undefined-symbol failure means the pin is stale (#24038):
+              # say which commits to port and how to pin, then fail.
+              bash "$RUNNER_TEMP/v7-sync-resolve.sh" --explain-build-failure "$RUNNER_TEMP/v7-build.log" || true
+              exit 1
+            fi
             go vet ./...
           )
           # integration-candidate.yml and integration-technical-*.yml are

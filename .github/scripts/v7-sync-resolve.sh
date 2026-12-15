@@ -47,6 +47,14 @@
 # dependency only v6 has (go.mod/go.sum are edited but not tidied), and the
 # generated integration workflows. The caller runs `go mod tidy`, the
 # generator, and a build before it pushes.
+#
+# Second mode, for the caller's build step: `v7-sync-resolve.sh
+# --explain-build-failure BUILD_LOG`. When the post-resolve `go build` fails on
+# undefined crux.* / external-module symbols, v6 added crux API the pinned
+# external module lacks (#24038). The mode prints an actionable message naming
+# the stale pin, the v6 src/crux commits since that pin to port, and the pin
+# command, and exits 1. A build log without that signature exits 2 and prints
+# nothing, so the caller keeps its own error. It does not port or bump anything.
 set -euo pipefail
 
 CRUX_OLD='github.com/hivecommons/hive/crux'
@@ -77,6 +85,52 @@ git rev-parse --git-dir >/dev/null 2>&1 || die "not a git checkout"
 gitdir="$(git rev-parse --git-dir)"
 [ -f "${gitdir}/MERGE_HEAD" ] || die "run this with a git merge in progress"
 theirs="$(git rev-parse MERGE_HEAD)"
+
+# --- Mode: explain a post-resolve build failure ----------------------------
+explain_build_failure() {
+  local log="$1" pin ts since commits
+  [ -f "${log}" ] || die "build log not found: ${log}"
+  # go build reports a missing symbol as `undefined: crux.X` (or pkg.X), or as
+  # `has no field or method` / `does not contain package` for the module.
+  grep -qE 'undefined: |has no field or method|does not contain package' "${log}" \
+    || return 2
+  grep -qiE 'crux' "${log}" || return 2
+  pin="$(git show "HEAD:${GO_MOD}" 2>/dev/null \
+    | sed -nE "s#^[[:space:]]*(require[[:space:]]+)?github\.com/hivecommons/crux (v[^[:space:]]+).*#\2#p" | head -n 1)"
+  [ -n "${pin}" ] || pin="unknown"
+  # A pseudo-version ends in -YYYYMMDDHHMMSS-<12 hex>: the timestamp bounds the
+  # v6 src/crux history the pinned module already contains.
+  ts="$(printf '%s' "${pin}" | sed -nE 's/.*-([0-9]{14})-[0-9a-f]{12}.*/\1/p')"
+  since=""
+  if [ -n "${ts}" ]; then
+    since="${ts:0:4}-${ts:4:2}-${ts:6:2}T${ts:8:2}:${ts:10:2}:${ts:12:2}Z"
+    commits="$(git log --format='    %h %s' --since="${since}" "${theirs}" -- "${RETIRED_DIR}" 2>/dev/null || true)"
+  else
+    commits="$(git log --format='    %h %s' -n 20 "${theirs}" -- "${RETIRED_DIR}" 2>/dev/null || true)"
+  fi
+  [ -n "${commits}" ] || commits="    (none found; compare v6's ${RETIRED_DIR} with the pinned module by hand)"
+  {
+    echo "v7-sync-resolve: the build failed on undefined ${CRUX_NEW} symbols: the pinned external module is stale."
+    echo "  Stale pin: ${CRUX_NEW} ${pin}"
+    if [ -n "${since}" ]; then
+      echo "  v6 ${RETIRED_DIR} commits since the pin (${since}) to port to the crux repo:"
+    else
+      echo "  Latest v6 ${RETIRED_DIR} commits (the pin has no timestamp, so the list is unbounded) to port to the crux repo:"
+    fi
+    echo "${commits}"
+    echo "  Next: port those commits to ${CRUX_NEW} (path + import rewrite, as src/scripts/crux-publish.sh does) and merge the port PR there. Then on v7 run"
+    echo "    (cd src && go get ${CRUX_NEW}@<ported-commit> && go mod tidy) && bash src/scripts/generate-notice.sh"
+    echo "  and re-run v7-sync. See #24038."
+  } >&2
+  return 1
+}
+
+if [ "${1:-}" = "--explain-build-failure" ]; then
+  [ -n "${2:-}" ] || die "usage: $0 --explain-build-failure BUILD_LOG"
+  rc=0
+  explain_build_failure "$2" || rc=$?
+  exit "${rc}"
+fi
 
 # --- 1. Resolve the conflicts by pattern -----------------------------------
 #

@@ -263,7 +263,26 @@ EOF
   ! CRUX_MODULE_VERSION=v0.4.1-test bash "$RESOLVER"
 }
 
+# A build log with undefined crux symbols names the stale pin, the v6
+# src/crux commits since it, and the pin command; any other log is left alone.
+case_explains_stale_pin() {
+  new_repo "$WORK/pin" && cd "$WORK/pin"
+  git merge --no-ff --no-commit v6 -m merge >/dev/null 2>&1 && { echo "expected conflicts"; return 1; }
+  printf '# github.com/hivecommons/hive/pkg/app\npkg/app/x.go:9:14: undefined: crux.HeadlessPromptCommandWithEffort\n' > "$WORK/pin.build"
+  local rc=0
+  bash "$RESOLVER" --explain-build-failure "$WORK/pin.build" >"$WORK/pin.out" 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || { echo "want rc 1, got $rc"; return 1; }
+  grep -q 'v0.4.1-0.20261212080639-08aaf1b8a6a4' "$WORK/pin.out" || { echo "pin not named"; cat "$WORK/pin.out"; return 1; }
+  grep -q 'v6 keeps developing src/crux' "$WORK/pin.out" || { echo "v6 commit not listed"; cat "$WORK/pin.out"; return 1; }
+  grep -q 'go get github.com/hivecommons/crux@' "$WORK/pin.out" || { echo "pin command missing"; return 1; }
+  printf 'pkg/app/x.go:3:1: syntax error\n' > "$WORK/pin.other"
+  rc=0
+  bash "$RESOLVER" --explain-build-failure "$WORK/pin.other" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ] || { echo "unrelated failure: want rc 2, got $rc"; return 1; }
+}
+
 expect resolves case_resolves
+expect explains-stale-pin case_explains_stale_pin
 expect no-merge-refused case_no_merge_refused
 expect unrelated-delete-refused case_unrelated_delete_refused
 expect v7-only-add-refused case_v7_only_add_refused
