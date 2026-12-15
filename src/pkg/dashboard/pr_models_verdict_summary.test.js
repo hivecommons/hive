@@ -108,3 +108,18 @@ test('rows with the same model and setup show their distinct configurations', ()
   assert.match(out, /<b>tiny \(unknown\)<\/b>/);
   assert.match(out, /seen as: claude-sonnet-5-5, claude-sonnet-5\.5/);
 });
+
+test('contributor comparison lists each contributor\'s models side by side (#24043)', () => {
+  lifted.set({ ...summary, baseline_scope: 'repo', contributor_comparison: [
+    { contributor: 'contributor 1', prs: 36, models: [
+      { model: 'opus', merged_prs: 30, decided_prs: 30, merge_rate: 1, first_pass_rate: 0.97 },
+      { model: 'luna', merged_prs: 6, decided_prs: 6, merge_rate: 1, first_pass_rate: 0.33 },
+    ] },
+  ] });
+  const out = lifted.html();
+  assert.match(out, /Same contributor, different models · 1/);
+  assert.match(out, /<b>contributor 1<\/b> \(36 PRs\) — opus: 97% first pass, merged 30 of 30 · luna: 33% first pass, merged 6 of 6/);
+  assert.match(out, /compared per repo/);
+  lifted.set(summary);
+  assert.ok(!lifted.html().includes('Same contributor'), 'comparison rendered without data');
+});

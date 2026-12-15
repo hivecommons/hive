@@ -34,6 +34,12 @@ The rule:
   served as `baseline`. A row with no recorded runs (hive-agent PRs) is
   compared with `baseline_first_pass`, the first-pass factor alone, because
   its own score has no run factors.
+- **Per-repo baseline and one contributor (#24043).** Each row is compared
+  with the pool of the repos it worked in, weighted by its own share of PRs
+  in each (`baseline_scope: "repo"`, the row's `baseline_interval`). A row
+  resting on one contributor, or mostly on one, says so in its reason and is
+  never Good. `contributor_comparison` puts each contributor's models side
+  by side. The full rule is in the repository's `docs/model-rankings.md`.
 - **Confidence.** The row's interval puts every rate at its 95% Wilson
   bound. The low end is the pessimistic score used for ranking (lower bound
   of first pass, upper bounds of the failure and nothing-to-ship rates); the
