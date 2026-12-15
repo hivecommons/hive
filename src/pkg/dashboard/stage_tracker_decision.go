@@ -257,10 +257,11 @@ func stageTrackerDecisionNeededWith(it StageTrackerItem, verdict *review.Aggrega
 	case it.Kind == "pr" && it.Adoption != nil && it.Adoption.QueuedBy != "":
 		// Adopt now already pressed: nothing is asked until the sweep lands.
 		return nil
-	case it.Kind == "pr" && it.Takeover != nil && it.Takeover.GraceElapsed && it.Adoption != nil && stageTrackerAdoptionNeedsDecision(it.Adoption.BlockedBy, it.Adoption.Policy):
+	case it.Kind == "pr" && it.Takeover != nil && it.Takeover.GraceElapsed && it.Adoption != nil && (it.Adoption.BlockedBy == "" || stageTrackerAdoptionNeedsDecision(it.Adoption.BlockedBy, it.Adoption.Policy)):
 		// The nudge grace ran out and the engine has not adopted (ask is
 		// the case above; never stays the policy's word): the wait is a
 		// person's to end (Adopt now / Reroute) — hivecommons/hive#15038.
+		// No recorded block (grace elapsed, engine not yet adopted) asks too.
 		// Blocks that already settled the wait elsewhere (operator
 		// admission, a human claim, another open PR) ask nobody.
 		return decisionForWaitingOnContributor(it, held, now)
