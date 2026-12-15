@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -274,7 +275,7 @@ func TestTerminalProxySocketMode(t *testing.T) {
 // HIVE_TTYD_BIND is the legacy escape hatch: set, it forces TCP mode even
 // when a transport decision says socket.
 func TestTerminalProxyBindForcesTCP(t *testing.T) {
-	t.Setenv("HIVE_TTYD_TRANSPORT", "socket")
+	t.Setenv(ttydTransportEnv, "socket")
 	t.Setenv("HIVE_TTYD_BIND", "127.0.0.1")
 	if ttydSocketMode() {
 		t.Fatal("HIVE_TTYD_BIND must force TCP mode")
@@ -289,5 +290,62 @@ func TestTerminalProxyBindForcesTCP(t *testing.T) {
 	user, pass, ok = ttydCredential()
 	if !ok || user != "hive" || pass != "dash-tcp-token" {
 		t.Fatalf("TCP mode credential = %q %q %v, want hive dash-tcp-token", user, pass, ok)
+	}
+}
+
+// HIVE_TTYD_TRANSPORT is the ONLY source of truth for the transport: this
+// server reads nothing else, so absence (started outside the entrypoint, or an
+// image that predates the decision) must keep the historical TCP behavior and
+// an explicit "tcp" must reach ttyd over loopback. Socket mode is the narrow
+// case — the exact string "socket" with no HIVE_TTYD_BIND.
+//
+// This is the Go half of the #23978 export regression: the entrypoint exported
+// the decision under the right name with NO VALUE, so this server saw "" and
+// correctly dialed TCP :7681 while ttyd listened on its Unix socket — every
+// /terminal/ request answered 502. The shell half
+// (src/deploy/test_ttyd_transport_export.sh) proves the child processes now
+// inherit "socket"; this proves that anything other than that exact value stays
+// on TCP instead of silently guessing.
+func TestTerminalProxyTransportDefaultsToTCP(t *testing.T) {
+	cases := []struct {
+		name  string
+		value string
+		unset bool
+	}{
+		{name: "absent", unset: true},
+		{name: "empty", value: ""},
+		{name: "explicit tcp", value: "tcp"},
+		{name: "unknown value", value: "unix"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// t.Setenv records the restore; the Unsetenv below removes the
+			// name for the duration of this subtest only.
+			t.Setenv(ttydTransportEnv, tc.value)
+			if tc.unset {
+				if err := os.Unsetenv(ttydTransportEnv); err != nil {
+					t.Fatalf("unsetting %s: %v", ttydTransportEnv, err)
+				}
+			}
+			t.Setenv("HIVE_TTYD_BIND", "")
+
+			if ttydSocketMode() {
+				t.Fatalf("%s must not select socket mode", tc.name)
+			}
+			if tr := ttydDialTransport(); tr != nil {
+				t.Fatalf("%s must use the default (TCP) transport, got a custom dialer", tc.name)
+			}
+
+			last := startFakeTtyd(t)
+			h := newTerminalTestHandler(t, "")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/terminal/?arg=hive-quality", nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET /terminal/ over TCP: got %d (body %q)", rec.Code, rec.Body.String())
+			}
+			if *last != "/?arg=hive-quality" {
+				t.Fatalf("backend saw %q, want %q", *last, "/?arg=hive-quality")
+			}
+		})
 	}
 }
