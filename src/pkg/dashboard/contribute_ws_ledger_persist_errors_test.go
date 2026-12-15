@@ -16,7 +16,7 @@ import (
 // down or corrupt the very record the crash-safe idiom exists to protect.
 //
 // contribute_lease_persist_test.go pinned this contract for saveLeasesLocked's
-// temp/rename half; this file extends it to the sibling ledgers' mkdir, write
+// temp/rename half; this file extends it to the sibling ledgers' mkdir
 // and rename failure branches, the *Path() default fallbacks, and
 // loadCompletedTasks' legacy/corrupt-input tolerance — all of which were
 // uncovered. The failure injections use directory/file blockers rather than
@@ -96,15 +96,9 @@ func TestLedgerSave_MkdirFailureWarnsAndReturns(t *testing.T) {
 	}
 }
 
-// TestLedgerSave_TempWriteFailureWarnsAndReturns occupies each fixed-name
-// "<path>.tmp" slot with a DIRECTORY, so the ledgers using the
-// WriteFile-then-Rename idiom fail at the write. The final path must stay
-// absent — a write failure must never dirty the committed file.
-// (task-leases and activity are excluded: their #5625 CreateTemp idiom has no
-// fixed temp name to occupy; the leases' temp/rename failures are pinned in
-// contribute_lease_persist_test.go, activity's in
-// contribute_ws_activity_save_test.go.)
-func TestLedgerSave_TempWriteFailureWarnsAndReturns(t *testing.T) {
+// An occupied legacy staging path must not stop a new task ledger save.
+// Activity and task leases already used unique staging paths.
+func TestLedgerSave_IgnoresOccupiedLegacyTempPath(t *testing.T) {
 	dir := t.TempDir()
 	h := ledgerHub(dir)
 
@@ -116,9 +110,13 @@ func TestLedgerSave_TempWriteFailureWarnsAndReturns(t *testing.T) {
 			if err := os.MkdirAll(tc.path+".tmp", 0o755); err != nil {
 				t.Fatalf("building blocking temp dir: %v", err)
 			}
-			tc.save() // must not panic
-			if _, err := os.Stat(tc.path); !os.IsNotExist(err) {
-				t.Errorf("temp write failed but %s ledger committed anyway (stat err=%v)", name, err)
+			tc.save()
+			data, err := os.ReadFile(tc.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !json.Valid(data) {
+				t.Errorf("legacy staging path interfered with save: %s", data)
 			}
 		})
 	}
@@ -140,9 +138,17 @@ func TestLedgerSave_RenameFailureWarnsAndReturns(t *testing.T) {
 				t.Fatalf("building blocking directory: %v", err)
 			}
 			tc.save() // must not panic
-			info, err := os.Stat(tc.path)
-			if err != nil || !info.IsDir() {
-				t.Fatalf("blocking directory should have survived the failed %s save: %v", name, err)
+			if _, err := os.Stat(filepath.Join(tc.path, "occupied")); err != nil {
+				t.Fatalf("previous state did not survive the failed %s save: %v", name, err)
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				if !entry.IsDir() {
+					t.Errorf("failed save left staging file %s", entry.Name())
+				}
 			}
 		})
 	}
