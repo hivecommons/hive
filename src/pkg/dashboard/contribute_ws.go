@@ -1903,6 +1903,12 @@ type ContributeWSHub struct {
 	// so a later save always writes a snapshot at least as new as an earlier
 	// one. Taken before completedMu, never while holding it.
 	standbyOutcomesSaveMu sync.Mutex
+	// Each task ledger's save lock spans snapshot through rename and is
+	// acquired before completedMu.
+	completedTasksSaveMu sync.Mutex
+	failedTasksSaveMu    sync.Mutex
+	noPRStreaksSaveMu    sync.Mutex
+	noWorkVerdictsSaveMu sync.Mutex
 	// standbyDispatches records manual donated dispatches inside the rolling
 	// standby daily-cap window. The cap decrements at dispatch, not completion,
 	// so abandoned donated work still consumes a slot.
@@ -7347,7 +7353,8 @@ func (h *ContributeWSHub) DrainForShutdown() int {
 	}
 	// Set BEFORE the snapshot below takes h.mu: registration checks the flag
 	// under h.mu, so a relay registering concurrently either lands in the
-	// snapshot and is drained, or sees the flag and is refused.
+	// snapshot and is drained, or sees the flag and is refused. The flag also
+	// stops the outgoing hub from starting task ledger writes during teardown.
 	h.draining.Store(true)
 
 	var conns []*websocket.Conn
