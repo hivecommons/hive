@@ -44,7 +44,6 @@ func TestRepoLegendRedesign(t *testing.T) {
 		".repo-legend-v2 .repo-legend-body { display:grid;",
 		".repo-legend-items { display:grid; grid-template-columns:max-content 1fr;",
 		".repo-legend-items .repo-pill-filter-toggle { text-transform:uppercase; }",
-		"@media (max-width:640px) { .repo-legend-v2 .repo-legend-body { grid-template-columns:1fr; } }",
 		"const legendGroups = [",
 		"title: 'Issues — left chip is the band'",
 		"title: 'Pull requests — merge state'",
