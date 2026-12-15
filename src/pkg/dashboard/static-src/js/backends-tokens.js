@@ -341,6 +341,30 @@
             ${efforts.map(e => `<option value="${e}"${e === cur ? ' disabled' : ''}>${e}</option>`).join('')}
           </select>`;
     }
+    // spekEffortsFor returns the effort levels the agents' catalog offers
+    // for a Spektacular backend/model pair, using the same rule as
+    // reasoningEffortsForAgent. Settings pickers (hub executor, meeting
+    // attendee) use it beside their model dropdowns (hivecommons/hive#23861).
+    function spekEffortsFor(backend, model) {
+      return reasoningEffortsForAgent({ cli: backend, model: model || '' });
+    }
+    // spekEffortOptionsHtml renders the effort <option>s for a Spektacular
+    // picker: "" when the backend/model has no effort control, otherwise
+    // "default" first (labelled with the model's advertised default when
+    // the catalog has one), then every level, keeping a stored value the
+    // new model does not offer visible as "(current)" so it can be
+    // cleared rather than silently kept.
+    function spekEffortOptionsHtml(backend, model, current) {
+      const a = { cli: backend, model: model || '', reasoningEffort: current || '' };
+      const efforts = reasoningEffortsForAgent(a);
+      if (!efforts.length) return '';
+      const advertised = advertisedDefaultEffort(a);
+      const defaultLabel = advertised ? `default (model: ${esc(advertised)})` : 'default';
+      let opts = `<option value=""${current ? '' : ' selected'}>${defaultLabel}</option>`;
+      opts += efforts.map(e => `<option value="${e}"${e === current ? ' selected' : ''}>${e}</option>`).join('');
+      if (current && efforts.indexOf(current) < 0) opts += `<option value="${esc(current)}" selected>${esc(current)} (current)</option>`;
+      return opts;
+    }
     // Backends whose model list is a single fixed option, so there is nothing
     // for a user to choose and nothing meaningful to store per agent.
     const SINGLE_OPTION_BACKENDS = ['bob'];

@@ -130,6 +130,7 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 		SpektacularHubExecutor    *bool     `json:"spektacularHubExecutor"`
 		SpektacularHubBackend     *string   `json:"spektacularHubExecutorBackend"`
 		SpektacularHubModel       *string   `json:"spektacularHubExecutorModel"`
+		SpektacularHubEffort      *string   `json:"spektacularHubExecutorReasoningEffort"`
 		SpektacularHubTimeoutS    *int      `json:"spektacularHubExecutorTimeoutS"`
 		SpektacularHubMaxConc     *int      `json:"spektacularHubExecutorMaxConcurrent"`
 		SpektacularInterview      *string   `json:"spektacularInterview"`
@@ -268,6 +269,17 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 	if body.SpektacularHubMaxConc != nil && *body.SpektacularHubMaxConc <= 0 {
 		jsonError(w, "spektacular hub executor max concurrent must be positive", http.StatusBadRequest)
 		return
+	}
+	if body.SpektacularHubEffort != nil && strings.TrimSpace(*body.SpektacularHubEffort) != "" {
+		effBackend := strings.TrimSpace(*firstStringPtr(body.SpektacularHubBackend, &cfg.Runs.Spektacular.HubExecutor.Backend))
+		if effBackend == "" {
+			effBackend = defaultHubExecutorBackend(cfg)
+		}
+		effModel := strings.TrimSpace(*firstStringPtr(body.SpektacularHubModel, &cfg.Runs.Spektacular.HubExecutor.Model))
+		if err := s.validateSpekReasoningEffort(effBackend, effModel, strings.TrimSpace(*body.SpektacularHubEffort)); err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 	if body.MaxStageRetries != nil && *body.MaxStageRetries < 0 {
 		jsonError(w, "max stage retries must be zero (default) or positive", http.StatusBadRequest)
@@ -604,6 +616,9 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 	}
 	if body.SpektacularHubModel != nil {
 		cfg.Runs.Spektacular.HubExecutor.Model = strings.TrimSpace(*body.SpektacularHubModel)
+	}
+	if body.SpektacularHubEffort != nil {
+		cfg.Runs.Spektacular.HubExecutor.ReasoningEffort = strings.ToLower(strings.TrimSpace(*body.SpektacularHubEffort))
 	}
 	if body.SpektacularHubTimeoutS != nil {
 		cfg.Runs.Spektacular.HubExecutor.TimeoutSeconds = *body.SpektacularHubTimeoutS
@@ -987,6 +1002,7 @@ func featuresSectionResponse(cfg *config.Config) map[string]interface{} {
 	for k, v := range featuresEnrichmentResponse(cfg) {
 		out[k] = v
 	}
+	out["spektacularHubExecutorReasoningEffort"] = cfg.Runs.Spektacular.HubExecutor.NormalizedReasoningEffort()
 	return out
 }
 

@@ -41,6 +41,13 @@ const codexNoProjectDocConfig = "project_doc_max_bytes=0"
 // PR head: the launch must then keep the CLI from discovering agent
 // configuration (settings, hooks, MCP servers, instruction files) inside the
 // reviewed checkout (GHSA-5vwv-36q6-63ww).
+//
+// cfg.ReasoningEffort is honoured for every sandbox kick, not only for
+// HeadlessPromptCommandWithEffort callers (the Spektacular hub executor and
+// meetings launches): a sandbox kick whose agent configures an effort now
+// passes it exactly as a tmux launch does (#23861). Efforts the
+// backend/model does not accept are dropped by the per-backend helpers
+// below, never passed through to break the launch.
 func sandboxCLICommand(cfg configSnapshot, stream, untrustedCheckout bool) (string, error) {
 	if cfg.Backend == "cline" {
 		return "", fmt.Errorf("Cline requires scoped provider-file staging or Job Secret references through the canonical sandbox kick path; direct command overrides are unsupported")
@@ -70,6 +77,7 @@ func sandboxCLICommand(cfg configSnapshot, stream, untrustedCheckout bool) (stri
 			// so a stored bad id never reaches --model (#4262).
 			cmd += " --model " + shellQuote(CopilotLaunchModel(cfg.Model))
 		}
+		cmd += copilotEffortFlag(cfg.Model, cfg.ReasoningEffort)
 		// Same denylist the tmux launch path applies (#10054): this launch
 		// pre-approves every tool, so the GitHub MCP write denies must come
 		// with it — an unattended CLI must author through the App-gated gh
@@ -85,10 +93,30 @@ func sandboxCLICommand(cfg configSnapshot, stream, untrustedCheckout bool) (stri
 		if untrustedCheckout {
 			cmd += " -c " + codexNoProjectDocConfig
 		}
+		cmd += codexEffortFlag(cfg.ReasoningEffort)
+	case "agy":
+		cmd = binary
+		if cfg.Model != "" {
+			cmd += " --model " + shellQuote(cfg.Model)
+			if e := agyLaunchEffort(cfg.Model, cfg.ReasoningEffort); cfg.ReasoningEffort != "" && e != "" {
+				cmd += " --effort " + e
+			}
+		}
+	case "omp":
+		cmd = binary
+		if cfg.Model != "" {
+			cmd += " --model " + shellQuote(cfg.Model)
+		}
+		if cfg.ReasoningEffort != "" && ompThinkingLevels[cfg.ReasoningEffort] {
+			cmd += " --thinking " + shellQuote(cfg.ReasoningEffort)
+		}
 	default:
 		cmd = binary
 		if cfg.Model != "" {
 			cmd += " --model " + shellQuote(cfg.Model)
+		}
+		if backend == "claude" {
+			cmd += claudeEffortFlag(cfg.ReasoningEffort)
 		}
 		if backend == "claude" || IsInferenceBackend(backend) {
 			// The same denies backendLaunchCmd applies: permissions are
