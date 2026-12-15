@@ -1,0 +1,1 @@
+- Record per-PR issue-specification grade (`specified`, `partial`, `bare`), fix-commit authorship (`contributor`, `hive_fixer`, `maintainer`), harness name/version, reviewer model, hive version, and reviewer pause windows on runs, verdicts, and model rankings, excluding hive-fixer merges from first-pass credit and pause-delayed PRs from time-to-merge (#24046).

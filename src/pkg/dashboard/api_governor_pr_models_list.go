@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -30,11 +31,15 @@ type governorPRModelsWithPRsResponse struct {
 // the same privacy as most_reworked.
 type governorPRModelPRItem struct {
 	governorPRMostReworkedItem
-	Outcome   string `json:"outcome"`
-	Agent     string `json:"agent,omitempty"`
-	CreatedAt string `json:"created_at,omitempty"`
-	MergedAt  string `json:"merged_at,omitempty"`
-	FirstPass bool   `json:"first_pass"`
+	Outcome              string `json:"outcome"`
+	Agent                string `json:"agent,omitempty"`
+	CreatedAt            string `json:"created_at,omitempty"`
+	MergedAt             string `json:"merged_at,omitempty"`
+	FirstPass            bool   `json:"first_pass"`
+	IssueQuality         string `json:"issue_quality,omitempty"`
+	ReviewModel          string `json:"review_model,omitempty"`
+	ReviewerPauseDelayed bool   `json:"reviewer_pause_delayed,omitempty"`
+	HiveFixerEdited      bool   `json:"hive_fixer_edited,omitempty"`
 	// ConfigID, Configuration and Mode name the run configuration the PR is
 	// counted under (#21933): its producing run's, else what its trailer
 	// evidences, legacy/unknown when that is all it says.
@@ -98,11 +103,16 @@ func governorPRModelPRList(prs []ghpkg.PullRequest, window, model string, now ti
 				FixAttempts:         pr.Rework.FixAttempts,
 				FollowUpCommits:     pr.Rework.FollowUpCommits,
 				FixerModels:         append([]string(nil), pr.Rework.FixerModels...),
+				FixCommitAuthors:    append([]string(nil), pr.Rework.FixCommitAuthors...),
 				HumanChangeRequests: pr.Rework.HumanChangeRequests,
 			},
-			Outcome:   governorPRModelOutcome(pr),
-			Agent:     agent,
-			FirstPass: pr.Rework.FirstPass,
+			Outcome:              governorPRModelOutcome(pr),
+			Agent:                agent,
+			FirstPass:            reworkEffectiveFirstPass(pr.Rework),
+			IssueQuality:         pr.IssueQuality,
+			ReviewModel:          pr.ReviewModel,
+			ReviewerPauseDelayed: pr.Rework.ReviewerPauseDelayed,
+			HiveFixerEdited:      pr.Rework.HiveFixerCommits > 0 || slices.Contains(pr.Rework.FixCommitAuthors, ghpkg.FixCommitAuthorHiveFixer),
 		}
 		if !pr.CreatedAt.IsZero() {
 			item.CreatedAt = pr.CreatedAt.UTC().Format(time.RFC3339)

@@ -3,6 +3,7 @@ package adminmcp
 import (
 	"fmt"
 	"math"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -89,7 +90,7 @@ func ModelEffectivenessReadPath(tool string, args map[string]any) (string, error
 		if view == prModelsViewSummary {
 			return prModelsPath + "?window=" + window + "&view=" + prModelsViewSummary, nil
 		}
-		return prModelsPath + "?window=" + window, nil
+		return prModelsPath + "?window=" + window + modelEffectivenessFilterQuery(args), nil
 	case ToolContributorModelStatsRead:
 		days, err := contributorModelStatsDaysArg(args)
 		if err != nil {
@@ -105,7 +106,7 @@ func ModelEffectivenessReadPath(tool string, args map[string]any) (string, error
 		if err != nil {
 			return "", err
 		}
-		return effectiveModelsPath + "?window=" + window + "&filter=" + filter, nil
+		return effectiveModelsPath + "?window=" + window + "&filter=" + filter + modelEffectivenessFilterQuery(args), nil
 	}
 	return "", fmt.Errorf("%s is not a model effectiveness tool", tool)
 }
@@ -281,12 +282,40 @@ func ModelEffectivenessResult(tool string, data any, args map[string]any) (any, 
 	return out, nil
 }
 
+func modelEffectivenessFilterQuery(args map[string]any) string {
+	if len(args) == 0 {
+		return ""
+	}
+	var suffix strings.Builder
+	for _, key := range []string{"harness", "harness_version", "reviewer_model", "hive_version", "issue_quality", "sort"} {
+		s, ok := args[key].(string)
+		if !ok {
+			continue
+		}
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		suffix.WriteByte('&')
+		suffix.WriteString(key)
+		suffix.WriteByte('=')
+		suffix.WriteString(url.QueryEscape(s))
+	}
+	return suffix.String()
+}
+
 func prModelsReadSchema() map[string]any {
 	return map[string]any{
-		"window": map[string]any{"type": "string", "enum": prModelsWindows, "description": "PRs opened in the last 7 days (7d, the default), the last 30 days (30d), or ever (all)."},
-		"view":   map[string]any{"type": "string", "enum": prModelsViews, "description": "detailed (default): the full card payload. summary: the verdict summary the card shows by default, one row per model and setup with verdict (good, mixed, poor, not_enough_data), a one-line reason and at most five numbers; the same verdicts as the dashboard and Operations → Most effective models. limit and offset then page rows."},
-		"limit":  modelRowsLimitSchema("buckets"),
-		"offset": modelRowsOffsetSchema("buckets"),
+		"window":          map[string]any{"type": "string", "enum": prModelsWindows, "description": "PRs opened in the last 7 days (7d, the default), the last 30 days (30d), or ever (all)."},
+		"view":            map[string]any{"type": "string", "enum": prModelsViews, "description": "detailed (default): the full card payload. summary: the verdict summary the card shows by default, one row per model and setup with verdict (good, mixed, poor, not_enough_data), a one-line reason and at most five numbers; the same verdicts as the dashboard and Operations → Most effective models. limit and offset then page rows."},
+		"harness":         map[string]any{"type": "string", "description": "Optional harness name filter (e.g. claude, codex, omp, copilot)."},
+		"harness_version": map[string]any{"type": "string", "description": "Optional harness CLI version filter."},
+		"reviewer_model":  map[string]any{"type": "string", "description": "Optional reviewer model filter."},
+		"hive_version":    map[string]any{"type": "string", "description": "Optional hive version filter."},
+		"issue_quality":   map[string]any{"type": "string", "enum": []string{"specified", "partial", "bare"}, "description": "Optional issue-specification grade filter."},
+		"sort":            map[string]any{"type": "string", "enum": []string{"raw", "adjusted", "issue_quality_adjusted"}, "description": "Ranking order: raw (default), adjusted (difficulty-adjusted), or issue_quality_adjusted."},
+		"limit":           modelRowsLimitSchema("buckets"),
+		"offset":          modelRowsOffsetSchema("buckets"),
 	}
 }
 
@@ -300,10 +329,16 @@ func contributorModelStatsReadSchema() map[string]any {
 
 func effectiveModelsReadSchema() map[string]any {
 	return map[string]any{
-		"window": map[string]any{"type": "string", "enum": prModelsWindows, "description": "PRs opened in the last 7 days (7d, the default), the last 30 days (30d), or ever (all)."},
-		"filter": map[string]any{"type": "string", "enum": effectiveModelsFilters, "description": "all (default): every attributed PR, with contributor run stats; hive: PRs the hive's own agents opened, no run stats; contributor: PRs a verified contributor run produced, with those runs. The Operations panel's All work / Hive agents / Contributor relays chips."},
-		"limit":  modelRowsLimitSchema("insufficient"),
-		"offset": modelRowsOffsetSchema("insufficient"),
+		"window":          map[string]any{"type": "string", "enum": prModelsWindows, "description": "PRs opened in the last 7 days (7d, the default), the last 30 days (30d), or ever (all)."},
+		"filter":          map[string]any{"type": "string", "enum": effectiveModelsFilters, "description": "all (default): every attributed PR, with contributor run stats; hive: PRs the hive's own agents opened, no run stats; contributor: PRs a verified contributor run produced, with those runs. The Operations panel's All work / Hive agents / Contributor relays chips."},
+		"harness":         map[string]any{"type": "string", "description": "Optional harness name filter (e.g. claude, codex, omp, copilot)."},
+		"harness_version": map[string]any{"type": "string", "description": "Optional harness CLI version filter."},
+		"reviewer_model":  map[string]any{"type": "string", "description": "Optional reviewer model filter."},
+		"hive_version":    map[string]any{"type": "string", "description": "Optional hive version filter."},
+		"issue_quality":   map[string]any{"type": "string", "enum": []string{"specified", "partial", "bare"}, "description": "Optional issue-specification grade filter."},
+		"sort":            map[string]any{"type": "string", "enum": []string{"raw", "adjusted", "issue_quality_adjusted"}, "description": "Ranking order: raw (default), adjusted (difficulty-adjusted), or issue_quality_adjusted."},
+		"limit":           modelRowsLimitSchema("insufficient"),
+		"offset":          modelRowsOffsetSchema("insufficient"),
 	}
 }
 

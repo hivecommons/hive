@@ -75,6 +75,9 @@ type governorPRModelsResponse struct {
 	// SplitRows is the model x effort x run configuration view (#22318),
 	// present only when ?group_by=model_effort_config.
 	SplitRows *governorPRModelSplitRows `json:"split_rows,omitempty"`
+	// Applied dimension filters and segmentation breakdowns (#24046).
+	effectiveModelsQueryFilter
+	Segments *effectiveModelsSegments `json:"segments,omitempty"`
 }
 
 // governorPRModelSplitRows is the split view of the PRs-by-model
@@ -278,7 +281,8 @@ type governorPRModelRework struct {
 	MedianTimeToMergeMin int       `json:"median_time_to_merge_minutes"`
 	// TimeToMergeSamples is how many merged PRs had a time to merge, the
 	// sample behind MedianTimeToMergeMin (#22347).
-	TimeToMergeSamples int `json:"time_to_merge_samples"`
+	TimeToMergeSamples      int `json:"time_to_merge_samples"`
+	ReviewerPauseDelayedPRs int `json:"reviewer_pause_delayed_prs,omitempty"`
 }
 
 type governorPRModelEffectiveness struct {
@@ -315,18 +319,25 @@ type governorPRModelEffectiveness struct {
 
 	// Evidence breadth, difficulty, adjusted score and tier: the same values
 	// as the contributeEffectiveModelRow fields of the same names (#22314).
-	DistinctContributors   int                     `json:"distinct_contributors,omitempty"`
-	DistinctRepos          int                     `json:"distinct_repos,omitempty"`
-	DistinctConfigurations int                     `json:"distinct_configurations,omitempty"`
-	TopContributorShare    float64                 `json:"top_contributor_share,omitempty"`
-	TopConfigurationShare  float64                 `json:"top_configuration_share,omitempty"`
-	Concentrated           bool                    `json:"concentrated,omitempty"`
-	DifficultyMix          *effectiveDifficultyMix `json:"difficulty_mix,omitempty"`
-	AdjustedScore          float64                 `json:"adjusted_score,omitempty"`
-	DifficultyFactor       float64                 `json:"difficulty_factor,omitempty"`
-	AdjustedFallback       bool                    `json:"adjusted_fallback,omitempty"`
-	Tier                   int                     `json:"tier,omitempty"`
-	ScoreInterval          []float64               `json:"score_interval,omitempty"`
+	DistinctContributors         int                       `json:"distinct_contributors,omitempty"`
+	DistinctRepos                int                       `json:"distinct_repos,omitempty"`
+	DistinctConfigurations       int                       `json:"distinct_configurations,omitempty"`
+	TopContributorShare          float64                   `json:"top_contributor_share,omitempty"`
+	TopConfigurationShare        float64                   `json:"top_configuration_share,omitempty"`
+	Concentrated                 bool                      `json:"concentrated,omitempty"`
+	DifficultyMix                *effectiveDifficultyMix   `json:"difficulty_mix,omitempty"`
+	AdjustedScore                float64                   `json:"adjusted_score,omitempty"`
+	DifficultyFactor             float64                   `json:"difficulty_factor,omitempty"`
+	AdjustedFallback             bool                      `json:"adjusted_fallback,omitempty"`
+	IssueQualityMix              *effectiveIssueQualityMix `json:"issue_quality_mix,omitempty"`
+	IssueQualityAdjustedScore    float64                   `json:"issue_quality_adjusted_score,omitempty"`
+	IssueQualityFactor           float64                   `json:"issue_quality_factor,omitempty"`
+	IssueQualityAdjustedFallback bool                      `json:"issue_quality_adjusted_fallback,omitempty"`
+	HarnessVersions              []string                  `json:"harness_versions,omitempty"`
+	ReviewerModels               []string                  `json:"reviewer_models,omitempty"`
+	HiveVersions                 []string                  `json:"hive_versions,omitempty"`
+	Tier                         int                       `json:"tier,omitempty"`
+	ScoreInterval                []float64                 `json:"score_interval,omitempty"`
 	// Quality and timing columns, the same values as the effective-models
 	// row (#22347).
 	effectiveModelQualityColumns
@@ -350,6 +361,7 @@ type governorPRMostReworkedItem struct {
 	FixAttempts         int      `json:"fix_attempts"`
 	FollowUpCommits     int      `json:"follow_up_commits"`
 	FixerModels         []string `json:"fixer_models,omitempty"`
+	FixCommitAuthors    []string `json:"fix_commit_authors,omitempty"`
 	HumanChangeRequests int      `json:"human_change_requests,omitempty"`
 }
 
@@ -404,7 +416,12 @@ func (s *Server) buildGovernorPRModels(q url.Values) (governorPRModelsResponse, 
 	// runs and never rank a row on runs older than its PR history.
 	runs = clampRunsToPRHistory(runs, &cov, now)
 	attributed, runs = s.modelStatsEfforts(attributed, runs)
+	artifact, pauses := s.loadEffectiveModelsEnrichmentInputs()
+	attributed = enrichEffectiveModelPRs(attributed, runs, artifact, pauses, now)
+	qf := parseEffectiveModelsQueryFilter(q)
+	attributed, runs = filterEffectiveModelPRsAndRuns(attributed, runs, qf)
 	resp := aggregateGovernorPRModels(attributed, window, now)
+	resp.effectiveModelsQueryFilter = qf
 	resp.Coverage = cov
 	applyGovernorPRModelCloseReasons(&resp, attributed, governorPRModelsSupersededKeys(attributed, actionable.PRs.Items), now)
 	resp.FixerQueue = s.governorFixerQueue()
@@ -412,6 +429,7 @@ func (s *Server) buildGovernorPRModels(q url.Values) (governorPRModelsResponse, 
 	effective, sample := rankEffectiveModels(resp, attributed, runs, effectiveModelsFilterAll, sample, attribution, opts)
 	order := normalizeEffectiveModelsSort(q.Get("sort"))
 	applyEffectiveModelsEvidence(&effective, collectEffectiveModelEvidence(attributed, runs, window, effectiveModelsFilterAll, now), order)
+	resp.Segments = buildEffectiveModelsSegments(attributed, runs, window, effectiveModelsFilterAll, now)
 	resp.Sort, resp.ConcentrationThreshold = effective.Sort, effective.ConcentrationThreshold
 	applyGovernorPRModelEffectiveness(&resp, effective, sample.MinMergedPRs)
 	resp.effectiveModelsSampleReport = effective.effectiveModelsSampleReport
@@ -552,6 +570,7 @@ func aggregateGovernorPRModels(prs []ghpkg.PullRequest, window string, now time.
 				FixAttempts:         pr.Rework.FixAttempts,
 				FollowUpCommits:     pr.Rework.FollowUpCommits,
 				FixerModels:         append([]string(nil), pr.Rework.FixerModels...),
+				FixCommitAuthors:    append([]string(nil), pr.Rework.FixCommitAuthors...),
 				HumanChangeRequests: pr.Rework.HumanChangeRequests,
 			})
 		}
@@ -747,6 +766,13 @@ func governorPRModelEffectivenessFor(row contributeEffectiveModelRow) governorPR
 		AdjustedScore:                row.AdjustedScore,
 		DifficultyFactor:             row.DifficultyFactor,
 		AdjustedFallback:             row.AdjustedFallback,
+		IssueQualityMix:              row.IssueQualityMix,
+		IssueQualityAdjustedScore:    row.IssueQualityAdjustedScore,
+		IssueQualityFactor:           row.IssueQualityFactor,
+		IssueQualityAdjustedFallback: row.IssueQualityAdjustedFallback,
+		HarnessVersions:              row.HarnessVersions,
+		ReviewerModels:               row.ReviewerModels,
+		HiveVersions:                 row.HiveVersions,
 		Tier:                         row.Tier,
 		ScoreInterval:                row.ScoreInterval,
 		effectiveModelQualityColumns: row.effectiveModelQualityColumns,
@@ -757,20 +783,21 @@ func governorPRModelEffectivenessFor(row contributeEffectiveModelRow) governorPR
 }
 
 type reworkAccumulator struct {
-	sample             int
-	firstPass          int
-	reviewRounds       int
-	worstReviewRounds  int
-	fixAttempts        int
-	worstFixAttempts   int
-	followUpCommits    int
-	humanChanges       int
-	timeToMergeMinutes []int
+	sample               int
+	firstPass            int
+	reviewRounds         int
+	worstReviewRounds    int
+	fixAttempts          int
+	worstFixAttempts     int
+	followUpCommits      int
+	humanChanges         int
+	timeToMergeMinutes   []int
+	reviewerPauseDelayed int
 }
 
 func (a *reworkAccumulator) add(r ghpkg.PRReworkStats) {
 	a.sample++
-	if r.FirstPass {
+	if reworkEffectiveFirstPass(r) {
 		a.firstPass++
 	}
 	a.reviewRounds += r.ReviewRounds
@@ -783,21 +810,24 @@ func (a *reworkAccumulator) add(r ghpkg.PRReworkStats) {
 	}
 	a.followUpCommits += r.FollowUpCommits
 	a.humanChanges += r.HumanChangeRequests
-	if r.TimeToMergeMinutes > 0 {
+	if r.ReviewerPauseDelayed {
+		a.reviewerPauseDelayed++
+	} else if r.TimeToMergeMinutes > 0 {
 		a.timeToMergeMinutes = append(a.timeToMergeMinutes, r.TimeToMergeMinutes)
 	}
 }
 
 func (a reworkAccumulator) finish() governorPRModelRework {
 	out := governorPRModelRework{
-		FirstPassMergeRateCI: wilsonCI(a.firstPass, a.sample),
-		SamplePRs:            a.sample,
-		FirstPassMerged:      a.firstPass,
-		WorstReviewRounds:    a.worstReviewRounds,
-		WorstFixAttempts:     a.worstFixAttempts,
-		HumanChangeRequests:  a.humanChanges,
-		MedianTimeToMergeMin: medianInt(a.timeToMergeMinutes),
-		TimeToMergeSamples:   len(a.timeToMergeMinutes),
+		FirstPassMergeRateCI:    wilsonCI(a.firstPass, a.sample),
+		SamplePRs:               a.sample,
+		FirstPassMerged:         a.firstPass,
+		WorstReviewRounds:       a.worstReviewRounds,
+		WorstFixAttempts:        a.worstFixAttempts,
+		HumanChangeRequests:     a.humanChanges,
+		MedianTimeToMergeMin:    medianInt(a.timeToMergeMinutes),
+		TimeToMergeSamples:      len(a.timeToMergeMinutes),
+		ReviewerPauseDelayedPRs: a.reviewerPauseDelayed,
 	}
 	if a.sample > 0 {
 		out.FirstPassMergeRate = float64(a.firstPass) / float64(a.sample)

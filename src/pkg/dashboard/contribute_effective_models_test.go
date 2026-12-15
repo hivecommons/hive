@@ -491,6 +491,7 @@ func TestContributeOperationsEffectiveModelsRendersAttributionValues(t *testing.
 		"function effectiveSetupPct(x){",
 		"function effectiveBreadthCell(x){",
 		"function effectiveDifficultyCell(x){",
+		"function effectiveIssueQualityCell(x){",
 		"function effectiveScoreCell(x){",
 		"function effectiveCoverageText(c){",
 		"function effectiveFixed(v){",

@@ -819,6 +819,17 @@ func ParseAttributionTrailer(body string) (InvocationMeta, bool) {
 			// model names: keep the raw field value.
 			_, raw, _ := strings.Cut(field, "=")
 			meta.HiveVersion = strings.TrimSpace(raw)
+		case "session", "requested_by", "standby_lane", "standby_tier":
+			// Known non-tool metadata keys; leave Tool/ToolVersion untouched.
+		default:
+			// Harness / tool version pair rendered as "<tool>=<version>"
+			// (e.g. "claude=2.1.337", "codex=0.5.2", "tool=2.1.0").
+			_, raw, _ := strings.Cut(field, "=")
+			raw = strings.TrimSpace(raw)
+			if toolVersionPattern.MatchString(raw) {
+				meta.Tool = strings.ToLower(strings.TrimSpace(key))
+				meta.ToolVersion = raw
+			}
 		}
 	}
 	meta.Agent = NormalizeAttributionValue(meta.Agent)

@@ -1421,6 +1421,22 @@ type PullRequest struct {
 	HiveOrchestratorPlannerEffort  string `json:"hive_orchestrator_planner_effort,omitempty"`
 	HiveOrchestratorExecutor       string `json:"hive_orchestrator_executor,omitempty"`
 	HiveOrchestratorExecutorEffort string `json:"hive_orchestrator_executor_effort,omitempty"`
+	// HiveTool, HiveToolVersion, HiveVersion are the harness name/version
+	// and hive version recorded in the attribution trailer (#24046).
+	HiveTool        string `json:"hive_tool,omitempty"`
+	HiveToolVersion string `json:"hive_tool_version,omitempty"`
+	HiveVersion     string `json:"hive_version,omitempty"`
+	// IssueQuality is the coarse specification grade ("specified", "partial",
+	// "bare") of the issue this PR addresses, recorded at claim/enumeration
+	// time (#24046).
+	IssueQuality string `json:"issue_quality,omitempty"`
+	// ReviewModel, ReviewHarnessName, ReviewHarnessVersion, ReviewHiveVersion
+	// record the reviewer model, harness and hive version from the PR's
+	// review verdict (#24046).
+	ReviewModel          string `json:"review_model,omitempty"`
+	ReviewHarnessName    string `json:"review_harness_name,omitempty"`
+	ReviewHarnessVersion string `json:"review_harness_version,omitempty"`
+	ReviewHiveVersion    string `json:"review_hive_version,omitempty"`
 	// HiveRun and HivePlan are the `Hive-Run:` / `Hive-Plan:` trailer values
 	// (ParseRunTrailers, hivecommons/hive#8310), read from the same list
 	// payload as the attribution trailer so the plan_match review perspective
@@ -1702,6 +1718,15 @@ type PRLinkedIssue struct {
 	// else one of the PRLinkVia* values (pr_reference_links.go).
 	Via string `json:"via,omitempty"`
 }
+
+// FixCommitAuthor* classify who pushed fix commits after the first review
+// (#24046): the contributor, the hive's fixer agent, or a maintainer.
+const (
+	FixCommitAuthorContributor = "contributor"
+	FixCommitAuthorHiveFixer   = "hive_fixer"
+	FixCommitAuthorMaintainer  = "maintainer"
+)
+
 type PRReworkStats struct {
 	ReviewRounds        int       `json:"review_rounds,omitempty"`
 	FixAttempts         int       `json:"fix_attempts,omitempty"`
@@ -1712,6 +1737,18 @@ type PRReworkStats struct {
 	FirstPass           bool      `json:"first_pass,omitempty"`
 	FixerModels         []string  `json:"fixer_models,omitempty"`
 	FixerBackends       []string  `json:"fixer_backends,omitempty"`
+	// FixCommitAuthors lists the distinct author classes ("contributor",
+	// "hive_fixer", "maintainer") that pushed fix commits after the first
+	// review (#24046).
+	FixCommitAuthors []string `json:"fix_commit_authors,omitempty"`
+	// HiveFixerCommits counts commits pushed by the hive's fixer agent
+	// (e.g. scanner with an attribution trailer or fix-attempt marker), and
+	// HiveFixerCommitsKnown records whether commit authorship could be read.
+	HiveFixerCommits      int  `json:"hive_fixer_commits,omitempty"`
+	HiveFixerCommitsKnown bool `json:"hive_fixer_commits_known,omitempty"`
+	// ReviewerPauseDelayed is true when the PR's review was delayed by a
+	// reviewer pause; time-to-merge drops marked PRs (#24046).
+	ReviewerPauseDelayed bool `json:"reviewer_pause_delayed,omitempty"`
 	// FirstPushCIPassed is the CI verdict on the PR's first head commit:
 	// true when every gating check passed, false when one failed, nil when
 	// unknown (no checks, still pending, cancelled, or not measured)
@@ -2477,13 +2514,18 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 	}
 	openByNumber := make(map[int]*gh.Issue, len(allIssues))
 	openNumbers := make(map[int]struct{}, len(allIssues))
+	openQualities := make(map[int]string, len(allIssues))
 	for _, issue := range allIssues {
 		if !issue.IsPullRequest() {
-			openByNumber[issue.GetNumber()] = issue
-			openNumbers[issue.GetNumber()] = struct{}{}
+			num := issue.GetNumber()
+			openByNumber[num] = issue
+			openNumbers[num] = struct{}{}
+			openQualities[num] = GradeIssueSpecification(issue.GetBody())
 		}
 	}
-	c.openSnapshots.store(fullRepoName(owner, repoName), openNumbers)
+	repoFull := fullRepoName(owner, repoName)
+	c.openSnapshots.store(repoFull, openNumbers)
+	c.openSnapshots.storeIssueQualities(repoFull, openQualities)
 
 	holdSources := c.newHoldSourceDetector(HoldKindIssue, owner, repoName, passStart)
 	defer holdSources.flush()
@@ -3153,6 +3195,25 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 	}
 
 	attributed = append(attributed, collectAttributedPRsFromList(repo, allPRs)...)
+	repoFull := fullRepoName(owner, repoName)
+	for i := range attributed {
+		if attributed[i].IssueQuality != "" {
+			continue
+		}
+		for _, ref := range attributed[i].ReferencedIssues {
+			refRepo := ref.Repo
+			if refRepo == "" {
+				refRepo = repoFull
+			} else if !strings.Contains(refRepo, "/") {
+				refOwner, refName := c.splitRepo(refRepo)
+				refRepo = fullRepoName(refOwner, refName)
+			}
+			if q := c.openSnapshots.issueQuality(refRepo, ref.Number); q != "" {
+				attributed[i].IssueQuality = q
+				break
+			}
+		}
+	}
 	closed, err := c.fetchAttributedClosedPRsForEnumeration(ctx, owner, repoName, repo)
 	if err != nil {
 		c.warnAttributedClosedPRScan(repo, owner, repoName, err)
@@ -3356,6 +3417,15 @@ func pullRequestAttributionRecord(repo string, pr *gh.PullRequest, meta Invocati
 		HiveOrchestratorPlannerEffort:  meta.OrchestratorPlannerEffort,
 		HiveOrchestratorExecutor:       meta.OrchestratorExecutorModel,
 		HiveOrchestratorExecutorEffort: meta.OrchestratorExecutorEffort,
+		HiveTool: func() string {
+			if meta.Tool != "" {
+				return meta.Tool
+			}
+			return meta.Backend
+		}(),
+		HiveToolVersion:  meta.ToolVersion,
+		HiveVersion:      meta.HiveVersion,
+		ReferencedIssues: PRReferencedIssues(pr.GetTitle(), pr.GetBody(), repo, pr.GetNumber()),
 		// Supersedes lets the PRs-by-model card count a closed PR that
 		// another PR replaced as superseded (#18719), and Reverts feeds its
 		// 14-day revert rate (hivecommons/hive#22348); the body is already
