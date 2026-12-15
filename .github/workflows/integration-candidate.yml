@@ -1120,11 +1120,15 @@ jobs:
       if: steps.select.outputs.run == 'true'
       with:
         persist-credentials: false
-    - name: Warm shared Go tool cache (serialize the cold-cache population)
+    - name: Detect baked Go/Node toolchain
+      id: baked
       if: steps.select.outputs.run == 'true'
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-baked-toolchain.sh"
+    - name: Warm shared Go tool cache (serialize the cold-cache population)
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       with:
         cache: false
         go-version-file: src/go.mod
@@ -1138,6 +1142,11 @@ jobs:
       if: steps.select.outputs.run == 'true'
       run: |
         echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+        # Hot-CI phase 1: use the gotestsum baked into the runner image.
+        if command -v gotestsum >/dev/null 2>&1 && gotestsum --version 2>&1 | grep -q '1\.13\.0'; then
+          echo "using baked $(gotestsum --version)"
+          exit 0
+        fi
         # Bounded retries (#23062): a transient sum.golang.org or
         # proxy.golang.org stream reset must not fail the shard before its
         # tests start. Same policy as .github/actions/go-mod-download-retry:
@@ -1165,7 +1174,7 @@ jobs:
         restore-keys: |
           hive-go-build-${{ runner.os }}-${{ runner.arch }}-
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.node != 'true'
       with:
         node-version: '22'
     - name: Guard shared node tool cache (repair a half-written entry)
@@ -1322,11 +1331,15 @@ jobs:
       if: steps.select.outputs.run == 'true'
       with:
         persist-credentials: false
-    - name: Warm shared Go tool cache (serialize the cold-cache population)
+    - name: Detect baked Go/Node toolchain
+      id: baked
       if: steps.select.outputs.run == 'true'
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-baked-toolchain.sh"
+    - name: Warm shared Go tool cache (serialize the cold-cache population)
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       with:
         cache: false
         go-version-file: src/go.mod
@@ -1340,6 +1353,11 @@ jobs:
       if: steps.select.outputs.run == 'true'
       run: |
         echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+        # Hot-CI phase 1: use the gotestsum baked into the runner image.
+        if command -v gotestsum >/dev/null 2>&1 && gotestsum --version 2>&1 | grep -q '1\.13\.0'; then
+          echo "using baked $(gotestsum --version)"
+          exit 0
+        fi
         # Bounded retries (#23062): a transient sum.golang.org or
         # proxy.golang.org stream reset must not fail the shard before its
         # tests start. Same policy as .github/actions/go-mod-download-retry:
@@ -1367,7 +1385,7 @@ jobs:
         restore-keys: |
           hive-go-build-${{ runner.os }}-${{ runner.arch }}-
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.node != 'true'
       with:
         node-version: '22'
     - name: Guard shared node tool cache (repair a half-written entry)
@@ -1495,16 +1513,20 @@ jobs:
       if: steps.select.outputs.run == 'true'
       with:
         persist-credentials: false
-    - name: Warm shared Go tool cache (serialize the cold-cache population)
+    - name: Detect baked Go/Node toolchain
+      id: baked
       if: steps.select.outputs.run == 'true'
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-baked-toolchain.sh"
+    - name: Warm shared Go tool cache (serialize the cold-cache population)
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       with:
         cache: false
         go-version-file: src/go.mod
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.node != 'true'
       with:
         node-version: '22'
     - name: Guard shared node tool cache (repair a half-written entry)
@@ -1531,6 +1553,11 @@ jobs:
       if: steps.select.outputs.run == 'true'
       run: |
         echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+        # Hot-CI phase 1: use the gotestsum baked into the runner image.
+        if command -v gotestsum >/dev/null 2>&1 && gotestsum --version 2>&1 | grep -q '1\.13\.0'; then
+          echo "using baked $(gotestsum --version)"
+          exit 0
+        fi
         # Bounded retries (#23062): a transient sum.golang.org or
         # proxy.golang.org stream reset must not fail the shard before its
         # tests start. Same policy as .github/actions/go-mod-download-retry:
@@ -1771,16 +1798,20 @@ jobs:
       if: steps.select.outputs.run == 'true'
       with:
         persist-credentials: false
-    - name: Warm shared Go tool cache (serialize the cold-cache population)
+    - name: Detect baked Go/Node toolchain
+      id: baked
       if: steps.select.outputs.run == 'true'
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-baked-toolchain.sh"
+    - name: Warm shared Go tool cache (serialize the cold-cache population)
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       with:
         cache: false
         go-version-file: src/go.mod
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.node != 'true'
       with:
         node-version: '22'
     - name: Guard shared node tool cache (repair a half-written entry)
@@ -1807,6 +1838,11 @@ jobs:
       if: steps.select.outputs.run == 'true'
       run: |
         echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+        # Hot-CI phase 1: use the gotestsum baked into the runner image.
+        if command -v gotestsum >/dev/null 2>&1 && gotestsum --version 2>&1 | grep -q '1\.13\.0'; then
+          echo "using baked $(gotestsum --version)"
+          exit 0
+        fi
         # Bounded retries (#23062): a transient sum.golang.org or
         # proxy.golang.org stream reset must not fail the shard before its
         # tests start. Same policy as .github/actions/go-mod-download-retry:
@@ -1939,16 +1975,20 @@ jobs:
       if: steps.select.outputs.run == 'true'
       with:
         persist-credentials: false
-    - name: Warm shared Go tool cache (serialize the cold-cache population)
+    - name: Detect baked Go/Node toolchain
+      id: baked
       if: steps.select.outputs.run == 'true'
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-baked-toolchain.sh"
+    - name: Warm shared Go tool cache (serialize the cold-cache population)
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       with:
         cache: false
         go-version-file: src/go.mod
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.node != 'true'
       with:
         node-version: '22'
     - name: Guard shared node tool cache (repair a half-written entry)
@@ -1975,6 +2015,11 @@ jobs:
       if: steps.select.outputs.run == 'true'
       run: |
         echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+        # Hot-CI phase 1: use the gotestsum baked into the runner image.
+        if command -v gotestsum >/dev/null 2>&1 && gotestsum --version 2>&1 | grep -q '1\.13\.0'; then
+          echo "using baked $(gotestsum --version)"
+          exit 0
+        fi
         # Bounded retries (#23062): a transient sum.golang.org or
         # proxy.golang.org stream reset must not fail the shard before its
         # tests start. Same policy as .github/actions/go-mod-download-retry:

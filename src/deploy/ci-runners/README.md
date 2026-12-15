@@ -353,6 +353,27 @@ rate measures the pool, not the final verdict. Runner pods are ephemeral and
 the Actions API does not expose the Kubernetes node, so the breakdown groups
 pods by scale set; map a pod to its node with `kubectl` while it is alive.
 
+## Hot CI phase 1: Go, Node 22 and gotestsum baked into the image (#24160)
+
+The image now also carries Go (pinned to `src/go.mod`), Node 22 and gotestsum
+v1.13.0, each verified by SHA-256 at build time. `v2-tests.yml` shard jobs run
+`.github/scripts/ci-baked-toolchain.sh`, which reports whether the baked Go
+equals the `src/go.mod` version and whether Node is major 22. When it does,
+the Go tool-cache guard, `setup-go` and `setup-node` are skipped, and the
+gotestsum step uses the baked binary when it is v1.13.0. On any older image,
+on hosted runners, or after a `go.mod` bump past the baked Go, the original
+steps run unchanged. Nothing rolls automatically.
+
+Rebuild: dispatch `ci-runner-image.yml` with a new `tag_suffix`
+(default `toolchain-bake-1`; tags are immutable). Keep `GO_VERSION` in the
+Dockerfile equal to `src/go.mod` when rebuilding.
+
+Canary on a separate scale set (production pool untouched), then measure with
+`ci-runner-canary.yml` (`HIVE_CANARY_BAKED_LABELS='["hive-runners-lke-canary"]'`).
+Rollout to the production scale set is `helm upgrade` of the values with the
+new image tag; rollback is the same command with the previous tag
+(`...-toolchain-1`).
+
 ## Hot CI phase 2: same-repo PR jobs from hosted runners to the pool (#24160)
 
 Measured on 2026-12-15: GitHub-hosted `ubuntu-latest` carried 58% of jobs with
