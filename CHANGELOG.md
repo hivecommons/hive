@@ -11,6 +11,28 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.213.0)
+
+### Added
+
+- The contributor relay now keeps the contributor's fork in sync before every task and checks its token's `workflow` scope at start ([#23930](https://github.com/hivecommons/hive/issues/23930)). For a GitHub issue the contributor cannot push upstream, the relay fast-forwards the fork's copy of the task's base branch through GitHub's sync API before the agent starts. When GitHub refuses the sync because the token lacks the `workflow` scope, the task ends at once as an environment failure, so the hub books the push hold and re-offers the issue instead of spending an agent run on a branch that cannot be pushed. At start the relay warns about a token without the scope, with the fix (`gh auth refresh -h github.com -s workflow`), and reports `can_update_workflows` to the hub, which shows it on the Operations `declares:` line and the Contributors card. `just contribute-setup` now asks for the scope.
+
+### Changed
+
+- CI: a workflow contract test now fails any lane job that runs `python3 -m pip install` on a self-hosted runner without the pinned `actions/setup-python` step (or the get-pip bootstrap the integration workflows carry), so the pip-less runner image that stalled v7 sync from #23843 cannot silently break another lane ([#23907](https://github.com/hivecommons/hive/pull/23907)).
+- The dashboard theme control is now one segmented group of two independently focusable buttons: the sun/moon glyph toggles light and dark on a single click and never opens a menu, while the adjacent chevron opens the theme and view menu. Inside the menu, the two "Light" and "Dark" rows became one on/off switch that names the current mode, toggles by click or Space, and stays open as it flips; the Skins row now names the current skin ("Skins — Basic View", or "Skins: follow" for the hive default) from the same `/api/skins` selection the picker uses and updates as soon as a skin changes ([#23973](https://github.com/hivecommons/hive/issues/23973)).
+
+### Fixed
+
+- Knuckle Overview now shows Claude subscription usage when a usage window's reset time or scope has an unexpected shape, instead of reporting no reading. A window whose kind or percent is unreadable still reports the reading as unknown, since it may be the binding limit.
+- dashboard: an explicit nav click opens a section the skin or layer hides (#23996)
+- Contributor registration now rejects GitHub App, bot, and synthetic test/probe logins, so an identity such as `kubestellar-bot-zz1` can no longer register as a newcomer; profiles that predate the guard are moved into `contributors/quarantine/` at boot instead of being counted or shown in the Contributors widget.
+- Skins no longer leave a light page background behind the sidebar and the content cards when dark mode is selected. The compiled skin CSS now paints the page canvas from the skin's own dark surface token, and a light-only skin falls back to its derived dark palette instead of painting the literal light background its custom CSS carries; the pre-paint copy of a previously selected skin no longer survives a skin switch and overrides the new look.
+
+### Security
+
+- Security: issue, pull-request and comment bodies fetched through the GitHub proxy now taint the consuming agent session instead of reaching it unobserved (GHSA-p6f6-3vf2-p93w follow-up). The proxy relays the body unchanged and hands a bounded prefix of the read response to the existing observe-only `crux/sessiontaint` observer, which runs the same shape rules ioscan already applies to reviewer input: a body carrying a critical injection shape records `unknown`, and one carrying a credential-shaped value records `secret`, both with source `proxy-read`. Nothing blocks, delays or alters a response, and the store keeps no content. This is gated by `session_taint.enabled`; with it off every response is byte-for-byte what it was. Covered classes: `GET /repos/{o}/{r}/issues/{n}`, issue comments, `pulls/{n}`, pull comments and pull reviews (plain and gzip bodies). Not yet covered, tracked as follow-ups: other encodings, GraphQL response bodies, the code-search and contents APIs, and relay/sandbox reads outside the proxy.
+
 ## 2026-12-15 (v6.212.0)
 
 ### Added
