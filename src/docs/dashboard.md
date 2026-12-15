@@ -201,9 +201,14 @@ unchanged.
 
 The widget is skin-aware: it reads `GET /api/widget/skin` (authenticated by
 the widget token in the `X-Hive-Widget-Token` header, like the iPhone
-widget's summary) for the resolved palette, fonts and radius of the hive's
-current skin — dark and light variants, following the macOS appearance —
-and re-reads it at most every 10 minutes, only re-rendering when the skin
+widget's summary) for the resolved palette, fonts and radius of the look the
+owner's selection names — person (`dashboard.skins.by_user`, where the theme
+menu's quick picker writes), then device (`by_device.desktop`), then the hive
+selection, then the hive default — as dark and light variants, following the
+macOS appearance. It caches the palette and re-reads it when the digest its
+data poll reports in `X-Hive-Skin-Digest` changes, so a new skin pick lands on
+the next poll; `SKIN_REFRESH_S` (60 s) bounds the staleness for a pinned skin
+or a hive that sends no header, and the widget only re-renders when the skin
 digest changes. Offline or unauthenticated, the widget keeps its built-in
 plain palette. The raw `GET /api/widget` JSON payload (agent names and
 running/paused/busy/next-kick state, governor mode, ACMM level, actionable
@@ -1856,10 +1861,12 @@ Beyond the combined `hive-status.widget.jsx`, the repository ships five focused
 widgets under `dashboard/ubersicht/` — one panel each, phone-widget sized, so an
 operator can place only the readout they want on a desktop. Each is skin-aware
 in the same way as the combined widget: it reads `GET /api/widget/skin` with
-the read-only widget token in the `X-Hive-Widget-Token` header, re-reads it at
-most every 10 minutes, re-renders only when the skin digest changes, and keeps
-its built-in plain palette when the skin or the data is absent. Every widget
-polls on a bounded, named interval and carries no hive-specific strings.
+the read-only widget token in the `X-Hive-Widget-Token` header, follows the
+same selection order, re-reads the palette when the `X-Hive-Skin-Digest` its
+data poll reports changes (60 s `SKIN_REFRESH_S` as the staleness bound),
+re-renders only when the skin digest changes, and keeps its built-in plain
+palette when the skin or the data is absent. Every widget polls on a bounded,
+named interval and carries no hive-specific strings.
 
 | Widget | File | Reads | Shows |
 | --- | --- | --- | --- |
