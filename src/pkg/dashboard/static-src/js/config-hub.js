@@ -15,6 +15,12 @@
       const allowModels = (hub.contribute_allow_models || []);
       const frameAncestors = (hub.snapshot_frame_ancestors || []);
       const rejectUnknownModels = hub.contribute_reject_unknown_models || false;
+      // #24110: readable names shown to contributors, the request link, and
+      // where the names and patterns have drifted apart (server-computed).
+      const acceptedModelNamesText = (hub.contribute_accepted_model_names || []).join('\n');
+      const modelRequestURL = hub.contribute_model_request_url || '';
+      const modelNamesUnmatched = hub.contribute_accepted_model_names_unmatched || [];
+      const modelPatternsUncovered = hub.contribute_allow_models_without_display_name || [];
       const minEffort = hub.contribute_min_reasoning_effort || '';
       const rejectUnknownEffort = hub.contribute_reject_unknown_effort || false;
       const effortLadder = hub.contribute_reasoning_effort_ladder || ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
@@ -182,6 +188,17 @@
             <button class="hv-btn btn-danger btn-sm" data-action="addModelPreset" data-arg0="deepseek*">+ deepseek</button>
           </div>
           <div style="display:flex;gap:var(--sp-2)"><input type="text" id="hub-allow-model-input" placeholder="e.g. claude-opus*, /gemini-\\d/" style="flex:1" data-keydown-action="addHubFilter" data-arg0="contribute_allow_models" data-arg1="hub-allow-model-input" data-prevent="1" data-keys="Enter"><button class="hv-btn btn-primary btn-sm" data-action="addHubFilter" data-arg0="contribute_allow_models" data-arg1="hub-allow-model-input">Add</button></div>
+        </div>
+
+        <div class="config-field">
+          <label for="hub-accepted-model-names">Accepted models shown to contributors ${settingHelpMark('contributor-relay', '', 'Accepted models shown to contributors', `Readable model names, one per line (for example Claude Opus 5), shown on the contributor page and in the relay's rejection message while the allowlist is enforced. Display only: admission still follows the patterns above. Empty = show the patterns.`)}</label>
+          <textarea id="hub-accepted-model-names" rows="3" style="width:100%;font-size:0.72rem;resize:vertical" placeholder="Claude Opus 5\nClaude Sonnet 5" data-change-action="setContributeAcceptedModelNamesFromText" data-arg-types="v">${esc(acceptedModelNamesText)}</textarea>
+          ${(modelNamesUnmatched.length || modelPatternsUncovered.length) ? '<div class="config-hint" role="alert" style="color:var(--yellow);font-size:0.72rem;margin-top:var(--sp-2)">The names and the patterns have drifted apart' + (modelNamesUnmatched.length ? '; no pattern admits: ' + modelNamesUnmatched.map(esc).join(', ') : '') + (modelPatternsUncovered.length ? '; no name shown for: ' + modelPatternsUncovered.map(esc).join(', ') : '') + '. Contributors see the names, but admission follows the patterns.</div>' : ''}
+        </div>
+
+        <div class="config-field">
+          <label for="hub-model-request-url">Model request link ${settingHelpMark('contributor-relay', '', 'Model request link', `Where the "Want to use a different model? Put in a request with a maintainer." line points. Empty = a new issue on the hive's primary repository.`)}</label>
+          <input type="text" id="hub-model-request-url" value="${esc(modelRequestURL)}" placeholder="https://github.com/owner/repo/issues/new" data-change-action="markDirty" data-arg0="hub" data-arg1="contribute_model_request_url" data-arg-types="s,s,v">
         </div>
 
         <div class="config-field">
@@ -622,6 +639,13 @@
       _configState.data.hub.snapshot_frame_ancestors = origins;
       markDirty('hub', 'snapshot_frame_ancestors', origins);
       renderConfigTab('Hub');
+    }
+
+    function setContributeAcceptedModelNamesFromText(value) {
+      const names = (value || '').split(/\r?\n/).map(function(v) { return v.trim(); }).filter(Boolean);
+      if (!_configState.data.hub) _configState.data.hub = {};
+      _configState.data.hub.contribute_accepted_model_names = names;
+      markDirty('hub', 'contribute_accepted_model_names', names);
     }
 
     function setContributeHelpLinksFromText(value) {

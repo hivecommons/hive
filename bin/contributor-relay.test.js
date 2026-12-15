@@ -20896,6 +20896,24 @@ test('sanitizeHubText strips ANSI/OSC escapes, C1 controls, and bounds length', 
   } finally { teardown(relay); }
 });
 
+test('#24110 modelRejectionLines names accepted models, how to set one, and where to request another', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    assert.deepStrictEqual(relay.modelRejectionLines({ reason: 'x' }), []);
+    const named = relay.modelRejectionLines({
+      accepted_models: ['Claude Opus 5', 'Claude Sonnet 5'],
+      model_request_url: 'https://github.com/hivecommons/hive/issues/new',
+    }).join('\n');
+    assert.match(named, /Models this hive accepts:\n {2}- Claude Opus 5\n {2}- Claude Sonnet 5/);
+    assert.match(named, /model ID of one of these: export AGENT_MODEL=<model-id>/);
+    assert.match(named, /Want to use a different model\? Put in a request with a maintainer: https:\/\/github\.com\/hivecommons\/hive\/issues\/new/);
+    assert.doesNotMatch(named, /export AGENT_MODEL=<model>$/m);
+    const patterns = relay.modelRejectionLines({ accepted_models: ['/claude-opus-5/'], accepted_models_are_patterns: true }).join('\n');
+    assert.match(patterns, /model ID matching one of these/);
+    assert.match(patterns, /Put in a request with a maintainer\.$/);
+  } finally { teardown(relay); }
+});
+
 test('#19059 hiveNameSlug turns the hive-stated display name into the short public form', () => {
   const relay = loadRelay({ backend: 'agy' });
   try {

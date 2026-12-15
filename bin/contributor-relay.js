@@ -5019,6 +5019,27 @@ function sanitizeDeclaredValue(raw) {
 // point. Line-oriented cousin of sanitizeDeclaredValue, which guards the
 // other direction (local CLI output leaving for the hub).
 const HUB_TEXT_MAX_LEN = 2000;
+// modelRejectionLines is what the relay prints when a hive refuses its model
+// (hivecommons/hive#24110): the accepted models as the hive names them on its
+// /contribute page, how to set one, and where to request another. A hive that
+// only has patterns sends accepted_models_are_patterns, since a pattern is not
+// a value that can be put in AGENT_MODEL.
+function modelRejectionLines(msg) {
+  const models = (msg && Array.isArray(msg.accepted_models)) ? msg.accepted_models : [];
+  if (models.length === 0) return [];
+  const lines = ['', 'Models this hive accepts:'];
+  models.forEach(m => lines.push('  - ' + sanitizeHubText(m)));
+  lines.push('');
+  if (msg.accepted_models_are_patterns) {
+    lines.push('Set your model to a model ID matching one of these: export AGENT_MODEL=<model-id>');
+  } else {
+    lines.push('Set your model to the model ID of one of these: export AGENT_MODEL=<model-id>');
+  }
+  const requestURL = typeof msg.model_request_url === 'string' ? sanitizeHubText(msg.model_request_url) : '';
+  lines.push('Want to use a different model? Put in a request with a maintainer' + (requestURL ? ': ' + requestURL : '.'));
+  return lines;
+}
+
 function sanitizeHubText(raw) {
   if (typeof raw !== 'string') return '';
   const clean = raw
@@ -14796,11 +14817,7 @@ function handleMessage(data, hub) {
 
     case 'auth_failed':
       console.error(`Authentication with ${hub.url} failed: ${sanitizeHubText(msg.reason)}`);
-      if (msg.accepted_models && msg.accepted_models.length > 0) {
-        console.error('\nThis hive accepts the following models:');
-        msg.accepted_models.forEach(m => console.error('  - ' + sanitizeHubText(m)));
-        console.error('\nSet your model: export AGENT_MODEL=<model>');
-      }
+      for (const line of modelRejectionLines(msg)) console.error(line);
       // A bad token for ONE hub must not take down a working connection to
       // another — only abort the whole process when every configured hub has
       // failed auth (or there is only one, matching the prior behaviour).
@@ -15603,6 +15620,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     optInTeamMetadata,
     detectAgentCLIVersion,
     sanitizeDeclaredValue,
+    modelRejectionLines,
     handleMessage,
     injectGhToken,
     installTaskMCPConfig,

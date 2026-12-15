@@ -913,6 +913,12 @@ type WSMessage struct {
 	Summary        string   `json:"summary,omitempty"`
 	TmuxOutput     []string `json:"tmux_output,omitempty"`
 	AcceptedModels []string `json:"accepted_models,omitempty"`
+	// AcceptedModelsArePatterns reports that AcceptedModels are the raw
+	// allowlist patterns rather than the owner's readable model names, and
+	// ModelRequestURL is where to ask a maintainer for another model
+	// (hivecommons/hive#24110). Both ride an auth_failed model rejection.
+	AcceptedModelsArePatterns bool   `json:"accepted_models_are_patterns,omitempty"`
+	ModelRequestURL           string `json:"model_request_url,omitempty"`
 	// MinReasoningEffort is the hive's contributor reasoning-effort floor,
 	// echoed on an auth_failed effort rejection so the relay knows what to
 	// raise its effort to.
@@ -3892,7 +3898,15 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		if msg.Model == "" {
 			reason = "No model specified — this hive requires an accepted model"
 		}
-		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: reason, AcceptedModels: acceptedModels})
+		// #24110: name the accepted models the way /contribute does — the
+		// owner's readable names when set — plus where to request another.
+		rejection := WSMessage{Type: "auth_failed", Reason: reason, AcceptedModels: acceptedModels, AcceptedModelsArePatterns: len(acceptedModels) > 0}
+		if notice := h.server.contributeModelNotice(); notice.ModelsEnforced {
+			rejection.AcceptedModels = notice.Models
+			rejection.AcceptedModelsArePatterns = notice.ModelsArePatterns
+			rejection.ModelRequestURL = notice.RequestURL
+		}
+		_ = sendJSON(s.conn, rejection)
 		h.logger.Info("[contribute-ws] model rejected", "username", profile.GitHubUsername, "model", msg.Model)
 		h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "model_not_accepted")
 		closeWithReason(s.conn, websocket.ClosePolicyViolation, "model not accepted by this hive")

@@ -1692,7 +1692,11 @@ Contributors declare their CLI backend and model when the relay connects. The **
 | Control | Config key | Behavior |
 |---|---|---|
 | **Allowed Models** | `contribute_allow_models` | Patterns for acceptable models — presets (`claude-opus*`, `claude-sonnet*`, `gpt-4o*`, `gemini*`, `deepseek*`, …) or custom wildcards/regex. **Empty list = all models accepted.** |
-| **Reject Unknown Models** | `contribute_reject_unknown_models` | When on (and the allowlist is non-empty), a contributor whose model matches nothing on the list is rejected **at connect time**. The rejection message echoes the accepted patterns, so the contributor knows what to switch to. |
+| **Reject Unknown Models** | `contribute_reject_unknown_models` | When on (and the allowlist is non-empty), a contributor whose model matches nothing on the list is rejected **at connect time**. The rejection message lists the accepted models (the display names below, else the patterns) and the model request link, so the contributor knows what to switch to or whom to ask. |
+| **Accepted models shown to contributors** | `contribute_accepted_model_names` | Readable names, such as `Claude Opus 5`, shown in place of the patterns. Display only: admission still follows `contribute_allow_models`. Empty = show the patterns. The Model Filter settings warn when a name matches no pattern or a pattern has no name. |
+| **Model request link** | `contribute_model_request_url` | Where "Want to use a different model? Put in a request with a maintainer." points. Empty = a new issue on the hive's primary repository. Must be an absolute `http`/`https` URL. |
+
+The /contribute page shows an **accepted models** notice on its Onboarding tab, before the setup steps, and on its Operations tab. The notice is built from the live settings on each page load. It lists the models only while the allowlist is enforced, meaning `contribute_reject_unknown_models` is on **and** the allowlist is not empty, because otherwise every model is admitted. The effort floor below is enforced on its own and is shown whenever it is set.
 
 This is the admin's quality floor: a hive doing subtle refactors can require `claude-opus*`/`claude-sonnet*`, while a hive full of `good-first-issue` label work can accept anything, including local Ollama models.
 
