@@ -215,6 +215,18 @@ const MERGE_COUNTER_ROLL_MS = 420; // the header counter's roll when a merge lan
 // travel, then a small right-to-left stagger so the carry reads as a roll.
 const MERGE_ODOMETER_ROLL_MS = 260;
 const MERGE_ODOMETER_STAGGER_MS = 40;
+// The dashboard's merge celebration, ported: a 🐝 rises from the merged row
+// (or the toast's ✓ when the row is gone) along a short arc to the counter
+// cluster for MERGE_FLIGHT_MS, and only on landing do the digits roll and the
+// cluster pop. The flight, the toast and the roll are one pipeline; merges
+// past MERGE_FLIGHT_MAX just bump the count. Reduced motion flies nothing and
+// updates the value in place.
+const MERGE_FLIGHT_MS = 2000; // the bee's arc (dashboard STAGE_TRACKER_CELEBRATE_FLY_MS)
+const MERGE_FLIGHT_STAGGER_MS = 200; // between several merges in one poll
+const MERGE_FLIGHT_MAX = 3; // glyphs in the air at once; the rest only bump
+const MERGE_FLIGHT_GLYPH = "🐝";
+const MERGE_FLIGHT_GLYPH_HALF = 12; // px, half the glyph box to centre it
+const MERGE_COUNT_POP_MS = 320; // the cluster's landing pop (dashboard cue-count-pop)
 const MERGE_LANE_NAME = "merged"; // fallback heading for a pre-laneName payload
 
 function hiveWidgetReducedMotion() {
@@ -432,12 +444,16 @@ function hiveWidgetOdometerPlan(reduced, prevValue, nextValue) {
 // Pure: the header's counters as render inputs. total always rides the
 // durable all-time ledger; today and 7d appear only when the payload carries
 // them. Each names its period in the label and spells it out in the tooltip.
-function hiveWidgetCounterSpecs(shown, prevShown, periods, prevPeriods, merged) {
+function hiveWidgetCounterSpecs(shown, prevShown, periods, prevPeriods, merged, hold) {
   const specs = [];
+  // While a bee is in the air the drum holds its previous value; the landing
+  // is when it rolls (dashboard #15568). display is what the card draws now,
+  // value what it settles on.
+  const displayOf = (value, prev) => (hold && prev !== null && prev !== undefined ? prev : value);
   if (shown !== null && shown !== undefined) {
     specs.push({
       key: "total", label: "M", period: "all time",
-      value: shown, prev: prevShown,
+      value: shown, prev: prevShown, display: displayOf(shown, prevShown),
       tooltip: "Merged all time: " + Number(shown).toLocaleString() +
         (merged && merged.tz ? " · ledger timezone " + merged.tz : "") +
         " · the durable ledger count the dashboard's Merged chip shows",
@@ -447,6 +463,7 @@ function hiveWidgetCounterSpecs(shown, prevShown, periods, prevPeriods, merged) 
     specs.push({
       key: "today", label: "today", period: "today",
       value: periods.today, prev: prevPeriods ? prevPeriods.today : null,
+      display: displayOf(periods.today, prevPeriods ? prevPeriods.today : null),
       tooltip: "Merged today: " + Number(periods.today).toLocaleString() +
         (merged && merged.tz ? " (" + merged.tz + ")" : "") +
         " · since midnight in the hive's timezone",
@@ -456,11 +473,49 @@ function hiveWidgetCounterSpecs(shown, prevShown, periods, prevPeriods, merged) 
     specs.push({
       key: "week", label: "7d", period: "last 7 days",
       value: periods.week, prev: prevPeriods ? prevPeriods.week : null,
+      display: displayOf(periods.week, prevPeriods ? prevPeriods.week : null),
       tooltip: "Merged in the last 7 days: " + Number(periods.week).toLocaleString() +
         " · rolling 168-hour window on the durable ledger",
     });
   }
   return specs;
+}
+
+// Pure: what one poll's merges should do. Each fresh merge flies a glyph (up
+// to the cap); the digits roll only when the last glyph lands. Reduced motion
+// is value-only: no flight, no pop, no roll animation. No fresh merge and a
+// server-raised number rolls immediately (nothing is in the air).
+function hiveWidgetCelebrationPlan(reduced, freshCount, maxFlights) {
+  const n = Math.max(0, Math.floor(Number(freshCount) || 0));
+  const cap = Math.max(0, Math.floor(Number(maxFlights) || 0));
+  if (reduced) return { flights: 0, roll: "value-only", pop: false };
+  if (n <= 0) return { flights: 0, roll: "immediate", pop: false };
+  return { flights: Math.min(n, cap), roll: "landing", pop: true };
+}
+
+// Pure: the soundness of a box for a flight endpoint (a hidden or detached
+// node has a zero box, the same test the dashboard uses).
+function hiveWidgetRectOk(r) {
+  return !!r && Number(r.width) > 0 && Number(r.height) > 0;
+}
+
+// Pure: where a bee takes off, in order of preference: the merged row, the
+// toast's ✓ (the row already left the payload), the card header. Returns a
+// centre and which box was used, or null when nothing has a box.
+function hiveWidgetOriginOf(rowRect, toastRect, headerRect) {
+  const pick = (r, source) => (hiveWidgetRectOk(r)
+    ? { cx: Number(r.left) + Number(r.width) / 2, cy: Number(r.top) + Number(r.height) / 2, source: source }
+    : null);
+  return pick(rowRect, "row") || pick(toastRect, "toast") || pick(headerRect, "header") || null;
+}
+
+// Pure: the glyph's flight vector from an origin centre to a target box
+// (the counter cluster). Null when the target has no box.
+function hiveWidgetFlightDelta(from, to) {
+  if (!from || !hiveWidgetRectOk(to)) return null;
+  const tx = Number(to.left) + Number(to.width) / 2;
+  const ty = Number(to.top) + Number(to.height) / 2;
+  return { dx: tx - from.cx, dy: ty - from.cy };
 }
 
 // Pure: the toast's one line. The row flash already names the row's title;
@@ -523,14 +578,23 @@ function animateMergedRow(key, palette) {
 // its animation. Reduced motion never reaches here (fresh is empty); when the
 // browser lacks animate() the node is removed at once rather than left up.
 function showMergeToast(key, palette, index) {
-  if (!key) return;
+  if (!key) return null;
   const card = document.querySelector("[data-hive-widget]");
-  if (!card) return;
+  if (!card) return null;
   const toast = document.createElement("div");
   toast.setAttribute("data-hive-merge-toast", "");
   toast.setAttribute("role", "status");
   toast.setAttribute("aria-live", "polite");
-  toast.textContent = hiveWidgetMergeToastText(key);
+  const line = hiveWidgetMergeToastText(key);
+  toast.setAttribute("aria-label", line);
+  // The ✓ is its own node: when the merged row has already left the payload,
+  // the bee takes off from this mark (dashboard celebrateDetached).
+  const check = document.createElement("span");
+  check.setAttribute("data-hive-merge-toast-check", "");
+  check.setAttribute("aria-hidden", "true");
+  check.textContent = "✓";
+  toast.appendChild(check);
+  toast.appendChild(document.createTextNode(line.slice(1)));
   toast.style.position = "absolute";
   toast.style.right = "8px";
   toast.style.top = (24 + Math.max(0, index) * 16) + "px";
@@ -547,7 +611,7 @@ function showMergeToast(key, palette, index) {
   toast.style.overflow = "hidden";
   toast.style.textOverflow = "ellipsis";
   card.appendChild(toast);
-  if (typeof toast.animate !== "function") { toast.remove(); return; }
+  if (typeof toast.animate !== "function") { toast.remove(); return null; }
   const anim = toast.animate([
     { opacity: 0, transform: "translateY(-3px)" },
     { opacity: 1, transform: "translateY(0)", offset: 0.1 },
@@ -555,6 +619,48 @@ function showMergeToast(key, palette, index) {
     { opacity: 0, transform: "translateY(-2px)" },
   ], { duration: MERGE_TOAST_MS, easing: "ease-out" });
   anim.onfinish = () => { toast.remove(); };
+  return toast;
+}
+
+// Turn a skin colour (hex or rgb/rgba) into an rgba() at the given alpha so
+// the scrollbar thumb can ride the skin's text colour without ever painting an
+// opaque (white) bar. An unparseable value is passed through unchanged.
+function hiveWidgetAlpha(color, alpha) {
+  const c = String(color || "").trim();
+  const hex = c.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (hex) {
+    let h = hex[1];
+    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+    return "rgba(" + r + "," + g + "," + b + "," + alpha + ")";
+  }
+  const rgb = c.match(/^rgba?\(([^)]+)\)$/i);
+  if (rgb) {
+    const parts = rgb[1].split(",").map((s) => s.trim());
+    if (parts.length >= 3) return "rgba(" + parts[0] + "," + parts[1] + "," + parts[2] + "," + alpha + ")";
+  }
+  return c;
+}
+
+// The widget body's scrollbar: thin, transparent at rest, and never an opaque
+// white bar over the row text. Standards properties for Firefox, WebKit pseudo
+// rules for Übersicht's Chromium. The thumb uses the skin's text colour at a
+// low alpha and warms on hover; the track stays transparent. Scoped to
+// [data-hive-widget-body] only, so no other scroll region is touched.
+function hiveWidgetScrollbarCss(C) {
+  const thumb = hiveWidgetAlpha(C.text, 0.28);
+  const thumbHover = hiveWidgetAlpha(C.text, 0.45);
+  const edge = hiveWidgetAlpha(C.border, 0.5);
+  return [
+    "[data-hive-widget-body]{scrollbar-width:thin;scrollbar-color:transparent transparent;}",
+    "[data-hive-widget-body]:hover{scrollbar-color:" + thumb + " transparent;}",
+    "[data-hive-widget-body]::-webkit-scrollbar{width:6px;height:6px;background:transparent;}",
+    "[data-hive-widget-body]::-webkit-scrollbar-track{background:transparent;border:0;}",
+    "[data-hive-widget-body]::-webkit-scrollbar-thumb{background:transparent;border-radius:999px;border:1px solid " + edge + ";}",
+    "[data-hive-widget-body]:hover::-webkit-scrollbar-thumb{background:" + thumb + ";}",
+    "[data-hive-widget-body]::-webkit-scrollbar-thumb:hover{background:" + thumbHover + ";}",
+    "[data-hive-widget-body]::-webkit-scrollbar-corner{background:transparent;}",
+  ].join("\n");
 }
 
 // Render one counter as per-digit wheels. A wheel is a fixed-height window
@@ -587,24 +693,24 @@ function hiveWidgetOdometer(counterKey, value) {
   );
 }
 
-// Roll each changed wheel from its previous digit to the new one. The value
-// is already rendered (the strip's base transform is the new digit); one rAF
-// after commit, each changing wheel is set back to its old position and
-// animated forward with fill:forwards, staggered from the units wheel so a
-// carry reads as an odometer. Reduced motion is a no-op (the new digit is
-// simply there), and a browser without animate() leaves the value as drawn.
-function scheduleOdometerRoll(reduced, specs) {
-  if (reduced) return;
+// Roll each changed wheel to the new value. fromPrev=true is the no-flight
+// path: the card already drew the new digit, so each wheel is set back to its
+// previous digit and animated forward. fromPrev=false is the landing path: the
+// card held the previous digit during the flight, and the wheels animate from
+// where they are. Wheels that do not change (or a fall) are set to the new
+// digit without motion. Staggered from the units wheel so a carry reads as an
+// odometer; reduced motion never calls this (the value is simply updated).
+function scheduleOdometerRoll(specs, fromPrev) {
   const run = () => {
     for (const spec of specs) {
-      const plan = hiveWidgetOdometerPlan(false, spec.prev, spec.value);
-      if (!plan.animate) continue;
+      const start = fromPrev ? spec.prev : spec.display;
+      const plan = hiveWidgetOdometerPlan(false, start, spec.value);
       for (const d of plan.digits) {
-        if (!d.roll) continue;
         const el = document.querySelector('[data-hive-odometer-strip="' + spec.key + "-" + d.index + '"]');
-        if (!el || typeof el.animate !== "function") continue;
+        if (!el) continue;
         const from = "translateY(" + (-d.from) + "em)";
         const to = "translateY(" + (-d.to) + "em)";
+        if (!plan.animate || !d.roll || typeof el.animate !== "function") { el.style.transform = to; continue; }
         el.style.transform = from;
         el.animate([{ transform: from }, { transform: to }], {
           duration: MERGE_ODOMETER_ROLL_MS,
@@ -619,15 +725,108 @@ function scheduleOdometerRoll(reduced, specs) {
   else setTimeout(run, 0);
 }
 
-// One frame after the render commits, play the fresh merges: the row flash,
-// the counter's fade and the card's toast. requestAnimationFrame is a single
-// deferred callback, not a timer that outlives the effect; the fallback
-// setTimeout(0) is the same one-shot.
-function scheduleMergeFlourish(fresh, palette) {
+// The counter cluster's landing pop (dashboard cue-count-pop): a transform
+// only, so the header never reflows.
+function popMergedCounters() {
+  const el = document.querySelector("[data-hive-merged-counters]");
+  if (!el || typeof el.animate !== "function") return;
+  el.animate([
+    { transform: "scale(1)" },
+    { transform: "scale(1.12)", offset: 0.4 },
+    { transform: "scale(1)" },
+  ], { duration: MERGE_COUNT_POP_MS, easing: "ease-out" });
+}
+
+// Guards so one merge never flies twice even if two polls overlap.
+const mergeFlightActive = {};
+
+// Fly one bee from the merged row (or the toast's ✓ when the row has left the
+// payload, else the header) along a short arc to the counter cluster. The
+// landing callback is the only thing that rolls the digits, so the roll is
+// causally after the flight. Returns true when a glyph is in the air. A
+// browser without animate(), or a missing endpoint box, returns false and the
+// caller rolls without a flight.
+function launchMergeFlight(key, toast, index, onLand) {
+  if (!key || mergeFlightActive[key] || hiveWidgetReducedMotion()) return false;
+  const rectOf = (el) => (el && typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null);
+  let row = null;
+  const rows = document.querySelectorAll("[data-hive-merge-key]");
+  for (const el of rows) {
+    if (el.getAttribute("data-hive-merge-key") === key) { row = el; break; }
+  }
+  const check = toast && typeof toast.querySelector === "function" ? toast.querySelector("[data-hive-merge-toast-check]") : null;
+  const origin = hiveWidgetOriginOf(rectOf(row), rectOf(check), rectOf(document.querySelector("[data-hive-merge-header]")));
+  const targetEl = document.querySelector("[data-hive-merged-counters]") || document.querySelector("[data-hive-merge-header]");
+  const delta = origin ? hiveWidgetFlightDelta(origin, rectOf(targetEl)) : null;
+  if (!origin || !delta) return false;
+  const glyph = document.createElement("span");
+  glyph.setAttribute("aria-hidden", "true");
+  glyph.style.position = "fixed";
+  glyph.style.left = (origin.cx - MERGE_FLIGHT_GLYPH_HALF) + "px";
+  glyph.style.top = (origin.cy - MERGE_FLIGHT_GLYPH_HALF) + "px";
+  glyph.style.zIndex = "10000";
+  glyph.style.pointerEvents = "none";
+  glyph.style.fontSize = (MERGE_FLIGHT_GLYPH_HALF * 1.6) + "px";
+  glyph.style.lineHeight = "1";
+  glyph.style.filter = "drop-shadow(0 1px 2px rgba(0,0,0,0.45))";
+  glyph.textContent = MERGE_FLIGHT_GLYPH;
+  document.body.appendChild(glyph);
+  if (typeof glyph.animate !== "function") { glyph.remove(); return false; }
+  mergeFlightActive[key] = true;
+  let settled = false;
+  const land = () => {
+    if (settled) return;
+    settled = true;
+    delete mergeFlightActive[key];
+    glyph.remove();
+    if (typeof onLand === "function") onLand();
+  };
+  const arc = 10; // the dashboard cue-flight's +10px bow at the midpoint
+  glyph.animate([
+    { opacity: 0, transform: "translate(0px, 0px) scale(0.9)" },
+    { opacity: 1, transform: "translate(" + delta.dx * 0.08 + "px," + (delta.dy * 0.1 - 6) + "px) scale(1.15)", offset: 0.12 },
+    { opacity: 1, transform: "translate(" + (delta.dx * 0.45 + arc) + "px," + delta.dy * 0.62 + "px) scale(1.05)", offset: 0.55 },
+    { opacity: 0.25, transform: "translate(" + delta.dx + "px," + delta.dy + "px) scale(0.7)" },
+  ], { duration: MERGE_FLIGHT_MS, delay: Math.max(0, index) * MERGE_FLIGHT_STAGGER_MS, easing: "cubic-bezier(0.22, 0.61, 0.36, 1)", fill: "both" });
+  // The landing owns the settle. animationend is the normal path; the timer is
+  // the same bounded fallback the dashboard uses so a missed event cannot
+  // strand the drum at its held value.
+  const anim = glyph.getAnimations ? glyph.getAnimations()[0] : null;
+  if (anim) anim.onfinish = land;
+  setTimeout(land, MERGE_FLIGHT_MS + Math.max(0, index) * MERGE_FLIGHT_STAGGER_MS + 100);
+  return true;
+}
+
+// One frame after the render commits, play the fresh merges the way the
+// dashboard does: the row glows, a toast names the merge, a bee flies from the
+// row (or the toast's ✓) to the counter cluster, and only when the last bee
+// lands do the digits roll and the cluster pop. The drum held its previous
+// value during the flight (counterSpecs.display), so the landing is the bump.
+// Merges past the flight cap still fire their toast and glow and are counted,
+// they just share the last landing. Reduced motion flew nothing and winds up
+// here only to keep the toast/glow; the value was already updated in place.
+function scheduleMergeFlourish(fresh, palette, counterSpecs, celebration) {
   const run = () => {
+    const flights = celebration ? celebration.flights : 0;
+    const state = { launched: 0, landed: 0 };
+    const settle = () => {
+      if (state.landed < state.launched) return; // another bee is still up
+      if (celebration && celebration.roll === "landing") {
+        if (celebration.pop) popMergedCounters();
+        scheduleOdometerRoll(counterSpecs || [], false);
+      }
+    };
     for (let i = 0; i < fresh.length; i++) {
       animateMergedRow(fresh[i].key, palette);
-      if (i < MERGE_TOAST_MAX) showMergeToast(fresh[i].key, palette, i);
+      const toast = i < MERGE_TOAST_MAX ? showMergeToast(fresh[i].key, palette, i) : null;
+      if (i >= flights) continue;
+      const started = launchMergeFlight(fresh[i].key, toast, i, () => { state.landed++; settle(); });
+      if (started) state.launched++;
+    }
+    // Nothing took off (reduced motion, no endpoint box, or every merge past
+    // the cap): reveal the held value now rather than strand it.
+    if (state.launched === 0 && celebration && celebration.roll === "landing") {
+      scheduleOdometerRoll(counterSpecs || [], false);
     }
   };
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
@@ -888,7 +1087,6 @@ export const render = ({ output }) => {
     });
     mergePrev = mergePlan.next;
     mergeRecentKeys = mergePlan.nextRecentKeys;
-    if (mergePlan.fresh.length) scheduleMergeFlourish(mergePlan.fresh, C);
     // The counter uses merges, not fresh: reduced motion empties fresh (no
     // row flash, no toast) but a merge still has to raise the number.
     const nextCounter = hiveWidgetMergedNext(mergeCounter, merged, mergePlan.merges);
@@ -899,8 +1097,16 @@ export const render = ({ output }) => {
       mergeCounter = nextCounter;
       mergePeriodPrev = nextPeriods;
       mergedShown = nextCounter.shown;
-      counterSpecs = hiveWidgetCounterSpecs(mergedShown, prevShown, nextPeriods, prevPeriods, merged);
-      scheduleOdometerRoll(reduced, counterSpecs);
+      const celebration = hiveWidgetCelebrationPlan(reduced, mergePlan.fresh.length, MERGE_FLIGHT_MAX);
+      // Hold the drum at its previous value while a bee is in the air, so the
+      // roll lands with the glyph (dashboard #15568); otherwise draw the new
+      // value and roll immediately.
+      counterSpecs = hiveWidgetCounterSpecs(mergedShown, prevShown, nextPeriods, prevPeriods, merged, celebration.roll === "landing");
+      if (mergePlan.fresh.length) {
+        scheduleMergeFlourish(mergePlan.fresh, C, counterSpecs, celebration);
+      } else if (!reduced) {
+        scheduleOdometerRoll(counterSpecs, true);
+      }
     } else {
       // No merged ledger in the payload (an older hive): show no counter at
       // all rather than a fake zero, and forget any stale state.
@@ -998,6 +1204,7 @@ export const render = ({ output }) => {
 
   return (
     <div style={container} data-hive-widget>
+      <style dangerouslySetInnerHTML={{ __html: hiveWidgetScrollbarCss(C) }} />
       <div style={header} data-hive-merge-header>
         <span onMouseDown={onDragStart} style={{ cursor: "grab", color: C.muted, userSelect: "none" }}>⋮⋮</span>
         <span>ACTIVITY DETAIL</span>
@@ -1011,7 +1218,7 @@ export const render = ({ output }) => {
                 style={{ display: "inline-flex", alignItems: "baseline", gap: 2, fontSize: 9, fontWeight: 700, color: C.ok, whiteSpace: "nowrap" }}
               >
                 <span style={{ color: C.muted, fontSize: 8 }}>{spec.label}</span>
-                {hiveWidgetOdometer(spec.key, spec.value)}
+                {hiveWidgetOdometer(spec.key, spec.display)}
               </span>
             ))}
           </span>
