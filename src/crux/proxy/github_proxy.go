@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -526,12 +527,18 @@ func inferenceErrorJSON(errorType, message string) []byte {
 }
 
 func (p *GitHubProxy) writeHTTPError(conn net.Conn, status int, msg string) {
+	body := inferenceErrorJSON("api_error", msg)
 	resp := &http.Response{
 		StatusCode: status,
 		ProtoMajor: 1,
 		ProtoMinor: 1,
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body:       io.NopCloser(strings.NewReader(string(inferenceErrorJSON("api_error", msg)))),
+		// Set ContentLength explicitly: Response.Write only infers it for the
+		// unwrapped reader types, and a NopCloser-wrapped reader would leave the
+		// response length-framed only by EOF, which a CLI on a CONNECT tunnel
+		// cannot see. Without it the body has no terminator short of close.
+		ContentLength: int64(len(body)),
+		Body:          io.NopCloser(bytes.NewReader(body)),
 	}
 	_ = resp.Write(conn)
 }

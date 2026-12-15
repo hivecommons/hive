@@ -87,6 +87,11 @@ func TestWriteHTTPErrorBodyIsValidJSON(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read writeHTTPError body for %q: %v", text, err)
 		}
+		// The body must be length-framed, not EOF-framed: a CLI reading a
+		// CONNECT-tunnel error cannot see a close that never comes.
+		if resp.ContentLength != int64(len(body)) {
+			t.Fatalf("writeHTTPError(%q) framed body with Content-Length %d, want %d: the read above depends on EOF otherwise", text, resp.ContentLength, len(body))
+		}
 		if !json.Valid(body) {
 			t.Fatalf("writeHTTPError(%q) body is invalid JSON: %q", text, body)
 		}
