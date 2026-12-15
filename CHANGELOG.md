@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.222.0)
+
+### Added
+
+- The account menu shows how many repository security advisories are open (triage and draft), each repository linked to its GitHub advisories page; the dashboard gets counts only, and shows `—` rather than an undercount when the hive's credential cannot see every advisory ([#24076](https://github.com/hivecommons/hive/issues/24076)).
+
 ## 2026-12-15 (v6.221.1)
 
 ### Fixed
