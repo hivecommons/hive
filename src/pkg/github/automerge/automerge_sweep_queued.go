@@ -478,6 +478,7 @@ func (c *Engine) commitCIForPRSkippingWith(ctx context.Context, owner, repo, bra
 	if prNumber > 0 {
 		c.noteStageRedChecks(owner, repo, prNumber, sha, st.FailingNonRequired)
 		c.noteStageDCOGate(owner, repo, prNumber, sha, required, st.Observed)
+		c.rememberDCOGate(owner, repo, prNumber, sha, required, st.Observed)
 	}
 	if configKnown && actualKnown {
 		c.warnRequiredChecksMismatch(owner, repo, configRequired, actualRequired, st.Observed)
