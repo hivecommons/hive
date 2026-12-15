@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/config"
@@ -241,5 +242,112 @@ func TestWriteMarkdownListsPriorityFirst(t *testing.T) {
 	}
 	if !strings.HasPrefix(lines[4], "| R1 | yes |") || !strings.HasPrefix(lines[len(lines)-1], "| R42 |  |") {
 		t.Errorf("unexpected order: first %q, last %q", lines[4], lines[len(lines)-1])
+	}
+}
+
+func result(t *testing.T, rep conformance.Report, id string) conformance.Result {
+	t.Helper()
+	for _, res := range rep.Results {
+		if res.Requirement.ID == id {
+			return res
+		}
+	}
+	t.Fatalf("%s missing from the report", id)
+	return conformance.Result{}
+}
+
+// laxRuntime grants every permission and accepts every kick, including to an
+// agent that is not defined.
+type laxRuntime struct{ crux.Runtime }
+
+func (laxRuntime) AuthorizeIssueOpen(string, int, string) error { return nil }
+func (laxRuntime) AuthorizePROpen(string, int) error            { return nil }
+func (laxRuntime) AuthorizePushBranch(string, int) error        { return nil }
+func (laxRuntime) AuthorizeMerge(string, int, string) error     { return nil }
+func (laxRuntime) ValidateKick(string) error                    { return nil }
+func (laxRuntime) SendKick(string, string) error                { return nil }
+func (laxRuntime) SendKickAsync(string, string) (bool, error)   { return true, nil }
+
+func TestLaxBackendFailsR11AndR14(t *testing.T) {
+	target := cruxTarget(t)
+	target.Runtime = laxRuntime{target.Runtime}
+	rep := conformance.Run(context.Background(), target)
+	for _, id := range []string{"R11", "R14"} {
+		if res := result(t, rep, id); res.Status != conformance.StatusGap || !strings.Contains(res.Evidence, "probe failed") {
+			t.Errorf("%s = %s (%s), want a failed probe", id, res.Status, res.Evidence)
+		}
+	}
+}
+
+func TestMisbehavingProbeIsAGapNotACrash(t *testing.T) {
+	target := cruxTarget(t)
+	target.ProbeTimeout = 50 * time.Millisecond
+	release := make(chan struct{})
+	defer close(release)
+	probes := map[string]conformance.Probe{
+		"R11": func(context.Context, conformance.Target) (string, bool, error) { panic("boom") },
+		"R12": func(context.Context, conformance.Target) (string, bool, error) {
+			<-release
+			return "", false, nil
+		},
+	}
+	rep := conformance.RunWith(context.Background(), target, probes)
+	if res := result(t, rep, "R11"); res.Status != conformance.StatusGap || !strings.Contains(res.Evidence, "panicked: boom") {
+		t.Errorf("R11 = %s (%s), want a panic gap", res.Status, res.Evidence)
+	}
+	if res := result(t, rep, "R12"); res.Status != conformance.StatusGap || !strings.Contains(res.Evidence, "did not finish") {
+		t.Errorf("R12 = %s (%s), want a timeout gap", res.Status, res.Evidence)
+	}
+}
+
+func TestProbesSkipWithoutFixtures(t *testing.T) {
+	target := cruxTarget(t)
+	target.Fixtures = conformance.Fixtures{}
+	target.Declarations = nil
+	rep := conformance.Run(context.Background(), target)
+	for _, id := range []string{"R12", "R13", "R14"} {
+		if res := result(t, rep, id); res.Status != conformance.StatusGap || !strings.Contains(res.Evidence, "no probe") {
+			t.Errorf("%s = %s (%s), want a gap for the skipped probe", id, res.Status, res.Evidence)
+		}
+	}
+}
+
+func TestDefinitionProbeCatchesAMismatch(t *testing.T) {
+	target := cruxTarget(t)
+	target.Fixtures.Model = "opus"
+	res := result(t, conformance.Run(context.Background(), target), "R13")
+	if res.Status != conformance.StatusGap || !strings.Contains(res.Evidence, "reads back as backend") {
+		t.Fatalf("R13 = %s (%s), want a definition mismatch", res.Status, res.Evidence)
+	}
+}
+
+func TestLookupAndGaps(t *testing.T) {
+	if r, ok := conformance.Lookup("R14"); !ok || !r.Priority {
+		t.Errorf("Lookup(R14) = %+v, %v", r, ok)
+	}
+	if _, ok := conformance.Lookup("R999"); ok {
+		t.Error("Lookup found an unknown requirement")
+	}
+	rep := conformance.Run(context.Background(), conformance.Target{Backend: "empty"})
+	if all, prio := rep.Gaps(false), rep.Gaps(true); len(all) != 52 || len(prio) == 0 || len(prio) >= len(all) {
+		t.Errorf("Gaps: %d all, %d priority", len(all), len(prio))
+	}
+}
+
+type failingWriter struct{ after int }
+
+func (w *failingWriter) Write(p []byte) (int, error) {
+	if w.after--; w.after < 0 {
+		return 0, errors.New("write failed")
+	}
+	return len(p), nil
+}
+
+func TestWriteMarkdownReportsWriteErrors(t *testing.T) {
+	rep := conformance.Run(context.Background(), conformance.Target{Backend: "empty"})
+	for after := 0; after < 3; after++ {
+		if err := rep.WriteMarkdown(&failingWriter{after: after}); err == nil {
+			t.Errorf("no error when the writer fails after %d writes", after)
+		}
 	}
 }

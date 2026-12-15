@@ -9,7 +9,7 @@ requirement ID, `pass`, `gap` or `n/a`, and the evidence.
 ## How a verdict is reached
 
 - **Probes** call the backend's `crux.Runtime` itself, against stopped fixture agents the backend
-  defines (`conformance.Fixtures`). They need no live CLI. Today: R12 (per-agent run-log archive),
+  defines (`conformance.Fixtures`). They need no live CLI. Today: R11 (a kick to an unknown agent is refused), R12 (per-agent run-log archive),
   R13 (a definition reads back and launches as declared), R14 (the authorization gates enforce the
   four permission modes, and the advertised capabilities agree with them).
 - **Declarations** are the backend author's claims, each with references that the target's

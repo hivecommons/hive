@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/crux"
 )
@@ -86,7 +87,13 @@ type Target struct {
 	// VerifyRef checks one evidence reference. Nil means refs cannot be
 	// verified, and every declared pass becomes a gap.
 	VerifyRef func(Ref) error
+	// ProbeTimeout bounds each probe; zero means DefaultProbeTimeout.
+	ProbeTimeout time.Duration
 }
+
+// DefaultProbeTimeout is how long one probe may run before it is a gap, so a
+// hung backend cannot hang the suite.
+const DefaultProbeTimeout = 30 * time.Second
 
 // Result is one row of the report.
 type Result struct {
@@ -139,7 +146,7 @@ func evaluate(ctx context.Context, t Target, req Requirement, probe Probe) Resul
 
 	var probeEvidence string
 	if probe != nil && t.Runtime != nil {
-		ev, skipped, err := probe(ctx, t)
+		ev, skipped, err := runProbe(ctx, t, probe)
 		switch {
 		case err != nil:
 			res.Status, res.Evidence = StatusGap, "probe failed: "+err.Error()
@@ -162,6 +169,40 @@ func evaluate(ctx context.Context, t Target, req Requirement, probe Probe) Resul
 		res.Evidence = declErr
 	}
 	return res
+}
+
+// runProbe runs one probe with a timeout and turns a panic into an error, so a
+// misbehaving backend is reported as a gap instead of crashing or hanging the
+// suite. A probe that ignores its context is abandoned, not waited for.
+func runProbe(ctx context.Context, t Target, probe Probe) (evidence string, skipped bool, err error) {
+	timeout := t.ProbeTimeout
+	if timeout <= 0 {
+		timeout = DefaultProbeTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	type outcome struct {
+		evidence string
+		skipped  bool
+		err      error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				done <- outcome{err: fmt.Errorf("probe panicked: %v", r)}
+			}
+		}()
+		ev, sk, e := probe(ctx, t)
+		done <- outcome{ev, sk, e}
+	}()
+	select {
+	case o := <-done:
+		return o.evidence, o.skipped, o.err
+	case <-ctx.Done():
+		return "", false, fmt.Errorf("probe did not finish within %s", timeout)
+	}
 }
 
 // verifyDeclaration returns the evidence of a verified pass declaration, or

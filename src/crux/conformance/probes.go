@@ -12,10 +12,29 @@ import (
 // same way. Requirements without a probe rest on declarations.
 func Probes() map[string]Probe {
 	return map[string]Probe{
+		"R11": probeUnknownKickRefused,
 		"R12": probeKickLogArchive,
 		"R13": probeDeclarativeDefinition,
 		"R14": probePermissionModeEnforced,
 	}
+}
+
+// probeUnknownKickRefused (R11) checks the front door of exclusive delivery: a
+// kick addressed to an agent that is not defined is refused on every path and
+// never started, so a prompt is never typed into a session that is not there.
+func probeUnknownKickRefused(_ context.Context, t Target) (string, bool, error) {
+	const unknown = "conformance-probe-unknown-agent"
+	rt := t.Runtime
+	if err := rt.ValidateKick(unknown); err == nil {
+		return "", false, errors.New("ValidateKick accepted an agent that is not defined")
+	}
+	if err := rt.SendKick(unknown, "conformance probe"); err == nil {
+		return "", false, errors.New("SendKick accepted an agent that is not defined")
+	}
+	if started, err := rt.SendKickAsync(unknown, "conformance probe"); err == nil || started {
+		return "", false, fmt.Errorf("SendKickAsync to an agent that is not defined: started=%v err=%v", started, err)
+	}
+	return "kicks to an unknown agent are refused on every path", false, nil
 }
 
 // probeKickLogArchive (R12) checks that run logs are archived per agent: the
