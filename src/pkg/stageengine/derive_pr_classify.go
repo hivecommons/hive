@@ -837,9 +837,6 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		// red optional one in the recorded reason.
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned}
 	}
-	// Once the merge lane admits the head, the stage must honor that
-	// decision. An optional red check cannot require author rework while
-	// the same head is eligible to merge.
 	if strings.HasPrefix(reason, contributorLaneReasonSoaking) {
 		// The lane admitted the head and is sitting out the soak window:
 		// 095, not 100 — the merge has not been attempted yet.
@@ -848,6 +845,8 @@ func ClassifyStage(o stageObservation) stageVerdict {
 	if MergeQueueReason(reason) {
 		return WithHumanApprovalReason(stageVerdict{Stage: stagelabels.MergeQueue, Rank: stageRankOwned}, humanApprovalReason)
 	}
+	// Check for optional red only after soak and queue: once the lane
+	// admits the head, the same head should not be sent back for rework.
 	if name := authorRedCheck(o); name != "" {
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stageReasonOptionalCheckFailing + name}
 	}
