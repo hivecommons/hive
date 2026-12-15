@@ -12,8 +12,12 @@ the `actions/cache` restore plus the `warm-build-cache` job.
 * Tests run with `-count=1`, so the test result cache is off. A warm cache
   saves **compile and link time only**, never test execution. Test execution is
   about 95% of a shard, so expect a small win on the longest shards and a
-  bigger one on short shards and on build and lint lanes. Measured numbers are
-  in the PR that introduced this directory.
+  bigger one on short shards and on build lanes. Measured numbers are in the
+  PR that introduced this directory.
+* `golangci-lint` uses the local Go build cache even when `HIVE_GOCACHEPROG`
+  is enabled. Its Go package loader needs to write and immediately read
+  compiled-source metadata on a cache miss; cacheprog's read-only mode
+  disables local writes too ([#24223](https://github.com/hivecommons/hive/issues/24223)).
 * It does not help the module cache (still shared cephfs) or hosted
   runners (they cannot reach an in-cluster service; they probe, time out in 3
   seconds and use the existing `actions/cache` path).
