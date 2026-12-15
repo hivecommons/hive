@@ -45,7 +45,7 @@ jobs:
       HIVE_PR_GATE_CREATOR_LOGIN: ${{ vars.HIVE_PR_GATE_CREATOR_LOGIN }}
     # Read-only, GitHub-hosted: do not run candidate code with write credentials
     # or put fork/group policy scripts on a privileged self-hosted runner.
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',native-queue-policy,') || contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',all,')) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
