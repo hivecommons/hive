@@ -26458,6 +26458,137 @@
         }
       }
     },
+    "/api/contributors/{id}/model-exception": {
+      "put": {
+        "tags": [
+          "Contributors"
+        ],
+        "summary": "Grant or replace a contributor's model exception",
+        "description": "Owner action: lets one contributor use models (glob patterns) outside the hub allowlist and/or a different minimum reasoning effort. Replaces any existing exception. Requires the HIVE_DASHBOARD_TOKEN dashboard auth AND the owner role (requireOwnerRole); any other role gets 403. Expires after `expires_in_days` (default 30, 1-365) unless `no_expiry` is true. The grant is recorded in the audit log.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Contributor ID or GitHub username"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "models": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Model glob patterns; a pattern matching every model is rejected"
+                  },
+                  "min_reasoning_effort": {
+                    "type": "string",
+                    "description": "Effort floor for this contributor, or the no-floor value; omit for the hub default"
+                  },
+                  "expires_in_days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 365
+                  },
+                  "no_expiry": {
+                    "type": "boolean"
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 500
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Exception saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "model_exception": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, bad effort value, bad expiry, or an exception with no models and no effort floor"
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "404": {
+            "description": "Contributor not found"
+          },
+          "500": {
+            "description": "Failed to save the contributor profile"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Contributors"
+        ],
+        "summary": "Remove a contributor's model exception",
+        "description": "Owner action: clears the contributor's model exception so the hub defaults apply again. Idempotent: succeeds when no exception is set. Requires the HIVE_DASHBOARD_TOKEN dashboard auth AND the owner role (requireOwnerRole); any other role gets 403. Recorded in the audit log.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Contributor ID or GitHub username"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exception removed (or none was set)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "404": {
+            "description": "Contributor not found"
+          },
+          "500": {
+            "description": "Failed to save the contributor profile"
+          }
+        }
+      }
+    },
     "/api/contributors/{id}/requeue": {
       "post": {
         "tags": [
