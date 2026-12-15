@@ -634,6 +634,7 @@ func TestEveryRuntimeClassTriggerAndNonTriggerThresholds(t *testing.T) {
 		{class: ClassGitHubAppNotInstalled, message: "github app installation id is unset — per-agent scoped token NOT delivered"},
 		{class: ClassProxyConnectDialFailed, message: "proxy: CONNECT dial failed"},
 		{class: ClassProxyPlainForwardFailed, message: "proxy: plain HTTP forward failed"},
+		{class: ClassTerminalProxyUnreachable, message: "terminal proxy: ttyd unreachable"},
 		{class: ClassProxyPlainForwardRefused, message: "proxy: plain HTTP forward refused — destination is not globally routable"},
 		{class: ClassProxyTunnelRefused, message: "proxy: CONNECT refused — destination is not globally routable"},
 		{class: ClassProxyTunnelRefused, message: "proxy: transparent tunnel refused — destination is not globally routable"},
@@ -1583,6 +1584,7 @@ func TestRecurringRuntimeMessagesAreClassified(t *testing.T) {
 		"copilot sniff: client TLS handshake failed":                                                     ClassProxyTLSHandshakeFailed,
 		"github app recheck: installation does not cover every configured repo":                          ClassGitHubAppRepoNotCovered,
 		"proxy: plain HTTP forward refused — destination is not globally routable":                       ClassProxyPlainForwardRefused,
+		"terminal proxy: ttyd unreachable":                                                               ClassTerminalProxyUnreachable,
 		"proxy: CONNECT refused — destination is not globally routable":                                  ClassProxyTunnelRefused,
 		"proxy: transparent tunnel refused — destination is not globally routable":                       ClassProxyTunnelRefused,
 		"proxy: CONNECT dial failed":                                                                     ClassProxyConnectDialFailed,
@@ -1623,6 +1625,12 @@ func TestRecurringRuntimeMessagesAreClassified(t *testing.T) {
 	// unclassified; only the 403-by-integration wording names the class.
 	if got := LogFedClass("gfi: labelling failed"); got == ClassGFILabellingForbidden {
 		t.Errorf("neutral gfi labelling failure classified as %q", got)
+	}
+	// A fault while talking to a ttyd that IS listening keeps the generic
+	// ERROR wording, so it stays visible instead of folding into the
+	// upstream-unavailable class (#24093).
+	if got := LogFedClass("terminal proxy error"); got != "" {
+		t.Errorf("generic terminal proxy fault classified as %q", got)
 	}
 	for _, m := range []string{
 		"github REST 404 cached; suppressing repeated fetches",
