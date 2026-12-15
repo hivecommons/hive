@@ -1,0 +1,1 @@
+- `/hive approve` (and `/hive decision`) from a maintainer on an open-for-discussion RFC or proposal now applies `approved-direction` and replies once, so a Spek RFC is released the documented way instead of the command being silently ignored ([#24121](https://github.com/hivecommons/hive/issues/24121)).
