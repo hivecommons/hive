@@ -89700,7 +89700,7 @@ function burnAreaChart() {
           </div>
           <div class="config-field">
             <label for="cfg-clanker-action">Action for unapproved PRs</label>
-            <select id="cfg-clanker-action" ${st.clankerRequested ? '' : 'disabled'} data-change-action="setClankerRequestedActionField" data-arg-types="v" title="park (label and hold), close (close unapproved PRs), or report (record what close would do, change nothing)">
+            <select id="cfg-clanker-action" ${st.clankerRequested ? '' : 'disabled'} data-ux-tier="advanced" data-change-action="setClankerRequestedActionField" data-arg-types="v" title="park (label and hold), close (close unapproved PRs), or report (record what close would do, change nothing)">
               ${st.knownClankerActions.map(a => `<option value="${esc(a)}" ${a === st.clankerRequestedAction ? 'selected' : ''}>${esc(a)}</option>`).join('')}
             </select>
             <div class="fs-xs text-muted">park (default), close, or report. A per-repository override on the Repos tab can narrow this, widen it, or switch the policy off for one repository.</div>
@@ -89708,29 +89708,29 @@ function burnAreaChart() {
           <div class="fs-sm mb-2 rt-subhead">Approved contributor tiers</div>
           <p class="fs-xs text-muted mb-3">A verified contributor in a checked tier is left alone. <code>revoked</code> never approves, and an unverified login never approves by tier.</p>
           <div class="rt-assoc-grid">
-            ${st.knownContributorTiers.map(t => `<label class="rt-assoc"><input type="checkbox" ${st.clankerRequestedApprovedTiers.includes(t) ? 'checked' : ''} ${st.clankerRequested ? '' : 'disabled'} data-change-action="toggleClankerApprovedTier" data-arg0="${esc(t)}" data-arg-types="s,c"> <code>${esc(t)}</code></label>`).join('')}
+            ${st.knownContributorTiers.map(t => `<label class="rt-assoc"><input type="checkbox" ${st.clankerRequestedApprovedTiers.includes(t) ? 'checked' : ''} ${st.clankerRequested ? '' : 'disabled'} data-ux-tier="advanced" data-change-action="toggleClankerApprovedTier" data-arg0="${esc(t)}" data-arg-types="s,c"> <code>${esc(t)}</code></label>`).join('')}
           </div>
           <div class="fs-sm mb-2 rt-subhead">Approved accounts</div>
           <p class="fs-xs text-muted mb-3">Approved whatever their association or tier. Matched on the GitHub account ID, so a rename keeps them approved.</p>
           <div class="config-list">
             ${st.clankerRequestedApprovedUsers.length
-              ? st.clankerRequestedApprovedUsers.map(u => `<div class="config-list-item"><span>@${esc(u.login)} <span class="fs-xs text-muted">id ${esc(String(u.id))}</span></span><button class="remove-item" data-action="removeClankerAccount" data-arg0="${esc(String(u.id))}" data-arg-types="s">✕</button></div>`).join('')
+              ? st.clankerRequestedApprovedUsers.map(u => `<div class="config-list-item"><span>@${esc(u.login)} <span class="fs-xs text-muted">id ${esc(String(u.id))}</span></span><button class="remove-item" data-ux-tier="advanced" data-action="removeClankerAccount" data-arg0="${esc(String(u.id))}" data-arg-types="s">✕</button></div>`).join('')
               : '<div class="fs-sm text-muted mb-3">No approved accounts</div>'}
             <div class="config-list-add">
               <input type="text" id="cfg-clanker-account-input" placeholder="github login" ${st.clankerRequested ? '' : 'disabled'} title="GitHub login to approve; its account ID is looked up">
-              <button class="hv-btn btn-primary" data-action="addClankerAccount" ${st.clankerRequested ? '' : 'disabled'} title="Approve this account">+ Add</button>
+              <button class="hv-btn btn-primary" data-ux-tier="advanced" data-action="addClankerAccount" ${st.clankerRequested ? '' : 'disabled'} title="Approve this account">+ Add</button>
             </div>
           </div>
           <div class="config-field">
             <label for="cfg-clanker-close-message">Close notice ${settingHelpMark('agent-configuration', 'reporter-trust-who-filed-it-not-only-what-it-is-labelled', 'Close notice', 'Posted before an unapproved PR is closed. Placeholders: {linked_issues} and {relay_setup_url}. Empty uses the built-in wording.')}</label>
             <textarea id="cfg-clanker-close-message" rows="4" maxlength="4000" placeholder="Empty uses the built-in wording. Placeholders: {linked_issues}, {relay_setup_url}" ${st.clankerRequested ? '' : 'disabled'} data-input-action="setClankerRequestedField" data-arg0="clankerRequestedCloseMessage" data-arg-types="s,v">${esc(st.clankerRequestedCloseMessage)}</textarea>
-            <div><button class="hv-btn btn-secondary" data-action="previewClankerNotice" data-arg0="close" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Preview</button> <button class="hv-btn btn-secondary" data-action="resetClankerNotice" data-arg0="close" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Reset to default</button></div>
+            <div><button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="previewClankerNotice" data-arg0="close" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Preview</button> <button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="resetClankerNotice" data-arg0="close" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Reset to default</button></div>
             <pre id="cfg-clanker-close-preview" class="fs-xs" style="white-space:pre-wrap"></pre>
           </div>
           <div class="config-field">
             <label for="cfg-clanker-park-message">Park notice ${settingHelpMark('agent-configuration', 'reporter-trust-who-filed-it-not-only-what-it-is-labelled', 'Park notice', 'Posted when an unapproved PR is parked. Placeholders: {linked_issues} and {relay_setup_url}. Empty uses the built-in wording.')}</label>
             <textarea id="cfg-clanker-park-message" rows="4" maxlength="4000" placeholder="Empty uses the built-in wording. Placeholders: {linked_issues}, {relay_setup_url}" ${st.clankerRequested ? '' : 'disabled'} data-input-action="setClankerRequestedField" data-arg0="clankerRequestedParkMessage" data-arg-types="s,v">${esc(st.clankerRequestedParkMessage)}</textarea>
-            <div><button class="hv-btn btn-secondary" data-action="previewClankerNotice" data-arg0="park" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Preview</button> <button class="hv-btn btn-secondary" data-action="resetClankerNotice" data-arg0="park" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Reset to default</button></div>
+            <div><button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="previewClankerNotice" data-arg0="park" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Preview</button> <button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="resetClankerNotice" data-arg0="park" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Reset to default</button></div>
             <pre id="cfg-clanker-park-preview" class="fs-xs" style="white-space:pre-wrap"></pre>
           </div>
           <div class="fs-sm mb-2 rt-subhead">Comment preview</div>
@@ -89874,26 +89874,26 @@ function burnAreaChart() {
         let rcTiersVal = '';
         if (rcHas && Array.isArray(rcVal.approvedTiers)) rcTiersVal = rcVal.approvedTiers.length ? rcVal.approvedTiers.join(', ') : 'none';
         const rcAccounts = Array.isArray(rcVal.approvedUsers) ? rcVal.approvedUsers : [];
-        const rcAccountRows = rcAccounts.map(u => `<div class="config-list-item"><span>@${esc(u.login)} <span class="fs-xs text-muted">id ${esc(String(u.id))}</span></span><button class="remove-item" data-action="removeRepoClankerAccount" data-arg0="${esc(r)}" data-arg1="${esc(String(u.id))}" data-arg-types="s,s">✕</button></div>`).join('');
+        const rcAccountRows = rcAccounts.map(u => `<div class="config-list-item"><span>@${esc(u.login)} <span class="fs-xs text-muted">id ${esc(String(u.id))}</span></span><button class="remove-item" data-ux-tier="advanced" data-action="removeRepoClankerAccount" data-arg0="${esc(r)}" data-arg1="${esc(String(u.id))}" data-arg-types="s,s">✕</button></div>`).join('');
         const rcSub = `<div class="config-list-item ld-sub" data-clanker-repo="${esc(r)}">
             <span style="display:none" data-setting-keys="project.repo_policies[].clanker_requested_action project.repo_policies[].clanker_requested_approved_tiers[] project.repo_policies[].clanker_requested_approved_users[].id project.repo_policies[].clanker_requested_approved_users[].login project.repo_policies[].clanker_requested_close_message project.repo_policies[].clanker_requested_park_message"></span>
             <div class="config-field"><label>Clanker-requested action ${yamlHint('repo_policies[].clanker_requested_action')}</label>
-              <select data-change-action="setRepoClankerAction" data-arg0="${esc(r)}" data-arg-types="s,v">${rcActionOptions}</select>
+              <select data-ux-tier="advanced" data-change-action="setRepoClankerAction" data-arg0="${esc(r)}" data-arg-types="s,v">${rcActionOptions}</select>
               <div class="config-help">Effective: <code>${esc(rcEff.action || 'off')}</code>${rcHas && rcVal.action ? ' (override)' : ' (inherited)'}</div></div>
             <div class="config-field"><label>Approved tiers</label>
-              <input type="text" value="${esc(rcTiersVal)}" placeholder="inherit: ${esc((rcEff.approvedTiers || []).join(', '))}" data-change-action="setRepoClankerTiers" data-arg0="${esc(r)}" data-arg-types="s,v" title="Blank inherits the hive set. Type none for an explicitly empty set. Otherwise a comma-separated list of tiers.">
+              <input type="text" value="${esc(rcTiersVal)}" placeholder="inherit: ${esc((rcEff.approvedTiers || []).join(', '))}" data-ux-tier="advanced" data-change-action="setRepoClankerTiers" data-arg0="${esc(r)}" data-arg-types="s,v" title="Blank inherits the hive set. Type none for an explicitly empty set. Otherwise a comma-separated list of tiers.">
               <div class="config-help">Effective: <code>${esc((rcEff.approvedTiers || []).join(', ') || 'none')}</code></div></div>
             <div class="config-field"><label>Extra approved accounts</label>
               ${rcAccountRows || '<div class="fs-xs text-muted">None beyond the hive-wide list</div>'}
               <div class="config-list-add">
                 <input type="text" id="cfg-clanker-repo-account-${i}" placeholder="github login" title="Approve this account for this repo only">
-                <button class="hv-btn btn-primary" data-action="addRepoClankerAccount" data-arg0="${esc(r)}" data-arg1="cfg-clanker-repo-account-${i}" data-arg-types="s,s">+ Add</button>
+                <button class="hv-btn btn-primary" data-ux-tier="advanced" data-action="addRepoClankerAccount" data-arg0="${esc(r)}" data-arg1="cfg-clanker-repo-account-${i}" data-arg-types="s,s">+ Add</button>
               </div></div>
             <div class="config-field"><label>Close notice override</label>
-              <input type="text" value="${esc(rcVal.closeMessage || '')}" placeholder="inherit the hive notice" data-change-action="setRepoClankerMessage" data-arg0="${esc(r)}" data-arg1="close" data-arg-types="s,s,v"></div>
+              <input type="text" value="${esc(rcVal.closeMessage || '')}" placeholder="inherit the hive notice" data-ux-tier="advanced" data-change-action="setRepoClankerMessage" data-arg0="${esc(r)}" data-arg1="close" data-arg-types="s,s,v"></div>
             <div class="config-field"><label>Park notice override</label>
-              <input type="text" value="${esc(rcVal.parkMessage || '')}" placeholder="inherit the hive notice" data-change-action="setRepoClankerMessage" data-arg0="${esc(r)}" data-arg1="park" data-arg-types="s,s,v"></div>
-            <button class="remove-item" data-action="clearRepoClankerOverrides" data-arg0="${esc(r)}" data-arg-types="s" title="Clear every clanker-requested override for this repo and inherit the hive policy">Clear all overrides</button>
+              <input type="text" value="${esc(rcVal.parkMessage || '')}" placeholder="inherit the hive notice" data-ux-tier="advanced" data-change-action="setRepoClankerMessage" data-arg0="${esc(r)}" data-arg1="park" data-arg-types="s,s,v"></div>
+            <button class="remove-item" data-ux-tier="advanced" data-action="clearRepoClankerOverrides" data-arg0="${esc(r)}" data-arg-types="s" title="Clear every clanker-requested override for this repo and inherit the hive policy">Clear all overrides</button>
           </div>`;
         // Per-repo path ignore list (#21574). One gitignore-style pattern per
         // line; empty means every path in the repo is in scope, which is the

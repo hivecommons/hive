@@ -24,14 +24,16 @@ function load(reporterTrust = {}, repos = {}, role = 'owner') {
   ];
   const win = { _hiveRole: role };
   const ctx = {
-    esc, window: win, document: { getElementById: () => null },
-    dashboardRoleAtLeast: (have, want) => (rank[have] || 0) >= (rank[want] || 0),
+    esc, window: win, document: { getElementById: () => null, addEventListener: () => {}, querySelector: () => null },
+    dashboardRoleAtLeast: (have, want) => (rank[have] || (have === 'write' ? 2 : 0)) >= (rank[want] || (want === 'write' ? 2 : 0)),
     _configState: state,
     showToast: (m, k) => toasts.push([m, k]),
     markDirty: (section, key, value) => markCalls.push({ section, key, value }),
     renderConfigTab: () => {},
     hiveSplitLabelList: v => String(v || '').split(',').map(s => s.trim()).filter(Boolean),
     settingHelpMark: () => '', yamlHint: () => '', nonNilStrings: v => v || [],
+    // The file schedules a stat-sources load at load time; the test does not.
+    dashboardScheduleWork: () => Promise.resolve(), fetch: () => Promise.resolve({ ok: false, json: async () => ({}) }),
   };
   const body = src + '\nreturn {' + names.join(',') + ', _configState: undefined};';
   const api = new Function(...Object.keys(ctx), body)(...Object.values(ctx));
@@ -67,7 +69,7 @@ test('tier toggles keep GitHub tier order and drop unchecked tiers', () => {
   assert.deepStrictEqual(call.value.clanker_requested_approved_tiers, ['trusted', 'merger', 'advisor']);
   api.toggleClankerApprovedTier('trusted', false);
   call = api.markCalls[api.markCalls.length - 1];
-  assert.deepStrictEqual(call.value.clanker_requested_approved_tiers, ['merger']);
+  assert.deepStrictEqual(call.value.clanker_requested_approved_tiers, ['merger', 'advisor']);
 });
 
 test('removing an approved account drops it by id', () => {
