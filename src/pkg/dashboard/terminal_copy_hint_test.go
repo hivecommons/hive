@@ -43,8 +43,8 @@ func TestTerminalCopyHints(t *testing.T) {
 		"try { localStorage.setItem(TERMINAL_COPY_HINT_LS_KEY, '1'); } catch {}",
 		".terminal-copy-hint:not(.needs-login)",
 		"data-action=\"dismissTerminalCopyHint\"",
-		"${terminalCopyHintHtml(needsLoginDown, agentSessionUnavailable(a), a.name, a.loginURL, a.backendAuthStatus, a.backendAuthLastError, a.statusEvidence, a.inferenceLastError)}",
-		"${terminalCopyHintHtml(needsLogin, agentSessionUnavailable(a), a.name, a.loginURL, a.backendAuthStatus, a.backendAuthLastError, a.statusEvidence, a.inferenceLastError)}",
+		"terminalCopyHintHtml(needsLoginDown, agentSessionUnavailable(a), a.name, a.loginURL, a.backendAuthStatus, a.backendAuthLastError, a.statusEvidence, a.inferenceLastError, agentProviderFleetLoggedIn(a, ",
+		"terminalCopyHintHtml(needsLogin, agentSessionUnavailable(a), a.name, a.loginURL, a.backendAuthStatus, a.backendAuthLastError, a.statusEvidence, a.inferenceLastError, agentProviderFleetLoggedIn(a, ownerProviderLogins))",
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("static dashboard terminal copy guidance is missing %q", want)
@@ -87,10 +87,21 @@ function terminalCopyHintDismissed(){ return false; }
 const TERMINAL_KEYBOARD_COPY_HINT = 'keyboard copy hint';
 function terminalCopyUrlButtonHtml(agentName, hasLoginURL){ if (!agentName || !hasLoginURL) return ''; return '<button data-action="copyTerminalUrl">Copy login URL</button>'; }
 ` + jsFunc(t, html, "terminalCopyHintHtml") + `
+` + jsFunc(t, html, "agentProviderFleetLoggedIn") + `
+if (!agentProviderFleetLoggedIn({cli:'claude'}, ['copilot','claude'])) throw new Error('fleet-login helper missed an owner-signed-in provider');
+if (agentProviderFleetLoggedIn({cli:'codex'}, ['copilot','claude'])) throw new Error('fleet-login helper reported an unsigned provider as signed in');
+if (agentProviderFleetLoggedIn({cli:'claude'}, null)) throw new Error('fleet-login helper must be false without ownerProviderLogins');
 const withURL = terminalCopyHintHtml(true, false, 'scanner', 'https://github.com/login/device', '', '', '');
 if (!withURL.includes('A login URL is visible on its terminal') || !withURL.includes('copyTerminalUrl')) throw new Error('login URL banner did not include copy control: '+withURL);
 const noURL = terminalCopyHintHtml(true, false, 'scanner', '', '', '', '');
 if (!noURL.includes('no login URL is visible') || noURL.includes('copyTerminalUrl') || noURL.includes('The URL is on its terminal')) throw new Error('no-URL login banner lied or showed copy control: '+noURL);
+// A stale pane prompt on an agent whose provider the owner has signed in
+// fleet-wide must NOT keep telling the operator to run a login command.
+const fleet = terminalCopyHintHtml(true, false, 'scanner', '', '', '', '', '', true);
+if (fleet.includes('no login URL is visible') || fleet.includes('run the login command')) throw new Error('fleet-signed-in agent still tells the operator to log in: '+fleet);
+if (!fleet.includes('signed in fleet-wide')) throw new Error('fleet-signed-in banner did not reflect the live logged-in state: '+fleet);
+const notFleet = terminalCopyHintHtml(true, false, 'scanner', '', '', '', '', '', false);
+if (!notFleet.includes('no login URL is visible')) throw new Error('an agent whose provider is NOT signed in must keep the waiting copy: '+notFleet);
 const backend = terminalCopyHintHtml(false, false, 'scanner', '', 'unreachable', 'Inference backend outage (401): Error querying the database: FATAL: remaining connection slots are reserved for roles with the SUPERUSER attribute', '');
 if (!backend.includes('backend-auth-error') || !backend.includes('not an interactive login') || backend.includes('copyTerminalUrl')) throw new Error('backend auth banner wrong: '+backend);
 // #11761: the proxy's full error replaces the clipped pane line, escaped and wrappable.
