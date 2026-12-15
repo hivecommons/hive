@@ -236,6 +236,7 @@ const (
 const (
 	backendBob     = "bob"      // IBM bobshell CLI; the binary is `bob`
 	backendLiteLLM = "litellm"  // Claude Code pointed at a LiteLLM proxy
+	backendCopilot = "copilot"  // GitHub Copilot CLI
 	toolBobshell   = "bobshell" // display name for the bob binary's version
 	binaryClaude   = "claude"
 	// bobAutoModel mirrors the dashboard's cli_models.go bobAutoModel: bob
@@ -244,7 +245,57 @@ const (
 	// model actually served the session) is a known follow-up, deliberately
 	// out of scope here.
 	bobAutoModel = "auto"
+	// copilotAutoModel mirrors the dashboard's cli_models.go copilotAutoModel:
+	// `copilot --model auto` is Copilot Fusion (Auto), where the CLI picks the
+	// concrete model per task. The trailer renders it as "auto(cli)" so a
+	// reader can tell the CLI resolved the model rather than the value being a
+	// placeholder (#23915).
+	copilotAutoModel = "auto"
+	// copilotCLIResolvedSuffix marks a model the CLI resolves itself, e.g.
+	// "auto(cli)".
+	copilotCLIResolvedSuffix = "(cli)"
+	// fusionTierUnknown is the recorded value for a Copilot Fusion run whose
+	// tier the relay could not read, so a missing tier never reads as
+	// "standard" (#23915).
+	fusionTierUnknown = "unknown"
 )
+
+// renderRequestedModel renders the model descriptor for the trailer. Copilot
+// Fusion (Auto) is the one case where a bare "auto" reads like a defect: the
+// CLI chose the concrete model, so the trailer says so explicitly (#23915).
+// Every other value passes through unchanged.
+func renderRequestedModel(backend, model string) string {
+	m := strings.TrimSpace(model)
+	if backend == backendCopilot && strings.EqualFold(m, copilotAutoModel) {
+		return copilotAutoModel + copilotCLIResolvedSuffix
+	}
+	return m
+}
+
+// isCopilotFusionRun reports whether the invocation is Copilot Fusion (Auto),
+// where the model identity includes the Fusion tier (#23915). A model already
+// rendered with the CLI-resolved suffix is still Fusion.
+func isCopilotFusionRun(backend, model string) bool {
+	if backend != backendCopilot {
+		return false
+	}
+	m := strings.ToLower(strings.TrimSpace(model))
+	m = strings.TrimSuffix(m, copilotCLIResolvedSuffix)
+	return m == copilotAutoModel
+}
+
+// fusionTierFor renders the fusion_tier value: the tier a relay reported, or
+// an explicit "unknown" for a Fusion run whose tier it could not read. Empty
+// for a non-Fusion run, which omits the key entirely.
+func fusionTierFor(backend, model, tier string) string {
+	if t := strings.TrimSpace(tier); t != "" {
+		return t
+	}
+	if isCopilotFusionRun(backend, model) {
+		return fusionTierUnknown
+	}
+	return ""
+}
 
 // InvocationMeta is the launch-time metadata the hive knows about what it
 // invoked. Fields left empty are OMITTED from the trailer and audit detail —
@@ -266,8 +317,10 @@ type InvocationMeta struct {
 	// FusionTier is the effective Copilot Fusion tier (e.g. "high", "max")
 	// a relay reported for a Fusion (model=auto) run (hivecommons/hive#23915),
 	// rendered as "fusion_tier=<v>". Fusion has no reasoning effort, so the
-	// tier is never written into Effort. Omitted when empty (additive key), so
-	// existing signatures are unchanged.
+	// tier is never written into Effort. A Fusion run whose relay reported no
+	// tier renders "fusion_tier=unknown" rather than omitting the key, so an
+	// unread tier never looks like a standard run. Non-Fusion runs omit the
+	// key (additive), leaving their signatures unchanged.
 	FusionTier string
 	// AdvisorModel is the SECOND model that reviewed the work — omp's
 	// --advisor today (hivecommons/hive#7760) — rendered as "advisor=<model>".
@@ -337,8 +390,8 @@ func (m InvocationMeta) pairs() []string {
 	}
 	add("agent", m.Agent)
 	add("backend", m.Backend)
-	add("model", m.Model)
-	add("fusion_tier", m.FusionTier)
+	add("model", renderRequestedModel(m.Backend, m.Model))
+	add("fusion_tier", fusionTierFor(m.Backend, m.Model, m.FusionTier))
 	add("effort", m.Effort)
 	add("advisor", m.AdvisorModel)
 	add("advisor_effort", m.AdvisorEffort)
@@ -771,6 +824,11 @@ func ParseAttributionTrailer(body string) (InvocationMeta, bool) {
 	meta.Agent = NormalizeAttributionValue(meta.Agent)
 	meta.Backend = NormalizeAttributionValue(meta.Backend)
 	meta.Model = NormalizeAttributionModel(meta.Model)
+	// A Copilot Fusion trailer says "auto(cli)" so the CLI-resolved provenance
+	// is explicit (#23915); the requested model it records is still "auto".
+	if meta.Backend == backendCopilot && meta.Model == copilotAutoModel+copilotCLIResolvedSuffix {
+		meta.Model = copilotAutoModel
+	}
 	if meta.Agent == "unknown" {
 		meta.Agent = ""
 	}
