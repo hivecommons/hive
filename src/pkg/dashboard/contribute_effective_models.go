@@ -235,6 +235,8 @@ type contributeEffectiveModelRow struct {
 	Score              float64                      `json:"score"`
 	PRs                int                          `json:"prs"`
 	MergedPRs          int                          `json:"merged_prs"`
+	OutsideQueuePRs    int                          `json:"outside_queue_prs"`
+	OutsideQueueShare  float64                      `json:"outside_queue_share"`
 	FirstPassMerged    int                          `json:"first_pass_merged"`
 	FirstPassMergeRate float64                      `json:"first_pass_merge_rate"`
 	AvgReviewRounds    float64                      `json:"avg_review_rounds"`
@@ -643,7 +645,7 @@ func aggregateContributeEffectiveModelsSuperseded(prs []ghpkg.PullRequest, runs 
 	filtered := make([]ghpkg.PullRequest, 0, len(prs))
 	for _, pr := range prs {
 		key := effectivePRKey(effectivePRRepo(pr), pr.Number)
-		isContributor := contributorPRs[key]
+		isContributor := contributorPRs[key] || pr.OutsideQueue
 		if filter == effectiveModelsFilterContributor && !isContributor {
 			continue
 		}
@@ -783,6 +785,8 @@ func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsRespo
 		row.Sources = append([]governorPRModelSource(nil), b.Sources...)
 		row.PRs = b.PRs
 		row.MergedPRs = b.Merged
+		row.OutsideQueuePRs = b.OutsideQueuePRs
+		row.OutsideQueueShare = b.OutsideQueueShare
 		row.FirstPassMerged = b.Rework.FirstPassMerged
 		row.FirstPassMergeRate = b.Rework.FirstPassMergeRate
 		row.AvgReviewRounds = b.Rework.AvgReviewRounds
@@ -816,6 +820,9 @@ func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsRespo
 	for _, row := range rows {
 		row.Runtime = effectiveModelRuntimeForSources(row.Model, row.Backend, row.Sources)
 		row.Unattributed = unattributedStatsModel(row.Model)
+		if row.Model == modelStatsUnresolvedAlias && row.Heading == "" {
+			row.Heading = modelStatsUnresolvedAliasLabel
+		}
 		row.failureAttribution = attribution
 		row.rankBy = opts.RankBy
 		row.Score = effectiveModelScore(*row)

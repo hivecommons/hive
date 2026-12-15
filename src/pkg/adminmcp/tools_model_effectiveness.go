@@ -27,10 +27,12 @@ const (
 	ToolPRModelsRead              = "pr_models_read"
 	ToolContributorModelStatsRead = "contributor_model_stats_read"
 	ToolEffectiveModelsRead       = "effective_models_read"
+	ToolContributorOutcomesRead   = "contributor_outcomes_read"
 
 	prModelsPath              = "/api/governor/pr-models"
 	contributorModelStatsPath = "/api/contribute/run-stats/models"
 	effectiveModelsPath       = "/api/contribute/effective-models"
+	contributorOutcomesPath   = "/api/contribute/contributor-outcomes"
 
 	defaultPRModelsWindow            = "7d"
 	defaultContributorModelStatsDays = 7
@@ -63,10 +65,12 @@ const contributorModelStatsReadDescription = "Read the contributor run stats by 
 
 const effectiveModelsReadDescription = "Read the Operations page's \"Most effective models\" table through GET /api/contribute/effective-models, the endpoint the panel reads. window is 7d (default), 30d or all. filter is all (default), hive (PRs the hive's own agents opened; these have no contributor runs, so run columns are empty) or contributor (only PRs a verified contributor run produced, with those runs). Returns window, filter, min_merged_prs, ranked (models with at least min_merged_prs merged PRs, best score first, with effectiveness_rank), insufficient (the rest) and coverage (closed_pr_lookback_days, closed_prs_partial, closed_prs_since, runs_since, runs_partial: how much history the window really covers; closed_prs_since is when the hive's stored PR history starts). Each row has model, backends, sources, runtime, score, prs, merged_prs, first-pass merges and rate, average review rounds and fix attempts, runs, and verified-PR, failed and nothing-to-ship run counts and rates. Those rows are the model-only rollup (model_rollup: \"model_only\"); configurations.ranked and configurations.insufficient rank run configurations on their own with the same score and sample rule, each row adding config_id, a readable configuration line, mode, legacy, executor, prewalk and advisor. ranked is returned whole; limit caps the insufficient rows and offset skips rows of it. Read-only."
 
+const contributorOutcomesReadDescription = "Read the Operations page's \"Contributor PR outcomes\" table through GET /api/contribute/contributor-outcomes. window is 7d (default), 30d or all. Returns window, total_prs, outside_queue_prs, outside_queue_share, coverage and contributors: one row per contributor with prs, merged, closed_unmerged, open, outside_queue_prs, outside_queue_share, setups (\"in queue\" and/or \"outside the queue\"), revert_eligible_14d, reverted_14d and revert_rate_14d computed with the same 14-day revert window as effective_models_read. limit caps the contributors rows and offset skips rows; a capped answer says so in _admin_mcp and gives next_offset. Read-only."
+
 // ModelEffectivenessTool reports whether tool is one of the model
 // effectiveness reads.
 func ModelEffectivenessTool(tool string) bool {
-	return tool == ToolPRModelsRead || tool == ToolContributorModelStatsRead || tool == ToolEffectiveModelsRead
+	return tool == ToolPRModelsRead || tool == ToolContributorModelStatsRead || tool == ToolEffectiveModelsRead || tool == ToolContributorOutcomesRead
 }
 
 // ModelEffectivenessReadPath is the one GET a model effectiveness tool makes,
@@ -107,6 +111,12 @@ func ModelEffectivenessReadPath(tool string, args map[string]any) (string, error
 			return "", err
 		}
 		return effectiveModelsPath + "?window=" + window + "&filter=" + filter + modelEffectivenessFilterQuery(args), nil
+	case ToolContributorOutcomesRead:
+		window, err := prModelsWindowArg(args)
+		if err != nil {
+			return "", err
+		}
+		return contributorOutcomesPath + "?window=" + window, nil
 	}
 	return "", fmt.Errorf("%s is not a model effectiveness tool", tool)
 }
@@ -219,6 +229,8 @@ func modelRowsField(tool string) string {
 		return "models"
 	case ToolEffectiveModelsRead:
 		return "insufficient"
+	case ToolContributorOutcomesRead:
+		return "contributors"
 	}
 	return "buckets"
 }
@@ -339,6 +351,14 @@ func effectiveModelsReadSchema() map[string]any {
 		"sort":            map[string]any{"type": "string", "enum": []string{"raw", "adjusted", "issue_quality_adjusted"}, "description": "Ranking order: raw (default), adjusted (difficulty-adjusted), or issue_quality_adjusted."},
 		"limit":           modelRowsLimitSchema("insufficient"),
 		"offset":          modelRowsOffsetSchema("insufficient"),
+	}
+}
+
+func contributorOutcomesReadSchema() map[string]any {
+	return map[string]any{
+		"window": map[string]any{"type": "string", "enum": prModelsWindows, "description": "PRs opened in the last 7 days (7d, the default), the last 30 days (30d), or ever (all)."},
+		"limit":  modelRowsLimitSchema("contributors"),
+		"offset": modelRowsOffsetSchema("contributors"),
 	}
 }
 
