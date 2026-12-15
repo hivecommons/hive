@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.215.1)
+
+### Fixed
+
+- The contributor signature now tells the truth about a Copilot Fusion (Auto) run: the model reads `auto(cli)` (the CLI chose the concrete model, not an unknown placeholder) and `fusion_tier` is always present, carrying the tier a relay declared or an explicit `unknown` when it could not read one, so an unread tier never looks like a standard run; `effort=default` still means the hive set no reasoning effort because Copilot Fusion has no effort flag ([#23915](https://github.com/hivecommons/hive/issues/23915)).
+
 ## 2026-12-15 (v6.215.0)
 
 ### Added
