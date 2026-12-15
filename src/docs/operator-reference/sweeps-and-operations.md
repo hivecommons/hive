@@ -274,9 +274,11 @@ leaves the PR closed until a person reopens it). `close_first:
 false` keeps the earlier behaviour: the original moves to 074 and closes
 only once the superseder merges. Whether that rework reaches each agent is visible per row
 on Operations → Connected contributor agents: the relay's parallel capacity
-(`capacity N · spawn|preempt`, or *not advertised*), one line per in-flight
-item tagged **NEW** / **REWORK** with its stage label, and a red *N PRs
-awaiting rework (not yet dispatched)* line when the contributor has
+on the card's setup line (`max parallel N · spawn|preempt`, or *not
+advertised*), one item per in-flight task in the card's "Now" block tagged
+**NEW** / **REWORK** with its full title and its stage in words, and a
+*⚠ N PRs waiting for rework* headline, with why it is held on a muted line
+below, when the contributor has
 `stage/072` PRs the hub has not handed them (`parallel_capacity`,
 `in_flight[]`, `fix_queue_depth`, `pending_rework` on `/api/contribute/fleet`;
 see [contributor-relay.md](../contributor-relay.md#what-the-operator-sees-operations--connected-contributor-agents)). The retired `🐝 covered by PR`,

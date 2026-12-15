@@ -1781,7 +1781,7 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    path; no adoption. After a superseding adoption the author can still push
    a new head on the original and say so on the superseder; after an
    in-place adoption their push makes the hive yield (above).
-   The contribute page's "PRs awaiting rework" list for a relay shows
+   The contribute page's "PRs waiting for rework" list for a relay shows
    `adopting (contributor offline)` on a nudged PR whose relay connection is
    stale; once the PR is in 074 it is the hive's and leaves that relay's
    list.
