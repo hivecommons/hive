@@ -761,6 +761,9 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// api-reference citations stay put.
 	s.mux.HandleFunc("GET /api/widget/keys", s.handleWidgetKeysList)
 	s.mux.HandleFunc("DELETE /api/widget/keys/{id}", s.handleWidgetKeyRevoke)
+	// Security advisory counts for the account menu (#24076): counts by
+	// state only, cached 15 minutes in the GitHub client.
+	s.mux.HandleFunc("GET /api/security-advisories", s.handleSecurityAdvisories)
 }
 
 var (

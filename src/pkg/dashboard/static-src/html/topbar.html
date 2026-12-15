@@ -138,6 +138,10 @@
             <div class="avatar-menu-label">Activity</div>
             <a class="avatar-menu-item" role="menuitem" id="oc-matrix-tab" href="?kiosk=1&amp;view=reader" target="_blank" rel="noopener" title="Code activity — published pushed changes as readable paragraphs (opens in a new tab)" aria-label="Code activity" hidden><span class="nav-chip__label">Code activity</span></a>
             <button type="button" data-ux-tier="beginner" class="avatar-menu-item gh-budget-chip" id="oc-gh-budget" role="menuitem" data-action="openGhBudgetDiagnostics" data-status="neutral" aria-label="GitHub API budget" hidden><span class="nav-chip__icon" aria-hidden="true">⏳</span><span class="gh-budget-label"></span></button>
+            <!-- Open security advisories (#24076): counts only, each linked to
+                 the repo's GitHub advisories page; filled by
+                 renderSecurityAdvisories() from /api/security-advisories. -->
+            <div id="oc-security-advisories" class="security-advisories" hidden></div>
           </div>
           <div class="avatar-menu-divider"></div>
           <div id="oc-gh-menu-export-label" class="avatar-menu-label" hidden>Export</div>

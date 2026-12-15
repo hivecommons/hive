@@ -8414,6 +8414,86 @@
         }
       }
     },
+    "/api/security-advisories": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Security advisory counts",
+        "description": "Number of repository security advisories per state (open = triage + draft, published, closed) for every managed repository, read from GitHub at most every 15 minutes. Counts only: advisory summaries, descriptions, GHSA ids, credits and severities are never returned. known is false, with a reason, when the hive cannot see every advisory (a token without repository admin, a GitHub App without repository_advisories: read, or a failed read); the totals are then zero and must be shown as unknown, not as 0.",
+        "responses": {
+          "200": {
+            "description": "Advisory counts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "known": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "open": {
+                      "type": "integer"
+                    },
+                    "triage": {
+                      "type": "integer"
+                    },
+                    "draft": {
+                      "type": "integer"
+                    },
+                    "published": {
+                      "type": "integer"
+                    },
+                    "closed": {
+                      "type": "integer"
+                    },
+                    "checked_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "repos": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "repo": {
+                            "type": "string"
+                          },
+                          "known": {
+                            "type": "boolean"
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "open": {
+                            "type": "integer"
+                          },
+                          "triage": {
+                            "type": "integer"
+                          },
+                          "draft": {
+                            "type": "integer"
+                          },
+                          "published": {
+                            "type": "integer"
+                          },
+                          "closed": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/gh-rate-limits": {
       "get": {
         "tags": [
