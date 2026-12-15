@@ -1,7 +1,11 @@
 package dashboard
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -161,6 +165,59 @@ func TestTerminalProxyTtydDown(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "Terminal unavailable") {
 		t.Fatalf("ttyd down: body %q, want it to mention Terminal unavailable", rec.Body.String())
+	}
+}
+
+// hivecommons/hive#24093: a ttyd that is not listening is an operator
+// condition on that spoke — the proxy answers the Node proxy's 502 and the
+// entrypoint's respawn loop heals it — so the log must be the classified
+// warning, never the bare "terminal proxy error" ERROR the fleet self-report
+// folded into unclassified_error_repeated for a user retrying a dead
+// terminal.
+func TestTerminalProxyTtydDownLogsClassifiedWarning(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("reserving port: %v", err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	_ = l.Close()
+	t.Setenv("HIVE_TTYD_PORT", strconv.Itoa(port))
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	rec := httptest.NewRecorder()
+	NewServer(0, logger).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/terminal/", nil))
+
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("ttyd down: got %d, want 502", rec.Code)
+	}
+	out := buf.String()
+	if strings.Contains(out, "terminal proxy error") {
+		t.Fatalf("ttyd down still logs the unclassified ERROR:\n%s", out)
+	}
+	if !strings.Contains(out, "terminal proxy: ttyd unreachable") {
+		t.Fatalf("ttyd down missing the classified warning:\n%s", out)
+	}
+}
+
+// Only a dial failure is "ttyd unreachable"; a fault while talking to a
+// listening ttyd (or any other error) stays a generic ERROR.
+func TestTerminalProxyUnreachableClassifiesDialErrors(t *testing.T) {
+	dialErr := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connect: connection refused")}
+	if !terminalProxyUnreachable(dialErr) {
+		t.Fatal("a refused dial must classify as unreachable")
+	}
+	if !terminalProxyUnreachable(fmt.Errorf("proxy: %w", dialErr)) {
+		t.Fatal("a wrapped dial failure must classify as unreachable")
+	}
+	for _, err := range []error{
+		&net.OpError{Op: "read", Net: "tcp", Err: errors.New("connection reset by peer")},
+		errors.New("unexpected EOF"),
+		context.Canceled,
+	} {
+		if terminalProxyUnreachable(err) {
+			t.Fatalf("%v classified as unreachable; only dial failures are", err)
+		}
 	}
 }
 

@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -92,6 +93,23 @@ func ttydDialTransport() http.RoundTripper {
 			return d.DialContext(ctx, "unix", sock)
 		},
 	}
+}
+
+// terminalProxyUnreachable reports whether err is the proxy failing to reach
+// ttyd at all, rather than failing while talking to it: a refused loopback
+// connection in TCP mode ("dial tcp 127.0.0.1:7681: connect: connection
+// refused") or a missing socket in socket mode ("dial unix
+// /var/run/hive/ttyd.sock: connect: no such file or directory"). Both are a
+// *net.OpError whose Op is "dial".
+//
+// The distinction matters for the fleet report: this server answered the
+// request correctly (502 "Terminal unavailable"), the entrypoint respawns
+// ttyd on its own, and a user retrying a dead terminal is not a defect in
+// this process. Logging it as a generic ERROR folded it into
+// unclassified_error_repeated (hivecommons/hive#24093).
+func terminalProxyUnreachable(err error) bool {
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && opErr.Op == "dial"
 }
 
 // ttydPort resolves the local ttyd port, falling back to the default on an
@@ -186,7 +204,26 @@ func (s *Server) registerTerminalProxy() {
 		},
 		ModifyResponse: modifyTerminalResponse,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			s.logger.Error("terminal proxy error", "request", redactedRequestURI(r.URL), "error", err)
+			switch {
+			case errors.Is(err, context.Canceled):
+				// The browser navigated away (or closed the terminal tab)
+				// while the forward was in flight: nobody is listening and
+				// the request was not a failure of this server.
+				s.logger.Debug("terminal proxy: client canceled", "request", redactedRequestURI(r.URL))
+			case terminalProxyUnreachable(err):
+				// ttyd answered nothing at all: its loopback port refused the
+				// connection or its Unix socket is missing. That is the
+				// upstream being unavailable on THIS spoke — an operator
+				// condition the entrypoint's respawn loop heals — not a
+				// fault here, and the 502 below is the whole user-visible
+				// contract. It is a named, low-severity log-fed class so a
+				// user retrying a dead terminal is not filed as
+				// unclassified_error_repeated on the fleet
+				// (hivecommons/hive#24093).
+				s.logger.Warn("terminal proxy: ttyd unreachable", "request", redactedRequestURI(r.URL), "error", err)
+			default:
+				s.logger.Error("terminal proxy error", "request", redactedRequestURI(r.URL), "error", err)
+			}
 			// Same body the Node proxy returns when ttyd is down — a clear
 			// signal, not a bare 404.
 			http.Error(w, "Terminal unavailable", http.StatusBadGateway)
