@@ -23,8 +23,9 @@ type pendingModelSession struct {
 }
 
 // dialPendingModel authenticates a relay with the given model against a hive
-// that accepts only anthropic/* and rejects unknown models.
-func dialPendingModel(t *testing.T, model string) (pendingModelSession, WSMessage) {
+// that accepts only anthropic/* and rejects unknown models. A non-nil ex is
+// granted to the contributor before it connects.
+func dialPendingModel(t *testing.T, model string, ex ...*ContributorModelException) (pendingModelSession, WSMessage) {
 	t.Helper()
 	s, ts := setupWSTest(t)
 	t.Cleanup(ts.Close)
@@ -32,7 +33,14 @@ func dialPendingModel(t *testing.T, model string) (pendingModelSession, WSMessag
 	s.deps.Config.Hub.ContributeAllowModels = []string{"anthropic/*"}
 	s.deps.Config.Hub.ContributeRejectUnknownModels = true
 	const user = "pending-model-user"
-	token, _ := registerWSUser(t, s, user)
+	token, id := registerWSUser(t, s, user)
+	if len(ex) > 0 {
+		p := findContributor(id)
+		p.ModelException = ex[0]
+		if err := saveContributorProfile(p); err != nil {
+			t.Fatalf("save exception: %v", err)
+		}
+	}
 	conn, _, err := websocket.DefaultDialer.Dial(wsURL(ts), nil)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
@@ -125,6 +133,22 @@ func TestModelPendingRelayRefusedOnUnlistedModel(t *testing.T) {
 			t.Fatalf("a refused relay's socket must be closed for policy, got %v", err)
 		}
 		break
+	}
+}
+
+// A pending relay whose contributor holds a model exception (#24114) is
+// settled through it: a model only the exception admits clears the hold.
+func TestModelPendingRelaySettledThroughModelException(t *testing.T) {
+	p, auth := dialPendingModel(t, "", &ContributorModelException{Models: []string{"openai/gpt-4o"}, ExpiresAt: time.Now().Add(time.Hour)})
+	if auth.Type != "auth_ok" {
+		t.Fatalf("expected auth_ok, got %s", auth.Type)
+	}
+	c := p.connection(t)
+	if got := p.ready(t, "openai/gpt-4o"); got.Type == "auth_failed" || got.Reason == taskUnavailableModelPending {
+		t.Fatalf("a model the exception admits must clear the hold, got %s %q", got.Type, got.Reason)
+	}
+	if c.modelPending() {
+		t.Fatal("hold still set after an exception-admitted model")
 	}
 }
 
