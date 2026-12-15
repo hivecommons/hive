@@ -32123,8 +32123,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Pure: what a verb is called on this row. On a head whose CI is red or
     // inconclusive "Let hive decide" is not a merge decision: it posts one
     // instruction to make CI green, and it reads "Ask author to fix CI"
-    // everywhere the row names it. '' for every
-    // other verb and row.
+    // everywhere the row names it. '' for every other verb and row.
     function stageTrackerCIVerbLabel(id, item) {
       if (id !== 'decide:delegate' || typeof stageTrackerCIBlocksHead !== 'function' || !stageTrackerCIBlocksHead(item)) return '';
       return typeof STAGE_TRACKER_CI_NUDGE_LABEL === 'string' ? STAGE_TRACKER_CI_NUDGE_LABEL : 'Ask author to fix CI';
@@ -35673,7 +35672,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const g = item && item.human_gate;
       return g && typeof g === 'object' && Array.isArray(g.reasons) ? g : null;
     }
-    /* ---- The CI gate on a decision ---------------
+    /* ---- The CI gate on a decision ---------------------------------------
        A row reading "CI 73/77 · 4 failing" still offered "Approve as-is"
        and a vague "Let hive decide" — two answers that contradict the row
        and each other. The head's CI state now decides which answers a

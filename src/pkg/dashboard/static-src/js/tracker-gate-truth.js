@@ -57,7 +57,7 @@
       const g = item && item.human_gate;
       return g && typeof g === 'object' && Array.isArray(g.reasons) ? g : null;
     }
-    /* ---- The CI gate on a decision ---------------
+    /* ---- The CI gate on a decision ---------------------------------------
        A row reading "CI 73/77 · 4 failing" still offered "Approve as-is"
        and a vague "Let hive decide" — two answers that contradict the row
        and each other. The head's CI state now decides which answers a

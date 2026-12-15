@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-// The verbs a row offers depend on its state, not on a fixed list
-//. A row reading "CI 73/77 · 4 failing" still
+// The verbs a row offers depend on its state, not on a fixed list.
+// A row reading "CI 73/77 · 4 failing" still
 // offered "Approve as-is" and a vague "Let hive decide". These pin the
 // server side of the matrix — the state field and the narrowed decision
 // options — that the SPA's gate/menu (stage_tracker_state_verbs.test.js)

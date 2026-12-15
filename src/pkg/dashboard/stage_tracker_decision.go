@@ -116,8 +116,8 @@ const decisionWhyPersonOnly = "Only a person can decide this; the hive would han
 
 // A head whose CI is red or inconclusive offers no approval and no merge,
 // and its delegate verb is not a merge decision: it asks the author to fix
-// CI. Offer "Approve as-is" beside "CI 73/77 · 4
-// failing" and the two read as contradictory.
+// CI. Offer "Approve as-is" beside "CI 73/77 · 4 failing" and the
+// two read as contradictory.
 const (
 	decisionNudgeFixCILabel       = "Ask author to fix CI"
 	decisionNudgeFixCIConsequence = "Posts one instruction to the author: make the failing checks pass. Nothing is approved, merged, or re-authored."
