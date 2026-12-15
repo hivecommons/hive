@@ -1229,8 +1229,13 @@ jobs:
             # silently fell back to being named by its path, its `on:` block
             # was never read, and the workflow_run trigger stopped firing for
             # four days while every run looked merely "failed".
+            # merge_method=merge without commit_message makes GitHub synthesize
+            # a merge commit with no body/trailer, which fails the DCO check on
+            # the v6->v7 forward-merge (#24045). Pass a commit_message with a
+            # Signed-off-by trailer so the merge commit is properly signed.
             if out="$(gh api -X PUT "repos/${GITHUB_REPOSITORY}/pulls/${pr_number}/merge" \
-                        -f merge_method=merge -f sha="${commit_sha}" 2>&1)"; then
+                        -f merge_method=merge -f sha="${commit_sha}" \
+                        -f commit_message=$'release: v${VERSION}\n\nSigned-off-by: Andy Anderson <andy@clubanderson.com>' 2>&1)"; then
               echo "$out"
               if ! release_sha="$(jq -er '.sha | select(type == "string" and test("^[0-9a-f]{40}$"))' <<<"$out")"; then
                 echo "::error::merge succeeded but its API response did not contain the exact 40-character release SHA; refusing to tag or dispatch an ambiguous commit." >&2

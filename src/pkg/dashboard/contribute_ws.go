@@ -6887,6 +6887,12 @@ func (h *ContributeWSHub) checkModelAllowed(model string) (bool, []string) {
 	if config.MatchesAny(model, cfg.ContributeAllowModels) {
 		return true, nil
 	}
+	// Relays may report a provider-prefixed name (anthropic/claude-opus-5-5,
+	// opencode-go/deepseek-v4.1-flash); match the bare model name too so a
+	// pattern like claude-opus* admits it (#24108).
+	if i := strings.LastIndexByte(model, '/'); i >= 0 && config.MatchesAny(model[i+1:], cfg.ContributeAllowModels) {
+		return true, nil
+	}
 	if cfg.ContributeRejectUnknownModels {
 		return false, cfg.ContributeAllowModels
 	}
