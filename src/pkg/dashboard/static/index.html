@@ -351,6 +351,8 @@
     .qe-gates { color: var(--blue); }
     .qe-paused, .qe-none { color: var(--muted); }
     .oc-nav-item[hidden] { display: none; }
+    .oc-nav-live { margin-left: auto; order: 1; flex: none; display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--green); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+    .oc-nav-live[hidden] { display: none; }
     .oc-qe-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); padding: var(--sp-1) var(--sp-2); }
     .oc-qe-chip { font-size: var(--fs-2xs); padding: var(--sp-0) var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-pill); background: transparent; cursor: pointer; }
     .oc-qe-chip.active { border-color: currentColor; background: var(--surface); }
@@ -690,6 +692,8 @@
     #welcome-topbar-btn .nav-chip__caret, .theme-menu-caret { font-size: var(--fs-2xs); opacity: 0.8; }
     .avatar-menu-item .nav-chip__icon { width: auto; height: auto; margin-right: var(--sp-2); }
     .avatar-menu-item.gh-budget-chip { white-space: normal; overflow-wrap: anywhere; }
+    .security-advisories .avatar-menu-item, .security-advisories-total { white-space: normal; overflow-wrap: anywhere; }
+    .security-advisories[data-status="open"] .security-advisories-link { color: var(--amber); }
     #oc-gh-avatar-wrap.layout-unsaved::after { content: ''; position: absolute; top: calc(-1 * var(--sp-1)); right: calc(-1 * var(--sp-1)); width: var(--sp-3); height: var(--sp-3); border-radius: var(--r-pill); background: var(--amber); border: var(--line-width) solid var(--panel); box-shadow: var(--shadow-soft); }
     #oc-gh-avatar { object-fit: cover; cursor: pointer; border-color: var(--green); vertical-align: middle; }
     .oc-gh-avatar-btn { display: inline-flex; flex: 0 0 auto; align-items: center; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; line-height: 0; cursor: pointer; border-radius: var(--r-pill); }
@@ -8237,9 +8241,6 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
     .run-live-dot.active { animation: run-live-pulse 1.6s ease-out infinite; }
     .run-live-last.warn { color: var(--amber); }
     .run-live-last.stall { color: var(--red); }
-    .background-activity { display: inline-flex; align-items: center; gap: var(--sp-2); padding: 3px 8px; border: 1px solid var(--border); border-radius: var(--r-pill); color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
-    .background-activity.active { color: var(--green); border-color: color-mix(in srgb, var(--green) 45%, transparent); background: color-mix(in srgb, var(--green) 10%, transparent); }
-    @media (max-width: 768px) { .background-activity { font-size: var(--fs-sm); } }
     @keyframes run-live-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 45%, transparent); } 70% { box-shadow: 0 0 0 7px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
     @media (prefers-reduced-motion: reduce) { .run-live-dot.active { animation: none; } }
     .run-detail-panel { grid-column: 1 / -1; margin-top: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r); background: var(--card-bg); padding: var(--sp-4); display: grid; gap: var(--sp-4); }
@@ -10783,7 +10784,7 @@ html[data-ff="phone"] .hive-row-menu {
       <a class="oc-nav-item" data-section="calendar-section" data-action="ocNavigate" data-arg0="calendar-section"><span class="oc-nav-emoji">📅</span><span class="oc-nav-text">Calendar</span><span id="calendar-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0</span></a>
       <a class="oc-nav-item" data-section="meetings-section" data-action="ocNavigate" data-arg0="meetings-section"><span class="oc-nav-emoji">🎙</span><span class="oc-nav-text">Meetings</span></a>
       <a class="oc-nav-item" data-section="customers-section" data-action="ocNavigate" data-arg0="customers-section" hidden><span class="oc-nav-emoji">🪪</span><span class="oc-nav-text">Customers</span></a>
-      <a class="oc-nav-item" data-section="sessions-section" data-action="ocNavigate" data-arg0="sessions-section" hidden><span class="oc-nav-emoji">💡</span><span class="oc-nav-text">Inception (spek)</span></a>
+      <a class="oc-nav-item" data-section="sessions-section" data-action="ocNavigate" data-arg0="sessions-section" hidden><span class="oc-nav-emoji">💡</span><span class="oc-nav-text">Inception (spek)</span><span class="oc-nav-live" role="status" aria-label="A jam session is running" hidden><span class="run-live-dot active" aria-hidden="true"></span>live</span></a>
     </div>
     <div class="oc-nav-group" id="oc-agent-nav-group">
       <div class="oc-nav-label">Agents</div>
@@ -10927,7 +10928,6 @@ html[data-ff="phone"] .hive-row-menu {
       <span id="oc-project-name" class="oc-project-title"></span>
       <span class="nav-chip-group" aria-label="Hive status">
         <button type="button" id="acmm-badge" class="nav-chip nav-chip--level nav-chip--gold" data-action="openACMMDialog" aria-haspopup="dialog" aria-controls="acmm-overlay" title="Change the current ACMM autonomy level" aria-label="Change ACMM autonomy level"></button>
-        <span id="background-activity" class="background-activity" role="status" aria-live="polite" aria-label="No background Spek activity"><span class="run-live-dot" aria-hidden="true"></span><span id="background-activity-text">idle</span></span>
       </span>
     </div>
     <div class="oc-topbar-center">
@@ -11059,6 +11059,10 @@ html[data-ff="phone"] .hive-row-menu {
             <div class="avatar-menu-label">Activity</div>
             <a class="avatar-menu-item" role="menuitem" id="oc-matrix-tab" href="?kiosk=1&amp;view=reader" target="_blank" rel="noopener" title="Code activity — published pushed changes as readable paragraphs (opens in a new tab)" aria-label="Code activity" hidden><span class="nav-chip__label">Code activity</span></a>
             <button type="button" data-ux-tier="beginner" class="avatar-menu-item gh-budget-chip" id="oc-gh-budget" role="menuitem" data-action="openGhBudgetDiagnostics" data-status="neutral" aria-label="GitHub API budget" hidden><span class="nav-chip__icon" aria-hidden="true">⏳</span><span class="gh-budget-label"></span></button>
+            <!-- Open security advisories (#24076): counts only, each linked to
+                 the repo's GitHub advisories page; filled by
+                 renderSecurityAdvisories() from /api/security-advisories. -->
+            <div id="oc-security-advisories" class="security-advisories" hidden></div>
           </div>
           <div class="avatar-menu-divider"></div>
           <div id="oc-gh-menu-export-label" class="avatar-menu-label" hidden>Export</div>
@@ -41728,10 +41732,25 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         }).join('');
         return `<div class="gov-pr-verdict-group verdict-${verdict}"><div class="gov-pr-verdict-head" title="${escapeHtml(help)}">${escapeHtml(label)} · ${inGroup.length}</div>${items}</div>`;
       }).join('');
-      const baseline = `Baseline: this hive's pooled effectiveness ${(Number(d.baseline) || 0).toFixed(3)} (first pass alone ${Math.round((Number(d.baseline_first_pass) || 0) * 100)}%). A setup is judged once it has ${d.min_merged_prs || 5} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}.`;
-      return `<div class="gov-pr-verdicts">${head}${groups}
+      const perRepo = d.baseline_scope === 'repo' ? ' First pass and merge rate are compared per repo: each setup against the repos it worked in.' : '';
+      const baseline = `Baseline: this hive's pooled effectiveness ${(Number(d.baseline) || 0).toFixed(3)} (first pass alone ${Math.round((Number(d.baseline_first_pass) || 0) * 100)}%).${perRepo} A setup is judged once it has ${d.min_merged_prs || 5} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}; one that rests on a single contributor is never listed as Good.`;
+      return `<div class="gov-pr-verdicts">${head}${groups}${governorPRModelsContributorComparisonHtml(d)}
         <div class="gov-pr-model-sub gov-pr-model-sub-spaced" title="${escapeHtml(d.rule || '')}">${escapeHtml(baseline)} Click a row for its detailed analysis. <a href="https://github.com/hivecommons/hive/blob/v6/docs/model-rankings.md#verdicts-good-mixed-poor-not-enough-data" target="_blank" rel="noopener">How verdicts work</a></div>
       </div>`;
+    }
+
+    // Same contributor, different models (#24043): the only comparison that
+    // holds the person fixed. Contributors are numbered by the server, never
+    // named; each line lists that contributor's models best first.
+    function governorPRModelsContributorComparisonHtml(d) {
+      const cmp = Array.isArray(d.contributor_comparison) ? d.contributor_comparison : [];
+      if (!cmp.length) return '';
+      const pct = v => v == null ? '—' : `${Math.round((Number(v) || 0) * 100)}%`;
+      const lines = cmp.map(c => {
+        const models = (Array.isArray(c.models) ? c.models : []).map(m => `${escapeHtml(m.model || 'unknown')}: ${pct(m.first_pass_rate)} first pass, merged ${Number(m.merged_prs) || 0} of ${Number(m.decided_prs) || 0}`).join(' · ');
+        return `<div class="gov-pr-model-sub"><b>${escapeHtml(c.contributor || 'contributor')}</b> (${Number(c.prs) || 0} PRs) — ${models}</div>`;
+      }).join('');
+      return `<details class="gov-pr-model-sub-spaced"><summary title="Each contributor who used more than one model, with their models side by side. This holds the person fixed, which the verdicts above cannot.">Same contributor, different models · ${cmp.length}</summary>${lines}</details>`;
     }
 
     // The collapsed-header line in summary mode: how many setups got each
@@ -41839,20 +41858,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       });
     }
 
-    function updateBackgroundActivityIndicator(runs) {
-      const el = document.getElementById('background-activity');
-      const text = document.getElementById('background-activity-text');
-      if (!el || !text) return;
-      runs = Array.isArray(runs) ? runs : [];
-      const active = runs.filter(r => r && r.activity && r.activity.alive).length;
-      el.classList.toggle('active', active > 0);
-      const dot = el.querySelector('.run-live-dot');
-      if (dot) dot.classList.toggle('active', active > 0);
-      text.textContent = active ? active + ' background ' + (active === 1 ? 'stage' : 'stages') : 'idle';
-      el.setAttribute('aria-label', active ? active + ' Spek stages active in the background' : 'No background Spek activity');
-      el.title = active ? 'Spek is working in the background' : 'No in-flight Spek stage activity';
-    }
-
     function runCurrentAge(run) {
       return formatRunDurationSince(run.waiting_since || run.stage_started_at);
     }
@@ -41910,7 +41915,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         setIfChanged(el, '<div class="loading">runs: unknown</div>');
         if (badge) badge.textContent = 'unknown';
         if (sideBadge) sideBadge.style.display = 'none';
-        updateBackgroundActivityIndicator([]);
         return;
       }
       runs = Array.isArray(runs) ? runs : [];
@@ -41918,12 +41922,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const activeRuns = runs.filter(run => !isFinishedRun(run));
       const finishedRuns = runs.filter(isFinishedRun);
       const human = activeRuns.filter(r => r && r.waiting_on === 'human').length;
-      updateBackgroundActivityIndicator(activeRuns);
       if (badge) badge.textContent = activeRuns.length + ' active' + (human ? ' · ' + human + ' blocked on human' : '') + (finishedRuns.length ? ' · ' + finishedRuns.length + ' recent' : '');
       if (sideBadge) { sideBadge.style.display = activeRuns.length ? 'inline-flex' : 'none'; sideBadge.textContent = activeRuns.length; }
       if (!runs.length) {
         setIfChanged(el, '<div style="color:var(--muted);font-size:0.85rem">No active runs.</div>');
-        updateBackgroundActivityIndicator([]);
         return;
       }
       const canApprove = dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
@@ -42290,9 +42292,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Breadth and difficulty for one row (#22314): "3 contrib · 2 repos ·
     // 4 configs" plus easy / medium / hard / unknown merged PRs.
     function governorPRModelEvidenceText(eff) {
-      if (!eff || (eff.distinct_contributors == null && eff.distinct_repos == null && !eff.difficulty_mix)) return '';
+      if (!eff || (eff.distinct_contributors == null && eff.distinct_repos == null && !eff.difficulty_mix && !eff.issue_quality_mix)) return '';
       const mix = eff.difficulty_mix || {};
-      return `${eff.distinct_contributors || 0} contrib · ${eff.distinct_repos || 0} repos · ${eff.distinct_configurations || 0} configs · difficulty ${mix.easy || 0}/${mix.medium || 0}/${mix.hard || 0} easy/med/hard${mix.unknown ? `, ${mix.unknown} unknown` : ''}`;
+      const iq = eff.issue_quality_mix;
+      const iqText = iq ? ` · spec ${iq.specified || 0}/${iq.partial || 0}/${iq.bare || 0}${iq.unknown ? ` (${iq.unknown} unk)` : ''}` : '';
+      return `${eff.distinct_contributors || 0} contrib · ${eff.distinct_repos || 0} repos · ${eff.distinct_configurations || 0} configs · difficulty ${mix.easy || 0}/${mix.medium || 0}/${mix.hard || 0} easy/med/hard${mix.unknown ? `, ${mix.unknown} unknown` : ''}${iqText}`;
     }
     // Header click: a new column sorts most to least first (Model sorts A to
     // Z first); clicking the active column again flips the direction.
@@ -42408,6 +42412,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       ['runs', 'Runs', 'Recorded task runs the PR runs, fail and no ship rates rest on. A dash means none were recorded.'],
       ['ci_first', 'CI 1st push', 'Share of PRs whose first pushed head passed CI. PRs whose first-push CI is unknown (no checks, pending, cancelled, not measured) are left out of the denominator; the tooltip shows the sample.'],
       ['maint_edit', 'Maint edit', 'Share of merged or closed PRs a human other than the PR author pushed commits to before merge. Bot commits are ignored; PRs with unknown commit authorship are left out of the denominator.'],
+      ['hive_fixer', 'Hive fixer', 'Share of merged or closed PRs where the hive fixer agent pushed fix commits after review. PRs needing the hive fixer do not earn first-pass credit for the author model.'],
       ['revert', 'Revert 14d', 'Share of merged PRs at least 14 days old that were reverted within 14 days of their merge. Younger merges stay out of the denominator, so a recent PR cannot look clean by default.'],
       ['closed', 'Closed', 'Share of merged or closed PRs that were closed without merging. The row tooltip splits them by close reason.'],
       ['claim_pr', 'Claim→PR', 'Median time from a contributor run claiming its task to the PR it opened, over runs that opened a verified PR. A dash means no sample.'],
@@ -42499,6 +42504,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         case 'no_ship': return measured ? pct(eff.nothing_to_ship_rate) : null;
         case 'ci_first': return num(eff.first_push_ci_samples) > 0 ? pct(eff.first_push_ci_pass_rate) : null;
         case 'maint_edit': return num(eff.maintainer_edit_samples) > 0 ? pct(eff.maintainer_edit_rate) : null;
+        case 'hive_fixer': return num(eff.hive_fixer_samples) > 0 ? pct(eff.hive_fixer_share) : null;
         case 'revert': return num(eff.revert_eligible_14d) > 0 ? pct(eff.revert_rate_14d) : null;
         case 'closed': return num(b?.merged) + num(b?.closed_unmerged) > 0 ? pct(eff.closed_unmerged_rate) : null;
         case 'claim_pr': return num(eff.claim_to_pr_samples) > 0 ? num(eff.median_claim_to_pr_minutes) : null;
@@ -43019,6 +43025,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
                 runs: measured ? String(eff.runs) : runPct(0),
                 ci_first: governorPRModelSampledPct(eff.first_push_ci_pass_rate, eff.first_push_ci_samples),
                 maint_edit: governorPRModelSampledPct(eff.maintainer_edit_rate, eff.maintainer_edit_samples),
+                hive_fixer: governorPRModelSampledPct(eff.hive_fixer_share, eff.hive_fixer_samples),
                 revert: governorPRModelSampledPct(eff.revert_rate_14d, eff.revert_eligible_14d),
                 closed: governorPRModelSampledPct(eff.closed_unmerged_rate, (b.merged || 0) + (b.closed_unmerged || 0)),
                 claim_pr: escapeHtml(governorPRModelSampledMinutes(eff.median_claim_to_pr_minutes, eff.claim_to_pr_samples)),
@@ -43057,10 +43064,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
                 ? `\nAdjusted score ${(Number(eff.adjusted_score) || 0).toFixed(3)}${eff.adjusted_fallback ? ' (no merged PR of known difficulty: equals the raw score)' : ` = score × difficulty factor ${(Number(eff.difficulty_factor) || 1).toFixed(2)}`}` : '';
               const tierLine = eff.tier ? `\nTier ${eff.tier}${Array.isArray(eff.score_interval) && eff.score_interval.length === 2 ? ` · score interval ${(Number(eff.score_interval[0]) || 0).toFixed(3)}–${(Number(eff.score_interval[1]) || 0).toFixed(3)}` : ''}` : '';
               const evidenceLine = evidence ? `\nEvidence: ${evidence}${eff.concentrated ? ' · single setup' : ''}` : '';
-              const effortChip = governorPRModelEffortChipHtml(b);
-              const tip = `${b.model || 'unknown'}${b.effort ? ` at effort ${b.effort}` : ''} via ${backends.join(', ')}${scoreLine}${adjusted}${tierLine}${evidenceLine}\n${prs} PRs (${share.toFixed(1)}%)\n${b.merged || 0} merged · ${b.open || 0} open · ${b.closed_unmerged || 0} closed-unmerged${closeReasons}\nFirst-pass ${values.first_pass}${ci(eff.first_pass_merge_rate_ci || rw.first_pass_merge_rate_ci)} · PR run rate ${values.pr_runs}${measured ? ci(eff.verified_pr_run_rate_ci) : ''} · failure ${values.fail}${measured ? ci(eff.failure_rate_ci) : ''} · nothing-to-ship ${values.no_ship}${measured ? ci(eff.nothing_to_ship_rate_ci) : ''}${measured ? '' : '\n— = no runs recorded, not a measured 0%'}\nAvg rounds ${(rw.avg_review_rounds || 0).toFixed(1)} · avg fix attempts ${(rw.avg_fix_attempts || 0).toFixed(1)}\nCI 1st push ${values.ci_first} of ${eff.first_push_ci_samples || 0} measured · maintainer edit ${values.maint_edit} of ${eff.maintainer_edit_samples || 0} measured · reverted within 14d ${values.revert} of ${eff.revert_eligible_14d || 0} old enough · claim→PR over ${eff.claim_to_pr_samples || 0} runs · PR→merge over ${eff.pr_to_merge_samples || 0} PRs${sources ? '\n\nRaw model ids folded into this row:\n' + sources : ''}${agentBreakdown ? '\n\n' + agentBreakdown : ''}${effortBreakdown ? '\n\nBy effort:\n' + effortBreakdown : ''}${governorPRModelHiveCostTip(b, data)}${sliceDetail ? '\n\n' + sliceDetail : ''}`;
+              const effortChip = governorPRModelEffortChipHtml(b); const modelDisplay = b.model === 'router-alias-unresolved' ? 'router alias (model not resolved)' : (b.model || 'unknown'); const outsideQueueChip = (b.outside_queue_prs || 0) > 0 ? `<span class="gov-pr-model-effort" title="${b.outside_queue_prs} of ${prs} PRs opened outside the hive queue">${pct(b.outside_queue_share)} outside the queue</span>` : '';
+              const tip = `${modelDisplay}${b.effort ? ` at effort ${b.effort}` : ''} via ${backends.join(', ')}${scoreLine}${adjusted}${tierLine}${evidenceLine}\n${prs} PRs (${share.toFixed(1)}%)${(b.outside_queue_prs || 0) > 0 ? ` · ${b.outside_queue_prs} outside the queue (${pct(b.outside_queue_share)})` : ''}\n${b.merged || 0} merged · ${b.open || 0} open · ${b.closed_unmerged || 0} closed-unmerged${closeReasons}\nFirst-pass ${values.first_pass}${ci(eff.first_pass_merge_rate_ci || rw.first_pass_merge_rate_ci)} · PR run rate ${values.pr_runs}${measured ? ci(eff.verified_pr_run_rate_ci) : ''} · failure ${values.fail}${measured ? ci(eff.failure_rate_ci) : ''} · nothing-to-ship ${values.no_ship}${measured ? ci(eff.nothing_to_ship_rate_ci) : ''}${measured ? '' : '\n— = no runs recorded, not a measured 0%'}\nAvg rounds ${(rw.avg_review_rounds || 0).toFixed(1)} · avg fix attempts ${(rw.avg_fix_attempts || 0).toFixed(1)}\nCI 1st push ${values.ci_first} of ${eff.first_push_ci_samples || 0} measured · maintainer edit ${values.maint_edit} of ${eff.maintainer_edit_samples || 0} measured · reverted within 14d ${values.revert} of ${eff.revert_eligible_14d || 0} old enough · claim→PR over ${eff.claim_to_pr_samples || 0} runs · PR→merge over ${eff.pr_to_merge_samples || 0} PRs${sources ? '\n\nRaw model ids folded into this row:\n' + sources : ''}${agentBreakdown ? '\n\n' + agentBreakdown : ''}${effortBreakdown ? '\n\nBy effort:\n' + effortBreakdown : ''}${governorPRModelHiveCostTip(b, data)}${sliceDetail ? '\n\n' + sliceDetail : ''}`;
               return `${tierHead}<div class="gov-pr-model-row${unattributed ? ' unattributed' : ''}" title="${escapeHtml(tip)}">
-                <div><div class="gov-pr-model-name">${rank}<b>${escapeHtml(b.model || 'unknown')}</b>${effortChip}${singleSetup}</div><div class="gov-pr-model-sub">${backendChips}${b.effort ? '' : governorPRModelPRsToggleHtml(b.model || 'unknown')}</div>${evidence ? `<div class="gov-pr-model-sub gov-pr-model-evidence">${escapeHtml(evidence)}</div>` : ''}</div>
+                <div><div class="gov-pr-model-name">${rank}<b>${escapeHtml(modelDisplay)}</b>${effortChip}${singleSetup}${outsideQueueChip}</div><div class="gov-pr-model-sub">${backendChips}${b.effort ? '' : governorPRModelPRsToggleHtml(b.model || 'unknown')}</div>${evidence ? `<div class="gov-pr-model-sub gov-pr-model-evidence">${escapeHtml(evidence)}</div>` : ''}</div>
                 <div class="gov-pr-model-bar" aria-label="${escapeHtml(tip)}">
                   <div class="gov-pr-model-seg merged" style="width:${mergedPct}%"></div>
                   <div class="gov-pr-model-seg open" style="width:${openPct}%"></div>
@@ -72239,6 +72246,9 @@ function burnAreaChart() {
     const SESSIONS_TMUX_PREFIX = 'hive-sess-';
     const SESSIONS_UNGROUPED = '';
     const SESSIONS_UNGROUPED_LABEL = 'Ungrouped';
+    // A jam session is the meeting persona's shared design session; the server
+    // files it under this group (jamSessionGroup in api_sessions_jam.go).
+    const SESSIONS_JAM_GROUP = 'meetings';
     const SESSIONS_SELECTED_KEY = 'hive.sessions.selected';
     const SESSIONS_COLLAPSED_KEY = 'hive.sessions.collapsedGroups';
     // The CLI vendor of the last session this browser started; the Inbox's
@@ -72505,6 +72515,35 @@ function burnAreaChart() {
     // Running and preparing sessions both hold (or are about to hold) a slot.
     function sessionsIsLive(s) {
       return !!s && (s.status === SESSIONS_STATUS_RUNNING || s.status === SESSIONS_STATUS_PREPARING);
+    }
+    // sessionsNavLiveState reports whether a jam session is active: a shared
+    // meeting design session that is running or still preparing.
+    function sessionsNavLiveState(sessions) {
+      let count = 0;
+      (sessions || []).forEach(function(s) {
+        if (s && s.group === SESSIONS_JAM_GROUP && sessionsIsLive(s)) count++;
+      });
+      return { live: count > 0, count: count };
+    }
+    // sessionsApplyNavLive paints the Inception nav entry's "live" badge from
+    // the sessions the shared poll already loaded, so the sidebar and the
+    // section never disagree and there is no second poll. nav is a test seam:
+    // the real call resolves the sidebar item from the document.
+    function sessionsApplyNavLive(sessions, nav) {
+      nav = nav || (typeof document !== 'undefined' ? document.querySelector('.oc-nav-item[data-section="sessions-section"]') : null);
+      if (!nav) return false;
+      const live = sessionsNavLiveState(sessions).live;
+      const badge = typeof nav.querySelector === 'function' ? nav.querySelector('.oc-nav-live') : null;
+      if (badge) badge.hidden = !live;
+      if (nav.classList && typeof nav.classList.toggle === 'function') nav.classList.toggle('oc-nav-item--live', live);
+      // Only touch the attribute when it changes: nav-groups.js watches
+      // .oc-nav-item attributes and a per-poll rewrite would re-run its order
+      // refresh for nothing.
+      const label = 'Inception (spek), a jam session is running';
+      const current = typeof nav.getAttribute === 'function' ? nav.getAttribute('aria-label') : null;
+      if (live && current !== label) nav.setAttribute('aria-label', label);
+      else if (!live && current === label) nav.removeAttribute('aria-label');
+      return live;
     }
     function sessionsHasPreparing(sessions) {
       return (sessions || []).some(function(s) { return s && s.status === SESSIONS_STATUS_PREPARING; });
@@ -72865,6 +72904,9 @@ function burnAreaChart() {
       const wasEnabled = sessionsIsEnabled();
       window._sessionsEnabled = _sessionsData.enabled;
       _sessionsLoaded = true;
+      // The Inception nav entry shows "live" while a jam session runs; it is
+      // painted from this same list so there is no second poll.
+      sessionsApplyNavLive(_sessionsData.sessions);
       if (wasEnabled !== _sessionsData.enabled) sessionsApplyVisibility();
       if (!_sessionsData.enabled) { dashboardClearInterval('sessions-poll'); return; }
       if (!_sessionsRole) {
@@ -74656,6 +74698,91 @@ function burnAreaChart() {
         .replace(/\r/g, '');
     }
 
+    // ── Security advisory count (#24076) ────────────────────────────────
+    // The account menu's Activity group shows how many repository security
+    // advisories are open (triage + draft), linked to GitHub's advisories
+    // page. GET /api/security-advisories returns counts only, so nothing here
+    // can show a title or reporter; details stay behind GitHub's permissions.
+    // Unknown is never 0: when the hive cannot see every advisory the reading
+    // is "—" with the reason in the tooltip, and the link stays.
+    const SECURITY_ADVISORIES_POLL_MS = 5 * 60 * 1000;
+
+    function securityAdvisoriesHref(base, repo) {
+      return String(base || 'https://github.com').replace(/\/+$/, '') + '/' + repo + '/security/advisories';
+    }
+    function securityAdvisoriesStates(c) {
+      const parts = [`${Number(c.open) || 0} open (${Number(c.triage) || 0} in triage, ${Number(c.draft) || 0} draft)`];
+      parts.push(`${Number(c.closed) || 0} closed`, `${Number(c.published) || 0} published`);
+      return parts.join(' · ');
+    }
+    // securityAdvisoriesModel turns the payload into one link per repo plus
+    // the total line. data null (not read yet) or no repos hides the item.
+    function securityAdvisoriesModel(data, base) {
+      const repos = data && Array.isArray(data.repos) ? data.repos : [];
+      if (!data || repos.length === 0) return { hidden: true, label: '', title: '', links: [] };
+      const reading = c => (c.known ? `${Number(c.open) || 0} open` : '—');
+      const detail = c => (c.known ? securityAdvisoriesStates(c) : 'Unknown: ' + (c.reason || 'the hive could not read the advisories'));
+      const opens = "Opens GitHub's advisories page in a new tab; GitHub decides who sees the details.";
+      const label = `Security advisories: ${reading(data)}`;
+      // One repo: its own reason is the specific one. Several: the total,
+      // then each repo's reading.
+      const title = repos.length === 1 ? detail(repos[0])
+        : detail(data) + '\n' + repos.map(r => `${r.repo}: ${detail(r)}`).join('\n');
+      const links = repos.map(r => ({
+        repo: r.repo,
+        href: securityAdvisoriesHref(base, r.repo),
+        label: repos.length > 1 ? `${r.repo}: ${reading(r)}` : label,
+        title: repos.length > 1 ? `${r.repo}: ${detail(r)}\n${opens}` : `${title}\n${opens}`,
+      }));
+      const status = !data.known ? 'unknown' : (Number(data.open) > 0 ? 'open' : 'clear');
+      return { hidden: false, status, label, title, links };
+    }
+    function securityAdvisoryLink(link) {
+      const a = document.createElement('a');
+      a.className = 'avatar-menu-item security-advisories-link';
+      a.setAttribute('role', 'menuitem');
+      a.href = link.href;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.title = link.title;
+      const icon = document.createElement('span');
+      icon.className = 'nav-chip__icon';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.textContent = '🛡';
+      a.append(icon, document.createTextNode(link.label + ' ↗'));
+      return a;
+    }
+    function renderSecurityAdvisories(data) {
+      const wrap = document.getElementById('oc-security-advisories');
+      if (!wrap) return;
+      const m = securityAdvisoriesModel(data, window._githubBaseUrl);
+      wrap.hidden = m.hidden;
+      if (m.hidden) { wrap.replaceChildren(); return; }
+      wrap.dataset.status = m.status;
+      const nodes = [];
+      if (m.links.length > 1) {
+        const total = document.createElement('div');
+        total.className = 'avatar-menu-caption security-advisories-total';
+        total.title = m.title;
+        total.textContent = m.label;
+        nodes.push(total);
+      }
+      for (const link of m.links) nodes.push(securityAdvisoryLink(link));
+      wrap.replaceChildren(...nodes);
+    }
+    async function refreshSecurityAdvisories() {
+      let data = null;
+      try {
+        const res = await fetch('/api/security-advisories', { cache: 'no-store' });
+        if (res.ok) data = await res.json();
+      } catch (_) {
+        // Leave the last reading; the next poll retries.
+        return;
+      }
+      if (data) renderSecurityAdvisories(data);
+    }
+    dashboardScheduleWork('security-advisories', refreshSecurityAdvisories).catch(console.error);
+    dashboardSetInterval('security-advisories', refreshSecurityAdvisories, SECURITY_ADVISORIES_POLL_MS);
     // ── Shared help-tooltip helper ──
     // Every `.config-info` trigger (card "?" marks, settings help marks, Overview
     // ⓘ terms) renders its `.config-tooltip` into one body-level fixed portal.

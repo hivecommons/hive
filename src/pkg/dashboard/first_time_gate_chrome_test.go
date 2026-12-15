@@ -47,7 +47,6 @@ func TestFirstTimeGateChromeIsScoped(t *testing.T) {
 		"#acmm-badge",
 		"#oc-gh-avatar-wrap",
 		"#oc-help-menu-wrap",
-		"#background-activity",
 		"#oc-project-name",
 	} {
 		for _, scope := range []string{"body.onboarding-gate-open " + keep, "body.onboarding-gate-open" + keep} {
@@ -69,7 +68,7 @@ func TestFirstTimeGateChromeIsScoped(t *testing.T) {
 
 	// The permitted chips still exist in the top bar markup.
 	topbar := dashboardTopbarHTML(t)
-	for _, id := range []string{`id="oc-settings-btn"`, `id="acmm-badge"`, `id="oc-gh-avatar-wrap"`, `id="oc-help-menu-wrap"`, `id="background-activity"`, `id="oc-project-name"`} {
+	for _, id := range []string{`id="oc-settings-btn"`, `id="acmm-badge"`, `id="oc-gh-avatar-wrap"`, `id="oc-help-menu-wrap"`, `id="oc-project-name"`} {
 		if !strings.Contains(topbar, id) {
 			t.Fatalf("top bar is missing first-timer-visible chip %q", id)
 		}

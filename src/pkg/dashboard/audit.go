@@ -344,8 +344,15 @@ func (a *AuditLog) logRecordAt(timestamp, user, action, detail, agent, repo stri
 	}
 	a.reopenSpillIfRemovedLocked()
 	var data []byte
-	if a.writer != nil {
+	chained := a.shouldChainLocked()
+	if chained {
 		data = a.chainEntryLocked(&entry)
+	} else if a.writer != nil {
+		var err error
+		data, err = json.Marshal(entry)
+		if err != nil {
+			slog.Error("audit log marshal failed", "error", err)
+		}
 	}
 	a.ring = append(a.ring, entry)
 	a.noteUserAction(entry.User, entry.Timestamp)
@@ -353,7 +360,7 @@ func (a *AuditLog) logRecordAt(timestamp, user, action, detail, agent, repo stri
 	if data != nil {
 		if _, err := a.writer.Write(append(data, '\n')); err != nil {
 			slog.Error("audit log write failed", "error", err)
-		} else if entry.RowHash != "" {
+		} else if chained && entry.RowHash != "" {
 			a.chain = auditchain.Link{Seq: entry.Seq, Hash: entry.RowHash}
 		}
 	}

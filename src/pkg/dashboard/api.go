@@ -264,6 +264,9 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// Clanker-requested policy editor helpers (hivecommons/hive#23935).
 	s.mux.HandleFunc("POST /api/clanker-requested/accounts/resolve", s.handleClankerAccountResolve)
 	s.mux.HandleFunc("POST /api/clanker-requested/notice/preview", s.handleClankerNoticePreview)
+	// Clanker-requested backlog close (hivecommons/hive#23935).
+	s.mux.HandleFunc("POST /api/clanker-requested/backlog/preview", s.handleClankerBacklogPreview)
+	s.mux.HandleFunc("POST /api/clanker-requested/backlog/confirm", s.handleClankerBacklogConfirm)
 	s.mux.HandleFunc("PUT /api/config/governor/budget", s.handleGovernorBudget)
 	s.mux.HandleFunc("POST /api/config/governor/budget/reset", s.handleGovernorBudgetReset)
 	s.mux.HandleFunc("GET /api/governor/notifications", s.handleGovernorNotificationsGet)
@@ -758,6 +761,9 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// api-reference citations stay put.
 	s.mux.HandleFunc("GET /api/widget/keys", s.handleWidgetKeysList)
 	s.mux.HandleFunc("DELETE /api/widget/keys/{id}", s.handleWidgetKeyRevoke)
+	// Security advisory counts for the account menu (#24076): counts by
+	// state only, cached 15 minutes in the GitHub client.
+	s.mux.HandleFunc("GET /api/security-advisories", s.handleSecurityAdvisories)
 }
 
 var (

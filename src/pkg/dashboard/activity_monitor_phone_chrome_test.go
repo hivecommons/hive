@@ -56,13 +56,11 @@ func TestActivityMonitorPhoneCompactStripWidth(t *testing.T) {
 }
 
 // TestPhoneChromeTextFloor guards the 12px phone floor (#22814) for the fixed
-// chrome outside the activity monitor: the top bar "idle" label and the usage
-// gauges' percentage and tooltip were --fs-xs (10.88px).
+// chrome outside the activity monitor: the usage gauges' percentage and
+// tooltip were --fs-xs (10.88px). The top bar "idle" label this once covered
+// was removed (the owner does not need background Spek state in the top bar).
 func TestPhoneChromeTextFloor(t *testing.T) {
 	html := indexHTML(t)
-	if !strings.Contains(html, "@media (max-width: 768px) { .background-activity { font-size: var(--fs-sm); } }") {
-		t.Error("the top bar idle label (.background-activity) must use --fs-sm below 768px")
-	}
 	const rule = ".usage-mini__pct, .usage-mini__tip { font-size: var(--fs-sm); }"
 	if mediaBlockWith(html, "@media (max-width: 600px) {", rule) == "" {
 		t.Errorf("the usage gauges' phone block (@media (max-width: 600px)) is missing %q", rule)

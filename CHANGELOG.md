@@ -11,6 +11,58 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.222.0)
+
+### Added
+
+- The account menu shows how many repository security advisories are open (triage and draft), each repository linked to its GitHub advisories page; the dashboard gets counts only, and shows `—` rather than an undercount when the hive's credential cannot see every advisory ([#24076](https://github.com/hivecommons/hive/issues/24076)).
+
+## 2026-12-15 (v6.221.1)
+
+### Fixed
+
+- The `mcp-tools` config-artifact hash no longer changes on every agent relaunch: it hashed the launch flags including the per-launch hive-task token and generation-derived `task_id`, so each relaunch logged a `config artifact changed` warning and audit entry and tripped the `unclassified_error_repeated` self-report. The hash now covers the configured MCP tool list without the launch scope, so only a real connections change is reported ([#24074](https://github.com/hivecommons/hive/issues/24074)).
+
+## 2026-12-15 (v6.221.0)
+
+### Added
+
+- Out-of-queue PRs opened by registered contributors now stay out of concrete per-model rankings (router-alias profiles land in the unattributed `router alias (model not resolved)` bucket, and every model row reports its `outside_queue_prs` and `outside_queue_share`) while a new per-contributor PR outcomes rollup (`GET /api/contribute/contributor-outcomes`, Operations → Contributor PR outcomes, and admin MCP `contributor_outcomes_read`) reports each contributor's PR totals, 14-day revert rate, setup (`outside the queue`), and outside-the-queue share over the same window as Most effective models (#24042, #24055, #24054).
+
+## 2026-12-15 (v6.220.0)
+
+### Added
+
+- PRs a registered contributor opens outside the hive's queue now reach the attributed PR history: the GitHub client takes a hub-supplied registered-contributor predicate, keeps a trailer-less PR whose author it accepts with its `Author`, an `outside_queue` flag and no model (a trailer-less PR says nothing about which model wrote it), and persists it through the open/closed scans and backfill so the 30d/all windows and the 14-day revert check see its merge and any later revert. Trailer-attributed records and every `HiveAttributed` consumer are unchanged (#24053).
+
+## 2026-12-15 (v6.219.0)
+
+### Added
+
+- For a repository whose clanker-requested action is `park` or `close`, an operator can now close the parked backlog after confirming the eligible list; released, relay, automation and now-approved PRs are excluded, each PR is re-checked as it closes, the work runs in batches of ten behind new PRs, and the run is recorded as the operator's action without counting against the hourly close limit ([#23935](https://github.com/hivecommons/hive/issues/23935)).
+
+### Changed
+
+- The dashboard top bar no longer carries the always-present background Spek "idle" chip: the owner does not need to know whether a Spek session is active up there, and an "idle" label that never changes is noise, so the chip and the updater that drove it are gone while the Runs counters it sat beside are unchanged. The left menu's Inception (spek) entry now shows a small pulsing dot and the word "live" while a jam session is running, with an accessible label saying a jam session is running, and looks exactly as it did before when none is active. The live state comes from the session list the section already polls, so there is no extra request.
+
+## 2026-12-15 (v6.218.0)
+
+### Added
+
+- **Model verdicts now separate the model from the person and the repo** ([#24043](https://github.com/hivecommons/hive/issues/24043)). On a hive where most rows come from one or two contributors, a model's verdict mostly measured that person's habits. The PRs-by-model verdict summary (Governor, Operations → Most effective models, MCP `pr_models_read view=summary`) now says so: a row that rests on one contributor, or mostly on one, starts its reason with "1 contributor: this mostly measures that contributor", carries `contributors`, `top_contributor_share` and `concentrated`, and is never listed as Good. Each row is compared with a per-repo baseline (the pool of the repos it worked in, weighted by its share of PRs in each; `baseline_scope: "repo"`, the row's `baseline_interval`), so a model used mostly in a strict repo is no longer marked Poor against a pool dominated by lenient repos. A new `contributor_comparison` puts each contributor's models side by side for everyone who used more than one, numbered rather than named, shown under **Same contributor, different models**.
+
+## 2026-12-15 (v6.217.0)
+
+### Added
+
+- Record per-PR issue-specification grade (`specified`, `partial`, `bare`), fix-commit authorship (`contributor`, `hive_fixer`, `maintainer`), harness name/version, reviewer model, hive version, and reviewer pause windows on runs, verdicts, and model rankings, excluding hive-fixer merges from first-pass credit and pause-delayed PRs from time-to-merge (#24046).
+
+## 2026-12-15 (v6.216.1)
+
+### Fixed
+
+- Inference-proxy error responses are now built by `encoding/json` instead of string formatting, so an error message that carries a quote, a backslash (for example a grep pattern written as `\|`), a raw control byte, a lone trailing backslash or invalid UTF-8 can no longer turn the body into an unparseable document that every strict parser, the dashboard's own `JSON.parse` included, rejects. `GET /api/status` gains a regression test proving a pane-captured agent activity line round-trips through the whole response on both the identity and gzip paths.
+
 ## 2026-12-15 (v6.216.0)
 
 ### Added

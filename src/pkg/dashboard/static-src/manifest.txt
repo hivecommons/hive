@@ -195,6 +195,7 @@ js/usage-mini.js
 js/account-identity.js
 js/sessions.js
 js/debug-logs.js
+js/security-advisories.js
 js/tooltips-dialogs.js
 js/plan-agent-controls.js
 js/acmm.js

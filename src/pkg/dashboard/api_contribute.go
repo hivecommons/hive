@@ -292,6 +292,9 @@ func (s *Server) registerContributeRoutes() {
 	// aggregate model/CLI counts only, no contributor usernames, tokens, reasons,
 	// or per-contributor rows.
 	s.mux.HandleFunc("GET /api/contribute/effective-models", s.handleContributeEffectiveModels)
+	// Per-contributor PR outcomes with 14-day revert rate and outside-the-queue
+	// share over the same PR history and window (#24054).
+	s.mux.HandleFunc("GET /api/contribute/contributor-outcomes", s.handleContributeContributorOutcomes)
 	// Eval family (hivecommons/hive#22316, children #22336/#22351/#22354/
 	// #22357/#22358/#22359): the scored results, the Bradley-Terry
 	// head-to-head, and the (off-by-default) blinded judge. The operator's

@@ -1,7 +1,10 @@
 package github
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -160,4 +163,75 @@ func isolateReworkState(t *testing.T) string {
 		PRReworkCachePath = oldCachePath
 	})
 	return dispatchPath
+}
+
+func TestMergedPRReworkCommitsAndCommentEvents(t *testing.T) {
+	isolateReworkState(t)
+
+	var nilClient *Client
+	if got, ok := nilClient.MergedPRReworkCommits(context.Background(), "acme/widget", 1, time.Now()); ok || got != 0 {
+		t.Fatalf("nil client MergedPRReworkCommits = (%d, %v), want (0, false)", got, ok)
+	}
+	if got := nilClient.enrichAttributedPRRework(context.Background(), nil); got != nil {
+		t.Fatalf("nil client enrichAttributedPRRework = %v, want nil", got)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/repos/acme/widget/issues/7/comments":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"body":       "Please fix this test",
+					"created_at": "2026-12-01T11:00:00Z",
+					"user":       map[string]any{"login": "reviewer", "type": "User"},
+				},
+			})
+		case "/repos/acme/widget/pulls/8/reviews", "/repos/acme/widget/pulls/8/commits", "/repos/acme/widget/issues/8/comments":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"message":"boom"}`))
+		default:
+			_, _ = w.Write([]byte("[]"))
+		}
+	}))
+	defer srv.Close()
+
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	if got, ok := c.MergedPRReworkCommits(context.Background(), "", 1, time.Now()); ok || got != 0 {
+		t.Fatalf("empty repo MergedPRReworkCommits = (%d, %v), want (0, false)", got, ok)
+	}
+
+	// Cache hit path for MergedPRReworkCommits and enrichAttributedPRRework.
+	storePRReworkCache(map[string]PRReworkStats{
+		"acme/widget#5": {FollowUpCommits: 3, ReviewRounds: 1},
+	})
+	if got, ok := c.MergedPRReworkCommits(context.Background(), "acme/widget", 5, time.Now()); !ok || got != 3 {
+		t.Fatalf("cached MergedPRReworkCommits = (%d, %v), want (3, true)", got, ok)
+	}
+	prs := []PullRequest{
+		{Repo: "acme/widget", Number: 4, HiveAttributed: false},
+		{Repo: "acme/widget", Number: 5, HiveAttributed: true},
+	}
+	c.enrichAttributedPRRework(context.Background(), prs)
+	if prs[1].Rework.FollowUpCommits != 3 {
+		t.Fatalf("enrichAttributedPRRework cached = %+v, want FollowUpCommits=3", prs[1].Rework)
+	}
+
+	// Error path for MergedPRReworkCommits.
+	if got, ok := c.MergedPRReworkCommits(context.Background(), "acme/widget", 8, time.Now()); ok || got != 0 {
+		t.Fatalf("error MergedPRReworkCommits = (%d, %v), want (0, false)", got, ok)
+	}
+
+	// Comment events success and error paths.
+	comments, err := c.listPRCommentEvents(context.Background(), "acme/widget", 7)
+	if err != nil || len(comments) != 1 || comments[0].Author != "reviewer" || comments[0].Body != "Please fix this test" {
+		t.Fatalf("listPRCommentEvents = (%+v, %v), want 1 comment from reviewer", comments, err)
+	}
+	if _, err := c.listPRCommentEvents(context.Background(), "acme/widget", 8); err == nil {
+		t.Fatal("expected error from listPRCommentEvents on 500")
+	}
+
+	if reviewEventRequestsChanges(prReviewEvent{State: "APPROVED"}) {
+		t.Fatal("APPROVED review must not count as requesting changes")
+	}
 }

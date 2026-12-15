@@ -1280,6 +1280,9 @@ func (b *boot) wireBootClosures() {
 			IssueClaimed: func(repo string, number int) (github.IssueClaim, bool) {
 				return getClaimLedger(b.logger).Lookup(repo, number)
 			},
+			IssueReopenedAt: func(repo string, number int) (time.Time, bool) {
+				return getClaimLedger(b.logger).ReopenedAt(repo, number)
+			},
 			// hivecommons/hive#18898: an issue an owner, maintainer or this hive
 			// filed inside the contributor grace window is not offered yet.
 			ContributorHold: func(repo string, number int, createdAt time.Time) string {
@@ -2906,7 +2909,13 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	// whereas the kick-log archive does PVC I/O on NFS and nobody is waiting on
 	// it. The hub is resolved lazily inside the closure because the contributor
 	// hub is not constructed until registerContributeRoutes runs, below.
+	//
+	// The drain also stops this pod taking relays back (#24088): the hub
+	// refuses new upgrades from then on, and readiness closes first so the
+	// endpoint a fast reconnect could be routed to is withdrawn as early as
+	// possible.
 	b.preShutdownHooks.addUrgent("drain-contributor-websockets", func() {
+		b.dashSrv.MarkShuttingDown()
 		b.dashSrv.DrainContributorsForShutdown()
 	})
 	// Tell the dashboard the pod is going down BEFORE the stream drops
@@ -4668,7 +4677,17 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 			b.logger.Warn("failed to persist agent pause state", "agent", name, "paused", paused, "error", err)
 		}
 		_ = changed
+		if configured, available := contributorLaneReviewerAvailability(b.cfg); configured {
+			if recErr := github.RecordReviewerAvailability("", available, "", time.Now()); recErr != nil {
+				b.logger.Warn("failed to record reviewer availability transition", "available", available, "error", recErr)
+			}
+		}
 	})
+	if configured, available := contributorLaneReviewerAvailability(b.cfg); configured {
+		if recErr := github.RecordReviewerAvailability("", available, "", time.Now()); recErr != nil {
+			b.logger.Warn("failed to record initial reviewer availability", "available", available, "error", recErr)
+		}
+	}
 
 	// Persist the fully-expanded prompt text of every kick so owners can review
 	// what their agents were actually told, over a day/week window, in the

@@ -1855,21 +1855,22 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// either the mint or the send then fails, rollbackAssignment undoes exactly
 	// this claim.
 	assignment := &WSTaskAssign{
-		TaskID:     taskID,
-		Kind:       "issue",
-		Stage:      chosen.stage,
-		Role:       requestedRole,
-		Repo:       chosen.repoFull,
-		Number:     chosen.number,
-		Title:      chosen.title,
-		Key:        chosen.ref.Key(),
-		SourceType: chosen.ref.SourceType,
-		ExternalID: chosen.ref.ExternalID,
-		URL:        chosen.url,
-		Forge:      chosen.forge,
-		Host:       chosen.host,
-		ForgeURL:   chosen.forgeURL,
-		Complexity: taskComplexityFromLabels(chosen.labels),
+		TaskID:       taskID,
+		Kind:         "issue",
+		Stage:        chosen.stage,
+		Role:         requestedRole,
+		Repo:         chosen.repoFull,
+		Number:       chosen.number,
+		Title:        chosen.title,
+		Key:          chosen.ref.Key(),
+		SourceType:   chosen.ref.SourceType,
+		ExternalID:   chosen.ref.ExternalID,
+		URL:          chosen.url,
+		Forge:        chosen.forge,
+		Host:         chosen.host,
+		ForgeURL:     chosen.forgeURL,
+		Complexity:   taskComplexityFromLabels(chosen.labels),
+		IssueQuality: ghpkg.GradeIssueSpecification(chosen.body),
 		Requirements: func() *ContributorTaskRequirements {
 			if chosen.requirements.IsZero() {
 				return nil
