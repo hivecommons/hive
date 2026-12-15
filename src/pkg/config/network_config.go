@@ -56,9 +56,13 @@ type UpstreamProxyConfig struct {
 	Hosts []string `yaml:"hosts,omitempty" json:"hosts,omitempty"`
 	// NoProxy lists hosts (same grammar) that are always dialled directly.
 	NoProxy []string `yaml:"no_proxy,omitempty" json:"no_proxy,omitempty"`
+	// CAFile is a PEM bundle trusted for chained TLS legs when the proxy
+	// re-signs traffic with its own CA (for example a cortex TLS bridge).
+	// Env override: HIVE_UPSTREAM_PROXY_CA_FILE.
+	CAFile string `yaml:"ca_file,omitempty" json:"ca_file,omitempty"`
 }
 
 // UpstreamProxy converts the file block into the selector package's input.
 func (c UpstreamProxyConfig) UpstreamProxy() upstreamproxy.Config {
-	return upstreamproxy.Config{URL: c.URL, Hosts: c.Hosts, NoProxy: c.NoProxy}
+	return upstreamproxy.Config{URL: c.URL, Hosts: c.Hosts, NoProxy: c.NoProxy, CAFile: c.CAFile}
 }

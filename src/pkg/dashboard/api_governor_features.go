@@ -221,6 +221,7 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 		featuresRunsBody
 		featuresAskBody
 		featuresEnrichmentBody
+		featuresRossoctlBody
 	}
 	if err := decodeBody(r, &body); err != nil {
 		jsonError(w, "invalid body", http.StatusBadRequest)
@@ -456,6 +457,11 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	applyRossoctl, err := body.featuresRossoctlBody.prepare(cfg.Rossoctl)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	// --- apply ---
 	// runsBefore is compared after the apply to decide whether the stage
@@ -471,6 +477,7 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 	applyAsk(cfg)
 	applyRuns(cfg)
 	applyEnrichment(cfg)
+	applyRossoctl(cfg)
 	if body.IoscanEnabled != nil {
 		v := *body.IoscanEnabled
 		cfg.Ioscan.Enabled = &v
@@ -1000,6 +1007,9 @@ func featuresSectionResponse(cfg *config.Config) map[string]interface{} {
 		out[k] = v
 	}
 	for k, v := range featuresEnrichmentResponse(cfg) {
+		out[k] = v
+	}
+	for k, v := range featuresRossoctlResponse(cfg) {
 		out[k] = v
 	}
 	out["spektacularHubExecutorReasoningEffort"] = cfg.Runs.Spektacular.HubExecutor.NormalizedReasoningEffort()

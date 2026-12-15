@@ -20,6 +20,8 @@ that status is the thing to check before treating a page as current behaviour:
 
 ## Records
 
+- [Rossoctl components as opt-in runtime backends](rossoctl-backends.md) — **design only (v6); phase 1 implemented.** Keeps `crux.Runtime` as the boundary and Crux as the default, and lets a hive chain Crux through rossoctl's cortex proxy (`network.upstream_proxy.ca_file`) and, later, select a rossoctl-backed runtime that has passed the Crux platform contract's acceptance suite. Backend selection fails closed; moca's session durability against clear-on-kick is the main open gap.
+
 - [The advisor lane](advisor-lane.md) — **design only (v6).** A second, independently chosen
   model that reviews each turn a hub-launched agent finishes and can object before the agent
   takes its next step, on Claude Code, OMP, Copilot CLI and Codex CLI — the four backends that

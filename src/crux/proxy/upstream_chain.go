@@ -52,6 +52,9 @@ func (p *GitHubProxy) dialUpstreamTLSContext(parent context.Context, hostport, s
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	proxyURL := p.upstream.ProxyFor(hostport)
+	if proxyURL != nil && roots == nil {
+		roots = p.upstream.RootCAs()
+	}
 	dial := markDialer(timeout).DialContext
 	var raw net.Conn
 	var err error

@@ -101,6 +101,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.Network.TunnelEgress.Validate(); err != nil {
 		return err
 	}
+	if err := c.Rossoctl.Validate(); err != nil {
+		return err
+	}
 	if _, err := c.Ioscan.Policy(); err != nil {
 		return err
 	}
