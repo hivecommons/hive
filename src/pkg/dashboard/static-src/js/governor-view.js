@@ -96,20 +96,6 @@
       });
     }
 
-    function updateBackgroundActivityIndicator(runs) {
-      const el = document.getElementById('background-activity');
-      const text = document.getElementById('background-activity-text');
-      if (!el || !text) return;
-      runs = Array.isArray(runs) ? runs : [];
-      const active = runs.filter(r => r && r.activity && r.activity.alive).length;
-      el.classList.toggle('active', active > 0);
-      const dot = el.querySelector('.run-live-dot');
-      if (dot) dot.classList.toggle('active', active > 0);
-      text.textContent = active ? active + ' background ' + (active === 1 ? 'stage' : 'stages') : 'idle';
-      el.setAttribute('aria-label', active ? active + ' Spek stages active in the background' : 'No background Spek activity');
-      el.title = active ? 'Spek is working in the background' : 'No in-flight Spek stage activity';
-    }
-
     function runCurrentAge(run) {
       return formatRunDurationSince(run.waiting_since || run.stage_started_at);
     }
@@ -167,7 +153,6 @@
         setIfChanged(el, '<div class="loading">runs: unknown</div>');
         if (badge) badge.textContent = 'unknown';
         if (sideBadge) sideBadge.style.display = 'none';
-        updateBackgroundActivityIndicator([]);
         return;
       }
       runs = Array.isArray(runs) ? runs : [];
@@ -175,12 +160,10 @@
       const activeRuns = runs.filter(run => !isFinishedRun(run));
       const finishedRuns = runs.filter(isFinishedRun);
       const human = activeRuns.filter(r => r && r.waiting_on === 'human').length;
-      updateBackgroundActivityIndicator(activeRuns);
       if (badge) badge.textContent = activeRuns.length + ' active' + (human ? ' · ' + human + ' blocked on human' : '') + (finishedRuns.length ? ' · ' + finishedRuns.length + ' recent' : '');
       if (sideBadge) { sideBadge.style.display = activeRuns.length ? 'inline-flex' : 'none'; sideBadge.textContent = activeRuns.length; }
       if (!runs.length) {
         setIfChanged(el, '<div style="color:var(--muted);font-size:0.85rem">No active runs.</div>');
-        updateBackgroundActivityIndicator([]);
         return;
       }
       const canApprove = dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
