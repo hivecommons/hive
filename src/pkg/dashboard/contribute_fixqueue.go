@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -538,7 +539,7 @@ func (h *ContributeWSHub) dispatchFixesHeld(user string, conns []*ContributorCon
 			// The queue changed under the preview: look again.
 			continue
 		}
-		d := sched.DispatchChecked(user, cap, atBoundary, next)
+		d := h.bookFixDispatch(sched, user, cap, atBoundary, next)
 		if d == nil {
 			continue // A concurrent nudge or dispatch changed the preview.
 		}
@@ -556,6 +557,25 @@ func (h *ContributeWSHub) dispatchFixesHeld(user string, conns []*ContributorCon
 		}
 	}
 	return first, held
+}
+
+// bookFixDispatch pops the previewed items into a dispatch and marks it as
+// being sent in the same step: releaseOrphanedFixes reads the scheduler's
+// in-flight set under fixSendMu too, so it never sees the dispatch booked
+// but unmarked. The mark lasts until sendFixTask returns, by which time the
+// connection holds the dispatch (hivecommons/hive#24085).
+func (h *ContributeWSHub) bookFixDispatch(sched *fixqueue.Scheduler, user string, cap fixqueue.Capacity, boundary bool, next []fixqueue.Item) *fixqueue.Dispatch {
+	h.fixSendMu.Lock()
+	defer h.fixSendMu.Unlock()
+	d := sched.DispatchChecked(user, cap, boundary, next)
+	if d == nil {
+		return nil
+	}
+	if h.fixSending == nil {
+		h.fixSending = map[string]bool{}
+	}
+	h.fixSending[d.ID] = true
+	return d
 }
 
 // fixTargetIdle reports whether c runs no task: no primary task from this
@@ -709,8 +729,11 @@ func (h *ContributeWSHub) fixPRStateOf(ctx context.Context, it fixqueue.Item) (f
 }
 
 // sendFixTask builds the fix-pr task_assign for d and, when push is true,
-// sends it on c (a boundary dispatch is sent by the `ready` handler).
+// sends it on c (a boundary dispatch is sent by the `ready` handler). It
+// clears d's being-sent mark (bookFixDispatch) when it returns: c holds the
+// dispatch by then, so from there a dropped socket orphans it.
 func (h *ContributeWSHub) sendFixTask(c *ContributorConnection, user string, d *fixqueue.Dispatch, push bool) WSMessage {
+	defer h.fixSent(d.ID)
 	prs := make([]WSFixPR, 0, len(d.Items))
 	for _, it := range d.Items {
 		pr := WSFixPR{Repo: it.Repo, Number: it.Number, URL: it.URL, HeadSHA: it.HeadSHA, Title: it.Title, Reason: it.Cause.Signature,
@@ -793,6 +816,13 @@ func (h *ContributeWSHub) sendFixTask(c *ContributorConnection, user string, d *
 	}
 	h.logger.Info("[contribute-ws] fix-pr task dispatched", "username", user, "task", d.ID, "mode", d.Mode, "priority", priority, "prs", len(prs))
 	return msg
+}
+
+// fixSent clears dispatch id's being-sent mark (bookFixDispatch).
+func (h *ContributeWSHub) fixSent(id string) {
+	h.fixSendMu.Lock()
+	defer h.fixSendMu.Unlock()
+	delete(h.fixSending, id)
 }
 
 // selectFixTask is the task-boundary hook: queued fixes are served before any
@@ -1243,9 +1273,20 @@ func (h *ContributeWSHub) heldFixTaskIDs(user string) map[string]bool {
 // releaseOrphanedFixes returns to user's queue every dispatch the scheduler
 // books in flight that no live connection holds. Called at a task boundary,
 // when the relay has just said it is running nothing.
+//
+// A dispatch still being sent is not orphaned: sendFixTask may read the PR
+// from GitHub before its connection records it, and releasing it then
+// handed the PR to another lane while the first send still went out
+// (hivecommons/hive#24085). The in-flight set and the being-sent marks are
+// read together under fixSendMu. A dispatch unmarked there was recorded on
+// its connection before the mark was cleared, so the read of held IDs below
+// sees it unless that connection has gone.
 func (h *ContributeWSHub) releaseOrphanedFixes(user string, sched *fixqueue.Scheduler) {
+	h.fixSendMu.Lock()
+	inFlight := slices.DeleteFunc(sched.InFlight(user), func(d fixqueue.Dispatch) bool { return h.fixSending[d.ID] })
+	h.fixSendMu.Unlock()
 	var held map[string]bool
-	for _, d := range sched.InFlight(user) {
+	for _, d := range inFlight {
 		if held == nil {
 			held = h.heldFixTaskIDs(user)
 		}

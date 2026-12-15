@@ -1138,6 +1138,20 @@ func handleMergedPRIssueStage(ctx context.Context, client *Client, in IssueStage
 			}
 			return true, commented
 		}
+		if errors.Is(err, ErrSnapshotStaleForDecision) {
+			// The guard deferred the close because this repo's share of the
+			// sweep's snapshot is last-good data served after a GitHub
+			// refusal: refusing to act on it is the guard working as
+			// designed, not a fault, and the stale repo is already logged at
+			// WARN once per pass where it is produced. Repeating it here at
+			// WARN on every pass the snapshot stayed stale filed this as an
+			// unclassified_error_repeated self-report (hivecommons/hive#24062).
+			// The next sweep retries once the snapshot is fresh.
+			if logger != nil {
+				logger.Debug("issue stage labels: merged full-fix PR issue close deferred (stale snapshot)", "repo", in.Repo, "issue", in.Number, "pr", in.Claim.PRNumber, "error", err)
+			}
+			return false, commented
+		}
 		if logger != nil {
 			logger.Warn("issue stage labels: merged full-fix PR issue close failed", "repo", in.Repo, "issue", in.Number, "pr", in.Claim.PRNumber, "error", err)
 		}
