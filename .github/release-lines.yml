@@ -191,6 +191,11 @@ pinned:
   v7-sync-resolve-tests.yml: [ -v5]
   # crux-sync.yml is RETIRED: it no longer carries a push/pull_request branch
   # filter (hivecommons/crux is the source of truth), so it is not listed here.
+  # PR-level advisory reminder (#24037): v6 src/crux changes must be ported to
+  # the external hivecommons/crux module at land time or v7-sync goes red.
+  # v6 only: that is the one line still developing src/crux in-tree — v7
+  # deleted it for the external module, and v5 reaches v7 through v6.
+  crux-port-reminder.yml: [-v5, -v7]
   # Nightly + path-filtered Forgejo smoke (#14116). Its push/pull_request
   # filters name v5 only: it exercises the forge.Merger against a live Forgejo
   # and one line's coverage is enough for a shared package — v6 inherits the

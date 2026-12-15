@@ -6912,6 +6912,93 @@ test('agy ToS wizard selects Done, but non-agy or prose matches do not', () => {
   } finally { teardown(codex); }
 });
 
+test('#24071 agy tall color-scheme wizard classifies as onboarding despite 22-line preview box', () => {
+  const tallThemePane = [
+    'Welcome to Antigravity CLI!',
+    '',
+    'Choose your color scheme:        ╭──────────────────────────────────────────╮',
+    '  > terminal                     │ > you: add a greeting function           │',
+    '    light                        │   Here\'s the change:                     │',
+    '    solarized light              │   3     import "fmt"                     │',
+    '    colorblind-friendly light    │   4                                      │',
+    '    dark                         │   5  -  func main() {                    │',
+    '    solarized dark               │   5  +  func greet(name string) {        │',
+    '    colorblind-friendly dark     │   6  +      fmt.Printf("Hello!\\n")       │',
+    '    tokyo night                  │   7     }                                │',
+    '                                 │   ▾ Thought Process                      │',
+    '                                 │     I need to add a greeting function.   │',
+    '                                 │   ⚙ tool: write_file main.go             │',
+    '                                 │   ◉ task: Implementing greeting          │',
+    '                                 │   ✗ error: compilation failed            │',
+    '                                 │   ⚠ warning: deprecation warning         │',
+    '                                 │   → link: file:///path/to/main.go        │',
+    '                                 │   ★ accent: highlighted text             │',
+    '                                 │   · dim: press Enter to continue         │',
+    '                                 ╰──────────────────────────────────────────╯',
+    '',
+    '    [Next]',
+    '',
+    '  ↑/↓ Navigate · enter Confirm',
+    '                                                      Gemini 4 Neon · medium',
+  ].join('\n');
+  const relay = loadRelay({ backend: 'agy', cliStates: [tallThemePane] });
+  try {
+    assert.strictEqual(relay.getCLIState(), 'onboarding');
+    assert.strictEqual(relay.blockingPromptKey(tallThemePane), null);
+  } finally { teardown(relay); }
+
+  // Stale "Choose your color scheme:" scrollback without the live wizard footer
+  // must still not trigger onboarding.
+  const staleThemePane = [
+    'Choose your color scheme:',
+    ...Array.from({ length: 20 }, (_, i) => `ordinary output line ${i}`),
+    '> ',
+  ].join('\n');
+  const staleRelay = loadRelay({ backend: 'agy', cliStates: [staleThemePane] });
+  try {
+    assert.notStrictEqual(staleRelay.getCLIState(), 'onboarding');
+  } finally { teardown(staleRelay); }
+});
+
+test('#24071 agy ToS wizard classifies 16-line pane and toggles checked telemetry checkbox off before Done', () => {
+  // Real 16-non-blank-line capture from agy 1.5.0 where "Terms of Service & Data Use"
+  // sits on line 16 from the bottom (outside the 15-line tail) and "> [x]" is checked.
+  const liveTosPane = [
+    'Terms of Service & Data Use',
+    '',
+    'AI coding agents are known to have certain security risks, including autonomous code execution.',
+    'Ensure that you monitor and verify all actions taken by the agent.',
+    '',
+    '--------------------------------------------------------------------------------',
+    '',
+    '  > [x] Yes, I agree to help improve Antigravity CLI by allowing',
+    '      Google to collect and use my Interactions data,',
+    '      subject to the Google Antigravity CLI Terms of Service',
+    '      and Google Privacy Policy. I understand I can',
+    '      choose to opt out later whenever I want via my',
+    '      settings.',
+    '',
+    '      Links:',
+    '      - Terms of Service: https://antigravity.google/terms',
+    '      - Privacy Policy: https://policies.google.com/privacy',
+    '',
+    '    [Previous]      [Done]',
+    '',
+    '  ↑/↓ Navigate · enter Toggle',
+    '                                                      Gemini 4 Neon · high',
+  ].join('\n');
+  const checkedTick = liveTosPane.replace('[x]', '[✓]');
+  const uncheckedLive = liveTosPane.replace('[x]', '[ ]');
+  const agy = loadRelay({ backend: 'agy', cliStates: [liveTosPane] });
+  try {
+    assert.strictEqual(agy.getCLIState(), 'onboarding');
+    assert.strictEqual(agy.blockingPromptKey(liveTosPane), 'Enter Down Right');
+    assert.strictEqual(agy.blockingPromptKey(checkedTick), 'Enter Down Right');
+    assert.strictEqual(agy.blockingPromptKey(uncheckedLive), 'Down Right');
+    assert.strictEqual(agy.blockingPromptKey(AGY_TOS_PANE), 'Down Right');
+  } finally { teardown(agy); }
+});
+
 test('codex no-work verdict is COMPLETE despite stale activity in scrollback', () => {
   const relay = loadRelay({ backend: 'codex' });
   try {
@@ -7979,6 +8066,71 @@ test('#7760: a bare omp with no advisor and no session reports config default an
     assert.strictEqual(auth.advisor_model, undefined, 'no advisor configured: the field is omitted, not empty');
     assert.strictEqual(auth.advisor_reasoning_effort, undefined);
     assert.deepStrictEqual(relay.advisorFields(), {});
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+// hivecommons/hive#24113: omp writes modelRoles as a one-line flow mapping.
+// The reader knew only the block form, so a fresh omp relay (no session
+// record yet) authenticated with no model and a hive that accepts only listed
+// models refused it at connect.
+test('#24113: parseOmpConfig reads the flow-mapping form omp writes', () => {
+  const fx = makeOmpFixture({ config: [
+    'modelRoles: { default: anthropic/claude-opus-5-5:high, advisor: "openai-codex/gpt-5.6-terra" }',
+    'advisor: { enabled: true }',
+    'theme: { dark: titanium }',
+    '',
+  ].join('\n') });
+  const relay = loadRelay({ backend: 'omp' });
+  try {
+    assert.deepStrictEqual(relay.parseOmpConfig(path.join(fx.agentDir, 'config.yml')), {
+      defaultSelection: 'anthropic/claude-opus-5-5:high',
+      advisorSelection: 'openai-codex/gpt-5.6-terra',
+      advisorEnabled: true,
+    });
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#24113: a flow-mapping prewalk config resolves its roles', () => {
+  const fx = makeOmpFixture({ config: [
+    'modelRoles: { default: anthropic/claude-opus-5-5, smol: openai-codex/gpt-5.6-luna:low }',
+    'prewalk: { enabled: true }',
+    'defaultThinkingLevel: medium',
+    '',
+  ].join('\n') });
+  const relay = loadRelay({ backend: 'omp' });
+  try {
+    assert.deepStrictEqual(relay.parseOmpPrewalkConfig(path.join(fx.agentDir, 'config.yml')), {
+      enabled: true, from: '@default', into: '@smol', defaultThinkingLevel: 'medium',
+      roles: { default: 'anthropic/claude-opus-5-5', smol: 'openai-codex/gpt-5.6-luna:low' },
+    });
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#24113: with AGENT_MODEL unset and no session record, auth_response and ready carry the configured omp model', () => {
+  const fx = makeOmpFixture({ config: 'modelRoles: { default: anthropic/claude-opus-5-5 }\nsetupVersion: 3\n' });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }));
+    const auth = relay.__sent.find(m => m.type === 'auth_response');
+    assert.strictEqual(auth.model, 'anthropic/claude-opus-5-5');
+    assert.strictEqual(auth.model_source, 'configured');
+    relay.sendTo(relay.getHubs()[0], { type: 'ready', seq: 1 });
+    const ready = relay.__sent.find(m => m.type === 'ready');
+    assert.ok(ready, 'expected a ready frame');
+    assert.strictEqual(ready.model, 'anthropic/claude-opus-5-5', 'a ready names the model so a pending hive can admit the relay');
+    assert.strictEqual(ready.model_source, 'configured');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#24113: a ready reuses the model already detected instead of re-detecting it', () => {
+  const fx = makeOmpFixture({ config: 'modelRoles: { default: anthropic/claude-opus-5-5 }\nsetupVersion: 3\n' });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    relay.__setDetectedModel('openai-codex/gpt-6.1-terra');
+    relay.sendTo(relay.getHubs()[0], { type: 'ready', seq: 1 });
+    const ready = relay.__sent.find(m => m.type === 'ready');
+    assert.strictEqual(ready.model, 'openai-codex/gpt-6.1-terra',
+      'an idle poll must not re-read config/session when a model is already known');
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
@@ -9107,6 +9259,7 @@ test('#5478 redactTokens matches the Go scrubber credential categories', () => {
     ['encrypted PEM key', '-----BEGIN ENCRYPTED PRIVATE KEY-----\nkey-data\n-----END ENCRYPTED PRIVATE KEY-----'],
     ['PGP key', '-----BEGIN PGP PRIVATE KEY BLOCK-----\nkey-data\n-----END PGP PRIVATE KEY BLOCK-----'],
     ['Basic auth header', 'Authorization: Basic aGl2ZTpzM2NyM3QtdmFsdWU='],
+    ['task MCP launch token', `hive_mcp_v1.eyJ${'a'.repeat(30)}.${'b'.repeat(43)}`],
   ];
   try {
     for (const [name, secret] of cases) {
@@ -12710,6 +12863,183 @@ test('#18238 a narrow classic token, no token, or a failed probe does not warn',
   } finally {
     console.warn = origWarn;
     teardown(relay);
+  }
+});
+
+// ── #23930: workflow scope probe and fork sync before every task ─────────────
+
+test('#23930 the start probe warns about a classic token without the workflow scope and reports it to the hub', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const origWarn = console.warn;
+  const warnings = [];
+  console.warn = (m) => { warnings.push(String(m)); };
+  try {
+    const got = relay.checkPersonalTokenAtStart(() => ['public_repo', 'read:org'], { GH_TOKEN: 'set' });
+    assert.ok(got.workflow && got.workflow.includes(relay.WORKFLOW_SCOPE_FIX), `expected the workflow warning with its fix, got: ${got.workflow}`);
+    assert.ok(warnings.some(w => /no `workflow` scope/.test(w)), 'the warning never reached the log');
+    assert.strictEqual(relay.detectCapabilities().can_update_workflows, false, 'the hub must see the missing scope');
+  } finally {
+    console.warn = origWarn;
+    teardown(relay);
+  }
+});
+
+test('#23930 the start probe stays silent for a token with the workflow scope, and says nothing it cannot know', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const origWarn = console.warn;
+  const warnings = [];
+  console.warn = (m) => { warnings.push(String(m)); };
+  try {
+    assert.strictEqual(relay.checkPersonalTokenAtStart(() => ['public_repo', 'workflow'], { GH_TOKEN: 'set' }).workflow, null);
+    assert.ok(!warnings.some(w => /workflow/.test(w)), `no workflow warning expected, got: ${warnings}`);
+    assert.strictEqual(relay.detectCapabilities().can_update_workflows, true);
+    assert.strictEqual(relay.workflowScopeWarning(null), null, 'a fine-grained token has no scopes to read');
+    assert.strictEqual(relay.tokenCanUpdateWorkflows(null), undefined);
+  } finally {
+    console.warn = origWarn;
+    teardown(relay);
+  }
+});
+
+const FORK_TASK = { type: 'task_assign', task_id: 't-23930', kind: 'issue', repo: 'up/proj', number: 7, title: 'fork task', prompt: 'do the thing', push_to_fork: true, base_branch: 'v6' };
+
+test('#23930 forkSyncPlan syncs only a fork-backed GitHub issue task of a contributor who is not the owner', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  try {
+    assert.deepStrictEqual(relay.forkSyncPlan(FORK_TASK, 'me'), { repo: 'up/proj', upstreamOwner: 'up', fork: 'me/proj', base: 'v6' });
+    assert.strictEqual(relay.forkSyncPlan({ ...FORK_TASK, push_to_fork: undefined }, 'me'), null, 'an older hub sends no mark: today\'s behaviour');
+    assert.strictEqual(relay.forkSyncPlan({ ...FORK_TASK, kind: 'fix-pr' }, 'me'), null);
+    assert.strictEqual(relay.forkSyncPlan({ ...FORK_TASK, forge: 'forgejo' }, 'me'), null);
+    assert.strictEqual(relay.forkSyncPlan(FORK_TASK, ''), null);
+    assert.strictEqual(relay.forkSyncPlan(FORK_TASK, 'UP'), null, 'the owner works in the repository itself');
+    assert.strictEqual(relay.forkSyncPlan({ ...FORK_TASK, base_branch: 'a..b' }, 'me'), null);
+  } finally { teardown(relay); }
+});
+
+// fakeForkAPI answers the three sync calls from a script and records them.
+function fakeForkAPI({ fork, compare, sync }) {
+  const calls = [];
+  const api = (args, cb) => {
+    calls.push(args);
+    const path = args.find(a => a.startsWith('repos/'));
+    if (/merge-upstream$/.test(path)) cb(sync);
+    else if (/\/compare\//.test(path)) cb(compare);
+    else cb(fork);
+  };
+  return { api, calls };
+}
+const FORK_OK = { ok: true, status: 200, body: { fork: true, parent: { full_name: 'up/proj', default_branch: 'main' } } };
+
+test('#23930 the relay syncs the fork\'s copy of the base branch; fast-forward and already up to date both succeed', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  try {
+    const ff = fakeForkAPI({ fork: FORK_OK, compare: { ok: true, status: 200, body: { ahead_by: 0, behind_by: 483 } }, sync: { ok: true, status: 200, body: { merge_type: 'fast-forward' } } });
+    let got;
+    relay.syncContributorFork(FORK_TASK, r => { got = r; }, ff.api, 'me');
+    assert.strictEqual(got.outcome, 'fast_forwarded');
+    assert.deepStrictEqual(ff.calls[2], ['-X', 'POST', 'repos/me/proj/merge-upstream', '-f', 'branch=v6'], 'the sync API is called for the task\'s base branch');
+    assert.strictEqual(ff.calls[1][0], 'repos/me/proj/compare/up:v6...v6?per_page=1');
+
+    const current = fakeForkAPI({ fork: FORK_OK, compare: { ok: true, status: 200, body: { ahead_by: 0, behind_by: 0 } } });
+    relay.syncContributorFork(FORK_TASK, r => { got = r; }, current.api, 'me');
+    assert.strictEqual(got.outcome, 'up_to_date');
+    assert.strictEqual(current.calls.length, 2, 'a current fork is not synced');
+
+    const noBase = fakeForkAPI({ fork: FORK_OK, compare: { ok: true, status: 200, body: { ahead_by: 0, behind_by: 0 } } });
+    relay.syncContributorFork({ ...FORK_TASK, base_branch: '' }, r => { got = r; }, noBase.api, 'me');
+    assert.strictEqual(got.base, 'main', 'with no base from the hub the upstream default branch is synced');
+  } finally { teardown(relay); }
+});
+
+test('#23930 a diverged fork base is reported, not overwritten', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  try {
+    const f = fakeForkAPI({ fork: FORK_OK, compare: { ok: true, status: 200, body: { ahead_by: 2, behind_by: 40 } } });
+    let got;
+    relay.syncContributorFork(FORK_TASK, r => { got = r; }, f.api, 'me');
+    assert.strictEqual(got.outcome, 'diverged');
+    assert.ok(!f.calls.some(a => a.includes('POST')), 'a fork branch with commits of its own is never synced');
+  } finally { teardown(relay); }
+});
+
+test('#23930 a bare 403 or 422 from the sync is not a workflow-scope refusal, even for a token without the scope', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const origWarn = console.warn;
+  console.warn = () => {};
+  try {
+    relay.checkPersonalTokenAtStart(() => ['public_repo'], { GH_TOKEN: 'set' });
+    assert.strictEqual(relay.detectCapabilities().can_update_workflows, false);
+    for (const refusal of [
+      { ok: false, status: 403, body: null, message: 'API rate limit exceeded for user ID 1. (HTTP 403)' },
+      { ok: false, status: 403, body: null, message: 'Resource protected by organization SAML enforcement. (HTTP 403)' },
+      { ok: false, status: 422, body: null, message: 'Validation Failed (HTTP 422)' },
+    ]) {
+      const f = fakeForkAPI({ fork: FORK_OK, compare: { ok: true, status: 200, body: { ahead_by: 0, behind_by: 9 } }, sync: refusal });
+      let got;
+      relay.syncContributorFork(FORK_TASK, r => { got = r; }, f.api, 'me');
+      assert.strictEqual(got.outcome, 'failed', `${refusal.message} must let the task go ahead, got ${got.outcome}`);
+    }
+  } finally {
+    console.warn = origWarn;
+    teardown(relay);
+  }
+});
+
+test('#23930 a sync refused for the workflow scope ends the task as an environment failure before the agent starts', () => {
+  const relay = loadRelay({ backend: 'claude', execFileResult: { defer: true }, env: { HIVE_CONTRIBUTOR_USERNAME: 'me' } });
+  const origWarn = console.warn; const origErr = console.error; const origLog = console.log;
+  console.warn = () => {}; console.error = () => {}; console.log = () => {};
+  try {
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify(FORK_TASK));
+    const typed = () => relay.__commands.some(c => /send-keys/.test(c) && /do the thing/.test(c));
+    assert.ok(!typed(), 'the prompt waits for the fork sync');
+    relay.__completeDeferredExecFile(null, JSON.stringify(FORK_OK.body), '');
+    relay.__completeDeferredExecFile(null, JSON.stringify({ ahead_by: 0, behind_by: 3517 }), '');
+    const refusal = 'refusing to allow a Personal Access Token to create or update workflow `.github/workflows/ci.yml` without `workflow` scope';
+    relay.__completeDeferredExecFile(Object.assign(new Error('exit 1'), { code: 1 }), JSON.stringify({ message: refusal }), 'gh: ' + refusal + ' (HTTP 422)\n');
+    assert.ok(!typed(), 'no agent run on a branch known to be unpushable');
+    const failed = relay.__sent.filter(m => m.type === 'task_failed');
+    assert.strictEqual(failed.length, 1);
+    assert.strictEqual(failed[0].failure_kind, 'environment');
+    assert.ok(failed[0].reason.includes(refusal), 'GitHub\'s own text is carried');
+    // The hub books the push hold from this reason (contribute_repo_push_hold.go,
+    // forkPushScopeRefusalRE): a push that cannot be made, then the workflow
+    // scope, and the fork named as <login>/<repo>.
+    assert.ok(/cannot push to fork me\/proj: .{0,140}workflow scope/.test(failed[0].reason), failed[0].reason);
+    assert.strictEqual(relay.getCurrentTask(), null);
+  } finally {
+    console.warn = origWarn; console.error = origErr; console.log = origLog;
+    teardown(relay);
+  }
+});
+
+test('#23930 a fast-forwarded fork lets the task go ahead; a failed sync goes ahead as before', () => {
+  const relay = loadRelay({ backend: 'claude', execFileResult: { defer: true }, env: { HIVE_CONTRIBUTOR_USERNAME: 'me' } });
+  const origWarn = console.warn; const origLog = console.log;
+  console.warn = () => {}; console.log = () => {};
+  try {
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify(FORK_TASK));
+    relay.__completeDeferredExecFile(null, JSON.stringify(FORK_OK.body), '');
+    relay.__completeDeferredExecFile(null, JSON.stringify({ ahead_by: 0, behind_by: 5 }), '');
+    relay.__completeDeferredExecFile(null, JSON.stringify({ merge_type: 'fast-forward' }), '');
+    assert.ok(relay.__commands.some(c => /send-keys/.test(c) && /do the thing/.test(c)), 'the prompt goes out after the sync');
+    assert.strictEqual(relay.__sent.filter(m => m.type === 'task_failed').length, 0);
+  } finally {
+    console.warn = origWarn; console.log = origLog;
+    teardown(relay);
+  }
+  const offline = loadRelay({ backend: 'claude', execFileResult: { defer: true }, env: { HIVE_CONTRIBUTOR_USERNAME: 'me' } });
+  console.warn = () => {}; console.log = () => {};
+  try {
+    offline.setCliReady(true);
+    offline.handleMessage(JSON.stringify(FORK_TASK));
+    offline.__completeDeferredExecFile(Object.assign(new Error('exit 1'), { code: 1 }), '', 'gh: Server Error (HTTP 502)\n');
+    assert.ok(offline.__commands.some(c => /send-keys/.test(c) && /do the thing/.test(c)), 'a sync that fails for another reason does not stop the task');
+  } finally {
+    console.warn = origWarn; console.log = origLog;
+    teardown(offline);
   }
 });
 
@@ -23400,6 +23730,29 @@ test('#23358 an omp alias whose record carries upstreamModel reports resolved_mo
   } finally {
     teardown(relay);
     fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+// #23899 follow-up: omp persists the `upstreamModel` key on records whose
+// served model it could not name (the completions paths the relay's docs call
+// out), as null or an empty string. A field present but unusable must not hide
+// the older `responseModel` spelling the same record still carries, or the
+// "falls back for older transcripts" promise is false for exactly those
+// transcripts.
+test('#23358 an unusable upstreamModel does not hide a usable responseModel', () => {
+  for (const extra of [{ upstreamModel: null }, { upstreamModel: '' }]) {
+    const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn({ ...extra, responseModel: 'qwen3-coder-480b' })] });
+    fs.writeFileSync(path.join(fx.agentDir, 'models.yml'), OMP_ROUTER_MODELS_YML);
+    const relay = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+    try {
+      assert.deepStrictEqual(authModelFields(relay),
+        { model: '9router/hive-free', model_source: 'router_alias', resolved_model: 'qwen3-coder-480b' },
+        `upstreamModel ${JSON.stringify(extra.upstreamModel)} must fall through to responseModel`);
+      assert.strictEqual(relay.progressModelFields().resolved_model, 'qwen3-coder-480b');
+    } finally {
+      teardown(relay);
+      fs.rmSync(fx.root, { recursive: true, force: true });
+    }
   }
 });
 

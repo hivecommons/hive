@@ -159,9 +159,10 @@ const updateCmd = (AUTOUPDATE && HIVE_URL && WIDGET_TOKEN)
 
 
 const REFRESH_MS = 30000; // bounded poll; the work queue moves on the minute
-const SKIN_REFRESH_S = 600; // ≤ 10 minutes between palette re-reads (RFC)
+const SKIN_REFRESH_S = 60; // ≤ 60 s staleness bound between palette re-reads (RFC)
 const SKIN_CACHE = "/tmp/hive-widget-skin-activity-detail.json";
 const DATA_CACHE = "/tmp/hive-widget-data-activity-detail.json";
+const DATA_HEADERS = "/tmp/hive-widget-data-activity-detail.headers";
 // The card draws every item the payload carries (bounded server-side at 40)
 // inside a scrollable body; the body height and the card width are
 // drag-resizable and persisted.
@@ -200,7 +201,9 @@ const AGE_DAY_UNIT = 86400;
 // already merged is silent. Reduced motion skips the whole effect. No new
 // dependency: the effect uses the Web Animations API the browser already has.
 let mergePrev = null; // null until the first payload; key → last lane index
+let mergeRecentKeys = null; // null until the first payload; the ledger's recent idents seen last poll
 let mergeCounter = null; // null until a merged block arrives; {shown, server}
+let mergePeriodPrev = { today: null, week: null }; // last rendered today/week values
 
 // hive-widget-merge:start
 const MERGE_FLASH_MS = 900; // the row's amber ring/wash (monitor sweep is ~900 ms)
@@ -208,10 +211,35 @@ const MERGE_FLOURISH_MS = 600; // the "✓ merged" rise-and-fade
 const MERGE_TOAST_MS = 4000; // the card's "✓ merged · repo#n" toast lifetime
 const MERGE_TOAST_MAX = 3; // toasts drawn for one poll; the rest only bump the count
 const MERGE_COUNTER_ROLL_MS = 420; // the header counter's roll when a merge lands
+// Odometer wheels: each changed digit slides to the next glyph. One wheel's
+// travel, then a small right-to-left stagger so the carry reads as a roll.
+const MERGE_ODOMETER_ROLL_MS = 260;
+const MERGE_ODOMETER_STAGGER_MS = 40;
+// The dashboard's merge celebration, ported: a 🐝 rises from the merged row
+// (or the toast's ✓ when the row is gone) along a short arc to the counter
+// cluster for MERGE_FLIGHT_MS, and only on landing do the digits roll and the
+// cluster pop. The flight, the toast and the roll are one pipeline; merges
+// past MERGE_FLIGHT_MAX just bump the count. Reduced motion flies nothing and
+// updates the value in place.
+const MERGE_FLIGHT_MS = 2000; // the bee's arc (dashboard STAGE_TRACKER_CELEBRATE_FLY_MS)
+const MERGE_FLIGHT_STAGGER_MS = 200; // between several merges in one poll
+const MERGE_FLIGHT_MAX = 3; // glyphs in the air at once; the rest only bump
+const MERGE_FLIGHT_GLYPH = "🐝";
+const MERGE_FLIGHT_GLYPH_HALF = 12; // px, half the glyph box to centre it
+const MERGE_COUNT_POP_MS = 320; // the cluster's landing pop (dashboard cue-count-pop)
 const MERGE_LANE_NAME = "merged"; // fallback heading for a pre-laneName payload
 
 function hiveWidgetReducedMotion() {
   try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (e) { return false; }
+}
+
+// Pure: local midnight (ms) for an instant — the fallback boundary when a
+// payload from an older hive carries no dayStart, so the card still rolls
+// "today" at a defined midnight rather than never.
+function hiveWidgetLocalMidnight(nowMs) {
+  const d = new Date(Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now());
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
 }
 
 // A row's stable identity between polls: the same repo#number the payload and
@@ -244,11 +272,17 @@ function hiveWidgetInMergedLane(it, lanes) {
 function hiveWidgetMergePlan(prev, items, lanes, opts) {
   const reduced = !!(opts && opts.reducedMotion);
   const truncated = !!(opts && opts.truncated);
+  // When the merge was witnessed. The "today" counter adds a pending merge
+  // only when it is at or after the ledger's day boundary — the same rule the
+  // dashboard's Merged chip applies to the merges that tab watched — so a
+  // merge seen before midnight stops counting toward today at the roll.
+  const at = (opts && Number.isFinite(Number(opts.now))) ? Number(opts.now) : Date.now();
   const list = Array.isArray(items) ? items : [];
   const laneCount = Array.isArray(lanes) ? lanes.length : 0;
   const next = {};
   const fresh = [];
   const merges = [];
+  const mergeKeys = {};
   for (const it of list) {
     const key = hiveWidgetMergeKey(it);
     if (!key) continue;
@@ -258,19 +292,45 @@ function hiveWidgetMergePlan(prev, items, lanes, opts) {
     if (!(key in prev)) continue; // first seen already merged: nothing moved
     if (prev[key] === lane) continue; // unchanged poll
     if (hiveWidgetInMergedLane(it, lanes)) {
-      merges.push({ key, vanished: false });
-      if (!reduced) fresh.push({ key, vanished: false });
+      merges.push({ key, vanished: false, at });
+      mergeKeys[key] = true;
+      if (!reduced) fresh.push({ key, vanished: false, at });
     }
   }
-  if (prev && !truncated && laneCount > 0) {
+  // The durable ledger's recent list is the authoritative "this merged"
+  // signal on payloads that drop merged rows instead of pinning them. The
+  // live tracker does exactly that: no item ever carries the final lane, so a
+  // merge is always a tracked row that vanished. A truncated payload hides
+  // rows for reasons other than a merge, so absence alone still cannot be
+  // trusted there — but membership in merged.recent settles it. The second
+  // loop catches a recent ident that is newly listed since the last poll even
+  // when the row had already dropped out of the (bounded) item list.
+  const recent = Array.isArray(opts && opts.mergedRecent) ? opts.mergedRecent : [];
+  const recentKeys = new Set(recent.map(hiveWidgetMergedIdent).filter(Boolean));
+  if (prev && laneCount > 0) {
     for (const key of Object.keys(prev)) {
       if (key in next) continue;
       if (hiveWidgetInMergedLane({ lane: prev[key] }, lanes)) continue; // it was already merged
-      merges.push({ key, vanished: true });
-      if (!reduced) fresh.push({ key, vanished: true });
+      const settled = recentKeys.has(key);
+      // A truncated payload hides rows for reasons other than a merge, so an
+      // unexplained disappearance is only trusted on a complete list; ledger
+      // membership explains it on any list.
+      if (!settled && truncated) continue;
+      merges.push({ key, vanished: true, at });
+      mergeKeys[key] = true;
+      if (!reduced) fresh.push({ key, vanished: true, at });
     }
   }
-  return { next, fresh, merges };
+  if (prev && Array.isArray(opts && opts.prevRecentKeys)) {
+    const seenRecent = new Set(opts.prevRecentKeys);
+    for (const key of recentKeys) {
+      if (seenRecent.has(key) || mergeKeys[key]) continue;
+      merges.push({ key, vanished: true, at });
+      mergeKeys[key] = true;
+      if (!reduced) fresh.push({ key, vanished: true, at });
+    }
+  }
+  return { next, fresh, merges, nextRecentKeys: Array.from(recentKeys) };
 }
 
 // Pure: the payload's durable merge-ledger block, or null when the hive's
@@ -320,6 +380,142 @@ function hiveWidgetMergedRoll(reduced, prevShown, nextShown) {
   const hadPrev = prevShown !== null && prevShown !== undefined;
   const animate = !reduced && hadPrev && Number.isFinite(from) && Number.isFinite(to) && to > from;
   return { animate, from, to };
+}
+
+// Pure: the header's today and 7d numbers, or null when the payload carries
+// no ledger. Each is the server's own number plus the merges this poll
+// watched that the ledger's recent list has not recorded yet (the same
+// settlement rule the all-time counter uses); a period the payload does not
+// carry is null, so the card hides that counter rather than drawing a zero.
+//
+// "today" is the dashboard's own definition, so the card and the Activity
+// Monitor's Merged chip cannot disagree: merges at or after midnight in the
+// ledger's zone (dayStart, RFC3339) plus the witnessed merges at or after
+// that same instant that the ledger has not listed yet. A merge witnessed
+// before midnight is not counted toward today after the roll — the dashboard
+// chip excludes it, and this card must too. "week" is
+// the ledger's rolling 168-hour total_7d, so every witnessed merge (today's
+// or last night's) stays inside it.
+function hiveWidgetMergedPeriods(merged, merges) {
+  if (!merged) return null;
+  const recent = new Set((Array.isArray(merged.recent) ? merged.recent : []).map(hiveWidgetMergedIdent));
+  const pendingMerges = (Array.isArray(merges) ? merges : []).filter((m) => m && m.key && !recent.has(m.key));
+  const parsedDayStart = Date.parse(merged.dayStart || "");
+  const dayStart = Number.isFinite(parsedDayStart) ? parsedDayStart : hiveWidgetLocalMidnight(Date.now());
+  // A witnessed merge without a timestamp (an older caller) predates the
+  // boundary field; count it as today, the pre-fix behaviour, rather than
+  // silently dropping it. Every merge the planner reports now carries `at`.
+  const pendingToday = pendingMerges.filter((m) => !Number.isFinite(Number(m.at)) || Number(m.at) >= dayStart).length;
+  const pick = (v, add) => {
+    if (v === null || v === undefined || v === "" || !Number.isFinite(Number(v))) return null;
+    return Math.max(0, Math.floor(Number(v))) + add;
+  };
+  return { today: pick(merged.today, pendingToday), week: pick(merged.week, pendingMerges.length) };
+}
+
+// Pure: one counter's per-digit odometer plan. Each digit is a wheel over a
+// 0-9 strip; from is the previous digit at the same decimal place and roll
+// says whether that wheel changes. A value that grew a place treats the new
+// leading digit's previous value as 0 so the carry reads as a roll. Motion is
+// skipped on the first paint, on a fall, on an unchanged value and under
+// reduced motion — the number itself is always the new one.
+function hiveWidgetOdometerPlan(reduced, prevValue, nextValue) {
+  const to = Math.max(0, Math.floor(Number(nextValue) || 0));
+  const hadPrev = prevValue !== null && prevValue !== undefined && prevValue !== "" && Number.isFinite(Number(prevValue));
+  const from = hadPrev ? Math.max(0, Math.floor(Number(prevValue))) : to;
+  const nextStr = String(to);
+  const prevStr = String(from);
+  const digits = [];
+  for (let i = 0; i < nextStr.length; i++) {
+    const place = nextStr.length - 1 - i;
+    const toDigit = Number(nextStr[i]);
+    const fromDigit = hadPrev ? (place < prevStr.length ? Number(prevStr[prevStr.length - 1 - place]) : 0) : toDigit;
+    digits.push({
+      index: i,
+      place: place,
+      from: fromDigit,
+      to: toDigit,
+      roll: !reduced && hadPrev && to > from && fromDigit !== toDigit,
+    });
+  }
+  return { animate: !reduced && hadPrev && to > from, from: from, to: to, width: nextStr.length, digits: digits };
+}
+
+// Pure: the header's counters as render inputs. total always rides the
+// durable all-time ledger; today and 7d appear only when the payload carries
+// them. Each names its period in the label and spells it out in the tooltip.
+function hiveWidgetCounterSpecs(shown, prevShown, periods, prevPeriods, merged, hold) {
+  const specs = [];
+  // While a bee is in the air the drum holds its previous value; the landing
+  // is when it rolls (dashboard #15568). display is what the card draws now,
+  // value what it settles on.
+  const displayOf = (value, prev) => (hold && prev !== null && prev !== undefined ? prev : value);
+  if (shown !== null && shown !== undefined) {
+    specs.push({
+      key: "total", label: "M", period: "all time",
+      value: shown, prev: prevShown, display: displayOf(shown, prevShown),
+      tooltip: "Merged all time: " + Number(shown).toLocaleString() +
+        (merged && merged.tz ? " · ledger timezone " + merged.tz : "") +
+        " · the durable ledger count the dashboard's Merged chip shows",
+    });
+  }
+  if (periods && periods.today !== null) {
+    specs.push({
+      key: "today", label: "today", period: "today",
+      value: periods.today, prev: prevPeriods ? prevPeriods.today : null,
+      display: displayOf(periods.today, prevPeriods ? prevPeriods.today : null),
+      tooltip: "Merged today: " + Number(periods.today).toLocaleString() +
+        (merged && merged.tz ? " (" + merged.tz + ")" : "") +
+        " · since midnight in the hive's timezone",
+    });
+  }
+  if (periods && periods.week !== null) {
+    specs.push({
+      key: "week", label: "7d", period: "last 7 days",
+      value: periods.week, prev: prevPeriods ? prevPeriods.week : null,
+      display: displayOf(periods.week, prevPeriods ? prevPeriods.week : null),
+      tooltip: "Merged in the last 7 days: " + Number(periods.week).toLocaleString() +
+        " · rolling 168-hour window on the durable ledger",
+    });
+  }
+  return specs;
+}
+
+// Pure: what one poll's merges should do. Each fresh merge flies a glyph (up
+// to the cap); the digits roll only when the last glyph lands. Reduced motion
+// is value-only: no flight, no pop, no roll animation. No fresh merge and a
+// server-raised number rolls immediately (nothing is in the air).
+function hiveWidgetCelebrationPlan(reduced, freshCount, maxFlights) {
+  const n = Math.max(0, Math.floor(Number(freshCount) || 0));
+  const cap = Math.max(0, Math.floor(Number(maxFlights) || 0));
+  if (reduced) return { flights: 0, roll: "value-only", pop: false };
+  if (n <= 0) return { flights: 0, roll: "immediate", pop: false };
+  return { flights: Math.min(n, cap), roll: "landing", pop: true };
+}
+
+// Pure: the soundness of a box for a flight endpoint (a hidden or detached
+// node has a zero box, the same test the dashboard uses).
+function hiveWidgetRectOk(r) {
+  return !!r && Number(r.width) > 0 && Number(r.height) > 0;
+}
+
+// Pure: where a bee takes off, in order of preference: the merged row, the
+// toast's ✓ (the row already left the payload), the card header. Returns a
+// centre and which box was used, or null when nothing has a box.
+function hiveWidgetOriginOf(rowRect, toastRect, headerRect) {
+  const pick = (r, source) => (hiveWidgetRectOk(r)
+    ? { cx: Number(r.left) + Number(r.width) / 2, cy: Number(r.top) + Number(r.height) / 2, source: source }
+    : null);
+  return pick(rowRect, "row") || pick(toastRect, "toast") || pick(headerRect, "header") || null;
+}
+
+// Pure: the glyph's flight vector from an origin centre to a target box
+// (the counter cluster). Null when the target has no box.
+function hiveWidgetFlightDelta(from, to) {
+  if (!from || !hiveWidgetRectOk(to)) return null;
+  const tx = Number(to.left) + Number(to.width) / 2;
+  const ty = Number(to.top) + Number(to.height) / 2;
+  return { dx: tx - from.cx, dy: ty - from.cy };
 }
 
 // Pure: the toast's one line. The row flash already names the row's title;
@@ -382,14 +578,23 @@ function animateMergedRow(key, palette) {
 // its animation. Reduced motion never reaches here (fresh is empty); when the
 // browser lacks animate() the node is removed at once rather than left up.
 function showMergeToast(key, palette, index) {
-  if (!key) return;
+  if (!key) return null;
   const card = document.querySelector("[data-hive-widget]");
-  if (!card) return;
+  if (!card) return null;
   const toast = document.createElement("div");
   toast.setAttribute("data-hive-merge-toast", "");
   toast.setAttribute("role", "status");
   toast.setAttribute("aria-live", "polite");
-  toast.textContent = hiveWidgetMergeToastText(key);
+  const line = hiveWidgetMergeToastText(key);
+  toast.setAttribute("aria-label", line);
+  // The ✓ is its own node: when the merged row has already left the payload,
+  // the bee takes off from this mark (dashboard celebrateDetached).
+  const check = document.createElement("span");
+  check.setAttribute("data-hive-merge-toast-check", "");
+  check.setAttribute("aria-hidden", "true");
+  check.textContent = "✓";
+  toast.appendChild(check);
+  toast.appendChild(document.createTextNode(line.slice(1)));
   toast.style.position = "absolute";
   toast.style.right = "8px";
   toast.style.top = (24 + Math.max(0, index) * 16) + "px";
@@ -406,7 +611,7 @@ function showMergeToast(key, palette, index) {
   toast.style.overflow = "hidden";
   toast.style.textOverflow = "ellipsis";
   card.appendChild(toast);
-  if (typeof toast.animate !== "function") { toast.remove(); return; }
+  if (typeof toast.animate !== "function") { toast.remove(); return null; }
   const anim = toast.animate([
     { opacity: 0, transform: "translateY(-3px)" },
     { opacity: 1, transform: "translateY(0)", offset: 0.1 },
@@ -414,36 +619,214 @@ function showMergeToast(key, palette, index) {
     { opacity: 0, transform: "translateY(-2px)" },
   ], { duration: MERGE_TOAST_MS, easing: "ease-out" });
   anim.onfinish = () => { toast.remove(); };
+  return toast;
 }
 
-// Roll the header counter from the previous value to the new one. The value
-// is already rendered (hiveWidgetMergedNext updated it); this only slides the
-// new glyph up into place, and only when hiveWidgetMergedRoll says so. One
-// rAF after commit, no timer.
-function scheduleMergedCounterRoll(reduced, prevShown, nextShown) {
-  const plan = hiveWidgetMergedRoll(reduced, prevShown, nextShown);
-  if (!plan.animate) return;
+// Turn a skin colour (hex or rgb/rgba) into an rgba() at the given alpha so
+// the scrollbar thumb can ride the skin's text colour without ever painting an
+// opaque (white) bar. An unparseable value is passed through unchanged.
+function hiveWidgetAlpha(color, alpha) {
+  const c = String(color || "").trim();
+  const hex = c.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (hex) {
+    let h = hex[1];
+    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+    return "rgba(" + r + "," + g + "," + b + "," + alpha + ")";
+  }
+  const rgb = c.match(/^rgba?\(([^)]+)\)$/i);
+  if (rgb) {
+    const parts = rgb[1].split(",").map((s) => s.trim());
+    if (parts.length >= 3) return "rgba(" + parts[0] + "," + parts[1] + "," + parts[2] + "," + alpha + ")";
+  }
+  return c;
+}
+
+// The widget body's scrollbar: thin, transparent at rest, and never an opaque
+// white bar over the row text. Standards properties for Firefox, WebKit pseudo
+// rules for Übersicht's Chromium. The thumb uses the skin's text colour at a
+// low alpha and warms on hover; the track stays transparent. Scoped to
+// [data-hive-widget-body] only, so no other scroll region is touched.
+function hiveWidgetScrollbarCss(C) {
+  const thumb = hiveWidgetAlpha(C.text, 0.28);
+  const thumbHover = hiveWidgetAlpha(C.text, 0.45);
+  const edge = hiveWidgetAlpha(C.border, 0.5);
+  return [
+    "[data-hive-widget-body]{scrollbar-width:thin;scrollbar-color:transparent transparent;}",
+    "[data-hive-widget-body]:hover{scrollbar-color:" + thumb + " transparent;}",
+    "[data-hive-widget-body]::-webkit-scrollbar{width:6px;height:6px;background:transparent;}",
+    "[data-hive-widget-body]::-webkit-scrollbar-track{background:transparent;border:0;}",
+    "[data-hive-widget-body]::-webkit-scrollbar-thumb{background:transparent;border-radius:999px;border:1px solid " + edge + ";}",
+    "[data-hive-widget-body]:hover::-webkit-scrollbar-thumb{background:" + thumb + ";}",
+    "[data-hive-widget-body]::-webkit-scrollbar-thumb:hover{background:" + thumbHover + ";}",
+    "[data-hive-widget-body]::-webkit-scrollbar-corner{background:transparent;}",
+  ].join("\n");
+}
+
+// Render one counter as per-digit wheels. A wheel is a fixed-height window
+// over a 0-9 strip translated to the current digit. The window and the strip
+// lines are exactly 1em tall and the wheel is a fixed 0.62em wide, so a roll
+// neither reflows the header nor moves the digits around it. The aria-label
+// carries the full number for screen readers; the wheels are decorative.
+function hiveWidgetOdometer(counterKey, value) {
+  const text = String(Math.max(0, Math.floor(Number(value) || 0)));
+  return (
+    <span
+      data-hive-odometer={counterKey}
+      aria-label={text}
+      style={{ display: "inline-flex", alignItems: "center", fontVariantNumeric: "tabular-nums", letterSpacing: 0 }}
+    >
+      {text.split("").map((ch, i) => (
+        <span key={i} aria-hidden="true" style={{ display: "inline-block", width: "0.62em", height: "1em", lineHeight: "1em", overflow: "hidden", textAlign: "center" }}>
+          <span
+            data-hive-odometer-strip={counterKey + "-" + i}
+            data-hive-odometer-to={ch}
+            style={{ display: "block", transform: `translateY(${-Number(ch)}em)` }}
+          >
+            {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
+              <span key={n} style={{ display: "block", height: "1em", lineHeight: "1em" }}>{n}</span>
+            ))}
+          </span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+// Roll each changed wheel to the new value. fromPrev=true is the no-flight
+// path: the card already drew the new digit, so each wheel is set back to its
+// previous digit and animated forward. fromPrev=false is the landing path: the
+// card held the previous digit during the flight, and the wheels animate from
+// where they are. Wheels that do not change (or a fall) are set to the new
+// digit without motion. Staggered from the units wheel so a carry reads as an
+// odometer; reduced motion never calls this (the value is simply updated).
+function scheduleOdometerRoll(specs, fromPrev) {
   const run = () => {
-    const el = document.querySelector("[data-hive-merged-count]");
-    if (!el || typeof el.animate !== "function") return;
-    el.animate([
-      { transform: "translateY(0.6em)", opacity: 0 },
-      { transform: "translateY(0)", opacity: 1 },
-    ], { duration: MERGE_COUNTER_ROLL_MS, easing: "ease-out" });
+    for (const spec of specs) {
+      const start = fromPrev ? spec.prev : spec.display;
+      const plan = hiveWidgetOdometerPlan(false, start, spec.value);
+      for (const d of plan.digits) {
+        const el = document.querySelector('[data-hive-odometer-strip="' + spec.key + "-" + d.index + '"]');
+        if (!el) continue;
+        const from = "translateY(" + (-d.from) + "em)";
+        const to = "translateY(" + (-d.to) + "em)";
+        if (!plan.animate || !d.roll || typeof el.animate !== "function") { el.style.transform = to; continue; }
+        el.style.transform = from;
+        el.animate([{ transform: from }, { transform: to }], {
+          duration: MERGE_ODOMETER_ROLL_MS,
+          delay: (plan.width - 1 - d.index) * MERGE_ODOMETER_STAGGER_MS,
+          easing: "cubic-bezier(.2,.8,.2,1)",
+          fill: "forwards",
+        });
+      }
+    }
   };
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
   else setTimeout(run, 0);
 }
 
-// One frame after the render commits, play the fresh merges: the row flash,
-// the counter's fade and the card's toast. requestAnimationFrame is a single
-// deferred callback, not a timer that outlives the effect; the fallback
-// setTimeout(0) is the same one-shot.
-function scheduleMergeFlourish(fresh, palette) {
+// The counter cluster's landing pop (dashboard cue-count-pop): a transform
+// only, so the header never reflows.
+function popMergedCounters() {
+  const el = document.querySelector("[data-hive-merged-counters]");
+  if (!el || typeof el.animate !== "function") return;
+  el.animate([
+    { transform: "scale(1)" },
+    { transform: "scale(1.12)", offset: 0.4 },
+    { transform: "scale(1)" },
+  ], { duration: MERGE_COUNT_POP_MS, easing: "ease-out" });
+}
+
+// Guards so one merge never flies twice even if two polls overlap.
+const mergeFlightActive = {};
+
+// Fly one bee from the merged row (or the toast's ✓ when the row has left the
+// payload, else the header) along a short arc to the counter cluster. The
+// landing callback is the only thing that rolls the digits, so the roll is
+// causally after the flight. Returns true when a glyph is in the air. A
+// browser without animate(), or a missing endpoint box, returns false and the
+// caller rolls without a flight.
+function launchMergeFlight(key, toast, index, onLand) {
+  if (!key || mergeFlightActive[key] || hiveWidgetReducedMotion()) return false;
+  const rectOf = (el) => (el && typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null);
+  let row = null;
+  const rows = document.querySelectorAll("[data-hive-merge-key]");
+  for (const el of rows) {
+    if (el.getAttribute("data-hive-merge-key") === key) { row = el; break; }
+  }
+  const check = toast && typeof toast.querySelector === "function" ? toast.querySelector("[data-hive-merge-toast-check]") : null;
+  const origin = hiveWidgetOriginOf(rectOf(row), rectOf(check), rectOf(document.querySelector("[data-hive-merge-header]")));
+  const targetEl = document.querySelector("[data-hive-merged-counters]") || document.querySelector("[data-hive-merge-header]");
+  const delta = origin ? hiveWidgetFlightDelta(origin, rectOf(targetEl)) : null;
+  if (!origin || !delta) return false;
+  const glyph = document.createElement("span");
+  glyph.setAttribute("aria-hidden", "true");
+  glyph.style.position = "fixed";
+  glyph.style.left = (origin.cx - MERGE_FLIGHT_GLYPH_HALF) + "px";
+  glyph.style.top = (origin.cy - MERGE_FLIGHT_GLYPH_HALF) + "px";
+  glyph.style.zIndex = "10000";
+  glyph.style.pointerEvents = "none";
+  glyph.style.fontSize = (MERGE_FLIGHT_GLYPH_HALF * 1.6) + "px";
+  glyph.style.lineHeight = "1";
+  glyph.style.filter = "drop-shadow(0 1px 2px rgba(0,0,0,0.45))";
+  glyph.textContent = MERGE_FLIGHT_GLYPH;
+  document.body.appendChild(glyph);
+  if (typeof glyph.animate !== "function") { glyph.remove(); return false; }
+  mergeFlightActive[key] = true;
+  let settled = false;
+  const land = () => {
+    if (settled) return;
+    settled = true;
+    delete mergeFlightActive[key];
+    glyph.remove();
+    if (typeof onLand === "function") onLand();
+  };
+  const arc = 10; // the dashboard cue-flight's +10px bow at the midpoint
+  glyph.animate([
+    { opacity: 0, transform: "translate(0px, 0px) scale(0.9)" },
+    { opacity: 1, transform: "translate(" + delta.dx * 0.08 + "px," + (delta.dy * 0.1 - 6) + "px) scale(1.15)", offset: 0.12 },
+    { opacity: 1, transform: "translate(" + (delta.dx * 0.45 + arc) + "px," + delta.dy * 0.62 + "px) scale(1.05)", offset: 0.55 },
+    { opacity: 0.25, transform: "translate(" + delta.dx + "px," + delta.dy + "px) scale(0.7)" },
+  ], { duration: MERGE_FLIGHT_MS, delay: Math.max(0, index) * MERGE_FLIGHT_STAGGER_MS, easing: "cubic-bezier(0.22, 0.61, 0.36, 1)", fill: "both" });
+  // The landing owns the settle. animationend is the normal path; the timer is
+  // the same bounded fallback the dashboard uses so a missed event cannot
+  // strand the drum at its held value.
+  const anim = glyph.getAnimations ? glyph.getAnimations()[0] : null;
+  if (anim) anim.onfinish = land;
+  setTimeout(land, MERGE_FLIGHT_MS + Math.max(0, index) * MERGE_FLIGHT_STAGGER_MS + 100);
+  return true;
+}
+
+// One frame after the render commits, play the fresh merges the way the
+// dashboard does: the row glows, a toast names the merge, a bee flies from the
+// row (or the toast's ✓) to the counter cluster, and only when the last bee
+// lands do the digits roll and the cluster pop. The drum held its previous
+// value during the flight (counterSpecs.display), so the landing is the bump.
+// Merges past the flight cap still fire their toast and glow and are counted,
+// they just share the last landing. Reduced motion flew nothing and winds up
+// here only to keep the toast/glow; the value was already updated in place.
+function scheduleMergeFlourish(fresh, palette, counterSpecs, celebration) {
   const run = () => {
+    const flights = celebration ? celebration.flights : 0;
+    const state = { launched: 0, landed: 0 };
+    const settle = () => {
+      if (state.landed < state.launched) return; // another bee is still up
+      if (celebration && celebration.roll === "landing") {
+        if (celebration.pop) popMergedCounters();
+        scheduleOdometerRoll(counterSpecs || [], false);
+      }
+    };
     for (let i = 0; i < fresh.length; i++) {
       animateMergedRow(fresh[i].key, palette);
-      if (i < MERGE_TOAST_MAX) showMergeToast(fresh[i].key, palette, i);
+      const toast = i < MERGE_TOAST_MAX ? showMergeToast(fresh[i].key, palette, i) : null;
+      if (i >= flights) continue;
+      const started = launchMergeFlight(fresh[i].key, toast, i, () => { state.landed++; settle(); });
+      if (started) state.launched++;
+    }
+    // Nothing took off (reduced motion, no endpoint box, or every merge past
+    // the cap): reveal the held value now rather than strand it.
+    if (state.launched === 0 && celebration && celebration.roll === "landing") {
+      scheduleOdometerRoll(counterSpecs || [], false);
     }
   };
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
@@ -452,13 +835,32 @@ function scheduleMergeFlourish(fresh, palette) {
 
 export const refreshFrequency = REFRESH_MS;
 
+// The data poll plus the cached skin palette. The palette is re-read when any
+// of these is true:
+//   1. there is no cached palette yet;
+//   2. the widget follows the hive (SKIN_MODE "follow") and the digest the
+//      data response reported in X-Hive-Skin-Digest differs from the digest
+//      the cached palette was built from - the owner picked a new skin, so
+//      the widget follows on the very next poll instead of waiting out the
+//      TTL;
+//   3. the cached palette is older than SKIN_REFRESH_S (60 seconds), the
+//      named staleness bound, which also covers a pinned skin that was
+//      re-imported and a hive whose data response carries no digest header.
+// A failed or unauthenticated fetch leaves the last good cache in place for
+// the render's offline fallback.
+//
+// A pinned skin (SKIN_MODE names one) is never compared against the hive's
+// digest: the widget asked for that look, not the one the selection names.
+const skinDigestClause = SKIN_MODE === "follow"
+  ? '[ -n "$LIVE_SKIN" ] && [ "$LIVE_SKIN" != "$CACHED_SKIN" ]'
+  : "false";
 const skinFetch = WIDGET_TOKEN
-  ? `if [ ! -f "${SKIN_CACHE}" ] || [ $(( $(date +%s) - $(stat -f %m "${SKIN_CACHE}" 2>/dev/null || echo 0) )) -gt ${SKIN_REFRESH_S} ]; then curl -sf -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/skin${SKIN_MODE !== "follow" ? "?skin=" + encodeURIComponent(SKIN_MODE) : ""}" > "${SKIN_CACHE}" 2>/dev/null || true; fi; `
+  ? `LIVE_SKIN=$(sed -n 's/^[Xx]-[Hh]ive-[Ss]kin-[Dd]igest: *//p' "${DATA_HEADERS}" 2>/dev/null | tr -d '\\r'); CACHED_SKIN=$(sed -n 's/.*"digest":"\\([^"]*\\)".*/\\1/p' "${SKIN_CACHE}" 2>/dev/null); if [ ! -s "${SKIN_CACHE}" ] || { ${skinDigestClause}; } || [ $(( $(date +%s) - $(stat -f %m "${SKIN_CACHE}" 2>/dev/null || echo 0) )) -gt ${SKIN_REFRESH_S} ]; then curl -sf -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/skin${SKIN_MODE !== "follow" ? "?skin=" + encodeURIComponent(SKIN_MODE) : ""}" > "${SKIN_CACHE}" 2>/dev/null || true; fi; `
   : "";
 
 // The poll captures the HTTP status alongside the body so an expired token or
 // offline hive can be told apart from a healthy empty response.
-export const command = `${updateCmd}${skinFetch}CODE=$(curl -s -o "${DATA_CACHE}" -w '%{http_code}' -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/activity-detail" 2>/dev/null); [ -n "$CODE" ] || CODE=000; echo '{"data":'$(if [ "$CODE" = 200 ] && [ -s "${DATA_CACHE}" ]; then cat "${DATA_CACHE}"; else echo 'null'; fi)',"code":"'$CODE'","skin":'$([ -s "${SKIN_CACHE}" ] && cat "${SKIN_CACHE}" || echo '{}')'}'`;
+export const command = `${updateCmd}CODE=$(curl -s -D "${DATA_HEADERS}" -o "${DATA_CACHE}" -w '%{http_code}' -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/activity-detail" 2>/dev/null); [ -n "$CODE" ] || CODE=000; ${skinFetch}echo '{"data":'$(if [ "$CODE" = 200 ] && [ -s "${DATA_CACHE}" ]; then cat "${DATA_CACHE}"; else echo 'null'; fi)',"code":"'$CODE'","skin":'$([ -s "${SKIN_CACHE}" ] && cat "${SKIN_CACHE}" || echo '{}')'}'`;
 
 // hive-widget-palette:start
 function hiveWidgetPalette(spec, fallback) {
@@ -669,27 +1071,47 @@ export const render = ({ output }) => {
   // every poll; a failed/offline poll (items empty) must not erase it, so only
   // a real payload updates it.
   let mergedShown = null; // the counter's number; null = the hive sent no ledger
+  let counterSpecs = []; // total / today / 7d, as rendered in the header
   if (fetchOk && online) {
     const reduced = hiveWidgetReducedMotion();
+    const merged = hiveWidgetMergedSummary(d);
     const mergePlan = hiveWidgetMergePlan(mergePrev, items, lanes, {
       reducedMotion: reduced,
       truncated: hidden > 0,
+      mergedRecent: merged ? merged.recent : null,
+      prevRecentKeys: mergeRecentKeys,
+      // Stamp the poll instant so a merge witnessed before midnight stops
+      // counting toward "today" at the ledger's roll, exactly like the
+      // dashboard chip's day_start filter.
+      now: Date.now(),
     });
     mergePrev = mergePlan.next;
-    if (mergePlan.fresh.length) scheduleMergeFlourish(mergePlan.fresh, C);
+    mergeRecentKeys = mergePlan.nextRecentKeys;
     // The counter uses merges, not fresh: reduced motion empties fresh (no
     // row flash, no toast) but a merge still has to raise the number.
-    const merged = hiveWidgetMergedSummary(d);
     const nextCounter = hiveWidgetMergedNext(mergeCounter, merged, mergePlan.merges);
     if (nextCounter) {
       const prevShown = mergeCounter ? mergeCounter.shown : null;
+      const prevPeriods = mergePeriodPrev;
+      const nextPeriods = hiveWidgetMergedPeriods(merged, mergePlan.merges);
       mergeCounter = nextCounter;
+      mergePeriodPrev = nextPeriods;
       mergedShown = nextCounter.shown;
-      scheduleMergedCounterRoll(reduced, prevShown, nextCounter.shown);
+      const celebration = hiveWidgetCelebrationPlan(reduced, mergePlan.fresh.length, MERGE_FLIGHT_MAX);
+      // Hold the drum at its previous value while a bee is in the air, so the
+      // roll lands with the glyph (dashboard #15568); otherwise draw the new
+      // value and roll immediately.
+      counterSpecs = hiveWidgetCounterSpecs(mergedShown, prevShown, nextPeriods, prevPeriods, merged, celebration.roll === "landing");
+      if (mergePlan.fresh.length) {
+        scheduleMergeFlourish(mergePlan.fresh, C, counterSpecs, celebration);
+      } else if (!reduced) {
+        scheduleOdometerRoll(counterSpecs, true);
+      }
     } else {
       // No merged ledger in the payload (an older hive): show no counter at
       // all rather than a fake zero, and forget any stale state.
       mergeCounter = null;
+      mergePeriodPrev = { today: null, week: null };
     }
   }
 
@@ -782,22 +1204,23 @@ export const render = ({ output }) => {
 
   return (
     <div style={container} data-hive-widget>
+      <style dangerouslySetInnerHTML={{ __html: hiveWidgetScrollbarCss(C) }} />
       <div style={header} data-hive-merge-header>
         <span onMouseDown={onDragStart} style={{ cursor: "grab", color: C.muted, userSelect: "none" }}>⋮⋮</span>
         <span>ACTIVITY DETAIL</span>
-        {mergedShown != null && (
-          <span
-            data-hive-merged-count
-            title={
-              "Merged all time: " + mergedShown.toLocaleString() +
-              (d && d.merged && Number.isFinite(Number(d.merged.today))
-                ? " · " + Number(d.merged.today).toLocaleString() + " today" + (d.merged.tz ? " (" + d.merged.tz + ")" : "")
-                : "") +
-              " · the durable ledger count the dashboard's Merged chip shows"
-            }
-            style={{ fontSize: 9, fontWeight: 700, color: C.ok, whiteSpace: "nowrap" }}
-          >
-            M {mergedShown.toLocaleString()}
+        {counterSpecs.length > 0 && (
+          <span data-hive-merged-counters style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+            {counterSpecs.map((spec) => (
+              <span
+                key={spec.key}
+                data-hive-merged-counter={spec.key}
+                title={spec.tooltip}
+                style={{ display: "inline-flex", alignItems: "baseline", gap: 2, fontSize: 9, fontWeight: 700, color: C.ok, whiteSpace: "nowrap" }}
+              >
+                <span style={{ color: C.muted, fontSize: 8 }}>{spec.label}</span>
+                {hiveWidgetOdometer(spec.key, spec.display)}
+              </span>
+            ))}
           </span>
         )}
         {nh > 0 && (

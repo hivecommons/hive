@@ -403,7 +403,21 @@ type issueFilterState struct {
 	RTAssociations []string            `json:"reporter_trust_trusted_associations"`
 	RTLogins       []string            `json:"reporter_trust_trusted_logins"`
 	RTUntrusted    []string            `json:"reporter_trust_untrusted_require_labels"`
+	// The hive-wide clanker-requested PR policy (hivecommons/hive#23935),
+	// stored in reporter_trust. CRTiers is the effective tier set and
+	// CRAction the effective action; empty messages mean the built-in notice.
+	CROn           bool          `json:"clanker_requested"`
+	CRLabel        string        `json:"clanker_requested_label"`
+	CRAddendum     string        `json:"clanker_requested_addendum"`
+	CRAction       string        `json:"clanker_requested_action"`
+	CRTiers        []string      `json:"clanker_requested_approved_tiers"`
+	CRUsers        []clankerUser `json:"clanker_requested_approved_users"`
+	CRCloseMessage string        `json:"clanker_requested_close_message"`
+	CRParkMessage  string        `json:"clanker_requested_park_message"`
 	hubManaged     bool
+	// clankerMissing names a policy key the hive did not send (a hive older
+	// than the policy's settings); a change to the policy is then refused.
+	clankerMissing string
 }
 
 func readIssueFilterState(ctx context.Context, provider Provider) (issueFilterState, error) {
@@ -452,6 +466,7 @@ func readIssueFilterState(ctx context.Context, provider Provider) (issueFilterSt
 	}
 	st.RTAssociations = orDefault(st.RTAssociations, config.DefaultTrustedAssociations)
 	st.RTUntrusted = orDefault(st.RTUntrusted, config.DefaultUntrustedRequireLabels)
+	st.clankerMissing = readClankerState(rt, &st)
 	if hub, _ := m["hub"].(map[string]any); hub != nil {
 		if settings, _ := hub["settings"].(map[string]any); settings != nil {
 			st.hubManaged, _ = boolField(settings, "hub_managed")
@@ -468,6 +483,7 @@ type issueFilterRequest struct {
 	rtAssoc      *listChange
 	rtLogins     *listChange
 	rtUntrusted  *listChange
+	clanker      clankerRequest
 }
 
 func parseIssueFilterArgs(args map[string]any) (issueFilterRequest, error) {
@@ -512,7 +528,7 @@ func parseIssueFilterArgs(args map[string]any) (issueFilterRequest, error) {
 	}
 	if rt != nil {
 		const where = "project.issue_filter.reporter_trust"
-		if err := rejectUnknownKeys(rt, where, "enabled", "trusted_associations", "trusted_logins", "untrusted_require_labels"); err != nil {
+		if err := rejectUnknownKeys(rt, where, append([]string{"enabled", "trusted_associations", "trusted_logins", "untrusted_require_labels"}, clankerArgKeys...)...); err != nil {
 			return req, err
 		}
 		if raw, present := rt["enabled"]; present && raw != nil {
@@ -538,7 +554,10 @@ func parseIssueFilterArgs(args map[string]any) (issueFilterRequest, error) {
 				*f.dst = &c
 			}
 		}
-		if req.rtEnabled == nil && req.rtAssoc == nil && req.rtLogins == nil && req.rtUntrusted == nil {
+		if req.clanker, err = parseClankerArgs(rt, where); err != nil {
+			return req, err
+		}
+		if req.rtEnabled == nil && req.rtAssoc == nil && req.rtLogins == nil && req.rtUntrusted == nil && !req.clanker.any() {
 			return req, fmt.Errorf("%s names no change", where)
 		}
 	}
@@ -559,7 +578,7 @@ func parseIssueFilterArgs(args map[string]any) (issueFilterRequest, error) {
 
 func (issueFilterOp) Name() string { return WriteOpProjectIssueFilter }
 func (issueFilterOp) Description() string {
-	return "Change the issue filter (project.issue_filter: require_labels, hard_suppress_labels buckets, and reporter_trust enabled, trusted_associations, trusted_logins and untrusted_require_labels) through PUT /api/config/governor/labels, the endpoint Settings → Labels saves through. Each list takes {add, remove, clear}: the preview reads the current lists, shows each before → after and sends the merged list, and write_confirm is refused if the filter changed since the preview. Owner only: the endpoint refuses any other role. On a hub-managed hive the hub may replace the whole filter on a later heartbeat."
+	return "Change the issue filter (project.issue_filter: require_labels, hard_suppress_labels buckets, reporter_trust enabled, trusted_associations, trusted_logins and untrusted_require_labels, and the hive-wide clanker-requested PR policy in reporter_trust: clanker_requested, clanker_requested_label, clanker_requested_addendum, clanker_requested_action, clanker_requested_approved_tiers, clanker_requested_approved_users, clanker_requested_close_message and clanker_requested_park_message) through PUT /api/config/governor/labels, the endpoint Settings → Labels saves through. Each list takes {add, remove, clear}: the preview reads the current lists, shows each before → after and sends the merged list, an added approved login is looked up for its GitHub account ID (an unknown login is refused), the preview says plainly when the change lets more issues or pull requests through, and write_confirm is refused if the filter changed since the preview. Owner only: the endpoint refuses any other role. On a hub-managed hive the hub may replace the whole filter on a later heartbeat."
 }
 func (issueFilterOp) InputSchema() map[string]any {
 	buckets := map[string]any{}
@@ -570,10 +589,18 @@ func (issueFilterOp) InputSchema() map[string]any {
 		"require_labels":       listChangeSchema("Labels an issue must carry (at least one) before agents work it; an empty list turns the label gate off."),
 		"hard_suppress_labels": map[string]any{"type": "object", "properties": buckets, "additionalProperties": false},
 		"reporter_trust": map[string]any{"type": "object", "properties": map[string]any{
-			"enabled":                  map[string]any{"type": "boolean"},
-			"trusted_associations":     listChangeSchema("GitHub author associations whose issues need no triage label; an empty list goes back to OWNER, MEMBER, COLLABORATOR."),
-			"trusted_logins":           listChangeSchema("Logins whose issues need no triage label."),
-			"untrusted_require_labels": listChangeSchema("Labels that admit an untrusted reporter's issue; an empty list goes back to triage/accepted."),
+			"enabled":                          map[string]any{"type": "boolean"},
+			"trusted_associations":             listChangeSchema("GitHub author associations whose issues need no triage label; an empty list goes back to OWNER, MEMBER, COLLABORATOR."),
+			"trusted_logins":                   listChangeSchema("Logins whose issues need no triage label."),
+			"untrusted_require_labels":         listChangeSchema("Labels that admit an untrusted reporter's issue; an empty list goes back to triage/accepted."),
+			"clanker_requested":                map[string]any{"type": "boolean", "description": "The hive-wide switch of the clanker-requested PR policy; off means repositories without their own action do nothing."},
+			"clanker_requested_label":          map[string]any{"type": "string", "description": "The label the policy parks pull requests with."},
+			"clanker_requested_addendum":       map[string]any{"type": "string", "description": "Free text appended to the policy's notices (at most 1000 bytes); an empty string removes it."},
+			"clanker_requested_action":         map[string]any{"type": "string", "enum": []any{"park", "close", "report"}, "description": "What the policy does with a pull request from an unapproved author in repositories that inherit the hive-wide action."},
+			"clanker_requested_approved_tiers": listChangeSchema("Contributor trust tiers (newcomer, contributor, trusted, merger, advisor) whose verified members count as approved. An empty list means no tier approves anyone, not the default trusted, merger, advisor."),
+			"clanker_requested_approved_users": listChangeSchema("GitHub logins approved regardless of association or tier. The preview looks each added login up for its account ID and refuses one GitHub does not know; remove names the login the list shows."),
+			"clanker_requested_close_message":  map[string]any{"type": "string", "description": "The close notice (at most 4000 bytes); an empty string restores the built-in notice."},
+			"clanker_requested_park_message":   map[string]any{"type": "string", "description": "The park notice (at most 4000 bytes); an empty string restores the built-in notice."},
 		}, "additionalProperties": false},
 	}, "additionalProperties": false}
 }
@@ -653,7 +680,7 @@ func (issueFilterOp) PreviewWithProvider(ctx context.Context, args map[string]an
 		}
 		body["hard_suppress_labels"] = hsBody
 	}
-	if req.rtEnabled != nil || req.rtAssoc != nil || req.rtLogins != nil || req.rtUntrusted != nil {
+	if req.rtEnabled != nil || req.rtAssoc != nil || req.rtLogins != nil || req.rtUntrusted != nil || req.clanker.any() {
 		rtBody := map[string]any{}
 		if req.rtEnabled != nil {
 			after.RTEnabled = *req.rtEnabled
@@ -695,6 +722,16 @@ func (issueFilterOp) PreviewWithProvider(ctx context.Context, args map[string]an
 				changes = append(changes, sc)
 			}
 		}
+		if req.clanker.any() {
+			if before.clankerMissing != "" {
+				return WritePreview{}, missingSetting("clanker-requested policy", "reporterTrust."+before.clankerMissing)
+			}
+			cc, err := applyClankerChange(ctx, provider, req.clanker, before, &after, rtBody)
+			if err != nil {
+				return WritePreview{}, err
+			}
+			changes = append(changes, cc...)
+		}
 		body["reporter_trust"] = rtBody
 	}
 	if len(changes) == 0 {
@@ -711,8 +748,13 @@ func (issueFilterOp) PreviewWithProvider(ctx context.Context, args map[string]an
 		fields = append(fields, c.Field)
 		effects = append(effects, c.effect())
 	}
+	effects = append(effects, "After this change: "+issueAdmissionRule(after))
+	details := map[string]any{"changes": changeDetails(changes), "hub_managed": before.hubManaged, "after_rule": issueAdmissionRule(after)}
+	if req.clanker.any() {
+		effects = append(effects, "Pull requests after this change: "+clankerPolicyRule(after))
+		details["after_pr_rule"] = clankerPolicyRule(after)
+	}
 	effects = append(effects,
-		"After this change: "+issueAdmissionRule(after),
 		"Hive saves it through Settings → Labels (PUT /api/config/governor/labels), records a config_governor_labels audit entry, and applies it on the next issue scan, with no restart. Fields not named here keep their values.",
 		"This write itself adds or removes no label and merges, approves and closes nothing.",
 	)
@@ -727,7 +769,7 @@ func (issueFilterOp) PreviewWithProvider(ctx context.Context, args map[string]an
 		Effects:             effects,
 		WideningDisclosure:  issueFilterDisclosure(before, after),
 		ConfirmationMessage: "Confirm changing the issue filter: " + strings.Join(fields, ", ") + ".",
-		Details:             map[string]any{"changes": changeDetails(changes), "hub_managed": before.hubManaged, "after_rule": issueAdmissionRule(after)},
+		Details:             details,
 		StateFingerprint:    fingerprint,
 	}, nil
 }
@@ -757,7 +799,8 @@ func issueAdmissionRule(st issueFilterState) string {
 }
 
 // issueFilterDisclosure names every way the change admits more issues
-// without triage, and says so plainly when it admits none.
+// without triage or treats a pull request author more leniently under the
+// clanker-requested policy, and says so plainly when it does neither.
 func issueFilterDisclosure(before, after issueFilterState) string {
 	var widen, narrow []string
 	reqAdded, reqRemoved := listDiff(before.RequireLabels, after.RequireLabels, foldCase)
@@ -809,14 +852,23 @@ func issueFilterDisclosure(before, after issueFilterState) string {
 	if _, removed := listDiff(before.RTLogins, after.RTLogins, foldCase); len(removed) > 0 {
 		narrow = append(narrow, "issues filed by "+listLabel(removed)+" need the triage label again"+gate)
 	}
+	prWiden, prNarrow := clankerDisclosure(before, after)
+	narrow = append(narrow, prNarrow...)
 	narrowNote := ""
 	if len(narrow) > 0 {
 		narrowNote = " Narrowing: " + strings.Join(narrow, "; ") + "."
 	}
+	var parts []string
 	if len(widen) > 0 {
-		return "Widening: more issues admitted without triage. " + capitalize(strings.Join(widen, "; ")) + "." + narrowNote
+		parts = append(parts, "Widening: more issues admitted without triage. "+capitalize(strings.Join(widen, "; "))+".")
 	}
-	return "No widening: this change admits no issue that is not admitted today." + narrowNote
+	if len(prWiden) > 0 {
+		parts = append(parts, "Widening: more pull requests let through by the clanker-requested policy. "+capitalize(strings.Join(prWiden, "; "))+".")
+	}
+	if len(parts) > 0 {
+		return strings.Join(parts, " ") + narrowNote
+	}
+	return "No widening: this change admits no issue that is not admitted today and treats no pull request author more leniently." + narrowNote
 }
 
 func botLogins(logins []string) []string {

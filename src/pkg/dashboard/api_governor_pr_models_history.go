@@ -28,24 +28,37 @@ func (s *Server) prModelsAttributedPRs(actionable *ghpkg.ActionableResult) ([]gh
 	return mergeAttributedPRHistory(live, stored), cov
 }
 
-// mergeAttributedPRHistory appends to live the stored PRs it does not already
-// hold, keyed the way the cards key PRs (effectivePRKey of effectivePRRepo).
+// mergeAttributedPRHistory appends stored-only PRs and fills difficulty inputs
+// missing on live merged PRs. Live records still own the current state and
+// any labels or diff size the listing supplied.
 func mergeAttributedPRHistory(live, stored []ghpkg.PullRequest) []ghpkg.PullRequest {
 	if len(stored) == 0 {
 		return live
 	}
-	seen := make(map[string]bool, len(live)+len(stored))
+	seen := make(map[string]int, len(live)+len(stored))
 	out := make([]ghpkg.PullRequest, 0, len(live)+len(stored))
 	for _, pr := range live {
-		seen[effectivePRKey(effectivePRRepo(pr), pr.Number)] = true
+		seen[effectivePRKey(effectivePRRepo(pr), pr.Number)] = len(out)
 		out = append(out, pr)
 	}
 	for _, pr := range stored {
 		key := effectivePRKey(effectivePRRepo(pr), pr.Number)
-		if seen[key] {
+		if i, ok := seen[key]; ok {
+			current := &out[i]
+			if !current.MergedAt.IsZero() && !pr.MergedAt.IsZero() {
+				if current.Labels == nil {
+					current.Labels = pr.Labels
+				}
+				if !current.DiffSizeKnown && pr.DiffSizeKnown {
+					current.DiffAdditions = pr.DiffAdditions
+					current.DiffDeletions = pr.DiffDeletions
+					current.DiffChangedFiles = pr.DiffChangedFiles
+					current.DiffSizeKnown = true
+				}
+			}
 			continue
 		}
-		seen[key] = true
+		seen[key] = len(out)
 		out = append(out, pr)
 	}
 	return out

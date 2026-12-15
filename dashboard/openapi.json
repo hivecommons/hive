@@ -8414,6 +8414,86 @@
         }
       }
     },
+    "/api/security-advisories": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Security advisory counts",
+        "description": "Number of repository security advisories per state (open = triage + draft, published, closed) for every managed repository, read from GitHub at most every 15 minutes. Counts only: advisory summaries, descriptions, GHSA ids, credits and severities are never returned. known is false, with a reason, when the hive cannot see every advisory (a token without repository admin, a GitHub App without repository_advisories: read, or a failed read); the totals are then zero and must be shown as unknown, not as 0.",
+        "responses": {
+          "200": {
+            "description": "Advisory counts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "known": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "open": {
+                      "type": "integer"
+                    },
+                    "triage": {
+                      "type": "integer"
+                    },
+                    "draft": {
+                      "type": "integer"
+                    },
+                    "published": {
+                      "type": "integer"
+                    },
+                    "closed": {
+                      "type": "integer"
+                    },
+                    "checked_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "repos": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "repo": {
+                            "type": "string"
+                          },
+                          "known": {
+                            "type": "boolean"
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "open": {
+                            "type": "integer"
+                          },
+                          "triage": {
+                            "type": "integer"
+                          },
+                          "draft": {
+                            "type": "integer"
+                          },
+                          "published": {
+                            "type": "integer"
+                          },
+                          "closed": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/gh-rate-limits": {
       "get": {
         "tags": [
@@ -17643,6 +17723,195 @@
         }
       }
     },
+    "/api/clanker-requested/accounts/resolve": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Resolve a GitHub login to its account ID",
+        "description": "Looks up the numeric GitHub account ID for a login, for the clanker-requested approved-account list (project.issue_filter.reporter_trust.clanker_requested_approved_users). Matching on the ID keeps an approved account approved after it is renamed. An unknown login is refused with 404. Requires owner role.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "login": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "login"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Resolved account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "login": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requires owner role"
+          },
+          "404": {
+            "description": "Unknown GitHub login"
+          }
+        }
+      }
+    },
+    "/api/clanker-requested/notice/preview": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Preview a clanker-requested notice",
+        "description": "Renders the close or park notice exactly as it would be posted, with an example linked issue, the relay setup link and the addendum, and posts nothing to GitHub. Requires owner role.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "close",
+                      "park"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "addendum": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Rendered notice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rendered": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown kind or a notice over the 4000-byte limit"
+          },
+          "403": {
+            "description": "Requires owner role"
+          }
+        }
+      }
+    },
+    "/api/clanker-requested/backlog/preview": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Preview the parked backlog a close would close",
+        "description": "Lists the open PRs carrying the clanker-requested policy label that a backlog close would close for a park or close repository, with a fingerprint. Released, relay, automation and now-approved PRs are excluded. Changes nothing. Requires owner role.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "repo"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Eligible PRs and their fingerprint"
+          },
+          "400": {
+            "description": "Missing repo, or the backlog action is not offered for it"
+          },
+          "403": {
+            "description": "Requires owner role"
+          }
+        }
+      }
+    },
+    "/api/clanker-requested/backlog/confirm": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Confirm and queue a backlog close",
+        "description": "Queues the previewed PRs for the poll to close in batches of ten. The confirmation is refused with 409 when the eligible list changed since the preview; nothing is closed in that case. The run is recorded as the operator's action and does not count against the hourly limit. Requires owner role.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string"
+                  },
+                  "fingerprint": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "repo",
+                  "fingerprint"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Queued"
+          },
+          "403": {
+            "description": "Requires owner role"
+          },
+          "409": {
+            "description": "The list changed since the preview"
+          }
+        }
+      }
+    },
     "/api/config/governor/repos": {
       "put": {
         "tags": [
@@ -17665,6 +17934,16 @@
                   },
                   "primaryRepo": {
                     "type": "string"
+                  },
+                  "repoClankerRequested": {
+                    "type": "object",
+                    "description": "Per-repository clanker-requested overrides (hivecommons/hive#23935). A null value clears every override for that repository; within an object a null field inherits, an empty approvedTiers list means no tier approves there, and approvedUsers adds to the hive-wide list.",
+                    "additionalProperties": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    }
                   }
                 }
               }
@@ -17688,7 +17967,7 @@
             }
           },
           "400": {
-            "description": "Empty repo list, invalid repo name, cross-host repo, or no default repo set"
+            "description": "Empty repo list, invalid repo name, cross-host repo, no default repo set, or invalid clanker-requested override"
           },
           "403": {
             "description": "Requires owner role"
@@ -24167,6 +24446,107 @@
         }
       }
     },
+    "/api/contribute/contributor-outcomes": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Per-contributor PR outcomes",
+        "description": "Per-contributor PR totals, merge/close outcomes, 14-day revert rate, and outside-the-queue share over the same PR history and window as Most effective models.",
+        "parameters": [
+          {
+            "name": "window",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "7d",
+                "30d",
+                "all"
+              ],
+              "default": "7d"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Per-contributor PR outcome rows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "window": {
+                      "type": "string"
+                    },
+                    "total_prs": {
+                      "type": "integer"
+                    },
+                    "outside_queue_prs": {
+                      "type": "integer"
+                    },
+                    "outside_queue_share": {
+                      "type": "number"
+                    },
+                    "contributors": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "contributor": {
+                            "type": "string"
+                          },
+                          "prs": {
+                            "type": "integer"
+                          },
+                          "merged": {
+                            "type": "integer"
+                          },
+                          "closed_unmerged": {
+                            "type": "integer"
+                          },
+                          "open": {
+                            "type": "integer"
+                          },
+                          "outside_queue_prs": {
+                            "type": "integer"
+                          },
+                          "outside_queue_share": {
+                            "type": "number"
+                          },
+                          "setups": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "revert_eligible_14d": {
+                            "type": "integer"
+                          },
+                          "reverted_14d": {
+                            "type": "integer"
+                          },
+                          "revert_rate_14d": {
+                            "type": "number"
+                          }
+                        }
+                      }
+                    },
+                    "coverage": {
+                      "type": "object"
+                    },
+                    "earliest_pr_created_at": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/contribute/effective-models": {
       "get": {
         "tags": [
@@ -26074,6 +26454,137 @@
           },
           "401": {
             "description": "Missing, invalid, expired or revoked registration token"
+          }
+        }
+      }
+    },
+    "/api/contributors/{id}/model-exception": {
+      "put": {
+        "tags": [
+          "Contributors"
+        ],
+        "summary": "Grant or replace a contributor's model exception",
+        "description": "Owner action: lets one contributor use models (glob patterns) outside the hub allowlist and/or a different minimum reasoning effort. Replaces any existing exception. Requires the HIVE_DASHBOARD_TOKEN dashboard auth AND the owner role (requireOwnerRole); any other role gets 403. Expires after `expires_in_days` (default 30, 1-365) unless `no_expiry` is true. The grant is recorded in the audit log.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Contributor ID or GitHub username"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "models": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Model glob patterns; a pattern matching every model is rejected"
+                  },
+                  "min_reasoning_effort": {
+                    "type": "string",
+                    "description": "Effort floor for this contributor, or the no-floor value; omit for the hub default"
+                  },
+                  "expires_in_days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 365
+                  },
+                  "no_expiry": {
+                    "type": "boolean"
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 500
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Exception saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "model_exception": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, bad effort value, bad expiry, or an exception with no models and no effort floor"
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "404": {
+            "description": "Contributor not found"
+          },
+          "500": {
+            "description": "Failed to save the contributor profile"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Contributors"
+        ],
+        "summary": "Remove a contributor's model exception",
+        "description": "Owner action: clears the contributor's model exception so the hub defaults apply again. Idempotent: succeeds when no exception is set. Requires the HIVE_DASHBOARD_TOKEN dashboard auth AND the owner role (requireOwnerRole); any other role gets 403. Recorded in the audit log.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Contributor ID or GitHub username"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exception removed (or none was set)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "404": {
+            "description": "Contributor not found"
+          },
+          "500": {
+            "description": "Failed to save the contributor profile"
           }
         }
       }
@@ -42627,7 +43138,7 @@
           "Status"
         ],
         "summary": "Get the resolved widget skin palette",
-        "description": "The resolved palette, fonts, feel metrics and panel list a desktop widget (the Übersicht hive-status widget) renders from, instead of hard-coded colours. With no skin parameter the response resolves the hive current look, so a widget that follows the dashboard tracks the owner choice; a pinned <owner>/<slug>[@version] freezes one look. Besides the normal dashboard credentials, accepts the hive's read-only widget token in the X-Hive-Widget-Token header; that token authenticates this and the widget summary operation only.",
+        "description": "The resolved palette, fonts, feel metrics and panel list a desktop widget (the Übersicht hive-status widget) renders from, instead of hard-coded colours. With no skin parameter the response resolves the caller's effective selection in the dashboard's own order: person (dashboard.skins.by_user, where the theme menu's quick picker writes), then device (by_device.desktop), then hive (dashboard.skins.selection), then the hive default (dashboard.skin, else the dashboard.theme mapping). A widget token or Linux widget key is a credential, not a person, so the viewer is the record's creator - the owner who minted it - and a widget that follows the dashboard shows the same look the owner sees after a quick skin pick. A pinned <owner>/<slug>[@version] freezes one look. Besides the normal dashboard credentials, accepts the hive's read-only widget token in the X-Hive-Widget-Token header; that token authenticates this and the read-only widget operations only. Every widget read response (this one, the summary and the focused panels) also carries the followed look's digest in the X-Hive-Skin-Digest header, so a widget can refresh its cached palette as soon as the selection changes instead of waiting out its cache TTL.",
         "parameters": [
           {
             "name": "target",
@@ -42661,6 +43172,14 @@
         "responses": {
           "200": {
             "description": "Widget skin",
+            "headers": {
+              "X-Hive-Skin-Digest": {
+                "description": "Digest of the look a following widget renders. The widget caches the palette and re-reads it when this digest changes, with a 60-second staleness bound.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {

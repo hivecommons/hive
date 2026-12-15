@@ -164,6 +164,9 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 	if outcome := s.observePRGateEvent(event, body); outcome != "" {
 		resp["pr_gate"] = outcome
 	}
+	if outcome := s.observeClankerRequestedEvent(event, body); outcome != "" {
+		resp["clanker_requested"] = outcome
+	}
 	if reason, ok := webhookWakeReason(event, res); ok && s.deps.WebhookWake != nil {
 		s.deps.WebhookWake(reason)
 		resp["wake"] = reason

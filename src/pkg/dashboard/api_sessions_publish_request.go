@@ -295,7 +295,7 @@ func (s *Server) handleSessionPublishRequest(w http.ResponseWriter, r *http.Requ
 	} else {
 		res.Push = &sessionPushedBranch{Branch: branch, Commit: commit}
 		pushed := res.Push
-		res, err = s.publishSessionIssues(ctx, gh, repo, rec.ID, s.dashboardActorFromRequest(r), plan)
+		res, err = s.publishSessionIssues(ctx, gh, repo, sessionPublishLinkRef(rec.ID, pushed), rec.ID, s.dashboardActorFromRequest(r), plan)
 		res.Push = pushed
 	}
 	s.auditSessionPublishResult(user, rec.ID, res, err)

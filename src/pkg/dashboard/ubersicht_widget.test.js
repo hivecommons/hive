@@ -107,16 +107,33 @@ this.hiveWidgetMergedSummary = hiveWidgetMergedSummary;
 this.hiveWidgetMergedNext = hiveWidgetMergedNext;
 this.hiveWidgetMergedRoll = hiveWidgetMergedRoll;
 this.hiveWidgetMergeToastText = hiveWidgetMergeToastText;
+this.hiveWidgetMergedPeriods = hiveWidgetMergedPeriods;
+this.hiveWidgetOdometerPlan = hiveWidgetOdometerPlan;
+this.hiveWidgetCounterSpecs = hiveWidgetCounterSpecs;
+this.hiveWidgetCelebrationPlan = hiveWidgetCelebrationPlan;
+this.hiveWidgetOriginOf = hiveWidgetOriginOf;
+this.hiveWidgetFlightDelta = hiveWidgetFlightDelta;
 this.MERGE_FLASH_MS = MERGE_FLASH_MS;
 this.MERGE_FLOURISH_MS = MERGE_FLOURISH_MS;
 this.MERGE_TOAST_MS = MERGE_TOAST_MS;
 this.MERGE_TOAST_MAX = MERGE_TOAST_MAX;
 this.MERGE_COUNTER_ROLL_MS = MERGE_COUNTER_ROLL_MS;
+this.MERGE_ODOMETER_ROLL_MS = MERGE_ODOMETER_ROLL_MS;
+this.MERGE_ODOMETER_STAGGER_MS = MERGE_ODOMETER_STAGGER_MS;
+this.MERGE_FLIGHT_MS = MERGE_FLIGHT_MS;
+this.MERGE_FLIGHT_MAX = MERGE_FLIGHT_MAX;
+this.MERGE_FLIGHT_GLYPH_HALF = MERGE_FLIGHT_GLYPH_HALF;
 `, mergeCtx);
 const mergePlan = mergeCtx.hiveWidgetMergePlan;
 const mergedSummary = mergeCtx.hiveWidgetMergedSummary;
 const mergedNext = mergeCtx.hiveWidgetMergedNext;
 const mergedRoll = mergeCtx.hiveWidgetMergedRoll;
+const mergedPeriods = mergeCtx.hiveWidgetMergedPeriods;
+const odometerPlan = mergeCtx.hiveWidgetOdometerPlan;
+const counterSpecs = mergeCtx.hiveWidgetCounterSpecs;
+const celebrationPlan = mergeCtx.hiveWidgetCelebrationPlan;
+const originOf = mergeCtx.hiveWidgetOriginOf;
+const flightDelta = mergeCtx.hiveWidgetFlightDelta;
 const mergeToastText = mergeCtx.hiveWidgetMergeToastText;
 
 const LANES = [0, 10, 20, 30, 50, 80, 100];
@@ -195,6 +212,121 @@ test('merge animation: durations are named numeric constants', () => {
   assert.match(detailSource, /const MERGE_FLOURISH_MS = \d+;/, 'the flourish duration is declared as a named constant');
   assert.match(detailSource, /const MERGE_TOAST_MS = \d+;/, 'the toast lifetime is declared as a named constant');
   assert.match(detailSource, /const MERGE_COUNTER_ROLL_MS = \d+;/, 'the counter roll is declared as a named constant');
+  assert.ok(Number.isFinite(mergeCtx.MERGE_ODOMETER_ROLL_MS) && mergeCtx.MERGE_ODOMETER_ROLL_MS > 0, 'MERGE_ODOMETER_ROLL_MS is a positive number');
+  assert.ok(Number.isFinite(mergeCtx.MERGE_ODOMETER_STAGGER_MS) && mergeCtx.MERGE_ODOMETER_STAGGER_MS >= 0, 'MERGE_ODOMETER_STAGGER_MS is a non-negative number');
+  assert.match(detailSource, /const MERGE_ODOMETER_ROLL_MS = \d+;/, 'the odometer roll is declared as a named constant');
+  assert.match(detailSource, /const MERGE_ODOMETER_STAGGER_MS = \d+;/, 'the odometer stagger is declared as a named constant');
+});
+
+test('merge animation: a truncated payload still reads a ledger-recorded merge', () => {
+  const first = plan(null, [item(13, 4)]);
+  const gone = mergePlan(first.next, [], LANES, {
+    truncated: true,
+    mergedRecent: [{ repo: 'hivecommons/hive', number: 13 }],
+  });
+  assert.equal(freshKeys(gone).join(','), 'hivecommons/hive#13', 'recent membership settles a truncated disappearance');
+  assert.equal(gone.merges.length, 1);
+});
+
+test('merge animation: live payload drops merged rows and truncates yet still fires once', () => {
+  // The live tracker carries no item in the final lane and truncates the list
+  // (40 of 43), so a merge is a vanished row plus a new ledger recent ident.
+  const p1 = mergePlan(null, [item(20, 4), item(21, 4)], LANES, {
+    truncated: true,
+    mergedRecent: [{ repo: 'hivecommons/hive', number: 19 }],
+  });
+  const p2 = mergePlan(p1.next, [item(20, 4)], LANES, {
+    truncated: true,
+    mergedRecent: [{ repo: 'hivecommons/hive', number: 21 }, { repo: 'hivecommons/hive', number: 19 }],
+    prevRecentKeys: p1.nextRecentKeys,
+  });
+  assert.equal(freshKeys(p2).join(','), 'hivecommons/hive#21', 'the merge flash/toast fires on the live shape');
+  assert.equal(p2.merges.length, 1, 'exactly one merge, never doubled by the vanish path');
+  const p3 = mergePlan(p2.next, [item(20, 4)], LANES, {
+    truncated: true,
+    mergedRecent: [{ repo: 'hivecommons/hive', number: 21 }, { repo: 'hivecommons/hive', number: 19 }],
+    prevRecentKeys: p2.nextRecentKeys,
+  });
+  assert.equal(p3.merges.length, 0, 'the same merge never fires twice');
+});
+
+// ── activity-detail odometer & three counters ──
+// Each counter is per-digit wheels that roll only where a digit changes; a
+// carry rolls every wheel it passes; reduced motion and the first paint show
+// the new number with no roll. The header carries total / today / 7d, and an
+// absent ledger or period hides its counter rather than drawing a zero.
+test('odometer: only the digits that change roll', () => {
+  const p = odometerPlan(false, 10, 11);
+  assert.equal(p.animate, true);
+  assert.equal(p.digits.map((d) => d.to).join(','), '1,1');
+  assert.equal(p.digits.map((d) => d.roll).join(','), 'false,true');
+});
+
+test('odometer: a carry rolls every wheel it passes', () => {
+  const p = odometerPlan(false, 9, 10);
+  assert.equal(p.width, 2);
+  assert.equal(p.digits.map((d) => d.to).join(','), '1,0');
+  assert.equal(p.digits.map((d) => d.roll).join(','), 'true,true');
+});
+
+test('odometer: reduced motion and first paint update the value without animating', () => {
+  const reduced = odometerPlan(true, 10, 11);
+  assert.equal(reduced.animate, false);
+  assert.equal(reduced.digits.map((d) => d.roll).join(','), 'false,false');
+  assert.equal(reduced.to, 11, 'the rendered value is still the new one');
+  const first = odometerPlan(false, null, 1234);
+  assert.equal(first.animate, false, 'the first paint never rolls');
+  assert.equal(first.to, 1234);
+});
+
+test('merged counters: three periods with named labels and tooltips', () => {
+  const periods = mergedPeriods({ allTime: 100, today: 4, week: 17, tz: 'UTC', recent: [] }, []);
+  assert.equal(periods.today, 4);
+  assert.equal(periods.week, 17);
+  const specs = counterSpecs(100, 99, periods, { today: 3, week: 16 }, { tz: 'UTC' });
+  assert.equal(specs.length, 3, 'total, today and 7d');
+  assert.equal(specs.map((s) => s.key).join(','), 'total,today,week');
+  assert.equal(specs.map((s) => s.label).join(','), 'M,today,7d');
+  assert.match(specs[0].tooltip, /all time/);
+  assert.match(specs[1].tooltip, /today/);
+  assert.match(specs[2].tooltip, /last 7 days/);
+});
+
+test('merged counters: an absent ledger hides every counter', () => {
+  assert.equal(mergedPeriods(null, []), null);
+  assert.equal(counterSpecs(null, null, null, null, null).length, 0);
+});
+
+test('merged counters: a payload without a week window hides only the 7d counter', () => {
+  const periods = mergedPeriods({ allTime: 5, today: 1, tz: 'UTC', recent: [] }, []);
+  assert.equal(periods.week, null);
+  const specs = counterSpecs(5, null, periods, { today: null, week: null }, { tz: 'UTC' });
+  assert.equal(specs.map((s) => s.key).join(','), 'total,today');
+});
+
+test('merged counters: a detected merge bumps today and 7d too', () => {
+  const periods = mergedPeriods({ allTime: 10, today: 2, week: 5, tz: 'UTC', recent: [] }, [{ key: 'hivecommons/hive#7' }]);
+  assert.equal(periods.today, 3);
+  assert.equal(periods.week, 6);
+  const settled = mergedPeriods(
+    { allTime: 10, today: 3, week: 6, tz: 'UTC', recent: [{ repo: 'hivecommons/hive', number: 7 }] },
+    [{ key: 'hivecommons/hive#7' }],
+  );
+  assert.equal(settled.today, 3, 'a recent-listed merge is not added twice');
+  assert.equal(settled.week, 6);
+});
+
+test('merged counters: today applies the ledger midnight to a witnessed merge', () => {
+  // The dashboard chip adds a witnessed merge to today only at/after
+  // day_start; the card must use the same boundary or it keeps a merge from
+  // before midnight in today after the roll.
+  const dayStart = '2026-12-15T00:00:00-05:00';
+  const midnight = Date.parse(dayStart);
+  const snap = { allTime: 10, today: 40, week: 100, tz: 'America/New_York', dayStart, recent: [] };
+  assert.equal(mergedPeriods(snap, [{ key: 'acme/console#7', at: midnight }]).today, 41, 'exactly at midnight is today');
+  assert.equal(mergedPeriods(snap, [{ key: 'acme/console#7', at: midnight + 1 }]).today, 41, 'just after is today');
+  assert.equal(mergedPeriods(snap, [{ key: 'acme/console#7', at: midnight - 1 }]).today, 40, 'just before is yesterday');
+  assert.equal(mergedPeriods(snap, [{ key: 'acme/console#7', at: midnight - 1 }]).week, 101, 'but it stays in the rolling 7d');
 });
 
 // ── activity-detail merged counter & toast ──
@@ -252,4 +384,70 @@ test('merged counter: reduced motion skips the roll but still updates the number
 test('merged toast: one line names what merged', () => {
   assert.equal(mergeToastText('hivecommons/hive#7'), '✓ merged · hivecommons/hive#7');
   assert.equal(mergeToastText(''), '');
+});
+
+// ── activity-detail bee flight (dashboard choreography) ──
+// The widget mirrors the dashboard's merge celebration: a bee rises from the
+// merged row (or the toast's ✓ when the row is gone) to the counter cluster,
+// and the digits roll and the cluster pops only on landing. Reduced motion
+// flies nothing and updates the value in place; several merges stagger and
+// cap at the flight limit; the drum holds its previous value until landing.
+test('bee flight: the digits roll only on landing', () => {
+  const plan = celebrationPlan(false, 1, 3);
+  assert.equal(plan.roll, 'landing', 'a fresh merge defers the roll to the landing');
+  assert.equal(plan.flights, 1);
+  assert.equal(plan.pop, true);
+  const none = celebrationPlan(false, 0, 3);
+  assert.equal(none.roll, 'immediate', 'a server-raised number with nothing in the air rolls at once');
+  assert.equal(none.flights, 0);
+});
+
+test('bee flight: several merges stagger and cap at the flight limit', () => {
+  const plan = celebrationPlan(false, 5, 3);
+  assert.equal(plan.flights, 3, 'at most three glyphs in the air');
+  assert.equal(plan.roll, 'landing');
+  assert.equal(celebrationPlan(false, 5, 0).flights, 0, 'a zero cap launches nothing');
+});
+
+test('bee flight: reduced motion is value-only', () => {
+  const plan = celebrationPlan(true, 2, 3);
+  assert.equal(plan.flights, 0, 'no glyph flies');
+  assert.equal(plan.roll, 'value-only', 'the value updates with no roll animation');
+  assert.equal(plan.pop, false, 'no pop');
+});
+
+test('bee flight: the origin falls back from the row to the toast to the header', () => {
+  const rect = (left, top, width, height) => ({ left, top, width, height });
+  const row = rect(10, 10, 100, 18);
+  const toast = rect(200, 400, 80, 16);
+  const header = rect(0, 0, 300, 20);
+  assert.equal(originOf(row, toast, header).source, 'row');
+  assert.equal(originOf(rect(0, 0, 0, 0), toast, header).source, 'toast', 'a vanished row takes off from the toast check');
+  assert.equal(originOf(null, null, header).source, 'header');
+  assert.equal(originOf(null, null, null), null, 'nothing with a box means no flight');
+});
+
+test('bee flight: the vector ends at the counter cluster centre', () => {
+  const delta = flightDelta({ cx: 100, cy: 100 }, { left: 200, top: 0, width: 60, height: 10 });
+  assert.equal(delta.dx, 130);
+  assert.equal(delta.dy, -95);
+  assert.equal(flightDelta({ cx: 100, cy: 100 }, { left: 0, top: 0, width: 0, height: 0 }), null);
+});
+
+test('bee flight: the drum holds its previous value until landing', () => {
+  const periods = mergedPeriods({ allTime: 11, today: 3, week: 6, tz: 'UTC', recent: [] }, []);
+  const held = counterSpecs(11, 10, periods, { today: 2, week: 5 }, { tz: 'UTC' }, true);
+  assert.equal(held[0].value, 11);
+  assert.equal(held[0].display, 10, 'the all-time drum shows the previous value during the flight');
+  assert.equal(held[1].display, 2);
+  assert.equal(held[2].display, 5);
+  const drawn = counterSpecs(11, 10, periods, { today: 2, week: 5 }, { tz: 'UTC' }, false);
+  assert.equal(drawn[0].display, 11, 'with no flight the new value is drawn at once');
+});
+
+test('bee flight: the flight constants are named', () => {
+  assert.ok(Number.isFinite(mergeCtx.MERGE_FLIGHT_MS) && mergeCtx.MERGE_FLIGHT_MS > 0, 'MERGE_FLIGHT_MS is positive');
+  assert.ok(mergeCtx.MERGE_FLIGHT_MAX > 0, 'MERGE_FLIGHT_MAX is positive');
+  assert.match(detailSource, /const MERGE_FLIGHT_MS = \d+;/, 'the flight duration is a named constant');
+  assert.match(detailSource, /const MERGE_FLIGHT_MAX = \d+;/, 'the flight cap is a named constant');
 });

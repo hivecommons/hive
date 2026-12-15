@@ -1132,7 +1132,10 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    *recorded* (the clock starts on it, the relay still receives its
    `fix-pr` task) and the adoption note is the author's one notification.
    An author whose relay is online keeps the nudge and the full online grace
-   (`contributor_grace_online`); a withheld nudge is posted as soon as the
+   (`contributor_grace_online`), unless the relay is push-held from the PR's
+   repository (hivecommons/hive#23927): it receives no `fix-pr` task there and
+   the PR is adopted on the sweep that nudges its head (reason
+   `contributor-push-held`). A withheld nudge is posted as soon as the
    adoption stops being certain (the relay reconnects, the adoption is held
    or blocked). The operator's "Let hive decide" ladder agrees: rung 5
    (`contributor-offline`, supersede now) only fires for an author who is not

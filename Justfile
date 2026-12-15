@@ -12,11 +12,12 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-# :edge is the channel this v6 branch publishes (.github/workflows/docker.yml,
-# "v6 false edge"); :latest is v5's channel and lacks v6 entrypoint features
-# such as the krun VM console (#12278), which left interactive krun sessions
-# unreachable (#13248). Pin another tag with HIVE_CONTRIBUTOR_IMAGE.
-hive_image := env("HIVE_CONTRIBUTOR_IMAGE", "ghcr.io/hivecommons/hive-contributor:edge")
+# :candidate is the channel this v6 branch publishes (.github/workflows/docker.yml,
+# "Channel ownership (#7721)"); v7 owns :edge, which lags v6 between syncs and
+# so misses v6 relay fixes (#23985). :latest is v5's channel and lacks v6
+# entrypoint features such as the krun VM console (#12278, #13248). Pin another
+# tag with HIVE_CONTRIBUTOR_IMAGE.
+hive_image := env("HIVE_CONTRIBUTOR_IMAGE", "ghcr.io/hivecommons/hive-contributor:candidate")
 # The hosted hub moved to hive.hivecommons.dev on 2026-09-04; the old
 # hive.kubestellar.io host answers every path with a 301 to the new one, which
 # a WebSocket handshake does not follow and `curl -sf` (no -L) reports as
@@ -624,9 +625,18 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
     if gh auth status &>/dev/null; then
       GH_USER=$(gh api user --jq '.login' 2>/dev/null || echo "")
       echo "Already authenticated as: ${GH_USER}"
+      # hivecommons/hive#23930: without the workflow scope GitHub refuses to
+      # push a branch, or sync a fork, that carries upstream workflow changes.
+      GH_SCOPES=$(gh api -i user 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Oo][Aa]uth-[Ss]copes: *//p')
+      if [[ -n "$GH_SCOPES" && ",${GH_SCOPES// /}," != *",workflow,"* ]]; then
+        echo "WARNING: your GitHub token has no 'workflow' scope. When upstream changes a"
+        echo "         file in .github/workflows/, GitHub refuses to sync your fork or push"
+        echo "         your branch, and those tasks fail. Add it with:"
+        echo "           gh auth refresh -h github.com -s workflow"
+      fi
     else
       echo "Logging into GitHub..."
-      gh auth login --web --scopes "repo,read:org"
+      gh auth login --web --scopes "repo,read:org,workflow"
       GH_USER=$(gh api user --jq '.login' 2>/dev/null || echo "")
       echo "Authenticated as: ${GH_USER}"
     fi
@@ -903,9 +913,18 @@ contribute-move backend="claude": check-version (contribute-check-backend backen
     if gh auth status &>/dev/null; then
       GH_USER=$(gh api user --jq '.login' 2>/dev/null || echo "")
       echo "Already authenticated as: ${GH_USER}"
+      # hivecommons/hive#23930: without the workflow scope GitHub refuses to
+      # push a branch, or sync a fork, that carries upstream workflow changes.
+      GH_SCOPES=$(gh api -i user 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Oo][Aa]uth-[Ss]copes: *//p')
+      if [[ -n "$GH_SCOPES" && ",${GH_SCOPES// /}," != *",workflow,"* ]]; then
+        echo "WARNING: your GitHub token has no 'workflow' scope. When upstream changes a"
+        echo "         file in .github/workflows/, GitHub refuses to sync your fork or push"
+        echo "         your branch, and those tasks fail. Add it with:"
+        echo "           gh auth refresh -h github.com -s workflow"
+      fi
     else
       echo "Logging into GitHub..."
-      gh auth login --web --scopes "repo,read:org"
+      gh auth login --web --scopes "repo,read:org,workflow"
       GH_USER=$(gh api user --jq '.login' 2>/dev/null || echo "")
       echo "Authenticated as: ${GH_USER}"
     fi
@@ -920,7 +939,7 @@ contribute-move backend="claude": check-version (contribute-check-backend backen
     GH_TOKEN=$(gh auth token 2>/dev/null || echo "")
     if [[ -z "$GH_USER" || -z "$GH_TOKEN" ]]; then
       echo "ERROR: could not read your GitHub identity or token from gh."
-      echo "  Try: gh auth login --web --scopes 'repo,read:org'"
+      echo "  Try: gh auth login --web --scopes 'repo,read:org,workflow'"
       exit 1
     fi
     # gh-auth.env is the second file contribute-hive hard-requires, and nothing
@@ -2153,6 +2172,24 @@ contribute-hive backend="" mode="docker": check-version
       # trap alongside the container.
       CLI_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/hive-cli-stage.XXXXXX")"
       chmod 700 "${CLI_STAGE}"
+      # SECURITY: contributor.env and gh-auth.env are the two config files
+      # this launcher later runs `source` on, on the HOST, at every launch —
+      # so they are the two files a container must never be able to write.
+      # The config dir mount below stays read-write on purpose (the relay's
+      # state files — relay-status.json, the PID record, relay-activity.jsonl,
+      # hubs-seen.json, relay-audit/ — are host-read data and must keep
+      # flowing), but the env files are replaced, inside the container, with
+      # staged copies: the real files then have no path and no inode in the
+      # container, and a write to the mounted paths (including one made
+      # through a hardlink, which a read-only bind mount would NOT stop) lands
+      # in this throwaway directory and dies with the cleanup trap. The next
+      # launch's `source` can therefore only ever run the bytes the
+      # contributor or contribute-setup wrote.
+      ENV_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/hive-env-stage.XXXXXX")"
+      chmod 700 "${ENV_STAGE}"
+      cp -p "{{config_dir}}/contributor.env" "${ENV_STAGE}/contributor.env" 2>/dev/null || true
+      cp -p "{{config_dir}}/gh-auth.env" "${ENV_STAGE}/gh-auth.env" 2>/dev/null || true
+      chmod 600 "${ENV_STAGE}/contributor.env" "${ENV_STAGE}/gh-auth.env" 2>/dev/null || true
       # stage_copy <host-src> <stage-subpath> : copy host config into staging
       # if it exists. Uses -a to preserve perms; failures are non-fatal so a
       # missing/unreadable source just yields an empty (fresh) config.
@@ -2787,6 +2824,7 @@ contribute-hive backend="" mode="docker": check-version
           rootless_stage_owner 0:0 "${ROOTLESS_STAGES[@]}" >/dev/null 2>&1 || true
         fi
         [ -n "${CLI_STAGE:-}" ] && rm -rf "${CLI_STAGE}" 2>/dev/null || true
+        [ -n "${ENV_STAGE:-}" ] && rm -rf "${ENV_STAGE}" 2>/dev/null || true
         [ -n "${CONFIG_STAGE:-}" ] && rm -rf "${CONFIG_STAGE}" 2>/dev/null || true
         [ -n "${GH_STAGE:-}" ] && rm -rf "${GH_STAGE}" 2>/dev/null || true
       }
@@ -2855,6 +2893,7 @@ contribute-hive backend="" mode="docker": check-version
           ROOTLESS_STAGES+=("${GH_STAGE}")
         fi
         ROOTLESS_STAGES+=("${CLI_STAGE}")
+        ROOTLESS_STAGES+=("${ENV_STAGE}")
         echo "Rootless Docker detected: staging config for the container user (modes unchanged)."
         if ! rootless_stage_owner 1000:1000 "${ROOTLESS_STAGES[@]}"; then
           echo "ERROR: could not prepare config for rootless Docker; use HIVE_CONTAINER_RUNTIME=podman." >&2
@@ -2867,6 +2906,8 @@ contribute-hive backend="" mode="docker": check-version
         "${RESOURCE_FLAGS[@]}" \
         ${NET_FLAGS} \
         -v "${CONFIG_MOUNT_SRC}:/home/dev/.config/hive${VOLSUF}" \
+        -v "${ENV_STAGE}/contributor.env:/home/dev/.config/hive/contributor.env${VOLSUF}" \
+        -v "${ENV_STAGE}/gh-auth.env:/home/dev/.config/hive/gh-auth.env${VOLSUF}" \
         ${CLI_MOUNTS} \
         "${CLI_ENV_ARGS[@]}" \
         -v "${GH_MOUNT_SRC}:/home/dev/.config/gh${ROSUF}" \

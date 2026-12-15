@@ -532,6 +532,11 @@ func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 	if reason := repoScopeGateReason(c); reason != "" {
 		return h.taskUnavailable(reason)
 	}
+	// #24113: a relay admitted without a model takes no work until it
+	// reports one the hive accepts.
+	if msg := h.modelPendingGate(c); msg != nil {
+		return msg
+	}
 	// hivecommons/hive#12436: "contributors should clean up their mess before
 	// taking on new stuff" — a contributor's queued red-PR fixes are served
 	// before any new issue at every task boundary.
@@ -1855,21 +1860,22 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// either the mint or the send then fails, rollbackAssignment undoes exactly
 	// this claim.
 	assignment := &WSTaskAssign{
-		TaskID:     taskID,
-		Kind:       "issue",
-		Stage:      chosen.stage,
-		Role:       requestedRole,
-		Repo:       chosen.repoFull,
-		Number:     chosen.number,
-		Title:      chosen.title,
-		Key:        chosen.ref.Key(),
-		SourceType: chosen.ref.SourceType,
-		ExternalID: chosen.ref.ExternalID,
-		URL:        chosen.url,
-		Forge:      chosen.forge,
-		Host:       chosen.host,
-		ForgeURL:   chosen.forgeURL,
-		Complexity: taskComplexityFromLabels(chosen.labels),
+		TaskID:       taskID,
+		Kind:         "issue",
+		Stage:        chosen.stage,
+		Role:         requestedRole,
+		Repo:         chosen.repoFull,
+		Number:       chosen.number,
+		Title:        chosen.title,
+		Key:          chosen.ref.Key(),
+		SourceType:   chosen.ref.SourceType,
+		ExternalID:   chosen.ref.ExternalID,
+		URL:          chosen.url,
+		Forge:        chosen.forge,
+		Host:         chosen.host,
+		ForgeURL:     chosen.forgeURL,
+		Complexity:   taskComplexityFromLabels(chosen.labels),
+		IssueQuality: ghpkg.GradeIssueSpecification(chosen.body),
 		Requirements: func() *ContributorTaskRequirements {
 			if chosen.requirements.IsZero() {
 				return nil
@@ -2263,6 +2269,10 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		Host:       chosen.host,
 		ForgeURL:   chosen.forgeURL,
 		ForgeLogin: forgejoContributorLogin(h, chosen.forge, chosen.repoFull, ownUsername),
+		// #23930: a contributor without push access works from a fork whose
+		// base branch the relay brings up to date before the agent starts.
+		BaseBranch: taskBaseBranchForIssue(chosen.title, chosen.body, chosen.targetBranch, chosen.repoFull, upstreamBranch()),
+		PushToFork: chosen.forge == config.ForgeGitHub && !canPush,
 		// Source-aware identity (kubestellar/hive#4245). Additive: a GitHub
 		// assignment carries exactly the fields it always did, and these tell a
 		// relay working a Linear or Jira item what the item actually IS instead

@@ -137,8 +137,11 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// pkg/dashboard/linuxwidget for the KDE Plasma and GNOME widget packages
 	// /api/widget/export builds for a Linux desktop target, each with its own
 	// named widget key
-	// (hivecommons/hive#23679).
-	const maxDashboardInternalImports = 94
+	// (hivecommons/hive#23679), plus pkg/actortrail, the leaf that turns the
+	// claim ledger's trail and role-credit markers into the ordered
+	// decomposer/consolidator/worker stage list the tracker row and the
+	// pipeline stage view render (hivecommons/hive#23935).
+	const maxDashboardInternalImports = 95
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

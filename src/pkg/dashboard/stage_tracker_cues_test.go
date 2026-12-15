@@ -1,6 +1,8 @@
 package dashboard
 
 import (
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -1175,4 +1177,77 @@ assert.ok(foot.top + foot.height <= 700, 'at the panel foot');
 assert.strictEqual(stageTrackerDetachedOrigin(null, null, 1280, 800).top + 2 * STAGE_TRACKER_CELEBRATE_GLYPH_HALF, 800);
 assert.strictEqual(stageTrackerDetachedOrigin(null, null, 0, 0), null);
 `)
+}
+
+// TestMergedTodayDashboardWidgetAgree executes BOTH client computations for one
+// ledger snapshot: the Activity Monitor's Merged chip (stageTrackerMergedText,
+// lifted out of index.html) and the activity-detail widget's today/7d counters
+// (hiveWidgetMergedPeriods, lifted out of the widget source). They must agree
+// on a merge exactly at the ledger's midnight, one just before it, and one just
+// after — the boundary that made the chip read 61 while the widget read 62.
+// One shared definition: merges at or after day_start in the ledger's zone,
+// plus the merges a surface watched land at or after that same instant that
+// the ledger's recent list does not carry yet.
+func TestMergedTodayDashboardWidgetAgree(t *testing.T) {
+	html := indexHTML(t)
+	dash := stageTrackerCuesJS(t, html)
+
+	src, err := os.ReadFile("ubersichtwidget/activity-detail.widget.jsx")
+	if err != nil {
+		t.Fatalf("reading widget source: %v", err)
+	}
+	const startMark = "// hive-widget-merge:start"
+	const endMark = "// hive-widget-merge:end"
+	s := string(src)
+	si, ei := strings.Index(s, startMark), strings.Index(s, endMark)
+	if si < 0 || ei <= si {
+		t.Fatalf("widget source lacks the %s / %s markers", startMark, endMark)
+	}
+	widget := s[si+len(startMark) : ei]
+	if !strings.Contains(widget, "function hiveWidgetMergedPeriods") {
+		t.Fatal("lifted widget block does not define hiveWidgetMergedPeriods")
+	}
+
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not on PATH — dashboard/widget agreement was NOT executed")
+	}
+
+	script := dash + "\n" + widget + `
+const dayStartMs = Date.parse('2026-12-15T00:00:00-05:00');
+const nowMs = dayStartMs + 3600000;
+const snapshot = {
+  allTime: 999,
+  today: 40,
+  week: 100,
+  tz: 'America/New_York',
+  dayStart: '2026-12-15T00:00:00-05:00',
+  recent: [],
+};
+const cases = [
+  { name: 'exactly at midnight', at: dayStartMs, want: 41 },
+  { name: 'just before midnight', at: dayStartMs - 1, want: 40 },
+  { name: 'just after midnight', at: dayStartMs + 1, want: 41 },
+];
+for (const c of cases) {
+  const dashState = {
+    server: { today: 40, total_7d: 100, total_30d: 0, all_time: 999, recent: [], tz: 'America/New_York', day_start: dayStartMs },
+    local: { 'acme/console/pr#7': { repo: 'acme/console', number: 7, at: c.at, title: '' } },
+  };
+  const chip = stageTrackerMergedText(dashState, nowMs, 0);
+  const card = hiveWidgetMergedPeriods(snapshot, [{ key: 'acme/console#7', at: c.at }]);
+  if (chip.today !== c.want) throw new Error(c.name + ': dashboard today ' + chip.today + ', want ' + c.want);
+  if (card.today !== c.want) throw new Error(c.name + ': widget today ' + card.today + ', want ' + c.want);
+  if (chip.today !== card.today) throw new Error(c.name + ': dashboard ' + chip.today + ' != widget ' + card.today);
+  // A witnessed merge is always inside the rolling 7-day window, so both add
+  // it there whatever the day boundary says.
+  if (chip.week !== card.week || chip.week !== 101) throw new Error(c.name + ': week dashboard ' + chip.week + ', widget ' + card.week + ', want 101');
+}
+console.log('ok');
+`
+	cmd := exec.Command(node, "-")
+	cmd.Stdin = strings.NewReader(script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("node failed: %v\n%s", err, out)
+	}
 }

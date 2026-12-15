@@ -82,9 +82,55 @@
     // Spans and regions (RFC #22969 S-16/S-17) ride in the layout snapshot
     // beside order, collapse and hide, so a skin's arrangement and a
     // viewer's tweaks save, export and compare as one document.
-    function dashboardLayoutSpansRead(){var spans={};dashboardLayoutAllIds().forEach(function(id){var el=dashboardCardEl(id);if(!el)return;if(el.classList.contains('span-third'))spans[id]='third';else if(el.classList.contains('span-half'))spans[id]='half';else if(el.classList.contains('span-full'))spans[id]='full';});return spans;}
+    // The Control panel (agents-section) is a reserved full-width card: its
+    // collapsed header carries the per-agent tile strip, which overlaps the
+    // title in a half or third column. A skin cannot narrow it, and a snapshot
+    // saved by an older skin that asked for half still renders full. Keep in
+    // step with FullWidthSections in pkg/dashboard/skin/layout.go.
+    function dashboardReservedFullWidth(id){return id==='agents-section';}
+    function dashboardLayoutSpansRead(){var spans={};dashboardLayoutAllIds().forEach(function(id){var el=dashboardCardEl(id);if(!el)return;// A reserved section is not part of the skin's span document: it always
+      // renders full (dashboardApplySpansRegions), so reporting it here would
+      // make the default layout compare as "custom (unsaved)" after a reset.
+      if(dashboardReservedFullWidth(id))return;if(el.classList.contains('span-third'))spans[id]='third';else if(el.classList.contains('span-half'))spans[id]='half';else if(el.classList.contains('span-full'))spans[id]='full';});return spans;}
     function dashboardLayoutRegionsRead(){var regions={};var aside=dashboardLayoutAllIds().filter(function(id){var el=dashboardCardEl(id);return !!(el&&el.classList.contains('region-aside'));});if(aside.length)regions.aside=aside;return regions;}
-    function dashboardApplySpansRegions(state){var spans=(state&&state.spans)||{},regions=(state&&state.regions)||{},aside=regions.aside||[];dashboardLayoutAllIds().forEach(function(id){var el=dashboardCardEl(id);if(!el)return;el.classList.remove('span-full','span-half','span-third','region-aside');var sp=spans[id];if(sp==='half'||sp==='third'||sp==='full')el.classList.add('span-'+sp);if(aside.indexOf(id)>=0)el.classList.add('region-aside');});}
+    // A half or third span only makes sense when the sections after it fill the
+    // rest of its row; a lone half (or a pair of thirds) leaves an empty gap and
+    // renders full instead. Mirrors fillRowSpans in
+    // pkg/dashboard/skin/layout.go, and runs for saved snapshots too, so an old
+    // snapshot with a lone half is corrected on apply. Regions place sections in
+    // their own container, so aside members are left alone.
+    function dashboardRowFillSpans(order, spans, aside, hidden){
+      var cols={half:6,third:4,full:12},out={},i;
+      hidden=hidden||[];
+      for(i=0;i<order.length;i++)if(Object.prototype.hasOwnProperty.call(spans,order[i]))out[order[i]]=spans[order[i]];
+      function isAway(id){return aside.indexOf(id)>=0;}
+      function isHidden(id){return hidden.indexOf(id)>=0;}
+      function colOf(id){var s=out[id];if(!s)return 12;return cols[s]||0;}
+      function part(id){var s=out[id];return !!s&&(s==='half'||s==='third');}
+      for(i=0;i<order.length;){
+        if(isHidden(order[i])||isAway(order[i])||!part(order[i])){i++;continue;}
+        var total=colOf(order[i]),end=i+1;
+        while(end<order.length&&total<12){
+          if(isHidden(order[end])){end++;continue;}
+          if(isAway(order[end]))break;
+          if(!part(order[end]))break;
+          total+=colOf(order[end]);end++;
+        }
+        if(total!==12)for(var k=i;k<end;k++)if(!isHidden(order[k])&&!isAway(order[k]))out[order[k]]='full';
+        i=end;
+      }
+      return out;
+    }
+    function dashboardApplySpansRegions(state){
+      var spans=(state&&state.spans)||{},regions=(state&&state.regions)||{},aside=regions.aside||[],ids=dashboardLayoutAllIds();
+      var hidden=[],srcHidden=state&&state.hidden;
+      if(srcHidden&&typeof srcHidden==='object')for(var h=0;h<ids.length;h++)if(srcHidden[ids[h]])hidden.push(ids[h]);
+      var base={};
+      for(var b=0;b<ids.length;b++)if(Object.prototype.hasOwnProperty.call(spans,ids[b]))base[ids[b]]=spans[ids[b]];
+      for(var r=0;r<ids.length;r++)if(dashboardReservedFullWidth(ids[r]))base[ids[r]]='full';
+      var resolved=dashboardRowFillSpans(ids,base,aside,hidden);
+      ids.forEach(function(id){var el=dashboardCardEl(id);if(!el)return;el.classList.remove('span-full','span-half','span-third','region-aside');var sp=resolved[id];if(sp==='half'||sp==='third'||sp==='full')el.classList.add('span-'+sp);if(aside.indexOf(id)>=0)el.classList.add('region-aside');});
+    }
     function dashboardNormalizeSnapshot(value){var src=value&&typeof value==='object'?value:{};var layout=src.layout?src.layout:src;var collapsed={},hidden={},extras={},spans={},regions={},widgets={};if(src.collapsed&&typeof src.collapsed==='object'&&!Array.isArray(src.collapsed)){dashboardLayoutAllIds().forEach(function(id){if(src.collapsed[id])collapsed[id]=true;});}if(src.hidden&&typeof src.hidden==='object'&&!Array.isArray(src.hidden)){dashboardLayoutAllIds().forEach(function(id){if(src.hidden[id]&&dashboardCanHideSection(id))hidden[id]=true;});}if(src.extras&&typeof src.extras==='object'&&!Array.isArray(src.extras)){Object.keys(src.extras).forEach(function(k){if(k.indexOf('hive-repos-pill-filter:')===0||/^hive[-.]repo/.test(k)||k.indexOf('hive-agent-card-layout:')===0||k.indexOf(AGENT_COMPACT_LS_PREFIX)===0||k===ALL_AGENTS_COMPACT_KEY)extras[k]=String(src.extras[k]);});}if(src.spans&&typeof src.spans==='object'&&!Array.isArray(src.spans)){dashboardLayoutAllIds().forEach(function(id){var sp=src.spans[id];if(DASHBOARD_LAYOUT_SPANS.indexOf(sp)>=0)spans[id]=sp;});}if(src.regions&&typeof src.regions==='object'&&!Array.isArray(src.regions)){Object.keys(src.regions).forEach(function(r){if(DASHBOARD_LAYOUT_REGIONS.indexOf(r)<0)return;var ids=Array.isArray(src.regions[r])?src.regions[r].filter(function(id){return dashboardLayoutAllIds().indexOf(id)>=0;}):[];if(ids.length)regions[r]=ids;});}if(src.widgets&&typeof src.widgets==='object'&&!Array.isArray(src.widgets)){Object.keys(src.widgets).forEach(function(id){var p=src.widgets[id];if(p&&typeof p==='object'&&typeof p.chart==='string')widgets[id]={chart:p.chart};});}var navGroupOrder=typeof navGroupsNormalizeOrder==='function'?navGroupsNormalizeOrder(Array.isArray(src.navGroupOrder)?src.navGroupOrder:null):[];var navGroupCollapsed=typeof navGroupsNormalizeCollapsed==='function'?navGroupsNormalizeCollapsed(src.navGroupCollapsed&&typeof src.navGroupCollapsed==='object'?src.navGroupCollapsed:null):{};return {v:DASHBOARD_LAYOUT_SNAPSHOT_VERSION,layout:dashboardLayoutNormalize(layout),collapsed:collapsed,hidden:hidden,extras:extras,spans:spans,regions:regions,widgets:widgets,navGroupOrder:navGroupOrder,navGroupCollapsed:navGroupCollapsed};}
     function dashboardSnapshotEquals(a,b){a=dashboardNormalizeSnapshot(a);b=dashboardNormalizeSnapshot(b);if(!dashboardLayoutEquals(a.layout,b.layout))return false;var ac=Object.keys(a.collapsed).sort(),bc=Object.keys(b.collapsed).sort();if(JSON.stringify(ac)!==JSON.stringify(bc))return false;var ah=Object.keys(a.hidden).sort(),bh=Object.keys(b.hidden).sort();if(JSON.stringify(ah)!==JSON.stringify(bh))return false;var ae=Object.keys(a.extras).sort(),be=Object.keys(b.extras).sort();if(JSON.stringify(ae)!==JSON.stringify(be))return false;for(var i=0;i<ae.length;i++){if(a.extras[ae[i]]!==b.extras[ae[i]])return false;}if(JSON.stringify(a.spans)!==JSON.stringify(b.spans))return false;if(JSON.stringify(a.regions)!==JSON.stringify(b.regions))return false;if(JSON.stringify(a.widgets)!==JSON.stringify(b.widgets))return false;if(JSON.stringify(a.navGroupOrder)!==JSON.stringify(b.navGroupOrder))return false;if(JSON.stringify(Object.keys(a.navGroupCollapsed).sort())!==JSON.stringify(Object.keys(b.navGroupCollapsed).sort()))return false;return true;}
     function dashboardLayoutDefaultCollapsed(){var collapsed={};dashboardLayoutAllIds().forEach(function(id){if(dashboardDefaultCollapsed(id))collapsed[id]=true;});return collapsed;}
@@ -344,6 +390,10 @@
         btn.setAttribute('aria-label', ttl);
         btn.classList.toggle('active', mode !== 'dark');
       });
+      // Keep the menu's single light/dark switch in step with every entry
+      // point: the glyph button, the switch itself, an explicit choice, or a
+      // boot-time apply. State lives here so the two controls cannot drift.
+      hiveSyncThemeModeSwitch(mode);
       const sidebar = document.getElementById('oc-sidebar');
       if (sidebar) sidebar.style.display = 'flex';
       const h1 = document.querySelector('body > h1');
@@ -361,26 +411,40 @@
         hiveSkinCoachRecordDensityChange();
       }
     }
-    // ── Theme dropdown (light/dark + View, Coach, Skins) ──
-    // The trigger keeps its one-click theme toggle; the caret inside it (or
-    // ArrowDown on the trigger) opens this menu. The menu holds explicit
-    // Light/Dark choices plus the View (experience), Coach and Skins entries
-    // that used to be standalone nav chips.
+    // ── Theme dropdown (light/dark switch + View, Coach, Skins) ──
+    // The glyph button toggles light/dark on its own and never opens this menu;
+    // the adjacent chevron button (or ArrowDown on it) opens the menu. The menu
+    // holds a single light/dark switch plus the View (experience), Coach and
+    // Skins entries that used to be standalone nav chips.
     function hiveThemeMenuItems() {
       const menu = document.getElementById('oc-theme-menu');
       if (!menu) return [];
-      return Array.from(menu.querySelectorAll('[role="menuitem"]')).filter(el => !el.hidden);
+      // The light/dark row is a menuitemcheckbox so it can carry aria-checked;
+      // include it in roving focus alongside the plain menuitems.
+      return Array.from(menu.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')).filter(el => !el.hidden);
     }
+    // The chevron button owns the menu popup affordances; the glyph button is
+    // a plain action toggle and must not advertise a popup.
     function hiveSyncThemeMenuTrigger() {
       const menu = document.getElementById('oc-theme-menu');
-      const btn = document.getElementById('oc-theme-btn');
+      const btn = document.getElementById('oc-theme-menu-btn');
       if (menu && btn) btn.setAttribute('aria-expanded', menu.hidden ? 'false' : 'true');
+    }
+    // Reflect the current mode in the menu's single switch: checked means
+    // light mode is on, and the label names the mode now in effect.
+    function hiveSyncThemeModeSwitch(mode) {
+      const row = document.getElementById('oc-theme-mode');
+      const label = document.getElementById('oc-theme-mode-label');
+      const light = mode === 'light';
+      if (row) row.setAttribute('aria-checked', light ? 'true' : 'false');
+      if (label) label.textContent = light ? 'Light mode' : 'Dark mode';
     }
     function openThemeMenu(focusWhich) {
       const menu = document.getElementById('oc-theme-menu');
       if (!menu) return;
       menu.hidden = false;
       hiveSyncThemeMenuTrigger();
+      hiveSyncThemeModeSwitch(getLayout());
       const items = hiveThemeMenuItems();
       if (focusWhich && items.length) (focusWhich === 'last' ? items[items.length - 1] : items[0]).focus();
     }
@@ -390,7 +454,7 @@
       menu.hidden = true;
       hiveSyncThemeMenuTrigger();
       if (returnFocus) {
-        const btn = document.getElementById('oc-theme-btn');
+        const btn = document.getElementById('oc-theme-menu-btn');
         if (btn) btn.focus();
       }
     }
@@ -401,25 +465,33 @@
     }
     // Explicit theme choice from the dropdown. Same persisted mode and side
     // effects as the one-click toggle, so the two entry points cannot drift.
-    function hiveChooseLayout(mode) {
+    // keepMenuOpen is set by the switch row so the user sees the state change
+    // without the menu vanishing under the pointer.
+    function hiveChooseLayout(mode, keepMenuOpen) {
       if (mode !== 'light' && mode !== 'dark') return;
       setLayout(mode);
       applyLayout(mode);
-      closeThemeMenu(false);
+      if (!keepMenuOpen) closeThemeMenu(false);
       if (!(window.hiveDisplayMode && window.hiveDisplayMode()) && typeof hiveSkinCoachRecordDensityChange === 'function') {
         hiveSkinCoachRecordDensityChange();
       }
     }
+    // The menu's single light/dark switch. It flips to the other mode through
+    // the same persisted path as an explicit choice, but keeps the menu open so
+    // the on/off state and label update in view.
+    function hiveToggleThemeMode() {
+      hiveChooseLayout(getLayout() === 'light' ? 'dark' : 'light', true);
+    }
     (function installThemeMenu() {
-      // Capture phase so the caret can open the menu without also firing the
-      // trigger's delegated toggleLayout action on the same click.
+      // Capture phase so the chevron can open the menu without also firing the
+      // glyph's delegated toggleLayout action on the same click.
       document.addEventListener('click', function(e) {
         const wrap = document.getElementById('oc-theme-menu-wrap');
         const menu = document.getElementById('oc-theme-menu');
         if (!wrap || !menu) return;
-        // The caret opens or closes the menu whether it is currently open or
-        // shut; it must never fall through to the trigger's theme toggle.
-        if (e.target.closest && e.target.closest('.theme-menu-caret')) {
+        // The chevron opens or closes the menu whether it is currently open or
+        // shut; it never falls through to a theme toggle.
+        if (e.target.closest && e.target.closest('#oc-theme-menu-btn')) {
           e.preventDefault();
           e.stopPropagation();
           toggleThemeMenu();
@@ -427,15 +499,16 @@
         }
         if (menu.hidden) return;
         if (!wrap.contains(e.target)) { closeThemeMenu(false); return; }
-        // A click on the rest of the trigger toggles the theme; close the menu
-        // so its state does not outlive the action.
+        // A click on the glyph button toggles the theme; close the menu so its
+        // state does not outlive the action.
         if (e.target.closest && e.target.closest('#oc-theme-btn')) { closeThemeMenu(false); return; }
-        // Choosing any menu item runs its action and closes the menu.
+        // Choosing a one-shot menu item runs its action and closes the menu.
+        // The light/dark switch (menuitemcheckbox) stays open on purpose.
         if (e.target.closest && e.target.closest('#oc-theme-menu [role="menuitem"]')) closeThemeMenu(false);
       }, true);
       document.addEventListener('keydown', function(e) {
         const menu = document.getElementById('oc-theme-menu');
-        const btn = document.getElementById('oc-theme-btn');
+        const btn = document.getElementById('oc-theme-menu-btn');
         if (!menu || !btn) return;
         if (e.target === btn && menu.hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
           e.preventDefault();

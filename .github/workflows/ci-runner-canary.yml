@@ -92,6 +92,10 @@ jobs:
         # same happens when bin/node exists but bin/npm/npx do not (a
         # half-written extraction, #10505), so every binary the jobs use is
         # checked. `[ -x ]` follows symlinks, so a dangling bin/npm is caught.
+        # Binary names come from each setup-* action's layout, not from the
+        # tool directory name: setup-python writes Python/<v>/x64/bin/python3
+        # (#24027). A tool with no entry here is reported and skipped, since a
+        # guessed name turns a healthy entry red and deletes its marker.
         run: |
           set -u
           bad=0
@@ -102,7 +106,11 @@ jobs:
             case "$tool" in
               node) bins="node npm npx" ;;
               go) bins="go gofmt" ;;
-              *) bins="$tool" ;;
+              Python) bins="python3 python" ;;
+              *)
+                echo "::notice::tool cache entry $dir: no binary list for '$tool'; integrity not checked"
+                continue
+                ;;
             esac
             for b in $bins; do
               if [ ! -x "$dir/bin/$b" ]; then
@@ -132,6 +140,50 @@ jobs:
               exit 1
             fi
           done
+
+  # Hot-CI phase 1: prove a candidate runner image that bakes gotestsum, Node 22
+  # and Go works, and time the baked path against the network path in the same
+  # job. Runs only when HIVE_CANARY_BAKED_LABELS names a scale set that exists
+  # (for example ["hive-runners-lke-canary"]); unset means this job is skipped
+  # and nothing about the production canary changes. Not part of the
+  # watchdog/issue loop: a failure here only means do not roll the image.
+  baked-toolchain:
+    if: vars.HIVE_CI_RUNNER_CANARY != 'off' && vars.HIVE_CANARY_BAKED_LABELS != ''
+    runs-on: ${{ fromJSON(vars.HIVE_CANARY_BAKED_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            src/go.mod
+            .github/scripts/ci-baked-toolchain.sh
+          sparse-checkout-cone-mode: false
+      - name: Baked toolchain is present and matches go.mod
+        id: baked
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/ci-baked-toolchain.sh"
+      - name: Require baked go, node and gotestsum
+        run: |
+          set -eu
+          [ "${{ steps.baked.outputs.go }}" = true ] || { echo "::error::baked Go missing or not equal to src/go.mod"; exit 1; }
+          [ "${{ steps.baked.outputs.node }}" = true ] || { echo "::error::baked Node 22 missing"; exit 1; }
+          command -v gotestsum >/dev/null || { echo "::error::baked gotestsum missing"; exit 1; }
+          gotestsum --version | grep -q '1\.13\.0'
+          go version; node --version; npm --version; gotestsum --version
+      - name: Time baked vs network gotestsum (seconds)
+        run: |
+          set -eu
+          t0=$(date +%s)
+          gotestsum --version >/dev/null
+          t1=$(date +%s)
+          GOBIN="$RUNNER_TEMP/gobin" go install gotest.tools/gotestsum@v1.13.0
+          t2=$(date +%s)
+          {
+            echo "### baked vs network gotestsum"
+            echo "baked: $((t1 - t0))s, go install: $((t2 - t1))s on $RUNNER_NAME"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   watchdog:
     if: vars.HIVE_CI_RUNNER_CANARY != 'off'

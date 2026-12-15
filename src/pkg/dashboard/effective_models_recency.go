@@ -75,7 +75,7 @@ func addEffectiveRecencyWeights(runStats map[string]*effectiveRunStats, runs []T
 		st.recencyWeighted = true
 		w := effectiveRecencyWeight(pr.MergedAt, now, halfLife)
 		st.wMergedPRs += w
-		if pr.Rework.FirstPass {
+		if reworkEffectiveFirstPass(pr.Rework) {
 			st.wFirstPassMerged += w
 		}
 	}

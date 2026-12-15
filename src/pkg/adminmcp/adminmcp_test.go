@@ -903,6 +903,9 @@ func TestModelEffectivenessReadPaths(t *testing.T) {
 		{ToolEffectiveModelsRead, map[string]any{"window": "30d", "filter": "hive"}, "/api/contribute/effective-models?window=30d&filter=hive"},
 		{ToolEffectiveModelsRead, map[string]any{"window": "all", "filter": " Contributor "}, "/api/contribute/effective-models?window=all&filter=contributor"},
 		{ToolEffectiveModelsRead, map[string]any{"filter": ""}, "/api/contribute/effective-models?window=7d&filter=all"},
+		{ToolContributorOutcomesRead, nil, "/api/contribute/contributor-outcomes?window=7d"},
+		{ToolContributorOutcomesRead, map[string]any{"window": "30d"}, "/api/contribute/contributor-outcomes?window=30d"},
+		{ToolContributorOutcomesRead, map[string]any{"window": "all"}, "/api/contribute/contributor-outcomes?window=all"},
 	} {
 		got, err := ModelEffectivenessReadPath(tc.tool, tc.args)
 		if err != nil || got != tc.want {
@@ -913,6 +916,7 @@ func TestModelEffectivenessReadPaths(t *testing.T) {
 		ToolPRModelsRead:              "/api/governor/pr-models?window=7d",
 		ToolContributorModelStatsRead: "/api/contribute/run-stats/models?days=7",
 		ToolEffectiveModelsRead:       "/api/contribute/effective-models?window=7d&filter=all",
+		ToolContributorOutcomesRead:   "/api/contribute/contributor-outcomes?window=7d",
 	} {
 		if got, ok := ReadPath(tool, 5); !ok || got != want {
 			t.Errorf("ReadPath(%s) = %q, %v; want %q", tool, got, ok, want)
@@ -944,6 +948,7 @@ func TestModelEffectivenessRefusesBadWindows(t *testing.T) {
 		{ToolEffectiveModelsRead, map[string]any{"filter": "agents"}, "filter must be one of all, hive, contributor"},
 		{ToolEffectiveModelsRead, map[string]any{"filter": "hive&x=1"}, "filter must be one of"},
 		{ToolEffectiveModelsRead, map[string]any{"filter": true}, "filter must be one of"},
+		{ToolContributorOutcomesRead, map[string]any{"window": "90d"}, "window must be one of 7d, 30d, all"},
 	} {
 		path, err := ModelEffectivenessReadPath(tc.tool, tc.args)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {

@@ -58,7 +58,18 @@ function harness() {
     'skin-coach-body': element('skin-coach-body'),
     'skin-coach-close': element('skin-coach-close'),
     'oc-xp-tier': element('oc-xp-tier'),
+    'xp-tier-beginner': element('xp-tier-beginner', { 'data-xp-tier-option': 'beginner' }),
+    'xp-tier-intermediate': element('xp-tier-intermediate', { 'data-xp-tier-option': 'intermediate' }),
+    'xp-tier-advanced': element('xp-tier-advanced', { 'data-xp-tier-option': 'advanced' }),
   };
+  const tierOptions = [
+    elements['xp-tier-beginner'],
+    elements['xp-tier-intermediate'],
+    elements['xp-tier-advanced'],
+  ];
+  // The shipped markup starts the group hidden until a status frame resolves
+  // a layer; mirror that so the reveal is exercised.
+  elements['oc-xp-tier'].hidden = true;
   const sectionOverview = element('overview-section', { 'data-dashboard-section': 'overview-section' });
   const sectionAgents = element('agents-section', { 'data-dashboard-section': 'agents-section' });
   const sectionRepos = element('repos-section', { 'data-dashboard-section': 'repos-section' });
@@ -91,16 +102,21 @@ function harness() {
     },
     addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
     dispatchEvent() {},
-    getElementById(id) { return elements[id] || null; },
+    getElementById(id) {
+      return elements[id] || sections.find((el) => el.getAttribute('data-dashboard-section') === id) || null;
+    },
     querySelector(selector) {
       if (selector === '.oc-nav-item.active[data-section]') return navOverview;
       const section = selector.match(/^\[data-dashboard-section="(.+)"\]$/);
       if (section) return sections.find(el => el.getAttribute('data-dashboard-section') === section[1]) || null;
+      const navMatch = selector.match(/^\.oc-nav-item\[data-section="(.+)"\]$/);
+      if (navMatch) return navItems.find(el => el.getAttribute('data-section') === navMatch[1]) || null;
       if (selector[0] === '#') return elements[selector.slice(1)] || null;
       return null;
     },
     querySelectorAll(selector) {
       if (selector === '[data-experience-control], [data-acmm-min], [data-ux-tier]') return controls;
+      if (selector === '[data-xp-tier-option]') return tierOptions;
       if (selector === '[data-dashboard-section]') return sections;
       if (selector === '.oc-nav-item[data-section]') return navItems;
       return [];
@@ -144,7 +160,8 @@ function harness() {
   vm.runInContext(source('experience'), ctx);
   vm.runInContext(source('onboarding-gate'), ctx);
   vm.runInContext(source('skin-coach'), ctx);
-  return { ctx, document, window, elements, sections, controls, autoMerge, debugControl, navItems, body, store, toasts };
+  const tierOption = tier => elements['xp-tier-' + tier];
+  return { ctx, document, window, elements, sections, controls, autoMerge, debugControl, navItems, body, store, toasts, tierOptions, tierOption };
 }
 
 function matrixFixture() {
@@ -254,6 +271,77 @@ test('the persisted tier round-trips per hive and applies the resolved sections'
   assert.equal(h.ctx.hiveExperiencePersistedTier('h2'), 'beginner');
   h.ctx.hiveExperienceSetTier('intermediate', h.window._lastStatus);
   assert.equal(h.ctx.hiveExperiencePersistedTier('h1'), 'intermediate');
+});
+
+test('the View control renders all three tiers and marks the persisted one', () => {
+  const h = harness();
+  h.store.set('hive.experience.tier.h1', 'intermediate');
+  h.window._lastStatus = { hiveId: 'h1', acmmLevel: 3 };
+  h.ctx.hiveApplyExperienceLayer(h.window._lastStatus);
+  assert.equal(h.elements['oc-xp-tier'].hidden, false);
+  assert.deepEqual(h.tierOptions.map(o => o.textContent), ['Beginner', 'Intermediate', 'Advanced']);
+  // Each cell's title repeats its rendered label, so a cell that ellipsizes in
+  // a narrow popover still reads in full on hover.
+  assert.deepEqual(h.tierOptions.map(o => o.getAttribute('title')), ['Beginner', 'Intermediate', 'Advanced']);
+  assert.equal(h.tierOption('intermediate').getAttribute('aria-checked'), 'true');
+  assert.equal(h.tierOption('intermediate').getAttribute('tabindex'), '0');
+  assert.equal(h.tierOption('beginner').getAttribute('aria-checked'), 'false');
+  assert.equal(h.tierOption('advanced').getAttribute('aria-checked'), 'false');
+  assert.equal(h.tierOption('advanced').getAttribute('tabindex'), '-1');
+});
+
+test('picking a View option sets that tier directly, never the next one', () => {
+  const h = harness();
+  h.window._lastStatus = { hiveId: 'h1', acmmLevel: 2 };
+  h.store.set('hive.experience.tier.h1', 'beginner');
+  // The markup wires each option to setExperienceTier with its own tier, so a
+  // click on Advanced cannot land on the tier after Beginner by cycling.
+  const topbar = fs.readFileSync(path.join(__dirname, 'static-src', 'html', 'topbar.html'), 'utf8');
+  for (const tier of ['beginner', 'intermediate', 'advanced']) {
+    assert.match(topbar, new RegExp('data-xp-tier-option="' + tier + '"[^>]*data-action="setExperienceTier" data-arg0="' + tier + '"'));
+  }
+  h.ctx.setExperienceTier('advanced');
+  assert.equal(h.store.get('hive.experience.tier.h1'), 'advanced');
+  assert.equal(h.tierOption('advanced').getAttribute('aria-checked'), 'true');
+  assert.equal(h.tierOption('intermediate').getAttribute('aria-checked'), 'false');
+  // The toast keeps the same wording the cycling action used.
+  assert.deepEqual(h.toasts[h.toasts.length - 1], ['info', 'View: Advanced']);
+});
+
+test('the View control shows Full console for advanced only at ACMM L6', () => {
+  const h = harness();
+  h.store.set('hive.experience.tier.h1', 'advanced');
+  h.ctx.hiveApplyExperienceLayer({ hiveId: 'h1', acmmLevel: 5 });
+  assert.equal(h.tierOption('advanced').textContent, 'Advanced');
+  assert.equal(h.tierOption('advanced').getAttribute('title'), 'Advanced');
+  h.ctx.hiveApplyExperienceLayer({ hiveId: 'h1', acmmLevel: 6 });
+  assert.equal(h.tierOption('advanced').textContent, 'Full console');
+  // The tooltip tracks the rendered label, not the static markup text.
+  assert.equal(h.tierOption('advanced').getAttribute('title'), 'Full console');
+  // The other two options keep their plain names at L6.
+  assert.equal(h.tierOption('beginner').textContent, 'Beginner');
+  assert.equal(h.tierOption('intermediate').textContent, 'Intermediate');
+});
+
+test('the View control stays hidden until a status frame resolves a layer', () => {
+  const h = harness();
+  assert.equal(h.elements['oc-xp-tier'].hidden, true);
+  h.ctx.hiveApplyExperienceLayer({ hiveId: 'h1', acmmLevel: 1 });
+  assert.equal(h.elements['oc-xp-tier'].hidden, false);
+});
+
+test('arrow keys move the View selection along the radio group', () => {
+  const h = harness();
+  h.window._lastStatus = { hiveId: 'h1', acmmLevel: 2 };
+  h.store.set('hive.experience.tier.h1', 'beginner');
+  h.ctx.hiveApplyExperienceLayer(h.window._lastStatus);
+  const key = (target, keyName) => ({ target, key: keyName, preventDefault() {} });
+  h.ctx.hiveExperienceTierKeydown(key(h.tierOption('beginner'), 'ArrowRight'));
+  assert.equal(h.store.get('hive.experience.tier.h1'), 'intermediate');
+  h.ctx.hiveExperienceTierKeydown(key(h.tierOption('intermediate'), 'End'));
+  assert.equal(h.store.get('hive.experience.tier.h1'), 'advanced');
+  h.ctx.hiveExperienceTierKeydown(key(h.tierOption('advanced'), 'ArrowRight'));
+  assert.equal(h.store.get('hive.experience.tier.h1'), 'beginner');
 });
 
 test('coach suggestion is propose-only until the person confirms', () => {
@@ -489,4 +577,31 @@ test('onboarding gate passes step.agent to welcomeShowAgentCard and welcomeShowA
   welcomeCtx.window._lastStatus.agents[1].model = 'claude-sonnet-4-6';
   welcomeCtx.welcomeShowAgentCard();
   assert.deepEqual(selected, ['architect', 'architect', 'guide']);
+});
+
+// Regression: a visible sidebar entry whose section the layer hides must open
+// on click (and stay open for the session), instead of scrolling to a
+// display:none card. The reveal is session-only; a reload returns to the
+// tier's intended default.
+test('an explicit click reveals a section the layer hides, for the session', () => {
+  const h = harness();
+  h.ctx.hiveSetExperienceMatrix(matrixFixture());
+  // L1 beginner hides repos-section; apply the layer to the fake DOM.
+  h.ctx.hiveApplyExperienceLayer({ hiveId: 'h1', acmmLevel: 1 });
+  const repos = h.sections.find((s) => s.getAttribute('data-dashboard-section') === 'repos-section');
+  assert.equal(repos.classList.contains('xp-section-hidden'), true);
+  const navRepos = h.navItems.find((n) => n.getAttribute('data-section') === 'repos-section');
+  assert.equal(navRepos.classList.contains('xp-nav-hidden'), true);
+
+  assert.equal(h.ctx.hiveExperienceSectionHidden('repos-section'), true);
+  assert.equal(h.ctx.hiveExperienceRevealSection('repos-section'), true);
+  assert.equal(repos.classList.contains('xp-section-hidden'), false);
+  assert.equal(navRepos.classList.contains('xp-nav-hidden'), false);
+
+  // Re-applying the same layer must not re-hide what the viewer opened.
+  h.ctx.hiveApplyExperienceLayer({ hiveId: 'h1', acmmLevel: 1 });
+  assert.equal(repos.classList.contains('xp-section-hidden'), false);
+
+  // A section the layer already shows is a no-op.
+  assert.equal(h.ctx.hiveExperienceRevealSection('overview-section'), false);
 });

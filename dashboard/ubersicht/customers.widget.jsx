@@ -151,21 +151,41 @@ const updateCmd = (AUTOUPDATE && HIVE_URL && WIDGET_TOKEN)
 
 
 const REFRESH_MS = 60000; // bounded poll; customer aggregates change slowly
-const SKIN_REFRESH_S = 600;
+const SKIN_REFRESH_S = 60; // ≤ 60 s staleness bound between palette re-reads (RFC)
 const SKIN_CACHE = "/tmp/hive-widget-skin-customers.json";
 const DATA_CACHE = "/tmp/hive-widget-data-customers.json";
+const DATA_HEADERS = "/tmp/hive-widget-data-customers.headers";
 const SPARK_W = 100;
 const SPARK_H = 24;
 
 export const refreshFrequency = REFRESH_MS;
 
+// The data poll plus the cached skin palette. The palette is re-read when any
+// of these is true:
+//   1. there is no cached palette yet;
+//   2. the widget follows the hive (SKIN_MODE "follow") and the digest the
+//      data response reported in X-Hive-Skin-Digest differs from the digest
+//      the cached palette was built from - the owner picked a new skin, so
+//      the widget follows on the very next poll instead of waiting out the
+//      TTL;
+//   3. the cached palette is older than SKIN_REFRESH_S (60 seconds), the
+//      named staleness bound, which also covers a pinned skin that was
+//      re-imported and a hive whose data response carries no digest header.
+// A failed or unauthenticated fetch leaves the last good cache in place for
+// the render's offline fallback.
+//
+// A pinned skin (SKIN_MODE names one) is never compared against the hive's
+// digest: the widget asked for that look, not the one the selection names.
+const skinDigestClause = SKIN_MODE === "follow"
+  ? '[ -n "$LIVE_SKIN" ] && [ "$LIVE_SKIN" != "$CACHED_SKIN" ]'
+  : "false";
 const skinFetch = WIDGET_TOKEN
-  ? `if [ ! -f "${SKIN_CACHE}" ] || [ $(( $(date +%s) - $(stat -f %m "${SKIN_CACHE}" 2>/dev/null || echo 0) )) -gt ${SKIN_REFRESH_S} ]; then curl -sf -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/skin${SKIN_MODE !== "follow" ? "?skin=" + encodeURIComponent(SKIN_MODE) : ""}" > "${SKIN_CACHE}" 2>/dev/null || true; fi; `
+  ? `LIVE_SKIN=$(sed -n 's/^[Xx]-[Hh]ive-[Ss]kin-[Dd]igest: *//p' "${DATA_HEADERS}" 2>/dev/null | tr -d '\\r'); CACHED_SKIN=$(sed -n 's/.*"digest":"\\([^"]*\\)".*/\\1/p' "${SKIN_CACHE}" 2>/dev/null); if [ ! -s "${SKIN_CACHE}" ] || { ${skinDigestClause}; } || [ $(( $(date +%s) - $(stat -f %m "${SKIN_CACHE}" 2>/dev/null || echo 0) )) -gt ${SKIN_REFRESH_S} ]; then curl -sf -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/skin${SKIN_MODE !== "follow" ? "?skin=" + encodeURIComponent(SKIN_MODE) : ""}" > "${SKIN_CACHE}" 2>/dev/null || true; fi; `
   : "";
 
 // The poll captures the HTTP status alongside the body so an expired token or
 // offline hive can be told apart from a healthy empty response.
-export const command = `${updateCmd}${skinFetch}CODE=$(curl -s -o "${DATA_CACHE}" -w '%{http_code}' -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/customers" 2>/dev/null); [ -n "$CODE" ] || CODE=000; echo '{"data":'$(if [ "$CODE" = 200 ] && [ -s "${DATA_CACHE}" ]; then cat "${DATA_CACHE}"; else echo 'null'; fi)',"code":"'$CODE'","skin":'$([ -s "${SKIN_CACHE}" ] && cat "${SKIN_CACHE}" || echo '{}')'}'`;
+export const command = `${updateCmd}CODE=$(curl -s -D "${DATA_HEADERS}" -o "${DATA_CACHE}" -w '%{http_code}' -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/customers" 2>/dev/null); [ -n "$CODE" ] || CODE=000; ${skinFetch}echo '{"data":'$(if [ "$CODE" = 200 ] && [ -s "${DATA_CACHE}" ]; then cat "${DATA_CACHE}"; else echo 'null'; fi)',"code":"'$CODE'","skin":'$([ -s "${SKIN_CACHE}" ] && cat "${SKIN_CACHE}" || echo '{}')'}'`;
 
 // hive-widget-palette:start
 function hiveWidgetPalette(spec, fallback) {

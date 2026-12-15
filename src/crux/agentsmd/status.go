@@ -14,6 +14,10 @@ import (
 type InjectionStatus struct {
 	// SourceBytes is the size of the AGENTS.md file that was read.
 	SourceBytes int `json:"sourceBytes"`
+	// SourceSHA256 is the "sha256:<hex>" hash of the AGENTS.md bytes consumed
+	// by the last kick (#24005), so a content change is visible on the same
+	// dashboard surface as the injection status.
+	SourceSHA256 string `json:"sourceSha256,omitempty"`
 	// RenderedBytes is the size of the block prepended to the kick.
 	RenderedBytes int `json:"renderedBytes"`
 	// CapBytes is the effective cap (after default, floor and ceiling).

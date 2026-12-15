@@ -312,13 +312,15 @@ runs:
       enabled: true          # default when Spek is enabled
       backend: copilot       # or the hub default agent backend when known
       model: ""              # optional
+      reasoning_effort: ""   # optional; the model's own default when empty
       timeout_seconds: 1800
       identity: hive-spek
       max_concurrent: 1
 ```
 
 The dashboard exposes `spektacularHubExecutor`,
-`spektacularHubExecutorBackend`, `spektacularHubExecutorModel`, and
+`spektacularHubExecutorBackend`, `spektacularHubExecutorModel`,
+`spektacularHubExecutorReasoningEffort`, and
 `spektacularHubExecutorTimeoutS`, and
 `spektacularHubExecutorMaxConcurrent` through
 `PUT /api/config/governor/features`; read them from the `features` key of

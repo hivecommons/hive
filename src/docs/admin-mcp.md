@@ -1257,6 +1257,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Activity monitor row actions | see below                                                                                                                                                                                                                               |
 | Budget                       | `budget.update`, `budget.reset`, `budget.ignore`                                                                                                                                                                                        |
 | Contributor queue            | `contributor_queue.order`, `contributor_queue.hold`, `contributor_queue.hold_clear`                                                                                                                                                     |
+| Contributor admission        | `contribute.admission` (model filter and reasoning effort floor) |
 | Contributors                 | `contributor.trust`, `contributor.agent_role`, `contributor.agent_role_grants`, `contributor.revoke`, `contributor.requeue`, `contributor.delete`                                                                                       |
 | Backup                       | `backup.create` (the archive itself is not returned through MCP)                                                                                                                                                                        |
 | Circuit breaker              | `circuit_breaker.engage`, `circuit_breaker.release`                                                                                                                                                                                     |
@@ -1438,6 +1439,9 @@ other role.
   `hard_suppress_labels` buckets (`needs_human`, `needs_direction`,
   `needs_decision`, `needs_spec`), and `reporter_trust` (`enabled`,
   `trusted_associations`, `trusted_logins`, `untrusted_require_labels`).
+  `reporter_trust` also holds the hive-wide clanker-requested PR policy;
+  see [The clanker-requested PR policy](#the-clanker-requested-pr-policy)
+  below.
 - `sentinel.settings` changes Sentinel's `sensitive_paths`,
   `disabled_behaviors`, `exempt_logins` and `trusted_authors_block`. A
   repository with its own list
@@ -1475,6 +1479,17 @@ The preview says plainly when a change lets more through:
   triage labels added, or a hard-suppress label removed. Turning reporter
   trust on is not widening: it makes issues from untrusted reporters wait for
   a triage label.
+- **More pull requests let through by the clanker-requested policy:** the
+  hive-wide action moved down the order `close`, `park`, then `report`
+  (`close` to `park`, `park` to `report`, `close` to `report`), the
+  `clanker_requested` switch turned off, a tier added to
+  `clanker_requested_approved_tiers`, an account added to
+  `clanker_requested_approved_users`, a trusted association or trusted login
+  added (the policy approves trusted reporters too), or the policy label
+  renamed while the policy is on (pull requests still carrying the old label
+  are no longer held). Moving the action up, turning the switch on, or
+  removing a tier or account only tightens and is not flagged; neither is
+  editing a notice or the addendum.
 - **Fewer pull requests flagged by Sentinel:** sensitive paths removed, a
   behavior disabled, an exempt login added, or `trusted_authors_block` turned
   off. The preview names the pull requests that would no longer be held. For
@@ -1489,6 +1504,45 @@ cannot tell from its side whether the record carries one.
 Neither operation itself adds or removes a label, approves, or merges
 anything. Turning reporter trust on does make later scans mark each held
 issue as waiting for triage, with a label and a one-time comment.
+
+### The clanker-requested PR policy
+
+`project.issue_filter` reads and changes every hive-wide setting of the
+clanker-requested PR policy, the same settings as the "Clanker-requested
+PRs" controls on Settings → Labels. They go in the `reporter_trust` object:
+
+| Argument                           | Takes                       | Meaning                                                                                                                                                  |
+| ---------------------------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `clanker_requested`                | `true` or `false`           | The hive-wide switch. Off, only repositories with their own action apply the policy.                                                                    |
+| `clanker_requested_label`          | a label                     | The label the policy parks pull requests with. It cannot be empty.                                                                                      |
+| `clanker_requested_addendum`       | text, at most 1000 bytes    | Appended to the policy's notices; `""` removes it.                                                                                                       |
+| `clanker_requested_action`         | `park`, `close` or `report` | What the policy does with an unapproved author's pull request in repositories that inherit the hive-wide action. There is no hive-wide `off`: use the switch. |
+| `clanker_requested_approved_tiers` | `{add, remove, clear}`      | Contributor tiers (`newcomer`, `contributor`, `trusted`, `merger`, `advisor`) whose verified members count as approved. Emptied, no tier approves anyone; it does not go back to the default `trusted`, `merger`, `advisor`. |
+| `clanker_requested_approved_users` | `{add, remove, clear}`      | GitHub accounts approved whatever their association or tier, given by login.                                                                           |
+| `clanker_requested_close_message`  | text, at most 4000 bytes    | The close notice; `""` restores the built-in notice.                                                                                                     |
+| `clanker_requested_park_message`   | text, at most 4000 bytes    | The park notice; `""` restores the built-in notice.                                                                                                      |
+
+The preview looks up each login added to `clanker_requested_approved_users`
+for its GitHub account ID, through `POST /api/clanker-requested/accounts/resolve`,
+and sends the ID with the login, so the account stays approved after it is
+renamed. A login GitHub does not know is refused, and nothing is previewed.
+Adding an account that is already in the list under another login changes
+nothing. `remove` names the login the list shows.
+
+For example, to close unapproved pull requests hive-wide and approve one more
+account:
+
+```json
+{"operation": "project.issue_filter",
+ "args": {"reporter_trust": {"clanker_requested": true,
+                             "clanker_requested_action": "close",
+                             "clanker_requested_approved_users": {"add": ["ext-maint"]}}}}
+```
+
+The preview states what the policy does after the change, and the confirm is
+refused if any policy setting changed since the preview, including one the
+change does not name. A repository with its own action or tier set keeps it;
+the per-repository overrides are not changed here.
 
 `governor.label_driven` changes label-driven approval, the settings on
 Settings → Repos, through `PUT /api/config/governor/repos` (owner only):
@@ -1974,6 +2028,65 @@ without the emoji) on or off.
 {"operation": "governor.producer_hold", "args": {"action": "release"}}
 ```
 
+### Clanker-requested policy
+
+The [clanker-requested policy](contributor-relay.md#steering-outside-prs-to-the-relay-clanker_requested)
+acts on PRs from authors the hive has not approved that did not come through
+the contributor relay. Its settings, in brief:
+
+- **Three actions**, hive-wide in
+  `project.issue_filter.reporter_trust.clanker_requested_action`: `park` (the
+  default: label, hold and one park notice), `close` (one close notice, then
+  close) and `report` (no change on GitHub; a `clanker_requested_would_close`
+  audit entry). The `clanker_requested` switch turns the hive-wide action on.
+- **Per-repository overrides** in `project.repo_policies[]`: an action
+  (`off`, `park`, `close` or `report`) that runs even while the hive-wide
+  switch is off, a tier set that replaces the hive-wide one, extra approved
+  accounts that only add, and notice overrides.
+- **Approval sources and defaults.** Any one approves: a trusted association
+  or trusted login, a verified, non-revoked contributor in an approved tier
+  (default `trusted`, `merger`, `advisor`), or an approved account, matched on
+  its account ID.
+- **Exemptions.** The hive's App and identities, GitHub bot accounts and relay
+  PRs are never parked, closed or reported. No repository setting removes
+  them or association approval.
+- **Editable notices.** Close and park notices, hive-wide and per repository,
+  with the `{linked_issues}` and `{relay_setup_url}` placeholders and a
+  4000-byte limit. No PR receives the same kind of notice twice.
+- **Safety limit.** At most 60 automatic closes per repository per hour;
+  beyond that the PR is parked and a `clanker_requested_safety_deferred` entry
+  is written. Backlog closes and re-closes of an author's reopen do not count.
+- **Backlog.** For a repository in `park` or `close`, an owner can close the
+  PRs this policy parked after confirming the listed PRs; a changed list
+  refuses the confirmation.
+
+What the admin MCP can do with it today:
+
+- **Read.** `settings_read` with section `governor` returns the hive-wide
+  values under `reporterTrust` (`clankerRequested`, `clankerRequestedAction`,
+  `clankerRequestedApprovedTiers`, `clankerRequestedApprovedUsers`, the
+  notices and the built-in defaults) and each repository's `effective` and own
+  `value` under `repoClankerRequested`.
+- **Watch it work.** `audit_log` with `action: clanker_requested_*` and a
+  `repo` lists every park, close, re-close, would-close, safety deferral,
+  release and backlog run, with the author's login and account ID, the
+  recorded reasons and the actor. The report-first rollout reads these: set
+  one repository to `report`, read its `clanker_requested_would_close`
+  entries, then switch it to `close`.
+- **Write the hive-wide settings.** `project.issue_filter` changes every
+  hive-wide `clanker_requested*` key in its `reporter_trust` object; see
+  [The clanker-requested PR policy](#the-clanker-requested-pr-policy).
+- **Not yet: per-repository overrides and the backlog.** There is no
+  per-repository or backlog operation (hivecommons/hive#24145). Change the
+  per-repository settings in the dashboard (**Settings → Repos**) or in
+  `hive.yaml`, and run the backlog close through
+  `POST /api/clanker-requested/backlog/preview` and `/confirm` (owner only);
+  see [Dashboard](dashboard.md#settings--labels--reporter-trust-clanker-requested).
+
+On a hive managed by a hub, upgrade the hub first. The hub's configuration
+sync replaces the whole issue filter, and an older hub drops these settings on
+its next re-save.
+
 ### Contributor queue
 
 The three `contributor_queue.*` operations are the Operations card's queue
@@ -2026,6 +2139,28 @@ What the previews show and check:
 The previews read the stored lists through
 `GET /api/contribute/queue?controls=1`, which answers owner and read-write
 only. A hive too old to answer it says so, and the preview is refused.
+
+`contribute.admission` changes the contributor model filter and reasoning
+effort floor (Governor → Hub) through the owner-only
+`PUT /api/config/governor/hub` the dashboard saves them with.
+
+- Pass only what changes: `allow_models` (the whole new list of model
+  patterns; `[]` clears it), `reject_unknown_models`, `min_reasoning_effort`
+  (a level on the effort ladder, or `""` for no floor) and
+  `reject_unknown_effort`. Only changed fields are sent, as the
+  `hub.contribute_*` keys.
+- The preview reads `settings_read` section `governor` and shows each field
+  before and after. It says when a change has no effect: an allowlist with
+  `reject_unknown_models` off rejects nobody.
+- When the model filter changes, the preview lists which models contributor
+  runs reported in the last 30 days would be admitted and which rejected, so
+  a pattern that locks out working relays shows before it is confirmed.
+- The filter applies at each relay's next connection; relays already
+  connected are not disconnected.
+- Clearing the allowlist, turning a reject switch off, adding a pattern or
+  lowering the effort floor is disclosed as widening.
+- `write_confirm` refuses if a named field changed after the preview, then
+  reads the settings back.
 
 ### Activity monitor row actions
 

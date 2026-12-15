@@ -2809,6 +2809,207 @@ function warnOnBroadPersonalToken(probe = probePersonalTokenScopes, env = proces
   return msg;
 }
 
+// ── Workflow scope and fork sync (hivecommons/hive#23930) ───────────────────
+// A branch based on current upstream carries every workflow-file change the
+// contributor's fork lacks, and GitHub refuses to push it without the token's
+// `workflow` scope. The relay keeps the fork's base branch current before each
+// task (prepareForkForTask) and finds out at start whether the token
+// has the scope, so the answer comes before the work, not after it. The scope
+// stays optional: it widens a broad token further (#18238), and a token without
+// it still works whenever the fork is current.
+const WORKFLOW_SCOPE_FIX = 'gh auth refresh -h github.com -s workflow';
+
+// personalTokenScopes is the start probe's answer: undefined when nothing was
+// probed (or the probe failed), null for a fine-grained token, otherwise the
+// classic token's scopes.
+let personalTokenScopes;
+
+// tokenCanUpdateWorkflows is PURE: true or false for a classic token's scopes,
+// undefined when they are unknown (a fine-grained token sends none).
+function tokenCanUpdateWorkflows(scopes) {
+  return Array.isArray(scopes) ? scopes.includes('workflow') : undefined;
+}
+
+// workflowScopeWarning is PURE: the start warning for a classic token without
+// the `workflow` scope, or null.
+function workflowScopeWarning(scopes) {
+  if (tokenCanUpdateWorkflows(scopes) !== false) return null;
+  return 'WARNING: your personal GitHub token has no `workflow` scope. When your fork of a repository is behind ' +
+    'and upstream has changed a file under .github/workflows/, GitHub refuses to sync the fork or push a branch to it ' +
+    'with this token, and tasks in that repository end without a pull request. To keep forks current automatically, ' +
+    `run: ${WORKFLOW_SCOPE_FIX} (see hivecommons/hive#23930).`;
+}
+
+// checkPersonalTokenAtStart probes the personal token once at start and logs
+// both warnings: the broad `repo` scope (#18238) and the missing `workflow`
+// scope (#23930). The scopes it finds are kept for detectCapabilities, which
+// reports can_update_workflows to the hub. Best-effort, like the broad check.
+function checkPersonalTokenAtStart(probe = probePersonalTokenScopes, env = process.env) {
+  personalTokenScopes = undefined;
+  if (!env.GH_TOKEN && !env.GITHUB_TOKEN) return { broad: null, workflow: null };
+  let scopes;
+  try { scopes = probe(); } catch (_) { return { broad: null, workflow: null }; }
+  personalTokenScopes = scopes;
+  const broad = warnOnBroadPersonalToken(() => scopes, env);
+  const workflow = workflowScopeWarning(scopes);
+  if (workflow) console.warn(workflow);
+  return { broad, workflow };
+}
+
+const FORK_SYNC_TIMEOUT_MS = 30000;
+const FORK_SYNC_LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const FORK_SYNC_REPO_RE = /^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100})$/;
+const FORK_SYNC_BRANCH_RE = /^[A-Za-z0-9._/-]{1,200}$/;
+
+function forkSyncBranchOK(branch) {
+  return typeof branch === 'string' && FORK_SYNC_BRANCH_RE.test(branch) &&
+    !branch.includes('..') && !branch.startsWith('/') && !branch.endsWith('/');
+}
+
+// forkSyncPlan is PURE: which fork and branch to sync before this task, or
+// null when there is nothing to sync. Only an issue task the hub marked
+// push_to_fork (the contributor cannot push upstream, so the agent pushes to
+// its fork) is synced; an older hub sends no mark and gets today's behaviour.
+// base is empty when the hub resolved none; the fork's parent's default branch
+// is used then.
+function forkSyncPlan(task, login = CONTRIBUTOR_LOGIN) {
+  if (!task || task.push_to_fork !== true) return null;
+  if (task.forge && task.forge !== 'github') return null;
+  if (task.kind && task.kind !== 'issue') return null;
+  login = String(login || '').trim();
+  if (!FORK_SYNC_LOGIN_RE.test(login)) return null;
+  const m = FORK_SYNC_REPO_RE.exec(String(task.repo || ''));
+  if (!m || m[1].toLowerCase() === login.toLowerCase()) return null;
+  const base = String(task.base_branch || '').trim();
+  if (base && !forkSyncBranchOK(base)) return null;
+  return { repo: task.repo, upstreamOwner: m[1], fork: `${login}/${m[2]}`, base };
+}
+
+// ghAPIForForkSync runs one `gh api` call with the relay's own credential (the
+// contributor's personal token, which owns the fork) and answers
+// { ok, status, body, message }. Callback-style so a caller's continuation runs
+// in the same turn when the call answers at once.
+function ghAPIForForkSync(args, cb) {
+  try {
+    execFile('gh', ['api', ...args], { encoding: 'utf8', timeout: FORK_SYNC_TIMEOUT_MS }, (err, stdout, stderr) => {
+      let body = null;
+      try { body = stdout ? JSON.parse(stdout) : null; } catch (_) { body = null; }
+      const m = /\(HTTP (\d{3})\)/.exec(String(stderr || ''));
+      const status = m ? Number(m[1]) : (err ? 0 : 200);
+      const message = (body && typeof body.message === 'string' && body.message) ||
+        String(stderr || (err && err.message) || '').trim();
+      cb({ ok: !err, status, body, message: oneLine(message, 300) });
+    });
+  } catch (e) {
+    cb({ ok: false, status: 0, body: null, message: oneLine(e.message, 300) });
+  }
+}
+
+function oneLine(text, max) {
+  const s = String(text || '').replace(/\s+/g, ' ').trim();
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
+// isWorkflowScopeRefusal reports whether a refused sync is GitHub refusing it
+// for the missing `workflow` scope: its message must name workflows. A bare
+// 403 or 422 is not enough, even for a token the start probe found without the
+// scope: a rate limit, SSO enforcement or a branch validation error answers
+// the same way, and must not end the task with a reason that books a push hold.
+function isWorkflowScopeRefusal(result) {
+  if (!result || result.ok) return false;
+  return /\bworkflows?\b/i.test(result.message || '');
+}
+
+// syncContributorFork brings the contributor's fork's copy of the task's base
+// branch up to upstream with GitHub's sync API (POST merge-upstream, as `gh repo
+// sync` does), and calls done with one outcome:
+//   skipped          nothing to sync (forkSyncPlan answered null)
+//   no_fork          the contributor has no fork of the repository yet
+//   not_a_fork       <login>/<name> exists but is not a fork of the repository
+//   no_branch        the fork has no such branch
+//   up_to_date       the fork's branch already matches upstream
+//   fast_forwarded   the fork's branch was fast-forwarded to upstream
+//   diverged         the fork's branch has commits of its own; left untouched
+//   workflow_refused GitHub refused the sync for the missing workflow scope
+//   failed           anything else; the task goes ahead as before
+// A diverged branch is never overwritten: it is compared first and only a
+// branch with no commits of its own is synced.
+function syncContributorFork(task, done, api = ghAPIForForkSync, login = CONTRIBUTOR_LOGIN) {
+  const plan = forkSyncPlan(task, login);
+  if (!plan) { done({ outcome: 'skipped' }); return; }
+  const finish = (outcome, extra = {}) => done({ outcome, ...plan, ...extra });
+  api([`repos/${plan.fork}`], (r) => {
+    if (!r.ok || !r.body) { finish(r.status === 404 ? 'no_fork' : 'failed', { message: r.message }); return; }
+    const parent = r.body.parent || {};
+    if (!r.body.fork || String(parent.full_name || '').toLowerCase() !== plan.repo.toLowerCase()) {
+      finish('not_a_fork');
+      return;
+    }
+    const base = plan.base || String(parent.default_branch || '');
+    if (!forkSyncBranchOK(base)) { finish('failed', { message: 'no base branch to sync' }); return; }
+    plan.base = base;
+    api([`repos/${plan.fork}/compare/${plan.upstreamOwner}:${base}...${base}?per_page=1`], (c) => {
+      if (!c.ok || !c.body) { finish(c.status === 404 ? 'no_branch' : 'failed', { message: c.message }); return; }
+      const ahead = Number(c.body.ahead_by) || 0;
+      const behind = Number(c.body.behind_by) || 0;
+      if (ahead > 0) { finish('diverged', { ahead, behind }); return; }
+      if (behind === 0) { finish('up_to_date', { behind }); return; }
+      api(['-X', 'POST', `repos/${plan.fork}/merge-upstream`, '-f', `branch=${base}`], (s) => {
+        if (s.ok) {
+          finish(s.body && s.body.merge_type === 'none' ? 'up_to_date' : 'fast_forwarded', { behind });
+          return;
+        }
+        if (isWorkflowScopeRefusal(s)) { finish('workflow_refused', { behind, message: s.message }); return; }
+        finish(s.status === 409 ? 'diverged' : 'failed', { behind, message: s.message });
+      });
+    });
+  });
+}
+
+// forkSyncRefusalReason is the task_failed reason for a sync refused for the
+// workflow scope. It states a push to the fork that cannot be made for the
+// missing scope, which is what the hub's push hold reads
+// (classifyContributorForkPushFailure), and carries GitHub's own text.
+function forkSyncRefusalReason(r) {
+  return `cannot push to fork ${r.fork}: the token lacks the workflow scope, and GitHub refused to sync the ` +
+    `fork's ${r.base} branch (${r.behind || 0} commits behind ${r.repo}) before the agent started` +
+    `${r.message ? ` (GitHub: ${r.message})` : ''}. Run ${WORKFLOW_SCOPE_FIX}, or press Sync fork on the fork's GitHub page.`;
+}
+
+// prepareForkForTask runs the sync for the task just accepted and then calls
+// next. A sync refused for the workflow scope ends the task as an environment
+// failure instead, before the agent spends a run on a branch it cannot push.
+// Every other outcome is logged and the task goes ahead as before.
+function prepareForkForTask(task, next, api = ghAPIForForkSync) {
+  syncContributorFork(task, (r) => {
+    const label = `${r.fork || ''}${r.base ? ` ${r.base}` : ''}`;
+    switch (r.outcome) {
+      case 'skipped': break;
+      case 'up_to_date': console.log(`Fork ${label} is up to date with ${r.repo}`); break;
+      case 'fast_forwarded': console.log(`Fork ${label} synced with ${r.repo} (${r.behind} commits fast-forwarded) before the task (#23930)`); break;
+      case 'no_fork': console.log(`No fork ${r.fork} yet; the agent creates it from current ${r.repo}`); break;
+      case 'not_a_fork': console.warn(`${r.fork} is not a fork of ${r.repo}; not syncing it`); break;
+      case 'no_branch': console.log(`Fork ${r.fork} has no ${r.base} branch; nothing to sync`); break;
+      case 'diverged':
+        console.warn(`Fork ${label} has commits of its own${r.ahead ? ` (${r.ahead} ahead, ${r.behind} behind)` : ''}; ` +
+          `not syncing it with ${r.repo}. Bring it up to date yourself if a push to it is refused.`);
+        break;
+      case 'workflow_refused': {
+        const reason = forkSyncRefusalReason(r);
+        if (currentTask && currentTask.task_id === task.task_id && currentTask.task_gen === task.task_gen) {
+          failCurrentTask(reason, { kind: 'environment', failureReason: 'missing_credentials', skipCLI: true, outputTail: [] });
+        } else {
+          console.warn(`Fork sync refused for ${taskKey(task)}, which is no longer current: ${reason}`);
+        }
+        return;
+      }
+      default:
+        console.warn(`Could not sync fork ${label} with ${r.repo}${r.message ? `: ${r.message}` : ''}; continuing as before`);
+    }
+    next();
+  }, api);
+}
+
 function nextSeq() { return ++seq; }
 
 // ── Quota hold state (kubestellar/hive#6541) ─────────────────────────────────
@@ -3542,6 +3743,7 @@ function sendTo(hub, msg) {
     }
   }
   if (hub && hub.ws && hub.ws.readyState === WebSocket.OPEN) {
+    if (msg && msg.type === 'ready' && msg.model === undefined) msg = { ...msg, ...readyModelFields() };
     // #7932: a frame the hub cannot read is a frame that never arrives — it is
     // answered with a 1009 close, not an error the relay can see. Bound it HERE,
     // at the one point every frame passes through, rather than at each call site
@@ -3566,6 +3768,18 @@ function sendTo(hub, msg) {
     // dropped on a closed socket does not look like an open question.
     if (msg && msg.type === 'ready') hub.readyOutstanding = true;
   }
+}
+
+// readyModelFields names the model in effect on a `ready`
+// (hivecommons/hive#24113): a hive that only accepts listed models admits a
+// relay that connected before it could name one as pending, and starts
+// handing it work once a `ready` names an accepted model. `ready` goes out on
+// every idle poll, so a model already known is reused; only an unknown one is
+// re-detected, since an idle relay reports nothing else that would carry it.
+// Empty when no model is known yet; an older hub ignores the fields.
+function readyModelFields() {
+  const model = effectiveModel() || refreshDetectedModel();
+  return model ? { model, ...modelSourceFields() } : {};
 }
 
 // send() targets whichever hub is relevant right now: the hub that owns the
@@ -4637,6 +4851,10 @@ function detectCapabilities() {
   // Isolation class (#12200): passed in by the launcher, declared verbatim,
   // display-only on the hub. Omitted entirely when the launcher set none.
   if (ISOLATION_CLASS) caps.isolation_class = ISOLATION_CLASS;
+  // #23930: whether the personal token can sync a fork whose upstream changed
+  // workflow files. Omitted when the start probe could not tell.
+  const canUpdateWorkflows = tokenCanUpdateWorkflows(personalTokenScopes);
+  if (canUpdateWorkflows !== undefined) caps.can_update_workflows = canUpdateWorkflows;
   // Credential type: the KIND of GitHub credential the relay authenticates with
   // (never the credential itself). App-token cache present → "app"; an explicit
   // GH_TOKEN/GITHUB_TOKEN in the environment → "pat"; otherwise leave unset.
@@ -5699,29 +5917,64 @@ function splitOmpSelection(raw) {
   return { model: looksLikeModelName(value) ? value : '', effort };
 }
 
-// parseOmpConfig reads the two things this relay needs from omp's config.yml
-// with the same deliberately small YAML subset omp-backend.js uses: the scalar
-// values under `modelRoles:` and the `enabled:` flag under `advisor:`.
-// Anything else in the file is ignored; a missing file yields empty fields.
-function parseOmpConfig(configFile) {
-  const out = { defaultSelection: '', advisorSelection: '', advisorEnabled: null };
+// parseYamlFlowMapping reads a one-line YAML flow mapping such as
+// `{ default: anthropic/claude-opus-5-5, advisor: openai-codex/gpt-5.6:high }`
+// into [[key, value]] pairs, quotes stripped. omp itself writes modelRoles in
+// this form, so a reader that knew only the block form saw no default at all
+// and the relay connected with no model until omp wrote a session record
+// (hivecommons/hive#24113). Null when the text is not a flat flow mapping.
+function parseYamlFlowMapping(text) {
+  const m = /^\{(.*)\}$/.exec(String(text).trim());
+  if (!m) return null;
+  const pairs = [];
+  for (const part of m[1].split(',')) {
+    if (!part.trim()) continue;
+    const kv = /^([A-Za-z0-9_-]+|"[A-Za-z0-9_-]+"|'[A-Za-z0-9_-]+')\s*:\s*(.*?)$/.exec(part.trim());
+    if (!kv || /[{}[\]]/.test(kv[2])) return null;
+    pairs.push([kv[1].replace(/^["']|["']$/g, ''), kv[2].replace(/^["']|["']$/g, '')]);
+  }
+  return pairs;
+}
+
+// forEachOmpConfigEntry calls visit(section, key, value) for every scalar one
+// level under a top-level mapping of omp's config.yml, in file order, whether
+// the mapping is written in block form (`modelRoles:` then indented lines) or
+// as a one-line flow mapping (`modelRoles: { default: … }`). A top-level
+// scalar is visited with an empty key. Missing file: no visits.
+function forEachOmpConfigEntry(configFile, visit) {
   let text;
-  try { text = fs.readFileSync(configFile, 'utf8'); } catch (_) { return out; }
+  try { text = fs.readFileSync(configFile, 'utf8'); } catch (_) { return; }
   let section = '';
   for (const rawLine of text.split('\n')) {
     const line = rawLine.replace(/\s+#.*$/, '').replace(/\r$/, '');
     if (line.trim() === '') continue;
     if (!/^\s/.test(line)) {
-      section = /^modelRoles:\s*$/.test(line) ? 'modelRoles' : (/^advisor:\s*$/.test(line) ? 'advisor' : '');
+      const top = /^([A-Za-z0-9_-]+):\s*(.*?)\s*$/.exec(line);
+      section = top && !top[2] ? top[1] : '';
+      if (top && top[2]) {
+        const flow = parseYamlFlowMapping(top[2]);
+        if (flow) for (const [key, value] of flow) visit(top[1], key, value);
+        else visit(top[1], '', top[2].replace(/^["']|["']$/g, ''));
+      }
       continue;
     }
     const m = /^\s+([A-Za-z0-9_-]+):\s*(.+?)\s*$/.exec(line);
-    if (!m) continue;
-    const value = m[2].replace(/^["']|["']$/g, '');
-    if (section === 'modelRoles' && m[1] === 'default') out.defaultSelection = value;
-    else if (section === 'modelRoles' && m[1] === 'advisor') out.advisorSelection = value;
-    else if (section === 'advisor' && m[1] === 'enabled') out.advisorEnabled = /^(true|yes|on)$/i.test(value);
+    if (m && section) visit(section, m[1], m[2].replace(/^["']|["']$/g, ''));
   }
+}
+
+// parseOmpConfig reads the two things this relay needs from omp's config.yml
+// with the same deliberately small YAML subset omp-backend.js uses: the scalar
+// values under `modelRoles:` and the `enabled:` flag under `advisor:`, in
+// block or one-line flow form. Anything else in the file is ignored; a
+// missing file yields empty fields.
+function parseOmpConfig(configFile) {
+  const out = { defaultSelection: '', advisorSelection: '', advisorEnabled: null };
+  forEachOmpConfigEntry(configFile, (section, key, value) => {
+    if (section === 'modelRoles' && key === 'default') out.defaultSelection = value;
+    else if (section === 'modelRoles' && key === 'advisor') out.advisorSelection = value;
+    else if (section === 'advisor' && key === 'enabled') out.advisorEnabled = /^(true|yes|on)$/i.test(value);
+  });
   return out;
 }
 
@@ -5733,25 +5986,12 @@ function parseOmpConfig(configFile) {
 // `from` defaults to `@default` and `into` to `@smol`, as in omp.
 function parseOmpPrewalkConfig(configFile) {
   const out = { enabled: false, from: '@default', into: '@smol', roles: {}, defaultThinkingLevel: '' };
-  let text;
-  try { text = fs.readFileSync(configFile, 'utf8'); } catch (_) { return out; }
-  let section = '';
-  for (const rawLine of text.split('\n')) {
-    const line = rawLine.replace(/\s+#.*$/, '').replace(/\r$/, '');
-    if (line.trim() === '') continue;
-    if (!/^\s/.test(line)) {
-      section = /^modelRoles:\s*$/.test(line) ? 'modelRoles' : (/^prewalk:\s*$/.test(line) ? 'prewalk' : '');
-      const top = /^defaultThinkingLevel:\s*(.+?)\s*$/.exec(line);
-      if (top) out.defaultThinkingLevel = top[1].replace(/^["']|["']$/g, '').toLowerCase();
-      continue;
-    }
-    const m = /^\s+([A-Za-z0-9_-]+):\s*(.+?)\s*$/.exec(line);
-    if (!m) continue;
-    const value = m[2].replace(/^["']|["']$/g, '');
-    if (section === 'modelRoles') out.roles[m[1]] = value;
-    else if (section === 'prewalk' && m[1] === 'enabled') out.enabled = /^(true|yes|on)$/i.test(value);
-    else if (section === 'prewalk' && (m[1] === 'from' || m[1] === 'into')) out[m[1]] = value;
-  }
+  forEachOmpConfigEntry(configFile, (section, key, value) => {
+    if (section === 'defaultThinkingLevel' && key === '') out.defaultThinkingLevel = value.toLowerCase();
+    else if (section === 'modelRoles' && key) out.roles[key] = value;
+    else if (section === 'prewalk' && key === 'enabled') out.enabled = /^(true|yes|on)$/i.test(value);
+    else if (section === 'prewalk' && (key === 'from' || key === 'into')) out[key] = value;
+  });
   return out;
 }
 
@@ -5951,18 +6191,23 @@ function ompSessionRecordModel(obj) {
 // beside the requested model. The field omp persists on the record is
 // `upstreamModel` (its Responses paths set it from the served item; older
 // builds and transcripts in the wild also carry `responseModel` /
-// `response_model`, kept readable here). When the omp version records
-// none of them this is '', and the opt-in router request-log adapter below
-// is the only other source. It is the endpoint's own answer, never derived
-// from the alias string, and '' for every other record (a model_change
-// names what was requested, not what answered).
+// `response_model`, kept readable here). The spellings are a candidate list,
+// not a precedence over presence: omp writes the `upstreamModel` key on
+// records whose served model it could not name (its completions paths), as
+// null or '', and a key that names nothing must not hide a later spelling the
+// same record does fill in. When none of them names a model this is '', and
+// the opt-in router request-log adapter below is the only other source. It is
+// the endpoint's own answer, never derived from the alias string, and '' for
+// every other record (a model_change names what was requested, not what
+// answered).
 function ompSessionRecordUpstream(obj) {
   if (!obj || typeof obj !== 'object' || obj.type !== 'message') return '';
   const rec = obj.message && typeof obj.message === 'object' ? obj.message : obj;
   if (rec.role !== 'assistant') return '';
-  const up = rec.upstreamModel !== undefined ? rec.upstreamModel
-    : (rec.responseModel !== undefined ? rec.responseModel : rec.response_model);
-  return looksLikeModelName(up) && !/\s/.test(up) ? up : '';
+  for (const up of [rec.upstreamModel, rec.responseModel, rec.response_model]) {
+    if (looksLikeModelName(up) && !/\s/.test(up)) return up;
+  }
+  return '';
 }
 
 // lastOmpSessionRecord returns { model, upstream } from the newest
@@ -10158,6 +10403,9 @@ const RELAY_SECRET_PATTERNS = [
   // a prefix of a longer future token and leak its tail (#4267). The 10-char
   // floor and underscore support match pkg/logscrub.
   { category: 'github-token', pattern: /(ghs_|ghp_|gho_|ghu_|ghr_|github_pat_)[A-Za-z0-9_]{10,}/g },
+  // A task MCP launch token (taskmcp.LeaseTokenPrefix); same shape as the
+  // leaseTokenRedactor in pkg/logscrub, signature capped at 43 chars.
+  { category: 'hive-mcp-lease', pattern: /hive_mcp_v1\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]{0,43})?/g },
   { category: 'jwt', pattern: /eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/g },
   { category: 'api-key', pattern: /(^|[^A-Za-z0-9._-])(sk-[A-Za-z0-9._\-]{6,})/g },
   { category: 'aws-access-key', pattern: /\b(AKIA|ASIA)[0-9A-Z]{16}\b/g },
@@ -14913,10 +15161,12 @@ function handleMessage(data, hub) {
         console.error(`Failed to write task file ${TASK_FILE}: ${e.message} — continuing without it`);
       }
       send({ type: 'task_accepted', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen });
+      // #23930: the fork's base branch is synced with upstream first; a sync
+      // GitHub refuses for the workflow scope ends the task here.
       // #7925: the repository's declared tools go in before the prompt does.
       // The task stays current while this runs; a revoke that lands meanwhile
       // clears currentTask and the dispatch below is dropped.
-      installRepoToolchain(msg, () => {
+      prepareForkForTask(msg, () => installRepoToolchain(msg, () => {
         if (!currentTask || currentTask.task_id !== msg.task_id || currentTask.task_gen !== msg.task_gen) {
           console.log(`Task ${msg.task_id} is no longer current after the toolchain step; not dispatching it`);
           return;
@@ -14934,7 +15184,7 @@ function handleMessage(data, hub) {
           tmuxSendKeys(taskPrompt);
           startProgressReporting();
         }
-      });
+      }));
       break;
 
     case 'token_refresh':
@@ -15403,6 +15653,14 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     parseOAuthScopes,
     broadTokenScopeWarning,
     warnOnBroadPersonalToken,
+    checkPersonalTokenAtStart,
+    workflowScopeWarning,
+    tokenCanUpdateWorkflows,
+    forkSyncPlan,
+    syncContributorFork,
+    forkSyncRefusalReason,
+    prepareForkForTask,
+    WORKFLOW_SCOPE_FIX,
     TOKEN_EXPIRY_WARN_MS,
     tmuxSendKeys,
     flushPendingTask,
@@ -16017,8 +16275,10 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
   // resolution and the `--version` call added for the CLI version — off the auth
   // path entirely, where a slow host could otherwise eat that budget. Failures are
   // already absorbed field-by-field, so this cannot stop the relay starting.
+  // The token probe runs first: detectCapabilities reports what it found as
+  // can_update_workflows (#23930).
+  checkPersonalTokenAtStart();
   detectCapabilities();
-  warnOnBroadPersonalToken();
   logBatchConfig();
   writeRelayPidFile();
   writeRelayStatus();

@@ -41,3 +41,23 @@
       });
       return `<span class="ham-credits" aria-label="${esc('Credited: ' + list.join(', '))}">${badges.join('<span class="ham-credit-sep" aria-hidden="true"> \u00b7 </span>')}</span>`;
     }
+    // Actor trail (hivecommons/hive#22377 follow-up): the middle pipeline
+    // stages the claim ledger records, as one read-only note on the row. A
+    // consolidated PR says "consolidated 6 child issues filed by decomposer
+    // scanner"; a child issue names its root RFC and consolidating PR. An
+    // item outside a Spek pipeline has no pipeline object and draws nothing,
+    // so its row is exactly what it was before.
+    function stageTrackerPipelineNoteHtml(pipeline) {
+      const p = pipeline && typeof pipeline === 'object' ? pipeline : null;
+      const note = p && typeof p.note === 'string' ? p.note.trim() : '';
+      if (!note) return '';
+      const parts = [];
+      if (p.root) parts.push('root: ' + p.root);
+      if (p.filer) parts.push('filed by: ' + p.filer_role + (p.filer_role ? ' ' : '') + p.filer);
+      else if (p.filer_role) parts.push('filed by: ' + p.filer_role);
+      if (p.claimer) parts.push('claimed by: ' + p.claimer);
+      if (p.consolidator) parts.push('consolidated by: ' + p.consolidator);
+      if (p.pr) parts.push('PR: ' + p.pr);
+      const tip = parts.length ? parts.join(' \u00b7 ') : note;
+      return `<span class="ham-badge ham-pipeline" title="${esc(tip)}">${esc(note)}</span>`;
+    }

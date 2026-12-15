@@ -166,8 +166,59 @@ func (h *clankerPRHarness) number(r *http.Request) int {
 
 func (h *clankerPRHarness) server() *httptest.Server {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /repos/o/r/issues", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSONStatus(w, http.StatusOK, []any{})
+	mux.HandleFunc("GET /repos/o/r/issues", func(w http.ResponseWriter, r *http.Request) {
+		// The backlog close lists open PRs carrying the policy label; other
+		// callers that pass no label filter get the empty list they expect.
+		wantLabel := r.URL.Query().Get("labels")
+		if wantLabel == "" {
+			writeJSONStatus(w, http.StatusOK, []any{})
+			return
+		}
+		h.mu.Lock()
+		out := []map[string]any{}
+		for _, pr := range h.prs {
+			if h.closed[pr.number] || !h.labels[pr.number][wantLabel] {
+				continue
+			}
+			labels := []map[string]string{}
+			for l := range h.labels[pr.number] {
+				labels = append(labels, map[string]string{"name": l})
+			}
+			out = append(out, map[string]any{
+				"number": pr.number, "title": "change " + strconv.Itoa(pr.number), "state": "open",
+				"user": map[string]any{"login": pr.login, "type": pr.userType, "id": pr.userID},
+				"body": pr.body, "labels": labels,
+				"pull_request": map[string]string{"html_url": "https://example.test/o/r/pull/" + strconv.Itoa(pr.number)},
+			})
+		}
+		h.mu.Unlock()
+		writeJSONStatus(w, http.StatusOK, out)
+	})
+	mux.HandleFunc("GET /repos/o/r/pulls/{n}", func(w http.ResponseWriter, r *http.Request) {
+		n := h.number(r)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for _, pr := range h.prs {
+			if pr.number != n {
+				continue
+			}
+			labels := []map[string]string{}
+			for l := range h.labels[n] {
+				labels = append(labels, map[string]string{"name": l})
+			}
+			createdHours := pr.createdHoursAgo
+			if createdHours == 0 {
+				createdHours = 1
+			}
+			writeJSONStatus(w, http.StatusOK, map[string]any{
+				"number": pr.number, "title": "change " + strconv.Itoa(pr.number), "state": "open",
+				"user":               map[string]any{"login": pr.login, "type": pr.userType, "id": pr.userID},
+				"author_association": pr.association, "labels": labels, "created_at": hoursAgo(createdHours),
+				"body": pr.body,
+			})
+			return
+		}
+		writeJSONStatus(w, http.StatusNotFound, map[string]string{"message": "no such PR"})
 	})
 	mux.HandleFunc("GET /repos/o/r/pulls", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("state") == "closed" {

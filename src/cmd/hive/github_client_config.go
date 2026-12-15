@@ -312,6 +312,16 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// Correlation-first dispatch (hivecommons/hive#22416): a claim on a child
 	// whose work bundle is formable lands on the bundle's root.
 	client.SetIssueClaimBundle(issueClaimBundle(b.claimBundleScheduler, func() *claims.Ledger { return b.issueClaims }, b.cfg.Project.Org))
+	// Actor-trail recording (hivecommons/hive#22377): the relay records the
+	// filed, consolidated and carried stages on the same claim ledger the
+	// dashboard reads. Installed here so a rebuilt client keeps the recorder,
+	// exactly like the claim hooks above; the ledger is built after this
+	// client (main.go), so resolve it per call.
+	client.SetActorTrailRecorder(func(repo string, issue int, entry claims.TrailEntry) {
+		if b.issueClaims != nil {
+			b.issueClaims.RecordTrail(repo, issue, entry)
+		}
+	})
 	// Every replica of a lane shares one claimed-by label, so a sibling sees
 	// the hold instead of checking only its own per-replica label.
 	client.SetIssueClaimLane(issueClaimLane(b.cfg))
@@ -341,6 +351,12 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// person's by the same registry the stage engine uses
 	// (hivecommons/hive#15469).
 	client.SetRelayKnownFunc(contributorRelayKnown)
+	// A registered contributor's trailer-less PR was opened outside the
+	// queue: keep it in the attributed PR history (with no model) so its
+	// merge and any later revert reach the 30d/all windows and the 14-day
+	// revert check (hivecommons/hive#24053). The hub's contributor profiles
+	// are the registry, injected as a live per-call predicate.
+	client.SetRegisteredContributorFunc(contributorRelayKnown)
 	syncAutoMergePolicyToGitHubClient(b.cfg, client)
 	// Merge strategy (#10889): the self-merge sweep, the lgtm queue sweep and
 	// the hive-merge relay read the live per-repo strategy from config alone;

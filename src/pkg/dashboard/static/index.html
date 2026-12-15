@@ -351,6 +351,8 @@
     .qe-gates { color: var(--blue); }
     .qe-paused, .qe-none { color: var(--muted); }
     .oc-nav-item[hidden] { display: none; }
+    .oc-nav-live { margin-left: auto; order: 1; flex: none; display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--green); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+    .oc-nav-live[hidden] { display: none; }
     .oc-qe-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); padding: var(--sp-1) var(--sp-2); }
     .oc-qe-chip { font-size: var(--fs-2xs); padding: var(--sp-0) var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-pill); background: transparent; cursor: pointer; }
     .oc-qe-chip.active { border-color: currentColor; background: var(--surface); }
@@ -684,10 +686,14 @@
     .oc-topbar .git-version { color: var(--muted); }
     .oc-health-badge, #welcome-topbar-btn, #oc-help-menu-wrap, #oc-gh-avatar-wrap, #oc-theme-menu-wrap { flex: 0 0 auto; }
     #oc-gh-avatar-wrap, #oc-help-menu-wrap, #oc-theme-menu-wrap { position: relative; }
+    #oc-theme-menu-wrap { display: inline-flex; align-items: stretch; }
+    #oc-theme-btn { border-top-right-radius: 0; border-bottom-right-radius: 0; border-right-width: 0; }
+    #oc-theme-menu-btn { border-top-left-radius: 0; border-bottom-left-radius: 0; }
     #welcome-topbar-btn .nav-chip__caret, .theme-menu-caret { font-size: var(--fs-2xs); opacity: 0.8; }
-    .theme-menu-caret { margin-left: var(--sp-1); }
     .avatar-menu-item .nav-chip__icon { width: auto; height: auto; margin-right: var(--sp-2); }
     .avatar-menu-item.gh-budget-chip { white-space: normal; overflow-wrap: anywhere; }
+    .security-advisories .avatar-menu-item, .security-advisories-total { white-space: normal; overflow-wrap: anywhere; }
+    .security-advisories[data-status="open"] .security-advisories-link { color: var(--amber); }
     #oc-gh-avatar-wrap.layout-unsaved::after { content: ''; position: absolute; top: calc(-1 * var(--sp-1)); right: calc(-1 * var(--sp-1)); width: var(--sp-3); height: var(--sp-3); border-radius: var(--r-pill); background: var(--amber); border: var(--line-width) solid var(--panel); box-shadow: var(--shadow-soft); }
     #oc-gh-avatar { object-fit: cover; cursor: pointer; border-color: var(--green); vertical-align: middle; }
     .oc-gh-avatar-btn { display: inline-flex; flex: 0 0 auto; align-items: center; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; line-height: 0; cursor: pointer; border-radius: var(--r-pill); }
@@ -727,6 +733,41 @@
       white-space: nowrap;
     }
     .avatar-menu-item:hover { background: var(--surface-2); }
+    .avatar-menu-item--submenu { display: flex; align-items: center; }
+    .avatar-menu-item--submenu .avatar-menu-item__text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .avatar-menu-item--submenu .avatar-menu-item__caret { flex: 0 0 auto; margin-left: var(--sp-3); color: var(--muted); font-size: var(--fs-2xs); line-height: 1; transition: color var(--duration-fast) ease, transform var(--duration-fast) ease; }
+    .avatar-menu-item--submenu:hover .avatar-menu-item__caret,
+    .avatar-menu-item--submenu[aria-expanded="true"] .avatar-menu-item__caret { color: var(--text); }
+    .avatar-menu-item--submenu[aria-expanded="true"] { background: var(--surface-2); }
+    .avatar-menu-item--submenu:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+    .avatar-menu-item.theme-mode-toggle { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); }
+    #oc-theme-mode-label { flex: 1 1 auto; }
+    .theme-mode-switch {
+      --theme-switch-w: 36px;
+      --theme-switch-h: 20px;
+      --theme-switch-pad: var(--sp-1);
+      display: inline-flex;
+      align-items: center;
+      flex: 0 0 auto;
+      box-sizing: border-box;
+      width: var(--theme-switch-w);
+      height: var(--theme-switch-h);
+      padding: var(--theme-switch-pad);
+      border: var(--line-width) solid var(--line-strong);
+      border-radius: var(--r-pill);
+      background: var(--surface-2);
+      transition: background var(--duration-fast) ease, border-color var(--duration-fast) ease;
+    }
+    .theme-mode-switch__knob {
+      width: calc(var(--theme-switch-h) - 2 * (var(--theme-switch-pad) + var(--line-width)));
+      height: calc(var(--theme-switch-h) - 2 * (var(--theme-switch-pad) + var(--line-width)));
+      border-radius: var(--r-pill);
+      background: var(--muted);
+      transform: translateX(0);
+      transition: transform var(--duration-fast) ease, background var(--duration-fast) ease;
+    }
+    #oc-theme-mode[aria-checked="true"] .theme-mode-switch { background: color-mix(in srgb, var(--green) 30%, transparent); border-color: var(--green); }
+    #oc-theme-mode[aria-checked="true"] .theme-mode-switch__knob { background: var(--green); transform: translateX(calc(var(--theme-switch-w) - var(--theme-switch-h))); }
     .avatar-menu-layout-status { padding: var(--sp-1) var(--sp-6) var(--sp-3); color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
     .avatar-menu-layout-list { display: grid; gap: var(--sp-1); padding: var(--sp-1) var(--sp-6) var(--sp-3); }
     .avatar-menu-layout-snapshot { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: var(--sp-1); align-items: center; color: var(--text); font-size: var(--fs-xs); }
@@ -735,6 +776,22 @@
     .avatar-menu-layout-action { padding: var(--sp-1) var(--sp-2); border: var(--line-width) solid var(--border); border-radius: var(--r-sm); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
     .avatar-menu-layout-action:hover { color: var(--text); background: var(--surface-2); }
     .avatar-menu-caption { display: block; margin-top: var(--sp-1); color: var(--muted); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; }
+    .theme-menu { min-width: min(280px, calc(100vw - 24px)); }
+    .avatar-menu-xp { padding: var(--sp-1) var(--sp-4) var(--sp-3); }
+    .xp-tier-segmented { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-1); padding: var(--sp-1); border: var(--line-width) solid var(--line); border-radius: var(--r); background: var(--surface-2); }
+    .xp-tier-option {
+      display: block; width: 100%; min-width: 0; box-sizing: border-box;
+      padding: var(--sp-3) var(--sp-1);
+      border: var(--line-width) solid transparent; border-radius: var(--r-sm);
+      background: transparent; color: var(--muted);
+      font: inherit; font-size: var(--fs-sm); line-height: 1.2;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center;
+      cursor: pointer;
+    }
+    .xp-tier-option:hover { color: var(--text); }
+    .xp-tier-option[aria-checked="true"] { background: color-mix(in srgb, var(--brand) 26%, var(--surface-1)); border-color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand); color: var(--text); font-weight: 700; }
+    .xp-tier-option:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+    .avatar-menu-xp-caption { margin: var(--sp-2) var(--sp-0) var(--sp-0); color: var(--muted); font-size: var(--fs-xs); line-height: 1.3; white-space: normal; }
     .avatar-menu-signout { color: var(--red); }
     #fleet-breaker-wrap { display: inline-flex; flex: 0 0 auto; align-items: center; gap: var(--nav-chip-gap, 8px); }
     .oc-topbar-center .nav-chip { flex-shrink: 0; white-space: nowrap; }
@@ -1454,7 +1511,9 @@
     .ham-row + .ham-row { border-top: var(--line-width) solid var(--line-subtle); }
     .ham-row:hover { background: color-mix(in srgb, var(--text) 4%, transparent); border-radius: var(--r-sm); }
     .ham-row-head { position: relative; display: flex; align-items: flex-start; gap: var(--sp-3); font-size: var(--fs-sm); min-width: 0; line-height: 1.3; }
-    .ham-head-cols { flex: 1 1 auto; min-width: 0; min-height: 1.3em; align-items: flex-start; }
+    .ham-strip-row.ham-head-cols { flex: 1 1 auto; min-width: 0; min-height: 1.3em; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: var(--sp-3); row-gap: var(--sp-1); }
+    .ham-head-cols > .ham-strip { grid-column: 1; grid-row: 1; }
+    .ham-head-cols > .ham-since { grid-column: 2; grid-row: 1; }
     .ham-head-cols .ham-strip { height: auto; }
     .ham-head-cols .ham-seg { background: transparent; clip-path: none; align-items: flex-start; justify-content: flex-start; padding: 0 var(--sp-2) 0 var(--sp-4); white-space: normal; }
     .ham-head-cols .ham-seg.ham-head-lead { grid-column: 1 / var(--ham-pr-start); grid-row: 1; padding: 0 var(--sp-6) 0 0; flex-wrap: wrap; column-gap: var(--sp-2); row-gap: var(--sp-1); }
@@ -1477,8 +1536,11 @@
     .ham-head-main > .ham-badge { flex: 0 1 auto; }
     .ham-head-cols .ham-seg.ham-head-lead > .ham-head-main { min-width: min(100%, 20em); }
     .ham-head-cols .ham-seg.ham-head-lead > .ham-badge { flex: 0 0 auto; white-space: nowrap; overflow-wrap: normal; }
-    .ham-head-main > .ham-title { flex: 1 1 0; min-width: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
-    .ham-head-pr .ham-pr-title { flex: 1 1 0; min-width: min(100%, 8em); white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+    .ham-row-title { grid-column: 1 / -1; grid-row: 2; display: block; min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; line-height: 1.3; }
+    .ham-row-title > .ham-title { display: inline; flex: none; min-width: 0; max-width: none; white-space: nowrap; overflow: visible; text-overflow: clip; overflow-wrap: normal; word-break: normal; }
+    .ham-row-title > .ham-title-tag { margin-right: var(--sp-2); }
+    .ham-head-main > .ham-title { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; }
+    .ham-head-pr .ham-pr-title { flex: 1 1 0; min-width: min(100%, 8em); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; }
     .ham-head-pr .ham-pr-ref, .ham-head-pr .ham-pr-line { flex-wrap: wrap; overflow: visible; }
     .ham-pr-ref { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; max-width: 100%; overflow: hidden; color: var(--muted); text-decoration: none; font-size: var(--fs-xs); }
     .ham-pr-ref:hover { color: var(--text); }
@@ -1497,7 +1559,7 @@
     .ham-repo { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--text-faint); }
     .ham-ref { flex: 0 0 auto; color: var(--muted); text-decoration: none; white-space: nowrap; }
     .ham-ref:hover { text-decoration: underline; color: var(--text); }
-    .ham-title { flex: 0 1 auto; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .ham-title { flex: 0 1 auto; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; overflow-wrap: normal; word-break: normal; }
     .ham-no-issue .ham-kind-ico { opacity: 0.55; }
     .ham-no-issue-t { color: var(--text-faint); font-style: italic; }
     .ham-issue-closed .ham-kind-ico { opacity: 0.55; }
@@ -2048,9 +2110,10 @@
       .ham-active-ico { display: block; }
       .ham-row .ham-actor-ico { display: none; }
       .ham-current-stage { display: block; }
-      .ham-head-cols { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2) var(--sp-3); }
+      .ham-strip-row.ham-head-cols { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2) var(--sp-3); }
       .ham-head-cols > .ham-strip { display: contents; }
       .ham-head-cols .ham-strip > .ham-seg { grid-column: 1 / -1; grid-row: auto; padding: 0; }
+      .ham-head-cols > .ham-row-title { grid-column: 1 / -1; grid-row: auto; }
       .ham-head-cols .ham-head-lead:empty { display: none; }
       .ham-head-cols > .ham-since { display: none; }
       .ham-head-cols .ham-badges > .ham-badge-mod.ham-mod-ask > .ham-mod-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -2096,7 +2159,8 @@
     @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
       #activity-monitor-section .ham-row { padding-block: var(--sp-3); }
       #activity-monitor-section .ham-row > .ham-row-head.ham-row-head, #activity-monitor-section .ham-sub > .ham-row-head.ham-row-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--sp-2); row-gap: var(--sp-1); min-height: 0; line-height: var(--lh-control); }
-      .ham-head-cols, .ham-head-cols > .ham-strip, .ham-head-cols .ham-seg.ham-head-lead, .ham-head-cols .ham-seg.ham-head-pr, .ham-head-cols .ham-pr-line { display: contents; }
+      .ham-strip-row.ham-head-cols, .ham-head-cols > .ham-strip, .ham-head-cols .ham-seg.ham-head-lead, .ham-head-cols .ham-seg.ham-head-pr, .ham-head-cols .ham-pr-line { display: contents; }
+      #activity-monitor-section .ham-row-head .ham-row-title { flex: 1 0 100%; }
       #activity-monitor-section .ham-row-head .ham-head-main, #activity-monitor-section .ham-row-head .ham-pr-ref { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; flex: 1 1 auto; min-width: 0; max-width: 100%; gap: 0; }
       #activity-monitor-section .ham-row-head .ham-head-main:has(> .ham-no-issue-t) { flex: 0 0 auto; }
       #activity-monitor-section .ham-row-head .ham-pr-ref { flex-basis: 10em; font-size: inherit; }
@@ -3184,7 +3248,9 @@
     .repo-legend-band-name { margin-right:var(--sp-2); }
     .repo-legend .repo-pr-band-title { margin:var(--sp-0) var(--sp-2) var(--sp-0) var(--sp-0); }
     .repo-legend .repo-issue-pill, .repo-legend .repo-pr-pill, .repo-legend .repo-issue-plan { display:inline-flex; align-items:center; gap:var(--sp-1); max-width:none; }
+    .repo-legend-v2 { container: repo-legend / inline-size; }
     .repo-legend-v2 .repo-legend-body { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:var(--sp-3) var(--sp-6); }
+    @container repo-legend (max-width: 56rem) { .repo-legend-v2 .repo-legend-body { grid-template-columns:minmax(0, 1fr); } }
     .repo-legend-colors { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:var(--sp-4); color:var(--muted); font-size:var(--fs-xs); padding-bottom:var(--sp-2); border-bottom:1px solid var(--border); }
     .repo-legend-color { display:inline-flex; align-items:center; gap:var(--sp-2); }
     .repo-legend-swatch { width:10px; height:10px; border-radius:var(--r-pill); background:color-mix(in srgb, var(--legend-c) 35%, transparent); border:1px solid var(--legend-c); }
@@ -3212,7 +3278,6 @@
     .repo-filtered-chip[hidden] { display:none; }
     .repo-filtered-chip button { border:0; background:transparent; color:inherit; font:inherit; line-height:1; padding:0 var(--sp-1); cursor:pointer; }
     .repos-toolbar { display:flex; align-items:center; gap:var(--sp-3); flex-wrap:wrap; margin:var(--sp-0) var(--sp-0) var(--sp-4); }
-    @media (max-width:640px) { .repo-legend-v2 .repo-legend-body { grid-template-columns:1fr; } }
     .repo-issue-band, .repo-pr-band { min-width:0; margin-bottom:var(--sp-2); }
     .repo-issue-band-title, .repo-pr-band-title { color:var(--muted); font-size:var(--fs-2xs); font-weight:800; letter-spacing:0.08em; text-transform:uppercase; margin:var(--sp-2) var(--sp-0) var(--sp-1); }
     .repo-issue-band-items, .repo-pr-band-items { display:flex; flex-direction:column; min-width:0; gap:var(--sp-2); }
@@ -4123,6 +4188,8 @@
     .toast.sticky { cursor: pointer; padding-right: 30px; position: relative; }
     .toast-close { position: absolute; top: 4px; right: 8px; font-size: 0.9rem; line-height: 1; color: var(--muted); background: none; border: none; padding: var(--sp-1) var(--sp-2); cursor: pointer; }
     .toast-close:hover { color: var(--text); }
+    .toast.closable { padding-right: 44px; }
+    .toast.closable .toast-close { position: absolute; top: 0; right: 0; min-width: var(--tap-target-touch, 44px); min-height: var(--tap-target-touch, 44px); width: var(--tap-target-touch, 44px); height: var(--tap-target-touch, 44px); padding: 0; display: inline-flex; align-items: center; justify-content: center; }
     .toast-action { margin-left: 10px; vertical-align: middle; }
     .ham-result-toast { display: grid; gap: var(--sp-2); }
     .ham-result-head { font-weight: var(--fw-medium); }
@@ -6264,6 +6331,7 @@
     .agent-collapsed-tile:hover, .agent-collapsed-tile:focus-visible, .repo-collapsed-tile:hover, .repo-collapsed-tile:focus-visible { border-color: var(--border); background: var(--surface-2); outline: none; }
     .agent-collapsed-tile.disabled, .repo-collapsed-tile.paused, .repo-collapsed-tile.idle { opacity: 0.58; }
     .agent-collapsed-tile.stopped, .repo-collapsed-tile.error { border-color: color-mix(in srgb, var(--red) 35%, var(--line-subtle)); }
+    .agent-collapsed-tile.starting { border-color: color-mix(in srgb, var(--status-info) 45%, var(--line-subtle)); }
     .agent-collapsed-tile.needs-login, .agent-collapsed-tile.out-of-quota { border-color: color-mix(in srgb, var(--red) 55%, var(--line-subtle)); }
     .agent-collapsed-tile.active, .repo-collapsed-tile.healthy { border-color: color-mix(in srgb, var(--green) 70%, var(--line-subtle)); }
     .repo-collapsed-tile.blocked { border-color: color-mix(in srgb, var(--yellow) 65%, var(--line-subtle)); }
@@ -6280,9 +6348,54 @@
     .agent-up-next { justify-self: end; align-self: center; color: var(--accent); font-size: var(--fs-2xs); font-weight: 900; letter-spacing: 0.04em; text-transform: uppercase; }
     .agent-up-next.running-now { color: var(--green); }
     .agent-tile-next { color: var(--muted); grid-column: 1 / -1; }
+    .dash-card-header { min-width: 0; }
+    .dash-card-header .dash-card-title { flex: 0 1 auto; min-width: 4rem; max-width: 100%; white-space: nowrap; }
+    .dash-card-header .dash-card-title-text { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+    .dash-card-header .dash-card-subtitle { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dash-card-badges, .dash-card-actions { flex: 0 1 auto; min-width: 0; }
+    .dash-card-summary { flex: 1 1 auto; min-width: 0; max-width: 100%; overflow: hidden; justify-content: flex-end; }
+    .dash-card-summary > * { min-width: 0; max-width: 100%; }
+    .dash-card-summary .mini-summary-strip,
+    .dash-card-summary .audit-collapsed-summary {
+      width: auto; max-width: 100%; min-width: 0; flex: 1 1 auto;
+    }
+    .dash-card-summary .agents-collapsed-tiles,
+    .dash-card-summary .repos-collapsed-tiles {
+      width: auto; max-width: 100%; min-width: 0; flex: 1 1 auto;
+      height: auto; padding-block: var(--sp-1); align-items: stretch;
+      overflow-x: auto; overflow-y: hidden; scrollbar-width: thin;
+    }
+    #agents-section {
+      --control-panel-tile-min-w: 9.375rem;
+      --control-panel-tile-w: 11rem;
+      --control-panel-tile-max-w: 12.5rem;
+      --control-panel-tile-h: 2.125rem;
+    }
+    .agent-collapsed-tile, .repo-collapsed-tile {
+      grid-template-rows: auto auto;
+      align-content: center;
+      row-gap: var(--sp-1);
+      min-height: var(--control-panel-tile-h, 2.125rem);
+    }
+    .agent-collapsed-tile {
+      flex-basis: var(--control-panel-tile-w, 11rem);
+      min-width: var(--control-panel-tile-min-w, 9.375rem);
+      max-width: var(--control-panel-tile-max-w, 12.5rem);
+    }
+    .agent-collapsed-tile .agent-tile-name,
+    .agent-collapsed-tile .agent-tile-next,
+    .agent-collapsed-tile .agent-tile-countdown,
+    .agent-collapsed-tile .agent-tile-state,
+    .repo-collapsed-tile .agent-tile-name,
+    .repo-collapsed-tile .agent-tile-next,
+    .repo-collapsed-tile .repo-collapsed-owner,
+    .repo-collapsed-tile .repo-collapsed-icons {
+      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
     .agent-tile-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 1px color-mix(in srgb, var(--green) 40%, transparent); }
     .agent-collapsed-tile.active .agent-tile-dot { animation: green-pulse 2.4s ease-in-out infinite; }
     .agent-collapsed-tile.stopped .agent-tile-dot, .agent-collapsed-tile.needs-login .agent-tile-dot, .agent-collapsed-tile.out-of-quota .agent-tile-dot, .repo-collapsed-tile.error .agent-tile-dot { background: var(--red); box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 40%, transparent); }
+    .agent-collapsed-tile.starting .agent-tile-dot { background: var(--status-info); box-shadow: 0 0 0 1px color-mix(in srgb, var(--status-info) 40%, transparent); animation: oc-pulse 1.5s ease-in-out infinite; }
     .repo-collapsed-tile.blocked .agent-tile-dot { background: var(--yellow); box-shadow: 0 0 0 1px color-mix(in srgb, var(--yellow) 40%, transparent); }
     .agent-collapsed-tile.disabled .agent-tile-dot, .repo-collapsed-tile.paused .agent-tile-dot, .repo-collapsed-tile.idle .agent-tile-dot { background: var(--muted); box-shadow: none; }
     .agent-navbar-upnext {
@@ -6302,6 +6415,7 @@
     .agent-navbar-tile.exiting { opacity: 0; transform: translateY(var(--sp-3)); pointer-events: none; }
     .agent-navbar-tile.active { border-color: color-mix(in srgb, var(--green) 70%, var(--line-subtle)); }
     .agent-navbar-tile.stopped, .agent-navbar-tile.needs-login, .agent-navbar-tile.out-of-quota { border-color: color-mix(in srgb, var(--red) 45%, var(--line-subtle)); }
+    .agent-navbar-tile.starting { border-color: color-mix(in srgb, var(--status-info) 45%, var(--line-subtle)); }
     .agent-navbar-tile .agent-tile-dot { grid-column: 2; grid-row: 1; justify-self: end; }
     .agent-navbar-tile .agent-tile-name { grid-column: 1; grid-row: 1; min-width: max-content; overflow: visible; text-overflow: clip; }
     .agent-navbar-tile .agent-tile-next { grid-column: 1; grid-row: 2; color: var(--muted); }
@@ -6309,6 +6423,7 @@
     .agent-navbar-tile .agent-up-next.running-now { color: var(--green); }
     .agent-navbar-tile.active .agent-tile-dot { animation: green-pulse 2.4s ease-in-out infinite; }
     .agent-navbar-tile.stopped .agent-tile-dot, .agent-navbar-tile.needs-login .agent-tile-dot, .agent-navbar-tile.out-of-quota .agent-tile-dot { background: var(--red); box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 40%, transparent); }
+    .agent-navbar-tile.starting .agent-tile-dot { background: var(--status-info); box-shadow: 0 0 0 1px color-mix(in srgb, var(--status-info) 40%, transparent); animation: oc-pulse 1.5s ease-in-out infinite; }
     .agent-navbar-upnext[data-agent-more]::after { display: none; align-items: center; justify-content: center; min-height: calc(var(--nav-chip-h) + var(--sp-4)); box-sizing: border-box; padding: var(--sp-2) var(--nav-chip-px); border: 1px solid var(--line-subtle); border-radius: var(--r); background: color-mix(in srgb, var(--surface-2) 64%, transparent); color: var(--text); font-size: var(--fs-xs); font-weight: 800; white-space: nowrap; }
     @container navbar-center (width > 340px) {
       .agent-navbar-upnext[data-agent-more]::after { content: attr(data-agent-more); display: inline-flex; flex: 0 0 auto; }
@@ -6746,7 +6861,8 @@
       .oc-waiting-on-you::after {
         content: attr(data-count);
       }
-      .oc-topbar .layout-toggle.nav-chip {
+      .oc-topbar .layout-toggle.nav-chip,
+      #oc-theme-menu-wrap {
         display: none;
       }
       .dash-card,
@@ -8191,9 +8307,6 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
     .run-live-dot.active { animation: run-live-pulse 1.6s ease-out infinite; }
     .run-live-last.warn { color: var(--amber); }
     .run-live-last.stall { color: var(--red); }
-    .background-activity { display: inline-flex; align-items: center; gap: var(--sp-2); padding: 3px 8px; border: 1px solid var(--border); border-radius: var(--r-pill); color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
-    .background-activity.active { color: var(--green); border-color: color-mix(in srgb, var(--green) 45%, transparent); background: color-mix(in srgb, var(--green) 10%, transparent); }
-    @media (max-width: 768px) { .background-activity { font-size: var(--fs-sm); } }
     @keyframes run-live-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 45%, transparent); } 70% { box-shadow: 0 0 0 7px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
     @media (prefers-reduced-motion: reduce) { .run-live-dot.active { animation: none; } }
     .run-detail-panel { grid-column: 1 / -1; margin-top: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r); background: var(--card-bg); padding: var(--sp-4); display: grid; gap: var(--sp-4); }
@@ -9419,6 +9532,19 @@ html[data-ff="phone"] .hive-row-menu {
     window.__hiveSkinBoot = null;
   }
 
+  // hiveSkinDropBootStyle removes ONLY the pre-paint sheet. The cached sheet
+  // is a first-paint stand-in, so once an authoritative sheet is on the
+  // document (the engine's link or the server-resolved style js/skins.js
+  // writes) the cached copy must go: left in place it keeps winning the
+  // cascade for selectors the new sheet does not repeat, e.g. a previous
+  // light-only skin's literal body background painting over a dark canvas.
+  // The data-skin-active/data-skin-id flags stay: the applied skin still
+  // owns them.
+  window.hiveSkinDropBootStyle = function () {
+    var old = document.getElementById(STYLE_ID);
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+  };
+
   try {
     var safe = false;
     try { safe = new URL(window.location.href).searchParams.get('skin') === 'off'; } catch (e) {}
@@ -10281,7 +10407,13 @@ html[data-ff="phone"] .hive-row-menu {
       link.rel = 'stylesheet';
       link.onerror = hiveSkinFallback;
       // First moment the computed body background reflects the new look.
-      link.onload = window.hiveSkinSyncThemeColor;
+      // The pre-paint sheet has served its purpose once this one parses:
+      // leaving it would let an earlier skin's rules (a literal body
+      // background, a body.light-mode token block) outrank the new look.
+      link.onload = function(){
+        window.hiveSkinSyncThemeColor();
+        if (typeof window.hiveSkinDropBootStyle === 'function') window.hiveSkinDropBootStyle();
+      };
       var head = document.head || document.getElementsByTagName('head')[0];
       if (!head) return false;
       head.appendChild(link);
@@ -10718,7 +10850,7 @@ html[data-ff="phone"] .hive-row-menu {
       <a class="oc-nav-item" data-section="calendar-section" data-action="ocNavigate" data-arg0="calendar-section"><span class="oc-nav-emoji">📅</span><span class="oc-nav-text">Calendar</span><span id="calendar-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0</span></a>
       <a class="oc-nav-item" data-section="meetings-section" data-action="ocNavigate" data-arg0="meetings-section"><span class="oc-nav-emoji">🎙</span><span class="oc-nav-text">Meetings</span></a>
       <a class="oc-nav-item" data-section="customers-section" data-action="ocNavigate" data-arg0="customers-section" hidden><span class="oc-nav-emoji">🪪</span><span class="oc-nav-text">Customers</span></a>
-      <a class="oc-nav-item" data-section="sessions-section" data-action="ocNavigate" data-arg0="sessions-section" hidden><span class="oc-nav-emoji">💡</span><span class="oc-nav-text">Inception (spek)</span></a>
+      <a class="oc-nav-item" data-section="sessions-section" data-action="ocNavigate" data-arg0="sessions-section" hidden><span class="oc-nav-emoji">💡</span><span class="oc-nav-text">Inception (spek)</span><span class="oc-nav-live" role="status" aria-label="A jam session is running" hidden><span class="run-live-dot active" aria-hidden="true"></span>live</span></a>
     </div>
     <div class="oc-nav-group" id="oc-agent-nav-group">
       <div class="oc-nav-label">Agents</div>
@@ -10862,7 +10994,6 @@ html[data-ff="phone"] .hive-row-menu {
       <span id="oc-project-name" class="oc-project-title"></span>
       <span class="nav-chip-group" aria-label="Hive status">
         <button type="button" id="acmm-badge" class="nav-chip nav-chip--level nav-chip--gold" data-action="openACMMDialog" aria-haspopup="dialog" aria-controls="acmm-overlay" title="Change the current ACMM autonomy level" aria-label="Change ACMM autonomy level"></button>
-        <span id="background-activity" class="background-activity" role="status" aria-live="polite" aria-label="No background Spek activity"><span class="run-live-dot" aria-hidden="true"></span><span id="background-activity-text">idle</span></span>
       </span>
     </div>
     <div class="oc-topbar-center">
@@ -10890,21 +11021,45 @@ html[data-ff="phone"] .hive-row-menu {
     </div>
     <div class="oc-topbar-right">
       <button type="button" class="nav-chip nav-chip--icon nav-chip--action feedback-bug-btn" id="feedback-bug-btn" data-action="openFeedbackModal" data-arg0="submit" title="Report a bug or request a feature" aria-label="Report a bug or request a feature"><span class="nav-chip__icon" aria-hidden="true">🐛</span><span class="feedback-pill" id="feedback-unread-pill" hidden>0</span></button>
-      <!-- Theme menu: the light/dark trigger keeps its one-click toggle; the
-           caret (or ArrowDown) opens this dropdown. It also carries the View
-           (experience), Coach and Skins entries that used to be standalone
-           nav chips, so the bar stays uncluttered. -->
+      <!-- Theme control: one segmented group, two independent buttons. The
+           glyph button (#oc-theme-btn) toggles light/dark on a single click
+           and never opens the menu; the adjacent chevron button
+           (#oc-theme-menu-btn, or ArrowDown) opens the dropdown. The menu
+           carries a single light/dark switch plus the View (experience),
+           Coach and Skins entries that used to be standalone nav chips, so
+           the bar stays uncluttered. -->
       <div id="oc-theme-menu-wrap">
-        <button type="button" class="nav-chip nav-chip--icon nav-chip--action layout-toggle" id="oc-theme-btn" data-ux-tier="beginner" data-action="toggleLayout" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-theme-menu" title="Switch to Dark Mode" aria-label="Switch to Dark Mode"><span class="theme-menu-glyph" aria-hidden="true">☾</span><span class="theme-menu-caret" aria-hidden="true">▾</span></button>
+        <button type="button" class="nav-chip nav-chip--icon nav-chip--action layout-toggle" id="oc-theme-btn" data-ux-tier="beginner" data-action="toggleLayout" title="Switch to Dark Mode" aria-label="Switch to Dark Mode"><span class="theme-menu-glyph" aria-hidden="true">☾</span></button>
+        <button type="button" class="nav-chip nav-chip--icon nav-chip--action theme-menu-open" id="oc-theme-menu-btn" data-ux-tier="beginner" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-theme-menu" title="Theme and view menu" aria-label="Theme and view menu"><span class="theme-menu-caret" aria-hidden="true">▾</span></button>
         <div id="oc-theme-menu" class="avatar-menu theme-menu" role="menu" aria-label="Theme and view" hidden>
           <div class="avatar-menu-label">Theme</div>
-          <button type="button" class="avatar-menu-item" role="menuitem" id="oc-theme-light" data-ux-tier="beginner" data-action="hiveChooseLayout" data-arg0="light">☀ Light</button>
-          <button type="button" class="avatar-menu-item" role="menuitem" id="oc-theme-dark" data-ux-tier="beginner" data-action="hiveChooseLayout" data-arg0="dark">☾ Dark</button>
+          <button type="button" class="avatar-menu-item theme-mode-toggle" role="menuitemcheckbox" id="oc-theme-mode" data-ux-tier="beginner" data-action="hiveToggleThemeMode" aria-checked="true" title="Toggle light and dark mode">
+            <span id="oc-theme-mode-label">Light mode</span>
+            <span class="theme-mode-switch" aria-hidden="true"><span class="theme-mode-switch__knob"></span></span>
+          </button>
           <div class="avatar-menu-divider"></div>
           <div class="avatar-menu-label">View and look</div>
-          <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="oc-xp-tier" data-action="cycleExperienceTier" hidden title="Experience layer for this hive. Layers change what you see, never what you may do."><span class="nav-chip__label">View: Beginner</span></button>
+          <!-- View (experience) tier: all three levels stay visible at once
+               so the control reads as a choice rather than a current value.
+               The container keeps the #oc-xp-tier id (hidden until a status
+               frame resolves a layer, and hidden by the getting-started gate)
+               so the existing hide rules keep working. Each option is a
+               role="radio" button in a three-cell segmented grid; a cell never
+               grows past its third of the menu width, so a long label (the
+               "Full console" advanced name at ACMM L6) ellipsizes inside its
+               own cell instead of inking over its neighbour. The titles repeat
+               the full label for the ellipsized cases. experience.js renders
+               the selected state and the "Full console" advanced label. -->
+          <div class="avatar-menu-xp" id="oc-xp-tier" hidden>
+            <div class="xp-tier-segmented" role="radiogroup" aria-label="View level" aria-describedby="oc-xp-tier-caption" title="Experience layer for this hive. Layers change what you see, never what you may do.">
+              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="beginner" data-action="setExperienceTier" data-arg0="beginner" title="Beginner">Beginner</button>
+              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="intermediate" data-action="setExperienceTier" data-arg0="intermediate" title="Intermediate">Intermediate</button>
+              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="advanced" data-action="setExperienceTier" data-arg0="advanced" title="Advanced">Advanced</button>
+            </div>
+            <p class="avatar-menu-xp-caption" id="oc-xp-tier-caption">View level changes what you see, never what you may do.</p>
+          </div>
           <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="skin-coach-btn" data-action="openSkinCoach" title="Skin Coach: answer four questions and get a proposed look and layer. Nothing applies until you confirm."><span class="nav-chip__icon" aria-hidden="true">✨</span> Coach</button>
-          <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="oc-skin-btn" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Skins"><span class="nav-chip__icon" aria-hidden="true">🎨</span> Skins</button>
+          <button type="button" data-ux-tier="beginner" class="avatar-menu-item avatar-menu-item--submenu" role="menuitem" id="oc-skin-btn" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Skins"><span class="nav-chip__icon" aria-hidden="true">🎨</span><span class="avatar-menu-item__text" id="oc-skin-btn-label">Skins</span><span class="avatar-menu-item__caret" aria-hidden="true">▾</span></button>
         </div>
       </div>
       <button type="button" class="nav-chip nav-chip--action" id="oc-settings-btn" data-action="openConfigDialog" data-arg0="governor" title="Settings — governor, agents, thresholds, and all hive settings" aria-label="Settings"><span class="nav-chip__icon" aria-hidden="true">⚙</span><span class="nav-chip__label">Settings</span><span class="settings-skills-warn" id="oc-settings-skills-warn" hidden></span></button>
@@ -10974,6 +11129,10 @@ html[data-ff="phone"] .hive-row-menu {
             <div class="avatar-menu-label">Activity</div>
             <a class="avatar-menu-item" role="menuitem" id="oc-matrix-tab" href="?kiosk=1&amp;view=reader" target="_blank" rel="noopener" title="Code activity — published pushed changes as readable paragraphs (opens in a new tab)" aria-label="Code activity" hidden><span class="nav-chip__label">Code activity</span></a>
             <button type="button" data-ux-tier="beginner" class="avatar-menu-item gh-budget-chip" id="oc-gh-budget" role="menuitem" data-action="openGhBudgetDiagnostics" data-status="neutral" aria-label="GitHub API budget" hidden><span class="nav-chip__icon" aria-hidden="true">⏳</span><span class="gh-budget-label"></span></button>
+            <!-- Open security advisories (#24076): counts only, each linked to
+                 the repo's GitHub advisories page; filled by
+                 renderSecurityAdvisories() from /api/security-advisories. -->
+            <div id="oc-security-advisories" class="security-advisories" hidden></div>
           </div>
           <div class="avatar-menu-divider"></div>
           <div id="oc-gh-menu-export-label" class="avatar-menu-label" hidden>Export</div>
@@ -11876,6 +12035,61 @@ html[data-ff="phone"] .hive-row-menu {
         detail: 'Your session has expired or you are not signed in to this hive. Sign in again and retry — the request was NOT applied.',
         sign_in: '/'
       });
+
+      /* ---- One session-expired event, not one error per fetch ----
+         The 401 synthesis above made the expired session READABLE, but each
+         of the dozens of fetches a dashboard load makes still surfaced its
+         own failure: the shell rendered, every panel stayed data-dead, and
+         nothing on the page said why. The first opaqueredirect now latches
+         `_sessionExpired` and emits ONE 'hive:session-expired' event on
+         window; js/session-expired.js listens for it, stops the polling
+         intervals and shows the single sign-in affordance.
+
+         Once the latch is set, further guarded /api calls are answered with
+         the same synthetic 401 WITHOUT touching the network, so the pollers
+         (registered intervals, chat's timeout chain, raw setIntervals) stop
+         generating failures the moment the expired session is known. The
+         login machinery is exempt: the device flow is how a self-hosted hive
+         signs back in, and /status is how the session funnel classifies the
+         failure, so a sign-in started from the expired state can complete. */
+      let _sessionExpired = false;
+      const SESSION_EXPIRED_EVENT = 'hive:session-expired';
+      const SESSION_RECOVERY_PATH_PREFIX = '/api/gh-user-auth/';
+      /* /api/terminal/assertion/renew is an auth PROBE, not a liveness signal
+         for the page. A visitor who is signed in only through hub SSO has no
+         spoke-local hive_session, so the spoke answers renewal 401 BY DESIGN
+         (see terminal_assertion_renew.go); on a hive whose /api Ingress still
+         carries auth-signin (provisioned before hive-api-xhr) nginx turns that
+         401 into the hub login 302, which under redirect:'manual' is observable
+         as an opaqueredirect. Latching the page-wide expiry on THAT made a
+         signed-in owner look signed out: the renewal was reported as a session
+         expiry and every later guarded call — including the handoff POST that
+         actually opens the terminal — was answered locally as a synthetic 401.
+         Hand the redirect to the caller as a readable 401 WITHOUT latching;
+         the handoff, which authenticates with hub identity rather than a
+         spoke session, is the real authority on whether the session works. */
+      const SESSION_EXPIRED_PROBE_PATHS = ['/api/terminal/assertion/renew'];
+      function _sessionExpiredResponse() {
+        return new Response(SESSION_EXPIRED_BODY, {
+          status: 401,
+          statusText: 'Unauthorized',
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      function _markSessionExpired() {
+        if (_sessionExpired) return;
+        _sessionExpired = true;
+        try { window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT)); } catch (e) {}
+      }
+      function _isSessionRecoveryRequest(url) {
+        let href = '';
+        if (typeof url === 'string') href = url;
+        else if (url && typeof url.href === 'string') href = url.href;
+        else if (url && typeof url.url === 'string') href = url.url;
+        let u;
+        try { u = new URL(href, window.location.href); } catch (e) { return false; }
+        return u.pathname.indexOf(SESSION_RECOVERY_PATH_PREFIX) === 0;
+      }
       function _isGuardedApiRequest(url) {
         let href = '';
         if (typeof url === 'string') href = url;
@@ -11890,15 +12104,30 @@ html[data-ff="phone"] .hive-row-menu {
         if (u.pathname !== '/api' && u.pathname.indexOf('/api/') !== 0) return false;
         return SESSION_REDIRECT_EXEMPT_PATHS.indexOf(u.pathname) === -1;
       }
+      function _isSessionProbeRequest(url) {
+        let href = '';
+        if (typeof url === 'string') href = url;
+        else if (url && typeof url.href === 'string') href = url.href;
+        else if (url && typeof url.url === 'string') href = url.url;
+        else return false;
+        let u;
+        try { u = new URL(href, window.location.href); } catch (e) { return false; }
+        return SESSION_EXPIRED_PROBE_PATHS.indexOf(u.pathname) !== -1;
+      }
       async function _fetchWithSessionGuard(url, opts) {
         if (!_isGuardedApiRequest(url)) return _origFetch(url, opts);
+        // Known-expired session: answer locally instead of re-asking the
+        // gate. Recovery requests (login machinery) stay on the network.
+        if (_sessionExpired && !_isSessionRecoveryRequest(url)) return _sessionExpiredResponse();
         const res = await _origFetch(url, Object.assign({}, opts || {}, { redirect: 'manual' }));
         if (res.type !== 'opaqueredirect') return res;
-        return new Response(SESSION_EXPIRED_BODY, {
-          status: 401,
-          statusText: 'Unauthorized',
-          headers: { 'Content-Type': 'application/json' }
-        });
+        // A probe's redirect is only that path's own "not signed in here"
+        // answer. Surface it as a 401 the caller already handles, but do not
+        // latch the whole page to expired: a probe failing says nothing about
+        // the handoff that follows it.
+        if (_isSessionProbeRequest(url)) return _sessionExpiredResponse();
+        _markSessionExpired();
+        return _sessionExpiredResponse();
       }
 
       function _attachAuthHeader(opts) {
@@ -11953,7 +12182,13 @@ html[data-ff="phone"] .hive-row-menu {
         // there a 401/403 is a real session/authorization denial), and the
         // retry carries the entered token. A stored-but-stale token is dropped
         // and re-prompted exactly as before.
-        if ((isMutation || isGuarded) && !opts.__hiveAuthRetried &&
+        //
+        // A latched session expiry is NEITHER of those: the gate turned the
+        // request into the synthetic session_expired 401, and no dashboard
+        // token can fix that. Taking this branch anyway would drop a stored
+        // token that is still perfectly valid and prompt for a new one, so
+        // skip it while _sessionExpired is set.
+        if ((isMutation || isGuarded) && !_sessionExpired && !opts.__hiveAuthRetried &&
             (res.status === 401 || res.status === 403)) {
           if (_authToken) {
             try { localStorage.removeItem('hive-token'); } catch {}
@@ -12017,6 +12252,114 @@ html[data-ff="phone"] .hive-row-menu {
     })();
 
 
+    // The dashboard's single session-expired state.
+    //
+    // core.js already turns the auth gate's 302 into a readable synthetic 401
+    // per call (#7433), but with an expired session every one of the dozens
+    // of fetches a dashboard load makes still failed on its own: the shell
+    // rendered, every panel stayed data-dead, and nothing visible said why.
+    // core.js now latches the FIRST opaqueredirect, emits one
+    // 'hive:session-expired' event and answers further guarded /api calls
+    // locally. This module is that event's single listener:
+    //
+    //   - it stops the dashboard's polling interval registry, so pollers that
+    //     go through dashboardSetInterval stop ticking at all (the ones that
+    //     manage their own timers are gated at the fetch layer instead);
+    //   - it shows ONE persistent sign-in affordance, in the toast container
+    //     so it looks like every other dashboard notice.
+    //
+    // Sign-in is a full-page navigation to the current URL, never an XHR:
+    // fetch cannot follow the gate's cross-origin 302 to the login host, a
+    // navigation can, and both recovery paths carry the current page as the
+    // return target - the hosted gate as its redirect parameter, the spoke's
+    // own sign-in page as its post-login return path (data-next, #21120).
+    // The hop is recorded here and counted server-side (sso_hop / maxSSOHops in
+    // api_auth.go), so a failed hop cannot loop; the client never blocks a
+    // deliberate click.
+    (function () {
+      const SESSION_EXPIRED_EVENT = 'hive:session-expired';
+      const BANNER_ID = 'hive-session-expired-banner';
+      const SIGN_IN_BUTTON_ID = 'hive-session-expired-sign-in';
+      const HOP_ATTEMPT_STORAGE_KEY = 'hive.session.hop.at';
+      const SESSION_EXPIRED_MESSAGE = 'Your session expired - sign in again';
+
+      // stopDashboardPollers clears the shared interval registry
+      // (window.__dashboardIntervals, js/history-sparklines.js): every
+      // dashboardSetInterval poller stops ticking and is removed so a later
+      // re-registration after sign-in starts from a clean slate.
+      function stopDashboardPollers() {
+        const intervals = window.__dashboardIntervals;
+        if (!intervals) return 0;
+        const keys = Object.keys(intervals);
+        keys.forEach(function (key) {
+          const entry = intervals[key];
+          delete intervals[key];
+          if (entry && entry.timer) clearInterval(entry.timer);
+        });
+        return keys.length;
+      }
+
+      // hopAllowed records the last sign-in navigation. It is diagnostic only:
+      // an EXPLICIT click is never silently dropped. A user who sees the toast
+      // clicked "Sign in" and nothing happening is the bug this replaced; the
+      // server-side SSP hop counter (sso_hop / maxSSOHops) is the loop backstop,
+      // not a client timer that swallows the operator's click.
+      function recordHop() {
+        try { localStorage.setItem(HOP_ATTEMPT_STORAGE_KEY, String(Date.now())); } catch (e) {}
+      }
+
+      // Full navigation, not fetch: the browser follows the gate's 302 to the
+      // login host with the current page as the redirect target, or the spoke
+      // answers with its own sign-in page carrying the current path back. A
+      // signed-in owner who landed here from the terminal-prep probe (a false
+      // expiry) navigates back to the same page and the dashboard reloads
+      // normally; a genuinely expired session gets the hub login.
+      function signIn() {
+        recordHop();
+        const target = window.location.href;
+        if (typeof window.location.assign === 'function') window.location.assign(target);
+        else window.location.href = target;
+        return true;
+      }
+
+      // One banner for the whole page. It deliberately does NOT go through
+      // showToast: no dismissal path (the x button, a rewrite, the progress
+      // timer) may remove the page's only sign-in affordance while the
+      // session is expired.
+      function showSignInAffordance() {
+        if (document.getElementById(BANNER_ID)) return;
+        let container = document.getElementById('toast-container');
+        if (!container) container = document.body;
+        if (!container) return;
+        const el = document.createElement('div');
+        el.id = BANNER_ID;
+        el.className = 'toast error';
+        el.setAttribute('role', 'alert');
+        el.textContent = SESSION_EXPIRED_MESSAGE;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = SIGN_IN_BUTTON_ID;
+        btn.className = 'nav-chip nav-chip--action toast-action';
+        btn.textContent = 'Sign in';
+        btn.addEventListener('click', function (ev) { ev.stopPropagation(); signIn(); });
+        el.appendChild(btn);
+        container.appendChild(el);
+      }
+
+      function onSessionExpired() {
+        stopDashboardPollers();
+        showSignInAffordance();
+      }
+
+      window.addEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);
+      // Surface for tests and for other modules (the session funnel in
+      // js/tooltips-dialogs.js) to ask or re-run the state transition.
+      window.hiveSessionExpired = {
+        event: SESSION_EXPIRED_EVENT,
+        signIn: signIn,
+        refresh: onSessionExpired
+      };
+    })();
     // ── Shared ACMM evaluation state ─────────────────────────────────────
     // These mutable bindings are read by js/sections.js (collapsed advisory
     // summaries) as well as by js/acmm.js and js/plan-agent-controls.js. They
@@ -14445,9 +14788,12 @@ html[data-ff="phone"] .hive-row-menu {
         `last kick: ${agentCollapsedTimestampDetail(Number.isFinite(lastMs) ? lastMs : null, a && a.lastKick)}`,
       ].join('\n');
     }
-    function agentCollapsedStateLabel(disabled, isDown, auth) {
+    function agentCollapsedStateLabel(disabled, isDown, auth, isStarting) {
       if (disabled) return 'disabled';
       if (auth && auth.needsLogin) return auth.label;
+      // A launch in flight is not a stopped session (agent-cards.js renders the
+      // same "starting" window); the tile must not read "stopped" there.
+      if (isStarting) return 'starting';
       if (isDown) return 'stopped';
       if (auth && auth.quota) return auth.label;
       return '';
@@ -14502,16 +14848,24 @@ html[data-ff="phone"] .hive-row-menu {
       const key = (a && a.name) || name;
       const replica = agentTileReplicaInfo(a);
       const disabled = agentIsDisabled(a);
-      const isDown = a && a.state !== 'running';
-      const active = tileState.running === true || agentTileIsRunning(a);
+      // Same derivation as the agent card (agent-cards.js): a launch in flight
+      // (a.starting) is a "starting" tile, never a down-red one. The boot
+      // stagger sets it for every queued agent, so this is what keeps a
+      // normal restart from painting the fleet stopped.
+      const isOnDemand = a && a.onDemand === true;
+      const isPaused = a && a.paused === true && !isOnDemand;
+      const isOff = a && agentHeldByMode(a) && !isPaused && !isOnDemand;
+      const isStarting = !!(a && a.starting) && a.state !== 'running' && !isPaused && !isOff;
+      const isDown = a && a.state !== 'running' && !isStarting;
+      const active = !isStarting && (tileState.running === true || agentTileIsRunning(a));
       const auth = agentCollapsedAuthInfo(a || {}, isDown);
-      const power = disabled ? 'disabled' : (isDown ? 'stopped' : 'running');
+      const power = disabled ? 'disabled' : (isStarting ? 'starting' : (isDown ? 'stopped' : 'running'));
       const nextMs = Number.isFinite(tileState.nextMs) ? tileState.nextMs : agentCollapsedNextKickMs(a, nowMs);
       const countdown = tileState.countdown || (active ? agentTileRunningLabel(a, nowMs) : agentTileCadenceLabel(a, nowMs));
-      const state = agentCollapsedStateLabel(disabled, isDown, auth);
+      const state = agentCollapsedStateLabel(disabled, isDown, auth, isStarting);
       const sortKey = tileState.sortKey || agentCollapsedSortKey(a, 0, nowMs);
       const label = tileState.label || null;
-      const classes = ['agent-collapsed-tile', active ? 'active' : '', label === 'running' ? 'running-now' : '', disabled ? 'disabled' : '', isDown && !disabled ? 'stopped' : '', auth.needsLogin ? 'needs-login' : '', auth.quota ? 'out-of-quota' : '', label === 'next' ? 'up-next' : ''].filter(Boolean).join(' ');
+      const classes = ['agent-collapsed-tile', active ? 'active' : '', label === 'running' ? 'running-now' : '', disabled ? 'disabled' : '', isStarting && !disabled ? 'starting' : '', isDown && !disabled ? 'stopped' : '', auth.needsLogin ? 'needs-login' : '', auth.quota ? 'out-of-quota' : '', label === 'next' ? 'up-next' : ''].filter(Boolean).join(' ');
       const title = agentCollapsedTileTitle(a || {}, agentTileTitleName(name, replica), power, auth, nextMs);
       const labelHtml = agentTileLabelHtml(label);
       const stateHtml = state ? `<span class="agent-tile-state"> · ${esc(state)}</span>` : '<span class="agent-tile-state"></span>';
@@ -14570,13 +14924,19 @@ html[data-ff="phone"] .hive-row-menu {
       const name = (a && (a.displayName || a.name)) || 'agent';
       const key = (a && a.name) || name;
       const disabled = agentIsDisabled(a);
-      const isDown = a && a.state !== 'running';
-      const active = tileState.running === true || agentTileIsRunning(a);
+      // Starting is not stopped here either; the navbar tile follows the same
+      // rule as the card and the collapsed tile.
+      const isOnDemand = a && a.onDemand === true;
+      const isPaused = a && a.paused === true && !isOnDemand;
+      const isOff = a && agentHeldByMode(a) && !isPaused && !isOnDemand;
+      const isStarting = !!(a && a.starting) && a.state !== 'running' && !isPaused && !isOff;
+      const isDown = a && a.state !== 'running' && !isStarting;
+      const active = !isStarting && (tileState.running === true || agentTileIsRunning(a));
       const auth = agentCollapsedAuthInfo(a || {}, isDown);
       const nextMs = Number.isFinite(tileState.nextMs) ? tileState.nextMs : agentCollapsedNextKickMs(a, nowMs);
       const countdown = tileState.countdown || (active ? agentTileRunningLabel(a, nowMs) : agentTileCadenceLabel(a, nowMs));
       const label = tileState.label || null;
-      const classes = ['agent-navbar-tile', active ? 'active' : '', label === 'running' ? 'running-now' : '', isDown && !disabled ? 'stopped' : '', auth.needsLogin ? 'needs-login' : '', auth.quota ? 'out-of-quota' : '', label === 'next' ? 'up-next' : ''].filter(Boolean).join(' ');
+      const classes = ['agent-navbar-tile', active ? 'active' : '', label === 'running' ? 'running-now' : '', disabled ? 'disabled' : '', isStarting && !disabled ? 'starting' : '', isDown && !disabled ? 'stopped' : '', auth.needsLogin ? 'needs-login' : '', auth.quota ? 'out-of-quota' : '', label === 'next' ? 'up-next' : ''].filter(Boolean).join(' ');
       const replica = agentTileReplicaInfo(a);
       const title = `${agentTileTitleName(name, replica)}${auth.quota ? '\nprovider: out of quota' : ''}
 next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextKick))}`;
@@ -15244,9 +15604,55 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Spans and regions (RFC #22969 S-16/S-17) ride in the layout snapshot
     // beside order, collapse and hide, so a skin's arrangement and a
     // viewer's tweaks save, export and compare as one document.
-    function dashboardLayoutSpansRead(){var spans={};dashboardLayoutAllIds().forEach(function(id){var el=dashboardCardEl(id);if(!el)return;if(el.classList.contains('span-third'))spans[id]='third';else if(el.classList.contains('span-half'))spans[id]='half';else if(el.classList.contains('span-full'))spans[id]='full';});return spans;}
+    // The Control panel (agents-section) is a reserved full-width card: its
+    // collapsed header carries the per-agent tile strip, which overlaps the
+    // title in a half or third column. A skin cannot narrow it, and a snapshot
+    // saved by an older skin that asked for half still renders full. Keep in
+    // step with FullWidthSections in pkg/dashboard/skin/layout.go.
+    function dashboardReservedFullWidth(id){return id==='agents-section';}
+    function dashboardLayoutSpansRead(){var spans={};dashboardLayoutAllIds().forEach(function(id){var el=dashboardCardEl(id);if(!el)return;// A reserved section is not part of the skin's span document: it always
+      // renders full (dashboardApplySpansRegions), so reporting it here would
+      // make the default layout compare as "custom (unsaved)" after a reset.
+      if(dashboardReservedFullWidth(id))return;if(el.classList.contains('span-third'))spans[id]='third';else if(el.classList.contains('span-half'))spans[id]='half';else if(el.classList.contains('span-full'))spans[id]='full';});return spans;}
     function dashboardLayoutRegionsRead(){var regions={};var aside=dashboardLayoutAllIds().filter(function(id){var el=dashboardCardEl(id);return !!(el&&el.classList.contains('region-aside'));});if(aside.length)regions.aside=aside;return regions;}
-    function dashboardApplySpansRegions(state){var spans=(state&&state.spans)||{},regions=(state&&state.regions)||{},aside=regions.aside||[];dashboardLayoutAllIds().forEach(function(id){var el=dashboardCardEl(id);if(!el)return;el.classList.remove('span-full','span-half','span-third','region-aside');var sp=spans[id];if(sp==='half'||sp==='third'||sp==='full')el.classList.add('span-'+sp);if(aside.indexOf(id)>=0)el.classList.add('region-aside');});}
+    // A half or third span only makes sense when the sections after it fill the
+    // rest of its row; a lone half (or a pair of thirds) leaves an empty gap and
+    // renders full instead. Mirrors fillRowSpans in
+    // pkg/dashboard/skin/layout.go, and runs for saved snapshots too, so an old
+    // snapshot with a lone half is corrected on apply. Regions place sections in
+    // their own container, so aside members are left alone.
+    function dashboardRowFillSpans(order, spans, aside, hidden){
+      var cols={half:6,third:4,full:12},out={},i;
+      hidden=hidden||[];
+      for(i=0;i<order.length;i++)if(Object.prototype.hasOwnProperty.call(spans,order[i]))out[order[i]]=spans[order[i]];
+      function isAway(id){return aside.indexOf(id)>=0;}
+      function isHidden(id){return hidden.indexOf(id)>=0;}
+      function colOf(id){var s=out[id];if(!s)return 12;return cols[s]||0;}
+      function part(id){var s=out[id];return !!s&&(s==='half'||s==='third');}
+      for(i=0;i<order.length;){
+        if(isHidden(order[i])||isAway(order[i])||!part(order[i])){i++;continue;}
+        var total=colOf(order[i]),end=i+1;
+        while(end<order.length&&total<12){
+          if(isHidden(order[end])){end++;continue;}
+          if(isAway(order[end]))break;
+          if(!part(order[end]))break;
+          total+=colOf(order[end]);end++;
+        }
+        if(total!==12)for(var k=i;k<end;k++)if(!isHidden(order[k])&&!isAway(order[k]))out[order[k]]='full';
+        i=end;
+      }
+      return out;
+    }
+    function dashboardApplySpansRegions(state){
+      var spans=(state&&state.spans)||{},regions=(state&&state.regions)||{},aside=regions.aside||[],ids=dashboardLayoutAllIds();
+      var hidden=[],srcHidden=state&&state.hidden;
+      if(srcHidden&&typeof srcHidden==='object')for(var h=0;h<ids.length;h++)if(srcHidden[ids[h]])hidden.push(ids[h]);
+      var base={};
+      for(var b=0;b<ids.length;b++)if(Object.prototype.hasOwnProperty.call(spans,ids[b]))base[ids[b]]=spans[ids[b]];
+      for(var r=0;r<ids.length;r++)if(dashboardReservedFullWidth(ids[r]))base[ids[r]]='full';
+      var resolved=dashboardRowFillSpans(ids,base,aside,hidden);
+      ids.forEach(function(id){var el=dashboardCardEl(id);if(!el)return;el.classList.remove('span-full','span-half','span-third','region-aside');var sp=resolved[id];if(sp==='half'||sp==='third'||sp==='full')el.classList.add('span-'+sp);if(aside.indexOf(id)>=0)el.classList.add('region-aside');});
+    }
     function dashboardNormalizeSnapshot(value){var src=value&&typeof value==='object'?value:{};var layout=src.layout?src.layout:src;var collapsed={},hidden={},extras={},spans={},regions={},widgets={};if(src.collapsed&&typeof src.collapsed==='object'&&!Array.isArray(src.collapsed)){dashboardLayoutAllIds().forEach(function(id){if(src.collapsed[id])collapsed[id]=true;});}if(src.hidden&&typeof src.hidden==='object'&&!Array.isArray(src.hidden)){dashboardLayoutAllIds().forEach(function(id){if(src.hidden[id]&&dashboardCanHideSection(id))hidden[id]=true;});}if(src.extras&&typeof src.extras==='object'&&!Array.isArray(src.extras)){Object.keys(src.extras).forEach(function(k){if(k.indexOf('hive-repos-pill-filter:')===0||/^hive[-.]repo/.test(k)||k.indexOf('hive-agent-card-layout:')===0||k.indexOf(AGENT_COMPACT_LS_PREFIX)===0||k===ALL_AGENTS_COMPACT_KEY)extras[k]=String(src.extras[k]);});}if(src.spans&&typeof src.spans==='object'&&!Array.isArray(src.spans)){dashboardLayoutAllIds().forEach(function(id){var sp=src.spans[id];if(DASHBOARD_LAYOUT_SPANS.indexOf(sp)>=0)spans[id]=sp;});}if(src.regions&&typeof src.regions==='object'&&!Array.isArray(src.regions)){Object.keys(src.regions).forEach(function(r){if(DASHBOARD_LAYOUT_REGIONS.indexOf(r)<0)return;var ids=Array.isArray(src.regions[r])?src.regions[r].filter(function(id){return dashboardLayoutAllIds().indexOf(id)>=0;}):[];if(ids.length)regions[r]=ids;});}if(src.widgets&&typeof src.widgets==='object'&&!Array.isArray(src.widgets)){Object.keys(src.widgets).forEach(function(id){var p=src.widgets[id];if(p&&typeof p==='object'&&typeof p.chart==='string')widgets[id]={chart:p.chart};});}var navGroupOrder=typeof navGroupsNormalizeOrder==='function'?navGroupsNormalizeOrder(Array.isArray(src.navGroupOrder)?src.navGroupOrder:null):[];var navGroupCollapsed=typeof navGroupsNormalizeCollapsed==='function'?navGroupsNormalizeCollapsed(src.navGroupCollapsed&&typeof src.navGroupCollapsed==='object'?src.navGroupCollapsed:null):{};return {v:DASHBOARD_LAYOUT_SNAPSHOT_VERSION,layout:dashboardLayoutNormalize(layout),collapsed:collapsed,hidden:hidden,extras:extras,spans:spans,regions:regions,widgets:widgets,navGroupOrder:navGroupOrder,navGroupCollapsed:navGroupCollapsed};}
     function dashboardSnapshotEquals(a,b){a=dashboardNormalizeSnapshot(a);b=dashboardNormalizeSnapshot(b);if(!dashboardLayoutEquals(a.layout,b.layout))return false;var ac=Object.keys(a.collapsed).sort(),bc=Object.keys(b.collapsed).sort();if(JSON.stringify(ac)!==JSON.stringify(bc))return false;var ah=Object.keys(a.hidden).sort(),bh=Object.keys(b.hidden).sort();if(JSON.stringify(ah)!==JSON.stringify(bh))return false;var ae=Object.keys(a.extras).sort(),be=Object.keys(b.extras).sort();if(JSON.stringify(ae)!==JSON.stringify(be))return false;for(var i=0;i<ae.length;i++){if(a.extras[ae[i]]!==b.extras[ae[i]])return false;}if(JSON.stringify(a.spans)!==JSON.stringify(b.spans))return false;if(JSON.stringify(a.regions)!==JSON.stringify(b.regions))return false;if(JSON.stringify(a.widgets)!==JSON.stringify(b.widgets))return false;if(JSON.stringify(a.navGroupOrder)!==JSON.stringify(b.navGroupOrder))return false;if(JSON.stringify(Object.keys(a.navGroupCollapsed).sort())!==JSON.stringify(Object.keys(b.navGroupCollapsed).sort()))return false;return true;}
     function dashboardLayoutDefaultCollapsed(){var collapsed={};dashboardLayoutAllIds().forEach(function(id){if(dashboardDefaultCollapsed(id))collapsed[id]=true;});return collapsed;}
@@ -15506,6 +15912,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         btn.setAttribute('aria-label', ttl);
         btn.classList.toggle('active', mode !== 'dark');
       });
+      // Keep the menu's single light/dark switch in step with every entry
+      // point: the glyph button, the switch itself, an explicit choice, or a
+      // boot-time apply. State lives here so the two controls cannot drift.
+      hiveSyncThemeModeSwitch(mode);
       const sidebar = document.getElementById('oc-sidebar');
       if (sidebar) sidebar.style.display = 'flex';
       const h1 = document.querySelector('body > h1');
@@ -15523,26 +15933,40 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         hiveSkinCoachRecordDensityChange();
       }
     }
-    // ── Theme dropdown (light/dark + View, Coach, Skins) ──
-    // The trigger keeps its one-click theme toggle; the caret inside it (or
-    // ArrowDown on the trigger) opens this menu. The menu holds explicit
-    // Light/Dark choices plus the View (experience), Coach and Skins entries
-    // that used to be standalone nav chips.
+    // ── Theme dropdown (light/dark switch + View, Coach, Skins) ──
+    // The glyph button toggles light/dark on its own and never opens this menu;
+    // the adjacent chevron button (or ArrowDown on it) opens the menu. The menu
+    // holds a single light/dark switch plus the View (experience), Coach and
+    // Skins entries that used to be standalone nav chips.
     function hiveThemeMenuItems() {
       const menu = document.getElementById('oc-theme-menu');
       if (!menu) return [];
-      return Array.from(menu.querySelectorAll('[role="menuitem"]')).filter(el => !el.hidden);
+      // The light/dark row is a menuitemcheckbox so it can carry aria-checked;
+      // include it in roving focus alongside the plain menuitems.
+      return Array.from(menu.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')).filter(el => !el.hidden);
     }
+    // The chevron button owns the menu popup affordances; the glyph button is
+    // a plain action toggle and must not advertise a popup.
     function hiveSyncThemeMenuTrigger() {
       const menu = document.getElementById('oc-theme-menu');
-      const btn = document.getElementById('oc-theme-btn');
+      const btn = document.getElementById('oc-theme-menu-btn');
       if (menu && btn) btn.setAttribute('aria-expanded', menu.hidden ? 'false' : 'true');
+    }
+    // Reflect the current mode in the menu's single switch: checked means
+    // light mode is on, and the label names the mode now in effect.
+    function hiveSyncThemeModeSwitch(mode) {
+      const row = document.getElementById('oc-theme-mode');
+      const label = document.getElementById('oc-theme-mode-label');
+      const light = mode === 'light';
+      if (row) row.setAttribute('aria-checked', light ? 'true' : 'false');
+      if (label) label.textContent = light ? 'Light mode' : 'Dark mode';
     }
     function openThemeMenu(focusWhich) {
       const menu = document.getElementById('oc-theme-menu');
       if (!menu) return;
       menu.hidden = false;
       hiveSyncThemeMenuTrigger();
+      hiveSyncThemeModeSwitch(getLayout());
       const items = hiveThemeMenuItems();
       if (focusWhich && items.length) (focusWhich === 'last' ? items[items.length - 1] : items[0]).focus();
     }
@@ -15552,7 +15976,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       menu.hidden = true;
       hiveSyncThemeMenuTrigger();
       if (returnFocus) {
-        const btn = document.getElementById('oc-theme-btn');
+        const btn = document.getElementById('oc-theme-menu-btn');
         if (btn) btn.focus();
       }
     }
@@ -15563,25 +15987,33 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     // Explicit theme choice from the dropdown. Same persisted mode and side
     // effects as the one-click toggle, so the two entry points cannot drift.
-    function hiveChooseLayout(mode) {
+    // keepMenuOpen is set by the switch row so the user sees the state change
+    // without the menu vanishing under the pointer.
+    function hiveChooseLayout(mode, keepMenuOpen) {
       if (mode !== 'light' && mode !== 'dark') return;
       setLayout(mode);
       applyLayout(mode);
-      closeThemeMenu(false);
+      if (!keepMenuOpen) closeThemeMenu(false);
       if (!(window.hiveDisplayMode && window.hiveDisplayMode()) && typeof hiveSkinCoachRecordDensityChange === 'function') {
         hiveSkinCoachRecordDensityChange();
       }
     }
+    // The menu's single light/dark switch. It flips to the other mode through
+    // the same persisted path as an explicit choice, but keeps the menu open so
+    // the on/off state and label update in view.
+    function hiveToggleThemeMode() {
+      hiveChooseLayout(getLayout() === 'light' ? 'dark' : 'light', true);
+    }
     (function installThemeMenu() {
-      // Capture phase so the caret can open the menu without also firing the
-      // trigger's delegated toggleLayout action on the same click.
+      // Capture phase so the chevron can open the menu without also firing the
+      // glyph's delegated toggleLayout action on the same click.
       document.addEventListener('click', function(e) {
         const wrap = document.getElementById('oc-theme-menu-wrap');
         const menu = document.getElementById('oc-theme-menu');
         if (!wrap || !menu) return;
-        // The caret opens or closes the menu whether it is currently open or
-        // shut; it must never fall through to the trigger's theme toggle.
-        if (e.target.closest && e.target.closest('.theme-menu-caret')) {
+        // The chevron opens or closes the menu whether it is currently open or
+        // shut; it never falls through to a theme toggle.
+        if (e.target.closest && e.target.closest('#oc-theme-menu-btn')) {
           e.preventDefault();
           e.stopPropagation();
           toggleThemeMenu();
@@ -15589,15 +16021,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         }
         if (menu.hidden) return;
         if (!wrap.contains(e.target)) { closeThemeMenu(false); return; }
-        // A click on the rest of the trigger toggles the theme; close the menu
-        // so its state does not outlive the action.
+        // A click on the glyph button toggles the theme; close the menu so its
+        // state does not outlive the action.
         if (e.target.closest && e.target.closest('#oc-theme-btn')) { closeThemeMenu(false); return; }
-        // Choosing any menu item runs its action and closes the menu.
+        // Choosing a one-shot menu item runs its action and closes the menu.
+        // The light/dark switch (menuitemcheckbox) stays open on purpose.
         if (e.target.closest && e.target.closest('#oc-theme-menu [role="menuitem"]')) closeThemeMenu(false);
       }, true);
       document.addEventListener('keydown', function(e) {
         const menu = document.getElementById('oc-theme-menu');
-        const btn = document.getElementById('oc-theme-btn');
+        const btn = document.getElementById('oc-theme-menu-btn');
         if (!menu || !btn) return;
         if (e.target === btn && menu.hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
           e.preventDefault();
@@ -15720,6 +16153,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     sessionExpired: false
   };
 
+  // Sections the viewer asked for by clicking their sidebar entry, even though
+  // the current skin hides them (basic-view and the other only-view skins
+  // deliberately hide maintainer machinery). A click is an explicit request for
+  // that destination, so the section stays visible for the session and every
+  // later applySkinLayout keeps it visible. Nothing is persisted: a reload goes
+  // back to the skin's intended default. Without this, ocNavigate scrolled to a
+  // display:none card and the click looked like it did nothing.
+  var revealedSections = Object.create(null);
+
   function safeMode() {
     try { return new URL(window.location.href).searchParams.get('skin') === 'off'; } catch (e) { return false; }
   }
@@ -15833,11 +16275,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // even if a hand-edited document slipped past validation.
     var neverHide = { 'overview-section': true, 'dash-notices': true, 'system-alerts-banner': true, 'gh-auth-banner': true, 'gh-app-install-banner': true, 'writeback-banners': true, 'repos-needs-human': true, 'spoke-upgrade-btn': true, 'oc-navbar-upgrade': true, 'oc-help-menu': true };
     hide.forEach(function (id) {
-      if (byId[id] && !neverHide[id]) byId[id].classList.add('hive-skin-hidden');
+      if (byId[id] && !neverHide[id] && !revealedSections[id]) byId[id].classList.add('hive-skin-hidden');
     });
     if (only) {
       rest.forEach(function (s) {
-        if (!neverHide[s.id]) s.classList.add('hive-skin-hidden');
+        if (!neverHide[s.id] && !revealedSections[s.id]) s.classList.add('hive-skin-hidden');
       });
     }
     if (typeof toggleSection === 'function') {
@@ -15862,8 +16304,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       widgets: layout.widgets && typeof layout.widgets === 'object' ? layout.widgets : {}
     };
     collapse.forEach(function (id) { if (!neverHide[id]) snap.collapsed[id] = true; });
-    hide.forEach(function (id) { if (!neverHide[id]) snap.hidden[id] = true; });
-    if (only) rest.forEach(function (s) { if (!neverHide[s.id]) snap.hidden[s.id] = true; });
+    hide.forEach(function (id) { if (!neverHide[id] && !revealedSections[id]) snap.hidden[id] = true; });
+    if (only) rest.forEach(function (s) { if (!neverHide[s.id] && !revealedSections[s.id]) snap.hidden[s.id] = true; });
     if (typeof dashboardApplySpansRegions === 'function') dashboardApplySpansRegions(snap);
     if (typeof hiveSkinWidgetPrefs === 'function') hiveSkinWidgetPrefs(snap.widgets || {});
     if (typeof dashboardMarkAppliedLayout === 'function') {
@@ -15877,9 +16319,52 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     return effective.layouts[device] || effective.layouts.desktop || effective.layouts.base || null;
   }
 
+  // The Skins row in the theme menu shows what is applied without opening the
+  // picker. A selection id names a specific look; an empty id means the viewer
+  // follows the hive default. Names come from the same catalogue the picker
+  // lists; an id the list omits (a look that vanished) falls back to the id.
+  function skinRowLabel(payload) {
+    var selection = (payload && payload.selection) || {};
+    if (!selection.id) return 'Skins: follow';
+    var skins = (payload && payload.skins) || [];
+    for (var i = 0; i < skins.length; i++) {
+      if (skins[i] && skins[i].id === selection.id) return 'Skins — ' + (skins[i].name || skins[i].id);
+    }
+    return 'Skins — ' + selection.id;
+  }
+
+  function updateThemeSkinRow(payload) {
+    var label = document.getElementById('oc-skin-btn-label');
+    if (label) label.textContent = skinRowLabel(payload);
+  }
+
+  // skinSectionHidden reports whether the current skin is hiding a section
+  // right now (the class applySkinLayout sets for an only-view or hide list).
+  function skinSectionHidden(id) {
+    var el = document.getElementById(id);
+    return !!(el && el.classList && el.classList.contains('hive-skin-hidden'));
+  }
+
+  // revealSection honours an explicit click on a destination the skin hides.
+  // It records the id for the rest of the session so a later applySkinLayout
+  // (a skin refresh, a device change, the level-up repaint) does not hide the
+  // section again, and clears the class immediately. Returns true only when it
+  // actually un-hid something, so the caller can explain what happened.
+  function revealSection(id) {
+    var el = document.getElementById(id);
+    if (!el || !el.classList || !el.classList.contains('hive-skin-hidden')) return false;
+    revealedSections[id] = true;
+    el.classList.remove('hive-skin-hidden');
+    return true;
+  }
+
   // ── Applying a server payload ─────────────────────────────────────────
   function applyPayload(payload) {
     state.payload = payload || null;
+    // Keep the theme menu's Skins row naming the current look. It reads the
+    // same /api/skins payload as the picker: an empty selection id means the
+    // viewer follows the hive default (the server clears it on fallback).
+    updateThemeSkinRow(payload);
     state.loaded = true;
     state.error = '';
     state.sessionExpired = false;
@@ -15898,6 +16383,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     if (safeMode()) effective = {};
     state.device = (payload && payload.device) || deviceClass();
     document.documentElement.setAttribute('data-skin-device', state.device);
+    // The pre-paint sheet js/skin-boot.js wrote is a stand-in for this one.
+    // Drop it in the same synchronous step that applies the authoritative
+    // sheet: a stale copy keeps winning the cascade wherever the new sheet
+    // has no equally specific rule, which is how a previous light-only skin's
+    // body background survived a switch and painted the page canvas light in
+    // dark mode.
+    if (window.hiveSkinDropBootStyle) window.hiveSkinDropBootStyle();
     if (effective.css) {
       styleEl().textContent = effective.css;
       document.documentElement.setAttribute('data-skin-active', 'on');
@@ -16360,7 +16852,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
   window.hiveSkinRefresh = refresh;
   window.hiveSkinRenderMenu = renderMenu;
   window.hiveSkinApplyLayout = applySkinLayout;
+  window.hiveSkinSectionHidden = skinSectionHidden;
+  window.hiveSkinRevealSection = revealSection;
   window.hiveSkinEsc = skinEsc;
+  window.hiveSkinRowLabel = skinRowLabel;
   window.hiveSkinPaintSwatches = paintSwatches;
   window.hiveSkinTryOnParamFor = tryOnParamFor;
   window.hiveSkinTryOnRefFor = tryOnRefFor;
@@ -17553,11 +18048,36 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       return affected;
     }
+    function ocExplainRevealedSection(section, bySkin) {
+      const navText = document.querySelector(`.oc-nav-item[data-section="${section}"] .oc-nav-text`);
+      const label = (navText && navText.textContent.trim()) || section;
+      let source = '';
+      if (bySkin) {
+        const eff = (window.hiveSkinState && window.hiveSkinState.payload && window.hiveSkinState.payload.effective) || {};
+        source = eff.name || eff.id || 'This skin';
+      } else {
+        source = 'Your current view';
+      }
+      if (typeof showToast !== 'function') return;
+      const opts = typeof openSkinCoach === 'function'
+        ? { actionLabel: 'Change skin', onAction: openSkinCoach }
+        : undefined;
+      showToast(`${source} hides ${label}. Showing it for this session.`, 'info', opts);
+    }
     function ocNavigate(section, skipScroll) {
       section = dashboardAliasSectionId(section);
       if (typeof hiveSkinCoachRecordSection === 'function') hiveSkinCoachRecordSection(section);
       if (dashboardFeatureSectionHidden(section)) return;
       if (dashboardSectionHidden(section)) dashboardSetSectionHidden(section,false);
+      // A skin (basic-view's only-view) or the experience layer may hide this
+      // destination. The sidebar entry is still shown, so a click is an explicit
+      // request: reveal the section for the session and say why it was hidden.
+      // Without this the click scrolled to a display:none card and looked broken.
+      const hiddenBySkin = typeof hiveSkinSectionHidden === 'function' && hiveSkinSectionHidden(section);
+      const hiddenByLayer = typeof hiveExperienceSectionHidden === 'function' && hiveExperienceSectionHidden(section);
+      if (hiddenBySkin && typeof hiveSkinRevealSection === 'function') hiveSkinRevealSection(section);
+      if (hiddenByLayer && typeof hiveExperienceRevealSection === 'function') hiveExperienceRevealSection(section);
+      if (hiddenBySkin || hiddenByLayer) ocExplainRevealedSection(section, hiddenBySkin);
       _ocSelectedAgent = null;
       history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#section-' + section) : '#section-' + section);
       ocStopPanePoll();
@@ -17741,7 +18261,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!detail) return;
       const mode = behavior || 'smooth';
       const targetY = () => Math.max(0, detail.getBoundingClientRect().top + window.scrollY - OC_TOPBAR_HEIGHT);
-      ocSettleScroll(targetY, () => window.scrollTo({ top: targetY(), behavior: mode }), OC_SCROLL_SETTLE_MS, null);
+      // Hand the detail to the settle helper as its anchor. captureScrollAnchor
+      // pins it for the whole hold, so a repaint that lands mid-flight measures
+      // the target's own offset instead of whichever section (or #24050 tracker
+      // row) happens to be under the viewport — the latter would read the
+      // in-flight scroll as anchor drift and drag the reader backwards.
+      ocSettleScroll(targetY, () => window.scrollTo({ top: targetY(), behavior: mode }), OC_SCROLL_SETTLE_MS, detail);
+    }
+
+    // True while ocSettleScroll owns the scroll position. Every render-time
+    // anchor restore must stand down for the duration: the settle loop already
+    // recomputes the target's document Y each frame and re-issues the scroll,
+    // so an anchor captured before the click only competes with it.
+    function ocScrollSettleActive() {
+      return !!_ocScrollSettleCancel;
     }
 
     function ocSelectAgent(name) {
@@ -18192,7 +18725,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         </div>
         ${agentNowHtml(a)}
         <div class="oc-detail-blockers">${agentBlockerLineHtml(a)}${neverScheduledChipHtml(a, a.name)}${repeatFailureLineHtml(a)}</div>
-        ${credentialBridgeHintHtml(a)}${terminalCopyHintHtml(needsLoginDown, agentSessionUnavailable(a), a.name, a.loginURL, a.backendAuthStatus, a.backendAuthLastError, a.statusEvidence, a.inferenceLastError)}
+        ${credentialBridgeHintHtml(a)}${terminalCopyHintHtml(needsLoginDown, agentSessionUnavailable(a), a.name, a.loginURL, a.backendAuthStatus, a.backendAuthLastError, a.statusEvidence, a.inferenceLastError, agentProviderFleetLoggedIn(a, (window._lastStatus && Array.isArray(window._lastStatus.ownerProviderLogins)) ? window._lastStatus.ownerProviderLogins : []))}
         ${ocDetailFieldsHtml(a, isPaused, isOff, isOnDemand)}
         ${subAgentModelsHtml(a)}
         <div class="oc-detail-indicators">${agentIndicators(a.name)}</div>
@@ -24972,10 +25505,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // "[author icon] #N title" for the PR in progress column of the title line.
     // tip, when given, replaces the default "title / Author" hover text.
-    function stageTrackerPRRef(number, url, authorKind, author, title, tip) {
+    // showTitle=false leaves the title off: a PR-only row draws it on the
+    // row's own full-width title line instead of inside this chip.
+    function stageTrackerPRRef(number, url, authorKind, author, title, tip, showTitle) {
       const ak = authorKind || 'hive';
       const who = ak + (author ? ' · @' + author : '');
-      return `<a class="ham-pr-ref" href="${esc(url || '#')}" target="_blank" rel="noopener" title="${esc(tip || ((title ? title + '\n' : '') + 'Author: ' + who))}">${typeof stageTrackerWithPersonCard === 'function' ? stageTrackerWithPersonCard(stageTrackerIcon(ak, 'ham-author-ico ham-author-' + esc(ak), who), author) : stageTrackerIcon(ak, 'ham-author-ico ham-author-' + esc(ak), who)}<span class="ham-pr-num">#${Number(number) || 0}</span>${title ? `<span class="ham-pr-title">${esc(title)}</span>` : ''}</a>`;
+      const titleSpan = showTitle !== false && title ? `<span class="ham-pr-title">${esc(title)}</span>` : '';
+      return `<a class="ham-pr-ref" href="${esc(url || '#')}" target="_blank" rel="noopener" title="${esc(tip || ((title ? title + '\n' : '') + 'Author: ' + who))}">${typeof stageTrackerWithPersonCard === 'function' ? stageTrackerWithPersonCard(stageTrackerIcon(ak, 'ham-author-ico ham-author-' + esc(ak), who), author) : stageTrackerIcon(ak, 'ham-author-ico ham-author-' + esc(ak), who)}<span class="ham-pr-num">#${Number(number) || 0}</span>${titleSpan}</a>`;
     }
 
     // Author kind of whoever must move on the item's current stage ('' = none).
@@ -27256,10 +27792,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // The since column is an empty spacer here (same width as the strip
     // row's, which carries the time on step): a wrapped title must not float
     // the age away from the chevrons it describes.
-    function stageTrackerHeadColsHtml(prRefs, leadHtml, chipsHtml, prTargetKey) {
+    function stageTrackerHeadColsHtml(prRefs, leadHtml, chipsHtml, prTargetKey, titleHtml) {
       const wide = !(prRefs && prRefs.length);
       const prStart = STAGE_TRACKER_PATH.indexOf(STAGE_TRACKER_PR_COLUMN) + 1;
-      return `<div class="ham-strip-row ham-head-cols" data-ham-pr-start="${prStart}"><ol class="ham-strip"><li class="ham-seg ham-head-lead${wide ? ' ham-head-wide' : ''}">${leadHtml || ''}</li><li class="ham-seg ham-head-pr${wide ? ' ham-head-tools' : ''}"${!wide && prTargetKey ? ` data-ham-target-key="${esc(prTargetKey)}"` : ''}>${wide ? '' : prRefs.join('')}<span class="ham-badges">${chipsHtml || ''}</span></li></ol><span class="ham-since"></span></div>`;
+      // The title gets its own full-width line under the chip row so a
+      // crowded metadata cluster cannot squeeze it, and it never breaks
+      // mid-word. Sub-rows pass no titleHtml and keep their inline PR title.
+      const titleLine = titleHtml ? `<div class="ham-row-title">${titleHtml}</div>` : '';
+      return `<div class="ham-strip-row ham-head-cols" data-ham-pr-start="${prStart}"><ol class="ham-strip"><li class="ham-seg ham-head-lead${wide ? ' ham-head-wide' : ''}">${leadHtml || ''}</li><li class="ham-seg ham-head-pr${wide ? ' ham-head-tools' : ''}"${!wide && prTargetKey ? ` data-ham-target-key="${esc(prTargetKey)}"` : ''}>${wide ? '' : prRefs.join('')}<span class="ham-badges">${chipsHtml || ''}</span></li></ol><span class="ham-since"></span>${titleLine}</div>`;
     }
 
     function stageTrackerSinceHtml(item, nowMs) {
@@ -27705,6 +28245,26 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       });
       return `<span class="ham-credits" aria-label="${esc('Credited: ' + list.join(', '))}">${badges.join('<span class="ham-credit-sep" aria-hidden="true"> \u00b7 </span>')}</span>`;
     }
+    // Actor trail (hivecommons/hive#22377 follow-up): the middle pipeline
+    // stages the claim ledger records, as one read-only note on the row. A
+    // consolidated PR says "consolidated 6 child issues filed by decomposer
+    // scanner"; a child issue names its root RFC and consolidating PR. An
+    // item outside a Spek pipeline has no pipeline object and draws nothing,
+    // so its row is exactly what it was before.
+    function stageTrackerPipelineNoteHtml(pipeline) {
+      const p = pipeline && typeof pipeline === 'object' ? pipeline : null;
+      const note = p && typeof p.note === 'string' ? p.note.trim() : '';
+      if (!note) return '';
+      const parts = [];
+      if (p.root) parts.push('root: ' + p.root);
+      if (p.filer) parts.push('filed by: ' + p.filer_role + (p.filer_role ? ' ' : '') + p.filer);
+      else if (p.filer_role) parts.push('filed by: ' + p.filer_role);
+      if (p.claimer) parts.push('claimed by: ' + p.claimer);
+      if (p.consolidator) parts.push('consolidated by: ' + p.consolidator);
+      if (p.pr) parts.push('PR: ' + p.pr);
+      const tip = parts.length ? parts.join(' \u00b7 ') : note;
+      return `<span class="ham-badge ham-pipeline" title="${esc(tip)}">${esc(note)}</span>`;
+    }
     // Column name for a group header's distribution tooltip (as the column header draws it).
     function stageTrackerColName(idx, stages) {
       if (idx >= STAGE_TRACKER_PATH.length) return 'Merged';
@@ -27801,7 +28361,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const nowMs = Number(ctx.nowMs) || Date.now();
       const isIssue = item.kind === 'issue';
       const title = item.title || '';
-      let prRefs = [], shown = item, range = null, subs = '', subRows = null, prTargetKey = '', basePill = '';
+      // The item's own title is drawn on its own full-width line below the
+      // metadata chips (owner, hivecommons/hive#23972): in the chip row a
+      // crowded chip cluster squeezed it into a sliver, and break-anywhere
+      // rules split words mid-word ("reques/ts", "reposi/tory").
+      let titleLine = '', prRefs = [], shown = item, range = null, subs = '', subRows = null, prTargetKey = '', basePill = '';
       // Shared-PR group (stageTrackerSharedPRGroups in ctx.shared): the row
       // heads a group when secondaries are drawn right under it; it is a
       // child when it rides a PR drawn under a row of this list.
@@ -27878,16 +28442,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         leadHtml = `<div class="ham-head-main">
             ${stageTrackerIcon('issue', 'ham-kind-ico')}${chip}
             <a class="ham-ref" href="${esc(item.url || '#')}" target="_blank" rel="noopener" title="${esc(stageTrackerTooltip(shown, nowMs))}">#${Number(item.number) || 0}</a>
-            ${stageTrackerTitleHtml(title)}
             ${typeof stageTrackerCreditHtml === 'function' ? stageTrackerCreditHtml(item.credits) : ''}
+            ${typeof stageTrackerPipelineNoteHtml === 'function' ? stageTrackerPipelineNoteHtml(item.pipeline) : ''}
             ${item.claim_reference ? `<span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : ''}
             ${typeof stageTrackerLinkedElsewhereHtml === 'function' ? stageTrackerLinkedElsewhereHtml(item) : ''}
             ${item.umbrella ? `<span class="ham-badge" title="${esc('Umbrella (' + String(item.umbrella) + '): the owner and the hive coordinate it; it is not offered to contributors and can still be closed')}">Umbrella · owner${item.children && item.children.total ? ' ' + Number(item.children.completed) + '/' + Number(item.children.total) : ''}</span>` : item.is_tracker ? `<span class="ham-badge">tracker${item.children && item.children.total ? ' ' + Number(item.children.completed) + '/' + Number(item.children.total) : ''}</span>` : ''}
             ${item.owner_only ? `<span class="ham-badge" title="${esc('Owner only (' + String(item.owner_only) + '): waits on a person; it is not offered to contributors')}">Owner only</span>` : ''}
           </div>`;
+        titleLine = stageTrackerTitleHtml(title);
       } else {
         const li = stageTrackerPRIssueSlot(item);
-        prRefs = [stageTrackerPRRef(item.number, item.url, item.author_kind || '', item.author, title, (title ? title + ' · ' : '') + stageTrackerTooltip(shown, nowMs)) + (item.lineage && typeof stageTrackerLineageChipHtml === 'function' ? ' ' + stageTrackerLineageChipHtml(item, nowMs) : '') + (typeof stageTrackerCreditHtml === 'function' && item.credits && item.credits.length ? ' ' + stageTrackerCreditHtml(item.credits) : '')];
+        // The PR's own title moves to the row's full-width title line; the
+        // PR cell keeps its identity (#N, author, lineage, credit) and the
+        // full text stays in the link's title= tooltip.
+        titleLine = title ? stageTrackerTitleHtml(title) : '';
+        prRefs = [stageTrackerPRRef(item.number, item.url, item.author_kind || '', item.author, title, (title ? title + ' · ' : '') + stageTrackerTooltip(shown, nowMs), false) + (item.lineage && typeof stageTrackerLineageChipHtml === 'function' ? ' ' + stageTrackerLineageChipHtml(item, nowMs) : '') + (typeof stageTrackerCreditHtml === 'function' && item.credits && item.credits.length ? ' ' + stageTrackerCreditHtml(item.credits) : '') + (typeof stageTrackerPipelineNoteHtml === 'function' ? ' ' + stageTrackerPipelineNoteHtml(item.pipeline) : '')];
         leadHtml = li.number
           ? `<div class="ham-head-main${li.closed ? ' ham-issue-closed' : ''}">
             ${stageTrackerIcon('issue', 'ham-kind-ico')}${chip}
@@ -27944,7 +28513,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<div class="ham-row${typeof stageTrackerCueClasses === 'function' ? stageTrackerCueClasses(shown, ctx) : ''}${trainClass}${prepClass}${sharedCls}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prs ? ` data-ham-prs="${esc(prs)}"` : ''}${sharedUnder ? ` data-ham-shared-under="${sharedUnder}"` : ''}${trainKey ? ` data-ham-train="${esc(trainKey)}"` : ''}>
         ${stageTrackerRowToolsHtml(item)}
         <div class="ham-row-head">
-          ${stageTrackerHeadColsHtml(prRefs, leadHtml, stageTrackerActedBadgeHtml(item, nowMs) + (typeof stageTrackerWorkflowGapHtml === 'function' ? stageTrackerWorkflowGapHtml(item, ctx.workflows) : '') + stageTrackerChipsHtml(shown, { gate: !!gate }) + (gate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(item, nowMs, subRows) : '')) + (!gate && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(shown) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(item, hamNotesCtx(item)) : ''), prTargetKey)}
+          ${stageTrackerHeadColsHtml(prRefs, leadHtml, stageTrackerActedBadgeHtml(item, nowMs) + (typeof stageTrackerWorkflowGapHtml === 'function' ? stageTrackerWorkflowGapHtml(item, ctx.workflows) : '') + stageTrackerChipsHtml(shown, { gate: !!gate }) + (gate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(item, nowMs, subRows) : '')) + (!gate && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(shown) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(item, hamNotesCtx(item)) : ''), prTargetKey, titleLine)}
         </div>
         <div class="ham-strip-row">
           ${typeof stageTrackerPreparationNodeHtml === 'function' ? stageTrackerPreparationNodeHtml(item, stages, ctx) : ''}
@@ -29242,6 +29811,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // hold, …) never qualify a row. A held row is paused, not waiting.
     function stageTrackerItemNeedsHuman(item) {
       if (!item || item.advisory) return false;
+      // An issue riding the stage of the PR that covers it waits on that PR,
+      // not on a person (Go stageTrackerIssueWaitingOnCoveringPR): the PR's
+      // own row is the human gate and the server counts the issue in
+      // waiting_on_pr, so the chip's count and this filter agree.
+      if (item.waiting_on_pr) return false;
       // The server names every wait on a person (a hive
       // gate, a decision, an approval) in needs_human_why; it outranks a
       // hold the hive itself placed.
@@ -37583,6 +38157,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // One toast per ten minutes at most, only when the count rose since the
     // previous payload, never in kiosk mode (a wall display cannot act).
+    // The item set the operator last dismissed with the ×; the same set
+    // never toasts again until it changes.
+    let _stageTrackerWaitingDismissedSig = '';
+    function stageTrackerWaitingSig(w) {
+      return w.items.map(it => (it.repo || '') + '#' + it.number).sort().join(',');
+    }
+
     function stageTrackerWaitingToast(w, nowMs) {
       const prev = _stageTrackerWaitingPrevCount;
       _stageTrackerWaitingPrevCount = w.count;
@@ -37591,9 +38172,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       let last = 0;
       try { last = Number(localStorage.getItem(STAGE_TRACKER_WAITING_TOAST_KEY)) || 0; } catch {}
       if (nowMs - last < STAGE_TRACKER_WAITING_TOAST_GAP_MS) return;
+      const sig = stageTrackerWaitingSig(w);
+      if (sig === _stageTrackerWaitingDismissedSig) return;
       try { localStorage.setItem(STAGE_TRACKER_WAITING_TOAST_KEY, String(nowMs)); } catch {}
       if (typeof showToast !== 'function') return;
-      showToast(stageTrackerWaitingToastText(w), 'warning', { actionLabel: 'Show', onAction: showWaitingOnYou, autoDismissMs: stageTrackerToastMs('info') });
+      showToast(stageTrackerWaitingToastText(w), 'warning', { actionLabel: 'Show', onAction: showWaitingOnYou, autoDismissMs: stageTrackerToastMs('info'), dismissible: true, onDismiss: () => { _stageTrackerWaitingDismissedSig = sig; } });
     }
 
     function stageTrackerWaitingToastText(w) {
@@ -38781,7 +39364,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const detailHtml = detail ? ` <span class="agent-quota-note-detail">${esc(detail)}</span>` : '';
       return `<div class="agent-quota-note" role="note">Out of provider quota: this agent cannot run until the quota resets or it is moved to another provider.${detailHtml}</div>`;
     }
-    function terminalCopyHintHtml(needsLogin, sessionUnavailable, agentName, loginURL, backendAuthStatus, backendAuthLastError, statusEvidence, inferenceLastError) {
+    function terminalCopyHintHtml(needsLogin, sessionUnavailable, agentName, loginURL, backendAuthStatus, backendAuthLastError, statusEvidence, inferenceLastError, providerFleetAuthed) {
       if (sessionUnavailable) return '';
       /* #11761: inferenceLastError is the FULL error hive's inference proxy
          returned to this agent. Claude Code clips the same text to one pane
@@ -38814,6 +39397,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       const hasLoginURL = typeof loginURL === 'string' && loginURL.trim() !== '';
       if (!hasLoginURL) {
+        /* The pane poller's login prompt can outlive the login itself: a
+           fleet-wide sign-in (dashboard OAuth into /data/claude-user-token)
+           makes ownerProviderLogins name the provider while this agent's pane
+           still shows the stale prompt until it repaints. Telling the operator
+           to "run the login command" then is wrong — they just did. When the
+           provider is positively signed in fleet-wide, say so and point at the
+           restart that makes the agent pick it up, instead of the dead-end
+           "waiting on a login" copy. */
+        if (providerFleetAuthed) {
+          return `<div class="terminal-copy-hint login-satisfied" role="note">This agent's provider is signed in fleet-wide, so no login is needed. Its terminal still shows an older login prompt — restart the agent to pick up the shared sign-in.</div>`;
+        }
         return `<div class="terminal-copy-hint needs-login no-login-url" role="note">This agent is waiting on a login, but no login URL is visible on its terminal right now. Open the terminal and run the login command; do not use a copy-URL button until a URL appears.</div>`;
       }
       const copyBtn = terminalCopyUrlButtonHtml(agentName, hasLoginURL);
@@ -39203,6 +39797,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const down = (isDown === undefined) ? (a.state !== 'running') : isDown;
       return down && a.authKnown === true && a.authAvailable !== true;
     }
+    /* agentProviderFleetLoggedIn mirrors the server's
+       agentProviderOwnerLoggedIn (onboarding_status.go): an agent whose CLI is
+       among the owner's established provider logins (status.ownerProviderLogins)
+       has a working credential even if its own pane still shows a login prompt.
+       The card uses it to keep the "run the login command" copy from outliving
+       the sign-in the operator just completed. */
+    function agentProviderFleetLoggedIn(a, ownerLogins) {
+      if (!a || !Array.isArray(ownerLogins)) return false;
+      const backend = String(a.cli || a.govBackend || '').trim().toLowerCase();
+      if (!backend) return false;
+      return ownerLogins.some(p => String(p || '').trim().toLowerCase() === backend);
+    }
     /* agentOutOfQuota (#18111): the provider refused this agent for quota.
        quotaExhausted is the pane-poll flag that covers every backend (e.g.
        Copilot's "exceeded your monthly quota"); backendAuthStatus 'quota' is
@@ -39478,6 +40084,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       })() : (Array.isArray(agents) ? agents : []);
       refreshSectionCardShell('agents-section');
       setSectionSummary('agents-section', agentsSectionSummary(agents));
+      const ownerProviderLogins = (window._lastStatus && Array.isArray(window._lastStatus.ownerProviderLogins))
+        ? window._lastStatus.ownerProviderLogins : [];
       renderAgentActivity(agents);
       renderAgentNavbarUpNext(agents, Date.now());
       const el = document.getElementById('agents');
@@ -39627,7 +40235,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           ${agentRunLineHtml(a)}
           ${agentBlockerLineHtml(a)}
           ${repeatFailureLineHtml(a)}
-          ${credentialBridgeHintHtml(a)}${terminalCopyHintHtml(needsLogin, agentSessionUnavailable(a), a.name, a.loginURL, a.backendAuthStatus, a.backendAuthLastError, a.statusEvidence, a.inferenceLastError)}
+          ${credentialBridgeHintHtml(a)}${terminalCopyHintHtml(needsLogin, agentSessionUnavailable(a), a.name, a.loginURL, a.backendAuthStatus, a.backendAuthLastError, a.statusEvidence, a.inferenceLastError, agentProviderFleetLoggedIn(a, ownerProviderLogins))}
           ${(() => {
             // Last upstream/launch error stays on its own line below the state
             // badge, never behind the working-indicator dot — previously the
@@ -41330,10 +41938,25 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         }).join('');
         return `<div class="gov-pr-verdict-group verdict-${verdict}"><div class="gov-pr-verdict-head" title="${escapeHtml(help)}">${escapeHtml(label)} · ${inGroup.length}</div>${items}</div>`;
       }).join('');
-      const baseline = `Baseline: this hive's pooled effectiveness ${(Number(d.baseline) || 0).toFixed(3)} (first pass alone ${Math.round((Number(d.baseline_first_pass) || 0) * 100)}%). A setup is judged once it has ${d.min_merged_prs || 5} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}.`;
-      return `<div class="gov-pr-verdicts">${head}${groups}
+      const perRepo = d.baseline_scope === 'repo' ? ' First pass and merge rate are compared per repo: each setup against the repos it worked in.' : '';
+      const baseline = `Baseline: this hive's pooled effectiveness ${(Number(d.baseline) || 0).toFixed(3)} (first pass alone ${Math.round((Number(d.baseline_first_pass) || 0) * 100)}%).${perRepo} A setup is judged once it has ${d.min_merged_prs || 5} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}; one that rests on a single contributor is never listed as Good.`;
+      return `<div class="gov-pr-verdicts">${head}${groups}${governorPRModelsContributorComparisonHtml(d)}
         <div class="gov-pr-model-sub gov-pr-model-sub-spaced" title="${escapeHtml(d.rule || '')}">${escapeHtml(baseline)} Click a row for its detailed analysis. <a href="https://github.com/hivecommons/hive/blob/v6/docs/model-rankings.md#verdicts-good-mixed-poor-not-enough-data" target="_blank" rel="noopener">How verdicts work</a></div>
       </div>`;
+    }
+
+    // Same contributor, different models (#24043): the only comparison that
+    // holds the person fixed. Contributors are numbered by the server, never
+    // named; each line lists that contributor's models best first.
+    function governorPRModelsContributorComparisonHtml(d) {
+      const cmp = Array.isArray(d.contributor_comparison) ? d.contributor_comparison : [];
+      if (!cmp.length) return '';
+      const pct = v => v == null ? '—' : `${Math.round((Number(v) || 0) * 100)}%`;
+      const lines = cmp.map(c => {
+        const models = (Array.isArray(c.models) ? c.models : []).map(m => `${escapeHtml(m.model || 'unknown')}: ${pct(m.first_pass_rate)} first pass, merged ${Number(m.merged_prs) || 0} of ${Number(m.decided_prs) || 0}`).join(' · ');
+        return `<div class="gov-pr-model-sub"><b>${escapeHtml(c.contributor || 'contributor')}</b> (${Number(c.prs) || 0} PRs) — ${models}</div>`;
+      }).join('');
+      return `<details class="gov-pr-model-sub-spaced"><summary title="Each contributor who used more than one model, with their models side by side. This holds the person fixed, which the verdicts above cannot.">Same contributor, different models · ${cmp.length}</summary>${lines}</details>`;
     }
 
     // The collapsed-header line in summary mode: how many setups got each
@@ -41441,20 +42064,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       });
     }
 
-    function updateBackgroundActivityIndicator(runs) {
-      const el = document.getElementById('background-activity');
-      const text = document.getElementById('background-activity-text');
-      if (!el || !text) return;
-      runs = Array.isArray(runs) ? runs : [];
-      const active = runs.filter(r => r && r.activity && r.activity.alive).length;
-      el.classList.toggle('active', active > 0);
-      const dot = el.querySelector('.run-live-dot');
-      if (dot) dot.classList.toggle('active', active > 0);
-      text.textContent = active ? active + ' background ' + (active === 1 ? 'stage' : 'stages') : 'idle';
-      el.setAttribute('aria-label', active ? active + ' Spek stages active in the background' : 'No background Spek activity');
-      el.title = active ? 'Spek is working in the background' : 'No in-flight Spek stage activity';
-    }
-
     function runCurrentAge(run) {
       return formatRunDurationSince(run.waiting_since || run.stage_started_at);
     }
@@ -41512,7 +42121,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         setIfChanged(el, '<div class="loading">runs: unknown</div>');
         if (badge) badge.textContent = 'unknown';
         if (sideBadge) sideBadge.style.display = 'none';
-        updateBackgroundActivityIndicator([]);
         return;
       }
       runs = Array.isArray(runs) ? runs : [];
@@ -41520,12 +42128,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const activeRuns = runs.filter(run => !isFinishedRun(run));
       const finishedRuns = runs.filter(isFinishedRun);
       const human = activeRuns.filter(r => r && r.waiting_on === 'human').length;
-      updateBackgroundActivityIndicator(activeRuns);
       if (badge) badge.textContent = activeRuns.length + ' active' + (human ? ' · ' + human + ' blocked on human' : '') + (finishedRuns.length ? ' · ' + finishedRuns.length + ' recent' : '');
       if (sideBadge) { sideBadge.style.display = activeRuns.length ? 'inline-flex' : 'none'; sideBadge.textContent = activeRuns.length; }
       if (!runs.length) {
         setIfChanged(el, '<div style="color:var(--muted);font-size:0.85rem">No active runs.</div>');
-        updateBackgroundActivityIndicator([]);
         return;
       }
       const canApprove = dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
@@ -41892,9 +42498,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Breadth and difficulty for one row (#22314): "3 contrib · 2 repos ·
     // 4 configs" plus easy / medium / hard / unknown merged PRs.
     function governorPRModelEvidenceText(eff) {
-      if (!eff || (eff.distinct_contributors == null && eff.distinct_repos == null && !eff.difficulty_mix)) return '';
+      if (!eff || (eff.distinct_contributors == null && eff.distinct_repos == null && !eff.difficulty_mix && !eff.issue_quality_mix)) return '';
       const mix = eff.difficulty_mix || {};
-      return `${eff.distinct_contributors || 0} contrib · ${eff.distinct_repos || 0} repos · ${eff.distinct_configurations || 0} configs · difficulty ${mix.easy || 0}/${mix.medium || 0}/${mix.hard || 0} easy/med/hard${mix.unknown ? `, ${mix.unknown} unknown` : ''}`;
+      const iq = eff.issue_quality_mix;
+      const iqText = iq ? ` · spec ${iq.specified || 0}/${iq.partial || 0}/${iq.bare || 0}${iq.unknown ? ` (${iq.unknown} unk)` : ''}` : '';
+      return `${eff.distinct_contributors || 0} contrib · ${eff.distinct_repos || 0} repos · ${eff.distinct_configurations || 0} configs · difficulty ${mix.easy || 0}/${mix.medium || 0}/${mix.hard || 0} easy/med/hard${mix.unknown ? `, ${mix.unknown} unknown` : ''}${iqText}`;
     }
     // Header click: a new column sorts most to least first (Model sorts A to
     // Z first); clicking the active column again flips the direction.
@@ -42010,6 +42618,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       ['runs', 'Runs', 'Recorded task runs the PR runs, fail and no ship rates rest on. A dash means none were recorded.'],
       ['ci_first', 'CI 1st push', 'Share of PRs whose first pushed head passed CI. PRs whose first-push CI is unknown (no checks, pending, cancelled, not measured) are left out of the denominator; the tooltip shows the sample.'],
       ['maint_edit', 'Maint edit', 'Share of merged or closed PRs a human other than the PR author pushed commits to before merge. Bot commits are ignored; PRs with unknown commit authorship are left out of the denominator.'],
+      ['hive_fixer', 'Hive fixer', 'Share of merged or closed PRs where the hive fixer agent pushed fix commits after review. PRs needing the hive fixer do not earn first-pass credit for the author model.'],
       ['revert', 'Revert 14d', 'Share of merged PRs at least 14 days old that were reverted within 14 days of their merge. Younger merges stay out of the denominator, so a recent PR cannot look clean by default.'],
       ['closed', 'Closed', 'Share of merged or closed PRs that were closed without merging. The row tooltip splits them by close reason.'],
       ['claim_pr', 'Claim→PR', 'Median time from a contributor run claiming its task to the PR it opened, over runs that opened a verified PR. A dash means no sample.'],
@@ -42101,6 +42710,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         case 'no_ship': return measured ? pct(eff.nothing_to_ship_rate) : null;
         case 'ci_first': return num(eff.first_push_ci_samples) > 0 ? pct(eff.first_push_ci_pass_rate) : null;
         case 'maint_edit': return num(eff.maintainer_edit_samples) > 0 ? pct(eff.maintainer_edit_rate) : null;
+        case 'hive_fixer': return num(eff.hive_fixer_samples) > 0 ? pct(eff.hive_fixer_share) : null;
         case 'revert': return num(eff.revert_eligible_14d) > 0 ? pct(eff.revert_rate_14d) : null;
         case 'closed': return num(b?.merged) + num(b?.closed_unmerged) > 0 ? pct(eff.closed_unmerged_rate) : null;
         case 'claim_pr': return num(eff.claim_to_pr_samples) > 0 ? num(eff.median_claim_to_pr_minutes) : null;
@@ -42621,6 +43231,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
                 runs: measured ? String(eff.runs) : runPct(0),
                 ci_first: governorPRModelSampledPct(eff.first_push_ci_pass_rate, eff.first_push_ci_samples),
                 maint_edit: governorPRModelSampledPct(eff.maintainer_edit_rate, eff.maintainer_edit_samples),
+                hive_fixer: governorPRModelSampledPct(eff.hive_fixer_share, eff.hive_fixer_samples),
                 revert: governorPRModelSampledPct(eff.revert_rate_14d, eff.revert_eligible_14d),
                 closed: governorPRModelSampledPct(eff.closed_unmerged_rate, (b.merged || 0) + (b.closed_unmerged || 0)),
                 claim_pr: escapeHtml(governorPRModelSampledMinutes(eff.median_claim_to_pr_minutes, eff.claim_to_pr_samples)),
@@ -42659,10 +43270,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
                 ? `\nAdjusted score ${(Number(eff.adjusted_score) || 0).toFixed(3)}${eff.adjusted_fallback ? ' (no merged PR of known difficulty: equals the raw score)' : ` = score × difficulty factor ${(Number(eff.difficulty_factor) || 1).toFixed(2)}`}` : '';
               const tierLine = eff.tier ? `\nTier ${eff.tier}${Array.isArray(eff.score_interval) && eff.score_interval.length === 2 ? ` · score interval ${(Number(eff.score_interval[0]) || 0).toFixed(3)}–${(Number(eff.score_interval[1]) || 0).toFixed(3)}` : ''}` : '';
               const evidenceLine = evidence ? `\nEvidence: ${evidence}${eff.concentrated ? ' · single setup' : ''}` : '';
-              const effortChip = governorPRModelEffortChipHtml(b);
-              const tip = `${b.model || 'unknown'}${b.effort ? ` at effort ${b.effort}` : ''} via ${backends.join(', ')}${scoreLine}${adjusted}${tierLine}${evidenceLine}\n${prs} PRs (${share.toFixed(1)}%)\n${b.merged || 0} merged · ${b.open || 0} open · ${b.closed_unmerged || 0} closed-unmerged${closeReasons}\nFirst-pass ${values.first_pass}${ci(eff.first_pass_merge_rate_ci || rw.first_pass_merge_rate_ci)} · PR run rate ${values.pr_runs}${measured ? ci(eff.verified_pr_run_rate_ci) : ''} · failure ${values.fail}${measured ? ci(eff.failure_rate_ci) : ''} · nothing-to-ship ${values.no_ship}${measured ? ci(eff.nothing_to_ship_rate_ci) : ''}${measured ? '' : '\n— = no runs recorded, not a measured 0%'}\nAvg rounds ${(rw.avg_review_rounds || 0).toFixed(1)} · avg fix attempts ${(rw.avg_fix_attempts || 0).toFixed(1)}\nCI 1st push ${values.ci_first} of ${eff.first_push_ci_samples || 0} measured · maintainer edit ${values.maint_edit} of ${eff.maintainer_edit_samples || 0} measured · reverted within 14d ${values.revert} of ${eff.revert_eligible_14d || 0} old enough · claim→PR over ${eff.claim_to_pr_samples || 0} runs · PR→merge over ${eff.pr_to_merge_samples || 0} PRs${sources ? '\n\nRaw model ids folded into this row:\n' + sources : ''}${agentBreakdown ? '\n\n' + agentBreakdown : ''}${effortBreakdown ? '\n\nBy effort:\n' + effortBreakdown : ''}${governorPRModelHiveCostTip(b, data)}${sliceDetail ? '\n\n' + sliceDetail : ''}`;
+              const effortChip = governorPRModelEffortChipHtml(b); const modelDisplay = b.model === 'router-alias-unresolved' ? 'router alias (model not resolved)' : (b.model || 'unknown'); const outsideQueueChip = (b.outside_queue_prs || 0) > 0 ? `<span class="gov-pr-model-effort" title="${b.outside_queue_prs} of ${prs} PRs opened outside the hive queue">${pct(b.outside_queue_share)} outside the queue</span>` : '';
+              const tip = `${modelDisplay}${b.effort ? ` at effort ${b.effort}` : ''} via ${backends.join(', ')}${scoreLine}${adjusted}${tierLine}${evidenceLine}\n${prs} PRs (${share.toFixed(1)}%)${(b.outside_queue_prs || 0) > 0 ? ` · ${b.outside_queue_prs} outside the queue (${pct(b.outside_queue_share)})` : ''}\n${b.merged || 0} merged · ${b.open || 0} open · ${b.closed_unmerged || 0} closed-unmerged${closeReasons}\nFirst-pass ${values.first_pass}${ci(eff.first_pass_merge_rate_ci || rw.first_pass_merge_rate_ci)} · PR run rate ${values.pr_runs}${measured ? ci(eff.verified_pr_run_rate_ci) : ''} · failure ${values.fail}${measured ? ci(eff.failure_rate_ci) : ''} · nothing-to-ship ${values.no_ship}${measured ? ci(eff.nothing_to_ship_rate_ci) : ''}${measured ? '' : '\n— = no runs recorded, not a measured 0%'}\nAvg rounds ${(rw.avg_review_rounds || 0).toFixed(1)} · avg fix attempts ${(rw.avg_fix_attempts || 0).toFixed(1)}\nCI 1st push ${values.ci_first} of ${eff.first_push_ci_samples || 0} measured · maintainer edit ${values.maint_edit} of ${eff.maintainer_edit_samples || 0} measured · reverted within 14d ${values.revert} of ${eff.revert_eligible_14d || 0} old enough · claim→PR over ${eff.claim_to_pr_samples || 0} runs · PR→merge over ${eff.pr_to_merge_samples || 0} PRs${sources ? '\n\nRaw model ids folded into this row:\n' + sources : ''}${agentBreakdown ? '\n\n' + agentBreakdown : ''}${effortBreakdown ? '\n\nBy effort:\n' + effortBreakdown : ''}${governorPRModelHiveCostTip(b, data)}${sliceDetail ? '\n\n' + sliceDetail : ''}`;
               return `${tierHead}<div class="gov-pr-model-row${unattributed ? ' unattributed' : ''}" title="${escapeHtml(tip)}">
-                <div><div class="gov-pr-model-name">${rank}<b>${escapeHtml(b.model || 'unknown')}</b>${effortChip}${singleSetup}</div><div class="gov-pr-model-sub">${backendChips}${b.effort ? '' : governorPRModelPRsToggleHtml(b.model || 'unknown')}</div>${evidence ? `<div class="gov-pr-model-sub gov-pr-model-evidence">${escapeHtml(evidence)}</div>` : ''}</div>
+                <div><div class="gov-pr-model-name">${rank}<b>${escapeHtml(modelDisplay)}</b>${effortChip}${singleSetup}${outsideQueueChip}</div><div class="gov-pr-model-sub">${backendChips}${b.effort ? '' : governorPRModelPRsToggleHtml(b.model || 'unknown')}</div>${evidence ? `<div class="gov-pr-model-sub gov-pr-model-evidence">${escapeHtml(evidence)}</div>` : ''}</div>
                 <div class="gov-pr-model-bar" aria-label="${escapeHtml(tip)}">
                   <div class="gov-pr-model-seg merged" style="width:${mergedPct}%"></div>
                   <div class="gov-pr-model-seg open" style="width:${openPct}%"></div>
@@ -49950,6 +50561,30 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             ${efforts.map(e => `<option value="${e}"${e === cur ? ' disabled' : ''}>${e}</option>`).join('')}
           </select>`;
     }
+    // spekEffortsFor returns the effort levels the agents' catalog offers
+    // for a Spektacular backend/model pair, using the same rule as
+    // reasoningEffortsForAgent. Settings pickers (hub executor, meeting
+    // attendee) use it beside their model dropdowns (hivecommons/hive#23861).
+    function spekEffortsFor(backend, model) {
+      return reasoningEffortsForAgent({ cli: backend, model: model || '' });
+    }
+    // spekEffortOptionsHtml renders the effort <option>s for a Spektacular
+    // picker: "" when the backend/model has no effort control, otherwise
+    // "default" first (labelled with the model's advertised default when
+    // the catalog has one), then every level, keeping a stored value the
+    // new model does not offer visible as "(current)" so it can be
+    // cleared rather than silently kept.
+    function spekEffortOptionsHtml(backend, model, current) {
+      const a = { cli: backend, model: model || '', reasoningEffort: current || '' };
+      const efforts = reasoningEffortsForAgent(a);
+      if (!efforts.length) return '';
+      const advertised = advertisedDefaultEffort(a);
+      const defaultLabel = advertised ? `default (model: ${esc(advertised)})` : 'default';
+      let opts = `<option value=""${current ? '' : ' selected'}>${defaultLabel}</option>`;
+      opts += efforts.map(e => `<option value="${e}"${e === current ? ' selected' : ''}>${e}</option>`).join('');
+      if (current && efforts.indexOf(current) < 0) opts += `<option value="${esc(current)}" selected>${esc(current)} (current)</option>`;
+      return opts;
+    }
     // Backends whose model list is a single fixed option, so there is nothing
     // for a user to choose and nothing meaningful to store per agent.
     const SINGLE_OPTION_BACKENDS = ['bob'];
@@ -54856,7 +55491,9 @@ function burnAreaChart() {
     // server; verdict and sentinel.rule narrow the returned hits here, since
     // the endpoint facets on them but does not filter by them. Each project
     // card's health badge reads GET /api/repos/{owner}/{repo}/health (#14638);
-    // a 503 there means search is off, so no card shows one.
+    // a 404 there means search is off or no health is computed yet, so no card
+    // shows one. (Never a 503: the hosted Ingress swaps 503 bodies for its
+    // generic "hive unavailable" page, hiding the real reason.)
     var SEARCH_PANE_FACETS = [
       { field: 'kind', label: 'Kind', server: true },
       { field: 'repo', label: 'Repo', server: true },
@@ -65321,7 +65958,7 @@ function burnAreaChart() {
         picker = '<label>Backend' + yamlHint('meetings.llm.backend') + '<select class="kb-search-box mt-2" data-ma-model="backend" data-change-action="maModelInput" data-arg0="backend" data-arg-types="s,v"' +
           (f.mode === 'claude-cli' ? ' disabled' : '') + '>' + backendOpts + '</select></label>' +
           '<label>Model' + yamlHint('meetings.llm.model') + '<select class="kb-search-box mt-2" data-ma-model="model" data-change-action="maModelInput" data-arg0="model" data-arg-types="s,v">' +
-          maModelOptions(backend, f.model) + '</select></label>';
+          maModelOptions(backend, f.model) + '</select></label>' + maModelEffortHtml();
       }
       const env = (d.env_overrides || []).length ? '<p class="muted-xs">Set by the environment, which wins over a saved value: ' + escapeHtml(d.env_overrides.join(', ')) + '</p>' : '';
       return '<p class="muted-xs">What the attendee and Spektacular answer with. On an agent backend they use the same CLI and sign-in as the agents, with every tool off. In use now: <strong data-ma-model-label>' + escapeHtml(d.label || '') + '</strong>.</p>' +
@@ -65338,7 +65975,21 @@ function burnAreaChart() {
     }
 
     function maModelSetData(data, restart) {
-      _maModel = { data: data, form: { mode: data.mode || 'auto', backend: data.backend || '', model: data.model || '' }, restart: !!restart };
+      _maModel = { data: data, form: { mode: data.mode || 'auto', backend: data.backend || '', model: data.model || '', reasoning_effort: data.reasoning_effort || '' }, restart: !!restart };
+    }
+
+    // maModelEffortHtml is the reasoning-effort dropdown beside the model
+    // picker, using the agents' catalog: shown only when the effective
+    // backend/model offers effort levels, with "default" clearing the
+    // stored effort (hivecommons/hive#23861).
+    function maModelEffortHtml() {
+      if (typeof spekEffortOptionsHtml !== 'function') return '';
+      const f = _maModel.form;
+      const backend = maModelEffectiveBackend();
+      const model = f.model || (((_maModel.data.default_models) || {})[backend] || _maModel.data.default_model || '');
+      const opts = spekEffortOptionsHtml(backend, model, f.reasoning_effort || '');
+      if (!opts) return '';
+      return '<label>Reasoning effort' + yamlHint('meetings.llm.reasoning_effort') + '<select class="kb-search-box mt-2" data-ux-tier="beginner" data-ma-model="reasoning_effort" data-change-action="maModelInput" data-arg0="reasoning_effort" data-arg-types="s,v">' + opts + '</select></label>';
     }
 
     async function maLoadModel() {
@@ -65358,7 +66009,13 @@ function burnAreaChart() {
       if (!_maModel || !_maModel.form) return;
       _maModel.form[key] = value || '';
       // A different backend offers different models: start from its default.
-      if (key === 'backend' || key === 'mode') _maModel.form.model = '';
+      if (key === 'backend' || key === 'mode') { _maModel.form.model = ''; _maModel.form.reasoning_effort = ''; }
+      // A model change clears an effort the new model does not offer.
+      if (key === 'model' && _maModel.form.reasoning_effort && typeof spekEffortsFor === 'function') {
+        const backend = maModelEffectiveBackend();
+        const model = _maModel.form.model || (((_maModel.data.default_models) || {})[backend] || _maModel.data.default_model || '');
+        if (spekEffortsFor(backend, model).indexOf(_maModel.form.reasoning_effort) < 0) _maModel.form.reasoning_effort = '';
+      }
       maModelRender();
     }
 
@@ -65371,6 +66028,7 @@ function burnAreaChart() {
       if (f.mode === 'agent-backend' || f.mode === 'claude-cli') {
         body.backend = f.mode === 'claude-cli' ? '' : f.backend;
         body.model = f.model;
+        body.reasoning_effort = f.reasoning_effort || '';
       }
       try {
         const r = await fetch('/api/meetings/model', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -68196,6 +68854,16 @@ function burnAreaChart() {
       }).join('');
     }
 
+    // A live relay whose GitHub token lacks the workflow scope (#23930): it
+    // cannot push a branch that carries upstream workflow changes, and the
+    // hive cannot sync its fork when the fork is behind on one.
+    function contributorWorkflowScope(c) {
+      if (c.can_update_workflows !== false) return '';
+      const tooltip = 'The relay reported at start that its GitHub token has no workflow scope. ' +
+        'Pushes and fork syncs that touch .github/workflows/ are refused until the contributor runs: gh auth refresh -h github.com -s workflow';
+      return `<div class="contrib-push-hold" title="${esc(tooltip)}">Token lacks the workflow scope</div>`;
+    }
+
     // The holds that keep this contributor from being offered any task right
     // now because their provider account is out of quota (quota_holds on
     // GET /api/contributors), one row per relay session; the reported reason
@@ -68294,6 +68962,7 @@ function burnAreaChart() {
             </div>
             ${contributorQuotaHolds(c)}
             ${contributorPushHolds(c)}
+            ${contributorWorkflowScope(c)}
             ${(c.active_tasks && c.active_tasks.length > 0) ? '<div style="font-size:0.65rem;color:var(--muted);margin-bottom:var(--sp-1);font-weight:600">Current tasks</div>' + c.active_tasks.map(t => `<div style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:var(--sp-2);padding:6px 10px;background:rgba(56,139,253,0.08);border:1px solid rgba(56,139,253,0.2);border-radius:var(--r-sm);word-wrap:break-word;overflow-wrap:break-word"><span class="text-info">${esc(t.kind)}</span> <a href="https://github.com/${esc(t.repo)}/issues/${t.number}" target="_blank" rel="noopener" style="color:var(--blue);text-decoration:underline;font-weight:600">${esc(t.repo)}#${t.number} ↗</a> — ${esc(t.title)}</div>`).join('') : (c.current_task ? `<div style="font-size:0.65rem;color:var(--muted);margin-bottom:var(--sp-1);font-weight:600">Current task</div><div style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:10px;padding:8px 10px;background:rgba(56,139,253,0.08);border:1px solid rgba(56,139,253,0.2);border-radius:var(--r-sm);word-wrap:break-word;overflow-wrap:break-word"><span class="text-info">${esc(c.current_task.kind)}</span> <a href="https://github.com/${esc(c.current_task.repo)}/issues/${c.current_task.number}" target="_blank" rel="noopener" style="color:var(--blue);text-decoration:underline;font-weight:600">${esc(c.current_task.repo)}#${c.current_task.number} ↗</a> — ${esc(c.current_task.title)}</div>` : (c.last_completed_task ? `<div style="font-size:0.65rem;color:var(--muted);margin-bottom:var(--sp-1);font-weight:600">Last completed</div><div style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:10px;padding:6px 10px;background:rgba(34,197,94,0.08);border:1px solid rgba(34,197,94,0.2);border-radius:var(--r-sm);word-wrap:break-word;overflow-wrap:break-word"><span class="text-success">${esc(c.last_completed_task.kind)}</span> <a href="https://github.com/${esc(c.last_completed_task.repo)}/issues/${c.last_completed_task.number}" target="_blank" rel="noopener" style="color:var(--green);text-decoration:underline">${esc(c.last_completed_task.repo)}#${c.last_completed_task.number} ↗</a> — ${esc(c.last_completed_task.title)}</div>` : (c.active ? '<div style="font-size:var(--fs-sm);color:var(--green);margin-bottom:10px">Idle — waiting for task</div>' : '')))}
             ${c.sessions > 1 ? `<div style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-3)">${c.sessions} active sessions</div>` : ''}
             <div style="display:flex;gap:var(--sp-4);align-items:center;font-size:var(--fs-sm)">
@@ -68941,7 +69610,7 @@ function burnAreaChart() {
     // Remember the topmost visible section and the reader's offset within it,
     // so a repaint that resizes content above doesn't move them elsewhere.
     function captureScrollAnchor() {
-      const anchor = { el: null, top: 0, scrollY: window.scrollY, cardKey: '', cardTop: 0 };
+      const anchor = { el: null, top: 0, scrollY: window.scrollY, cardKey: '', cardTop: 0, rowKey: '', rowTop: 0 };
       // A sidebar navigation is settling: pin the section the reader asked
       // for, not whichever section above it still peeks out under the
       // sticky navbar — otherwise a repaint that resizes that neighbour
@@ -68971,10 +69640,43 @@ function burnAreaChart() {
           if (rect.bottom > 0 && rect.height > 0) { anchor.cardKey = cards[i].getAttribute('data-agent'); anchor.cardTop = rect.top; break; }
         }
       }
+      // The Activity Monitor is a single tall section whose own top edge is
+      // far above the viewport while the reader is inside the list, so a
+      // section-level anchor cannot see rows inserted or removed above them:
+      // native scroll anchoring corrects the shift and this anchor then
+      // reverses it, moving the reader on every refresh. Anchor on the first
+      // visible keyed row instead; the row is kept across the keyed reconcile
+      // (stageTrackerReconcile) whenever it is still in the payload.
+      if (anchor.el && anchor.top < 0 && !anchor.cardKey) {
+        const rows = anchor.el.querySelectorAll('.ham-row[data-ham-key]');
+        for (let i = 0; i < rows.length; i++) {
+          const rect = rows[i].getBoundingClientRect();
+          if (rect.bottom > 0 && rect.height > 0) { anchor.rowKey = rows[i].getAttribute('data-ham-key'); anchor.rowTop = rect.top; break; }
+        }
+      }
       return anchor;
     }
 
     function restoreScrollAnchor(anchor) {
+      // A sidebar or agent navigation is settling: ocSettleScroll owns the
+      // scroll until its window ends, recomputing the target's document Y on
+      // every frame. An anchor captured before the click measures the
+      // in-flight scroll as drift, so applying it yanks the reader backwards;
+      // on Safari, which has no native scroll anchoring to mask the move, that
+      // is the visible "dashboard jumps upward" on an agent click. Chrome hides
+      // it behind native anchoring, which is why it reads as Safari-only.
+      // Row anchoring (#24050) is unaffected: an in-section refresh never holds
+      // a navigation, so it still restores against the keyed row below.
+      if (typeof ocScrollSettleActive === 'function' && ocScrollSettleActive()) return;
+      if (anchor.rowKey && anchor.el && anchor.el.isConnected) {
+        const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.rowKey) : String(anchor.rowKey).replace(/["\\]/g, '\\$&');
+        const row = anchor.el.querySelector(`.ham-row[data-ham-key="${safeKey}"]`);
+        if (row && row.getClientRects().length) {
+          const delta = row.getBoundingClientRect().top - anchor.rowTop;
+          if (delta) window.scrollBy(0, delta);
+          return;
+        }
+      }
       if (anchor.cardKey && anchor.el && anchor.el.isConnected) {
         const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.cardKey) : String(anchor.cardKey).replace(/["\\]/g, '\\$&');
         const card = anchor.el.querySelector(`.agent-card[data-agent="${safeKey}"]`);
@@ -69245,6 +69947,12 @@ function burnAreaChart() {
     var _experienceLoadPromise = null;
     var _experienceLastStatus = null;
     var _experienceFingerprint = '';
+    // Sections the viewer opened by clicking their sidebar entry even though
+    // the current experience layer hides them. Like the skin reveal, this is a
+    // session-only response to an explicit request: the next apply keeps the
+    // section and its nav item visible, and a reload returns to the layer's
+    // intended default.
+    var _experienceRevealed = Object.create(null);
 
     function hiveExperienceHiveID(status) {
       var source = status || window._lastStatus || {};
@@ -69362,13 +70070,13 @@ function burnAreaChart() {
       Object.keys(known).forEach(function (id) {
         var section = document.getElementById(id) || document.querySelector('[data-dashboard-section="' + id + '"]');
         if (!section) return;
-        section.classList.toggle('xp-section-hidden', visible.indexOf(id) < 0);
+        section.classList.toggle('xp-section-hidden', visible.indexOf(id) < 0 && !_experienceRevealed[id]);
       });
       var navItems = document.querySelectorAll('.oc-nav-item[data-section]');
       for (var j = 0; j < navItems.length; j++) {
         var item = navItems[j];
         var navID = item.getAttribute('data-section');
-        item.classList.toggle('xp-nav-hidden', visible.indexOf(navID) < 0);
+        item.classList.toggle('xp-nav-hidden', visible.indexOf(navID) < 0 && !_experienceRevealed[navID]);
       }
       var active = document.querySelector('.oc-nav-item.active[data-section]');
       if (active && active.classList.contains('xp-nav-hidden') && typeof ocNavigate === 'function') {
@@ -69377,6 +70085,24 @@ function burnAreaChart() {
         else ocNavigate(first, true);
       }
       if (typeof navGroupsRefresh === 'function') navGroupsRefresh();
+    }
+    // experienceSectionHidden reports whether the current layer is hiding a
+    // section right now.
+    function hiveExperienceSectionHidden(id) {
+      var section = document.getElementById(id);
+      return !!(section && section.classList && section.classList.contains('xp-section-hidden'));
+    }
+    // revealSection honours an explicit click on a destination the layer hides.
+    // Records the id so the next hiveExperienceApplySections keeps the section
+    // (and its nav entry) visible for the rest of the session.
+    function hiveExperienceRevealSection(id) {
+      var section = document.getElementById(id);
+      if (!section || !section.classList || !section.classList.contains('xp-section-hidden')) return false;
+      _experienceRevealed[id] = true;
+      section.classList.remove('xp-section-hidden');
+      var nav = document.querySelector('.oc-nav-item[data-section="' + id + '"]');
+      if (nav && nav.classList) nav.classList.remove('xp-nav-hidden');
+      return true;
     }
     function hiveExperienceApplyCollapsed(layer, level, tier, hiveID) {
       if (!layer || !Array.isArray(layer.collapsedSections)) return;
@@ -69404,13 +70130,25 @@ function burnAreaChart() {
       });
     }
     function hiveExperienceUpdateChrome(level, tier) {
-      var button = document.getElementById('oc-xp-tier');
-      if (button) {
-        button.hidden = false;
-        button.textContent = 'View: ' + hiveExperienceTierLabel(tier, level);
-        button.title = 'Experience layer for this hive: ' + hiveExperienceTierLabel(tier, level) +
-          ' at ACMM L' + level + '. Click to switch. Layers change what you see, never what you may do.';
-        button.setAttribute('data-tier', tier);
+      var group = document.getElementById('oc-xp-tier');
+      if (!group) return;
+      group.hidden = false;
+      group.setAttribute('data-tier', tier);
+      var buttons = group.querySelectorAll
+        ? group.querySelectorAll('[data-xp-tier-option]')
+        : document.querySelectorAll('[data-xp-tier-option]');
+      for (var i = 0; i < buttons.length; i++) {
+        var button = buttons[i];
+        var optionTier = hiveExperienceNormalizeTier(button.getAttribute('data-xp-tier-option'));
+        var selected = optionTier === tier;
+        var label = hiveExperienceTierLabel(optionTier, level);
+        button.textContent = label;
+        // The cell ellipsizes when the popover is narrow; keep the tooltip on
+        // the rendered label so "Full console" at L6 reads in full on hover.
+        button.setAttribute('title', label);
+        button.setAttribute('aria-checked', selected ? 'true' : 'false');
+        button.setAttribute('tabindex', selected ? '0' : '-1');
+        button.classList.toggle('xp-tier-option--selected', selected);
       }
     }
     // "New at L4" (RFC #22969 section 6): raising the ACMM level plays a
@@ -69486,17 +70224,41 @@ function burnAreaChart() {
       hiveApplyExperienceLayer(_experienceLastStatus);
       return normalized;
     }
-    function hiveExperienceCycleTier() {
+    // The segmented View control picks a tier directly through the same
+    // persistence path a cycle used, then confirms with the same toast.
+    function hiveExperienceSetTierFromControl(tier) {
       var source = _experienceLastStatus || window._lastStatus || {};
+      var normalized = hiveExperienceSetTier(tier, source);
       var level = hiveExperienceLevel(source);
-      var tier = hiveExperiencePersistedTier(hiveExperienceHiveID(source));
-      var next = EXPERIENCE_TIERS[(hiveExperienceTierRank(tier) + 1) % EXPERIENCE_TIERS.length];
-      hiveExperienceSetTier(next, source);
       if (typeof showToast === 'function') {
-        showToast('View: ' + hiveExperienceTierLabel(next, level), 'info');
+        showToast('View: ' + hiveExperienceTierLabel(normalized, level), 'info');
       }
-      return next;
+      return normalized;
     }
+    // Arrow keys follow the ARIA radio pattern: move to the neighbour or an
+    // end option, select it and move focus with it. Tab reaches the group.
+    function hiveExperienceTierKeydown(event) {
+      if (!event || !event.target || typeof event.target.getAttribute !== 'function') return;
+      if (!event.target.getAttribute('data-xp-tier-option')) return;
+      var buttons = document.querySelectorAll('[data-xp-tier-option]');
+      if (!buttons.length) return;
+      var current = -1;
+      for (var i = 0; i < buttons.length; i++) {
+        if (buttons[i] === event.target) { current = i; break; }
+      }
+      if (current < 0) return;
+      var next = current;
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (current + 1) % buttons.length;
+      else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (current - 1 + buttons.length) % buttons.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = buttons.length - 1;
+      else return;
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      var tier = buttons[next].getAttribute('data-xp-tier-option');
+      if (tier) hiveExperienceSetTierFromControl(tier);
+      if (typeof buttons[next].focus === 'function') buttons[next].focus();
+    }
+    document.addEventListener('keydown', hiveExperienceTierKeydown);
     document.addEventListener('DOMContentLoaded', function () {
       hiveExperienceLoadMatrix();
     });
@@ -70459,7 +71221,7 @@ function burnAreaChart() {
     function skinCoachDismiss() { hiveSkinCoachDismiss(); }
     function skinCoachNever() { hiveSkinCoachNever(); }
     function skinCoachRefreshProposal() { hiveSkinCoachRefreshProposal(); }
-    function cycleExperienceTier() { return hiveExperienceCycleTier(); }
+    function setExperienceTier(tier) { return hiveExperienceSetTierFromControl(tier); }
     document.addEventListener('DOMContentLoaded', function () {
       if (window.HIVE_KIOSK || window.HIVE_POPOUT || window.HIVE_DISPLAY || window.HIVE_READER) return;
       hiveSkinCoachRecordDevice();
@@ -70486,11 +71248,18 @@ function burnAreaChart() {
     // the correction is delta-based against a persistent node, it composes
     // with native anchoring instead of double-counting it.
     const SCROLL_STABILIZER_MIN_DELTA_PX = 1;
+    // A phone's address bar hides and shows while the reader scrolls, firing a
+    // burst of viewport resizes between the anchor's capture and its rAF. A
+    // correction measured against a rect from the previous viewport height is
+    // stale and lands the reader in the wrong place. Ignore corrections until
+    // the viewport has been quiet for this long, then re-baseline.
+    const SCROLL_STABILIZER_RESIZE_QUIET_MS = 120;
     let _ssAnchor = null;
     let _ssCaptureQueued = false;
     let _ssSelfScroll = false;
     let _ssObserver = null;
     let _ssDomObserver = null;
+    let _ssResizeQuietUntil = 0;
 
     function _ssSuppressed() {
       // A hash/sidebar navigation is settling: ocSettleScroll owns the
@@ -70515,6 +71284,11 @@ function burnAreaChart() {
     // Returns the vertical delta the anchor has drifted by, or 0.
     function _ssDrift(anchor) {
       if (!anchor) return 0;
+      if (anchor.rowKey && anchor.el && anchor.el.isConnected) {
+        const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.rowKey) : String(anchor.rowKey).replace(/["\\]/g, '\\$&');
+        const row = anchor.el.querySelector(`.ham-row[data-ham-key="${safeKey}"]`);
+        if (row && row.getClientRects().length) return row.getBoundingClientRect().top - anchor.rowTop;
+      }
       if (anchor.cardKey && anchor.el && anchor.el.isConnected) {
         const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.cardKey) : String(anchor.cardKey).replace(/["\\]/g, '\\$&');
         const card = anchor.el.querySelector(`.agent-card[data-agent="${safeKey}"]`);
@@ -70527,6 +71301,7 @@ function burnAreaChart() {
     }
 
     function _ssCorrect() {
+      if (typeof performance !== 'undefined' && performance.now() < _ssResizeQuietUntil) { _ssQueueCapture(); return; }
       if (_ssSuppressed() || !_ssAnchor || window.scrollY <= 0) { _ssQueueCapture(); return; }
       const delta = _ssDrift(_ssAnchor);
       if (Math.abs(delta) >= SCROLL_STABILIZER_MIN_DELTA_PX) {
@@ -70570,7 +71345,13 @@ function burnAreaChart() {
         _ssQueueCapture();
       }, { passive: true });
       // A viewport resize changes every rect; re-measure instead of correcting.
-      window.addEventListener('resize', function() { _ssAnchor = null; _ssQueueCapture(); }, { passive: true });
+      // The quiet window also absorbs the address bar's slide, which fires a
+      // rapid series of resizes on a real phone.
+      window.addEventListener('resize', function() {
+        _ssAnchor = null;
+        _ssResizeQuietUntil = (typeof performance !== 'undefined' ? performance.now() : Date.now()) + SCROLL_STABILIZER_RESIZE_QUIET_MS;
+        _ssQueueCapture();
+      }, { passive: true });
       _ssQueueCapture();
     }
 
@@ -70783,6 +71564,7 @@ function burnAreaChart() {
         rate_limited: name + ' rate-limited the usage check; hive will try again.',
         timeout: 'The usage check timed out; hive will try again.',
         unrecognized_schema: name + ' changed its usage format, so hive could not read it.',
+        usage_unavailable: name + ' reported no usage figures for this account yet; hive will try again.',
         probe_failed: 'The usage check failed; hive will try again.',
       })[cause];
       const NOT_USED = ['not_installed', 'no_credentials'];
@@ -71685,6 +72467,9 @@ function burnAreaChart() {
     const SESSIONS_TMUX_PREFIX = 'hive-sess-';
     const SESSIONS_UNGROUPED = '';
     const SESSIONS_UNGROUPED_LABEL = 'Ungrouped';
+    // A jam session is the meeting persona's shared design session; the server
+    // files it under this group (jamSessionGroup in api_sessions_jam.go).
+    const SESSIONS_JAM_GROUP = 'meetings';
     const SESSIONS_SELECTED_KEY = 'hive.sessions.selected';
     const SESSIONS_COLLAPSED_KEY = 'hive.sessions.collapsedGroups';
     // The CLI vendor of the last session this browser started; the Inbox's
@@ -71951,6 +72736,35 @@ function burnAreaChart() {
     // Running and preparing sessions both hold (or are about to hold) a slot.
     function sessionsIsLive(s) {
       return !!s && (s.status === SESSIONS_STATUS_RUNNING || s.status === SESSIONS_STATUS_PREPARING);
+    }
+    // sessionsNavLiveState reports whether a jam session is active: a shared
+    // meeting design session that is running or still preparing.
+    function sessionsNavLiveState(sessions) {
+      let count = 0;
+      (sessions || []).forEach(function(s) {
+        if (s && s.group === SESSIONS_JAM_GROUP && sessionsIsLive(s)) count++;
+      });
+      return { live: count > 0, count: count };
+    }
+    // sessionsApplyNavLive paints the Inception nav entry's "live" badge from
+    // the sessions the shared poll already loaded, so the sidebar and the
+    // section never disagree and there is no second poll. nav is a test seam:
+    // the real call resolves the sidebar item from the document.
+    function sessionsApplyNavLive(sessions, nav) {
+      nav = nav || (typeof document !== 'undefined' ? document.querySelector('.oc-nav-item[data-section="sessions-section"]') : null);
+      if (!nav) return false;
+      const live = sessionsNavLiveState(sessions).live;
+      const badge = typeof nav.querySelector === 'function' ? nav.querySelector('.oc-nav-live') : null;
+      if (badge) badge.hidden = !live;
+      if (nav.classList && typeof nav.classList.toggle === 'function') nav.classList.toggle('oc-nav-item--live', live);
+      // Only touch the attribute when it changes: nav-groups.js watches
+      // .oc-nav-item attributes and a per-poll rewrite would re-run its order
+      // refresh for nothing.
+      const label = 'Inception (spek), a jam session is running';
+      const current = typeof nav.getAttribute === 'function' ? nav.getAttribute('aria-label') : null;
+      if (live && current !== label) nav.setAttribute('aria-label', label);
+      else if (!live && current === label) nav.removeAttribute('aria-label');
+      return live;
     }
     function sessionsHasPreparing(sessions) {
       return (sessions || []).some(function(s) { return s && s.status === SESSIONS_STATUS_PREPARING; });
@@ -72311,6 +73125,9 @@ function burnAreaChart() {
       const wasEnabled = sessionsIsEnabled();
       window._sessionsEnabled = _sessionsData.enabled;
       _sessionsLoaded = true;
+      // The Inception nav entry shows "live" while a jam session runs; it is
+      // painted from this same list so there is no second poll.
+      sessionsApplyNavLive(_sessionsData.sessions);
       if (wasEnabled !== _sessionsData.enabled) sessionsApplyVisibility();
       if (!_sessionsData.enabled) { dashboardClearInterval('sessions-poll'); return; }
       if (!_sessionsRole) {
@@ -74102,6 +74919,91 @@ function burnAreaChart() {
         .replace(/\r/g, '');
     }
 
+    // ── Security advisory count (#24076) ────────────────────────────────
+    // The account menu's Activity group shows how many repository security
+    // advisories are open (triage + draft), linked to GitHub's advisories
+    // page. GET /api/security-advisories returns counts only, so nothing here
+    // can show a title or reporter; details stay behind GitHub's permissions.
+    // Unknown is never 0: when the hive cannot see every advisory the reading
+    // is "—" with the reason in the tooltip, and the link stays.
+    const SECURITY_ADVISORIES_POLL_MS = 5 * 60 * 1000;
+
+    function securityAdvisoriesHref(base, repo) {
+      return String(base || 'https://github.com').replace(/\/+$/, '') + '/' + repo + '/security/advisories';
+    }
+    function securityAdvisoriesStates(c) {
+      const parts = [`${Number(c.open) || 0} open (${Number(c.triage) || 0} in triage, ${Number(c.draft) || 0} draft)`];
+      parts.push(`${Number(c.closed) || 0} closed`, `${Number(c.published) || 0} published`);
+      return parts.join(' · ');
+    }
+    // securityAdvisoriesModel turns the payload into one link per repo plus
+    // the total line. data null (not read yet) or no repos hides the item.
+    function securityAdvisoriesModel(data, base) {
+      const repos = data && Array.isArray(data.repos) ? data.repos : [];
+      if (!data || repos.length === 0) return { hidden: true, label: '', title: '', links: [] };
+      const reading = c => (c.known ? `${Number(c.open) || 0} open` : '—');
+      const detail = c => (c.known ? securityAdvisoriesStates(c) : 'Unknown: ' + (c.reason || 'the hive could not read the advisories'));
+      const opens = "Opens GitHub's advisories page in a new tab; GitHub decides who sees the details.";
+      const label = `Security advisories: ${reading(data)}`;
+      // One repo: its own reason is the specific one. Several: the total,
+      // then each repo's reading.
+      const title = repos.length === 1 ? detail(repos[0])
+        : detail(data) + '\n' + repos.map(r => `${r.repo}: ${detail(r)}`).join('\n');
+      const links = repos.map(r => ({
+        repo: r.repo,
+        href: securityAdvisoriesHref(base, r.repo),
+        label: repos.length > 1 ? `${r.repo}: ${reading(r)}` : label,
+        title: repos.length > 1 ? `${r.repo}: ${detail(r)}\n${opens}` : `${title}\n${opens}`,
+      }));
+      const status = !data.known ? 'unknown' : (Number(data.open) > 0 ? 'open' : 'clear');
+      return { hidden: false, status, label, title, links };
+    }
+    function securityAdvisoryLink(link) {
+      const a = document.createElement('a');
+      a.className = 'avatar-menu-item security-advisories-link';
+      a.setAttribute('role', 'menuitem');
+      a.href = link.href;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.title = link.title;
+      const icon = document.createElement('span');
+      icon.className = 'nav-chip__icon';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.textContent = '🛡';
+      a.append(icon, document.createTextNode(link.label + ' ↗'));
+      return a;
+    }
+    function renderSecurityAdvisories(data) {
+      const wrap = document.getElementById('oc-security-advisories');
+      if (!wrap) return;
+      const m = securityAdvisoriesModel(data, window._githubBaseUrl);
+      wrap.hidden = m.hidden;
+      if (m.hidden) { wrap.replaceChildren(); return; }
+      wrap.dataset.status = m.status;
+      const nodes = [];
+      if (m.links.length > 1) {
+        const total = document.createElement('div');
+        total.className = 'avatar-menu-caption security-advisories-total';
+        total.title = m.title;
+        total.textContent = m.label;
+        nodes.push(total);
+      }
+      for (const link of m.links) nodes.push(securityAdvisoryLink(link));
+      wrap.replaceChildren(...nodes);
+    }
+    async function refreshSecurityAdvisories() {
+      let data = null;
+      try {
+        const res = await fetch('/api/security-advisories', { cache: 'no-store' });
+        if (res.ok) data = await res.json();
+      } catch (_) {
+        // Leave the last reading; the next poll retries.
+        return;
+      }
+      if (data) renderSecurityAdvisories(data);
+    }
+    dashboardScheduleWork('security-advisories', refreshSecurityAdvisories).catch(console.error);
+    dashboardSetInterval('security-advisories', refreshSecurityAdvisories, SECURITY_ADVISORIES_POLL_MS);
     // ── Shared help-tooltip helper ──
     // Every `.config-info` trigger (card "?" marks, settings help marks, Overview
     // ⓘ terms) renders its `.config-tooltip` into one body-level fixed portal.
@@ -75028,6 +75930,23 @@ function burnAreaChart() {
         action.textContent = opts.actionLabel;
         action.addEventListener('click', (e) => { e.stopPropagation(); opts.onAction(); dismissToast(el, null, null, true); });
         el.appendChild(action);
+      }
+      if (opts.dismissible) {
+        // × on a timed toast: dismisses early without making it sticky, so
+        // the countdown bar and hover-pause stay as on every other toast.
+        el.classList.add('closable');
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'toast-close';
+        close.textContent = '×';
+        close.setAttribute('aria-label', 'Dismiss');
+        close.setAttribute('data-ux-tier', 'beginner');
+        close.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (typeof opts.onDismiss === 'function') opts.onDismiss();
+          dismissToast(el, null, null, true);
+        });
+        el.appendChild(close);
       }
       container.appendChild(el);
       if (persistent) {
@@ -85745,13 +86664,13 @@ function burnAreaChart() {
         <div class="config-field">
           <label>Allowed Models ${settingHelpMark('contributor-relay', '', 'Allowed Models', `Models matching these patterns are accepted. Supports wildcards (*) and regex (/pattern/). Empty = allow all.`)}</label>
           <div id="hub-allow-models" style="display:flex;flex-wrap:wrap;gap:var(--sp-2);margin-bottom:var(--sp-2)">${allowModels.map(function(m) { return '<span style="display:inline-flex;align-items:center;gap:var(--sp-2);padding:var(--sp-1) var(--sp-4);border-radius:var(--r-pill);font-size:0.72rem;background:rgba(34,197,94,0.15);color:var(--green);border:1px solid rgba(34,197,94,0.3)">' + esc(m) + ' <span data-action="removeHubFilter" data-arg0="contribute_allow_models" data-arg1="' + esc(m) + '" style="cursor:pointer;opacity:0.7">✕</span></span>';}).join('')}</div>
-          <div style="display:flex;flex-wrap:wrap;gap:var(--sp-2);margin-bottom:var(--sp-3)">
-            <button class="hv-btn btn-danger btn-sm" data-action="addModelPreset" data-arg0="claude-opus*">+ opus</button>
-            <button class="hv-btn btn-danger btn-sm" data-action="addModelPreset" data-arg0="claude-sonnet*">+ sonnet</button>
-            <button class="hv-btn btn-danger btn-sm" data-action="addModelPreset" data-arg0="claude-haiku*">+ haiku</button>
-            <button class="hv-btn btn-danger btn-sm" data-action="addModelPreset" data-arg0="gpt-4o*">+ gpt-4o</button>
-            <button class="hv-btn btn-danger btn-sm" data-action="addModelPreset" data-arg0="gemini*">+ gemini</button>
-            <button class="hv-btn btn-danger btn-sm" data-action="addModelPreset" data-arg0="deepseek*">+ deepseek</button>
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2);margin-bottom:var(--sp-3)">
+            <span class="fs-xs text-muted">Add preset:</span>
+            <button class="hv-btn btn-secondary btn-sm" data-action="addModelPreset" data-arg0="claude-opus*" title="Add claude-opus* (also matches provider-prefixed names such as anthropic/claude-opus-…)">+ opus</button>
+            <button class="hv-btn btn-secondary btn-sm" data-action="addModelPreset" data-arg0="claude-sonnet*" title="Add claude-sonnet*">+ sonnet</button>
+            <button class="hv-btn btn-secondary btn-sm" data-action="addModelPreset" data-arg0="gpt-*" title="Add gpt-* (any GPT model)">+ gpt</button>
+            <button class="hv-btn btn-secondary btn-sm" data-action="addModelPreset" data-arg0="gemini*" title="Add gemini*">+ gemini</button>
+            <button class="hv-btn btn-secondary btn-sm" data-action="addModelPreset" data-arg0="deepseek*" title="Add deepseek*">+ deepseek</button>
           </div>
           <div style="display:flex;gap:var(--sp-2)"><input type="text" id="hub-allow-model-input" placeholder="e.g. claude-opus*, /gemini-\\d/" style="flex:1" data-keydown-action="addHubFilter" data-arg0="contribute_allow_models" data-arg1="hub-allow-model-input" data-prevent="1" data-keys="Enter"><button class="hv-btn btn-primary btn-sm" data-action="addHubFilter" data-arg0="contribute_allow_models" data-arg1="hub-allow-model-input">Add</button></div>
         </div>
@@ -89048,6 +89967,19 @@ function burnAreaChart() {
         clankerRequested: !!d.clankerRequested,
         clankerRequestedLabel: typeof d.clankerRequestedLabel === 'string' ? d.clankerRequestedLabel : 'clanker-requested',
         clankerRequestedAddendum: typeof d.clankerRequestedAddendum === 'string' ? d.clankerRequestedAddendum : '',
+        clankerRequestedAction: typeof d.clankerRequestedAction === 'string' ? d.clankerRequestedAction : 'park',
+        clankerRequestedApprovedTiers: Array.isArray(d.clankerRequestedApprovedTiers)
+          ? d.clankerRequestedApprovedTiers
+          : ['trusted', 'merger', 'advisor'],
+        clankerRequestedApprovedTiersSet: !!d.clankerRequestedApprovedTiersSet,
+        clankerRequestedApprovedUsers: Array.isArray(d.clankerRequestedApprovedUsers) ? d.clankerRequestedApprovedUsers : [],
+        clankerRequestedCloseMessage: typeof d.clankerRequestedCloseMessage === 'string' ? d.clankerRequestedCloseMessage : '',
+        clankerRequestedParkMessage: typeof d.clankerRequestedParkMessage === 'string' ? d.clankerRequestedParkMessage : '',
+        knownClankerActions: Array.isArray(d.knownClankerActions) && d.knownClankerActions.length ? d.knownClankerActions : ['park', 'close', 'report'],
+        knownContributorTiers: Array.isArray(d.knownContributorTiers) && d.knownContributorTiers.length
+          ? d.knownContributorTiers : ['newcomer', 'contributor', 'trusted', 'merger', 'advisor'],
+        defaultClankerCloseMessage: typeof d.defaultClankerCloseMessage === 'string' ? d.defaultClankerCloseMessage : '',
+        defaultClankerParkMessage: typeof d.defaultClankerParkMessage === 'string' ? d.defaultClankerParkMessage : '',
         clankerStaged: !!d.clankerStaged
       };
     }
@@ -89074,6 +90006,73 @@ function burnAreaChart() {
       updateClankerRequestedPreview();
     }
 
+    // Clanker-requested PR policy controls (hivecommons/hive#23935). The
+    // hive-wide fields ride the Labels save; the per-repository overrides ride
+    // the Repos save. Accounts are added by login and stored with the account
+    // ID the server resolves, so a rename keeps them approved.
+    function setClankerRequestedActionField(value) {
+      stageReporterTrust({ clankerRequestedAction: value });
+      renderConfigTab('Labels');
+    }
+    function toggleClankerApprovedTier(tier, checked) {
+      const st = reporterTrustState();
+      const set = new Set(st.clankerRequestedApprovedTiers.map(t => String(t).toLowerCase()));
+      if (checked) set.add(String(tier).toLowerCase()); else set.delete(String(tier).toLowerCase());
+      stageReporterTrust({ clankerRequestedApprovedTiers: st.knownContributorTiers.filter(t => set.has(t.toLowerCase())) });
+      renderConfigTab('Labels');
+    }
+    function removeClankerAccount(id) {
+      const st = reporterTrustState();
+      stageReporterTrust({ clankerRequestedApprovedUsers: st.clankerRequestedApprovedUsers.filter(u => String(u.id) !== String(id)) });
+      renderConfigTab('Labels');
+    }
+    async function addClankerAccount() {
+      const el = document.getElementById('cfg-clanker-account-input');
+      const login = ((el && el.value) || '').trim();
+      if (!login) return;
+      try {
+        const r = await fetch('/api/clanker-requested/accounts/resolve', {
+          method: 'POST', headers: _inceptionAuthHeaders(), body: JSON.stringify({ login })
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) { showToast(d.error || ('Unknown GitHub login: ' + login), 'error'); return; }
+        const st = reporterTrustState();
+        const users = st.clankerRequestedApprovedUsers.filter(u => u.id !== d.id).concat([{ id: d.id, login: d.login }]);
+        stageReporterTrust({ clankerRequestedApprovedUsers: users });
+        renderConfigTab('Labels');
+      } catch (e) {
+        showToast('Could not resolve login: ' + e.message, 'error');
+      }
+    }
+    function clankerNoticeDraft(kind) {
+      const st = reporterTrustState();
+      const id = kind === 'close' ? 'cfg-clanker-close-message' : 'cfg-clanker-park-message';
+      const ta = document.getElementById(id);
+      if (ta) return ta.value;
+      return kind === 'close' ? st.clankerRequestedCloseMessage : st.clankerRequestedParkMessage;
+    }
+    async function previewClankerNotice(kind) {
+      const pre = document.getElementById(kind === 'close' ? 'cfg-clanker-close-preview' : 'cfg-clanker-park-preview');
+      if (pre) pre.textContent = 'Rendering…';
+      try {
+        const r = await fetch('/api/clanker-requested/notice/preview', {
+          method: 'POST', headers: _inceptionAuthHeaders(),
+          body: JSON.stringify({ kind, message: clankerNoticeDraft(kind), addendum: reporterTrustState().clankerRequestedAddendum })
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) { if (pre) pre.textContent = ''; showToast(d.error || 'Preview failed', 'error'); return; }
+        if (pre) pre.textContent = d.rendered || '';
+      } catch (e) {
+        if (pre) pre.textContent = '';
+        showToast('Preview failed: ' + e.message, 'error');
+      }
+    }
+    function resetClankerNotice(kind) {
+      // Empty message means "use the built-in wording", which is what reset restores.
+      stageReporterTrust(kind === 'close' ? { clankerRequestedCloseMessage: '' } : { clankerRequestedParkMessage: '' });
+      renderConfigTab('Labels');
+    }
+
     function toggleClankerRequested(el) {
       const isOn = el.classList.toggle('on');
       stageReporterTrust({ clankerRequested: isOn });
@@ -89091,11 +90090,18 @@ function burnAreaChart() {
       };
       // Only send the clanker-requested keys once the operator touched them, so
       // an unrelated edit never writes the defaults into config.
-      if ('clankerRequested' in next || 'clankerRequestedLabel' in next || 'clankerRequestedAddendum' in next || st.clankerStaged) {
+      if ('clankerRequested' in next || 'clankerRequestedLabel' in next || 'clankerRequestedAddendum' in next || st.clankerStaged ||
+          'clankerRequestedAction' in next || 'clankerRequestedApprovedTiers' in next || 'clankerRequestedApprovedUsers' in next ||
+          'clankerRequestedCloseMessage' in next || 'clankerRequestedParkMessage' in next) {
         _configState.data.reporterTrust.clankerStaged = true;
         block.clanker_requested = st.clankerRequested;
         block.clanker_requested_label = st.clankerRequestedLabel;
         block.clanker_requested_addendum = st.clankerRequestedAddendum;
+        block.clanker_requested_action = st.clankerRequestedAction;
+        block.clanker_requested_approved_tiers = st.clankerRequestedApprovedTiers;
+        block.clanker_requested_approved_users = st.clankerRequestedApprovedUsers;
+        block.clanker_requested_close_message = st.clankerRequestedCloseMessage;
+        block.clanker_requested_park_message = st.clankerRequestedParkMessage;
       }
       markDirty('labels', 'reporter_trust', block);
     }
@@ -89165,6 +90171,7 @@ function burnAreaChart() {
           <span class="config-toggle-label">Hold PRs carrying the clanker-requested label ${settingHelpMark('agent-configuration', 'reporter-trust-who-filed-it-not-only-what-it-is-labelled', 'Hold PRs carrying the clanker-requested label', `Off by default. While on, a PR carrying this label is treated as held for a maintainer; Hive never removes the hold.`)}</span>
         </div>
         <div class="rt-body${st.clankerRequested ? '' : ' rt-dim'}">
+          <span hidden data-setting-keys="project.issue_filter.reporter_trust.clanker_requested_action project.issue_filter.reporter_trust.clanker_requested_approved_tiers[] project.issue_filter.reporter_trust.clanker_requested_approved_users[].id project.issue_filter.reporter_trust.clanker_requested_approved_users[].login project.issue_filter.reporter_trust.clanker_requested_close_message project.issue_filter.reporter_trust.clanker_requested_park_message"></span>
           <div class="config-field">
             <label for="cfg-clanker-label">Label name</label>
             <input type="text" id="cfg-clanker-label" value="${esc(st.clankerRequestedLabel)}" placeholder="clanker-requested" ${st.clankerRequested ? '' : 'disabled'} data-input-action="setClankerRequestedField" data-arg0="clankerRequestedLabel" data-arg-types="s,v" title="Label that marks a PR as clanker-requested; must not be blank">
@@ -89172,6 +90179,41 @@ function burnAreaChart() {
           <div class="config-field">
             <label for="cfg-clanker-addendum">Comment addendum</label>
             <textarea id="cfg-clanker-addendum" rows="3" maxlength="1000" placeholder="Optional text appended to the explanation (max 1000 bytes)" ${st.clankerRequested ? '' : 'disabled'} data-input-action="setClankerRequestedField" data-arg0="clankerRequestedAddendum" data-arg-types="s,v" title="Optional free text appended to the explanation comment">${esc(st.clankerRequestedAddendum)}</textarea>
+          </div>
+          <div class="config-field">
+            <label for="cfg-clanker-action">Action for unapproved PRs</label>
+            <select id="cfg-clanker-action" ${st.clankerRequested ? '' : 'disabled'} data-ux-tier="advanced" data-change-action="setClankerRequestedActionField" data-arg-types="v" title="park (label and hold), close (close unapproved PRs), or report (record what close would do, change nothing)">
+              ${st.knownClankerActions.map(a => `<option value="${esc(a)}" ${a === st.clankerRequestedAction ? 'selected' : ''}>${esc(a)}</option>`).join('')}
+            </select>
+            <div class="fs-xs text-muted">park (default), close, or report. A per-repository override on the Repos tab can narrow this, widen it, or switch the policy off for one repository.</div>
+          </div>
+          <div class="fs-sm mb-2 rt-subhead">Approved contributor tiers</div>
+          <p class="fs-xs text-muted mb-3">A verified contributor in a checked tier is left alone. <code>revoked</code> never approves, and an unverified login never approves by tier.</p>
+          <div class="rt-assoc-grid">
+            ${st.knownContributorTiers.map(t => `<label class="rt-assoc"><input type="checkbox" ${st.clankerRequestedApprovedTiers.includes(t) ? 'checked' : ''} ${st.clankerRequested ? '' : 'disabled'} data-ux-tier="advanced" data-change-action="toggleClankerApprovedTier" data-arg0="${esc(t)}" data-arg-types="s,c"> <code>${esc(t)}</code></label>`).join('')}
+          </div>
+          <div class="fs-sm mb-2 rt-subhead">Approved accounts</div>
+          <p class="fs-xs text-muted mb-3">Approved whatever their association or tier. Matched on the GitHub account ID, so a rename keeps them approved.</p>
+          <div class="config-list">
+            ${st.clankerRequestedApprovedUsers.length
+              ? st.clankerRequestedApprovedUsers.map(u => `<div class="config-list-item"><span>@${esc(u.login)} <span class="fs-xs text-muted">id ${esc(String(u.id))}</span></span><button class="remove-item" data-ux-tier="advanced" data-action="removeClankerAccount" data-arg0="${esc(String(u.id))}" data-arg-types="s">✕</button></div>`).join('')
+              : '<div class="fs-sm text-muted mb-3">No approved accounts</div>'}
+            <div class="config-list-add">
+              <input type="text" id="cfg-clanker-account-input" placeholder="github login" ${st.clankerRequested ? '' : 'disabled'} title="GitHub login to approve; its account ID is looked up">
+              <button class="hv-btn btn-primary" data-ux-tier="advanced" data-action="addClankerAccount" ${st.clankerRequested ? '' : 'disabled'} title="Approve this account">+ Add</button>
+            </div>
+          </div>
+          <div class="config-field">
+            <label for="cfg-clanker-close-message">Close notice ${settingHelpMark('agent-configuration', 'reporter-trust-who-filed-it-not-only-what-it-is-labelled', 'Close notice', 'Posted before an unapproved PR is closed. Placeholders: {linked_issues} and {relay_setup_url}. Empty uses the built-in wording.')}</label>
+            <textarea id="cfg-clanker-close-message" rows="4" maxlength="4000" placeholder="Empty uses the built-in wording. Placeholders: {linked_issues}, {relay_setup_url}" ${st.clankerRequested ? '' : 'disabled'} data-input-action="setClankerRequestedField" data-arg0="clankerRequestedCloseMessage" data-arg-types="s,v">${esc(st.clankerRequestedCloseMessage)}</textarea>
+            <div><button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="previewClankerNotice" data-arg0="close" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Preview</button> <button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="resetClankerNotice" data-arg0="close" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Reset to default</button></div>
+            <pre id="cfg-clanker-close-preview" class="fs-xs"></pre>
+          </div>
+          <div class="config-field">
+            <label for="cfg-clanker-park-message">Park notice ${settingHelpMark('agent-configuration', 'reporter-trust-who-filed-it-not-only-what-it-is-labelled', 'Park notice', 'Posted when an unapproved PR is parked. Placeholders: {linked_issues} and {relay_setup_url}. Empty uses the built-in wording.')}</label>
+            <textarea id="cfg-clanker-park-message" rows="4" maxlength="4000" placeholder="Empty uses the built-in wording. Placeholders: {linked_issues}, {relay_setup_url}" ${st.clankerRequested ? '' : 'disabled'} data-input-action="setClankerRequestedField" data-arg0="clankerRequestedParkMessage" data-arg-types="s,v">${esc(st.clankerRequestedParkMessage)}</textarea>
+            <div><button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="previewClankerNotice" data-arg0="park" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Preview</button> <button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="resetClankerNotice" data-arg0="park" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Reset to default</button></div>
+            <pre id="cfg-clanker-park-preview" class="fs-xs"></pre>
           </div>
           <div class="fs-sm mb-2 rt-subhead">Comment preview</div>
           <pre id="cfg-clanker-preview" class="fs-xs" style="white-space:pre-wrap">${esc(clankerRequestedPreviewText(st.clankerRequestedLabel, st.clankerRequestedAddendum))}</pre>
@@ -89208,6 +90250,8 @@ function burnAreaChart() {
       const repoCurrentBase = _configState.data.repoCurrentBase || {};
       // #11313 label-driven approval: per-repo opt-in plus project-wide trust.
       const repoLabelDriven = _configState.data.repoLabelDriven || {};
+      // hivecommons/hive#23935 per-repo clanker-requested overrides.
+      const repoClankerRequested = _configState.data.repoClankerRequested || {};
       const ldApproval = _configState.data.labelDrivenApproval || {};
       const ldDefaultLabels = Array.isArray(ldApproval.approvalLabels) ? ldApproval.approvalLabels : ['triage/accepted'];
       const ldLocked = !dashboardRoleAtLeast(window._hiveRole || 'read', 'write');
@@ -89300,6 +90344,40 @@ function burnAreaChart() {
             <div class="config-field"><label>Approval labels ${settingHelpMark('maintainer-commands', 'label-driven-repositories', 'Approval labels', 'Comma-separated labels whose trusted addition approves an issue on this repo. Empty inherits the all-repos default (' + esc(ldDefaultLabels.join(', ')) + ').')}</label><input type="text" ${ldLocked ? 'disabled' : ''} value="${esc((ld.approvalLabels || []).join(', '))}" placeholder="${esc(ldDefaultLabels.join(', '))}" data-change-action="setRepoLabelDrivenLabels" data-arg0="${esc(r)}" data-arg-types="s,v"></div>
             <p class="config-help">Opt-in: <code>${esc((ld.effectiveLabels || ldDefaultLabels).join('</code>, <code>'))}</code> applied by a trusted triager/org member releases parked issues and counts as human sign-off. <a href="${esc(dashboardDocsHref('maintainer-commands', 'label-driven-repositories'))}" target="_blank" rel="noopener noreferrer" data-docs-page="maintainer-commands" data-docs-anchor="label-driven-repositories" data-action="gh3" data-stop="1">How label-driven repositories work</a></p>` : ''}
           </div>`;
+        // Per-repo clanker-requested overrides (hivecommons/hive#23935). The
+        // row shows the effective action and whether each field is inherited.
+        const rcx = (repoClankerRequested[r] || {});
+        const rcEff = rcx.effective || {};
+        const rcVal = rcx.value || {};
+        const rcHas = Object.prototype.hasOwnProperty.call(rcx, 'value');
+        const rcActionVal = rcHas && rcVal.action ? rcVal.action : 'inherit';
+        const rcActions = [['inherit', 'inherit'], ['off', 'off'], ['park', 'park'], ['close', 'close'], ['report', 'report']];
+        const rcActionOptions = rcActions.map(pair => `<option value="${pair[0]}" ${pair[0] === rcActionVal ? 'selected' : ''}>${pair[1]}</option>`).join('');
+        let rcTiersVal = '';
+        if (rcHas && Array.isArray(rcVal.approvedTiers)) rcTiersVal = rcVal.approvedTiers.length ? rcVal.approvedTiers.join(', ') : 'none';
+        const rcAccounts = Array.isArray(rcVal.approvedUsers) ? rcVal.approvedUsers : [];
+        const rcAccountRows = rcAccounts.map(u => `<div class="config-list-item"><span>@${esc(u.login)} <span class="fs-xs text-muted">id ${esc(String(u.id))}</span></span><button class="remove-item" data-ux-tier="advanced" data-action="removeRepoClankerAccount" data-arg0="${esc(r)}" data-arg1="${esc(String(u.id))}" data-arg-types="s,s">✕</button></div>`).join('');
+        const rcSub = `<div class="config-list-item ld-sub" data-clanker-repo="${esc(r)}">
+            <span hidden data-setting-keys="project.repo_policies[].clanker_requested_action project.repo_policies[].clanker_requested_approved_tiers[] project.repo_policies[].clanker_requested_approved_users[].id project.repo_policies[].clanker_requested_approved_users[].login project.repo_policies[].clanker_requested_close_message project.repo_policies[].clanker_requested_park_message"></span>
+            <div class="config-field"><label>Clanker-requested action ${yamlHint('repo_policies[].clanker_requested_action')}</label>
+              <select data-ux-tier="advanced" data-change-action="setRepoClankerAction" data-arg0="${esc(r)}" data-arg-types="s,v">${rcActionOptions}</select>
+              <div class="config-help">Effective: <code>${esc(rcEff.action || 'off')}</code>${rcHas && rcVal.action ? ' (override)' : ' (inherited)'}</div></div>
+            <div class="config-field"><label>Approved tiers</label>
+              <input type="text" value="${esc(rcTiersVal)}" placeholder="inherit: ${esc((rcEff.approvedTiers || []).join(', '))}" data-ux-tier="advanced" data-change-action="setRepoClankerTiers" data-arg0="${esc(r)}" data-arg-types="s,v" title="Blank inherits the hive set. Type none for an explicitly empty set. Otherwise a comma-separated list of tiers.">
+              <div class="config-help">Effective: <code>${esc((rcEff.approvedTiers || []).join(', ') || 'none')}</code></div></div>
+            <div class="config-field"><label>Extra approved accounts</label>
+              ${rcAccountRows || '<div class="fs-xs text-muted">None beyond the hive-wide list</div>'}
+              <div class="config-list-add">
+                <input type="text" id="cfg-clanker-repo-account-${i}" placeholder="github login" title="Approve this account for this repo only">
+                <button class="hv-btn btn-primary" data-ux-tier="advanced" data-action="addRepoClankerAccount" data-arg0="${esc(r)}" data-arg1="cfg-clanker-repo-account-${i}" data-arg-types="s,s">+ Add</button>
+              </div></div>
+            <div class="config-field"><label>Close notice override</label>
+              <input type="text" value="${esc(rcVal.closeMessage || '')}" placeholder="inherit the hive notice" data-ux-tier="advanced" data-change-action="setRepoClankerMessage" data-arg0="${esc(r)}" data-arg1="close" data-arg-types="s,s,v"></div>
+            <div class="config-field"><label>Park notice override</label>
+              <input type="text" value="${esc(rcVal.parkMessage || '')}" placeholder="inherit the hive notice" data-ux-tier="advanced" data-change-action="setRepoClankerMessage" data-arg0="${esc(r)}" data-arg1="park" data-arg-types="s,s,v"></div>
+            <button class="remove-item" data-ux-tier="advanced" data-action="clearRepoClankerOverrides" data-arg0="${esc(r)}" data-arg-types="s" title="Clear every clanker-requested override for this repo and inherit the hive policy">Clear all overrides</button>
+            ${clankerBacklogButtonHtml(r, rcEff.action)}
+          </div>`;
         // Per-repo path ignore list (#21574). One gitignore-style pattern per
         // line; empty means every path in the repo is in scope, which is the
         // default and the empty state the box names.
@@ -89311,7 +90389,7 @@ function burnAreaChart() {
         const ipSub = repoIgnorePathsEditorHtml(r, ipPatterns, ipLocked, ipEntry.filePatterns || []);
         // Fully forge-qualified so the row is unambiguous: github.ibm.com/org/repo.
         const displayName = ghHost + '/' + r;
-        return `<div class="config-list-item config-repo-row" style="align-items:center;gap:var(--sp-3)"><span data-action="setDefaultRepo" data-arg0="${esc(r)}" style="${starStyle}" title="${starTitle}">${isDefault ? '★' : '☆'}</span><span class="config-repo-name" title="${esc(displayName)}">${esc(displayName)}</span><label class="rt-check" title="${holdTitle}"><input type="checkbox" ${effectiveHold ? 'checked' : ''} ${selfAuthEnvLocked ? 'disabled' : ''} data-change-action="toggleRepoSelfAuthHold" data-arg0="${esc(r)}" data-arg-types="s,c"> Hold hive-authored PRs for human sign-off (#5117)</label>${inheritButton}${rtRow}${cbRow}${opRow}<span style="${pillBase}" title="${pillTitle}">${pillLabel}</span><button class="remove-item" data-action="removeListItem" data-arg0="repos" data-arg1="list" data-arg2="${i}" data-arg-types="s,s,j">&#x2715;</button></div>` + dependencyRow + ipSub + ldSub + renderRepoWorkflowRow(r);
+        return `<div class="config-list-item config-repo-row" style="align-items:center;gap:var(--sp-3)"><span data-action="setDefaultRepo" data-arg0="${esc(r)}" style="${starStyle}" title="${starTitle}">${isDefault ? '★' : '☆'}</span><span class="config-repo-name" title="${esc(displayName)}">${esc(displayName)}</span><label class="rt-check" title="${holdTitle}"><input type="checkbox" ${effectiveHold ? 'checked' : ''} ${selfAuthEnvLocked ? 'disabled' : ''} data-change-action="toggleRepoSelfAuthHold" data-arg0="${esc(r)}" data-arg-types="s,c"> Hold hive-authored PRs for human sign-off (#5117)</label>${inheritButton}${rtRow}${cbRow}${opRow}<span style="${pillBase}" title="${pillTitle}">${pillLabel}</span><button class="remove-item" data-action="removeListItem" data-arg0="repos" data-arg1="list" data-arg2="${i}" data-arg-types="s,s,j">&#x2715;</button></div>` + dependencyRow + ipSub + ldSub + rcSub + renderRepoWorkflowRow(r);
       }).join('');
       const hostNote = isGHE
         ? ` on <strong style="color:var(--indigo)">${esc(ghHost)}</strong> (GitHub Enterprise)`
@@ -89973,6 +91051,148 @@ function burnAreaChart() {
     }
     function repoLabelDrivenPayload() {
       return Object.fromEntries(Object.entries(_configState.data.repoLabelDriven || {}).map(([k, v]) => [k, v && v.enabled ? { enabled: true, approvalLabels: v.approvalLabels || [] } : null]));
+    }
+
+    // ── Per-repo clanker-requested overrides (hivecommons/hive#23935) ──
+    // Only repositories the operator actually edited are sent, so an
+    // untouched repository's override is never cleared by an unrelated save.
+    function repoClankerRequestedPayload() {
+      const staged = _configState.data.repoClankerDirty || {};
+      const out = {};
+      Object.keys(staged).forEach(k => { out[k] = staged[k]; });
+      return out;
+    }
+    function stageRepoClanker(repo, patch) {
+      if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'write')) {
+        showToast('Write or owner role is required to change the clanker-requested policy.', 'error');
+        renderConfigTab('Repos');
+        return;
+      }
+      if (!_configState.data.repoClankerDirty) _configState.data.repoClankerDirty = {};
+      if (!_configState.data.repoClankerRequested) _configState.data.repoClankerRequested = {};
+      const entry = _configState.data.repoClankerRequested[repo] || {};
+      const stagedEntry = _configState.data.repoClankerDirty[repo];
+      const base = stagedEntry ? Object.assign({}, stagedEntry) : Object.assign({}, entry.value || {});
+      const next = Object.assign({}, base, patch);
+      Object.keys(next).forEach(k => { if (next[k] === undefined) delete next[k]; });
+      _configState.data.repoClankerDirty[repo] = next;
+      _configState.data.repoClankerRequested[repo] = Object.assign({}, entry, { value: next });
+      markDirty('repos', 'repoClankerRequested', repoClankerRequestedPayload());
+      renderConfigTab('Repos');
+    }
+    function setRepoClankerAction(repo, value) {
+      stageRepoClanker(repo, { action: value === 'inherit' ? undefined : value });
+    }
+    function setRepoClankerTiers(repo, value) {
+      const v = String(value || '').trim();
+      if (!v) { stageRepoClanker(repo, { approvedTiers: undefined }); return; }
+      if (v.toLowerCase() === 'none') { stageRepoClanker(repo, { approvedTiers: [] }); return; }
+      stageRepoClanker(repo, { approvedTiers: hiveSplitLabelList(v) });
+    }
+    function setRepoClankerMessage(repo, kind, value) {
+      const v = String(value || '');
+      stageRepoClanker(repo, kind === 'close' ? { closeMessage: v || undefined } : { parkMessage: v || undefined });
+    }
+    function clearRepoClankerOverrides(repo) {
+      if (!_configState.data.repoClankerDirty) _configState.data.repoClankerDirty = {};
+      _configState.data.repoClankerDirty[repo] = null;
+      if (_configState.data.repoClankerRequested && _configState.data.repoClankerRequested[repo]) {
+        delete _configState.data.repoClankerRequested[repo].value;
+      }
+      markDirty('repos', 'repoClankerRequested', repoClankerRequestedPayload());
+      renderConfigTab('Repos');
+    }
+    // Close the parked clanker-requested backlog on demand (hivecommons/hive#24140).
+    // Offered only to owners on a repository whose effective action is park or
+    // close. The dialog shows the eligible PRs first; the confirm carries the
+    // previewed fingerprint, and a 409 (the list changed) closes nothing and
+    // shows the new list for another decision.
+    const CLANKER_BACKLOG_ACTIONS = ['park', 'close'];
+    function clankerBacklogOffered(action) {
+      return CLANKER_BACKLOG_ACTIONS.includes(String(action || '').toLowerCase());
+    }
+    function clankerBacklogButtonHtml(repo, action) {
+      if (!clankerBacklogOffered(action)) return '';
+      if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'owner')) return '';
+      return `<button class="hv-btn btn-secondary" data-action="openClankerBacklogDialog" data-arg0="${esc(repo)}" data-arg-types="s" title="List this repository's parked clanker-requested PRs and close them after you confirm">Close parked backlog…</button>`;
+    }
+    function clankerBacklogListText(prs) {
+      return prs.map(p => `#${p.number} ${p.title || ''}${p.authorLogin ? ' (@' + p.authorLogin + ')' : ''}`).join('\n');
+    }
+    async function postClankerBacklog(kind, body) {
+      const r = await fetch('/api/clanker-requested/backlog/' + kind, {
+        method: 'POST', headers: _inceptionAuthHeaders(), body: JSON.stringify(body)
+      });
+      const d = await r.json().catch(() => ({}));
+      return { status: r.status, ok: r.ok, data: d };
+    }
+    async function openClankerBacklogDialog(repo) {
+      if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'owner')) {
+        showToast('Owner role is required to close the parked backlog.', 'error');
+        return { closed: false, reason: 'role' };
+      }
+      try {
+        const pv = await postClankerBacklog('preview', { repo });
+        if (!pv.ok) { showToast(pv.data.error || ('Backlog preview failed (' + pv.status + ')'), 'error'); return { closed: false, reason: 'preview' }; }
+        let prs = Array.isArray(pv.data.prs) ? pv.data.prs : [];
+        let fingerprint = pv.data.fingerprint || '';
+        let changed = false;
+        for (;;) {
+          if (!prs.length) {
+            showToast(changed ? `The backlog on ${repo} is now empty; nothing to close.` : `No parked clanker-requested PRs to close on ${repo}.`, 'info');
+            return { closed: false, reason: 'empty' };
+          }
+          const n = prs.length;
+          const lead = changed ? 'The list changed since it was shown, and nothing was closed. Review the new list.\n\n' : '';
+          const ok = await hiveConfirm({
+            title: `Close ${n} parked PR${n === 1 ? '' : 's'} on ${repo}?`,
+            message: lead + clankerBacklogListText(prs) + '\n\nEach PR is re-checked just before it closes and receives the close notice. PRs close at most 10 per poll, after new PRs are handled. The run is recorded as your action.',
+            confirmLabel: `Close ${n} PR${n === 1 ? '' : 's'}`,
+            danger: true,
+            scrollBody: true,
+          });
+          if (!ok) return { closed: false, reason: 'cancelled' };
+          const cf = await postClankerBacklog('confirm', { repo, fingerprint });
+          if (cf.status === 409) {
+            prs = Array.isArray(cf.data.prs) ? cf.data.prs : [];
+            fingerprint = cf.data.fingerprint || '';
+            changed = true;
+            continue;
+          }
+          if (!cf.ok) { showToast(cf.data.error || ('Backlog close failed (' + cf.status + ')'), 'error'); return { closed: false, reason: 'confirm' }; }
+          const q = Number(cf.data.queued) || 0;
+          showToast(`Queued ${q} parked PR${q === 1 ? '' : 's'} on ${repo} to close, at most 10 per poll.`, 'success');
+          return { closed: true, queued: q };
+        }
+      } catch (e) {
+        showToast('Backlog close failed: ' + e.message, 'error');
+        return { closed: false, reason: 'error' };
+      }
+    }
+    async function addRepoClankerAccount(repo, inputId) {
+      const el = document.getElementById(inputId);
+      const login = ((el && el.value) || '').trim();
+      if (!login) return;
+      try {
+        const r = await fetch('/api/clanker-requested/accounts/resolve', {
+          method: 'POST', headers: _inceptionAuthHeaders(), body: JSON.stringify({ login })
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) { showToast(d.error || ('Unknown GitHub login: ' + login), 'error'); return; }
+        if (!_configState.data.repoClankerDirty) _configState.data.repoClankerDirty = {};
+        const entry = (_configState.data.repoClankerRequested || {})[repo] || {};
+        const cur = _configState.data.repoClankerDirty[repo] || Object.assign({}, entry.value || {});
+        const users = (Array.isArray(cur.approvedUsers) ? cur.approvedUsers : []).filter(u => u.id !== d.id).concat([{ id: d.id, login: d.login }]);
+        stageRepoClanker(repo, { approvedUsers: users });
+      } catch (e) {
+        showToast('Could not resolve login: ' + e.message, 'error');
+      }
+    }
+    function removeRepoClankerAccount(repo, id) {
+      const entry = (_configState.data.repoClankerRequested || {})[repo] || {};
+      const cur = _configState.data.repoClankerDirty[repo] || Object.assign({}, entry.value || {});
+      const users = (Array.isArray(cur.approvedUsers) ? cur.approvedUsers : []).filter(u => String(u.id) !== String(id));
+      stageRepoClanker(repo, { approvedUsers: users });
     }
     function toggleRepoLabelDriven(repo, checked) {
       if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'write')) {
@@ -97709,6 +98929,55 @@ function burnAreaChart() {
       return null;
     }
 
+    // ── Spektacular hub executor backend/model/effort pickers ──
+    // Catalog dropdowns like the agents' pickers, with the reasoning-effort
+    // dropdown beside the model (hivecommons/hive#23861). Changing the
+    // backend rebuilds the model options in place and clears model/effort;
+    // changing the model clears an effort it does not offer. The effort
+    // field is patched in place so the rest of the dirty form is untouched.
+    function spekHubBackendOptions(current) {
+      const list = (typeof backendOptionList === 'function' ? backendOptionList() : []).slice();
+      if (current && list.indexOf(current) < 0) list.unshift(current);
+      return list.map(b => `<option value="${esc(b)}"${b === current ? ' selected' : ''}>${esc(typeof backendLabel === 'function' ? backendLabel(b) : b)}</option>`).join('');
+    }
+    function spekHubModelOptions(backend, current) {
+      const models = typeof modelsForBackend === 'function' ? modelsForBackend(backend) : [];
+      let opts = `<option value=""${current ? '' : ' selected'}>backend default</option>`;
+      let found = false;
+      opts += (models || []).map(m => { const sel = m.value === current; if (sel) found = true; return `<option value="${esc(m.value)}"${sel ? ' selected' : ''}>${esc(m.label || m.value)}</option>`; }).join('');
+      if (current && !found) opts += `<option value="${esc(current)}" selected>${esc(current + ' (current)')}</option>`;
+      return opts;
+    }
+    function spekHubEffortFieldHtml(f) {
+      if (typeof spekEffortOptionsHtml !== 'function') return '';
+      const backend = f.spektacularHubExecutorBackend || 'copilot';
+      const opts = spekEffortOptionsHtml(backend, f.spektacularHubExecutorModel || '', f.spektacularHubExecutorReasoningEffort || '');
+      if (!opts) return '';
+      return `<label for="ext-spektacular-hub-effort">Reasoning effort ${yamlHint('runs.spektacular.hub_executor.reasoning_effort')}</label><select id="ext-spektacular-hub-effort" data-ux-tier="beginner" data-change-action="spekHubInput" data-arg0="reasoning_effort" data-arg-types="s,v">${opts}</select>`;
+    }
+    function spekHubInput(key, value) {
+      const fields = { backend: 'spektacularHubExecutorBackend', model: 'spektacularHubExecutorModel', reasoning_effort: 'spektacularHubExecutorReasoningEffort' };
+      if (!fields[key]) return;
+      markDirty('features', fields[key], value || '');
+      const state = typeof _configState !== 'undefined' ? _configState : {};
+      const f = Object.assign({}, (state.data || {}).features || {}, (state.dirty || {}).features || {});
+      if (key === 'backend') {
+        markDirty('features', fields.model, '');
+        markDirty('features', fields.reasoning_effort, '');
+        f.spektacularHubExecutorModel = ''; f.spektacularHubExecutorReasoningEffort = '';
+        const ms = document.getElementById('ext-spektacular-hub-model');
+        if (ms) ms.innerHTML = spekHubModelOptions(value || '', '');
+      }
+      if (key === 'model' && f.spektacularHubExecutorReasoningEffort && typeof spekEffortsFor === 'function') {
+        if (spekEffortsFor(f.spektacularHubExecutorBackend || 'copilot', value || '').indexOf(f.spektacularHubExecutorReasoningEffort) < 0) {
+          markDirty('features', fields.reasoning_effort, '');
+          f.spektacularHubExecutorReasoningEffort = '';
+        }
+      }
+      const wrap = document.getElementById('ext-spektacular-hub-effort-wrap');
+      if (wrap) wrap.innerHTML = spekHubEffortFieldHtml(f);
+    }
+
     function renderGovExtensions(f) {
       const status = window._lastStatus || {};
       const spek = status.spektacular || status.spektacular_status || (((status.health || {}).spektacular) || {});
@@ -97751,8 +99020,9 @@ function burnAreaChart() {
           ${extensionSubsection('Hub executor', `
             ${extensionToggleHTML(!!f.spektacularHubExecutor, 'spektacularHubExecutor', 'Hub executes unclaimed spec/plan stages (no ClankeR needed)')}
             <div class="config-field-row">
-              <div class="config-field"><label for="ext-spektacular-hub-backend">Backend</label><input id="ext-spektacular-hub-backend" type="text" value="${esc(f.spektacularHubExecutorBackend || 'copilot')}" placeholder="copilot" data-change-action="markDirty" data-arg0="features" data-arg1="spektacularHubExecutorBackend" data-arg-types="s,s,w"></div>
-              <div class="config-field"><label for="ext-spektacular-hub-model">Model</label><input id="ext-spektacular-hub-model" type="text" value="${esc(f.spektacularHubExecutorModel || '')}" placeholder="backend default" data-change-action="markDirty" data-arg0="features" data-arg1="spektacularHubExecutorModel" data-arg-types="s,s,w"></div>
+              <div class="config-field"><label for="ext-spektacular-hub-backend">Backend ${yamlHint('runs.spektacular.hub_executor.backend')}</label><select id="ext-spektacular-hub-backend" data-change-action="spekHubInput" data-arg0="backend" data-arg-types="s,v">${spekHubBackendOptions(f.spektacularHubExecutorBackend || 'copilot')}</select></div>
+              <div class="config-field"><label for="ext-spektacular-hub-model">Model ${yamlHint('runs.spektacular.hub_executor.model')}</label><select id="ext-spektacular-hub-model" data-change-action="spekHubInput" data-arg0="model" data-arg-types="s,v">${spekHubModelOptions(f.spektacularHubExecutorBackend || 'copilot', f.spektacularHubExecutorModel || '')}</select></div>
+              <div class="config-field" id="ext-spektacular-hub-effort-wrap">${spekHubEffortFieldHtml(f)}</div>
               <div class="config-field"><label for="ext-spektacular-hub-timeout">Timeout seconds</label><input id="ext-spektacular-hub-timeout" type="number" min="1" step="1" value="${esc(String(f.spektacularHubExecutorTimeoutS || 1800))}" data-change-action="markDirty" data-arg0="features" data-arg1="spektacularHubExecutorTimeoutS" data-arg-types="s,s,N"></div>
             </div>
             <div class="config-field-row">
@@ -106660,6 +107930,9 @@ function burnAreaChart() {
       'hive-status': 'Hive status', 'activity': 'Activity', 'activity-detail': 'Activity detail',
       'contributors': 'Contributors', 'cost': 'Cost', 'customers': 'Customers', 'governor': 'Governor',
     };
+    // Card opacity steps (KDE only). Pinned to the widget core and the export
+    // API by TestOpacityRulesMatchTheCoreAndDialog in the linuxwidget package.
+    const LINUX_WIDGET_OPACITY_STEPS = [100, 90, 80, 70, 60, 50, 40];
     const LINUX_WIDGET_DESKTOPS = { kde: 'KDE Plasma', gnome: 'GNOME' };
     const LINUX_WIDGET_DOCS_URL = 'https://github.com/hivecommons/hive/blob/v6/src/docs/linux-desktop-widgets.md';
     let linuxWidgetsLastExport = null;
@@ -106693,6 +107966,10 @@ function burnAreaChart() {
             <label class="linux-widgets-choice"><input type="radio" name="linux-widgets-skin" value="follow" checked> Follow the hive's look</label>
             <label class="linux-widgets-choice"><input type="radio" name="linux-widgets-skin" value="pin"> Pin the current skin</label>
           </fieldset>
+          <fieldset class="linux-widgets-group" id="linux-widgets-opacity-group"><legend>Card opacity (KDE)</legend>
+            <select id="linux-widgets-opacity" aria-label="Card opacity">${LINUX_WIDGET_OPACITY_STEPS.map(n => `<option value="${n}">${n === 100 ? '100% (opaque)' : n + '%'}</option>`).join('')}</select>
+            <span class="muted-xs">The default for the card background; changeable later in the widget's settings. Text gets a shadow below 80%.</span>
+          </fieldset>
           <label class="linux-widgets-group">Key name <input type="text" id="linux-widgets-name" maxlength="64" placeholder="KDE" autocomplete="off"></label>
           <label class="linux-widgets-group">Hive label <input type="text" id="linux-widgets-label" maxlength="24" placeholder="this hive's name" autocomplete="off"></label>
           <p class="iphone-widget-note">The label is shown small on every card, so widgets from several hives are easy to tell apart. Leave it empty to use the hive's name.</p>
@@ -106709,6 +107986,8 @@ function burnAreaChart() {
         if (e.target && e.target.name === 'linux-widgets-target') {
           const name = document.getElementById('linux-widgets-name');
           if (name) name.placeholder = e.target.value === 'gnome' ? 'GNOME' : 'KDE';
+          const op = document.getElementById('linux-widgets-opacity-group');
+          if (op) op.hidden = e.target.value === 'gnome';
         }
       });
       document.body.appendChild(overlay);
@@ -106743,6 +108022,8 @@ function burnAreaChart() {
         if (skin) params.set('skin', skin);
         else showToast('No skin to pin: the widgets will follow the hive\'s look', 'info');
       }
+      const opacityEl = document.getElementById('linux-widgets-opacity');
+      if (target === 'kde' && opacityEl && opacityEl.value !== '100') params.set('opacity', opacityEl.value);
       const nameEl = document.getElementById('linux-widgets-name');
       const name = nameEl ? nameEl.value.trim() : '';
       if (name) params.set('name', name);

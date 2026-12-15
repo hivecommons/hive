@@ -138,7 +138,7 @@ spec:
           overview-section: full
           activity-monitor-section: full
           pr-throughput-section: half
-          agents-section: half
+          agents-section: full
           advisory-section: half
           runs-section: half
       wide:
@@ -147,7 +147,7 @@ spec:
           overview-section: full
           activity-monitor-section: full
           pr-throughput-section: half
-          agents-section: half
+          agents-section: full
           advisory-section: half
           runs-section: half
       tv:
@@ -156,7 +156,7 @@ spec:
           overview-section: full
           activity-monitor-section: full
           pr-throughput-section: half
-          agents-section: half
+          agents-section: full
   charts:
     defaults:
       series: area

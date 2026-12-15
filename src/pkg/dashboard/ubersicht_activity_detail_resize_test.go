@@ -442,10 +442,14 @@ func TestActivityDetailWidgetMergeToastAndCounter(t *testing.T) {
 	// spells out, and a presence guard so an older hive (no merged block) hides
 	// the counter instead of drawing 0.
 	for _, want := range []string{
-		"data-hive-merged-count",
-		"{mergedShown != null && (",
+		"data-hive-merged-counters",
+		"data-hive-merged-counter={spec.key}",
+		"{counterSpecs.length > 0 && (",
+		"hiveWidgetCounterSpecs",
+		"hiveWidgetMergedPeriods",
 		"\"Merged all time: \"",
-		"M {mergedShown.toLocaleString()}",
+		"\"Merged today: \"",
+		"\"Merged in the last 7 days: \"",
 		"hiveWidgetMergedNext",
 		"hiveWidgetMergedSummary",
 		"hiveWidgetMergedRoll",
@@ -456,6 +460,45 @@ func TestActivityDetailWidgetMergeToastAndCounter(t *testing.T) {
 	}
 	if strings.Contains(source, "mergedShown || 0") {
 		t.Error("activity-detail counter must not fall back to a fake zero")
+	}
+
+	// Odometer: per-digit wheels with a named roll/stagger, a real transform
+	// keyframe, and a value-only fallback under reduced motion.
+	for _, want := range []string{
+		"const MERGE_ODOMETER_ROLL_MS = 260;",
+		"const MERGE_ODOMETER_STAGGER_MS = 40;",
+		"hiveWidgetOdometerPlan",
+		"data-hive-odometer-strip",
+		"translateY(",
+		"scheduleOdometerRoll",
+		"fill: \"forwards\"",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail odometer is missing %q", want)
+		}
+	}
+
+	// Bee flight: the dashboard's choreography ported to the card — a glyph
+	// rises from the row (or the toast's check) along an arc to the counter
+	// cluster, and the roll is deferred to the landing. The ordering is a pure
+	// plan (celebration.roll == "landing"), the origin falls back, and reduced
+	// motion values-only.
+	for _, want := range []string{
+		"const MERGE_FLIGHT_MS = 2000;",
+		"const MERGE_FLIGHT_MAX = 3;",
+		"const MERGE_FLIGHT_GLYPH = \"🐝\";",
+		"hiveWidgetCelebrationPlan",
+		"hiveWidgetOriginOf",
+		"hiveWidgetFlightDelta",
+		"data-hive-merge-toast-check",
+		"launchMergeFlight",
+		"popMergedCounters",
+		"celebration.roll === \"landing\"",
+		"scheduleOdometerRoll(counterSpecs",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail bee flight is missing %q", want)
+		}
 	}
 
 	// Toast: a transient, absolutely-positioned node with its own marker, a
@@ -470,7 +513,7 @@ func TestActivityDetailWidgetMergeToastAndCounter(t *testing.T) {
 		"\"✓ merged · \"",
 		`toast.style.position = "absolute"`,
 		"anim.onfinish = () => { toast.remove(); };",
-		"scheduleMergedCounterRoll",
+		"scheduleOdometerRoll",
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("activity-detail merge toast is missing %q", want)
@@ -481,8 +524,10 @@ func TestActivityDetailWidgetMergeToastAndCounter(t *testing.T) {
 	// the merge, so the counter rises while no flash or toast plays.
 	for _, want := range []string{
 		"const merges = [];",
-		"return { next, fresh, merges };",
+		"return { next, fresh, merges, nextRecentKeys: Array.from(recentKeys) };",
 		"mergePlan.merges",
+		"mergedRecent: merged ? merged.recent : null",
+		"prevRecentKeys: mergeRecentKeys",
 		"hiveWidgetMergePlan(mergePrev, items, lanes",
 	} {
 		if !strings.Contains(source, want) {
@@ -544,6 +589,47 @@ func TestActivityDetailWidgetMergeToastAndCounter(t *testing.T) {
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("activity-detail widget is missing the source contract %q", want)
+		}
+	}
+}
+
+// TestActivityDetailWidgetBodyScrollbarIsTransparent pins the widget body's
+// scrollbar contract: a thin, transparent-at-rest scrollbar scoped to
+// [data-hive-widget-body], using the skin's own text/border colours at a low
+// alpha for the thumb, so Übersicht's Chromium never paints an opaque white
+// vertical bar over the row text. Standards properties cover Firefox and the
+// WebKit pseudo rules cover the widget host.
+func TestActivityDetailWidgetBodyScrollbarIsTransparent(t *testing.T) {
+	source := activityDetailWidgetSource(t)
+	for _, want := range []string{
+		"function hiveWidgetScrollbarCss",
+		"function hiveWidgetAlpha",
+		"[data-hive-widget-body]{scrollbar-width:thin;scrollbar-color:transparent transparent;}",
+		"[data-hive-widget-body]:hover{scrollbar-color:",
+		"[data-hive-widget-body]::-webkit-scrollbar{width:6px;height:6px;background:transparent;}",
+		"[data-hive-widget-body]::-webkit-scrollbar-track{background:transparent;border:0;}",
+		"[data-hive-widget-body]::-webkit-scrollbar-thumb{background:transparent;border-radius:999px;",
+		"[data-hive-widget-body]:hover::-webkit-scrollbar-thumb{background:",
+		"[data-hive-widget-body]::-webkit-scrollbar-thumb:hover{background:",
+		"[data-hive-widget-body]::-webkit-scrollbar-corner{background:transparent;}",
+		"hiveWidgetAlpha(C.text, 0.28)",
+		"hiveWidgetAlpha(C.text, 0.45)",
+		"hiveWidgetAlpha(C.border, 0.5)",
+		"dangerouslySetInnerHTML={{ __html: hiveWidgetScrollbarCss(C) }}",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail scrollbar styling is missing %q", want)
+		}
+	}
+	// The thumb rides the skin colour at a low alpha; it must never be a literal
+	// opaque white/black bar over the rows.
+	for _, bad := range []string{
+		"::-webkit-scrollbar-thumb{background:#fff",
+		"::-webkit-scrollbar-thumb{background:white",
+		"::-webkit-scrollbar{background:#fff",
+	} {
+		if strings.Contains(source, bad) {
+			t.Errorf("activity-detail scrollbar must not paint an opaque bar: found %q", bad)
 		}
 	}
 }

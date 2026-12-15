@@ -2,10 +2,12 @@
 # test-v7-sync-resolve.sh — exercises .github/scripts/v7-sync-resolve.sh
 # against throwaway repositories that reproduce the v6 -> v7 conflict shape
 # (v7 = v6 with the Crux module cut), plus the cases that must still go to a
-# human.
+# human, and .github/scripts/v7-sync-stale-pin.sh against captured post-
+# resolve build failures (the stale external Crux pin class, #24038).
 set -euo pipefail
 
 RESOLVER="$(cd "$(dirname "$0")" && pwd)/v7-sync-resolve.sh"
+DIAG="$(cd "$(dirname "$0")" && pwd)/v7-sync-stale-pin.sh"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fail=0
@@ -263,10 +265,75 @@ EOF
   ! CRUX_MODULE_VERSION=v0.4.1-test bash "$RESOLVER"
 }
 
+# The stale-pin diagnostic (#24038): v6 added Crux API the external pin
+# lacks, so the post-resolve build fails on undefined Crux symbols. The
+# diagnostic must name the symbols, the v6 src/crux commits since the pinned
+# version, and the port / pin / NOTICE recipe, and must leave non-Crux
+# undefined symbols out of the Crux list.
+case_stale_pin_diagnosed() {
+  new_repo "$WORK/pin" && cd "$WORK/pin"
+  git merge --no-ff --no-commit v6 -m merge >/dev/null 2>&1 && { echo "expected conflicts"; return 1; }
+  CRUX_MODULE_VERSION=v0.4.1-test bash "$RESOLVER"
+  cat > "$WORK/pin-build.log" <<'EOF'
+# github.com/hivecommons/hive/pkg/app
+pkg/app/app.go:9:15: undefined: agent.HeadlessPromptCommandWithEffort
+pkg/app/extra.go:6:22: c.SetResponseBodyTaint undefined (type agent.Client has no field or method SetResponseBodyTaint)
+pkg/app/app.go:10:9: undefined: localpkg.Missing
+EOF
+  CRUX_PINNED_SUBJECT="base" bash "$DIAG" "$WORK/pin-build.log" > "$WORK/pin-report.md"
+  grep -q 'agent.HeadlessPromptCommandWithEffort' "$WORK/pin-report.md" \
+    || { echo "crux symbol missing from the report"; return 1; }
+  grep -q 'SetResponseBodyTaint' "$WORK/pin-report.md" \
+    || { echo "field/method error missing from the report"; return 1; }
+  ! grep -q 'localpkg.Missing' "$WORK/pin-report.md" \
+    || { echo "non-crux symbol listed as a crux symbol"; return 1; }
+  grep -q 'v6 keeps developing src/crux' "$WORK/pin-report.md" \
+    || { echo "v6 src/crux delta missing from the report"; return 1; }
+  grep -q 'v0.4.1-0.20261212080639-08aaf1b8a6a4' "$WORK/pin-report.md" \
+    || { echo "pinned version missing from the report"; return 1; }
+  grep -q 'crux-publish.sh' "$WORK/pin-report.md" \
+    || { echo "port recipe missing from the report"; return 1; }
+  grep -q 'generate-notice.sh NOTICE' "$WORK/pin-report.md" \
+    || { echo "NOTICE regen missing from the report"; return 1; }
+}
+
+# A build failure that is not about Crux symbols is not the stale-pin class:
+# the diagnostic refuses so the workflow fails with the bare build error.
+case_stale_pin_other_failure_refused() {
+  new_repo "$WORK/nopin" && cd "$WORK/nopin"
+  git merge --no-ff --no-commit v6 -m merge >/dev/null 2>&1 && { echo "expected conflicts"; return 1; }
+  CRUX_MODULE_VERSION=v0.4.1-test bash "$RESOLVER"
+  cat > "$WORK/nopin-build.log" <<'EOF'
+pkg/app/app.go:10:9: undefined: localpkg.Missing
+EOF
+  ! bash "$DIAG" "$WORK/nopin-build.log"
+}
+
+# The pinned crux commit cannot be mapped to a v6 src/crux commit (the
+# subject lookup fails): the report falls back to every v6 src/crux commit
+# since the last sync and says so.
+case_stale_pin_unmapped_fallback() {
+  new_repo "$WORK/unmapped" && cd "$WORK/unmapped"
+  git merge --no-ff --no-commit v6 -m merge >/dev/null 2>&1 && { echo "expected conflicts"; return 1; }
+  CRUX_MODULE_VERSION=v0.4.1-test bash "$RESOLVER"
+  cat > "$WORK/unmapped-build.log" <<'EOF'
+pkg/app/app.go:9:15: undefined: agent.Headless
+EOF
+  CRUX_PINNED_SUBJECT="a subject no v6 commit has" bash "$DIAG" "$WORK/unmapped-build.log" \
+    > "$WORK/unmapped-report.md"
+  grep -q 'v6 keeps developing src/crux' "$WORK/unmapped-report.md" \
+    || { echo "fallback delta missing from the report"; return 1; }
+  grep -q 'since the last sync' "$WORK/unmapped-report.md" \
+    || { echo "fallback caveat missing from the report"; return 1; }
+}
+
 expect resolves case_resolves
 expect no-merge-refused case_no_merge_refused
 expect unrelated-delete-refused case_unrelated_delete_refused
 expect v7-only-add-refused case_v7_only_add_refused
+expect stale-pin-diagnosed case_stale_pin_diagnosed
+expect stale-pin-other-failure-refused case_stale_pin_other_failure_refused
+expect stale-pin-unmapped-fallback case_stale_pin_unmapped_fallback
 
 [ "$fail" -eq 0 ] || exit 1
 echo "v7-sync-resolve: all cases passed"

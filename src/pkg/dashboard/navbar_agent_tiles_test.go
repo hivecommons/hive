@@ -217,6 +217,7 @@ function _agentNeedsLogin() { return false; }
 // predicate (#18111); quota is out of scope for the replica marker.
 function agentOutOfQuotaShown() { return false; }
 function formatDashboardDateTime() { return 'local time'; }
+` + jsFunc(t, html, "agentHeldByMode") + `
 ` + jsFunc(t, html, "esc") + `
 ` + html[start:start+end] + `
 ` + jsFunc(t, html, "agentNavbarTileHtml") + `
@@ -257,6 +258,56 @@ for (const [kind, render] of [['navbar', agentNavbarTileHtml], ['collapsed', age
 `
 	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
 		t.Fatalf("agent tile replica marker failed: %v\n%s", err, strings.TrimSpace(string(out)))
+	}
+}
+
+// TestAgentTilesRenderStartingInsteadOfStopped pins the restart window on the
+// collapsed Control panel tiles and the navbar tiles: a queued-but-not-yet-
+// launched agent is StateStopped with starting=true, and both tiles must render
+// the starting state (as the agent card already does) instead of down-red
+// "stopped" (#24102 follow-up). A genuinely stopped agent keeps stopped.
+func TestAgentTilesRenderStartingInsteadOfStopped(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node unavailable: the agent tile starting state was NOT executed by this run")
+	}
+	html := indexHTML(t)
+	start := strings.Index(html, "function agentCollapsedParseNextKick")
+	if start < 0 {
+		t.Fatal("agent tile helper block not found")
+	}
+	end := strings.Index(html[start:], "    function refreshAgentsCollapsedCountdowns")
+	if end < 0 {
+		t.Fatal("agent tile helper block end not found")
+	}
+	script := `const assert = require('node:assert/strict');
+function agentIsDisabled(a) { return !!a && a.enabled === false; }
+function agentHeldByMode(a) { return a.offByCadence === true || a.unscheduledInMode === true; }
+function _agentNeedsLogin() { return false; }
+function agentOutOfQuotaShown() { return false; }
+function formatDashboardDateTime() { return 'local time'; }
+` + jsFunc(t, html, "esc") + `
+` + html[start:start+end] + `
+` + jsFunc(t, html, "agentNavbarTileHtml") + `
+const now = Date.parse('2026-12-15T12:00:00Z');
+// The post-restart boot-stagger layout: queued, launch not started yet.
+const queued = { name: 'scanner', displayName: 'scanner', state: 'stopped', starting: true, busy: 'idle', enabled: true };
+// A genuinely stopped agent: no launch in flight.
+const stopped = { name: 'guide', displayName: 'guide', state: 'stopped', busy: 'idle', enabled: true };
+for (const [kind, render] of [['navbar', agentNavbarTileHtml], ['collapsed', agentCollapsedTileHtml]]) {
+  const startingHtml = render(queued, now, {});
+  assert.ok(startingHtml.includes('starting'), kind + ' queued tile must render starting: ' + startingHtml);
+  assert.ok(!startingHtml.includes('stopped'), kind + ' queued tile must not read stopped: ' + startingHtml);
+  const stoppedHtml = render(stopped, now, {});
+  assert.ok(stoppedHtml.includes('stopped'), kind + ' genuinely stopped tile must stay stopped: ' + stoppedHtml);
+  assert.ok(!stoppedHtml.includes('starting'), kind + ' genuinely stopped tile must not read starting: ' + stoppedHtml);
+  if (kind === 'collapsed') {
+    assert.ok(startingHtml.includes('power: starting'), 'collapsed queued tile title must say starting: ' + startingHtml);
+  }
+}
+`
+	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("agent tile starting state failed: %v\n%s", err, strings.TrimSpace(string(out)))
 	}
 }
 

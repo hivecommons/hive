@@ -33,7 +33,7 @@ assert.ok(row.includes('<span class="ham-since">30m</span>'), row);
 // right-anchored on the title line, never a toolbar line of its own.
 assert.ok(row.indexOf('<span class="ham-since">30m</span>') > row.indexOf('aria-label="Pipeline progress"'), 'since sits on the strip row, in line with the chevrons');
 assert.ok(/aria-label="Pipeline progress">[\s\S]*?<\/ol>\s*<span class="ham-since">30m<\/span>\s*<\/div>/.test(row), 'the strip row ends with the since cell');
-assert.ok(/<li class="ham-seg ham-head-pr ham-head-tools"><span class="ham-badges">[\s\S]*?<\/span><\/li><\/ol><span class="ham-since"><\/span><\/div>\s*<\/div>\s*<div class="ham-strip-row">/.test(row), 'the chip cell closes the title line, directly above its own strip row');
+assert.ok(/<li class="ham-seg ham-head-pr ham-head-tools"><span class="ham-badges">[\s\S]*?<\/span><\/li><\/ol><span class="ham-since"><\/span><div class="ham-row-title">[\s\S]*?<\/div><\/div>\s*<\/div>\s*<div class="ham-strip-row">/.test(row), 'the chip cell closes the metadata line and the full-width title line sits directly above its own strip row');
 assert.ok(!row.includes('<li class="ham-seg cap">'), 'no separate toolbar line between the title and the chevrons');
 assert.ok(row.indexOf('<div class="ham-row-head">') < row.indexOf('ham-badges') && row.indexOf('ham-badges') < row.indexOf('aria-label="Pipeline progress"'), 'chip and strip share one row container');
 assert.ok(row.includes('ham-kind-ico'), 'kind icon');
@@ -257,7 +257,8 @@ assert.ok(!row.includes('ham-head-wide'), 'lead cell is not wide: the PR column 
 assert.strictEqual(lead(row), 'no linked issue', 'issue slot: placeholder');
 assert.ok(/<div class="ham-head-main ham-no-issue">\s*<svg class="ham-kind-ico"[\s\S]*?<span class="ham-title ham-no-issue-t">no linked issue<\/span>/.test(row), 'muted issue icon + placeholder text: ' + row);
 assert.ok(!/<a class="ham-ref"/.test(row), 'no #N link in the issue slot when there is no issue');
-assert.ok(prCol(row)[0].includes('ham-author-ico ham-author-clanker') && prCol(row)[0].includes('aria-label="clanker · @karibhou"') && prCol(row)[0].includes('<span class="ham-pr-num">#102</span>') && prCol(row)[0].includes('<span class="ham-pr-title">Fix flaky</span>'), 'coloured author icon, #102, title in the PR column: ' + prCol(row)[0]);
+assert.ok(prCol(row)[0].includes('ham-author-ico ham-author-clanker') && prCol(row)[0].includes('aria-label="clanker · @karibhou"') && prCol(row)[0].includes('<span class="ham-pr-num">#102</span>') && !prCol(row)[0].includes('ham-pr-title'), 'coloured author icon and #102 in the PR column: ' + prCol(row)[0]);
+assert.match(row, /<div class="ham-row-title"><span class="ham-title" title="[^"]*">Fix flaky<\/span><\/div>/, 'the PR title rides the full-width title line');
 assert.strictEqual(titles(row, 'Fix flaky'), 1, 'title appears once');
 assert.strictEqual(chips(row), 1, 'author kind is an icon, not a chip');
 // needs-human moved into the gate pill, so the chip strip reads the remaining modifier alone.
@@ -405,7 +406,8 @@ assert.ok(prCol(row)[0].includes('ham-author-ico ham-author-hive') && lead(row) 
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 110, kind: 'pr', title: 'Fix sort', stage: 50, author: 'hive-bot', author_kind: 'hive', nested_under: 9, linked_issues: [{ number: 9, title: 'Ordering drifts', url: 'https://x/9', state: 'open', listed: true }] }, stages, ctx);
 assert.strictEqual(lead(row), '#9 Ordering drifts', 'issue slot names the issue: ' + lead(row));
 assert.ok(/<a class="ham-ref" href="https:\/\/x\/9"[^>]*>#9<\/a>/.test(row) && !/<a class="ham-ref"[^>]*title=/.test(row), 'issue link, no tooltip on it: ' + row);
-assert.ok(prCol(row)[0].includes('<span class="ham-pr-num">#110</span>') && prCol(row)[0].includes('<span class="ham-pr-title">Fix sort</span>'), prCol(row)[0]);
+assert.ok(prCol(row)[0].includes('<span class="ham-pr-num">#110</span>') && !prCol(row)[0].includes('ham-pr-title'), prCol(row)[0]);
+assert.match(row, /<div class="ham-row-title"><span class="ham-title" title="[^"]*">Fix sort<\/span><\/div>/, 'the PR title rides the full-width title line');
 assert.ok(/<a class="ham-pr-ref"[^>]*title="Fix sort · Waiting for review/.test(row), 'row tooltip rides the PR link: ' + row);
 assert.strictEqual(titles(row, 'Fix sort'), 1);
 // A PR whose only linked issue GitHub reports closed (a superseded PR whose
@@ -433,7 +435,8 @@ assert.strictEqual(lead(row), '#15173 Sweep merges approved PRs closed by #15181
 assert.ok(/<div class="ham-head-main ham-issue-closed">/.test(row) && /<a class="ham-ref" href="https:\/\/x\/acme\/console\/issues\/15173"[^>]*>#15173<\/a>/.test(row), 'struck-through issue link in the slot: ' + row);
 assert.ok(/<a class="ham-badge ham-issue-closed-chip ham-closed-by-chip" href="https:\/\/x\/acme\/console\/pull\/15181"[^>]*>closed by #15181<\/a>/.test(row), 'closed-by chip links the merged PR: ' + row);
 assert.ok(!row.includes('ham-head-pr-anchor') && !row.includes('closes <s>'), 'the PR no longer takes the issue slot: ' + row);
-assert.ok(prCol(row).length === 1 && prCol(row)[0].includes('#15191') && prCol(row)[0].includes('Let hive decide'), 'PR sits in the PR column: ' + prCol(row));
+assert.ok(prCol(row).length === 1 && prCol(row)[0].includes('#15191') && !prCol(row)[0].includes('ham-pr-title'), 'PR sits in the PR column: ' + prCol(row));
+assert.match(row, /<div class="ham-row-title"><span class="ham-title" title="[^"]*">Let hive decide<\/span><\/div>/, 'the PR title rides the full-width title line');
 assert.ok(!row.includes('ham-closed-not-planned'), 'completed close: no moot chip');
 // Closer unknown: the chip says the issue closed while this PR is unmerged
 // (never a bare "closed" that reads as closed-by-this-PR); a not-planned
@@ -538,10 +541,13 @@ row = stageTrackerRowHtml({ repo: 'acme/console', number: 11, kind: 'issue', sta
 assert.deepStrictEqual(segStates(row), [D, D, D, D, D, D, 'active cap merged']);
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 11, kind: 'issue', stage: 40, linked_prs: [{ number: 121, title: 'Follow-up', author_kind: 'hive', stage: 50 }, { number: 120, title: 'Done', author_kind: 'hive', stage: 110 }] }, stages, ctx);
 assert.deepStrictEqual(segStates(subs(row)[0]), [B, B, B, D, D, D, 'active cap merged'], 'furthest along first');
-// Title line: lead cell (Open..Claimed) and PR cell (PR in progress..Merge gate) each truncate with an ellipsis; the full title is on the element itself.
+// Title line: the metadata line carries the chips and the item's title gets
+// its own full-width line below it, truncated with an ellipsis; the full
+// title is on the element itself.
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 12, kind: 'issue', title: 'A very long issue title that must not wrap', stage: 10 }, stages, ctx);
-// No PR to list: the lead cell widens over the empty PR column so a long title has room before it truncates.
-assert.ok(/<li class="ham-seg ham-head-lead ham-head-wide"><div class="ham-head-main">[\s\S]*?<span class="ham-title" title="A very long issue title that must not wrap">A very long issue title that must not wrap<\/span>[\s\S]*?<\/li><li class="ham-seg ham-head-pr ham-head-tools"><span class="ham-badges"><\/span><\/li>/.test(row), row);
+// No PR to list: the lead cell widens over the empty PR column and the
+// title line spans the whole row below the chips.
+assert.ok(/<li class="ham-seg ham-head-lead ham-head-wide"><div class="ham-head-main">[\s\S]*?<\/li><li class="ham-seg ham-head-pr ham-head-tools"><span class="ham-badges"><\/span><\/li><\/ol><span class="ham-since"><\/span><div class="ham-row-title"><span class="ham-title" title="A very long issue title that must not wrap">A very long issue title that must not wrap<\/span><\/div><\/div>/.test(row), row);
 // Sort key: a covered issue counts as far along as its furthest PR.
 assert.strictEqual(stageTrackerSortKey({ kind: 'issue', stage: 40, linked_prs: [{ number: 1, stage: 30 }, { number: 2, stage: 90 }] }, stages).anchor, 80);
 // An issue parked on 045 (or a pre-045 085) with no PR sorts at Actionable, not past the merge gate.
@@ -664,9 +670,10 @@ row = stageTrackerRowHtml(g[0], stages, ctx);
 expectTitles(row, ['a.ham-ref', 'span.ham-title', 'li.ham-seg'], 'lone issue');
 assert.ok(/<li class="ham-seg active" title="Claimed" aria-current="step">/.test(row), 'active chevron names the stage (no claimant known, no mover line): ' + row);
 assert.ok(/<a class="ham-ref"[^>]*title="[^"]*@ann[^"]*"/.test(row), 'the #N link carries the full row tooltip');
-// Issue with one PR: #N link, issue title, PR link (its title + author), active chevron.
+// Issue with one PR: #N link, PR link (its title + author), the issue's own
+// full-width title line, active chevron.
 row = stageTrackerRowHtml(g[1], stages, ctx);
-expectTitles(row, ['a.ham-ref', 'span.ham-title', 'a.ham-pr-ref'], 'issue with one PR; independent track tooltips are separate');
+expectTitles(row, ['a.ham-ref', 'a.ham-pr-ref', 'span.ham-title'], 'issue with one PR; independent track tooltips are separate');
 assert.ok(/<a class="ham-pr-ref"[^>]*title="The one PR Author: hive · @hive-bot · linked PR, shown on its issue&#39;s row"/.test(row), 'the PR link also explains the shared row: ' + row);
 // tracker-cues: with no agent on the item the chevron is static (waiting);
 // the pulse and the "Working now" lead need a worker in ctx.workers.
@@ -684,7 +691,7 @@ assert.ok(/<a class="ham-pr-ref"[^>]*title="First PR · Back with the contributo
 // Standalone PR: the PR link (its title, then the row tooltip) and the active
 // chevron; the placeholder issue slot carries none.
 row = stageTrackerRowHtml(g[6], stages, ctx);
-expectTitles(row, ['a.ham-pr-ref', 'li.ham-seg'], 'standalone PR');
+expectTitles(row, ['a.ham-pr-ref', 'span.ham-title', 'li.ham-seg'], 'standalone PR');
 assert.ok(/<a class="ham-pr-ref"[^>]*title="Standalone PR · Not yet admitted to auto merge[^"]*@cy \(person\)/.test(row), 'PR link: title, then the row tooltip: ' + row);
 assert.ok(row.includes('aria-label="human · @cy"') && !row.includes('<title>'), 'author icon label is aria-only: ' + row);
 // Since cells are untouched: plain text, no title.

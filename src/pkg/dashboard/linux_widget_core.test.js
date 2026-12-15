@@ -117,7 +117,36 @@ test('the widget list and polled paths match the macOS set', () => {
   for (const id of Core.WIDGET_IDS) {
     for (const p of Core.dataPaths(id)) assert.ok(Object.values(P).includes(p), `${id} polls only widget paths`);
   }
-  assert.equal(Core.SKIN_REFRESH_MS, 600000);
+  // The 10-minute cache is gone on purpose: the staleness bound is now one
+  // minute, and a changed digest refreshes immediately (skinDue below).
+  assert.equal(Core.SKIN_REFRESH_MS, 60000);
+});
+
+test('a changed skin digest refreshes on the next poll, the TTL is the fallback', () => {
+  const cached = 'sha256:aaaa';
+  const live = 'sha256:bbbb';
+  const now = 1_000_000;
+  // Nothing cached yet: read it.
+  assert.equal(Core.skinDue(now, 0, '', '', 'follow'), true);
+  // Following the hive and the hive reports another digest: immediate.
+  assert.equal(Core.skinDue(now + 1000, now, live, cached, 'follow'), true);
+  // Following, unchanged digest, inside the TTL: keep the cached palette.
+  assert.equal(Core.skinDue(now + 59_000, now, cached, cached, 'follow'), false);
+  // The TTL is the staleness bound even when the digest matches or is absent.
+  assert.equal(Core.skinDue(now + 60_000, now, cached, cached, 'follow'), true);
+  assert.equal(Core.skinDue(now + 60_000, now, '', cached, 'follow'), true);
+  // The same immediate path when the mode is unset (the default is follow).
+  assert.equal(Core.skinDue(now + 1000, now, live, cached, ''), true);
+  // A pinned skin is never compared against the hive's digest.
+  assert.equal(Core.skinDue(now + 1000, now, live, cached, 'hive/nord@1.0.0'), false);
+  assert.equal(Core.skinDue(now + 60_000, now, live, cached, 'hive/nord@1.0.0'), true);
+});
+
+test('skinDigest reads the cached response digest, tolerating an absent spec', () => {
+  assert.equal(Core.skinDigest({ digest: 'sha256:cccc' }), 'sha256:cccc');
+  assert.equal(Core.skinDigest(null), '');
+  assert.equal(Core.skinDigest({}), '');
+  assert.equal(Core.skinDigest({ digest: 7 }), '');
 });
 
 test('skinPath follows or pins, per target', () => {
@@ -413,4 +442,39 @@ test('every built-in skin and every recorded panel response (Go-driven)', (t) =>
       for (const b of card.blocks) assert.equal(typeof b.type, 'string');
     }
   }
+});
+
+// Card opacity (#23879; the GNOME widgets share these steps, #23885).
+test('opacity steps and floor are shared constants', () => {
+  assert.deepEqual(Core.OPACITY_STEPS, [100, 90, 80, 70, 60, 50, 40]);
+  assert.equal(Core.OPACITY_MIN, 40);
+  assert.equal(Core.normalizeOpacity(undefined), 100);
+  assert.equal(Core.normalizeOpacity('junk'), 100);
+  assert.equal(Core.normalizeOpacity(0), 40);
+  assert.equal(Core.normalizeOpacity(73), 70);
+  assert.equal(Core.normalizeOpacity(250), 100);
+});
+
+test('opacity scales the background alpha in both dialects', () => {
+  const spec = { skin: 's', dark: { background: '#0f0f19' }, light: {} };
+  assert.equal(Core.palette(spec, true, 'qml', 50).background, '#80' + '0f0f19');
+  assert.equal(Core.palette(spec, true, 'css', 50).background, 'rgba(15, 15, 25, 0.5)');
+  // 100 (or unset) leaves the skin colour untouched.
+  assert.equal(Core.palette(spec, true, 'css').background, '#0f0f19');
+  assert.equal(Core.palette(spec, true, 'css', 100).background, '#0f0f19');
+  // the plain background already carries 0.88 alpha; opacity multiplies it.
+  assert.equal(Core.palette(null, true, 'css', 50).background, 'rgba(15, 15, 25, 0.44)');
+  assert.match(Core.palette(null, true, 'qml', 50).background, QML_COLOR);
+  // text colours are never touched
+  assert.equal(Core.palette(spec, true, 'css', 50).text, Core.palette(spec, true, 'css').text);
+});
+
+test('opacity below 80 asks for a text shadow and never drops under the floor', () => {
+  assert.equal(Core.palette(null, true, 'qml', 100).textShadow, false);
+  assert.equal(Core.palette(null, true, 'qml', 80).textShadow, false);
+  assert.equal(Core.palette(null, true, 'qml', 70).textShadow, true);
+  assert.equal(Core.palette(null, true, 'qml', 5).opacity, 40);
+  const card = Core.card('cost', {}, null, true, 'qml', '', 60);
+  assert.equal(card.palette.opacity, 60);
+  assert.equal(card.palette.textShadow, true);
 });

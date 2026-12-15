@@ -146,6 +146,17 @@ jobs:
     - name: Guard shared Go cache (fall back when the runner volume is full)
       if: steps.select.outputs.run == 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+    - name: Remote Go build cache (read-only, flag-gated)
+      if: steps.select.outputs.run == 'true'
+      uses: ./.github/actions/gocacheprog
+      with:
+        mode: read
+        flavor: plain
+        enabled: ${{ '' }}
+        endpoint: ${{ '' }}
+        access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+        access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+        head-repo: ${{ github.event.pull_request.head.repo.full_name }}
     - name: Download Go modules (retry transient proxy resets)
       if: steps.select.outputs.run == 'true'
       uses: ./.github/actions/go-mod-download-retry
@@ -202,6 +213,10 @@ jobs:
       if: steps.select.outputs.run == 'true'
       working-directory: .
       run: python3 .github/scripts/test-docker-base-registry-retry.py
+    - name: Docker affected-image selector tests
+      if: steps.select.outputs.run == 'true'
+      working-directory: .
+      run: python3 .github/scripts/test-docker-affected-images.py
     - name: Test selection script tests
       if: steps.select.outputs.run == 'true'
       working-directory: .
@@ -269,6 +284,8 @@ jobs:
       run: bash scripts/test-issue-confirm-fixed.sh
     - name: Release push retry/deferral state machine (#5142)
       run: bash scripts/test-release-push-retry.sh
+    - name: Release merge commit carries a sign-off (#24045)
+      run: bash scripts/test-tagged-release-signoff.sh
     - name: release_sha ancestry guard (#6419)
       run: bash scripts/test-check-release-sha-ancestry.sh
     - name: Changelog fragment compiler properties (#5675)
@@ -501,6 +518,12 @@ jobs:
     - name: ttyd keeps --url-arg when credentialed (#4593)
       working-directory: .
       run: bash src/deploy/test_ttyd_url_arg.sh
+    - name: ttyd transport decision reaches child processes (#23978)
+      working-directory: .
+      run: bash src/deploy/test_ttyd_transport_export.sh
+    - name: ttyd attach scrubs the environment before su-exec (GHSA-4gvf-ww8h-xwq9)
+      working-directory: .
+      run: bash src/deploy/test_ttyd_attach_env_scrub.sh
     - name: ttyd finds the default tmux socket under an arbitrary container UID
       working-directory: .
       run: bash src/deploy/test_ttyd_default_socket_uid.sh
@@ -533,6 +556,11 @@ jobs:
       env:
         HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
       run: bash src/deploy/test_changelog_reminder.sh
+    - name: Crux port reminder never blocks a merge (#24037)
+      working-directory: .
+      env:
+        HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
+      run: bash src/deploy/test_crux_port_reminder.sh
     - name: Contributor identity relocation (#4408)
       working-directory: .
       run: bash src/deploy/test_contribute_move.sh
@@ -583,6 +611,11 @@ jobs:
       env:
         HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
       run: bash src/deploy/test_contributor_copilot_staging.sh
+    - name: Contributor containers stage env files, not the host's sourced config
+      working-directory: .
+      env:
+        HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
+      run: bash src/deploy/test_contributor_config_staging.sh
     - name: A skip is fatal where the caller guarantees the precondition (#5388)
       working-directory: .
       run: bash src/deploy/test_skip_discipline.sh
@@ -647,6 +680,9 @@ jobs:
     if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-ci == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
     strategy:
       fail-fast: false
       matrix:
@@ -683,6 +719,24 @@ jobs:
     - name: Skip non-hive images on push
       if: '!true && github.event_name != ''pull_request'' && matrix.name != ''hive'''
       run: echo "skip=true" >> "$GITHUB_ENV"
+    - name: Skip images this diff cannot change
+      if: steps.select.outputs.run == 'true' && !true && github.event_name == 'pull_request' && 'false' != 'off'
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        LEG: ${{ matrix.name }}
+      run: |
+        set -euo pipefail
+        gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename' > "$RUNNER_TEMP/changed-files.txt"
+        images=$(python3 .github/scripts/docker-affected-images.py < "$RUNNER_TEMP/changed-files.txt")
+        echo "Affected images: $images"
+        if [ "$images" != all ]; then
+          case " $images " in
+            *" $LEG "*) ;;
+            *) echo "skip=true" >> "$GITHUB_ENV"; echo "No dependency of the $LEG image changed; reporting success without building it." ;;
+          esac
+        fi
     - name: Set up Docker Buildx
       if: env.skip != 'true' && steps.select.outputs.run == 'true'
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069

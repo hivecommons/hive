@@ -111,6 +111,13 @@ var DefaultSensitivePaths = []string{
 	"policies/**", "**/policies/**", "hive.yaml", "**/hive.yaml",
 	"hive.yaml.dashboard", "**/hive.yaml.dashboard",
 	"**/gh-wrapper*", "**/gh_wrapper*", "**/proxy/rules*",
+	// Agent configuration: a change here can inject instructions or supply
+	// hooks, MCP servers and tool definitions to the hive's own agents, so it
+	// warrants a human look (GHSA-5vwv-36q6-63ww).
+	"AGENTS.md", "**/AGENTS.md", "CLAUDE.md", "**/CLAUDE.md",
+	".claude/**", "**/.claude/**", ".mcp.json", "**/.mcp.json",
+	".github/copilot-instructions.md", "**/.github/copilot-instructions.md",
+	".codex/**", "**/.codex/**", "skills/**", "**/skills/**",
 	// Build, release and supply chain
 	"Dockerfile", "**/Dockerfile*", "install.sh", "**/install.sh",
 	"go.mod", "**/go.mod", "package.json", "**/package.json",

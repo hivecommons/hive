@@ -353,12 +353,63 @@ type SpektacularConfig struct {
 
 // SpektacularHubExecutorConfig configures the hub-resident Spektacular executor.
 type SpektacularHubExecutorConfig struct {
-	Enabled        *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty"`
-	Backend        string `yaml:"backend,omitempty" json:"backend,omitempty"`
-	Model          string `yaml:"model,omitempty" json:"model,omitempty"`
-	TimeoutSeconds int    `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"`
-	Identity       string `yaml:"identity,omitempty" json:"identity,omitempty"`
-	MaxConcurrent  int    `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty"`
+	Enabled *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	Backend string `yaml:"backend,omitempty" json:"backend,omitempty"`
+	Model   string `yaml:"model,omitempty" json:"model,omitempty"`
+	// ReasoningEffort is the model reasoning effort the hub executor's
+	// stage runs launch with, validated against the same catalog the
+	// agents use (hivecommons/hive#23861). Empty leaves the model's own
+	// default.
+	ReasoningEffort string `yaml:"reasoning_effort,omitempty" json:"reasoning_effort,omitempty"`
+	TimeoutSeconds  int    `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"`
+	Identity        string `yaml:"identity,omitempty" json:"identity,omitempty"`
+	MaxConcurrent   int    `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty"`
+}
+
+// NormalizedReasoningEffort returns the trimmed, lower-cased
+// reasoning_effort.
+func (h SpektacularHubExecutorConfig) NormalizedReasoningEffort() string {
+	return strings.ToLower(strings.TrimSpace(h.ReasoningEffort))
+}
+
+// validateConfiguredReasoningEffort checks a configured reasoning effort
+// against the same catalog the agents use, without a live backend catalog:
+// a backend with a closed vocabulary must name one of its levels, a
+// model-scoped backend (omp, copilot, litellm and the inference/gateway
+// backends behind the OpenAI path) must name a level on
+// ReasoningEffortLadder, and a backend with no effort control at all is
+// rejected. An empty backend (resolved to a default at boot) and an empty
+// effort are accepted. The dashboard re-checks model-scoped levels against
+// the live catalog at save time (Server.validateAgentReasoningEffort).
+func validateConfiguredReasoningEffort(backend, effort string) error {
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	if effort == "" {
+		return nil
+	}
+	backend = strings.ToLower(strings.TrimSpace(backend))
+	switch {
+	case backend == "":
+		if ReasoningEffortRank(effort) < 0 {
+			return fmt.Errorf("invalid reasoning effort %q (accepted: %s)", effort, strings.Join(ReasoningEffortLadder, ", "))
+		}
+		return nil
+	case ReasoningEffortsByBackend[backend] != nil:
+		return ValidateReasoningEffort(backend, effort)
+	case backend == AdvisorOMPBackend:
+		for _, v := range OMPThinkingLevels {
+			if v == effort {
+				return nil
+			}
+		}
+		return fmt.Errorf("invalid reasoning effort %q for backend %s (accepted: %s)", effort, backend, strings.Join(OMPThinkingLevels, ", "))
+	case backend == CopilotBackend || HasModelReasoningEffort(backend) || backend == MeetingsOpenAIBackendVLLM || backend == MeetingsOpenAIBackendLLMD:
+		if ReasoningEffortRank(effort) < 0 {
+			return fmt.Errorf("invalid reasoning effort %q (accepted: %s)", effort, strings.Join(ReasoningEffortLadder, ", "))
+		}
+		return nil
+	default:
+		return fmt.Errorf("backend %s has no reasoning-effort control", backend)
+	}
 }
 
 // OpenSpecConfig is the opt-in for the OpenSpec planning engine
@@ -540,14 +591,18 @@ func (s SpektacularConfig) HubExecutorEnabled() bool {
 }
 
 // Validate rejects interview values other than empty, "auto" or "human" so a
-// typo is reported instead of silently selecting human.
+// typo is reported instead of silently selecting human, and checks the hub
+// executor's reasoning effort against its backend's catalog.
 func (s SpektacularConfig) Validate() error {
 	switch strings.TrimSpace(strings.ToLower(s.Interview)) {
 	case "", "auto", "human":
-		return nil
 	default:
 		return fmt.Errorf("runs.spektacular.interview: invalid value %q (must be auto or human)", s.Interview)
 	}
+	if err := validateConfiguredReasoningEffort(s.HubExecutor.Backend, s.HubExecutor.ReasoningEffort); err != nil {
+		return fmt.Errorf("runs.spektacular.hub_executor.reasoning_effort: %w", err)
+	}
+	return nil
 }
 
 func (s SpektacularConfig) InterviewMode() string {

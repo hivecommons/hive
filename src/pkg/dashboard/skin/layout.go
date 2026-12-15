@@ -57,7 +57,98 @@ func CompileLayout(s Skin, surface, ff string) LayoutSnapshot {
 	return compileMerged(ResolveLayout(s.Spec.Layouts[surface], ff))
 }
 
-// compileMerged turns one merged layout into the applied snapshot.
+// FullWidthSections are ids the layout compiler always resolves to a full
+// span, whatever a skin's spans map requests. The Control panel (agents-section)
+// carries the per-agent tile strip in its collapsed header; a half or third
+// span squeezes the header until the tiles overflow and paint over the title,
+// so full width is a layout invariant, not a per-skin choice. The browser
+// renderer repeats the guard for snapshots persisted by older skins.
+var FullWidthSections = []string{"agents-section"}
+
+// SpanColumns is the number of grid columns a span occupies on the dashboard's
+// twelve-column grid. Anything else (including an unset span) is a full row.
+var SpanColumns = map[string]int{"half": 6, "third": 4, "full": 12}
+
+// fillRowSpans promotes a half or third section to full when the run of
+// sections starting with it cannot fill its row exactly: a half needs another
+// half behind it, a third needs a third and a half (or two more thirds), and a
+// full section always starts a new row. A lone half (or a pair of thirds)
+// would leave an empty gap, which wastes the row, so every section in that
+// incomplete run becomes full. The grouping is deterministic: walk the order,
+// start a row at each half/third, and consume following sections until the row
+// reaches twelve columns, a full section appears, or the order ends.
+//
+// Regions place sections in their own container (the aside column), so ids in
+// an aside region are left alone here; their geometry is the region's, not the
+// main grid's row flow.
+func fillRowSpans(order []string, spans map[string]string, aside, hidden map[string]bool) map[string]string {
+	if len(spans) == 0 {
+		return spans
+	}
+	out := make(map[string]string, len(spans))
+	for id, span := range spans {
+		out[id] = span
+	}
+	columnOf := func(id string) (int, bool) {
+		span, ok := out[id]
+		if !ok || span == "" {
+			return SpanColumns["full"], false
+		}
+		cols, ok := SpanColumns[span]
+		return cols, ok
+	}
+	for i := 0; i < len(order); {
+		if hidden[order[i]] || aside[order[i]] {
+			i++
+			continue
+		}
+		cols, partial := columnOf(order[i])
+		if !partial {
+			i++
+			continue
+		}
+		end := i + 1
+		total := cols
+		for end < len(order) && total < SpanColumns["full"] {
+			// Hidden sections are not painted, so they neither fill a row nor
+			// end one; skip over them without consuming a column.
+			if hidden[order[end]] {
+				end++
+				continue
+			}
+			if aside[order[end]] {
+				break
+			}
+			sibling, siblingPartial := columnOf(order[end])
+			if !siblingPartial {
+				break // a full section ends the row
+			}
+			total += sibling
+			end++
+		}
+		if total == SpanColumns["full"] {
+			i = end // the row is complete: keep every span as asked
+			continue
+		}
+		// The row cannot be filled: promote its members so it spans the grid
+		// instead of leaving a gap.
+		for k := i; k < end; k++ {
+			if !hidden[order[k]] && !aside[order[k]] {
+				out[order[k]] = "full"
+			}
+		}
+		i = end
+	}
+	return out
+}
+
+// hasLayout reports whether a merged layout expresses anything at all. The
+// zero Layout is the identity snapshot and must stay empty (gate G1).
+func hasLayout(l Layout) bool {
+	return len(l.Order) > 0 || len(l.Spans) > 0 || len(l.Collapse) > 0 ||
+		len(l.Hide) > 0 || len(l.Regions) > 0 || l.Only
+}
+
 func compileMerged(l Layout) LayoutSnapshot {
 	snap := LayoutSnapshot{
 		V:         SnapshotLayoutVersion,
@@ -115,6 +206,32 @@ func compileMerged(l Layout) LayoutSnapshot {
 			}
 			snap.Spans[aliasSection(id)] = span
 		}
+	}
+	// Reserved full-width sections win over any skin request (see
+	// FullWidthSections). Applied before the row check so the row check sees
+	// the span that will actually render: forcing agents-section to full can
+	// orphan the half next to it, and that half must be promoted too.
+	//
+	// A skin with no layout at all compiles to the identity snapshot (gate G1:
+	// nothing hidden, collapsed, spanned, regioned or configured), so both
+	// passes only run once the skin has expressed a layout; the browser applies
+	// the same reservation unconditionally when it renders the snapshot.
+	if hasLayout(l) {
+		for _, id := range FullWidthSections {
+			if snap.Spans == nil {
+				snap.Spans = map[string]string{}
+			}
+			snap.Spans[id] = "full"
+		}
+		// A half or third only makes sense when siblings fill the rest of its
+		// row; promote the sections of any row that cannot be completed (see
+		// fillRowSpans). Applied after the merge because base and form-factor
+		// blocks contribute different neighbors.
+		aside := map[string]bool{}
+		for _, id := range l.Regions["aside"] {
+			aside[aliasSection(id)] = true
+		}
+		snap.Spans = fillRowSpans(order, snap.Spans, aside, snap.Hidden)
 	}
 	for region, ids := range l.Regions {
 		if !slices.Contains(regions, region) {

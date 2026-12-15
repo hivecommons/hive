@@ -280,6 +280,17 @@ jobs:
     - name: Guard shared Go cache (fall back when the runner volume is full)
       if: steps.select.outputs.run == 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+    - name: Remote Go build cache (read-only, flag-gated)
+      if: steps.select.outputs.run == 'true'
+      uses: ./.github/actions/gocacheprog
+      with:
+        mode: read
+        flavor: plain
+        enabled: ${{ '' }}
+        endpoint: ${{ '' }}
+        access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+        access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+        head-repo: ${{ github.event.pull_request.head.repo.full_name }}
     - name: Download Go modules (retry transient proxy resets)
       if: steps.select.outputs.run == 'true'
       uses: ./.github/actions/go-mod-download-retry
@@ -336,6 +347,10 @@ jobs:
       if: steps.select.outputs.run == 'true'
       working-directory: .
       run: python3 .github/scripts/test-docker-base-registry-retry.py
+    - name: Docker affected-image selector tests
+      if: steps.select.outputs.run == 'true'
+      working-directory: .
+      run: python3 .github/scripts/test-docker-affected-images.py
     - name: Test selection script tests
       if: steps.select.outputs.run == 'true'
       working-directory: .
@@ -409,6 +424,8 @@ jobs:
       run: bash scripts/test-issue-confirm-fixed.sh
     - name: Release push retry/deferral state machine (#5142)
       run: bash scripts/test-release-push-retry.sh
+    - name: Release merge commit carries a sign-off (#24045)
+      run: bash scripts/test-tagged-release-signoff.sh
     - name: release_sha ancestry guard (#6419)
       run: bash scripts/test-check-release-sha-ancestry.sh
     - name: Changelog fragment compiler properties (#5675)
@@ -647,6 +664,12 @@ jobs:
     - name: ttyd keeps --url-arg when credentialed (#4593)
       working-directory: .
       run: bash src/deploy/test_ttyd_url_arg.sh
+    - name: ttyd transport decision reaches child processes (#23978)
+      working-directory: .
+      run: bash src/deploy/test_ttyd_transport_export.sh
+    - name: ttyd attach scrubs the environment before su-exec (GHSA-4gvf-ww8h-xwq9)
+      working-directory: .
+      run: bash src/deploy/test_ttyd_attach_env_scrub.sh
     - name: ttyd finds the default tmux socket under an arbitrary container UID
       working-directory: .
       run: bash src/deploy/test_ttyd_default_socket_uid.sh
@@ -679,6 +702,11 @@ jobs:
       env:
         HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
       run: bash src/deploy/test_changelog_reminder.sh
+    - name: Crux port reminder never blocks a merge (#24037)
+      working-directory: .
+      env:
+        HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
+      run: bash src/deploy/test_crux_port_reminder.sh
     - name: Contributor identity relocation (#4408)
       working-directory: .
       run: bash src/deploy/test_contribute_move.sh
@@ -729,6 +757,11 @@ jobs:
       env:
         HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
       run: bash src/deploy/test_contributor_copilot_staging.sh
+    - name: Contributor containers stage env files, not the host's sourced config
+      working-directory: .
+      env:
+        HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
+      run: bash src/deploy/test_contributor_config_staging.sh
     - name: A skip is fatal where the caller guarantees the precondition (#5388)
       working-directory: .
       run: bash src/deploy/test_skip_discipline.sh
@@ -804,6 +837,9 @@ jobs:
     if: ${{ always() && needs.subject.result == 'success' && (always() && (needs.ci-required-context-scope.result != 'success' || needs.ci-required-context-scope.outputs.run-ci == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
     strategy:
       fail-fast: false
       matrix:
@@ -840,6 +876,24 @@ jobs:
     - name: Skip non-hive images on push
       if: '!true && github.event_name != ''pull_request'' && matrix.name != ''hive'''
       run: echo "skip=true" >> "$GITHUB_ENV"
+    - name: Skip images this diff cannot change
+      if: steps.select.outputs.run == 'true' && !true && github.event_name == 'pull_request' && 'false' != 'off'
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        LEG: ${{ matrix.name }}
+      run: |
+        set -euo pipefail
+        gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename' > "$RUNNER_TEMP/changed-files.txt"
+        images=$(python3 .github/scripts/docker-affected-images.py < "$RUNNER_TEMP/changed-files.txt")
+        echo "Affected images: $images"
+        if [ "$images" != all ]; then
+          case " $images " in
+            *" $LEG "*) ;;
+            *) echo "skip=true" >> "$GITHUB_ENV"; echo "No dependency of the $LEG image changed; reporting success without building it." ;;
+          esac
+        fi
     - name: Set up Docker Buildx
       if: env.skip != 'true' && steps.select.outputs.run == 'true'
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
@@ -1077,17 +1131,32 @@ jobs:
       if: steps.select.outputs.run == 'true'
       with:
         persist-credentials: false
-    - name: Warm shared Go tool cache (serialize the cold-cache population)
+    - name: Detect baked Go/Node toolchain
+      id: baked
       if: steps.select.outputs.run == 'true'
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-baked-toolchain.sh"
+    - name: Warm shared Go tool cache (serialize the cold-cache population)
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       with:
         cache: false
         go-version-file: src/go.mod
     - name: Guard shared Go cache (fall back when the runner volume is full)
       if: steps.select.outputs.run == 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+    - name: Remote Go build cache (read-only, flag-gated)
+      if: steps.select.outputs.run == 'true'
+      uses: ./.github/actions/gocacheprog
+      with:
+        mode: read
+        flavor: race
+        enabled: ${{ '' }}
+        endpoint: ${{ '' }}
+        access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+        access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+        head-repo: ${{ github.event.pull_request.head.repo.full_name }}
     - name: Download Go modules (retry transient proxy resets)
       if: steps.select.outputs.run == 'true'
       uses: ./.github/actions/go-mod-download-retry
@@ -1095,6 +1164,11 @@ jobs:
       if: steps.select.outputs.run == 'true'
       run: |
         echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+        # Hot-CI phase 1: use the gotestsum baked into the runner image.
+        if command -v gotestsum >/dev/null 2>&1 && gotestsum --version 2>&1 | grep -q '1\.13\.0'; then
+          echo "using baked $(gotestsum --version)"
+          exit 0
+        fi
         # Bounded retries (#23062): a transient sum.golang.org or
         # proxy.golang.org stream reset must not fail the shard before its
         # tests start. Same policy as .github/actions/go-mod-download-retry:
@@ -1122,7 +1196,7 @@ jobs:
         restore-keys: |
           hive-go-build-${{ runner.os }}-${{ runner.arch }}-
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.node != 'true'
       with:
         node-version: '22'
     - name: Guard shared node tool cache (repair a half-written entry)
@@ -1279,17 +1353,32 @@ jobs:
       if: steps.select.outputs.run == 'true'
       with:
         persist-credentials: false
-    - name: Warm shared Go tool cache (serialize the cold-cache population)
+    - name: Detect baked Go/Node toolchain
+      id: baked
       if: steps.select.outputs.run == 'true'
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-baked-toolchain.sh"
+    - name: Warm shared Go tool cache (serialize the cold-cache population)
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       with:
         cache: false
         go-version-file: src/go.mod
     - name: Guard shared Go cache (fall back when the runner volume is full)
       if: steps.select.outputs.run == 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+    - name: Remote Go build cache (read-only, flag-gated)
+      if: steps.select.outputs.run == 'true'
+      uses: ./.github/actions/gocacheprog
+      with:
+        mode: read
+        flavor: race
+        enabled: ${{ '' }}
+        endpoint: ${{ '' }}
+        access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+        access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+        head-repo: ${{ github.event.pull_request.head.repo.full_name }}
     - name: Download Go modules (retry transient proxy resets)
       if: steps.select.outputs.run == 'true'
       uses: ./.github/actions/go-mod-download-retry
@@ -1297,6 +1386,11 @@ jobs:
       if: steps.select.outputs.run == 'true'
       run: |
         echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+        # Hot-CI phase 1: use the gotestsum baked into the runner image.
+        if command -v gotestsum >/dev/null 2>&1 && gotestsum --version 2>&1 | grep -q '1\.13\.0'; then
+          echo "using baked $(gotestsum --version)"
+          exit 0
+        fi
         # Bounded retries (#23062): a transient sum.golang.org or
         # proxy.golang.org stream reset must not fail the shard before its
         # tests start. Same policy as .github/actions/go-mod-download-retry:
@@ -1324,7 +1418,7 @@ jobs:
         restore-keys: |
           hive-go-build-${{ runner.os }}-${{ runner.arch }}-
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.node != 'true'
       with:
         node-version: '22'
     - name: Guard shared node tool cache (repair a half-written entry)
@@ -1452,16 +1546,20 @@ jobs:
       if: steps.select.outputs.run == 'true'
       with:
         persist-credentials: false
-    - name: Warm shared Go tool cache (serialize the cold-cache population)
+    - name: Detect baked Go/Node toolchain
+      id: baked
       if: steps.select.outputs.run == 'true'
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-baked-toolchain.sh"
+    - name: Warm shared Go tool cache (serialize the cold-cache population)
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       with:
         cache: false
         go-version-file: src/go.mod
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.node != 'true'
       with:
         node-version: '22'
     - name: Guard shared node tool cache (repair a half-written entry)
@@ -1481,6 +1579,17 @@ jobs:
     - name: Guard shared Go cache (fall back when the runner volume is full)
       if: steps.select.outputs.run == 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+    - name: Remote Go build cache (read-only, flag-gated)
+      if: steps.select.outputs.run == 'true'
+      uses: ./.github/actions/gocacheprog
+      with:
+        mode: read
+        flavor: race
+        enabled: ${{ '' }}
+        endpoint: ${{ '' }}
+        access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+        access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+        head-repo: ${{ github.event.pull_request.head.repo.full_name }}
     - name: Download Go modules (retry transient proxy resets)
       if: steps.select.outputs.run == 'true'
       uses: ./.github/actions/go-mod-download-retry
@@ -1488,6 +1597,11 @@ jobs:
       if: steps.select.outputs.run == 'true'
       run: |
         echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+        # Hot-CI phase 1: use the gotestsum baked into the runner image.
+        if command -v gotestsum >/dev/null 2>&1 && gotestsum --version 2>&1 | grep -q '1\.13\.0'; then
+          echo "using baked $(gotestsum --version)"
+          exit 0
+        fi
         # Bounded retries (#23062): a transient sum.golang.org or
         # proxy.golang.org stream reset must not fail the shard before its
         # tests start. Same policy as .github/actions/go-mod-download-retry:
@@ -1728,16 +1842,20 @@ jobs:
       if: steps.select.outputs.run == 'true'
       with:
         persist-credentials: false
-    - name: Warm shared Go tool cache (serialize the cold-cache population)
+    - name: Detect baked Go/Node toolchain
+      id: baked
       if: steps.select.outputs.run == 'true'
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-baked-toolchain.sh"
+    - name: Warm shared Go tool cache (serialize the cold-cache population)
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       with:
         cache: false
         go-version-file: src/go.mod
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.node != 'true'
       with:
         node-version: '22'
     - name: Guard shared node tool cache (repair a half-written entry)
@@ -1757,6 +1875,17 @@ jobs:
     - name: Guard shared Go cache (fall back when the runner volume is full)
       if: steps.select.outputs.run == 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+    - name: Remote Go build cache (read-only, flag-gated)
+      if: steps.select.outputs.run == 'true'
+      uses: ./.github/actions/gocacheprog
+      with:
+        mode: read
+        flavor: race
+        enabled: ${{ '' }}
+        endpoint: ${{ '' }}
+        access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+        access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+        head-repo: ${{ github.event.pull_request.head.repo.full_name }}
     - name: Download Go modules (retry transient proxy resets)
       if: steps.select.outputs.run == 'true'
       uses: ./.github/actions/go-mod-download-retry
@@ -1764,6 +1893,11 @@ jobs:
       if: steps.select.outputs.run == 'true'
       run: |
         echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+        # Hot-CI phase 1: use the gotestsum baked into the runner image.
+        if command -v gotestsum >/dev/null 2>&1 && gotestsum --version 2>&1 | grep -q '1\.13\.0'; then
+          echo "using baked $(gotestsum --version)"
+          exit 0
+        fi
         # Bounded retries (#23062): a transient sum.golang.org or
         # proxy.golang.org stream reset must not fail the shard before its
         # tests start. Same policy as .github/actions/go-mod-download-retry:
@@ -1896,16 +2030,20 @@ jobs:
       if: steps.select.outputs.run == 'true'
       with:
         persist-credentials: false
-    - name: Warm shared Go tool cache (serialize the cold-cache population)
+    - name: Detect baked Go/Node toolchain
+      id: baked
       if: steps.select.outputs.run == 'true'
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-baked-toolchain.sh"
+    - name: Warm shared Go tool cache (serialize the cold-cache population)
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       with:
         cache: false
         go-version-file: src/go.mod
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.node != 'true'
       with:
         node-version: '22'
     - name: Guard shared node tool cache (repair a half-written entry)
@@ -1925,6 +2063,17 @@ jobs:
     - name: Guard shared Go cache (fall back when the runner volume is full)
       if: steps.select.outputs.run == 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+    - name: Remote Go build cache (read-only, flag-gated)
+      if: steps.select.outputs.run == 'true'
+      uses: ./.github/actions/gocacheprog
+      with:
+        mode: read
+        flavor: race
+        enabled: ${{ '' }}
+        endpoint: ${{ '' }}
+        access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+        access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+        head-repo: ${{ github.event.pull_request.head.repo.full_name }}
     - name: Download Go modules (retry transient proxy resets)
       if: steps.select.outputs.run == 'true'
       uses: ./.github/actions/go-mod-download-retry
@@ -1932,6 +2081,11 @@ jobs:
       if: steps.select.outputs.run == 'true'
       run: |
         echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+        # Hot-CI phase 1: use the gotestsum baked into the runner image.
+        if command -v gotestsum >/dev/null 2>&1 && gotestsum --version 2>&1 | grep -q '1\.13\.0'; then
+          echo "using baked $(gotestsum --version)"
+          exit 0
+        fi
         # Bounded retries (#23062): a transient sum.golang.org or
         # proxy.golang.org stream reset must not fail the shard before its
         # tests start. Same policy as .github/actions/go-mod-download-retry:
@@ -2335,6 +2489,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         persist-credentials: false
+        fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
     - name: Warm shared Go tool cache (serialize the cold-cache population)
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -2343,13 +2498,55 @@ jobs:
         go-version-file: src/go.mod
     - name: Guard shared Go cache (fall back when the runner volume is full)
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+    - name: Remote Go build cache (read-only, flag-gated)
+      uses: ./.github/actions/gocacheprog
+      with:
+        mode: read
+        flavor: plain
+        enabled: ${{ '' }}
+        endpoint: ${{ '' }}
+        access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+        access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+        head-repo: ${{ github.event.pull_request.head.repo.full_name }}
     - name: Download Go modules (retry transient proxy resets)
       uses: ./.github/actions/go-mod-download-retry
+    - name: Select packages to lint
+      id: lintsel
+      working-directory: src
+      env:
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        SELECTION_SWITCH: ${{ 'false' }}
+        INTEGRATION_CANDIDATE: ${{ true }}
+      run: |
+        set -uo pipefail
+        full='./... ./crux/...'
+        args=$full
+        sel=$RUNNER_TEMP/lint-pkgs.txt
+        if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$INTEGRATION_CANDIDATE" != true ] &&
+           [ "${SELECTION_SWITCH:-}" != off ] && [ -n "${PR_HEAD_SHA:-}" ] &&
+           [ "$(git rev-parse -q --verify 'HEAD^2' || true)" = "$PR_HEAD_SHA" ] &&
+           bash "$GITHUB_WORKSPACE/.github/scripts/affected-go-packages.sh" 'HEAD^1' HEAD "$sel" &&
+           [ -s "$sel" ] && [ "$(head -n1 "$sel")" != all ]; then
+          pkgs=()
+          while IFS= read -r l; do pkgs+=("$l"); done < "$sel"
+          dirs=$(go list -f '{{.Dir}}' "${pkgs[@]}" 2>/dev/null) || dirs=
+          rel=
+          for d in $dirs; do
+            r=${d#"$PWD"/}
+            [ "$r" != "$d" ] || { rel=; break; }
+            rel="$rel ./$r"
+          done
+          if [ -n "$rel" ]; then
+            args=${rel# }
+            echo "Linting $(wc -w <<<"$args") affected package dirs."
+          fi
+        fi
+        echo "args=$args" >> "$GITHUB_OUTPUT"
     - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a
       with:
         version: v2.13.1
         working-directory: src
-        args: ./... ./crux/...
+        args: ${{ steps.lintsel.outputs.args }}
         skip-cache: true
     env:
       GO_CACHE_GUARD_BUILD_CACHE: ${{ 'job' || 'job' }}
