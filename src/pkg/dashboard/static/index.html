@@ -98073,7 +98073,6 @@ function burnAreaChart() {
       const agentList = '<datalist id="security-agent-options">' + agentNames.map(n => '<option value="' + esc(n) + '"></option>').join('') + '</datalist>';
       const classifierAdvanced = Object.prototype.hasOwnProperty.call(sec, 'ioscanClassifier')
         ? `<div class="config-field-row">
-            <div class="config-field" data-setting-key="ioscan.classifier.model"><label>Classifier model</label>${securityModelInput('ioscanClassifierModel', (sec.ioscanClassifier || {}).model || '', 'e.g. gpt-4o-mini')}</div>
             <div class="config-field" data-setting-key="ioscan.classifier.warn_threshold"><label>Warn threshold</label><input type="number" min="0" max="1" step="0.01" value="${(sec.ioscanClassifier || {}).warnThreshold ?? ''}" data-change-action="gh53"></div>
             <div class="config-field" data-setting-key="ioscan.classifier.block_threshold"><label>Block threshold</label><input type="number" min="0" max="1" step="0.01" value="${(sec.ioscanClassifier || {}).blockThreshold ?? ''}" data-change-action="gh54"></div>
           </div>`
@@ -98113,6 +98112,10 @@ function burnAreaChart() {
             <option value="omp" ${classifierBackend === 'omp' ? 'selected' : ''}>omp — tool-less CLI</option>
             ${classifierBackend !== '' && classifierBackend !== 'claude' && classifierBackend !== 'copilot' && classifierBackend !== 'omp' ? `<option value="${esc(classifierBackend)}" selected>${esc(classifierBackend)} — refused at boot</option>` : ''}
           </select>
+        </div>
+        <div class="config-field" data-setting-key="ioscan.classifier.model">
+          <label>Classifier model ${settingHelpMark('ioscan', '', 'Classifier model', `The model the classifier asks for, on the model endpoint or the CLI backend. Empty uses the default model of the model endpoint (governor.trajectory, governor.litellm or the model gateway); for a CLI backend, the CLI default or the model the hive's agents on it run. A small, fast model that is not a reasoning model fits best: the verdict has a 180-token cap, and a reasoning model can spend it thinking and return no JSON. Saving here applies immediately.`)}</label>
+          ${securityModelInput('ioscanClassifierModel', sec.ioscanClassifierModel || '', 'endpoint default model')}
         </div>
         <div class="config-field" data-setting-key="ioscan.classifier.reasoning_effort">
           <label>Endpoint reasoning effort ${settingHelpMark('ioscan', '', 'Endpoint reasoning effort', `Model endpoint only (no CLI backend). Sent as reasoning_effort on every classifier request while keeping the 180-token output cap. Set to none for a reasoning model that would otherwise spend those tokens thinking and return an incomplete reply. Empty omits it so the endpoint default applies.`)}</label>

@@ -63,12 +63,13 @@ test('launcher checks model admission before starting work', async t => {
     if (hubs.includes('/deny/')) assert.match(result.terminal, /deny\/contribute.*Model is not accepted/);
     if (hubs.includes(':0/') || hubs.includes('/old/')) assert.match(result.terminal, /admission.*unavailable/i);
   }
+  const excepted = await launch(`${hub}/deny/contribute`, 'krun', 'gpt-6.1-terra', 'excepted');
+  assert.match(excepted.calls, /podman info/, 'a model exception starts');
+  // Last, so the entrypoint cases below read a saved token with no exception.
   const missing = await launch(`${hub}/deny/contribute`, 'krun', '');
   assert.match(missing.terminal, /No model reported/);
   assert.match(missing.terminal, /Claude Opus 5/);
   assert.match(missing.calls, /podman info/, 'a missing model warns and starts');
-  const excepted = await launch(`${hub}/deny/contribute`, 'krun', 'gpt-6.1-terra', 'excepted');
-  assert.match(excepted.calls, /podman info/, 'a model exception starts');
   for (const mode of ['interactive', 'headless']) {
     await fs.writeFile(calls, '');
     const container = await run('bash', ['bin/contributor-agent.sh'], {

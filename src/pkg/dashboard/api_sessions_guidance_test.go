@@ -220,7 +220,6 @@ const sessionCodexLogoReadyPane = "  >_ OpenAI Codex (v0.174.0)\n" +
 // verdict still gets the guidance delivered on them.
 func TestSessionGuidanceTypedOnVendorReadyPanes(t *testing.T) {
 	for name, c := range map[string]struct{ vendor, pane string }{
-		"claude":     {"claude", "╭──────────╮\n│ ❯        │\n╰──────────╯\n  ? for shortcuts"},
 		"codex":      {"codex", "› Implement {feature}\n  gpt-5.6 default · /work"},
 		"codex logo": {"codex", sessionCodexLogoReadyPane},
 	} {
@@ -231,6 +230,34 @@ func TestSessionGuidanceTypedOnVendorReadyPanes(t *testing.T) {
 			if sessionPaneIdle(c.vendor, c.pane) {
 				t.Fatal("pane is idle by the heuristic; the test covers nothing")
 			}
+			rec := e.do(t, callerRW, "POST", "/api/sessions", map[string]string{"name": "x", "vendor": c.vendor})
+			if rec.Code != http.StatusAccepted {
+				t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+			}
+			waitSessionsFor(t, "the guidance Send", func() bool { return len(e.rt.typedTexts()) == 1 })
+		})
+	}
+}
+
+// An empty ❯ composer is idle on Copilot and Claude, so the guidance is typed
+// even when the startup fallback is off because the terminal had input
+// (Typed) while the composer stayed empty. It used to be dropped (#24217).
+func TestSessionGuidanceTypedOnArrowComposerAfterInput(t *testing.T) {
+	typed := startupReady
+	typed.Typed = true
+	for name, c := range map[string]struct{ vendor, pane string }{
+		"copilot": {"copilot", copilotIdleArrowPane},
+		"claude":  {"claude", "╭──────────╮\n│ ❯        │\n╰──────────╯\n  ? for shortcuts"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newSessionTestEnv(t, true)
+			// The fake runtime offers claude and codex only; Copilot is
+			// registered here so creating a copilot session is not refused
+			// as an unknown vendor.
+			e.rt.vendors = append(e.rt.vendors, crux.UserSessionVendor{ID: "copilot", Label: "GitHub Copilot", Available: true})
+			withGuidanceWorkspace(t, e)
+			e.rt.showStartup(typed)
+			e.rt.setCapture(c.pane)
 			rec := e.do(t, callerRW, "POST", "/api/sessions", map[string]string{"name": "x", "vendor": c.vendor})
 			if rec.Code != http.StatusAccepted {
 				t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
