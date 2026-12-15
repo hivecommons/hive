@@ -110,6 +110,9 @@ RUN set -eux; \
       curl \
       gcc \
       libc6-dev \
+      make \
+      python3-pip \
+      python3-venv \
       tmux; \
     rm -rf /var/lib/apt/lists/*; \
     ARCH="$(dpkg --print-architecture)"; \
@@ -129,6 +132,8 @@ RUN set -eux; \
     gh --version; \
     command -v gcc; \
     command -v tmux; \
+    command -v make; \
+    python3 -m ensurepip --version; \
     command -v gh
 
 # Hot-CI phase 1: bake the per-shard setup into the image so jobs stop

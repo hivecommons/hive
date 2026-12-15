@@ -1,0 +1,1 @@
+- Bake python3-venv, python3-pip and make into the CI runner image so pool-routed semgrep and zizmor jobs (python3 -m venv) work like on hosted runners (#24160).
