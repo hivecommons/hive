@@ -11579,9 +11579,10 @@ html[data-ff="phone"] .hive-row-menu {
           <button type="button" class="ham-chip" data-action="hamFilter" data-arg0="kind" data-arg1="issue" aria-pressed="false">Issues</button>
         </span>
         <label class="ham-repo-filter"><span>Repo</span><select id="activity-monitor-repo" class="ham-select" data-change-action="hamFilter" data-arg0="repo" data-arg-types="s,v"><option value="">All repos</option></select></label>
-        <input id="activity-monitor-q" class="ham-input" type="search" placeholder="Search # or title…" autocomplete="off" spellcheck="false" aria-label="Search by number or title" data-input-action="hamFilter" data-arg0="q" data-arg-types="s,w">
+        <input id="activity-monitor-q" class="ham-input" type="search" placeholder="Search #, title, or author:login…" autocomplete="off" spellcheck="false" aria-label="Search by number, title, or author:login" data-input-action="hamFilter" data-arg0="q" data-arg-types="s,w">
         <label class="ham-repo-filter"><span>Since</span><select id="activity-monitor-age" class="ham-select" data-change-action="hamFilter" data-arg0="age" data-arg-types="s,v" title="Time on the current step (or open, when no step is known)"><option value="any">Any age</option><option value="1h">Over 1 hour</option><option value="1d">Over 1 day</option><option value="1w">Over 1 week</option><option value="stale">Past the stage dwell</option></select></label>
         <label class="ham-repo-filter"><span>Author</span><select id="activity-monitor-author" class="ham-select" data-change-action="hamFilter" data-arg0="author" data-arg-types="s,v"><option value="any">Any author</option><option value="human">Human</option><option value="clanker">Clanker</option><option value="hive">Hive</option></select></label>
+        <label class="ham-repo-filter"><span>Filed by</span><select id="activity-monitor-filed-by" class="ham-select" data-ux-tier="beginner" data-change-action="hamFilter" data-arg0="filedBy" data-arg-types="s,v"><option value="">Anyone</option></select></label>
         <button type="button" class="ham-chip" id="activity-monitor-attention" data-action="hamFilter" data-arg0="attention" data-arg1="toggle" aria-pressed="false" title="Stalled, held, hive bot lacks permission, needs-human, needs-decision, needs-rebase, blocked, on 045 / 071 / 072 / 085 / 090, or regressed while parked on a person. Merge-gate pills (sentinel, needs-human, needs-decision) count only once the PR reaches the merge gate">Needs attention</button>
         <button type="button" class="ham-chip ham-chip--waiting" id="activity-monitor-waiting" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="false" title="Only items parked on you: a decision asked at 045 / 085, a PR ready for a human merge at 090, an approval the hive cannot give, or a contributor offline past their grace so you are the fallback. Same rows as the sidebar's orange badge and the topbar's Waiting on you pill">Waiting on you</button>
         <label class="ham-repo-filter"><span>Decisions</span><select id="activity-monitor-acted" class="ham-select" data-change-action="hamFilter" data-arg0="acted" data-arg-types="s,v" aria-label="Filter by whether you acted on the row" title="Awaiting my decision: parked on a person, no action recorded yet. I acted: an action was recorded from this dashboard (history badge). Acted, still stuck: acted, but the item has not moved past that stage (amber history badge)"><option value="any">Any</option><option value="awaiting">Awaiting my decision</option><option value="acted">I acted</option><option value="stuck">Acted, still stuck</option></select></label>
@@ -24075,7 +24076,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_SHARED_COLLAPSED_KEY = 'hive.tracker.shared.collapsed';
     var _stageTrackerSharedCollapsed = {};
     function stageTrackerDefaultFilter() {
-      return { kind: 'all', repo: '', q: '', labels: [], needsHuman: false, onHold: false, waitingOnYou: false, attentionFirst: true, age: 'any', author: 'any', attention: false, acted: 'any', sort: 'furthest', col: '', dir: 'desc', size: STAGE_TRACKER_DEFAULT_PAGE_SIZE, page: 1 };
+      return { kind: 'all', repo: '', q: '', labels: [], needsHuman: false, onHold: false, waitingOnYou: false, attentionFirst: true, age: 'any', author: 'any', filedBy: '', attention: false, acted: 'any', sort: 'furthest', col: '', dir: 'desc', size: STAGE_TRACKER_DEFAULT_PAGE_SIZE, page: 1 };
     }
     var _stageTrackerFilter = stageTrackerDefaultFilter();
     // Type-to-filter text of the "all labels" dialog (not persisted).
@@ -29864,6 +29865,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       f.attentionFirst = f.attentionFirst !== false;
       if (!(f.age in STAGE_TRACKER_AGE_MS) && f.age !== 'stale') f.age = 'any';
       if (['human', 'clanker', 'hive'].indexOf(f.author) < 0) f.author = 'any';
+      f.filedBy = typeof f.filedBy === 'string' ? f.filedBy.trim().toLowerCase() : '';
       f.attention = !!f.attention;
       if (STAGE_TRACKER_ACTED_FILTERS.indexOf(f.acted) < 0) f.acted = 'any';
       if (STAGE_TRACKER_SORTS.indexOf(f.sort) < 0) f.sort = 'furthest';
@@ -29878,7 +29880,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // True when any narrowing filter (not sort / paging) is set.
     function stageTrackerFilterActive(f) {
-      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.needsHuman || f.onHold || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || f.attention || f.acted !== 'any';
+      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.needsHuman || f.onHold || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || !!f.filedBy || f.attention || f.acted !== 'any';
     }
 
     // How many narrowing filters the phone Filters sheet holds are set:
@@ -29886,7 +29888,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // attention / waiting-on-you chips, which sit on the compact bar.
     function stageTrackerSheetFilterCount(f) {
       f = stageTrackerNormalizeFilter(f);
-      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + (f.needsHuman ? 1 : 0) + (f.onHold ? 1 : 0);
+      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.filedBy ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + (f.needsHuman ? 1 : 0) + (f.onHold ? 1 : 0);
     }
 
     // Does one item pass the narrowing filters? ctx.nowMs anchors the age
@@ -29896,8 +29898,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (f.kind !== 'all' && item.kind !== f.kind) return false;
       if (f.waitingOnYou && !item.waiting_on_you) return false;
       if (f.repo && item.repo !== f.repo) return false;
-      if (f.q) {
-        const q = f.q.trim().toLowerCase();
+      const q = f.q.trim().toLowerCase();
+      const authorQuery = q.startsWith('author:') && /^author:(@?[\w-]+(?:\[bot\])?)$/.exec(q);
+      if (f.filedBy || authorQuery) {
+        const filer = String(item.author || '').toLowerCase();
+        const viewer = String(ctx.viewerLogin || '').toLowerCase();
+        if (!filer) return false;
+        if (f.filedBy && filer !== (f.filedBy === '@me' ? viewer : f.filedBy)) return false;
+        if (authorQuery && filer !== (authorQuery[1] === '@me' ? viewer : authorQuery[1].replace(/^@/, ''))) return false;
+      }
+      if (f.q && !authorQuery) {
         const num = q.replace(/^#/, '');
         const byNumber = /^\d+$/.test(num) && String(item.number) === num;
         const byTitle = String(item.title || '').toLowerCase().indexOf(q) >= 0;
@@ -30419,7 +30429,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // `?filter=waiting-on-you`; it is never an `am.*` key.
     // tracker url view helpers begin
     const STAGE_TRACKER_URL_PREFIX = 'am.';
-    const STAGE_TRACKER_URL_KEYS = ['kind', 'repo', 'q', 'age', 'author', 'acted', 'sort', 'col', 'dir', 'labels', 'needsHuman', 'onHold', 'attention'];
+    const STAGE_TRACKER_URL_KEYS = ['kind', 'repo', 'q', 'age', 'author', 'filedBy', 'acted', 'sort', 'col', 'dir', 'labels', 'needsHuman', 'onHold', 'attention'];
     const STAGE_TRACKER_URL_BOOLS = ['needsHuman', 'onHold', 'attention'];
     const STAGE_TRACKER_URL_CREDENTIAL_PARAMS = ['token', 'access_token'];
     // Pure: the { filter, group } an `am.*` URL describes, or null when it
@@ -30641,6 +30651,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         case 'q': f.q = value || ''; break;
         case 'age': f.age = value || 'any'; break;
         case 'author': f.author = value || 'any'; break;
+        case 'filedBy': f.filedBy = value || ''; break;
         case 'attention': f.attention = value === 'toggle' ? !f.attention : !!value; break;
         case 'acted': f.acted = value || 'any'; break;
         case 'sort': {
@@ -30672,6 +30683,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
       stageTrackerSaveFilter();
       renderStageTracker();
+    }
+
+    function stageTrackerFiledByOptions(items, selected, viewerLogin) {
+      const logins = new Map();
+      for (const item of items) {
+        if (!item.author || stageTrackerIsStandingMeta(item)) continue;
+        const key = item.author.toLowerCase();
+        if (!logins.has(key)) logins.set(key, item.author);
+      }
+      // Keep an explicit selection visible if its last row leaves the tracker.
+      if (selected && selected !== '@me' && !logins.has(selected)) logins.set(selected, selected);
+      const option = (value, label) => `<option value="${esc(value)}"${selected === value ? ' selected' : ''}>${esc(label)}</option>`;
+      return option('', 'Anyone') + (viewerLogin ? option('@me', 'Me') : '')
+        + Array.from(logins.keys()).sort().map(key => option(key, logins.get(key))).join('');
     }
 
     // Push the filter state into the toolbar controls (they may have been
@@ -31672,13 +31697,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const want = '<option value="">All repos</option>' + repos.map(r => `<option value="${esc(r)}"${r === f.repo ? ' selected' : ''}>${esc(r)}</option>`).join('');
         if (sel.innerHTML !== want) sel.innerHTML = want;
       }
+      const viewerLogin = window._hiveGitHubLogin || '';
+      const filer = document.getElementById('activity-monitor-filed-by');
+      if (filer) {
+        const want = stageTrackerFiledByOptions(d.items, f.filedBy, viewerLogin);
+        if (filer.innerHTML !== want) filer.innerHTML = want;
+        if (f.filedBy === '@me' && !viewerLogin) filer.selectedIndex = -1;
+      }
       const sortCols = document.getElementById('activity-monitor-sort-columns');
       if (sortCols && typeof stageTrackerSortColumnOptions === 'function') {
         const want = stageTrackerSortColumnOptions(stages, d.workflows).map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('');
         if (sortCols.innerHTML !== want) sortCols.innerHTML = want;
       }
       stageTrackerSyncToolbar(f);
-      const ctx = { nowMs, stages, moves: _stageTrackerMoves };
+      const ctx = { nowMs, stages, moves: _stageTrackerMoves, viewerLogin };
       // Workflow-model columns for bound repositories (hivecommons/hive#17620).
       ctx.workflows = d.workflows || null;
       ctx.workers = stageTrackerWorkers(window._lastStatus);
@@ -106928,18 +106960,20 @@ function burnAreaChart() {
        hard reload does not flash the decision pills disabled; when the
        answer lands, repaint the tracker once — only if something changed. */
     function hiveAuthResolved() {
-      const before = (window._hiveAuthKnown ? 'k' : '') + '|' + String(window._hiveUser || '') + '|' + String(window._hiveRole || '');
+      const signature = () => [window._hiveAuthKnown, window._hiveUser, window._hiveRole, window._hiveGitHubLogin].join('|');
+      const before = signature();
       window._hiveAuthKnown = true;
       return function() {
-        const after = 'k|' + String(window._hiveUser || '') + '|' + String(window._hiveRole || '');
-        if (after === before) return;
+        if (signature() === before) return;
         if (typeof renderStageTracker === 'function' && typeof _stageTracker !== 'undefined' && _stageTracker) renderStageTracker();
       };
     }
 
-    function showGHAuthState(loggedIn, username, avatarURL, role, displayName) {
+    function showGHAuthState(loggedIn, username, avatarURL, role, displayName, linkedLogin) {
       const repaintTracker = hiveAuthResolved();
       if (username) window._hiveUser = username;
+      const login = String(username || '').replace(/^github:/i, '');
+      window._hiveGitHubLogin = loggedIn ? linkedLogin || (/^[\w-]+$/.test(login) ? login : '') : '';
       if (role) window._hiveRole = role;
       if (typeof subscriptionGaugeRefresh === 'function') subscriptionGaugeRefresh();
       if (typeof accountIdentityRefresh === 'function') accountIdentityRefresh();
@@ -107291,7 +107325,7 @@ function burnAreaChart() {
       var ghAvatar = roleData.user.indexOf(':') === -1
         ? ghAvatarURL(roleData.user)
         : '';
-      showGHAuthState(true, roleData.user, ghAvatar, roleData.role, roleData.display_name);
+      showGHAuthState(true, roleData.user, ghAvatar, roleData.role, roleData.display_name, roleData.github_login);
       return true;
     }
 
