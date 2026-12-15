@@ -576,6 +576,9 @@ func TestWidgetActivityDetailCarriesMergedLedger(t *testing.T) {
 	if got, _ := merged["today"].(float64); got != 3 {
 		t.Errorf("merged.today = %v, want 3", merged["today"])
 	}
+	if got, _ := merged["week"].(float64); got != 9 {
+		t.Errorf("merged.week = %v, want 9 (the ledger's rolling 7-day total)", merged["week"])
+	}
 	if merged["tz"] != "UTC" {
 		t.Errorf("merged.tz = %v, want UTC", merged["tz"])
 	}
@@ -615,6 +618,30 @@ func TestWidgetActivityDetailMergedAbsentHidesCounter(t *testing.T) {
 	}
 	if got, _ := merged["allTime"].(float64); got != 0 {
 		t.Errorf("merged.allTime = %v, want 0", merged["allTime"])
+	}
+}
+
+// TestWidgetActivityDetailMergedWeekOmittedWithoutWindow pins the 7-day
+// counter's presence semantics: a tracker payload that has the merged block
+// but no total_7d window (an older hive) omits `week`, so the widget hides
+// that one counter; a genuine zero week is emitted as `"week":0` and shown.
+func TestWidgetActivityDetailMergedWeekOmittedWithoutWindow(t *testing.T) {
+	s := govServer(t)
+	setWidgetTrackerBody(t, s, []byte(`{"merged":{"today":2,"all_time":10,"tz":"UTC","recent":[]}}`))
+	body := callWidgetActivityDetail(t, s)
+	merged, ok := body["merged"].(map[string]any)
+	if !ok {
+		t.Fatalf("merged = %v, want the ledger block", body["merged"])
+	}
+	if _, present := merged["week"]; present {
+		t.Errorf("merged.week = %v, want absent when the tracker carries no 7-day window", merged["week"])
+	}
+
+	setWidgetTrackerBody(t, s, []byte(`{"merged":{"today":0,"total_7d":0,"all_time":10,"tz":"UTC","recent":[]}}`))
+	body = callWidgetActivityDetail(t, s)
+	merged, _ = body["merged"].(map[string]any)
+	if got, present := merged["week"]; !present || got != float64(0) {
+		t.Errorf("merged.week = %v (present %v), want an explicit 0 for a real zero window", got, present)
 	}
 }
 
