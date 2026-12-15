@@ -101,7 +101,7 @@ test('zero reset and capture times are treated as unknown', () => {
 });
 
 test('every probe cause gives a no-reading state with a reason and no percentage', () => {
-  for (const cause of ['not_installed', 'no_credentials', 'rate_limited', 'timeout', 'unrecognized_schema', 'probe_failed']) {
+  for (const cause of ['not_installed', 'no_credentials', 'rate_limited', 'timeout', 'unrecognized_schema', 'usage_unavailable', 'probe_failed']) {
     const m = model(resp({ available: true, pct_remaining: 0, probe_error_cause: cause, probe_error: 'x' }), NOW);
     assert.equal(m.state, 'no-reading', cause);
     assert.equal(m.cause, cause);
@@ -112,6 +112,10 @@ test('every probe cause gives a no-reading state with a reason and no percentage
   assert.equal(model(resp({ probe_error_cause: 'no_credentials' }), NOW).shown, false);
   assert.equal(model(resp({ probe_error_cause: 'not_installed' }), NOW).shown, false);
   assert.equal(model(resp({ probe_error_cause: 'rate_limited' }), NOW).shown, true);
+  // hivecommons/hive#23923: an empty usage response is not a format change.
+  const empty = model(resp({ probe_error_cause: 'usage_unavailable' }), NOW);
+  assert.equal(empty.shown, true);
+  assert.doesNotMatch(empty.reason, /changed its usage format/);
 });
 
 test('no anthropic reading means measurement is not running and Claude is not used', () => {
