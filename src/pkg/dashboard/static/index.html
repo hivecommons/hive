@@ -1923,6 +1923,7 @@
     .ham-merged-count .ham-merged-ico .oc-version-bee-head { fill: var(--text-muted); }
     .ham-merged-count .ham-merged-n { font-variant-numeric: tabular-nums; font-weight: var(--fw-semibold); font-size: var(--ham-odo-digit); color: var(--text); }
     .ham-merged-count .ham-merged-sub { color: var(--text-muted); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); }
+    .ham-merged-count .ham-merged-vel { color: var(--text-faint); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); white-space: nowrap; }
     .ham-merged-count.cue-tick { animation: cue-count-pop 320ms ease-out; }
     .ham-merged-count .ham-merged-n, .ham-merged-count .ham-merged-sub { position: relative; display: inline-flex; align-items: center; }
     .ham-odo { display: inline-flex; align-items: stretch; white-space: pre; pointer-events: none; }
@@ -6751,7 +6752,7 @@
       #activity-monitor-meta > :not(.ham-count) { display: none; }
       #activity-monitor-section .dash-card-body { overflow: clip; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
-      .ham-sticky .ham-merged-sub { display: none; }
+      .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel { display: none; }
       .ham-sticky .ham-merged-count, .ham-sticky .ham-queue-chip { flex: 0 0 auto; min-height: var(--tap-target); }
       .ham-compact { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); }
       .ham-compact-scroll { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
@@ -7492,7 +7493,7 @@
       #activity-monitor-section .dash-card-body { overflow: clip; }
       #activity-monitor-panel .ham-cols { display: none; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
-      .ham-sticky .ham-merged-sub { display: none; }
+      .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel { display: none; }
       .ham-sticky .ham-merged-count, .ham-sticky .ham-queue-chip { flex: 0 0 auto; min-height: var(--tap-target); }
       .ham-compact { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); }
       .ham-compact-scroll { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
@@ -11615,7 +11616,7 @@ html[data-ff="phone"] .hive-row-menu {
           <button type="button" class="ham-chip ham-compact-more" id="activity-monitor-filters" data-action="openStageTrackerFilterSheet" aria-haspopup="dialog" aria-expanded="false" title="Repo, search, since, author, decisions, sort, group, per page and labels">⋯ Filters<span class="ham-chip-n" hidden>0</span></button>
         </div>
         <span class="ham-sticky-live" id="activity-monitor-merged-live" role="status" aria-live="polite"></span>
-        <button type="button" class="ham-chip ham-merged-count" id="activity-monitor-merged" data-action="hamMergedToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-merged-pop" title="Merged: 0 all time"><svg class="ham-merged-ico" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg><span class="ham-merged-word">Merged </span><span class="ham-merged-n">0</span><span class="ham-merged-sub">0 today · 0 this week</span></button>
+        <button type="button" class="ham-chip ham-merged-count" id="activity-monitor-merged" data-action="hamMergedToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-merged-pop" title="Merged: 0 all time"><svg class="ham-merged-ico" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg><span class="ham-merged-word">Merged </span><span class="ham-merged-n">0</span><span class="ham-merged-sub">0 today · 0 this week</span><span class="ham-merged-vel" hidden></span></button>
         <div class="ham-merged-pop" id="activity-monitor-merged-pop" role="dialog" aria-label="Recent merges" hidden></div>
         <button type="button" class="ham-chip ham-queue-chip" id="activity-monitor-queue" data-action="hamQueueToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-queue-pop" title="Merge queue: empty" hidden>⛓ Merge queue <span class="ham-queue-n">0</span></button>
         <div class="ham-merged-pop ham-queue-pop" id="activity-monitor-queue-pop" role="dialog" aria-label="Merge queue" hidden></div>
@@ -36141,6 +36142,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         today: Number(m.today) || 0, total_7d: Number(m.total_7d) || 0, total_30d: Number(m.total_30d) || 0, all_time: Number(m.all_time) || 0,
         recent: (Array.isArray(m.recent) ? m.recent : []).filter(e => e && e.repo && Number(e.number) > 0).map(e => ({ repo: String(e.repo), number: Number(e.number), title: String(e.title || ''), url: String(e.url || ''), merged_by: String(e.merged_by || ''), lane: String(e.lane || ''), issue: Number(e.issue) || 0, at: Date.parse(e.merged_at || '') || 0 })),
         tz: String(m.tz || ''), day_start: Date.parse(m.day_start || '') || 0,
+        // Merge velocity: the server's one helper answer (merges per hour
+        // over the trailing velocity_window_minutes). null (not 0) when the
+        // payload predates the field, so the chip hides it rather than
+        // drawing a fake zero; a genuine 0 renders "0.0/hr".
+        velocity_per_hour: m.velocity_per_hour == null || !Number.isFinite(Number(m.velocity_per_hour)) ? null : Number(m.velocity_per_hour),
+        velocity_window_minutes: Number(m.velocity_window_minutes) || 0,
       } : (prev.server || null);
       const known = {};
       for (const e of (server ? server.recent : [])) known[stageTrackerMergedIdent(e.repo, e.number)] = true;
@@ -36187,9 +36194,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         .concat(server.recent.map(e => Object.assign({}, e, { live: false }))).slice(0, STAGE_TRACKER_MERGED_LIST_MAX);
       const fmt = at => { const d = new Date(at); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
       const lines = recent.slice(0, STAGE_TRACKER_MERGED_TIP_MAX).map(e => `${e.repo}#${e.number}${e.title ? ' ' + e.title : ''} · ${e.at ? fmt(e.at) : ''}`.trim());
-      const head = `Merged: ${count} all time\n${sub}${server.tz ? ' (' + server.tz + ')' : ''}`;
+      // Velocity is the server's, never this tab's guesses: the ledger's
+      // trailing-window rate. null hides it (an older hive's payload);
+      // a genuine 0 shows "0.0/hr". One decimal keeps a quiet hive honest
+      // without implying more precision than a 60-minute window has.
+      const velocity = server.velocity_per_hour == null || !Number.isFinite(Number(server.velocity_per_hour)) ? null : Math.max(0, Number(server.velocity_per_hour));
+      const velocityWindow = Math.max(1, Math.floor(Number(server.velocity_window_minutes) || 60));
+      const velocityText = velocity == null ? '' : velocity.toFixed(1) + '/hr';
+      const velocityTip = 'Merges per hour · trailing ' + velocityWindow + ' min';
+      const velocityHead = velocity == null ? '' : `\n${velocityText} · ${velocityTip}`;
+      const head = `Merged: ${count} all time\n${sub}${server.tz ? ' (' + server.tz + ')' : ''}${velocityHead}`;
       const title = (lines.length ? head + '\n' + lines.join('\n') : head) + '\nClick for the recent list';
-      return { count, today, week, sub, title, recent, allTime: server.all_time, total30d: server.total_30d + local.length, tz: server.tz };
+      return { count, today, week, sub, title, recent, allTime: server.all_time, total30d: server.total_30d + local.length, tz: server.tz, velocity, velocityText, velocityTip };
     }
     // Pure: who merged, for a list line — the hive, a login, or nothing known.
     function stageTrackerMergedByText(by) {
@@ -36537,6 +36553,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       const title = txt.title.replace(/^Merged: \d+ all time/, `Merged: ${shown} all time`);
       if (chip.title !== title) chip.title = title;
+      // Velocity rides beside the odometers, not in them: it is a rate, not
+      // a count, so it never rolls and never blocks on a flight. An older
+      // hive's payload leaves velocity null and the span stays hidden; a
+      // genuine zero still draws "0.0/hr" rather than blank.
+      const vel = chip.querySelector('.ham-merged-vel');
+      if (vel) {
+        const velText = txt.velocityText || '';
+        if (vel.textContent !== velText) vel.textContent = velText;
+        if (vel.hidden !== !velText) vel.hidden = !velText;
+        if (vel.title !== txt.velocityTip) vel.title = txt.velocityTip;
+        const velLabel = txt.velocity == null ? '' : txt.velocityText + ' · ' + txt.velocityTip;
+        if (vel.getAttribute('aria-label') !== velLabel) vel.setAttribute('aria-label', velLabel);
+      }
       if (tick && !hold) {
         chip.classList.remove('cue-tick'); void chip.offsetWidth; stageTrackerTransient(chip, 'cue-tick', 320);
         const live = document.getElementById('activity-monitor-merged-live');

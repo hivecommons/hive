@@ -85,6 +85,12 @@ test('collapsed tile strips do not grow their card height', () => {
   assert.match(strips, /height:\s*auto/, 'fixed 26px strip height changes with wrap; use auto');
   assert.match(strips, /overflow-x:\s*auto/);
   assert.match(strips, /overflow-y:\s*hidden/, 'tiles must not spill vertically out of the header');
+  // The strip scrolls by trackpad/wheel but paints no bar: hidden, not thin,
+  // and the WebKit pseudo-element is hidden too (hivecommons/hive#24197).
+  assert.match(strips, /scrollbar-width:\s*none/, 'the strip hides its scrollbar');
+  assert.doesNotMatch(strips, /scrollbar-width:\s*thin/, 'a thin bar still paints over the tiles');
+  const bar = block('.dash-card-summary .agents-collapsed-tiles::-webkit-scrollbar');
+  assert.match(bar, /display:\s*none/, 'the WebKit scrollbar is hidden');
 });
 
 test('agent and repo tiles size their two rows instead of collapsing to zero', () => {

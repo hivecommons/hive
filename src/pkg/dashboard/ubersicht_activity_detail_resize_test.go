@@ -593,43 +593,36 @@ func TestActivityDetailWidgetMergeToastAndCounter(t *testing.T) {
 	}
 }
 
-// TestActivityDetailWidgetBodyScrollbarIsTransparent pins the widget body's
-// scrollbar contract: a thin, transparent-at-rest scrollbar scoped to
-// [data-hive-widget-body], using the skin's own text/border colours at a low
-// alpha for the thumb, so Übersicht's Chromium never paints an opaque white
-// vertical bar over the row text. Standards properties cover Firefox and the
-// WebKit pseudo rules cover the widget host.
-func TestActivityDetailWidgetBodyScrollbarIsTransparent(t *testing.T) {
+// TestActivityDetailWidgetBodyScrollbarIsHidden pins the widget body's
+// scrollbar contract: it is hidden, not merely transparent. On macOS
+// Übersicht the native overlay scrollbar ignored the former
+// transparent-thin styling (and scrollbar-color appears to request that
+// native bar), painting an opaque white bar over the row text. The body
+// still scrolls by wheel, trackpad and keyboard; only the painted indicator
+// is gone.
+func TestActivityDetailWidgetBodyScrollbarIsHidden(t *testing.T) {
 	source := activityDetailWidgetSource(t)
 	for _, want := range []string{
 		"function hiveWidgetScrollbarCss",
-		"function hiveWidgetAlpha",
-		"[data-hive-widget-body]{scrollbar-width:thin;scrollbar-color:transparent transparent;}",
-		"[data-hive-widget-body]:hover{scrollbar-color:",
-		"[data-hive-widget-body]::-webkit-scrollbar{width:6px;height:6px;background:transparent;}",
-		"[data-hive-widget-body]::-webkit-scrollbar-track{background:transparent;border:0;}",
-		"[data-hive-widget-body]::-webkit-scrollbar-thumb{background:transparent;border-radius:999px;",
-		"[data-hive-widget-body]:hover::-webkit-scrollbar-thumb{background:",
-		"[data-hive-widget-body]::-webkit-scrollbar-thumb:hover{background:",
-		"[data-hive-widget-body]::-webkit-scrollbar-corner{background:transparent;}",
-		"hiveWidgetAlpha(C.text, 0.28)",
-		"hiveWidgetAlpha(C.text, 0.45)",
-		"hiveWidgetAlpha(C.border, 0.5)",
-		"dangerouslySetInnerHTML={{ __html: hiveWidgetScrollbarCss(C) }}",
+		"[data-hive-widget-body]{scrollbar-width:none;-ms-overflow-style:none;}",
+		"[data-hive-widget-body]::-webkit-scrollbar{display:none;width:0;height:0;}",
+		"dangerouslySetInnerHTML={{ __html: hiveWidgetScrollbarCss() }}",
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("activity-detail scrollbar styling is missing %q", want)
 		}
 	}
-	// The thumb rides the skin colour at a low alpha; it must never be a literal
-	// opaque white/black bar over the rows.
+	// No painted bar of any kind: scrollbar-color forces the native overlay
+	// bar on macOS, and a visible thumb/background repaints it.
 	for _, bad := range []string{
-		"::-webkit-scrollbar-thumb{background:#fff",
-		"::-webkit-scrollbar-thumb{background:white",
-		"::-webkit-scrollbar{background:#fff",
+		"scrollbar-color",
+		"::-webkit-scrollbar-thumb{background",
+		"::-webkit-scrollbar{background",
+		"scrollbar-width:thin",
+		"function hiveWidgetAlpha",
 	} {
 		if strings.Contains(source, bad) {
-			t.Errorf("activity-detail scrollbar must not paint an opaque bar: found %q", bad)
+			t.Errorf("activity-detail scrollbar must be hidden, not styled: found %q", bad)
 		}
 	}
 }

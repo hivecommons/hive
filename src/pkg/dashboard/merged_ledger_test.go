@@ -488,7 +488,7 @@ func TestMergedLedgerTodayBoundaryAgreesWithWidget(t *testing.T) {
 	}
 
 	week := sum.Total7d
-	widget := widgetActivityDetailMergedFrom(&sum, &week, nil)
+	widget := widgetActivityDetailMergedFrom(&sum, &week, nil, nil, nil)
 	if widget == nil {
 		t.Fatal("widget merged block was dropped")
 	}

@@ -440,6 +440,12 @@
         today: Number(m.today) || 0, total_7d: Number(m.total_7d) || 0, total_30d: Number(m.total_30d) || 0, all_time: Number(m.all_time) || 0,
         recent: (Array.isArray(m.recent) ? m.recent : []).filter(e => e && e.repo && Number(e.number) > 0).map(e => ({ repo: String(e.repo), number: Number(e.number), title: String(e.title || ''), url: String(e.url || ''), merged_by: String(e.merged_by || ''), lane: String(e.lane || ''), issue: Number(e.issue) || 0, at: Date.parse(e.merged_at || '') || 0 })),
         tz: String(m.tz || ''), day_start: Date.parse(m.day_start || '') || 0,
+        // Merge velocity: the server's one helper answer (merges per hour
+        // over the trailing velocity_window_minutes). null (not 0) when the
+        // payload predates the field, so the chip hides it rather than
+        // drawing a fake zero; a genuine 0 renders "0.0/hr".
+        velocity_per_hour: m.velocity_per_hour == null || !Number.isFinite(Number(m.velocity_per_hour)) ? null : Number(m.velocity_per_hour),
+        velocity_window_minutes: Number(m.velocity_window_minutes) || 0,
       } : (prev.server || null);
       const known = {};
       for (const e of (server ? server.recent : [])) known[stageTrackerMergedIdent(e.repo, e.number)] = true;
@@ -486,9 +492,18 @@
         .concat(server.recent.map(e => Object.assign({}, e, { live: false }))).slice(0, STAGE_TRACKER_MERGED_LIST_MAX);
       const fmt = at => { const d = new Date(at); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
       const lines = recent.slice(0, STAGE_TRACKER_MERGED_TIP_MAX).map(e => `${e.repo}#${e.number}${e.title ? ' ' + e.title : ''} · ${e.at ? fmt(e.at) : ''}`.trim());
-      const head = `Merged: ${count} all time\n${sub}${server.tz ? ' (' + server.tz + ')' : ''}`;
+      // Velocity is the server's, never this tab's guesses: the ledger's
+      // trailing-window rate. null hides it (an older hive's payload);
+      // a genuine 0 shows "0.0/hr". One decimal keeps a quiet hive honest
+      // without implying more precision than a 60-minute window has.
+      const velocity = server.velocity_per_hour == null || !Number.isFinite(Number(server.velocity_per_hour)) ? null : Math.max(0, Number(server.velocity_per_hour));
+      const velocityWindow = Math.max(1, Math.floor(Number(server.velocity_window_minutes) || 60));
+      const velocityText = velocity == null ? '' : velocity.toFixed(1) + '/hr';
+      const velocityTip = 'Merges per hour · trailing ' + velocityWindow + ' min';
+      const velocityHead = velocity == null ? '' : `\n${velocityText} · ${velocityTip}`;
+      const head = `Merged: ${count} all time\n${sub}${server.tz ? ' (' + server.tz + ')' : ''}${velocityHead}`;
       const title = (lines.length ? head + '\n' + lines.join('\n') : head) + '\nClick for the recent list';
-      return { count, today, week, sub, title, recent, allTime: server.all_time, total30d: server.total_30d + local.length, tz: server.tz };
+      return { count, today, week, sub, title, recent, allTime: server.all_time, total30d: server.total_30d + local.length, tz: server.tz, velocity, velocityText, velocityTip };
     }
     // Pure: who merged, for a list line — the hive, a login, or nothing known.
     function stageTrackerMergedByText(by) {
@@ -836,6 +851,19 @@
       }
       const title = txt.title.replace(/^Merged: \d+ all time/, `Merged: ${shown} all time`);
       if (chip.title !== title) chip.title = title;
+      // Velocity rides beside the odometers, not in them: it is a rate, not
+      // a count, so it never rolls and never blocks on a flight. An older
+      // hive's payload leaves velocity null and the span stays hidden; a
+      // genuine zero still draws "0.0/hr" rather than blank.
+      const vel = chip.querySelector('.ham-merged-vel');
+      if (vel) {
+        const velText = txt.velocityText || '';
+        if (vel.textContent !== velText) vel.textContent = velText;
+        if (vel.hidden !== !velText) vel.hidden = !velText;
+        if (vel.title !== txt.velocityTip) vel.title = txt.velocityTip;
+        const velLabel = txt.velocity == null ? '' : txt.velocityText + ' · ' + txt.velocityTip;
+        if (vel.getAttribute('aria-label') !== velLabel) vel.setAttribute('aria-label', velLabel);
+      }
       if (tick && !hold) {
         chip.classList.remove('cue-tick'); void chip.offsetWidth; stageTrackerTransient(chip, 'cue-tick', 320);
         const live = document.getElementById('activity-monitor-merged-live');
