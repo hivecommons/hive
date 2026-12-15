@@ -50305,6 +50305,30 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             ${efforts.map(e => `<option value="${e}"${e === cur ? ' disabled' : ''}>${e}</option>`).join('')}
           </select>`;
     }
+    // spekEffortsFor returns the effort levels the agents' catalog offers
+    // for a Spektacular backend/model pair, using the same rule as
+    // reasoningEffortsForAgent. Settings pickers (hub executor, meeting
+    // attendee) use it beside their model dropdowns (hivecommons/hive#23861).
+    function spekEffortsFor(backend, model) {
+      return reasoningEffortsForAgent({ cli: backend, model: model || '' });
+    }
+    // spekEffortOptionsHtml renders the effort <option>s for a Spektacular
+    // picker: "" when the backend/model has no effort control, otherwise
+    // "default" first (labelled with the model's advertised default when
+    // the catalog has one), then every level, keeping a stored value the
+    // new model does not offer visible as "(current)" so it can be
+    // cleared rather than silently kept.
+    function spekEffortOptionsHtml(backend, model, current) {
+      const a = { cli: backend, model: model || '', reasoningEffort: current || '' };
+      const efforts = reasoningEffortsForAgent(a);
+      if (!efforts.length) return '';
+      const advertised = advertisedDefaultEffort(a);
+      const defaultLabel = advertised ? `default (model: ${esc(advertised)})` : 'default';
+      let opts = `<option value=""${current ? '' : ' selected'}>${defaultLabel}</option>`;
+      opts += efforts.map(e => `<option value="${e}"${e === current ? ' selected' : ''}>${e}</option>`).join('');
+      if (current && efforts.indexOf(current) < 0) opts += `<option value="${esc(current)}" selected>${esc(current)} (current)</option>`;
+      return opts;
+    }
     // Backends whose model list is a single fixed option, so there is nothing
     // for a user to choose and nothing meaningful to store per agent.
     const SINGLE_OPTION_BACKENDS = ['bob'];
@@ -65678,7 +65702,7 @@ function burnAreaChart() {
         picker = '<label>Backend' + yamlHint('meetings.llm.backend') + '<select class="kb-search-box mt-2" data-ma-model="backend" data-change-action="maModelInput" data-arg0="backend" data-arg-types="s,v"' +
           (f.mode === 'claude-cli' ? ' disabled' : '') + '>' + backendOpts + '</select></label>' +
           '<label>Model' + yamlHint('meetings.llm.model') + '<select class="kb-search-box mt-2" data-ma-model="model" data-change-action="maModelInput" data-arg0="model" data-arg-types="s,v">' +
-          maModelOptions(backend, f.model) + '</select></label>';
+          maModelOptions(backend, f.model) + '</select></label>' + maModelEffortHtml();
       }
       const env = (d.env_overrides || []).length ? '<p class="muted-xs">Set by the environment, which wins over a saved value: ' + escapeHtml(d.env_overrides.join(', ')) + '</p>' : '';
       return '<p class="muted-xs">What the attendee and Spektacular answer with. On an agent backend they use the same CLI and sign-in as the agents, with every tool off. In use now: <strong data-ma-model-label>' + escapeHtml(d.label || '') + '</strong>.</p>' +
@@ -65695,7 +65719,21 @@ function burnAreaChart() {
     }
 
     function maModelSetData(data, restart) {
-      _maModel = { data: data, form: { mode: data.mode || 'auto', backend: data.backend || '', model: data.model || '' }, restart: !!restart };
+      _maModel = { data: data, form: { mode: data.mode || 'auto', backend: data.backend || '', model: data.model || '', reasoning_effort: data.reasoning_effort || '' }, restart: !!restart };
+    }
+
+    // maModelEffortHtml is the reasoning-effort dropdown beside the model
+    // picker, using the agents' catalog: shown only when the effective
+    // backend/model offers effort levels, with "default" clearing the
+    // stored effort (hivecommons/hive#23861).
+    function maModelEffortHtml() {
+      if (typeof spekEffortOptionsHtml !== 'function') return '';
+      const f = _maModel.form;
+      const backend = maModelEffectiveBackend();
+      const model = f.model || (((_maModel.data.default_models) || {})[backend] || _maModel.data.default_model || '');
+      const opts = spekEffortOptionsHtml(backend, model, f.reasoning_effort || '');
+      if (!opts) return '';
+      return '<label>Reasoning effort' + yamlHint('meetings.llm.reasoning_effort') + '<select class="kb-search-box mt-2" data-ux-tier="beginner" data-ma-model="reasoning_effort" data-change-action="maModelInput" data-arg0="reasoning_effort" data-arg-types="s,v">' + opts + '</select></label>';
     }
 
     async function maLoadModel() {
@@ -65715,7 +65753,13 @@ function burnAreaChart() {
       if (!_maModel || !_maModel.form) return;
       _maModel.form[key] = value || '';
       // A different backend offers different models: start from its default.
-      if (key === 'backend' || key === 'mode') _maModel.form.model = '';
+      if (key === 'backend' || key === 'mode') { _maModel.form.model = ''; _maModel.form.reasoning_effort = ''; }
+      // A model change clears an effort the new model does not offer.
+      if (key === 'model' && _maModel.form.reasoning_effort && typeof spekEffortsFor === 'function') {
+        const backend = maModelEffectiveBackend();
+        const model = _maModel.form.model || (((_maModel.data.default_models) || {})[backend] || _maModel.data.default_model || '');
+        if (spekEffortsFor(backend, model).indexOf(_maModel.form.reasoning_effort) < 0) _maModel.form.reasoning_effort = '';
+      }
       maModelRender();
     }
 
@@ -65728,6 +65772,7 @@ function burnAreaChart() {
       if (f.mode === 'agent-backend' || f.mode === 'claude-cli') {
         body.backend = f.mode === 'claude-cli' ? '' : f.backend;
         body.model = f.model;
+        body.reasoning_effort = f.reasoning_effort || '';
       }
       try {
         const r = await fetch('/api/meetings/model', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -98098,6 +98143,55 @@ function burnAreaChart() {
       return null;
     }
 
+    // ── Spektacular hub executor backend/model/effort pickers ──
+    // Catalog dropdowns like the agents' pickers, with the reasoning-effort
+    // dropdown beside the model (hivecommons/hive#23861). Changing the
+    // backend rebuilds the model options in place and clears model/effort;
+    // changing the model clears an effort it does not offer. The effort
+    // field is patched in place so the rest of the dirty form is untouched.
+    function spekHubBackendOptions(current) {
+      const list = (typeof backendOptionList === 'function' ? backendOptionList() : []).slice();
+      if (current && list.indexOf(current) < 0) list.unshift(current);
+      return list.map(b => `<option value="${esc(b)}"${b === current ? ' selected' : ''}>${esc(typeof backendLabel === 'function' ? backendLabel(b) : b)}</option>`).join('');
+    }
+    function spekHubModelOptions(backend, current) {
+      const models = typeof modelsForBackend === 'function' ? modelsForBackend(backend) : [];
+      let opts = `<option value=""${current ? '' : ' selected'}>backend default</option>`;
+      let found = false;
+      opts += (models || []).map(m => { const sel = m.value === current; if (sel) found = true; return `<option value="${esc(m.value)}"${sel ? ' selected' : ''}>${esc(m.label || m.value)}</option>`; }).join('');
+      if (current && !found) opts += `<option value="${esc(current)}" selected>${esc(current + ' (current)')}</option>`;
+      return opts;
+    }
+    function spekHubEffortFieldHtml(f) {
+      if (typeof spekEffortOptionsHtml !== 'function') return '';
+      const backend = f.spektacularHubExecutorBackend || 'copilot';
+      const opts = spekEffortOptionsHtml(backend, f.spektacularHubExecutorModel || '', f.spektacularHubExecutorReasoningEffort || '');
+      if (!opts) return '';
+      return `<label for="ext-spektacular-hub-effort">Reasoning effort ${yamlHint('runs.spektacular.hub_executor.reasoning_effort')}</label><select id="ext-spektacular-hub-effort" data-ux-tier="beginner" data-change-action="spekHubInput" data-arg0="reasoning_effort" data-arg-types="s,v">${opts}</select>`;
+    }
+    function spekHubInput(key, value) {
+      const fields = { backend: 'spektacularHubExecutorBackend', model: 'spektacularHubExecutorModel', reasoning_effort: 'spektacularHubExecutorReasoningEffort' };
+      if (!fields[key]) return;
+      markDirty('features', fields[key], value || '');
+      const state = typeof _configState !== 'undefined' ? _configState : {};
+      const f = Object.assign({}, (state.data || {}).features || {}, (state.dirty || {}).features || {});
+      if (key === 'backend') {
+        markDirty('features', fields.model, '');
+        markDirty('features', fields.reasoning_effort, '');
+        f.spektacularHubExecutorModel = ''; f.spektacularHubExecutorReasoningEffort = '';
+        const ms = document.getElementById('ext-spektacular-hub-model');
+        if (ms) ms.innerHTML = spekHubModelOptions(value || '', '');
+      }
+      if (key === 'model' && f.spektacularHubExecutorReasoningEffort && typeof spekEffortsFor === 'function') {
+        if (spekEffortsFor(f.spektacularHubExecutorBackend || 'copilot', value || '').indexOf(f.spektacularHubExecutorReasoningEffort) < 0) {
+          markDirty('features', fields.reasoning_effort, '');
+          f.spektacularHubExecutorReasoningEffort = '';
+        }
+      }
+      const wrap = document.getElementById('ext-spektacular-hub-effort-wrap');
+      if (wrap) wrap.innerHTML = spekHubEffortFieldHtml(f);
+    }
+
     function renderGovExtensions(f) {
       const status = window._lastStatus || {};
       const spek = status.spektacular || status.spektacular_status || (((status.health || {}).spektacular) || {});
@@ -98140,8 +98234,9 @@ function burnAreaChart() {
           ${extensionSubsection('Hub executor', `
             ${extensionToggleHTML(!!f.spektacularHubExecutor, 'spektacularHubExecutor', 'Hub executes unclaimed spec/plan stages (no ClankeR needed)')}
             <div class="config-field-row">
-              <div class="config-field"><label for="ext-spektacular-hub-backend">Backend</label><input id="ext-spektacular-hub-backend" type="text" value="${esc(f.spektacularHubExecutorBackend || 'copilot')}" placeholder="copilot" data-change-action="markDirty" data-arg0="features" data-arg1="spektacularHubExecutorBackend" data-arg-types="s,s,w"></div>
-              <div class="config-field"><label for="ext-spektacular-hub-model">Model</label><input id="ext-spektacular-hub-model" type="text" value="${esc(f.spektacularHubExecutorModel || '')}" placeholder="backend default" data-change-action="markDirty" data-arg0="features" data-arg1="spektacularHubExecutorModel" data-arg-types="s,s,w"></div>
+              <div class="config-field"><label for="ext-spektacular-hub-backend">Backend ${yamlHint('runs.spektacular.hub_executor.backend')}</label><select id="ext-spektacular-hub-backend" data-change-action="spekHubInput" data-arg0="backend" data-arg-types="s,v">${spekHubBackendOptions(f.spektacularHubExecutorBackend || 'copilot')}</select></div>
+              <div class="config-field"><label for="ext-spektacular-hub-model">Model ${yamlHint('runs.spektacular.hub_executor.model')}</label><select id="ext-spektacular-hub-model" data-change-action="spekHubInput" data-arg0="model" data-arg-types="s,v">${spekHubModelOptions(f.spektacularHubExecutorBackend || 'copilot', f.spektacularHubExecutorModel || '')}</select></div>
+              <div class="config-field" id="ext-spektacular-hub-effort-wrap">${spekHubEffortFieldHtml(f)}</div>
               <div class="config-field"><label for="ext-spektacular-hub-timeout">Timeout seconds</label><input id="ext-spektacular-hub-timeout" type="number" min="1" step="1" value="${esc(String(f.spektacularHubExecutorTimeoutS || 1800))}" data-change-action="markDirty" data-arg0="features" data-arg1="spektacularHubExecutorTimeoutS" data-arg-types="s,s,N"></div>
             </div>
             <div class="config-field-row">

@@ -642,6 +642,8 @@ Hive as a live meeting participant ([#18284](https://github.com/hivecommons/hive
 | `HIVE_MEETINGS_LLM_MAX_IN_FLIGHT` | No | `4` | Concurrent model calls across all meetings. |
 | `HIVE_MEETINGS_LLM_FAST_MODEL` | No | none | Faster model for short spoken answers (`meetings.llm.fast_model`). The endpoint must serve it; unset keeps every answer on the normal model. |
 | `HIVE_MEETINGS_LLM_VOICE_MAX_TOKENS` | No | `160` | Reply token cap for a spoken answer (`meetings.llm.voice_max_tokens`), bounded by the two-sentence voice limits anyway. |
+| `HIVE_MEETINGS_LLM_REASONING_EFFORT` | No | none | Overrides `meetings.llm.reasoning_effort`: the reasoning effort the meeting attendee's backend/model is launched with. Validated against the same catalog as agent efforts. |
+| `HIVE_MEETING_LLM_REASONING_EFFORT` | No | none | Reasoning effort sent as `reasoning_effort` on the OpenAI-compatible meetings LLM path (`meetllm`); omitted from the request when unset. |
 
 ### Mail receiver (`hive-mx`)
 

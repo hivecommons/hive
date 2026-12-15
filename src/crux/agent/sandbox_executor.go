@@ -605,10 +605,20 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 // launch outside the agent manager does not have, so the claude CLI would
 // otherwise silently talk to the wrong endpoint.
 func HeadlessPromptCommand(backend, model, promptRel string) ([]string, error) {
+	return HeadlessPromptCommandWithEffort(backend, model, "", promptRel)
+}
+
+// HeadlessPromptCommandWithEffort is HeadlessPromptCommand with a
+// configured reasoning effort, passed to the CLI the same way agent
+// sessions pass theirs (codex -c model_reasoning_effort, claude/agy
+// --effort, copilot --reasoning-effort, omp --thinking). An effort the
+// backend does not accept is dropped, never passed through to break the
+// launch; "" is the model's own default.
+func HeadlessPromptCommandWithEffort(backend, model, effort, promptRel string) ([]string, error) {
 	if IsInferenceBackend(backend) {
 		return nil, fmt.Errorf("backend %s requires hive inference routing, which headless launches do not provide", backend)
 	}
-	return sandboxCommand(configSnapshot{Backend: backend, Model: model}, promptRel, false)
+	return sandboxCommand(configSnapshot{Backend: backend, Model: model, ReasoningEffort: strings.TrimSpace(effort)}, promptRel, false)
 }
 
 // HeadlessBackendBinary returns the CLI binary name a headless launch of

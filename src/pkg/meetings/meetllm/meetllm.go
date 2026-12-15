@@ -67,9 +67,13 @@ const (
 	EnvSlotsDir    = "HIVE_MEETING_LLM_SLOTS_DIR"
 	EnvMaxInFlight = "HIVE_MEETING_LLM_MAX_IN_FLIGHT"
 	EnvBackend     = "HIVE_MEETING_LLM_BACKEND"
-	EnvCLIBinary   = "HIVE_MEETING_LLM_CLI_BINARY"
-	EnvCLIHome     = "HIVE_MEETING_LLM_CLI_HOME"
-	EnvCABundle    = "HIVE_MEETING_LLM_CA_BUNDLE"
+	// EnvReasoningEffort is the configured reasoning effort (optional):
+	// sent as reasoning_effort on the OpenAI-compatible path and passed
+	// to the completion CLI the same way agent sessions pass theirs.
+	EnvReasoningEffort = "HIVE_MEETING_LLM_REASONING_EFFORT"
+	EnvCLIBinary       = "HIVE_MEETING_LLM_CLI_BINARY"
+	EnvCLIHome         = "HIVE_MEETING_LLM_CLI_HOME"
+	EnvCABundle        = "HIVE_MEETING_LLM_CA_BUNDLE"
 )
 
 const (
@@ -115,6 +119,9 @@ type Config struct {
 	Provider string
 	// Backend is the agent backend on ProviderAgentBackend.
 	Backend string
+	// ReasoningEffort is the configured model reasoning effort; empty
+	// leaves the model's own default.
+	ReasoningEffort string
 	// CLIBinary is the backend's CLI; empty runs the backend's name.
 	CLIBinary string
 	// CLIHome is the HOME the CLI runs with; empty inherits HOME.
@@ -176,6 +183,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		Getenv:      getenv,
 		CABundle:    strings.TrimSpace(getenv(EnvCABundle)),
 	}
+	c.ReasoningEffort = strings.ToLower(strings.TrimSpace(getenv(EnvReasoningEffort)))
 	if c.Backend != "" {
 		c.Provider = ProviderAgentBackend
 		p, err := profileFor(c.Backend)
@@ -277,6 +285,9 @@ type chatRequest struct {
 	Model     string        `json:"model"`
 	Messages  []chatMessage `json:"messages"`
 	MaxTokens int           `json:"max_tokens"`
+	// ReasoningEffort is omitted when unset, so a gateway that rejects
+	// the field never sees it for a meetings call that did not ask.
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
 type chatMessage struct {
@@ -371,7 +382,7 @@ func complete(ctx context.Context, c Config, hc *http.Client, prompt string) (st
 		msgs = append(msgs, chatMessage{Role: "system", Content: c.System})
 	}
 	msgs = append(msgs, chatMessage{Role: "user", Content: prompt})
-	body, _ := json.Marshal(chatRequest{Model: c.Model, Messages: msgs, MaxTokens: c.replyTokens()})
+	body, _ := json.Marshal(chatRequest{Model: c.Model, Messages: msgs, MaxTokens: c.replyTokens(), ReasoningEffort: c.ReasoningEffort})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, chatURL(c.Endpoint), bytes.NewReader(body))
 	if err != nil {
 		return "", err

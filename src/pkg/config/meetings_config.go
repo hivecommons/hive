@@ -336,6 +336,11 @@ type MeetingsLLMConfig struct {
 	Endpoint string `yaml:"endpoint,omitempty" json:"endpoint,omitempty"`
 	// Model is the model name; empty uses governor.litellm.default_model.
 	Model string `yaml:"model,omitempty" json:"model,omitempty"`
+	// ReasoningEffort is the model reasoning effort meetings answer at on
+	// the agent-backend mode (and on the OpenAI-compatible path, sent as
+	// reasoning_effort), validated against the same catalog the agents
+	// use (hivecommons/hive#23861). Empty leaves the model's own default.
+	ReasoningEffort string `yaml:"reasoning_effort,omitempty" json:"reasoning_effort,omitempty"`
 	// APIKeyFile is the keystore-sealed key for Endpoint; empty, or a
 	// missing file, uses governor.litellm's key.
 	APIKeyFile string `yaml:"api_key_file,omitempty" json:"api_key_file,omitempty"`
@@ -415,6 +420,8 @@ const (
 	// MeetingsLLMPerMeetingInFlightEnv overrides per_meeting_in_flight.
 	MeetingsLLMPerMeetingInFlightEnv = "HIVE_MEETINGS_LLM_PER_MEETING_IN_FLIGHT"
 	MeetingsLLMBackendEnv            = "HIVE_MEETINGS_LLM_BACKEND"
+	// MeetingsLLMReasoningEffortEnv overrides reasoning_effort.
+	MeetingsLLMReasoningEffortEnv = "HIVE_MEETINGS_LLM_REASONING_EFFORT"
 	// MeetingsLLMBackendFallbackEnv overrides backend_fallback.
 	MeetingsLLMBackendFallbackEnv = "HIVE_MEETINGS_LLM_BACKEND_FALLBACK"
 	// MeetingsLLMRateLimitCooldownEnv overrides rate_limit_cooldown_s.
@@ -450,6 +457,10 @@ type ResolvedMeetingsLLM struct {
 	// names the model gateway (vllm, llm-d or a named gateway) the
 	// agent-backend mode resolved, and is empty otherwise.
 	AgentBackend string
+	// ReasoningEffort is the configured meetings.llm.reasoning_effort the
+	// resolved backend accepts, or "" when it does not (the model's own
+	// default applies).
+	ReasoningEffort string
 	// CABundle is an optional PEM file of private CAs the openai backend's
 	// endpoint is verified against (a named gateway's ca_bundle).
 	CABundle string
@@ -549,6 +560,7 @@ func (c *Config) resolveMeetingsOpenAI(ctx context.Context, r ResolvedMeetingsLL
 		return ResolvedMeetingsLLM{Backend: MeetingsLLMModeNone, Reason: MeetingsLLMNoModelReason}
 	}
 	r.Backend = MeetingsLLMModeOpenAI
+	r.ReasoningEffort = c.meetingsResolvedReasoningEffort(MeetingsOpenAIBackendLiteLLM)
 	return r
 }
 
@@ -909,6 +921,9 @@ func (m MeetingsConfig) Validate() error {
 			return err
 		}
 	}
+	if err := validateMeetingsReasoningEffort(m); err != nil {
+		return err
+	}
 	if d := m.DeliveryOrDefault(); d != MeetingsDeliveryChat {
 		return fmt.Errorf("meetings.delivery %q is not supported (only %q)", d, MeetingsDeliveryChat)
 	}
@@ -957,6 +972,64 @@ func (m MeetingsConfig) Validate() error {
 			b.MaxTokensPerHourOrDefault(), b.MaxTokensPerDayOrDefault())
 	}
 	return nil
+}
+
+// validateMeetingsReasoningEffort checks meetings.llm.reasoning_effort
+// (env included) against the catalog for the backend it will run on: a
+// closed-vocabulary backend must name one of its levels, claude-cli pins
+// the claude level list, and every other path (model-scoped and gateway
+// backends on the OpenAI-compatible path) must name a level on
+// ReasoningEffortLadder. A backend that cannot answer for meetings is
+// rejected by the backend checks above, so an unknown name here is a
+// gateway, whose levels belong to its model.
+func validateMeetingsReasoningEffort(m MeetingsConfig) error {
+	effort := strings.ToLower(strings.TrimSpace(meetingsEnvString(MeetingsLLMReasoningEffortEnv, m.LLM.ReasoningEffort, "")))
+	if effort == "" {
+		return nil
+	}
+	mode := strings.ToLower(meetingsEnvString(MeetingsLLMModeEnv, m.LLM.Mode, MeetingsLLMModeAuto))
+	backend := strings.ToLower(meetingsEnvString(MeetingsLLMBackendEnv, m.LLM.Backend, ""))
+	if mode == MeetingsLLMModeClaudeCLI {
+		backend = MeetingsCLIBackendClaude
+	}
+	if err := validateConfiguredReasoningEffort(backend, effort); err == nil {
+		return nil
+	}
+	// A named model gateway has no built-in effort catalog: its levels
+	// belong to the model it serves, so the ladder is the check. Every
+	// other named backend keeps the strict answer above.
+	if mode == MeetingsLLMModeAgentBackend && backend != "" && !MeetingsLLMBackendSupported(backend) {
+		if _, refused := meetingsRefusedBackends[backend]; !refused && ReasoningEffortRank(effort) >= 0 {
+			return nil
+		}
+	}
+	if mode != MeetingsLLMModeAgentBackend && mode != MeetingsLLMModeClaudeCLI {
+		if ReasoningEffortRank(effort) >= 0 {
+			return nil
+		}
+	}
+	return fmt.Errorf("meetings.llm.reasoning_effort: %w", validateConfiguredReasoningEffort(backend, effort))
+}
+
+// meetingsResolvedReasoningEffort returns the configured effort (env
+// first) backend accepts, or "" when it does not. The fallback backend
+// shares meetings.llm.model, so the same gate applies per backend.
+func (c *Config) meetingsResolvedReasoningEffort(backend string) string {
+	if c == nil {
+		return ""
+	}
+	effort := strings.ToLower(strings.TrimSpace(meetingsEnvString(MeetingsLLMReasoningEffortEnv, c.Meetings.LLM.ReasoningEffort, "")))
+	if effort == "" {
+		return ""
+	}
+	if err := validateConfiguredReasoningEffort(backend, effort); err != nil {
+		if ReasoningEffortRank(effort) >= 0 && (meetingsContains(c.MeetingsGatewayBackends(), backend) ||
+			backend == MeetingsOpenAIBackendVLLM || backend == MeetingsOpenAIBackendLLMD) {
+			return effort
+		}
+		return ""
+	}
+	return effort
 }
 
 // validateMeetingsListen requires a loopback host:port: Quorum is never

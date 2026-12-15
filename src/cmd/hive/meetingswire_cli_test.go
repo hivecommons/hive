@@ -51,6 +51,17 @@ func TestMeetingSpekEnvAgentBackend(t *testing.T) {
 	if _, ok := env["HIVE_GITHUB_TOKEN"]; ok {
 		t.Fatal("hive tokens must not reach spek")
 	}
+	withEffort := cliLLM("/usr/bin/claude", "")
+	withEffort.CLI.ReasoningEffort = "high"
+	found := false
+	for _, kv := range meetingSpekEnv(get, withEffort, "h", "u", "s", 0) {
+		if kv == meetllm.EnvReasoningEffort+"=high" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("agent-backend spek env missing reasoning effort")
+	}
 	bare := meetingSpekEnv(func(string) string { return "" }, cliLLM("", ""), "h", "u", "s", 0)
 	for _, kv := range bare {
 		if strings.HasPrefix(kv, "HIVE_MEETING_LLM_CLI_") || strings.HasPrefix(kv, "CLAUDE_CONFIG_DIR=") {

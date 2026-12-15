@@ -52,6 +52,42 @@ func TestResolveMeetingsLLMClaudeCLI(t *testing.T) {
 	}
 }
 
+// meetings.llm.reasoning_effort resolves onto the CLI settings the
+// backend accepts and is dropped (never passed through) when it does not
+// (#23861).
+func TestResolveMeetingsLLMReasoningEffort(t *testing.T) {
+	ctx := context.Background()
+	cfg := meetingsAgentCfg(t)
+	cfg.Meetings.LLM = MeetingsLLMConfig{Mode: MeetingsLLMModeAgentBackend, Backend: "claude", Model: "claude-sonnet-5-5", ReasoningEffort: "High"}
+	if r := cfg.ResolveMeetingsLLM(ctx); r.ReasoningEffort != "high" || r.CLI.ReasoningEffort != "high" {
+		t.Fatalf("claude effort %+v cli %+v", r.ReasoningEffort, r.CLI.ReasoningEffort)
+	}
+	cfg.Meetings.LLM.ReasoningEffort = "minimal" // claude does not accept minimal
+	if r := cfg.ResolveMeetingsLLM(ctx); r.ReasoningEffort != "" || r.CLI.ReasoningEffort != "" {
+		t.Fatalf("claude minimal must drop, got %+v cli %+v", r.ReasoningEffort, r.CLI.ReasoningEffort)
+	}
+	cfg.Meetings.Enabled = true
+	if err := cfg.Meetings.Validate(); err == nil {
+		t.Fatal("claude minimal effort must fail validation")
+	}
+	cfg.Meetings.LLM.ReasoningEffort = "xhigh"
+	if err := cfg.Meetings.Validate(); err != nil {
+		t.Fatalf("claude xhigh effort: %v", err)
+	}
+	t.Setenv(MeetingsLLMReasoningEffortEnv, "low")
+	cfg.Meetings.LLM.ReasoningEffort = "xhigh"
+	if r := cfg.ResolveMeetingsLLM(ctx); r.CLI.ReasoningEffort != "low" {
+		t.Fatalf("env effort must win, got %q", r.CLI.ReasoningEffort)
+	}
+	t.Setenv(MeetingsLLMReasoningEffortEnv, "")
+	cfg.Meetings.LLM = MeetingsLLMConfig{Mode: MeetingsLLMModeAgentBackend, Backend: "litellm", ReasoningEffort: "medium"}
+	cfg.Governor.LiteLLM.Endpoint = "https://litellm.example"
+	cfg.Governor.LiteLLM.DefaultModel = "gw-model"
+	if r := cfg.ResolveMeetingsLLM(ctx); r.ReasoningEffort != "medium" {
+		t.Fatalf("litellm effort %+v", r.ReasoningEffort)
+	}
+}
+
 // agent-backend follows the hive's agents when no backend is named; LiteLLM
 // maps onto the OpenAI-compatible path; a backend with no profile, or no
 // backend at all, is rules only with a reason.
@@ -180,7 +216,7 @@ func TestValidateMeetingsLLMChoice(t *testing.T) {
 // it exists.
 func TestResolveMeetingsCLIHome(t *testing.T) {
 	t.Setenv(MeetingsCLIHomeEnv, "")
-	r := resolveMeetingsCLI("claude")
+	r := resolveMeetingsCLI("claude", "")
 	if _, err := filepath.Abs(DefaultMeetingsCLIHome); err != nil {
 		t.Fatal(err)
 	}

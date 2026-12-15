@@ -90,7 +90,7 @@
         picker = '<label>Backend' + yamlHint('meetings.llm.backend') + '<select class="kb-search-box mt-2" data-ma-model="backend" data-change-action="maModelInput" data-arg0="backend" data-arg-types="s,v"' +
           (f.mode === 'claude-cli' ? ' disabled' : '') + '>' + backendOpts + '</select></label>' +
           '<label>Model' + yamlHint('meetings.llm.model') + '<select class="kb-search-box mt-2" data-ma-model="model" data-change-action="maModelInput" data-arg0="model" data-arg-types="s,v">' +
-          maModelOptions(backend, f.model) + '</select></label>';
+          maModelOptions(backend, f.model) + '</select></label>' + maModelEffortHtml();
       }
       const env = (d.env_overrides || []).length ? '<p class="muted-xs">Set by the environment, which wins over a saved value: ' + escapeHtml(d.env_overrides.join(', ')) + '</p>' : '';
       return '<p class="muted-xs">What the attendee and Spektacular answer with. On an agent backend they use the same CLI and sign-in as the agents, with every tool off. In use now: <strong data-ma-model-label>' + escapeHtml(d.label || '') + '</strong>.</p>' +
@@ -107,7 +107,21 @@
     }
 
     function maModelSetData(data, restart) {
-      _maModel = { data: data, form: { mode: data.mode || 'auto', backend: data.backend || '', model: data.model || '' }, restart: !!restart };
+      _maModel = { data: data, form: { mode: data.mode || 'auto', backend: data.backend || '', model: data.model || '', reasoning_effort: data.reasoning_effort || '' }, restart: !!restart };
+    }
+
+    // maModelEffortHtml is the reasoning-effort dropdown beside the model
+    // picker, using the agents' catalog: shown only when the effective
+    // backend/model offers effort levels, with "default" clearing the
+    // stored effort (hivecommons/hive#23861).
+    function maModelEffortHtml() {
+      if (typeof spekEffortOptionsHtml !== 'function') return '';
+      const f = _maModel.form;
+      const backend = maModelEffectiveBackend();
+      const model = f.model || (((_maModel.data.default_models) || {})[backend] || _maModel.data.default_model || '');
+      const opts = spekEffortOptionsHtml(backend, model, f.reasoning_effort || '');
+      if (!opts) return '';
+      return '<label>Reasoning effort' + yamlHint('meetings.llm.reasoning_effort') + '<select class="kb-search-box mt-2" data-ux-tier="beginner" data-ma-model="reasoning_effort" data-change-action="maModelInput" data-arg0="reasoning_effort" data-arg-types="s,v">' + opts + '</select></label>';
     }
 
     async function maLoadModel() {
@@ -127,7 +141,13 @@
       if (!_maModel || !_maModel.form) return;
       _maModel.form[key] = value || '';
       // A different backend offers different models: start from its default.
-      if (key === 'backend' || key === 'mode') _maModel.form.model = '';
+      if (key === 'backend' || key === 'mode') { _maModel.form.model = ''; _maModel.form.reasoning_effort = ''; }
+      // A model change clears an effort the new model does not offer.
+      if (key === 'model' && _maModel.form.reasoning_effort && typeof spekEffortsFor === 'function') {
+        const backend = maModelEffectiveBackend();
+        const model = _maModel.form.model || (((_maModel.data.default_models) || {})[backend] || _maModel.data.default_model || '');
+        if (spekEffortsFor(backend, model).indexOf(_maModel.form.reasoning_effort) < 0) _maModel.form.reasoning_effort = '';
+      }
       maModelRender();
     }
 
@@ -140,6 +160,7 @@
       if (f.mode === 'agent-backend' || f.mode === 'claude-cli') {
         body.backend = f.mode === 'claude-cli' ? '' : f.backend;
         body.model = f.model;
+        body.reasoning_effort = f.reasoning_effort || '';
       }
       try {
         const r = await fetch('/api/meetings/model', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

@@ -392,6 +392,40 @@ func TestSandboxCommand_DeniesGitHubWriteToolsAndHostState(t *testing.T) {
 	}
 }
 
+// A configured reasoning effort reaches the headless CLI the same way
+// agent sessions pass theirs, and an effort the backend does not accept
+// is dropped (#23861).
+func TestHeadlessPromptCommandWithEffort(t *testing.T) {
+	for _, tc := range []struct {
+		backend, model, effort, want, absent string
+	}{
+		{"codex", "gpt-x", "xhigh", `-c model_reasoning_effort="xhigh"`, ""},
+		{"codex", "", "high", `-c model_reasoning_effort="high"`, ""},
+		{"claude", "opus", "high", "--effort high", ""},
+		{"claude", "opus", "minimal", "", "--effort"},
+		{"copilot", "gpt-5.6-sol", "high", "--reasoning-effort high", ""},
+		{"copilot", "auto", "high", "", "--reasoning-effort"},
+		{"omp", "m", "xhigh", "--thinking 'xhigh'", ""},
+		{"omp", "m", "bogus", "", "--thinking"},
+		{"agy", "gemini-x", "medium", "--effort medium", ""},
+	} {
+		cmd, err := HeadlessPromptCommandWithEffort(tc.backend, tc.model, tc.effort, "prompt.txt")
+		if err != nil {
+			t.Fatalf("%s/%s: %v", tc.backend, tc.model, err)
+		}
+		joined := strings.Join(cmd, " ")
+		if tc.want != "" && !strings.Contains(joined, tc.want) {
+			t.Errorf("%s effort %q: cmd %q missing %q", tc.backend, tc.effort, joined, tc.want)
+		}
+		if tc.absent != "" && strings.Contains(joined, tc.absent) {
+			t.Errorf("%s effort %q: cmd %q must not carry %q", tc.backend, tc.effort, joined, tc.absent)
+		}
+	}
+	if _, err := HeadlessPromptCommandWithEffort("litellm", "m", "high", "prompt.txt"); err == nil {
+		t.Error("inference backend must still be refused with an effort")
+	}
+}
+
 func TestHeadlessPromptCommandRefusesInferenceBackends(t *testing.T) {
 	for _, backend := range config.InferenceBackends {
 		if _, err := HeadlessPromptCommand(backend, "", sandboxPromptRelPath); err == nil {
