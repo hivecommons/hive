@@ -22,7 +22,7 @@ require (
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/graph-gophers/graphql-go v1.11.2
 	github.com/hivecommons/colony v0.4.0
-	github.com/hivecommons/crux v0.4.1-0.20261214143215-61c558fa68c7
+	github.com/hivecommons/crux v0.4.1-0.20261215011617-17c6db788b45
 	github.com/ledongthuc/pdf v0.0.0-20250511090121-5959a4027728
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/muesli/termenv v0.16.0
