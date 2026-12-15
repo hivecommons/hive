@@ -133,11 +133,11 @@ test('a skin snapshot asking for a half Control panel still applies full width',
   assert.equal(cards['runs-section'].classList.has('span-half'), true, 'the following half pair still fills its row');
 });
 
-test('read-back records the Control panel as full so exports re-apply full', () => {
-  const cards = { 'agents-section': card(['span-half']), 'runs-section': card(['span-third']) };
+test('read-back omits the reserved span so a reset still compares equal', () => {
+  const cards = { 'agents-section': card(['span-full']), 'runs-section': card(['span-third']) };
   const fns = harness(cards);
   const spans = fns.dashboardLayoutSpansRead();
-  assert.equal(spans['agents-section'], 'full');
+  assert.equal('agents-section' in spans, false, 'the reservation is applied at render time, not part of the skin document');
   assert.equal(spans['runs-section'], 'third');
 });
 

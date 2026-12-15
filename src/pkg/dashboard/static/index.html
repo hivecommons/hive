@@ -15567,7 +15567,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // saved by an older skin that asked for half still renders full. Keep in
     // step with FullWidthSections in pkg/dashboard/skin/layout.go.
     function dashboardReservedFullWidth(id){return id==='agents-section';}
-    function dashboardLayoutSpansRead(){var spans={};dashboardLayoutAllIds().forEach(function(id){var el=dashboardCardEl(id);if(!el)return;if(dashboardReservedFullWidth(id))spans[id]='full';else if(el.classList.contains('span-third'))spans[id]='third';else if(el.classList.contains('span-half'))spans[id]='half';else if(el.classList.contains('span-full'))spans[id]='full';});return spans;}
+    function dashboardLayoutSpansRead(){var spans={};dashboardLayoutAllIds().forEach(function(id){var el=dashboardCardEl(id);if(!el)return;// A reserved section is not part of the skin's span document: it always
+      // renders full (dashboardApplySpansRegions), so reporting it here would
+      // make the default layout compare as "custom (unsaved)" after a reset.
+      if(dashboardReservedFullWidth(id))return;if(el.classList.contains('span-third'))spans[id]='third';else if(el.classList.contains('span-half'))spans[id]='half';else if(el.classList.contains('span-full'))spans[id]='full';});return spans;}
     function dashboardLayoutRegionsRead(){var regions={};var aside=dashboardLayoutAllIds().filter(function(id){var el=dashboardCardEl(id);return !!(el&&el.classList.contains('region-aside'));});if(aside.length)regions.aside=aside;return regions;}
     // A half or third span only makes sense when the sections after it fill the
     // rest of its row; a lone half (or a pair of thirds) leaves an empty gap and

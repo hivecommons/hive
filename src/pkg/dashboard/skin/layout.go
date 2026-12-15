@@ -142,6 +142,13 @@ func fillRowSpans(order []string, spans map[string]string, aside, hidden map[str
 	return out
 }
 
+// hasLayout reports whether a merged layout expresses anything at all. The
+// zero Layout is the identity snapshot and must stay empty (gate G1).
+func hasLayout(l Layout) bool {
+	return len(l.Order) > 0 || len(l.Spans) > 0 || len(l.Collapse) > 0 ||
+		len(l.Hide) > 0 || len(l.Regions) > 0 || l.Only
+}
+
 func compileMerged(l Layout) LayoutSnapshot {
 	snap := LayoutSnapshot{
 		V:         SnapshotLayoutVersion,
@@ -204,21 +211,28 @@ func compileMerged(l Layout) LayoutSnapshot {
 	// FullWidthSections). Applied before the row check so the row check sees
 	// the span that will actually render: forcing agents-section to full can
 	// orphan the half next to it, and that half must be promoted too.
-	for _, id := range FullWidthSections {
-		if snap.Spans == nil {
-			snap.Spans = map[string]string{}
+	//
+	// A skin with no layout at all compiles to the identity snapshot (gate G1:
+	// nothing hidden, collapsed, spanned, regioned or configured), so both
+	// passes only run once the skin has expressed a layout; the browser applies
+	// the same reservation unconditionally when it renders the snapshot.
+	if hasLayout(l) {
+		for _, id := range FullWidthSections {
+			if snap.Spans == nil {
+				snap.Spans = map[string]string{}
+			}
+			snap.Spans[id] = "full"
 		}
-		snap.Spans[id] = "full"
+		// A half or third only makes sense when siblings fill the rest of its
+		// row; promote the sections of any row that cannot be completed (see
+		// fillRowSpans). Applied after the merge because base and form-factor
+		// blocks contribute different neighbors.
+		aside := map[string]bool{}
+		for _, id := range l.Regions["aside"] {
+			aside[aliasSection(id)] = true
+		}
+		snap.Spans = fillRowSpans(order, snap.Spans, aside, snap.Hidden)
 	}
-	// A half or third only makes sense when siblings fill the rest of its row;
-	// promote the sections of any row that cannot be completed (see
-	// fillRowSpans). Applied after the merge because base and form-factor
-	// blocks contribute different neighbors.
-	aside := map[string]bool{}
-	for _, id := range l.Regions["aside"] {
-		aside[aliasSection(id)] = true
-	}
-	snap.Spans = fillRowSpans(order, snap.Spans, aside, snap.Hidden)
 	for region, ids := range l.Regions {
 		if !slices.Contains(regions, region) {
 			continue
