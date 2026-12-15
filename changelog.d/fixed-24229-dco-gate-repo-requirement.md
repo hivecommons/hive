@@ -1,1 +1,0 @@
-- Hive no longer sends contributor PRs back for a missing DCO sign-off, or holds their merge on the `no-dco` label, in repositories that do not require DCO. Sign-off is enforced where `governor.labels.stage.dco.required` says so or a `dco`/`DCO` check is required or reported on the head ([#24229](https://github.com/hivecommons/hive/issues/24229)).
