@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.220.0)
+
+### Added
+
+- PRs a registered contributor opens outside the hive's queue now reach the attributed PR history: the GitHub client takes a hub-supplied registered-contributor predicate, keeps a trailer-less PR whose author it accepts with its `Author`, an `outside_queue` flag and no model (a trailer-less PR says nothing about which model wrote it), and persists it through the open/closed scans and backfill so the 30d/all windows and the 14-day revert check see its merge and any later revert. Trailer-attributed records and every `HiveAttributed` consumer are unchanged (#24053).
+
 ## 2026-12-15 (v6.219.0)
 
 ### Added
