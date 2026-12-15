@@ -96,6 +96,9 @@ const (
 	// AuditActionClankerRequestedSafetyDeferred is recorded when the hourly
 	// safety limit turned a close into a park.
 	AuditActionClankerRequestedSafetyDeferred = "clanker_requested_safety_deferred"
+	// AuditActionClankerRequestedBacklogRun is recorded once per operator-run
+	// backlog close, naming the operator and the PRs it closed.
+	AuditActionClankerRequestedBacklogRun = "clanker_requested_backlog_run"
 )
 
 // Outcome values for the internal-writer audit entries' "outcome" pair.
@@ -138,5 +141,6 @@ func InternalWriteAuditActions() []string {
 		AuditActionClankerRequestedWouldClose,
 		AuditActionClankerRequestedReleased,
 		AuditActionClankerRequestedSafetyDeferred,
+		AuditActionClankerRequestedBacklogRun,
 	}
 }

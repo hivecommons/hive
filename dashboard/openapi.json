@@ -17754,6 +17754,84 @@
         }
       }
     },
+    "/api/clanker-requested/backlog/preview": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Preview the parked backlog a close would close",
+        "description": "Lists the open PRs carrying the clanker-requested policy label that a backlog close would close for a park or close repository, with a fingerprint. Released, relay, automation and now-approved PRs are excluded. Changes nothing. Requires owner role.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "repo"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Eligible PRs and their fingerprint"
+          },
+          "400": {
+            "description": "Missing repo, or the backlog action is not offered for it"
+          },
+          "403": {
+            "description": "Requires owner role"
+          }
+        }
+      }
+    },
+    "/api/clanker-requested/backlog/confirm": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Confirm and queue a backlog close",
+        "description": "Queues the previewed PRs for the poll to close in batches of ten. The confirmation is refused with 409 when the eligible list changed since the preview; nothing is closed in that case. The run is recorded as the operator's action and does not count against the hourly limit. Requires owner role.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string"
+                  },
+                  "fingerprint": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "repo",
+                  "fingerprint"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Queued"
+          },
+          "403": {
+            "description": "Requires owner role"
+          },
+          "409": {
+            "description": "The list changed since the preview"
+          }
+        }
+      }
+    },
     "/api/config/governor/repos": {
       "put": {
         "tags": [
