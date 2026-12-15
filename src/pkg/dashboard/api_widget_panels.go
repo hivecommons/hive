@@ -567,6 +567,12 @@ type widgetActivityDetailItem struct {
 	NeedsHuman       bool   `json:"needsHuman"`
 	OnHold           bool   `json:"onHold"`
 	NeedsHumanReason string `json:"needsHumanReason,omitempty"`
+	// CI is the row's head state the decision letters depend on:
+	// "green", "red", "inconclusive", "running", or "" when unknown. On a
+	// red or inconclusive head the widget hides the approve and merge
+	// letters and names the delegate letter "Ask author to fix CI", the
+	// same matrix as the Activity Monitor (human_gate.ci).
+	CI string `json:"ci,omitempty"`
 	// Decisions are the row's human-decision verbs as the Activity Monitor
 	// offers them, in the server's order: the parked row's own options
 	// (Let hive decide, Approve, Accept triage) followed by the hold control
@@ -939,6 +945,7 @@ func widgetActivityDetailRows(tr *StageTrackerResponse, now time.Time) []widgetA
 			LaneName:   widgetActivityDetailLaneName(column),
 			NeedsHuman: needsHuman,
 			OnHold:     it.OnHold,
+			CI:         stageTrackerHumanGateCIState(*lead),
 			Decisions:  widgetActivityDetailDecisions(it.OnHold, merged, decision),
 		}
 		if lead != it {

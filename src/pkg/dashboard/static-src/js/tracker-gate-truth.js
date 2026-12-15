@@ -57,6 +57,78 @@
       const g = item && item.human_gate;
       return g && typeof g === 'object' && Array.isArray(g.reasons) ? g : null;
     }
+    /* ---- The CI gate on a decision ---------------------------------------
+       A row reading "CI 73/77 · 4 failing" still offered "Approve as-is"
+       and a vague "Let hive decide" — two answers that contradict the row
+       and each other. The head's CI state now decides which answers a
+       person is offered:
+         green         approve and merge are offered; delegate is the merge
+                       decision it always was
+         red           no approve, no merge; delegate reads "Ask author to
+                       fix CI" (one instruction, nothing else)
+         inconclusive  the checks reported no verdict: the same nudge
+         running       in flight: the mid-flight rule already disables the
+                       decision verbs; nothing extra here
+         ''            no evidence: nothing is hidden
+       The server states the state per row as `human_gate.ci`; the client
+       derives it from the CI track when an older payload omits it. */
+    const STAGE_TRACKER_CI_NUDGE_LABEL = 'Ask author to fix CI';
+    const STAGE_TRACKER_CI_NUDGE_POSTS = 'Posts one instruction to the author: make the failing checks pass. Nothing is approved, merged, or re-authored.';
+    const STAGE_TRACKER_CI_BLOCKED_VERBS = ['decide:approve', 'decide:merge-now', 'decide:queue-merge'];
+    // Pure: the CI state of the item whose decision is asked — its own PR,
+    // or the one parked nested PR an issue row decides.
+    function stageTrackerCICIActivityOf(item) {
+      if (!item) return null;
+      if ((item.via_pr ? 'pr' : item.kind) === 'pr') return item.ci_activity || null;
+      const target = typeof stageTrackerDecisionTarget === 'function' ? stageTrackerDecisionTarget(item) : null;
+      return target && target.ci_activity ? target.ci_activity : null;
+    }
+    // Pure: "green" | "red" | "inconclusive" | "running" | ''. The server's
+    // human_gate.ci wins when it is there; else the CI track's own state.
+    function stageTrackerCIGateState(item) {
+      const g = typeof stageTrackerServerGate === 'function' ? stageTrackerServerGate(item) : null;
+      if (g && typeof g.ci === 'string' && g.ci) return g.ci;
+      const ci = stageTrackerCICIActivityOf(item);
+      if (!ci) return '';
+      if (ci.head && item.head && String(ci.head) !== String(item.head)) return '';
+      switch (ci.state) {
+        case 'passing': return 'green';
+        case 'failing': return 'red';
+        case 'missing': case 'unknown': return 'inconclusive';
+        case 'running': case 'queued': return 'running';
+      }
+      return '';
+    }
+    // Pure: whether the head's CI forbids an approval or a merge.
+    function stageTrackerCIBlocksHead(item) {
+      const s = stageTrackerCIGateState(item);
+      return s === 'red' || s === 'inconclusive';
+    }
+    // Pure: why approve and merge are not offered, in the option's hover.
+    function stageTrackerCIBlockReason(item) {
+      return (stageTrackerCIGateState(item) === 'red'
+        ? 'CI is red on this head, so nothing is approved or merged. '
+        : 'CI has not reported a verdict on this head, so nothing is approved or merged. ') + STAGE_TRACKER_CI_NUDGE_POSTS;
+    }
+    // Pure: the options a CI-blocked head must not offer.
+    function stageTrackerCIVerbBlocked(id, item) {
+      return STAGE_TRACKER_CI_BLOCKED_VERBS.indexOf(id) >= 0 && stageTrackerCIBlocksHead(item);
+    }
+    // Pure: whether a server or client action id may stand on this row.
+    function stageTrackerCIAllowsAction(action, item) {
+      return !stageTrackerCIVerbBlocked(String(action || ''), item);
+    }
+    // Pure: a decline/merge option list narrowed by the head's CI state, the
+    // same rule the server applies to decision_needed.options: the approval
+    // and the merges go, and delegate reads as the author nudge.
+    function stageTrackerCIGateOptions(options, item) {
+      const blocked = stageTrackerCIBlocksHead(item);
+      const reason = blocked ? stageTrackerCIBlockReason(item) : '';
+      return (options || []).filter(o => !(blocked && o && STAGE_TRACKER_CI_BLOCKED_VERBS.indexOf(o.id) >= 0)).map(o => {
+        if (!blocked || !o || o.id !== 'decide:delegate') return o;
+        return Object.assign({}, o, { label: STAGE_TRACKER_CI_NUDGE_LABEL, consequence: reason });
+      });
+    }
     // Pure: whether the hive parks the row on a person. A PR (or an issue
     // drawn through its one covering PR) by its own stage and pills; a
     // plain issue when a decision can be recorded on it.

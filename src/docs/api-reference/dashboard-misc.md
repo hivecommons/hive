@@ -21,12 +21,18 @@ that runs only on push): the merge gate does not block on them, so they count in
 `checks_passed`, never in `checks_pending`, and are never called stuck.
 
 Every open issue and PR row (and each `linked_prs[]` entry that mirrors a listed
-PR) also carries `human_gate`: `{reasons, actions, answered?, answered_by?, answered_via?, waiting_on?}`.
+PR) also carries `human_gate`: `{reasons, actions, ci?, answered?, answered_by?, answered_via?, waiting_on?}`.
 `reasons` are the things a person is owed right now (`review`, `decision`,
 `sentinel`, `hold`; empty when nothing is); `actions` are the gate verbs that
 would act on the row (`decide:approve`, `gate:request-changes`, `decide:delegate`,
 `gate:decide`, `gate:confirm-sentinel`, `release`) — a verb absent from the list
-has nothing to act on and is never drawn. `answered` is true when the reviewer
+has nothing to act on and is never drawn. `ci` is the head's check state the
+verbs depend on — `green`, `red`, `inconclusive` (the checks reported no
+verdict), `running`, or omitted when there is no evidence. A `red` or
+`inconclusive` head offers no `decide:approve` and no merge (the row's
+`decision_needed.options` drop them, and `decide:delegate` is relabeled
+`Ask author to fix CI`: it posts one instruction to make the checks pass and
+nothing else). `answered` is true when the reviewer
 asked for a person's sign-off on this head and the hive no longer parks the PR
 on it, with `answered_by` the person who answered when one is known and
 `answered_via` how: `review` (a GitHub Approve review on the head), `dashboard`

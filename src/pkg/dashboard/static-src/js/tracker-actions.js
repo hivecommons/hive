@@ -47,6 +47,14 @@
       // The human-gate pill's reason-bound verbs (hivecommons/hive#17470).
       'gate:decide': 'Decide', 'gate:request-changes': 'Request changes', 'gate:confirm-sentinel': 'Confirm safe',
     };
+    // Pure: what a verb is called on this row. On a head whose CI is red or
+    // inconclusive "Let hive decide" is not a merge decision: it posts one
+    // instruction to make CI green, and it reads "Ask author to fix CI"
+    // everywhere the row names it. '' for every other verb and row.
+    function stageTrackerCIVerbLabel(id, item) {
+      if (id !== 'decide:delegate' || typeof stageTrackerCIBlocksHead !== 'function' || !stageTrackerCIBlocksHead(item)) return '';
+      return typeof STAGE_TRACKER_CI_NUDGE_LABEL === 'string' ? STAGE_TRACKER_CI_NUDGE_LABEL : 'Ask author to fix CI';
+    }
     // Actions that end with a commit on the base branch — the lead
     // "Approve and let hive merge" (the hive's sweep merges on its next
     // tick once CI is green) and the secondary "Merge now as maintainer":
@@ -286,14 +294,17 @@
       // no decision closes — hivecommons/docs#612); its reason wins.
       const served = stageTrackerServerDelegate(item);
       const delegateOff = !!served && served.enabled === false;
-      out.push({ id: 'decide:delegate', label: 'Let hive decide', hint: 'delegate', enabled: enabled && !delegateOff, why: delegateOff ? (served.reason_if_disabled || 'The hive cannot decide this one') : why });
+      out.push({ id: 'decide:delegate', label: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', item) : '') || 'Let hive decide', hint: 'delegate', enabled: enabled && !delegateOff, why: delegateOff ? (served.reason_if_disabled || 'The hive cannot decide this one') : why });
       if (item.kind === 'pr') {
         out.push({ id: 'decide:approve', label: 'Approve (/lgtm + /approve)', enabled, why });
         out.push({ id: 'decide:close-superseded', label: 'Close as superseded by…', enabled, why, danger: true });
         out.push({ id: 'decide:close-wontfix', label: "Won't fix…", enabled, why, danger: true });
         out.push({ id: 'decide:direction', label: 'Give direction…', enabled, why });
+        // A red or inconclusive head drops the approval and the merges, and
+        // says so on the remaining delegate verb.
+        const gated = typeof stageTrackerCIGateOptions === 'function' ? stageTrackerCIGateOptions(out, item) : out;
         // A head whose CI or review is still running is not decided on yet.
-        return typeof stageTrackerMidFlightApply === 'function' ? stageTrackerMidFlightApply(out, item) : out;
+        return typeof stageTrackerMidFlightApply === 'function' ? stageTrackerMidFlightApply(gated, item) : gated;
       }
       out.push({ id: 'decide:approve', label: 'Approve direction', enabled, why });
       out.push({ id: 'decide:direction', label: 'Send back to the hive…', enabled, why });
@@ -1142,12 +1153,24 @@
       // An issue row's popover may name its nested PR's takeover options.
       const tkTarget = typeof stageTrackerTakeoverTarget === 'function' ? stageTrackerTakeoverTarget(item) : null;
       if (tkTarget && tkTarget !== item) for (const a of stageTrackerTakeoverActions(tkTarget, ctx || { user: false, canHold: false, canHuman: false })) if (!flat[a.id]) flat[a.id] = a;
-      const out = server.map(o => {
-        const c = flat[o.action];
-        const enabled = !!o.enabled && !!(c && c.enabled);
-        const why = enabled ? '' : (o.reason_if_disabled || (c ? c.why : 'Not available on this row') || '');
-        return { id: o.action, label: o.label || STAGE_TRACKER_ACTION_LABELS[o.action] || o.action, enabled, why, consequence: o.consequence || '', danger: !!(c && c.danger) || /^decide:close-/.test(o.action), url: o.url || (c && c.url) || '' };
-      });
+      // The head's CI state narrows the server's list the same way it
+      // narrows the row's own: no approval, no merge, and the delegate
+      // verb reads as the author nudge.
+      const blockedCi = typeof stageTrackerCIBlocksHead === 'function' && stageTrackerCIBlocksHead(item);
+      const allowed = o => {
+        if (!blockedCi) return true;
+        if (typeof stageTrackerCIAllowsAction === 'function') return stageTrackerCIAllowsAction(o.action, item);
+        return typeof STAGE_TRACKER_CI_BLOCKED_VERBS === 'undefined' || STAGE_TRACKER_CI_BLOCKED_VERBS.indexOf(o.action) < 0;
+      };
+      const out = server
+        .filter(allowed)
+        .map(o => {
+          const c = flat[o.action];
+          const enabled = !!o.enabled && !!(c && c.enabled);
+          const why = enabled ? '' : (o.reason_if_disabled || (c ? c.why : 'Not available on this row') || '');
+          const nudge = typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel(o.action, item) : '';
+          return { id: o.action, label: nudge || o.label || STAGE_TRACKER_ACTION_LABELS[o.action] || o.action, enabled, why, consequence: o.consequence || '', danger: !!(c && c.danger) || /^decide:close-/.test(o.action), url: o.url || (c && c.url) || '' };
+        });
       // "Let hive decide" leads — except where the server's first option
       // is the merge the pill asks for (090: hivecommons/hive#15078).
       const lead = out.findIndex(o => o.id === 'decide:delegate');
@@ -1633,7 +1656,10 @@
     // Run one action over the items in order, one request each (a hive-wide
     // one once), reporting progress and the per-row outcome.
     async function stageTrackerRunActions(items, id, payload, rows) {
-      const label = stageTrackerActionLabel(id);
+      // A CI-blocked delegate is the author nudge, and every toast and
+      // summary line reads that name.
+      const nudge = items && items.length && typeof stageTrackerCIBlocksHead === 'function' && items.every(stageTrackerCIBlocksHead) ? ((typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel(id, items[0]) : '')) : '';
+      const label = nudge || stageTrackerActionLabel(id);
       const prog = stageTrackerProgressToast(label, items.length);
       const results = [];
       const once = {};
@@ -1827,6 +1853,18 @@
     function stageTrackerDelegateConfirm(items) {
       const refs = (items || []).map(stageTrackerRefOf).join(', ');
       const sentinel = stageTrackerSentinelPreface(items);
+      // A head whose CI is red or inconclusive is not decided: the one
+      // action is the nudge to its author, and the dialog says that, not
+      // "Let hive decide".
+      const list = (items || []).filter(Boolean);
+      if (list.length && typeof stageTrackerCIBlocksHead === 'function' && list.every(stageTrackerCIBlocksHead)) {
+        return {
+          title: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', list[0]) : '') || 'Ask author to fix CI',
+          message: (sentinel ? sentinel + '\n\n' : '') + 'Ask the author of ' + refs + ' to make CI green? The hive posts one instruction on the PR — make the failing checks pass — and nothing else: nothing is approved, merged, or re-authored. Merge stays with you once the checks pass.',
+          confirmLabel: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', list[0]) : '') || 'Ask author to fix CI',
+          danger: !!sentinel,
+        };
+      }
       return { title: 'Let hive decide', message: (sentinel ? sentinel + '\n\n' : '') + 'Let the hive decide ' + refs + ' as the owner\'s delegate, under the owner-delegate policy? ' + STAGE_TRACKER_DELEGATE_EXPLANATION, confirmLabel: 'Let hive decide', danger: !!sentinel };
     }
     // The "Let hive decide" preview (hivecommons/hive#15126), redesigned on
@@ -1871,8 +1909,9 @@
     // The finding is the row's sentinel preface, or, when the row predates
     // the alert, the plan's own sentinel_finding: the chip and the danger
     // primary follow the server's sentinel label either way.
-    function stageTrackerDelegatePlanView(plans, sentinel) {
+    function stageTrackerDelegatePlanView(plans, sentinel, copy) {
       plans = plans || [];
+      copy = copy || {};
       const finding = sentinel || plans.filter(pl => pl && pl.sentinel_alert).map(pl => '⚠ ' + (pl.ref || ('#' + pl.number)) + ' — ' + String(pl.sentinel_finding || STAGE_TRACKER_SENTINEL_TIP)).join('\n');
       // One item: "repo#N · title"; a batch names each item on its own
       // block instead, so no reference is printed twice.
@@ -1899,7 +1938,10 @@
         : ((pl.ladder && pl.ladder.ruled_out) || [])));
       const mergeable = stageTrackerDelegatePlanMergeable(plans);
       return {
-        title: STAGE_TRACKER_PLAN_TITLE,
+        title: copy.title || STAGE_TRACKER_PLAN_TITLE,
+        primary: copy.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE,
+        // The nudge is never a merge: no merge button rides beside it.
+        nudge: !!copy.nudge,
         subject,
         finding,
         decisions,
@@ -1907,7 +1949,7 @@
         rails: STAGE_TRACKER_PLAN_RAILS,
         mergeable,
         mergeWhy: mergeable ? '' : (stageTrackerDelegatePlanMergeReason(plans) || STAGE_TRACKER_PLAN_MERGE_WHY),
-        showMerge: stageTrackerDelegatePlanOffersMerge(plans),
+        showMerge: !copy.nudge && stageTrackerDelegatePlanOffersMerge(plans),
         mergeAction: stageTrackerDelegatePlanMergeAction(plans),
         mergeLabel: stageTrackerDelegatePlanMergeLabel(plans),
         danger: !!finding,
@@ -1955,7 +1997,7 @@
         + '<div class="hive-dialog-buttons">'
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>'
         + (view.showMerge ? '<button type="button" class="hv-btn btn-secondary hive-dialog-btn ham-plan-merge"' + (view.mergeable ? '' : ' aria-disabled="true" disabled title="' + esc(view.mergeWhy) + '"') + '>' + esc(view.mergeLabel || STAGE_TRACKER_PLAN_BUTTON_MERGE) + '</button>' : '')
-        + '<button type="button" class="hv-btn ' + (view.danger ? 'btn-danger' : 'btn-primary') + ' hive-dialog-btn primary" data-initial-focus>' + esc(STAGE_TRACKER_PLAN_BUTTON_DELEGATE) + '</button>'
+        + '<button type="button" class="hv-btn ' + (view.danger ? 'btn-danger' : 'btn-primary') + ' hive-dialog-btn primary" data-initial-focus>' + esc(view.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE) + '</button>'
         + '</div>';
     }
     // Pure: the preview's visible words — everything outside Details and
@@ -2098,10 +2140,11 @@
     const STAGE_TRACKER_PLAN_RETRY = 'Retry';
     const STAGE_TRACKER_PLAN_BUTTONS_OPEN = '<div class="hive-dialog-buttons">';
     // Pure: the title + subject + "Asking the hive…" skeleton body.
-    function stageTrackerDelegatePlanSkeletonContent(subject, sentinel, caption) {
+    function stageTrackerDelegatePlanSkeletonContent(subject, sentinel, caption, copy) {
+      copy = copy || {};
       const esc = hiveDialogEscape;
       const lines = Array.from({ length: STAGE_TRACKER_PLAN_SKELETON_LINES }, () => '<span class="ham-plan-skeleton-line" aria-hidden="true"></span>').join('');
-      return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(STAGE_TRACKER_PLAN_TITLE) + '</div>'
+      return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(copy.title || STAGE_TRACKER_PLAN_TITLE) + '</div>'
         + '<div class="ham-plan-subject">' + esc(subject) + (sentinel ? ' ' + stageTrackerSentinelAlertChipHtml(sentinel) : '') + '</div>'
         + '<div class="hive-dialog-body ham-plan-body ham-plan-skeleton" role="status" aria-live="polite">'
         + '<div class="ham-plan-eyebrow">' + esc(STAGE_TRACKER_PLAN_EYEBROW) + '</div>'
@@ -2115,13 +2158,14 @@
     // dialog's .modal-scroll body, so hiveWireDialog turns the preview into
     // the dashboard's full-screen sheet: ✕, the body the only scroller, the
     // buttons pinned to the bottom. Desktop keeps the centred dialog.
-    function stageTrackerDelegatePlanSkeletonHtml(subject, sentinel, caption, sheet) {
+    function stageTrackerDelegatePlanSkeletonHtml(subject, sentinel, caption, sheet, copy) {
       const esc = hiveDialogEscape;
-      return '<div class="ham-plan-content' + (sheet ? ' modal-scroll' : '') + '">' + stageTrackerDelegatePlanSkeletonContent(subject, sentinel, caption) + '</div>'
+      copy = copy || {};
+      return '<div class="ham-plan-content' + (sheet ? ' modal-scroll' : '') + '">' + stageTrackerDelegatePlanSkeletonContent(subject, sentinel, caption, copy) + '</div>'
         + STAGE_TRACKER_PLAN_BUTTONS_OPEN
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn cancel" data-initial-focus>Cancel</button>'
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn ham-plan-merge" hidden>' + esc(STAGE_TRACKER_PLAN_BUTTON_MERGE) + '</button>'
-        + '<button type="button" class="hv-btn ' + (sentinel ? 'btn-danger' : 'btn-primary') + ' hive-dialog-btn primary" disabled aria-disabled="true">' + esc(STAGE_TRACKER_PLAN_BUTTON_DELEGATE) + '</button>'
+        + '<button type="button" class="hv-btn ' + (sentinel ? 'btn-danger' : 'btn-primary') + ' hive-dialog-btn primary" disabled aria-disabled="true">' + esc(copy.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE) + '</button>'
         + '</div>';
     }
     // Pure: the inline error that replaces the skeleton, with Retry. The
@@ -2165,7 +2209,8 @@
     function stageTrackerDelegatePlanRetryable(failed) {
       return (failed || []).some(pl => !pl || (pl.retryable !== false && pl.reason !== 'not-open' && pl.reason !== 'config'));
     }
-    function stageTrackerDelegatePlanErrorContent(subject, failed, host) {
+    function stageTrackerDelegatePlanErrorContent(subject, failed, host, copy) {
+      copy = copy || {};
       const esc = hiveDialogEscape;
       failed = (failed || []).map(pl => pl || { error: 'no plan' });
       const hive = stageTrackerDelegatePlanHiveLabel(failed, host);
@@ -2174,7 +2219,7 @@
         return '<p class="ham-plan-error" role="alert">' + esc(lines[0]) + '</p>' + (lines[1] ? '<p class="ham-plan-error-why">' + esc(lines[1]) + '</p>' : '');
       }).join('');
       const retry = stageTrackerDelegatePlanRetryable(failed);
-      return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(STAGE_TRACKER_PLAN_TITLE) + '</div>'
+      return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(copy.title || STAGE_TRACKER_PLAN_TITLE) + '</div>'
         + '<div class="ham-plan-subject">' + esc(subject) + '</div>'
         + '<div class="hive-dialog-body ham-plan-body">'
         + blocks
@@ -2193,18 +2238,18 @@
     // plan to act on. Never throws: a failed or missing plan, or a reply
     // the preview cannot draw, reads as the inline error with Retry, never
     // a blank panel or a spinner that never ends.
-    function stageTrackerDelegatePlanResult(subject, sentinel, plans) {
+    function stageTrackerDelegatePlanResult(subject, sentinel, plans, copy) {
       const list = Array.isArray(plans) ? plans : [];
       const failed = list.filter(pl => !pl || pl.error);
-      if (failed.length || !list.length) return { html: stageTrackerDelegatePlanErrorContent(subject, failed.length ? failed : [{ ref: subject, error: 'no plan' }]) };
+      if (failed.length || !list.length) return { html: stageTrackerDelegatePlanErrorContent(subject, failed.length ? failed : [{ ref: subject, error: 'no plan' }], '', copy) };
       try {
-        const view = stageTrackerDelegatePlanView(list, sentinel);
+        const view = stageTrackerDelegatePlanView(list, sentinel, copy);
         const html = stageTrackerDelegatePlanHtml(view);
         const cut = html.indexOf(STAGE_TRACKER_PLAN_BUTTONS_OPEN);
         const would = list.map(pl => pl.would || '?').filter((v, i, a) => a.indexOf(v) === i).join('/');
         return { html: cut >= 0 ? html.slice(0, cut) : html, view, would };
       } catch (e) {
-        return { html: stageTrackerDelegatePlanErrorContent(subject, [{ ref: subject, error: 'the preview could not be drawn (' + String(e && e.message || e) + ')' }]) };
+        return { html: stageTrackerDelegatePlanErrorContent(subject, [{ ref: subject, error: 'the preview could not be drawn (' + String(e && e.message || e) + ')' }], '', copy) };
       }
     }
     // The preview: resolves { chosen } for Let hive do that, { chosen,
@@ -2218,7 +2263,7 @@
         overlay.className = 'hive-dialog-overlay';
         hiveRememberModalOpen(overlay);
         const sheet = typeof stageTrackerIsPhoneSheet === 'function' && stageTrackerIsPhoneSheet();
-        overlay.innerHTML = '<div class="hive-dialog ham-plan-dialog" role="dialog" aria-modal="true" aria-labelledby="hive-dialog-title" aria-busy="true">' + stageTrackerDelegatePlanSkeletonHtml(opts.subject || '', sentinel, opts.caption, sheet) + '</div>';
+        overlay.innerHTML = '<div class="hive-dialog ham-plan-dialog" role="dialog" aria-modal="true" aria-labelledby="hive-dialog-title" aria-busy="true">' + stageTrackerDelegatePlanSkeletonHtml(opts.subject || '', sentinel, opts.caption, sheet, opts.copy) + '</div>';
         document.body.appendChild(overlay);
         const dlg = overlay.querySelector('.ham-plan-dialog');
         const content = overlay.querySelector('.ham-plan-content');
@@ -2230,7 +2275,7 @@
           const at = document.activeElement;
           if (at && at.classList && at.classList.contains('ham-plan-retry')) { run(); return; }
           if (at && at.classList && at.classList.contains('cancel')) { done(null); return; }
-          if (view) done({ chosen: STAGE_TRACKER_PLAN_BUTTON_DELEGATE + ' · previewed ' + would });
+          if (view) done({ chosen: (view.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE) + ' · previewed ' + would });
         });
         if (merge) merge.addEventListener('click', () => { if (view && view.mergeable) close({ chosen: view.mergeLabel + ' · previewed ' + would, merge: view.mergeAction }); });
         content.addEventListener('click', e => { if (e.target.closest && e.target.closest('.ham-plan-retry')) { e.preventDefault(); run(); } });
@@ -2238,14 +2283,14 @@
           if (loading || view) return;
           loading = true;
           dlg.setAttribute('aria-busy', 'true');
-          content.innerHTML = stageTrackerDelegatePlanSkeletonContent(opts.subject || '', sentinel, opts.caption);
+          content.innerHTML = stageTrackerDelegatePlanSkeletonContent(opts.subject || '', sentinel, opts.caption, opts.copy);
           let plans;
           try { plans = await load(); } catch (e) { plans = [{ ref: opts.subject || '', error: String(e && e.message || e) }]; }
           loading = false;
           try { if (typeof opts.onSettled === 'function') opts.onSettled(); } catch (e) { /* the row caption only; the preview still fills */ }
           if (!overlay.parentNode) return;
           dlg.removeAttribute('aria-busy');
-          const result = stageTrackerDelegatePlanResult(opts.subject || '', sentinel, plans);
+          const result = stageTrackerDelegatePlanResult(opts.subject || '', sentinel, plans, opts.copy);
           content.innerHTML = result.html;
           if (!result.view) {
             // Retry takes focus when it is offered; else Cancel, the one
@@ -2292,7 +2337,12 @@
       const pend = stageTrackerSetPending([].concat(...items.map(it => stageTrackerPendingKeys(it, rows))).filter((k, i, a) => a.indexOf(k) === i), caption, undefined, 'decide:delegate');
       let picked;
       try {
-        picked = await stageTrackerDelegatePlanDialog(() => Promise.all(items.map(stageTrackerFetchDelegatePlan)), stageTrackerSentinelPreface(items), { subject: stageTrackerDelegatePlanSubject(items), caption, onSettled: () => stageTrackerClearPending(pend) });
+        // A batch where every head's CI is red or inconclusive is the nudge,
+        // not a merge decision: the dialog says so and offers no merge
+        //.
+        const nudge = items.length > 0 && typeof stageTrackerCIBlocksHead === 'function' && items.every(stageTrackerCIBlocksHead);
+        const nudgeLabel = nudge ? ((typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', items[0]) : '')) : '';
+        picked = await stageTrackerDelegatePlanDialog(() => Promise.all(items.map(stageTrackerFetchDelegatePlan)), stageTrackerSentinelPreface(items), { subject: stageTrackerDelegatePlanSubject(items), caption, copy: nudge ? { nudge: true, title: nudgeLabel, primary: nudgeLabel } : null, onSettled: () => stageTrackerClearPending(pend) });
       } finally {
         stageTrackerClearPending(pend);
         keys.forEach(k => _stageTrackerDelegatePreviewing.delete(k));
@@ -2829,7 +2879,7 @@
     // returning silently (hivecommons/hive#15436).
     function stageTrackerNothingToActOn(id, rows) {
       const refs = (rows || []).map(stageTrackerRefOf).filter(Boolean).join(', ');
-      if (typeof showToast === 'function') showToast(stageTrackerActionLabel(id) + ': nothing to act on' + (typeof stageTrackerGateStaleNote === 'function' ? stageTrackerGateStaleNote(rows) : (refs ? ' — ' + refs + ' is not waiting on that decision' : '')), 'warning'); if (typeof stageTrackerGateRefresh === 'function') stageTrackerGateRefresh();
+      if (typeof showToast === 'function') showToast(((typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel(id, (rows || [])[0]) : '') || stageTrackerActionLabel(id)) + ': nothing to act on' + (typeof stageTrackerGateStaleNote === 'function' ? stageTrackerGateStaleNote(rows) : (refs ? ' — ' + refs + ' is not waiting on that decision' : '')), 'warning'); if (typeof stageTrackerGateRefresh === 'function') stageTrackerGateRefresh();
     }
     // A copy must identify the selected item, not its parent issue or a
     // decision target. Keep the canonical URL (including its forge host).
@@ -2964,7 +3014,7 @@
           const ready = items.filter(t => !stageTrackerMidFlightOf(t));
           if (ready.length < items.length) {
             const held = items.filter(t => stageTrackerMidFlightOf(t));
-            showToast(stageTrackerActionLabel(id) + ': not yet — ' + held.map(t => stageTrackerRefOf(t) + ' ' + stageTrackerMidFlightWhy(t)).join('; '), 'info');
+            showToast(((typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel(id, held[0]) : '') || stageTrackerActionLabel(id)) + ': not yet — ' + held.map(t => stageTrackerRefOf(t) + ' ' + stageTrackerMidFlightWhy(t)).join('; '), 'info');
             if (!ready.length) return { toasts: [], pending: [] };
             items = ready;
           }
