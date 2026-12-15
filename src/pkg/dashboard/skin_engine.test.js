@@ -130,6 +130,19 @@ test('apply builds the skin link and falls back on error', () => {
   assert.equal(ctx.apply('bad ref'), false);
 });
 
+test('the loaded skin sheet drops the stale pre-paint sheet', () => {
+  const ctx = loadEngine();
+  let dropped = 0;
+  ctx.window.hiveSkinDropBootStyle = () => { dropped++; };
+  assert.equal(ctx.apply('hive/nord'), true);
+  const link = ctx.elements['hive-skin-css'];
+  // Until the new sheet parses, the cached sheet is the only paint; dropping
+  // it earlier would flash the default look.
+  assert.equal(dropped, 0, 'the pre-paint sheet survives until the new one loads');
+  link.onload();
+  assert.equal(dropped, 1, 'the applied sheet replaces the pre-paint sheet');
+});
+
 test('unapply drops the skin link but keeps the stored pick (S-10 dismiss)', () => {
   const ctx = loadEngine();
   const theme = { attrs: {}, disabled: false, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; } };
