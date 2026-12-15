@@ -94,17 +94,22 @@ type governorPRModelSplitRows struct {
 // Sources keeps the raw model/backend spellings and their counts so the
 // dashboard can show them in a tooltip.
 type governorPRModelBucket struct {
-	Model          string                       `json:"model"`
-	Backend        string                       `json:"backend"`
-	Backends       []string                     `json:"backends,omitempty"`
-	Sources        []governorPRModelSource      `json:"sources,omitempty"`
-	PRs            int                          `json:"prs"`
-	Merged         int                          `json:"merged"`
-	ClosedUnmerged int                          `json:"closed_unmerged"`
-	Open           int                          `json:"open"`
-	Rework         governorPRModelRework        `json:"rework"`
-	Effectiveness  governorPRModelEffectiveness `json:"effectiveness"`
-	Agents         []governorPRModelAgentBucket `json:"agents,omitempty"`
+	Model          string                  `json:"model"`
+	Backend        string                  `json:"backend"`
+	Backends       []string                `json:"backends,omitempty"`
+	Sources        []governorPRModelSource `json:"sources,omitempty"`
+	PRs            int                     `json:"prs"`
+	Merged         int                     `json:"merged"`
+	ClosedUnmerged int                     `json:"closed_unmerged"`
+	Open           int                     `json:"open"`
+	// OutsideQueuePRs / OutsideQueueShare track PRs opened by registered
+	// contributors outside the hive queue (#24055). Concrete models are 0
+	// by construction; only unattributed buckets can be non-zero.
+	OutsideQueuePRs   int                          `json:"outside_queue_prs"`
+	OutsideQueueShare float64                      `json:"outside_queue_share"`
+	Rework            governorPRModelRework        `json:"rework"`
+	Effectiveness     governorPRModelEffectiveness `json:"effectiveness"`
+	Agents            []governorPRModelAgentBucket `json:"agents,omitempty"`
 	// Quality is the first-push CI and maintainer-edit split (#22347).
 	Quality governorPRModelQuality `json:"quality"`
 	// Efforts splits the bucket by the trailer's effort= value ("unknown"
@@ -291,6 +296,8 @@ type governorPRModelEffectiveness struct {
 	Unattributed       bool    `json:"unattributed,omitempty"`
 	Score              float64 `json:"score"`
 	MergedPRs          int     `json:"merged_prs"`
+	OutsideQueuePRs    int     `json:"outside_queue_prs"`
+	OutsideQueueShare  float64 `json:"outside_queue_share"`
 	FirstPassMerged    int     `json:"first_pass_merged"`
 	FirstPassMergeRate float64 `json:"first_pass_merge_rate"`
 	RunCount           int     `json:"runs"`
@@ -499,7 +506,7 @@ func aggregateGovernorPRModels(prs []ghpkg.PullRequest, window string, now time.
 	buckets := map[string]*bucketState{}
 	resp := governorPRModelsResponse{Window: window, MinMergedPRs: effectiveModelsMinMergedPRs()}
 	for _, pr := range prs {
-		if !pr.HiveAttributed {
+		if !pr.HiveAttributed && !pr.OutsideQueue {
 			continue
 		}
 		if !cutoff.IsZero() && pr.CreatedAt.Before(cutoff) {
@@ -507,6 +514,13 @@ func aggregateGovernorPRModels(prs []ghpkg.PullRequest, window string, now time.
 		}
 		rawModel := ghpkg.NormalizeAttributionModel(pr.HiveModel)
 		model := modelfamily.Canonical(pr.HiveModel)
+		// An outside-the-queue PR has no run and never names a concrete model:
+		// keep it in an unattributed bucket (unresolved router alias or
+		// unknown), never in a concrete model's row (#24055).
+		if pr.OutsideQueue && !pr.HiveAttributed && !unattributedStatsModel(model) {
+			model = modelfamily.Unknown
+			rawModel = modelfamily.Unknown
+		}
 		backend := ghpkg.NormalizeAttributionValue(pr.HiveBackend)
 		agent := ghpkg.NormalizeAttributionValue(pr.HiveAgent)
 		if agent == "unknown" {
@@ -530,6 +544,9 @@ func aggregateGovernorPRModels(prs []ghpkg.PullRequest, window string, now time.
 		b.backends[backend] = true
 		outcome := governorPRModelOutcome(pr)
 		addOutcome(&b.PRs, &b.Merged, &b.ClosedUnmerged, &b.Open, outcome)
+		if pr.OutsideQueue && !pr.HiveAttributed {
+			b.OutsideQueuePRs++
+		}
 		srcKey := rawModel + "\x00" + backend
 		src := b.sources[srcKey]
 		if src == nil {
@@ -594,6 +611,9 @@ func aggregateGovernorPRModels(prs []ghpkg.PullRequest, window string, now time.
 
 	resp.Buckets = make([]governorPRModelBucket, 0, len(buckets))
 	for _, b := range buckets {
+		if b.PRs > 0 {
+			b.OutsideQueueShare = float64(b.OutsideQueuePRs) / float64(b.PRs)
+		}
 		b.Rework = b.rework.finish()
 		b.Quality = b.quality.finish()
 		b.Repos = governorPRModelRepoSlices(b.repos, b.repoNames)
@@ -734,6 +754,8 @@ func governorPRModelEffectivenessFor(row contributeEffectiveModelRow) governorPR
 		Unattributed:       row.Unattributed,
 		Score:              row.Score,
 		MergedPRs:          row.MergedPRs,
+		OutsideQueuePRs:    row.OutsideQueuePRs,
+		OutsideQueueShare:  row.OutsideQueueShare,
 		FirstPassMerged:    row.FirstPassMerged,
 		FirstPassMergeRate: row.FirstPassMergeRate,
 		RunCount:           row.RunCount,

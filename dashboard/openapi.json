@@ -24366,6 +24366,107 @@
         }
       }
     },
+    "/api/contribute/contributor-outcomes": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Per-contributor PR outcomes",
+        "description": "Per-contributor PR totals, merge/close outcomes, 14-day revert rate, and outside-the-queue share over the same PR history and window as Most effective models.",
+        "parameters": [
+          {
+            "name": "window",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "7d",
+                "30d",
+                "all"
+              ],
+              "default": "7d"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Per-contributor PR outcome rows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "window": {
+                      "type": "string"
+                    },
+                    "total_prs": {
+                      "type": "integer"
+                    },
+                    "outside_queue_prs": {
+                      "type": "integer"
+                    },
+                    "outside_queue_share": {
+                      "type": "number"
+                    },
+                    "contributors": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "contributor": {
+                            "type": "string"
+                          },
+                          "prs": {
+                            "type": "integer"
+                          },
+                          "merged": {
+                            "type": "integer"
+                          },
+                          "closed_unmerged": {
+                            "type": "integer"
+                          },
+                          "open": {
+                            "type": "integer"
+                          },
+                          "outside_queue_prs": {
+                            "type": "integer"
+                          },
+                          "outside_queue_share": {
+                            "type": "number"
+                          },
+                          "setups": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "revert_eligible_14d": {
+                            "type": "integer"
+                          },
+                          "reverted_14d": {
+                            "type": "integer"
+                          },
+                          "revert_rate_14d": {
+                            "type": "number"
+                          }
+                        }
+                      }
+                    },
+                    "coverage": {
+                      "type": "object"
+                    },
+                    "earliest_pr_created_at": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/contribute/effective-models": {
       "get": {
         "tags": [

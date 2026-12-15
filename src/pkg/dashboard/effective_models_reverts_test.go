@@ -145,10 +145,16 @@ func TestRevertedPRKeysSeesOutsideQueuePRs(t *testing.T) {
 		t.Fatalf("reverted keys = %+v, want org/repo#40 at the revert's merge", keys)
 	}
 
-	// Neither record is a model bucket, so the 14-day rate is untouched.
+	// Outside-queue PRs never produce a concrete/ranked model bucket: they
+	// land only in an unattributed bucket with their outside-queue share (#24055).
 	resp := aggregateGovernorPRModels([]ghpkg.PullRequest{outside, revert}, "all", now)
-	if len(resp.Buckets) != 0 {
-		t.Fatalf("outside-queue PRs produced model buckets: %+v", resp.Buckets)
+	for _, b := range resp.Buckets {
+		if !unattributedStatsModel(b.Model) {
+			t.Fatalf("outside-queue PRs produced concrete model bucket: %+v", b)
+		}
+		if b.OutsideQueuePRs != 2 || !revertApprox(b.OutsideQueueShare, 1.0) {
+			t.Fatalf("unattributed bucket outside-queue stats = %d / %v, want 2 / 1.0", b.OutsideQueuePRs, b.OutsideQueueShare)
+		}
 	}
 }
 

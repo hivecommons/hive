@@ -376,6 +376,7 @@ func toolDefs(writesEnabled bool, unavailableReason string) []map[string]any {
 		{ToolPRModelsRead, prModelsReadDescription},
 		{ToolContributorModelStatsRead, contributorModelStatsReadDescription},
 		{ToolEffectiveModelsRead, effectiveModelsReadDescription},
+		{ToolContributorOutcomesRead, contributorOutcomesReadDescription},
 		{ToolGitHubAPIUsage, gitHubAPIUsageDescription},
 		{ToolContributorsList, "Read the capped list of contributors known to this hive."},
 		{ToolKnowledgeRead, "Read knowledge-system health and statistics."},
@@ -421,7 +422,7 @@ func AllowedTool(name string) bool {
 	case ToolLaunchCostRead, ToolMergedPRsRead:
 		return true
 	case ToolHiveStatus, ToolFleetStatus, ToolVersionRead, ToolClaudeAuthStatus, ToolAgentsList, ToolRunsList, ToolLeasesList, ToolClaimsList,
-		ToolPlansList, ToolAuditLog, ToolItemHistoryRead, ToolSettingsRead, ToolAutonomyReadiness, ToolSpendRead, ToolPRModelsRead, ToolContributorModelStatsRead, ToolEffectiveModelsRead, ToolGitHubAPIUsage,
+		ToolPlansList, ToolAuditLog, ToolItemHistoryRead, ToolSettingsRead, ToolAutonomyReadiness, ToolSpendRead, ToolPRModelsRead, ToolContributorModelStatsRead, ToolEffectiveModelsRead, ToolContributorOutcomesRead, ToolGitHubAPIUsage,
 		ToolContributorsList, ToolKnowledgeRead, ToolHiveAdvisor, ToolAdvisorRecords, ToolAgentNudgeStatus,
 		ToolIssuesByBand, ToolPrsByBand, ToolReviewQueue, ToolContributorQueue, ToolStageTrackerRead, ToolDelegatedDecisionStatus, ToolGovernorSetup, ToolLogRead, ToolLogSources, ToolWritePreview, ToolWriteConfirm,
 		ToolSkinsList, ToolSkinsGet, ToolSkinsValidate,
@@ -506,6 +507,8 @@ func inputSchema(name string) map[string]any {
 		props = contributorModelStatsReadSchema()
 	case ToolEffectiveModelsRead:
 		props = effectiveModelsReadSchema()
+	case ToolContributorOutcomesRead:
+		props = contributorOutcomesReadSchema()
 	case ToolStageTrackerRead:
 		props = stageTrackerReadSchema()
 	case ToolDelegatedDecisionStatus:
@@ -906,7 +909,7 @@ func ReadPath(tool string, limit int) (string, bool) {
 		// With hours or since/until it goes through SpendReadPath, which
 		// checks the window; this is its all-time read.
 		return spendPath, true
-	case ToolPRModelsRead, ToolContributorModelStatsRead, ToolEffectiveModelsRead:
+	case ToolPRModelsRead, ToolContributorModelStatsRead, ToolEffectiveModelsRead, ToolContributorOutcomesRead:
 		// With arguments these go through ModelEffectivenessReadPath, which
 		// checks window, days and filter; this is their default window.
 		path, err := ModelEffectivenessReadPath(tool, nil)
