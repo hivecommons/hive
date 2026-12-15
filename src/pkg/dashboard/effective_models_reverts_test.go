@@ -125,6 +125,33 @@ func TestGovernorPRModelEffectivenessMirrorsRevertColumns(t *testing.T) {
 	}
 }
 
+// An outside-queue PR is not a model row, but its merge and its revert are
+// still in the list the revert check scans: a registered contributor's
+// trailer-less PR reverted within 14 days must be seen (#24053).
+func TestRevertedPRKeysSeesOutsideQueuePRs(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	merged := now.Add(-5 * 24 * time.Hour)
+	outside := ghpkg.PullRequest{
+		Repo: "org/repo", Number: 40, Title: "contributor work", Author: "repires",
+		OutsideQueue: true, State: "closed", CreatedAt: merged.Add(-time.Hour), MergedAt: merged,
+	}
+	revert := ghpkg.PullRequest{
+		Repo: "org/repo", Number: 41, Title: `Revert "contributor work"`, Author: "repires",
+		OutsideQueue: true, State: "closed", Reverts: "#40",
+		CreatedAt: merged.Add(time.Hour), MergedAt: merged.Add(24 * time.Hour),
+	}
+	keys := revertedPRKeys([]ghpkg.PullRequest{outside, revert}, effectiveModelsRevertWindow)
+	if got := keys["org/repo#40"]; !got.Equal(revert.MergedAt) {
+		t.Fatalf("reverted keys = %+v, want org/repo#40 at the revert's merge", keys)
+	}
+
+	// Neither record is a model bucket, so the 14-day rate is untouched.
+	resp := aggregateGovernorPRModels([]ghpkg.PullRequest{outside, revert}, "all", now)
+	if len(resp.Buckets) != 0 {
+		t.Fatalf("outside-queue PRs produced model buckets: %+v", resp.Buckets)
+	}
+}
+
 func revertApprox(a, b float64) bool {
 	d := a - b
 	return d < 1e-9 && d > -1e-9

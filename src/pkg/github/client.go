@@ -295,6 +295,11 @@ type Client struct {
 	// hive (runs a relay that targets it), so a PR under that login is an
 	// agent's, not a person's — see SetRelayKnownFunc.
 	relayKnown func(login string) bool
+	// registeredContributor reports that a login is a registered contributor
+	// of this hive (hub contributor profiles), so a trailer-less PR under it
+	// is kept in the attributed PR history as outside-queue work even though
+	// it carries no model (SetRegisteredContributorFunc, #24053).
+	registeredContributor func(login string) bool
 	// priorArtFiling* enforce the prior-art filing verdict on relayed issue
 	// creates (issue_request_prior_art.go, hivecommons/hive#13879).
 	priorArtFilingGate   func() config.PriorArtGateConfig
@@ -1086,6 +1091,50 @@ func (c *Client) SetRelayKnownFunc(fn func(login string) bool) {
 	c.relayKnown = fn
 }
 
+// SetRegisteredContributorFunc installs the hub's registered-contributor
+// predicate (login to bool), supplied from the hub's contributor profiles.
+// A trailer-less PR whose author it accepts is kept as outside-queue work in
+// the attributed PR history, so contributor PRs opened outside the queue
+// still reach the windows and revert check (hivecommons/hive#24053). Nil (the
+// zero value) recognizes nobody, which is the pre-existing behavior.
+func (c *Client) SetRegisteredContributorFunc(fn func(login string) bool) {
+	if c == nil {
+		return
+	}
+	c.registeredContributor = fn
+}
+
+// isRegisteredContributor reports whether login has a contributor profile on
+// this hive, per the injected predicate; false when none is installed.
+func (c *Client) isRegisteredContributor(login string) bool {
+	login = strings.TrimSpace(login)
+	if c == nil || c.registeredContributor == nil || login == "" {
+		return false
+	}
+	return c.registeredContributor(login)
+}
+
+// registeredContributorLookup is isRegisteredContributor memoized for one
+// enumeration pass: a scan sees hundreds of trailer-less PRs, and the hub's
+// predicate reads the contributor registry from disk. The cache also makes
+// the scan's answer consistent if the registry changes mid-pass.
+func (c *Client) registeredContributorLookup() func(login string) bool {
+	seen := map[string]bool{}
+	return func(login string) bool {
+		login = strings.TrimSpace(login)
+		if login == "" {
+			return false
+		}
+		key := strings.ToLower(login)
+		ok, known := seen[key]
+		if !known {
+			ok = c.isRegisteredContributor(login)
+			seen[key] = ok
+		}
+		return ok
+	}
+}
+
 // IsRelayContributorLogin reports whether login runs a registered relay on
 // this hive; false when no registry is installed.
 func (c *Client) IsRelayContributorLogin(login string) bool {
@@ -1400,10 +1449,16 @@ type PullRequest struct {
 	// review-thread reconciler keys on it alongside the author login
 	// (hivecommons/hive#7638). Derived from the list payload at enumeration
 	// time; the body itself is not kept, so the queue snapshot stays small.
-	HiveAttributed bool   `json:"hive_attributed,omitempty"`
-	HiveAgent      string `json:"hive_agent,omitempty"`
-	HiveBackend    string `json:"hive_backend,omitempty"`
-	HiveModel      string `json:"hive_model,omitempty"`
+	HiveAttributed bool `json:"hive_attributed,omitempty"`
+	// OutsideQueue marks a PR a registered contributor opened without a
+	// hive attribution trailer: it bypassed the queue, so it carries no
+	// model. It is never HiveAttributed, and it exists so the attributed PR
+	// history (and the rollups built on it) can see the merges and reverts
+	// of contributors working outside the queue (hivecommons/hive#24053).
+	OutsideQueue bool   `json:"outside_queue,omitempty"`
+	HiveAgent    string `json:"hive_agent,omitempty"`
+	HiveBackend  string `json:"hive_backend,omitempty"`
+	HiveModel    string `json:"hive_model,omitempty"`
 	// HiveEffort is the trailer's effort= value (reasoning effort requested
 	// at launch), "" when the trailer has none.
 	HiveEffort string `json:"hive_effort,omitempty"`
@@ -3201,7 +3256,7 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 	// new PR that needs handling is never starved by the backlog.
 	c.processClankerBacklog(ctx, repo, clankerBudget)
 
-	attributed = append(attributed, collectAttributedPRsFromList(repo, allPRs)...)
+	attributed = append(attributed, c.collectAttributedPRsFromList(repo, allPRs)...)
 	repoFull := fullRepoName(owner, repoName)
 	for i := range attributed {
 		if attributed[i].IssueQuality != "" {
@@ -3239,16 +3294,57 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 	return actionable, held, heldPRs, staleDrafts, attributed, totalPRs, breakdown, sidelined, nil
 }
 
-func collectAttributedPRsFromList(repo string, prs []*gh.PullRequest) []PullRequest {
+// collectAttributedPRsFromList keeps every trailer-attributed PR plus, when
+// the hub's registered-contributor predicate is installed, the trailer-less
+// PRs a registered contributor opened outside the queue. Those carry no
+// model: the trailer is what says which model wrote a PR, and an
+// outside-queue PR has none (hivecommons/hive#24053).
+func (c *Client) collectAttributedPRsFromList(repo string, prs []*gh.PullRequest) []PullRequest {
 	var out []PullRequest
+	registered := c.registeredContributorLookup()
 	for _, pr := range prs {
 		meta, ok := ParseAttributionTrailer(pr.GetBody())
 		if !ok {
+			if !registered(safeGetLogin(pr.GetUser())) {
+				continue
+			}
+			out = append(out, outsideQueuePRRecord(repo, pr))
 			continue
 		}
 		out = append(out, pullRequestAttributionRecord(repo, pr, meta))
 	}
 	return out
+}
+
+// collectAttributedPRsFromList is the trailer-only scan for callers with no
+// client (tests): no registered-contributor predicate is installed.
+func collectAttributedPRsFromList(repo string, prs []*gh.PullRequest) []PullRequest {
+	var c *Client
+	return c.collectAttributedPRsFromList(repo, prs)
+}
+
+// outsideQueuePRRecord is a registered contributor's trailer-less PR: the
+// author and outcome the history needs, never HiveAttributed and with no
+// model, because nothing on the PR says which model wrote it.
+func outsideQueuePRRecord(repo string, pr *gh.PullRequest) PullRequest {
+	return PullRequest{
+		Repo:         repo,
+		Number:       pr.GetNumber(),
+		Title:        pr.GetTitle(),
+		Author:       safeGetLogin(pr.GetUser()),
+		Labels:       extractPRLabels(pr.Labels),
+		Draft:        pr.GetDraft(),
+		CreatedAt:    pr.GetCreatedAt().Time,
+		UpdatedAt:    pr.GetUpdatedAt().Time,
+		ClosedAt:     pr.GetClosedAt().Time,
+		MergedAt:     pr.GetMergedAt().Time,
+		State:        pr.GetState(),
+		URL:          pr.GetHTMLURL(),
+		OutsideQueue: true,
+		// The body is in hand, so the supersede/revert links cost no call.
+		Supersedes: prSupersedesNumberOrZero(pr.GetBody()),
+		Reverts:    PRRevertsReference(pr.GetBody()),
+	}
 }
 
 func (c *Client) fetchAttributedClosedPRs(ctx context.Context, owner, repoName, repo string) ([]PullRequest, error) {
@@ -3266,6 +3362,7 @@ func (c *Client) fetchAttributedClosedPRs(ctx context.Context, owner, repoName, 
 		ListOptions: gh.ListOptions{PerPage: 100},
 	}
 	var out []PullRequest
+	registered := c.registeredContributorLookup()
 	for page := 0; page < attributedClosedPRMaxPages; page++ {
 		prs, resp, err := c.client.PullRequests.List(ctx, owner, repoName, opts)
 		if err != nil {
@@ -3284,6 +3381,8 @@ func (c *Client) fetchAttributedClosedPRs(ctx context.Context, owner, repoName, 
 			}
 			if meta, ok := ParseAttributionTrailer(pr.GetBody()); ok {
 				out = append(out, pullRequestAttributionRecord(repo, pr, meta))
+			} else if registered(safeGetLogin(pr.GetUser())) {
+				out = append(out, outsideQueuePRRecord(repo, pr))
 			}
 		}
 		if pastWindow {

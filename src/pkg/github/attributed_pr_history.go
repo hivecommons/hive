@@ -101,40 +101,45 @@ type AttributedPRCoverage struct {
 // attributedPRRecord is one stored PR: the attribution trailer's parsed
 // values and the outcome and rework fields the PRs-by-model cards read.
 type attributedPRRecord struct {
-	Repo                 string        `json:"repo"`
-	Number               int           `json:"number"`
-	Title                string        `json:"title,omitempty"`
-	URL                  string        `json:"url,omitempty"`
-	Labels               []string      `json:"labels,omitempty"`
-	Agent                string        `json:"agent,omitempty"`
-	Backend              string        `json:"backend,omitempty"`
-	Model                string        `json:"model,omitempty"`
-	Effort               string        `json:"effort,omitempty"`
-	Advisor              string        `json:"advisor,omitempty"`
-	AdvisorEff           string        `json:"advisor_effort,omitempty"`
-	PWPlanner            string        `json:"prewalk_planner,omitempty"`
-	PWPlanEff            string        `json:"prewalk_planner_effort,omitempty"`
-	PWExec               string        `json:"prewalk_executor,omitempty"`
-	PWExecEff            string        `json:"prewalk_executor_effort,omitempty"`
-	OrPlanner            string        `json:"orchestrator_planner,omitempty"`
-	OrPlanEff            string        `json:"orchestrator_planner_effort,omitempty"`
-	OrExec               string        `json:"orchestrator_executor,omitempty"`
-	OrExecEff            string        `json:"orchestrator_executor_effort,omitempty"`
-	HiveTool             string        `json:"hive_tool,omitempty"`
-	HiveToolVersion      string        `json:"hive_tool_version,omitempty"`
-	HiveVersion          string        `json:"hive_version,omitempty"`
-	IssueQuality         string        `json:"issue_quality,omitempty"`
-	ReviewModel          string        `json:"review_model,omitempty"`
-	ReviewHarnessName    string        `json:"review_harness_name,omitempty"`
-	ReviewHarnessVersion string        `json:"review_harness_version,omitempty"`
-	ReviewHiveVersion    string        `json:"review_hive_version,omitempty"`
-	State                string        `json:"state,omitempty"`
-	CreatedAt            time.Time     `json:"created_at,omitzero"`
-	ClosedAt             time.Time     `json:"closed_at,omitzero"`
-	MergedAt             time.Time     `json:"merged_at,omitzero"`
-	Supersedes           int           `json:"supersedes,omitempty"`
-	Reverts              string        `json:"reverts,omitempty"`
-	Rework               PRReworkStats `json:"rework,omitzero"`
+	Repo                 string    `json:"repo"`
+	Number               int       `json:"number"`
+	Title                string    `json:"title,omitempty"`
+	Author               string    `json:"author,omitempty"`
+	URL                  string    `json:"url,omitempty"`
+	Labels               []string  `json:"labels,omitempty"`
+	Agent                string    `json:"agent,omitempty"`
+	Backend              string    `json:"backend,omitempty"`
+	Model                string    `json:"model,omitempty"`
+	Effort               string    `json:"effort,omitempty"`
+	Advisor              string    `json:"advisor,omitempty"`
+	AdvisorEff           string    `json:"advisor_effort,omitempty"`
+	PWPlanner            string    `json:"prewalk_planner,omitempty"`
+	PWPlanEff            string    `json:"prewalk_planner_effort,omitempty"`
+	PWExec               string    `json:"prewalk_executor,omitempty"`
+	PWExecEff            string    `json:"prewalk_executor_effort,omitempty"`
+	OrPlanner            string    `json:"orchestrator_planner,omitempty"`
+	OrPlanEff            string    `json:"orchestrator_planner_effort,omitempty"`
+	OrExec               string    `json:"orchestrator_executor,omitempty"`
+	OrExecEff            string    `json:"orchestrator_executor_effort,omitempty"`
+	HiveTool             string    `json:"hive_tool,omitempty"`
+	HiveToolVersion      string    `json:"hive_tool_version,omitempty"`
+	HiveVersion          string    `json:"hive_version,omitempty"`
+	IssueQuality         string    `json:"issue_quality,omitempty"`
+	ReviewModel          string    `json:"review_model,omitempty"`
+	ReviewHarnessName    string    `json:"review_harness_name,omitempty"`
+	ReviewHarnessVersion string    `json:"review_harness_version,omitempty"`
+	ReviewHiveVersion    string    `json:"review_hive_version,omitempty"`
+	State                string    `json:"state,omitempty"`
+	CreatedAt            time.Time `json:"created_at,omitzero"`
+	ClosedAt             time.Time `json:"closed_at,omitzero"`
+	MergedAt             time.Time `json:"merged_at,omitzero"`
+	Supersedes           int       `json:"supersedes,omitempty"`
+	Reverts              string    `json:"reverts,omitempty"`
+	// OutsideQueue marks a PR a registered contributor opened without a
+	// hive attribution trailer: it bypassed the queue, so it carries no
+	// model (hivecommons/hive#24053).
+	OutsideQueue bool          `json:"outside_queue,omitempty"`
+	Rework       PRReworkStats `json:"rework,omitzero"`
 	// Additions, Deletions and ChangedFiles are the PR's size when a single-PR
 	// fetch reported it (SizeKnown); older records leave them unknown.
 	Additions    int  `json:"additions,omitempty"`
@@ -156,7 +161,10 @@ func (r *attributedPRRecord) closed() bool {
 }
 
 func (r *attributedPRRecord) reworkPending() bool {
-	return r.closed() && !r.ReworkKnown && r.ReworkTries < attributedPRBackfillReworkTries &&
+	// Outside-queue records are stored for their merge/revert facts, not for
+	// model rollups: they carry no model, so measuring their rework would
+	// spend GitHub calls on data no consumer reads (#24053).
+	return !r.OutsideQueue && r.closed() && !r.ReworkKnown && r.ReworkTries < attributedPRBackfillReworkTries &&
 		r.ReworkTransientTries < attributedPRBackfillReworkTransientTries
 }
 
@@ -165,13 +173,15 @@ func (r *attributedPRRecord) pullRequest() PullRequest {
 		Repo:                           r.Repo,
 		Number:                         r.Number,
 		Title:                          r.Title,
+		Author:                         r.Author,
 		URL:                            r.URL,
 		Labels:                         append([]string(nil), r.Labels...),
 		CreatedAt:                      r.CreatedAt,
 		ClosedAt:                       r.ClosedAt,
 		MergedAt:                       r.MergedAt,
 		State:                          r.State,
-		HiveAttributed:                 true,
+		HiveAttributed:                 !r.OutsideQueue,
+		OutsideQueue:                   r.OutsideQueue,
 		HiveAgent:                      r.Agent,
 		HiveBackend:                    r.Backend,
 		HiveModel:                      r.Model,
@@ -209,6 +219,7 @@ func attributedPRRecordFrom(pr PullRequest) *attributedPRRecord {
 		Repo:                 pr.Repo,
 		Number:               pr.Number,
 		Title:                pr.Title,
+		Author:               pr.Author,
 		URL:                  pr.URL,
 		Labels:               append([]string(nil), pr.Labels...),
 		Agent:                pr.HiveAgent,
@@ -239,6 +250,7 @@ func attributedPRRecordFrom(pr PullRequest) *attributedPRRecord {
 		MergedAt:             utcOrZero(pr.MergedAt),
 		Supersedes:           pr.Supersedes,
 		Reverts:              pr.Reverts,
+		OutsideQueue:         pr.OutsideQueue,
 		Rework:               pr.Rework,
 
 		Additions:    pr.DiffAdditions,
@@ -438,7 +450,7 @@ func (h *attributedPRHistory) upsert(prs []PullRequest, reworkCache map[string]P
 	h.ensureMapsLocked()
 	pruneFloor := h.pruneFloorLocked(now)
 	for _, pr := range prs {
-		if !pr.HiveAttributed || strings.TrimSpace(pr.Repo) == "" || pr.Number <= 0 {
+		if (!pr.HiveAttributed && !pr.OutsideQueue) || strings.TrimSpace(pr.Repo) == "" || pr.Number <= 0 {
 			continue
 		}
 		key := ReviewLinkKey(pr.Repo, pr.Number)
@@ -1055,6 +1067,7 @@ func (c *Client) backfillAttributedPRPages(ctx context.Context, h *attributedPRH
 		}
 		var recs []PullRequest
 		reached := false
+		registered := c.registeredContributorLookup()
 		for _, pr := range prs {
 			if pr == nil {
 				continue
@@ -1065,6 +1078,8 @@ func (c *Client) backfillAttributedPRPages(ctx context.Context, h *attributedPRH
 			}
 			if meta, ok := ParseAttributionTrailer(pr.GetBody()); ok {
 				recs = append(recs, pullRequestAttributionRecord(repo, pr, meta))
+			} else if registered(safeGetLogin(pr.GetUser())) {
+				recs = append(recs, outsideQueuePRRecord(repo, pr))
 			}
 		}
 		next := 0
@@ -1130,7 +1145,7 @@ func (c *Client) stampAttributedPRDiffSizes(prs []PullRequest) {
 		return
 	}
 	for i := range prs {
-		if prs[i].DiffSizeKnown || !prs[i].HiveAttributed {
+		if prs[i].DiffSizeKnown || (!prs[i].HiveAttributed && !prs[i].OutsideQueue) {
 			continue
 		}
 		if full, ok := c.cachedPRDetailAnyAllowUnknown(prs[i].Repo, prs[i].Number); ok {
