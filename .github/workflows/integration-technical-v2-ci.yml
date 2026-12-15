@@ -536,6 +536,11 @@ jobs:
       env:
         HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
       run: bash src/deploy/test_changelog_reminder.sh
+    - name: Crux port reminder never blocks a merge (#24037)
+      working-directory: .
+      env:
+        HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
+      run: bash src/deploy/test_crux_port_reminder.sh
     - name: Contributor identity relocation (#4408)
       working-directory: .
       run: bash src/deploy/test_contribute_move.sh
