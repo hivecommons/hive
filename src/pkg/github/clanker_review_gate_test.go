@@ -33,7 +33,7 @@ func TestClanker_EventPathIgnoresParkRepository(t *testing.T) {
 }
 
 func TestClanker_ReviewHoldWhileDecisionPending(t *testing.T) {
-	h, c, _ := clankerCloseScenario(t, clankerStrangerPR(13))
+	_, c, _ := clankerCloseScenario(t, clankerStrangerPR(13))
 	// An approval check that cannot complete leaves the PR held from review.
 	c.SetClankerApproval(func(string, string, int64, string) (ClankerApproval, error) {
 		return ClankerApproval{}, errors.New("registry unavailable")
