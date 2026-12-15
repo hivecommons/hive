@@ -217,6 +217,10 @@ func stageTrackerDecisionNeededWith(it StageTrackerItem, verdict *review.Aggrega
 		// person is not being asked to decide, the hive is saying what it
 		// cannot do (hivecommons/hive#15099).
 		return decisionForBlocker(it, held, bctx)
+	case it.Kind == "pr" && it.FiledForHelpIssue > 0 && (it.Stage == stagelabels.NeedsDecision.Number() || slices.Contains(it.Modifiers, modNeedsDecision)):
+		// Parked because its agent filed the issue it works on for outside
+		// help: only releasing that issue moves it (hivecommons/hive#24141).
+		return decisionForFiledForHelpPR(it, held)
 	case it.Kind == "pr" && (it.Stage == stagelabels.NeedsDecision.Number() || slices.Contains(it.Modifiers, modNeedsDecision)):
 		return decisionForPR(it, verdict, sentinelLabel, held)
 	case it.Kind == "pr" && it.Stage == stagelabels.ReadyForHumanMerge.Number() && it.SentinelAlert && !it.SentinelNotice:
@@ -229,6 +233,10 @@ func stageTrackerDecisionNeededWith(it StageTrackerItem, verdict *review.Aggrega
 		return decisionForHumanMerge(it, held)
 	case it.Kind == "pr" && it.Stage == 0 && it.New != nil && it.New.AutoMergeOff && it.New.NextMover == StageTrackerMoverMaintainer:
 		return decisionForAutoMergeOffNew(it, held)
+	case it.Kind == "issue" && stageTrackerFiledForHelpStuckReason(it) != "":
+		// Nobody in the hive may claim it while its marker refuses the
+		// filer (hivecommons/hive#24141).
+		return decisionForFiledForHelp(it, held)
 	case it.Kind == "issue" && stageTrackerHasLabel(it.Labels, ghpkg.VerifyCloseLabel):
 		// The scanner verified it complete; the hive only stopped short of
 		// closing it. The answer is Close, one click.
