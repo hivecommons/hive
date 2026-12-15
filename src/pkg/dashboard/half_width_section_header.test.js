@@ -19,16 +19,40 @@ const path = require('node:path');
 
 const CSS = path.join(__dirname, 'static-src/css/sections-collapse.css');
 const css = fs.readFileSync(CSS, 'utf8');
+// Comments are stripped before parsing: a comment between two rules otherwise
+// prefixes the following selector list and the rule stops matching by name.
+const parseable = css.replace(/\/\*[\s\S]*?\*\//g, '');
+
+// Rules are matched by their selector LIST, not by a prefix: a later rule such
+// as ".dash-card-summary .agents-collapsed-tiles::-webkit-scrollbar" starts with
+// the same text and used to shadow the real declaration when this helper took
+// the last indexOf() hit.
+function rules() {
+  const out = [];
+  const re = /([^{}]+)\{([^{}]*)\}/g;
+  let m;
+  while ((m = re.exec(parseable))) {
+    out.push({ list: m[1].split(',').map((x) => x.trim()).filter(Boolean), body: m[2] });
+  }
+  return out;
+}
+
+function querySelectors(selector) {
+  return selector
+    .split(',')
+    .map((x) => x.split('{')[0].trim())
+    .filter(Boolean);
+}
+
+function matchingRules(selector) {
+  const want = querySelectors(selector);
+  return rules().filter((r) => want.every((w) => r.list.includes(w)));
+}
 
 function block(selector) {
-  // Later rules override earlier ones; the tightened rules are appended after
-  // the original declarations, so inspect the last matching rule.
-  const i = css.lastIndexOf(selector);
-  assert.ok(i >= 0, 'selector not found: ' + selector);
-  const open = css.indexOf('{', i);
-  const close = css.indexOf('}', open);
-  assert.ok(open > i && close > open, 'malformed rule: ' + selector);
-  return css.slice(open + 1, close);
+  const hits = matchingRules(selector);
+  assert.ok(hits.length > 0, 'selector not found: ' + selector);
+  return hits[hits.length - 1].body;
 }
 
 function selectorList(selector) {
