@@ -592,3 +592,44 @@ func TestActivityDetailWidgetMergeToastAndCounter(t *testing.T) {
 		}
 	}
 }
+
+// TestActivityDetailWidgetBodyScrollbarIsTransparent pins the widget body's
+// scrollbar contract: a thin, transparent-at-rest scrollbar scoped to
+// [data-hive-widget-body], using the skin's own text/border colours at a low
+// alpha for the thumb, so Übersicht's Chromium never paints an opaque white
+// vertical bar over the row text. Standards properties cover Firefox and the
+// WebKit pseudo rules cover the widget host.
+func TestActivityDetailWidgetBodyScrollbarIsTransparent(t *testing.T) {
+	source := activityDetailWidgetSource(t)
+	for _, want := range []string{
+		"function hiveWidgetScrollbarCss",
+		"function hiveWidgetAlpha",
+		"[data-hive-widget-body]{scrollbar-width:thin;scrollbar-color:transparent transparent;}",
+		"[data-hive-widget-body]:hover{scrollbar-color:",
+		"[data-hive-widget-body]::-webkit-scrollbar{width:6px;height:6px;background:transparent;}",
+		"[data-hive-widget-body]::-webkit-scrollbar-track{background:transparent;border:0;}",
+		"[data-hive-widget-body]::-webkit-scrollbar-thumb{background:transparent;border-radius:999px;",
+		"[data-hive-widget-body]:hover::-webkit-scrollbar-thumb{background:",
+		"[data-hive-widget-body]::-webkit-scrollbar-thumb:hover{background:",
+		"[data-hive-widget-body]::-webkit-scrollbar-corner{background:transparent;}",
+		"hiveWidgetAlpha(C.text, 0.28)",
+		"hiveWidgetAlpha(C.text, 0.45)",
+		"hiveWidgetAlpha(C.border, 0.5)",
+		"dangerouslySetInnerHTML={{ __html: hiveWidgetScrollbarCss(C) }}",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail scrollbar styling is missing %q", want)
+		}
+	}
+	// The thumb rides the skin colour at a low alpha; it must never be a literal
+	// opaque white/black bar over the rows.
+	for _, bad := range []string{
+		"::-webkit-scrollbar-thumb{background:#fff",
+		"::-webkit-scrollbar-thumb{background:white",
+		"::-webkit-scrollbar{background:#fff",
+	} {
+		if strings.Contains(source, bad) {
+			t.Errorf("activity-detail scrollbar must not paint an opaque bar: found %q", bad)
+		}
+	}
+}

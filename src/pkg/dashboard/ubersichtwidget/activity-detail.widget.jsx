@@ -594,6 +594,47 @@ function showMergeToast(key, palette, index) {
   return toast;
 }
 
+// Turn a skin colour (hex or rgb/rgba) into an rgba() at the given alpha so
+// the scrollbar thumb can ride the skin's text colour without ever painting an
+// opaque (white) bar. An unparseable value is passed through unchanged.
+function hiveWidgetAlpha(color, alpha) {
+  const c = String(color || "").trim();
+  const hex = c.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (hex) {
+    let h = hex[1];
+    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+    return "rgba(" + r + "," + g + "," + b + "," + alpha + ")";
+  }
+  const rgb = c.match(/^rgba?\(([^)]+)\)$/i);
+  if (rgb) {
+    const parts = rgb[1].split(",").map((s) => s.trim());
+    if (parts.length >= 3) return "rgba(" + parts[0] + "," + parts[1] + "," + parts[2] + "," + alpha + ")";
+  }
+  return c;
+}
+
+// The widget body's scrollbar: thin, transparent at rest, and never an opaque
+// white bar over the row text. Standards properties for Firefox, WebKit pseudo
+// rules for Übersicht's Chromium. The thumb uses the skin's text colour at a
+// low alpha and warms on hover; the track stays transparent. Scoped to
+// [data-hive-widget-body] only, so no other scroll region is touched.
+function hiveWidgetScrollbarCss(C) {
+  const thumb = hiveWidgetAlpha(C.text, 0.28);
+  const thumbHover = hiveWidgetAlpha(C.text, 0.45);
+  const edge = hiveWidgetAlpha(C.border, 0.5);
+  return [
+    "[data-hive-widget-body]{scrollbar-width:thin;scrollbar-color:transparent transparent;}",
+    "[data-hive-widget-body]:hover{scrollbar-color:" + thumb + " transparent;}",
+    "[data-hive-widget-body]::-webkit-scrollbar{width:6px;height:6px;background:transparent;}",
+    "[data-hive-widget-body]::-webkit-scrollbar-track{background:transparent;border:0;}",
+    "[data-hive-widget-body]::-webkit-scrollbar-thumb{background:transparent;border-radius:999px;border:1px solid " + edge + ";}",
+    "[data-hive-widget-body]:hover::-webkit-scrollbar-thumb{background:" + thumb + ";}",
+    "[data-hive-widget-body]::-webkit-scrollbar-thumb:hover{background:" + thumbHover + ";}",
+    "[data-hive-widget-body]::-webkit-scrollbar-corner{background:transparent;}",
+  ].join("\n");
+}
+
 // Render one counter as per-digit wheels. A wheel is a fixed-height window
 // over a 0-9 strip translated to the current digit. The window and the strip
 // lines are exactly 1em tall and the wheel is a fixed 0.62em wide, so a roll
@@ -1131,6 +1172,7 @@ export const render = ({ output }) => {
 
   return (
     <div style={container} data-hive-widget>
+      <style dangerouslySetInnerHTML={{ __html: hiveWidgetScrollbarCss(C) }} />
       <div style={header} data-hive-merge-header>
         <span onMouseDown={onDragStart} style={{ cursor: "grab", color: C.muted, userSelect: "none" }}>⋮⋮</span>
         <span>ACTIVITY DETAIL</span>
