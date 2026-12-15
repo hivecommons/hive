@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.230.1)
+
+### Changed
+
+- CI runner image bakes semgrep, zizmor, shellcheck, zstd and rsync (tag `toolchain-bake-3`), so the static-security jobs can move to the self-hosted pool without a per-job pip install.
+- Collapsed agent and repo tile strips hide their horizontal scrollbar (the strip still scrolls); the Control Panel header no longer shows a scrollbar track over its tiles.
+
+### Fixed
+
+- The scheduler no longer files a fleet self-report when its once-per-pass ioscan classifier per-pass call-limit warning repeats across passes. The WARN stays in local logs and the `budget_exhausted` audit skip is unchanged; a classifier that cannot answer still reports ([#24236](https://github.com/hivecommons/hive/issues/24236)).
+- Fixed containerized `opencode` contributor startup failing with `mkdir: cannot create directory '/home/dev/.local/state': Permission denied` by pre-creating `/home/dev/.local/{share,state}` owned by `dev:dev` in `src/Dockerfile.contributor`, bumped pinned `opencode` to `v2.5.1` in both Dockerfiles, and forwarded `OLLAMA_API_KEY` into the contributor container in `Justfile`.
+
 ## 2026-12-15 (v6.230.0)
 
 ### Added
