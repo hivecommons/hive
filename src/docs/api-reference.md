@@ -467,8 +467,8 @@ Read the result from `GET /api/kick/{agent}/status`, which returns `status` of `
 | `POST` | `/api/contributors/{id}/requeue` | Dashboard auth/session | Contributor Requeue | `pkg/dashboard/api_contribute.go:387` |
 | `DELETE` | `/api/contributors/{id}` | Owner only | Contributor Delete | `pkg/dashboard/api_contribute.go:388` |
 | `GET` | `/contribute/dossier/{username}` | Public | Contributor Dossier Page (HTML) | `pkg/dashboard/api_contribute.go:249` |
-| `GET` | `/api/contribute/run-stats` | Public | Contribute Run Stats | `pkg/dashboard/api_contribute.go:322` |
-| `GET` | `/api/contribute/runs` | Public | Contribute Per-Run History | `pkg/dashboard/api_contribute.go:429` |
+| `GET` | `/api/contribute/run-stats` | Public | Contribute Run Stats. Each backend row carries `no_result`: the subset of `completed` runs that produced nothing (no verified PR, no no-work-family verdict) ([#24003](https://github.com/hivecommons/hive/issues/24003)) | `pkg/dashboard/api_contribute.go:322` |
+| `GET` | `/api/contribute/runs` | Public | Contribute Per-Run History. A `completed` run that produced nothing carries `no_result: true` and, for owner/read-write viewers, its `pane_tail`; `outcome` stays `completed` ([#24003](https://github.com/hivecommons/hive/issues/24003)) | `pkg/dashboard/api_contribute.go:429` |
 | `GET` | `/api/contribute/decisions` | Owner/read-write | Contribute Hub Decisions | `pkg/dashboard/api_contribute.go:439` |
 | `GET` | `/api/contribute/dossier` | Public | Contribute Dossier Get | `pkg/dashboard/api_contribute.go:376` |
 | `POST` | `/api/contribute/dossier` | Public | Contribute Dossier Update | `pkg/dashboard/api_contribute.go:377` |

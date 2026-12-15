@@ -6188,6 +6188,14 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			if d, ok := runDurationSeconds(runStart, time.Now()); ok {
 				runRec.DurationS = d
 			}
+			// #24003: a completion with nothing behind it is a run the
+			// operator has to diagnose, so it keeps its pane like a failed
+			// or abandoned one. Clean completions still store none. The
+			// frame's own pane is the one to keep: the handler above has
+			// already replaced tmuxOutput with it, so it is all there is.
+			if isNoResultRun(runRec.Outcome, runRec.PRURL, runRec.Verdict, runRec.CompletionSignal) {
+				runRec.PaneTail = boundPaneTail(msg.TmuxOutput)
+			}
 			h.auditRelay(s.contributor, agentaudit.AuditRelayTaskCompleted, completedTask,
 				"pr_url", verifiedPR, "verdict", verdict, "duration_s", int(runRec.DurationS),
 				"model", auditRelayText(s.contributor.model))
