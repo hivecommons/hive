@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.230.0)
+
+### Added
+
+- The admin MCP gains `repository.clanker_requested`, which sets or clears one repository's clanker-requested overrides (action, approved tiers, approved accounts, close and park notices) through the same save as the dashboard's repository rows, resolving added logins to account IDs and flagging widening when an author would be treated more leniently, including when removing an override lets a looser hive-wide value apply. `repository.clanker_requested_backlog` runs the backlog close: its preview lists the parked PRs it would close, and its confirmation closes exactly those or is refused if the list changed ([#24145](https://github.com/hivecommons/hive/issues/24145)).
+
+### Fixed
+
+- Bake python3-venv, python3-pip and make into the CI runner image so pool-routed semgrep and zizmor jobs (python3 -m venv) work like on hosted runners (#24160).
+
 ## 2026-12-15 (v6.229.0)
 
 ### Added
