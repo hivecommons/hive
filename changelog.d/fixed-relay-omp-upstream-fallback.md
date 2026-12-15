@@ -1,1 +1,0 @@
-- fix(relay): an omp assistant record whose `upstreamModel` is present but null or empty (omp writes the key where it cannot name the served model) no longer hides the older `responseModel`/`response_model` spelling, so those aliases report `resolved_model` again ([#23899](https://github.com/hivecommons/hive/pull/23899)).
