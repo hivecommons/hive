@@ -4,7 +4,7 @@
     // `?filter=waiting-on-you`; it is never an `am.*` key.
     // tracker url view helpers begin
     const STAGE_TRACKER_URL_PREFIX = 'am.';
-    const STAGE_TRACKER_URL_KEYS = ['kind', 'repo', 'q', 'age', 'author', 'acted', 'sort', 'col', 'dir', 'labels', 'needsHuman', 'onHold', 'attention'];
+    const STAGE_TRACKER_URL_KEYS = ['kind', 'repo', 'q', 'age', 'author', 'filedBy', 'acted', 'sort', 'col', 'dir', 'labels', 'needsHuman', 'onHold', 'attention'];
     const STAGE_TRACKER_URL_BOOLS = ['needsHuman', 'onHold', 'attention'];
     const STAGE_TRACKER_URL_CREDENTIAL_PARAMS = ['token', 'access_token'];
     // Pure: the { filter, group } an `am.*` URL describes, or null when it
@@ -226,6 +226,7 @@
         case 'q': f.q = value || ''; break;
         case 'age': f.age = value || 'any'; break;
         case 'author': f.author = value || 'any'; break;
+        case 'filedBy': f.filedBy = value || ''; break;
         case 'attention': f.attention = value === 'toggle' ? !f.attention : !!value; break;
         case 'acted': f.acted = value || 'any'; break;
         case 'sort': {
@@ -257,6 +258,20 @@
       _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
       stageTrackerSaveFilter();
       renderStageTracker();
+    }
+
+    function stageTrackerFiledByOptions(items, selected, viewerLogin) {
+      const logins = new Map();
+      for (const item of items) {
+        if (!item.author || stageTrackerIsStandingMeta(item)) continue;
+        const key = item.author.toLowerCase();
+        if (!logins.has(key)) logins.set(key, item.author);
+      }
+      // Keep an explicit selection visible if its last row leaves the tracker.
+      if (selected && selected !== '@me' && !logins.has(selected)) logins.set(selected, selected);
+      const option = (value, label) => `<option value="${esc(value)}"${selected === value ? ' selected' : ''}>${esc(label)}</option>`;
+      return option('', 'Anyone') + (viewerLogin ? option('@me', 'Me') : '')
+        + Array.from(logins.keys()).sort().map(key => option(key, logins.get(key))).join('');
     }
 
     // Push the filter state into the toolbar controls (they may have been
