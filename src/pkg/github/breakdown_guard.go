@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -28,6 +29,15 @@ import (
 // sat in retry backoff part of the breakdown it was written for.
 const breakdownBatchWindow = 30 * time.Minute
 
+// duplicateFileSetMinPaths is how many cited file references two siblings
+// must share before the file-set evidence alone calls them duplicates. A
+// single shared file is the dispatch-bundling signal (hivecommons/hive#22364
+// groups same-file siblings into one work package), not proof of duplicate
+// work: two steps of one feature routinely edit one file, and refusing the
+// second would remove the bundler's input. An identical set of two or more
+// files is specific enough to be the same work.
+const duplicateFileSetMinPaths = 2
+
 // Concurrent breakdowns (hivecommons/hive#22614). The batch window alone let
 // two agents split one parent at the same time: the second agent's first
 // child landed within the window of the first agent's newest child, so both
@@ -40,34 +50,53 @@ const breakdownBatchWindow = 30 * time.Minute
 // has claimed is not broken down by an agent that has no children of its own
 // under it yet: the claim holder is the one working it.
 
+// Root ownership and duplicate children (hivecommons/hive#23961). The guards
+// above decide who may break a parent down; they never asked that anyone hold
+// it, and they never compared a new child against the siblings already filed.
+// A spec could therefore be decomposed while unheld, and the same feature
+// could be written twice from one root (#23966 and #23971). Two rules close
+// that gap: the first child of an unheld parent claims the parent for the
+// requesting agent in the same request (so the root always has exactly one
+// owner, and an automatic decomposition needs no separate claim step), and
+// every child is compared against the open relay-filed siblings of the same
+// root by normalized title and cited file set, refusing a duplicate and
+// naming the existing item. Only real conflicts are refused: a root another
+// principal holds, and a duplicate sibling.
+
 // breakdownBlock is the repeat-breakdown guard's verdict on one child
 // request. Open lists the open hive-filed children the refusal names; Holder
 // is the other agent whose breakdown (or claim on the parent) the request
 // would collide with, empty for the sequential #21062 case; ClaimHeld says
-// Holder holds the parent's claim rather than its open children. Own reports
-// that the requesting agent is continuing a breakdown of its own, which the
-// parent-claim check leaves alone.
+// Holder holds the parent's claim rather than its open children; Sibling and
+// SiblingWhy name the open sibling this request duplicates. Own reports that
+// the requesting agent is continuing a breakdown of its own, which the
+// root-claim step leaves alone.
 type breakdownBlock struct {
-	Open      []ChildRef
-	Holder    string
-	ClaimHeld bool
-	Own       bool
+	Open       []ChildRef
+	Holder     string
+	ClaimHeld  bool
+	Own        bool
+	Sibling    ChildRef
+	SiblingWhy string
 }
 
 // Blocked reports whether the request must be refused.
 func (b breakdownBlock) Blocked() bool {
-	return len(b.Open) > 0 || b.ClaimHeld
+	return len(b.Open) > 0 || b.ClaimHeld || b.Sibling.Number > 0
 }
 
 // priorBreakdownChildren decides whether req, a child request for its
 // parent, may be filed: it is refused when the parent's open hive-filed
 // children come from an earlier breakdown, from another agent's breakdown in
-// progress, or when another principal holds the parent's claim. requestedAt
-// is when the request was written. An error reading the parent's sub-issues
-// is returned for the caller to log; the guard then lets the request
-// through. A failed claim lookup is logged and lets the request through too,
-// like an unreadable sub-issue list: the guard never stalls a breakdown on a
-// transient read.
+// progress, when another principal holds the parent's claim, or when the
+// child duplicates an open sibling of the same root. An unheld parent is
+// claimed for the requesting agent as part of the same request, so an
+// automatic decomposition needs no separate claim step. requestedAt is when
+// the request was written. An error reading the parent's sub-issues is
+// returned for the caller to log; the guard then lets the request through. A
+// failed claim lookup or claim write is logged and lets the request through
+// too, like an unreadable sub-issue list: the guard never stalls a breakdown
+// on a transient read or write.
 func (c *Client) priorBreakdownChildren(ctx context.Context, req IssueRequest, requestedAt time.Time) (breakdownBlock, error) {
 	if req.Parent <= 0 {
 		return breakdownBlock{}, nil
@@ -84,9 +113,20 @@ func (c *Client) priorBreakdownChildren(ctx context.Context, req IssueRequest, r
 	}
 	ledger, _ := LoadSplitParents("")
 	block := earlierBreakdownChildren(refs, ledger, parentFull, req.Parent, req.Agent, requestedAt)
+	// The duplicate-work rule (hivecommons/hive#23961) applies to every
+	// child, including one that continues the requester's own breakdown:
+	// #23966 and #23971 were the same feature written twice from one root,
+	// and both looked like legitimate children at filing time.
+	block.Sibling, block.SiblingWhy = duplicateSibling(refs, ledger, parentFull, req.Parent, req)
 	if block.Blocked() || block.Own {
 		return block, nil
 	}
+	// Starting a breakdown: the root has exactly one owner, and that owner is
+	// the agent filing the children (hivecommons/hive#23961). A child with no
+	// open siblings is the first child, so there is no earlier breakdown to
+	// inherit an owner from. An unheld root is claimed here, in the same
+	// request, so an automatic decomposition keeps working with no human and
+	// no second call; only a root another principal holds is refused.
 	claim, found, cErr := c.prRequestTargetClaim(ctx, owner, name, req.Parent, time.Now())
 	if cErr != nil {
 		if c.logger != nil {
@@ -95,11 +135,98 @@ func (c *Client) priorBreakdownChildren(ctx context.Context, req IssueRequest, r
 		}
 		return block, nil
 	}
-	if found && !c.isOwnTargetClaim(claim, req.Agent) {
-		block.Holder = claim.Identity
-		block.ClaimHeld = true
+	if found {
+		if !c.isOwnTargetClaim(claim, req.Agent) {
+			block.Holder = claim.Identity
+			block.ClaimHeld = true
+		}
+		return block, nil
+	}
+	if strings.TrimSpace(req.Agent) == "" {
+		// No agent to hold it; the request was already authenticated, so let
+		// it through rather than invent a holder.
+		return block, nil
+	}
+	if aErr := c.claimIssueForAgent(ctx, parentRepo, req.Parent, req.Agent, time.Now); aErr != nil {
+		var held *claimHeldError
+		if errors.As(aErr, &held) {
+			// A concurrent decomposition claimed the root between the read and
+			// the write. That is a real conflict; the loser is refused.
+			block.Holder = held.holder
+			block.ClaimHeld = true
+			return block, nil
+		}
+		if c.logger != nil {
+			c.logger.Warn("issue-request watcher: could not claim the parent for a breakdown; child filed without the root claim",
+				slog.String("repo", parentFull), slog.Int("parent", req.Parent), slog.String("agent", req.Agent), slog.String("error", aErr.Error()))
+		}
+		return block, nil
+	}
+	if c.logger != nil {
+		c.logger.Info("issue-request watcher: decomposition claimed its root",
+			slog.String("repo", parentFull), slog.Int("parent", req.Parent), slog.String("agent", req.Agent))
 	}
 	return block, nil
+}
+
+// duplicateSibling finds the open relay-filed child of the same root that
+// req duplicates: the earliest one whose normalized title matches req's
+// (canonicalIssueSubject, the same key issue dedupe uses) or whose cited
+// file-reference set overlaps req's (IssueFileRefSet/FileRefSetsOverlap, the
+// same computation the PR-overlap guard and dispatch-time bundling run).
+// SiblingWhy names the evidence ("title" or "files") for the refusal and the
+// audit. The first match in creation order is reported so two agents
+// arriving together all point at the same item rather than at each other.
+// A single shared file never decides on its own; see
+// duplicateFileSetMinPaths.
+func duplicateSibling(refs []subIssueRef, ledger map[string]SplitParent, parentFull string, parent int, req IssueRequest) (ChildRef, string) {
+	wantTitle := canonicalIssueSubject(req.Title)
+	wantFiles := IssueFileRefSet(req.Title + "\n" + req.Body)
+	if wantTitle == "" && len(wantFiles) == 0 {
+		return ChildRef{}, ""
+	}
+	var best subIssueRef
+	var bestWhy string
+	found := false
+	for _, r := range refs {
+		if r.Number <= 0 || strings.EqualFold(r.State, "closed") {
+			continue
+		}
+		childFull := r.repo()
+		if childFull == "" {
+			childFull = parentFull
+		}
+		if childFull == parentFull && r.Number == parent {
+			continue
+		}
+		if !relayFiledChildOf(r.Body, ledger, childFull, r.Number, parentFull, parent) {
+			continue
+		}
+		why := ""
+		siblingFiles := IssueFileRefSet(r.Title + "\n" + r.Body)
+		switch {
+		case wantTitle != "" && wantTitle == canonicalIssueSubject(r.Title):
+			why = "title"
+		case len(wantFiles) >= duplicateFileSetMinPaths &&
+			len(siblingFiles) >= duplicateFileSetMinPaths &&
+			FileRefSetsOverlap(wantFiles, siblingFiles):
+			why = "files"
+		}
+		if why == "" {
+			continue
+		}
+		if !found || r.CreatedAt.Before(best.CreatedAt) {
+			best, bestWhy, found = r, why, true
+		}
+	}
+	if !found {
+		return ChildRef{}, ""
+	}
+	ref := ChildRef{Number: best.Number}
+	if best.repo() != "" && best.repo() != parentFull {
+		ref.Repo = best.repo()
+	}
+	return ref, bestWhy
 }
 
 // earlierBreakdownChildren is priorBreakdownChildren's decision over the
@@ -229,4 +356,16 @@ func concurrentBreakdownRefusal(parentRepo string, parent int, b breakdownBlock)
 	}
 	return fmt.Sprintf("not filed: %s is already breaking %s#%d down and its sub-issues %s are open; do not split it again. Work or comment on those sub-issues, or comment on the parent if that breakdown missed something",
 		b.Holder, parentRepo, parent, strings.Join(names, ", "))
+}
+
+// duplicateSiblingRefusal is the result text for a child that duplicates an
+// open sibling of the same root: it names the existing item and says to work
+// or link it instead of filing a second one (hivecommons/hive#23961).
+func duplicateSiblingRefusal(parentRepo string, parent int, ref ChildRef, why string) string {
+	evidence := "the same normalized title"
+	if why == "files" {
+		evidence = "the same file references"
+	}
+	return fmt.Sprintf("not filed: this duplicates %s, an open child of %s#%d with %s. Work or comment on that item, or link to it from the root, instead of filing a second one; if it is genuinely different work, say how it differs from %s in the title and body and re-submit",
+		ref.String(), parentRepo, parent, evidence, ref.String())
 }
