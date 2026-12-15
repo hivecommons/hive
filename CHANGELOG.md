@@ -11,6 +11,44 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.224.0)
+
+### Added
+
+- Add a read-only scheduled CI benchmark that reports queue wait per runner pool, prep share, cancelled minutes and runner minutes per PR head (hot-CI phase 0)
+- Add repository variable HIVE_HOSTED_TO_POOL: per-workflow opt-in to run same-repo PR jobs that hard-code ubuntu-latest on the self-hosted pool; default off keeps current behaviour (hot-CI phase 2)
+
+### Changed
+
+- The example `hive.yaml` and the operator docs now cover every clanker-requested setting: the `park`, `close` and `report` actions, per-repository overrides under `repo_policies`, approval by association, verified trust tier (default `trusted`, `merger`, `advisor`) or account ID, the exemptions, editable notices, the backlog close, the 60-per-hour safety limit, a report-first rollout, and upgrading the hub first on hub-managed hives ([#24148](https://github.com/hivecommons/hive/issues/24148)).
+- Skip the multi-arch image builds, the static security scans and the dupl report on pull requests that change only docs, changelog or runner-provisioning paths; the required `gate` check still reports, and push runs build in full. Revert the PR to restore the old behaviour.
+
+### Fixed
+
+- Log relay auth failures (missing or invalid registration token) as one rate-limited summary per source with count and token fingerprint, so a relay stuck reconnecting is visible (#24132)
+- Contributor knowledge-state updates no longer fail with "contributor profile version conflict" when other profile writes land at the same time. The update now reads, changes and writes the profile under the save lock, and skips the write when the state is unchanged, so busy contributor sessions stop flooding the hive log and the fleet self-report (#24150)
+
+## 2026-12-15 (v6.223.0)
+
+### Added
+
+- A Crux contract conformance suite (`crux/conformance`) scores any `crux.Runtime` backend against the platform contract's R1 to R52 and prints a pass/gap/n/a table with evidence: probes call the runtime's own definition and authorization gates (R11, R12, R13, R14), a panicking or hung probe (30s) is reported as a gap, and a declared pass counts only when its cited evidence verifies. The Crux baseline passes every priority requirement (R1 to R4, R10 to R14, R16 to R18, R43 to R52) ([#24097](https://github.com/hivecommons/hive/issues/24097)).
+- Add a development-only Crux adapter for moca Preview v0.12.1 that starts a new session for every kick. Hive still uses Crux by default ([#24099](https://github.com/hivecommons/hive/issues/24099)).
+- The admin MCP can now change the contributor model filter and reasoning effort floor with the owner-only `contribute.admission` write operation; its preview shows which recently seen models would be rejected and discloses loosening as widening.
+- Owners can grant one contributor a time-limited exception to the Model Filter and effort floor (`PUT/DELETE /api/contributors/{id}/model-exception`), so a model can be tested without opening it to everyone (#24114).
+
+### Fixed
+
+- The dashboard Model Filter now admits provider-prefixed model names (`anthropic/claude-opus-5-5` matches `claude-opus*`), and its presets drop `gpt-4o`/`haiku` for a `gpt-*` preset and read as "add" buttons ([#24108](https://github.com/hivecommons/hive/issues/24108)).
+- `/hive approve` (and `/hive decision`) from a maintainer on an open-for-discussion RFC or proposal now applies `approved-direction` and replies once, so a Spek RFC is released the documented way instead of the command being silently ignored ([#24121](https://github.com/hivecommons/hive/issues/24121)).
+
+## 2026-12-15 (v6.222.3)
+
+### Fixed
+
+- Overview's **Usage left** card no longer says "Claude changed its usage format" when Claude's usage response is the known envelope with no figures in it (`limits: []`, `five_hour: null`, `seven_day: null`): the probe now reports cause `usage_unavailable` and the gauge says Claude reported no usage figures for the account yet. It is still a hold with no windows; other window-less responses stay `unrecognized_schema` ([#23923](https://github.com/hivecommons/hive/issues/23923)).
+- Stop terminal-auth probe from faking a session expiry; fix Sign in + stale login-waiting copy (#24102)
+
 ## 2026-12-15 (v6.222.2)
 
 ### Fixed

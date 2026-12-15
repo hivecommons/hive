@@ -386,6 +386,8 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("PUT /api/contributors/{id}/trust", s.handleContributorTrust)
 	s.mux.HandleFunc("PUT /api/contributors/{id}/agent-role", s.handleContributorAgentRole)
 	s.mux.HandleFunc("PUT /api/contributors/{id}/agent-role-grants", s.handleContributorAgentRoleGrants)
+	s.mux.HandleFunc("PUT /api/contributors/{id}/model-exception", s.handleContributorModelExceptionPut)
+	s.mux.HandleFunc("DELETE /api/contributors/{id}/model-exception", s.handleContributorModelExceptionDelete)
 	s.mux.HandleFunc("POST /api/contributors/{id}/revoke", s.handleContributorRevoke)
 	s.mux.HandleFunc("POST /api/contributors/{id}/requeue", s.handleContributorRequeue)
 	s.mux.HandleFunc("DELETE /api/contributors/{id}", s.handleContributorDelete)

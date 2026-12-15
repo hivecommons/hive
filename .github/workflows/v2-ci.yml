@@ -522,6 +522,14 @@ jobs:
       - name: Release push retry/deferral state machine (#5142)
         run: bash scripts/test-release-push-retry.sh
 
+      # #24045: the release merge writes a commit into protected history, so its
+      # sign-off can only be supplied by the merge call and only verified by
+      # reading the commit back. Pin both halves here instead of discovering a
+      # regression a day later on the next v6 -> v7 forward merge, where the
+      # commits are already unrepairable.
+      - name: Release merge commit carries a sign-off (#24045)
+        run: bash scripts/test-tagged-release-signoff.sh
+
       # #6419: docker.yml's `gate` job calls this helper to refuse a dispatched
       # `release_sha` that is well-formed hex but not actually reachable from
       # the branch being built — otherwise any `actions: write` principal could

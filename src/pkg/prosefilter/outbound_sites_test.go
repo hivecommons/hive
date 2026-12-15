@@ -124,6 +124,7 @@ var outboundSites = map[string]outboundSite{
 
 	// No human-read text.
 	"agent.(*sharedSessionPoolClient).request":           machine(reasonInternalAPI),
+	"rossoctl.(*mocaClient).request":                     machine(reasonModelPrompt),
 	"api.(*Client).request":                              machine(reasonInternalAPI),
 	"askai.(*KapaClient).Chat":                           machine(reasonModelPrompt),
 	"askai.(*RelayAsker).ask":                            machine(reasonSpokeToHub),
@@ -174,6 +175,7 @@ var outboundSites = map[string]outboundSite{
 	"hub.topRepoRequest":                                 machine(reasonStateOnly),
 	"hubbackup.(*ObjectStore).do":                        machine(reasonPlatform),
 	"intent.(*AlignmentReviewer).reviewUncached":         machine(reasonModelPrompt),
+	"rossoctl.(*mocaClient).request":                     machine(reasonModelPrompt),
 	"ioscan.(*openAIChatClient).completeOnce":            machine(reasonModelPrompt),
 	"jev.(*Client).Decide":                               machine(reasonModelPrompt),
 	"jev.callEndpoint":                                   machine(reasonModelPrompt),
@@ -203,6 +205,7 @@ var outboundSites = map[string]outboundSite{
 	"retro.(*openAIChatClient).Complete":                 machine(reasonModelPrompt),
 	"reviewpreflight.(*Client).do":                       machine(reasonInternalAPI),
 	"rotation.KiroProber.Probe":                          machine(reasonModelPrompt),
+	"rossoctl.(*mocaClient).request":                     machine(reasonModelPrompt),
 	"sandbox.(*routerBridge).do":                         machine(reasonPlatform),
 	"spoke.SendUpgradingHeartbeat":                       machine(reasonSpokeToHub),
 	"spoke.StartTaskStatusPush":                          machine(reasonSpokeToHub),

@@ -1635,6 +1635,7 @@
             <div class="config-field"><label>Park notice override</label>
               <input type="text" value="${esc(rcVal.parkMessage || '')}" placeholder="inherit the hive notice" data-ux-tier="advanced" data-change-action="setRepoClankerMessage" data-arg0="${esc(r)}" data-arg1="park" data-arg-types="s,s,v"></div>
             <button class="remove-item" data-ux-tier="advanced" data-action="clearRepoClankerOverrides" data-arg0="${esc(r)}" data-arg-types="s" title="Clear every clanker-requested override for this repo and inherit the hive policy">Clear all overrides</button>
+            ${clankerBacklogButtonHtml(r, rcEff.action)}
           </div>`;
         // Per-repo path ignore list (#21574). One gitignore-style pattern per
         // line; empty means every path in the repo is in scope, which is the
@@ -2359,6 +2360,73 @@
       }
       markDirty('repos', 'repoClankerRequested', repoClankerRequestedPayload());
       renderConfigTab('Repos');
+    }
+    // Close the parked clanker-requested backlog on demand (hivecommons/hive#24140).
+    // Offered only to owners on a repository whose effective action is park or
+    // close. The dialog shows the eligible PRs first; the confirm carries the
+    // previewed fingerprint, and a 409 (the list changed) closes nothing and
+    // shows the new list for another decision.
+    const CLANKER_BACKLOG_ACTIONS = ['park', 'close'];
+    function clankerBacklogOffered(action) {
+      return CLANKER_BACKLOG_ACTIONS.includes(String(action || '').toLowerCase());
+    }
+    function clankerBacklogButtonHtml(repo, action) {
+      if (!clankerBacklogOffered(action)) return '';
+      if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'owner')) return '';
+      return `<button class="hv-btn btn-secondary" data-action="openClankerBacklogDialog" data-arg0="${esc(repo)}" data-arg-types="s" title="List this repository's parked clanker-requested PRs and close them after you confirm">Close parked backlog…</button>`;
+    }
+    function clankerBacklogListText(prs) {
+      return prs.map(p => `#${p.number} ${p.title || ''}${p.authorLogin ? ' (@' + p.authorLogin + ')' : ''}`).join('\n');
+    }
+    async function postClankerBacklog(kind, body) {
+      const r = await fetch('/api/clanker-requested/backlog/' + kind, {
+        method: 'POST', headers: _inceptionAuthHeaders(), body: JSON.stringify(body)
+      });
+      const d = await r.json().catch(() => ({}));
+      return { status: r.status, ok: r.ok, data: d };
+    }
+    async function openClankerBacklogDialog(repo) {
+      if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'owner')) {
+        showToast('Owner role is required to close the parked backlog.', 'error');
+        return { closed: false, reason: 'role' };
+      }
+      try {
+        const pv = await postClankerBacklog('preview', { repo });
+        if (!pv.ok) { showToast(pv.data.error || ('Backlog preview failed (' + pv.status + ')'), 'error'); return { closed: false, reason: 'preview' }; }
+        let prs = Array.isArray(pv.data.prs) ? pv.data.prs : [];
+        let fingerprint = pv.data.fingerprint || '';
+        let changed = false;
+        for (;;) {
+          if (!prs.length) {
+            showToast(changed ? `The backlog on ${repo} is now empty; nothing to close.` : `No parked clanker-requested PRs to close on ${repo}.`, 'info');
+            return { closed: false, reason: 'empty' };
+          }
+          const n = prs.length;
+          const lead = changed ? 'The list changed since it was shown, and nothing was closed. Review the new list.\n\n' : '';
+          const ok = await hiveConfirm({
+            title: `Close ${n} parked PR${n === 1 ? '' : 's'} on ${repo}?`,
+            message: lead + clankerBacklogListText(prs) + '\n\nEach PR is re-checked just before it closes and receives the close notice. PRs close at most 10 per poll, after new PRs are handled. The run is recorded as your action.',
+            confirmLabel: `Close ${n} PR${n === 1 ? '' : 's'}`,
+            danger: true,
+            scrollBody: true,
+          });
+          if (!ok) return { closed: false, reason: 'cancelled' };
+          const cf = await postClankerBacklog('confirm', { repo, fingerprint });
+          if (cf.status === 409) {
+            prs = Array.isArray(cf.data.prs) ? cf.data.prs : [];
+            fingerprint = cf.data.fingerprint || '';
+            changed = true;
+            continue;
+          }
+          if (!cf.ok) { showToast(cf.data.error || ('Backlog close failed (' + cf.status + ')'), 'error'); return { closed: false, reason: 'confirm' }; }
+          const q = Number(cf.data.queued) || 0;
+          showToast(`Queued ${q} parked PR${q === 1 ? '' : 's'} on ${repo} to close, at most 10 per poll.`, 'success');
+          return { closed: true, queued: q };
+        }
+      } catch (e) {
+        showToast('Backlog close failed: ' + e.message, 'error');
+        return { closed: false, reason: 'error' };
+      }
     }
     async function addRepoClankerAccount(repo, inputId) {
       const el = document.getElementById(inputId);
