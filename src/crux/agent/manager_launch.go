@@ -167,9 +167,11 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	if mcpFlags := connectionMCPFlags(launchCfg.Connections, backend); mcpFlags != "" {
 		launchCmd += mcpFlags
 		// Hash the MCP tool list this launch will advertise so a change in the
-		// connections config is visible in the audit log (#24005). The flag
-		// text references credentials by env var, never by value.
-		confighash.Observe("mcp-tools", agent.Name+"/"+backend, []byte(mcpFlags))
+		// connections config is visible in the audit log (#24005). Hash it
+		// without the per-launch hive-task scope: the launch token and the
+		// generation-derived task_id differ on every launch, and hashing them
+		// reported every relaunch as a config change (#24074).
+		confighash.Observe("mcp-tools", agent.Name+"/"+backend, []byte(mcpToolsHashInput(agent.Config, m.project.TaskMCPURL, backend)))
 	}
 	// Advisor lane (#9722): project the turn-end hook into the backend at
 	// launch — a settings argument for Claude Code — never a config-file edit.
@@ -1046,6 +1048,14 @@ func withTaskMCPConnection(cfg config.AgentConfig, uri string, scope taskmcp.Lau
 		URI:  scopedURI,
 	})
 	return cfg
+}
+
+// mcpToolsHashInput returns the MCP flag text that identifies the agent's
+// configured tool list: the launch flags with the hive-task connection reset
+// to its unscoped endpoint, so the per-launch token, task_id, repo and number
+// never reach the hash. Only a change to the configured connections changes it.
+func mcpToolsHashInput(cfg config.AgentConfig, taskMCPURL, backend string) string {
+	return connectionMCPFlags(withTaskMCPConnection(cfg, taskMCPURL, taskmcp.LaunchScope{}, "").Connections, backend)
 }
 
 func taskMCPURIWithScope(raw string, scope taskmcp.LaunchScope, token string) string {

@@ -215,3 +215,36 @@ func TestLaunchTaskMCPURICarriesMintedLaunchTokenOnly(t *testing.T) {
 		t.Fatalf("URI without a minter carries a token: %q", cfg2.Connections[0].URI)
 	}
 }
+
+// TestMCPToolsHashInputIgnoresLaunchScope pins #24074: the mcp-tools config
+// hash must not change between launches of an unchanged config. The launch
+// flags carry a per-launch token and a generation-derived task_id; hashing
+// them reported every relaunch as "config artifact changed".
+func TestMCPToolsHashInputIgnoresLaunchScope(t *testing.T) {
+	const hub = "http://hub/api/contribute/mcp"
+	base := withTaskMCPConnection(config.AgentConfig{Backend: "claude"}, hub, taskmcp.LaunchScope{}, "")
+
+	launch1 := withTaskMCPConnection(base, hub, taskmcp.LaunchScope{TaskID: "quality:org/repo#0:1", Repo: "org/repo"}, "tok1")
+	launch2 := withTaskMCPConnection(base, hub, taskmcp.LaunchScope{TaskID: "quality:org/repo#0:2", Repo: "org/repo"}, "tok2")
+	if connectionMCPFlags(launch1.Connections, "claude") == connectionMCPFlags(launch2.Connections, "claude") {
+		t.Fatal("launch flags are identical across launches; the test no longer exercises per-launch scope")
+	}
+
+	first := mcpToolsHashInput(launch1, hub, "claude")
+	second := mcpToolsHashInput(launch2, hub, "claude")
+	if first != second {
+		t.Fatalf("hash input changed between launches of the same config:\n%s\n%s", first, second)
+	}
+	for _, scoped := range []string{"tok1", "task_id", "repo=", "number="} {
+		if strings.Contains(first, scoped) {
+			t.Fatalf("hash input %q carries per-launch scope %q", first, scoped)
+		}
+	}
+
+	changed := base
+	changed.Connections = append(append([]config.ConnectionConfig(nil), base.Connections...),
+		config.ConnectionConfig{Name: "extra", Type: "mcp", URI: "https://tools.example/mcp"})
+	if mcpToolsHashInput(changed, hub, "claude") == first {
+		t.Fatal("hash input ignored an added MCP connection; a real tool-list change must change the hash")
+	}
+}
