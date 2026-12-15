@@ -52,6 +52,33 @@ func TestPRModels30dCountsStoredClosedPRsPastLiveLookback(t *testing.T) {
 	}
 }
 
+func TestPRModelsMergedHistoryRetainsDifficultyInputs(t *testing.T) {
+	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
+	stored := storedClosedPRs(now)[:1]
+	live := []ghpkg.PullRequest{stored[0]}
+	stored[0].Labels = []string{"kind/feature"}
+	stored[0].DiffAdditions, stored[0].DiffDeletions = 500, 100
+	stored[0].DiffChangedFiles, stored[0].DiffSizeKnown = 3, true
+
+	pr := mergeAttributedPRHistory(live, stored)[0]
+	if got := prDifficultyBucket(pr); got != difficultyHard {
+		t.Fatalf("difficulty = %q, want hard for a merged PR with a 600-line diff", got)
+	}
+	if len(pr.Labels) != 1 || pr.Labels[0] != "kind/feature" ||
+		!pr.DiffSizeKnown || pr.DiffAdditions+pr.DiffDeletions != 600 {
+		t.Fatalf("ranking read lost difficulty inputs: %+v", pr)
+	}
+
+	// Prefer explicit live labels, including a known-empty list, and live
+	// size when supplied. History only fills missing inputs.
+	live[0].Labels = []string{}
+	live[0].DiffAdditions, live[0].DiffChangedFiles, live[0].DiffSizeKnown = 12, 1, true
+	pr = mergeAttributedPRHistory(live, stored)[0]
+	if got := prDifficultyBucket(pr); got != difficultyEasy || len(pr.Labels) != 0 {
+		t.Fatalf("difficulty = %q, labels = %v, want easy from the live diff and no labels", got, pr.Labels)
+	}
+}
+
 func TestApplyAttributedPRHistoryCoverage(t *testing.T) {
 	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 	day := 24 * time.Hour

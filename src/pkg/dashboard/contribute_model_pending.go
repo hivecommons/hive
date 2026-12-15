@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/hivecommons/hive/pkg/agentaudit"
 )
 
 // Model-pending admission (hivecommons/hive#24113).
@@ -64,8 +63,12 @@ func (c *ContributorConnection) modelPending() bool {
 }
 
 // modelPendingGate is the task_unavailable answer for a pending connection,
-// or nil when c may be handed work.
+// or for one held on a model the hive refuses (#24191), or nil when c may be
+// handed work.
 func (h *ContributeWSHub) modelPendingGate(c *ContributorConnection) *WSMessage {
+	if msg := h.modelHoldGate(c); msg != nil {
+		return msg
+	}
 	if !c.modelPending() {
 		return nil
 	}
@@ -118,7 +121,12 @@ func (s *wsSession) settleModelPending(msg WSMessage, now time.Time) (stop bool)
 	_ = c.send(h.modelRejection(msg.Model, accepted))
 	h.logger.Info("[contribute-ws] model rejected after pending admission",
 		"username", contributorUsername(c), "model", msg.Model, "waited", now.Sub(since).Round(time.Second))
-	h.auditRelay(c, agentaudit.AuditRelayRejected, nil, "reason", reason)
+	if profile != nil {
+		c.mu.Lock()
+		backend, session := c.cliBackend, c.session
+		c.mu.Unlock()
+		h.recordRelayRejected(relayRejection{user: profile.GitHubUsername, agent: identityOf(c), session: session, reason: reason, model: msg.Model, backend: backend})
+	}
 	closeWithReason(s.conn, websocket.ClosePolicyViolation, "model not accepted by this hive")
 	return true
 }

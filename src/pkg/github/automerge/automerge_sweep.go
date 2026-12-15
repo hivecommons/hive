@@ -536,9 +536,14 @@ type Engine struct {
 	now                               func() time.Time
 	evaluatedHeadsMu                  sync.Mutex
 	evaluatedHeads                    map[string]string
-	requiredChecksFallbackWarnedMu    sync.Mutex
-	requiredChecksFallbackWarned      map[string]bool
-	requiredCheckNeverReportedWarned  map[string]time.Time
+	// dcoGateHeads keeps, per PR, whether the last CI walk of a head saw a
+	// DCO context (contributorDCOGate reads it; the stage tracker's copy is
+	// drained every pass).
+	dcoGateHeadsMu                   sync.Mutex
+	dcoGateHeads                     map[string]dcoGateSeen
+	requiredChecksFallbackWarnedMu   sync.Mutex
+	requiredChecksFallbackWarned     map[string]bool
+	requiredCheckNeverReportedWarned map[string]time.Time
 	// heldRunApprovals is the shared per-PR-head map for bot takeovers and
 	// autofix-pushed Dependabot heads (historic name; not workflow approvals).
 	heldRunApprovalsMu sync.Mutex

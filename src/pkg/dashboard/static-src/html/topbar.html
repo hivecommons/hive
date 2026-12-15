@@ -57,18 +57,22 @@
                The container keeps the #oc-xp-tier id (hidden until a status
                frame resolves a layer, and hidden by the getting-started gate)
                so the existing hide rules keep working. Each option is a
-               role="radio" button; experience.js renders the selected state
-               and the "Full console" advanced label at ACMM L6. -->
+               role="radio" button in a three-cell segmented grid; a cell never
+               grows past its third of the menu width, so a long label (the
+               "Full console" advanced name at ACMM L6) ellipsizes inside its
+               own cell instead of inking over its neighbour. The titles repeat
+               the full label for the ellipsized cases. experience.js renders
+               the selected state and the "Full console" advanced label. -->
           <div class="avatar-menu-xp" id="oc-xp-tier" hidden>
             <div class="xp-tier-segmented" role="radiogroup" aria-label="View level" aria-describedby="oc-xp-tier-caption" title="Experience layer for this hive. Layers change what you see, never what you may do.">
-              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="beginner" data-action="setExperienceTier" data-arg0="beginner">Beginner</button>
-              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="intermediate" data-action="setExperienceTier" data-arg0="intermediate">Intermediate</button>
-              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="advanced" data-action="setExperienceTier" data-arg0="advanced">Advanced</button>
+              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="beginner" data-action="setExperienceTier" data-arg0="beginner" title="Beginner">Beginner</button>
+              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="intermediate" data-action="setExperienceTier" data-arg0="intermediate" title="Intermediate">Intermediate</button>
+              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="advanced" data-action="setExperienceTier" data-arg0="advanced" title="Advanced">Advanced</button>
             </div>
             <p class="avatar-menu-xp-caption" id="oc-xp-tier-caption">View level changes what you see, never what you may do.</p>
           </div>
           <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="skin-coach-btn" data-action="openSkinCoach" title="Skin Coach: answer four questions and get a proposed look and layer. Nothing applies until you confirm."><span class="nav-chip__icon" aria-hidden="true">✨</span> Coach</button>
-          <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="oc-skin-btn" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Skins"><span class="nav-chip__icon" aria-hidden="true">🎨</span><span id="oc-skin-btn-label">Skins</span></button>
+          <button type="button" data-ux-tier="beginner" class="avatar-menu-item avatar-menu-item--submenu" role="menuitem" id="oc-skin-btn" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Skins"><span class="nav-chip__icon" aria-hidden="true">🎨</span><span class="avatar-menu-item__text" id="oc-skin-btn-label">Skins</span><span class="avatar-menu-item__caret" aria-hidden="true">▾</span></button>
         </div>
       </div>
       <button type="button" class="nav-chip nav-chip--action" id="oc-settings-btn" data-action="openConfigDialog" data-arg0="governor" title="Settings — governor, agents, thresholds, and all hive settings" aria-label="Settings"><span class="nav-chip__icon" aria-hidden="true">⚙</span><span class="nav-chip__label">Settings</span><span class="settings-skills-warn" id="oc-settings-skills-warn" hidden></span></button>
