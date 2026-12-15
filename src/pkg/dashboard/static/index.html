@@ -89485,6 +89485,19 @@ function burnAreaChart() {
         clankerRequested: !!d.clankerRequested,
         clankerRequestedLabel: typeof d.clankerRequestedLabel === 'string' ? d.clankerRequestedLabel : 'clanker-requested',
         clankerRequestedAddendum: typeof d.clankerRequestedAddendum === 'string' ? d.clankerRequestedAddendum : '',
+        clankerRequestedAction: typeof d.clankerRequestedAction === 'string' ? d.clankerRequestedAction : 'park',
+        clankerRequestedApprovedTiers: Array.isArray(d.clankerRequestedApprovedTiers)
+          ? d.clankerRequestedApprovedTiers
+          : ['trusted', 'merger', 'advisor'],
+        clankerRequestedApprovedTiersSet: !!d.clankerRequestedApprovedTiersSet,
+        clankerRequestedApprovedUsers: Array.isArray(d.clankerRequestedApprovedUsers) ? d.clankerRequestedApprovedUsers : [],
+        clankerRequestedCloseMessage: typeof d.clankerRequestedCloseMessage === 'string' ? d.clankerRequestedCloseMessage : '',
+        clankerRequestedParkMessage: typeof d.clankerRequestedParkMessage === 'string' ? d.clankerRequestedParkMessage : '',
+        knownClankerActions: Array.isArray(d.knownClankerActions) && d.knownClankerActions.length ? d.knownClankerActions : ['park', 'close', 'report'],
+        knownContributorTiers: Array.isArray(d.knownContributorTiers) && d.knownContributorTiers.length
+          ? d.knownContributorTiers : ['newcomer', 'contributor', 'trusted', 'merger', 'advisor'],
+        defaultClankerCloseMessage: typeof d.defaultClankerCloseMessage === 'string' ? d.defaultClankerCloseMessage : '',
+        defaultClankerParkMessage: typeof d.defaultClankerParkMessage === 'string' ? d.defaultClankerParkMessage : '',
         clankerStaged: !!d.clankerStaged
       };
     }
@@ -89511,6 +89524,73 @@ function burnAreaChart() {
       updateClankerRequestedPreview();
     }
 
+    // Clanker-requested PR policy controls (hivecommons/hive#23935). The
+    // hive-wide fields ride the Labels save; the per-repository overrides ride
+    // the Repos save. Accounts are added by login and stored with the account
+    // ID the server resolves, so a rename keeps them approved.
+    function setClankerRequestedActionField(value) {
+      stageReporterTrust({ clankerRequestedAction: value });
+      renderConfigTab('Labels');
+    }
+    function toggleClankerApprovedTier(tier, checked) {
+      const st = reporterTrustState();
+      const set = new Set(st.clankerRequestedApprovedTiers.map(t => String(t).toLowerCase()));
+      if (checked) set.add(String(tier).toLowerCase()); else set.delete(String(tier).toLowerCase());
+      stageReporterTrust({ clankerRequestedApprovedTiers: st.knownContributorTiers.filter(t => set.has(t.toLowerCase())) });
+      renderConfigTab('Labels');
+    }
+    function removeClankerAccount(id) {
+      const st = reporterTrustState();
+      stageReporterTrust({ clankerRequestedApprovedUsers: st.clankerRequestedApprovedUsers.filter(u => String(u.id) !== String(id)) });
+      renderConfigTab('Labels');
+    }
+    async function addClankerAccount() {
+      const el = document.getElementById('cfg-clanker-account-input');
+      const login = ((el && el.value) || '').trim();
+      if (!login) return;
+      try {
+        const r = await fetch('/api/clanker-requested/accounts/resolve', {
+          method: 'POST', headers: _inceptionAuthHeaders(), body: JSON.stringify({ login })
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) { showToast(d.error || ('Unknown GitHub login: ' + login), 'error'); return; }
+        const st = reporterTrustState();
+        const users = st.clankerRequestedApprovedUsers.filter(u => u.id !== d.id).concat([{ id: d.id, login: d.login }]);
+        stageReporterTrust({ clankerRequestedApprovedUsers: users });
+        renderConfigTab('Labels');
+      } catch (e) {
+        showToast('Could not resolve login: ' + e.message, 'error');
+      }
+    }
+    function clankerNoticeDraft(kind) {
+      const st = reporterTrustState();
+      const id = kind === 'close' ? 'cfg-clanker-close-message' : 'cfg-clanker-park-message';
+      const ta = document.getElementById(id);
+      if (ta) return ta.value;
+      return kind === 'close' ? st.clankerRequestedCloseMessage : st.clankerRequestedParkMessage;
+    }
+    async function previewClankerNotice(kind) {
+      const pre = document.getElementById(kind === 'close' ? 'cfg-clanker-close-preview' : 'cfg-clanker-park-preview');
+      if (pre) pre.textContent = 'Rendering…';
+      try {
+        const r = await fetch('/api/clanker-requested/notice/preview', {
+          method: 'POST', headers: _inceptionAuthHeaders(),
+          body: JSON.stringify({ kind, message: clankerNoticeDraft(kind), addendum: reporterTrustState().clankerRequestedAddendum })
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) { if (pre) pre.textContent = ''; showToast(d.error || 'Preview failed', 'error'); return; }
+        if (pre) pre.textContent = d.rendered || '';
+      } catch (e) {
+        if (pre) pre.textContent = '';
+        showToast('Preview failed: ' + e.message, 'error');
+      }
+    }
+    function resetClankerNotice(kind) {
+      // Empty message means "use the built-in wording", which is what reset restores.
+      stageReporterTrust(kind === 'close' ? { clankerRequestedCloseMessage: '' } : { clankerRequestedParkMessage: '' });
+      renderConfigTab('Labels');
+    }
+
     function toggleClankerRequested(el) {
       const isOn = el.classList.toggle('on');
       stageReporterTrust({ clankerRequested: isOn });
@@ -89528,11 +89608,18 @@ function burnAreaChart() {
       };
       // Only send the clanker-requested keys once the operator touched them, so
       // an unrelated edit never writes the defaults into config.
-      if ('clankerRequested' in next || 'clankerRequestedLabel' in next || 'clankerRequestedAddendum' in next || st.clankerStaged) {
+      if ('clankerRequested' in next || 'clankerRequestedLabel' in next || 'clankerRequestedAddendum' in next || st.clankerStaged ||
+          'clankerRequestedAction' in next || 'clankerRequestedApprovedTiers' in next || 'clankerRequestedApprovedUsers' in next ||
+          'clankerRequestedCloseMessage' in next || 'clankerRequestedParkMessage' in next) {
         _configState.data.reporterTrust.clankerStaged = true;
         block.clanker_requested = st.clankerRequested;
         block.clanker_requested_label = st.clankerRequestedLabel;
         block.clanker_requested_addendum = st.clankerRequestedAddendum;
+        block.clanker_requested_action = st.clankerRequestedAction;
+        block.clanker_requested_approved_tiers = st.clankerRequestedApprovedTiers;
+        block.clanker_requested_approved_users = st.clankerRequestedApprovedUsers;
+        block.clanker_requested_close_message = st.clankerRequestedCloseMessage;
+        block.clanker_requested_park_message = st.clankerRequestedParkMessage;
       }
       markDirty('labels', 'reporter_trust', block);
     }
@@ -89602,6 +89689,7 @@ function burnAreaChart() {
           <span class="config-toggle-label">Hold PRs carrying the clanker-requested label ${settingHelpMark('agent-configuration', 'reporter-trust-who-filed-it-not-only-what-it-is-labelled', 'Hold PRs carrying the clanker-requested label', `Off by default. While on, a PR carrying this label is treated as held for a maintainer; Hive never removes the hold.`)}</span>
         </div>
         <div class="rt-body${st.clankerRequested ? '' : ' rt-dim'}">
+          <span style="display:none" data-setting-keys="project.issue_filter.reporter_trust.clanker_requested_action project.issue_filter.reporter_trust.clanker_requested_approved_tiers[] project.issue_filter.reporter_trust.clanker_requested_approved_users[].id project.issue_filter.reporter_trust.clanker_requested_approved_users[].login project.issue_filter.reporter_trust.clanker_requested_close_message project.issue_filter.reporter_trust.clanker_requested_park_message"></span>
           <div class="config-field">
             <label for="cfg-clanker-label">Label name</label>
             <input type="text" id="cfg-clanker-label" value="${esc(st.clankerRequestedLabel)}" placeholder="clanker-requested" ${st.clankerRequested ? '' : 'disabled'} data-input-action="setClankerRequestedField" data-arg0="clankerRequestedLabel" data-arg-types="s,v" title="Label that marks a PR as clanker-requested; must not be blank">
@@ -89609,6 +89697,41 @@ function burnAreaChart() {
           <div class="config-field">
             <label for="cfg-clanker-addendum">Comment addendum</label>
             <textarea id="cfg-clanker-addendum" rows="3" maxlength="1000" placeholder="Optional text appended to the explanation (max 1000 bytes)" ${st.clankerRequested ? '' : 'disabled'} data-input-action="setClankerRequestedField" data-arg0="clankerRequestedAddendum" data-arg-types="s,v" title="Optional free text appended to the explanation comment">${esc(st.clankerRequestedAddendum)}</textarea>
+          </div>
+          <div class="config-field">
+            <label for="cfg-clanker-action">Action for unapproved PRs</label>
+            <select id="cfg-clanker-action" ${st.clankerRequested ? '' : 'disabled'} data-change-action="setClankerRequestedActionField" data-arg-types="v" title="park (label and hold), close (close unapproved PRs), or report (record what close would do, change nothing)">
+              ${st.knownClankerActions.map(a => `<option value="${esc(a)}" ${a === st.clankerRequestedAction ? 'selected' : ''}>${esc(a)}</option>`).join('')}
+            </select>
+            <div class="fs-xs text-muted">park (default), close, or report. A per-repository override on the Repos tab can narrow this, widen it, or switch the policy off for one repository.</div>
+          </div>
+          <div class="fs-sm mb-2 rt-subhead">Approved contributor tiers</div>
+          <p class="fs-xs text-muted mb-3">A verified contributor in a checked tier is left alone. <code>revoked</code> never approves, and an unverified login never approves by tier.</p>
+          <div class="rt-assoc-grid">
+            ${st.knownContributorTiers.map(t => `<label class="rt-assoc"><input type="checkbox" ${st.clankerRequestedApprovedTiers.includes(t) ? 'checked' : ''} ${st.clankerRequested ? '' : 'disabled'} data-change-action="toggleClankerApprovedTier" data-arg0="${esc(t)}" data-arg-types="s,c"> <code>${esc(t)}</code></label>`).join('')}
+          </div>
+          <div class="fs-sm mb-2 rt-subhead">Approved accounts</div>
+          <p class="fs-xs text-muted mb-3">Approved whatever their association or tier. Matched on the GitHub account ID, so a rename keeps them approved.</p>
+          <div class="config-list">
+            ${st.clankerRequestedApprovedUsers.length
+              ? st.clankerRequestedApprovedUsers.map(u => `<div class="config-list-item"><span>@${esc(u.login)} <span class="fs-xs text-muted">id ${esc(String(u.id))}</span></span><button class="remove-item" data-action="removeClankerAccount" data-arg0="${esc(String(u.id))}" data-arg-types="s">✕</button></div>`).join('')
+              : '<div class="fs-sm text-muted mb-3">No approved accounts</div>'}
+            <div class="config-list-add">
+              <input type="text" id="cfg-clanker-account-input" placeholder="github login" ${st.clankerRequested ? '' : 'disabled'} title="GitHub login to approve; its account ID is looked up">
+              <button class="hv-btn btn-primary" data-action="addClankerAccount" ${st.clankerRequested ? '' : 'disabled'} title="Approve this account">+ Add</button>
+            </div>
+          </div>
+          <div class="config-field">
+            <label for="cfg-clanker-close-message">Close notice ${settingHelpMark('agent-configuration', 'reporter-trust-who-filed-it-not-only-what-it-is-labelled', 'Close notice', 'Posted before an unapproved PR is closed. Placeholders: {linked_issues} and {relay_setup_url}. Empty uses the built-in wording.')}</label>
+            <textarea id="cfg-clanker-close-message" rows="4" maxlength="4000" placeholder="Empty uses the built-in wording. Placeholders: {linked_issues}, {relay_setup_url}" ${st.clankerRequested ? '' : 'disabled'} data-input-action="setClankerRequestedField" data-arg0="clankerRequestedCloseMessage" data-arg-types="s,v">${esc(st.clankerRequestedCloseMessage)}</textarea>
+            <div><button class="hv-btn btn-secondary" data-action="previewClankerNotice" data-arg0="close" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Preview</button> <button class="hv-btn btn-secondary" data-action="resetClankerNotice" data-arg0="close" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Reset to default</button></div>
+            <pre id="cfg-clanker-close-preview" class="fs-xs" style="white-space:pre-wrap"></pre>
+          </div>
+          <div class="config-field">
+            <label for="cfg-clanker-park-message">Park notice ${settingHelpMark('agent-configuration', 'reporter-trust-who-filed-it-not-only-what-it-is-labelled', 'Park notice', 'Posted when an unapproved PR is parked. Placeholders: {linked_issues} and {relay_setup_url}. Empty uses the built-in wording.')}</label>
+            <textarea id="cfg-clanker-park-message" rows="4" maxlength="4000" placeholder="Empty uses the built-in wording. Placeholders: {linked_issues}, {relay_setup_url}" ${st.clankerRequested ? '' : 'disabled'} data-input-action="setClankerRequestedField" data-arg0="clankerRequestedParkMessage" data-arg-types="s,v">${esc(st.clankerRequestedParkMessage)}</textarea>
+            <div><button class="hv-btn btn-secondary" data-action="previewClankerNotice" data-arg0="park" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Preview</button> <button class="hv-btn btn-secondary" data-action="resetClankerNotice" data-arg0="park" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Reset to default</button></div>
+            <pre id="cfg-clanker-park-preview" class="fs-xs" style="white-space:pre-wrap"></pre>
           </div>
           <div class="fs-sm mb-2 rt-subhead">Comment preview</div>
           <pre id="cfg-clanker-preview" class="fs-xs" style="white-space:pre-wrap">${esc(clankerRequestedPreviewText(st.clankerRequestedLabel, st.clankerRequestedAddendum))}</pre>
@@ -89645,6 +89768,8 @@ function burnAreaChart() {
       const repoCurrentBase = _configState.data.repoCurrentBase || {};
       // #11313 label-driven approval: per-repo opt-in plus project-wide trust.
       const repoLabelDriven = _configState.data.repoLabelDriven || {};
+      // hivecommons/hive#23935 per-repo clanker-requested overrides.
+      const repoClankerRequested = _configState.data.repoClankerRequested || {};
       const ldApproval = _configState.data.labelDrivenApproval || {};
       const ldDefaultLabels = Array.isArray(ldApproval.approvalLabels) ? ldApproval.approvalLabels : ['triage/accepted'];
       const ldLocked = !dashboardRoleAtLeast(window._hiveRole || 'read', 'write');
@@ -89737,6 +89862,39 @@ function burnAreaChart() {
             <div class="config-field"><label>Approval labels ${settingHelpMark('maintainer-commands', 'label-driven-repositories', 'Approval labels', 'Comma-separated labels whose trusted addition approves an issue on this repo. Empty inherits the all-repos default (' + esc(ldDefaultLabels.join(', ')) + ').')}</label><input type="text" ${ldLocked ? 'disabled' : ''} value="${esc((ld.approvalLabels || []).join(', '))}" placeholder="${esc(ldDefaultLabels.join(', '))}" data-change-action="setRepoLabelDrivenLabels" data-arg0="${esc(r)}" data-arg-types="s,v"></div>
             <p class="config-help">Opt-in: <code>${esc((ld.effectiveLabels || ldDefaultLabels).join('</code>, <code>'))}</code> applied by a trusted triager/org member releases parked issues and counts as human sign-off. <a href="${esc(dashboardDocsHref('maintainer-commands', 'label-driven-repositories'))}" target="_blank" rel="noopener noreferrer" data-docs-page="maintainer-commands" data-docs-anchor="label-driven-repositories" data-action="gh3" data-stop="1">How label-driven repositories work</a></p>` : ''}
           </div>`;
+        // Per-repo clanker-requested overrides (hivecommons/hive#23935). The
+        // row shows the effective action and whether each field is inherited.
+        const rcx = (repoClankerRequested[r] || {});
+        const rcEff = rcx.effective || {};
+        const rcVal = rcx.value || {};
+        const rcHas = Object.prototype.hasOwnProperty.call(rcx, 'value');
+        const rcActionVal = rcHas && rcVal.action ? rcVal.action : 'inherit';
+        const rcActions = [['inherit', 'inherit'], ['off', 'off'], ['park', 'park'], ['close', 'close'], ['report', 'report']];
+        const rcActionOptions = rcActions.map(pair => `<option value="${pair[0]}" ${pair[0] === rcActionVal ? 'selected' : ''}>${pair[1]}</option>`).join('');
+        let rcTiersVal = '';
+        if (rcHas && Array.isArray(rcVal.approvedTiers)) rcTiersVal = rcVal.approvedTiers.length ? rcVal.approvedTiers.join(', ') : 'none';
+        const rcAccounts = Array.isArray(rcVal.approvedUsers) ? rcVal.approvedUsers : [];
+        const rcAccountRows = rcAccounts.map(u => `<div class="config-list-item"><span>@${esc(u.login)} <span class="fs-xs text-muted">id ${esc(String(u.id))}</span></span><button class="remove-item" data-action="removeRepoClankerAccount" data-arg0="${esc(r)}" data-arg1="${esc(String(u.id))}" data-arg-types="s,s">✕</button></div>`).join('');
+        const rcSub = `<div class="config-list-item ld-sub" data-clanker-repo="${esc(r)}">
+            <span style="display:none" data-setting-keys="project.repo_policies[].clanker_requested_action project.repo_policies[].clanker_requested_approved_tiers[] project.repo_policies[].clanker_requested_approved_users[].id project.repo_policies[].clanker_requested_approved_users[].login project.repo_policies[].clanker_requested_close_message project.repo_policies[].clanker_requested_park_message"></span>
+            <div class="config-field"><label>Clanker-requested action ${yamlHint('repo_policies[].clanker_requested_action')}</label>
+              <select data-change-action="setRepoClankerAction" data-arg0="${esc(r)}" data-arg-types="s,v">${rcActionOptions}</select>
+              <div class="config-help">Effective: <code>${esc(rcEff.action || 'off')}</code>${rcHas && rcVal.action ? ' (override)' : ' (inherited)'}</div></div>
+            <div class="config-field"><label>Approved tiers</label>
+              <input type="text" value="${esc(rcTiersVal)}" placeholder="inherit: ${esc((rcEff.approvedTiers || []).join(', '))}" data-change-action="setRepoClankerTiers" data-arg0="${esc(r)}" data-arg-types="s,v" title="Blank inherits the hive set. Type none for an explicitly empty set. Otherwise a comma-separated list of tiers.">
+              <div class="config-help">Effective: <code>${esc((rcEff.approvedTiers || []).join(', ') || 'none')}</code></div></div>
+            <div class="config-field"><label>Extra approved accounts</label>
+              ${rcAccountRows || '<div class="fs-xs text-muted">None beyond the hive-wide list</div>'}
+              <div class="config-list-add">
+                <input type="text" id="cfg-clanker-repo-account-${i}" placeholder="github login" title="Approve this account for this repo only">
+                <button class="hv-btn btn-primary" data-action="addRepoClankerAccount" data-arg0="${esc(r)}" data-arg1="cfg-clanker-repo-account-${i}" data-arg-types="s,s">+ Add</button>
+              </div></div>
+            <div class="config-field"><label>Close notice override</label>
+              <input type="text" value="${esc(rcVal.closeMessage || '')}" placeholder="inherit the hive notice" data-change-action="setRepoClankerMessage" data-arg0="${esc(r)}" data-arg1="close" data-arg-types="s,s,v"></div>
+            <div class="config-field"><label>Park notice override</label>
+              <input type="text" value="${esc(rcVal.parkMessage || '')}" placeholder="inherit the hive notice" data-change-action="setRepoClankerMessage" data-arg0="${esc(r)}" data-arg1="park" data-arg-types="s,s,v"></div>
+            <button class="remove-item" data-action="clearRepoClankerOverrides" data-arg0="${esc(r)}" data-arg-types="s" title="Clear every clanker-requested override for this repo and inherit the hive policy">Clear all overrides</button>
+          </div>`;
         // Per-repo path ignore list (#21574). One gitignore-style pattern per
         // line; empty means every path in the repo is in scope, which is the
         // default and the empty state the box names.
@@ -89748,7 +89906,7 @@ function burnAreaChart() {
         const ipSub = repoIgnorePathsEditorHtml(r, ipPatterns, ipLocked, ipEntry.filePatterns || []);
         // Fully forge-qualified so the row is unambiguous: github.ibm.com/org/repo.
         const displayName = ghHost + '/' + r;
-        return `<div class="config-list-item config-repo-row" style="align-items:center;gap:var(--sp-3)"><span data-action="setDefaultRepo" data-arg0="${esc(r)}" style="${starStyle}" title="${starTitle}">${isDefault ? '★' : '☆'}</span><span class="config-repo-name" title="${esc(displayName)}">${esc(displayName)}</span><label class="rt-check" title="${holdTitle}"><input type="checkbox" ${effectiveHold ? 'checked' : ''} ${selfAuthEnvLocked ? 'disabled' : ''} data-change-action="toggleRepoSelfAuthHold" data-arg0="${esc(r)}" data-arg-types="s,c"> Hold hive-authored PRs for human sign-off (#5117)</label>${inheritButton}${rtRow}${cbRow}${opRow}<span style="${pillBase}" title="${pillTitle}">${pillLabel}</span><button class="remove-item" data-action="removeListItem" data-arg0="repos" data-arg1="list" data-arg2="${i}" data-arg-types="s,s,j">&#x2715;</button></div>` + dependencyRow + ipSub + ldSub + renderRepoWorkflowRow(r);
+        return `<div class="config-list-item config-repo-row" style="align-items:center;gap:var(--sp-3)"><span data-action="setDefaultRepo" data-arg0="${esc(r)}" style="${starStyle}" title="${starTitle}">${isDefault ? '★' : '☆'}</span><span class="config-repo-name" title="${esc(displayName)}">${esc(displayName)}</span><label class="rt-check" title="${holdTitle}"><input type="checkbox" ${effectiveHold ? 'checked' : ''} ${selfAuthEnvLocked ? 'disabled' : ''} data-change-action="toggleRepoSelfAuthHold" data-arg0="${esc(r)}" data-arg-types="s,c"> Hold hive-authored PRs for human sign-off (#5117)</label>${inheritButton}${rtRow}${cbRow}${opRow}<span style="${pillBase}" title="${pillTitle}">${pillLabel}</span><button class="remove-item" data-action="removeListItem" data-arg0="repos" data-arg1="list" data-arg2="${i}" data-arg-types="s,s,j">&#x2715;</button></div>` + dependencyRow + ipSub + ldSub + rcSub + renderRepoWorkflowRow(r);
       }).join('');
       const hostNote = isGHE
         ? ` on <strong style="color:var(--indigo)">${esc(ghHost)}</strong> (GitHub Enterprise)`
@@ -90410,6 +90568,81 @@ function burnAreaChart() {
     }
     function repoLabelDrivenPayload() {
       return Object.fromEntries(Object.entries(_configState.data.repoLabelDriven || {}).map(([k, v]) => [k, v && v.enabled ? { enabled: true, approvalLabels: v.approvalLabels || [] } : null]));
+    }
+
+    // ── Per-repo clanker-requested overrides (hivecommons/hive#23935) ──
+    // Only repositories the operator actually edited are sent, so an
+    // untouched repository's override is never cleared by an unrelated save.
+    function repoClankerRequestedPayload() {
+      const staged = _configState.data.repoClankerDirty || {};
+      const out = {};
+      Object.keys(staged).forEach(k => { out[k] = staged[k]; });
+      return out;
+    }
+    function stageRepoClanker(repo, patch) {
+      if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'write')) {
+        showToast('Write or owner role is required to change the clanker-requested policy.', 'error');
+        renderConfigTab('Repos');
+        return;
+      }
+      if (!_configState.data.repoClankerDirty) _configState.data.repoClankerDirty = {};
+      if (!_configState.data.repoClankerRequested) _configState.data.repoClankerRequested = {};
+      const entry = _configState.data.repoClankerRequested[repo] || {};
+      const stagedEntry = _configState.data.repoClankerDirty[repo];
+      const base = stagedEntry ? Object.assign({}, stagedEntry) : Object.assign({}, entry.value || {});
+      const next = Object.assign({}, base, patch);
+      Object.keys(next).forEach(k => { if (next[k] === undefined) delete next[k]; });
+      _configState.data.repoClankerDirty[repo] = next;
+      _configState.data.repoClankerRequested[repo] = Object.assign({}, entry, { value: next });
+      markDirty('repos', 'repoClankerRequested', repoClankerRequestedPayload());
+      renderConfigTab('Repos');
+    }
+    function setRepoClankerAction(repo, value) {
+      stageRepoClanker(repo, { action: value === 'inherit' ? undefined : value });
+    }
+    function setRepoClankerTiers(repo, value) {
+      const v = String(value || '').trim();
+      if (!v) { stageRepoClanker(repo, { approvedTiers: undefined }); return; }
+      if (v.toLowerCase() === 'none') { stageRepoClanker(repo, { approvedTiers: [] }); return; }
+      stageRepoClanker(repo, { approvedTiers: hiveSplitLabelList(v) });
+    }
+    function setRepoClankerMessage(repo, kind, value) {
+      const v = String(value || '');
+      stageRepoClanker(repo, kind === 'close' ? { closeMessage: v || undefined } : { parkMessage: v || undefined });
+    }
+    function clearRepoClankerOverrides(repo) {
+      if (!_configState.data.repoClankerDirty) _configState.data.repoClankerDirty = {};
+      _configState.data.repoClankerDirty[repo] = null;
+      if (_configState.data.repoClankerRequested && _configState.data.repoClankerRequested[repo]) {
+        delete _configState.data.repoClankerRequested[repo].value;
+      }
+      markDirty('repos', 'repoClankerRequested', repoClankerRequestedPayload());
+      renderConfigTab('Repos');
+    }
+    async function addRepoClankerAccount(repo, inputId) {
+      const el = document.getElementById(inputId);
+      const login = ((el && el.value) || '').trim();
+      if (!login) return;
+      try {
+        const r = await fetch('/api/clanker-requested/accounts/resolve', {
+          method: 'POST', headers: _inceptionAuthHeaders(), body: JSON.stringify({ login })
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) { showToast(d.error || ('Unknown GitHub login: ' + login), 'error'); return; }
+        if (!_configState.data.repoClankerDirty) _configState.data.repoClankerDirty = {};
+        const entry = (_configState.data.repoClankerRequested || {})[repo] || {};
+        const cur = _configState.data.repoClankerDirty[repo] || Object.assign({}, entry.value || {});
+        const users = (Array.isArray(cur.approvedUsers) ? cur.approvedUsers : []).filter(u => u.id !== d.id).concat([{ id: d.id, login: d.login }]);
+        stageRepoClanker(repo, { approvedUsers: users });
+      } catch (e) {
+        showToast('Could not resolve login: ' + e.message, 'error');
+      }
+    }
+    function removeRepoClankerAccount(repo, id) {
+      const entry = (_configState.data.repoClankerRequested || {})[repo] || {};
+      const cur = _configState.data.repoClankerDirty[repo] || Object.assign({}, entry.value || {});
+      const users = (Array.isArray(cur.approvedUsers) ? cur.approvedUsers : []).filter(u => String(u.id) !== String(id));
+      stageRepoClanker(repo, { approvedUsers: users });
     }
     function toggleRepoLabelDriven(repo, checked) {
       if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'write')) {

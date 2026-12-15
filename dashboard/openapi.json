@@ -17643,6 +17643,117 @@
         }
       }
     },
+    "/api/clanker-requested/accounts/resolve": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Resolve a GitHub login to its account ID",
+        "description": "Looks up the numeric GitHub account ID for a login, for the clanker-requested approved-account list (project.issue_filter.reporter_trust.clanker_requested_approved_users). Matching on the ID keeps an approved account approved after it is renamed. An unknown login is refused with 404. Requires owner role.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "login": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "login"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Resolved account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "login": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requires owner role"
+          },
+          "404": {
+            "description": "Unknown GitHub login"
+          }
+        }
+      }
+    },
+    "/api/clanker-requested/notice/preview": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Preview a clanker-requested notice",
+        "description": "Renders the close or park notice exactly as it would be posted, with an example linked issue, the relay setup link and the addendum, and posts nothing to GitHub. Requires owner role.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "close",
+                      "park"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "addendum": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Rendered notice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rendered": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown kind or a notice over the 4000-byte limit"
+          },
+          "403": {
+            "description": "Requires owner role"
+          }
+        }
+      }
+    },
     "/api/config/governor/repos": {
       "put": {
         "tags": [
@@ -17665,6 +17776,16 @@
                   },
                   "primaryRepo": {
                     "type": "string"
+                  },
+                  "repoClankerRequested": {
+                    "type": "object",
+                    "description": "Per-repository clanker-requested overrides (hivecommons/hive#23935). A null value clears every override for that repository; within an object a null field inherits, an empty approvedTiers list means no tier approves there, and approvedUsers adds to the hive-wide list.",
+                    "additionalProperties": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    }
                   }
                 }
               }
@@ -17688,7 +17809,7 @@
             }
           },
           "400": {
-            "description": "Empty repo list, invalid repo name, cross-host repo, or no default repo set"
+            "description": "Empty repo list, invalid repo name, cross-host repo, no default repo set, or invalid clanker-requested override"
           },
           "403": {
             "description": "Requires owner role"
