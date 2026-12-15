@@ -80,6 +80,13 @@ func (c *fakeClock) Now() time.Time {
 	return c.now
 }
 
+// advance moves the clock on by d without a reading.
+func (c *fakeClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
 func begin(t *testing.T, dir, id string, clock *fakeClock, memory func() (MemoryReading, bool)) *Recorder {
 	t.Helper()
 	opts := Options{Dir: dir, ID: id, SetCrashOutput: noCrashOutput, Memory: memory}
@@ -110,11 +117,11 @@ func readStarts(t *testing.T, dir string) []Record {
 	return out
 }
 
-func readCurrent(t *testing.T, dir string) state {
+func readCurrent(t *testing.T, dir, id string) state {
 	t.Helper()
-	st, ok := readState(dir)
+	st, ok := readState(dir, id)
 	if !ok {
-		t.Fatal("no start-current.json")
+		t.Fatalf("no %s", StateFileName(id))
 	}
 	return st
 }
@@ -149,6 +156,7 @@ func TestVerdicts(t *testing.T) {
 		t.Fatalf("after a self-upgrade failure previous = %+v (first close must win)", got)
 	}
 
+	clock.advance(StaleAfter)
 	fourth := begin(t, dir, "aaaa0004", clock, nil)
 	if got := fourth.Previous(); got.Verdict != VerdictNotClosed || got.Start != "aaaa0003" || got.EndedAt != "" || got.LastSeenAlive == "" {
 		t.Fatalf("after no close previous = %+v", got)
@@ -156,7 +164,7 @@ func TestVerdicts(t *testing.T) {
 	if err := fourth.Close("anything-else"); err != nil {
 		t.Fatal(err)
 	}
-	if st := readCurrent(t, dir); st.Ended != VerdictClean {
+	if st := readCurrent(t, dir, "aaaa0004"); st.Ended != VerdictClean {
 		t.Fatalf("an unknown end verdict recorded %q, want clean", st.Ended)
 	}
 
@@ -224,7 +232,13 @@ func TestNotClosedAfterHolderKilled(t *testing.T) {
 	}
 	_ = cmd.Wait()
 
-	next := begin(t, dir, "next0001", nil, nil)
+	// The killed holder's heartbeat is still fresh right after the kill; the
+	// next start judges it once that heartbeat is stale.
+	next, err := Begin(Options{Dir: dir, ID: "next0001", SetCrashOutput: noCrashOutput,
+		Now: func() time.Time { return time.Now().Add(StaleAfter + time.Second) }})
+	if err != nil {
+		t.Fatal(err)
+	}
 	prev := next.Previous()
 	if prev.Verdict != VerdictNotClosed || prev.Start != "holder01" {
 		t.Fatalf("after SIGKILL previous = %+v, want not-closed holder01", prev)
@@ -338,15 +352,16 @@ func TestMemoryReadingSurvivesRestart(t *testing.T) {
 		return MemoryReading{UsedBytes: 100 * n, Limit: "512 MiB", LimitBytes: 512 << 20, OOMKills: &n}, true
 	}
 	rec := begin(t, dir, "mem00001", clock, memory)
-	firstSeen := readCurrent(t, dir).LastSeenAlive
+	firstSeen := readCurrent(t, dir, "mem00001").LastSeenAlive
 	if err := rec.Heartbeat(); err != nil {
 		t.Fatal(err)
 	}
-	st := readCurrent(t, dir)
+	st := readCurrent(t, dir, "mem00001")
 	if st.LastSeenAlive == firstSeen || st.Memory == nil || st.Memory.OOMKills == nil || *st.Memory.OOMKills != 2 {
 		t.Fatalf("heartbeat state = %+v", st)
 	}
 
+	clock.advance(StaleAfter)
 	next := begin(t, dir, "mem00002", clock, func() (MemoryReading, bool) { return MemoryReading{}, false })
 	prev := next.Previous()
 	if prev.Verdict != VerdictNotClosed || prev.Memory == nil || prev.Memory.OOMKills == nil || *prev.Memory.OOMKills != 2 || prev.Memory.Limit != "512 MiB" || prev.Memory.ReadAt == "" {
@@ -355,7 +370,7 @@ func TestMemoryReadingSurvivesRestart(t *testing.T) {
 	if got := readStarts(t, dir)[1].Previous.Memory; got == nil || *got.OOMKills != 2 {
 		t.Fatalf("starts line memory = %+v", got)
 	}
-	if readCurrent(t, dir).Memory != nil {
+	if readCurrent(t, dir, "mem00002").Memory != nil {
 		t.Fatal("a failed reading must record none")
 	}
 
@@ -367,7 +382,7 @@ func TestMemoryReadingSurvivesRestart(t *testing.T) {
 	if err := last.Heartbeat(); err != nil {
 		t.Fatal(err)
 	}
-	if st := readCurrent(t, dir); st.Memory == nil || st.Memory.Limit != LimitUnknown || st.Ended != VerdictClean {
+	if st := readCurrent(t, dir, "mem00003"); st.Memory == nil || st.Memory.Limit != LimitUnknown || st.Ended != VerdictClean {
 		t.Fatalf("closed state = %+v", st)
 	}
 }
@@ -376,17 +391,17 @@ func TestStartHeartbeatTicksUntilClose(t *testing.T) {
 	dir := t.TempDir()
 	clock := &fakeClock{now: time.Date(2026, 10, 3, 0, 0, 0, 0, time.UTC), step: time.Second}
 	rec := begin(t, dir, "beat0001", clock, nil)
-	first := readCurrent(t, dir).LastSeenAlive
+	first := readCurrent(t, dir, "beat0001").LastSeenAlive
 	rec.StartHeartbeat(time.Millisecond)
 	rec.StartHeartbeat(time.Millisecond)
 	testutil.Eventually(t, 10*time.Second, func() bool {
-		st, ok := readState(dir)
+		st, ok := readState(dir, "beat0001")
 		return ok && st.LastSeenAlive != first
 	}, "heartbeat never refreshed last_seen_alive")
 	if err := rec.Close(VerdictClean); err != nil {
 		t.Fatal(err)
 	}
-	closed := readCurrent(t, dir)
+	closed := readCurrent(t, dir, "beat0001")
 	if closed.Ended != VerdictClean {
 		t.Fatalf("state after close = %+v", closed)
 	}
@@ -440,8 +455,10 @@ func TestFileModesAndGarbageState(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, StateFilename), []byte("not json"), 0o644); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{LegacyStateFilename, StateFileName("garbage1")} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("not json"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	rec := begin(t, dir, "mode0001", nil, nil)
 	if rec.Previous().Verdict != VerdictUnknown {
@@ -476,6 +493,11 @@ func TestBeginErrors(t *testing.T) {
 	if _, err := Begin(Options{Dir: t.TempDir()}); err == nil {
 		t.Fatal("Begin without an identifier must fail")
 	}
+	for _, id := range []string{"../up", "a/b", `a\b`} {
+		if _, err := Begin(Options{Dir: t.TempDir(), ID: id, SetCrashOutput: noCrashOutput}); err == nil {
+			t.Fatalf("Begin with identifier %q must fail", id)
+		}
+	}
 	file := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -490,7 +512,7 @@ func TestBeginErrors(t *testing.T) {
 	if err != nil || !errors.Is(rec.CrashOutputErr(), setErr) {
 		t.Fatalf("crash output failure: rec err=%v crash err=%v", err, rec.CrashOutputErr())
 	}
-	if readCurrent(t, dir).Start != "crash002" {
+	if readCurrent(t, dir, "crash002").Start != "crash002" {
 		t.Fatal("a crash output failure must still record the start")
 	}
 
@@ -504,7 +526,7 @@ func TestBeginErrors(t *testing.T) {
 	if _, err := Begin(Options{Dir: same, ID: "same0001", Now: func() time.Time { return fixed }, SetCrashOutput: noCrashOutput}); err != nil {
 		t.Fatal(err)
 	}
-	if st := readCurrent(t, same); st.CrashFile != logread.HistoryFileName(logread.SourceCrash, fixed.Add(time.Millisecond)) {
+	if st := readCurrent(t, same, "same0001"); st.CrashFile != logread.HistoryFileName(logread.SourceCrash, fixed.Add(time.Millisecond)) {
 		t.Fatalf("crash file = %q, want the next free millisecond", st.CrashFile)
 	}
 	if data, err := os.ReadFile(filepath.Join(same, kept)); err != nil || !strings.Contains(string(data), "panic: earlier") {
@@ -533,5 +555,161 @@ func TestNilRecorderAndNewID(t *testing.T) {
 	rec := begin(t, t.TempDir(), "idcheck1", nil, nil)
 	if rec.ID() != "idcheck1" {
 		t.Fatalf("ID() = %q", rec.ID())
+	}
+}
+
+// hivecommons/hive#24215: a rolling upgrade starts the new process while the
+// old one still runs and heartbeats in the same directory. The new start
+// records it as overlapping (INFO), then settles it as clean once it closes.
+func TestOverlappingStartSettlesClean(t *testing.T) {
+	dir := t.TempDir()
+	clock := &fakeClock{now: time.Date(2026, 12, 15, 19, 50, 0, 0, time.UTC), step: time.Second}
+	a := begin(t, dir, "aaaa0a01", clock, nil)
+	if err := a.Heartbeat(); err != nil {
+		t.Fatal(err)
+	}
+
+	b := begin(t, dir, "bbbb0b01", clock, nil)
+	if got := b.Previous(); got.Verdict != VerdictOverlapping || got.Start != "aaaa0a01" || !got.Overlapped {
+		t.Fatalf("previous while A still runs = %+v, want overlapping aaaa0a01", got)
+	}
+	// A keeps heartbeating, then drains and closes; it writes only its own record.
+	if err := a.Heartbeat(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Close(VerdictClean); err != nil {
+		t.Fatal(err)
+	}
+	if st := readCurrent(t, dir, "bbbb0b01"); st.Start != "bbbb0b01" || st.Ended != "" {
+		t.Fatalf("A overwrote B's record: %+v", st)
+	}
+	if err := b.Heartbeat(); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.Previous(); got.Verdict != VerdictClean || got.Start != "aaaa0a01" || !got.Overlapped || got.EndedAt == "" {
+		t.Fatalf("previous after A closed = %+v, want clean aaaa0a01", got)
+	}
+	if _, ok := readState(dir, "aaaa0a01"); ok {
+		t.Fatal("A's settled record was kept")
+	}
+
+	starts := readStarts(t, dir)
+	want := []struct{ id, verdict, level string }{
+		{"aaaa0a01", VerdictUnknown, "INFO"},
+		{"bbbb0b01", VerdictOverlapping, "INFO"},
+		{"bbbb0b01", VerdictClean, "INFO"},
+	}
+	if len(starts) != len(want) {
+		t.Fatalf("starts.log = %+v, want %d lines", starts, len(want))
+	}
+	for i, w := range want {
+		if starts[i].Start != w.id || starts[i].Previous.Verdict != w.verdict || starts[i].Level != w.level {
+			t.Fatalf("starts[%d] = %+v, want %+v", i, starts[i], w)
+		}
+	}
+	if res := logread.Read(logread.Request{Source: logread.SourceStarts, MinLevel: "warn"}, logread.Options{OutputDir: dir}); res.LineCount != 0 {
+		t.Fatalf("a clean rolling upgrade logged WARN lines: %+v", res.Lines)
+	}
+
+	// A heartbeat and close after B began change nothing for B's successor:
+	// the next start names B, not A.
+	if err := a.Heartbeat(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Close(VerdictClean); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Close(VerdictClean); err != nil {
+		t.Fatal(err)
+	}
+	c := begin(t, dir, "cccc0c01", clock, nil)
+	if got := c.Previous(); got.Verdict != VerdictClean || got.Start != "bbbb0b01" {
+		t.Fatalf("C's previous = %+v, want clean bbbb0b01", got)
+	}
+}
+
+// hivecommons/hive#24215: when the newer of two overlapping processes stops
+// first, the next start still judges it rather than the survivor.
+func TestNewerStartNotLostWhenOlderOutlivesIt(t *testing.T) {
+	dir := t.TempDir()
+	clock := &fakeClock{now: time.Date(2026, 12, 14, 19, 50, 0, 0, time.UTC), step: time.Second}
+	a := begin(t, dir, "aaaa0a02", clock, nil)
+	b := begin(t, dir, "bbbb0b02", clock, nil)
+	if got := b.Previous(); got.Verdict != VerdictOverlapping {
+		t.Fatalf("B's previous = %+v, want overlapping", got)
+	}
+	// B stops without closing; A runs on for hours.
+	for i := 0; i < 5; i++ {
+		clock.advance(time.Hour)
+		if err := a.Heartbeat(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.Close(VerdictClean); err != nil {
+		t.Fatal(err)
+	}
+	c := begin(t, dir, "cccc0c02", clock, nil)
+	if got := c.Previous(); got.Verdict != VerdictNotClosed || got.Start != "bbbb0b02" {
+		t.Fatalf("C's previous = %+v, want not-closed bbbb0b02", got)
+	}
+	for _, id := range []string{"aaaa0a02", "bbbb0b02"} {
+		if _, ok := readState(dir, id); ok {
+			t.Fatalf("judged record %s was kept", id)
+		}
+	}
+}
+
+// A run that stopped heartbeating without closing reads not-closed, at Begin
+// when it is already stale, and when an overlapping run goes stale later.
+func TestStaleRunIsNotClosed(t *testing.T) {
+	dir := t.TempDir()
+	clock := &fakeClock{now: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC), step: time.Second}
+	begin(t, dir, "aaaa0a03", clock, nil)
+	clock.advance(StaleAfter)
+	b := begin(t, dir, "bbbb0b03", clock, nil)
+	if got := b.Previous(); got.Verdict != VerdictNotClosed || got.Start != "aaaa0a03" || got.Overlapped {
+		t.Fatalf("previous of a stale run = %+v, want not-closed", got)
+	}
+
+	// C overlaps a live B, then B is killed: C's heartbeat settles it.
+	c := begin(t, dir, "cccc0c03", clock, nil)
+	if got := c.Previous(); got.Verdict != VerdictOverlapping || got.Start != "bbbb0b03" {
+		t.Fatalf("C's previous = %+v, want overlapping bbbb0b03", got)
+	}
+	if err := c.Heartbeat(); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Previous(); got.Verdict != VerdictOverlapping {
+		t.Fatalf("settled while B's heartbeat is fresh: %+v", got)
+	}
+	clock.advance(StaleAfter)
+	if err := c.Heartbeat(); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Previous(); got.Verdict != VerdictNotClosed || got.Start != "bbbb0b03" || !got.Overlapped {
+		t.Fatalf("C's previous after B went stale = %+v, want not-closed", got)
+	}
+	starts := readStarts(t, dir)
+	last := starts[len(starts)-1]
+	if last.Start != "cccc0c03" || last.Level != "WARN" || last.Previous.Verdict != VerdictNotClosed {
+		t.Fatalf("settling line = %+v", last)
+	}
+}
+
+// A start after an upgrade from a build that kept one shared
+// start-current.json judges that record and removes it.
+func TestLegacySharedRecordIsRead(t *testing.T) {
+	dir := t.TempDir()
+	clock := &fakeClock{now: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC), step: time.Second}
+	old := `{"start":"0ld0ld01","pid":1,"started_at":"2026-12-14T00:00:00Z","last_seen_alive":"2026-12-14T23:59:00Z","ended":"clean","ended_at":"2026-12-14T23:59:00Z"}`
+	if err := os.WriteFile(filepath.Join(dir, LegacyStateFilename), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := begin(t, dir, "new0new1", clock, nil)
+	if got := rec.Previous(); got.Verdict != VerdictClean || got.Start != "0ld0ld01" {
+		t.Fatalf("previous from the legacy record = %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, LegacyStateFilename)); !os.IsNotExist(err) {
+		t.Fatalf("legacy record kept: %v", err)
 	}
 }
