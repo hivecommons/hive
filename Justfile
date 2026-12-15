@@ -3506,7 +3506,7 @@ contribute-standby backend="" mode="docker":
 # Usage: just contribute-k8s                          (default namespace: hive-contributor)
 #        just contribute-k8s my-namespace              (custom namespace)
 #        just contribute-k8s my-namespace out.yaml     (write to file instead of stdout)
-#        just contribute-k8s my-namespace "" <tag>     (pin a specific image tag, #2549)
+#        just contribute-k8s my-namespace "" v4        (pin a specific image tag, #2549)
 #
 # Unlike the earlier config-only generator, this now ALSO emits a Deployment that
 # actually RUNS the contributor relay in HEADLESS mode (kubestellar/hive#2660,
@@ -3515,7 +3515,7 @@ contribute-standby backend="" mode="docker":
 # into). Applying the output results in a running contributor, not three inert
 # config objects. Like before, it PRINTS YAML (or writes a file) and prints an
 # apply instruction — it never invokes kubectl itself.
-contribute-k8s namespace="hive-contributor" outfile="" image_tag="":
+contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
     #!/usr/bin/env bash
     set -euo pipefail
 
@@ -3575,11 +3575,7 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="":
 
     NS="{{namespace}}"
     IMAGE_TAG="{{image_tag}}"
-    # Use the same contributor image as the container launcher unless pinned.
-    IMAGE="{{hive_image}}"
-    if [[ -n "$IMAGE_TAG" ]]; then
-      IMAGE="${IMAGE_REPO}:${IMAGE_TAG}"
-    fi
+    IMAGE="${IMAGE_REPO}:${IMAGE_TAG}"
     BACKEND="${AGENT_BACKEND:-claude}"
 
     # ── RuntimeClass name check (#12227) ──
