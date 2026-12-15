@@ -38,6 +38,8 @@ function load(env) {
     pick(/const STAGE_TRACKER_WAITING_FILTER_PARAM = [^\n]*\n/, 'FILTER_PARAM'),
     pick(/const STAGE_TRACKER_WAIT_KIND_WORDS = \{[\s\S]*?\n    \};\n/, 'WAIT_KIND_WORDS'),
     'var _stageTrackerWaitingPrevCount = null;',
+    'var _stageTrackerWaitingDismissedSig = "";',
+    pick(/function stageTrackerWaitingSig\(w\) \{[\s\S]*?\n    \}\n/, 'stageTrackerWaitingSig'),
     pick(/function stageTrackerWaitingOnYou\(d\) \{[\s\S]*?\n    \}\n/, 'stageTrackerWaitingOnYou'),
     pick(/function stageTrackerWaitKindWords\(kind\) \{[^\n]*\n/, 'stageTrackerWaitKindWords'),
     pick(/function stageTrackerWaitingTitle\(w, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerWaitingTitle'),
@@ -157,4 +159,21 @@ test('?filter=waiting-on-you applies the filter once and drops the parameter', (
   assert.strictEqual(api.window.location.href, 'http://h/#section-activity-monitor-section');
   const plain = load({ location: { href: 'http://h/#section-governor' } });
   assert.strictEqual(plain.stageTrackerApplyUrlFilter(), false);
+});
+
+test('toast is dismissible and the same item set stays quiet after the × until it changes', () => {
+  const api = load();
+  api.stageTrackerRenderWaiting(payload(items3.slice(0, 1)), T0);
+  api.stageTrackerRenderWaiting(payload(items3), T0 + 1000);
+  assert.strictEqual(api.toasts[0].opts.dismissible, true);
+  api.toasts[0].opts.onDismiss();
+  // Count dips then returns to the same set after the gap: no new toast.
+  api.stageTrackerRenderWaiting(payload(items3.slice(0, 1)), T0 + 11 * 60 * 1000);
+  api.stageTrackerRenderWaiting(payload(items3), T0 + 12 * 60 * 1000);
+  assert.strictEqual(api.toasts.length, 1);
+  // A different set toasts again.
+  const other = items3.slice(0, 2).concat([{ repo: 'o/r', number: 99, kind: 'needs-decision', who: 'operator' }]);
+  api.stageTrackerRenderWaiting(payload(items3.slice(0, 1)), T0 + 23 * 60 * 1000);
+  api.stageTrackerRenderWaiting(payload(other), T0 + 24 * 60 * 1000);
+  assert.strictEqual(api.toasts.length, 2);
 });

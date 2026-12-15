@@ -280,6 +280,9 @@ test('the View control renders all three tiers and marks the persisted one', () 
   h.ctx.hiveApplyExperienceLayer(h.window._lastStatus);
   assert.equal(h.elements['oc-xp-tier'].hidden, false);
   assert.deepEqual(h.tierOptions.map(o => o.textContent), ['Beginner', 'Intermediate', 'Advanced']);
+  // Each cell's title repeats its rendered label, so a cell that ellipsizes in
+  // a narrow popover still reads in full on hover.
+  assert.deepEqual(h.tierOptions.map(o => o.getAttribute('title')), ['Beginner', 'Intermediate', 'Advanced']);
   assert.equal(h.tierOption('intermediate').getAttribute('aria-checked'), 'true');
   assert.equal(h.tierOption('intermediate').getAttribute('tabindex'), '0');
   assert.equal(h.tierOption('beginner').getAttribute('aria-checked'), 'false');
@@ -310,8 +313,11 @@ test('the View control shows Full console for advanced only at ACMM L6', () => {
   h.store.set('hive.experience.tier.h1', 'advanced');
   h.ctx.hiveApplyExperienceLayer({ hiveId: 'h1', acmmLevel: 5 });
   assert.equal(h.tierOption('advanced').textContent, 'Advanced');
+  assert.equal(h.tierOption('advanced').getAttribute('title'), 'Advanced');
   h.ctx.hiveApplyExperienceLayer({ hiveId: 'h1', acmmLevel: 6 });
   assert.equal(h.tierOption('advanced').textContent, 'Full console');
+  // The tooltip tracks the rendered label, not the static markup text.
+  assert.equal(h.tierOption('advanced').getAttribute('title'), 'Full console');
   // The other two options keep their plain names at L6.
   assert.equal(h.tierOption('beginner').textContent, 'Beginner');
   assert.equal(h.tierOption('intermediate').textContent, 'Intermediate');

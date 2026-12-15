@@ -86,7 +86,7 @@ spec:
           overview-section: full
           runs-section: half
           pr-throughput-section: half
-          agents-section: half
+          agents-section: full
         widgets:
           runs-section:
             chart: bars
@@ -101,7 +101,7 @@ spec:
         spans:
           overview-section: full
           runs-section: half
-          agents-section: half
+          agents-section: full
   charts:
     defaults:
       series: bars

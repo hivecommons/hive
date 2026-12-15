@@ -925,6 +925,23 @@
         action.addEventListener('click', (e) => { e.stopPropagation(); opts.onAction(); dismissToast(el, null, null, true); });
         el.appendChild(action);
       }
+      if (opts.dismissible) {
+        // × on a timed toast: dismisses early without making it sticky, so
+        // the countdown bar and hover-pause stay as on every other toast.
+        el.classList.add('closable');
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'toast-close';
+        close.textContent = '×';
+        close.setAttribute('aria-label', 'Dismiss');
+        close.setAttribute('data-ux-tier', 'beginner');
+        close.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (typeof opts.onDismiss === 'function') opts.onDismiss();
+          dismissToast(el, null, null, true);
+        });
+        el.appendChild(close);
+      }
       container.appendChild(el);
       if (persistent) {
         const spinner = document.createElement('span');

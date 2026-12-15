@@ -213,7 +213,11 @@
         var button = buttons[i];
         var optionTier = hiveExperienceNormalizeTier(button.getAttribute('data-xp-tier-option'));
         var selected = optionTier === tier;
-        button.textContent = hiveExperienceTierLabel(optionTier, level);
+        var label = hiveExperienceTierLabel(optionTier, level);
+        button.textContent = label;
+        // The cell ellipsizes when the popover is narrow; keep the tooltip on
+        // the rendered label so "Full console" at L6 reads in full on hover.
+        button.setAttribute('title', label);
         button.setAttribute('aria-checked', selected ? 'true' : 'false');
         button.setAttribute('tabindex', selected ? '0' : '-1');
         button.classList.toggle('xp-tier-option--selected', selected);

@@ -5539,6 +5539,16 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 		startupAgents = startupLaunchNames(enabledAgents, b.onDemandFromPack)
 	}
 	b.agentMgr.MarkStartupLaunchQueued(startupAgents)
+	// Rebuild the published status AS SOON AS the stagger queue is known. The
+	// snapshot /api/status is serving was built earlier in boot (bootCollectors,
+	// #24102 follow-up), before this mark, so it reports every queued agent as
+	// "stopped" with no starting flag. Until the first eval cycle finishes —
+	// minutes into a 15s-per-agent stagger — that stale snapshot paints the
+	// whole fleet down-red even though the launches are healthy. refreshDashboard
+	// is defined by bootCollectors, which runs before this phase.
+	if b.refreshDashboard != nil {
+		deps.spawn("startup-status-refresh", b.refreshDashboard)
+	}
 	deps.spawn("agent-launch", func() {
 		agentIndex := 0
 		for _, name := range startupAgents {
