@@ -580,6 +580,13 @@ const VERDICT_WATCH_INTERVAL_MS = RELAY_TEST_TIMING ? 30 : 5000;
 let VERDICT_SETTLE_MS = 2000;
 const MAX_RECONNECT_DELAY_MS = 60000;
 const BASE_RECONNECT_DELAY_MS = 1000;
+// hivecommons/hive#24233: a hive that refuses this relay's registration token
+// (invalid, missing, expired or revoked) will refuse it again on an immediate
+// retry. The relay used to exit on that refusal, and a supervisor that restarted
+// it at once retried every couple of seconds, indefinitely. It now stays up and
+// retries that hub on this slower, growing delay instead.
+const REFUSED_RETRY_BASE_MS = 60 * 1000;
+const REFUSED_RETRY_MAX_MS = 30 * 60 * 1000;
 const TOKEN_REFRESH_MARGIN_MS = 300000;
 const TMUX_COMMAND_TIMEOUT_MS = Number(process.env.HIVE_TMUX_COMMAND_TIMEOUT_MS) || 15000;
 const LIVE_CLI_FIRST_INTERRUPT_DELAY_MS = Number(process.env.HIVE_LIVE_CLI_FIRST_INTERRUPT_DELAY_MS) || 1000;
@@ -2179,6 +2186,10 @@ function makeHub(url, token, disabled = false, contributorId = '', repoScope = n
     readyRequestSeq: 0,
     authenticated: false,
     authFailed: false,
+    // #24233: set when this hub refused the relay's registration token; the
+    // close handler then waits refusedRetryMs before reconnecting.
+    refusedRetryMs: 0,
+    refusedReason: '',
     // #16462/#16463: set by standby_ack, cleared whenever the connection it
     // was granted on goes away.
     standbyAcked: false,
@@ -3727,6 +3738,8 @@ function reloadHubsFromProjection() {
         stopHub(existing, 'registration token changed');
         existing.regToken = entry.token;
         existing.authFailed = false;
+        existing.refusedRetryMs = 0;
+        existing.refusedReason = '';
         existing.tlsHostMismatch = false;
         existing.reconnectDelay = BASE_RECONNECT_DELAY_MS;
         connectHub(existing);
@@ -12996,6 +13009,8 @@ function handleMessage(data, hub) {
       printOperatorMessageOnce(hub, msg.operator_message);
       hub.authenticated = true;
       hub.authFailed = false;
+      hub.refusedRetryMs = 0;
+      hub.refusedReason = '';
       hub.connectionId = msg.connection_id || '';
       hub.serverCapabilities = Array.isArray(msg.server_capabilities) ? msg.server_capabilities.slice() : [];
       // #22607: report this hive's console diagnostics sharing state and
@@ -13105,9 +13120,23 @@ function handleMessage(data, hub) {
       // another — only abort the whole process when every configured hub has
       // failed auth (or there is only one, matching the prior behaviour).
       hub.authFailed = true;
+      // #24233: an invalid, missing, expired or revoked registration token is
+      // a lasting refusal until the token is reissued (or an operator restores
+      // a revoked account). Keep running and retry this hub on a growing delay
+      // instead of exiting into a supervisor restart loop.
+      const refusalKind = permanentRefusalKind(msg);
+      if (refusalKind) {
+        hub.refusedRetryMs = hub.refusedRetryMs
+          ? Math.min(hub.refusedRetryMs * 2, REFUSED_RETRY_MAX_MS)
+          : REFUSED_RETRY_BASE_MS;
+        hub.refusedReason = sanitizeHubText(msg.reason);
+        console.error(`Not exiting: ${hub.url} refused this relay's registration token, ` +
+          `and retrying straight away would be refused again. Retrying in ${formatQuotaHoldRemaining(hub.refusedRetryMs)}; ` +
+          refusalRemediation(refusalKind));
+      }
       writeRelayStatus();
       if (hubs.every(h => h.authFailed)) {
-        process.exit(1);
+        if (!hubs.some(h => h.refusedRetryMs > 0)) exitProcess(1);
       } else {
         console.error(`Continuing with the remaining ${hubs.filter(h => !h.authFailed).length} hub(s).`);
         if (!currentTask && hub === hubs[activeHubIndex]) {
@@ -13695,6 +13724,29 @@ function wsCloseCorrelation(hub, now = Date.now()) {
     `heartbeat_interval_ms=${HEARTBEAT_INTERVAL_MS} heartbeat_timeout_ms=${HEARTBEAT_TIMEOUT_MS}`;
 }
 
+// permanentRefusalKind names what an auth_failed refused when retrying cannot
+// help until the token or the account is fixed: 'token' for an invalid,
+// missing or expired registration token, 'revoked' for a revoked account, or
+// null for any other failure (a role claim, a transient auth error), which
+// keeps the old exit behaviour.
+function permanentRefusalKind(msg) {
+  if (!msg) return null;
+  const reason = String(msg.reason || '');
+  if (/registration token|token expired|\binvalid token\b|\bmissing token\b|\bbad token\b/i.test(reason)) return 'token';
+  if (/\brevoked\b/i.test(reason)) return 'revoked';
+  return null;
+}
+
+// refusalRemediation says how a contributor stops a lasting refusal: reissue a
+// registration token, or ask a hub operator to restore a revoked account.
+function refusalRemediation(kind) {
+  if (kind === 'revoked') {
+    return 'an operator has to restore this account\'s access before this relay can connect.';
+  }
+  return 'reissue the registration token with POST /api/contribute/reissue-token (or `hivectl hives reissue`), ' +
+    'or register again with `just contribute-setup <backend>`.';
+}
+
 function connectHub(hub) {
   if (hub.reconnectTimer) { clearTimeout(hub.reconnectTimer); hub.reconnectTimer = null; }
   if (hub.heartbeatInterval) { clearInterval(hub.heartbeatInterval); hub.heartbeatInterval = null; }
@@ -13771,8 +13823,17 @@ function connectHub(hub) {
       invalidateReadyRetry(hub, 'tls hostname mismatch');
       return;
     }
-    console.log(`Connection to ${hub.url} closed (${describeWsClose(code, reason)}). ` +
-      `${wsCloseCorrelation(hub)}. Reconnecting in ${hub.reconnectDelay}ms...`);
+    // #24233: a hub that refused this relay's registration token is retried
+    // on the slower refusal delay, with the reason kept on screen.
+    const refused = hub.authFailed && hub.refusedRetryMs > 0;
+    const delay = refused ? hub.refusedRetryMs : hub.reconnectDelay;
+    if (refused) {
+      console.log(`Connection to ${hub.url} closed (${describeWsClose(code, reason)}). ` +
+        `Refused: ${hub.refusedReason}. Retrying in ${formatQuotaHoldRemaining(delay)}...`);
+    } else {
+      console.log(`Connection to ${hub.url} closed (${describeWsClose(code, reason)}). ` +
+        `${wsCloseCorrelation(hub)}. Reconnecting in ${hub.reconnectDelay}ms...`);
+    }
     // #7732: a `ready` in flight on this socket died with it; the auth_ok of
     // the reconnect asks afresh.
     hub.readyOutstanding = false;
@@ -13782,8 +13843,8 @@ function connectHub(hub) {
     hub.scopePending = hub.repoScope !== null || !!hub.scopeSent;
     writeRelayStatus();
     invalidateReadyRetry(hub, 'socket closed');
-    hub.reconnectTimer = setTimeout(() => connectHub(hub), hub.reconnectDelay);
-    hub.reconnectDelay = Math.min(hub.reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
+    hub.reconnectTimer = setTimeout(() => connectHub(hub), delay);
+    if (!refused) hub.reconnectDelay = Math.min(hub.reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
   }));
 
   hub.ws.on('error', (err) => inConsoleHub(hub, () => {
@@ -14431,6 +14492,9 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     currentHiveURLFromRegistry,
     handleTLSHostMismatch,
     connectHub,
+    permanentRefusalKind,
+    REFUSED_RETRY_BASE_MS,
+    REFUSED_RETRY_MAX_MS,
     __setRegistryFetch: fn => { fetchHubRegistry = fn; },
     recordHubSeen,
     writeHubsSeenNow,

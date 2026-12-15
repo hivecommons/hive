@@ -18283,6 +18283,162 @@ test('#22785 relay: unset, the batch never withholds ready', () => {
   } finally { teardown(relay); }
 });
 
+// ---------------------------------------------------------------------------
+// hivecommons/hive#24233: a relay refused for an invalid, missing or revoked
+// registration token used to exit, and a supervisor restarting it at once
+// retried every couple of seconds. It now stays up and retries the refusing
+// hub on a growing delay, saying how to fix the token or restore the account.
+
+function refusedTokenHub(relay) {
+  const hub = relay.getHubs()[0];
+  relay.__wsInstances.length = 0;
+  relay.connectHub(hub);
+  const ws = relay.__wsInstances[0];
+  assert.ok(ws, 'setup: connectHub must open a socket');
+  return { hub, ws };
+}
+
+function withQuietConsole(fn) {
+  const log = console.log; const error = console.error; const warn = console.warn;
+  const lines = [];
+  console.log = (...a) => lines.push(a.join(' '));
+  console.error = (...a) => lines.push(a.join(' '));
+  console.warn = () => {};
+  try { return fn(lines); } finally { console.log = log; console.error = error; console.warn = warn; }
+}
+
+test('#24233 a relay refused with an invalid registration token by its only hub neither exits nor reconnects at once', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const exits = [];
+  relay.__setExitProcess(code => { exits.push(code); });
+  const origSetTimeout = global.setTimeout; const scheduled = [];
+  try {
+    withQuietConsole(lines => {
+      const { hub, ws } = refusedTokenHub(relay);
+      global.setTimeout = (cb, ms) => { scheduled.push(ms); return 0; };
+      relay.handleMessage(JSON.stringify({ type: 'auth_failed', reason: 'Invalid registration token' }), hub);
+      ws.emit('close', 1008, 'invalid registration token');
+      global.setTimeout = origSetTimeout;
+
+      assert.deepStrictEqual(exits, [], 'a token refusal must not exit into a supervisor restart');
+      assert.deepStrictEqual(scheduled, [relay.REFUSED_RETRY_BASE_MS], `want one retry after ${relay.REFUSED_RETRY_BASE_MS}ms, got ${JSON.stringify(scheduled)}`);
+      assert.ok(relay.REFUSED_RETRY_BASE_MS >= 60000, 'the first retry waits at least a minute');
+      assert.ok(lines.some(l => /Invalid registration token/.test(l) && /Retrying in/.test(l)), `the reason stays on screen: ${lines.join(' | ')}`);
+      assert.ok(lines.some(l => /POST \/api\/contribute\/reissue-token/.test(l)), `the log says how to reissue the token: ${lines.join(' | ')}`);
+      assert.ok(lines.some(l => /register again/.test(l)), `the log says the relay can register again: ${lines.join(' | ')}`);
+    });
+  } finally {
+    global.setTimeout = origSetTimeout;
+    teardown(relay);
+  }
+});
+
+test('#24233 repeated token refusals back off from 1 minute up to 30 minutes', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  relay.__setExitProcess(() => {});
+  const origSetTimeout = global.setTimeout; const scheduled = [];
+  try {
+    withQuietConsole(() => {
+      for (let i = 0; i < 8; i++) {
+        const { hub, ws } = refusedTokenHub(relay);
+        global.setTimeout = (cb, ms) => { scheduled.push(ms); return 0; };
+        relay.handleMessage(JSON.stringify({ type: 'auth_failed', reason: 'Invalid registration token' }), hub);
+        ws.emit('close', 1008, 'invalid registration token');
+        global.setTimeout = origSetTimeout;
+      }
+    });
+    assert.strictEqual(relay.REFUSED_RETRY_MAX_MS, 30 * 60 * 1000);
+    assert.deepStrictEqual(scheduled, [60000, 120000, 240000, 480000, 960000, 1800000, 1800000, 1800000]);
+  } finally {
+    global.setTimeout = origSetTimeout;
+    teardown(relay);
+  }
+});
+
+test('#24233 a relay refused for a revoked account backs off, names the operator fix, and connects once access is restored', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const exits = [];
+  relay.__setExitProcess(code => { exits.push(code); });
+  const origSetTimeout = global.setTimeout; const scheduled = [];
+  try {
+    withQuietConsole(lines => {
+      relay.setCliReady(true);
+      let { hub, ws } = refusedTokenHub(relay);
+      global.setTimeout = (cb, ms) => { scheduled.push(ms); return 0; };
+      relay.handleMessage(JSON.stringify({ type: 'auth_failed', reason: 'Access has been revoked' }), hub);
+      ws.emit('close', 1008, 'access has been revoked');
+      global.setTimeout = origSetTimeout;
+
+      assert.deepStrictEqual(exits, [], 'a revoked account must not exit into a supervisor restart');
+      assert.deepStrictEqual(scheduled, [relay.REFUSED_RETRY_BASE_MS]);
+      assert.ok(lines.some(l => /Access has been revoked/.test(l) && /Retrying in/.test(l)), `the revocation stays on screen: ${lines.join(' | ')}`);
+      assert.ok(lines.some(l => /operator has to restore/.test(l)), `the log names the operator action: ${lines.join(' | ')}`);
+
+      ({ hub, ws } = refusedTokenHub(relay));
+      relay.__sent.length = 0;
+      relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor' }), hub);
+      assert.strictEqual(hub.authFailed, false);
+      assert.strictEqual(hub.refusedRetryMs, 0, 'an accepted connection clears the revocation backoff');
+      assert.ok(relay.__sent.some(m => m.type === 'ready'), 'the restored relay asks for work');
+    });
+  } finally {
+    global.setTimeout = origSetTimeout;
+    teardown(relay);
+  }
+});
+
+test('#24233 a relay whose token becomes accepted connects on its next retry and clears the refusal backoff', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  relay.__setExitProcess(() => {});
+  const origSetTimeout = global.setTimeout;
+  try {
+    withQuietConsole(() => {
+      relay.setCliReady(true);
+      let { hub, ws } = refusedTokenHub(relay);
+      global.setTimeout = () => 0;
+      relay.handleMessage(JSON.stringify({ type: 'auth_failed', reason: 'Invalid registration token' }), hub);
+      ws.emit('close', 1008, 'invalid registration token');
+      global.setTimeout = origSetTimeout;
+      assert.strictEqual(hub.authFailed, true);
+
+      ({ hub, ws } = refusedTokenHub(relay));
+      relay.__sent.length = 0;
+      relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor' }), hub);
+      assert.strictEqual(hub.authFailed, false);
+      assert.strictEqual(hub.refusedRetryMs, 0, 'an accepted connection clears the refusal backoff');
+      assert.ok(relay.__sent.some(m => m.type === 'ready'), 'the accepted relay asks for work');
+
+      const scheduled = [];
+      global.setTimeout = (cb, ms) => { scheduled.push(ms); return 0; };
+      ws.emit('close', 1006, '');
+      global.setTimeout = origSetTimeout;
+      assert.ok(scheduled.length === 1 && scheduled[0] < relay.REFUSED_RETRY_BASE_MS, `an ordinary drop reconnects on the normal delay, got ${JSON.stringify(scheduled)}`);
+    });
+  } finally {
+    global.setTimeout = origSetTimeout;
+    teardown(relay);
+  }
+});
+
+test('#24233 permanentRefusalKind treats token and revocation refusals as lasting, while other auth failures still exit', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const exits = [];
+  relay.__setExitProcess(code => { exits.push(code); });
+  try {
+    withQuietConsole(() => {
+      assert.strictEqual(relay.permanentRefusalKind({ reason: 'Invalid registration token' }), 'token');
+      assert.strictEqual(relay.permanentRefusalKind({ reason: 'Missing registration token' }), 'token');
+      assert.strictEqual(relay.permanentRefusalKind({ reason: 'token expired — run `hivectl contribute login` (POST /api/contribute/reissue-token with GitHub authentication)' }), 'token');
+      assert.strictEqual(relay.permanentRefusalKind({ reason: 'Access has been revoked' }), 'revoked');
+      assert.strictEqual(relay.permanentRefusalKind({ reason: 'Agent role claim rejected' }), null);
+    });
+    withQuietConsole(() => {
+      relay.handleMessage(JSON.stringify({ type: 'auth_failed', reason: 'Agent role claim rejected' }), relay.getHubs()[0]);
+    });
+    assert.deepStrictEqual(exits, [1], 'a non-token refusal keeps the old exit behaviour');
+  } finally { teardown(relay); }
+});
+
 (async () => {
   for (const [name, fn] of only ? tests.filter(([n]) => n.includes(only)) : tests) {
     try {
