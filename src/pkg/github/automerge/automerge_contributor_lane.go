@@ -1409,10 +1409,15 @@ func contributorLaneDiffReason(files []intent.ChangedFile) string {
 // or requested adoption of such a head is always refused: supersession
 // would publish the edits on a branch of the base repository
 // (AdoptionWorkflowRefusedComment). The dashboard reads it before it
-// accepts Adopt / Adopt now (hivecommons/hive#23330).
+// accepts Adopt / Adopt now (hivecommons/hive#23330). A workflow or action
+// file renamed away is listed under its new path, so the old path counts
+// too (GHSA-g7f3-mc7r-ffvm).
 func AdoptionWorkflowFenced(files []intent.ChangedFile) bool {
 	for _, f := range files {
 		if intent.PathMatchesAny(f.Filename, contributorLaneWorkflowPaths) {
+			return true
+		}
+		if prev := strings.TrimSpace(f.PreviousFilename); prev != "" && intent.PathMatchesAny(prev, contributorLaneWorkflowPaths) {
 			return true
 		}
 	}
@@ -1422,11 +1427,21 @@ func AdoptionWorkflowFenced(files []intent.ChangedFile) bool {
 // contributorLaneTestsRemovedReason is contributorLaneDiffReason's test
 // deletion fence on its own: contributorLaneReasonTestsRemoved when the diff
 // deletes a test file or removes test lines past the floor and ratio, else "".
+// A test file renamed to a non-test path is a deletion (GHSA-g7f3-mc7r-ffvm):
+// the files API lists the rename under its new path, but the tests are gone.
 func contributorLaneTestsRemovedReason(files []intent.ChangedFile) string {
 	adds, dels := 0, 0
 	for _, f := range files {
 		if !contributorLaneIsTestPath(f.Filename) {
-			continue
+			if prev := strings.TrimSpace(f.PreviousFilename); prev == "" || !contributorLaneIsTestPath(prev) {
+				continue
+			}
+			// The old path was a test file; only a rename to another test
+			// path keeps them.
+			if !strings.EqualFold(strings.TrimSpace(f.Status), "renamed") {
+				continue
+			}
+			return contributorLaneReasonTestsRemoved
 		}
 		if strings.EqualFold(f.Status, "removed") {
 			return contributorLaneReasonTestsRemoved

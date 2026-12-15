@@ -49,6 +49,11 @@ signals Hive already stores:
      modification time; for a git knowledge source it is the time of the last
      commit that touched the file, read in one `git log` pass per HEAD, because
      the file modification time there is only the clone or pull time
+   - the frontmatter source date keys are `verified_at:` (written by the
+     wiki and synthesis layers as the entry's provenance timestamp, #23961)
+     and the legacy `synthesized:`, `imported:` and `synced:`; the primer's
+     aging gate reads the same signal, so an entry ages on the clock the
+     confidence reason reports
    - a git source whose history is unavailable (a shallow clone that could
      not be deepened, or a failed history read) has unknown freshness: no
      bonus and no penalty

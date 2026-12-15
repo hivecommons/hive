@@ -319,6 +319,42 @@ func TestSuperviseRestartsAfterExit(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#24216: something outside the supervisor (a /tmp cleaner)
+// removing the private runtime directory must not leave the child unable to
+// start forever with chdir no such file or directory.
+func TestSuperviseRecreatesRemovedRuntimeDir(t *testing.T) {
+	opts, logs := fastOpts(t, "serve")
+	opts.DiscordToken = "discord-secret"
+	s, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	if err := os.RemoveAll(s.dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := s.WaitHealthy(ctx); err != nil {
+		t.Fatalf("WaitHealthy after runtime dir removal: %v (logs: %s)", err, logs.String())
+	}
+	if fi, err := os.Stat(s.dir); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("runtime dir not recreated with mode 0700: %v %v", fi, err)
+	}
+	if b, err := os.ReadFile(s.TokenFile()); err != nil || string(b) != s.token {
+		t.Fatalf("token file = %q, err = %v", b, err)
+	}
+	if fi, err := os.Stat(s.TokenFile()); err != nil || fi.Mode().Perm() != secretFileMode {
+		t.Fatalf("token file mode = %v, err = %v", fi, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(s.dir, discordFileName)); err != nil || string(b) != "discord-secret" {
+		t.Fatalf("discord token file = %q, err = %v", b, err)
+	}
+}
+
 func TestSuperviseStartFailure(t *testing.T) {
 	opts, _ := fastOpts(t, "serve")
 	opts.Command = []string{filepath.Join(t.TempDir(), "no-such-binary")}

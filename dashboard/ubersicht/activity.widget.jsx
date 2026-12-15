@@ -8,7 +8,7 @@
 // keeping the configuration block. Files without the hive-widget-name marker
 // (or the original shipped header) are never touched.
 // Install: copy this file into ~/Library/Application Support/Übersicht/widgets/
-// Requires: a Hive dashboard and a read-only widget token (Export → ⬇ Widget).
+// Requires: a Hive dashboard and a read-only widget token (Export → ⬇ macOS widgets).
 //
 // One focused panel: recent runs, PRs and issues the hive opened, and the
 // merges it landed, with a compact merge sparkline. Skin-aware (RFC #22969
@@ -36,9 +36,14 @@ const STORAGE_KEY = "hive-activity-widget-pos";
 // It only ever rewrites a file that carries this widget's hive-widget-name
 // marker, or, for a pre-updater install, the exact legacy header line below
 // (that install migrates once and then carries the marker). A file with
-// neither is someone else's widget and is never touched. Set AUTOUPDATE =
-// false to opt out. Fail-safe: any fetch, parse or write error leaves this
-// file exactly as it is and the widget keeps rendering.
+// neither is someone else's widget and is never touched. Updates are
+// monotonic: the hive sends its build time in X-Hive-Widget-Built-At and this
+// file records the time it was installed in WIDGET_BUILT_AT; only a strictly
+// newer build replaces it, so a hive running an older build can never
+// downgrade a newer install. A hive too old to send that header may still
+// upgrade a file that has not recorded a built-at yet. Set AUTOUPDATE = false
+// to opt out. Fail-safe: any fetch, parse or write error leaves this file
+// exactly as it is and the widget keeps rendering.
 const AUTOUPDATE = true;
 const UPDATE_INTERVAL_S = 86400; // at most once a day
 const UPDATE_MAX_BYTES = 262144; // the source is ~20-30 KB; cap untrusted input
@@ -49,6 +54,12 @@ const WIDGET_NAME = "activity";
 const WIDGET_FILE = "activity.widget.jsx";
 const UPDATE_STAMP = "/tmp/hive-widget-update-activity.stamp";
 const LEGACY_HEADER = "// Hive Activity — Übersicht widget (focused panel)";
+
+// WIDGET_BUILT_AT: the build time (unix seconds) of the hive that wrote this
+// file, stamped by the export and by every self-update. The updater only
+// accepts a source whose hive is strictly newer, so an older hive cannot
+// downgrade this file. 0 means "not recorded" (an authoring copy).
+const WIDGET_BUILT_AT = 0;
 
 // The updater is plain POSIX shell run by Ubersicht's bash-backed command
 // runner (the command runs with the widgets root as its working directory).
@@ -74,7 +85,27 @@ if [ ! -f "$STAMP" ] || [ $(( NOW - $(stat -f %m "$STAMP" 2>/dev/null || echo 0)
       if [ "$RC" = "0" ] && [ -n "$SIZE" ] && [ "$SIZE" -le __UPDATE_MAX_BYTES__ ]; then
         NEW=$(grep -i "^X-Hive-Widget-Version:" "$HDR" | head -n 1 | tr -d "\\015" | awk "{print \\$2}")
         OLD=$(grep -m1 "^__UPDATE_MARKER__" "$SELF" | awk "{print \\$3}")
-        if [ -n "$NEW" ] && [ "$NEW" != "$OLD" ] && grep -qF "hive-widget-config:start" "$BODY" && grep -qF "hive-widget-config:end" "$BODY" && grep -qF "export const command" "$BODY" && grep -qF "hive-widget-version: $NEW" "$BODY"; then
+        # Monotonic update guard: X-Hive-Widget-Built-At is the hive binary's
+        # build time (unix seconds). A source may replace this file only when
+        # its build is strictly newer than the WIDGET_BUILT_AT this file
+        # records, so a hive running an older build can never downgrade a
+        # newer install. A file with no WIDGET_BUILT_AT line migrates once. A
+        # missing or malformed header is treated as unknown: it can still
+        # perform that one-time migration, but never a downgrade. Any
+        # fetch/parse/compare error leaves the file untouched.
+        NEW_BUILT=$(grep -i "^X-Hive-Widget-Built-At:" "$HDR" | head -n 1 | tr -d "\\015" | awk "{print \\$2}")
+        case "$NEW_BUILT" in ""|*[!0-9]*) NEW_BUILT="" ;; esac
+        OLD_BUILT_LINE=$(grep -m1 "^const WIDGET_BUILT_AT = " "$SELF")
+        OLD_BUILT=$(printf "%s" "$OLD_BUILT_LINE" | tr -cd "0-9")
+        REPLACE=0
+        if [ -n "$NEW" ] && [ "$NEW" != "$OLD" ]; then
+          if [ -n "$NEW_BUILT" ] && [ -n "$OLD_BUILT" ]; then
+            if [ "$NEW_BUILT" -gt "$OLD_BUILT" ]; then REPLACE=1; fi
+          elif [ -z "$OLD_BUILT_LINE" ]; then
+            REPLACE=1
+          fi
+        fi
+        if [ "$REPLACE" = "1" ] && grep -qF "hive-widget-config:start" "$BODY" && grep -qF "hive-widget-config:end" "$BODY" && grep -qF "export const command" "$BODY" && grep -qF "hive-widget-version: $NEW" "$BODY" && ( [ -z "$NEW_BUILT" ] || grep -qF "const WIDGET_BUILT_AT = $NEW_BUILT;" "$BODY" ); then
           CFG=$(mktemp "$DIR/.hive-update-cfg.XXXXXX" 2>/dev/null)
           if [ -n "$CFG" ]; then
             awk -v s="// hive-widget-config:start" -v e="// hive-widget-config:end" '$0==s{f=1;next} $0==e{f=0} f' "$SELF" > "$CFG" 2>/dev/null
@@ -83,7 +114,7 @@ if [ ! -f "$STAMP" ] || [ $(( NOW - $(stat -f %m "$STAMP" 2>/dev/null || echo 0)
               MERGED=$(mktemp "$DIR/.hive-update-merged.XXXXXX" 2>/dev/null)
               if [ -n "$MERGED" ]; then
                 awk -v cfg="$CFG" -v s="// hive-widget-config:start" -v e="// hive-widget-config:end" '$0==s{print;while((getline l<cfg)>0)print l;close(cfg);skip=1;next} $0==e{skip=0;print;next} skip{next} {print}' "$BODY" > "$MERGED" 2>/dev/null
-                if [ -s "$MERGED" ] && grep -qF "hive-widget-config:start" "$MERGED" && grep -qF "export const command" "$MERGED" && grep -qF "hive-widget-version: $NEW" "$MERGED"; then
+                if [ -s "$MERGED" ] && grep -qF "hive-widget-config:start" "$MERGED" && grep -qF "export const command" "$MERGED" && grep -qF "hive-widget-version: $NEW" "$MERGED" && ( [ -z "$NEW_BUILT" ] || grep -qF "const WIDGET_BUILT_AT = $NEW_BUILT;" "$MERGED" ); then
                   SUFFIX="__UPDATE_BACKUP_SUFFIX__"
                   cp -p "$SELF" "$SELF$SUFFIX" 2>/dev/null
                   mv -f "$MERGED" "$SELF" 2>/dev/null
@@ -119,9 +150,10 @@ const updateCmd = (AUTOUPDATE && HIVE_URL && WIDGET_TOKEN)
 
 
 const REFRESH_MS = 15000; // bounded poll; activity moves on the minute, not the second
-const SKIN_REFRESH_S = 600; // ≤ 10 minutes between palette re-reads (RFC)
+const SKIN_REFRESH_S = 60; // ≤ 60 s staleness bound between palette re-reads (RFC)
 const SKIN_CACHE = "/tmp/hive-widget-skin-activity.json";
 const DATA_CACHE = "/tmp/hive-widget-data-activity.json";
+const DATA_HEADERS = "/tmp/hive-widget-data-activity.headers";
 const SPARK_W = 100;
 const SPARK_H = 26;
 const RUN_TITLE_MAX = 34;
@@ -129,13 +161,32 @@ const DIM = 12;
 
 export const refreshFrequency = REFRESH_MS;
 
+// The data poll plus the cached skin palette. The palette is re-read when any
+// of these is true:
+//   1. there is no cached palette yet;
+//   2. the widget follows the hive (SKIN_MODE "follow") and the digest the
+//      data response reported in X-Hive-Skin-Digest differs from the digest
+//      the cached palette was built from - the owner picked a new skin, so
+//      the widget follows on the very next poll instead of waiting out the
+//      TTL;
+//   3. the cached palette is older than SKIN_REFRESH_S (60 seconds), the
+//      named staleness bound, which also covers a pinned skin that was
+//      re-imported and a hive whose data response carries no digest header.
+// A failed or unauthenticated fetch leaves the last good cache in place for
+// the render's offline fallback.
+//
+// A pinned skin (SKIN_MODE names one) is never compared against the hive's
+// digest: the widget asked for that look, not the one the selection names.
+const skinDigestClause = SKIN_MODE === "follow"
+  ? '[ -n "$LIVE_SKIN" ] && [ "$LIVE_SKIN" != "$CACHED_SKIN" ]'
+  : "false";
 const skinFetch = WIDGET_TOKEN
-  ? `if [ ! -f "${SKIN_CACHE}" ] || [ $(( $(date +%s) - $(stat -f %m "${SKIN_CACHE}" 2>/dev/null || echo 0) )) -gt ${SKIN_REFRESH_S} ]; then curl -sf -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/skin${SKIN_MODE !== "follow" ? "?skin=" + encodeURIComponent(SKIN_MODE) : ""}" > "${SKIN_CACHE}" 2>/dev/null || true; fi; `
+  ? `LIVE_SKIN=$(sed -n 's/^[Xx]-[Hh]ive-[Ss]kin-[Dd]igest: *//p' "${DATA_HEADERS}" 2>/dev/null | tr -d '\\r'); CACHED_SKIN=$(sed -n 's/.*"digest":"\\([^"]*\\)".*/\\1/p' "${SKIN_CACHE}" 2>/dev/null); if [ ! -s "${SKIN_CACHE}" ] || { ${skinDigestClause}; } || [ $(( $(date +%s) - $(stat -f %m "${SKIN_CACHE}" 2>/dev/null || echo 0) )) -gt ${SKIN_REFRESH_S} ]; then curl -sf -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/skin${SKIN_MODE !== "follow" ? "?skin=" + encodeURIComponent(SKIN_MODE) : ""}" > "${SKIN_CACHE}" 2>/dev/null || true; fi; `
   : "";
 
 // The poll captures the HTTP status alongside the body so an expired token or
 // offline hive can be told apart from a healthy empty response.
-export const command = `${updateCmd}${skinFetch}CODE=$(curl -s -o "${DATA_CACHE}" -w '%{http_code}' -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/activity" 2>/dev/null); [ -n "$CODE" ] || CODE=000; echo '{"data":'$(if [ "$CODE" = 200 ] && [ -s "${DATA_CACHE}" ]; then cat "${DATA_CACHE}"; else echo 'null'; fi)',"code":"'$CODE'","skin":'$([ -s "${SKIN_CACHE}" ] && cat "${SKIN_CACHE}" || echo '{}')'}'`;
+export const command = `${updateCmd}CODE=$(curl -s -D "${DATA_HEADERS}" -o "${DATA_CACHE}" -w '%{http_code}' -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/activity" 2>/dev/null); [ -n "$CODE" ] || CODE=000; ${skinFetch}echo '{"data":'$(if [ "$CODE" = 200 ] && [ -s "${DATA_CACHE}" ]; then cat "${DATA_CACHE}"; else echo 'null'; fi)',"code":"'$CODE'","skin":'$([ -s "${SKIN_CACHE}" ] && cat "${SKIN_CACHE}" || echo '{}')'}'`;
 
 // hive-widget-palette:start
 function hiveWidgetPalette(spec, fallback) {

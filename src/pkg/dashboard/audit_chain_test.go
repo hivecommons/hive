@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/natefinch/lumberjack.v2"
 )
@@ -187,5 +188,156 @@ func TestAuditLogWithoutDiskIsUnchained(t *testing.T) {
 	}
 	if !a.ChainHead().IsZero() {
 		t.Fatalf("ring-only log has a chain head: %+v", a.ChainHead())
+	}
+}
+
+// #24087: during a hosted-spoke maxSurge rollout, the outgoing pod holds the
+// writer lease while the incoming pod spills. The spilling pod must not chain
+// its spill rows or report a stale chain head; when it acquires the lease it
+// must reload the chain head from disk and seal every merged spill row onto
+// the canonical chain so seq numbers stay strictly increasing and unique.
+func TestAuditLogChainSurvivesRolloutHandoff(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "audit.jsonl")
+
+	oldPod := &AuditLog{}
+	oldPod.initWriterLease(logPath, "old-pod")
+	closeAuditWriterForTest(t, oldPod)
+	oldPod.startChain(logPath)
+
+	oldPod.Log("alice", "relay_connected", "lane=1", "")
+	oldPod.Log("alice", "relay_connected", "lane=2", "")
+
+	newPod := &AuditLog{}
+	newPod.initWriterLease(logPath, "new-pod")
+	closeAuditWriterForTest(t, newPod)
+	newPod.startChain(logPath)
+
+	if !oldPod.owner || newPod.owner {
+		t.Fatalf("owner: old=%v new=%v, want old only", oldPod.owner, newPod.owner)
+	}
+	if head := newPod.ChainHead(); !head.IsZero() {
+		t.Fatalf("spilling pod must report zero chain head, got %+v", head)
+	}
+
+	// Both pods write concurrently during the surge overlap.
+	oldPod.Log("alice", "relay_task_assigned", "task=1", "")
+	newPod.Log("system", "relay_connected", "new-pod-1", "")
+	oldPod.Log("alice", "relay_task_assigned", "task=2", "")
+	newPod.Log("system", "relay_connected", "new-pod-2", "")
+
+	// Spill rows must carry no chain fields before merge.
+	newSpill := auditSpillPath(logPath, "new-pod")
+	spillRows := readAuditRows(t, newSpill)
+	if len(spillRows) != 2 {
+		t.Fatalf("want 2 spilled rows, got %d", len(spillRows))
+	}
+	for i, r := range spillRows {
+		if r.Seq != 0 || r.PrevHash != "" || r.RowHash != "" {
+			t.Fatalf("spill row %d must be unchained, got %+v", i, r)
+		}
+	}
+
+	// Verification during the overlap ignores unmerged spill files.
+	if report, err := VerifyAuditLog(logPath); err != nil || !report.OK() {
+		t.Fatalf("VerifyAuditLog during surge overlap failed: err=%v report=%+v", err, report)
+	}
+
+	// Hand over the lease: old pod releases (and logs once more while draining),
+	// new pod acquires and merges its own spill.
+	oldPod.ReleaseWriterLease()
+	if head := oldPod.ChainHead(); !head.IsZero() {
+		t.Fatalf("released pod must report zero chain head, got %+v", head)
+	}
+	oldPod.Log("system", "governor_sweep", "post-release", "")
+
+	newPod.leaseTick()
+	if !newPod.owner {
+		t.Fatal("new pod did not acquire the released lease")
+	}
+	newPod.Log("bob", "relay_connected", "after-handoff", "")
+
+	// Age the drained old pod's spill so the new holder folds it in too.
+	oldSpill := auditSpillPath(logPath, "old-pod")
+	stale := time.Now().Add(-2 * auditLeaseTTL)
+	if err := os.Chtimes(oldSpill, stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	newPod.leaseTick()
+
+	report, err := VerifyAuditLog(logPath)
+	if err != nil {
+		t.Fatalf("VerifyAuditLog after handoff: %v", err)
+	}
+	if !report.OK() {
+		t.Fatalf("chain broke across rollout handoff: %+v", report.Problems)
+	}
+
+	rows := readAuditRows(t, logPath)
+	// 1 genesis + 2 old pre-surge + 2 old overlap + 2 new spilled + 1 new post-handoff + 1 old post-release.
+	if len(rows) != 9 {
+		t.Fatalf("want 9 canonical rows, got %d: %+v", len(rows), rows)
+	}
+	seenSeq := make(map[int64]bool, len(rows))
+	for i, r := range rows {
+		wantSeq := int64(i + 1)
+		if r.Seq != wantSeq {
+			t.Fatalf("row %d: seq=%d, want %d (row=%+v)", i, r.Seq, wantSeq, r)
+		}
+		if seenSeq[r.Seq] {
+			t.Fatalf("duplicate seq %d", r.Seq)
+		}
+		seenSeq[r.Seq] = true
+		if r.RowHash == "" {
+			t.Fatalf("row %d missing row_hash: %+v", i, r)
+		}
+		if i > 0 && r.PrevHash != rows[i-1].RowHash {
+			t.Fatalf("row %d prev_hash=%q, want %q", i, r.PrevHash, rows[i-1].RowHash)
+		}
+	}
+	if report.Chained != len(rows) {
+		t.Fatalf("report.Chained=%d, want %d", report.Chained, len(rows))
+	}
+	if head := newPod.ChainHead(); head != report.Head {
+		t.Fatalf("new pod head %+v disagrees with verified file head %+v", head, report.Head)
+	}
+}
+
+// During the first upgrade from a release that stamped chain fields onto spill
+// rows, mergeSpillsLocked must re-seal those rows onto the canonical chain
+// rather than copying their colliding seq/prev_hash/row_hash verbatim.
+func TestAuditLogChainUpgradeResealsPreChainedSpill(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "audit.jsonl")
+
+	holder := &AuditLog{}
+	holder.initWriterLease(logPath, "new-pod")
+	closeAuditWriterForTest(t, holder)
+	holder.startChain(logPath)
+	holder.Log("alice", "relay_connected", "canonical-1", "")
+
+	// Simulate an older-version pod's quiet spill file with colliding seq=1.
+	legacySpill := auditSpillPath(logPath, "old-version-pod")
+	preChained := `{"ts":"2026-12-15T11:13:34Z","user":"system","action":"relay_connected","detail":"from-old-version","seq":1,"prev_hash":"deadbeef","row_hash":"cafebabe"}` + "\n"
+	if err := os.WriteFile(legacySpill, []byte(preChained), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stale := time.Now().Add(-2 * auditLeaseTTL)
+	if err := os.Chtimes(legacySpill, stale, stale); err != nil {
+		t.Fatal(err)
+	}
+
+	holder.leaseTick()
+
+	report, err := VerifyAuditLog(logPath)
+	if err != nil {
+		t.Fatalf("VerifyAuditLog: %v", err)
+	}
+	if !report.OK() || report.Chained != 3 {
+		t.Fatalf("re-sealed spill did not verify: %+v", report)
+	}
+	rows := readAuditRows(t, logPath)
+	if rows[2].Detail != "from-old-version" || rows[2].Seq != 3 || rows[2].PrevHash != rows[1].RowHash {
+		t.Fatalf("merged row was not re-sealed onto canonical chain: %+v", rows[2])
 	}
 }

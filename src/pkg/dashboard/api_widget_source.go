@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/dashboard/ubersichtwidget"
@@ -17,8 +18,12 @@ import (
 // once a day its command runner fetches this endpoint, compares the
 // X-Hive-Widget-Version response header with the hive-widget-version marker in
 // its own file, and only when the two differ carries its configuration block
-// into the new source and atomically replaces the file. The payload is plain
-// text it never executes; the update is a read of this hive, not a write.
+// into the new source and atomically replaces the file. It also compares the
+// X-Hive-Widget-Built-At header (this binary's build time, unix seconds) with
+// the WIDGET_BUILT_AT line in its file and only replaces when the served
+// build is strictly newer, so a hive running an older build cannot downgrade
+// a newer widget. The payload is plain text it never executes; the update is
+// a read of this hive, not a write.
 //
 // Read-only and widget-token admitted: the same X-Hive-Widget-Token the other
 // /api/widget/* paths accept, GET/HEAD only, and only a name in the shipped
@@ -28,6 +33,13 @@ const (
 	widgetSourcePrefix        = "/api/widget/source/"
 	widgetSourceMaxBytes      = 256 << 10 // the largest shipped source is ~30 KB
 	widgetSourceVersionHeader = "X-Hive-Widget-Version"
+	// widgetSourceBuiltAtHeader is this binary's build time in unix seconds
+	// (ubersichtwidget.BuiltAt: Go's embedded vcs.time). The updater only
+	// replaces an installed widget when this is strictly newer than the
+	// build time the file records, so a hive running an older build can
+	// never downgrade a newer install. Omitted when the build carries no
+	// time (a non-checkout build), which the widget treats as "unknown".
+	widgetSourceBuiltAtHeader = "X-Hive-Widget-Built-At"
 	widgetSourceNameHeader    = "X-Hive-Widget-Name"
 	widgetSourceContentType   = "text/plain; charset=utf-8"
 	// widgetSourceNameMaxLen bounds the path segment; the shipped names are
@@ -73,6 +85,9 @@ func (s *Server) handleWidgetSource(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set(widgetSourceVersionHeader, "sha256:"+digest)
+	if builtAt := ubersichtwidget.BuiltAt(); builtAt > 0 {
+		w.Header().Set(widgetSourceBuiltAtHeader, strconv.FormatInt(builtAt, 10))
+	}
 	w.Header().Set(widgetSourceNameHeader, name)
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodHead {

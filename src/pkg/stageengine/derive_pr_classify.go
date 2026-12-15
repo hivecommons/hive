@@ -837,14 +837,6 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		// red optional one in the recorded reason.
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned}
 	}
-	if name := authorRedCheck(o); name != "" {
-		// The lane gates on required checks only, so it soaks (and merges)
-		// past a red optional check and its reason reads as queued or
-		// pending. A red check on a person's or contributor's head is red
-		// CI to its author: the repair stage, with the check named, never
-		// 080 or 100. The hive's own PR is exempt (authorRedCheck).
-		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stageReasonOptionalCheckFailing + name}
-	}
 	if strings.HasPrefix(reason, contributorLaneReasonSoaking) {
 		// The lane admitted the head and is sitting out the soak window:
 		// 095, not 100 — the merge has not been attempted yet.
@@ -852,6 +844,11 @@ func ClassifyStage(o stageObservation) stageVerdict {
 	}
 	if MergeQueueReason(reason) {
 		return WithHumanApprovalReason(stageVerdict{Stage: stagelabels.MergeQueue, Rank: stageRankOwned}, humanApprovalReason)
+	}
+	// Check for optional red only after soak and queue: once the lane
+	// admits the head, the same head should not be sent back for rework.
+	if name := authorRedCheck(o); name != "" {
+		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stageReasonOptionalCheckFailing + name}
 	}
 	if reason == contributorLaneReasonNoVerdict {
 		v := stageVerdict{Stage: stagelabels.ReviewPending, Rank: stageRankOwned}

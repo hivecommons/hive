@@ -104,3 +104,29 @@ func TestWorkflowPermissionsTighteningOnlyWithoutClient(t *testing.T) {
 		t.Fatal("nil client must fail closed")
 	}
 }
+
+// The relay hands the files API's previous_filename through to the
+// permissions-tightening check, so a workflow renamed away (listed under its
+// new, non-workflow path) still disqualifies the carve-out
+// (GHSA-g7f3-mc7r-ffvm).
+func TestWorkflowPermissionsTighteningOnlySeesRenamedAwayWorkflow(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/o/r/pulls/7", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"number": 7, "changed_files": 2,
+			"head": map[string]any{"sha": "abc"},
+		})
+	})
+	mux.HandleFunc("/repos/o/r/pulls/7/files", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{"filename": ".github/workflows/publish.yml", "status": "modified", "patch": tighteningPatch},
+			{"filename": "docs/ci.yml", "status": "renamed", "previous_filename": ".github/workflows/release.yml", "patch": tighteningPatch},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	c := testClient(t, srv.URL)
+	if c.workflowPermissionsTighteningOnly(context.Background(), ReviewRequest{Repo: "o/r", Number: 7}) {
+		t.Fatal("a workflow renamed away must disqualify the tightening carve-out")
+	}
+}

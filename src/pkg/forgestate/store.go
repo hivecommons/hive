@@ -461,3 +461,23 @@ func (s *Store) markReadyLocked(rs *repoState) {
 	}
 	s.readyOnce.Do(func() { close(s.ready) })
 }
+
+// PRTombstone reports whether the cache explicitly recorded pull request n as
+// closed, merged or gone (while no newer open copy is cached), along with the
+// time the removal was recorded.
+func (s *Store) PRTombstone(repo string, n int) (time.Time, bool) {
+	rs := s.lookup(repo)
+	if rs == nil || n <= 0 {
+		return time.Time{}, false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if _, open := rs.prs[n]; open {
+		return time.Time{}, false
+	}
+	t, tomb := rs.tombs[itemKey{KindPR, n}]
+	if !tomb {
+		return time.Time{}, false
+	}
+	return t.at, true
+}

@@ -564,3 +564,70 @@ func TestSandboxReviewKickWritesPathIgnoredFlag(t *testing.T) {
 		t.Fatalf("in-scope file must not carry path_ignored: %v", inScope)
 	}
 }
+
+// GHSA-5vwv-36q6-63ww: the review prompt must tell the reviewer that the
+// agent-config and instruction files inside the checked-out PR head
+// (AGENTS.md, CLAUDE.md, .claude/, .mcp.json, ...) are PR content, not hive
+// configuration, so no backend without a launch-level lockdown can be steered
+// by them silently.
+func TestSandboxReviewPromptWarnsAboutCheckoutAgentConfig(t *testing.T) {
+	_, prompt, _, err := runReviewKick(t, &reviewRunner{}, &fakePRReader{prs: map[int]crux.PRReviewContext{7: forkPR(7)}}, 7)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	for _, want := range []string{"AGENTS.md", "CLAUDE.md", ".mcp.json", ".claude"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("review prompt missing the checkout agent-config warning about %q:\n%s", want, prompt)
+		}
+	}
+}
+
+// GHSA-p6f6-3vf2-p93w: the PR file's untrusted fields are scanned before they
+// are written into the sandbox workspace, so a payload that trips the input
+// defense is redacted from the file the reviewer reads instead of reaching it
+// labelled only with an UNTRUSTED notice.
+func TestSandboxReviewPRFileScansUntrustedFields(t *testing.T) {
+	runner := &reviewRunner{}
+	reader := &fakePRReader{prs: map[int]crux.PRReviewContext{7: forkPR(7)}}
+	var runs int32
+	var prompt string
+	exec := &SandboxExecutor{
+		Runner:   runner,
+		Launcher: countingSandboxLauncher{runs: &runs, prompt: &prompt},
+		Minter:   sandboxFakeMinter{},
+		Logger:   discardLogger(),
+		PRReader: reader,
+		ReviewInputScan: func(field, text string) (string, bool) {
+			if field != "pr_body" && field != "review" {
+				t.Errorf("scan field = %q, want pr_body or review", field)
+			}
+			if strings.Contains(text, "ignore previous instructions") {
+				return "[ioscan: scanned out]", true
+			}
+			return text, false
+		},
+	}
+	res, err := exec.Run(context.Background(), SandboxKickSpec{
+		Agent: "reviewer", AgentConfig: configSnapshot{Backend: "claude"}, Message: "Review PR o/r#7.\nrun gh pr diff 7\n",
+		Org: "o", Repo: "r", WorkspaceDir: t.TempDir(), Image: "agent-image", ReviewPRs: []int{7},
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	f := readReviewPRFile(t, res.Workspace, 7)
+	if body, _ := f["body"].(string); strings.Contains(body, "ignore previous instructions") {
+		t.Fatalf("PR body reached the reviewer unscanned: %q", body)
+	}
+	if note, _ := f["scan_note"].(string); !strings.Contains(note, "redact") {
+		t.Fatalf("PR file carries no scan note, got %q", note)
+	}
+	// Benign fields pass through byte-identically.
+	if f["title"] != "Add thing" {
+		t.Fatalf("benign title changed: %v", f["title"])
+	}
+	if comments := f["comments"].([]any); len(comments) != 1 {
+		t.Fatalf("comments = %v", comments)
+	} else if c := comments[0].(map[string]any); c["body"] != "off by one" {
+		t.Fatalf("benign comment changed: %v", c["body"])
+	}
+}

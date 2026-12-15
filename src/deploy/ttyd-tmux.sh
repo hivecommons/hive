@@ -34,6 +34,10 @@ fi
 USER_SESSION_RE='^hive-sess-[a-f0-9]{8,32}$'
 IS_USER_SESSION=0
 
+# Reserved uid range for user sessions (see the attach branch at the bottom).
+SESS_UID_BASE="${HIVE_SESSION_UID_BASE:-20001}"
+SESS_UID_SLOTS="${HIVE_SESSION_UID_SLOTS:-8192}"
+
 # verify_attach_token NAME TOKEN: the dashboard proxy appends
 #   hex(HMAC-SHA256(HIVE_TTYD_ATTACH_KEY, "hive-ttyd-attach-v1\0" + NAME))
 # as the second ttyd arg of every authorised session request. ttyd listens on
@@ -190,6 +194,90 @@ default_socket_candidates() {
   done
 }
 
+# Per-agent UID isolation gives every agent its own uid (uid-map.json, written
+# by the entrypoint; the runtime copy is /var/run/hive/uid-map.json and the
+# durable one /data/.hive/uid-map.json). The socket lookup below walks every
+# /tmp/tmux-* directory and trusts whichever socket carries the session name,
+# so without a check an agent could start its own tmux server at
+# /tmp/tmux-<its-uid>/hive-<other-agent> and have the operator's terminal
+# attach to it (see and type into a terminal the agent controls). The uid map
+# is what ties a uid to one agent name, so it is what the check uses.
+UID_MAP_FILE=""
+UID_MAP_STATE="absent" # absent | ok | unreadable
+uid_map_file() {
+  local f
+  for f in "${HIVE_UID_MAP_PERSISTED:-/data/.hive/uid-map.json}" \
+           "${HIVE_UID_MAP_RUNTIME:-/var/run/hive/uid-map.json}"; do
+    if [ -f "$f" ]; then
+      echo "$f"
+      return 0
+    fi
+  done
+  return 1
+}
+if UID_MAP_CANDIDATE=$(uid_map_file); then
+  UID_MAP_FILE="$UID_MAP_CANDIDATE"
+  if command -v python3 >/dev/null 2>&1 && \
+     python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$UID_MAP_FILE" >/dev/null 2>&1; then
+    UID_MAP_STATE="ok"
+  else
+    UID_MAP_STATE="unreadable"
+  fi
+fi
+
+# uid_map_lookup PYEXPR [ARG]: prints python3's answer for the loaded uid map
+# (sys.argv[1] is the map file, sys.argv[2] ARG when given), or nothing when it
+# cannot answer.
+uid_map_lookup() {
+  python3 -c "$1" "$UID_MAP_FILE" ${2:+"$2"} 2>/dev/null || echo ""
+}
+
+# socket_owner_allows_session SOCKET: may a tmux server owned by the uid that
+# owns SOCKET serve $SESSION? With no uid map there is a single uid and the
+# historical behaviour stands. With one, a server running as an agent's uid may
+# serve only that agent's own hive-<agent> session, a user-session socket may
+# be owned only by a uid in the reserved session range, and the proxy uid may
+# serve anything (the pre-isolation shared server). A map that exists but
+# cannot be read fails closed for every socket this uid does not own.
+socket_owner_allows_session() {
+  local socket="$1"
+  local owner_uid current_uid
+  owner_uid=$(stat -c '%u' "$socket" 2>/dev/null || echo "")
+  [ -n "$owner_uid" ] || return 0
+  current_uid=$(id -u)
+  if [ "$owner_uid" = "$current_uid" ]; then return 0; fi
+  if [ "$UID_MAP_STATE" = "absent" ]; then return 0; fi
+  if [ "$UID_MAP_STATE" != "ok" ]; then
+    echo "error: uid map ${UID_MAP_FILE} exists but cannot be read; refusing socket ${socket} owned by uid ${owner_uid}" >&2
+    return 1
+  fi
+  local proxy_uid agent
+  proxy_uid=$(uid_map_lookup 'import json,sys; m=json.load(open(sys.argv[1])); print(m.get("proxy_uid",""))')
+  if [ -n "$proxy_uid" ] && [ "$owner_uid" = "$proxy_uid" ]; then
+    return 0
+  fi
+  if [ "$IS_USER_SESSION" -eq 1 ]; then
+    if [[ "$owner_uid" =~ ^[0-9]+$ ]] && [ "$owner_uid" -ge "$SESS_UID_BASE" ] && [ "$owner_uid" -lt $((SESS_UID_BASE + SESS_UID_SLOTS)) ]; then
+      return 0
+    fi
+    echo "error: user-session socket ${socket} is owned by uid ${owner_uid}, outside the reserved session range; refusing" >&2
+    return 1
+  fi
+  agent=$(uid_map_lookup 'import json,sys
+m = json.load(open(sys.argv[1])).get("agents", {})
+uid = int(sys.argv[2]) if sys.argv[2].isdigit() else -1
+print(next((n for n, u in m.items() if u == uid), ""))' "$owner_uid")
+  if [ -z "$agent" ]; then
+    echo "error: socket ${socket} is owned by uid ${owner_uid}, which the uid map does not know; refusing" >&2
+    return 1
+  fi
+  if [ "$SESSION" != "hive-${agent}" ]; then
+    echo "error: socket ${socket} runs as uid ${owner_uid} (agent '${agent}') but would serve session '${SESSION}'; refusing" >&2
+    return 1
+  fi
+  return 0
+}
+
 socket_has_session() {
   local socket="$1"
   local owner_uid owner_gid owner_spec current_uid
@@ -208,7 +296,7 @@ find_tmux_socket() {
   local sock
   TMUX_SOCKET=""
   for sock in "${TMUX_SOCKET_ROOT}"/tmux-*/"${SESSION}"; do
-    if [ -S "$sock" ] && socket_has_session "$sock"; then
+    if [ -S "$sock" ] && socket_owner_allows_session "$sock" && socket_has_session "$sock"; then
       TMUX_SOCKET="$sock"
       return 0
     fi
@@ -222,7 +310,7 @@ find_tmux_socket() {
   # the candidate walk (see default_socket_candidates).
   local default_socket
   while IFS= read -r default_socket; do
-    if [ -S "$default_socket" ] && socket_has_session "$default_socket"; then
+    if [ -S "$default_socket" ] && socket_owner_allows_session "$default_socket" && socket_has_session "$default_socket"; then
       TMUX_SOCKET="$default_socket"
       return 0
     fi
@@ -472,9 +560,8 @@ if [ "$IS_USER_SESSION" -eq 1 ]; then
   # A user session's server MUST belong to a uid in the reserved session
   # range: never the hive's own uid and never an agent's (an agent could
   # plant a socket of this name under its own /tmp/tmux-<uid>). The attach
-  # runs as that uid with a scrubbed environment.
-  SESS_UID_BASE="${HIVE_SESSION_UID_BASE:-20001}"
-  SESS_UID_SLOTS="${HIVE_SESSION_UID_SLOTS:-8192}"
+  # runs as that uid with a scrubbed environment. The range is defined at the
+  # top of the script (socket_owner_allows_session uses it too).
   if ! [[ "$SOCK_OWNER_UID" =~ ^[0-9]+$ ]] || [ "$SOCK_OWNER_UID" -lt "$SESS_UID_BASE" ] || [ "$SOCK_OWNER_UID" -ge $((SESS_UID_BASE + SESS_UID_SLOTS)) ]; then
     echo "error: session socket is not owned by a reserved session uid; refusing to attach" >&2
     exit 1
@@ -486,7 +573,11 @@ if [ "$IS_USER_SESSION" -eq 1 ]; then
   attach_with su-exec "$SOCK_OWNER_SPEC" env -i "PATH=${PATH}" "TERM=${TERM:-xterm-256color}" "LANG=${LANG:-C.UTF-8}"
   exit $?
 elif [ -n "$SOCK_OWNER_UID" ] && [ "$SOCK_OWNER_UID" != "$CURRENT_UID" ] && command -v su-exec >/dev/null 2>&1; then
-  attach_with su-exec "$SOCK_OWNER_SPEC"
+  # The tmux client runs as the agent's uid, a uid whose process the hive does
+  # not control, so it must not carry the hive process's environment (its
+  # credentials included). Scrub it to the same minimal set the user-session
+  # attach uses.
+  attach_with su-exec "$SOCK_OWNER_SPEC" env -i "PATH=${PATH}" "TERM=${TERM:-xterm-256color}" "LANG=${LANG:-C.UTF-8}"
   exit $?
 else
   attach_with

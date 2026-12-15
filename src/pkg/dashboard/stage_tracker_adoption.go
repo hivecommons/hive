@@ -235,27 +235,79 @@ func stageTrackerAdoptionText(author string, a StageTrackerAdoption, now time.Ti
 		facts = append(facts, plural(a.Nudges, "nudge"))
 	}
 	text := "waiting on " + who + " (" + strings.Join(facts, ", ") + ")"
+	blockedText := stageTrackerAdoptionBlockedText(a.BlockedBy, a.Policy)
 	switch {
 	case a.BlockedBy == stagelabels.AdoptBlockedAuthorMaintainer && a.Policy == config.AdoptionMaintainerPolicyAsk:
 		text += " — adopt?"
 	case a.BlockedBy == stagelabels.AdoptBlockedAuthorMaintainer:
 		text += " — maintainer-owned: automatic adoption is disabled by maintainer_policy=never"
-	case a.BlockedBy == stagelabels.AdoptBlockedOperatorAdmission:
-		text += " — contributor-managed: operator approval recorded for this head; existing review/CI requirements still apply"
-	case a.BlockedBy == stagelabels.AdoptBlockedCoveredByOpenPR:
-		text += " — another open PR (a person's or the hive's) already covers the issue: the hive will not adopt this one"
-	case a.BlockedBy == stagelabels.AdoptBlockedHumanClaim:
-		text += " — an owner or maintainer has claimed the issue: the hive will not adopt this PR unless they release the claim"
 	case a.BlockedBy == stagelabels.AdoptBlockedForkRehomeRefused:
-		text += ": the hive cannot push to this fork's branch, so it will not adopt it; it stays with its author"
-	case a.BlockedBy != "":
-		text += " — adoption blocked: " + a.BlockedBy
+		text += ": " + blockedText
+	case blockedText != "":
+		text += " — " + blockedText
 	case a.AutoDue:
 		text += " — hive adopts it on the next sweep" + stageTrackerAdoptionNeverHedge(a, " unless")
 	case a.AutoAdoptAt != nil && a.AutoAdoptAt.After(now):
 		text += " — hive adopts it in " + stageTrackerShortDuration(max(a.AutoAdoptAt.Sub(now), time.Minute)) + " unless a new head lands" + stageTrackerAdoptionNeverHedge(a, " or")
 	}
 	return text
+}
+
+// stageTrackerAdoptionBlockedText is the one plain-words wording for an
+// adoption block, shared by the Activity monitor's adoption pill
+// (stageTrackerAdoptionText) and the Rework queue's blocked row. Keeping the
+// wording here means a new AdoptBlocked* reason is described in one place
+// and the two views cannot disagree.
+func stageTrackerAdoptionBlockedText(blockedBy, policy string) string {
+	switch blockedBy {
+	case stagelabels.AdoptBlockedAuthorPerson:
+		return "author is a person"
+	case stagelabels.AdoptBlockedAuthorMaintainer:
+		if policy == config.AdoptionMaintainerPolicyNever {
+			return "author maintains this repository (maintainer_policy=never)"
+		}
+		return "author maintains this repository"
+	case stagelabels.AdoptBlockedForkRehomeRefused:
+		return "the hive cannot push to this fork's branch, so it will not adopt it; it stays with its author"
+	case stagelabels.AdoptBlockedHumanClaim:
+		return "an owner or maintainer has claimed the issue: the hive will not adopt this PR unless they release the claim"
+	case stagelabels.AdoptBlockedOperatorAdmission:
+		return "contributor-managed: operator approval recorded for this head; existing review/CI requirements still apply"
+	case stagelabels.AdoptBlockedCoveredByOpenPR:
+		return "another open PR (a person's or the hive's) already covers the issue: the hive will not adopt this one"
+	case stagelabels.AdoptBlockedSelfAuthored:
+		return "PR is self-authored"
+	case stagelabels.AdoptBlockedSupersedeConflict:
+		return "supersede conflicts with base"
+	}
+	if blockedBy != "" {
+		return "adoption blocked: " + blockedBy
+	}
+	return ""
+}
+
+// stageTrackerAdoptionNeedsDecision reports whether a blocked adoption at a
+// 071 / 072 row is one the operator must settle. Only these blocks leave the
+// PR without another path: an author-person or maintainer hold ends in an
+// explicit Adopt / Adopt now (maintainer_policy=never asks nobody), and a
+// fork rehome refusal ends in a reroute or a decision to leave the PR. The
+// other blocks already settled the wait elsewhere: a person admitted the
+// head (operator-admission), a claim owns
+// the issue (human-claim), another open PR covers it (covered-by-open-pr),
+// or the adoption request was consumed (self-authored / supersede conflict).
+// For those the tracker has no adoption decision to ask about, so the Rework
+// queue must not call them "Waiting on operator" (a separate decision on the
+// row, such as needs-human, still counts).
+func stageTrackerAdoptionNeedsDecision(blockedBy, policy string) bool {
+	switch blockedBy {
+	case stagelabels.AdoptBlockedAuthorPerson, stagelabels.AdoptBlockedForkRehomeRefused:
+		return true
+	case stagelabels.AdoptBlockedAuthorMaintainer:
+		// ask leaves the call to a person (Adopt); never is the policy's
+		// own word and asks nobody.
+		return policy == config.AdoptionMaintainerPolicyAsk
+	}
+	return false
 }
 
 // stageTrackerAdoptionNeverHedge qualifies the auto-adopt countdown under

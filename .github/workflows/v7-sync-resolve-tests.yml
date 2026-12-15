@@ -10,6 +10,7 @@ on:
   pull_request:
     paths:
       - '.github/scripts/v7-sync-resolve.sh'
+      - '.github/scripts/v7-sync-stale-pin.sh'
       - '.github/scripts/test-v7-sync-resolve.sh'
       - '.github/workflows/v7-sync.yml'
       - '.github/workflows/v7-sync-resolve-tests.yml'
@@ -17,6 +18,7 @@ on:
     branches: [v6, v7]
     paths:
       - '.github/scripts/v7-sync-resolve.sh'
+      - '.github/scripts/v7-sync-stale-pin.sh'
       - '.github/scripts/test-v7-sync-resolve.sh'
       - '.github/workflows/v7-sync.yml'
       - '.github/workflows/v7-sync-resolve-tests.yml'

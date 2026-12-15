@@ -923,10 +923,11 @@ func promptInvocationMeta(c *ContributorConnection) ghpkg.InvocationMeta {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	meta := ghpkg.InvocationMeta{
-		Agent:   c.role,
-		Backend: c.cliBackend,
-		Model:   ghpkg.RequestedModel(c.cliBackend, c.model),
-		Effort:  c.reasoningEffort,
+		Agent:      c.role,
+		Backend:    c.cliBackend,
+		Model:      ghpkg.RequestedModel(c.cliBackend, c.model),
+		Effort:     c.reasoningEffort,
+		FusionTier: c.fusionTier,
 	}
 	if c.currentTask != nil {
 		meta.StandbyLane = c.currentTask.StandbyLane

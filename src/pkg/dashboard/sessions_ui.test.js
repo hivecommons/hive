@@ -562,6 +562,7 @@ function loadSessionsHarness() {
     sessionsSettleDeletes() {}, sessionsPickSelected: () => '', sessionsClaimFocus: () => '', sessionsStoreGet: () => '',
     sessionsSelectedSession: () => null, sessionsSelectionGoneText: () => '', sessionsUndeliveredToasts: () => [],
     showToast() {}, dashboardClearInterval() {}, SESSIONS_SELECTED_KEY: 'k', sessionsIsEnabled: () => true,
+    sessionsApplyNavLive() {},
   };
   const body = 'let _sessionsData = { sessions: [] }, _sessionsLoaded = true, _sessionsSelected = "", _sessionsRole = "r";\n' +
     html.slice(a, b) + '\nreturn { loadSessions, data: () => _sessionsData };';

@@ -58,13 +58,30 @@ project:
   #     write_token_file: /data/secrets/ref-pat   # optional; only with write
 
 # Optional opt-in "clanker-requested" policy, under project.issue_filter.reporter_trust.
-# Off by default. While on, a PR carrying the label below is treated as held.
+# Off by default. It acts on PRs from authors the hive has not approved that did not
+# come through the contributor relay: park (label, hold, one notice), close (one
+# notice, then close; at most 60 per repository per hour) or report (audit only,
+# no change on GitHub). Bots, the hive's own identities and relay PRs are exempt.
+# Roll out with report first, then close. On a hub-managed hive, upgrade the hub
+# first. See docs/contributor-relay.md#steering-outside-prs-to-the-relay-clanker_requested.
 # project:
 #   issue_filter:
 #     reporter_trust:
-#       clanker_requested: true                       # default: false
+#       clanker_requested: true                       # default: false (hive-wide switch)
 #       clanker_requested_label: clanker-requested    # default: clanker-requested; must not be blank
 #       clanker_requested_addendum: ""                # optional free text, max 1000 bytes
+#       clanker_requested_action: park                # park (default) | close | report
+#       clanker_requested_approved_tiers: [trusted, merger, advisor]  # the default; verified, non-revoked only
+#       clanker_requested_approved_users:             # optional; matched on the account ID
+#         - id: 1234567
+#           login: someone
+#       clanker_requested_close_message: ""           # empty = built-in wording; {linked_issues}, {relay_setup_url}; max 4000 bytes
+#       clanker_requested_park_message: ""            # empty = built-in wording; same placeholders and limit
+#   repo_policies:
+#     - repo: owner/name
+#       clanker_requested_action: report              # off | park | close | report; omit to inherit
+#       clanker_requested_approved_tiers: [trusted]   # replaces the hive-wide set; [] = no tier approves
+#       clanker_requested_approved_users: []          # adds to the hive-wide list
 
 # Agent-filed strategist and outreach proposals are held by default until
 # acknowledged. Set this to {} to disable, or configure marker lists; see
@@ -1661,6 +1678,13 @@ knowledge:
     # 1 ranks by relevance alone; lower values prefer a different source over
     # a restatement. Near-duplicates always collapse before selection.
     mmr_lambda: 0.7
+    # Knowledge aging (#23961): an approved entry whose provenance
+    # (verified_at, a source date, or the page's update time) is older than
+    # this many days is carried in kicks marked stale with its date and
+    # ranked after fresh entries, not injected as plain fact. 0 = default
+    # (180, the freshness bucket the confidence scoring uses); a very large
+    # value disables aging.
+    max_age_days: 180
 
 # Write-back containment — what the platform may say on GitHub unasked.
 # Applies to comments/labels/reviews on PRs and issues hive did not open and

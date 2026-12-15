@@ -640,6 +640,11 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 		}
 	}
 
+	// Pipeline note (hivecommons/hive#23629 follow-up): a consolidation PR
+	// carries the decomposer/consolidator trail visibly, from the same credit
+	// marker and Fixes lines its body already holds. An ordinary PR body is
+	// returned unchanged.
+	body = WithPipelineNote(body)
 	// Draft-first (hivecommons/hive#22937): on an opted-in repo the PR is
 	// born a draft with the marker the ready sweep keys on. Off, this is
 	// CreatePR with the body unchanged.
@@ -660,6 +665,10 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 	if !res.AlreadyExisted && !res.IsDuplicate() {
 		c.observeSessionTaint(ctx, req.Agent, sessiontaint.SinkRelayPR, req.Repo)
 	}
+	// Actor trail (hivecommons/hive#22377 follow-up): a PR carrying the
+	// consolidator credit records the consolidate and carried stages on every
+	// child it names, on the same ledger record the claim gate writes.
+	c.recordConsolidationTrail(req.Repo, req.IssueN, body, res.Number, nowFn())
 	resp.OK = true
 	resp.Number = res.Number
 	resp.URL = res.URL

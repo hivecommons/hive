@@ -1038,6 +1038,16 @@ var publicExactPaths = map[string]struct{}{
 	// reach the spoke unauthenticated; behind the auth-signin redirect a
 	// crawler would only ever see the hub's /login instead.
 	"/robots.txt": {},
+	// The operator branding stylesheet and the PWA manifest are subresources
+	// the browser fetches alongside (or before it can authenticate for) the
+	// page. Both are presentation-only public metadata on the spoke
+	// (dashboard.isPublicPath admits them, and the spoke's own guards read
+	// the branding file), so waving them past the gate opens nothing: behind
+	// it, the fetch became an auth-signin 302 to this hub's /login — a
+	// cross-origin URL the spoke's CSP (default-src 'self', no manifest-src)
+	// blocks, which silently broke both on every hosted hive.
+	"/branding/custom.css":  {},
+	"/manifest.webmanifest": {},
 	// A hosted spoke's forgejo.integration key list (#19996). Forgejo
 	// fetches both with no credential and follows no redirect. The spoke
 	// answers 404 unless forgejo.integration.serve_key_list is on, and then

@@ -96,20 +96,6 @@
       });
     }
 
-    function updateBackgroundActivityIndicator(runs) {
-      const el = document.getElementById('background-activity');
-      const text = document.getElementById('background-activity-text');
-      if (!el || !text) return;
-      runs = Array.isArray(runs) ? runs : [];
-      const active = runs.filter(r => r && r.activity && r.activity.alive).length;
-      el.classList.toggle('active', active > 0);
-      const dot = el.querySelector('.run-live-dot');
-      if (dot) dot.classList.toggle('active', active > 0);
-      text.textContent = active ? active + ' background ' + (active === 1 ? 'stage' : 'stages') : 'idle';
-      el.setAttribute('aria-label', active ? active + ' Spek stages active in the background' : 'No background Spek activity');
-      el.title = active ? 'Spek is working in the background' : 'No in-flight Spek stage activity';
-    }
-
     function runCurrentAge(run) {
       return formatRunDurationSince(run.waiting_since || run.stage_started_at);
     }
@@ -167,7 +153,6 @@
         setIfChanged(el, '<div class="loading">runs: unknown</div>');
         if (badge) badge.textContent = 'unknown';
         if (sideBadge) sideBadge.style.display = 'none';
-        updateBackgroundActivityIndicator([]);
         return;
       }
       runs = Array.isArray(runs) ? runs : [];
@@ -175,12 +160,10 @@
       const activeRuns = runs.filter(run => !isFinishedRun(run));
       const finishedRuns = runs.filter(isFinishedRun);
       const human = activeRuns.filter(r => r && r.waiting_on === 'human').length;
-      updateBackgroundActivityIndicator(activeRuns);
       if (badge) badge.textContent = activeRuns.length + ' active' + (human ? ' · ' + human + ' blocked on human' : '') + (finishedRuns.length ? ' · ' + finishedRuns.length + ' recent' : '');
       if (sideBadge) { sideBadge.style.display = activeRuns.length ? 'inline-flex' : 'none'; sideBadge.textContent = activeRuns.length; }
       if (!runs.length) {
         setIfChanged(el, '<div style="color:var(--muted);font-size:0.85rem">No active runs.</div>');
-        updateBackgroundActivityIndicator([]);
         return;
       }
       const canApprove = dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
@@ -547,9 +530,11 @@
     // Breadth and difficulty for one row (#22314): "3 contrib · 2 repos ·
     // 4 configs" plus easy / medium / hard / unknown merged PRs.
     function governorPRModelEvidenceText(eff) {
-      if (!eff || (eff.distinct_contributors == null && eff.distinct_repos == null && !eff.difficulty_mix)) return '';
+      if (!eff || (eff.distinct_contributors == null && eff.distinct_repos == null && !eff.difficulty_mix && !eff.issue_quality_mix)) return '';
       const mix = eff.difficulty_mix || {};
-      return `${eff.distinct_contributors || 0} contrib · ${eff.distinct_repos || 0} repos · ${eff.distinct_configurations || 0} configs · difficulty ${mix.easy || 0}/${mix.medium || 0}/${mix.hard || 0} easy/med/hard${mix.unknown ? `, ${mix.unknown} unknown` : ''}`;
+      const iq = eff.issue_quality_mix;
+      const iqText = iq ? ` · spec ${iq.specified || 0}/${iq.partial || 0}/${iq.bare || 0}${iq.unknown ? ` (${iq.unknown} unk)` : ''}` : '';
+      return `${eff.distinct_contributors || 0} contrib · ${eff.distinct_repos || 0} repos · ${eff.distinct_configurations || 0} configs · difficulty ${mix.easy || 0}/${mix.medium || 0}/${mix.hard || 0} easy/med/hard${mix.unknown ? `, ${mix.unknown} unknown` : ''}${iqText}`;
     }
     // Header click: a new column sorts most to least first (Model sorts A to
     // Z first); clicking the active column again flips the direction.
@@ -665,6 +650,7 @@
       ['runs', 'Runs', 'Recorded task runs the PR runs, fail and no ship rates rest on. A dash means none were recorded.'],
       ['ci_first', 'CI 1st push', 'Share of PRs whose first pushed head passed CI. PRs whose first-push CI is unknown (no checks, pending, cancelled, not measured) are left out of the denominator; the tooltip shows the sample.'],
       ['maint_edit', 'Maint edit', 'Share of merged or closed PRs a human other than the PR author pushed commits to before merge. Bot commits are ignored; PRs with unknown commit authorship are left out of the denominator.'],
+      ['hive_fixer', 'Hive fixer', 'Share of merged or closed PRs where the hive fixer agent pushed fix commits after review. PRs needing the hive fixer do not earn first-pass credit for the author model.'],
       ['revert', 'Revert 14d', 'Share of merged PRs at least 14 days old that were reverted within 14 days of their merge. Younger merges stay out of the denominator, so a recent PR cannot look clean by default.'],
       ['closed', 'Closed', 'Share of merged or closed PRs that were closed without merging. The row tooltip splits them by close reason.'],
       ['claim_pr', 'Claim→PR', 'Median time from a contributor run claiming its task to the PR it opened, over runs that opened a verified PR. A dash means no sample.'],
@@ -756,6 +742,7 @@
         case 'no_ship': return measured ? pct(eff.nothing_to_ship_rate) : null;
         case 'ci_first': return num(eff.first_push_ci_samples) > 0 ? pct(eff.first_push_ci_pass_rate) : null;
         case 'maint_edit': return num(eff.maintainer_edit_samples) > 0 ? pct(eff.maintainer_edit_rate) : null;
+        case 'hive_fixer': return num(eff.hive_fixer_samples) > 0 ? pct(eff.hive_fixer_share) : null;
         case 'revert': return num(eff.revert_eligible_14d) > 0 ? pct(eff.revert_rate_14d) : null;
         case 'closed': return num(b?.merged) + num(b?.closed_unmerged) > 0 ? pct(eff.closed_unmerged_rate) : null;
         case 'claim_pr': return num(eff.claim_to_pr_samples) > 0 ? num(eff.median_claim_to_pr_minutes) : null;
@@ -1276,6 +1263,7 @@
                 runs: measured ? String(eff.runs) : runPct(0),
                 ci_first: governorPRModelSampledPct(eff.first_push_ci_pass_rate, eff.first_push_ci_samples),
                 maint_edit: governorPRModelSampledPct(eff.maintainer_edit_rate, eff.maintainer_edit_samples),
+                hive_fixer: governorPRModelSampledPct(eff.hive_fixer_share, eff.hive_fixer_samples),
                 revert: governorPRModelSampledPct(eff.revert_rate_14d, eff.revert_eligible_14d),
                 closed: governorPRModelSampledPct(eff.closed_unmerged_rate, (b.merged || 0) + (b.closed_unmerged || 0)),
                 claim_pr: escapeHtml(governorPRModelSampledMinutes(eff.median_claim_to_pr_minutes, eff.claim_to_pr_samples)),
@@ -1314,10 +1302,10 @@
                 ? `\nAdjusted score ${(Number(eff.adjusted_score) || 0).toFixed(3)}${eff.adjusted_fallback ? ' (no merged PR of known difficulty: equals the raw score)' : ` = score × difficulty factor ${(Number(eff.difficulty_factor) || 1).toFixed(2)}`}` : '';
               const tierLine = eff.tier ? `\nTier ${eff.tier}${Array.isArray(eff.score_interval) && eff.score_interval.length === 2 ? ` · score interval ${(Number(eff.score_interval[0]) || 0).toFixed(3)}–${(Number(eff.score_interval[1]) || 0).toFixed(3)}` : ''}` : '';
               const evidenceLine = evidence ? `\nEvidence: ${evidence}${eff.concentrated ? ' · single setup' : ''}` : '';
-              const effortChip = governorPRModelEffortChipHtml(b);
-              const tip = `${b.model || 'unknown'}${b.effort ? ` at effort ${b.effort}` : ''} via ${backends.join(', ')}${scoreLine}${adjusted}${tierLine}${evidenceLine}\n${prs} PRs (${share.toFixed(1)}%)\n${b.merged || 0} merged · ${b.open || 0} open · ${b.closed_unmerged || 0} closed-unmerged${closeReasons}\nFirst-pass ${values.first_pass}${ci(eff.first_pass_merge_rate_ci || rw.first_pass_merge_rate_ci)} · PR run rate ${values.pr_runs}${measured ? ci(eff.verified_pr_run_rate_ci) : ''} · failure ${values.fail}${measured ? ci(eff.failure_rate_ci) : ''} · nothing-to-ship ${values.no_ship}${measured ? ci(eff.nothing_to_ship_rate_ci) : ''}${measured ? '' : '\n— = no runs recorded, not a measured 0%'}\nAvg rounds ${(rw.avg_review_rounds || 0).toFixed(1)} · avg fix attempts ${(rw.avg_fix_attempts || 0).toFixed(1)}\nCI 1st push ${values.ci_first} of ${eff.first_push_ci_samples || 0} measured · maintainer edit ${values.maint_edit} of ${eff.maintainer_edit_samples || 0} measured · reverted within 14d ${values.revert} of ${eff.revert_eligible_14d || 0} old enough · claim→PR over ${eff.claim_to_pr_samples || 0} runs · PR→merge over ${eff.pr_to_merge_samples || 0} PRs${sources ? '\n\nRaw model ids folded into this row:\n' + sources : ''}${agentBreakdown ? '\n\n' + agentBreakdown : ''}${effortBreakdown ? '\n\nBy effort:\n' + effortBreakdown : ''}${governorPRModelHiveCostTip(b, data)}${sliceDetail ? '\n\n' + sliceDetail : ''}`;
+              const effortChip = governorPRModelEffortChipHtml(b); const modelDisplay = b.model === 'router-alias-unresolved' ? 'router alias (model not resolved)' : (b.model || 'unknown'); const outsideQueueChip = (b.outside_queue_prs || 0) > 0 ? `<span class="gov-pr-model-effort" title="${b.outside_queue_prs} of ${prs} PRs opened outside the hive queue">${pct(b.outside_queue_share)} outside the queue</span>` : '';
+              const tip = `${modelDisplay}${b.effort ? ` at effort ${b.effort}` : ''} via ${backends.join(', ')}${scoreLine}${adjusted}${tierLine}${evidenceLine}\n${prs} PRs (${share.toFixed(1)}%)${(b.outside_queue_prs || 0) > 0 ? ` · ${b.outside_queue_prs} outside the queue (${pct(b.outside_queue_share)})` : ''}\n${b.merged || 0} merged · ${b.open || 0} open · ${b.closed_unmerged || 0} closed-unmerged${closeReasons}\nFirst-pass ${values.first_pass}${ci(eff.first_pass_merge_rate_ci || rw.first_pass_merge_rate_ci)} · PR run rate ${values.pr_runs}${measured ? ci(eff.verified_pr_run_rate_ci) : ''} · failure ${values.fail}${measured ? ci(eff.failure_rate_ci) : ''} · nothing-to-ship ${values.no_ship}${measured ? ci(eff.nothing_to_ship_rate_ci) : ''}${measured ? '' : '\n— = no runs recorded, not a measured 0%'}\nAvg rounds ${(rw.avg_review_rounds || 0).toFixed(1)} · avg fix attempts ${(rw.avg_fix_attempts || 0).toFixed(1)}\nCI 1st push ${values.ci_first} of ${eff.first_push_ci_samples || 0} measured · maintainer edit ${values.maint_edit} of ${eff.maintainer_edit_samples || 0} measured · reverted within 14d ${values.revert} of ${eff.revert_eligible_14d || 0} old enough · claim→PR over ${eff.claim_to_pr_samples || 0} runs · PR→merge over ${eff.pr_to_merge_samples || 0} PRs${sources ? '\n\nRaw model ids folded into this row:\n' + sources : ''}${agentBreakdown ? '\n\n' + agentBreakdown : ''}${effortBreakdown ? '\n\nBy effort:\n' + effortBreakdown : ''}${governorPRModelHiveCostTip(b, data)}${sliceDetail ? '\n\n' + sliceDetail : ''}`;
               return `${tierHead}<div class="gov-pr-model-row${unattributed ? ' unattributed' : ''}" title="${escapeHtml(tip)}">
-                <div><div class="gov-pr-model-name">${rank}<b>${escapeHtml(b.model || 'unknown')}</b>${effortChip}${singleSetup}</div><div class="gov-pr-model-sub">${backendChips}${b.effort ? '' : governorPRModelPRsToggleHtml(b.model || 'unknown')}</div>${evidence ? `<div class="gov-pr-model-sub gov-pr-model-evidence">${escapeHtml(evidence)}</div>` : ''}</div>
+                <div><div class="gov-pr-model-name">${rank}<b>${escapeHtml(modelDisplay)}</b>${effortChip}${singleSetup}${outsideQueueChip}</div><div class="gov-pr-model-sub">${backendChips}${b.effort ? '' : governorPRModelPRsToggleHtml(b.model || 'unknown')}</div>${evidence ? `<div class="gov-pr-model-sub gov-pr-model-evidence">${escapeHtml(evidence)}</div>` : ''}</div>
                 <div class="gov-pr-model-bar" aria-label="${escapeHtml(tip)}">
                   <div class="gov-pr-model-seg merged" style="width:${mergedPct}%"></div>
                   <div class="gov-pr-model-seg open" style="width:${openPct}%"></div>

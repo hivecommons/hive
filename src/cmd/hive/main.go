@@ -20,6 +20,7 @@ import (
 	"time"
 
 	cruxconfig "github.com/hivecommons/hive/crux/config"
+	"github.com/hivecommons/hive/crux/confighash"
 	"github.com/hivecommons/hive/crux/posture"
 	cruxruntime "github.com/hivecommons/hive/crux/runtime"
 
@@ -974,6 +975,7 @@ func (b *boot) wireBootClosures() {
 	b.installReviewEvents()
 	b.installWebhookWake()
 	b.installSentinelEvents()
+	b.installClankerEvents()
 	b.heartbeatFleetStats = func() (*int, *int, *int, string) {
 		var prsMerged, prsRejected, cvesClosed *int
 		collectedAt := ""
@@ -1018,7 +1020,15 @@ func (b *boot) wireBootClosures() {
 	}
 
 	b.heartbeatAgents = func(govState governor.State, currentMode string, includeBlockingChecks bool) []spoke.AgentSummary {
-		statuses := b.agentMgr.AllStatuses()
+		// Its own timed section, so a collect-timeout report tells a
+		// Manager.mu wait apart from slow per-agent probes (#23999).
+		statuses := spoke.TimedSection("agent_statuses", b.agentMgr.AllStatuses)
+		var probed map[string]spoke.AgentActivity
+		if includeBlockingChecks {
+			// All agents at once, so the collect budget pays for the slowest
+			// agent's tmux and lock waits, not their sum (#23939).
+			probed = spoke.AgentActivitiesFor(b.agentMgr, b.cfg, govState, currentMode, statuses, b.onDemandFromPack)
+		}
 		agents := make([]spoke.AgentSummary, 0, len(statuses))
 		for name, proc := range statuses {
 			mode := ""
@@ -1030,7 +1040,7 @@ func (b *boot) wireBootClosures() {
 				laneQueued = b.sched.ReviewerLaneQueuedWork(name)
 			}
 			if includeBlockingChecks {
-				full := spoke.AgentActivityFor(b.agentMgr, b.cfg, govState, currentMode, name, proc, b.onDemandFromPack)
+				full := probed[name]
 				full.LaneQueuedWork = laneQueued
 				agents = append(agents, spoke.NewAgentSummary(name, string(proc.State), mode, full))
 				continue
@@ -1218,6 +1228,7 @@ func (b *boot) wireBootClosures() {
 			WebhookDelivery:         b.webhookDeliveryFunc(),
 			EvalLoop:                b.evalLoopStatusFunc(),
 			SentinelPREvent:         b.sentinelPREventFunc(),
+			ClankerPREvent:          b.clankerPREventFunc(),
 			CIFailureKick:           b.ciFailureKickFunc(),
 			ProjectsV2ItemEvent:     b.projectsV2ItemEventFunc(),
 			GHAppAuth:               b.appAuth,
@@ -1268,6 +1279,9 @@ func (b *boot) wireBootClosures() {
 			// eval-cycle guard.
 			IssueClaimed: func(repo string, number int) (github.IssueClaim, bool) {
 				return getClaimLedger(b.logger).Lookup(repo, number)
+			},
+			IssueReopenedAt: func(repo string, number int) (time.Time, bool) {
+				return getClaimLedger(b.logger).ReopenedAt(repo, number)
 			},
 			// hivecommons/hive#18898: an issue an owner, maintainer or this hive
 			// filed inside the contributor grace window is not offered yet.
@@ -1757,6 +1771,7 @@ func (b *boot) newKnowledgePrimer() *knowledge.Primer {
 		MergeStrategy: b.cfg.Knowledge.Primer.MergeStrategy,
 		MaxBytes:      b.cfg.Knowledge.Primer.MaxBytes,
 		MMRLambda:     b.cfg.Knowledge.Primer.MMRLambda,
+		MaxAgeDays:    b.cfg.Knowledge.Primer.MaxAgeDays,
 	}
 	p := knowledge.NewPrimer(layers, primerCfg, b.logger)
 	b.logger.Info("knowledge primer enabled",
@@ -1764,6 +1779,7 @@ func (b *boot) newKnowledgePrimer() *knowledge.Primer {
 		"max_facts", primerCfg.MaxFacts,
 		"max_bytes", p.MaxBytes(),
 		"mmr_lambda", primerCfg.MMRLambda,
+		"max_age_days", primerCfg.EffectiveMaxAgeDays(),
 	)
 	return p
 }
@@ -1954,6 +1970,11 @@ func (b *boot) bootAdvisoryWith(deps bootAdvisoryDeps) bool {
 		SparseCheckoutPatterns: func(agent, repo string) []string {
 			return b.cfg.RepoSparseCheckoutPatterns(repo, agent)
 		},
+		// PR-file field scanning for sandboxed reviewers
+		// (GHSA-p6f6-3vf2-p93w): the same input policy the kick path
+		// applies, judged per field before the PR file is written into the
+		// reviewer's workspace. Nil (ioscan off) is a passthrough.
+		ReviewInputScan:      b.reviewInputScan,
 		PolicyDir:            b.policyDirPath,
 		SharedUIDReadToken:   b.cfg.GitHub.SharedUIDReadToken,
 		AppAuthoredPRs:       b.cfg.GitHub.AppAuthoredPRsEnabled(),
@@ -2142,6 +2163,18 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		b.logger.Warn("cleared invalid inference launch_cmd; inference and gateway backends launch through claude", "agent", name)
 	}
 	rtCfg := cruxconfig.RuntimeConfigFromEnv()
+	rossoDecision, err := decideRossoctl(b.cfg.Rossoctl, rtCfg.Backend, os.Getenv)
+	if err != nil {
+		b.logger.Error("rossoctl backend is enabled but cannot be configured", "error", err)
+		deps.exit(1)
+		return
+	}
+	if rossoDecision.Register() {
+		rtCfg.Backend = rossoDecision.Backend
+		if deps.registerRossoctl != nil {
+			deps.registerRossoctl(rossoDecision.Endpoints)
+		}
+	}
 	runtimeOptions := []cruxruntime.Option{
 		cruxruntime.WithDefinitions(b.cfg.EnabledAgents()),
 		cruxruntime.WithLogger(b.logger),
@@ -2793,6 +2826,7 @@ func (b *boot) bootStateWith(deps bootStateDeps) {
 			b.ghClient.SetRepos(b.cfg.Project.Repos)
 			b.observeWritebackRepos()
 			b.ghClient.SetHoldLabels(b.githubHoldLabels())
+			b.reconcileClankerModeEntries()
 			b.ghClient.SetNeverClaimLabels(b.cfg.Governor.Claims.EffectiveNeverClaimLabels())
 			b.ghClient.SetContributorGrace(b.cfg.Governor.Claims.EffectiveContributorGrace())
 			b.ghClient.SetFiledForHelpRelease(b.cfg.Project.EffectiveFiledForHelpRelease())
@@ -2854,6 +2888,11 @@ func (b *boot) bootDashboard() { b.bootDashboardWith(defaultBootDashboardDeps())
 // persistence enables injected; see bootDashboardDeps.
 func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	b.dashSrv = deps.newServer(b.cfg.Dashboard.Port, b.cfg.Dashboard.AuthToken, b.logger)
+	// The dashboard server now exists, so the clanker-requested policy's
+	// mode-entry state and safety-limit seed can be reconciled for a client
+	// configured earlier in boot (#23935).
+	b.reconcileClankerModeEntries()
+	b.seedClankerSafetyLimit(b.ghClient)
 	// Channel for activity-driven agent-status broadcasts (hivecommons/hive#22386).
 	b.agentActivityCh = make(chan struct{}, 16)
 	b.dashSrv.SetIntegrationExecutionEvaluators(b.integrationPreparationEligibility, b.integrationEligibility)
@@ -2882,7 +2921,13 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	// whereas the kick-log archive does PVC I/O on NFS and nobody is waiting on
 	// it. The hub is resolved lazily inside the closure because the contributor
 	// hub is not constructed until registerContributeRoutes runs, below.
+	//
+	// The drain also stops this pod taking relays back (#24088): the hub
+	// refuses new upgrades from then on, and readiness closes first so the
+	// endpoint a fast reconnect could be routed to is withdrawn as early as
+	// possible.
 	b.preShutdownHooks.addUrgent("drain-contributor-websockets", func() {
+		b.dashSrv.MarkShuttingDown()
 		b.dashSrv.DrainContributorsForShutdown()
 	})
 	// Tell the dashboard the pod is going down BEFORE the stream drops
@@ -2921,6 +2966,13 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	// audit-trail UI with no new sink. The closure keeps pkg/scheduler decoupled
 	// from pkg/dashboard — the scheduler only knows a func(action, detail, agent).
 	b.sched.SetAuditFunc(func(action, detail, agent string) {
+		b.dashSrv.AuditLog(agent, action, detail, agent)
+	})
+	// Hash the config artifacts every kick and launch consumes (AGENTS.md,
+	// skills, MCP tool list) and surface a change on the same audit trail
+	// (#24005). Observe never blocks or rewrites; it records a baseline on
+	// first sight and a warn plus audit entry on a change.
+	confighash.Configure(b.logger, func(agent, action, detail string) {
 		b.dashSrv.AuditLog(agent, action, detail, agent)
 	})
 	// Through the client provider, not a captured b.ghClient (#9621).
@@ -4637,7 +4689,17 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 			b.logger.Warn("failed to persist agent pause state", "agent", name, "paused", paused, "error", err)
 		}
 		_ = changed
+		if configured, available := contributorLaneReviewerAvailability(b.cfg); configured {
+			if recErr := github.RecordReviewerAvailability("", available, "", time.Now()); recErr != nil {
+				b.logger.Warn("failed to record reviewer availability transition", "available", available, "error", recErr)
+			}
+		}
 	})
+	if configured, available := contributorLaneReviewerAvailability(b.cfg); configured {
+		if recErr := github.RecordReviewerAvailability("", available, "", time.Now()); recErr != nil {
+			b.logger.Warn("failed to record initial reviewer availability", "available", available, "error", recErr)
+		}
+	}
 
 	// Persist the fully-expanded prompt text of every kick so owners can review
 	// what their agents were actually told, over a day/week window, in the
@@ -4792,6 +4854,11 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 			})
 		}
 		b.githubProxy.SetCanaryScanner(b.cfg.Ioscan.IsEnabled() && b.cfg.Ioscan.CanariesEnabled(), b.cfg.Ioscan.FailClosedAtLevel(b.cfg.ACMMLevelOrZero()), ioscan.DefaultCanaries, canaryLeakHandler)
+		// Session taint source S2 (#24004): observe the body of an untrusted
+		// GitHub read after it is relayed and label the consuming session. The
+		// observer is nil unless session_taint.enabled, so an unconfigured
+		// hive relays every byte exactly as before.
+		b.githubProxy.SetResponseBodyTaint(b.taintProxyResponseBody)
 		// REST accounting and the shared core-bucket snapshot the agent
 		// GitHub budget reads live in pkg/github; the proxy takes them through
 		// a seam (#13536).
@@ -5484,6 +5551,16 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 		startupAgents = startupLaunchNames(enabledAgents, b.onDemandFromPack)
 	}
 	b.agentMgr.MarkStartupLaunchQueued(startupAgents)
+	// Rebuild the published status AS SOON AS the stagger queue is known. The
+	// snapshot /api/status is serving was built earlier in boot (bootCollectors,
+	// #24102 follow-up), before this mark, so it reports every queued agent as
+	// "stopped" with no starting flag. Until the first eval cycle finishes —
+	// minutes into a 15s-per-agent stagger — that stale snapshot paints the
+	// whole fleet down-red even though the launches are healthy. refreshDashboard
+	// is defined by bootCollectors, which runs before this phase.
+	if b.refreshDashboard != nil {
+		deps.spawn("startup-status-refresh", b.refreshDashboard)
+	}
 	deps.spawn("agent-launch", func() {
 		agentIndex := 0
 		for _, name := range startupAgents {
@@ -6816,6 +6893,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					b.metricsCollector.SetProjectScope(b.cfg.Project.Org, metricsPrimaryRepo(b.cfg.Project), b.cfg.Project.Repos, b.cfg.EffectiveAIAuthor())
 				}
 				b.ghClient.SetHoldLabels(b.githubHoldLabels())
+				b.reconcileClankerModeEntries()
 				b.ghClient.SetNeverClaimLabels(b.cfg.Governor.Claims.EffectiveNeverClaimLabels())
 				b.ghClient.SetContributorGrace(b.cfg.Governor.Claims.EffectiveContributorGrace())
 				b.ghClient.SetFiledForHelpRelease(b.cfg.Project.EffectiveFiledForHelpRelease())

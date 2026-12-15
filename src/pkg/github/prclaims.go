@@ -1826,6 +1826,7 @@ func (l *ClaimLedger) MarkIssueReopened(repo string, issue int, at time.Time) bo
 	if rec := issueReopenRecorder(); rec != nil {
 		rec(c, at)
 	}
+	notifyIssueReopenCooldown(c, at)
 	return true
 }
 

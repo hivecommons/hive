@@ -34,6 +34,13 @@ func (s *Server) repoHealthLookup() func(string) (search.Health, bool) {
 // handleRepoHealth serves GET /api/repos/{owner}/{repo}/health: the repo's
 // health score as of the last search index rebuild, with every component's
 // inputs and n so the score can be disputed.
+//
+// "search is not enabled" answers 404, matching /api/search's disabled
+// answer, never 503: the hosted Ingress intercepts 502/503 and swaps the
+// body for its generic "hive unavailable ... retry shortly" page
+// (custom-http-errors), which turns a deterministic config state into a
+// false "the hive is restarting" signal for an owner probing the API.
+// 404 passes through with this handler's body intact.
 func (s *Server) handleRepoHealth(w http.ResponseWriter, r *http.Request) {
 	owner := strings.TrimSpace(r.PathValue("owner"))
 	repo := strings.TrimSpace(r.PathValue("repo"))
@@ -44,7 +51,7 @@ func (s *Server) handleRepoHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	lookup := s.repoHealthLookup()
 	if lookup == nil {
-		jsonError(w, "repo health unavailable: search is not enabled", http.StatusServiceUnavailable)
+		jsonError(w, "repo health unavailable: search is not enabled", http.StatusNotFound)
 		return
 	}
 	h, ok := lookup(full)

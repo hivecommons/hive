@@ -401,7 +401,15 @@ func TestRestoreRejectsHubArchive(t *testing.T) {
 	if err := b.AddBytes(filepath.Join("secrets", "hive-secrets.json"), 0o600, []byte("{}")); err != nil {
 		t.Fatal(err)
 	}
-	sealed, err := b.Finish(testKey(), &hubbackup.Manifest{FormatVersion: hubbackup.FormatVersion()}, 0)
+	sealed, err := b.Finish(testKey(), &hubbackup.Manifest{
+		FormatVersion: hubbackup.FormatVersion(),
+		// A real hub archive lists the Secrets it carries; secret_names is
+		// what lets Verify reject a secrets/ file the manifest does not name
+		// (GHSA-3r9m-ppm6-w95q). This fixture is a valid hub archive pointed
+		// at the spoke restore path, so name the secret it adds and let
+		// Restore reach its "use hive-backup extract" refusal.
+		SecretNames: []string{"hive-secrets"},
+	}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -208,7 +208,15 @@ func execCommandStringArgs(body ast.Node) []string {
 		if !ok {
 			return true
 		}
-		if name, ok := qualifiedCallName(call.Fun); !ok || name != "exec.Command" {
+		// agentUserCommand is the manager's exec.Command for agent-user
+		// processes (the same call with the credentials scrubbed from its
+		// environment, GHSA-4gvf-ww8h-xwq9); both spellings shell out, and
+		// agentUserCommand is a plain package-local ident, not a selector.
+		if name, ok := qualifiedCallName(call.Fun); ok {
+			if name != "exec.Command" {
+				return true
+			}
+		} else if ident, ok := call.Fun.(*ast.Ident); !ok || ident.Name != "agentUserCommand" {
 			return true
 		}
 		for _, arg := range call.Args {

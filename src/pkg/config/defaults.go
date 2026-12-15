@@ -503,6 +503,9 @@ func (c *Config) applyDefaults() {
 		if c.Knowledge.Primer.MMRLambda == 0 {
 			c.Knowledge.Primer.MMRLambda = DefaultKnowledgePrimerMMRLambda
 		}
+		if c.Knowledge.Primer.MaxAgeDays == 0 {
+			c.Knowledge.Primer.MaxAgeDays = DefaultKnowledgePrimerMaxAgeDays
+		}
 		if c.Knowledge.AdvisorMaxPerKick == 0 {
 			c.Knowledge.AdvisorMaxPerKick = DefaultKnowledgeAdvisorMaxPerKick
 		}

@@ -2,9 +2,11 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 )
 
 func sessionMissingManager(agents map[string]*AgentProcess) *Manager {
@@ -15,22 +17,27 @@ func sessionMissingManager(agents map[string]*AgentProcess) *Manager {
 	}
 }
 
-// stubTmuxProbe replaces the tmux session probe and records how many times it
-// was consulted, restoring the real one afterwards.
+// stubTmuxProbe replaces both tmux session probes (the unbounded one SendKick
+// uses and the ctx-bounded one behind SessionMissing) and records how many
+// times either was consulted, restoring the real ones afterwards.
 //
-// Every test in this file installs it. Without it, a SessionMissing call that
-// reached the probe would run a REAL `tmux has-session` against whatever tmux
-// server happens to exist on the machine, making the result depend on the
+// Every test in this file installs it. Without it, a call that reached a
+// probe would run a REAL `tmux has-session` against whatever tmux server
+// happens to exist on the machine, making the result depend on the
 // environment instead of the code.
 func stubTmuxProbe(t *testing.T, exists bool) *int {
 	t.Helper()
 	calls := 0
-	old := tmuxSessionExists
+	oldExists, oldProbe := tmuxSessionExists, tmuxSessionProbe
 	tmuxSessionExists = func(*Manager, *AgentProcess) bool {
 		calls++
 		return exists
 	}
-	t.Cleanup(func() { tmuxSessionExists = old })
+	tmuxSessionProbe = func(context.Context, *Manager, *AgentProcess) (bool, error) {
+		calls++
+		return exists, nil
+	}
+	t.Cleanup(func() { tmuxSessionExists, tmuxSessionProbe = oldExists, oldProbe })
 	return &calls
 }
 
@@ -109,6 +116,38 @@ func TestSessionMissingDetectsARealZombie(t *testing.T) {
 	}
 	if *calls != 1 {
 		t.Errorf("probe consulted %d times, want exactly 1", *calls)
+	}
+}
+
+// #23939: a tmux server that accepts the connection but never answers held
+// the hub heartbeat's agents section past its 10 s budget, because this probe
+// had no deadline. The probe must run under sessionMissingProbeTimeout, and a
+// probe the deadline ended must not read as a zombie: the session's existence
+// is unknown, and the hub alerts an operator on true.
+func TestSessionMissingBoundsAWedgedTmuxProbe(t *testing.T) {
+	stubTmuxProbe(t, false) // the unbounded probe would report a zombie
+	oldTimeout := sessionMissingProbeTimeout
+	sessionMissingProbeTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { sessionMissingProbeTimeout = oldTimeout })
+	bounded := false
+	tmuxSessionProbe = func(ctx context.Context, _ *Manager, _ *AgentProcess) (bool, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok {
+			return false, nil // unbounded: report "absent" so the check below fails instead of hanging
+		}
+		bounded = time.Until(deadline) <= sessionMissingProbeTimeout
+		<-ctx.Done() // wedged tmux: no answer until the deadline kills the client
+		return false, fmt.Errorf("tmux has-session: %w", ctx.Err())
+	}
+	m := sessionMissingManager(map[string]*AgentProcess{
+		"a": {Name: "a", State: StateRunning, tmuxSession: "hive-a"},
+	})
+
+	if m.SessionMissing("a") {
+		t.Error("an unanswered tmux probe must not report the session missing")
+	}
+	if !bounded {
+		t.Errorf("SessionMissing probed tmux without a deadline within %v", sessionMissingProbeTimeout)
 	}
 }
 

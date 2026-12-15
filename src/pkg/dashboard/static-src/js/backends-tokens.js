@@ -341,6 +341,30 @@
             ${efforts.map(e => `<option value="${e}"${e === cur ? ' disabled' : ''}>${e}</option>`).join('')}
           </select>`;
     }
+    // spekEffortsFor returns the effort levels the agents' catalog offers
+    // for a Spektacular backend/model pair, using the same rule as
+    // reasoningEffortsForAgent. Settings pickers (hub executor, meeting
+    // attendee) use it beside their model dropdowns (hivecommons/hive#23861).
+    function spekEffortsFor(backend, model) {
+      return reasoningEffortsForAgent({ cli: backend, model: model || '' });
+    }
+    // spekEffortOptionsHtml renders the effort <option>s for a Spektacular
+    // picker: "" when the backend/model has no effort control, otherwise
+    // "default" first (labelled with the model's advertised default when
+    // the catalog has one), then every level, keeping a stored value the
+    // new model does not offer visible as "(current)" so it can be
+    // cleared rather than silently kept.
+    function spekEffortOptionsHtml(backend, model, current) {
+      const a = { cli: backend, model: model || '', reasoningEffort: current || '' };
+      const efforts = reasoningEffortsForAgent(a);
+      if (!efforts.length) return '';
+      const advertised = advertisedDefaultEffort(a);
+      const defaultLabel = advertised ? `default (model: ${esc(advertised)})` : 'default';
+      let opts = `<option value=""${current ? '' : ' selected'}>${defaultLabel}</option>`;
+      opts += efforts.map(e => `<option value="${e}"${e === current ? ' selected' : ''}>${e}</option>`).join('');
+      if (current && efforts.indexOf(current) < 0) opts += `<option value="${esc(current)}" selected>${esc(current)} (current)</option>`;
+      return opts;
+    }
     // Backends whose model list is a single fixed option, so there is nothing
     // for a user to choose and nothing meaningful to store per agent.
     const SINGLE_OPTION_BACKENDS = ['bob'];
@@ -466,8 +490,7 @@
       }
       try {
         const resp = await fetch(`/api/inference/models/${encodeURIComponent(backend)}`);
-        // A non-OK response (404 for a backend with no registered endpoint —
-        // e.g. watsonx/litellm before any gateway is configured) is NOT a
+        // A non-OK response (404 for an unknown backend name) is NOT a
         // discovery result. Caching it as {models:[], fallback:false} made the
         // maybeOpenMethodConfig/ensureGatewayMethodConfigured guards read it
         // as a successful live discovery and silently skip the Model Gateways
@@ -476,6 +499,13 @@
           return INFERENCE_MODELS[backend] || [];
         }
         const data = await resp.json();
+        // configured:false — a KNOWN backend with no registered endpoint — is
+        // the same non-result: the server answers 200 (instead of the 404 the
+        // browser logged as a console error on every load of an unconfigured
+        // hive) but the answer must never be cached or read as a discovery.
+        if (data && data.configured === false) {
+          return INFERENCE_MODELS[backend] || [];
+        }
         // data.fallback: endpoint discovery failed and the server returned
         // static common aliases — mark them as unverified against the key.
         // data.entitled: the server already narrowed data.models to the set
@@ -557,6 +587,9 @@
     // one hover away from where the owner is already looking instead of only
     // in a server log.
     const BACKEND_MODEL_NOTICES = {};
+    // Backend ids whose EXPECTED notice (see fetchBackendsConfig) has already
+    // been logged once at info this page load.
+    const _expectedModelNoticesLogged = new Set();
 
     // applyModelNoticeTitle puts a backend's notice detail on a model <select>
     // as its tooltip, and clears any stale one when the backend recovers.
@@ -652,7 +685,19 @@
             : refreshing ? (b.stale ? ` (cached CLI catalog${staleAge ? ', ' + staleAge : ''}, refreshing)` : ' (refreshing)')
             : (b.fallback ? ' (common alias, unverified)' : '');
           if (b.notice && b.notice.detail) {
-            console.warn(`[models] ${b.id}: ${b.notice.detail}`);
+            // An EXPECTED notice (b.notice.expected) describes a property of
+            // the backend, not a failure of this hive — Cline has no CLI
+            // model-catalog command, so its manual list is normal. Log it
+            // once at info, not as a warning on every load; a genuine
+            // (actionable) notice keeps warning each time it is seen.
+            if (b.notice.expected) {
+              if (!_expectedModelNoticesLogged.has(b.id)) {
+                _expectedModelNoticesLogged.add(b.id);
+                console.info(`[models] ${b.id}: ${b.notice.detail}`);
+              }
+            } else {
+              console.warn(`[models] ${b.id}: ${b.notice.detail}`);
+            }
           } else if (discoveryFailed) {
             console.warn(`[models] ${b.id}: model discovery ${b.stale ? 'serving cached catalog' : 'failed'} — ${b.discovery.error}`);
           }

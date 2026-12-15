@@ -9,7 +9,8 @@ request limit, and tool results in a text content block containing `data`.
 Sign in to the hub and send its `hive_hub_user` session cookie. The POST
 must include a same-origin `Origin` or `Referer`. Missing or invalid
 sessions return 401. Spoke credentials and GitHub bearer tokens are not
-accepted on this endpoint.
+accepted on this endpoint. The one other credential is a scoped read-only
+Hub MCP token sent as `Authorization: Bearer hmt_...`; see [Tokens](#tokens).
 
 Use `tools/list` to discover the read-only tools (`list_hives`,
 `fleet_health`, `list_registry` and `contributor_trust_tiers`) and the two
@@ -159,3 +160,33 @@ without logging arguments or credentials. For `write_preview` and
 `write_confirm` the record also names the `target` hive and the `operation`
 (at confirm, the operation recorded at preview, whatever the outcome), and the outcome is `ok` or the `error` code above. The hive keeps its own
 audit record of a confirmed write.
+
+## Tokens
+
+An agent that cannot hold a browser session can read one hive through a scoped
+token. A token is read-only and covers a single hive.
+
+- **Only the hive's owner can mint one.** That means a hosted hive's recorded
+  owner, an unexpired owner grant on a hosted hive, or a self-service hive's
+  owner. Hub admin and read-write roles are refused with 403.
+- **Read-only, one hive.** `tools/list` shows no write tools, and `list_hives`
+  and `fleet_health` return only that hive.
+- **Checked on every call.** The minter must still own the hive. If they lose
+  ownership, or are blocked, the token answers 401.
+- **Short-lived.** 30 days by default, 90 at most (`days`). Each owner can hold
+  20 live tokens.
+- **Stored as a hash.** The raw token is shown once, at mint. Mint, use and
+  revoke are audited by token ID.
+- **Hub session only.** A token cannot mint, list or revoke tokens.
+
+Manage tokens with a signed-in hub session (same-origin `Origin` or `Referer`):
+
+| Request | Result |
+|---|---|
+| `POST /api/hub/mcp/tokens` with `{"hive":"<id>","days":30}` | 201 with `token`, `id`, `hive`, `expires_at`. `days` is optional. |
+| `GET /api/hub/mcp/tokens` | Your live tokens (no secrets). |
+| `DELETE /api/hub/mcp/tokens?id=<id>` | Revokes one of your tokens; 404 if none matches. |
+
+The token store is one file on the hub's volume and assumes a single hub
+replica. If the file is unreadable, minting and token calls fail instead of
+discarding the stored tokens.

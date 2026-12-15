@@ -51,7 +51,8 @@ FAKE_HOME="$WORK/home"
 STUB_BIN="$WORK/bin"
 CAPTURE="$WORK/runtime-argv"
 FAKE_RUNTIME_DIR="$WORK/runtime-dir"
-mkdir -p "$FAKE_HOME/.config/hive" "$STUB_BIN" "$FAKE_RUNTIME_DIR"
+FAKE_TMP="$WORK/tmp"
+mkdir -p "$FAKE_HOME/.config/hive" "$STUB_BIN" "$FAKE_RUNTIME_DIR" "$FAKE_TMP"
 
 printf '%s\n' \
   'HIVE_HUB=wss://hive.example.test/contribute' \
@@ -229,7 +230,7 @@ run_recipe() {
     cd "$ROOT" || exit 1
     # shellcheck disable=SC2086 # recipe args split on purpose
     env "${ENV_UNSET[@]}" \
-      HOME="$FAKE_HOME" PATH="$STUB_BIN:$PATH" \
+      HOME="$FAKE_HOME" PATH="$STUB_BIN:$PATH" TMPDIR="$FAKE_TMP" \
       XDG_RUNTIME_DIR="$FAKE_RUNTIME_DIR" \
       RUNTIME_CAPTURE="$CAPTURE" HIVE_CONTAINER_RUNTIME="$runtime" \
       HIVE_SKIP_VERSION_CHECK=true HIVE_SKIP_PULL=true \
@@ -265,8 +266,11 @@ run_krun_mode() {
 # The captured argv with the per-run parts (work dir, container suffix)
 # replaced by stable placeholders.
 normalized_capture() {
+  # The env-file staging dir is a per-run mktemp under TMPDIR with a random
+  # suffix; fold both so the golden stays byte-stable across runs and hosts.
   sed -e "s#${WORK}#<WORK>#g" \
-    -e 's/hive-contributor-\([a-z]*\)-[0-9a-f]\{8\}/hive-contributor-\1-<id>/g' "${1:-$CAPTURE}"
+    -e 's/hive-contributor-\([a-z]*\)-[0-9a-f]\{8\}/hive-contributor-\1-<id>/g' \
+    -e 's/\(hive-env-stage\)\.[A-Za-z0-9]\{6\}/\1.<tmp>/g' "${1:-$CAPTURE}"
 }
 
 # Drops exactly what krun mode adds: --runtime krun, krun.* annotations, and

@@ -1,0 +1,1 @@
+- Wrapped the moca pilot (`crux/rossoctl`) as a selectable `crux.Runtime` backend that is registered only when `rossoctl.enabled` is true (off by default; `CRUX_BACKEND=rossoctl` alone fails at boot) and is scored by the conformance suite (#24101).

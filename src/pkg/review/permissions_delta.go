@@ -12,10 +12,15 @@ import (
 // ChangedFile is one file of a PR diff as the GitHub files API reports it:
 // the path, its status (added, modified, removed, renamed) and the unified
 // patch hunks. Patch is empty when GitHub omitted it (binary or too large).
+// PreviousPath is a renamed file's old path ("" otherwise): the files API
+// lists a rename under its new path, so a workflow renamed away reads as a
+// non-workflow file unless the old path is weighed too
+// (GHSA-g7f3-mc7r-ffvm).
 type ChangedFile struct {
-	Path   string
-	Status string
-	Patch  string
+	Path         string
+	Status       string
+	Patch        string
+	PreviousPath string
 }
 
 // PermissionsTighteningReason is the audit reason recorded on an aggregate
@@ -98,6 +103,15 @@ func WorkflowPermissionsTighteningOnly(files []ChangedFile) bool {
 		p := strings.TrimSpace(f.Path)
 		if p == "" {
 			return false
+		}
+		prev := strings.TrimSpace(f.PreviousPath)
+		if prev != "" {
+			// A workflow or sensitive path renamed away is listed under its
+			// new path; the old one still disqualifies the carve-out
+			// (GHSA-g7f3-mc7r-ffvm).
+			if isWorkflowPath(prev) || intent.PathMatchesAny(prev, sentinel.DefaultSensitivePaths) {
+				return false
+			}
 		}
 		if !isWorkflowPath(p) {
 			if intent.PathMatchesAny(p, sentinel.DefaultSensitivePaths) {

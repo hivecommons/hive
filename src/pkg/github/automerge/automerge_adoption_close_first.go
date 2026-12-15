@@ -76,6 +76,8 @@ func adoptionCloseFirstCause(reason, forcedBy string) string {
 	switch reason {
 	case AdoptReasonOffline:
 		return "the author's clanker is offline"
+	case AdoptReasonPushHeld:
+		return "GitHub refused the author's clanker's push to this repository"
 	case AdoptReasonUnregistered:
 		return "the author has no registered clanker here and is not a trusted author"
 	case AdoptReasonOperator:

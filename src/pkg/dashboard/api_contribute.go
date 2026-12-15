@@ -208,6 +208,14 @@ func onlineContributorIDs(profiles []ContributorProfile, lastSeen map[string]tim
 }
 
 func (s *Server) registerContributeRoutes() {
+	// Quarantine any bot/app/test contributor profiles that predate the
+	// registration guard (isBotOrTestLogin). Renames into quarantine/, never
+	// deletes, and is idempotent, so this is a safe boot-time migration.
+	if moved, err := quarantineBotContributorProfiles(); err != nil {
+		s.logger.Error("contributor bot-record quarantine failed", "error", err)
+	} else if len(moved) > 0 {
+		s.logger.Info("quarantined bot/test contributor profiles", "logins", moved)
+	}
 	// Persist legacy token timestamps at migration, not their original signup.
 	for _, p := range listContributorProfiles() {
 		if err := s.contributorTokenPolicy().migrate(&p, time.Now().UTC()); err != nil {
@@ -284,6 +292,9 @@ func (s *Server) registerContributeRoutes() {
 	// aggregate model/CLI counts only, no contributor usernames, tokens, reasons,
 	// or per-contributor rows.
 	s.mux.HandleFunc("GET /api/contribute/effective-models", s.handleContributeEffectiveModels)
+	// Per-contributor PR outcomes with 14-day revert rate and outside-the-queue
+	// share over the same PR history and window (#24054).
+	s.mux.HandleFunc("GET /api/contribute/contributor-outcomes", s.handleContributeContributorOutcomes)
 	// Eval family (hivecommons/hive#22316, children #22336/#22351/#22354/
 	// #22357/#22358/#22359): the scored results, the Bradley-Terry
 	// head-to-head, and the (off-by-default) blinded judge. The operator's
@@ -326,8 +337,8 @@ func (s *Server) registerContributeRoutes() {
 	// after page load so a slow GitHub PR-link lookup never delays the page render.
 	s.mux.HandleFunc("GET /api/contribute/triage", s.handleContributeTriage)
 	// Read-only REWORK queue (hivecommons/hive#23601): every open PR at a
-	// rework stage (070 / 071 / 072 / 074), grouped Waiting on author /
-	// Reworking / Hive fixing, projected from the memoised stage tracker plus
+	// rework stage (070 / 071 / 072 / 074), grouped Waiting on operator / Waiting
+	// on author / Reworking / Hive fixing, projected from the memoised stage tracker plus
 	// the fleet snapshot. Public like /triage, but a caller without a
 	// dashboard role sees only the hive's public repositories.
 	s.mux.HandleFunc("GET /api/contribute/rework", s.handleContributeRework)
@@ -375,6 +386,8 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("PUT /api/contributors/{id}/trust", s.handleContributorTrust)
 	s.mux.HandleFunc("PUT /api/contributors/{id}/agent-role", s.handleContributorAgentRole)
 	s.mux.HandleFunc("PUT /api/contributors/{id}/agent-role-grants", s.handleContributorAgentRoleGrants)
+	s.mux.HandleFunc("PUT /api/contributors/{id}/model-exception", s.handleContributorModelExceptionPut)
+	s.mux.HandleFunc("DELETE /api/contributors/{id}/model-exception", s.handleContributorModelExceptionDelete)
 	s.mux.HandleFunc("POST /api/contributors/{id}/revoke", s.handleContributorRevoke)
 	s.mux.HandleFunc("POST /api/contributors/{id}/requeue", s.handleContributorRequeue)
 	s.mux.HandleFunc("DELETE /api/contributors/{id}", s.handleContributorDelete)
@@ -516,6 +529,13 @@ func (s *Server) handleContributeRegister(w http.ResponseWriter, r *http.Request
 	username := strings.TrimSpace(req.GitHubUsername)
 	if username == "" || !isValidUsername(username) {
 		jsonError(w, "Invalid github_username", http.StatusBadRequest)
+		return
+	}
+	// A GitHub App, bot, or synthetic test/probe login is never a newcomer
+	// contributor. Reject it here so it never becomes a profile record; the
+	// boot-time quarantine cleans up any that predate this guard.
+	if isBotOrTestLogin(username) {
+		jsonError(w, "github_username may not be a bot, app, or test account", http.StatusBadRequest)
 		return
 	}
 
@@ -1091,26 +1111,29 @@ func (s *Server) handleContributeActivity(w http.ResponseWriter, r *http.Request
 // It is surfaced to the Management & Operations tab so an operator can read what
 // is configured; it adds no controls and changes nothing.
 type ContributeAdmissionPolicy struct {
-	Suspended            bool                                   `json:"suspended"`
-	TitlesMode           string                                 `json:"titles_mode,omitempty"`
-	AuthorsMode          string                                 `json:"authors_mode,omitempty"`
-	LabelsMode           string                                 `json:"labels_mode,omitempty"`
-	DenyTitles           []string                               `json:"deny_titles,omitempty"`
-	DenyAuthors          []string                               `json:"deny_authors,omitempty"`
-	DenyLabels           []string                               `json:"deny_labels,omitempty"`
-	AllowLabels          []string                               `json:"allow_labels,omitempty"`
-	AllowModels          []string                               `json:"allow_models,omitempty"`
-	RepoFilters          map[string]config.ContributeRepoFilter `json:"repo_filters,omitempty"`
-	RejectUnknownModels  bool                                   `json:"reject_unknown_models"`
-	MinReasoningEffort   string                                 `json:"min_reasoning_effort,omitempty"`
-	RejectUnknownEffort  bool                                   `json:"reject_unknown_effort"`
-	SkipAssignedToOthers bool                                   `json:"skip_assigned_to_others"`
-	DisabledTiers        []string                               `json:"disabled_tiers,omitempty"`
-	DisabledRepos        []string                               `json:"disabled_repos,omitempty"`
-	AgentRoleGrantable   []string                               `json:"agent_role_grantable_roles,omitempty"`
-	AgentRoleAssignable  []string                               `json:"agent_role_assignable_roles,omitempty"`
-	AutoPromoteAt        int                                    `json:"auto_promote_at"`
-	TrustedAt            int                                    `json:"trusted_at"`
+	Suspended           bool                                   `json:"suspended"`
+	TitlesMode          string                                 `json:"titles_mode,omitempty"`
+	AuthorsMode         string                                 `json:"authors_mode,omitempty"`
+	LabelsMode          string                                 `json:"labels_mode,omitempty"`
+	DenyTitles          []string                               `json:"deny_titles,omitempty"`
+	DenyAuthors         []string                               `json:"deny_authors,omitempty"`
+	DenyLabels          []string                               `json:"deny_labels,omitempty"`
+	AllowLabels         []string                               `json:"allow_labels,omitempty"`
+	AllowModels         []string                               `json:"allow_models,omitempty"`
+	RepoFilters         map[string]config.ContributeRepoFilter `json:"repo_filters,omitempty"`
+	RejectUnknownModels bool                                   `json:"reject_unknown_models"`
+	MinReasoningEffort  string                                 `json:"min_reasoning_effort,omitempty"`
+	RejectUnknownEffort bool                                   `json:"reject_unknown_effort"`
+	// ModelNotice is the accepted-models notice contributors see
+	// (hivecommons/hive#24110): readable names, effort floor, request link.
+	ModelNotice          config.ContributeModelNotice `json:"model_notice"`
+	SkipAssignedToOthers bool                         `json:"skip_assigned_to_others"`
+	DisabledTiers        []string                     `json:"disabled_tiers,omitempty"`
+	DisabledRepos        []string                     `json:"disabled_repos,omitempty"`
+	AgentRoleGrantable   []string                     `json:"agent_role_grantable_roles,omitempty"`
+	AgentRoleAssignable  []string                     `json:"agent_role_assignable_roles,omitempty"`
+	AutoPromoteAt        int                          `json:"auto_promote_at"`
+	TrustedAt            int                          `json:"trusted_at"`
 }
 
 // buildContributeAdmissionPolicy reads the configured contributor admission
@@ -1138,6 +1161,7 @@ func (s *Server) buildContributeAdmissionPolicy() ContributeAdmissionPolicy {
 	p.RejectUnknownModels = h.ContributeRejectUnknownModels
 	p.MinReasoningEffort = h.ContributeMinReasoningEffort
 	p.RejectUnknownEffort = h.ContributeRejectUnknownEffort
+	p.ModelNotice = s.contributeModelNotice()
 	p.SkipAssignedToOthers = h.ContributeSkipAssignedToOthers
 	p.DisabledTiers = h.DisabledTiers
 	p.DisabledRepos = h.DisabledRepos

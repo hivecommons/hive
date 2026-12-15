@@ -24,52 +24,63 @@ func (s *HubServer) handleHubMCP(w http.ResponseWriter, r *http.Request) {
 	// target and operation are set only by the write tools, and only from a
 	// hive argument that passed the DNS-label check and an allowlisted
 	// operation name, so no free-form argument reaches the audit log.
-	var target, operation, writeOutcome string
+	var target, operation, writeOutcome, tokenID, scopeHive string
+	viaToken := false
 	defer func() {
-		s.logger.Info("audit: hub mcp", "actor", actor, "tool", tool, "outcome", outcome, "target", target, "operation", operation)
+		s.logger.Info("audit: hub mcp", "actor", actor, "tool", tool, "outcome", outcome, "target", target, "operation", operation, "token_id", tokenID)
 	}()
 	w.Header().Set("Cache-Control", "no-store")
 
-	// Only Hub sessions are accepted here, not a spoke key or a general
-	// GitHub bearer. A scoped agent credential is a separate auth lane.
+	// Accepted here: a scoped read-only Hub MCP token (bearer, handled first),
+	// else a Hub session cookie. A spoke key or a general GitHub bearer is not.
 	var user *SaaSUser
 	var session string
-	for _, value := range hubSessionCookieValues(r) {
-		if login, ok := s.verifyHubUserCookie(value); ok {
-			if user = loadSaaSUser(login); user != nil {
-				actor, session = login, value
-				break
+	if raw, isToken := hubMCPBearer(r); isToken {
+		// A scoped read-only token (#23448): one hive, owner-checked on every call.
+		rec, ok := s.hubMCPTokens.verify(raw, time.Now())
+		if ok {
+			if user = loadSaaSUser(rec.Owner); user != nil && s.hubMCPOwnsHive(rec.Owner, user, rec.Hive) {
+				actor, tokenID, scopeHive, viaToken = rec.Owner, rec.ID, rec.Hive, true
+			} else {
+				user = nil
 			}
 		}
-	}
-	if user == nil {
+		if user == nil {
+			writeJSONError(w, http.StatusUnauthorized, "valid hub MCP token required")
+			return
+		}
+	} else if actor, user, session = s.hubMCPSessionUser(r); user == nil {
 		writeJSONError(w, http.StatusUnauthorized, "hub session required")
 		return
 	}
 	outcome = "forbidden"
-	if user.Blocked || !isCSRFSafe(r) {
+	if user.Blocked || (!viaToken && !isCSRFSafe(r)) {
 		writeJSONError(w, http.StatusForbidden, "hub session not permitted for this request")
 		return
 	}
-	if s.blockIfImpersonatingWrite(w, r) {
+	if !viaToken && s.blockIfImpersonatingWrite(w, r) {
 		return
 	}
 	offsetSchema := map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
 		"offset": map[string]any{"type": "integer", "minimum": 0, "maximum": math.MaxInt32},
 	}}
-	tool, outcome = adminmcp.ServeReadOnlyToolsHTTP(w, r, "hive-hub-mcp", []adminmcp.ReadOnlyTool{{
+	tools := []adminmcp.ReadOnlyTool{{
 		Name:        "list_hives",
 		Description: "List visible hosted and self-hosted hives with online status and heartbeat age. Pass next_offset as offset to continue.",
 		Schema:      offsetSchema,
 		Read: func(args map[string]any) (any, bool) {
-			return hubMCPPage(args, func() []hubMCPHive { return s.hubMCPHives(actor, user, time.Now()) })
+			return hubMCPPage(args, func() []hubMCPHive {
+				return slices.DeleteFunc(s.hubMCPHives(actor, user, time.Now()), func(h hubMCPHive) bool { return scopeHive != "" && h.ID != scopeHive })
+			})
 		},
 	}, {
 		Name:        "fleet_health",
 		Description: "Report heartbeat health (agents running and stopped, quota, disk, backends and models) for hives the caller owns. Pass next_offset as offset to continue.",
 		Schema:      offsetSchema,
 		Read: func(args map[string]any) (any, bool) {
-			return hubMCPPage(args, func() []hubMCPFleetHealth { return s.hubMCPFleetHealth(actor, user, time.Now()) })
+			return hubMCPPage(args, func() []hubMCPFleetHealth {
+				return slices.DeleteFunc(s.hubMCPFleetHealth(actor, user, time.Now()), func(h hubMCPFleetHealth) bool { return scopeHive != "" && h.ID != scopeHive })
+			})
 		},
 	}, {
 		Name:        "list_registry",
@@ -136,7 +147,12 @@ func (s *HubServer) handleHubMCP(w http.ResponseWriter, r *http.Request) {
 			target = hive
 			return data, true
 		},
-	}})
+	}}
+	if viaToken {
+		// A scoped token never writes: the write tools are not even listed.
+		tools = slices.DeleteFunc(tools, func(t adminmcp.ReadOnlyTool) bool { return t.Write })
+	}
+	tool, outcome = adminmcp.ServeReadOnlyToolsHTTP(w, r, "hive-hub-mcp", tools)
 	if outcome == "ok" && writeOutcome != "" {
 		outcome = writeOutcome
 	}

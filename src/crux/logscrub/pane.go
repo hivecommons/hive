@@ -35,11 +35,14 @@ var deviceCodeLineRedactor = regexp.MustCompile(`(?m)^.*(?:login/device|Waiting 
 // TestRedactTokensPreservesNonSecretText.
 var apiKeyRedactor = regexp.MustCompile(`(^|[^A-Za-z0-9._-])(sk-[A-Za-z0-9._\-]{6,})`)
 
-// RedactPaneTokens masks GitHub tokens, sk- API keys and device-login one-time
-// codes/lines in text derived from an agent pane, then runs ScrubString so every
-// other secret shape it covers (JWTs, AWS keys, Slack tokens/webhooks, Bearer
-// and Basic credentials, private-key blocks) is masked too (#17665).
+// RedactPaneTokens masks task MCP launch tokens, GitHub tokens, sk- API keys
+// and device-login one-time codes/lines in text derived from an agent pane,
+// then runs ScrubString so every other secret shape it covers (JWTs, AWS keys,
+// Slack tokens/webhooks, Bearer and Basic credentials, private-key blocks) is
+// masked too (#17665). The launch token goes first and whole-line: a pane
+// wraps the launch command, so the token can be split over rows.
 func RedactPaneTokens(s string) string {
+	s = RedactLeaseTokens(s)
 	s = statusJWTRedactor.ReplaceAllString(s, "[REDACTED]")
 	s = statusBearerRedactor.ReplaceAllString(s, "[REDACTED]")
 	s = statusTokenRedactor.ReplaceAllStringFunc(s, func(m string) string {

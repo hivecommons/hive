@@ -47,10 +47,17 @@ applying rather than breaking the page.
 > request without discarding both. **Editing `branding.json` needs a restart.**
 > `custom.css` is read per request and takes effect on reload.
 
+> **The `<link>` to `custom.css` is also decided once at startup.** The index
+> document links the stylesheet only when the file exists and passes the
+> guards at startup; an un-branded hive therefore never fetches (and never
+> 404s) the path. **Creating or deleting `custom.css` needs a restart** —
+> like `branding.json`, unlike editing it. The route itself is public (no
+> session required): a stylesheet must be loadable before authentication.
+
 ## Colours
 
-`custom.css` is served at `/branding/custom.css` and linked last in `<head>`,
-so it wins the cascade without `!important`.
+`custom.css` is served at `/branding/custom.css` and linked last in `<head>`
+when it exists at startup, so it wins the cascade without `!important`.
 
 Restyle **custom properties**, not layout. The dashboard is one embedded SPA
 whose markup changes between releases; re-pointing tokens survives upgrades,

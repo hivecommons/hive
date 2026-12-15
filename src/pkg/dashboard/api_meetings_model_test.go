@@ -141,6 +141,9 @@ func TestMeetingAttendeeModelSectionWiring(t *testing.T) {
 		`data-action="maSaveModel"`,
 		`data-change-action="maModelInput"`,
 		"yamlHint('meetings.llm.backend')",
+		"yamlHint('meetings.llm.reasoning_effort')",
+		`data-ma-model="reasoning_effort"`,
+		"body.reasoning_effort = f.reasoning_effort || '';",
 		"'agent-backend': 'An agent backend (the CLI and sign-in the agents use)'",
 		" (not for meetings)",
 		"Why some backends are unavailable for meetings",
@@ -169,10 +172,12 @@ func TestMeetingAttendeeModelSectionBehaviour(t *testing.T) {
 		"const backendOptionList = () => ['claude', 'copilot', 'litellm'];",
 		"const backendLabel = b => b;",
 		"const modelsForBackend = b => b === 'claude' ? [{ value: 'claude-sonnet-5-5', label: 'Sonnet 5.5' }, { value: 'claude-opus-5', label: 'Opus 5' }] : [{ value: 'gpt-x', label: 'gpt-x' }];",
+		"const spekEffortsFor = (b, m) => b === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : (b === 'litellm' && m === 'gpt-x' ? ['low', 'high'] : []);",
+		"const spekEffortOptionsHtml = (b, m, cur) => { const es = spekEffortsFor(b, m); if (!es.length) return ''; return '<option value=\"\"' + (cur ? '' : ' selected') + '>default</option>' + es.map(e => '<option value=\"' + e + '\"' + (e === cur ? ' selected' : '') + '>' + e + '</option>').join(''); };",
 		"let _maModel = null;",
 		jsConstBlock(t, html, "MA_MODEL_MODE_LABELS"),
 	}
-	for _, f := range []string{"maModelBackends", "maModelSupported", "maModelRefusal", "maModelRefusalsHtml", "maModelEffectiveBackend", "maModelOptions", "maModelBodyHtml",
+	for _, f := range []string{"maModelBackends", "maModelSupported", "maModelRefusal", "maModelRefusalsHtml", "maModelEffectiveBackend", "maModelOptions", "maModelBodyHtml", "maModelEffortHtml",
 		"maModelRender", "maModelSetData", "maModelInput"} {
 		parts = append(parts, jsFunc(t, html, f))
 	}
@@ -186,8 +191,12 @@ func TestMeetingAttendeeModelSectionBehaviour(t *testing.T) {
 		`assert.ok(h.includes('value="litellm">litellm<'), 'litellm selectable');`,
 		`assert.ok(h.includes('Default (claude)') && h.includes('Default (claude-sonnet-5-5)') && h.includes('Opus 5'), h);`,
 		`assert.ok(h.includes('claude CLI claude-sonnet-5-5'), 'label shown');`,
-		`maModelInput('model', 'claude-opus-5'); assert.ok(host.innerHTML.includes('value="claude-opus-5" selected'));`,
-		`maModelInput('backend', 'litellm'); assert.strictEqual(_maModel.form.model, ''); assert.ok(host.innerHTML.includes('gpt-x'));`,
+		`assert.ok(h.includes('data-ma-model="reasoning_effort"'), 'effort dropdown beside the model for claude');`,
+		`maModelInput('reasoning_effort', 'high'); assert.strictEqual(_maModel.form.reasoning_effort, 'high'); assert.ok(host.innerHTML.includes('value="high" selected'), 'stored effort preselected');`,
+		`maModelInput('model', 'claude-opus-5'); assert.ok(host.innerHTML.includes('value="claude-opus-5" selected')); assert.strictEqual(_maModel.form.reasoning_effort, 'high', 'effort the new model offers is kept');`,
+		`maModelInput('backend', 'litellm'); assert.strictEqual(_maModel.form.model, ''); assert.strictEqual(_maModel.form.reasoning_effort, '', 'backend change clears the effort'); assert.ok(host.innerHTML.includes('gpt-x'));`,
+		`maModelInput('model', 'gpt-x'); maModelInput('reasoning_effort', 'high'); assert.ok(host.innerHTML.includes('value="high" selected'), 'litellm model advertises high');`,
+		`maModelInput('model', 'custom-1'); assert.strictEqual(_maModel.form.reasoning_effort, '', 'effort the new model does not offer is cleared');`,
 		`maModelInput('model', 'custom-1'); assert.ok(host.innerHTML.includes('custom-1 (current)'));`,
 		`maModelSetData(Object.assign({}, data, { mode: 'claude-cli', env_overrides: ['HIVE_MEETINGS_LLM_MODE'] }), true); h = maModelBodyHtml();`,
 		`assert.ok(/data-ma-model="backend"[^>]* disabled/.test(h), 'claude-cli fixes the backend');`,

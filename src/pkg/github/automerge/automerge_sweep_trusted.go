@@ -87,7 +87,11 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 		return reject(c.humanMergeRequiredUnlessHumanChangesRequested(ctx, owner, repo, pr, reason))
 	}
 	// The promotion lane's author is not trusted: a sentinel label blocks it.
-	blocked := c.labelBlockReason(selfLabels, lane != lanePromotion)
+	// So does the App's superseding copy of another author's pull request:
+	// its code is the adopted author's, and Sentinel judges it by that author
+	// (sentinelCodeAuthor), so the label the sweep put on the copy must stop
+	// this lane too (GHSA-7gvm-xhjj-pr49).
+	blocked := c.labelBlockReason(selfLabels, lane != lanePromotion && c.sentinelLabelTrusted(pr))
 	// A conflicting head — GitHub's mergeable_state or the needs-rebase
 	// label a lane already put on it — is asked the superseded question
 	// before the label block returns: a PR whose issue another merged PR
@@ -629,6 +633,36 @@ func (c *Engine) prefilterSelfAuthoredPR(pr *gh.PullRequest) string {
 	return c.prefilterSelfAuthoredPRIn(owner, repo, pr)
 }
 
+// sentinelLabelTrusted reports whether a pull request's author waives the
+// sentinel label: the App or a trusted bot, and not the App's superseding
+// copy of another author's pull request. An adoption copy
+// (AdoptionPRBody's "Supersedes #N (…; original commits by @author
+// preserved)" line, the same line Sentinel's sentinelCodeAuthor reads) is
+// authored by the App but its commits are the adopted author's, so a
+// sentinel label the sweep put on the copy blocks the lane exactly as it
+// blocks the contributor's own pull request (GHSA-7gvm-xhjj-pr49). A
+// maintainer's own re-authored takeover is authored by the maintainer, so
+// it never reaches a lane this gate applies to, and the App's copy of its
+// own pull request (a dco-rehome) keeps the waiver.
+func (c *Engine) sentinelLabelTrusted(pr *gh.PullRequest) bool {
+	if pr == nil {
+		return true
+	}
+	author := hgithub.SafeGetLogin(pr.GetUser())
+	app := ""
+	if c != nil && c.transport != nil {
+		app = strings.TrimSpace(c.transport.AppBotLogin())
+	}
+	if app == "" || !strings.EqualFold(author, app) {
+		return true
+	}
+	n, adopted, ok := hgithub.AdoptedFrom(pr.GetBody())
+	if !ok || n == pr.GetNumber() || strings.EqualFold(adopted, app) {
+		return true
+	}
+	return false
+}
+
 // prefilterSelfAuthoredPRIn is prefilterSelfAuthoredPR for a pull request
 // listed from owner/repo, which names the repository whose promotion rules
 // apply (a payload rebuilt from the ForgeState cache has no base repository).
@@ -648,7 +682,9 @@ func (c *Engine) prefilterSelfAuthoredPRIn(owner, repo string, pr *gh.PullReques
 	// trusted waives the sentinel label for the App's own and trusted-bot
 	// pull requests only. A promotion pull request's author is not trusted,
 	// so a sentinel label on it (a finding the promotion check did not set
-	// aside, or one placed before it matched) still blocks.
+	// aside, or one placed before it matched) still blocks. The App's
+	// superseding copy of another author's pull request is not trusted
+	// either (sentinelLabelTrusted).
 	trusted := true
 	if _, ok := c.sweepLaneForAuthor(hgithub.SafeGetLogin(pr.GetUser())); !ok {
 		// The prefilter has no caller context; the lane repeats the check
@@ -658,6 +694,7 @@ func (c *Engine) prefilterSelfAuthoredPRIn(owner, repo string, pr *gh.PullReques
 		}
 		trusted = false
 	}
+	trusted = trusted && c.sentinelLabelTrusted(pr)
 	labels := labelNames(pr.Labels)
 	if reason := c.humanMergeRequiredReason(pr.GetTitle(), labels); reason != "" {
 		return reason

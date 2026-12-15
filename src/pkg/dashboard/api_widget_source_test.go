@@ -3,6 +3,7 @@ package dashboard
 import (
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -141,11 +142,30 @@ func TestWidgetSourceServesShippedSourceAndDigest(t *testing.T) {
 			t.Errorf("%s: body = %d bytes, exceeds the cap", name, len(body))
 		}
 
+		// The monotonic guard's header is this binary's build time, in
+		// decimal unix seconds, and matches the WIDGET_BUILT_AT line the
+		// served source carries. A build without a vcs.time omits it.
+		builtAtHeader := rec.Header().Get(widgetSourceBuiltAtHeader)
+		if got := ubersichtwidget.BuiltAt(); got > 0 {
+			want := strconv.FormatInt(got, 10)
+			if builtAtHeader != want {
+				t.Errorf("%s: %s = %q, want %q", name, widgetSourceBuiltAtHeader, builtAtHeader, want)
+			}
+			if !strings.Contains(body, ubersichtwidget.BuiltAtMarkerPrefix+want+";") {
+				t.Errorf("%s: body does not carry the built-at line %q", name, ubersichtwidget.BuiltAtMarkerPrefix+want+";")
+			}
+		} else if builtAtHeader != "" {
+			t.Errorf("%s: %s = %q, want it omitted for an unstamped build", name, widgetSourceBuiltAtHeader, builtAtHeader)
+		}
+
 		// Stable across calls: the digest is a pure function of the source.
 		again := httptest.NewRecorder()
 		s.handleWidgetSource(again, httptest.NewRequest(http.MethodGet, widgetSourcePrefix+name, nil))
 		if got := again.Header().Get(widgetSourceVersionHeader); got != version {
 			t.Errorf("%s: digest is not stable across calls (%q vs %q)", name, version, got)
+		}
+		if got := again.Header().Get(widgetSourceBuiltAtHeader); got != builtAtHeader {
+			t.Errorf("%s: built-at is not stable across calls (%q vs %q)", name, builtAtHeader, got)
 		}
 	}
 }
@@ -181,6 +201,9 @@ func TestWidgetSourceHeadHasHeadersNoBody(t *testing.T) {
 	}
 	if rec.Header().Get(widgetSourceVersionHeader) == "" {
 		t.Error("HEAD must still carry the version header")
+	}
+	if got := ubersichtwidget.BuiltAt(); got > 0 && rec.Header().Get(widgetSourceBuiltAtHeader) != strconv.FormatInt(got, 10) {
+		t.Errorf("HEAD must still carry the built-at header, got %q", rec.Header().Get(widgetSourceBuiltAtHeader))
 	}
 }
 

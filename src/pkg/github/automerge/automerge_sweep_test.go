@@ -2020,6 +2020,9 @@ type selfAuthoredPR struct {
 	// okToTestWorkflowStatus is the status GET /contents/.github/workflows/hive-ok-to-test.yml
 	// answers with (0 = 404).
 	okToTestWorkflowStatus int
+	// body, when set, is the PR description (an adoption copy's Supersedes
+	// line, for the sentinel-label trust rule).
+	body string
 }
 
 func newSelfAuthoredAutoMergeAPI(t *testing.T, prs []selfAuthoredPR, merged *[]int, getCounts ...*map[int]int) *httptest.Server {
@@ -2086,6 +2089,9 @@ func newSelfAuthoredAutoMergeAPI(t *testing.T, prs []selfAuthoredPR, merged *[]i
 				"head":            map[string]string{"sha": headSHA},
 				"base":            map[string]string{"ref": "main"},
 				"labels":          issueLabels("", pr.extraLabels),
+			}
+			if pr.body != "" {
+				body["body"] = pr.body
 			}
 			if pr.updatedAt != "" {
 				body["updated_at"] = pr.updatedAt
@@ -2357,6 +2363,38 @@ func TestTrySweepSelfAuthoredPRRequiredChecksDecision(t *testing.T) {
 			name: "sentinel label on trusted self-authored PR is eligible",
 			pr: selfAuthoredPR{
 				number: 26, author: testHiveAppBotLogin, mergeableState: "clean", extraLabels: []string{"sentinel-alert"},
+				statusState: "success", checkStatus: "completed", checkConclusion: "success",
+			},
+			wantMerge: true,
+		},
+		{
+			// The App's superseding copy of an untrusted author's PR carries
+			// that author's commits, and Sentinel judges it by the adopted
+			// author (sentinelCodeAuthor): the label the sweep put on the
+			// copy blocks this lane the same as it blocks the contributor's
+			// own PR (GHSA-7gvm-xhjj-pr49).
+			name: "sentinel label on the App's adopted copy of an untrusted author's PR blocks the lane",
+			pr: selfAuthoredPR{
+				number: 29, author: testHiveAppBotLogin, mergeableState: "clean", extraLabels: []string{"sentinel-alert"},
+				body:        "Supersedes #12 (adopted; original commits by @mallory preserved).",
+				statusState: "success", checkStatus: "completed", checkConclusion: "success",
+			},
+			wantReason: "sentinel",
+		},
+		{
+			name: "the App's adopted copy with no sentinel label merges",
+			pr: selfAuthoredPR{
+				number: 33, author: testHiveAppBotLogin, mergeableState: "clean",
+				body:        "Supersedes #12 (adopted; original commits by @mallory preserved).",
+				statusState: "success", checkStatus: "completed", checkConclusion: "success",
+			},
+			wantMerge: true,
+		},
+		{
+			name: "sentinel label on the App's copy of the App's own PR stays eligible",
+			pr: selfAuthoredPR{
+				number: 34, author: testHiveAppBotLogin, mergeableState: "clean", extraLabels: []string{"sentinel-alert"},
+				body:        "Supersedes #12 (dco-rehome; original commits by @" + testHiveAppBotLogin + " preserved).",
 				statusState: "success", checkStatus: "completed", checkConclusion: "success",
 			},
 			wantMerge: true,
@@ -3206,7 +3244,7 @@ func newAutoMergeSweepClient(apiURL string) *Engine {
 	// Audit F3: the sweep fails CLOSED without an authorizer, so every test
 	// exercising the merge path must install one. Tests that assert the
 	// fail-closed behaviour itself build their client without this helper.
-	return New(client, Options{BasePreparation: NewBasePreparationStore(""), HeadFirstSeen: NewHeadFirstSeenTracker(), MergerAuthorizer: func(login string) bool {
+	return New(client, Options{BasePreparation: NewBasePreparationStore(""), HeadFirstSeen: NewHeadFirstSeenTracker(), SentinelLabel: func() string { return defaultSentinelLabel }, MergerAuthorizer: func(login string) bool {
 		return testTrustedMergers[strings.ToLower(strings.TrimSpace(login))]
 	}})
 }

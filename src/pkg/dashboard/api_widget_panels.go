@@ -93,6 +93,7 @@ type widgetActivityResponse struct {
 }
 
 func (s *Server) handleWidgetActivity(w http.ResponseWriter, r *http.Request) {
+	s.setWidgetSkinDigest(w, r)
 	resp := widgetActivityResponse{
 		WindowHours: widgetActivityWindowHours,
 		Sparkline:   []int{},
@@ -190,6 +191,7 @@ type widgetCostResponse struct {
 }
 
 func (s *Server) handleWidgetCost(w http.ResponseWriter, r *http.Request) {
+	s.setWidgetSkinDigest(w, r)
 	resp := widgetCostResponse{
 		WindowHours: widgetCostWindowHours,
 		Sparkline:   []widgetCostPoint{},
@@ -285,6 +287,7 @@ type widgetGovernorResponse struct {
 }
 
 func (s *Server) handleWidgetGovernor(w http.ResponseWriter, r *http.Request) {
+	s.setWidgetSkinDigest(w, r)
 	resp := widgetGovernorResponse{
 		BreakerAgents:    []string{},
 		SuppressedLanes:  []string{},
@@ -372,6 +375,7 @@ type widgetContributorsResponse struct {
 }
 
 func (s *Server) handleWidgetContributors(w http.ResponseWriter, r *http.Request) {
+	s.setWidgetSkinDigest(w, r)
 	resp := widgetContributorsResponse{Top: []widgetContributor{}}
 	status := s.widgetStatusSnapshot()
 	resp.Available = status != nil
@@ -451,6 +455,7 @@ type customerAggregateSource interface {
 }
 
 func (s *Server) handleWidgetCustomers(w http.ResponseWriter, r *http.Request) {
+	s.setWidgetSkinDigest(w, r)
 	resp := CustomerAggregate{
 		Derived:      true,
 		ByTag:        map[string]int{},
@@ -595,6 +600,20 @@ type widgetActivityDetailResponse struct {
 	Available bool                       `json:"available"`
 	Lanes     []widgetActivityDetailLane `json:"lanes"`
 	Backlog   int                        `json:"backlog"`
+	// Merged is the durable merge ledger's summary the Activity Monitor's
+	// "Merged" chip reads (merged_ledger.go): AllTime is the number on that
+	// chip, Today its count since midnight in TZ, Week the ledger's rolling
+	// 7-day total, and Recent the repo/number
+	// idents the monitor uses to settle a merge it just watched (the ledger's
+	// newest entries united with the stage tracker's recently_merged window).
+	// The block is a pointer so it is omitted when the stage-tracker payload
+	// carries no merged ledger (an older hive, or no tracker yet): the widget
+	// then hides its counter instead of drawing a fake zero. Reusing the
+	// tracker's own summary keeps the widget's number identical to the
+	// dashboard's by construction; DayStart carries the same midnight so a
+	// merge the card watched land (but the ledger has not listed yet) is
+	// added to "today" only when the dashboard's chip would add it too.
+	Merged *widgetActivityDetailMerged `json:"merged,omitempty"`
 	// BacklogIssues and BacklogPRs split the whole backlog by kind, computed
 	// from the full tracker item set before the Items truncation.
 	BacklogIssues int                        `json:"backlogIssues"`
@@ -605,6 +624,77 @@ type widgetActivityDetailResponse struct {
 	Total         int                        `json:"total"`
 	Truncated     bool                       `json:"truncated"`
 	Items         []widgetActivityDetailItem `json:"items"`
+}
+
+// widgetActivityDetailMerged is the widget's copy of the durable merge
+// ledger summary (StageTrackerMergedSummary), trimmed to what the card needs.
+// AllTime, Today and Week carry the ledger's own numbers, never len(items). Recent
+// carries only the identities of the newest merges — repo and number, no
+// title, author or URL — because that is all the merge settlement the monitor
+// does with them, and it keeps the widget payload free of PR content. TZ
+// names the zone Today is computed in so the card's label can say which
+// midnight it means, and DayStart is that midnight itself so the card can
+// apply the same boundary to a merge it watched land but the ledger has not
+// listed yet.
+type widgetActivityDetailMerged struct {
+	AllTime int `json:"allTime"`
+	// Today counts merges since midnight in TZ.
+	Today int `json:"today"`
+	// DayStart is that midnight (RFC3339, in TZ). The Activity Monitor's
+	// Merged chip adds a merge the tab watched land to its "today" only when
+	// the merge is at or after day_start; the card reuses this instant so its
+	// own "today" uses the identical boundary.
+	// omitzero keeps an older hive's payload (no boundary) from emitting a
+	// zero time the card would read as 1970.
+	DayStart time.Time `json:"dayStart,omitzero"`
+	// Week counts merges in the ledger's rolling 7-day window (the ledger's
+	// total_7d: the 168 hours before the payload was built, not a calendar
+	// week). It is a pointer so a payload from a hive that predates the window
+	// omits the key while a genuine zero still emits `"week":0` — the widget
+	// hides the 7d counter on absence, never on a real zero.
+	Week   *int                              `json:"week,omitempty"`
+	TZ     string                            `json:"tz,omitempty"`
+	Recent []widgetActivityDetailMergedEntry `json:"recent,omitempty"`
+}
+
+// widgetActivityDetailMergedEntry is one recent merge ident: the same
+// repo#number key the Activity Monitor settles a merge on.
+type widgetActivityDetailMergedEntry struct {
+	Repo   string `json:"repo"`
+	Number int    `json:"number"`
+}
+
+// widgetActivityDetailMergedFrom projects the tracker's merged summary and
+// recently-merged window into the widget's minimal block. The recent list is
+// the monitor's union (ledger newest first, then the tracker window), deduped
+// by repo#number and bounded to mergedLedgerRecentMax, so the widget settles
+// a merge against exactly the idents the dashboard does.
+func widgetActivityDetailMergedFrom(sum *StageTrackerMergedSummary, week *int, tr *StageTrackerResponse) *widgetActivityDetailMerged {
+	if sum == nil {
+		return nil
+	}
+	out := &widgetActivityDetailMerged{AllTime: sum.AllTime, Today: sum.Today, DayStart: sum.DayStart, Week: week, TZ: sum.TZ}
+	seen := make(map[string]bool)
+	add := func(repo string, number int) {
+		if repo == "" || number <= 0 || len(out.Recent) >= mergedLedgerRecentMax {
+			return
+		}
+		key := repo + "#" + strconv.Itoa(number)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out.Recent = append(out.Recent, widgetActivityDetailMergedEntry{Repo: repo, Number: number})
+	}
+	for i := range sum.Recent {
+		add(sum.Recent[i].Repo, sum.Recent[i].Number)
+	}
+	if tr != nil {
+		for i := range tr.RecentlyMerged {
+			add(tr.RecentlyMerged[i].Repo, tr.RecentlyMerged[i].Number)
+		}
+	}
+	return out
 }
 
 // widgetTrackerPayload unmarshals the memoised stage-tracker payload for the
@@ -652,6 +742,7 @@ func widgetBacklogSplit(tr *StageTrackerResponse) (issues, prs int) {
 // carries the hive's own work queue (titles or short refs), never customer
 // data, a token, a secret or a private setting.
 func (s *Server) handleWidgetActivityDetail(w http.ResponseWriter, r *http.Request) {
+	s.setWidgetSkinDigest(w, r)
 	resp := widgetActivityDetailResponse{
 		Lanes: widgetActivityDetailLanes(),
 		Items: []widgetActivityDetailItem{},
@@ -666,6 +757,28 @@ func (s *Server) handleWidgetActivityDetail(w http.ResponseWriter, r *http.Reque
 		if len(body) > 0 {
 			var tr StageTrackerResponse
 			if err := json.Unmarshal(body, &tr); err == nil {
+				// Probe for the presence of the `merged` block rather than
+				// trusting the value struct: an older hive's payload omits it,
+				// and a zero value there would read as a real "0 merged". A
+				// pointer field is nil when the key is absent. Total7d is a
+				// pointer within it for the same reason: an older tracker that
+				// has the block but not the 7-day window must not report a
+				// fake zero week.
+				var mergedProbe struct {
+					Merged *struct {
+						Today    int                 `json:"today"`
+						Total7d  *int                `json:"total_7d"`
+						AllTime  int                 `json:"all_time"`
+						TZ       string              `json:"tz"`
+						DayStart time.Time           `json:"day_start"`
+						Recent   []MergedLedgerEntry `json:"recent"`
+					} `json:"merged"`
+				}
+				if err := json.Unmarshal(body, &mergedProbe); err == nil && mergedProbe.Merged != nil {
+					m := mergedProbe.Merged
+					sum := &StageTrackerMergedSummary{AllTime: m.AllTime, Today: m.Today, TZ: m.TZ, DayStart: m.DayStart, Recent: m.Recent}
+					resp.Merged = widgetActivityDetailMergedFrom(sum, m.Total7d, &tr)
+				}
 				rows := widgetActivityDetailRows(&tr, now)
 				resp.Total = len(rows)
 				resp.Backlog = resp.Total

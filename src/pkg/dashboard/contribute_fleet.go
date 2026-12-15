@@ -67,6 +67,10 @@ type ContributorLiveState struct {
 	Tasks       []WSTaskAssign `json:"tasks,omitempty"`
 	Sessions    int            `json:"sessions"`
 	Role        string         `json:"role,omitempty"`
+	// CanUpdateWorkflows is false when any live session declared a token
+	// without the workflow scope (#23930), true when every declaring session
+	// has it, and nil when none could tell.
+	CanUpdateWorkflows *bool `json:"can_update_workflows,omitempty"`
 }
 
 func (h *ContributeWSHub) LiveStates() map[string]ContributorLiveState {
@@ -80,6 +84,10 @@ func (h *ContributeWSHub) LiveStates() map[string]ContributorLiveState {
 			cid = c.profile.ContributorID
 		}
 		role := c.role
+		var canUpdateWorkflows *bool
+		if c.capabilities != nil {
+			canUpdateWorkflows = c.capabilities.CanUpdateWorkflows
+		}
 		stale := time.Since(c.lastPong) > wsHeartbeatTimeout
 		var task *WSTaskAssign
 		if c.currentTask != nil && !stale {
@@ -93,6 +101,10 @@ func (h *ContributeWSHub) LiveStates() map[string]ContributorLiveState {
 			existing.Sessions++
 			if role != "" {
 				existing.Role = role
+			}
+			if canUpdateWorkflows != nil && (existing.CanUpdateWorkflows == nil || *existing.CanUpdateWorkflows) {
+				v := *canUpdateWorkflows
+				existing.CanUpdateWorkflows = &v
 			}
 			if task != nil {
 				existing.CurrentTask = task
@@ -303,6 +315,7 @@ type FleetSnapshot struct {
 // in-flight task is treated as no longer active (matching LiveStates()).
 func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 	openPRs := h.openPRIndex()
+	h.warmReworkPRStates(openPRs)
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	snap := FleetSnapshot{

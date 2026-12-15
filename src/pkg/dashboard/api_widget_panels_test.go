@@ -540,6 +540,129 @@ func TestWidgetActivityDetailBacklogSplitAbsentKinds(t *testing.T) {
 	}
 }
 
+// TestWidgetActivityDetailCarriesMergedLedger pins the merge counter data:
+// the widget's merged block is the durable ledger's own all-time/today count
+// (the number the dashboard's Merged chip shows), and its recent list is the
+// monitor's settlement union — the ledger's newest entries plus the tracker's
+// recently_merged window, deduped by repo#number and carrying identities only.
+func TestWidgetActivityDetailCarriesMergedLedger(t *testing.T) {
+	s := govServer(t)
+	seedWidgetTrackerCache(t, s, StageTrackerResponse{
+		Merged: StageTrackerMergedSummary{
+			Today:    3,
+			Total7d:  9,
+			AllTime:  1234,
+			TZ:       "UTC",
+			DayStart: time.Now().UTC(),
+			Recent: []MergedLedgerEntry{
+				{Repo: "hivecommons/hive", Number: 7},
+				{Repo: "acme/widgets", Number: 3},
+			},
+		},
+		RecentlyMerged: []StageTrackerMerged{
+			{Repo: "hivecommons/hive", Number: 7}, // already in the ledger: deduped
+			{Repo: "acme/widgets", Number: 9},
+		},
+	})
+
+	body := callWidgetActivityDetail(t, s)
+	merged, ok := body["merged"].(map[string]any)
+	if !ok {
+		t.Fatalf("merged = %v, want the ledger block", body["merged"])
+	}
+	if got, _ := merged["allTime"].(float64); got != 1234 {
+		t.Errorf("merged.allTime = %v, want 1234 (the ledger's count)", merged["allTime"])
+	}
+	if got, _ := merged["today"].(float64); got != 3 {
+		t.Errorf("merged.today = %v, want 3", merged["today"])
+	}
+	if got, _ := merged["week"].(float64); got != 9 {
+		t.Errorf("merged.week = %v, want 9 (the ledger's rolling 7-day total)", merged["week"])
+	}
+	if merged["tz"] != "UTC" {
+		t.Errorf("merged.tz = %v, want UTC", merged["tz"])
+	}
+	// The card applies the ledger's midnight to a merge it watched land, so
+	// the payload must carry that instant, not only the zone name.
+	if ds, _ := merged["dayStart"].(string); ds == "" {
+		t.Errorf("merged.dayStart = %v, want the ledger's midnight (the dashboard chip's day_start)", merged["dayStart"])
+	}
+	recent, _ := merged["recent"].([]any)
+	if len(recent) != 3 {
+		t.Fatalf("merged.recent = %v, want 3 deduped idents", merged["recent"])
+	}
+	first, _ := recent[0].(map[string]any)
+	if first["repo"] != "hivecommons/hive" || first["number"] != float64(7) {
+		t.Errorf("merged.recent[0] = %v, want hivecommons/hive#7", recent[0])
+	}
+	// Identities only: no PR content (title/author/url) rides in the widget.
+	if strings.Contains(widgetEntryJSON(t, merged["recent"]), `"title"`) {
+		t.Error("merged.recent must carry repo/number only, never PR content")
+	}
+}
+
+// TestWidgetActivityDetailMergedAbsentHidesCounter pins the older-hive
+// fallback: a stage-tracker payload with no merged key yields no merged block
+// at all, so the widget hides its counter instead of drawing a fake zero. A
+// present block with a genuine zero all-time count is still reported, because
+// that is a real number, not absence.
+func TestWidgetActivityDetailMergedAbsentHidesCounter(t *testing.T) {
+	s := govServer(t)
+	setWidgetTrackerBody(t, s, []byte(`{"items":[],"lanes":[]}`))
+	body := callWidgetActivityDetail(t, s)
+	if _, present := body["merged"]; present {
+		t.Errorf("merged = %v, want the key absent for an older hive payload", body["merged"])
+	}
+
+	// A present ledger that has counted nothing yet is a real zero.
+	seedWidgetTrackerCache(t, s, StageTrackerResponse{})
+	body = callWidgetActivityDetail(t, s)
+	merged, ok := body["merged"].(map[string]any)
+	if !ok {
+		t.Fatalf("merged = %v, want a present block for a real zero ledger", body["merged"])
+	}
+	if got, _ := merged["allTime"].(float64); got != 0 {
+		t.Errorf("merged.allTime = %v, want 0", merged["allTime"])
+	}
+}
+
+// TestWidgetActivityDetailMergedWeekOmittedWithoutWindow pins the 7-day
+// counter's presence semantics: a tracker payload that has the merged block
+// but no total_7d window (an older hive) omits `week`, so the widget hides
+// that one counter; a genuine zero week is emitted as `"week":0` and shown.
+func TestWidgetActivityDetailMergedWeekOmittedWithoutWindow(t *testing.T) {
+	s := govServer(t)
+	setWidgetTrackerBody(t, s, []byte(`{"merged":{"today":2,"all_time":10,"tz":"UTC","recent":[]}}`))
+	body := callWidgetActivityDetail(t, s)
+	merged, ok := body["merged"].(map[string]any)
+	if !ok {
+		t.Fatalf("merged = %v, want the ledger block", body["merged"])
+	}
+	if _, present := merged["week"]; present {
+		t.Errorf("merged.week = %v, want absent when the tracker carries no 7-day window", merged["week"])
+	}
+
+	setWidgetTrackerBody(t, s, []byte(`{"merged":{"today":0,"total_7d":0,"all_time":10,"tz":"UTC","recent":[]}}`))
+	body = callWidgetActivityDetail(t, s)
+	merged, _ = body["merged"].(map[string]any)
+	if got, present := merged["week"]; !present || got != float64(0) {
+		t.Errorf("merged.week = %v (present %v), want an explicit 0 for a real zero window", got, present)
+	}
+}
+
+// setWidgetTrackerBody seeds the memo cache with an arbitrary stage-tracker
+// body, for payload shapes (an older hive) StageTrackerResponse no longer
+// emits. The cache is fresh, so the widget handler serves it as-is.
+func setWidgetTrackerBody(t *testing.T, s *Server, body []byte) {
+	t.Helper()
+	s.stageTrackerCacheMu.Lock()
+	s.stageTrackerCache = stageTrackerCache{body: body, etag: "test", generatedAt: time.Now().UTC()}
+	s.stageTrackerCacheMu.Unlock()
+	s.statusMu.Lock()
+	s.status = &StatusPayload{}
+	s.statusMu.Unlock()
+}
+
 // TestWidgetCostUsageHorseshoes: the cost payload carries a bounded usage row,
 // each entry only provider + clamped pctLeft, and an absent headroom source
 // yields an empty array (so the widget hides the row).

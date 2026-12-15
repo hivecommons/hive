@@ -621,3 +621,46 @@ func TestSupersedes(t *testing.T) {
 		t.Error("issues compare by updated_at only")
 	}
 }
+
+func TestPRTombstone(t *testing.T) {
+	h := newHarness(t, "o/r")
+	h.fetcher.setList(nil, []Item{pr(10, t0, "sha1")}, "")
+	if err := h.store.Reconcile(context.Background(), "o/r"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, ok := h.store.PRTombstone("unknown/repo", 10); ok {
+		t.Fatal("unknown repo must not have a tombstone")
+	}
+	if _, ok := h.store.PRTombstone("o/r", 0); ok {
+		t.Fatal("non-positive PR number must not have a tombstone")
+	}
+	if _, ok := h.store.PRTombstone("o/r", 10); ok {
+		t.Fatal("open cached PR must not report a tombstone")
+	}
+	if _, ok := h.store.PRTombstone("o/r", 99); ok {
+		t.Fatal("uncached PR without removal must not report a tombstone")
+	}
+
+	tombAt := t0.Add(5 * time.Second)
+	h.clock.Advance(5 * time.Second)
+	if _, err := h.store.Observe("o/r", Item{
+		Kind: KindPR, Number: 10, State: "closed", Closed: true, Merged: true, UpdatedAt: tombAt,
+	}, SourceWebhook, "deliv-close"); err != nil {
+		t.Fatal(err)
+	}
+	gotAt, ok := h.store.PRTombstone("o/r", 10)
+	if !ok || !gotAt.Equal(tombAt) {
+		t.Fatalf("PRTombstone after close = (%v, %v), want (%v, true)", gotAt, ok, tombAt)
+	}
+
+	// Reopening clears the tombstone and restores the open PR.
+	reopenAt := tombAt.Add(time.Second)
+	h.clock.Advance(time.Second)
+	if _, err := h.store.Observe("o/r", pr(10, reopenAt, "sha2"), SourceWebhook, "deliv-reopen"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.store.PRTombstone("o/r", 10); ok {
+		t.Fatal("reopened PR must clear its tombstone")
+	}
+}

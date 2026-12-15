@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"io"
+	"strings"
 
 	"github.com/hivecommons/hive/crux/sessiontaint"
 	"github.com/hivecommons/hive/pkg/dashboard"
@@ -56,6 +60,79 @@ func (b *boot) sessionTaintAudit(agent, action, detail string) {
 // is has been exposed to a secret-shaped marker. Observe only.
 func (b *boot) recordCanaryTaint(leak ioscan.CanaryLeak) {
 	b.sessionTaintObserver().RecordLabel(leak.Agent, sessiontaint.LabelSecret, canaryTaintOrigin, sessiontaint.SourceCanaryHit)
+}
+
+// proxyBodyTaintOrigin is the origin recorded on a label the proxy's
+// response-body observation sets. It names the surface, never the content:
+// ioscan findings keep only a bounded masked snippet, and this function stores
+// none of it.
+const proxyBodyTaintOrigin = "github-body"
+
+// maxDecompressedProxyBody bounds how much of a compressed read body is
+// inflated before scanning, so a compression bomb cannot exhaust memory.
+const maxDecompressedProxyBody = 1024 * 1024
+
+// taintProxyResponseBody is the proxy's ResponseBodyTaint (GHSA-p6f6-3vf2-p93w
+// follow-up, #24004): it shape-scans the relayed body of an issue, pull or
+// comment read and records a label on the consuming session. The response
+// itself has already been delivered unchanged; only the observe-only observer
+// is touched, so the existing taint policy decides what the agent may do later.
+// With session taint off the observer is nil and this returns immediately.
+func (b *boot) taintProxyResponseBody(agent, path, contentEncoding string, body []byte) {
+	obs := b.sessionTaintObserver()
+	if obs == nil || agent == "" || len(body) == 0 {
+		return
+	}
+	text, ok := decodeProxyBody(body, contentEncoding)
+	if !ok {
+		// A body in an encoding this observer cannot decode is not scanned;
+		// the next observation of a plain body still runs. Listed as a
+		// follow-up gap in the changelog fragment.
+		return
+	}
+	v := ioscan.ScanInput(string(text))
+	if v.HasCriticalInjection() {
+		// A body carrying instruction-override text means the session's state
+		// cannot be trusted; `unknown` is the existing fail-closed label.
+		obs.RecordLabel(agent, sessiontaint.LabelUnknown, proxyBodyTaintOrigin, sessiontaint.SourceProxyRead)
+	}
+	if hasSecretFinding(v) {
+		obs.RecordLabel(agent, sessiontaint.LabelSecret, proxyBodyTaintOrigin, sessiontaint.SourceProxyRead)
+	}
+	b.logger.Debug("proxy: observed untrusted read body for session taint",
+		"agent", agent, "path", path, "findings", len(v.Findings))
+}
+
+// decodeProxyBody returns the body as text when it is plain or gzip-encoded,
+// and ok=false for any other encoding.
+func decodeProxyBody(body []byte, contentEncoding string) ([]byte, bool) {
+	enc := strings.ToLower(strings.TrimSpace(contentEncoding))
+	if enc == "" || enc == "identity" {
+		return body, true
+	}
+	if enc != "gzip" {
+		return nil, false
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(body))
+	if err != nil {
+		return nil, false
+	}
+	defer zr.Close()
+	out, err := io.ReadAll(io.LimitReader(zr, maxDecompressedProxyBody))
+	if err != nil {
+		return nil, false
+	}
+	return out, true
+}
+
+// hasSecretFinding reports whether a verdict found a credential-shaped value.
+func hasSecretFinding(v ioscan.Verdict) bool {
+	for _, f := range v.Findings {
+		if f.Kind == ioscan.KindSecret {
+			return true
+		}
+	}
+	return false
 }
 
 // recordPromptCallback is the agent runtime's record-prompt callback. With

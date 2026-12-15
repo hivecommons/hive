@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestRunsConfigDefaults(t *testing.T) {
@@ -120,6 +122,51 @@ func TestSpektacularHubExecutorOverrides(t *testing.T) {
 	}
 	if got := h.MaxConcurrentOrDefault(); got != 3 {
 		t.Errorf("MaxConcurrentOrDefault = %d, want 3", got)
+	}
+}
+
+// The hub executor's reasoning effort round-trips through hive.yaml and is
+// validated against the same catalog the agents use (#23861).
+func TestSpektacularHubExecutorReasoningEffort(t *testing.T) {
+	var r RunsConfig
+	raw := []byte("spektacular:\n  hub_executor:\n    backend: codex\n    reasoning_effort: HIGH\n")
+	if err := yaml.Unmarshal(raw, &r); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Spektacular.HubExecutor.NormalizedReasoningEffort(); got != "high" {
+		t.Errorf("NormalizedReasoningEffort = %q, want high", got)
+	}
+	out, err := yaml.Marshal(r.Spektacular.HubExecutor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "reasoning_effort: HIGH") {
+		t.Errorf("marshalled hub executor missing reasoning_effort:\n%s", out)
+	}
+	for _, tc := range []struct {
+		backend, effort string
+		wantErr         bool
+	}{
+		{"codex", "high", false},
+		{"codex", "bogus", true},
+		{"claude", "xhigh", false},
+		{"claude", "minimal", true},
+		{"copilot", "high", false},
+		{"copilot", "bogus", true},
+		{"omp", "xhigh", false},
+		{"bob", "high", true},
+		{"", "medium", false},
+		{"", "bogus", true},
+		{"codex", "", false},
+	} {
+		s := SpektacularConfig{HubExecutor: SpektacularHubExecutorConfig{Backend: tc.backend, ReasoningEffort: tc.effort}}
+		err := s.Validate()
+		if tc.wantErr && err == nil {
+			t.Errorf("backend %q effort %q: want error, got nil", tc.backend, tc.effort)
+		}
+		if !tc.wantErr && err != nil {
+			t.Errorf("backend %q effort %q: unexpected error %v", tc.backend, tc.effort, err)
+		}
 	}
 }
 

@@ -29,6 +29,17 @@ const GAUGE_W = 44;
 const GAUGE_H = 36;
 const CARD_WIDTH = {'activity-detail': 340, 'activity': 300};
 
+// Card opacity (#23885, the GNOME side of #23879). The card sits inside this
+// indicator's own popup, whose content box carries the Shell theme's opaque
+// background, border, shadow and padding: a translucent card shows the desktop
+// only when that box is see-through too. These inline styles go on this
+// indicator's menu box and its one item, never on any other Shell menu.
+const MENU_TRANSLUCENT_STYLE = 'background-color: transparent; border: none; box-shadow: none; padding: 0;';
+const ITEM_TRANSLUCENT_STYLE = 'padding: 0;';
+// Below the core's shadow threshold the card's text (St inherits it into
+// every label) gets a soft shadow so it stays readable on a busy wallpaper.
+const TEXT_SHADOW_STYLE = ' text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);';
+
 function px(n) {
     return `${Math.round(n)}px`;
 }
@@ -215,11 +226,20 @@ export default class HiveWidgetExtension extends Extension {
         this._results = {};
         this._skinSpec = null;
         this._skinFetchedAt = 0;
+        // The digest the last data response reported (X-Hive-Skin-Digest):
+        // a change means the owner picked another skin, so the palette is
+        // re-read on this poll instead of after the TTL.
+        this._liveSkinDigest = '';
         this._session = new Soup.Session({timeout: 20});
         this._interface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
         this._schemeId = this._interface.connect('changed::color-scheme', () => this._render());
+        // The card opacity the user picks in the extension's preferences.
+        this._settings = this._openSettings();
+        this._opacityId = this._settings
+            ? this._settings.connect('changed::card-opacity', () => this._render())
+            : 0;
 
-        this._button = new PanelMenu.Button(0.0, `Hive ${Cfg.WIDGET_ID}`, false);
+        this._button = new PanelMenu.Button(0.0, Cfg.HIVE_LABEL ? `Hive ${Cfg.WIDGET_ID} (${Cfg.HIVE_LABEL})` : `Hive ${Cfg.WIDGET_ID}`, false);
         this._dot = label('●', '#8b949e', 11);
         this._dot.y_align = Clutter.ActorAlign.CENTER;
         this._headline = new St.Label({text: 'Hive', y_align: Clutter.ActorAlign.CENTER, style: 'margin-left: 4px;'});
@@ -255,6 +275,10 @@ export default class HiveWidgetExtension extends Extension {
             this._interface.disconnect(this._schemeId);
         this._interface = null;
         this._schemeId = 0;
+        if (this._settings && this._opacityId)
+            this._settings.disconnect(this._opacityId);
+        this._settings = null;
+        this._opacityId = 0;
         if (this._button) {
             this._button.destroy();
             this._button = null;
@@ -288,6 +312,9 @@ export default class HiveWidgetExtension extends Extension {
             } catch (e) {
                 body = null;
             }
+            const digest = msg.response_headers.get_one('x-hive-skin-digest');
+            if (digest)
+                this._liveSkinDigest = digest;
             done(code, body);
         });
     }
@@ -307,7 +334,7 @@ export default class HiveWidgetExtension extends Extension {
             });
         }
         const now = Date.now();
-        if (now - this._skinFetchedAt >= HiveWidgetCore.SKIN_REFRESH_MS) {
+        if (HiveWidgetCore.skinDue(now, this._skinFetchedAt, this._liveSkinDigest, HiveWidgetCore.skinDigest(this._skinSpec), Cfg.SKIN_MODE)) {
             this._skinFetchedAt = now;
             this._request(HiveWidgetCore.skinPath(Cfg.TARGET, Cfg.SKIN_MODE), (code, body) => {
                 // A refused or failed skin read drops back to the plain palette.
@@ -315,6 +342,31 @@ export default class HiveWidgetExtension extends Extension {
                 this._render();
             });
         }
+    }
+
+    // _openSettings reads this widget's GSettings schema (metadata.json
+    // settings-schema). gnome-extensions compiles it on install; an extension
+    // unpacked by hand without glib-compile-schemas has none, and then the
+    // card stays fully opaque instead of the extension failing to enable.
+    _openSettings() {
+        try {
+            return this.getSettings();
+        } catch (e) {
+            console.warn(`Hive ${Cfg.WIDGET_ID}: no settings schema, card opacity fixed at 100%: ${e.message}`);
+            return null;
+        }
+    }
+
+    _cardOpacity() {
+        return this._settings ? this._settings.get_int('card-opacity') : 100;
+    }
+
+    // _applyPopupTranslucency makes this indicator's own popup see-through
+    // while the card is translucent, and hands it back to the Shell theme
+    // when the card is opaque again.
+    _applyPopupTranslucency(translucent) {
+        this._button.menu.box.set_style(translucent ? MENU_TRANSLUCENT_STYLE : null);
+        this._item.set_style(translucent ? ITEM_TRANSLUCENT_STYLE : null);
     }
 
     _preferDark() {
@@ -328,16 +380,18 @@ export default class HiveWidgetExtension extends Extension {
     _render() {
         if (!this._cardBox)
             return;
-        const card = HiveWidgetCore.card(Cfg.WIDGET_ID, this._results, this._skinSpec, this._preferDark(), 'css');
+        const card = HiveWidgetCore.card(Cfg.WIDGET_ID, this._results, this._skinSpec, this._preferDark(), 'css', Cfg.HIVE_LABEL, this._cardOpacity());
         const C = card.palette;
+        this._applyPopupTranslucency(C.opacity < 100);
         this._dot.set_style(`color: ${card.online ? C.ok : C.error}; font-size: 11px;`);
         this._headline.text = card.compact.text;
 
         this._cardBox.destroy_all_children();
         const width = CARD_WIDTH[card.widget] || 260;
-        this._cardBox.set_style(`background-color: ${C.background}; border: 1px solid ${C.border}; border-radius: ${px(C.radius)}; padding: 14px; width: ${px(width)}; spacing: 3px;`);
+        const shadow = C.textShadow ? TEXT_SHADOW_STYLE : '';
+        this._cardBox.set_style(`background-color: ${C.background}; border: 1px solid ${C.border}; border-radius: ${px(C.radius)}; padding: 14px; width: ${px(width)}; spacing: 3px;${shadow}`);
 
-        const head = row([label(card.title, C.text, 13, ` font-weight: bold; letter-spacing: 1px; font-family: ${C.font};`)], 'spacing: 6px; margin-bottom: 6px;');
+        const head = row([label(card.heading, C.text, 13, ` font-weight: bold; letter-spacing: 1px; font-family: ${C.font};`)], 'spacing: 6px; margin-bottom: 6px;');
         if (card.badge)
             head.add_child(label(card.badge.text, card.badge.color, 8, ` font-weight: bold; background-color: ${card.badge.background}; border-radius: 6px; padding: 1px 6px;`));
         head.add_child(spacer());

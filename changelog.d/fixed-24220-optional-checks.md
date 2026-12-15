@@ -1,0 +1,1 @@
+- PRs already soaking or queued for merge no longer go back to their authors or trigger contributor fix tasks just because an optional check fails. The failure still appears in the PR's checks, and required checks and maintainer gates still apply ([#24214](https://github.com/hivecommons/hive/issues/24214)).

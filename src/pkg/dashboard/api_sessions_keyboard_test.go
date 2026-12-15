@@ -559,6 +559,25 @@ func TestSessionsQueueCancelBoundsAndEndedSession(t *testing.T) {
 	}
 }
 
+// copilotIdleArrowPane is the bottom of a Copilot CLI 1.0.118 pane at an empty
+// composer (#24217): it draws ❯, not > or ›.
+const copilotIdleArrowPane = ` /data/session-sandbox/workspace/.sessions/482ec700e989/hivecommons/hive [⎇ hive-session/482ec700e989*%]   Run on: This computer ctrl+e change environment
+────────────────────────────────
+❯ 
+────────────────────────────────
+ ← open sidebar · Interactive · Manual Approval · / commands · ? help · tab next tab      Claude Sonnet 5.5`
+
+// copilotQuestionFormPane is Copilot's ask-user form: a bare ❯ above its
+// "esc cancel" footer, which a Send must never be typed into as the answer.
+const copilotQuestionFormPane = ` ○ Asking user Waiting for response
+ Copilot needs information.
+ What would you like me to actually do right now?
+ [Concrete task]  Target repo (if applicable)
+ Concrete task
+ e.g. 'Audit observability in hivecommons/pluk and file a telemetry issue' or 'Just explain the policy above'
+ ❯
+ enter accept · tab next · ctrl+d decline · esc cancel`
+
 func TestSessionPaneIdleHeuristics(t *testing.T) {
 	cases := []struct {
 		name, vendor, pane string
@@ -576,6 +595,11 @@ func TestSessionPaneIdleHeuristics(t *testing.T) {
 		{"lone spinner frame", "claude", "⠋\n> \n", false},
 		{"copilot idle", "copilot", "> \n", true},
 		{"copilot cancel hint", "copilot", "Thinking (ctrl+c to cancel)\n> \n", false},
+		{"copilot empty arrow composer", "copilot", copilotIdleArrowPane, true},
+		{"copilot arrow draft", "copilot", "────────\n❯ draft\n────────\n ← open sidebar · Interactive · / commands", false},
+		{"copilot question form", "copilot", copilotQuestionFormPane, false},
+		{"claude empty arrow composer", "claude", "╭──────────╮\n│ ❯        │\n╰──────────╯\n  ? for shortcuts", true},
+		{"claude arrow draft", "claude", "╭──────────╮\n│ ❯ draft  │\n╰──────────╯\n  ? for shortcuts", false},
 		{"unknown vendor default prompt", "goose", "some output\n❯ \n", true},
 		{"unknown vendor busy", "goose", "esc to interrupt\n❯ \n", false},
 		{"nothing drawn yet", "claude", "", false},

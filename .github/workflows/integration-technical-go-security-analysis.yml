@@ -166,6 +166,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         persist-credentials: false
+        fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
     - name: Warm shared Go tool cache (serialize the cold-cache population)
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -174,13 +175,55 @@ jobs:
         go-version-file: src/go.mod
     - name: Guard shared Go cache (fall back when the runner volume is full)
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+    - name: Remote Go build cache (read-only, flag-gated)
+      uses: ./.github/actions/gocacheprog
+      with:
+        mode: read
+        flavor: plain
+        enabled: ${{ '' }}
+        endpoint: ${{ '' }}
+        access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+        access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+        head-repo: ${{ github.event.pull_request.head.repo.full_name }}
     - name: Download Go modules (retry transient proxy resets)
       uses: ./.github/actions/go-mod-download-retry
+    - name: Select packages to lint
+      id: lintsel
+      working-directory: src
+      env:
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        SELECTION_SWITCH: ${{ 'false' }}
+        INTEGRATION_CANDIDATE: ${{ true }}
+      run: |
+        set -uo pipefail
+        full='./... ./crux/...'
+        args=$full
+        sel=$RUNNER_TEMP/lint-pkgs.txt
+        if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$INTEGRATION_CANDIDATE" != true ] &&
+           [ "${SELECTION_SWITCH:-}" != off ] && [ -n "${PR_HEAD_SHA:-}" ] &&
+           [ "$(git rev-parse -q --verify 'HEAD^2' || true)" = "$PR_HEAD_SHA" ] &&
+           bash "$GITHUB_WORKSPACE/.github/scripts/affected-go-packages.sh" 'HEAD^1' HEAD "$sel" &&
+           [ -s "$sel" ] && [ "$(head -n1 "$sel")" != all ]; then
+          pkgs=()
+          while IFS= read -r l; do pkgs+=("$l"); done < "$sel"
+          dirs=$(go list -f '{{.Dir}}' "${pkgs[@]}" 2>/dev/null) || dirs=
+          rel=
+          for d in $dirs; do
+            r=${d#"$PWD"/}
+            [ "$r" != "$d" ] || { rel=; break; }
+            rel="$rel ./$r"
+          done
+          if [ -n "$rel" ]; then
+            args=${rel# }
+            echo "Linting $(wc -w <<<"$args") affected package dirs."
+          fi
+        fi
+        echo "args=$args" >> "$GITHUB_OUTPUT"
     - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a
       with:
         version: v2.13.1
         working-directory: src
-        args: ./... ./crux/...
+        args: ${{ steps.lintsel.outputs.args }}
         skip-cache: true
   action-pins:
     name: action pins resolve

@@ -1720,4 +1720,27 @@ if [[ "$got" != "HIVE_CONTRIBUTOR_QUOTA_POOL_DIR=/host/side/quota-pool" ]]; then
 fi
 printf '%s\n' "$pool_env_saved" > "$pool_env"
 
+# hivecommons/hive#23982: the container launch line takes its model and effort
+# flags from backend_selection_flags_shell, so agy gets --effort like local mode
+# and the relay builder do.
+if ! grep -q '&& \$CMD \$PERM_FLAG \$SELECTION_FLAGS" Enter' "$agent_src" \
+  || ! grep -q 'SELECTION_FLAGS=$(backend_selection_flags_shell "$AGENT_BACKEND"' "$agent_src"; then
+  echo "#23982: the interactive launch line must use backend_selection_flags_shell's flags" >&2
+  exit 1
+fi
+agy_flags() {
+  bash -c 'source "$1"; backend_selection_flags_shell agy "$2" "$3"' _ "${ROOT_DIR}/config/backends.conf" "$1" "$2" 2>/dev/null
+}
+for agy_case in \
+  "gemini-4-hydrogen|high|--model gemini-4-hydrogen --effort high" \
+  "gemini-4-hydrogen|bogus|--model gemini-4-hydrogen --effort low" \
+  "gemini-4-hydrogen-high|low|--model gemini-4-hydrogen-high" \
+  "gemini-pro-orchestrator|high|--model gemini-pro-orchestrator"; do
+  IFS='|' read -r m e want <<<"$agy_case"
+  got="$(agy_flags "$m" "$e")"
+  if [[ "$got" != "$want" ]]; then
+    echo "#23982: agy model=${m} effort=${e}: want '${want}', got '${got}'" >&2
+    exit 1
+  fi
+done
 echo "contributor-agent codex + claude contract tests passed"

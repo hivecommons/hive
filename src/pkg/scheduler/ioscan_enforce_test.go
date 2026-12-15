@@ -350,24 +350,36 @@ func TestClassifierFailClosedBlocksAtBlockThreshold(t *testing.T) {
 	}
 }
 
-func TestClassifierBudgetExhaustionFailsOpen(t *testing.T) {
-	s := newSchedulerWithIoscanFailMode(true, "open")
-	fake := &fakeInjectionClassifier{score: ioscan.InjectionScore{
-		Score: 0.99, Category: "instruction_injection", Rationale: "bad",
-	}}
-	s.SetClassifier(fake, ioscan.Thresholds{Warn: 0.5, Block: 0.8})
-	s.classifierBudget = 1
+// GHSA-p6f6-3vf2-p93w: a spent per-pass budget must never pass untrusted
+// text on unclassified, whatever fail_mode says — the volume that exhausted
+// the budget is itself attacker-controlled, so fail-open here would let a
+// burst of comments walk the next one through unscored.
+func TestClassifierBudgetExhaustionWithholdsInBothFailModes(t *testing.T) {
+	for _, failMode := range []string{"open", "closed"} {
+		t.Run(failMode, func(t *testing.T) {
+			s := newSchedulerWithIoscanFailMode(true, failMode)
+			s.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+			fake := &fakeInjectionClassifier{score: ioscan.InjectionScore{
+				Score: 0.99, Category: "instruction_injection", Rationale: "bad",
+			}}
+			s.SetClassifier(fake, ioscan.Thresholds{Warn: 0.5, Block: 0.8})
+			s.classifierBudget = 1
 
-	first, _ := s.enforceIssueTextVerdict("first semantic attack")
-	second, _ := s.enforceIssueTextVerdict("second semantic attack")
-	if !strings.Contains(first, ioscan.SemanticClassifierRule) {
-		t.Fatalf("first segment should be classified/redacted: %q", first)
-	}
-	if second != "second semantic attack" {
-		t.Fatalf("budget exhaustion should fail open, got %q", second)
-	}
-	if fake.calls != 1 {
-		t.Fatalf("classifier calls = %d, want 1", fake.calls)
+			first, _ := s.enforceIssueTextVerdict("first semantic attack")
+			second, secondV := s.enforceIssueTextVerdict("second semantic attack")
+			if failMode == "open" && !strings.Contains(first, ioscan.SemanticClassifierRule) {
+				t.Fatalf("first segment should be classified/redacted: %q", first)
+			}
+			if failMode == "closed" && first != "" {
+				t.Fatalf("first segment should be blocked outright under fail-closed, got %q", first)
+			}
+			if second == "second semantic attack" || !secondV.Blocked || !strings.Contains(second, "budget_exhausted") {
+				t.Fatalf("budget exhaustion must withhold under fail_mode=%s, got %q blocked=%v", failMode, second, secondV.Blocked)
+			}
+			if fake.calls != 1 {
+				t.Fatalf("classifier calls = %d, want 1", fake.calls)
+			}
+		})
 	}
 }
 
@@ -955,5 +967,22 @@ func TestBlockedKickAuthErrorHint(t *testing.T) {
 	}
 	if n := strings.Count(log, "rejected its API key"); n != 3 {
 		t.Fatalf("API key hint on %d lines, want 3 (http_401, pass_stopped, blocked kick); log:\n%s", n, log)
+	}
+}
+
+// GHSA-p6f6-3vf2-p93w: text the classifier's window budget cannot cover is
+// unclassified and must be withheld in BOTH fail modes, never passed on
+// because the head windows looked benign.
+func TestClassifierInputTooLargeWithholdsInBothFailModes(t *testing.T) {
+	for _, failMode := range []string{"open", "closed"} {
+		t.Run(failMode, func(t *testing.T) {
+			s := newSchedulerWithIoscanFailMode(true, failMode)
+			s.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+			s.SetClassifier(&fakeInjectionClassifier{err: &ioscan.InputTooLargeError{Bytes: 1 << 20, Windows: 10, MaxWindows: 10}}, ioscan.Thresholds{})
+			got, v := s.enforceIssueTextVerdict("a very long body")
+			if got == "a very long body" || !v.Blocked || !strings.Contains(got, "input_truncated") {
+				t.Fatalf("oversized input must be withheld under fail_mode=%s, got %q blocked=%v", failMode, got, v.Blocked)
+			}
+		})
 	}
 }

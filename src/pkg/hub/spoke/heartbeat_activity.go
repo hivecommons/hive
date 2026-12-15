@@ -85,6 +85,51 @@ func AgentActivityFor(mgr crux.ActivityObserver, cfg *config.Config, govState go
 	return act
 }
 
+// AgentActivitiesFor is AgentActivityFor for every agent in statuses, keyed by
+// agent name, with the agents probed concurrently. Each agent costs a tmux
+// has-session (SessionMissing), credential-file reads and several runtime
+// calls that wait on the agent manager's lock, and the hub heartbeat runs this
+// inside its 10 s collect budget. Probed one after another, a slow tmux server
+// or a contended manager lock was paid once per agent, and the agents section
+// overran the budget while still in flight (#23939). Probed together, the
+// section costs the slowest agent.
+//
+// A panic in any probe is re-raised on the caller's goroutine once every probe
+// has finished, where the heartbeat collect already recovers it; a panic left
+// on a probe goroutine would crash the hive.
+func AgentActivitiesFor(mgr crux.ActivityObserver, cfg *config.Config, govState governor.State, currentMode string, statuses map[string]*crux.Process, onDemandFromPack map[string]bool) map[string]AgentActivity {
+	type probed struct {
+		name     string
+		act      AgentActivity
+		panicked any
+	}
+	results := make(chan probed, len(statuses))
+	for name, proc := range statuses {
+		go func() {
+			r := probed{name: name}
+			defer func() {
+				r.panicked = recover()
+				results <- r
+			}()
+			r.act = AgentActivityFor(mgr, cfg, govState, currentMode, name, proc, onDemandFromPack)
+		}()
+	}
+	out := make(map[string]AgentActivity, len(statuses))
+	var panicked any
+	for range statuses {
+		r := <-results
+		if r.panicked != nil {
+			panicked = r.panicked
+			continue
+		}
+		out[r.name] = r.act
+	}
+	if panicked != nil {
+		panic(panicked)
+	}
+	return out
+}
+
 // ApplyBackendAuth copies the agent's backend-auth canary (#6558) onto act,
 // plus whether its credential is refreshable without a human login
 // (ADR-0024). Shared by both heartbeat build paths so neither drops it.

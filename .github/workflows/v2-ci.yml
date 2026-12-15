@@ -226,6 +226,19 @@ jobs:
       - name: Guard shared Go cache (fall back when the runner volume is full)
         if: steps.select.outputs.run == 'true'
         run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+      # Opt-in remote Go build cache (HIVE_GOCACHEPROG, default off): read-only here,
+      # local GOCACHE fallback when the backend is unreachable. See .github/actions/gocacheprog.
+      - name: Remote Go build cache (read-only, flag-gated)
+        if: steps.select.outputs.run == 'true'
+        uses: ./.github/actions/gocacheprog
+        with:
+          mode: read
+          flavor: plain
+          enabled: ${{ vars.HIVE_GOCACHEPROG }}
+          endpoint: ${{ vars.HIVE_GOCACHEPROG_ENDPOINT }}
+          access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+          access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+          head-repo: ${{ github.event.pull_request.head.repo.full_name }}
       # Fill GOMODCACHE up front with bounded retries so a transient
       # proxy.golang.org stream reset (INTERNAL_ERROR, #14976) cannot fail the
       # job's first module-fetching step; see .github/actions/go-mod-download-retry.
@@ -319,6 +332,11 @@ jobs:
         if: steps.select.outputs.run == 'true'
         working-directory: .
         run: python3 .github/scripts/test-docker-base-registry-retry.py
+
+      - name: Docker affected-image selector tests
+        if: steps.select.outputs.run == 'true'
+        working-directory: .
+        run: python3 .github/scripts/test-docker-affected-images.py
 
       # test-rest selector and non-code diff classification (#23910
       # follow-up): hermetic bash, exercises the shard skip logic and the
@@ -521,6 +539,14 @@ jobs:
       # every branch of that state machine with a stubbed git.
       - name: Release push retry/deferral state machine (#5142)
         run: bash scripts/test-release-push-retry.sh
+
+      # #24045: the release merge writes a commit into protected history, so its
+      # sign-off can only be supplied by the merge call and only verified by
+      # reading the commit back. Pin both halves here instead of discovering a
+      # regression a day later on the next v6 -> v7 forward merge, where the
+      # commits are already unrepairable.
+      - name: Release merge commit carries a sign-off (#24045)
+        run: bash scripts/test-tagged-release-signoff.sh
 
       # #6419: docker.yml's `gate` job calls this helper to refuse a dispatched
       # `release_sha` that is well-formed hex but not actually reachable from
@@ -1195,6 +1221,23 @@ jobs:
         working-directory: .
         run: bash src/deploy/test_ttyd_url_arg.sh
 
+      # #23978 decided the ttyd transport in the entrypoint and exported it as
+      # HIVE_TTYD_TRANSPORT — without assigning it, so the value was empty. The
+      # Go dashboard and the Node proxy then dialed TCP :7681 while ttyd was on
+      # its Unix socket, and every /terminal/ answered 502 "Terminal
+      # unavailable". This runs the real decision block in a child bash and
+      # asserts on the environment that child inherits, for the socket branch
+      # and both TCP paths. The variable name is read out of
+      # src/pkg/dashboard/terminal_proxy.go, so the two cannot drift apart.
+      - name: ttyd transport decision reaches child processes (#23978)
+        working-directory: .
+        run: bash src/deploy/test_ttyd_transport_export.sh
+
+      - name: ttyd attach scrubs the environment before su-exec (GHSA-4gvf-ww8h-xwq9)
+        working-directory: .
+        run: bash src/deploy/test_ttyd_attach_env_scrub.sh
+
+
       # The browser terminal's attach helper falls back to the DEFAULT tmux
       # socket when agents share one UID. It assumed that socket lived under
       # dev's passwd uid (/tmp/tmux-1001), but under OpenShift's restricted
@@ -1207,6 +1250,18 @@ jobs:
       - name: ttyd finds the default tmux socket under an arbitrary container UID
         working-directory: .
         run: bash src/deploy/test_ttyd_default_socket_uid.sh
+
+      # The browser terminal's attach helper resolved a session by walking
+      # every tmux socket directory and trusting whichever socket carried the
+      # session name, so with per-agent UIDs one agent could plant a socket
+      # named for another agent and have the operator's terminal attach to a
+      # server it controls. The uid map now ties a socket's owner uid to one
+      # agent name and the helper refuses anything else (and fails closed
+      # when the map cannot be read). The cross-uid attach also runs with a
+      # scrubbed environment. Skips where tmux or python3 is absent.
+      - name: ttyd refuses a tmux socket another agent planted
+        working-directory: .
+        run: bash src/deploy/test_ttyd_socket_owner_trust.sh
 
       - name: ttyd refuses a user-session attach without its per-session token
         working-directory: .
@@ -1275,6 +1330,20 @@ jobs:
           # suite stopped asserting — that must be red, not a silent exit 0.
           HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
         run: bash src/deploy/test_changelog_reminder.sh
+
+      # #24037: the crux port reminder is built on the changelog reminder's
+      # #4440 lesson and promises the same two things — always succeeds, never
+      # blocks a merge — plus one of its own: a PR touching src/crux must be
+      # detected (a missed file is a false all-clear, the one failure mode a
+      # reminder cannot have). This runs the real step scripts against a stub
+      # gh, detection included. Registered individually, like every deploy
+      # test above: an unregistered test silently never runs.
+      - name: Crux port reminder never blocks a merge (#24037)
+        working-directory: .
+        env:
+          # Same #5388 guarantee as the changelog reminder suite above.
+          HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
+        run: bash src/deploy/test_crux_port_reminder.sh
 
       # #4408: `just contribute-move` relocates an already-registered
       # contributor identity to a new machine. The properties that matter are
@@ -1376,6 +1445,11 @@ jobs:
         env:
           HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
         run: bash src/deploy/test_contributor_copilot_staging.sh
+      - name: Contributor containers stage env files, not the host's sourced config
+        working-directory: .
+        env:
+          HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
+        run: bash src/deploy/test_contributor_config_staging.sh
 
       # #5388 item 3: the guard on the skip discipline itself.
       #
@@ -1579,6 +1653,9 @@ jobs:
     if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-ci == 'true') }}
     runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
     strategy:
       fail-fast: false
       matrix:
@@ -1626,6 +1703,29 @@ jobs:
       - name: Skip non-hive images on push
         if: "!inputs.integration_candidate && github.event_name != 'pull_request' && matrix.name != 'hive'"
         run: echo "skip=true" >> "$GITHUB_ENV"
+
+      # Go-only diffs: skip the legs whose Dockerfile build targets do not
+      # depend on a changed package (docker-affected-images.py). The leg still
+      # reports success, so every required `docker (...)` context is kept.
+      # Anything unprovable, any error and every non-pull-request run builds.
+      - name: Skip images this diff cannot change
+        if: steps.select.outputs.run == 'true' && !inputs.integration_candidate && github.event_name == 'pull_request' && vars.HIVE_AFFECTED_TEST_SELECTION != 'off'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          LEG: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename' > "$RUNNER_TEMP/changed-files.txt"
+          images=$(python3 .github/scripts/docker-affected-images.py < "$RUNNER_TEMP/changed-files.txt")
+          echo "Affected images: $images"
+          if [ "$images" != all ]; then
+            case " $images " in
+              *" $LEG "*) ;;
+              *) echo "skip=true" >> "$GITHUB_ENV"; echo "No dependency of the $LEG image changed; reporting success without building it." ;;
+            esac
+          fi
 
       - name: Set up Docker Buildx
         if: env.skip != 'true' && steps.select.outputs.run == 'true'

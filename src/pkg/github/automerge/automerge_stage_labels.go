@@ -1367,17 +1367,7 @@ func (c *Engine) noteStageDCOGate(owner, repo string, number int, head string, r
 	if !c.stagePolicy().Enabled || number <= 0 {
 		return
 	}
-	gate, squashGate := false, false
-	for _, set := range []map[string]bool{required, observed} {
-		for name := range set {
-			if hgithub.IsDCOContext(name) {
-				gate = true
-			}
-			if isSquashSignoffCheck(name) {
-				squashGate = true
-			}
-		}
-	}
+	gate, squashGate := dcoGateContexts(required, observed)
 	c.stageTrackerOrShared().note(stageKey(owner, repo, number), func(d *stageDetail) {
 		d.DCOGate, d.DCOGateHead, d.SquashSignoffGate = gate, head, squashGate
 	})
@@ -2489,7 +2479,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			// Presence is read so a forced adoption's note can tell an
 			// online author the maintainer took over; the request itself
 			// does not depend on it.
-			presence, hasPresence := c.contributorPresence(ctx, obs.Author)
+			presence, hasPresence := c.contributorPresence(ctx, obs.Author, obs.Owner+"/"+obs.Repo)
 			n, err := c.adoptContributorPR(ctx, store, key, obs, policy, presence, hasPresence, now)
 			result.Comments += n
 			if err != nil && firstErr == nil {
@@ -2536,7 +2526,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			// author/clanker only: there is a hive on the other end to
 			// interrupt or stand in for. A human-authored PR simply waits
 			// at 071 (docs: "Stage 07x by author kind").
-			presence, hasPresence := c.contributorPresence(ctx, obs.Author)
+			presence, hasPresence := c.contributorPresence(ctx, obs.Author, obs.Owner+"/"+obs.Repo)
 			kind := obs.AuthorKind
 			if kind != authorkind.Clanker && hasPresence && presence.Registered {
 				// Live presence is registry evidence the label pass did

@@ -1,1 +1,0 @@
-- spek publish: the Publish spec dialog shows the handed-over spec read-only with its RFC title instead of an editable file key, and an RFC plus plan over the 60 KiB combined limit now reports both sizes and how much to cut; the limit is stated in the session guidance (#23881, #23884)

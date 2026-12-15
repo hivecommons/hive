@@ -167,6 +167,10 @@
     .qe-gates { color: var(--blue); }
     .qe-paused, .qe-none { color: var(--muted); }
     .oc-nav-item[hidden] { display: none; }
+    /* "live" marker on the Inception (spek) entry while a jam session runs. It
+       reuses the run-live-dot pulse; the badge is hidden when nothing is live. */
+    .oc-nav-live { margin-left: auto; order: 1; flex: none; display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--green); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+    .oc-nav-live[hidden] { display: none; }
     .oc-qe-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); padding: var(--sp-1) var(--sp-2); }
     .oc-qe-chip { font-size: var(--fs-2xs); padding: var(--sp-0) var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-pill); background: transparent; cursor: pointer; }
     .oc-qe-chip.active { border-color: currentColor; background: var(--surface); }

@@ -53,8 +53,9 @@ type knowledgePipelineBody struct {
 		MaxBytes *int    `json:"max_bytes"`
 	} `json:"code_maps"`
 	Primer *struct {
-		MaxFacts *int `json:"max_facts"`
-		MaxBytes *int `json:"max_bytes"`
+		MaxFacts   *int `json:"max_facts"`
+		MaxBytes   *int `json:"max_bytes"`
+		MaxAgeDays *int `json:"max_age_days"`
 	} `json:"primer"`
 }
 
@@ -256,6 +257,14 @@ func (b knowledgePipelineBody) prepare(cur config.KnowledgeConfig) (func(*config
 			}
 			steps = append(steps, func(k *config.KnowledgeConfig) { k.Primer.MaxBytes = v })
 		}
+		if p.MaxAgeDays != nil {
+			v := *p.MaxAgeDays
+			probe.Primer.MaxAgeDays = v
+			if v == 0 {
+				v = config.DefaultKnowledgePrimerMaxAgeDays
+			}
+			steps = append(steps, func(k *config.KnowledgeConfig) { k.Primer.MaxAgeDays = v })
+		}
 	}
 	if err := config.ValidateKnowledgePipeline(probe); err != nil {
 		return nil, err
@@ -315,6 +324,9 @@ func knowledgePipelineResponse(cfg *config.Config) map[string]interface{} {
 		"primer": map[string]interface{}{
 			"max_facts": k.Primer.MaxFacts,
 			"max_bytes": k.Primer.MaxBytes,
+			// Knowledge-aging threshold (#23961): entries older than this
+			// are marked stale in kicks instead of injected as plain fact.
+			"max_age_days": k.Primer.MaxAgeDays,
 			// Display-only: precedence is the only implemented strategy.
 			"merge_strategy": k.Primer.MergeStrategy,
 			// Display-only: MMR diversification weight (#22340), yaml-only.
@@ -335,6 +347,7 @@ func knowledgePipelineResponse(cfg *config.Config) map[string]interface{} {
 			"curator_promote_to":                       "org",
 			"primer_max_facts":                         config.DefaultKnowledgePrimerMaxFacts,
 			"primer_max_bytes":                         config.DefaultKnowledgePrimerMaxBytes,
+			"primer_max_age_days":                      config.DefaultKnowledgePrimerMaxAgeDays,
 			"primer_merge_strategy":                    config.DefaultKnowledgePrimerMergeStrategy,
 			"primer_mmr_lambda":                        config.DefaultKnowledgePrimerMMRLambda,
 		},

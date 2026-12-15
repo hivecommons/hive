@@ -242,8 +242,24 @@ kubectl apply -f <your hub PVC manifest>
 
 ### Step 2 — Restore the Kubernetes Secrets
 
+Apply only `kind: Secret` objects whose names the archive's `MANIFEST.json`
+lists under `secret_names`. Anything else that somehow lands in
+`restore/secrets/` is not part of the backup and must never be applied with
+the hub operator's credentials — `hive-backup verify` already refuses such an
+archive, so reaching this step with an unexpected file means the check was
+skipped. The loop below re-checks each file before it reaches kubectl:
+
 ```bash
 for f in restore/secrets/*.json; do
+  python3 - "$f" <<'PY' || exit 1
+import json, sys
+doc = json.load(open(sys.argv[1]))
+manifest = json.load(open("restore/MANIFEST.json"))
+if doc.get("kind") != "Secret":
+    sys.exit(f"refusing {sys.argv[1]}: not a Secret")
+if doc.get("metadata", {}).get("name") not in manifest.get("secret_names", []):
+    sys.exit(f"refusing {sys.argv[1]}: not listed in the manifest's secret_names")
+PY
   kubectl apply -n hive-hub -f "$f"
 done
 ```

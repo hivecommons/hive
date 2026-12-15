@@ -145,22 +145,12 @@ func cavemanNpmCachePath(agentDir string, uid int) string {
 	return fmt.Sprintf("%s-u%d", cache, uid)
 }
 
-// cavemanUninstallArgv builds the argv that drops the registered caveman
-// plugin so a reinstall repopulates a cache whose hook file is missing. A
-// non-empty userSpec runs it as the agent user for the same reason the
-// installer does.
-func cavemanUninstallArgv(userSpec string) []string {
-	argv := []string{"claude", "plugin", "uninstall", "caveman@caveman"}
-	if userSpec != "" {
-		argv = append([]string{"su-exec", userSpec}, argv...)
-	}
-	return argv
-}
-
-// repairCavemanForAgent removes a caveman plugin registration whose hook file
+// repairCavemanForAgent drops a caveman plugin registration whose hook file
 // is missing and reinstalls it, so the launch self-heals instead of only
 // disabling the plugin. The installer sees the stale registration as already
-// installed and leaves the broken cache in place, hence the uninstall first.
+// installed and leaves the broken cache in place, hence the drop first. The
+// drop edits only the agent's own plugin registry and cache, never the
+// hive-owned shared settings.json (#24169).
 func (m *Manager) repairCavemanForAgent(agent *AgentProcess, backend string) {
 	home := AgentHome(agent.Name, agent.UID, backend)
 	userSpec := ""
@@ -172,16 +162,8 @@ func (m *Manager) repairCavemanForAgent(agent *AgentProcess, backend string) {
 	} else {
 		userSpec = m.agentExecUserSpec(agent)
 	}
-	argv := cavemanUninstallArgv(userSpec)
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir = filepath.Join("/data/agents", agent.Name)
-	if userSpec != "" {
-		cmd.Env = agentSubprocessEnv("HOME=" + home)
-	} else {
-		cmd.Env = append(os.Environ(), "HOME="+home)
-	}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		m.logger.Warn("caveman uninstall failed", "agent", agent.Name, "error", err, "output", string(out))
+	if err := dropBrokenCavemanRegistration(home, filepath.Join(m.workDir, agent.Name), userSpec); err != nil {
+		m.logger.Warn("caveman uninstall failed", "agent", agent.Name, "error", err)
 	}
 	m.installCavemanForAgent(agent, backend)
 }

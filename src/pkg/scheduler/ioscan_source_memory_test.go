@@ -79,8 +79,8 @@ func TestSourceMemory_FlaggedSourceIgnoresBudget(t *testing.T) {
 	}
 
 	got, _ = s.enforceTextFrom("unflagged text", ioscan.Source{Surface: ioscan.SurfaceIssueBody, Author: "alice"})
-	if fake.calls != 1 || got != "unflagged text" {
-		t.Fatalf("unflagged source keeps the budget skip, calls = %d got %q", fake.calls, got)
+	if fake.calls != 1 || got == "unflagged text" || !strings.Contains(got, "budget_exhausted") {
+		t.Fatalf("unflagged source keeps the budget skip (withheld, GHSA-p6f6-3vf2-p93w), calls = %d got %q", fake.calls, got)
 	}
 }
 

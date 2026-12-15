@@ -253,7 +253,10 @@ func (s *Server) handleKnowledgeEntryState(w http.ResponseWriter, r *http.Reques
 	change, err := s.deps.Knowledge.SetEntryStateInLayer(req.SourceLayer, id, state, supersededBy)
 	switch {
 	case errors.Is(err, knowledge.ErrEntryNotWritable):
-		jsonError(w, "knowledge entry not found in a writable channel", http.StatusNotFound)
+		// The error text names the read-only source layer holding the entry
+		// and the retirement path when it can be located (#23961); the bare
+		// sentinel is kept for ids no source has.
+		jsonError(w, err.Error(), http.StatusNotFound)
 		return
 	case errors.Is(err, knowledge.ErrReplacementNotInChannel):
 		jsonError(w, "superseded_by entry not found in the same channel", http.StatusBadRequest)

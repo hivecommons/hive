@@ -813,7 +813,13 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 				// action, naming both agents.
 				refusal := repeatBreakdownRefusal(parentRepo, req.Parent, block.Open)
 				reason := "earlier_breakdown"
-				if block.Holder != "" {
+				switch {
+				case block.Sibling.Number > 0:
+					// The duplicate-work rule (#23961): the child repeats an
+					// open sibling of the same root.
+					refusal = duplicateSiblingRefusal(parentRepo, req.Parent, block.Sibling, block.SiblingWhy)
+					reason = "sibling_overlap"
+				case block.Holder != "":
 					refusal = concurrentBreakdownRefusal(parentRepo, req.Parent, block)
 					reason = "concurrent_breakdown"
 					if block.ClaimHeld {
@@ -824,9 +830,12 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 				if block.Holder != "" {
 					extra = append(extra, "holder", block.Holder)
 				}
+				if block.Sibling.Number > 0 {
+					extra = append(extra, "overlap", block.Sibling.String(), "overlap_by", block.SiblingWhy)
+				}
 				c.recordWriteAudit(AuditActionAgentIssueRepeatBreakdownRefused, meta,
 					WriteTarget{Repo: parentRepo, Number: req.Parent}, extra...)
-				c.logger.Info("issue-request watcher: refused a repeat breakdown of a parent",
+				c.logger.Info("issue-request watcher: refused a child request for a decomposed parent",
 					slog.String("repo", req.Repo), slog.Int("parent", req.Parent), slog.Int("open_children", len(block.Open)),
 					slog.String("agent", req.Agent), slog.String("holder", block.Holder), slog.String("reason", reason))
 				c.writeIssueResult(path, IssueResponse{OK: false, Error: refusal, At: nowFn().UTC().Format(time.RFC3339)})
@@ -1454,6 +1463,17 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 						slog.String("repo", req.Repo), slog.Int("parent", req.Parent),
 						slog.String("directive", stamped), slog.String("agent", req.Agent))
 				}
+				// Actor trail (hivecommons/hive#22377 follow-up): the child
+				// was split out by the filing agent, so the monitor and the
+				// PR note can name the decomposer next to the claimer.
+				rootRepo := req.Repo
+				if pr := c.crossRepoParent(req); pr != "" {
+					rootRepo = pr
+				}
+				c.recordActorTrail(req.Repo, res.Number, claims.TrailEntry{
+					Stage: claims.TrailStageFiled, Role: claims.TrailRoleDecomposer, Actor: req.Agent,
+					At: nowFn(), RootRepo: rootRepo, Root: req.Parent,
+				})
 			}
 			// Best-effort GitHub "blocked by" links (#9839), same contract as
 			// the parent link: never a failure of the create.

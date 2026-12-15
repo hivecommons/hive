@@ -82,6 +82,9 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 	// out of scope, always an array so the editor can render its empty state.
 	repoIgnorePaths := make(map[string]map[string]any, len(cfg.Project.Repos))
 	repoWaitForBaseChecks := make(map[string][]string, len(cfg.Project.Repos))
+	// Per-repo clanker-requested overrides (hivecommons/hive#23935): the
+	// effective policy and the raw override, so a row shows both.
+	repoClankerRequested := make(map[string]map[string]any, len(cfg.Project.Repos))
 	for _, repo := range cfg.Project.Repos {
 		full := repo
 		if strings.Contains(repo, "/") {
@@ -109,6 +112,7 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 		repoOpenPRs[full] = repoOpenPRsPayload(cfg, repo)
 		repoIgnorePaths[full] = repoIgnorePathsPayload(cfg, repo)
 		repoWaitForBaseChecks[full] = nonNilStrings(cfg.WaitForBaseChecks(repo))
+		repoClankerRequested[full] = repoClankerRequestedPayload(cfg, repo)
 	}
 	// hivecommons/hive#11313 label-driven approval, rendered on the Repos tab
 	// next to the per-repo opt-in. EFFECTIVE values are sent for the defaulted
@@ -138,6 +142,20 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 		"clankerRequested":          reporterTrust.ClankerRequestedOn(),
 		"clankerRequestedLabel":     reporterTrust.EffectiveClankerRequestedLabel(),
 		"clankerRequestedAddendum":  reporterTrust.ClankerRequestedAddendum,
+		// hivecommons/hive#23935 clanker-requested PR policy, rendered on the
+		// Labels tab. Effective values are sent so the editor shows what is in
+		// force; the *Set flag says whether the operator overrode the default.
+		"clankerRequestedAction":           reporterTrust.EffectiveClankerRequestedAction().String(),
+		"clankerRequestedApprovedTiers":    clankerEffectiveApprovedTiers(reporterTrust),
+		"clankerRequestedApprovedTiersSet": reporterTrust.ClankerRequestedApprovedTiers != nil,
+		"clankerRequestedApprovedUsers":    clankerUsersPayload(reporterTrust.ClankerRequestedApprovedUsers),
+		"clankerRequestedCloseMessage":     reporterTrust.ClankerRequestedCloseMessage,
+		"clankerRequestedParkMessage":      reporterTrust.ClankerRequestedParkMessage,
+		"knownClankerActions":              config.KnownHiveClankerActions,
+		"knownClankerRepoActions":          config.KnownClankerActions,
+		"knownContributorTiers":            config.KnownContributorTiers,
+		"defaultClankerCloseMessage":       github.ClankerNoticeDefaultText(config.ClankerActionClose),
+		"defaultClankerParkMessage":        github.ClankerNoticeDefaultText(config.ClankerActionPark),
 	}
 	hardSuppress := cfg.Project.IssueFilter.HardSuppressLabels
 	hardSuppressPayload := map[string]any{
@@ -242,6 +260,7 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 		"repoReporterTrustHold":          repoReporterTrustHold,
 		"reporterTrustHoldEnvLocked":     cfg.GitHub.ReporterTrustHoldEnvOverrideSet(),
 		"repoLabelDriven":                repoLabelDriven,
+		"repoClankerRequested":           repoClankerRequested,
 		"labelDrivenApproval":            labelDrivenApproval,
 		"currentBaseDefault":             cfg.AutoMerge.CurrentBaseDefaultEnabled(),
 		"repoCurrentBase":                repoCurrentBase,
@@ -340,27 +359,33 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 			// show the auto-update policy the reporter went looking for (#6962).
 			// Empty means the spoke does not know its schedule; the UI renders
 			// that as an explicit "unknown", never a guess.
-			"auto_upgrade_mode":                  cfg.Hub.AutoUpgradeMode,
-			"snapshot_interval_min":              cfg.Hub.SnapshotIntervalMin,
-			"contribute_suspended":               cfg.Hub.ContributeSuspended,
-			"contribute_wall_enabled":            cfg.Hub.ContributeWallEnabled,
-			"contribute_wall_retention_days":     cfg.Hub.ContributeWallRetentionDays,
-			"contribute_titles_mode":             cfg.Hub.ContributeTitlesMode,
-			"contribute_authors_mode":            cfg.Hub.ContributeAuthorsMode,
-			"contribute_labels_mode":             cfg.Hub.ContributeLabelsMode,
-			"contribute_allow_labels":            cfg.Hub.ContributeAllowLabels,
-			"contribute_deny_labels":             cfg.Hub.ContributeDenyLabels,
-			"contribute_skip_labels":             cfg.Hub.ContributeSkipLabelPatterns(),
-			"contribute_needs_decision_label":    cfg.Hub.ContributeNeedsDecisionLabelOrDefault(),
-			"contribute_deny_titles":             cfg.Hub.ContributeDenyTitles,
-			"contribute_deny_authors":            cfg.Hub.ContributeDenyAuthors,
-			"contribute_allow_models":            cfg.Hub.ContributeAllowModels,
-			"contribute_reject_unknown_models":   cfg.Hub.ContributeRejectUnknownModels,
-			"contribute_min_reasoning_effort":    cfg.Hub.ContributeMinReasoningEffort,
-			"contribute_reject_unknown_effort":   cfg.Hub.ContributeRejectUnknownEffort,
-			"contribute_reasoning_effort_ladder": config.ReasoningEffortLadder,
-			"contribute_repo_filters":            cfg.Hub.ContributeRepoFilters,
-			"contribute_skip_assigned_to_others": cfg.Hub.ContributeSkipAssignedToOthers,
+			"auto_upgrade_mode":                cfg.Hub.AutoUpgradeMode,
+			"snapshot_interval_min":            cfg.Hub.SnapshotIntervalMin,
+			"contribute_suspended":             cfg.Hub.ContributeSuspended,
+			"contribute_wall_enabled":          cfg.Hub.ContributeWallEnabled,
+			"contribute_wall_retention_days":   cfg.Hub.ContributeWallRetentionDays,
+			"contribute_titles_mode":           cfg.Hub.ContributeTitlesMode,
+			"contribute_authors_mode":          cfg.Hub.ContributeAuthorsMode,
+			"contribute_labels_mode":           cfg.Hub.ContributeLabelsMode,
+			"contribute_allow_labels":          cfg.Hub.ContributeAllowLabels,
+			"contribute_deny_labels":           cfg.Hub.ContributeDenyLabels,
+			"contribute_skip_labels":           cfg.Hub.ContributeSkipLabelPatterns(),
+			"contribute_needs_decision_label":  cfg.Hub.ContributeNeedsDecisionLabelOrDefault(),
+			"contribute_deny_titles":           cfg.Hub.ContributeDenyTitles,
+			"contribute_deny_authors":          cfg.Hub.ContributeDenyAuthors,
+			"contribute_allow_models":          cfg.Hub.ContributeAllowModels,
+			"contribute_reject_unknown_models": cfg.Hub.ContributeRejectUnknownModels,
+			"contribute_accepted_model_names":  config.NormalizeContributeAcceptedModelNames(cfg.Hub.ContributeAcceptedModelNames),
+			"contribute_model_request_url":     cfg.Hub.ContributeModelRequestURL,
+			// #24110: where the readable names and the patterns disagree, so
+			// the Model Filter settings can warn the owner.
+			"contribute_accepted_model_names_unmatched":    contributeModelNamesUnmatched(cfg.Hub),
+			"contribute_allow_models_without_display_name": contributeModelPatternsUncovered(cfg.Hub),
+			"contribute_min_reasoning_effort":              cfg.Hub.ContributeMinReasoningEffort,
+			"contribute_reject_unknown_effort":             cfg.Hub.ContributeRejectUnknownEffort,
+			"contribute_reasoning_effort_ladder":           config.ReasoningEffortLadder,
+			"contribute_repo_filters":                      cfg.Hub.ContributeRepoFilters,
+			"contribute_skip_assigned_to_others":           cfg.Hub.ContributeSkipAssignedToOthers,
 			// Cooldown toggle + period. contribute_cooldown_enabled is the RESOLVED
 			// on/off (nil pointer -> true) so both UI surfaces render a concrete
 			// switch state; contribute_cooldown_hours is the EFFECTIVE period (the
@@ -936,6 +961,14 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 			ClankerRequested         *bool     `json:"clanker_requested"`
 			ClankerRequestedLabel    *string   `json:"clanker_requested_label"`
 			ClankerRequestedAddendum *string   `json:"clanker_requested_addendum"`
+			// hivecommons/hive#23935 clanker-requested PR policy. Pointer-typed
+			// per field so an absent key means "unchanged"; an explicit empty
+			// action clears it back to the park default.
+			ClankerRequestedAction        *string           `json:"clanker_requested_action"`
+			ClankerRequestedApprovedTiers *[]string         `json:"clanker_requested_approved_tiers"`
+			ClankerRequestedApprovedUsers *[]clankerAccount `json:"clanker_requested_approved_users"`
+			ClankerRequestedCloseMessage  *string           `json:"clanker_requested_close_message"`
+			ClankerRequestedParkMessage   *string           `json:"clanker_requested_park_message"`
 		} `json:"reporter_trust"`
 	}
 	if err := decodeBody(r, &body); err != nil {
@@ -972,6 +1005,30 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.ReporterTrust.ClankerRequestedAddendum != nil {
 			rt.ClankerRequestedAddendum = strings.TrimSpace(*body.ReporterTrust.ClankerRequestedAddendum)
+		}
+		if body.ReporterTrust.ClankerRequestedAction != nil {
+			if v := strings.TrimSpace(*body.ReporterTrust.ClankerRequestedAction); v == "" {
+				rt.ClankerRequestedAction = nil
+			} else {
+				rt.ClankerRequestedAction = &v
+			}
+		}
+		if body.ReporterTrust.ClankerRequestedApprovedTiers != nil {
+			v := append([]string{}, (*body.ReporterTrust.ClankerRequestedApprovedTiers)...)
+			rt.ClankerRequestedApprovedTiers = &v
+		}
+		if body.ReporterTrust.ClankerRequestedApprovedUsers != nil {
+			users := make([]config.ClankerApprovedUser, 0, len(*body.ReporterTrust.ClankerRequestedApprovedUsers))
+			for _, a := range *body.ReporterTrust.ClankerRequestedApprovedUsers {
+				users = append(users, config.ClankerApprovedUser{ID: a.ID, Login: strings.TrimSpace(a.Login)})
+			}
+			rt.ClankerRequestedApprovedUsers = users
+		}
+		if body.ReporterTrust.ClankerRequestedCloseMessage != nil {
+			rt.ClankerRequestedCloseMessage = *body.ReporterTrust.ClankerRequestedCloseMessage
+		}
+		if body.ReporterTrust.ClankerRequestedParkMessage != nil {
+			rt.ClankerRequestedParkMessage = *body.ReporterTrust.ClankerRequestedParkMessage
 		}
 		if err := config.ValidateReporterTrust(rt); err != nil {
 			jsonError(w, err.Error(), http.StatusBadRequest)
@@ -1311,7 +1368,13 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 		writeConfigSaveError(w, err, "label settings unchanged")
 		return
 	}
-	s.auditFromRequest(r, "config_governor_labels", auditDetail("section", "labels"), "")
+	labelsDetail := auditDetail("section", "labels")
+	if nextReporterTrust != nil {
+		s.reconcileClankerModeEntries()
+		labelsDetail = auditDetail("section", "labels", "clanker",
+			clankerBeforeAfterAudit(clankerRTSnapshot(prevIssueFilter.ReporterTrust), clankerRTSnapshot(*nextReporterTrust)))
+	}
+	s.auditFromRequest(r, "config_governor_labels", labelsDetail, "")
 	s.refreshAndPersist()
 	okResponse(w, map[string]string{"status": "updated"})
 }
@@ -1821,6 +1884,8 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 		ContributeDenyAuthors          []string                               `json:"contribute_deny_authors"`
 		ContributeAllowModels          []string                               `json:"contribute_allow_models"`
 		ContributeRejectUnknownModels  *bool                                  `json:"contribute_reject_unknown_models"`
+		ContributeAcceptedModelNames   []string                               `json:"contribute_accepted_model_names"`
+		ContributeModelRequestURL      *string                                `json:"contribute_model_request_url"`
 		ContributeMinReasoningEffort   *string                                `json:"contribute_min_reasoning_effort"`
 		ContributeRejectUnknownEffort  *bool                                  `json:"contribute_reject_unknown_effort"`
 		ContributeRepoFilters          map[string]config.ContributeRepoFilter `json:"contribute_repo_filters"`
@@ -1970,6 +2035,17 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.ContributeRejectUnknownModels != nil {
 		cfg.Hub.ContributeRejectUnknownModels = *body.ContributeRejectUnknownModels
+	}
+	if body.ContributeAcceptedModelNames != nil {
+		cfg.Hub.ContributeAcceptedModelNames = config.NormalizeContributeAcceptedModelNames(body.ContributeAcceptedModelNames)
+	}
+	if body.ContributeModelRequestURL != nil {
+		u, err := config.NormalizeContributeModelRequestURL(*body.ContributeModelRequestURL)
+		if err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		cfg.Hub.ContributeModelRequestURL = u
 	}
 	if body.ContributeMinReasoningEffort != nil {
 		floor, err := config.NormalizeContributeMinReasoningEffort(*body.ContributeMinReasoningEffort)
@@ -3225,6 +3301,9 @@ func (s *Server) handleGovernorRepos(w http.ResponseWriter, r *http.Request) {
 		// knobs. Pointer-typed so absent keys mean "unchanged".
 		RepoLabelDriven     map[string]*labelDrivenRepoBody `json:"repoLabelDriven,omitempty"`
 		LabelDrivenApproval *labelDrivenApprovalBody        `json:"labelDrivenApproval,omitempty"`
+		// hivecommons/hive#23935 per-repo clanker-requested overrides. A nil
+		// map value (JSON null) clears every override for that repository.
+		RepoClankerRequested map[string]*clankerRepoBody `json:"repoClankerRequested,omitempty"`
 		// hivecommons/hive#15335 current-base gate per-repo override:
 		// true → auto_merge.require_current_base, false →
 		// auto_merge.skip_current_base, null → inherit (removed from both).
@@ -3244,7 +3323,7 @@ func (s *Server) handleGovernorRepos(w http.ResponseWriter, r *http.Request) {
 	// the "nothing supplied" guard must only fire when the request would change
 	// nothing at all.
 	capsOnly := body.MaxIssuesPerKick != nil || body.MaxPRsPerKick != nil
-	holdOnly := body.ReporterTrustHold != nil || body.RepoReporterTrustHold != nil || body.RepoLabelDriven != nil || body.LabelDrivenApproval != nil || body.RepoCurrentBase != nil
+	holdOnly := body.ReporterTrustHold != nil || body.RepoReporterTrustHold != nil || body.RepoLabelDriven != nil || body.LabelDrivenApproval != nil || body.RepoCurrentBase != nil || body.RepoClankerRequested != nil
 	if len(body.Repos) == 0 && body.PrimaryRepo == nil && body.SelfAuthorizationHold == nil && body.RepoSelfAuthorizationHold == nil && !capsOnly && !holdOnly {
 		jsonError(w, "at least one repo is required", http.StatusBadRequest)
 		return
@@ -3263,6 +3342,17 @@ func (s *Server) handleGovernorRepos(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+	}
+	// Validate every clanker-requested override before any mutation, so a
+	// rejected entry cannot leave a half-applied config behind.
+	clankerSettings := make(map[string]*config.ClankerRepoSetting, len(body.RepoClankerRequested))
+	for repo, b := range body.RepoClankerRequested {
+		setting, ok := b.setting(repo)
+		if !ok {
+			jsonError(w, fmt.Sprintf("invalid clanker-requested settings for %s", repo), http.StatusBadRequest)
+			return
+		}
+		clankerSettings[repo] = setting
 	}
 	org := s.deps.Config.Project.Org
 
@@ -3452,6 +3542,9 @@ func (s *Server) handleGovernorRepos(w http.ResponseWriter, r *http.Request) {
 	if body.RepoLabelDriven != nil {
 		s.deps.Config.SetLabelDrivenForRepos(labelDrivenRepoSettings(body.RepoLabelDriven))
 	}
+	if body.RepoClankerRequested != nil {
+		s.deps.Config.SetClankerRequestedForRepos(clankerSettings)
+	}
 	if body.LabelDrivenApproval != nil {
 		body.LabelDrivenApproval.applyTo(s.deps.Config)
 	}
@@ -3493,7 +3586,13 @@ func (s *Server) handleGovernorRepos(w http.ResponseWriter, r *http.Request) {
 	if s.deps.EnumerateFunc != nil {
 		go s.deps.EnumerateFunc()
 	}
-	s.auditFromRequest(r, "config_governor_repos", auditDetail("section", "repos"), "")
+	reposDetail := auditDetail("section", "repos")
+	if body.RepoClankerRequested != nil {
+		s.reconcileClankerModeEntries()
+		reposDetail = auditDetail("section", "repos", "clanker",
+			clankerBeforeAfterAudit(clankerRepoSnapshot(prevProject.RepoPolicies), clankerRepoSnapshot(s.deps.Config.Project.RepoPolicies)))
+	}
+	s.auditFromRequest(r, "config_governor_repos", reposDetail, "")
 	s.refreshAndPersist()
 	okResponse(w, map[string]string{"status": "updated"})
 }
@@ -3505,6 +3604,23 @@ func cloneGovernorRepoPolicies(in []config.RepoPolicy) []config.RepoPolicy {
 		out[i].LabelDrivenSupersedeParkActors = append([]string(nil), out[i].LabelDrivenSupersedeParkActors...)
 		out[i].CompanionRepos = append([]string(nil), out[i].CompanionRepos...)
 		out[i].SentinelSensitivePaths = append([]string(nil), out[i].SentinelSensitivePaths...)
+		out[i].ClankerRequestedApprovedUsers = append([]config.ClankerApprovedUser(nil), out[i].ClankerRequestedApprovedUsers...)
+		if out[i].ClankerRequestedApprovedTiers != nil {
+			tiers := append([]string{}, (*out[i].ClankerRequestedApprovedTiers)...)
+			out[i].ClankerRequestedApprovedTiers = &tiers
+		}
+		if out[i].ClankerRequestedAction != nil {
+			v := *out[i].ClankerRequestedAction
+			out[i].ClankerRequestedAction = &v
+		}
+		if out[i].ClankerRequestedCloseMessage != nil {
+			v := *out[i].ClankerRequestedCloseMessage
+			out[i].ClankerRequestedCloseMessage = &v
+		}
+		if out[i].ClankerRequestedParkMessage != nil {
+			v := *out[i].ClankerRequestedParkMessage
+			out[i].ClankerRequestedParkMessage = &v
+		}
 	}
 	return out
 }

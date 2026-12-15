@@ -123,6 +123,14 @@ type ProjectContext struct {
 	// without a restart. Nil means every checkout is full, which is every
 	// hive that does not use the feature.
 	SparseCheckoutPatterns func(agent, repo string) []string
+	// ReviewInputScan scans one field of the PR file a sandboxed reviewer is
+	// about to read, before the executor writes it (GHSA-p6f6-3vf2-p93w).
+	// field is "pr_body" for the PR's own title/body/labels/diff, "review"
+	// for comment bodies. The return is the sanitized text and whether
+	// content was withheld by the input policy. Live, off the config
+	// pointer; nil is a passthrough (ioscan off, or a host that wires
+	// none), which is the pre-scan behaviour.
+	ReviewInputScan func(field, text string) (string, bool)
 }
 
 func (p ProjectContext) PrimaryRepo() string {

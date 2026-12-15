@@ -29,6 +29,16 @@ const (
 	ModeEnvVar = "CRUX_MODE"
 )
 
+// Backend names the runtime implementation behind crux.Runtime. BackendCrux is
+// the default; any other backend is an opt-in adapter that must register
+// itself with crux/runtime.RegisterBackend and state the contract
+// requirements it meets (docs/design/rossoctl-backends.md).
+const (
+	BackendCrux = "crux"
+	// BackendEnvVar selects the backend; empty means BackendCrux.
+	BackendEnvVar = "CRUX_BACKEND"
+)
+
 // DefaultMode is the mode an empty RuntimeConfig resolves to.
 const DefaultMode = ModeInProcess
 
@@ -108,6 +118,11 @@ type RuntimeConfig struct {
 	// Binary is the `crux` executable SuperviseChild spawns; empty means
 	// DefaultBinary on PATH. Ignored in-process and under SuperviseExternal.
 	Binary string
+	// Backend selects the runtime implementation. Empty means BackendCrux.
+	// Validate lowercases and trims it but does not judge it: whether a
+	// non-crux backend exists is decided by crux/runtime.New, which refuses
+	// an unregistered one instead of falling back to crux.
+	Backend string
 }
 
 // Validate applies the defaults and rejects an unknown mode. It is the one
@@ -127,6 +142,10 @@ func (c *RuntimeConfig) Validate() error {
 		return err
 	}
 	c.Supervise = sv
+	c.Backend = strings.ToLower(strings.TrimSpace(c.Backend))
+	if c.Backend == "" {
+		c.Backend = BackendCrux
+	}
 	if c.Binary == "" {
 		c.Binary = DefaultBinary
 	}
@@ -143,5 +162,6 @@ func RuntimeConfigFromEnv() RuntimeConfig {
 		Token:     os.Getenv(ServeTokenEnvVar),
 		Supervise: Supervision(os.Getenv(SuperviseEnvVar)),
 		Binary:    os.Getenv(BinaryEnvVar),
+		Backend:   os.Getenv(BackendEnvVar),
 	}
 }

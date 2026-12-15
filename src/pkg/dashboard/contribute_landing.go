@@ -14,7 +14,8 @@ import (
 )
 
 const contributeDashboardAssetLinksHTML = `<link rel="stylesheet" href="/tokens.css">
-  <link rel="stylesheet" href="/components.css">`
+  <link rel="stylesheet" href="/components.css">
+  <link rel="manifest" href="/manifest.webmanifest">`
 
 // contributeDefaultThemeID is the contributor theme a viewer with no stored
 // preference ends on; it MUST stay equal to ME_LEGACY_THEME_IDS[0] in the page
@@ -257,7 +258,15 @@ func (s *Server) handleContributeLanding(w http.ResponseWriter, r *http.Request)
 	if s.hubProxied() {
 		hubProxiedJS = "true"
 	}
-	fmt.Fprintf(&page, strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(`<!DOCTYPE html>
+	// {{ACCEPTED_MODELS_ONBOARDING}} / {{ACCEPTED_MODELS_OPERATIONS}}
+	// (hivecommons/hive#24110): the accepted-models notice, rendered from the
+	// live settings on each request. Its values are HTML-escaped by
+	// contributeModelNoticeHTML and %-escaped by fmtLiteral, since it lands in
+	// the format string.
+	modelNotice := s.contributeModelNotice()
+	onboardingModelNoticeHTML := fmtLiteral(contributeModelNoticeHTML(modelNotice, "onboarding-accepted-models"))
+	opsModelNoticeHTML := fmtLiteral(contributeModelNoticeHTML(modelNotice, "ops-accepted-models"))
+	fmt.Fprintf(&page, strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(`<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Contribute to %s</title>
 <!-- #4549 theme FOUC guard. Runs BEFORE the stylesheet below is parsed, so a
      visitor who pinned a theme never sees a frame of the other one. Kept to the
@@ -464,15 +473,39 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .clanker-fail b{color:var(--text);font-weight:600}
 /* #12502: capacity / in-flight / awaiting-rework lines on a clanker row. */
 .clanker-capacity{color:var(--text-muted)}
-.clanker-inflight{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2)}
-.clanker-inflight .work-title{color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:28ch}
-.clanker-inflight .work-stage{color:var(--status-attention)}
+/* #24203: the card leads with current work. The "Now" block is in the body
+   font at body size; setup, relay details and old problems sit below it in
+   quieter type. Separators live inside the element they precede (.cc-dots),
+   so a wrap never strands a lone middot. */
+.clanker-now{margin-top:var(--sp-2);font-size:var(--fs-base);color:var(--text);line-height:1.4;overflow-wrap:anywhere}
+.clanker-work+.clanker-work{margin-top:var(--sp-3)}
+.clanker-work .work-head .work-kind{margin-right:var(--sp-2)}
+.clanker-work .work-title{color:var(--text);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+.clanker-work .work-meta,.clanker-idle,.clanker-alert-why{font-size:var(--fs-sm);color:var(--text-muted)}
+.cc-dots>*+*:not(.clanker-alert-more)::before{content:" \00B7\00A0";color:var(--text-faint)}
+.clanker-setup{margin-top:var(--sp-2)}
+.clanker-alert{margin-top:var(--sp-2);font-size:var(--fs-sm);color:var(--status-attention);overflow-wrap:anywhere}
+.clanker-alert>summary{cursor:pointer;list-style:none}
+.clanker-alert>summary::-webkit-details-marker{display:none}
+.clanker-alert .clanker-fail-why{margin-top:var(--sp-1);color:var(--text-muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:var(--fs-xs)}
+.clanker-alert-more{color:var(--text-faint);text-decoration:underline;text-underline-offset:2px}
+.clanker-alert[open] .clanker-alert-more{display:none}
+.clanker-more{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:var(--sp-5);row-gap:var(--sp-2);margin-top:var(--sp-3)}
+.clanker-relay{font-size:var(--fs-xs)}
+.clanker-relay[open]{flex-basis:100%%;order:2}
+.clanker-relay>summary{cursor:pointer;color:var(--text-faint);user-select:none;list-style:none}
+.clanker-relay>summary::before{content:"\25B8";display:inline-block;width:1em;color:var(--text-muted)}
+.clanker-relay[open]>summary::before{content:"\25BE"}
+.clanker-relay>summary::-webkit-details-marker{display:none}
+.clanker-relay-body{margin-top:var(--sp-2);padding-left:1em;display:grid;row-gap:var(--sp-1)}
+.clanker-menu{position:relative;display:inline-block}
+.clanker-menu>summary{list-style:none;cursor:pointer}
+.clanker-menu>summary::-webkit-details-marker{display:none}
+.clanker-menu-items{position:absolute;right:0;z-index:5;margin-top:var(--sp-1);display:flex;flex-direction:column;gap:var(--sp-2);padding:var(--sp-3);background:var(--surface-1,var(--surface-0));border:1px solid var(--line-strong);border-radius:var(--r);box-shadow:var(--shadow-popover)}
 .work-kind{font-size:var(--fs-xs);font-weight:700;letter-spacing:.04em;padding:var(--sp-0) var(--sp-3);border-radius:var(--r-pill);border:1px solid transparent;font-family:inherit}
 .work-kind.new{background:color-mix(in srgb,var(--status-info) var(--component-tint),transparent);color:var(--status-info);border-color:color-mix(in srgb,var(--status-info) var(--component-border),transparent)}
 .work-kind.rework{background:color-mix(in srgb,var(--status-attention) var(--component-tint),transparent);color:var(--status-attention);border-color:color-mix(in srgb,var(--status-attention) var(--component-border),transparent)}
-.clanker-idle-rework,.clanker-rework-pending{color:var(--status-error);font-weight:600}
-.clanker-rework-pending .cc-issue-link{color:var(--status-error)}
-.clanker-rework-pending .clanker-rework-why{font-weight:400;color:var(--text-muted)}
+.clanker-rework-pending{font-weight:500}
 .clanker-rework-more{display:inline;font-weight:400}
 .clanker-rework-more>summary{display:inline;cursor:pointer;color:var(--text-faint);user-select:none;list-style:none}
 .clanker-rework-more>summary::-webkit-details-marker{display:none}
@@ -498,6 +531,7 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .run-outcome.completed{color:var(--cc-green);border-color:var(--cc-green)}
 .run-outcome.failed{color:var(--cc-red);border-color:var(--cc-red)}
 .run-outcome.abandoned{color:var(--cc-amber);border-color:var(--cc-amber)}
+.run-outcome.noresult{color:var(--cc-amber);border-color:var(--cc-amber)}
 .run-task{color:var(--text);font-weight:600;overflow-wrap:anywhere}
 .run-task a{color:inherit;text-decoration:none}
 .run-task a:hover{text-decoration:underline}
@@ -1085,6 +1119,8 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-audit-share{margin-bottom:var(--sp-5);background:var(--surface-2);border:1px solid var(--line-strong);border-left:3px solid var(--cc-accent);border-radius:var(--r);padding:var(--sp-5) var(--sp-6);font-size:var(--fs-base);color:var(--text);line-height:1.5}
 .cc-audit-share strong{color:var(--text)}
 .cc-audit-share a{color:var(--cc-accent)}
+.cc-model-notice p{margin:0}
+.cc-model-notice p+p{margin-top:var(--sp-2)}
 /* Your assignments (#13454): the caller's own relay_* audit rows, read-only. */
 .cc-assign-card{margin-bottom:var(--sp-7)}
 .cc-assign-card[hidden]{display:none}
@@ -1449,6 +1485,7 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-tg.lv-closed .cc-tg-dot{background:var(--cc-green)}
 /* Rework queue (#23601): same group/row shapes as the lifecycle card; a facts
    line under the title, and the same reason pill on the right. */
+.cc-tg.lv-rw-operator .cc-tg-dot{background:var(--cc-red)}
 .cc-tg.lv-rw-waiting .cc-tg-dot{background:var(--cc-amber)}
 .cc-tg.lv-rw-reworking .cc-tg-dot{background:var(--cc-accent-fg)}
 .cc-tg.lv-rw-hive .cc-tg-dot{background:var(--cc-accent)}
@@ -1456,6 +1493,7 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-rw-meta b{color:var(--text);font-weight:600}
 .cc-rw-none{color:var(--text-faint);font-style:italic}
 .cc-rw-due{color:var(--cc-red);font-weight:600}
+.cc-rw-blocked{color:var(--cc-amber);font-weight:600}
 .cc-rw-act{align-self:center;flex-shrink:0}
 .cc-tg-count{margin-left:auto;color:var(--text-faint);font-weight:600;font-variant-numeric:tabular-nums}
 .cc-tg-item{display:flex;align-items:flex-start;gap:10px;padding:10px 20px;border-top:1px solid var(--line-subtle)}
@@ -1655,6 +1693,7 @@ select.admin-act{min-width:0;max-width:100%%}
 <div class="stat"><div class="stat-num" style="color:var(--cc-accent)">%d</div><div class="stat-label">Total</div></div>
 %s
 </div>
+{{ACCEPTED_MODELS_ONBOARDING}}
 <div class="steps">
 <h3>How it works</h3>
 <!-- #2548 Branded client entry points: a find-by-SIGHT tile grid. Rendered by
@@ -1750,7 +1789,7 @@ select.admin-act{min-width:0;max-width:100%%}
      regardless of the selected mode, so the constraint is visible before a
      contributor picks Local and hits the refusal. -->
 <div id="agy-confinement-note" style="display:none;margin-bottom:var(--sp-5);background:var(--surface-2);border:1px solid var(--line-strong);border-left:3px solid #d29922;border-radius:var(--r);padding:var(--sp-5) 14px;font-size:.85rem;color:var(--text);line-height:1.5">
-<strong style="color:var(--text)">Antigravity (agy) has no OS-level sandbox of its own.</strong> <strong>Container</strong> mode (the default) is the only mode with any host boundary &mdash; it runs agy inside the contributor container, which now ships the <code>agy</code> binary. agy signs in through an interactive Google OAuth flow with no API-key mode: run <code>agy</code> once inside the container (or on the host first &mdash; <code>just contribute-hive agy</code> stages a signed-in <code>~/.gemini</code> into the container, though whether a staged credential re-authenticates an unattended agy has not been confirmed end-to-end). <strong>Local</strong> mode refuses to launch agy at all unless you explicitly set <code>HIVE_AGY_DANGEROUSLY_RUN_UNCONFINED=1</code>, which drops the container boundary and leaves agy running directly against your host filesystem &mdash; not recommended.
+<strong style="color:var(--text)">Antigravity (agy) has no OS-level sandbox of its own.</strong> <strong>Container</strong> mode (the default) is the only mode with any host boundary &mdash; it runs agy inside the contributor container, which now ships the <code>agy</code> binary. agy signs in through an interactive Google OAuth flow with no API-key mode: run <code>agy</code> once inside the container. The host&rsquo;s agy sign-in is never read or staged; a host login backed by the OS keyring (no credential file; agy logs &ldquo;authenticated via keyring&rdquo;) could not carry into the container anyway, and the host keyring is deliberately never mounted (#23921). Set <code>HIVE_AGY_PERSIST_AUTH=1</code> to save the in-container sign-in to a container-only store and reuse it across bounded runs; without it, an in-container sign-in lasts only for that container run. <strong>Local</strong> mode refuses to launch agy at all unless you explicitly set <code>HIVE_AGY_DANGEROUSLY_RUN_UNCONFINED=1</code>, which drops the container boundary and leaves agy running directly against your host filesystem &mdash; not recommended.
 </div>
 <div id="omp-confinement-note" style="display:none;margin-bottom:var(--sp-5);background:var(--surface-2);border:1px solid var(--line-strong);border-left:3px solid #d29922;border-radius:var(--r);padding:var(--sp-5) 14px;font-size:.85rem;color:var(--text);line-height:1.5">
 <strong style="color:var(--text)">Oh My Pi (omp) has no verified local sandbox.</strong> <strong>Container</strong> mode (the default) is the supported boundary and runs the pinned <code>omp</code> binary from the contributor image. <strong>Host</strong> mode launches the CLI directly on your machine and refuses to run unless you intentionally opt out with <code>HIVE_OMP_DANGEROUSLY_RUN_UNCONFINED=1</code>; use it only if you understand that trade-off.
@@ -1840,15 +1879,15 @@ var K8S_HEADLESS_BACKENDS={claude:1,litellm:1,copilot:1,codex:1,watsonx:1,goose:
 // agy USED TO be in this list too, on the claim that the contributor image
 // did not ship the binary and that its Google sign-in could not be inherited
 // by a container. #5048 found the first half simply wrong (the binary was
-// never added; src/Dockerfile.contributor now installs it) and the second
-// half an overclaim: agy does persist OAuth state under ~/.gemini, including
-// a refresh_token, and the earlier "verified on 1.1.13" conclusion was
-// observing an incomplete staging mount (see the Justfile's agy staging
-// case), not an absence of any inheritable credential. agy is therefore no
-// longer forced to Host — see #agy-confinement-note for the constraint that
-// actually still applies to it: agy has no OS sandbox of its own, so
-// Container is its only mode with any host boundary at all, a narrower and
-// more accurate statement than "must run on the host."
+// never added; src/Dockerfile.contributor now installs it). agy is therefore
+// no longer forced to Host. #23818 then settled the credential half: the
+// host's agy state is never staged into a container, and with
+// HIVE_AGY_PERSIST_AUTH=1 a sign-in minted inside the container is saved to a
+// container-only store and reused across bounded runs (see the Justfile's agy
+// staging case). See #agy-confinement-note for the constraint that actually
+// still applies to it: agy has no OS sandbox of its own, so Container is its
+// only mode with any host boundary at all, a narrower and more accurate
+// statement than "must run on the host."
 //
 // agy IS headless-capable on a host (agy -p, see HEADLESS_BACKENDS in
 // bin/contributor-relay.js); it stays out of K8S_HEADLESS_BACKENDS
@@ -2344,6 +2383,7 @@ update();  // initial paint: copy block + branded UI in sync from first load
 <span class="pipe-node">approved</span><span class="pipe-arrow">&rarr;</span>
 <span class="pipe-node">merged</span>
 </div>
+{{ACCEPTED_MODELS_OPERATIONS}}
 <div id="policy-body"><div class="ops-empty">Loading policy&hellip;</div></div>
 <!-- Owner-facing Label interests roster (#2637). The contributor editor (#cc-interests)
      and the per-clanker "prefers:" mirror only surface interests to the contributor
@@ -2478,6 +2518,21 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
 <div class="section-body collapsed" id="eval-head-to-head-body">
 <div id="eval-head-to-head-rows"><div class="ops-empty">Loading head-to-head evaluation results&hellip;</div></div>
 <p class="ops-note ops-note-inset">EVALUATION results, kept separate from production: sandboxed runs of the same issue by different configurations, compared pairwise (tests first, then similarity to the known fix) and rated with Bradley-Terry, ties as half wins, 95%% bootstrap intervals over 200 resamples. Rows with fewer than 5 compared pairs are listed but unrated. The <b>judge score</b> column is a separate, optional blinded LLM comparison and never enters the rating.</p>
+</div>
+</div>
+<!-- Contributor PR outcomes (#24054): per-contributor PR totals, 14-day
+     revert rate, and outside-the-queue share over the same PR history and
+     window as Most effective models. Collapsed by default; fetched on expand. -->
+<div class="ops-card mb-7" id="contributor-outcomes-card" data-ops-card="contributor-outcomes">
+<div class="ops-card-head"><button type="button" class="ops-grip" data-ops-grip aria-label="Move Contributor PR outcomes card" aria-pressed="false">⠿</button><span class="feed-dot"></span><button type="button" class="ops-card-collapse-toggle section-header-toggle" id="contributor-outcomes-toggle" aria-expanded="false" aria-controls="contributor-outcomes-body" data-ops-section="contributor-outcomes-card" data-ops-default-collapsed title="Expand panel"><span class="section-chevron collapsed" aria-hidden="true">▼</span><span class="ops-card-title">Contributor PR outcomes</span></button><span class="ops-card-count" id="contributor-outcomes-count"></span></div>
+<div class="section-body collapsed" id="contributor-outcomes-body">
+<div class="effective-controls" role="group" aria-label="Contributor outcome window">
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip active" data-contrib-out-window="7d">7d</button>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-contrib-out-window="30d">30d</button>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-contrib-out-window="all">All</button>
+</div>
+<div id="contributor-outcomes-rows"><div class="ops-empty">Loading contributor PR outcomes&hellip;</div></div>
+<p class="ops-note ops-note-inset">Counts every PR in the attributed history per contributor, including PRs registered contributors opened <b>outside the queue</b> (no claim, no run, no model attribution). <b>Reverted 14d</b> uses the same 14-day window and revert detection as Most effective models: merged PRs younger than 14 days stay out of the denominator. <span id="contributor-outcomes-coverage"></span></p>
 </div>
 </div>
 <!-- Fleet work (#6945): this panel was titled "My work" while rendering the work
@@ -2623,10 +2678,10 @@ It clears automatically when the period elapses. An operator can shorten or disa
 </div>
 <!-- Rework queue (#23601): every open PR sent back for a fix (stage 071
      needs-author / 072 returned-to-contributor) or being fixed by the hive
-     (070 fixing / 074 adopted-by-hive), grouped Waiting on author / Reworking /
-     Hive fixing, with who owes the fix, who is running it now, why it came
-     back, the wait, nudges and the hive's take-over time. Fed by
-     /api/contribute/rework, a projection of the stage tracker plus the fleet
+     (070 fixing / 074 adopted-by-hive), grouped Waiting on operator / Waiting on
+     author / Reworking / Hive fixing, with who owes the fix, who is running it
+     now, why it came back, the wait, nudges and the hive's take-over time. Fed
+     by /api/contribute/rework, a projection of the stage tracker plus the fleet
      snapshot. Its All/Mine chips are the same scope as Fleet work's: the
      .ops-scope handler keeps every chip set on the chosen scope. Read-only
      except the owner/read-write Adopt now the tracker already offers. -->
@@ -2637,7 +2692,7 @@ It clears automatically when the period elapses. An operator can shorten or disa
 <button class="ops-scope" data-scope="mine" title="Only your own PRs that need fixing">Mine</button>
 </div>
 <div class="cc-triage-groups" id="cc-rework-groups"><div class="ops-empty">Loading rework queue&hellip;</div></div>
-<p class="ops-note ops-note-inset">Open pull requests sent back for a fix (CI failed, conflicts, a rebase, requested changes) or being fixed by the hive. Waiting on author lists PRs nobody has picked up yet; Reworking, PRs with a new commit since the return or a fix session running; Hive fixing, hive PRs and PRs the hive adopted. Read from the stage tracker and the fleet; read-only.</p>
+<p class="ops-note ops-note-inset">Open pull requests sent back for a fix (CI failed, conflicts, a rebase, requested changes) or being fixed by the hive. Waiting on operator lists PRs where automatic adoption is blocked and the tracker is waiting on an operator decision (for example the author is a person, a maintainer-policy ask, or the hive cannot push to a fork); Waiting on author lists PRs nobody has picked up yet; Reworking, PRs with a new commit since the return or a fix session running; Hive fixing, hive PRs and PRs the hive adopted. Read from the stage tracker and the fleet; read-only.</p>
 </div>
 <!-- Opportunistic Work (#2592): a small, CALM discovery panel of admissible
      issues NOT already at the top of the queue, ranked by a light recency heat
@@ -3055,6 +3110,7 @@ function activateTab(t,push){
     // viewer who never expands it does not pay for the request on every load.
     try{loadEffectiveModelsIfOpen();}catch(e){console.error('loadEffectiveModels failed',e);}
     try{loadEvalHeadToHeadIfOpen();}catch(e){console.error('loadEvalHeadToHead failed',e);}
+    try{loadContributorOutcomesIfOpen();}catch(e){console.error('loadContributorOutcomes failed',e);}
   }
   // Leaderboard hydrates client-side on first open — read-only, no role gate.
   // The standings and the standing strip are independent: a throw in one must
@@ -3323,6 +3379,10 @@ function effectiveDifficultyCell(x){
   var m=x.difficulty_mix;if(!m)return '—';
   return Number(m.easy||0)+' / '+Number(m.medium||0)+' / '+Number(m.hard||0)+'<div class="effective-sub">'+Number(m.unknown||0)+' unknown</div>';
 }
+function effectiveIssueQualityCell(x){
+  var m=x.issue_quality_mix;if(!m)return '—';
+  return Number(m.specified||0)+' / '+Number(m.partial||0)+' / '+Number(m.bare||0)+'<div class="effective-sub">'+Number(m.unknown||0)+' unknown</div>';
+}
 function effectiveScoreCell(x){
   var adj=effectiveModelsSort==='adjusted';
   var v=Number((adj?x.adjusted_score:x.score)||0).toFixed(3);
@@ -3580,6 +3640,7 @@ function renderEffectiveModels(data){
     {key:'score',type:'number',value:function(x){return effectiveModelsSort==='adjusted'?x.adjusted_score:x.score;}},
     {key:'evidence',type:'number',value:function(x){return x.distinct_contributors;}},
     {key:'difficulty',type:'number',value:function(x){var m=x.difficulty_mix||{};return Number(m.hard||0);}},
+    {key:'issue_quality',type:'number',value:function(x){var m=x.issue_quality_mix||{};return Number(m.specified||0);}},
     {key:'merged_prs',type:'number',value:function(x){return x.merged_prs;}},
     {key:'first_pass_merge_rate',type:'percent',value:function(x){return x.first_pass_merge_rate;}},
     {key:'avg_review_rounds',type:'number',value:function(x){return x.avg_review_rounds;}},
@@ -3593,7 +3654,9 @@ function renderEffectiveModels(data){
     {key:'nothing_to_ship_rate',type:'percent',value:function(x){return x.nothing_to_ship_rate;}},
     {key:'first_push_ci_pass_rate',type:'percent',value:function(x){return effectiveSampledValue(x.first_push_ci_pass_rate,x.first_push_ci_samples);}},
     {key:'maintainer_edit_rate',type:'percent',value:function(x){return effectiveSampledValue(x.maintainer_edit_rate,x.maintainer_edit_samples);}},
+    {key:'hive_fixer_share',type:'percent',value:function(x){return effectiveSampledValue(x.hive_fixer_share,x.hive_fixer_samples);}},
     {key:'revert_rate_14d',type:'percent',value:function(x){return effectiveSampledValue(x.revert_rate_14d,x.revert_eligible_14d);}},
+    {key:'outside_queue_share',type:'percent',value:function(x){return effectiveSampledValue(x.outside_queue_share,x.prs);}},
     {key:'closed_unmerged_rate',type:'percent',value:function(x){return effectiveSampledValue(x.closed_unmerged_rate,Number(x.merged_prs||0)+Number(x.closed_unmerged||0));}},
     {key:'median_claim_to_pr_minutes',type:'number',value:function(x){return effectiveSampledValue(x.median_claim_to_pr_minutes,x.claim_to_pr_samples);}},
     {key:'median_pr_to_merge_minutes',type:'number',value:function(x){return effectiveSampledValue(x.median_pr_to_merge_minutes,x.pr_to_merge_samples);}},
@@ -3613,6 +3676,7 @@ function renderEffectiveModels(data){
       '<th aria-sort="'+sortable.ariaSort('score')+'">'+sortable.header('score',effectiveModelsSort==='adjusted'?'Adjusted score':'Score')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('evidence')+'">'+sortable.header('evidence','Evidence')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('difficulty')+'">'+sortable.header('difficulty','Easy / med / hard')+'</th>'+
+      '<th aria-sort="'+sortable.ariaSort('issue_quality')+'">'+sortable.header('issue_quality','Spec / part / bare')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('merged_prs')+'">'+sortable.header('merged_prs','Merged PRs')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('first_pass_merge_rate')+'">'+sortable.header('first_pass_merge_rate','First-pass')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('avg_review_rounds')+'">'+sortable.header('avg_review_rounds','Review rounds')+'</th>'+
@@ -3626,7 +3690,9 @@ function renderEffectiveModels(data){
       '<th aria-sort="'+sortable.ariaSort('nothing_to_ship_rate')+'">'+sortable.header('nothing_to_ship_rate','Nothing to ship')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('first_push_ci_pass_rate')+'">'+sortable.header('first_push_ci_pass_rate','CI 1st push')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('maintainer_edit_rate')+'">'+sortable.header('maintainer_edit_rate','Maintainer edit')+'</th>'+
+      '<th aria-sort="'+sortable.ariaSort('hive_fixer_share')+'">'+sortable.header('hive_fixer_share','Hive fixer')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('revert_rate_14d')+'">'+sortable.header('revert_rate_14d','Reverted 14d')+'</th>'+
+      '<th aria-sort="'+sortable.ariaSort('outside_queue_share')+'">'+sortable.header('outside_queue_share','Outside queue')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('closed_unmerged_rate')+'">'+sortable.header('closed_unmerged_rate','Closed unmerged')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('median_claim_to_pr_minutes')+'">'+sortable.header('median_claim_to_pr_minutes','Claim→PR')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('median_pr_to_merge_minutes')+'">'+sortable.header('median_pr_to_merge_minutes','PR→merge')+'</th>'+
@@ -3641,7 +3707,8 @@ function renderEffectiveModels(data){
         }).join('<br>');
         var splitLabel=x.configuration?(' · '+esc(x.configuration)):(x.effort?(' · effort '+esc(x.effort)):'');
         var seenSpellings=(x.model_spellings&&x.model_spellings.length>1)?(' · seen as '+esc(x.model_spellings.join(', '))):'';
-        var heading=x.heading||((x.model||'unknown')+(x.config_id||x.effort?' ('+(x.effort_label||x.effort||'unknown')+')':''));
+        var modelLabel=x.model==='router-alias-unresolved'?'router alias (model not resolved)':(x.model||'unknown');
+        var heading=x.heading||(modelLabel+(x.config_id||x.effort?' ('+(x.effort_label||x.effort||'unknown')+')':''));
         var versionLabel=(x.model_versions&&x.model_versions.length)?(' · v '+esc(x.model_versions.join(', '))):'';
         var tierRow='';
         if(showTiers&&x.tier&&x.tier!==lastTier){lastTier=x.tier;tierRow='<tr class="effective-tier-row"><td colspan="13">Tier '+Number(x.tier)+' · differences within a tier are not significant</td></tr>';}
@@ -3649,6 +3716,7 @@ function renderEffectiveModels(data){
           '<td>'+effectiveScoreCell(x)+'</td>'+
           '<td>'+effectiveBreadthCell(x)+'</td>'+
           '<td>'+effectiveDifficultyCell(x)+'</td>'+
+          '<td>'+effectiveIssueQualityCell(x)+'</td>'+
           '<td>'+Number(x.merged_prs||0)+'<div class="effective-sub">'+Number(x.prs||0)+' PRs</div></td>'+
           '<td>'+effectiveRateCI(x,'first_pass_merge_rate',effectivePct(x.first_pass_merge_rate))+'</td>'+
           '<td>'+effectiveFixed(x.avg_review_rounds)+'</td>'+
@@ -3662,7 +3730,9 @@ function renderEffectiveModels(data){
           '<td>'+effectiveRateCI(x,'nothing_to_ship_rate',effectiveRunPct(x,x.nothing_to_ship_rate))+'</td>'+
           '<td>'+effectiveSampledPct(x.first_push_ci_pass_rate,x.first_push_ci_samples)+'<div class="effective-sub">'+Number(x.first_push_ci_samples||0)+' measured</div></td>'+
           '<td>'+effectiveSampledPct(x.maintainer_edit_rate,x.maintainer_edit_samples)+'<div class="effective-sub">'+Number(x.maintainer_edit_samples||0)+' measured</div></td>'+
+          '<td>'+effectiveSampledPct(x.hive_fixer_share,x.hive_fixer_samples)+'<div class="effective-sub">'+Number(x.hive_fixer_samples||0)+' measured</div></td>'+
           '<td>'+effectiveSampledPct(x.revert_rate_14d,x.revert_eligible_14d)+'<div class="effective-sub">'+Number(x.reverted_14d||0)+' of '+Number(x.revert_eligible_14d||0)+' old enough</div></td>'+
+          '<td>'+effectiveSampledPct(x.outside_queue_share,x.prs)+'<div class="effective-sub">'+Number(x.outside_queue_prs||0)+' of '+Number(x.prs||0)+' PRs</div></td>'+
           '<td title="'+esc(effectiveCloseReasons(x))+'">'+effectiveSampledPct(x.closed_unmerged_rate,Number(x.merged_prs||0)+Number(x.closed_unmerged||0))+'<div class="effective-sub">'+Number(x.closed_unmerged||0)+' closed</div></td>'+
           '<td>'+effectiveSampledMinutes(x.median_claim_to_pr_minutes,x.claim_to_pr_samples)+'<div class="effective-sub">'+Number(x.claim_to_pr_samples||0)+' runs</div></td>'+
           '<td>'+effectiveSampledMinutes(x.median_pr_to_merge_minutes,x.pr_to_merge_samples)+'<div class="effective-sub">'+Number(x.pr_to_merge_samples||0)+' PRs</div></td>'+
@@ -3832,6 +3902,55 @@ function renderEvalHeadToHead(data){
         '</tr>';
     }).join('')+'</tbody></table>';
 }
+// Contributor PR outcomes (#24054): per-contributor PR totals, 14-day revert
+// rate and outside-the-queue share over the same PR history and window as Most
+// effective models.
+var contributorOutcomesRequested=false,contributorOutcomesWindow='7d',contributorOutcomesSeq=0;
+function loadContributorOutcomesIfOpen(){
+  if(contributorOutcomesRequested||ccOpsSectionRead('contributor-outcomes-card'))return;
+  loadContributorOutcomes();
+}
+function loadContributorOutcomes(){
+  contributorOutcomesRequested=true;
+  var mount=document.getElementById('contributor-outcomes-rows');if(!mount)return;
+  var seq=++contributorOutcomesSeq;
+  mount.innerHTML='<div class="ops-empty">Loading contributor PR outcomes&hellip;</div>';
+  fetch('/api/contribute/contributor-outcomes?window='+encodeURIComponent(contributorOutcomesWindow)).then(function(r){return r.json();}).then(function(d){
+    if(seq!==contributorOutcomesSeq)return;
+    renderContributorOutcomes(d||{});
+  }).catch(function(){
+    if(seq!==contributorOutcomesSeq)return;
+    mount.innerHTML='<div class="ops-empty">Could not load contributor PR outcomes.</div>';
+  });
+}
+function renderContributorOutcomes(data){
+  var mount=document.getElementById('contributor-outcomes-rows');if(!mount)return;
+  var rows=data.contributors||[];
+  var count=document.getElementById('contributor-outcomes-count');
+  if(count)count.textContent=rows.length+' contributor'+(rows.length===1?'':'s')+(Number(data.outside_queue_prs||0)>0?' · '+effectivePct(data.outside_queue_share)+' outside the queue':'');
+  var cov=document.getElementById('contributor-outcomes-coverage');
+  if(cov)cov.textContent=effectiveCoverageText(data.coverage);
+  if(!rows.length){mount.innerHTML='<div class="ops-empty">No contributor PRs in this window.</div>';return;}
+  mount.innerHTML='<table class="effective-table"><thead><tr><th>Contributor</th><th>Setup</th><th>PRs</th><th>Merged</th><th>Closed unmerged</th><th>Outside queue</th><th>Reverted 14d</th></tr></thead><tbody>'+
+    rows.map(function(x){
+      var setups=(x.setups&&x.setups.length)?x.setups.join(', '):'in queue';
+      return '<tr><td><div class="effective-model"><b>'+esc(x.contributor||'unknown')+'</b></div></td>'+
+        '<td>'+esc(setups)+'</td>'+
+        '<td>'+Number(x.prs||0)+'</td>'+
+        '<td>'+Number(x.merged||0)+'</td>'+
+        '<td>'+Number(x.closed_unmerged||0)+'</td>'+
+        '<td>'+effectiveSampledPct(x.outside_queue_share,x.prs)+'<div class="effective-sub">'+Number(x.outside_queue_prs||0)+' of '+Number(x.prs||0)+' PRs</div></td>'+
+        '<td>'+effectiveSampledPct(x.revert_rate_14d,x.revert_eligible_14d)+'<div class="effective-sub">'+Number(x.reverted_14d||0)+' of '+Number(x.revert_eligible_14d||0)+' old enough</div></td>'+
+        '</tr>';
+    }).join('')+'</tbody></table>';
+}
+document.querySelectorAll('[data-contrib-out-window]').forEach(function(btn){
+  btn.addEventListener('click',function(){
+    contributorOutcomesWindow=btn.getAttribute('data-contrib-out-window')||'7d';
+    document.querySelectorAll('[data-contrib-out-window]').forEach(function(b){b.classList.toggle('active',b===btn);});
+    loadContributorOutcomes();
+  });
+});
 // tierBadge renders a small tier medallion / rank badge from a REAL trust tier.
 // The five known tiers each get a muted metal-ish accent class; an unknown/blank
 // tier is treated as newcomer (neutral). extraCls lets callers request the compact
@@ -4420,7 +4539,7 @@ function meCollaborators(p){
     var how=ME_COLLAB_HOW[c.how]||'worked together';
     var occ=(c.occasions>1)?(' · '+c.occasions+' occasions'):'';
     out+='<a class="dz-collab" href="/contribute/dossier/'+encodeURIComponent(c.username)+'">'
-      +'<img class="dz-collab__av" src="https://github.com/'+encodeURIComponent(c.username)+'.png" alt="" '
+      +'<img class="dz-collab__av" src="https://avatars.githubusercontent.com/'+encodeURIComponent(c.username)+'" alt="" '
         +'data-hide-on-error="1">'
       +'<span class="dz-collab__body"><span class="dz-collab__name">'+esc(c.username)+'</span>'
       +'<span class="dz-collab__how">'+esc(how)+esc(occ)+'</span></span></a>';
@@ -4574,7 +4693,7 @@ function meLoadFieldLog(username){
 
 function renderMeCard(mount,p){
   var tier=p.trust_tier||'newcomer';
-  var avatar=p.avatar_url||('https://github.com/'+encodeURIComponent(p.github_username)+'.png');
+  var avatar=p.avatar_url||('https://avatars.githubusercontent.com/'+encodeURIComponent(p.github_username));
   var themeID=meThemeID();
   var rankMeta=ME_RANK_META[tier]||ME_RANK_META.newcomer;
   var em=meEmblemProps(p.emblem_seed||p.github_username||'');
@@ -5809,6 +5928,9 @@ onEl('clanker-list','click',function(e){
   }
   if(role==='message'){ccToggleMessageForm(b.getAttribute('data-cid'),b.getAttribute('data-user')||'this contributor',b);return;}
   if(role!=='revoke'&&role!=='remove'&&role!=='requeue')return;
+  // #24203: these live in the card's "⋯" menu; close it once one is chosen.
+  var menu=b.closest?b.closest('details.clanker-menu'):null;
+  if(menu)menu.open=false;
   var cid=b.getAttribute('data-cid'),user=b.getAttribute('data-user')||'this contributor';
   if(role==='requeue'){
     // Reassign (kubestellar/hive#2568 + follow-up): take the clanker off its in-flight
@@ -5940,6 +6062,7 @@ function capabilityLine(caps){
   if(caps.pi_configuration)parts.push('config:'+esc(caps.pi_configuration));
   if(caps.pi_authentication)parts.push('auth:'+esc(caps.pi_authentication));
   if(caps.pi_invocation)parts.push('invoke:'+esc(caps.pi_invocation));
+  if(caps.can_update_workflows===false)parts.push('workflow scope: missing');
   if(!parts.length)return '';
   return '<div class="clanker-sub clanker-declares" title="Self-declared by the client. Advisory only — the hub records and shows it but never routes, gates, or trusts work on it.">declares: '+parts.join(' &middot; ')+'</div>';
 }
@@ -6111,7 +6234,7 @@ function renderClankers(list){
     // first because the pane block below reads it; a later var left it undefined
     // there, so an open pane closed on every 4-second poll.
     var key=(c.github_username||c.contributor_id||'').toLowerCase();
-    var av=c.github_username?'<img class="clanker-av" src="https://github.com/'+esc(c.github_username)+'.png" alt="">':'<span class="clanker-av"></span>';
+    var av=c.github_username?'<img class="clanker-av" src="https://avatars.githubusercontent.com/'+esc(c.github_username)+'" alt="">':'<span class="clanker-av"></span>';
     // Trust tier is now surfaced as a compact medallion beside the identity (below),
     // so drop it from the middot sub-line to avoid duplicating the same string.
     // #21934: with prewalk, the running model (and its phase) and the whole
@@ -6120,7 +6243,13 @@ function renderClankers(list){
     var pwLabel=ccPrewalkLabel(c);
     // #22390: the model line carries the effort WITH its provenance
     // ("high · observed", or default-legacy for a pre-provenance relay).
-    var modelBit=pwLabel?'':(c.model?(ccModelWithSource(c)+(ccEffortWithSource(c)?(' (<span title="'+'observed, explicit_override and inferred_default here describe where the reasoning effort came from, not the identity of the model'+'">'+ccEffortWithSource(c)+'</span>)'):'')):'');
+    // #24203: the card shows the effort value; its provenance label
+    // (observed, default-legacy, ...) moves into the tooltip.
+    var modelBit='';
+    if(!pwLabel&&c.model){
+      var efSrc=ccEffortWithSource(c),efVal=String(c.reasoning_effort||'').trim();
+      modelBit=ccModelWithSource(c)+(efSrc?(' (<span title="'+'reasoning effort: '+efSrc+'. observed, explicit_override and inferred_default describe where the reasoning effort came from, not the identity of the model'+'">'+(efVal?esc(efVal):efSrc)+'</span>)'):'');
+    }
     var sub=[c.cli_backend?esc(c.cli_backend):'',modelBit].filter(Boolean).concat(pwLabel?[ccPrewalkActiveLabel(c),pwLabel].filter(Boolean):[]).concat(ccAdvisorLabel(c)?[ccAdvisorLabel(c)]:[]).concat(c.role?[esc(c.role)]:[]).join(' &middot; ');
     // Small tier badge from this clanker's REAL trust_tier (defaults to newcomer).
     var tierPill=tierBadge(c.trust_tier,'tier-inline');
@@ -6128,9 +6257,14 @@ function renderClankers(list){
     // #12502: capacity, every in-flight item tagged NEW/REWORK, and the
     // contributor's returned PRs that have not been dispatched to them. The
     // in-flight list supersedes the single "on repo#N" line; the idle line
-    // reads "idle · N PRs awaiting rework" when rework is waiting, else
-    // "idle: <reason>" as before (#2546).
-    var task=clankerCapacityLine(c)+clankerInFlightLines(c)+clankerIdleLine(c)+clankerPendingReworkLine(c);
+    // is suppressed while rework is waiting (the pending-rework line right
+    // after it carries the count); otherwise it reads "idle: ..." as before.
+    // #24203: these make up the card's "Now" block, in the body font; the
+    // capacity moves onto the one setup line below.
+    var task=clankerInFlightLines(c)+clankerIdleLine(c)+clankerPendingReworkLine(c);
+    var nowBlock=task?('<div class="clanker-now">'+task+'</div>'):'';
+    var capBit=clankerCapacityLine(c);
+    var setup=[sub,capBit].filter(Boolean).join(' &middot; ');
     // #2547 (DECLARE half): the client-declared runtime posture, surfaced READ-ONLY
     // exactly like cli_backend/model/role above. It is a self-report and is NEVER
     // used to route or gate work — see capabilityLine() for the "self-declared" note
@@ -6150,11 +6284,18 @@ function renderClankers(list){
     // this snapshot since #2547 and was never drawn. Plus a link that fills the
     // run-history lookup below with this login, which is where the record of
     // EVERY run (not just the last failure) lives.
-    var failLine=clankerFailureLine(c.last_failure);
-    var histLink=c.github_username?('<div class="clanker-sub"><button type="button" class="clanker-link" data-role="runs" data-user="'+esc(c.github_username)+'">run history &rarr;</button></div>'):'';
+    var failLine=clankerFailureLine(c.last_failure,key);
+    var histLink=c.github_username?('<button type="button" class="clanker-link" data-role="runs" data-ux-tier="beginner" data-user="'+esc(c.github_username)+'">run history &rarr;</button>'):'';
     // #22612: console history stays reachable after a handoff, revocation or
     // reconnect; the read itself is read-write/owner gated server-side.
     var consLink=(adminEnabled&&c.github_username)?('<div class="clanker-sub">'+ccConsoleLinks(c.github_username,'')+'</div>'):'';
+    // #24203: support details that are rarely needed sit in a collapsed
+    // "Relay details" disclosure, whose open state survives the fleet poll
+    // through ccOpenPanes like the agent pane. Run history stays visible.
+    var relayBody=capsLine+knowLine+interestsLine+consLink;
+    var relayKey=key+':relay';
+    var relayBlock=relayBody?('<details class="clanker-relay" data-pane="'+esc(relayKey)+'"'+(ccOpenPanes[relayKey]?' open':'')+'><summary data-ux-tier="advanced">Relay details</summary><div class="clanker-relay-body">'+relayBody+'</div></details>'):'';
+    var moreRow=(relayBlock||histLink)?('<div class="clanker-more">'+relayBlock+histLink+'</div>'):'';
     // The agent's terminal, as the relay last reported it, while a task is in
     // flight. Server-gated: the field is absent for a viewer the hub does not
     // admit, and then nothing renders — no "sign in" nag on every row.
@@ -6181,13 +6322,22 @@ function renderClankers(list){
         ?('<span class="info-affordance"><button type="button" class="hv-btn btn-secondary btn-sm admin-act" title="'+reassignInfo+'" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="requeue">Reassign</button>'+
           '<button type="button" class="hv-btn btn-icon btn-sm info-btn" tabindex="-1" aria-label="What does Reassign do?" title="'+reassignInfo+'">&#9432;</button></span>')
         :'';
+      // #24203: Message plus compact Tier / Acting as dropdowns; the rarer
+      // Reassign, Revoke and Remove sit behind a "⋯" menu (same buttons, same
+      // confirm dialogs), whose open state survives the poll.
+      var menuKey=key+':menu';
+      var menu='<details class="clanker-menu" data-pane="'+esc(menuKey)+'"'+(ccOpenPanes[menuKey]?' open':'')+'>'+
+        '<summary class="hv-btn btn-secondary btn-sm admin-act" data-ux-tier="advanced" aria-label="More actions for '+esc(user)+'" title="More actions">&#8943;</summary>'+
+        '<div class="clanker-menu-items">'+requeueBtn+
+        '<button type="button" class="hv-btn btn-danger btn-sm admin-act danger" data-ux-tier="advanced" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="revoke">Revoke</button>'+
+        '<button type="button" class="hv-btn btn-danger btn-sm admin-act danger" data-ux-tier="advanced" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="remove">Remove</button>'+
+        '</div></details>';
       actions='<div class="admin-actions" data-role-grants-cid="'+cid+'">'+
-        '<select class="hv-btn btn-secondary btn-sm admin-act" title="Set trust tier (maintainer voucher)" data-cid="'+cid+'" data-role="tier">'+opts+'</select>'+
-        '<label class="clanker-act-as">Acting as '+clankerActingAsControl(c,cid)+'</label>'+
-        requeueBtn+
         ccOperatorMessageStatus(c)+
-        '<button type="button" class="hv-btn btn-secondary btn-sm admin-act" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="message">Message</button>'+        '<button type="button" class="hv-btn btn-danger btn-sm admin-act danger" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="revoke">Revoke</button>'+
-        '<button type="button" class="hv-btn btn-danger btn-sm admin-act danger" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="remove">Remove</button>'+
+        '<button type="button" class="hv-btn btn-secondary btn-sm admin-act" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="message">Message</button>'+
+        '<label class="clanker-act-as">Tier <select class="hv-btn btn-secondary btn-sm admin-act" title="Set trust tier (maintainer voucher)" data-ux-tier="advanced" data-cid="'+cid+'" data-role="tier">'+opts+'</select></label>'+
+        '<label class="clanker-act-as">Acting as '+clankerActingAsControl(c,cid)+'</label>'+
+        menu+
         clankerAgentRoleGrantControl(c,cid)+
         '</div>';
     }
@@ -6207,7 +6357,7 @@ function renderClankers(list){
     var rowTitle=c.role_mismatch?(' title="'+esc(c.role_mismatch)+'"'):'';
     return '<div class="'+rowCls+'" data-clanker="'+esc(key)+'"'+rowTitle+'><span class="clanker-dot'+(c.stale?' stale':'')+'"></span>'+av+
       '<div class="clanker-main"><div class="clanker-user">'+esc(user)+statusPill+tierPill+trustedBadge+'</div>'+
-      '<div class="clanker-sub">'+(sub||'&mdash;')+'</div>'+task+knowLine+failLine+capsLine+protoLine+interestsLine+paneBlock+histLink+consLink+'</div>'+
+      nowBlock+'<div class="clanker-sub clanker-setup">'+(setup||'&mdash;')+'</div>'+failLine+protoLine+paneBlock+moreRow+'</div>'+
       (actions||('<span class="feed-time">'+esc(rel(c.connected_at))+'</span>'))+'</div>';
   }).join('');
   ccPaneScrollsRestore(el,paneScrolls);
@@ -6218,7 +6368,7 @@ function clankerCapacityLine(c){
   var n=c.parallel_capacity|0;
   var txt=n>0?('max parallel '+n+(c.fix_mode?(' &middot; '+esc(c.fix_mode)):'')):'max parallel: not advertised';
   var tip=n>0?('The contributor\'s relay advertised parallel_sessions: up to '+n+' sessions (primary + '+(n-1)+' fix sub-session'+(n===2?'':'s')+'), clamped by contribute.max_parallel_fixes.'):'The relay did not advertise parallel_sessions; a returned PR preempts its primary task (max parallel 1).';
-  return '<div class="clanker-sub clanker-capacity" title="'+tip+'">'+txt+'</div>';
+  return '<span class="clanker-capacity" title="'+tip+'">'+txt+'</span>';
 }
 function clankerWorkRef(it){
   return ccIssueLinkHTML(it,(it.repo||'')+'#'+(it.number||''),'work-ref');
@@ -6227,23 +6377,36 @@ function clankerInFlightLines(c){
   var items=c.in_flight||[];
   if(!items.length){
     // Older hubs: fall back to the single current_task line.
-    return c.current_task?('<div class="clanker-sub">on '+esc(c.current_task.repo)+'#'+esc(c.current_task.number)+'</div>'):'';
+    return c.current_task?('<div class="clanker-work">on '+esc(c.current_task.repo)+'#'+esc(c.current_task.number)+'</div>'):'';
   }
+  // #24203: one block per item. The head is the badge, the link and the full
+  // title (clamped to two lines, never cut at a fixed width); the meta line
+  // under it names the stage in words, the mode and the start time, each
+  // carrying its own separator (.cc-dots) so a wrap never strands a middot.
   return items.map(function(it){
     var rework=it.kind==='rework';
     var badge='<span class="work-kind '+(rework?'rework':'new')+'" title="'+(rework?'Repair of this contributor&rsquo;s own PR (fix-pr task or PR in a repair stage)':'Fresh work: a new issue claim or other non-repair task')+'">'+(rework?'REWORK':'NEW')+'</span>';
-    var stage=it.stage?(' &middot; <span class="work-stage">'+esc(it.stage)+'</span>'):'';
-    var mode=it.mode?(' &middot; '+esc(it.mode)):'';
     var title=it.title?(' <span class="work-title" title="'+esc(it.title)+'">'+esc(it.title)+'</span>'):'';
-    var since=it.started_at?(' &middot; '+esc(rel(it.started_at))):'';
-    return '<div class="clanker-sub clanker-inflight">'+badge+' '+clankerWorkRef(it)+title+stage+mode+since+'</div>';
+    var meta=[];
+    if(it.stage){
+      var words=String(it.stage).replace(/^stage\//,'').replace(/^\d+-/,'').replace(/-/g,' ');
+      meta.push('<span class="work-stage" title="'+esc(it.stage)+'">'+esc(words)+'</span>');
+    }
+    if(it.mode)meta.push('<span>'+esc(it.mode)+'</span>');
+    if(it.started_at)meta.push('<span>started '+esc(rel(it.started_at))+'</span>');
+    return '<div class="clanker-work"><div class="work-head">'+badge+clankerWorkRef(it)+title+'</div>'+
+      (meta.length?('<div class="work-meta cc-dots">'+meta.join('')+'</div>'):'')+'</div>';
   }).join('');
 }
 function clankerIdleLine(c){
   if(c.current_task||(c.in_flight&&c.in_flight.length))return '';
   var pend=c.pending_rework|0;
-  if(pend>0)return '<div class="clanker-sub clanker-idle-rework">idle &middot; '+pend+' PR'+(pend===1?'':'s')+' awaiting rework</div>';
-  return c.idle_reason?('<div class="clanker-sub">idle: '+esc(idleReasonLabel(c.idle_reason))+'</div>'):'';
+  // Rework waiting: clankerPendingReworkLine, rendered right after this
+  // line, carries the count, why it is held and the PR links. Repeating
+  // the count here put "N PRs awaiting rework" on the card twice; the
+  // status pill already reads "idle", so this line adds nothing.
+  if(pend>0)return '';
+  return c.idle_reason?('<div class="clanker-idle">idle: '+esc(idleReasonLabel(c.idle_reason))+'</div>'):'';
 }
 // At most this many pending PRs are linked inline; the rest sit behind a
 // "show N more" disclosure (the card is a status line, not a backlog).
@@ -6262,21 +6425,32 @@ function clankerPendingReworkLine(c){
     links+=', <details class="clanker-rework-more" data-pane="'+esc(key)+'"'+open+'><summary>show '+rest.length+' more</summary>'+rest.join(', ')+'</details>';
   }
   var depth=c.fix_queue_depth|0;
-  var q=depth>0?(' &middot; fix queue '+depth):'';
   // The server's own account of why the dispatcher is holding the fix
   // (offline, no fix-pr capability, orphaned dispatch, backoff, focus
   // window, waiting for the relay's next ready); older hubs send none.
-  var why=c.pending_rework_blocked?('not dispatched: <span class="clanker-rework-why">'+esc(c.pending_rework_blocked)+'</span>'):'not yet dispatched';
-  return '<div class="clanker-sub clanker-rework-pending" title="'+esc(prs)+'">'+pend+' PR'+(pend===1?'':'s')+' awaiting rework ('+why+')'+q+(links?(': '+links):'')+'</div>';
+  // #24203: a short headline, then the reason on one muted line.
+  var why=['<span class="clanker-rework-why">'+(c.pending_rework_blocked?('Not dispatched: '+esc(c.pending_rework_blocked)):'Not yet dispatched')+'</span>'];
+  if(depth>0)why.push('<span>fix queue '+depth+'</span>');
+  return '<div class="clanker-alert clanker-rework-pending" title="'+esc(prs)+'">&#9888; '+pend+' PR'+(pend===1?'':'s')+' waiting for rework'+(links?(': '+links):'')+
+    '<div class="clanker-alert-why cc-dots">'+why.join('')+'</div></div>';
 }
 // #7317 item 3 helpers. Both return '' when there is nothing to show so a
 // healthy row is byte-for-byte what it was before.
-function clankerFailureLine(f){
+// #24203: the last failure is a one-line headline ("Last failure ·
+// environment · #24147 · 1h ago"); the full reason sits behind a disclosure
+// keyed by clanker, whose open state survives the fleet poll.
+function clankerFailureLine(f,key){
   if(!f||!f.reason)return '';
   var where=f.repo?(esc(f.repo)+(f.number?'#'+esc(f.number):'')):'';
-  var kind=(f.kind&&f.kind!=='unspecified')?('<b>'+esc(f.kind)+'</b> '):'';
-  var when=f.at?(' &middot; '+esc(rel(f.at))):'';
-  return '<div class="clanker-sub clanker-fail" title="'+esc(f.reason)+'">last failure: '+kind+esc(f.reason)+(where?(' &middot; '+where):'')+when+(f.permanent?' &middot; permanent':'')+'</div>';
+  var bits=['<span>&#9888; Last failure</span>'];
+  if(f.kind&&f.kind!=='unspecified')bits.push('<span>'+esc(f.kind)+'</span>');
+  if(f.number)bits.push('<span title="'+where+'">#'+esc(f.number)+'</span>');
+  else if(where)bits.push('<span>'+where+'</span>');
+  if(f.at)bits.push('<span>'+esc(rel(f.at))+'</span>');
+  if(f.permanent)bits.push('<span>permanent</span>');
+  var k=(key||'')+':fail';
+  return '<details class="clanker-alert clanker-fail" data-pane="'+esc(k)+'"'+(key&&ccOpenPanes[k]?' open':'')+'><summary class="cc-dots" data-ux-tier="beginner" title="'+esc(f.reason)+'">'+bits.join('')+' <span class="clanker-alert-more">details</span></summary>'+
+    '<div class="clanker-fail-why">'+esc(f.reason)+'</div></details>';
 }
 // Open/closed state of each row's pane <details>, keyed by clanker, so the
 // 4-second fleet re-render does not slam a pane shut while the operator is
@@ -6288,7 +6462,7 @@ function clankerPaneBlock(lines,key){
   return '<details class="clanker-pane" data-pane="'+esc(key)+'"'+open+'><summary>agent pane &middot; '+lines.length+' line'+(lines.length===1?'':'s')+'</summary><pre>'+esc(lines.join('\n'))+'</pre></details>';
 }
 onEl('clanker-list','toggle',function(e){
-  var d=e.target;if(!d||!d.classList||!(d.classList.contains('clanker-pane')||d.classList.contains('clanker-rework-more')))return;
+  var d=e.target;if(!d||!d.classList||!['clanker-pane','clanker-rework-more','clanker-relay','clanker-fail','clanker-menu'].some(function(c){return d.classList.contains(c);}))return;
   var k=d.getAttribute('data-pane');if(!k)return;
   if(d.open)ccOpenPanes[k]=true;else delete ccOpenPanes[k];
 },true);
@@ -6568,7 +6742,12 @@ function renderPolicy(p){
        allow_labels in allow-mode showed an empty list even when a real allow-list
        was configured (the source of the "Allow: (nothing)" + empty-queue confusion). */
     ['Label filter',esc(p.labels_mode||'deny')+': '+list(p.deny_labels)],
-    ['Model allowlist',(p.reject_unknown_models?'strict &middot; ':'')+list(p.allow_models)],
+    ['Model allowlist',(p.reject_unknown_models?'strict &middot; ':'')+(function(n){
+      /* #24110: show the owner's readable names when they are set, keeping the
+         stored patterns visible for the operator. */
+      if(n&&n.models_enforced&&!n.models_are_patterns&&n.models&&n.models.length)return list(n.models)+' <span class="ops-note">(patterns: '+list(p.allow_models)+')</span>';
+      return list(p.allow_models);
+    })(p.model_notice)],
     ['Reasoning-effort floor',p.min_reasoning_effort?(p.reject_unknown_effort?'strict &middot; ':'')+'&ge; '+esc(p.min_reasoning_effort):'none'],
     ['Skip assigned-to-others',p.skip_assigned_to_others?'yes':'no'],
     ['Repo filter overrides',repoFilterList(p.repo_filters)],
@@ -6637,12 +6816,16 @@ function ccRenderRuns(user,data){
   var html='';
   // Only say the pane is withheld when there is something it would have shown
   // — a list of clean completions has no pane to miss.
-  var diagnosable=runs.some(function(r){return r.outcome==='failed'||r.outcome==='abandoned';});
+  var diagnosable=runs.some(function(r){return r.outcome==='failed'||r.outcome==='abandoned'||r.no_result;});
   if(diagnosable&&data&&data.pane_tail_visible===false){
     html+='<div class="run-pane-note">Terminal output at the moment each run stopped is shown to this hive&rsquo;s owner and read-write viewers only.</div>';
   }
   html+=runs.map(function(r,i){
     var oc=r.outcome||'';
+    // #24003: a completion with nothing behind it (no PR, no verdict) is not
+    // shown as a green COMPLETED; the outcome on the wire stays "completed".
+    var ocLabel=oc,ocClass=oc;
+    if(r.no_result){ocLabel='no result';ocClass='noresult';}
     var taskTxt=r.repo?(esc(r.repo)+(r.number?'#'+esc(r.number):'')):esc(r.task_id||'');
     var taskURL=ccIssueURL(r);
     var taskHtml=taskURL?('<a href="'+esc(taskURL)+'" target="_blank" rel="noopener noreferrer">'+taskTxt+'</a>'):taskTxt;
@@ -6671,7 +6854,7 @@ function ccRenderRuns(user,data){
     var pr=r.pr_url?('<div class="run-reason"><a href="'+esc(r.pr_url)+'" target="_blank" rel="noopener noreferrer">'+esc(r.pr_url)+'</a></div>'):'';
     var cons=(data&&data.pane_tail_visible===true)?('<div class="run-reason">'+ccConsoleLinks(user,r.task_id)+'</div>'):'';
     var pane=(r.pane_tail&&r.pane_tail.length)?('<details class="clanker-pane"><summary>terminal when it stopped &middot; '+r.pane_tail.length+' line'+(r.pane_tail.length===1?'':'s')+'</summary><pre>'+esc(r.pane_tail.join('\n'))+'</pre></details>'):'';
-    return '<div class="run-item"><div class="run-head"><span class="run-outcome '+esc(oc)+'">'+esc(oc)+'</span><span class="run-task">'+taskHtml+'</span><span class="run-meta">'+bits.join(' &middot; ')+'</span></div>'+
+    return '<div class="run-item"><div class="run-head"><span class="run-outcome '+esc(ocClass)+'">'+esc(ocLabel)+'</span><span class="run-task">'+taskHtml+'</span><span class="run-meta">'+bits.join(' &middot; ')+'</span></div>'+
       '<div class="run-reason" title="'+esc(ccScenarioLabel(r.scenario))+'">'+kind+(reason?esc(reason):esc(ccScenarioLabel(r.scenario)))+'</div>'+pr+pane+cons+'</div>';
   }).join('');
   el.innerHTML=html;
@@ -7418,7 +7601,7 @@ function ccRenderTriage(snap){
 // tracker projected server-side, plus who is running a fix from the fleet). The
 // groups and their order mirror reworkGroupOrder/reworkGroupLabel on the server.
 // Scope is Fleet work's currentScope: Mine keeps the viewer's own PRs only.
-var CC_REWORK_GROUPS=[['waiting','Waiting on author'],['reworking','Reworking'],['hive','Hive fixing']];
+var CC_REWORK_GROUPS=[['operator','Waiting on operator'],['waiting','Waiting on author'],['reworking','Reworking'],['hive','Hive fixing']];
 var CC_REWORK_POLL_MS=30000;
 var ccReworkSnap=null;
 var ccReworkTimer=null;
@@ -7485,8 +7668,18 @@ function ccReworkRowHTML(row,now){
   var since=ccReworkWhen(row.since,now);
   if(since)facts.push('Waiting '+esc(since.replace(/ ago$/,''))+(row.nudges?(' &middot; '+row.nudges+(row.nudges===1?' nudge':' nudges')):''));
   else if(row.nudges)facts.push(row.nudges+(row.nudges===1?' nudge':' nudges'));
-  if(row.takeover_at||row.takeover_due){
-    var presence=row.presence&&row.presence!=='unknown'?' (author '+esc(row.presence)+')':'';
+  var presence=row.presence&&row.presence!=='unknown'?' (author '+esc(row.presence)+')':'';
+  if(row.adoption_blocked){
+    var whyBlocked=row.adoption_blocked_text||String(row.adoption_blocked).replace(/-/g,' ');
+    var opts=(row.decision_options||[]).filter(Boolean);
+    // Only an adoption block the tracker still asks a person about (a
+    // pending decision_question) reads "so decide". A block that is already
+    // settled elsewhere (operator admission, a human claim, a covering PR)
+    // only states why the hive will not take over.
+    var msg="Hive won't take over: "+whyBlocked+((opts.length&&row.decision_question)?', so decide: '+opts.join(' / '):'');
+    var tip=row.decision_question?' title="'+esc(row.decision_question)+'"':'';
+    facts.push('<span class="cc-rw-blocked"'+tip+'>'+esc(msg)+'</span>'+presence);
+  }else if(row.takeover_at||row.takeover_due){
     facts.push(row.takeover_due?'<span class="cc-rw-due">Hive takes over on its next pass</span>'+presence
       :'Hive takes over '+esc(ccReworkWhen(row.takeover_at,now))+presence);
   }else if(row.presence&&row.presence!=='unknown'){
@@ -7955,6 +8148,7 @@ function ccToggleOpsSection(sectionId){
   ccApplySectionCollapse(sectionId);
   if(!collapsed&&sectionId==='effective-models-card')loadEffectiveModelsIfOpen();
   if(!collapsed&&sectionId==='eval-head-to-head-card')loadEvalHeadToHeadIfOpen();
+  if(!collapsed&&sectionId==='contributor-outcomes-card')loadContributorOutcomesIfOpen();
 }
 function initOpsCollapsiblePanels(){
   if(opsCollapsiblePanelsInit)return;
@@ -8941,7 +9135,7 @@ function ccLoadVersion(){
 }
 ccLoadVersion();
 </script>
-</body></html>`, "{{HIVE_BRANCH}}", upstreamBranch()), "{{HIVE_HUB_PROXIED}}", hubProxiedJS), "{{KNOWLEDGE_STATE_PROTOCOL_VERSION}}", knowledgeStateProtocolVersionJS), "{{DASHBOARD_ASSET_LINKS}}", contributeDashboardAssetLinksHTML), "{{CONTRIBUTOR_THEME_LINK}}", themeHeadHTML), projectName, webstatic.MichromaFontFaceCSS, "", customStyleHeadHTML, projectName, len(profiles), tierBoxes.String(), hubURL, hubURLJS, projectNameJS, tierTableRows, customStyleNoticeHTML)
+</body></html>`, "{{HIVE_BRANCH}}", upstreamBranch()), "{{HIVE_HUB_PROXIED}}", hubProxiedJS), "{{KNOWLEDGE_STATE_PROTOCOL_VERSION}}", knowledgeStateProtocolVersionJS), "{{DASHBOARD_ASSET_LINKS}}", contributeDashboardAssetLinksHTML), "{{CONTRIBUTOR_THEME_LINK}}", themeHeadHTML), "{{ACCEPTED_MODELS_ONBOARDING}}", onboardingModelNoticeHTML), "{{ACCEPTED_MODELS_OPERATIONS}}", opsModelNoticeHTML), projectName, webstatic.MichromaFontFaceCSS, "", customStyleHeadHTML, projectName, len(profiles), tierBoxes.String(), hubURL, hubURLJS, projectNameJS, tierTableRows, customStyleNoticeHTML)
 	webstatic.ApplyDocumentScriptSrcElem(w, page.Bytes())
 	_, _ = w.Write(page.Bytes())
 }

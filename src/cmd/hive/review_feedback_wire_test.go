@@ -566,3 +566,45 @@ func TestReviewFeedbackSweep_BusyKickLogsBelowWarnAndDefersSamePassAgent(t *test
 		})
 	}
 }
+
+// A reply the proxy refused because it contained a credential-shaped string
+// is handed to the sweep as a placeholder, and a draft refused for another
+// reason is scrubbed before it is stored: the on-disk feedback store and the
+// needs-human note must never carry a credential the proxy itself blocked
+// (GHSA-5jfc-9x64-jv63).
+func TestNewReviewThreadGuard_RefusedReplyDraftRedacted(t *testing.T) {
+	t.Setenv(reviewfeedback.DirEnvVar, t.TempDir())
+	reviewFeedbackStoreMu.Lock()
+	prev := reviewFeedbackStore
+	reviewFeedbackStore = nil
+	reviewFeedbackStoreMu.Unlock()
+	t.Cleanup(func() {
+		reviewFeedbackStoreMu.Lock()
+		reviewFeedbackStore = prev
+		reviewFeedbackStoreMu.Unlock()
+	})
+	// Assembled at runtime so the literal never resembles a real credential
+	// to repository scanners.
+	token := "token gh" + "p_abcdefghijklmnopqrstuvwxyz"
+	g := newReviewThreadGuard(func() string { return "cncf" }, func() string { return "hive-app[bot]" }, discardLogger())
+	now := time.Now()
+	g.OnRefused(proxy.ReviewWriteRefusal{Agent: "quality", Repo: "cncf/techdocs", Number: 424, InReplyTo: "1",
+		Body: "the token is " + token, Reason: "credential shape in write body: github-token", At: now})
+	g.OnRefused(proxy.ReviewWriteRefusal{Agent: "quality", Repo: "cncf/techdocs", Number: 424, InReplyTo: "2",
+		Body: "use " + token + " to retry", Reason: "review-thread write refused: cncf/techdocs#424 was opened by agent scanner, not by quality", At: now})
+	due := openReviewFeedbackStore(discardLogger()).BlockedDraftsDue(feedbackTestKey, now, time.Hour)
+	if len(due) != 2 {
+		t.Fatalf("refused replies not kept: %+v", due)
+	}
+	for _, d := range due {
+		if strings.Contains(d.Body, "p_abcdefghijklmnopqrstuvwxyz") {
+			t.Fatalf("credential-bearing draft stored: %+v", d)
+		}
+	}
+	if due[0].Body != reviewfeedback.WithheldReplyBody {
+		t.Fatalf("credential-guard refusal must keep the placeholder, got %q", due[0].Body)
+	}
+	if !strings.Contains(due[1].Body, "use ") || !strings.Contains(due[1].Body, "retry") {
+		t.Fatalf("scrubbed draft lost its text: %q", due[1].Body)
+	}
+}

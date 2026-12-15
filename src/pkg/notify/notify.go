@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -36,6 +37,23 @@ type Notifier struct {
 	ntfyErrCount    int
 	ntfyRetryAt     time.Time
 	ntfyBackoff     time.Duration
+
+	// webhookLimits holds the per-provider (slack, discord) 429 cooldown,
+	// keyed by provider name (hivecommons/hive#24081).
+	webhookLimits map[string]*webhookLimit
+}
+
+// webhookLimit is one webhook provider's rate-limit state. A 429 starts a
+// cooldown (Retry-After, else an exponential fallback) during which sends to
+// that provider are dropped instead of hammering it, and the 429 warning is
+// logged at most once per errorDedupeWindowSeconds: Discord answers a burst of
+// alerts with a 429 per message, and a WARN per 429 surfaced as an
+// unclassified_error_repeated selfreport.
+type webhookLimit struct {
+	retryAt    time.Time
+	backoff    time.Duration
+	lastWarn   time.Time
+	suppressed int
 }
 
 func New(cfg config.NotificationsConfig, logger *slog.Logger) *Notifier {
@@ -153,6 +171,17 @@ func ntfyRetryAfter(value string, now time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// webhookRetryAfter is ntfyRetryAfter plus fractional delta-seconds, which
+// Discord may send (e.g. "1.5"); the fraction is rounded up.
+func webhookRetryAfter(value string, now time.Time) (time.Time, bool) {
+	value = strings.TrimSpace(value)
+	if seconds, err := strconv.ParseFloat(value, 64); err == nil && !strings.ContainsAny(value, "eEnN") &&
+		seconds > 0 && seconds < float64(ntfyRateLimitMaxFallback/time.Second) {
+		return now.Add(time.Duration(math.Ceil(seconds)) * time.Second), true
+	}
+	return ntfyRetryAfter(value, now)
+}
+
 func minTime(a, b time.Time) time.Time {
 	if a.Before(b) {
 		return a
@@ -233,6 +262,15 @@ func webhookRedirectStaysOnOrigin(from, to *url.URL) bool {
 }
 
 func (n *Notifier) postWebhook(provider, webhookURL string, body []byte, sendErrorMessage, statusMessage string) {
+	n.mu.Lock()
+	limit := n.webhookLimitLocked(provider)
+	if time.Now().Before(limit.retryAt) {
+		limit.suppressed++
+		n.mu.Unlock()
+		return
+	}
+	n.mu.Unlock()
+
 	client := *n.client
 	transport := client.Transport
 	if transport == nil {
@@ -251,8 +289,79 @@ func (n *Notifier) postWebhook(provider, webhookURL string, body []byte, sendErr
 		// The client closes the body if its redirect policy returns an error.
 		defer func() { _ = resp.Body.Close() }()
 	}
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+	switch {
+	case resp.StatusCode == http.StatusTooManyRequests:
+		n.webhookRateLimited(provider, webhookURL, statusMessage, resp.Header.Get("Retry-After"))
+	case resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices:
 		n.logger.Warn(statusMessage, "provider", provider, "status", resp.StatusCode, "webhook_host", webhookHost(webhookURL))
+	default:
+		n.webhookDelivered(provider)
+	}
+}
+
+// webhookLimitLocked returns provider's rate-limit state; n.mu must be held.
+func (n *Notifier) webhookLimitLocked(provider string) *webhookLimit {
+	if n.webhookLimits == nil {
+		n.webhookLimits = make(map[string]*webhookLimit)
+	}
+	limit, ok := n.webhookLimits[provider]
+	if !ok {
+		limit = &webhookLimit{}
+		n.webhookLimits[provider] = limit
+	}
+	return limit
+}
+
+// webhookRateLimited starts or extends provider's cooldown after a 429 and
+// warns at most once per dedupe window; later 429s and the sends dropped
+// during the cooldown are counted and reported in one INFO summary.
+func (n *Notifier) webhookRateLimited(provider, webhookURL, statusMessage, retryAfter string) {
+	now := time.Now()
+	retryAt, valid := webhookRetryAfter(retryAfter, now)
+
+	n.mu.Lock()
+	limit := n.webhookLimitLocked(provider)
+	if !valid {
+		if limit.backoff == 0 {
+			limit.backoff = ntfyRateLimitFallback
+		} else {
+			limit.backoff = min(limit.backoff*2, ntfyRateLimitMaxFallback)
+		}
+		retryAt = now.Add(limit.backoff)
+	}
+	// Requests already in flight may also return 429; never shorten the cooldown.
+	if retryAt.After(limit.retryAt) {
+		limit.retryAt = retryAt
+	}
+	cooldownUntil := limit.retryAt
+	if now.Sub(limit.lastWarn) <= errorDedupeWindowSeconds*time.Second {
+		limit.suppressed++
+		n.mu.Unlock()
+		return
+	}
+	suppressed := limit.suppressed
+	limit.suppressed = 0
+	limit.lastWarn = now
+	n.mu.Unlock()
+
+	if suppressed > 0 {
+		n.logger.Info("webhook rate-limit drops suppressed", "provider", provider, "suppressed_count", suppressed, "webhook_host", webhookHost(webhookURL))
+	}
+	n.logger.Warn(statusMessage, "provider", provider, "status", http.StatusTooManyRequests,
+		"webhook_host", webhookHost(webhookURL), "cooldown_until", cooldownUntil.UTC().Format(time.RFC3339))
+}
+
+// webhookDelivered resets provider's fallback backoff after a 2xx and reports
+// how many alerts the last cooldown dropped or rate-limited.
+func (n *Notifier) webhookDelivered(provider string) {
+	n.mu.Lock()
+	limit := n.webhookLimitLocked(provider)
+	limit.backoff = 0
+	suppressed := limit.suppressed
+	limit.suppressed = 0
+	n.mu.Unlock()
+	if suppressed > 0 {
+		n.logger.Info("webhook rate-limit drops suppressed", "provider", provider, "suppressed_count", suppressed)
 	}
 }
 

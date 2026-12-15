@@ -59,7 +59,7 @@ func TestClineRefusesUntranslatablePolicy(t *testing.T) {
 
 func TestClineSandboxRefusesMissingCredentialBoundary(t *testing.T) {
 	for _, command := range []string{"", "cline --yolo"} {
-		if _, err := sandboxCommand(configSnapshot{Backend: "cline", Model: "openrouter/test", LaunchCmd: command}, "prompt.txt"); err == nil || !strings.Contains(err.Error(), "provider-file") {
+		if _, err := sandboxCommand(configSnapshot{Backend: "cline", Model: "openrouter/test", LaunchCmd: command}, "prompt.txt", false); err == nil || !strings.Contains(err.Error(), "provider-file") {
 			t.Fatal("sandbox silently substituted a different engine or bypassed credential policy", err)
 		}
 	}

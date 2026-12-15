@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -23,7 +24,10 @@ import (
 //	widget=<name>      exactly one widget by name (linuxwidget.WidgetIDs())
 //	widgets=a,b|all    which of the seven widgets (default all)
 //	skin=<ref>|follow  pin one skin (default follow the hive's current look)
+//	opacity=<percent>  KDE card opacity default, 40..100 in steps of 10 (default 100;
+//	                   the GNOME target ignores it)
 //	name=<label>       key name prefix (default the desktop's name)
+//	label=<text>       hive label shown on every card (default the hive's name)
 //	format=zip         one widget only: the installable archive itself
 //
 // widget=<name> is the same spelling the macOS export accepts, so one query
@@ -48,6 +52,18 @@ type linuxWidgetExport struct {
 	PackageID      string             `json:"packageId"`
 	Files          []widgetExportFile `json:"files"`
 	InstallCommand string             `json:"installCommand"`
+}
+
+// maxLinuxWidgetLabelRunes bounds the hive label a card header shows.
+const maxLinuxWidgetLabelRunes = 24
+
+// shortHiveLabel clips a hive name to what fits in a card header.
+func shortHiveLabel(name string) string {
+	name = strings.TrimSpace(name)
+	if r := []rune(name); len(r) > maxLinuxWidgetLabelRunes {
+		return strings.TrimSpace(string(r[:maxLinuxWidgetLabelRunes]))
+	}
+	return name
 }
 
 // linuxTargetLabel is the desktop's display name, used in default key names.
@@ -145,6 +161,15 @@ func (s *Server) handleLinuxWidgetExport(w http.ResponseWriter, r *http.Request,
 			return
 		}
 	}
+	opacity := linuxwidget.OpacityMax
+	if raw := strings.TrimSpace(q.Get("opacity")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || !linuxwidget.ValidOpacity(n) {
+			jsonError(w, linuxwidget.OpacityHint(), http.StatusBadRequest)
+			return
+		}
+		opacity = n
+	}
 	format := strings.TrimSpace(q.Get("format"))
 	switch format {
 	case "", "json":
@@ -169,7 +194,26 @@ func (s *Server) handleLinuxWidgetExport(w http.ResponseWriter, r *http.Request,
 	if name == "" {
 		name = linuxTargetLabel(target)
 	}
+	hiveLabel := strings.TrimSpace(q.Get("label"))
+	if utf8.RuneCountInString(hiveLabel) > maxLinuxWidgetLabelRunes {
+		jsonError(w, fmt.Sprintf("label is longer than %d characters", maxLinuxWidgetLabelRunes), http.StatusBadRequest)
+		return
+	}
+	if strings.ContainsAny(hiveLabel, "\r\n\t") {
+		jsonError(w, "label must be one line", http.StatusBadRequest)
+		return
+	}
+	if hiveLabel == "" {
+		hiveLabel = shortHiveLabel(s.publicHiveName())
+	}
 	hiveURL := widgetHiveURL(r, "")
+	hiveOrigin := hiveURL
+	if s.deps != nil && s.deps.Config != nil {
+		cfg := s.deps.Config
+		if canonical := cmp.Or(strings.TrimSpace(cfg.Dashboard.PublicURL), strings.TrimSpace(cfg.Hub.DashboardURL)); canonical != "" {
+			hiveOrigin = widgetHiveURL(r, canonical)
+		}
+	}
 
 	// 2. Create one named key per widget, all or nothing.
 	specs := make([]widgetKeySpec, 0, len(selected))
@@ -201,11 +245,14 @@ func (s *Server) handleLinuxWidgetExport(w http.ResponseWriter, r *http.Request,
 	var zipBytes []byte
 	for _, c := range created {
 		pkg, err := linuxwidget.Render(linuxwidget.Config{
-			Target:   target,
-			Widget:   c.Record.Widget,
-			HiveURL:  hiveURL,
-			Key:      c.Token,
-			SkinMode: skinMode,
+			Target:     target,
+			Widget:     c.Record.Widget,
+			HiveURL:    hiveURL,
+			Key:        c.Token,
+			SkinMode:   skinMode,
+			HiveOrigin: hiveOrigin,
+			HiveLabel:  hiveLabel,
+			Opacity:    opacity,
 		})
 		if err != nil {
 			rollback()

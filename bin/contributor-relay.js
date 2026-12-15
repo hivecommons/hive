@@ -162,21 +162,53 @@ const MODEL_ROTATION_SEED = process.env.HIVE_CONTAINER_NAME || process.env.AGENT
 const MODEL_ROTATION = !MODEL
   ? createModelRotation(parseModelRotation(process.env.AGENT_MODEL_ROTATION), MODEL_ROTATION_SEED)
   : null;
-let modelRotationDispatched = false;
+// hivecommons/hive#24191: the hub filters the model named on each `ready`,
+// so the rotation moves on BEFORE the ready that asks for the next task, not
+// at dispatch: the model the hub checked is the model the task runs on. A
+// headless dispatch only marks the current entry used.
+let modelRotationUsed = false;
 if (MODEL_ROTATION && MODEL_ROTATION.size) {
   MODEL = MODEL_ROTATION.current();
   PI_SELECTION = parsePiModelSelection(MODEL);
   console.log(`Model rotation: ${MODEL_ROTATION.size} models from AGENT_MODEL_ROTATION; starting with ${MODEL} (seed ${MODEL_ROTATION_SEED})`);
 }
-function advanceModelRotationForTask() {
+function markModelRotationDispatched() {
   if (!MODEL_ROTATION || !MODEL_ROTATION.size) return;
-  if (!modelRotationDispatched) { modelRotationDispatched = true; return; }
-  const next = MODEL_ROTATION.advance();
-  if (next !== MODEL) {
-    MODEL = next;
-    if (BACKEND === 'pi') PI_SELECTION = parsePiModelSelection(MODEL);
-    console.log(`Model rotation: next model ${MODEL}`);
+  modelRotationUsed = true;
+}
+function setRotationModel(next) {
+  if (next === MODEL) return;
+  MODEL = next;
+  if (BACKEND === 'pi') PI_SELECTION = parsePiModelSelection(MODEL);
+  console.log(`Model rotation: next model ${MODEL}`);
+}
+// selectRotationModelForReady picks the rotation entry a `ready` to hub names:
+// the next entry once the current one has run a task, and never one this hub
+// refused (model_not_accepted). False when the hub refused every entry: the
+// relay then stops asking it for work and says so once.
+function selectRotationModelForReady(hub) {
+  if (!MODEL_ROTATION || !MODEL_ROTATION.size) return true;
+  if (modelRotationUsed) {
+    modelRotationUsed = false;
+    setRotationModel(MODEL_ROTATION.advance());
   }
+  const refused = (hub && hub.refusedModels) || null;
+  if (!refused || !refused.size) return true;
+  for (let tries = 0; refused.has(MODEL) && tries < MODEL_ROTATION.size; tries++) {
+    const skipped = MODEL;
+    const next = MODEL_ROTATION.advance();
+    if (!refused.has(next)) console.log(`Model rotation: skipping ${skipped} (not accepted by ${hiveShortName(hub)})`);
+    setRotationModel(next);
+  }
+  if (!refused.has(MODEL)) {
+    hub.rotationExhaustedLogged = false;
+    return true;
+  }
+  if (!hub.rotationExhaustedLogged) {
+    hub.rotationExhaustedLogged = true;
+    console.error(`Model rotation: ${hiveShortName(hub)} accepts none of the AGENT_MODEL_ROTATION models (${[...refused].join(', ')}); not asking it for work. Add a model it accepts${hub.acceptedModels && hub.acceptedModels.length ? ` (${hub.acceptedModels.join(', ')})` : ''} and restart the relay.`);
+  }
+  return false;
 }
 // Process environment is immutable for a running container in normal use. Keep
 // the startup view so readiness/redaction stays consistent across reconnects
@@ -686,6 +718,14 @@ const VERDICT_WATCH_INTERVAL_MS = RELAY_TEST_TIMING ? 30 : 5000;
 let VERDICT_SETTLE_MS = 2000;
 const MAX_RECONNECT_DELAY_MS = 60000;
 const BASE_RECONNECT_DELAY_MS = 1000;
+// hivecommons/hive#24183, #24233: a hive that refuses this relay for its model,
+// reasoning effort, registration token or revoked account will refuse it again
+// on an immediate retry. The relay used to exit on that refusal, and a
+// supervisor that restarted it at once retried every second or two, each
+// attempt a refusal logged on the hub. It now stays up and retries that hub on
+// this slower, growing delay instead.
+const REFUSED_RETRY_BASE_MS = 60 * 1000;
+const REFUSED_RETRY_MAX_MS = 30 * 60 * 1000;
 const TOKEN_REFRESH_MARGIN_MS = 300000;
 const TMUX_COMMAND_TIMEOUT_MS = Number(process.env.HIVE_TMUX_COMMAND_TIMEOUT_MS) || 15000;
 const LIVE_CLI_FIRST_INTERRUPT_DELAY_MS = Number(process.env.HIVE_LIVE_CLI_FIRST_INTERRUPT_DELAY_MS) || 1000;
@@ -763,6 +803,8 @@ const TASK_UNAVAILABLE_RETRY_MS = 30000;
 // slow cadence, announces when work appears, and checks less often while the
 // answer stays the same.
 const NO_MATCHING_WORK_REASON = 'no_matching_work';
+// hivecommons/hive#24191: the hub answers a ready whose model it refuses.
+const MODEL_NOT_ACCEPTED_REASON = 'model_not_accepted';
 const QUEUE_EMPTY_REASON = 'queue_empty';
 const NO_WORK_BACKOFF_MAX_MS = 5 * 60 * 1000;
 const NO_WORK_BACKOFF_FACTOR = 2;
@@ -2344,6 +2386,11 @@ function makeHub(url, token, disabled = false, contributorId = '', repoScope = n
     readyRequestSeq: 0,
     authenticated: false,
     authFailed: false,
+    // #24183, #24233: set when this hub refused the relay for its model,
+    // effort, token or revoked account; the close handler then waits
+    // refusedRetryMs before reconnecting.
+    refusedRetryMs: 0,
+    refusedReason: '',
     // #16462/#16463: set by standby_ack, cleared whenever the connection it
     // was granted on goes away.
     standbyAcked: false,
@@ -2807,6 +2854,207 @@ function warnOnBroadPersonalToken(probe = probePersonalTokenScopes, env = proces
   const msg = broadTokenScopeWarning(scopes);
   if (msg) console.warn(msg);
   return msg;
+}
+
+// ── Workflow scope and fork sync (hivecommons/hive#23930) ───────────────────
+// A branch based on current upstream carries every workflow-file change the
+// contributor's fork lacks, and GitHub refuses to push it without the token's
+// `workflow` scope. The relay keeps the fork's base branch current before each
+// task (prepareForkForTask) and finds out at start whether the token
+// has the scope, so the answer comes before the work, not after it. The scope
+// stays optional: it widens a broad token further (#18238), and a token without
+// it still works whenever the fork is current.
+const WORKFLOW_SCOPE_FIX = 'gh auth refresh -h github.com -s workflow';
+
+// personalTokenScopes is the start probe's answer: undefined when nothing was
+// probed (or the probe failed), null for a fine-grained token, otherwise the
+// classic token's scopes.
+let personalTokenScopes;
+
+// tokenCanUpdateWorkflows is PURE: true or false for a classic token's scopes,
+// undefined when they are unknown (a fine-grained token sends none).
+function tokenCanUpdateWorkflows(scopes) {
+  return Array.isArray(scopes) ? scopes.includes('workflow') : undefined;
+}
+
+// workflowScopeWarning is PURE: the start warning for a classic token without
+// the `workflow` scope, or null.
+function workflowScopeWarning(scopes) {
+  if (tokenCanUpdateWorkflows(scopes) !== false) return null;
+  return 'WARNING: your personal GitHub token has no `workflow` scope. When your fork of a repository is behind ' +
+    'and upstream has changed a file under .github/workflows/, GitHub refuses to sync the fork or push a branch to it ' +
+    'with this token, and tasks in that repository end without a pull request. To keep forks current automatically, ' +
+    `run: ${WORKFLOW_SCOPE_FIX} (see hivecommons/hive#23930).`;
+}
+
+// checkPersonalTokenAtStart probes the personal token once at start and logs
+// both warnings: the broad `repo` scope (#18238) and the missing `workflow`
+// scope (#23930). The scopes it finds are kept for detectCapabilities, which
+// reports can_update_workflows to the hub. Best-effort, like the broad check.
+function checkPersonalTokenAtStart(probe = probePersonalTokenScopes, env = process.env) {
+  personalTokenScopes = undefined;
+  if (!env.GH_TOKEN && !env.GITHUB_TOKEN) return { broad: null, workflow: null };
+  let scopes;
+  try { scopes = probe(); } catch (_) { return { broad: null, workflow: null }; }
+  personalTokenScopes = scopes;
+  const broad = warnOnBroadPersonalToken(() => scopes, env);
+  const workflow = workflowScopeWarning(scopes);
+  if (workflow) console.warn(workflow);
+  return { broad, workflow };
+}
+
+const FORK_SYNC_TIMEOUT_MS = 30000;
+const FORK_SYNC_LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const FORK_SYNC_REPO_RE = /^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100})$/;
+const FORK_SYNC_BRANCH_RE = /^[A-Za-z0-9._/-]{1,200}$/;
+
+function forkSyncBranchOK(branch) {
+  return typeof branch === 'string' && FORK_SYNC_BRANCH_RE.test(branch) &&
+    !branch.includes('..') && !branch.startsWith('/') && !branch.endsWith('/');
+}
+
+// forkSyncPlan is PURE: which fork and branch to sync before this task, or
+// null when there is nothing to sync. Only an issue task the hub marked
+// push_to_fork (the contributor cannot push upstream, so the agent pushes to
+// its fork) is synced; an older hub sends no mark and gets today's behaviour.
+// base is empty when the hub resolved none; the fork's parent's default branch
+// is used then.
+function forkSyncPlan(task, login = CONTRIBUTOR_LOGIN) {
+  if (!task || task.push_to_fork !== true) return null;
+  if (task.forge && task.forge !== 'github') return null;
+  if (task.kind && task.kind !== 'issue') return null;
+  login = String(login || '').trim();
+  if (!FORK_SYNC_LOGIN_RE.test(login)) return null;
+  const m = FORK_SYNC_REPO_RE.exec(String(task.repo || ''));
+  if (!m || m[1].toLowerCase() === login.toLowerCase()) return null;
+  const base = String(task.base_branch || '').trim();
+  if (base && !forkSyncBranchOK(base)) return null;
+  return { repo: task.repo, upstreamOwner: m[1], fork: `${login}/${m[2]}`, base };
+}
+
+// ghAPIForForkSync runs one `gh api` call with the relay's own credential (the
+// contributor's personal token, which owns the fork) and answers
+// { ok, status, body, message }. Callback-style so a caller's continuation runs
+// in the same turn when the call answers at once.
+function ghAPIForForkSync(args, cb) {
+  try {
+    execFile('gh', ['api', ...args], { encoding: 'utf8', timeout: FORK_SYNC_TIMEOUT_MS }, (err, stdout, stderr) => {
+      let body = null;
+      try { body = stdout ? JSON.parse(stdout) : null; } catch (_) { body = null; }
+      const m = /\(HTTP (\d{3})\)/.exec(String(stderr || ''));
+      const status = m ? Number(m[1]) : (err ? 0 : 200);
+      const message = (body && typeof body.message === 'string' && body.message) ||
+        String(stderr || (err && err.message) || '').trim();
+      cb({ ok: !err, status, body, message: oneLine(message, 300) });
+    });
+  } catch (e) {
+    cb({ ok: false, status: 0, body: null, message: oneLine(e.message, 300) });
+  }
+}
+
+function oneLine(text, max) {
+  const s = String(text || '').replace(/\s+/g, ' ').trim();
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
+// isWorkflowScopeRefusal reports whether a refused sync is GitHub refusing it
+// for the missing `workflow` scope: its message must name workflows. A bare
+// 403 or 422 is not enough, even for a token the start probe found without the
+// scope: a rate limit, SSO enforcement or a branch validation error answers
+// the same way, and must not end the task with a reason that books a push hold.
+function isWorkflowScopeRefusal(result) {
+  if (!result || result.ok) return false;
+  return /\bworkflows?\b/i.test(result.message || '');
+}
+
+// syncContributorFork brings the contributor's fork's copy of the task's base
+// branch up to upstream with GitHub's sync API (POST merge-upstream, as `gh repo
+// sync` does), and calls done with one outcome:
+//   skipped          nothing to sync (forkSyncPlan answered null)
+//   no_fork          the contributor has no fork of the repository yet
+//   not_a_fork       <login>/<name> exists but is not a fork of the repository
+//   no_branch        the fork has no such branch
+//   up_to_date       the fork's branch already matches upstream
+//   fast_forwarded   the fork's branch was fast-forwarded to upstream
+//   diverged         the fork's branch has commits of its own; left untouched
+//   workflow_refused GitHub refused the sync for the missing workflow scope
+//   failed           anything else; the task goes ahead as before
+// A diverged branch is never overwritten: it is compared first and only a
+// branch with no commits of its own is synced.
+function syncContributorFork(task, done, api = ghAPIForForkSync, login = CONTRIBUTOR_LOGIN) {
+  const plan = forkSyncPlan(task, login);
+  if (!plan) { done({ outcome: 'skipped' }); return; }
+  const finish = (outcome, extra = {}) => done({ outcome, ...plan, ...extra });
+  api([`repos/${plan.fork}`], (r) => {
+    if (!r.ok || !r.body) { finish(r.status === 404 ? 'no_fork' : 'failed', { message: r.message }); return; }
+    const parent = r.body.parent || {};
+    if (!r.body.fork || String(parent.full_name || '').toLowerCase() !== plan.repo.toLowerCase()) {
+      finish('not_a_fork');
+      return;
+    }
+    const base = plan.base || String(parent.default_branch || '');
+    if (!forkSyncBranchOK(base)) { finish('failed', { message: 'no base branch to sync' }); return; }
+    plan.base = base;
+    api([`repos/${plan.fork}/compare/${plan.upstreamOwner}:${base}...${base}?per_page=1`], (c) => {
+      if (!c.ok || !c.body) { finish(c.status === 404 ? 'no_branch' : 'failed', { message: c.message }); return; }
+      const ahead = Number(c.body.ahead_by) || 0;
+      const behind = Number(c.body.behind_by) || 0;
+      if (ahead > 0) { finish('diverged', { ahead, behind }); return; }
+      if (behind === 0) { finish('up_to_date', { behind }); return; }
+      api(['-X', 'POST', `repos/${plan.fork}/merge-upstream`, '-f', `branch=${base}`], (s) => {
+        if (s.ok) {
+          finish(s.body && s.body.merge_type === 'none' ? 'up_to_date' : 'fast_forwarded', { behind });
+          return;
+        }
+        if (isWorkflowScopeRefusal(s)) { finish('workflow_refused', { behind, message: s.message }); return; }
+        finish(s.status === 409 ? 'diverged' : 'failed', { behind, message: s.message });
+      });
+    });
+  });
+}
+
+// forkSyncRefusalReason is the task_failed reason for a sync refused for the
+// workflow scope. It states a push to the fork that cannot be made for the
+// missing scope, which is what the hub's push hold reads
+// (classifyContributorForkPushFailure), and carries GitHub's own text.
+function forkSyncRefusalReason(r) {
+  return `cannot push to fork ${r.fork}: the token lacks the workflow scope, and GitHub refused to sync the ` +
+    `fork's ${r.base} branch (${r.behind || 0} commits behind ${r.repo}) before the agent started` +
+    `${r.message ? ` (GitHub: ${r.message})` : ''}. Run ${WORKFLOW_SCOPE_FIX}, or press Sync fork on the fork's GitHub page.`;
+}
+
+// prepareForkForTask runs the sync for the task just accepted and then calls
+// next. A sync refused for the workflow scope ends the task as an environment
+// failure instead, before the agent spends a run on a branch it cannot push.
+// Every other outcome is logged and the task goes ahead as before.
+function prepareForkForTask(task, next, api = ghAPIForForkSync) {
+  syncContributorFork(task, (r) => {
+    const label = `${r.fork || ''}${r.base ? ` ${r.base}` : ''}`;
+    switch (r.outcome) {
+      case 'skipped': break;
+      case 'up_to_date': console.log(`Fork ${label} is up to date with ${r.repo}`); break;
+      case 'fast_forwarded': console.log(`Fork ${label} synced with ${r.repo} (${r.behind} commits fast-forwarded) before the task (#23930)`); break;
+      case 'no_fork': console.log(`No fork ${r.fork} yet; the agent creates it from current ${r.repo}`); break;
+      case 'not_a_fork': console.warn(`${r.fork} is not a fork of ${r.repo}; not syncing it`); break;
+      case 'no_branch': console.log(`Fork ${r.fork} has no ${r.base} branch; nothing to sync`); break;
+      case 'diverged':
+        console.warn(`Fork ${label} has commits of its own${r.ahead ? ` (${r.ahead} ahead, ${r.behind} behind)` : ''}; ` +
+          `not syncing it with ${r.repo}. Bring it up to date yourself if a push to it is refused.`);
+        break;
+      case 'workflow_refused': {
+        const reason = forkSyncRefusalReason(r);
+        if (currentTask && currentTask.task_id === task.task_id && currentTask.task_gen === task.task_gen) {
+          failCurrentTask(reason, { kind: 'environment', failureReason: 'missing_credentials', skipCLI: true, outputTail: [] });
+        } else {
+          console.warn(`Fork sync refused for ${taskKey(task)}, which is no longer current: ${reason}`);
+        }
+        return;
+      }
+      default:
+        console.warn(`Could not sync fork ${label} with ${r.repo}${r.message ? `: ${r.message}` : ''}; continuing as before`);
+    }
+    next();
+  }, api);
 }
 
 function nextSeq() { return ++seq; }
@@ -3541,7 +3789,12 @@ function sendTo(hub, msg) {
       return;
     }
   }
+  // hivecommons/hive#24191: the rotation entry is chosen here, at the one
+  // point every `ready` passes through, so the model the hub checks is the one
+  // the next task runs on and an entry the hub refused is never offered again.
+  if (msg && msg.type === 'ready' && msg.model === undefined && !selectRotationModelForReady(hub)) return;
   if (hub && hub.ws && hub.ws.readyState === WebSocket.OPEN) {
+    if (msg && msg.type === 'ready' && msg.model === undefined) msg = { ...msg, ...readyModelFields() };
     // #7932: a frame the hub cannot read is a frame that never arrives — it is
     // answered with a 1009 close, not an error the relay can see. Bound it HERE,
     // at the one point every frame passes through, rather than at each call site
@@ -3566,6 +3819,18 @@ function sendTo(hub, msg) {
     // dropped on a closed socket does not look like an open question.
     if (msg && msg.type === 'ready') hub.readyOutstanding = true;
   }
+}
+
+// readyModelFields names the model in effect on a `ready`
+// (hivecommons/hive#24113): a hive that only accepts listed models admits a
+// relay that connected before it could name one as pending, and starts
+// handing it work once a `ready` names an accepted model. `ready` goes out on
+// every idle poll, so a model already known is reused; only an unknown one is
+// re-detected, since an idle relay reports nothing else that would carry it.
+// Empty when no model is known yet; an older hub ignores the fields.
+function readyModelFields() {
+  const model = effectiveModel() || refreshDetectedModel();
+  return model ? { model, ...modelSourceFields() } : {};
 }
 
 // send() targets whichever hub is relevant right now: the hub that owns the
@@ -3893,6 +4158,8 @@ function reloadHubsFromProjection() {
         stopHub(existing, 'registration token changed');
         existing.regToken = entry.token;
         existing.authFailed = false;
+        existing.refusedRetryMs = 0;
+        existing.refusedReason = '';
         existing.tlsHostMismatch = false;
         existing.reconnectDelay = BASE_RECONNECT_DELAY_MS;
         connectHub(existing);
@@ -4637,6 +4904,10 @@ function detectCapabilities() {
   // Isolation class (#12200): passed in by the launcher, declared verbatim,
   // display-only on the hub. Omitted entirely when the launcher set none.
   if (ISOLATION_CLASS) caps.isolation_class = ISOLATION_CLASS;
+  // #23930: whether the personal token can sync a fork whose upstream changed
+  // workflow files. Omitted when the start probe could not tell.
+  const canUpdateWorkflows = tokenCanUpdateWorkflows(personalTokenScopes);
+  if (canUpdateWorkflows !== undefined) caps.can_update_workflows = canUpdateWorkflows;
   // Credential type: the KIND of GitHub credential the relay authenticates with
   // (never the credential itself). App-token cache present → "app"; an explicit
   // GH_TOKEN/GITHUB_TOKEN in the environment → "pat"; otherwise leave unset.
@@ -4814,6 +5085,27 @@ function sanitizeDeclaredValue(raw) {
 // point. Line-oriented cousin of sanitizeDeclaredValue, which guards the
 // other direction (local CLI output leaving for the hub).
 const HUB_TEXT_MAX_LEN = 2000;
+// modelRejectionLines is what the relay prints when a hive refuses its model
+// (hivecommons/hive#24110): the accepted models as the hive names them on its
+// /contribute page, how to set one, and where to request another. A hive that
+// only has patterns sends accepted_models_are_patterns, since a pattern is not
+// a value that can be put in AGENT_MODEL.
+function modelRejectionLines(msg) {
+  const models = (msg && Array.isArray(msg.accepted_models)) ? msg.accepted_models : [];
+  if (models.length === 0) return [];
+  const lines = ['', 'Models this hive accepts:'];
+  models.forEach(m => lines.push('  - ' + sanitizeHubText(m)));
+  lines.push('');
+  if (msg.accepted_models_are_patterns) {
+    lines.push('Set your model to a model ID matching one of these: export AGENT_MODEL=<model-id>');
+  } else {
+    lines.push('Set your model to the model ID of one of these: export AGENT_MODEL=<model-id>');
+  }
+  const requestURL = typeof msg.model_request_url === 'string' ? sanitizeHubText(msg.model_request_url) : '';
+  lines.push('Want to use a different model? Put in a request with a maintainer' + (requestURL ? ': ' + requestURL : '.'));
+  return lines;
+}
+
 function sanitizeHubText(raw) {
   if (typeof raw !== 'string') return '';
   const clean = raw
@@ -5699,29 +5991,64 @@ function splitOmpSelection(raw) {
   return { model: looksLikeModelName(value) ? value : '', effort };
 }
 
-// parseOmpConfig reads the two things this relay needs from omp's config.yml
-// with the same deliberately small YAML subset omp-backend.js uses: the scalar
-// values under `modelRoles:` and the `enabled:` flag under `advisor:`.
-// Anything else in the file is ignored; a missing file yields empty fields.
-function parseOmpConfig(configFile) {
-  const out = { defaultSelection: '', advisorSelection: '', advisorEnabled: null };
+// parseYamlFlowMapping reads a one-line YAML flow mapping such as
+// `{ default: anthropic/claude-opus-5-5, advisor: openai-codex/gpt-5.6:high }`
+// into [[key, value]] pairs, quotes stripped. omp itself writes modelRoles in
+// this form, so a reader that knew only the block form saw no default at all
+// and the relay connected with no model until omp wrote a session record
+// (hivecommons/hive#24113). Null when the text is not a flat flow mapping.
+function parseYamlFlowMapping(text) {
+  const m = /^\{(.*)\}$/.exec(String(text).trim());
+  if (!m) return null;
+  const pairs = [];
+  for (const part of m[1].split(',')) {
+    if (!part.trim()) continue;
+    const kv = /^([A-Za-z0-9_-]+|"[A-Za-z0-9_-]+"|'[A-Za-z0-9_-]+')\s*:\s*(.*?)$/.exec(part.trim());
+    if (!kv || /[{}[\]]/.test(kv[2])) return null;
+    pairs.push([kv[1].replace(/^["']|["']$/g, ''), kv[2].replace(/^["']|["']$/g, '')]);
+  }
+  return pairs;
+}
+
+// forEachOmpConfigEntry calls visit(section, key, value) for every scalar one
+// level under a top-level mapping of omp's config.yml, in file order, whether
+// the mapping is written in block form (`modelRoles:` then indented lines) or
+// as a one-line flow mapping (`modelRoles: { default: … }`). A top-level
+// scalar is visited with an empty key. Missing file: no visits.
+function forEachOmpConfigEntry(configFile, visit) {
   let text;
-  try { text = fs.readFileSync(configFile, 'utf8'); } catch (_) { return out; }
+  try { text = fs.readFileSync(configFile, 'utf8'); } catch (_) { return; }
   let section = '';
   for (const rawLine of text.split('\n')) {
     const line = rawLine.replace(/\s+#.*$/, '').replace(/\r$/, '');
     if (line.trim() === '') continue;
     if (!/^\s/.test(line)) {
-      section = /^modelRoles:\s*$/.test(line) ? 'modelRoles' : (/^advisor:\s*$/.test(line) ? 'advisor' : '');
+      const top = /^([A-Za-z0-9_-]+):\s*(.*?)\s*$/.exec(line);
+      section = top && !top[2] ? top[1] : '';
+      if (top && top[2]) {
+        const flow = parseYamlFlowMapping(top[2]);
+        if (flow) for (const [key, value] of flow) visit(top[1], key, value);
+        else visit(top[1], '', top[2].replace(/^["']|["']$/g, ''));
+      }
       continue;
     }
     const m = /^\s+([A-Za-z0-9_-]+):\s*(.+?)\s*$/.exec(line);
-    if (!m) continue;
-    const value = m[2].replace(/^["']|["']$/g, '');
-    if (section === 'modelRoles' && m[1] === 'default') out.defaultSelection = value;
-    else if (section === 'modelRoles' && m[1] === 'advisor') out.advisorSelection = value;
-    else if (section === 'advisor' && m[1] === 'enabled') out.advisorEnabled = /^(true|yes|on)$/i.test(value);
+    if (m && section) visit(section, m[1], m[2].replace(/^["']|["']$/g, ''));
   }
+}
+
+// parseOmpConfig reads the two things this relay needs from omp's config.yml
+// with the same deliberately small YAML subset omp-backend.js uses: the scalar
+// values under `modelRoles:` and the `enabled:` flag under `advisor:`, in
+// block or one-line flow form. Anything else in the file is ignored; a
+// missing file yields empty fields.
+function parseOmpConfig(configFile) {
+  const out = { defaultSelection: '', advisorSelection: '', advisorEnabled: null };
+  forEachOmpConfigEntry(configFile, (section, key, value) => {
+    if (section === 'modelRoles' && key === 'default') out.defaultSelection = value;
+    else if (section === 'modelRoles' && key === 'advisor') out.advisorSelection = value;
+    else if (section === 'advisor' && key === 'enabled') out.advisorEnabled = /^(true|yes|on)$/i.test(value);
+  });
   return out;
 }
 
@@ -5733,25 +6060,12 @@ function parseOmpConfig(configFile) {
 // `from` defaults to `@default` and `into` to `@smol`, as in omp.
 function parseOmpPrewalkConfig(configFile) {
   const out = { enabled: false, from: '@default', into: '@smol', roles: {}, defaultThinkingLevel: '' };
-  let text;
-  try { text = fs.readFileSync(configFile, 'utf8'); } catch (_) { return out; }
-  let section = '';
-  for (const rawLine of text.split('\n')) {
-    const line = rawLine.replace(/\s+#.*$/, '').replace(/\r$/, '');
-    if (line.trim() === '') continue;
-    if (!/^\s/.test(line)) {
-      section = /^modelRoles:\s*$/.test(line) ? 'modelRoles' : (/^prewalk:\s*$/.test(line) ? 'prewalk' : '');
-      const top = /^defaultThinkingLevel:\s*(.+?)\s*$/.exec(line);
-      if (top) out.defaultThinkingLevel = top[1].replace(/^["']|["']$/g, '').toLowerCase();
-      continue;
-    }
-    const m = /^\s+([A-Za-z0-9_-]+):\s*(.+?)\s*$/.exec(line);
-    if (!m) continue;
-    const value = m[2].replace(/^["']|["']$/g, '');
-    if (section === 'modelRoles') out.roles[m[1]] = value;
-    else if (section === 'prewalk' && m[1] === 'enabled') out.enabled = /^(true|yes|on)$/i.test(value);
-    else if (section === 'prewalk' && (m[1] === 'from' || m[1] === 'into')) out[m[1]] = value;
-  }
+  forEachOmpConfigEntry(configFile, (section, key, value) => {
+    if (section === 'defaultThinkingLevel' && key === '') out.defaultThinkingLevel = value.toLowerCase();
+    else if (section === 'modelRoles' && key) out.roles[key] = value;
+    else if (section === 'prewalk' && key === 'enabled') out.enabled = /^(true|yes|on)$/i.test(value);
+    else if (section === 'prewalk' && (key === 'from' || key === 'into')) out[key] = value;
+  });
   return out;
 }
 
@@ -5948,16 +6262,26 @@ function ompSessionRecordModel(obj) {
 
 // ompSessionRecordUpstream returns the upstream model an omp assistant
 // record says served the turn (#23358): the response metadata omp stores
-// beside the requested model (`responseModel`, or `response_model`), when the
-// omp version records it. It is the endpoint's own answer, never derived from
-// the alias string, and '' for every other record (a model_change names what
-// was requested, not what answered).
+// beside the requested model. The field omp persists on the record is
+// `upstreamModel` (its Responses paths set it from the served item; older
+// builds and transcripts in the wild also carry `responseModel` /
+// `response_model`, kept readable here). The spellings are a candidate list,
+// not a precedence over presence: omp writes the `upstreamModel` key on
+// records whose served model it could not name (its completions paths), as
+// null or '', and a key that names nothing must not hide a later spelling the
+// same record does fill in. When none of them names a model this is '', and
+// the opt-in router request-log adapter below is the only other source. It is
+// the endpoint's own answer, never derived from the alias string, and '' for
+// every other record (a model_change names what was requested, not what
+// answered).
 function ompSessionRecordUpstream(obj) {
   if (!obj || typeof obj !== 'object' || obj.type !== 'message') return '';
   const rec = obj.message && typeof obj.message === 'object' ? obj.message : obj;
   if (rec.role !== 'assistant') return '';
-  const up = rec.responseModel !== undefined ? rec.responseModel : rec.response_model;
-  return looksLikeModelName(up) && !/\s/.test(up) ? up : '';
+  for (const up of [rec.upstreamModel, rec.responseModel, rec.response_model]) {
+    if (looksLikeModelName(up) && !/\s/.test(up)) return up;
+  }
+  return '';
 }
 
 // lastOmpSessionRecord returns { model, upstream } from the newest
@@ -6725,6 +7049,16 @@ function modelStateFields(model) {
   return BACKEND === 'agy' && !model ? { model_state: 'unknown' } : {};
 }
 
+// fusionTierFields reports the Copilot Fusion tier the operator declared in
+// AGENT_COPILOT_FUSION_TIER (#23915), only for a copilot relay. Additive: an
+// unset or malformed value omits the field, so existing signatures are
+// unchanged and an older hub ignores it. The tier is never an effort.
+function fusionTierFields() {
+  if (BACKEND !== 'copilot') return {};
+  const tier = String(process.env.AGENT_COPILOT_FUSION_TIER || '').trim().toLowerCase();
+  return /^[a-z0-9_-]{1,32}$/.test(tier) ? { fusion_tier: tier } : {};
+}
+
 // reportedReasoningEffort is the effort sent to the hub (auth_response and
 // task_progress), as distinct from the effort put on the command line. It is
 // effectiveReasoningEffort() when that names one (the env var, agy's paired
@@ -7337,6 +7671,7 @@ function progressModelFields() {
   if (model) out.model = model;
   Object.assign(out, modelStateFields(model));
   out.reasoning_effort = reportedReasoningEffort();
+  Object.assign(out, fusionTierFields());
   // #22390: the provenance travels beside the value; an older hub ignores
   // it, and an older relay omitting it reads as unknown hub-side.
   out.reasoning_effort_source = reportedEffortSource();
@@ -8701,7 +9036,7 @@ function runHeadlessTask(task) {
     return;
   }
 
-  advanceModelRotationForTask();
+  markModelRotationDispatched();
   let built;
   try {
     built = buildHeadlessArgv(prompt);
@@ -9167,12 +9502,26 @@ const BACKEND_LOGIN_HELP = {
   },
   agy: {
     product: 'Antigravity (agy)',
+    // #23921: a host agy signed in through the OS keyring ("ChainedAuth:
+    // authenticated via keyring", no credential file under ~/.gemini) works
+    // standalone on the host but cannot be reused here — the contributor
+    // container deliberately never mounts the host keyring or its socket.
+    // Say so at the banner instead of leaving a working host login looking
+    // like a broken one, and say the in-container sign-in is disposable:
+    // it lives in the staged home and dies with the container, so
+    // re-authentication next run is expected, not a silent loss.
     steps: (attach) => [
       'In another terminal, run:',
       `  ${attach}`,
       'Then complete the Antigravity sign-in the CLI prompts for.',
+      'A host agy login backed by the OS keyring does not carry into this',
+      'container: the host keyring/socket is deliberately never mounted, so',
+      'copying ~/.gemini cannot transfer a keyring-backed sign-in (#23921).',
+      'The sign-in completed here lasts only for this container run; expect',
+      'to sign in again when the next container starts.',
       'When it is done, press Ctrl-B D to detach.',
     ],
+    waiting: `Waiting for login to complete — this wait expires after ${Math.round(CLI_READY_TIMEOUT_MS / 60000)} minutes (failing any assigned task), then the relay waits again; finishing sign-in in the pane is what brings the relay up.`,
   },
   omp: {
     product: 'Oh My Pi',
@@ -9333,6 +9682,36 @@ let claudeConsentGaveUp = false;
 let claudeConsentRelaunches = 0;
 function cliNotReadySuffix() {
   return cliNotReadyReason ? ` [${cliNotReadyReason}]` : '';
+}
+
+// needsLoginTimeoutApplies gates the needs-login readiness timeout: only
+// agy expires. Every other backend's needs-login is an operator-interactive
+// login (claude/codex/copilot/omp/...) that a human may legitimately take
+// longer than CLI_READY_TIMEOUT_MS to complete; expiring it would turn
+// armCLIReadyWait()'s catch into failCurrentTask(... environment ...) for
+// a working operator. Agy is different: its pane blocks on a sign-in the
+// container can never receive from a keyring-backed host login (#23921),
+// so one wait sitting forever says nothing new — expiring each wait at
+// least names the limitation and fails any assigned task promptly. The
+// catch in armCLIReadyWait() re-arms a fresh wait either way, so the
+// relay-level wait is still unbounded; only the per-cycle wait expires.
+function needsLoginTimeoutApplies(backend) {
+  return backend === 'agy';
+}
+
+// needsLoginTimeoutMessage is the rejection reason when an agy pane stays
+// at needs-login past CLI_READY_TIMEOUT_MS (#23921). Agy gets the keyring
+// explanation in the message itself, because the operator who needs it is
+// the one reading this log line after the wait.
+function needsLoginTimeoutMessage(backend) {
+  if (backend === 'agy') {
+    return `Antigravity (agy) needs authentication: no sign-in completed within ${Math.round(CLI_READY_TIMEOUT_MS / 60000)} minutes. ` +
+      'A host agy sign-in backed by the OS keyring is not available inside the contributor container ' +
+      '(the host keyring/socket is deliberately never mounted, #23921), so a working host login does not transfer. ' +
+      'Sign in inside the container by attaching to the pane; that sign-in lasts only for this container run, ' +
+      'and re-authentication is expected on the next run.';
+  }
+  return `CLI did not become ready within timeout${cliNotReadySuffix()}`;
 }
 
 function setCLINotReadyReason(reason) {
@@ -9509,6 +9888,17 @@ function waitForCLI() {
             console.log(line);
           }
           console.log('');
+        }
+        // #23921: needs-login bypassed CLI_READY_TIMEOUT_MS, so a pane no
+        // sign-in could clear (agy with a keyring-backed host login) waited
+        // forever in a single wait. Expire this wait for agy only (see
+        // needsLoginTimeoutApplies): the catch in armCLIReadyWait() fails
+        // any assigned task and re-arms a fresh wait, so the relay keeps
+        // waiting across cycles and a sign-in completed later still
+        // brings the relay up on a subsequent cycle.
+        if (needsLoginTimeoutApplies(BACKEND) && Date.now() - start > CLI_READY_TIMEOUT_MS) {
+          reject(new Error(needsLoginTimeoutMessage(BACKEND)));
+          return;
         }
         setTimeout(check, CLI_READY_POLL_MS);
       } else if (Date.now() - start > CLI_READY_TIMEOUT_MS) {
@@ -10087,6 +10477,9 @@ const RELAY_SECRET_PATTERNS = [
   // a prefix of a longer future token and leak its tail (#4267). The 10-char
   // floor and underscore support match pkg/logscrub.
   { category: 'github-token', pattern: /(ghs_|ghp_|gho_|ghu_|ghr_|github_pat_)[A-Za-z0-9_]{10,}/g },
+  // A task MCP launch token (taskmcp.LeaseTokenPrefix); same shape as the
+  // leaseTokenRedactor in pkg/logscrub, signature capped at 43 chars.
+  { category: 'hive-mcp-lease', pattern: /hive_mcp_v1\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]{0,43})?/g },
   { category: 'jwt', pattern: /eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/g },
   { category: 'api-key', pattern: /(^|[^A-Za-z0-9._-])(sk-[A-Za-z0-9._\-]{6,})/g },
   { category: 'aws-access-key', pattern: /\b(AKIA|ASIA)[0-9A-Z]{16}\b/g },
@@ -12470,8 +12863,16 @@ function buildReviewPrompt(shippedRepos, authorized, login) {
     author = '@me';
   }
 
+  // No env-assignment prefix. gh already reads GH_TOKEN from the environment,
+  // so `GH_TOKEN=$GH_TOKEN gh pr list ...` added nothing functionally — but
+  // the prompt tells the agent to run these lines verbatim, and at least one
+  // backend renders an env-prefixed command as a tool call whose header prints
+  // the EXPANDED value. The prefix therefore put the contributor's personal
+  // token on screen (tmux scrollback, `just contribute-watch`, any screen
+  // share) in clear text, once per authorized repository, while the
+  // unprefixed form authenticates identically and prints nothing.
   const commands = ordered
-    .map(repo => `GH_TOKEN=$GH_TOKEN gh pr list --repo ${repo} --author ${author} --state open --json number,url,headRefName,baseRefName,mergeStateStatus`)
+    .map(repo => `gh pr list --repo ${repo} --author ${author} --state open --json number,url,headRefName,baseRefName,mergeStateStatus`)
     .join('\n');
 
   return 'Check the open PRs you have filed, in the repositories this hive has assigned you work in, ' +
@@ -14338,6 +14739,7 @@ function handleMessage(data, hub) {
         model: refreshDetectedModel(),
         // #21723: `default` when no effort is set or recorded by the CLI.
         reasoning_effort: reportedReasoningEffort(),
+        ...fusionTierFields(),
         // #22390: where that effort came from. Additive and optional; an
         // older hub ignores it, an older relay omits it (read as unknown).
         reasoning_effort_source: reportedEffortSource(),
@@ -14403,6 +14805,8 @@ function handleMessage(data, hub) {
       printOperatorMessageOnce(hub, msg.operator_message);
       hub.authenticated = true;
       hub.authFailed = false;
+      hub.refusedRetryMs = 0;
+      hub.refusedReason = '';
       hub.connectionId = msg.connection_id || '';
       hub.serverCapabilities = Array.isArray(msg.server_capabilities) ? msg.server_capabilities.slice() : [];
       // #22607: report this hive's console diagnostics sharing state and
@@ -14503,18 +14907,29 @@ function handleMessage(data, hub) {
 
     case 'auth_failed':
       console.error(`Authentication with ${hub.url} failed: ${sanitizeHubText(msg.reason)}`);
-      if (msg.accepted_models && msg.accepted_models.length > 0) {
-        console.error('\nThis hive accepts the following models:');
-        msg.accepted_models.forEach(m => console.error('  - ' + sanitizeHubText(m)));
-        console.error('\nSet your model: export AGENT_MODEL=<model>');
-      }
+      for (const line of modelRejectionLines(msg)) console.error(line);
       // A bad token for ONE hub must not take down a working connection to
       // another — only abort the whole process when every configured hub has
       // failed auth (or there is only one, matching the prior behaviour).
       hub.authFailed = true;
+      // #24183, #24233: a model, effort, token or revoked-account refusal
+      // lasts until the hive's list, this relay's settings or the account
+      // changes, so an immediate retry (or an exit a supervisor turns into
+      // one) only repeats it. Keep running and retry this hub on a growing
+      // delay instead.
+      const refusalKind = permanentRefusalKind(msg);
+      if (refusalKind) {
+        hub.refusedRetryMs = hub.refusedRetryMs
+          ? Math.min(hub.refusedRetryMs * 2, REFUSED_RETRY_MAX_MS)
+          : REFUSED_RETRY_BASE_MS;
+        hub.refusedReason = sanitizeHubText(msg.reason);
+        console.error(`Not exiting: ${hub.url} refused this relay's ${REFUSAL_SUBJECT[refusalKind]}, ` +
+          `and retrying straight away would be refused again. Retrying in ${formatQuotaHoldRemaining(hub.refusedRetryMs)}; ` +
+          refusalRemediation(refusalKind));
+      }
       writeRelayStatus();
       if (hubs.every(h => h.authFailed)) {
-        process.exit(1);
+        if (!hubs.some(h => h.refusedRetryMs > 0)) exitProcess(1);
       } else {
         console.error(`Continuing with the remaining ${hubs.filter(h => !h.authFailed).length} hub(s).`);
         if (!currentTask && hub === hubs[activeHubIndex]) {
@@ -14833,10 +15248,12 @@ function handleMessage(data, hub) {
         console.error(`Failed to write task file ${TASK_FILE}: ${e.message} — continuing without it`);
       }
       send({ type: 'task_accepted', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen });
+      // #23930: the fork's base branch is synced with upstream first; a sync
+      // GitHub refuses for the workflow scope ends the task here.
       // #7925: the repository's declared tools go in before the prompt does.
       // The task stays current while this runs; a revoke that lands meanwhile
       // clears currentTask and the dispatch below is dropped.
-      installRepoToolchain(msg, () => {
+      prepareForkForTask(msg, () => installRepoToolchain(msg, () => {
         if (!currentTask || currentTask.task_id !== msg.task_id || currentTask.task_gen !== msg.task_gen) {
           console.log(`Task ${msg.task_id} is no longer current after the toolchain step; not dispatching it`);
           return;
@@ -14854,7 +15271,7 @@ function handleMessage(data, hub) {
           tmuxSendKeys(taskPrompt);
           startProgressReporting();
         }
-      });
+      }));
       break;
 
     case 'token_refresh':
@@ -14982,6 +15399,19 @@ function handleMessage(data, hub) {
         console.log(`Ignoring task_unavailable from inactive hub ${hub.url}`);
         break;
       }
+      // hivecommons/hive#24191: the hub refused the model this ready named.
+      // With AGENT_MODEL_ROTATION, drop that entry for this hub and ask again
+      // at once on the next one; selectRotationModelForReady stops asking
+      // when none is left. Without rotation the generic path below prints the
+      // hub's message (the accepted models) and keeps asking.
+      if (msg.reason === MODEL_NOT_ACCEPTED_REASON && MODEL_ROTATION && MODEL_ROTATION.size && MODEL) {
+        if (!hub.refusedModels) hub.refusedModels = new Set();
+        hub.refusedModels.add(MODEL);
+        hub.acceptedModels = Array.isArray(msg.accepted_models) ? msg.accepted_models.map(m => sanitizeHubText(String(m))).filter(Boolean) : [];
+        console.log(`${hiveShortName(hub)} does not accept model ${MODEL}${hub.acceptedModels.length ? ` (accepted: ${hub.acceptedModels.join(', ')})` : ''}`);
+        requestWork(hub, 'model_not_accepted');
+        break;
+      }
       // hivecommons/hive#22785: a fix-only ask with no rework waiting. Ask
       // again at the batch poll interval, and say so once, not every retry.
       if (msg.reason === FIX_ONLY_NO_FIX_REASON) {
@@ -15107,6 +15537,44 @@ function wsCloseCorrelation(hub, now = Date.now()) {
     `heartbeat_interval_ms=${HEARTBEAT_INTERVAL_MS} heartbeat_timeout_ms=${HEARTBEAT_TIMEOUT_MS}`;
 }
 
+// permanentRefusalKind names what an auth_failed refused when retrying cannot
+// help until something is fixed: 'model' or 'effort' for a refused model or
+// reasoning effort (#24183), 'token' for an invalid, missing, expired or
+// revoked registration token, 'revoked' for a revoked account (#24233), or
+// null for any other failure (a role claim, a transient auth error), which
+// keeps the old exit behaviour.
+function permanentRefusalKind(msg) {
+  if (!msg) return null;
+  if (Array.isArray(msg.accepted_models) && msg.accepted_models.length > 0) return 'model';
+  if (msg.min_reasoning_effort) return 'effort';
+  const reason = String(msg.reason || '');
+  if (/not accepted by this hive|^No model reported/i.test(reason)) return 'model';
+  if (/reasoning effort/i.test(reason)) return 'effort';
+  // Before 'revoked': a revoked TOKEN is reissued, a revoked account is not.
+  if (/registration token|token expired/i.test(reason)) return 'token';
+  if (/\brevoked\b/i.test(reason)) return 'revoked';
+  return null;
+}
+
+const REFUSAL_SUBJECT = {
+  model: 'model',
+  effort: 'reasoning effort',
+  token: 'registration token',
+  revoked: 'account',
+};
+
+// refusalRemediation says how a contributor ends a lasting refusal.
+function refusalRemediation(kind) {
+  if (kind === 'revoked') {
+    return 'an operator has to restore this account\'s access before this relay can connect.';
+  }
+  if (kind === 'token') {
+    return 'reissue the registration token with `hivectl contribute login` (POST /api/contribute/reissue-token), ' +
+      'or register again with `just contribute-setup <backend>`, and restart the relay if it does not pick the new token up.';
+  }
+  return 'change the model (or effort) and restart the relay to try again sooner.';
+}
+
 function connectHub(hub) {
   if (hub.reconnectTimer) { clearTimeout(hub.reconnectTimer); hub.reconnectTimer = null; }
   if (hub.heartbeatInterval) { clearInterval(hub.heartbeatInterval); hub.heartbeatInterval = null; }
@@ -15183,8 +15651,17 @@ function connectHub(hub) {
       invalidateReadyRetry(hub, 'tls hostname mismatch');
       return;
     }
-    console.log(`Connection to ${hub.url} closed (${describeWsClose(code, reason)}). ` +
-      `${wsCloseCorrelation(hub)}. Reconnecting in ${hub.reconnectDelay}ms...`);
+    // #24183, #24233: a hub that gave this relay a lasting refusal is retried
+    // on the slower refusal delay, with the reason kept on screen.
+    const refused = hub.authFailed && hub.refusedRetryMs > 0;
+    const delay = refused ? hub.refusedRetryMs : hub.reconnectDelay;
+    if (refused) {
+      console.log(`Connection to ${hub.url} closed (${describeWsClose(code, reason)}). ` +
+        `Refused: ${hub.refusedReason}. Retrying in ${formatQuotaHoldRemaining(delay)}...`);
+    } else {
+      console.log(`Connection to ${hub.url} closed (${describeWsClose(code, reason)}). ` +
+        `${wsCloseCorrelation(hub)}. Reconnecting in ${hub.reconnectDelay}ms...`);
+    }
     // #7732: a `ready` in flight on this socket died with it; the auth_ok of
     // the reconnect asks afresh.
     hub.readyOutstanding = false;
@@ -15194,8 +15671,8 @@ function connectHub(hub) {
     hub.scopePending = hub.repoScope !== null || !!hub.scopeSent;
     writeRelayStatus();
     invalidateReadyRetry(hub, 'socket closed');
-    hub.reconnectTimer = setTimeout(() => connectHub(hub), hub.reconnectDelay);
-    hub.reconnectDelay = Math.min(hub.reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
+    hub.reconnectTimer = setTimeout(() => connectHub(hub), delay);
+    if (!refused) hub.reconnectDelay = Math.min(hub.reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
   }));
 
   hub.ws.on('error', (err) => inConsoleHub(hub, () => {
@@ -15308,6 +15785,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     optInTeamMetadata,
     detectAgentCLIVersion,
     sanitizeDeclaredValue,
+    modelRejectionLines,
     handleMessage,
     injectGhToken,
     installTaskMCPConfig,
@@ -15323,6 +15801,14 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     parseOAuthScopes,
     broadTokenScopeWarning,
     warnOnBroadPersonalToken,
+    checkPersonalTokenAtStart,
+    workflowScopeWarning,
+    tokenCanUpdateWorkflows,
+    forkSyncPlan,
+    syncContributorFork,
+    forkSyncRefusalReason,
+    prepareForkForTask,
+    WORKFLOW_SCOPE_FIX,
     TOKEN_EXPIRY_WARN_MS,
     tmuxSendKeys,
     flushPendingTask,
@@ -15338,7 +15824,8 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     scheduleReadyRetry,
     startProgressReporting,
     progressTick,
-    advanceModelRotationForTask,
+    markModelRotationDispatched,
+    selectRotationModelForReady,
     // Local-only (synthetic pr-review) task surface — kubestellar/hive#5715.
     // PR_REVIEW_EVERY_N is exported so a test can enter the REAL cycle rather
     // than hand-build the task it is meant to be asserting about.
@@ -15614,6 +16101,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     effectiveReasoningEffort,
     // Reported effort with the `default` fallback (hivecommons/hive#21723).
     reportedReasoningEffort,
+    fusionTierFields,
     // #22390 observed-effort surface: the per-backend readers, the
     // provenance reporter and the refresh, exported so the precedence and
     // the transcript shapes are tested behaviourally.
@@ -15804,6 +16292,9 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     // needs-authentication banner tells a human to paste.
     ATTACH_COMMAND,
     loginBannerLines,
+    needsLoginTimeoutApplies,
+    needsLoginTimeoutMessage,
+    CLI_READY_TIMEOUT_MS,
     renderBoxedBanner,
     NEEDS_LOGIN_CONFIRM_TICKS,
     CONTAINER_NAME,
@@ -15871,6 +16362,9 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     currentHiveURLFromRegistry,
     handleTLSHostMismatch,
     connectHub,
+    permanentRefusalKind,
+    REFUSED_RETRY_BASE_MS,
+    REFUSED_RETRY_MAX_MS,
     __setRegistryFetch: fn => { fetchHubRegistry = fn; },
     recordHubSeen,
     writeHubsSeenNow,
@@ -15933,8 +16427,10 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
   // resolution and the `--version` call added for the CLI version — off the auth
   // path entirely, where a slow host could otherwise eat that budget. Failures are
   // already absorbed field-by-field, so this cannot stop the relay starting.
+  // The token probe runs first: detectCapabilities reports what it found as
+  // can_update_workflows (#23930).
+  checkPersonalTokenAtStart();
   detectCapabilities();
-  warnOnBroadPersonalToken();
   logBatchConfig();
   writeRelayPidFile();
   writeRelayStatus();

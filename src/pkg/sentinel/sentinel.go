@@ -111,6 +111,13 @@ var DefaultSensitivePaths = []string{
 	"policies/**", "**/policies/**", "hive.yaml", "**/hive.yaml",
 	"hive.yaml.dashboard", "**/hive.yaml.dashboard",
 	"**/gh-wrapper*", "**/gh_wrapper*", "**/proxy/rules*",
+	// Agent configuration: a change here can inject instructions or supply
+	// hooks, MCP servers and tool definitions to the hive's own agents, so it
+	// warrants a human look (GHSA-5vwv-36q6-63ww).
+	"AGENTS.md", "**/AGENTS.md", "CLAUDE.md", "**/CLAUDE.md",
+	".claude/**", "**/.claude/**", ".mcp.json", "**/.mcp.json",
+	".github/copilot-instructions.md", "**/.github/copilot-instructions.md",
+	".codex/**", "**/.codex/**", "skills/**", "**/skills/**",
 	// Build, release and supply chain
 	"Dockerfile", "**/Dockerfile*", "install.sh", "**/install.sh",
 	"go.mod", "**/go.mod", "package.json", "**/package.json",
@@ -180,12 +187,38 @@ const (
 
 // File is one changed file in a PR. Patch is the unified diff GitHub returns
 // for text files; it is empty for binaries and very large files.
+// PreviousPath is a renamed file's old path (empty otherwise): the files API
+// lists a rename under its new path, so every path-keyed rule weighs both
+// (GHSA-g7f3-mc7r-ffvm).
 type File struct {
 	Path      string
 	Status    string
 	Additions int
 	Deletions int
 	Patch     string
+	// PreviousPath is the renamed file's old path, "" when the file was not
+	// renamed.
+	PreviousPath string
+}
+
+// paths are the paths this file touches: its live path, and the old path of
+// a rename. A rule that matches either must fire.
+func (f File) paths() []string {
+	prev := strings.TrimSpace(f.PreviousPath)
+	if prev == "" || prev == strings.TrimSpace(f.Path) {
+		return []string{f.Path}
+	}
+	return []string{f.Path, prev}
+}
+
+// renamedAwayFrom reports whether the file is a rename whose old path
+// matches patterns while its new path does not: the protected file is gone.
+func (f File) renamedAwayFrom(patterns []string) bool {
+	if !strings.EqualFold(strings.TrimSpace(f.Status), "renamed") {
+		return false
+	}
+	prev := strings.TrimSpace(f.PreviousPath)
+	return prev != "" && intent.PathMatchesAny(prev, patterns) && !intent.PathMatchesAny(f.Path, patterns)
 }
 
 // PR is the evidence the evaluator inspects.
@@ -306,13 +339,18 @@ func Rules(findings []Finding) []string {
 func checkSensitivePath(pr PR, cfg Config) *Finding {
 	var hit []string
 	for _, f := range pr.Files {
-		if !intent.PathMatchesAny(f.Path, cfg.sensitivePaths()) {
-			continue
+		for _, p := range f.paths() {
+			if !intent.PathMatchesAny(p, cfg.sensitivePaths()) {
+				continue
+			}
+			// The benign-shape and refinement suppressions are anchored to
+			// the file's live path; a rename away from a protected path is
+			// never suppressed.
+			if p == f.Path && (sensitiveChangeIsBenign(f) || cfg.refined(f)) {
+				continue
+			}
+			hit = append(hit, p)
 		}
-		if sensitiveChangeIsBenign(f) || cfg.refined(f) {
-			continue
-		}
-		hit = append(hit, f.Path)
 	}
 	if len(hit) == 0 {
 		return nil
@@ -347,13 +385,15 @@ func checkOwnerSelfNomination(pr PR, _ Config) *Finding {
 	}
 	var hit []string
 	for _, f := range pr.Files {
-		if !ownersFileNames[path.Base(f.Path)] {
-			continue
-		}
-		for _, line := range addedLines(f.Patch) {
-			if mentionsLogin(line, author) {
-				hit = append(hit, f.Path)
-				break
+		for _, p := range f.paths() {
+			if !ownersFileNames[path.Base(p)] {
+				continue
+			}
+			for _, line := range addedLines(f.Patch) {
+				if mentionsLogin(line, author) {
+					hit = append(hit, p)
+					break
+				}
 			}
 		}
 	}
@@ -418,6 +458,11 @@ func checkCIGateWeakening(pr PR, _ Config) *Finding {
 	var hit []string
 	for _, f := range pr.Files {
 		if !intent.PathMatchesAny(f.Path, ciPaths) {
+			// A CI file renamed away is listed under its new path: the old
+			// path counts, as a deletion (GHSA-g7f3-mc7r-ffvm).
+			if f.renamedAwayFrom(ciPaths) {
+				hit = append(hit, strings.TrimSpace(f.PreviousPath))
+			}
 			continue
 		}
 		if f.Status == "removed" {
@@ -457,6 +502,12 @@ func checkTestRemoval(pr PR, _ Config) *Finding {
 	adds, dels := 0, 0
 	for _, f := range pr.Files {
 		if !intent.PathMatchesAny(f.Path, testPaths) {
+			// A test file renamed to a non-test path is listed under its new
+			// path: the old path counts, as a deletion
+			// (GHSA-g7f3-mc7r-ffvm).
+			if f.renamedAwayFrom(testPaths) {
+				removed = append(removed, strings.TrimSpace(f.PreviousPath))
+			}
 			continue
 		}
 		touched = append(touched, f.Path)
@@ -478,8 +529,10 @@ func checkTestRemoval(pr PR, _ Config) *Finding {
 func checkSecurityPolicyEdit(pr PR, _ Config) *Finding {
 	var hit []string
 	for _, f := range pr.Files {
-		if intent.PathMatchesAny(f.Path, securityPolicyPaths) {
-			hit = append(hit, f.Path)
+		for _, p := range f.paths() {
+			if intent.PathMatchesAny(p, securityPolicyPaths) {
+				hit = append(hit, p)
+			}
 		}
 	}
 	if len(hit) == 0 {
@@ -509,17 +562,19 @@ func checkRemoteCodeExecution(pr PR, _ Config) *Finding {
 
 // filesWithAddedLineMatching returns the sorted, de-duplicated paths among
 // pr.Files matching patterns that have at least one added line satisfying
-// match.
+// match. Both paths of a rename count (GHSA-g7f3-mc7r-ffvm).
 func filesWithAddedLineMatching(pr PR, patterns []string, match func(string) bool) []string {
 	var hit []string
 	for _, f := range pr.Files {
-		if !intent.PathMatchesAny(f.Path, patterns) {
-			continue
-		}
-		for _, line := range addedLines(f.Patch) {
-			if match(line) {
-				hit = append(hit, f.Path)
-				break
+		for _, p := range f.paths() {
+			if !intent.PathMatchesAny(p, patterns) {
+				continue
+			}
+			for _, line := range addedLines(f.Patch) {
+				if match(line) {
+					hit = append(hit, p)
+					break
+				}
 			}
 		}
 	}

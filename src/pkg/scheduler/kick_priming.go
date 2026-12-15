@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/hivecommons/hive/crux/agentsmd"
+	"github.com/hivecommons/hive/crux/confighash"
 	"github.com/hivecommons/hive/crux/skillreg"
 	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/claims"
@@ -163,8 +164,18 @@ func (s *Scheduler) primeAgentsMd(repo, repoRoot string) string {
 	// that applied so the operator can act on it (#17318).
 	effectiveCap := agentsmd.EffectiveMaxBytes(capBytes)
 	source, _ := os.ReadFile(filepath.Join(repoRoot, agentsmd.AgentsFileName))
-	if qualified := s.agentsMdStatusRepo(repo); qualified != "" {
+	qualified := s.agentsMdStatusRepo(repo)
+	// Hash the bytes as consumed and make a change visible (#24005). The hash
+	// is recorded on the dashboard's existing AGENTS.md status surface and, on
+	// a change, in the audit log.
+	hashName := qualified
+	if hashName == "" {
+		hashName = repoRoot
+	}
+	sourceHash := confighash.Observe("agentsmd", hashName, source)
+	if qualified != "" {
 		agentsmd.RecordStatus(qualified, agentsmd.InjectionStatus{
+			SourceSHA256:    sourceHash,
 			SourceBytes:     len(source),
 			RenderedBytes:   len(section),
 			CapBytes:        effectiveCap,
@@ -336,6 +347,14 @@ func (s *Scheduler) primeSkillsForRepo(agentName, repo, repoRoot string) string 
 		return ""
 	}
 	section := skillreg.InjectionText(kept)
+	// Hash the skill text as consumed so a change to the registry or a repo's
+	// skills is visible in the audit log (#24005). Keyed per agent and repo:
+	// two agents can declare different skill sets over the same registry.
+	hashName := agentName
+	if key := s.agentsMdStatusRepo(repo); key != "" {
+		hashName = agentName + "@" + key
+	}
+	confighash.Observe("skills", hashName, []byte(section))
 	s.logger.Info("skillreg: injecting skills into kick",
 		"agent", agentName,
 		"dir", skillsRegistryDir,

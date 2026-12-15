@@ -708,15 +708,24 @@ func approvedVerdict(string, int, string) ContributorLaneVerdict {
 
 func TestContributorLaneRefusesNoDCO(t *testing.T) {
 	signed := "Fix the widget\n\nSigned-off-by: Alice <" + contributorLaneTestAuthor + "@example.com>"
+	dcoCheck := []map[string]any{
+		{"name": "build", "status": "completed", "conclusion": "success"},
+		{"name": "DCO", "status": "completed", "conclusion": "success"},
+	}
 	for _, tc := range []struct {
 		name   string
 		labels []string
 		msgs   []string
 		head   string
 		status int
+		detect bool
+		checks []map[string]any
 		want   string
 	}{
 		{name: "hive label overrides signed commits", labels: []string{"no-dco", "dco-signoff: yes"}, msgs: []string{signed}, want: "contributor-lane:no_dco"},
+		{name: "unsigned head on a repo with a DCO check", msgs: []string{"Unsigned fix"}, detect: true, checks: dcoCheck, want: "contributor-lane:no_dco"},
+		{name: "unsigned head on a repo without DCO", msgs: []string{"Unsigned fix"}, detect: true},
+		{name: "no-dco label on a repo without DCO", labels: []string{"no-dco"}, msgs: []string{"Unsigned fix"}, detect: true},
 		{name: "unsigned commit after signed commit", msgs: []string{signed, "Unsigned fix"}, want: "contributor-lane:no_dco"},
 		{name: "wrong signer", msgs: []string{"Fix\n\nSigned-off-by: Someone else <other@users.noreply.github.com>"}, want: "contributor-lane:no_dco"},
 		{name: "commit list cannot be read", status: http.StatusInternalServerError, want: "contributor-lane:dco-check"},
@@ -727,15 +736,22 @@ func TestContributorLaneRefusesNoDCO(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := validContributorFixture()
 			fx.labels, fx.commitMessages, fx.issueComments = tc.labels, tc.msgs, nil
-			fx.commitHead, fx.commitStatus = tc.head, tc.status
+			fx.commitHead, fx.commitStatus, fx.checkRuns = tc.head, tc.status, tc.checks
 			api := newContributorLaneAPI(t, &fx)
 			defer api.Close()
 			policy := defaultContributorLanePolicy()
 			policy.RegistryTiersSufficient = true
 			clock := &contributorLaneClock{at: time.Date(2026, 10, 15, 13, 0, 0, 0, time.UTC)}
+			// The repo is configured to require DCO unless the case relies
+			// on what the CI walk detects (hivecommons/hive#24229).
+			dcoRequired := func(string) (bool, bool) { return true, true }
+			if tc.detect {
+				dcoRequired = func(string) (bool, bool) { return false, false }
+			}
 			engine := newContributorLaneEngine(api.URL, policy, clock, Options{
 				ContributorRegistryTier: registryTiers(map[string]string{contributorLaneTestAuthor: "trusted"}),
 				ContributorSoak:         soakedTracker(clock),
+				StageLabelPolicy:        func() StageLabelPolicy { return StageLabelPolicy{DCORequired: dcoRequired} },
 			})
 			_, reason, err := engine.trySweepContributorLanePR(context.Background(), "widget", "acme", "widget", 7, policy)
 			wantMerges := 0
@@ -1940,6 +1956,18 @@ func TestContributorLaneDiffReason(t *testing.T) {
 		{name: "small test trim", files: []intent.ChangedFile{cf("a/b_test.go", "modified", 0, 10)}, want: ""},
 		{name: "gutted tests", files: []intent.ChangedFile{cf("a/b_test.go", "modified", 5, 30)}, want: contributorLaneReasonTestsRemoved},
 		{name: "rewritten tests", files: []intent.ChangedFile{cf("a/b_test.go", "modified", 20, 30)}, want: ""},
+		// The files API lists a rename under its new path, so a workflow or
+		// test file renamed away reads as an unrelated path: both fences
+		// must match the old path too (GHSA-g7f3-mc7r-ffvm).
+		{name: "workflow renamed away", files: []intent.ChangedFile{
+			{Filename: "docs/ci.yml", PreviousFilename: ".github/workflows/ci.yml", Status: "renamed", Additions: 1, Deletions: 1},
+		}, want: contributorLaneReasonWorkflowPath},
+		{name: "test renamed away", files: []intent.ChangedFile{
+			{Filename: "docs/b.go", PreviousFilename: "a/b_test.go", Status: "renamed", Additions: 1, Deletions: 1},
+		}, want: contributorLaneReasonTestsRemoved},
+		{name: "unrelated rename", files: []intent.ChangedFile{
+			{Filename: "docs/b.md", PreviousFilename: "a/b.md", Status: "renamed", Additions: 1, Deletions: 1},
+		}, want: ""},
 	} {
 		if got := contributorLaneDiffReason(tc.files); got != tc.want {
 			t.Fatalf("%s: got %q want %q", tc.name, got, tc.want)

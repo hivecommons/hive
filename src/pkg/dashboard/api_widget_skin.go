@@ -42,6 +42,18 @@ var widgetTargets = map[string]bool{
 	widgetTargetGNOME:     true,
 }
 
+// widgetSkinDevice is the device scope a desktop widget follows. Every widget
+// target draws on a desktop, so a widget that follows the hive resolves the
+// desktop form factor's selection.
+const widgetSkinDevice = "desktop"
+
+// skinDigestHeader carries the digest of the look a widget follows on every
+// widget read response, so a widget can tell its cached palette is stale
+// without re-reading the palette endpoint. A header (not a body field) keeps
+// the per-panel wire shapes unchanged and cannot collide with a panel's own
+// keys.
+const skinDigestHeader = "X-Hive-Skin-Digest"
+
 // widgetPanels lists the panels the widget renders, in display order: the
 // governor readouts (mode gauge, MTTR, budget), the agent cards and the repo
 // chips. A skin's widget layout (when the format grows one) or ?panels=
@@ -72,12 +84,12 @@ type widgetSkinResponse struct {
 
 // handleWidgetSkin serves the resolved widget palette for ?target=ubersicht
 // (the default), kde or gnome.
-// With no ?skin= it resolves the hive's default look, so a widget that
-// follows the dashboard tracks the owner's choice; ?skin=<ref> pins one look
-// (the export flow bakes a pin into the widget file). The widget token
-// admits this path in authenticate; a session works too. A widget with no
-// credentials gets the dashboard's 401 and keeps its offline palette — the
-// plain fallback.
+// With no ?skin= it resolves the look the caller's effective selection names
+// (widgetSkinSelection documents the order), so a widget that follows the
+// dashboard tracks the owner's choice; ?skin=<ref> pins one look (the export
+// flow bakes a pin into the widget file). The widget token admits this path in
+// authenticate; a session works too. A widget with no credentials gets the
+// dashboard's 401 and keeps its offline palette — the plain fallback.
 func (s *Server) handleWidgetSkin(w http.ResponseWriter, r *http.Request) {
 	target := strings.TrimSpace(r.URL.Query().Get("target"))
 	if target == "" {
@@ -88,7 +100,7 @@ func (s *Server) handleWidgetSkin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ref := strings.TrimSpace(r.URL.Query().Get("skin"))
-	sk, id, err := s.resolveWidgetSkin(ref)
+	sk, id, err := s.resolveWidgetSkinForRequest(r, ref)
 	if err != nil {
 		status := http.StatusInternalServerError
 		var unknown errUnknownSkin
@@ -120,8 +132,109 @@ func (s *Server) handleWidgetSkin(w http.ResponseWriter, r *http.Request) {
 		Panels:  panels,
 		Charts:  widgetPanelCharts,
 	}
+	// The same digest a following widget compares against its cached palette.
+	if sk.Digest != "" {
+		w.Header().Set(skinDigestHeader, sk.Digest)
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	jsonResponse(w, resp)
+}
+
+// resolveWidgetSkinForRequest resolves the skin a request follows: an explicit
+// ?skin= ref, else the caller's effective selection (widgetSkinSelection),
+// else the hive default.
+func (s *Server) resolveWidgetSkinForRequest(r *http.Request, ref string) (skin.Skin, string, error) {
+	if ref == "" {
+		ref = s.widgetSkinSelection(r)
+	}
+	return s.resolveWidgetSkin(ref)
+}
+
+// widgetSkinSelection is the skin id the request's viewer/device selection
+// names, or "" when nothing is selected (the caller then uses the hive
+// default). A hive with no skins configured, or a selection naming a deleted
+// skin, also reads as "".
+//
+// This is the widget skin resolution order (RFC #22969 S-51). A widget that
+// follows the hive (SKIN_MODE=follow, the default) must render the SAME look
+// the owner sees in the dashboard after a quick skin pick, so this is the
+// dashboard's own order (config.DashboardSkinsConfig.Resolve), not the
+// hive-wide default alone:
+//
+//  1. person  — dashboard.skins.by_user[<viewer>]
+//  2. device  — dashboard.skins.by_device["desktop"]
+//  3. hive    — dashboard.skins.selection. With
+//     dashboard.skins.viewer_choice = false the hive pins every viewer to
+//     this selection and steps 1 and 2 are skipped, the dashboard's own rule.
+//  4. default — the hive default: dashboard.skin, else the dashboard.theme
+//     mapping (local/overrides for a customised theme, hive/<theme>
+//     otherwise). That is config.DashboardSkinRef, the look /api/skin.css
+//     serves when nothing is selected; it is what resolveWidgetSkin("")
+//     returns when this function reports no selection.
+//
+// Step 1 is the one the theme menu's quick picker writes (js/skins.js
+// choose(), scope "person"), which is why a widget that used to resolve only
+// the default kept the old look after a quick pick.
+func (s *Server) widgetSkinSelection(r *http.Request) string {
+	cfg, ok := s.skinsConfig()
+	if !ok {
+		return ""
+	}
+	id, _ := cfg.Resolve(s.widgetSkinViewer(r), widgetSkinDevice)
+	return id
+}
+
+// widgetSkinViewer names the person whose selection a widget follows: the
+// minting owner for a widget token or Linux widget key, else the signed-in
+// viewer (requestUser, "local" on an unproxied hive).
+//
+// A widget token carries the read-only actor identity, not a person; the
+// record's CreatedBy is the owner whose dashboard the widget sits beside. The
+// credential stays read-only — this only decides which stored selection to
+// read, so the widget shows the look that owner sees.
+func (s *Server) widgetSkinViewer(r *http.Request) string {
+	user := strings.TrimSpace(r.Header.Get("X-Hive-User"))
+	switch {
+	case user == widgetTokenActor:
+		rec, err := loadWidgetTokenRecord()
+		if err != nil || rec == nil {
+			return ""
+		}
+		return strings.TrimSpace(rec.CreatedBy)
+	case strings.HasPrefix(user, widgetKeyActorPrefix):
+		if file, err := loadWidgetKeys(); err == nil {
+			if rec, ok := file.Keys[strings.TrimPrefix(user, widgetKeyActorPrefix)]; ok {
+				return strings.TrimSpace(rec.CreatedBy)
+			}
+		}
+		return ""
+	}
+	return strings.TrimSpace(requestUser(r))
+}
+
+// widgetSkinDigest is the digest of the look a widget following the hive
+// renders, for the X-Hive-Skin-Digest response header. Empty when the skin
+// cannot be resolved (the caller then omits the header, and the widget falls
+// back to its time-based refresh).
+//
+// Resolution is in-process (config maps plus a built-in's canonical digest,
+// and the widget credential's small record file), with no network call, so it
+// is cheap enough for the widget poll cadence.
+func (s *Server) widgetSkinDigest(r *http.Request) string {
+	sk, _, err := s.resolveWidgetSkinForRequest(r, "")
+	if err != nil {
+		return ""
+	}
+	return sk.Digest
+}
+
+// setWidgetSkinDigest publishes the followed skin's digest on a widget read
+// response so a widget can detect a changed look without polling the palette
+// endpoint itself.
+func (s *Server) setWidgetSkinDigest(w http.ResponseWriter, r *http.Request) {
+	if digest := s.widgetSkinDigest(r); digest != "" {
+		w.Header().Set(skinDigestHeader, digest)
+	}
 }
 
 // resolveWidgetSkin resolves a widget skin reference to the skin document and
@@ -148,10 +261,35 @@ func (s *Server) resolveWidgetSkin(ref string) (skin.Skin, string, error) {
 	if sk, ok := skin.Builtin(ref); ok {
 		return sk, sk.Metadata.ID + "@" + sk.Metadata.Version, nil
 	}
+	// A saved document (Skin Studio, dashboard.skins.documents) is what a
+	// person's own pick usually names, so it resolves before the shared
+	// library store. A saved document that no longer validates falls through
+	// to the default, the same fallback GET /api/skins reports.
+	if doc, ok := s.savedSkinDoc(ref); ok && skin.Validate(&doc) == nil {
+		if doc.Digest == "" {
+			if digest, err := skin.Digest(&doc); err == nil {
+				doc.Digest = digest
+			}
+		}
+		return doc, doc.Metadata.ID + "@" + doc.Metadata.Version, nil
+	}
 	if sk, ok, err := s.skins().Get(ref); err == nil && ok {
 		return sk, sk.Metadata.ID + "@" + sk.Metadata.Version, nil
 	}
 	return skin.Skin{}, "", errUnknownSkin{ref: ref}
+}
+
+// savedSkinDoc returns the saved skin document with id ref, if any.
+func (s *Server) savedSkinDoc(ref string) (skin.Skin, bool) {
+	cfg, ok := s.skinsConfig()
+	if !ok {
+		return skin.Skin{}, false
+	}
+	doc, found := cfg.Document(ref)
+	if !found || doc == nil {
+		return skin.Skin{}, false
+	}
+	return *doc, true
 }
 
 // widgetPaletteKeys maps the widget's palette slots onto the ADR-0018 tokens

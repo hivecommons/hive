@@ -28,6 +28,8 @@ body.onboarding-gate-open #hive-dashboard-root > [data-dashboard-section] {
    nav chip - and the h1's duplicate ACMM badge - is hidden. */
 body.onboarding-gate-open #acmm-main-badge,
 body.onboarding-gate-open #oc-drawer-toggle,
+body.onboarding-gate-open #oc-theme-menu-wrap,
+body.onboarding-gate-open #oc-gh-menu-activity,
 body.onboarding-gate-open #oc-matrix-tab,
 body.onboarding-gate-open #oc-skin-btn,
 body.onboarding-gate-open [id="feedback-bug-btn"],

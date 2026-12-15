@@ -6912,6 +6912,93 @@ test('agy ToS wizard selects Done, but non-agy or prose matches do not', () => {
   } finally { teardown(codex); }
 });
 
+test('#24071 agy tall color-scheme wizard classifies as onboarding despite 22-line preview box', () => {
+  const tallThemePane = [
+    'Welcome to Antigravity CLI!',
+    '',
+    'Choose your color scheme:        ╭──────────────────────────────────────────╮',
+    '  > terminal                     │ > you: add a greeting function           │',
+    '    light                        │   Here\'s the change:                     │',
+    '    solarized light              │   3     import "fmt"                     │',
+    '    colorblind-friendly light    │   4                                      │',
+    '    dark                         │   5  -  func main() {                    │',
+    '    solarized dark               │   5  +  func greet(name string) {        │',
+    '    colorblind-friendly dark     │   6  +      fmt.Printf("Hello!\\n")       │',
+    '    tokyo night                  │   7     }                                │',
+    '                                 │   ▾ Thought Process                      │',
+    '                                 │     I need to add a greeting function.   │',
+    '                                 │   ⚙ tool: write_file main.go             │',
+    '                                 │   ◉ task: Implementing greeting          │',
+    '                                 │   ✗ error: compilation failed            │',
+    '                                 │   ⚠ warning: deprecation warning         │',
+    '                                 │   → link: file:///path/to/main.go        │',
+    '                                 │   ★ accent: highlighted text             │',
+    '                                 │   · dim: press Enter to continue         │',
+    '                                 ╰──────────────────────────────────────────╯',
+    '',
+    '    [Next]',
+    '',
+    '  ↑/↓ Navigate · enter Confirm',
+    '                                                      Gemini 4 Neon · medium',
+  ].join('\n');
+  const relay = loadRelay({ backend: 'agy', cliStates: [tallThemePane] });
+  try {
+    assert.strictEqual(relay.getCLIState(), 'onboarding');
+    assert.strictEqual(relay.blockingPromptKey(tallThemePane), null);
+  } finally { teardown(relay); }
+
+  // Stale "Choose your color scheme:" scrollback without the live wizard footer
+  // must still not trigger onboarding.
+  const staleThemePane = [
+    'Choose your color scheme:',
+    ...Array.from({ length: 20 }, (_, i) => `ordinary output line ${i}`),
+    '> ',
+  ].join('\n');
+  const staleRelay = loadRelay({ backend: 'agy', cliStates: [staleThemePane] });
+  try {
+    assert.notStrictEqual(staleRelay.getCLIState(), 'onboarding');
+  } finally { teardown(staleRelay); }
+});
+
+test('#24071 agy ToS wizard classifies 16-line pane and toggles checked telemetry checkbox off before Done', () => {
+  // Real 16-non-blank-line capture from agy 1.5.0 where "Terms of Service & Data Use"
+  // sits on line 16 from the bottom (outside the 15-line tail) and "> [x]" is checked.
+  const liveTosPane = [
+    'Terms of Service & Data Use',
+    '',
+    'AI coding agents are known to have certain security risks, including autonomous code execution.',
+    'Ensure that you monitor and verify all actions taken by the agent.',
+    '',
+    '--------------------------------------------------------------------------------',
+    '',
+    '  > [x] Yes, I agree to help improve Antigravity CLI by allowing',
+    '      Google to collect and use my Interactions data,',
+    '      subject to the Google Antigravity CLI Terms of Service',
+    '      and Google Privacy Policy. I understand I can',
+    '      choose to opt out later whenever I want via my',
+    '      settings.',
+    '',
+    '      Links:',
+    '      - Terms of Service: https://antigravity.google/terms',
+    '      - Privacy Policy: https://policies.google.com/privacy',
+    '',
+    '    [Previous]      [Done]',
+    '',
+    '  ↑/↓ Navigate · enter Toggle',
+    '                                                      Gemini 4 Neon · high',
+  ].join('\n');
+  const checkedTick = liveTosPane.replace('[x]', '[✓]');
+  const uncheckedLive = liveTosPane.replace('[x]', '[ ]');
+  const agy = loadRelay({ backend: 'agy', cliStates: [liveTosPane] });
+  try {
+    assert.strictEqual(agy.getCLIState(), 'onboarding');
+    assert.strictEqual(agy.blockingPromptKey(liveTosPane), 'Enter Down Right');
+    assert.strictEqual(agy.blockingPromptKey(checkedTick), 'Enter Down Right');
+    assert.strictEqual(agy.blockingPromptKey(uncheckedLive), 'Down Right');
+    assert.strictEqual(agy.blockingPromptKey(AGY_TOS_PANE), 'Down Right');
+  } finally { teardown(agy); }
+});
+
 test('codex no-work verdict is COMPLETE despite stale activity in scrollback', () => {
   const relay = loadRelay({ backend: 'codex' });
   try {
@@ -7979,6 +8066,71 @@ test('#7760: a bare omp with no advisor and no session reports config default an
     assert.strictEqual(auth.advisor_model, undefined, 'no advisor configured: the field is omitted, not empty');
     assert.strictEqual(auth.advisor_reasoning_effort, undefined);
     assert.deepStrictEqual(relay.advisorFields(), {});
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+// hivecommons/hive#24113: omp writes modelRoles as a one-line flow mapping.
+// The reader knew only the block form, so a fresh omp relay (no session
+// record yet) authenticated with no model and a hive that accepts only listed
+// models refused it at connect.
+test('#24113: parseOmpConfig reads the flow-mapping form omp writes', () => {
+  const fx = makeOmpFixture({ config: [
+    'modelRoles: { default: anthropic/claude-opus-5-5:high, advisor: "openai-codex/gpt-5.6-terra" }',
+    'advisor: { enabled: true }',
+    'theme: { dark: titanium }',
+    '',
+  ].join('\n') });
+  const relay = loadRelay({ backend: 'omp' });
+  try {
+    assert.deepStrictEqual(relay.parseOmpConfig(path.join(fx.agentDir, 'config.yml')), {
+      defaultSelection: 'anthropic/claude-opus-5-5:high',
+      advisorSelection: 'openai-codex/gpt-5.6-terra',
+      advisorEnabled: true,
+    });
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#24113: a flow-mapping prewalk config resolves its roles', () => {
+  const fx = makeOmpFixture({ config: [
+    'modelRoles: { default: anthropic/claude-opus-5-5, smol: openai-codex/gpt-5.6-luna:low }',
+    'prewalk: { enabled: true }',
+    'defaultThinkingLevel: medium',
+    '',
+  ].join('\n') });
+  const relay = loadRelay({ backend: 'omp' });
+  try {
+    assert.deepStrictEqual(relay.parseOmpPrewalkConfig(path.join(fx.agentDir, 'config.yml')), {
+      enabled: true, from: '@default', into: '@smol', defaultThinkingLevel: 'medium',
+      roles: { default: 'anthropic/claude-opus-5-5', smol: 'openai-codex/gpt-5.6-luna:low' },
+    });
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#24113: with AGENT_MODEL unset and no session record, auth_response and ready carry the configured omp model', () => {
+  const fx = makeOmpFixture({ config: 'modelRoles: { default: anthropic/claude-opus-5-5 }\nsetupVersion: 3\n' });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }));
+    const auth = relay.__sent.find(m => m.type === 'auth_response');
+    assert.strictEqual(auth.model, 'anthropic/claude-opus-5-5');
+    assert.strictEqual(auth.model_source, 'configured');
+    relay.sendTo(relay.getHubs()[0], { type: 'ready', seq: 1 });
+    const ready = relay.__sent.find(m => m.type === 'ready');
+    assert.ok(ready, 'expected a ready frame');
+    assert.strictEqual(ready.model, 'anthropic/claude-opus-5-5', 'a ready names the model so a pending hive can admit the relay');
+    assert.strictEqual(ready.model_source, 'configured');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#24113: a ready reuses the model already detected instead of re-detecting it', () => {
+  const fx = makeOmpFixture({ config: 'modelRoles: { default: anthropic/claude-opus-5-5 }\nsetupVersion: 3\n' });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    relay.__setDetectedModel('openai-codex/gpt-6.1-terra');
+    relay.sendTo(relay.getHubs()[0], { type: 'ready', seq: 1 });
+    const ready = relay.__sent.find(m => m.type === 'ready');
+    assert.strictEqual(ready.model, 'openai-codex/gpt-6.1-terra',
+      'an idle poll must not re-read config/session when a model is already known');
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
@@ -9107,6 +9259,7 @@ test('#5478 redactTokens matches the Go scrubber credential categories', () => {
     ['encrypted PEM key', '-----BEGIN ENCRYPTED PRIVATE KEY-----\nkey-data\n-----END ENCRYPTED PRIVATE KEY-----'],
     ['PGP key', '-----BEGIN PGP PRIVATE KEY BLOCK-----\nkey-data\n-----END PGP PRIVATE KEY BLOCK-----'],
     ['Basic auth header', 'Authorization: Basic aGl2ZTpzM2NyM3QtdmFsdWU='],
+    ['task MCP launch token', `hive_mcp_v1.eyJ${'a'.repeat(30)}.${'b'.repeat(43)}`],
   ];
   try {
     for (const [name, secret] of cases) {
@@ -10789,6 +10942,64 @@ test('#6437 bob is told about its API key, not to type /login', () => {
       'attaching to the pane cannot fix a missing API key, so the banner must not send the operator there');
     assert.ok(!/Waiting for login to complete/.test(text),
       'no login is coming for bob; promising one misdescribes what the relay will do');
+  } finally { teardown(relay); }
+});
+
+// #23921: a host agy signed in via the OS keyring works standalone but has
+// no credential FILE to stage, so the container pane blocks on login while
+// the host looks healthy. The banner must say the keyring is deliberately
+// not mounted (not "your login is broken"), and the agy wait must expire
+// per cycle (the relay re-arms, so the banner must not claim a total bound).
+test('#23921 agy banner explains a keyring-backed host login does not transfer', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    const text = relay.loginBannerLines('agy', 'podman exec -it c tmux attach -t contributor').join('\n');
+    assert.ok(/OS keyring/.test(text),
+      'agy banner must name the OS keyring as the reason a working host login is absent here');
+    assert.ok(/never mounted/.test(text),
+      'agy banner must say the host keyring is deliberately never mounted into the container');
+    assert.ok(/only for this container run/.test(text),
+      'agy banner must say the in-container sign-in lasts only for this run');
+    assert.ok(/sign in again/.test(text),
+      'agy banner must tell the operator re-authentication next run is expected');
+    assert.ok(/expires after/.test(text) && /relay waits again/.test(text),
+      'agy banner must say each wait expires and the relay waits again, not promise a total bound the re-arm contradicts');
+    assert.ok(!/waiting indefinitely/.test(text),
+      'agy banner must not claim the relay stops waiting indefinitely');
+  } finally { teardown(relay); }
+});
+
+test('#23921 agy needs-login timeout message names the keyring limitation and the remedy', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    const minutes = Math.round(relay.CLI_READY_TIMEOUT_MS / 60000);
+    const msg = relay.needsLoginTimeoutMessage('agy');
+    assert.ok(msg.includes('Antigravity (agy) needs authentication'),
+      'the timeout rejection must name agy, not a generic CLI');
+    assert.ok(msg.includes(`${minutes} minutes`),
+      'the timeout rejection must state the bound that expired');
+    assert.ok(/OS keyring/.test(msg) && /never mounted/.test(msg),
+      'the timeout rejection must explain the host keyring is not available in the container');
+    assert.ok(/Sign in inside the container/.test(msg),
+      'the timeout rejection must name the supported remedy');
+    assert.ok(/re-authentication is expected/.test(msg),
+      'the timeout rejection must say the in-container sign-in does not survive the container');
+    // Every other backend keeps the pre-existing generic timeout wording:
+    // only agy has the keyring story, and 'starting' timeouts already use it.
+    assert.ok(/^CLI did not become ready within timeout/.test(relay.needsLoginTimeoutMessage('claude')),
+      'non-agy backends keep the generic readiness-timeout wording');
+  } finally { teardown(relay); }
+});
+
+test('#23921 needs-login timeout applies to agy only, not interactive-login backends', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    assert.strictEqual(relay.needsLoginTimeoutApplies('agy'), true,
+      'agy needs-login waits expire: a keyring-backed host login can never clear the pane');
+    for (const backend of ['claude', 'codex', 'copilot', 'omp', 'litellm']) {
+      assert.strictEqual(relay.needsLoginTimeoutApplies(backend), false,
+        `${backend} needs-login is an operator-interactive login and must not expire into an environment task failure`);
+    }
   } finally { teardown(relay); }
 });
 
@@ -12652,6 +12863,183 @@ test('#18238 a narrow classic token, no token, or a failed probe does not warn',
   } finally {
     console.warn = origWarn;
     teardown(relay);
+  }
+});
+
+// ── #23930: workflow scope probe and fork sync before every task ─────────────
+
+test('#23930 the start probe warns about a classic token without the workflow scope and reports it to the hub', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const origWarn = console.warn;
+  const warnings = [];
+  console.warn = (m) => { warnings.push(String(m)); };
+  try {
+    const got = relay.checkPersonalTokenAtStart(() => ['public_repo', 'read:org'], { GH_TOKEN: 'set' });
+    assert.ok(got.workflow && got.workflow.includes(relay.WORKFLOW_SCOPE_FIX), `expected the workflow warning with its fix, got: ${got.workflow}`);
+    assert.ok(warnings.some(w => /no `workflow` scope/.test(w)), 'the warning never reached the log');
+    assert.strictEqual(relay.detectCapabilities().can_update_workflows, false, 'the hub must see the missing scope');
+  } finally {
+    console.warn = origWarn;
+    teardown(relay);
+  }
+});
+
+test('#23930 the start probe stays silent for a token with the workflow scope, and says nothing it cannot know', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const origWarn = console.warn;
+  const warnings = [];
+  console.warn = (m) => { warnings.push(String(m)); };
+  try {
+    assert.strictEqual(relay.checkPersonalTokenAtStart(() => ['public_repo', 'workflow'], { GH_TOKEN: 'set' }).workflow, null);
+    assert.ok(!warnings.some(w => /workflow/.test(w)), `no workflow warning expected, got: ${warnings}`);
+    assert.strictEqual(relay.detectCapabilities().can_update_workflows, true);
+    assert.strictEqual(relay.workflowScopeWarning(null), null, 'a fine-grained token has no scopes to read');
+    assert.strictEqual(relay.tokenCanUpdateWorkflows(null), undefined);
+  } finally {
+    console.warn = origWarn;
+    teardown(relay);
+  }
+});
+
+const FORK_TASK = { type: 'task_assign', task_id: 't-23930', kind: 'issue', repo: 'up/proj', number: 7, title: 'fork task', prompt: 'do the thing', push_to_fork: true, base_branch: 'v6' };
+
+test('#23930 forkSyncPlan syncs only a fork-backed GitHub issue task of a contributor who is not the owner', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  try {
+    assert.deepStrictEqual(relay.forkSyncPlan(FORK_TASK, 'me'), { repo: 'up/proj', upstreamOwner: 'up', fork: 'me/proj', base: 'v6' });
+    assert.strictEqual(relay.forkSyncPlan({ ...FORK_TASK, push_to_fork: undefined }, 'me'), null, 'an older hub sends no mark: today\'s behaviour');
+    assert.strictEqual(relay.forkSyncPlan({ ...FORK_TASK, kind: 'fix-pr' }, 'me'), null);
+    assert.strictEqual(relay.forkSyncPlan({ ...FORK_TASK, forge: 'forgejo' }, 'me'), null);
+    assert.strictEqual(relay.forkSyncPlan(FORK_TASK, ''), null);
+    assert.strictEqual(relay.forkSyncPlan(FORK_TASK, 'UP'), null, 'the owner works in the repository itself');
+    assert.strictEqual(relay.forkSyncPlan({ ...FORK_TASK, base_branch: 'a..b' }, 'me'), null);
+  } finally { teardown(relay); }
+});
+
+// fakeForkAPI answers the three sync calls from a script and records them.
+function fakeForkAPI({ fork, compare, sync }) {
+  const calls = [];
+  const api = (args, cb) => {
+    calls.push(args);
+    const path = args.find(a => a.startsWith('repos/'));
+    if (/merge-upstream$/.test(path)) cb(sync);
+    else if (/\/compare\//.test(path)) cb(compare);
+    else cb(fork);
+  };
+  return { api, calls };
+}
+const FORK_OK = { ok: true, status: 200, body: { fork: true, parent: { full_name: 'up/proj', default_branch: 'main' } } };
+
+test('#23930 the relay syncs the fork\'s copy of the base branch; fast-forward and already up to date both succeed', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  try {
+    const ff = fakeForkAPI({ fork: FORK_OK, compare: { ok: true, status: 200, body: { ahead_by: 0, behind_by: 483 } }, sync: { ok: true, status: 200, body: { merge_type: 'fast-forward' } } });
+    let got;
+    relay.syncContributorFork(FORK_TASK, r => { got = r; }, ff.api, 'me');
+    assert.strictEqual(got.outcome, 'fast_forwarded');
+    assert.deepStrictEqual(ff.calls[2], ['-X', 'POST', 'repos/me/proj/merge-upstream', '-f', 'branch=v6'], 'the sync API is called for the task\'s base branch');
+    assert.strictEqual(ff.calls[1][0], 'repos/me/proj/compare/up:v6...v6?per_page=1');
+
+    const current = fakeForkAPI({ fork: FORK_OK, compare: { ok: true, status: 200, body: { ahead_by: 0, behind_by: 0 } } });
+    relay.syncContributorFork(FORK_TASK, r => { got = r; }, current.api, 'me');
+    assert.strictEqual(got.outcome, 'up_to_date');
+    assert.strictEqual(current.calls.length, 2, 'a current fork is not synced');
+
+    const noBase = fakeForkAPI({ fork: FORK_OK, compare: { ok: true, status: 200, body: { ahead_by: 0, behind_by: 0 } } });
+    relay.syncContributorFork({ ...FORK_TASK, base_branch: '' }, r => { got = r; }, noBase.api, 'me');
+    assert.strictEqual(got.base, 'main', 'with no base from the hub the upstream default branch is synced');
+  } finally { teardown(relay); }
+});
+
+test('#23930 a diverged fork base is reported, not overwritten', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  try {
+    const f = fakeForkAPI({ fork: FORK_OK, compare: { ok: true, status: 200, body: { ahead_by: 2, behind_by: 40 } } });
+    let got;
+    relay.syncContributorFork(FORK_TASK, r => { got = r; }, f.api, 'me');
+    assert.strictEqual(got.outcome, 'diverged');
+    assert.ok(!f.calls.some(a => a.includes('POST')), 'a fork branch with commits of its own is never synced');
+  } finally { teardown(relay); }
+});
+
+test('#23930 a bare 403 or 422 from the sync is not a workflow-scope refusal, even for a token without the scope', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const origWarn = console.warn;
+  console.warn = () => {};
+  try {
+    relay.checkPersonalTokenAtStart(() => ['public_repo'], { GH_TOKEN: 'set' });
+    assert.strictEqual(relay.detectCapabilities().can_update_workflows, false);
+    for (const refusal of [
+      { ok: false, status: 403, body: null, message: 'API rate limit exceeded for user ID 1. (HTTP 403)' },
+      { ok: false, status: 403, body: null, message: 'Resource protected by organization SAML enforcement. (HTTP 403)' },
+      { ok: false, status: 422, body: null, message: 'Validation Failed (HTTP 422)' },
+    ]) {
+      const f = fakeForkAPI({ fork: FORK_OK, compare: { ok: true, status: 200, body: { ahead_by: 0, behind_by: 9 } }, sync: refusal });
+      let got;
+      relay.syncContributorFork(FORK_TASK, r => { got = r; }, f.api, 'me');
+      assert.strictEqual(got.outcome, 'failed', `${refusal.message} must let the task go ahead, got ${got.outcome}`);
+    }
+  } finally {
+    console.warn = origWarn;
+    teardown(relay);
+  }
+});
+
+test('#23930 a sync refused for the workflow scope ends the task as an environment failure before the agent starts', () => {
+  const relay = loadRelay({ backend: 'claude', execFileResult: { defer: true }, env: { HIVE_CONTRIBUTOR_USERNAME: 'me' } });
+  const origWarn = console.warn; const origErr = console.error; const origLog = console.log;
+  console.warn = () => {}; console.error = () => {}; console.log = () => {};
+  try {
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify(FORK_TASK));
+    const typed = () => relay.__commands.some(c => /send-keys/.test(c) && /do the thing/.test(c));
+    assert.ok(!typed(), 'the prompt waits for the fork sync');
+    relay.__completeDeferredExecFile(null, JSON.stringify(FORK_OK.body), '');
+    relay.__completeDeferredExecFile(null, JSON.stringify({ ahead_by: 0, behind_by: 3517 }), '');
+    const refusal = 'refusing to allow a Personal Access Token to create or update workflow `.github/workflows/ci.yml` without `workflow` scope';
+    relay.__completeDeferredExecFile(Object.assign(new Error('exit 1'), { code: 1 }), JSON.stringify({ message: refusal }), 'gh: ' + refusal + ' (HTTP 422)\n');
+    assert.ok(!typed(), 'no agent run on a branch known to be unpushable');
+    const failed = relay.__sent.filter(m => m.type === 'task_failed');
+    assert.strictEqual(failed.length, 1);
+    assert.strictEqual(failed[0].failure_kind, 'environment');
+    assert.ok(failed[0].reason.includes(refusal), 'GitHub\'s own text is carried');
+    // The hub books the push hold from this reason (contribute_repo_push_hold.go,
+    // forkPushScopeRefusalRE): a push that cannot be made, then the workflow
+    // scope, and the fork named as <login>/<repo>.
+    assert.ok(/cannot push to fork me\/proj: .{0,140}workflow scope/.test(failed[0].reason), failed[0].reason);
+    assert.strictEqual(relay.getCurrentTask(), null);
+  } finally {
+    console.warn = origWarn; console.error = origErr; console.log = origLog;
+    teardown(relay);
+  }
+});
+
+test('#23930 a fast-forwarded fork lets the task go ahead; a failed sync goes ahead as before', () => {
+  const relay = loadRelay({ backend: 'claude', execFileResult: { defer: true }, env: { HIVE_CONTRIBUTOR_USERNAME: 'me' } });
+  const origWarn = console.warn; const origLog = console.log;
+  console.warn = () => {}; console.log = () => {};
+  try {
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify(FORK_TASK));
+    relay.__completeDeferredExecFile(null, JSON.stringify(FORK_OK.body), '');
+    relay.__completeDeferredExecFile(null, JSON.stringify({ ahead_by: 0, behind_by: 5 }), '');
+    relay.__completeDeferredExecFile(null, JSON.stringify({ merge_type: 'fast-forward' }), '');
+    assert.ok(relay.__commands.some(c => /send-keys/.test(c) && /do the thing/.test(c)), 'the prompt goes out after the sync');
+    assert.strictEqual(relay.__sent.filter(m => m.type === 'task_failed').length, 0);
+  } finally {
+    console.warn = origWarn; console.log = origLog;
+    teardown(relay);
+  }
+  const offline = loadRelay({ backend: 'claude', execFileResult: { defer: true }, env: { HIVE_CONTRIBUTOR_USERNAME: 'me' } });
+  console.warn = () => {}; console.log = () => {};
+  try {
+    offline.setCliReady(true);
+    offline.handleMessage(JSON.stringify(FORK_TASK));
+    offline.__completeDeferredExecFile(Object.assign(new Error('exit 1'), { code: 1 }), '', 'gh: Server Error (HTTP 502)\n');
+    assert.ok(offline.__commands.some(c => /send-keys/.test(c) && /do the thing/.test(c)), 'a sync that fails for another reason does not stop the task');
+  } finally {
+    console.warn = origWarn; console.log = origLog;
+    teardown(offline);
   }
 });
 
@@ -15242,6 +15630,28 @@ test('#6938 a repo name that is not owner/name never becomes authorized scope', 
     relay.recordAuthorizedRepo('good-org/good.repo_1');
     assert.deepStrictEqual(relay.getAuthorizedRepos(), ['good-org/good.repo_1']);
   } finally { console.error = orig; teardown(relay); }
+});
+
+// The review prompt tells the agent to run its gh command lines verbatim.
+// An env-var assignment prefix (`GH_TOKEN=$GH_TOKEN gh pr list ...`) adds
+// nothing — gh already reads GH_TOKEN from the environment — but at least one
+// backend renders env-prefixed commands as tool calls whose header prints the
+// EXPANDED value, so the prefix put the contributor's personal token on screen
+// (tmux scrollback, `just contribute-watch`, any screen share) in clear text.
+// No relay-built prompt may carry an env assignment.
+test('the review prompt never carries an env assignment prefix', () => {
+  const relay = loadRelay({});
+  try {
+    relay.clearAuthorizedRepos();
+    ['foo/bar', 'foo/baz'].forEach(relay.recordAuthorizedRepo);
+    const prompt = relay.buildReviewPrompt(['foo/bar'], relay.getAuthorizedRepos(), 'ct-bot');
+    assert.match(prompt, /gh pr list --repo foo\/bar --author ct-bot --state open/,
+      `the gh command itself must survive: ${prompt}`);
+    assert.ok(!prompt.includes('GH_TOKEN=$GH_TOKEN'),
+      `the token-echoing prefix is the bug: ${prompt}`);
+    assert.ok(!/\b[A-Z_]+=\$?[A-Za-z_][A-Za-z0-9_]*\s+gh\b/.test(prompt),
+      `no env assignment may prefix a gh command: ${prompt}`);
+  } finally { teardown(relay); }
 });
 
 test('#6938 buildReviewPrompt re-filters its inputs and the author login', () => {
@@ -18776,6 +19186,173 @@ test('#22785 relay: unset, the batch never withholds ready', () => {
   } finally { teardown(relay); }
 });
 
+// ---------------------------------------------------------------------------
+// hivecommons/hive#24233: a relay refused for an invalid, missing or revoked
+// registration token used to exit, and a supervisor restarting it at once
+// retried every couple of seconds. It now stays up and retries the refusing
+// hub on a growing delay, saying how to fix the token or restore the account.
+
+test('#24233 a relay refused with an invalid registration token by its only hub neither exits nor reconnects at once', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const exits = [];
+  relay.__setExitProcess(code => { exits.push(code); });
+  const origSetTimeout = global.setTimeout; const scheduled = [];
+  try {
+    withQuietConsole(lines => {
+      const { hub, ws } = refusedHub(relay);
+      global.setTimeout = (cb, ms) => { scheduled.push(ms); return 0; };
+      relay.handleMessage(JSON.stringify({ type: 'auth_failed', reason: 'Invalid registration token' }), hub);
+      ws.emit('close', 1008, 'invalid registration token');
+      global.setTimeout = origSetTimeout;
+
+      assert.deepStrictEqual(exits, [], 'a token refusal must not exit into a supervisor restart');
+      assert.deepStrictEqual(scheduled, [relay.REFUSED_RETRY_BASE_MS], `want one retry after ${relay.REFUSED_RETRY_BASE_MS}ms, got ${JSON.stringify(scheduled)}`);
+      assert.ok(relay.REFUSED_RETRY_BASE_MS >= 60000, 'the first retry waits at least a minute');
+      assert.ok(lines.some(l => /Invalid registration token/.test(l) && /Retrying in/.test(l)), `the reason stays on screen: ${lines.join(' | ')}`);
+      assert.ok(lines.some(l => /POST \/api\/contribute\/reissue-token/.test(l)), `the log says how to reissue the token: ${lines.join(' | ')}`);
+      assert.ok(lines.some(l => /register again/.test(l)), `the log says the relay can register again: ${lines.join(' | ')}`);
+    });
+  } finally {
+    global.setTimeout = origSetTimeout;
+    teardown(relay);
+  }
+});
+
+test('#24233 repeated token refusals back off from 1 minute up to 30 minutes', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  relay.__setExitProcess(() => {});
+  const origSetTimeout = global.setTimeout; const scheduled = [];
+  try {
+    withQuietConsole(() => {
+      for (let i = 0; i < 8; i++) {
+        const { hub, ws } = refusedHub(relay);
+        global.setTimeout = (cb, ms) => { scheduled.push(ms); return 0; };
+        relay.handleMessage(JSON.stringify({ type: 'auth_failed', reason: 'Invalid registration token' }), hub);
+        ws.emit('close', 1008, 'invalid registration token');
+        global.setTimeout = origSetTimeout;
+      }
+    });
+    assert.strictEqual(relay.REFUSED_RETRY_MAX_MS, 30 * 60 * 1000);
+    assert.deepStrictEqual(scheduled, [60000, 120000, 240000, 480000, 960000, 1800000, 1800000, 1800000]);
+  } finally {
+    global.setTimeout = origSetTimeout;
+    teardown(relay);
+  }
+});
+
+test('#24233 a relay refused for a revoked account backs off, names the operator fix, and connects once access is restored', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const exits = [];
+  relay.__setExitProcess(code => { exits.push(code); });
+  const origSetTimeout = global.setTimeout; const scheduled = [];
+  try {
+    withQuietConsole(lines => {
+      relay.setCliReady(true);
+      let { hub, ws } = refusedHub(relay);
+      global.setTimeout = (cb, ms) => { scheduled.push(ms); return 0; };
+      relay.handleMessage(JSON.stringify({ type: 'auth_failed', reason: 'Access has been revoked' }), hub);
+      ws.emit('close', 1008, 'access has been revoked');
+      global.setTimeout = origSetTimeout;
+
+      assert.deepStrictEqual(exits, [], 'a revoked account must not exit into a supervisor restart');
+      assert.deepStrictEqual(scheduled, [relay.REFUSED_RETRY_BASE_MS]);
+      assert.ok(lines.some(l => /Access has been revoked/.test(l) && /Retrying in/.test(l)), `the revocation stays on screen: ${lines.join(' | ')}`);
+      assert.ok(lines.some(l => /operator has to restore/.test(l)), `the log names the operator action: ${lines.join(' | ')}`);
+
+      ({ hub, ws } = refusedHub(relay));
+      relay.__sent.length = 0;
+      relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor' }), hub);
+      assert.strictEqual(hub.authFailed, false);
+      assert.strictEqual(hub.refusedRetryMs, 0, 'an accepted connection clears the revocation backoff');
+      assert.ok(relay.__sent.some(m => m.type === 'ready'), 'the restored relay asks for work');
+    });
+  } finally {
+    global.setTimeout = origSetTimeout;
+    teardown(relay);
+  }
+});
+
+test('#24233 a relay whose token becomes accepted connects on its next retry and clears the refusal backoff', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  relay.__setExitProcess(() => {});
+  const origSetTimeout = global.setTimeout;
+  try {
+    withQuietConsole(() => {
+      relay.setCliReady(true);
+      let { hub, ws } = refusedHub(relay);
+      global.setTimeout = () => 0;
+      relay.handleMessage(JSON.stringify({ type: 'auth_failed', reason: 'Invalid registration token' }), hub);
+      ws.emit('close', 1008, 'invalid registration token');
+      global.setTimeout = origSetTimeout;
+      assert.strictEqual(hub.authFailed, true);
+
+      ({ hub, ws } = refusedHub(relay));
+      relay.__sent.length = 0;
+      relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor' }), hub);
+      assert.strictEqual(hub.authFailed, false);
+      assert.strictEqual(hub.refusedRetryMs, 0, 'an accepted connection clears the refusal backoff');
+      assert.ok(relay.__sent.some(m => m.type === 'ready'), 'the accepted relay asks for work');
+
+      const scheduled = [];
+      global.setTimeout = (cb, ms) => { scheduled.push(ms); return 0; };
+      ws.emit('close', 1006, '');
+      global.setTimeout = origSetTimeout;
+      assert.ok(scheduled.length === 1 && scheduled[0] < relay.REFUSED_RETRY_BASE_MS, `an ordinary drop reconnects on the normal delay, got ${JSON.stringify(scheduled)}`);
+    });
+  } finally {
+    global.setTimeout = origSetTimeout;
+    teardown(relay);
+  }
+});
+
+test('#24233 a reissued token reloaded from contributor.env clears the backoff and reconnects at once', () => {
+  const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(scratchRoot, 'reissue-'));
+  const envFile = path.join(dir, 'contributor.env');
+  const relay = loadRelay({ backend: 'claude', env: { HIVE_HUB: 'https://hive-a.example.com', HIVE_REGISTRATION_TOKEN: 'old-token', HIVE_CONTRIBUTOR_ENV: envFile } });
+  const exits = [];
+  relay.__setExitProcess(code => { exits.push(code); });
+  try {
+    withQuietConsole(() => {
+      const { hub } = refusedHub(relay);
+      relay.handleMessage(JSON.stringify({ type: 'auth_failed', reason: 'Registration token revoked; run hivectl contribute login' }), hub);
+      assert.strictEqual(hub.refusedRetryMs, relay.REFUSED_RETRY_BASE_MS);
+      const refusedSocket = hub.ws;
+      fs.writeFileSync(envFile, 'HIVE_HUB=https://hive-a.example.com\nHIVE_REGISTRATION_TOKEN=new-token\n');
+      relay.reloadHubsFromProjection();
+      assert.strictEqual(relay.getHubs()[0], hub, 'the same hive profile is kept');
+      assert.strictEqual(hub.regToken, 'new-token');
+      assert.strictEqual(hub.authFailed, false);
+      assert.strictEqual(hub.refusedRetryMs, 0, 'the old token\'s backoff does not apply to the new one');
+      assert.notStrictEqual(hub.ws, refusedSocket, 'the relay reconnects without waiting out the backoff');
+      assert.deepStrictEqual(exits, []);
+    });
+  } finally { teardown(relay); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#24233 permanentRefusalKind treats token and revocation refusals as lasting, while other auth failures still exit', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const exits = [];
+  relay.__setExitProcess(code => { exits.push(code); });
+  try {
+    withQuietConsole(() => {
+      assert.strictEqual(relay.permanentRefusalKind({ reason: 'Invalid registration token' }), 'token');
+      assert.strictEqual(relay.permanentRefusalKind({ reason: 'Missing registration token' }), 'token');
+      assert.strictEqual(relay.permanentRefusalKind({ reason: 'token expired — run `hivectl contribute login` (POST /api/contribute/reissue-token with GitHub authentication)' }), 'token');
+      assert.strictEqual(relay.permanentRefusalKind({ reason: 'Access has been revoked' }), 'revoked');
+      assert.strictEqual(relay.permanentRefusalKind({ reason: 'contribution access revoked' }), 'revoked');
+      assert.strictEqual(relay.permanentRefusalKind({ reason: 'Registration token revoked; run hivectl contribute login' }), 'token', 'a revoked token is reissued, not restored by an operator');
+      assert.strictEqual(relay.permanentRefusalKind({ reason: 'Token state changed; retry authentication' }), null, 'a transient failure is not a lasting refusal');
+      assert.strictEqual(relay.permanentRefusalKind({ reason: 'Agent role claim rejected' }), null);
+    });
+    withQuietConsole(() => {
+      relay.handleMessage(JSON.stringify({ type: 'auth_failed', reason: 'Agent role claim rejected' }), relay.getHubs()[0]);
+    });
+    assert.deepStrictEqual(exits, [1], 'a non-token refusal keeps the old exit behaviour');
+  } finally { teardown(relay); }
+});
+
 (async () => {
   for (const [name, fn] of only ? tests.filter(([n]) => n.includes(only)) : tests) {
     try {
@@ -20548,6 +21125,24 @@ test('sanitizeHubText strips ANSI/OSC escapes, C1 controls, and bounds length', 
     assert.strictEqual(relay.sanitizeHubText(null), '');
     assert.strictEqual(relay.sanitizeHubText(42), '');
     assert.strictEqual(Array.from(relay.sanitizeHubText('x'.repeat(5000))).length, 2000);
+  } finally { teardown(relay); }
+});
+
+test('#24110 modelRejectionLines names accepted models, how to set one, and where to request another', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    assert.deepStrictEqual(relay.modelRejectionLines({ reason: 'x' }), []);
+    const named = relay.modelRejectionLines({
+      accepted_models: ['Claude Opus 5', 'Claude Sonnet 5'],
+      model_request_url: 'https://github.com/hivecommons/hive/issues/new',
+    }).join('\n');
+    assert.match(named, /Models this hive accepts:\n {2}- Claude Opus 5\n {2}- Claude Sonnet 5/);
+    assert.match(named, /model ID of one of these: export AGENT_MODEL=<model-id>/);
+    assert.match(named, /Want to use a different model\? Put in a request with a maintainer: https:\/\/github\.com\/hivecommons\/hive\/issues\/new/);
+    assert.doesNotMatch(named, /export AGENT_MODEL=<model>$/m);
+    const patterns = relay.modelRejectionLines({ accepted_models: ['/claude-opus-5/'], accepted_models_are_patterns: true }).join('\n');
+    assert.match(patterns, /model ID matching one of these/);
+    assert.match(patterns, /Put in a request with a maintainer\.$/);
   } finally { teardown(relay); }
 });
 
@@ -23309,6 +23904,43 @@ test('#23358 an omp alias whose response recorded the upstream model reports res
   }
 });
 
+test('#23358 an omp alias whose record carries upstreamModel reports resolved_model', () => {
+  const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn({ upstreamModel: 'meta/muse-ember-1.1:free' })] });
+  fs.writeFileSync(path.join(fx.agentDir, 'models.yml'), OMP_ROUTER_MODELS_YML);
+  const relay = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(authModelFields(relay),
+      { model: '9router/hive-free', model_source: 'router_alias', resolved_model: 'meta/muse-ember-1.1:free' });
+    assert.strictEqual(relay.progressModelFields().resolved_model, 'meta/muse-ember-1.1:free');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+// #23899 follow-up: omp persists the `upstreamModel` key on records whose
+// served model it could not name (the completions paths the relay's docs call
+// out), as null or an empty string. A field present but unusable must not hide
+// the older `responseModel` spelling the same record still carries, or the
+// "falls back for older transcripts" promise is false for exactly those
+// transcripts.
+test('#23358 an unusable upstreamModel does not hide a usable responseModel', () => {
+  for (const extra of [{ upstreamModel: null }, { upstreamModel: '' }]) {
+    const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn({ ...extra, responseModel: 'qwen3-coder-480b' })] });
+    fs.writeFileSync(path.join(fx.agentDir, 'models.yml'), OMP_ROUTER_MODELS_YML);
+    const relay = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+    try {
+      assert.deepStrictEqual(authModelFields(relay),
+        { model: '9router/hive-free', model_source: 'router_alias', resolved_model: 'qwen3-coder-480b' },
+        `upstreamModel ${JSON.stringify(extra.upstreamModel)} must fall through to responseModel`);
+      assert.strictEqual(relay.progressModelFields().resolved_model, 'qwen3-coder-480b');
+    } finally {
+      teardown(relay);
+      fs.rmSync(fx.root, { recursive: true, force: true });
+    }
+  }
+});
+
 test('#23358 an upstream equal to the alias is not resolved_model, and the name alone never makes a router alias', () => {
   const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn({ responseModel: 'hive-free' })] });
   fs.writeFileSync(path.join(fx.agentDir, 'models.yml'), OMP_ROUTER_MODELS_YML);
@@ -23377,11 +24009,82 @@ test('AGENT_MODEL_ROTATION reports a concrete rotated model, advancing per headl
   try {
     const expectedFirst = createModelRotation(models, 'hive-omp-relay-3').current();
     assert.strictEqual(authModelFields(relay).model, expectedFirst);
-    relay.advanceModelRotationForTask();
-    assert.strictEqual(relay.progressModelFields().model, expectedFirst, 'first dispatch keeps the startup pick');
-    relay.advanceModelRotationForTask();
-    assert.strictEqual(relay.progressModelFields().model, models[(models.indexOf(expectedFirst) + 1) % models.length], 'next dispatch rotates');
+    // #24191: an unused entry is kept for the next ready; one that ran a task
+    // is moved past before the next ready.
+    assert.strictEqual(relay.selectRotationModelForReady(null), true);
+    assert.strictEqual(relay.progressModelFields().model, expectedFirst, 'first ready keeps the startup pick');
+    relay.markModelRotationDispatched();
+    assert.strictEqual(relay.progressModelFields().model, expectedFirst, 'dispatch itself does not change the model');
+    relay.selectRotationModelForReady(null);
+    assert.strictEqual(relay.progressModelFields().model, models[(models.indexOf(expectedFirst) + 1) % models.length], 'the ready after a task rotates');
   } finally { teardown(relay); }
+});
+
+// hivecommons/hive#24191: the hub filters the model named on each ready, so
+// the rotation must name the model the next task runs on, and skip entries
+// the hub refuses.
+function rotationRelay(models) {
+  const relay = loadRelay({
+    backend: 'copilot',
+    model: '',
+    env: { AGENT_MODEL_ROTATION: models.join(','), HIVE_CONTAINER_NAME: 'hive-rotation-24191' },
+  });
+  const hub = relay.getHubs()[0];
+  const sent = [];
+  hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+  relay.setCliReady(true);
+  relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor' }), hub);
+  const readies = () => sent.filter(m => m.type === 'ready');
+  const askAgain = () => { hub.readyOutstanding = false; relay.requestWork(hub, 'test'); };
+  return { relay, hub, readies, askAgain };
+}
+
+test('#24191 the model named on ready is the model the dispatched task runs on', () => {
+  const { relay, readies, askAgain } = rotationRelay(['model-a', 'model-b', 'model-c']);
+  try {
+    for (let i = 0; i < 4; i++) {
+      const named = readies().at(-1).model;
+      assert.ok(named, 'every ready names a model');
+      relay.markModelRotationDispatched();
+      assert.strictEqual(relay.progressModelFields().model, named, `task ${i} runs on the model its ready named`);
+      askAgain();
+      assert.notStrictEqual(readies().at(-1).model, named, `the ready after task ${i} names the next entry`);
+    }
+  } finally { teardown(relay); }
+});
+
+test('#24191 with one accepted and one refused model every task runs on the accepted one', () => {
+  const { relay, hub, readies, askAgain } = rotationRelay(['anthropic/opus', 'openai/gpt-4o']);
+  try {
+    const refuse = () => relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'model_not_accepted', accepted_models: ['anthropic/*'] }), hub);
+    if (readies().at(-1).model === 'openai/gpt-4o') refuse();
+    assert.strictEqual(readies().at(-1).model, 'anthropic/opus', 'a refused entry is replaced by the next one at once');
+    for (let i = 0; i < 3; i++) {
+      relay.markModelRotationDispatched();
+      assert.strictEqual(relay.progressModelFields().model, 'anthropic/opus');
+      askAgain();
+      const named = readies().at(-1).model;
+      if (named === 'openai/gpt-4o') refuse();
+      assert.strictEqual(readies().at(-1).model, 'anthropic/opus', `task ${i + 1} is asked for on the accepted model`);
+    }
+  } finally { teardown(relay); }
+});
+
+test('#24191 a relay whose rotation the hub refuses entirely stops asking for work', () => {
+  const { relay, hub, readies } = rotationRelay(['openai/gpt-4o', 'openai/o3']);
+  const errors = [];
+  const origError = console.error;
+  console.error = (...a) => errors.push(a.join(' '));
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'model_not_accepted', accepted_models: ['anthropic/*'] }), hub);
+    assert.strictEqual(readies().length, 2, 'the second entry is offered once');
+    relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'model_not_accepted', accepted_models: ['anthropic/*'] }), hub);
+    assert.strictEqual(readies().length, 2, 'no ready once every entry is refused');
+    assert.ok(errors.some(e => /accepts none of the AGENT_MODEL_ROTATION models/.test(e) && /anthropic\/\*/.test(e)), errors.join('\n'));
+  } finally {
+    console.error = origError;
+    teardown(relay);
+  }
 });
 
 test('#23358 a litellm route is router_alias and its recorded response model is resolved_model', () => {
@@ -23951,4 +24654,149 @@ test('#23658 sustained full memory pressure on an unchanged pane is reported bef
     teardown(relay);
     fs.rmSync(cg.dir, { recursive: true, force: true });
   }
+});
+
+test('fusionTierFields reports the declared Copilot Fusion tier only for copilot (#23915)', () => {
+  // loadRelay restores process.env once the module is loaded, and
+  // fusionTierFields reads the env at call time, so declare the tier around
+  // the call itself rather than through loadRelay's `env`.
+  const prior = process.env.AGENT_COPILOT_FUSION_TIER;
+  const withTier = (relay, tier) => {
+    if (tier === undefined) delete process.env.AGENT_COPILOT_FUSION_TIER;
+    else process.env.AGENT_COPILOT_FUSION_TIER = tier;
+    return relay.fusionTierFields();
+  };
+  let relay = loadRelay({ backend: 'copilot' });
+  try {
+    assert.deepStrictEqual(withTier(relay, ' High '), { fusion_tier: 'high' });
+    assert.deepStrictEqual(withTier(relay, undefined), {});
+    assert.deepStrictEqual(withTier(relay, 'not a tier!'), {});
+  } finally { teardown(relay); }
+  relay = loadRelay({ backend: 'claude' });
+  try {
+    assert.deepStrictEqual(withTier(relay, 'high'), {});
+  } finally {
+    teardown(relay);
+    if (prior === undefined) delete process.env.AGENT_COPILOT_FUSION_TIER; else process.env.AGENT_COPILOT_FUSION_TIER = prior;
+  }
+});
+
+// ---------------------------------------------------------------------------
+// hivecommons/hive#24183: a relay refused for its model used to exit, and a
+// supervisor restarting it at once retried more than once a second. It now
+// stays up and retries the refusing hub on a growing delay.
+
+function refusedHub(relay) {
+  const hub = relay.getHubs()[0];
+  relay.__wsInstances.length = 0;
+  relay.connectHub(hub);
+  const ws = relay.__wsInstances[0];
+  assert.ok(ws, 'setup: connectHub must open a socket');
+  return { hub, ws };
+}
+
+function withQuietConsole(fn) {
+  const log = console.log; const error = console.error; const warn = console.warn;
+  const lines = [];
+  console.log = (...a) => lines.push(a.join(' '));
+  console.error = (...a) => lines.push(a.join(' '));
+  console.warn = () => {};
+  try { return fn(lines); } finally { console.log = log; console.error = error; console.warn = warn; }
+}
+
+const MODEL_REFUSAL = { type: 'auth_failed', reason: 'Model "openai/gpt-5" is not accepted by this hive', accepted_models: ['anthropic/*'] };
+
+test('#24183 a relay refused with model_not_accepted by its only hub neither exits nor reconnects at once', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const exits = [];
+  relay.__setExitProcess(code => { exits.push(code); });
+  const origSetTimeout = global.setTimeout; const scheduled = [];
+  try {
+    withQuietConsole(lines => {
+      const { hub, ws } = refusedHub(relay);
+      global.setTimeout = (cb, ms) => { scheduled.push(ms); return 0; };
+      relay.handleMessage(JSON.stringify(MODEL_REFUSAL), hub);
+      ws.emit('close', 1008, 'model not accepted by this hive');
+      global.setTimeout = origSetTimeout;
+
+      assert.deepStrictEqual(exits, [], 'a permanent refusal must not exit into a supervisor restart');
+      assert.deepStrictEqual(scheduled, [relay.REFUSED_RETRY_BASE_MS], `want one retry after ${relay.REFUSED_RETRY_BASE_MS}ms, got ${JSON.stringify(scheduled)}`);
+      assert.ok(relay.REFUSED_RETRY_BASE_MS >= 60000, 'the first retry waits at least a minute');
+      assert.ok(lines.some(l => /not accepted by this hive/.test(l) && /Retrying in/.test(l)), `the reason stays on screen: ${lines.join(' | ')}`);
+    });
+  } finally {
+    global.setTimeout = origSetTimeout;
+    teardown(relay);
+  }
+});
+
+test('#24183 repeated model refusals back off from 1 minute up to 30 minutes', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  relay.__setExitProcess(() => {});
+  const origSetTimeout = global.setTimeout; const scheduled = [];
+  try {
+    withQuietConsole(() => {
+      for (let i = 0; i < 8; i++) {
+        const { hub, ws } = refusedHub(relay);
+        global.setTimeout = (cb, ms) => { scheduled.push(ms); return 0; };
+        relay.handleMessage(JSON.stringify(MODEL_REFUSAL), hub);
+        ws.emit('close', 1008, 'model not accepted by this hive');
+        global.setTimeout = origSetTimeout;
+      }
+    });
+    assert.strictEqual(relay.REFUSED_RETRY_MAX_MS, 30 * 60 * 1000);
+    assert.deepStrictEqual(scheduled, [60000, 120000, 240000, 480000, 960000, 1800000, 1800000, 1800000]);
+  } finally {
+    global.setTimeout = origSetTimeout;
+    teardown(relay);
+  }
+});
+
+test('#24183 a relay whose model becomes accepted connects on its next retry and asks for work', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  relay.__setExitProcess(() => {});
+  const origSetTimeout = global.setTimeout;
+  try {
+    withQuietConsole(() => {
+      relay.setCliReady(true);
+      let { hub, ws } = refusedHub(relay);
+      global.setTimeout = () => 0;
+      relay.handleMessage(JSON.stringify(MODEL_REFUSAL), hub);
+      ws.emit('close', 1008, 'model not accepted by this hive');
+      global.setTimeout = origSetTimeout;
+      assert.strictEqual(hub.authFailed, true);
+
+      ({ hub, ws } = refusedHub(relay));
+      relay.__sent.length = 0;
+      relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor' }), hub);
+      assert.strictEqual(hub.authFailed, false);
+      assert.strictEqual(hub.refusedRetryMs, 0, 'an accepted connection clears the refusal backoff');
+      assert.ok(relay.__sent.some(m => m.type === 'ready'), 'the accepted relay asks for work');
+
+      const scheduled = [];
+      global.setTimeout = (cb, ms) => { scheduled.push(ms); return 0; };
+      ws.emit('close', 1006, '');
+      global.setTimeout = origSetTimeout;
+      assert.ok(scheduled.length === 1 && scheduled[0] < relay.REFUSED_RETRY_BASE_MS, `an ordinary drop reconnects on the normal delay, got ${JSON.stringify(scheduled)}`);
+    });
+  } finally {
+    global.setTimeout = origSetTimeout;
+    teardown(relay);
+  }
+});
+
+test('#24183 a role claim refusal on the only hub still exits; model and effort refusals are permanent', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const exits = [];
+  relay.__setExitProcess(code => { exits.push(code); });
+  try {
+    withQuietConsole(() => {
+      relay.handleMessage(JSON.stringify({ type: 'auth_failed', reason: 'Agent role claim rejected' }), relay.getHubs()[0]);
+    });
+    assert.deepStrictEqual(exits, [1]);
+    assert.strictEqual(relay.permanentRefusalKind({ reason: 'Agent role claim rejected' }), null);
+    assert.strictEqual(relay.permanentRefusalKind(MODEL_REFUSAL), 'model');
+    assert.strictEqual(relay.permanentRefusalKind({ reason: 'No model reported: this hive accepts only listed models.' }), 'model');
+    assert.strictEqual(relay.permanentRefusalKind({ reason: 'Reasoning effort "low" is below this hive\'s floor (high)', min_reasoning_effort: 'high' }), 'effort');
+  } finally { teardown(relay); }
 });
