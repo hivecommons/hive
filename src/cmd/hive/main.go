@@ -213,14 +213,6 @@ func defaultPersistPaths() persistPaths {
 	}
 }
 
-// heartbeatAgentBlockingBudget caps how long one full heartbeat collect spends
-// on per-agent blocking checks before falling back to in-memory activity for
-// the rest. Each check is individually bounded (SessionMissing's tmux probe),
-// but N running agents behind a slow tmux still add up past the 10s collect
-// budget, which left every beat stale (#23999). A variable solely so tests can
-// shrink it.
-var heartbeatAgentBlockingBudget = 4 * time.Second
-
 // heartbeatProviders is the ADR-0024 per-provider auth/availability roll-up
 // sent in the hub heartbeat; nil when the provider-status knob is off.
 func heartbeatProviders(cfg *config.Config, agents []spoke.AgentSummary) []crux.ProviderStatus {
@@ -1026,9 +1018,16 @@ func (b *boot) wireBootClosures() {
 	}
 
 	b.heartbeatAgents = func(govState governor.State, currentMode string, includeBlockingChecks bool) []spoke.AgentSummary {
+		// Its own timed section, so a collect-timeout report tells a
+		// Manager.mu wait apart from slow per-agent probes (#23999).
 		statuses := spoke.TimedSection("agent_statuses", b.agentMgr.AllStatuses)
+		var probed map[string]spoke.AgentActivity
+		if includeBlockingChecks {
+			// All agents at once, so the collect budget pays for the slowest
+			// agent's tmux and lock waits, not their sum (#23939).
+			probed = spoke.AgentActivitiesFor(b.agentMgr, b.cfg, govState, currentMode, statuses, b.onDemandFromPack)
+		}
 		agents := make([]spoke.AgentSummary, 0, len(statuses))
-		blockingDeadline := time.Now().Add(heartbeatAgentBlockingBudget)
 		for name, proc := range statuses {
 			mode := ""
 			if ac, ok := b.cfg.Agents[name]; (ok && ac.OnDemand) || b.onDemandFromPack[name] {
@@ -1038,12 +1037,8 @@ func (b *boot) wireBootClosures() {
 			if b.sched != nil {
 				laneQueued = b.sched.ReviewerLaneQueuedWork(name)
 			}
-			// Once the blocking checks (one tmux has-session per running agent,
-			// plus runtime lookups) have spent their budget, the remaining
-			// agents get the in-memory activity the fresh overlay sends, so a
-			// slow tmux or host cannot push the collect past its deadline.
-			if includeBlockingChecks && time.Now().Before(blockingDeadline) {
-				full := spoke.AgentActivityFor(b.agentMgr, b.cfg, govState, currentMode, name, proc, b.onDemandFromPack)
+			if includeBlockingChecks {
+				full := probed[name]
 				full.LaneQueuedWork = laneQueued
 				agents = append(agents, spoke.NewAgentSummary(name, string(proc.State), mode, full))
 				continue
