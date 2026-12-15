@@ -478,6 +478,29 @@ func TestActivityDetailWidgetMergeToastAndCounter(t *testing.T) {
 		}
 	}
 
+	// Bee flight: the dashboard's choreography ported to the card — a glyph
+	// rises from the row (or the toast's check) along an arc to the counter
+	// cluster, and the roll is deferred to the landing. The ordering is a pure
+	// plan (celebration.roll == "landing"), the origin falls back, and reduced
+	// motion values-only.
+	for _, want := range []string{
+		"const MERGE_FLIGHT_MS = 2000;",
+		"const MERGE_FLIGHT_MAX = 3;",
+		"const MERGE_FLIGHT_GLYPH = \"🐝\";",
+		"hiveWidgetCelebrationPlan",
+		"hiveWidgetOriginOf",
+		"hiveWidgetFlightDelta",
+		"data-hive-merge-toast-check",
+		"launchMergeFlight",
+		"popMergedCounters",
+		"celebration.roll === \"landing\"",
+		"scheduleOdometerRoll(counterSpecs",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail bee flight is missing %q", want)
+		}
+	}
+
 	// Toast: a transient, absolutely-positioned node with its own marker, a
 	// named lifetime and the ✓ line. It is an overlay, so it cannot shift the
 	// rows; the Web Animations finish owns its removal (no lingering timer).
