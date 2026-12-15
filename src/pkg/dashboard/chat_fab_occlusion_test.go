@@ -67,7 +67,7 @@ func TestChatFABIsReadableThroughAtRestAndAccessibleOnFocus(t *testing.T) {
 		t.Errorf(".hive-chat-fab transition = %q, want opacity to be animated — %s", rest["transition"], why)
 	}
 
-	rules := chatCSSRules(indexSliceBetween(t, html, "/* Hive Chat Panel */", ".hive-chat-panel {"))
+	rules := chatCSSRules(indexSliceBetween(t, html, ".hive-chat-fab {", ".hive-chat-panel {"))
 	solidStates := []string{".hive-chat-fab:hover", ".hive-chat-fab:focus-visible", ".hive-chat-fab.open", ".hive-chat-fab.has-unread"}
 	for _, state := range solidStates {
 		solid := false
@@ -136,7 +136,7 @@ assert(!chatPanel.classList.contains('open') && !chatFab.classList.contains('ope
 
 func TestChatOpensAsFullHeightSheetOnPhones(t *testing.T) {
 	html := indexHTML(t)
-	block := indexSliceBetween(t, html, "/* Phone: the floating card left", "\n    /* Experiment Lab (Nous) */")
+	block := indexSliceBetween(t, html, "@media (max-width: 600px) {\n      .hive-chat-panel, .hive-chat-panel.maximized, .hive-chat-panel.docked {", "\n    .nous-card {")
 	for _, want := range []string{
 		"@media (max-width: 600px)",
 		"inset: 0",

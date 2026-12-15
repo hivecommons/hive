@@ -1,0 +1,16 @@
+{
+  "uuid": "hive-hive-status@hivecommons.org",
+  "name": "Hive Status",
+  "description": "Agent states and governor readouts (mode, queue, next kick, budget) for your hive. Read-only.",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ],
+  "url": "https://github.com/hivecommons/hive",
+  "settings-schema": "org.gnome.shell.extensions.hive-hive-status",
+  "version": 1
+}

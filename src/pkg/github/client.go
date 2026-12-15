@@ -240,6 +240,7 @@ type Client struct {
 	workflowApprovals         workflowApprovalLedger
 	heldRunApprovals          HeldRunApprovals
 	installationPerms         installationPermissionCache
+	securityAdvisories        securityAdvisoryCache
 	claimScanTransient        sync.Map        // "<scan>/<repo>" -> true while that claim scan is timing out
 	stageFacts                stageFactsState // out-of-cycle stage writes; see StageFacts
 	apiBudget                 apiBudgetState
@@ -295,6 +296,11 @@ type Client struct {
 	// hive (runs a relay that targets it), so a PR under that login is an
 	// agent's, not a person's — see SetRelayKnownFunc.
 	relayKnown func(login string) bool
+	// registeredContributor reports that a login is a registered contributor
+	// of this hive (hub contributor profiles), so a trailer-less PR under it
+	// is kept in the attributed PR history as outside-queue work even though
+	// it carries no model (SetRegisteredContributorFunc, #24053).
+	registeredContributor func(login string) bool
 	// priorArtFiling* enforce the prior-art filing verdict on relayed issue
 	// creates (issue_request_prior_art.go, hivecommons/hive#13879).
 	priorArtFilingGate   func() config.PriorArtGateConfig
@@ -334,6 +340,10 @@ type Client struct {
 	// knows an open PR covers re-derives under that PR (stage_facts_sink.go,
 	// enrichCoveringPR) instead of falling to 010/020 until the next sweep.
 	prClaimLookup func(repo string, number int) (IssueClaim, bool)
+	// actorTrail records pipeline stages (filed, consolidated, carried) on
+	// the claim ledger's per-issue actor trail (actor_trail.go). Nil records
+	// nothing; visibility never changes a create or merge decision.
+	actorTrail ActorTrailRecorder
 	// issueClaimLedgerHive is the hive= this hub writes on its own markers;
 	// a live forge marker carrying it while the ledger holds nothing is a
 	// marker the hub already released (hivecommons/hive#13579).
@@ -359,6 +369,35 @@ type Client struct {
 	// inProgress resolves the hive/in-progress start-signal setting (see
 	// issue_inprogress.go). Nil → the label is not applied or swept.
 	inProgress func() InProgressSetting
+	// relayPR is the durable relay-provenance predicate for the
+	// clanker-requested policy (SetRelayPR): did this PR come through the
+	// contributor relay. Guarded by reporterTrustMu.
+	relayPR func(repo string, number int, login string) bool
+	// clankerPolicyFn resolves the effective clanker-requested policy for a
+	// repository (SetClankerPolicy). Nil falls back to the hive-wide
+	// settings read from the issue filter, which is park-only.
+	clankerPolicyFn func(repo string) config.ClankerPolicy
+	// clankerApprovalFn answers "is this author approved for this
+	// repository" (SetClankerApproval). Nil falls back to the legacy
+	// trusted-reporter check.
+	clankerApprovalFn ClankerApprovalFunc
+	// clankerModeEntries is the per-repository mode-entry and seen-approved
+	// state (SetClankerModeEntries). Nil knows no entry times, which makes
+	// close mode park everything: failing safe rather than closing blindly.
+	clankerModeEntries ClankerModeEntries
+	// clankerSafety counts automatic closes against the hourly per-repo
+	// limit (clanker_safety_limit.go). Guarded by reporterTrustMu; the limit
+	// itself has its own mutex.
+	clankerSafety *clankerSafetyLimit
+	// clankerReviewHold marks PRs in a close repository whose decision is
+	// not final (unapproved author, evaluation queued or deferred), so
+	// review dispatch and verdict refresh skip them until the policy closes
+	// them or a person releases them (clanker_review_gate.go). Guarded by
+	// reporterTrustMu.
+	clankerReviewHold map[string]bool
+	// clankerBacklog holds operator-confirmed backlog lists waiting for the
+	// poll to close (clanker_backlog.go). Guarded by reporterTrustMu.
+	clankerBacklog map[string]*clankerBacklogQueue
 	// mttrIssueCache remembers issue creation times used by the MTTR dashboard
 	// card so the hourly metrics pass does not refetch the same referenced issue
 	// every cycle. Guarded by mttrIssueMu.
@@ -514,8 +553,8 @@ type Client struct {
 	// repo#number for a lane (audit trail, reused PRs excluded). The
 	// person's-PR base gate counts such a PR as the hive's (#20634).
 	relayOpenedPR atomic.Pointer[RelayOpenedPRLookup]
-	// agentActionHook is told of each push and comment the relay made for an
-	// agent (agent_action_hook.go).
+	// agentActionHook is told of each write the relay made for an agent
+	// (agent_action_hook.go).
 	agentActionHook        atomic.Pointer[AgentActionHook]
 	prTerminalObservedHook atomic.Pointer[PRTerminalObservedHook]
 	// branchUpdatedHook observes every successful update-branch the hive
@@ -1053,6 +1092,50 @@ func (c *Client) SetRelayKnownFunc(fn func(login string) bool) {
 	c.relayKnown = fn
 }
 
+// SetRegisteredContributorFunc installs the hub's registered-contributor
+// predicate (login to bool), supplied from the hub's contributor profiles.
+// A trailer-less PR whose author it accepts is kept as outside-queue work in
+// the attributed PR history, so contributor PRs opened outside the queue
+// still reach the windows and revert check (hivecommons/hive#24053). Nil (the
+// zero value) recognizes nobody, which is the pre-existing behavior.
+func (c *Client) SetRegisteredContributorFunc(fn func(login string) bool) {
+	if c == nil {
+		return
+	}
+	c.registeredContributor = fn
+}
+
+// isRegisteredContributor reports whether login has a contributor profile on
+// this hive, per the injected predicate; false when none is installed.
+func (c *Client) isRegisteredContributor(login string) bool {
+	login = strings.TrimSpace(login)
+	if c == nil || c.registeredContributor == nil || login == "" {
+		return false
+	}
+	return c.registeredContributor(login)
+}
+
+// registeredContributorLookup is isRegisteredContributor memoized for one
+// enumeration pass: a scan sees hundreds of trailer-less PRs, and the hub's
+// predicate reads the contributor registry from disk. The cache also makes
+// the scan's answer consistent if the registry changes mid-pass.
+func (c *Client) registeredContributorLookup() func(login string) bool {
+	seen := map[string]bool{}
+	return func(login string) bool {
+		login = strings.TrimSpace(login)
+		if login == "" {
+			return false
+		}
+		key := strings.ToLower(login)
+		ok, known := seen[key]
+		if !known {
+			ok = c.isRegisteredContributor(login)
+			seen[key] = ok
+		}
+		return ok
+	}
+}
+
 // IsRelayContributorLogin reports whether login runs a registered relay on
 // this hive; false when no registry is installed.
 func (c *Client) IsRelayContributorLogin(login string) bool {
@@ -1284,6 +1367,11 @@ type Issue struct {
 	// Zero when there is no such decision, it could not be read, or a
 	// maintainer commented after it.
 	WaitForRunDecidedAt time.Time `json:"wait_for_run_decided_at,omitzero"`
+	// UnparkDecision is the decision text from the newest accepted un-park
+	// reply (unparkAcceptedMarker, hivecommons/hive#23238) when no maintainer
+	// commented after it. Empty when there is no standing accepted un-park or
+	// when a maintainer commented after it.
+	UnparkDecision string `json:"unpark_decision,omitempty"`
 	// RemainderCovered is set by the issue-stage sweep when every item the
 	// issue tracks is delivered by an open or merged PR: the workable
 	// remainder is empty, the issue rests at 040, and the good-first-issue
@@ -1362,10 +1450,16 @@ type PullRequest struct {
 	// review-thread reconciler keys on it alongside the author login
 	// (hivecommons/hive#7638). Derived from the list payload at enumeration
 	// time; the body itself is not kept, so the queue snapshot stays small.
-	HiveAttributed bool   `json:"hive_attributed,omitempty"`
-	HiveAgent      string `json:"hive_agent,omitempty"`
-	HiveBackend    string `json:"hive_backend,omitempty"`
-	HiveModel      string `json:"hive_model,omitempty"`
+	HiveAttributed bool `json:"hive_attributed,omitempty"`
+	// OutsideQueue marks a PR a registered contributor opened without a
+	// hive attribution trailer: it bypassed the queue, so it carries no
+	// model. It is never HiveAttributed, and it exists so the attributed PR
+	// history (and the rollups built on it) can see the merges and reverts
+	// of contributors working outside the queue (hivecommons/hive#24053).
+	OutsideQueue bool   `json:"outside_queue,omitempty"`
+	HiveAgent    string `json:"hive_agent,omitempty"`
+	HiveBackend  string `json:"hive_backend,omitempty"`
+	HiveModel    string `json:"hive_model,omitempty"`
 	// HiveEffort is the trailer's effort= value (reasoning effort requested
 	// at launch), "" when the trailer has none.
 	HiveEffort string `json:"hive_effort,omitempty"`
@@ -1378,6 +1472,30 @@ type PullRequest struct {
 	HivePrewalkPlannerEffort  string `json:"hive_prewalk_planner_effort,omitempty"`
 	HivePrewalkExecutor       string `json:"hive_prewalk_executor,omitempty"`
 	HivePrewalkExecutorEffort string `json:"hive_prewalk_executor_effort,omitempty"`
+	// HiveOrchestrator* are the trailer's orchestrator_* values: the planner
+	// and executor of an agy Orchestrator run (hivecommons/hive#23583). ""
+	// means the trailer has none; "unknown" means the run was an
+	// Orchestrator run whose pair could not be read.
+	HiveOrchestratorPlanner        string `json:"hive_orchestrator_planner,omitempty"`
+	HiveOrchestratorPlannerEffort  string `json:"hive_orchestrator_planner_effort,omitempty"`
+	HiveOrchestratorExecutor       string `json:"hive_orchestrator_executor,omitempty"`
+	HiveOrchestratorExecutorEffort string `json:"hive_orchestrator_executor_effort,omitempty"`
+	// HiveTool, HiveToolVersion, HiveVersion are the harness name/version
+	// and hive version recorded in the attribution trailer (#24046).
+	HiveTool        string `json:"hive_tool,omitempty"`
+	HiveToolVersion string `json:"hive_tool_version,omitempty"`
+	HiveVersion     string `json:"hive_version,omitempty"`
+	// IssueQuality is the coarse specification grade ("specified", "partial",
+	// "bare") of the issue this PR addresses, recorded at claim/enumeration
+	// time (#24046).
+	IssueQuality string `json:"issue_quality,omitempty"`
+	// ReviewModel, ReviewHarnessName, ReviewHarnessVersion, ReviewHiveVersion
+	// record the reviewer model, harness and hive version from the PR's
+	// review verdict (#24046).
+	ReviewModel          string `json:"review_model,omitempty"`
+	ReviewHarnessName    string `json:"review_harness_name,omitempty"`
+	ReviewHarnessVersion string `json:"review_harness_version,omitempty"`
+	ReviewHiveVersion    string `json:"review_hive_version,omitempty"`
 	// HiveRun and HivePlan are the `Hive-Run:` / `Hive-Plan:` trailer values
 	// (ParseRunTrailers, hivecommons/hive#8310), read from the same list
 	// payload as the attribution trailer so the plan_match review perspective
@@ -1388,9 +1506,13 @@ type PullRequest struct {
 	// ScopeContract is the linked issue or lease task the review swarm should
 	// judge this PR against, derived from closing keywords before the body is
 	// discarded from the actionable snapshot.
-	ScopeContract string        `json:"scope_contract,omitempty"`
-	BodyDigest    string        `json:"body_digest,omitempty"`
-	Rework        PRReworkStats `json:"rework,omitempty"`
+	ScopeContract string `json:"scope_contract,omitempty"`
+	BodyDigest    string `json:"body_digest,omitempty"`
+	// Credits are the body's role credit entries in order (ParseCreditMarker),
+	// read from the list payload so the Activity Monitor can badge a PR row
+	// the way it badges an issue row (hivecommons/hive#23707).
+	Credits []string      `json:"credits,omitempty"`
+	Rework  PRReworkStats `json:"rework,omitempty"`
 	// Mergeable is a tri-state: MergeableYes, MergeableNo, or MergeableUnknown.
 	// It is intentionally NOT a bool: a bool zero-values to false, which is
 	// indistinguishable from "GitHub says this PR cannot be merged" and would
@@ -1655,6 +1777,15 @@ type PRLinkedIssue struct {
 	// else one of the PRLinkVia* values (pr_reference_links.go).
 	Via string `json:"via,omitempty"`
 }
+
+// FixCommitAuthor* classify who pushed fix commits after the first review
+// (#24046): the contributor, the hive's fixer agent, or a maintainer.
+const (
+	FixCommitAuthorContributor = "contributor"
+	FixCommitAuthorHiveFixer   = "hive_fixer"
+	FixCommitAuthorMaintainer  = "maintainer"
+)
+
 type PRReworkStats struct {
 	ReviewRounds        int       `json:"review_rounds,omitempty"`
 	FixAttempts         int       `json:"fix_attempts,omitempty"`
@@ -1665,6 +1796,18 @@ type PRReworkStats struct {
 	FirstPass           bool      `json:"first_pass,omitempty"`
 	FixerModels         []string  `json:"fixer_models,omitempty"`
 	FixerBackends       []string  `json:"fixer_backends,omitempty"`
+	// FixCommitAuthors lists the distinct author classes ("contributor",
+	// "hive_fixer", "maintainer") that pushed fix commits after the first
+	// review (#24046).
+	FixCommitAuthors []string `json:"fix_commit_authors,omitempty"`
+	// HiveFixerCommits counts commits pushed by the hive's fixer agent
+	// (e.g. scanner with an attribution trailer or fix-attempt marker), and
+	// HiveFixerCommitsKnown records whether commit authorship could be read.
+	HiveFixerCommits      int  `json:"hive_fixer_commits,omitempty"`
+	HiveFixerCommitsKnown bool `json:"hive_fixer_commits_known,omitempty"`
+	// ReviewerPauseDelayed is true when the PR's review was delayed by a
+	// reviewer pause; time-to-merge drops marked PRs (#24046).
+	ReviewerPauseDelayed bool `json:"reviewer_pause_delayed,omitempty"`
 	// FirstPushCIPassed is the CI verdict on the PR's first head commit:
 	// true when every gating check passed, false when one failed, nil when
 	// unknown (no checks, still pending, cancelled, or not measured)
@@ -2072,7 +2215,13 @@ func setBaseURL(client *gh.Client, apiURL string) {
 
 // NewClientForTest creates a client pointing at a test server. Exported for
 // cross-package testing (e.g. dashboard tests that need a mock GH client).
+// It first empties the process-wide REST 404 negative cache: every client it
+// builds shares one token, the cache keys entries by token and host:port, and
+// the kernel hands a closed test server's port to a later one, so an earlier
+// test's 404 would otherwise answer the new server's requests
+// (hivecommons/hive#23712).
 func NewClientForTest(serverURL string, org string, repos []string, logger *slog.Logger) *Client {
+	ResetREST404NegativeCacheForTest()
 	c := NewClient("fake", org, repos, logger, "")
 	base, err := url.Parse(serverURL + "/")
 	if err != nil {
@@ -2331,9 +2480,8 @@ func (c *Client) EnumerateActionable(ctx context.Context) (*ActionableResult, er
 		return nil, fmt.Errorf("all %d repos failed to enumerate (last error: %w)", len(repos), lastFetchErr)
 	}
 
-	// Write this pass's attributed PR history and take one bounded step of
-	// its one-time backfill. Best-effort: neither can fail enumeration, and
-	// a finished backfill makes no calls (attributed_pr_history.go).
+	// Write this pass's attributed PR history and advance its bounded history
+	// and difficulty backfills. Neither can fail enumeration.
 	c.syncAttributedPRHistory(ctx, repos)
 
 	RankActionableIssues(allIssues)
@@ -2424,13 +2572,18 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 	}
 	openByNumber := make(map[int]*gh.Issue, len(allIssues))
 	openNumbers := make(map[int]struct{}, len(allIssues))
+	openQualities := make(map[int]string, len(allIssues))
 	for _, issue := range allIssues {
 		if !issue.IsPullRequest() {
-			openByNumber[issue.GetNumber()] = issue
-			openNumbers[issue.GetNumber()] = struct{}{}
+			num := issue.GetNumber()
+			openByNumber[num] = issue
+			openNumbers[num] = struct{}{}
+			openQualities[num] = GradeIssueSpecification(issue.GetBody())
 		}
 	}
-	c.openSnapshots.store(fullRepoName(owner, repoName), openNumbers)
+	repoFull := fullRepoName(owner, repoName)
+	c.openSnapshots.store(repoFull, openNumbers)
+	c.openSnapshots.storeIssueQualities(repoFull, openQualities)
 
 	holdSources := c.newHoldSourceDetector(HoldKindIssue, owner, repoName, passStart)
 	defer holdSources.flush()
@@ -2627,6 +2780,10 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 		if closesOnNextRun {
 			authorCommentedAt, waitForRunDecidedAt = c.closesOnNextRunComments(ctx, owner, repoName, issue, personCommentBudget)
 		}
+		var unparkDecision string
+		if labelPresent(labels, HumanAckLabel) && issue.GetComments() > 0 {
+			unparkDecision = c.standingUnparkDecision(ctx, owner, repoName, issue, personCommentBudget)
+		}
 
 		breakdown.Actionable++
 		actionable = append(actionable, Issue{
@@ -2655,6 +2812,7 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 			ClosesOnNextRun:          closesOnNextRun,
 			AuthorCommentedAt:        authorCommentedAt,
 			WaitForRunDecidedAt:      waitForRunDecidedAt,
+			UnparkDecision:           unparkDecision,
 		})
 	}
 	dropMutualBlocks(actionable, c.logger)
@@ -2847,7 +3005,7 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 		labels := extractPRLabels(pr.Labels)
 		// Parked before the hold check so a freshly labelled PR lands in the
 		// held partition on this same poll (hivecommons/hive#10781).
-		labels = c.parkClankerRequestedPR(ctx, repo, pr, labels, clankerBudget)
+		labels = c.evaluateClankerRequestedPR(ctx, repo, pr, labels, clankerBudget)
 		labels, reporterTrustReason := c.reconcileReporterTrustSignal(ctx, repo, pr, labels)
 		labels = c.clearReleasedReporterTrustNeedsHuman(ctx, repo, pr.GetNumber(), labels)
 		labels = c.clearExecutedDecisionNeedsHuman(ctx, repo, pr, labels)
@@ -2889,49 +3047,54 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 					reporterTrustReason = c.reporterTrustHeldPRReason(ctx, owner, repoName, pr.GetNumber(), labels)
 				}
 				heldPRs = append(heldPRs, PullRequest{
-					Repo:                      repo,
-					Number:                    pr.GetNumber(),
-					Title:                     pr.GetTitle(),
-					Author:                    safeGetLogin(pr.GetUser()),
-					Labels:                    labels,
-					CreatedAt:                 pr.GetCreatedAt().Time,
-					UpdatedAt:                 pr.GetUpdatedAt().Time,
-					State:                     pr.GetState(),
-					URL:                       pr.GetHTMLURL(),
-					ReviewClass:               ClassifyReviewClass(pr.GetTitle(), labels),
-					HiveAttributed:            hasAttr,
-					HiveAgent:                 attrMeta.Agent,
-					HiveBackend:               attrMeta.Backend,
-					HiveModel:                 attrMeta.Model,
-					HiveEffort:                attrMeta.Effort,
-					HiveAdvisor:               attrMeta.AdvisorModel,
-					HiveAdvisorEffort:         attrMeta.AdvisorEffort,
-					HivePrewalkPlanner:        attrMeta.PrewalkPlannerModel,
-					HivePrewalkPlannerEffort:  attrMeta.PrewalkPlannerEffort,
-					HivePrewalkExecutor:       attrMeta.PrewalkExecutorModel,
-					HivePrewalkExecutorEffort: attrMeta.PrewalkExecutorEffort,
-					HiveRun:                   runKey,
-					HivePlan:                  planRef,
-					ScopeContract:             scopeContract,
-					ReporterTrustReason:       reporterTrustReason,
-					HeadSHA:                   prHeadSHA(pr),
-					BaseSHA:                   pr.GetBase().GetSHA(),
-					HeadRef:                   headRef,
-					HeadRepo:                  headRepo,
-					FromFork:                  fromFork,
-					MaintainerCanModify:       pr.GetMaintainerCanModify(),
-					BaseRef:                   prBaseRef(pr),
-					RequestedReviewers:        reqLogins,
-					RequestedTeams:            reqTeams,
-					HoldSources:               prHoldSources,
-					ReferencedIssues:          PRReferencedIssues(pr.GetTitle(), pr.GetBody(), repo, pr.GetNumber()),
-					DependsOn:                 ParseDependsOn(pr.GetBody(), repo),
-					Carries:                   carries[pr.GetNumber()],
-					NativeStack:               c.nativeStackPtr(repo, pr.GetNumber()),
+					Repo:                           repo,
+					Number:                         pr.GetNumber(),
+					Title:                          pr.GetTitle(),
+					Author:                         safeGetLogin(pr.GetUser()),
+					Labels:                         labels,
+					CreatedAt:                      pr.GetCreatedAt().Time,
+					UpdatedAt:                      pr.GetUpdatedAt().Time,
+					State:                          pr.GetState(),
+					URL:                            pr.GetHTMLURL(),
+					ReviewClass:                    ClassifyReviewClass(pr.GetTitle(), labels),
+					HiveAttributed:                 hasAttr,
+					HiveAgent:                      attrMeta.Agent,
+					HiveBackend:                    attrMeta.Backend,
+					HiveModel:                      attrMeta.Model,
+					HiveEffort:                     attrMeta.Effort,
+					HiveAdvisor:                    attrMeta.AdvisorModel,
+					HiveAdvisorEffort:              attrMeta.AdvisorEffort,
+					HivePrewalkPlanner:             attrMeta.PrewalkPlannerModel,
+					HivePrewalkPlannerEffort:       attrMeta.PrewalkPlannerEffort,
+					HivePrewalkExecutor:            attrMeta.PrewalkExecutorModel,
+					HivePrewalkExecutorEffort:      attrMeta.PrewalkExecutorEffort,
+					HiveOrchestratorPlanner:        attrMeta.OrchestratorPlannerModel,
+					HiveOrchestratorPlannerEffort:  attrMeta.OrchestratorPlannerEffort,
+					HiveOrchestratorExecutor:       attrMeta.OrchestratorExecutorModel,
+					HiveOrchestratorExecutorEffort: attrMeta.OrchestratorExecutorEffort,
+					HiveRun:                        runKey,
+					HivePlan:                       planRef,
+					ScopeContract:                  scopeContract,
+					ReporterTrustReason:            reporterTrustReason,
+					HeadSHA:                        prHeadSHA(pr),
+					BaseSHA:                        pr.GetBase().GetSHA(),
+					HeadRef:                        headRef,
+					HeadRepo:                       headRepo,
+					FromFork:                       fromFork,
+					MaintainerCanModify:            pr.GetMaintainerCanModify(),
+					BaseRef:                        prBaseRef(pr),
+					RequestedReviewers:             reqLogins,
+					RequestedTeams:                 reqTeams,
+					HoldSources:                    prHoldSources,
+					ReferencedIssues:               PRReferencedIssues(pr.GetTitle(), pr.GetBody(), repo, pr.GetNumber()),
+					DependsOn:                      ParseDependsOn(pr.GetBody(), repo),
+					Carries:                        carries[pr.GetNumber()],
+					NativeStack:                    c.nativeStackPtr(repo, pr.GetNumber()),
 					// The review swarm reviews held PRs too; without the digest
 					// their kicks carry no "Review body digest:" line and their
 					// verdicts split across aggregates (hivecommons/hive#14594).
 					BodyDigest: review.PullRequestBodyDigest(pr.GetTitle(), pr.GetBody()),
+					Credits:    ParseCreditMarker(pr.GetBody()),
 				})
 			} else {
 				sidelined = append(sidelined, c.repoWorkPR(repo, pr, labels, hasAttr, workBucketPRDraft, "Held draft"))
@@ -3046,21 +3209,26 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 			ReviewClass:       ClassifyReviewClass(pr.GetTitle(), labels),
 			// The list payload carries the body, so the hive-mediated test
 			// costs no extra call (hivecommons/hive#7638).
-			HiveAttributed:            hasAttr,
-			HiveAgent:                 attrMeta.Agent,
-			HiveBackend:               attrMeta.Backend,
-			HiveModel:                 attrMeta.Model,
-			HiveEffort:                attrMeta.Effort,
-			HiveAdvisor:               attrMeta.AdvisorModel,
-			HiveAdvisorEffort:         attrMeta.AdvisorEffort,
-			HivePrewalkPlanner:        attrMeta.PrewalkPlannerModel,
-			HivePrewalkPlannerEffort:  attrMeta.PrewalkPlannerEffort,
-			HivePrewalkExecutor:       attrMeta.PrewalkExecutorModel,
-			HivePrewalkExecutorEffort: attrMeta.PrewalkExecutorEffort,
-			HiveRun:                   runKey,
-			HivePlan:                  planRef,
-			ScopeContract:             scopeContract,
-			BodyDigest:                review.PullRequestBodyDigest(pr.GetTitle(), pr.GetBody()),
+			HiveAttributed:                 hasAttr,
+			HiveAgent:                      attrMeta.Agent,
+			HiveBackend:                    attrMeta.Backend,
+			HiveModel:                      attrMeta.Model,
+			HiveEffort:                     attrMeta.Effort,
+			HiveAdvisor:                    attrMeta.AdvisorModel,
+			HiveAdvisorEffort:              attrMeta.AdvisorEffort,
+			HivePrewalkPlanner:             attrMeta.PrewalkPlannerModel,
+			HivePrewalkPlannerEffort:       attrMeta.PrewalkPlannerEffort,
+			HivePrewalkExecutor:            attrMeta.PrewalkExecutorModel,
+			HivePrewalkExecutorEffort:      attrMeta.PrewalkExecutorEffort,
+			HiveOrchestratorPlanner:        attrMeta.OrchestratorPlannerModel,
+			HiveOrchestratorPlannerEffort:  attrMeta.OrchestratorPlannerEffort,
+			HiveOrchestratorExecutor:       attrMeta.OrchestratorExecutorModel,
+			HiveOrchestratorExecutorEffort: attrMeta.OrchestratorExecutorEffort,
+			HiveRun:                        runKey,
+			HivePlan:                       planRef,
+			ScopeContract:                  scopeContract,
+			BodyDigest:                     review.PullRequestBodyDigest(pr.GetTitle(), pr.GetBody()),
+			Credits:                        ParseCreditMarker(pr.GetBody()),
 			// Mergeable is deliberately NOT set here. The PullRequests.List
 			// endpoint never populates "mergeable" — GitHub computes it
 			// per-PR and returns it only from the single-PR GET. Reading it
@@ -3084,7 +3252,30 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 		})
 	}
 
-	attributed = append(attributed, collectAttributedPRsFromList(repo, allPRs)...)
+	// An operator-confirmed backlog close runs after the open PRs above, so a
+	// new PR that needs handling is never starved by the backlog.
+	c.processClankerBacklog(ctx, repo, clankerBudget)
+
+	attributed = append(attributed, c.collectAttributedPRsFromList(repo, allPRs)...)
+	repoFull := fullRepoName(owner, repoName)
+	for i := range attributed {
+		if attributed[i].IssueQuality != "" {
+			continue
+		}
+		for _, ref := range attributed[i].ReferencedIssues {
+			refRepo := ref.Repo
+			if refRepo == "" {
+				refRepo = repoFull
+			} else if !strings.Contains(refRepo, "/") {
+				refOwner, refName := c.splitRepo(refRepo)
+				refRepo = fullRepoName(refOwner, refName)
+			}
+			if q := c.openSnapshots.issueQuality(refRepo, ref.Number); q != "" {
+				attributed[i].IssueQuality = q
+				break
+			}
+		}
+	}
 	closed, err := c.fetchAttributedClosedPRsForEnumeration(ctx, owner, repoName, repo)
 	if err != nil {
 		c.warnAttributedClosedPRScan(repo, owner, repoName, err)
@@ -3103,16 +3294,57 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 	return actionable, held, heldPRs, staleDrafts, attributed, totalPRs, breakdown, sidelined, nil
 }
 
-func collectAttributedPRsFromList(repo string, prs []*gh.PullRequest) []PullRequest {
+// collectAttributedPRsFromList keeps every trailer-attributed PR plus, when
+// the hub's registered-contributor predicate is installed, the trailer-less
+// PRs a registered contributor opened outside the queue. Those carry no
+// model: the trailer is what says which model wrote a PR, and an
+// outside-queue PR has none (hivecommons/hive#24053).
+func (c *Client) collectAttributedPRsFromList(repo string, prs []*gh.PullRequest) []PullRequest {
 	var out []PullRequest
+	registered := c.registeredContributorLookup()
 	for _, pr := range prs {
 		meta, ok := ParseAttributionTrailer(pr.GetBody())
 		if !ok {
+			if !registered(safeGetLogin(pr.GetUser())) {
+				continue
+			}
+			out = append(out, outsideQueuePRRecord(repo, pr))
 			continue
 		}
 		out = append(out, pullRequestAttributionRecord(repo, pr, meta))
 	}
 	return out
+}
+
+// collectAttributedPRsFromList is the trailer-only scan for callers with no
+// client (tests): no registered-contributor predicate is installed.
+func collectAttributedPRsFromList(repo string, prs []*gh.PullRequest) []PullRequest {
+	var c *Client
+	return c.collectAttributedPRsFromList(repo, prs)
+}
+
+// outsideQueuePRRecord is a registered contributor's trailer-less PR: the
+// author and outcome the history needs, never HiveAttributed and with no
+// model, because nothing on the PR says which model wrote it.
+func outsideQueuePRRecord(repo string, pr *gh.PullRequest) PullRequest {
+	return PullRequest{
+		Repo:         repo,
+		Number:       pr.GetNumber(),
+		Title:        pr.GetTitle(),
+		Author:       safeGetLogin(pr.GetUser()),
+		Labels:       extractPRLabels(pr.Labels),
+		Draft:        pr.GetDraft(),
+		CreatedAt:    pr.GetCreatedAt().Time,
+		UpdatedAt:    pr.GetUpdatedAt().Time,
+		ClosedAt:     pr.GetClosedAt().Time,
+		MergedAt:     pr.GetMergedAt().Time,
+		State:        pr.GetState(),
+		URL:          pr.GetHTMLURL(),
+		OutsideQueue: true,
+		// The body is in hand, so the supersede/revert links cost no call.
+		Supersedes: prSupersedesNumberOrZero(pr.GetBody()),
+		Reverts:    PRRevertsReference(pr.GetBody()),
+	}
 }
 
 func (c *Client) fetchAttributedClosedPRs(ctx context.Context, owner, repoName, repo string) ([]PullRequest, error) {
@@ -3130,6 +3362,7 @@ func (c *Client) fetchAttributedClosedPRs(ctx context.Context, owner, repoName, 
 		ListOptions: gh.ListOptions{PerPage: 100},
 	}
 	var out []PullRequest
+	registered := c.registeredContributorLookup()
 	for page := 0; page < attributedClosedPRMaxPages; page++ {
 		prs, resp, err := c.client.PullRequests.List(ctx, owner, repoName, opts)
 		if err != nil {
@@ -3148,6 +3381,8 @@ func (c *Client) fetchAttributedClosedPRs(ctx context.Context, owner, repoName, 
 			}
 			if meta, ok := ParseAttributionTrailer(pr.GetBody()); ok {
 				out = append(out, pullRequestAttributionRecord(repo, pr, meta))
+			} else if registered(safeGetLogin(pr.GetUser())) {
+				out = append(out, outsideQueuePRRecord(repo, pr))
 			}
 		}
 		if pastWindow {
@@ -3260,30 +3495,43 @@ func (c *Client) warnAttributedClosedPRScan(repo, owner, repoName string, err er
 }
 
 func pullRequestAttributionRecord(repo string, pr *gh.PullRequest, meta InvocationMeta) PullRequest {
-	return PullRequest{
-		Repo:                      repo,
-		Number:                    pr.GetNumber(),
-		Title:                     pr.GetTitle(),
-		Author:                    safeGetLogin(pr.GetUser()),
-		Labels:                    extractPRLabels(pr.Labels),
-		Draft:                     pr.GetDraft(),
-		CreatedAt:                 pr.GetCreatedAt().Time,
-		UpdatedAt:                 pr.GetUpdatedAt().Time,
-		ClosedAt:                  pr.GetClosedAt().Time,
-		MergedAt:                  pr.GetMergedAt().Time,
-		State:                     pr.GetState(),
-		URL:                       pr.GetHTMLURL(),
-		HiveAttributed:            true,
-		HiveAgent:                 meta.Agent,
-		HiveBackend:               meta.Backend,
-		HiveModel:                 meta.Model,
-		HiveEffort:                meta.Effort,
-		HiveAdvisor:               meta.AdvisorModel,
-		HiveAdvisorEffort:         meta.AdvisorEffort,
-		HivePrewalkPlanner:        meta.PrewalkPlannerModel,
-		HivePrewalkPlannerEffort:  meta.PrewalkPlannerEffort,
-		HivePrewalkExecutor:       meta.PrewalkExecutorModel,
-		HivePrewalkExecutorEffort: meta.PrewalkExecutorEffort,
+	record := PullRequest{
+		Repo:                           repo,
+		Number:                         pr.GetNumber(),
+		Title:                          pr.GetTitle(),
+		Author:                         safeGetLogin(pr.GetUser()),
+		Labels:                         attributedPRLabels(pr.Labels),
+		Draft:                          pr.GetDraft(),
+		CreatedAt:                      pr.GetCreatedAt().Time,
+		UpdatedAt:                      pr.GetUpdatedAt().Time,
+		ClosedAt:                       pr.GetClosedAt().Time,
+		MergedAt:                       pr.GetMergedAt().Time,
+		State:                          pr.GetState(),
+		URL:                            pr.GetHTMLURL(),
+		HiveAttributed:                 true,
+		HiveAgent:                      meta.Agent,
+		HiveBackend:                    meta.Backend,
+		HiveModel:                      meta.Model,
+		HiveEffort:                     meta.Effort,
+		HiveAdvisor:                    meta.AdvisorModel,
+		HiveAdvisorEffort:              meta.AdvisorEffort,
+		HivePrewalkPlanner:             meta.PrewalkPlannerModel,
+		HivePrewalkPlannerEffort:       meta.PrewalkPlannerEffort,
+		HivePrewalkExecutor:            meta.PrewalkExecutorModel,
+		HivePrewalkExecutorEffort:      meta.PrewalkExecutorEffort,
+		HiveOrchestratorPlanner:        meta.OrchestratorPlannerModel,
+		HiveOrchestratorPlannerEffort:  meta.OrchestratorPlannerEffort,
+		HiveOrchestratorExecutor:       meta.OrchestratorExecutorModel,
+		HiveOrchestratorExecutorEffort: meta.OrchestratorExecutorEffort,
+		HiveTool: func() string {
+			if meta.Tool != "" {
+				return meta.Tool
+			}
+			return meta.Backend
+		}(),
+		HiveToolVersion:  meta.ToolVersion,
+		HiveVersion:      meta.HiveVersion,
+		ReferencedIssues: PRReferencedIssues(pr.GetTitle(), pr.GetBody(), repo, pr.GetNumber()),
 		// Supersedes lets the PRs-by-model card count a closed PR that
 		// another PR replaced as superseded (#18719), and Reverts feeds its
 		// 14-day revert rate (hivecommons/hive#22348); the body is already
@@ -3291,6 +3539,8 @@ func pullRequestAttributionRecord(repo string, pr *gh.PullRequest, meta Invocati
 		Supersedes: prSupersedesNumberOrZero(pr.GetBody()),
 		Reverts:    PRRevertsReference(pr.GetBody()),
 	}
+	stampPRDiffSize(&record, pr)
+	return record
 }
 
 // EnrichCIStatus fetches check-run results for each PR's HEAD commit
@@ -4485,9 +4735,21 @@ func (c *Client) RemoveLabel(ctx context.Context, repo string, number int, label
 	return c.removeLabelObserved(ctx, repo, number, label, "")
 }
 
+// RemoveLabelRetrying is RemoveLabel with bounded retries on a transient
+// server error (500/502/503/504), honouring Retry-After when GitHub sends it.
+// Dashboard actions use it where one ephemeral 5xx must not surface as a
+// failed click (hivecommons/hive#22785).
+func (c *Client) RemoveLabelRetrying(ctx context.Context, repo string, number int, label string) error {
+	return c.removeLabelObservedWithAttempts(ctx, repo, number, label, "", labelRemoveRetryAttempts)
+}
+
 // removeLabelObserved is RemoveLabel keyed to observed item state; see
 // addLabelsObserved.
 func (c *Client) removeLabelObserved(ctx context.Context, repo string, number int, label string, observed string) error {
+	return c.removeLabelObservedWithAttempts(ctx, repo, number, label, observed, 1)
+}
+
+func (c *Client) removeLabelObservedWithAttempts(ctx context.Context, repo string, number int, label string, observed string, attempts int) error {
 	if c == nil {
 		return ErrNoGitHubClient
 	}
@@ -4501,10 +4763,7 @@ func (c *Client) removeLabelObserved(ctx context.Context, repo string, number in
 		Target: strconv.Itoa(number),
 		Inputs: labelMutationInputs(map[string]string{"remove_label": label}, observed),
 	}, func(ctx context.Context) (effects.Result, error) {
-		_, apiErr := c.client.Issues.RemoveLabelForIssue(ctx, owner, repoName, number, url.PathEscape(label))
-		if githubStatusError(apiErr, http.StatusNotFound) {
-			apiErr = nil
-		}
+		apiErr := c.removeLabelAttempts(ctx, owner, repoName, number, url.PathEscape(label), attempts)
 		apiErr = c.settleAmbiguousLabelWrite(ctx, apiErr, func(ctx context.Context) (effects.ExternalState, error) {
 			return c.observeIssueLabels(ctx, owner, repoName, number, nil, label)
 		})
@@ -4516,6 +4775,87 @@ func (c *Client) removeLabelObserved(ctx context.Context, repo string, number in
 		c.forgeWriteThrough(repo, number, forgestate.Mutation{Op: forgestate.OpLabelRemove, Labels: []string{label}})
 	}
 	return err
+}
+
+// Label-removal retry policy. Three attempts (the initial call plus two
+// retries) ride out a short GitHub 5xx burst without holding a dashboard
+// request open; the delay doubles from the base and is capped, and a
+// Retry-After header overrides both.
+const (
+	labelRemoveRetryAttempts = 3
+	labelRemoveRetryCap      = 5 * time.Second
+)
+
+// labelRemoveRetryBase is a variable so tests can shrink the backoff.
+var labelRemoveRetryBase = 250 * time.Millisecond
+
+// isTransientServerError reports a 5xx from the GitHub API: the effect may or
+// may not have landed, so the caller must reconcile from observed state.
+func isTransientServerError(err error) bool {
+	var ghErr *gh.ErrorResponse
+	if !errors.As(err, &ghErr) || ghErr.Response == nil {
+		return false
+	}
+	return ghErr.Response.StatusCode >= http.StatusInternalServerError
+}
+
+// removeLabelAttempts deletes one label, retrying a transient server error
+// after a bounded backoff. A 404 means the label is already gone and is
+// success. Any non-transient error (403, 404, 422) returns immediately. When
+// every attempt is 5xx the last error is returned so the mutation journal
+// records it Unknown and the next call reconciles from observed state.
+func (c *Client) removeLabelAttempts(ctx context.Context, owner, repo string, number int, escapedLabel string, attempts int) error {
+	if attempts < 1 {
+		attempts = 1
+	}
+	var err error
+	for attempt := 0; attempt < attempts; attempt++ {
+		_, err = c.client.Issues.RemoveLabelForIssue(ctx, owner, repo, number, escapedLabel)
+		if err == nil || githubStatusError(err, http.StatusNotFound) {
+			return nil
+		}
+		if !isTransientServerError(err) || attempt == attempts-1 {
+			return err
+		}
+		timer := time.NewTimer(labelRemoveRetryDelay(err, attempt))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return err
+}
+
+// labelRemoveRetryDelay is Retry-After when GitHub sent a whole number of
+// seconds, otherwise exponential backoff from labelRemoveRetryBase; both are
+// capped so a large Retry-After cannot hold the request open.
+func labelRemoveRetryDelay(err error, attempt int) time.Duration {
+	if d, ok := retryAfterDelay(err); ok {
+		return d
+	}
+	d := labelRemoveRetryBase << attempt
+	if d > labelRemoveRetryCap {
+		d = labelRemoveRetryCap
+	}
+	return d
+}
+
+func retryAfterDelay(err error) (time.Duration, bool) {
+	var ghErr *gh.ErrorResponse
+	if !errors.As(err, &ghErr) || ghErr.Response == nil {
+		return 0, false
+	}
+	seconds, convErr := strconv.Atoi(strings.TrimSpace(ghErr.Response.Header.Get("Retry-After")))
+	if convErr != nil || seconds < 0 {
+		return 0, false
+	}
+	d := time.Duration(seconds) * time.Second
+	if d > labelRemoveRetryCap {
+		d = labelRemoveRetryCap
+	}
+	return d, true
 }
 
 // reconcileLabelMutation resolves a label mutation the mutation journal holds
@@ -5167,6 +5507,10 @@ type RateLimitInfo struct {
 	PRDetailCache  ETagCacheInfo       `json:"pr_detail_cache"`
 	GraphQLPRBatch GraphQLPRBatchStats `json:"graphql_pr_batch"`
 	Webhooks       WebhookHealth       `json:"webhooks"`
+	// Projection carries core forward at the measured burn (#23151); nil
+	// with ProjectionReason saying why when there is nothing to project.
+	Projection       *APIBudgetProjection `json:"projection,omitempty"`
+	ProjectionReason string               `json:"projection_reason,omitempty"`
 }
 
 type GraphQLPRBatchStats struct {
@@ -5285,6 +5629,7 @@ func (c *Client) RateLimits(ctx context.Context) (*RateLimitInfo, error) {
 	info.TopConsumers = RESTTopConsumers(10)
 	_, snapshot := c.APIBudgetMode()
 	info.APIBudget = snapshot
+	info.Projection, info.ProjectionReason = c.apiBudgetProjection(info.Core)
 
 	return info, nil
 }
@@ -6058,6 +6403,8 @@ type RepoWorkPR struct {
 	CarriedIn int `json:"carried_in,omitempty"`
 	// NativeStack mirrors PullRequest.NativeStack.
 	NativeStack *NativeStackEntry `json:"native_stack,omitempty"`
+	// Credits mirrors PullRequest.Credits.
+	Credits []string `json:"credits,omitempty"`
 }
 
 // Work-detail buckets for sidelined PRs (RepoPRBreakdown field names).
@@ -6089,6 +6436,7 @@ func (c *Client) repoWorkPR(repo string, pr *gh.PullRequest, labels []string, hi
 		// no extra call.
 		ReferencedIssues: PRReferencedIssues(pr.GetTitle(), pr.GetBody(), repo, pr.GetNumber()),
 		NativeStack:      c.nativeStackPtr(repo, pr.GetNumber()),
+		Credits:          ParseCreditMarker(pr.GetBody()),
 	}
 }
 
@@ -6165,6 +6513,11 @@ type RepoWorkIssue struct {
 	// checklist marker, "Decision required: no"), read here because the
 	// body itself is not carried (hivecommons/hive#15381).
 	Advisory *IssueAdvisory `json:"advisory,omitempty"`
+	// SpekUmbrella is true when the body carries the Spek publish umbrella
+	// marker (no `task=`), read here for the same reason, so the stage
+	// sweep applies the Spek RFC auto-close rule to a work-detail row as it
+	// does to an actionable one (hivecommons/hive#23709).
+	SpekUmbrella bool `json:"spek_umbrella,omitempty"`
 	// LatestPersonComment is the newest comment a person (not a bot, not
 	// this hive) left on the issue, set on reporter_triage rows only
 	// (issue_person_comment.go); nil when there is none or it was not read.
@@ -6203,6 +6556,7 @@ func repoWorkIssueFromIssue(issue Issue, bucket, reason string) RepoWorkIssue {
 		TrackerProgress:          progress,
 		IsTracker:                RendersAsTracker(issue.IsTracker, issue.Labels, progress),
 		Advisory:                 IssueAdvisoryFromBody(issue.Body),
+		SpekUmbrella:             spekmarker.IsUmbrella(issue.Body),
 	}
 }
 
@@ -6258,6 +6612,7 @@ func (c *Client) repoWorkIssue(repo string, issue *gh.Issue, labels []string, bu
 		Bucket:          bucket,
 		Reason:          reason,
 		Advisory:        IssueAdvisoryFromBody(issue.GetBody()),
+		SpekUmbrella:    spekmarker.IsUmbrella(issue.GetBody()),
 	}
 }
 

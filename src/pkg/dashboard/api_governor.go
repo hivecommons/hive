@@ -82,6 +82,9 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 	// out of scope, always an array so the editor can render its empty state.
 	repoIgnorePaths := make(map[string]map[string]any, len(cfg.Project.Repos))
 	repoWaitForBaseChecks := make(map[string][]string, len(cfg.Project.Repos))
+	// Per-repo clanker-requested overrides (hivecommons/hive#23935): the
+	// effective policy and the raw override, so a row shows both.
+	repoClankerRequested := make(map[string]map[string]any, len(cfg.Project.Repos))
 	for _, repo := range cfg.Project.Repos {
 		full := repo
 		if strings.Contains(repo, "/") {
@@ -109,6 +112,7 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 		repoOpenPRs[full] = repoOpenPRsPayload(cfg, repo)
 		repoIgnorePaths[full] = repoIgnorePathsPayload(cfg, repo)
 		repoWaitForBaseChecks[full] = nonNilStrings(cfg.WaitForBaseChecks(repo))
+		repoClankerRequested[full] = repoClankerRequestedPayload(cfg, repo)
 	}
 	// hivecommons/hive#11313 label-driven approval, rendered on the Repos tab
 	// next to the per-repo opt-in. EFFECTIVE values are sent for the defaulted
@@ -138,6 +142,20 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 		"clankerRequested":          reporterTrust.ClankerRequestedOn(),
 		"clankerRequestedLabel":     reporterTrust.EffectiveClankerRequestedLabel(),
 		"clankerRequestedAddendum":  reporterTrust.ClankerRequestedAddendum,
+		// hivecommons/hive#23935 clanker-requested PR policy, rendered on the
+		// Labels tab. Effective values are sent so the editor shows what is in
+		// force; the *Set flag says whether the operator overrode the default.
+		"clankerRequestedAction":           reporterTrust.EffectiveClankerRequestedAction().String(),
+		"clankerRequestedApprovedTiers":    clankerEffectiveApprovedTiers(reporterTrust),
+		"clankerRequestedApprovedTiersSet": reporterTrust.ClankerRequestedApprovedTiers != nil,
+		"clankerRequestedApprovedUsers":    clankerUsersPayload(reporterTrust.ClankerRequestedApprovedUsers),
+		"clankerRequestedCloseMessage":     reporterTrust.ClankerRequestedCloseMessage,
+		"clankerRequestedParkMessage":      reporterTrust.ClankerRequestedParkMessage,
+		"knownClankerActions":              config.KnownHiveClankerActions,
+		"knownClankerRepoActions":          config.KnownClankerActions,
+		"knownContributorTiers":            config.KnownContributorTiers,
+		"defaultClankerCloseMessage":       github.ClankerNoticeDefaultText(config.ClankerActionClose),
+		"defaultClankerParkMessage":        github.ClankerNoticeDefaultText(config.ClankerActionPark),
 	}
 	hardSuppress := cfg.Project.IssueFilter.HardSuppressLabels
 	hardSuppressPayload := map[string]any{
@@ -177,9 +195,9 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 		// the Settings table offers as "Restore defaults".
 		"labelPriority":         cfg.Governor.Labels.Priority,
 		"labelPriorityDefaults": github.DefaultLabelPriority,
-		// stageLabelsEnabled/Dwell are governor.labels.stage (#12429).
-		"stageLabelsEnabled": cfg.Governor.Labels.Stage.IsEnabled(),
-		"stageLabelsDwell":   formatStageDwell(cfg.Governor.Labels.Stage.Dwell),
+		"stageLabelsEnabled":    cfg.Governor.Labels.Stage.IsEnabled(),
+		"stageLabelsDwell":      formatStageDwell(cfg.Governor.Labels.Stage.Dwell),
+		"stageLabelsDebounce":   cfg.Governor.Labels.Stage.Debounce,
 		// governor.labels.stage.contributor_nudge.* and presence_window
 		// (hivecommons/hive#12436): the stage-072 contributor nudge.
 		"stageNudgeEnabled": cfg.Governor.Labels.Stage.ContributorNudge.IsEnabled(),
@@ -187,6 +205,9 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 		// auto_merge.nudge_repeat_after (hivecommons/hive#17067): the
 		// same-reason re-nudge window the legacy renudge_interval defers to.
 		"nudgeRepeatAfter": cfg.AutoMerge.NudgeRepeatAfter,
+		// project.filed_for_help_release_after (hivecommons/hive#23105,
+		// #23288): empty, a Go duration, or "off".
+		"filedForHelpReleaseAfter": cfg.Project.FiledForHelpReleaseAfter,
 		// governor.labels.stage.contributor_nudge.ci_failure_cooldown
 		// (hivecommons/hive#17328): the fold window for a changed
 		// failing-check set.
@@ -239,6 +260,7 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 		"repoReporterTrustHold":          repoReporterTrustHold,
 		"reporterTrustHoldEnvLocked":     cfg.GitHub.ReporterTrustHoldEnvOverrideSet(),
 		"repoLabelDriven":                repoLabelDriven,
+		"repoClankerRequested":           repoClankerRequested,
 		"labelDrivenApproval":            labelDrivenApproval,
 		"currentBaseDefault":             cfg.AutoMerge.CurrentBaseDefaultEnabled(),
 		"repoCurrentBase":                repoCurrentBase,
@@ -872,6 +894,8 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 		// automerge sweep so no restart is needed.
 		StageEnabled *bool   `json:"stage_enabled"`
 		StageDwell   *string `json:"stage_dwell"`
+		// Empty or zero turns off the hold on PR stage-label changes.
+		StageLabelsDebounce *string `json:"stage_labels_debounce"`
 		// Stage-072 contributor nudge (hivecommons/hive#12436):
 		// governor.labels.stage.contributor_nudge.enabled / .renudge_interval
 		// and governor.labels.stage.presence_window (Go durations; empty
@@ -882,6 +906,9 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 		// NudgeRepeatAfter is auto_merge.nudge_repeat_after
 		// (hivecommons/hive#17067); a Go duration, empty restores 72h.
 		NudgeRepeatAfter *string `json:"nudge_repeat_after"`
+		// FiledForHelpReleaseAfter is project.filed_for_help_release_after
+		// (hivecommons/hive#23288): empty, a positive Go duration, or "off".
+		FiledForHelpReleaseAfter *string `json:"filed_for_help_release_after"`
 		// StageNudgeCICooldown is
 		// governor.labels.stage.contributor_nudge.ci_failure_cooldown
 		// (hivecommons/hive#17328); a Go duration, empty restores 6h.
@@ -928,6 +955,14 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 			ClankerRequested         *bool     `json:"clanker_requested"`
 			ClankerRequestedLabel    *string   `json:"clanker_requested_label"`
 			ClankerRequestedAddendum *string   `json:"clanker_requested_addendum"`
+			// hivecommons/hive#23935 clanker-requested PR policy. Pointer-typed
+			// per field so an absent key means "unchanged"; an explicit empty
+			// action clears it back to the park default.
+			ClankerRequestedAction        *string           `json:"clanker_requested_action"`
+			ClankerRequestedApprovedTiers *[]string         `json:"clanker_requested_approved_tiers"`
+			ClankerRequestedApprovedUsers *[]clankerAccount `json:"clanker_requested_approved_users"`
+			ClankerRequestedCloseMessage  *string           `json:"clanker_requested_close_message"`
+			ClankerRequestedParkMessage   *string           `json:"clanker_requested_park_message"`
 		} `json:"reporter_trust"`
 	}
 	if err := decodeBody(r, &body); err != nil {
@@ -964,6 +999,30 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.ReporterTrust.ClankerRequestedAddendum != nil {
 			rt.ClankerRequestedAddendum = strings.TrimSpace(*body.ReporterTrust.ClankerRequestedAddendum)
+		}
+		if body.ReporterTrust.ClankerRequestedAction != nil {
+			if v := strings.TrimSpace(*body.ReporterTrust.ClankerRequestedAction); v == "" {
+				rt.ClankerRequestedAction = nil
+			} else {
+				rt.ClankerRequestedAction = &v
+			}
+		}
+		if body.ReporterTrust.ClankerRequestedApprovedTiers != nil {
+			v := append([]string{}, (*body.ReporterTrust.ClankerRequestedApprovedTiers)...)
+			rt.ClankerRequestedApprovedTiers = &v
+		}
+		if body.ReporterTrust.ClankerRequestedApprovedUsers != nil {
+			users := make([]config.ClankerApprovedUser, 0, len(*body.ReporterTrust.ClankerRequestedApprovedUsers))
+			for _, a := range *body.ReporterTrust.ClankerRequestedApprovedUsers {
+				users = append(users, config.ClankerApprovedUser{ID: a.ID, Login: strings.TrimSpace(a.Login)})
+			}
+			rt.ClankerRequestedApprovedUsers = users
+		}
+		if body.ReporterTrust.ClankerRequestedCloseMessage != nil {
+			rt.ClankerRequestedCloseMessage = *body.ReporterTrust.ClankerRequestedCloseMessage
+		}
+		if body.ReporterTrust.ClankerRequestedParkMessage != nil {
+			rt.ClankerRequestedParkMessage = *body.ReporterTrust.ClankerRequestedParkMessage
 		}
 		if err := config.ValidateReporterTrust(rt); err != nil {
 			jsonError(w, err.Error(), http.StatusBadRequest)
@@ -1012,6 +1071,19 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+	}
+	var stageLabelsDebounce string
+	if body.StageLabelsDebounce != nil {
+		var err error
+		stageLabelsDebounce, err = config.NormalizeStageLabelDebounce(*body.StageLabelsDebounce)
+		if err != nil {
+			jsonError(w, "stage_labels_debounce "+err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	if body.FiledForHelpReleaseAfter != nil && !config.ValidateFiledForHelpReleaseAfter(*body.FiledForHelpReleaseAfter) {
+		jsonError(w, "filed_for_help_release_after must be empty, off, or a positive Go duration such as 24h", http.StatusBadRequest)
+		return
 	}
 	for name, v := range map[string]*string{
 		"stage_nudge_renudge_interval":    body.StageNudgeRenudge,
@@ -1117,6 +1189,7 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 	prevIssueFilter := s.deps.Config.Project.IssueFilter
 	prevWritingGuide := s.deps.Config.Project.WritingGuide
 	prevNudgeRepeatAfter := s.deps.Config.AutoMerge.NudgeRepeatAfter
+	prevFiledForHelpReleaseAfter := s.deps.Config.Project.FiledForHelpReleaseAfter
 
 	if body.Labels != nil {
 		filtered := make([]string, 0, len(*body.Labels))
@@ -1195,6 +1268,9 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 	if body.StageDwell != nil {
 		s.deps.Config.Governor.Labels.Stage.Dwell = stageDwell
 	}
+	if body.StageLabelsDebounce != nil {
+		s.deps.Config.Governor.Labels.Stage.Debounce = stageLabelsDebounce
+	}
 	if body.StageNudgeEnabled != nil {
 		v := *body.StageNudgeEnabled
 		s.deps.Config.Governor.Labels.Stage.ContributorNudge.Enabled = &v
@@ -1204,6 +1280,14 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.NudgeRepeatAfter != nil {
 		s.deps.Config.AutoMerge.NudgeRepeatAfter = strings.TrimSpace(*body.NudgeRepeatAfter)
+	}
+	if body.FiledForHelpReleaseAfter != nil {
+		s.deps.Config.Project.FiledForHelpReleaseAfter = strings.TrimSpace(*body.FiledForHelpReleaseAfter)
+		// The claim gate reads the value cached on the GitHub client, so
+		// install it now rather than at the next restart.
+		if s.deps.GHClient != nil {
+			s.deps.GHClient.SetFiledForHelpRelease(s.deps.Config.Project.EffectiveFiledForHelpRelease())
+		}
 	}
 	if body.StageNudgeCICooldown != nil {
 		s.deps.Config.Governor.Labels.Stage.ContributorNudge.CIFailureCooldown = strings.TrimSpace(*body.StageNudgeCICooldown)
@@ -1260,6 +1344,7 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 		s.deps.Config.Project.IssueFilter = prevIssueFilter
 		s.deps.Config.Project.WritingGuide = prevWritingGuide
 		s.deps.Config.AutoMerge.NudgeRepeatAfter = prevNudgeRepeatAfter
+		s.deps.Config.Project.FiledForHelpReleaseAfter = prevFiledForHelpReleaseAfter
 		if body.LabelPriority != nil {
 			github.SetLabelPriorityMapping(prevLabels.NormalizedLabelPriorities())
 		}
@@ -1270,11 +1355,20 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 			if body.RequireLabels != nil || body.HardSuppressLabels != nil || nextReporterTrust != nil {
 				s.deps.GHClient.SetIssueFilter(prevIssueFilter)
 			}
+			if body.FiledForHelpReleaseAfter != nil {
+				s.deps.GHClient.SetFiledForHelpRelease(s.deps.Config.Project.EffectiveFiledForHelpRelease())
+			}
 		}
 		writeConfigSaveError(w, err, "label settings unchanged")
 		return
 	}
-	s.auditFromRequest(r, "config_governor_labels", auditDetail("section", "labels"), "")
+	labelsDetail := auditDetail("section", "labels")
+	if nextReporterTrust != nil {
+		s.reconcileClankerModeEntries()
+		labelsDetail = auditDetail("section", "labels", "clanker",
+			clankerBeforeAfterAudit(clankerRTSnapshot(prevIssueFilter.ReporterTrust), clankerRTSnapshot(*nextReporterTrust)))
+	}
+	s.auditFromRequest(r, "config_governor_labels", labelsDetail, "")
 	s.refreshAndPersist()
 	okResponse(w, map[string]string{"status": "updated"})
 }
@@ -3188,6 +3282,9 @@ func (s *Server) handleGovernorRepos(w http.ResponseWriter, r *http.Request) {
 		// knobs. Pointer-typed so absent keys mean "unchanged".
 		RepoLabelDriven     map[string]*labelDrivenRepoBody `json:"repoLabelDriven,omitempty"`
 		LabelDrivenApproval *labelDrivenApprovalBody        `json:"labelDrivenApproval,omitempty"`
+		// hivecommons/hive#23935 per-repo clanker-requested overrides. A nil
+		// map value (JSON null) clears every override for that repository.
+		RepoClankerRequested map[string]*clankerRepoBody `json:"repoClankerRequested,omitempty"`
 		// hivecommons/hive#15335 current-base gate per-repo override:
 		// true → auto_merge.require_current_base, false →
 		// auto_merge.skip_current_base, null → inherit (removed from both).
@@ -3207,7 +3304,7 @@ func (s *Server) handleGovernorRepos(w http.ResponseWriter, r *http.Request) {
 	// the "nothing supplied" guard must only fire when the request would change
 	// nothing at all.
 	capsOnly := body.MaxIssuesPerKick != nil || body.MaxPRsPerKick != nil
-	holdOnly := body.ReporterTrustHold != nil || body.RepoReporterTrustHold != nil || body.RepoLabelDriven != nil || body.LabelDrivenApproval != nil || body.RepoCurrentBase != nil
+	holdOnly := body.ReporterTrustHold != nil || body.RepoReporterTrustHold != nil || body.RepoLabelDriven != nil || body.LabelDrivenApproval != nil || body.RepoCurrentBase != nil || body.RepoClankerRequested != nil
 	if len(body.Repos) == 0 && body.PrimaryRepo == nil && body.SelfAuthorizationHold == nil && body.RepoSelfAuthorizationHold == nil && !capsOnly && !holdOnly {
 		jsonError(w, "at least one repo is required", http.StatusBadRequest)
 		return
@@ -3226,6 +3323,17 @@ func (s *Server) handleGovernorRepos(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+	}
+	// Validate every clanker-requested override before any mutation, so a
+	// rejected entry cannot leave a half-applied config behind.
+	clankerSettings := make(map[string]*config.ClankerRepoSetting, len(body.RepoClankerRequested))
+	for repo, b := range body.RepoClankerRequested {
+		setting, ok := b.setting(repo)
+		if !ok {
+			jsonError(w, fmt.Sprintf("invalid clanker-requested settings for %s", repo), http.StatusBadRequest)
+			return
+		}
+		clankerSettings[repo] = setting
 	}
 	org := s.deps.Config.Project.Org
 
@@ -3415,6 +3523,9 @@ func (s *Server) handleGovernorRepos(w http.ResponseWriter, r *http.Request) {
 	if body.RepoLabelDriven != nil {
 		s.deps.Config.SetLabelDrivenForRepos(labelDrivenRepoSettings(body.RepoLabelDriven))
 	}
+	if body.RepoClankerRequested != nil {
+		s.deps.Config.SetClankerRequestedForRepos(clankerSettings)
+	}
 	if body.LabelDrivenApproval != nil {
 		body.LabelDrivenApproval.applyTo(s.deps.Config)
 	}
@@ -3456,7 +3567,13 @@ func (s *Server) handleGovernorRepos(w http.ResponseWriter, r *http.Request) {
 	if s.deps.EnumerateFunc != nil {
 		go s.deps.EnumerateFunc()
 	}
-	s.auditFromRequest(r, "config_governor_repos", auditDetail("section", "repos"), "")
+	reposDetail := auditDetail("section", "repos")
+	if body.RepoClankerRequested != nil {
+		s.reconcileClankerModeEntries()
+		reposDetail = auditDetail("section", "repos", "clanker",
+			clankerBeforeAfterAudit(clankerRepoSnapshot(prevProject.RepoPolicies), clankerRepoSnapshot(s.deps.Config.Project.RepoPolicies)))
+	}
+	s.auditFromRequest(r, "config_governor_repos", reposDetail, "")
 	s.refreshAndPersist()
 	okResponse(w, map[string]string{"status": "updated"})
 }
@@ -3468,6 +3585,23 @@ func cloneGovernorRepoPolicies(in []config.RepoPolicy) []config.RepoPolicy {
 		out[i].LabelDrivenSupersedeParkActors = append([]string(nil), out[i].LabelDrivenSupersedeParkActors...)
 		out[i].CompanionRepos = append([]string(nil), out[i].CompanionRepos...)
 		out[i].SentinelSensitivePaths = append([]string(nil), out[i].SentinelSensitivePaths...)
+		out[i].ClankerRequestedApprovedUsers = append([]config.ClankerApprovedUser(nil), out[i].ClankerRequestedApprovedUsers...)
+		if out[i].ClankerRequestedApprovedTiers != nil {
+			tiers := append([]string{}, (*out[i].ClankerRequestedApprovedTiers)...)
+			out[i].ClankerRequestedApprovedTiers = &tiers
+		}
+		if out[i].ClankerRequestedAction != nil {
+			v := *out[i].ClankerRequestedAction
+			out[i].ClankerRequestedAction = &v
+		}
+		if out[i].ClankerRequestedCloseMessage != nil {
+			v := *out[i].ClankerRequestedCloseMessage
+			out[i].ClankerRequestedCloseMessage = &v
+		}
+		if out[i].ClankerRequestedParkMessage != nil {
+			v := *out[i].ClankerRequestedParkMessage
+			out[i].ClankerRequestedParkMessage = &v
+		}
 	}
 	return out
 }
@@ -3481,6 +3615,7 @@ func cloneGovernorUpstreamWatch(in config.UpstreamWatchConfig) config.UpstreamWa
 	for key, repo := range in.Repos {
 		repo.Sources = append([]string(nil), repo.Sources...)
 		repo.PRLabels = append([]string(nil), repo.PRLabels...)
+		repo.ExcludePaths = append([]string(nil), repo.ExcludePaths...)
 		out.Repos[key] = repo
 	}
 	return out

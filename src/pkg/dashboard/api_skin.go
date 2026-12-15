@@ -112,14 +112,19 @@ func (s *Server) handleSkinsList(w http.ResponseWriter, r *http.Request) {
 		"safe":            skin.DefaultID,
 		"viewer_choice":   cfg.Skins.ViewerChoiceEnabled(),
 		"allowed_sources": cfg.Skins.AllowedSourcesOrDefault(),
-		"api_version":     payload.APIVersion,
-		"surface":         payload.Surface,
-		"device":          payload.Device,
-		"user":            payload.User,
-		"selection":       payload.Selection,
-		"effective":       payload.Effective,
-		"schema_url":      payload.SchemaURL,
-		"authoring_url":   payload.AuthoringURL,
+		// by_device and lock_layout feed the Settings Skins tab's Layouts
+		// section (RFC #22969 S-11): the per-form-factor fallback picks and
+		// the owner's layout lock. They name skin ids only, never documents.
+		"by_device":     cfg.Skins.ByDevice,
+		"lock_layout":   cfg.Skins.LockLayout,
+		"api_version":   payload.APIVersion,
+		"surface":       payload.Surface,
+		"device":        payload.Device,
+		"user":          payload.User,
+		"selection":     payload.Selection,
+		"effective":     payload.Effective,
+		"schema_url":    payload.SchemaURL,
+		"authoring_url": payload.AuthoringURL,
 	})
 }
 

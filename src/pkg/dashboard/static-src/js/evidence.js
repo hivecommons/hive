@@ -852,6 +852,13 @@
     function evSentinelSparkline(series) {
       const weeks = (series && Array.isArray(series.weeks) ? series.weeks : []).map((wk) => ({ week: String((wk && wk.week) || ''), hits: Number(wk && wk.hits) || 0 }));
       if (!weeks.length) return '<div class="ev-empty">— no sentinel hits recorded in this window</div>';
+      // RFC #22969 S-15: a skin may switch the sentinel sparkline to
+      // another chart kind; the default (the per-week line below) renders
+      // exactly as before when the skin does not override it.
+      const skinned = typeof hiveChartSkin === 'function' && hiveChartSkin('evidence.sentinel', {
+        values: weeks.map((wk) => wk.hits)
+      }, { ariaLabel: 'Sentinel hits per ISO week' });
+      if (skinned) return skinned;
       const w = EV_SVG_W, h = 44, l = 4, r = 4, t = 6, b = 14;
       const pw = w - l - r, ph = h - t - b;
       const maxHits = Math.max(1, ...weeks.map((wk) => wk.hits));

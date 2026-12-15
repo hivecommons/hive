@@ -178,6 +178,7 @@ func TestMainRegistersBothPreShutdownHooks(t *testing.T) {
 		`preShutdownHooks.add("archive-kick-logs"`,
 		`preShutdownHooks.addUrgent("drain-contributor-websockets"`,
 		`DrainContributorsForShutdown()`,
+		`MarkShuttingDown()`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("main.go no longer contains %q — a pre-shutdown hook was dropped", want)

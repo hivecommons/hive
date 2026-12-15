@@ -78,9 +78,16 @@ func (c *Engine) reviewVerdictGate(ctx context.Context, displayRepo, owner, repo
 		// and only when the person gave it after the holding verdict was
 		// recorded; the sweep records the release so the review pipeline
 		// and the dashboard's your-turn row drop the hold with it (#12962).
+		//
+		// The release carries the `/hive approve` command as its body, not
+		// the decision's text ("approve" or the person's words): the
+		// release ledger and pipeline.ReviewHolds accept a comment release
+		// only by that command, so the decision's own text left nothing
+		// recorded and the your-turn card stayed in Decide
+		// (hivecommons/hive#23266).
 		if req, ok := c.recordedDecisionFor(ctx, owner, repo, number, "", pr.GetHead().GetSHA()); ok && req.IsApproval() && decisionAnswersHold(req, hold) {
 			release = hgithub.ReviewHoldRelease{
-				Via: hgithub.ReviewHoldReleaseViaComment, Body: req.Body, By: req.Actor,
+				Via: hgithub.ReviewHoldReleaseViaComment, Body: hgithub.ReviewHoldReleaseCommand, By: req.Actor,
 				Person: true, At: decisionAnsweredAt(req), ID: req.SourceID,
 				HoldHeadSHA: hold.HeadSHA, HeldSince: hold.RecordedAt,
 			}

@@ -145,6 +145,12 @@ type PerspectiveReport struct {
 	HiveSuperseding bool   `json:"hive_superseding,omitempty"`
 	AuthorModel     string `json:"author_model,omitempty"`
 	ReviewModel     string `json:"review_model,omitempty"`
+	// HarnessName, HarnessVersion, HiveVersion record the reviewer CLI
+	// harness, its version, and the hive build version that produced this
+	// report (#24046).
+	HarnessName    string `json:"harness_name,omitempty"`
+	HarnessVersion string `json:"harness_version,omitempty"`
+	HiveVersion    string `json:"hive_version,omitempty"`
 	// Head is the review head (agents.<name>.review_heads key, e.g.
 	// code-reviewer-sol) this report came from, set by the relay from the
 	// dispatch record. Empty for ordinary single-reviewer perspectives.
@@ -287,17 +293,25 @@ type AggregateOptions struct {
 	// (MissingHeadsFromState). They count as settled: the decision proceeds
 	// without them and says so.
 	MissingHeads map[string][]string
+	// BlockAt is review.severity.block_at (P1–P3, or empty). Under P3 a low
+	// or info finding blocks, so a change request made only of them keeps
+	// its verdict (NonBlockingChangeRequest).
+	BlockAt string
 }
 
 type Aggregate struct {
-	Repo              string `json:"repo"`
-	Number            int    `json:"number"`
-	HeadSHA           string `json:"head_sha,omitempty"`
-	BodyDigest        string `json:"body_digest,omitempty"`
-	AuthorModel       string `json:"author_model,omitempty"`
-	ReviewModel       string `json:"review_model,omitempty"`
-	HiveAuthored      bool   `json:"hive_authored,omitempty"`
-	HiveAuthoredKnown bool   `json:"hive_authored_known,omitempty"`
+	Repo                 string `json:"repo"`
+	Number               int    `json:"number"`
+	HeadSHA              string `json:"head_sha,omitempty"`
+	BodyDigest           string `json:"body_digest,omitempty"`
+	AuthorModel          string `json:"author_model,omitempty"`
+	ReviewModel          string `json:"review_model,omitempty"`
+	HarnessName          string `json:"harness_name,omitempty"`
+	HarnessVersion       string `json:"harness_version,omitempty"`
+	HiveVersion          string `json:"hive_version,omitempty"`
+	ReviewDelayedByPause bool   `json:"review_delayed_by_pause,omitempty"`
+	HiveAuthored         bool   `json:"hive_authored,omitempty"`
+	HiveAuthoredKnown    bool   `json:"hive_authored_known,omitempty"`
 	// HiveSuperseding is true when any report marked the PR as the hive's
 	// superseding copy of another PR (PerspectiveReport.HiveSuperseding).
 	HiveSuperseding   bool    `json:"hive_superseding,omitempty"`
@@ -497,6 +511,7 @@ func ValidateReportFor(raw []byte, set PerspectiveSet) (*PerspectiveReport, erro
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
 		return nil, fmt.Errorf("review report must contain exactly one JSON object")
 	}
+	clampBookkeepingTitles(&report.AgentReport)
 	if _, err := outputschema.Validate(agentReportJSON(report.AgentReport)); err != nil {
 		return nil, err
 	}
@@ -582,7 +597,7 @@ func aggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggreg
 	if maxFix <= 0 {
 		maxFix = DefaultFixCycleCap
 	}
-	effectiveReports := ScopeEffectiveReports(reports)
+	effectiveReports := ScopeEffectiveReportsAt(reports, opts.BlockAt)
 	agg := Aggregate{
 		Threshold:      threshold,
 		FixAttempts:    opts.FixAttempts,
@@ -622,6 +637,15 @@ func aggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggreg
 		}
 		if agg.ReviewModel == "" {
 			agg.ReviewModel = r.ReviewModel
+		}
+		if agg.HarnessName == "" {
+			agg.HarnessName = strings.TrimSpace(r.HarnessName)
+		}
+		if agg.HarnessVersion == "" {
+			agg.HarnessVersion = strings.TrimSpace(r.HarnessVersion)
+		}
+		if agg.HiveVersion == "" {
+			agg.HiveVersion = strings.TrimSpace(r.HiveVersion)
 		}
 		if agg.Delta == nil && strings.TrimSpace(r.DeltaPreviousHead) != "" {
 			agg.Delta = &DeltaReviewInfo{PreviousHead: strings.TrimSpace(r.DeltaPreviousHead)}
@@ -1512,8 +1536,18 @@ func incompleteCoverageReason(agg Aggregate, opts AggregateOptions) string {
 // Hive-authored PR the AI-credit trailer asks the hive is forbidden to
 // answer (aiCreditExempt). If a report only contains non-blocking
 // findings, its effective verdict is approve: the findings still travel in
-// the original report for backlog filing, but do not block the PR.
+// the original report for backlog filing, but do not block the PR. So is a
+// change request whose in-scope findings are all low or info on a PR the
+// hive did not author (NonBlockingChangeRequest); its findings stay as notes.
+// It judges with no review.severity.block_at; ScopeEffectiveReportsAt takes
+// the configured line.
 func ScopeEffectiveReports(reports []PerspectiveReport) []PerspectiveReport {
+	return ScopeEffectiveReportsAt(reports, "")
+}
+
+// ScopeEffectiveReportsAt is ScopeEffectiveReports under the blocking line
+// blockAt (review.severity.block_at).
+func ScopeEffectiveReportsAt(reports []PerspectiveReport, blockAt string) []PerspectiveReport {
 	out := make([]PerspectiveReport, len(reports))
 	for i, r := range reports {
 		out[i] = r
@@ -1530,7 +1564,7 @@ func ScopeEffectiveReports(reports []PerspectiveReport) []PerspectiveReport {
 			}
 		}
 		out[i].Findings = append([]outputschema.Finding(nil), inScope...)
-		if outOfScope > 0 && len(inScope) == 0 {
+		if (outOfScope > 0 && len(inScope) == 0) || NonBlockingChangeRequest(r, blockAt) {
 			out[i].Verdict = VerdictApprove
 		}
 	}

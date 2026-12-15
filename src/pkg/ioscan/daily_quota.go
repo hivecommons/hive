@@ -28,7 +28,8 @@ const (
 
 // DailyQuotaExhaustedError is returned by DailyQuotaClassifier once the
 // quota for the current UTC day is spent. Callers treat it like an
-// exhausted per-pass budget: the text passes on unclassified.
+// exhausted per-pass budget: the text goes unclassified, withheld under
+// fail_mode closed and passed on under open (#23735).
 type DailyQuotaExhaustedError struct {
 	Day   string
 	Quota int

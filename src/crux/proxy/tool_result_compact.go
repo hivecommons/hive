@@ -112,26 +112,46 @@ func (c *toolResultCompactor) compact(body string) string {
 
 // spill writes the full body to <workspace>/.hive/tool-results/<sha256>.txt
 // with mode 0600 and returns the path. The file is content-addressed, so a
-// conversation that resends the same result reuses one file. The error names
+// conversation that resends the same result reuses one file. All writes go
+// through an os.Root at the workspace, so no symlink in the agent-controlled
+// workspace can redirect the spill outside it (#23748). The error names
 // the step that failed (for example a workspace the proxy cannot write to).
 func (c *toolResultCompactor) spill(body string) (string, error) {
 	if c.workspace == "" {
 		return "", errors.New("agent workspace unknown")
 	}
 	sum := sha256.Sum256([]byte(body))
-	path, ok := toolResultSpillPath(c.workspace, hex.EncodeToString(sum[:]))
+	name := hex.EncodeToString(sum[:])
+	path, ok := toolResultSpillPath(c.workspace, name)
 	if !ok {
 		return "", errors.New("unsafe spill path")
 	}
-	if err := os.MkdirAll(filepath.Dir(path), toolResultSpillDirMode); err != nil {
+	// The workspace is the agent's own directory and the agent controls its
+	// contents, while the spill runs here with the proxy's privileges,
+	// outside the agent's sandbox. A plain MkdirAll/OpenFile would follow a
+	// planted symlink — in .hive/tool-results or in the spill file itself,
+	// whose content-addressed name the agent can predict from its own
+	// request body — and create, truncate, overwrite and chmod a file
+	// outside the workspace (#23748). Every operation therefore goes
+	// through an os.Root pinned at the workspace: a symlink escaping it
+	// fails the spill and the caller falls back to truncating only.
+	root, err := os.OpenRoot(filepath.Clean(c.workspace))
+	if err != nil {
+		return "", fmt.Errorf("open workspace root: %w", err)
+	}
+	defer root.Close()
+	dirRel := filepath.FromSlash(toolResultSpillDirRel)
+	if err := root.MkdirAll(dirRel, toolResultSpillDirMode); err != nil {
 		return "", fmt.Errorf("create spill dir: %w", err)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, toolResultSpillFileMode)
+	f, err := root.OpenFile(filepath.Join(dirRel, name+".txt"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, toolResultSpillFileMode)
 	if err != nil {
 		return "", fmt.Errorf("open spill file: %w", err)
 	}
 	// O_CREATE's mode applies on create only; a file left behind by an older
-	// build could still be group/world readable, so pin it every write.
+	// build could still be group/world readable, so pin it every write. The
+	// chmod is on the already-confined file descriptor, not a re-resolved
+	// path, so it cannot be redirected by a swapped symlink.
 	if err := f.Chmod(toolResultSpillFileMode); err != nil {
 		_ = f.Close()
 		return "", fmt.Errorf("chmod spill file: %w", err)

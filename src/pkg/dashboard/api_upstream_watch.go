@@ -81,6 +81,63 @@ type UpstreamWatchRepo struct {
 	// Features-tab editor can prefill it. Upstream above is the resolved
 	// value; Config.Upstream stays empty when the fork parent is used.
 	Config config.UpstreamWatchRepo `json:"config"`
+	// Candidates is the upstream-candidates list view (hivecommons/hive#23142),
+	// nil when the setting is off and the pass has never run for the repo.
+	Candidates *UpstreamWatchCandidates `json:"candidates,omitempty"`
+}
+
+// UpstreamWatchCandidates is one fork's upstream-candidates list view: the
+// merged hive fix PRs the upstream still lacks, and the latest checks.
+type UpstreamWatchCandidates struct {
+	// Enabled mirrors upstream_watch.repos.<repo>.candidates.
+	Enabled bool `json:"enabled"`
+	// Label is the label a candidate carries.
+	Label string `json:"label"`
+	// Since is where the scan started; Cursor is the merge time every hive
+	// fix PR up to which has been checked. Backfilling is true while the
+	// cursor is still behind EnabledAt, the first pass with the setting on.
+	Since       string `json:"since,omitempty"`
+	Cursor      string `json:"cursor,omitempty"`
+	EnabledAt   string `json:"enabled_at,omitempty"`
+	LastRunAt   string `json:"last_run_at,omitempty"`
+	Backfilling bool   `json:"backfilling"`
+	// Counts is the number of checked PRs per status: candidate, upstream,
+	// sent, does_not_apply, no_code.
+	Counts map[string]int `json:"counts,omitempty"`
+	// Open are the labelled candidates, newest merge first.
+	Open []UpstreamCandidateItem `json:"open,omitempty"`
+	// Recent are the latest checks of every outcome, newest first, capped at
+	// upstreamWatchRecentLimit.
+	Recent []UpstreamCandidateItem `json:"recent,omitempty"`
+}
+
+// UpstreamCandidateItem is one checked fork PR.
+type UpstreamCandidateItem struct {
+	PR    int    `json:"pr"`
+	PRURL string `json:"pr_url,omitempty"`
+	Title string `json:"title,omitempty"`
+	// Issue / IssueURL are the fork issue the PR closes, when it names one.
+	Issue    int    `json:"issue,omitempty"`
+	IssueURL string `json:"issue_url,omitempty"`
+	MergedAt string `json:"merged_at,omitempty"`
+	// Status is candidate, upstream, sent, does_not_apply or no_code;
+	// Reason is the check result in words.
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
+	// Labeled is true while the PR carries the label the pass added.
+	Labeled bool `json:"labeled"`
+	// Backfill is true for a PR merged before the setting was turned on.
+	Backfill bool `json:"backfill,omitempty"`
+	// UpstreamBranch and UpstreamSHA are the upstream commit last checked.
+	UpstreamBranch string `json:"upstream_branch,omitempty"`
+	UpstreamSHA    string `json:"upstream_sha,omitempty"`
+	// UpstreamPR / UpstreamPRURL are the upstream PR from the fork that
+	// carries the change, when one was found.
+	UpstreamPR    string `json:"upstream_pr,omitempty"`
+	UpstreamPRURL string `json:"upstream_pr_url,omitempty"`
+	// Files are the code-only files checked.
+	Files     []string `json:"files,omitempty"`
+	CheckedAt string   `json:"checked_at,omitempty"`
 }
 
 // UpstreamWatchStatus is the GET /api/upstream-watch payload.
@@ -154,6 +211,7 @@ func (s *Server) handleUpstreamWatch(w http.ResponseWriter, r *http.Request) {
 func upstreamWatchRepoView(cfg *config.Config, key string, state upstreamwatch.State) UpstreamWatchRepo {
 	rc := cfg.UpstreamWatch.Repos[key]
 	view := UpstreamWatchRepo{Repo: key, Upstream: strings.TrimSpace(rc.Upstream), Config: rc}
+	view.Candidates = upstreamCandidatesView(cfg, key, rc, state)
 	sum, ok := state.Summary(key, upstreamWatchRecentLimit)
 	if !ok {
 		return view
@@ -193,6 +251,76 @@ func upstreamWatchRepoView(cfg *config.Config, key string, state upstreamwatch.S
 		view.Recent = append(view.Recent, item)
 	}
 	return view
+}
+
+// upstreamCandidatesView projects one repo's candidates state. It is nil when
+// the setting is off and the pass has never run; a repo with the setting on
+// and no pass yet gets an empty view so "on but not run" is visible.
+func upstreamCandidatesView(cfg *config.Config, key string, rc config.UpstreamWatchRepo, state upstreamwatch.State) *UpstreamWatchCandidates {
+	sum, ran := state.CandidateSummary(key, upstreamWatchRecentLimit)
+	if !rc.Candidates && !ran {
+		return nil
+	}
+	view := &UpstreamWatchCandidates{Enabled: rc.Candidates, Label: config.UpstreamCandidateLabel}
+	if !ran {
+		return view
+	}
+	view.Since = formatUpstreamWatchTime(sum.Since)
+	view.Cursor = formatUpstreamWatchTime(sum.Cursor)
+	view.EnabledAt = formatUpstreamWatchTime(sum.EnabledAt)
+	view.LastRunAt = formatUpstreamWatchTime(sum.LastRunAt)
+	view.Backfilling = sum.Backfilling
+	if len(sum.Counts) > 0 {
+		view.Counts = make(map[string]int, len(sum.Counts))
+		for status, n := range sum.Counts {
+			view.Counts[string(status)] = n
+		}
+	}
+	upstream := strings.TrimSpace(rc.Upstream)
+	if rs := state[key]; rs != nil && rs.Upstream != "" {
+		upstream = rs.Upstream
+	}
+	forkOwner, forkRepo, forkOK := upstreamWatchForkRepo(cfg, key)
+	item := func(rec upstreamwatch.CandidateRecord) UpstreamCandidateItem {
+		it := UpstreamCandidateItem{
+			PR: rec.PR, PRURL: rec.URL, Title: rec.Title, Issue: rec.Issue,
+			MergedAt: formatUpstreamWatchTime(rec.MergedAt),
+			Status:   string(rec.Status), Reason: rec.Reason,
+			Labeled: rec.Labeled, Backfill: rec.Backfill,
+			UpstreamBranch: rec.Branch, UpstreamSHA: rec.UpstreamSHA,
+			Files:     rec.Files,
+			CheckedAt: formatUpstreamWatchTime(rec.CheckedAt),
+		}
+		if forkOK {
+			base := "https://github.com/" + forkOwner + "/" + forkRepo
+			if it.PRURL == "" {
+				it.PRURL = base + "/pull/" + strconv.Itoa(rec.PR)
+			}
+			if rec.Issue > 0 {
+				it.IssueURL = base + "/issues/" + strconv.Itoa(rec.Issue)
+			}
+		}
+		if rec.UpstreamPR > 0 && upstream != "" {
+			it.UpstreamPR = upstream + "#" + strconv.Itoa(rec.UpstreamPR)
+			it.UpstreamPRURL = "https://github.com/" + upstream + "/pull/" + strconv.Itoa(rec.UpstreamPR)
+		}
+		return it
+	}
+	for _, rec := range sum.Open {
+		view.Open = append(view.Open, item(rec))
+	}
+	for _, rec := range sum.Recent {
+		view.Recent = append(view.Recent, item(rec))
+	}
+	return view
+}
+
+// formatUpstreamWatchTime renders t as RFC 3339 UTC, empty for the zero time.
+func formatUpstreamWatchTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
 }
 
 // upstreamWatchState maps a recorded ref status onto the divergence state the

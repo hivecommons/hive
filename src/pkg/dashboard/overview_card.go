@@ -514,7 +514,9 @@ func cardOwnershipBand(o *Ownership, kind string) (OverviewCardBand, bool) {
 // nothing to review. A hand merge GitHub blocks until a maintainer approves
 // the workflow runs on its head (hand_merge_runs_awaiting_approval) is Other:
 // the first step is the approval, not the merge. So is one GitHub blocks on a
-// required check that never reported (hand_merge_required_check_missing). A verb the card does not
+// required check that never reported (hand_merge_required_check_missing), and so is a review the
+// person already answered whose required check still has not reported
+// (review_answered_required_check_missing, #23468). A verb the card does not
 // know is Other, never dropped: every your-turn decision is in the Your turn
 // group.
 func cardTurnBand(verb, reasonCode, kind string) string {
@@ -533,7 +535,8 @@ func cardTurnBand(verb, reasonCode, kind string) string {
 			case OwnershipReasonReviewRequiresHuman:
 				return cardBandDecide
 			case OwnershipReasonBotPRReviewChanges, OwnershipReasonBotPRReviewRerun, OwnershipReasonCIReportingStalled,
-				OwnershipReasonHandMergeRunsAwaitingApproval, OwnershipReasonHandMergeCheckMissing:
+				OwnershipReasonHandMergeRunsAwaitingApproval, OwnershipReasonHandMergeCheckMissing,
+				OwnershipReasonReviewAnsweredCheckMissing:
 				return cardBandTurnOther
 			}
 		}
@@ -866,10 +869,13 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 	r := item.Reason
 	code := "verdict:" + r
 	switch r {
-	case withheldReasonCooldown, withheldReasonFailureCooldown, withheldReasonRepoUnmintable:
+	case withheldReasonCooldown, withheldReasonFailureCooldown, withheldReasonRepoUnmintable, withheldReasonLiveGate:
 		what := "In a cooldown"
 		if r == withheldReasonRepoUnmintable {
 			what = "Its repository is excluded after a GitHub App token mint failure"
+		}
+		if r == withheldReasonLiveGate {
+			what = "Refused by the live check moments ago"
 		}
 		reason := what + "; it comes back to the queue on its own."
 		if t, err := time.Parse(time.RFC3339, item.CooldownUntil); err == nil {
@@ -1451,12 +1457,13 @@ func cardPRNoStageBand(row cardPRRow, in cardInputs) OverviewCardBand {
 		}
 	}
 	// The hive's review returned the head for changes (the merge verdict's
-	// flag): a person's or a contributor agent's PR waits on its author, not
-	// on the hive.
-	if v := row.verdict; v != nil && v.ReviewChangesRequested {
+	// flag), or a trusted person's standing change request is against it: a
+	// person's or a contributor agent's PR waits on its author, not on the
+	// hive (hivecommons/hive#23981).
+	if v := row.verdict; (v != nil && v.ReviewChangesRequested) || prChangeRequestOnCurrentHead(pr) {
 		switch cardPRAuthorKind(pr) {
 		case cardAuthorPerson, cardAuthorClanker:
-			return cardBand(cardBandAuthorUpdate, "flags:no_stage:review_changes", "The hive's review asked for changes; it waits until its author pushes.")
+			return cardBand(cardBandAuthorUpdate, "flags:no_stage:review_changes", "The review asked for changes; it waits until its author pushes.")
 		}
 	}
 	var overrides map[string]time.Duration

@@ -169,8 +169,11 @@ func parseAgyTurnArgs(args []string, stderr io.Writer) (agyTurnOptions, error) {
 func agyTurnArgs(model, effort, conversationID string) []string {
 	args := []string{"--dangerously-skip-permissions"}
 	if model != "" {
-		// agy silently ignores --model without --effort (see agyInteractiveLaunchCmd).
-		args = append(args, "--model", model, "--effort", agyLaunchEffort(model, effort))
+		// --effort only for an unsuffixed adjustable model (see agyInteractiveLaunchCmd).
+		args = append(args, "--model", model)
+		if e := agyLaunchEffort(model, effort); e != "" {
+			args = append(args, "--effort", e)
+		}
 	}
 	if conversationID != "" {
 		args = append(args, "--conversation", conversationID)

@@ -193,6 +193,18 @@ func (s *Store) Pushed(agent, branch, sha string, at time.Time) {
 	})
 }
 
+// Reviewed records a review the relay posted for agent.
+func (s *Store) Reviewed(agent string, at time.Time) {
+	s.update(agent, at, "review", func(r *Record) bool {
+		if r.ReviewAt != nil {
+			return false
+		}
+		t := at
+		r.ReviewAt = &t
+		return true
+	})
+}
+
 // Commented records a comment the relay posted for agent.
 func (s *Store) Commented(agent string, at time.Time) {
 	s.update(agent, at, "comment", func(r *Record) bool {
@@ -203,6 +215,52 @@ func (s *Store) Commented(agent string, at time.Time) {
 		r.CommentAt = &t
 		return true
 	})
+}
+
+// Wrote records a relay write for agent on repo#number. kind is the outcome
+// it stands for: KindFiledIssue, KindClosed, KindClaimed,
+// KindRequestedReview, KindEditedPR or KindLabelled; any other kind is
+// ignored. The first write of each kind in a kick is kept.
+func (s *Store) Wrote(agent, kind, repo string, number int, at time.Time) {
+	if writeSlot(&Record{}, kind) == nil {
+		return
+	}
+	s.update(agent, at, kind, func(r *Record) bool {
+		slot := writeSlot(r, kind)
+		if *slot != nil {
+			return false
+		}
+		*slot = &Write{Repo: cleanRef(repo, MaxRefRunes), Number: number, At: at}
+		return true
+	})
+}
+
+// writeSlot is r's field for the outcome kind of a relay write; nil for any
+// other kind.
+func writeSlot(r *Record, kind string) **Write {
+	switch kind {
+	case KindFiledIssue:
+		return &r.IssueFiled
+	case KindClosed:
+		return &r.Closed
+	case KindClaimed:
+		return &r.Claimed
+	case KindRequestedReview:
+		return &r.ReviewRequested
+	case KindEditedPR:
+		return &r.PREdited
+	case KindLabelled:
+		return &r.Labelled
+	}
+	return nil
+}
+
+// writeOf is the relay write behind an outcome kind, or nil.
+func writeOf(r Record, kind string) *Write {
+	if slot := writeSlot(&r, kind); slot != nil {
+		return *slot
+	}
+	return nil
 }
 
 // codeAgentDeclined is the refusal code of a kick the agent's own model

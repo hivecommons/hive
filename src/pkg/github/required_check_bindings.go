@@ -97,6 +97,10 @@ func observedRequiredBindings(names map[string]bool, bindings []PRRequiredCheck)
 }
 
 func requiredStatusChecksFromProtectionEndpoint(ctx context.Context, client *gh.Client, owner, repo, branch string) (map[string]bool, []PRRequiredCheck, error) {
+	cacheKey := requiredChecksForbiddenCacheKey(client, owner, repo, branch)
+	if classicNotProtectedRemembered(cacheKey) {
+		return nil, nil, gh.ErrBranchNotProtected
+	}
 	request, err := client.NewRequest(http.MethodGet, fmt.Sprintf("repos/%s/%s/branches/%s/protection/required_status_checks", owner, repo, url.PathEscape(branch)), nil)
 	if err != nil {
 		return nil, nil, err
@@ -108,7 +112,7 @@ func requiredStatusChecksFromProtectionEndpoint(ctx context.Context, client *gh.
 	_, err = client.Do(ctx, request, &response)
 	// Match go-github's sentinel conversion: a generic 404 does not prove
 	// the branch is unprotected and must still try the readable fallbacks.
-	if apiError, ok := err.(*gh.ErrorResponse); ok && apiError.Message == "Branch not protected" {
+	if rememberClassicNotProtected(cacheKey, err) {
 		return nil, nil, gh.ErrBranchNotProtected
 	}
 	if err != nil {

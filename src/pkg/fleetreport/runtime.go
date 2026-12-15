@@ -47,9 +47,10 @@ const (
 	// counters that used to be synthesised into a bare "Fleet report: …
 	// hive-code defect" issue are now observed at the hook site that owns
 	// them, so the report carries kick/pane context like every other class.
-	ClassAgentStall     = crux.ClassAgentStall
-	ClassAgentCrashLoop = crux.ClassAgentCrashLoop
-	ClassCIPollNudge    = crux.ClassCIPollNudge
+	ClassAgentStall           = crux.ClassAgentStall
+	ClassAgentCrashLoop       = crux.ClassAgentCrashLoop
+	ClassCIPollNudge          = crux.ClassCIPollNudge
+	ClassCavemanPluginMissing = crux.ClassCavemanPluginMissing
 	// ClassSandboxJobNeverStarted: a Job-runtime kick pod was placed but its
 	// sandbox never started (hivecommons/hive#22253); the manager reports it
 	// once per (agent, node, pod-start detail) instead of the kick failing as
@@ -148,6 +149,15 @@ const (
 	ClassHubHeartbeatUnprovisioned   = "hub_heartbeat_rejected_unprovisioned"
 	ClassProxyPlainForwardFailed     = "proxy_plain_forward_failed"
 	ClassAgentLifecycleRepeated      = "agent_lifecycle_repeated"
+	// ClassTerminalProxyUnreachable: the dashboard's /terminal reverse proxy
+	// could not reach ttyd at all — a refused loopback connection, or a
+	// missing Unix socket in socket mode (hivecommons/hive#24093). The
+	// dashboard answers its own 502 "Terminal unavailable" and the
+	// entrypoint respawns ttyd, so this is an operator condition on that
+	// spoke, not a defect in the proxy; without the class a user retrying a
+	// dead terminal (6 times in 10 min) was filed as
+	// unclassified_error_repeated.
+	ClassTerminalProxyUnreachable = "terminal_proxy_unreachable"
 	// ClassGitHubCredentialsRejected: GitHub answered a hive API call with
 	// 401 Bad credentials (hivecommons/hive#20621). The token the hive
 	// uses was revoked, expired or is wrong, which is an operator credential
@@ -223,8 +233,8 @@ const (
 	// ciPollNudgeWindow is the window a CI-poll nudge report claims: the
 	// harness caps the nudge at one per kick, so recurrence is per day.
 	ciPollNudgeWindow = 24 * time.Hour
-	// runtimeEventTTL bounds how long a condition that is never cleared keeps
-	// producing evidence; anything older is dropped on the next snapshot.
+	// runtimeEventTTL bounds how long an ordinary condition that is never
+	// cleared keeps producing evidence; UntilCleared classes are exempt.
 	runtimeEventTTL = 24 * time.Hour
 	// maxDiagnosticsBytes caps the scrubbed diagnostics excerpt attached to a
 	// report so an issue body stays readable.
@@ -245,6 +255,9 @@ type ClassSpec struct {
 	// MinDuration is how long the condition must persist before it is
 	// reportable; zero = no persistence requirement.
 	MinDuration time.Duration
+	// UntilCleared keeps a stateful condition beyond the observation TTL;
+	// its reporting site must explicitly clear it when recovery is confirmed.
+	UntilCleared bool
 	// Window, when set, requires MinCount observations inside this window
 	// rather than cumulatively.
 	Window time.Duration
@@ -287,6 +300,7 @@ var Classes = map[string]ClassSpec{
 	ClassAgentStall:                  {Component: "agent-runtime", Severity: "medium", MinCount: AgentStallNudgeStreak, Keywords: []string{"agent stall", "stalled after kick", "continue nudge"}},
 	ClassAgentCrashLoop:              {Component: "agent-runtime", Severity: "high", MinCount: 1, Keywords: []string{"crash loop", "crash-loop", "crash looping"}},
 	ClassCIPollNudge:                 {Component: "agent-runtime", Severity: "low", MinCount: 1, Window: ciPollNudgeWindow, Keywords: []string{"ci-poll nudge", "polling ci", "stop-polling nudge"}},
+	ClassCavemanPluginMissing:        {Component: "agent-runtime", Severity: "low", MinCount: 1, UntilCleared: true, Keywords: []string{"caveman plugin hook missing"}},
 	ClassIssueRequestStuck:           {Component: "github-relay", Severity: "medium", MinCount: 1, Keywords: []string{"issue-request stuck", "issue request stuck", "issue-request watcher", "relay request stuck"}},
 	ClassCruxRuntimeUnavailable:      {Component: "agent-runtime", Severity: "high", MinCount: 1, Keywords: []string{"crux runtime unavailable", "crux server unreachable"}},
 	ClassEffectLedgerOpStuck:         {Component: "mutation-ledger", Severity: "medium", MinCount: 1, Keywords: []string{"effect ledger stuck", "ledger op stuck", "needs reconciliation", "mutation journal unknown"}},
@@ -340,6 +354,7 @@ var Classes = map[string]ClassSpec{
 	ClassGitHubAppAlertsPermission:   {Component: "github-client", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"scoped token mint with vulnerability_alerts:read failed; retrying without it"}},
 	ClassGitHubAppStatusesPermission: {Component: "github-client", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"could not set the prow/lgtm commit status: the github app lacks the statuses: write permission", "pr-gate: verify pr contents is missing on recent heads: the github app lacks the statuses: write permission"}},
 	ClassProxyPlainForwardFailed:     {Component: "github-proxy", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"proxy: plain http forward failed"}},
+	ClassTerminalProxyUnreachable:    {Component: "dashboard", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"terminal proxy: ttyd unreachable"}},
 	ClassAgentLifecycleRepeated:      {Component: "agent-runtime", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"failed to send kick", "agent cli crashed (bare shell detected)", "tmux kill-session before restart failed", "agent tmux session missing", "would restart dead agent"}},
 	// A kick pod that never started is reported on the first observation: the
 	// grace already waited, and the manager keys it per (agent, node, pod-start
@@ -598,7 +613,7 @@ func (t *RuntimeTracker) qualifiesLocked(c *RuntimeCondition, now time.Time) boo
 	if !ok {
 		return false
 	}
-	if now.Sub(c.LastSeen) > runtimeEventTTL {
+	if !spec.UntilCleared && now.Sub(c.LastSeen) > runtimeEventTTL {
 		return false
 	}
 	if spec.MinDuration > 0 && now.Sub(c.FirstSeen) < spec.MinDuration {
@@ -621,7 +636,7 @@ func (t *RuntimeTracker) qualifiesLocked(c *RuntimeCondition, now time.Time) boo
 }
 
 // Evidence returns one Evidence per condition that currently meets its class
-// threshold. Stale conditions (no observation inside the TTL) are dropped.
+// threshold. Stale conditions are dropped unless explicitly held until clear.
 func (t *RuntimeTracker) Evidence() []Evidence {
 	if t == nil {
 		return nil
@@ -631,11 +646,11 @@ func (t *RuntimeTracker) Evidence() []Evidence {
 	defer t.mu.Unlock()
 	var out []Evidence
 	for ck, c := range t.conds {
-		if now.Sub(c.LastSeen) > runtimeEventTTL {
+		spec := Classes[c.Class]
+		if !spec.UntilCleared && now.Sub(c.LastSeen) > runtimeEventTTL {
 			delete(t.conds, ck)
 			continue
 		}
-		spec := Classes[c.Class]
 		if spec.IdleClear > 0 && strings.HasPrefix(c.Key, spec.IdleClearKeyPrefix) && now.Sub(c.LastSeen) >= spec.IdleClear {
 			t.clearLocked(ck, c, now)
 			continue

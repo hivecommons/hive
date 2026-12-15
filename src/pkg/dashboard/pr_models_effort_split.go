@@ -92,7 +92,7 @@ func applyGovernorPRModelEffortEffectiveness(resp *governorPRModelsResponse, run
 				FirstPassMergeRate: e.FirstPassMergeRate,
 				AvgReviewRounds:    e.AvgReviewRounds,
 				AvgFixAttempts:     e.AvgFixAttempts,
-				Unattributed:       b.Model == modelfamily.Unknown,
+				Unattributed:       unattributedStatsModel(b.Model),
 			}
 			row.failureAttribution = normalizeEffectiveModelsFailureAttribution(attribution)
 			row.setRunStats(runStats[governorPRModelEffortRunKey(b.Model, e.Effort)])
@@ -124,5 +124,7 @@ func applyGovernorPRModelEffortEffectiveness(resp *governorPRModelsResponse, run
 			resp.Buckets[p.bucket].Efforts[p.effort].InferredRuns = inferredRuns[key]
 			resp.Buckets[p.bucket].Efforts[p.effort].UnknownRuns = unknownRuns[key]
 		}
+		e := &resp.Buckets[p.bucket].Efforts[p.effort]
+		e.EffortLabel = modelStatsEffortLabel(e.Effort, p.row.InferredRuns)
 	}
 }

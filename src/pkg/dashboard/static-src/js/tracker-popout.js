@@ -350,6 +350,11 @@
       }
       const theme = src.searchParams.get('theme');
       if (theme !== null) out.searchParams.set('theme', theme);
+      // Carry the applied skin so a wall screen keeps the look it was built
+      // with (RFC #22969 S-21); view parameters only, like every other param
+      // this link carries — never a token.
+      const skin = src.searchParams.get('skin') || (typeof window.hiveSkinCurrent === 'function' ? window.hiveSkinCurrent() : '');
+      if (skin) out.searchParams.set('skin', skin);
       if (src.searchParams.get('density') === 'tv') out.searchParams.set('density', 'tv');
       if (src.searchParams.get('shift') === '1') out.searchParams.set('shift', '1');
       out.hash = STAGE_TRACKER_POPOUT_HASH;

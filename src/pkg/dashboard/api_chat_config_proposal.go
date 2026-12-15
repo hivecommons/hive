@@ -27,7 +27,9 @@ import (
 // opens the existing agent config dialog with the value filled in, or (phase
 // 3b, issue #19985, api_chat_config_apply.go) applies the stored body through
 // the same section endpoint on the owner's click. The model never writes, and
-// chat text never applies anything.
+// chat text never applies anything. A proposal may also set one of a few
+// hive-wide governor or backends fields (issue #23516,
+// api_chat_config_hive.go) through the dashboard's own settings endpoints.
 
 // ChatConfigAssistProfile names the config assist proposal turn. The chat
 // runner keys its model choice on it (chat.config_assist.model).
@@ -60,8 +62,11 @@ var (
 // chatConfigProposal is one stored, checked proposal. Every field the card
 // shows comes from here, never from model text (Why is shown as plain text).
 type chatConfigProposal struct {
-	ID      string         `json:"id"`
-	User    string         `json:"-"`
+	ID   string `json:"id"`
+	User string `json:"-"`
+	// Scope is chatConfigScopeHive for a hive-wide governor or backends
+	// field (Agent is then empty), "" for one agent's field (#23516).
+	Scope   string         `json:"scope,omitempty"`
 	Agent   string         `json:"agent"`
 	Section string         `json:"section"`
 	Field   string         `json:"field"`
@@ -72,6 +77,9 @@ type chatConfigProposal struct {
 	Body    map[string]any `json:"body"`
 	Hash    string         `json:"-"`
 	Expires time.Time      `json:"expires_at"`
+	// Affects is a hive-wide proposal's blast radius: the agents the change
+	// reaches now, computed when the proposal is stored.
+	Affects []string `json:"affects,omitempty"`
 	// Reverses names the applied proposal an Undo proposal reverses (3b).
 	Reverses string `json:"reverses,omitempty"`
 	// State is "" while pending, then chatConfigInFlight during an Apply
@@ -218,6 +226,7 @@ type chatConfigAgentRow struct {
 type chatConfigInput struct {
 	Modes  []string             `json:"governor_modes"`
 	Agents []chatConfigAgentRow `json:"agents"`
+	Hive   chatConfigHiveRow    `json:"hive"`
 }
 
 // chatConfigAgentValues is an agent's current allowlisted values, live
@@ -265,7 +274,7 @@ func (s *Server) chatConfigAgentRow(name string, a config.AgentConfig) chatConfi
 
 func (s *Server) chatConfigInput() chatConfigInput {
 	cfg := s.deps.Config
-	in := chatConfigInput{Modes: slices.Sorted(maps.Keys(cfg.Governor.Modes))}
+	in := chatConfigInput{Modes: slices.Sorted(maps.Keys(cfg.Governor.Modes)), Hive: s.chatConfigHiveInput()}
 	names := make([]string, 0, len(cfg.Agents))
 	for n := range cfg.Agents {
 		names = append(names, n)
@@ -297,7 +306,7 @@ func chatConfigRowHash(row chatConfigAgentRow) string {
 
 func chatConfigSystemPrompt() string {
 	return strings.TrimSpace(`
-You turn one config request from a hive owner into at most ONE proposed change to one agent.
+You turn one config request from a hive owner into at most ONE proposed change, to one agent or to one hive-wide setting.
 You are given the only settings you may change and their allowed values. You cannot apply anything; the owner reviews your proposal and saves it in the dashboard.
 
 Allowed changes (exactly one field):
@@ -305,10 +314,14 @@ Allowed changes (exactly one field):
 - section "models", field "reasoning_effort": one value from that agent's allowed_reasoning_efforts.
 - section "cadences", field = one governor mode from governor_modes, value = seconds (number) or an interval string such as "30m"; 0 or "pause" pauses.
 - section "general", field "enabled": false only (disable the agent).
-Everything else (backend, enabling an agent, prompts, hooks, tools, connections, repos, review or merge gates, roles, chat settings) is out of scope.
+- hive-wide, no agent: section "governor", field "explain_mode": one value from hive.allowed_explain_modes ("" clears the hive default).
+- hive-wide, no agent: section "backends", field "deny": the complete new deny list, a JSON array of names from hive.known_backends.
+Everything else (backend, enabling an agent, backends allow list, other governor settings, prompts, hooks, tools, connections, repos, review or merge gates, roles, chat settings) is out of scope.
 
 Reply with ONLY one JSON object and no other text:
 {"agent": "<name>", "section": "<models|cadences|general>", "set": {"<field>": <value>}, "why": "<one short sentence>"}
+or, for a hive-wide setting:
+{"section": "<governor|backends>", "set": {"<field>": <value>}, "why": "<one short sentence>"}
 or, when no allowed change fits:
 {"none": "<one short sentence saying why>"}
 If the request needs more than one change, propose the first and name the rest in "why".`)
@@ -365,6 +378,9 @@ func chatConfigEffect(section, field string, activeMode string) string {
 // it is refused. The allowlist and value-list checks are stricter than the
 // endpoints; the endpoint validation helpers then run on the same body.
 func (s *Server) checkChatConfigReply(rep chatConfigReply, input chatConfigInput) (*chatConfigProposal, error) {
+	if chatConfigIsHiveSection(rep.Section) {
+		return s.checkChatConfigHiveReply(rep)
+	}
 	var row *chatConfigAgentRow
 	for i := range input.Agents {
 		if input.Agents[i].Name == rep.Agent {
@@ -545,11 +561,16 @@ func (s *Server) chatConfigProposalReply(r *http.Request, route chatRoute, query
 	if err := s.chatConfigProposals.add(p, now); err != nil {
 		return reject(p.Agent, p.Section, err.Error())
 	}
-	s.auditFromRequest(r, "chat_config_proposed", auditDetail(
-		"proposal", p.ID, "agent", p.Agent, "section", p.Section, "field", p.Field,
+	detail := auditDetail("proposal", p.ID, "agent", p.Agent, "section", p.Section, "field", p.Field)
+	answer := "Proposed change for " + p.Agent + ". Click Apply on the card to save it, or open it in the agent config dialog to review it first."
+	if p.Scope == chatConfigScopeHive {
+		detail = auditDetail("proposal", p.ID, "scope", p.Scope, "agent", p.Agent, "section", p.Section, "field", p.Field)
+		answer = "Proposed hive-wide change to " + p.Section + "." + p.Field + ". Check the agents it affects on the card, then click Apply to save it or Dismiss."
+	}
+	s.auditFromRequest(r, "chat_config_proposed", detail+", "+auditDetail(
 		p.Field, auditChange(p.Before, p.After), "question", question), p.Agent)
 	return map[string]any{
-		"answer":          "Proposed change for " + p.Agent + ". Click Apply on the card to save it, or open it in the agent config dialog to review it first.",
+		"answer":          answer,
 		"status":          "ok",
 		"config_proposal": p,
 	}, true

@@ -32,6 +32,12 @@ logs a one-line deprecation at config load, and is folded into
 The `/api/nous/*` endpoints, `NousState` and the `nous-section` dashboard
 anchor keep their Nous names; only the user-facing label changed.
 
+If you are asking whether the old `dashboard.strategy_lab` flag is still
+needed: no. Do not set it any more — set `dashboard.experiment_lab: true`
+instead. The alias is still honoured at load for existing configs, but it is
+folded into `dashboard.experiment_lab` and cleared on the next save; the flag
+that remains needed is `dashboard.experiment_lab` itself.
+
 Once enabled, the **Experiment Lab (nous)** sidebar entry and section appear
 on the next dashboard status refresh — no page reload — at **ACMM level 3 and
 above** (`ACMM_NOUS_MIN_LEVEL` in `pkg/dashboard/static/index.html`; it was

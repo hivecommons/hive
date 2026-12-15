@@ -589,6 +589,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).CloseIssueForConfiguredLinePR` | `status` |  |
 | `github.codeScanningForge.CloseIssue` | `status` | closing note on a code scanning issue whose alerts are all fixed or dismissed ([code-scanning.md](code-scanning.md)) |
 | `github.(*Client).ApproveIssueRelease` | `status` | solicited authenticated release approval response |
+| `github.(*Client).DropAlreadyDoneForFailingCheck` | `status` | explains why `hive/already-done` was dropped or withheld after a later run of the issue's check still failed |
 | `github.(*Client).CreateIssueCommentBudgeted` | `status` | passthrough wrapper; attributed to its caller |
 | `github.(*Client).PostFleetReportCleared` | `status` |  |
 | `github.(*Client).PostFleetReportRecovery` | `status` |  |
@@ -615,6 +616,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).upsertFleetReportSeenLog` | `status` |  |
 | `github.(*Client).markInProgressStarted` | `status` |  |
 | `github.(*Client).postUnblockedNote` | `status` |  |
+| `github.(*Client).releaseFiledForHelp` | `status` |  |
 | `github.(*Client).priorArtGateClose` | `status` |  |
 | `github.(*Client).reconcileBlockedTargets` | `status` |  |
 | `github.(*Client).recordReviewEvidenceMerge` | `status` |  |
@@ -649,7 +651,8 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).createIssue` | `attention` |  |
 | `github.(*Client).handleOneIssueRequestFrom` | `attention` |  |
 | `github.(*Client).noteDuplicateGuardOnIssues` | `attention` | tells the blocked agent's issue that its branch was not opened as a PR because another hive agent's open PR edits an overlapping set of files; write-back gate consulted first |
-| `github.(*Client).parkClankerRequestedPR` | `attention` |  |
+| `github.(*Client).parkClankerPR` | `attention` |  |
+| `github.(*Client).closeClankerPR` | `attention` |  |
 | `github.(*Client).parkUnansweredNoPRIssue` | `attention` | the park note on a stalled 010 issue the hive answered without a PR |
 | `github.(*Client).redirectToExistingPR` | `attention` |  |
 | `github.(*Client).relayNotAgentWorkNote` | `attention` | scanner not-agent-work verdict: posted once with its marker and parks the issue on `needs-human`; an identical repeat records a suppressed comment (#18675) |

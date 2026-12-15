@@ -49,10 +49,10 @@ func (c *Engine) integrationReadOnlyOptions() Options {
 	options.isolatedSweepMemory = true
 	options.StageTracker = NewStageTracker()
 	options.BasePreparation = NewBasePreparationStore("")
-	// A private held-run ledger: the contributor lane claims a head before it
-	// calls the approve API, and this probe's transport refuses that call. On
-	// the process-wide ledger the claim would mark the head as tried, and the
-	// real sweep would never approve it.
+	// A private held-run ledger as defence in depth: the held-run approver
+	// skips read-only passes before claiming a head (#23791), but on the
+	// process-wide ledger any claim here would mark the head as tried, and
+	// the real sweep would never approve it.
 	options.HeldRunApprovals = &hgithub.HeldRunApprovals{}
 	// Review requirements remain intact; a diagnostic probe must not enqueue
 	// a planner repair or overwrite the real tracker/preparation observations.

@@ -110,13 +110,32 @@ type ContributorConnection struct {
 	session         string
 	model           string
 	reasoningEffort string
+	// fusionTier is the Copilot Fusion tier the relay reported (#23915),
+	// sanitized at auth and refreshed on task_progress. It signs the
+	// attribution trailer; empty when unreported. Display metadata only.
+	fusionTier string
 	// reasoningEffortSource is the provenance of reasoningEffort (#22390,
 	// #22397): explicit_override, observed, inferred_default or unknown,
 	// sanitized at auth and refreshed on task_progress so a mid-session
 	// change reaches the hub. Display metadata, never routing authority.
 	reasoningEffortSource string
-	knowledgeLoaded       *bool
-	knowledgeError        string
+	// modelSource / resolvedModel are the provenance of model and, for a
+	// router_alias, the upstream model the CLI recorded (#23359). Sanitized at
+	// auth and refreshed on task_progress. Display metadata only.
+	modelSource   string
+	resolvedModel string
+	// modelPendingSince is when this relay was admitted without a model under
+	// contribute_reject_unknown_models (#24113); zero once it reported an
+	// accepted one, or when it was never pending. No work is assigned while
+	// it is set (contribute_model_pending.go).
+	modelPendingSince time.Time
+	// modelHold is set when a relay admitted on an accepted model later names
+	// one on a ready or standby_declare that the hive refuses (#24191). Like
+	// modelPendingSince it withholds all work; a later report the hive
+	// accepts clears it (contribute_model_recheck.go).
+	modelHold       *modelHold
+	knowledgeLoaded *bool
+	knowledgeError  string
 	// advisorModel / advisorEffort name the SECOND model that reviewed this
 	// contributor's work and the effort it ran at (hivecommons/hive#7760) —
 	// omp's --advisor today; any backend that grows a reviewer role can fill
@@ -669,6 +688,14 @@ type WSMessage struct {
 	// routing authority; Model remains the canonical selection transport.
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
+	// ModelState "unknown" (modelStateUnknown) says the relay has no model to
+	// report and knows it, where an omitted Model means only "no report" and
+	// keeps the last one (hivecommons/hive#23090). Agy's relay sends it once
+	// the footer naming the selection is gone, so the fleet and run records
+	// stop naming a model the pane no longer shows. Optional and additive on
+	// task_progress, task_complete and task_failed; honored only with an
+	// empty Model, and never stored.
+	ModelState string `json:"model_state,omitempty"`
 	// ModelVersion is the provider-reported model version a relay's CLI
 	// transcript detection exposes (hivecommons/hive#22346): optional and
 	// additive on task_complete / task_failed; an older relay omits it and
@@ -698,6 +725,11 @@ type WSMessage struct {
 	// exactly the previous single-session behavior. Sanitized/bounded before use.
 	Session         string `json:"session,omitempty"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	// FusionTier is the effective Copilot Fusion tier (high, max, ...) a
+	// relay running model=auto reports (#23915). Optional and additive on
+	// auth_response and task_progress; an older relay omits it and an older
+	// hub ignores it. Never a reasoning effort.
+	FusionTier string `json:"fusion_tier,omitempty"`
 	// ReasoningEffortSource is the PROVENANCE of ReasoningEffort
 	// (hivecommons/hive#22390, hub child #22397): explicit_override,
 	// observed, inferred_default, or unknown. Optional and additive on
@@ -706,6 +738,13 @@ type WSMessage struct {
 	// infers provenance: an unrecognized value is unknown too. Display
 	// metadata only, exactly like ReasoningEffort.
 	ReasoningEffortSource string `json:"reasoning_effort_source,omitempty"`
+	// ModelSource is the provenance of Model (hivecommons/hive#23359):
+	// observed, configured, router_alias or unknown. ResolvedModel is the
+	// upstream model a router alias resolved to, kept only for router_alias.
+	// Optional and additive; absent or unrecognized is unknown and the hub
+	// never derives an upstream from the alias string.
+	ModelSource   string `json:"model_source,omitempty"`
+	ResolvedModel string `json:"resolved_model,omitempty"`
 	// AdvisorModel / AdvisorReasoningEffort are the relay's report of a second,
 	// reviewing model (hivecommons/hive#7760): omp's --advisor. Additive and
 	// optional on auth_response and task_progress; a relay without an advisor
@@ -771,6 +810,13 @@ type WSMessage struct {
 	Prompt      string `json:"prompt,omitempty"`
 	// PlainTextAgentFooter is the assigning hub's setting for this task.
 	PlainTextAgentFooter bool `json:"plain_text_agent_footer,omitempty"`
+	// BaseBranch and PushToFork tell the relay which branch the task's work
+	// belongs on and that the contributor cannot push upstream, so the PR comes
+	// from their fork. The relay then syncs the fork's copy of BaseBranch with
+	// upstream before the agent starts (#23930); an empty BaseBranch means the
+	// upstream default branch. Additive: older relays ignore both.
+	BaseBranch string `json:"base_branch,omitempty"`
+	PushToFork bool   `json:"push_to_fork,omitempty"`
 	// Requirements carries the hub-derived task-side capability requirements
 	// used by #2547 routing. Additive and advisory: older relays ignore it, and
 	// enforcement already happened server-side before assignment.
@@ -1124,6 +1170,7 @@ type WSTaskAssign struct {
 	// contributor routing. Nil means this task carried no explicit requirements.
 	Requirements *ContributorTaskRequirements `json:"requirements,omitempty"`
 	Complexity   string                       `json:"complexity,omitempty"`
+	IssueQuality string                       `json:"issue_quality,omitempty"`
 	MCP          *WSTaskMCP                   `json:"mcp,omitempty"`
 	// Priority, Mode and FixPRs are set on Kind "fix-pr" tasks
 	// (hivecommons/hive#12436; docs/contributor-relay.md): Priority is
@@ -1220,6 +1267,10 @@ type ActivityEntry struct {
 	// explicit_override, observed, inferred_default or unknown. Omitted
 	// entries (older hubs' feeds) read as unknown.
 	EffortSource string `json:"effort_source,omitempty"`
+	// ModelSource / ResolvedModel: provenance of Model and a router alias's
+	// upstream model (hivecommons/hive#23359).
+	ModelSource   string `json:"model_source,omitempty"`
+	ResolvedModel string `json:"resolved_model,omitempty"`
 	// AdvisorModel / AdvisorEffort: the second model that reviewed the work
 	// (hivecommons/hive#7760), when the connection reported one.
 	AdvisorModel  string `json:"advisor_model,omitempty"`
@@ -1265,6 +1316,10 @@ type advisorInfo struct {
 	// Prewalk rides along so every call site that passes c.advisor() also
 	// names omp prewalk's two models (hivecommons/hive#21253).
 	Prewalk prewalkInfo
+	// ModelSource / ResolvedModel ride along so every call site that passes
+	// c.advisor() also records the model's provenance (#23359).
+	ModelSource   string
+	ResolvedModel string
 }
 
 // prewalkInfo is omp prewalk's planner and executor, each with its effort
@@ -1343,6 +1398,28 @@ func prewalkFromMessage(msg WSMessage) prewalkInfo {
 // advisor_state (#21934), i.e. came from a relay that knows about them.
 func reportsRoleStates(msg WSMessage) bool {
 	return normalizeRoleState(msg.PrewalkState) != "" || normalizeRoleState(msg.AdvisorState) != ""
+}
+
+// modelStateUnknown is the model_state a relay sends when it knows it has no
+// model to report (hivecommons/hive#23090).
+const modelStateUnknown = "unknown"
+
+// reportsModelUnknown reports whether msg explicitly says the running model is
+// unknown: model_state "unknown" and no model. A frame that only omits the
+// model keeps the last one, as it always has.
+func reportsModelUnknown(msg WSMessage) bool {
+	return msg.Model == "" && msg.ModelState == modelStateUnknown
+}
+
+// forgetModelLocked drops the running model from the connection and its
+// profile mirror after a relay reported it unknown, so the fleet card and the
+// run records say unknown rather than the last model received. The caller
+// holds c.mu.
+func (c *ContributorConnection) forgetModelLocked() {
+	c.model = ""
+	if c.profile != nil {
+		c.profile.Model = ""
+	}
 }
 
 // advisorFromMessage is advisorFromReport for a single frame: the frame
@@ -1499,7 +1576,17 @@ func (c *ContributorConnection) advisor() advisorInfo {
 	// otherwise carry the previous task's phase.
 	pw := c.prewalk
 	pw.Phase = ""
-	return advisorInfo{Model: c.advisorModel, Effort: c.advisorEffort, State: c.advisorState, Prewalk: pw}
+	return advisorInfo{Model: c.advisorModel, Effort: c.advisorEffort, State: c.advisorState, Prewalk: pw, ModelSource: c.modelSource, ResolvedModel: c.resolvedModel}
+}
+
+// modelSourceInfo carries only the model's provenance (hivecommons/hive#23794)
+// for feed lines that name the model but not the assisting roles, so a router
+// alias or an unknown-source model is never rendered as a concrete model.
+func (c *ContributorConnection) modelSourceInfo() advisorInfo {
+	if c == nil {
+		return advisorInfo{}
+	}
+	return advisorInfo{ModelSource: c.modelSource, ResolvedModel: c.resolvedModel}
 }
 
 type ContributeWSHub struct {
@@ -1536,6 +1623,15 @@ type ContributeWSHub struct {
 	fixSched      *fixqueue.Scheduler
 	fixOwners     map[string]map[string]bool
 	fixDispatched func(*ContributorConnection, WSMessage)
+	// fixSending holds the IDs of fix-pr dispatches popped from fixSched
+	// whose sendFixTask has not returned: it may read the PR from GitHub
+	// before the connection records the dispatch. releaseOrphanedFixes
+	// never releases one (hivecommons/hive#24085). fixSendMu guards it and
+	// is held across the pop that books a dispatch (bookFixDispatch), so no
+	// reader sees a dispatch booked but not yet marked. Lock order:
+	// fixSendMu, then the scheduler; nothing else is taken under it.
+	fixSendMu  sync.Mutex
+	fixSending map[string]bool
 	// fixRecovery is the per-(contributor, PR) budget for requeueing
 	// stage-072 rework that lost its fix-queue delivery
 	// (contribute_fix_recover.go); guarded by fixQueueMu.
@@ -1543,6 +1639,13 @@ type ContributeWSHub struct {
 	// prOpenFn overrides the forge-cache lookup the fleet snapshot uses to
 	// drop merged/closed PRs from a contributor's rework; a test hook.
 	prOpenFn func(repo string, number int) (open, known bool)
+	// reworkPRCache caches bounded live PR open/closed checks when neither
+	// openPRIndex nor the forge cache knows whether a stage-072 PR is still
+	// open (hivecommons/hive#23893). Guarded by reworkPRCacheMu.
+	reworkPRCacheMu sync.Mutex
+	reworkPRCache   map[string]reworkPRCacheEntry
+	// prLookupFn overrides the live GitHub PR open-state lookup; a test hook.
+	prLookupFn func(ctx context.Context, repo string, number int) (open, known bool)
 	// fixFailedSig is closed (and replaced) whenever a relay reports a
 	// fix-pr task failed, waking a Nudge that is waiting to learn whether its
 	// dispatch was refused (hivecommons/hive#14668). fixAckGrace overrides
@@ -1583,18 +1686,26 @@ type ContributeWSHub struct {
 	// hold-on-assign incident). Nil means "use the wired GitHub client";
 	// tests inject a fake. See contribute_assign_gate.go.
 	assignGate func(ctx context.Context, repo string, number int) (ghpkg.IssueAssignGate, error)
-	// assignBlocked maps an item key to the instant its live-gate refusal
-	// lapses, so a held issue the cached snapshot still lists costs one
-	// forge read per assignGateBlockedTTL, not one per selection. Guarded by
+	// assignBlocked maps an item key to its live-gate refusal and the instant
+	// it lapses, so a held issue the cached snapshot still lists costs one
+	// forge read per assignGateBlockedTTL, not one per selection — and so the
+	// ready queue can withhold it with the gate's own reason instead of
+	// advertising it as ready (hivecommons/hive#23488). Guarded by
 	// assignBlockedMu.
-	assignBlocked   map[string]time.Time
+	assignBlocked   map[string]assignBlockedEntry
 	assignBlockedMu sync.Mutex
 	// forgejoVerified maps a verified credential (repo, audience, login) to
 	// when its check lapses; guarded by forgejoVerifiedMu.
 	forgejoVerified   map[string]time.Time
 	forgejoVerifiedMu sync.Mutex
 	logger            *slog.Logger
-	seq               int
+	// authFails folds missing/invalid token failures into a rate-limited
+	// summary log (hivecommons/hive#24132).
+	authFails authFailTracker
+	// relayRejects folds repeated model and effort refusals into one
+	// relay_rejected audit row per window (hivecommons/hive#24183).
+	relayRejects relayRejectTracker
+	seq          int
 	// admissionSkipLogged maps an item key to the last admission refusal
 	// selectTask logged for it, so an unchanged refusal is logged once rather
 	// than on every pass. Its own mutex for the same reason as unmintableMu.
@@ -1627,6 +1738,14 @@ type ContributeWSHub struct {
 	// upgrade path and from deferred cleanup, and must never contend with or
 	// re-enter h.mu.
 	pendingConns atomic.Int64
+	// draining is set when DrainForShutdown starts and never cleared: the
+	// process is exiting (hivecommons/hive#24088). From then on HandleWS
+	// refuses new upgrades and a handshake already in flight is refused at
+	// registration, so a relay that reconnects into this pod while the Service
+	// still routes to it retries instead of attaching to a hub that is about to
+	// drop it again without a close frame. Atomic so the upgrade path reads it
+	// without h.mu; registration reads it under h.mu (see handleAuthResponse).
+	draining atomic.Bool
 	// lastRelayConnectNanos is when a relay last completed authentication;
 	// the relay_audit_coverage posture check reads it.
 	lastRelayConnectNanos atomic.Int64
@@ -1798,8 +1917,8 @@ type ContributeWSHub struct {
 	standbyDispatches map[string][]time.Time
 	standbyMu         sync.Mutex
 	selectMu          sync.Mutex
-	// assignmentTimes records, per contributor identity (identityOf), the wall-clock
-	// times of the task_assign messages that identity has been handed. It backs the
+	// assignmentTimes records, per contributor account (accountOf), the wall-clock
+	// times of the task_assign messages that account has been handed. It backs the
 	// #2436/#2566 per-tier rate gate: tier_limits.max_per_hour / max_per_day were
 	// admin-writable and displayed by the Management & Operations control-plane
 	// (#2562) as if authoritative, but selectTask enforced only max_concurrent, so
@@ -1810,7 +1929,7 @@ type ContributeWSHub struct {
 	// exactly `rateLimitHourWindow` / `rateLimitDayWindow` after it was taken, so a
 	// contributor who hit max_per_hour can resume as soon as their oldest assignment
 	// in the trailing hour ages out. The counter is ASSIGNMENTS (each task handed
-	// out), mirroring max_concurrent's "tasks handed to this identity" semantics and
+	// out), mirroring max_concurrent's "tasks handed to this account" semantics and
 	// the max_tasks_per_hour/day field naming; it is not gated on completion. Old
 	// entries beyond the day window are pruned on every recording pass so the map
 	// stays bounded. Guarded by rateMu.
@@ -1848,6 +1967,10 @@ type ContributeWSHub struct {
 	// settleVerifier is the #7871 API-check seam; nil means "use
 	// deps.GHClient.VerifySettlingRef". Tests substitute a fixture.
 	settleVerifier ghpkg.SettleVerifier
+	// issueCheckRunVerifier is the #23245 seam for checking an issue body's
+	// referenced GitHub Actions workflow run; nil means "use
+	// deps.GHClient.VerifyIssueCheckRun". Tests substitute a fixture.
+	issueCheckRunVerifier func(context.Context, string, int, time.Time) (ghpkg.IssueCheckRunOutcome, error)
 	// alreadyDoneMarker is the #8477 mutation seam; nil means use GHClient's
 	// comment + label and optional CloseIssue path. Tests substitute a fake path.
 	alreadyDoneMarker func(context.Context, string, int, ghpkg.IssueClaim, string, bool) error
@@ -1882,7 +2005,10 @@ type ContributeWSHub struct {
 	// mutation seam for the invalid/unverifiable fallback (repo, number, the
 	// note's marker, the note).
 	wrongBaseBranchChecker func(context.Context, string, string) (bool, error)
-	wrongBaseParker        func(context.Context, string, int, string, string) error
+	// relayNativeStacks overrides the native-stack probe relay stacking asks
+	// (contribute_stacking.go, #22903); nil asks the GitHub client.
+	relayNativeStacks func() bool
+	wrongBaseParker   func(context.Context, string, int, string, string) error
 
 	// recentlyFinished records, by task id, when a completed/failed run row was
 	// written (#7838). Consulted by the deferred disconnect booking so a task
@@ -2212,6 +2338,10 @@ func (h *ContributeWSHub) addActivityWithReason(reason, username, action, role, 
 		Task:          task,
 		Reason:        activityFailureReason(reason),
 	}
+	if adv.ModelSource != "" {
+		entry.ModelSource = sanitizeModelSource(adv.ModelSource)
+		entry.ResolvedModel = sanitizeResolvedModel(entry.ModelSource, adv.ResolvedModel)
+	}
 	entry.PrewalkPlannerModel, entry.PrewalkPlannerEffort = adv.Prewalk.PlannerModel, adv.Prewalk.PlannerEffort
 	entry.PrewalkExecutorModel, entry.PrewalkExecutorEffort = adv.Prewalk.ExecutorModel, adv.Prewalk.ExecutorEffort
 	entry.AdvisorState, entry.PrewalkState, entry.PrewalkPhase = adv.State, adv.Prewalk.State, adv.Prewalk.Phase
@@ -2479,6 +2609,7 @@ func (h *ContributeWSHub) reconcilePRAttribution(prURL string, contributor *Cont
 		Backend:       contributor.cliBackend,
 		Model:         ghpkg.RequestedModel(contributor.cliBackend, contributor.model),
 		Effort:        contributor.reasoningEffort,
+		FusionTier:    contributor.fusionTier,
 		AdvisorModel:  contributor.advisorModel,
 		AdvisorEffort: contributor.advisorEffort,
 	}
@@ -2581,6 +2712,27 @@ func abandonReason(cause string) string {
 // goroutine after releasing that lock, and these fields are set once at
 // registration and not mutated afterwards — the same access the addActivity
 // call immediately above each site already makes.
+func contributorHarnessVersion(c *ContributorConnection) string {
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.capabilities == nil {
+		return ""
+	}
+	return strings.TrimSpace(c.capabilities.AgentCLIVersion)
+}
+
+func taskRunHiveVersion() string {
+	ver, _ := fleetReportBuildInfo()
+	ver = strings.TrimSpace(ver)
+	if ver == "" || ver == "unknown" {
+		return ""
+	}
+	return ver
+}
+
 func (h *ContributeWSHub) appendAbandonedRun(c *ContributorConnection, task *WSTaskAssign, cause string, assignedAt time.Time) {
 	if c == nil || c.profile == nil || task == nil {
 		return
@@ -2590,21 +2742,27 @@ func (h *ContributeWSHub) appendAbandonedRun(c *ContributorConnection, task *WST
 		provider, _, _ = strings.Cut(c.model, "/")
 	}
 	rec := TaskRunRecord{
-		TaskID:        task.TaskID,
-		Repo:          task.Repo,
-		Number:        task.Number,
-		Username:      c.profile.GitHubUsername,
-		Backend:       c.cliBackend,
-		Provider:      provider,
-		Model:         c.model,
-		Effort:        c.reasoningEffort,
-		EffortSource:  c.reasoningEffortSource,
-		AdvisorModel:  c.advisorModel,
-		AdvisorEffort: c.advisorEffort,
-		Role:          c.role,
-		Outcome:       outcomeAbandoned,
-		AbandonCause:  cause,
-		Reason:        abandonReason(cause),
+		TaskID:         task.TaskID,
+		Repo:           task.Repo,
+		Number:         task.Number,
+		Username:       c.profile.GitHubUsername,
+		Backend:        c.cliBackend,
+		HarnessName:    c.cliBackend,
+		HarnessVersion: contributorHarnessVersion(c),
+		HiveVersion:    taskRunHiveVersion(),
+		IssueQuality:   task.IssueQuality,
+		Provider:       provider,
+		Model:          c.model,
+		Effort:         c.reasoningEffort,
+		EffortSource:   c.reasoningEffortSource,
+		ModelSource:    c.modelSource,
+		ResolvedModel:  c.resolvedModel,
+		AdvisorModel:   c.advisorModel,
+		AdvisorEffort:  c.advisorEffort,
+		Role:           c.role,
+		Outcome:        outcomeAbandoned,
+		AbandonCause:   cause,
+		Reason:         abandonReason(cause),
 	}
 	// Zero when the task's start is unknown: a task adopted on the resume
 	// path from a lease written before leases recorded their assignment
@@ -2741,7 +2899,7 @@ func (h *ContributeWSHub) bookAndRevokeReleased(targets []releaseTarget, reason,
 		)
 		// #2568: record the operator's reason in the activity log so the release is
 		// auditable (the reason rides in the Task field alongside the task id).
-		h.addActivity(username, activityVerb+": "+reason, tgt.conn.role, tgt.conn.cliBackend, tgt.conn.model, tgt.conn.reasoningEffort, tgt.conn.reasoningEffortSource, tgt.task.TaskID)
+		h.addActivity(username, activityVerb+": "+reason, tgt.conn.role, tgt.conn.cliBackend, tgt.conn.model, tgt.conn.reasoningEffort, tgt.conn.reasoningEffortSource, tgt.task.TaskID, tgt.conn.modelSourceInfo())
 		h.auditRelay(tgt.conn, agentaudit.AuditRelayTaskRevoked, &tgt.task, "reason", auditRelayText(reason))
 		// Push the EXISTING task_revoke message so the relay stops cleanly and
 		// re-readies. Best-effort: if the socket is already gone the disconnect path
@@ -3002,7 +3160,7 @@ func (h *ContributeWSHub) yankAndReassign(targets []releaseTarget, reason, revok
 			yankKey = worksource.Ref{Repo: msg.Repo, Number: msg.Number}.Key()
 		}
 		taskDesc := assignDesc(msg.Kind, yankKey, msg.Title, msg.TaskID)
-		h.addActivity(username, activity, tgt.conn.role, tgt.conn.cliBackend, tgt.conn.model, tgt.conn.reasoningEffort, tgt.conn.reasoningEffortSource, taskDesc)
+		h.addActivity(username, activity, tgt.conn.role, tgt.conn.cliBackend, tgt.conn.model, tgt.conn.reasoningEffort, tgt.conn.reasoningEffortSource, taskDesc, tgt.conn.modelSourceInfo())
 		h.logger.Info("[contribute-ws] clanker "+activity,
 			"username", username, "task", msg.TaskID, "repo", msg.Repo, "number", msg.Number)
 		if !h.requireExplicitAccept() {
@@ -3178,11 +3336,28 @@ func (h *ContributeWSHub) SetContributorTrustTier(contributorID, tier string) {
 
 const maxWSConnections = 50
 
+// wsDrainRetryAfterSeconds is the Retry-After a draining hub sends with its 503
+// refusal. The replacement pod is already Ready (maxSurge=1/maxUnavailable=0);
+// what the relay waits out is the Service still routing to this terminating
+// pod until its endpoint is withdrawn, which takes seconds.
+const wsDrainRetryAfterSeconds = "5"
+
 func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 	// Counted from the first instruction so a drain (h.handlers.Wait) covers
 	// every deferred write this handler can make — see the field comment.
 	h.handlers.Add(1)
 	defer h.handlers.Done()
+	// hivecommons/hive#24088: once the shutdown drain has started, this pod is
+	// exiting. Upgrading a reconnect here would authenticate a relay only to
+	// drop it again moments later with no close frame and no
+	// relay_disconnected row, so refuse before the handshake and let the relay
+	// retry into the replacement pod.
+	if h.draining.Load() {
+		h.logger.Info("[contribute-ws] refused connection: hub is shutting down")
+		w.Header().Set("Retry-After", wsDrainRetryAfterSeconds)
+		http.Error(w, "hub is shutting down; reconnect shortly", http.StatusServiceUnavailable)
+		return
+	}
 	// SECURITY (audit F9, CWE-770): the cap must count sockets that are still
 	// authenticating, not just authenticated ones.
 	//
@@ -3619,10 +3794,19 @@ func (h *ContributeWSHub) bookAbandonmentAfterGrace(c *ContributorConnection, ta
 				"username", c.profile.GitHubUsername, "task", task.TaskID, "repo", task.Repo, "number", task.Number)
 			return
 		}
-		h.logger.Warn("[contribute-ws] task released on disconnect",
+		// Info, not Warn (#23496): a release that survives the grace window
+		// is the relay failing to come back, not a hub fault — #4260 already
+		// established a dropped socket is not a failure of the work — and
+		// the booking is recorded in the activity feed, the audit log and
+		// the run log below. At Warn the slog feed filed it fleet-wide as
+		// unclassified_error_repeated whenever one contributor flapped
+		// (10 releases in 10m on the school hive), even though #19357 had
+		// already kept resumed flaps out of the warning. The
+		// withdrawn-release lines above are Info for the same reason.
+		h.logger.Info("[contribute-ws] task released on disconnect",
 			"username", c.profile.GitHubUsername, "task", task.TaskID, "repo", task.Repo, "number", task.Number)
 		h.addActivity(c.profile.GitHubUsername, "released: connection lost",
-			c.role, c.cliBackend, c.model, c.reasoningEffort, c.reasoningEffortSource, taskDescOf(task))
+			c.role, c.cliBackend, c.model, c.reasoningEffort, c.reasoningEffortSource, taskDescOf(task), c.modelSourceInfo())
 		h.auditRelay(c, agentaudit.AuditRelayTaskAbandoned, task)
 		h.appendAbandonedRun(c, task, abandonCauseDisconnect, assignedAt)
 		// The relay did not come back inside the grace window: the issue
@@ -3699,6 +3883,7 @@ func relayTierPermissions(tier string) []string {
 func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	h := s.h
 	if msg.RegistrationToken == "" {
+		h.recordAuthFailure(s.conn.RemoteAddr(), "", "missing registration token", msg)
 		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: "Missing registration token"})
 		closeWithReason(s.conn, websocket.ClosePolicyViolation, "missing registration token")
 		return true
@@ -3707,6 +3892,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	profile, tokenFailure := authenticateContributorToken(msg.RegistrationToken, h.server.contributorTokenPolicy())
 
 	if profile == nil {
+		h.recordAuthFailure(s.conn.RemoteAddr(), msg.RegistrationToken, tokenFailure, msg)
 		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: tokenFailure})
 		closeWithReason(s.conn, websocket.ClosePolicyViolation, "invalid registration token")
 		return true
@@ -3719,19 +3905,21 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		return true
 	}
 
-	if allowed, acceptedModels := h.checkModelAllowed(msg.Model); !allowed {
-		reason := fmt.Sprintf("Model %q is not accepted by this hive", msg.Model)
-		if msg.Model == "" {
-			reason = "No model specified — this hive requires an accepted model"
-		}
-		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: reason, AcceptedModels: acceptedModels})
-		h.logger.Info("[contribute-ws] model rejected", "username", profile.GitHubUsername, "model", msg.Model)
-		h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "model_not_accepted")
+	// #24113: a relay that has not worked out its model yet is admitted
+	// pending rather than refused; settleModelPending filters the name it
+	// reports later, and no work is assigned until then.
+	modelPending := false
+	if allowed, acceptedModels := h.checkModelAllowedFor(profile, msg.Model); !allowed && msg.Model == "" {
+		modelPending = true
+	} else if !allowed {
+		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: modelRefusalReason(msg.Model), AcceptedModels: acceptedModels})
+		h.logger.Info("[contribute-ws] model rejected", "username", profile.GitHubUsername, "model", msg.Model, "backend", msg.CLIBackend, "session", sanitizeSessionLabel(msg.Session))
+		h.recordRelayRejected(relayRejection{user: profile.GitHubUsername, session: msg.Session, reason: "model_not_accepted", model: msg.Model, backend: msg.CLIBackend})
 		closeWithReason(s.conn, websocket.ClosePolicyViolation, "model not accepted by this hive")
 		return true
 	}
 
-	if allowed, floor := h.checkEffortAllowed(msg.CLIBackend, msg.ReasoningEffort); !allowed {
+	if allowed, floor := h.checkEffortAllowedFor(profile, msg.CLIBackend, msg.ReasoningEffort); !allowed {
 		reason := fmt.Sprintf("Reasoning effort %q is below this hive's floor (%s)", msg.ReasoningEffort, floor)
 		// "default" is the relay saying no effort was set and the backend
 		// runs at its own default (#21723): for the floor that is a missing
@@ -3743,7 +3931,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		}
 		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: reason, MinReasoningEffort: floor})
 		h.logger.Info("[contribute-ws] reasoning effort rejected", "username", profile.GitHubUsername, "backend", msg.CLIBackend, "effort", msg.ReasoningEffort, "floor", floor)
-		h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "effort_below_floor")
+		h.recordRelayRejected(relayRejection{user: profile.GitHubUsername, session: msg.Session, reason: "effort_below_floor", model: msg.Model, backend: msg.CLIBackend, effort: msg.ReasoningEffort})
 		closeWithReason(s.conn, websocket.ClosePolicyViolation, "reasoning effort below this hive's floor")
 		return true
 	}
@@ -3779,6 +3967,10 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	// relay that never sent the field therefore reads as unknown, which is
 	// what its effort value is.
 	profile.ReasoningEffortSource = sanitizeReasoningEffortSource(msg.ReasoningEffortSource)
+	// #23359: the model's provenance follows the same rule; resolved_model is
+	// kept only for a router_alias.
+	profile.ModelSource = sanitizeModelSource(msg.ModelSource)
+	profile.ResolvedModel = sanitizeResolvedModel(profile.ModelSource, msg.ResolvedModel)
 	knowledgeLoaded := msg.KnowledgeLoaded
 	knowledgeError := ""
 	if knowledgeLoaded != nil {
@@ -3816,7 +4008,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		profile.Team = nil
 	}
 	if profile.AvatarURL == "" {
-		profile.AvatarURL = fmt.Sprintf("https://github.com/%s.png", profile.GitHubUsername)
+		profile.AvatarURL = githubAvatarURL(profile.GitHubUsername)
 	}
 	if clientRole != "" {
 		profile.PreferredRole = clientRole
@@ -3869,7 +4061,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 			"client_version", declared.RelayProtocolVersion, "hub_version", contributorProtocolVersion)
 	}
 
-	s.contributor = &ContributorConnection{
+	contributor := &ContributorConnection{
 		ws:                    s.conn,
 		connID:                s.connID,
 		profile:               profile,
@@ -3878,7 +4070,10 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		session:               sanitizeSessionLabel(msg.Session),
 		model:                 msg.Model,
 		reasoningEffort:       msg.ReasoningEffort,
+		fusionTier:            sanitizeCapabilityField(sanitizeString(msg.FusionTier)),
 		reasoningEffortSource: sanitizeReasoningEffortSource(msg.ReasoningEffortSource),
+		modelSource:           profile.ModelSource,
+		resolvedModel:         profile.ResolvedModel,
 		knowledgeLoaded:       knowledgeLoaded,
 		knowledgeError:        knowledgeError,
 		advisorModel:          advisorModel,
@@ -3893,15 +4088,36 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		lastPong:              time.Now(),
 		capabilities:          caps,
 	}
+	if modelPending {
+		contributor.modelPendingSince = contributor.connectedAt
+		h.logger.Info("[contribute-ws] admitted without a model; no work until it reports an accepted one",
+			"username", profile.GitHubUsername, "limit", contributeModelPendingLimit)
+	}
 
 	// Hand the slot over from the pending counter to h.connections
 	// under the same lock, so the connection is counted exactly once
 	// and the total never dips (which would briefly let the cap be
 	// exceeded) nor double-counts (which would halve it). The deferred
 	// Add(-1) in HandleWS is disarmed by this flag.
+	//
+	// hivecommons/hive#24088: a socket that upgraded before the shutdown
+	// drain but authenticates after it is not in the drain's snapshot, so it
+	// is refused here with the drain's own close. The flag is read under
+	// h.mu, and DrainForShutdown sets it before taking h.mu for its
+	// snapshot, so every registration is either in that snapshot or sees the
+	// flag. s.contributor stays nil on refusal, so releaseOnDisconnect has no
+	// relay to release or audit.
 	h.mu.Lock()
-	h.connections[s.connID] = s.contributor
+	if h.draining.Load() {
+		h.mu.Unlock()
+		h.logger.Info("[contribute-ws] refused authentication: hub is shutting down",
+			"id", s.connID, "username", profile.GitHubUsername)
+		closeWithReason(s.conn, websocket.CloseServiceRestart, wsDrainReason)
+		return true
+	}
+	h.connections[s.connID] = contributor
 	h.mu.Unlock()
+	s.contributor = contributor
 	if !s.pendingReleased {
 		s.pendingReleased = true
 		h.pendingConns.Add(-1)
@@ -3958,7 +4174,8 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	h.lastRelayConnectNanos.Store(time.Now().UnixNano())
 	h.auditRelay(s.contributor, agentaudit.AuditRelayConnected, nil,
 		"backend", auditRelayText(msg.CLIBackend), "model", auditRelayText(msg.Model), "tier", profile.TrustTier,
-		"relay_version", auditRelayText(declared.RelayProtocolVersion))
+		"relay_version", auditRelayText(declared.RelayProtocolVersion),
+		"model_exception", h.admittedByModelException(profile, msg.Model, msg.CLIBackend, msg.ReasoningEffort))
 
 	h.logger.Info("[contribute-ws] authenticated",
 		"id", s.connID,
@@ -3967,7 +4184,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		"cli", msg.CLIBackend,
 		"role", requestedRole,
 	)
-	h.addActivity(profile.GitHubUsername, "joined", requestedRole, msg.CLIBackend, msg.Model, msg.ReasoningEffort, sanitizeReasoningEffortSource(msg.ReasoningEffortSource), "", advisorInfo{Model: advisorModel, Effort: advisorEffort, State: adv.State, Prewalk: prewalk})
+	h.addActivity(profile.GitHubUsername, "joined", requestedRole, msg.CLIBackend, msg.Model, msg.ReasoningEffort, sanitizeReasoningEffortSource(msg.ReasoningEffortSource), "", advisorInfo{Model: advisorModel, Effort: advisorEffort, State: adv.State, Prewalk: prewalk, ModelSource: profile.ModelSource, ResolvedModel: profile.ResolvedModel})
 
 	select {
 	case s.authDone <- s.contributor:
@@ -3998,6 +4215,12 @@ func (s *wsSession) handleStandbyDeclare(msg WSMessage) {
 	if s.contributor == nil {
 		return
 	}
+	// #24113: standby_declare names the model too; a refused relay's socket
+	// is already closed.
+	if s.settleModelPending(msg, time.Now()) {
+		return
+	}
+	s.recheckReportedModel(msg)
 	standby := msg.Standby
 	if standby == nil {
 		standby = &WSStandby{}
@@ -4404,7 +4627,10 @@ func (s *wsSession) handleKnowledgeState(msg WSMessage) {
 	}
 	profile, err := saveContributorKnowledgeState(username, loaded, errText)
 	if err != nil {
-		s.h.logger.Warn("[contribute-ws] failed to persist contributor knowledge state",
+		// The self-report classifier keys on the message text, so the cause
+		// goes in the message too (hivecommons/hive#23264); a bare message
+		// filed every distinct failure under one unclassifiable issue.
+		s.h.logger.Warn("[contribute-ws] failed to persist contributor knowledge state: "+err.Error(),
 			"username", username, "error", err)
 		return
 	}
@@ -4417,23 +4643,21 @@ func (s *wsSession) handleKnowledgeState(msg WSMessage) {
 	}
 }
 
+// saveContributorKnowledgeState records the latest knowledge state reported by
+// the contributor. The two fields are overwritten from the newest frame, so the
+// update runs under the profile save lock instead of a load-then-CAS loop: a
+// contributor with busy sessions kept losing that race and logged a version
+// conflict on every frame (hivecommons/hive#24150). An unchanged state skips
+// the write, so repeated frames no longer bump the profile version either.
 func saveContributorKnowledgeState(username string, loaded bool, errText string) (*ContributorProfile, error) {
-	for attempt := 0; attempt < 2; attempt++ {
-		profile, err := loadContributorProfile(username)
-		if err != nil || profile == nil {
-			return profile, err
+	return updateContributorProfile(username, func(p *ContributorProfile) bool {
+		if p.KnowledgeLoaded != nil && *p.KnowledgeLoaded == loaded && p.KnowledgeError == errText {
+			return false
 		}
-		profile.KnowledgeLoaded = boolPtr(loaded)
-		profile.KnowledgeError = errText
-		if err := saveContributorProfile(profile); err != nil {
-			if errors.Is(err, errProfileConflict) {
-				continue
-			}
-			return nil, err
-		}
-		return profile, nil
-	}
-	return nil, errProfileConflict
+		p.KnowledgeLoaded = boolPtr(loaded)
+		p.KnowledgeError = errText
+		return true
+	})
 }
 
 func cloneContributorProfileForSave(p *ContributorProfile) *ContributorProfile {
@@ -4535,6 +4759,12 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 	if s.contributor == nil {
 		return false
 	}
+	if s.settleModelPending(msg, time.Now()) {
+		return true
+	}
+	// #24191: the model a relay names on this ready is the one the task it is
+	// handed will run on, so it goes through the filter again.
+	s.recheckReportedModel(msg)
 	s.contributor.mu.Lock()
 	// #12805: the scope version this ready was sent under; selection only
 	// proceeds when it matches the acknowledged scope (0 = not stated).
@@ -4577,7 +4807,7 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		// the activity feed either.
 		h.addActivity(s.contributor.profile.GitHubUsername, "released: gave the task back",
 			s.contributor.role, s.contributor.cliBackend, s.contributor.model,
-			s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, taskDescOf(abandoned))
+			s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, taskDescOf(abandoned), s.contributor.modelSourceInfo())
 		h.logger.Warn("[contribute-ws] task abandoned without completion",
 			"username", s.contributor.profile.GitHubUsername,
 			"abandoned_task", abandoned.TaskID,
@@ -4643,24 +4873,47 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		s.contributor.noteIdleReasonLocked(task.Reason, time.Now())
 		s.contributor.mu.Unlock()
 		if err := s.contributor.send(*task); err != nil {
-			h.logger.Warn("[contribute-ws] failed to send task_unavailable", "error", err)
+			// ErrCloseSent is expected teardown, not a hub defect (#16496):
+			// the heartbeat loop closed this socket while selection ran, and
+			// a flapping relay's repeated ready answers then fail here.
+			// At Warn the slog feed filed each flap fleet-wide as
+			// unclassified_error_repeated (#23916: 30 in 10m on one hive).
+			level := slog.LevelWarn
+			if errors.Is(err, websocket.ErrCloseSent) {
+				level = slog.LevelInfo
+			}
+			h.logger.Log(context.Background(), level, "[contribute-ws] failed to send task_unavailable", "error", err)
 			return true
 		}
+		// hivecommons/hive#23616: name the filters that dropped listed
+		// work, the same counts the relay receives, so an operator can say
+		// why a contributor was not offered an item the queue showed.
 		h.logger.Info("[contribute-ws] task unavailable",
 			"username", s.contributor.profile.GitHubUsername,
 			"reason", task.Reason,
+			"filtered", task.Filtered,
 		)
 	case task.Type == evalAssignType:
 		// hivecommons/hive#22339: an eval dispatch is only this frame. It
 		// holds no claim, lease or credential, so there is nothing to roll
 		// back if the send fails beyond the slot it took in the eval queue.
 		if err := s.contributor.send(*task); err != nil {
-			h.logger.Warn("[contribute-ws] failed to send eval_assign", "error", err, "eval_id", task.EvalID)
+			// ErrCloseSent is expected teardown, not a hub defect (#16496, #23916).
+			level := slog.LevelWarn
+			if errors.Is(err, websocket.ErrCloseSent) {
+				level = slog.LevelInfo
+			}
+			h.logger.Log(context.Background(), level, "[contribute-ws] failed to send eval_assign", "error", err, "eval_id", task.EvalID)
 			return true
 		}
 	case task.Type == "task_assign_external":
 		if err := s.contributor.send(*task); err != nil {
-			h.logger.Warn("[contribute-ws] failed to send external task assignment ack; releasing the claim", "error", err, "task", task.TaskID)
+			// ErrCloseSent is expected teardown, not a hub defect (#16496, #23916).
+			level := slog.LevelWarn
+			if errors.Is(err, websocket.ErrCloseSent) {
+				level = slog.LevelInfo
+			}
+			h.logger.Log(context.Background(), level, "[contribute-ws] failed to send external task assignment ack; releasing the claim", "error", err, "task", task.TaskID)
 			h.rollbackAssignment(s.contributor, task.TaskID)
 			return true
 		}
@@ -4841,7 +5094,7 @@ func (s *wsSession) handleTaskDeclined(msg WSMessage) {
 		h.revokeLease(identityOf(contributor), msg.TaskID)
 		h.auditRelay(contributor, agentaudit.AuditRelayTaskDeclined, declined, "reason", auditRelayText(msg.Reason))
 		if msg.Reason == taskDeclinedOutOfScope {
-			h.unrecordAssignment(identityOf(contributor), assignedAt)
+			h.unrecordAssignment(accountOf(contributor), assignedAt)
 		}
 		h.logger.Info("[contribute-ws] task declined by contributor preflight",
 			"username", contributor.profile.GitHubUsername,
@@ -5324,12 +5577,16 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 		if handoffSeen && s.contributor.prewalk.phaseFor(reportedModel) == prewalkPhasePlanning {
 			reportedModel = s.contributor.prewalk.ExecutorModel
 		}
+		// #23090: an explicit unknown (agy's footer is gone) drops the model
+		// last received instead of keeping it, and no role effort is read
+		// from that stale model either.
+		modelUnknown := reportsModelUnknown(msg)
 		modelSwitched := false
 		// #21934: a model playing a prewalk role runs at that role's effort,
 		// whatever single effort the relay reported alongside it.
 		reportedEffort := msg.ReasoningEffort
 		effortModel := reportedModel
-		if effortModel == "" {
+		if effortModel == "" && !modelUnknown {
 			effortModel = s.contributor.model
 		}
 		if roleEffort := s.contributor.prewalk.roleEffort(effortModel); roleEffort != "" {
@@ -5347,6 +5604,8 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			if s.contributor.profile != nil {
 				s.contributor.profile.Model = reportedModel
 			}
+		} else if modelUnknown {
+			s.contributor.forgetModelLocked()
 		}
 		if reportedEffort != "" {
 			s.contributor.reasoningEffort = reportedEffort
@@ -5358,10 +5617,20 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 		// it, so the live record and profile never hold an effort whose
 		// source is a stale earlier report. Absent or unrecognized is
 		// unknown, the same rule as auth.
+		if tier := sanitizeCapabilityField(sanitizeString(msg.FusionTier)); tier != "" {
+			s.contributor.fusionTier = tier
+		}
 		reportedEffortSource := sanitizeReasoningEffortSource(msg.ReasoningEffortSource)
 		s.contributor.reasoningEffortSource = reportedEffortSource
 		if s.contributor.profile != nil {
 			s.contributor.profile.ReasoningEffortSource = reportedEffortSource
+		}
+		// #23359: a mid-session model change carries its provenance with it.
+		reportedModelSource := sanitizeModelSource(msg.ModelSource)
+		reportedResolvedModel := sanitizeResolvedModel(reportedModelSource, msg.ResolvedModel)
+		s.contributor.modelSource, s.contributor.resolvedModel = reportedModelSource, reportedResolvedModel
+		if s.contributor.profile != nil {
+			s.contributor.profile.ModelSource, s.contributor.profile.ResolvedModel = reportedModelSource, reportedResolvedModel
 		}
 		// #21934: the phase of the held task. With no task the running model
 		// is only a selection, not evidence that a role did any work. The
@@ -5455,15 +5724,65 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 
 }
 
+// applyTerminalModelSource records the model provenance a terminal frame
+// (task_complete / task_failed) carries, so the run booked below reads the
+// upstream the router actually served during this task, not whatever the
+// last progress tick left behind. Same sanitized assign as the progress
+// handler, but guarded: a frame that names no source (an older relay)
+// keeps the contributor's existing state instead of wiping it to unknown,
+// and a frame that names the current source but no resolved_model (a relay
+// with no upstream known yet) keeps the resolved model an earlier progress
+// frame recorded instead of blanking it. Display metadata only, exactly
+// like the progress values it mirrors.
+//
+// Callers must apply it only for a frame the hub has accepted for this
+// connection: after the eval-task refusal and, on the primary path, after
+// the stale-generation Gate and the held-task match, so a stale or refused
+// frame cannot overwrite live provenance. The fix-pr branch is the one
+// place that applies before settlement, and only once the frame is
+// identified as a fix task this connection (or the scheduler, for the
+// complete path) actually holds, because completeFixTask snapshot-records
+// its activity entry from this state.
+func (s *wsSession) applyTerminalModelSource(msg WSMessage) {
+	if s.contributor == nil {
+		return
+	}
+	s.contributor.mu.Lock()
+	s.applyTerminalModelSourceLocked(msg)
+	s.contributor.mu.Unlock()
+}
+
+// applyTerminalModelSourceLocked is applyTerminalModelSource for a caller
+// already holding s.contributor.mu.
+func (s *wsSession) applyTerminalModelSourceLocked(msg WSMessage) {
+	if s.contributor == nil || msg.ModelSource == "" {
+		return
+	}
+	source := sanitizeModelSource(msg.ModelSource)
+	resolved := sanitizeResolvedModel(source, msg.ResolvedModel)
+	if resolved == "" && source == s.contributor.modelSource {
+		resolved = s.contributor.resolvedModel
+	}
+	s.contributor.modelSource, s.contributor.resolvedModel = source, resolved
+	if s.contributor.profile != nil {
+		s.contributor.profile.ModelSource, s.contributor.profile.ResolvedModel = source, resolved
+	}
+}
+
 // handleTaskComplete is the settlement phase for successful work: PR linkage,
 // ledgers, rewards, and releasing the task.
 func (s *wsSession) handleTaskComplete(msg WSMessage) {
 	h := s.h
 	// hivecommons/hive#12436: a fix-pr task settles in the contributor's fix
 	// queue (freeing its slot and refilling it) and never touches currentTask.
-	if s.contributor != nil && msg.TaskID != "" && h.completeFixTask(s.contributor, msg.TaskID) {
-		h.logger.Info("[contribute-ws] fix-pr task done", "username", identityOf(s.contributor), "task", msg.TaskID)
-		return
+	// Terminal provenance is applied only once the frame is identified as a
+	// held fix task, and before settlement records its activity snapshot.
+	if s.contributor != nil && msg.TaskID != "" && h.fixTaskHeldForComplete(s.contributor, msg.TaskID) {
+		s.applyTerminalModelSource(msg)
+		if h.completeFixTask(s.contributor, msg.TaskID, msg.VerdictReason) {
+			h.logger.Info("[contribute-ws] fix-pr task done", "username", identityOf(s.contributor), "task", msg.TaskID)
+			return
+		}
 	}
 	// #22316/#22336: an eval task NEVER completes through task_complete. A
 	// completion carrying a PR URL for an eval task is a sandbox policy
@@ -5497,6 +5816,13 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			return
 		}
 		hasTask := s.contributor.currentTask != nil && s.contributor.currentTask.TaskID == msg.TaskID
+		// Terminal provenance (#23828): applied only here, after the
+		// stale-generation Gate above and the eval refusal, for the task
+		// this connection actually holds, so the run booked below reads it
+		// and a stale or refused frame cannot overwrite it.
+		if hasTask {
+			s.applyTerminalModelSourceLocked(msg)
+		}
 		completedTask := s.contributor.currentTask
 		// #21931: the run configuration, captured from this task's
 		// snapshot before the clear below can change the running model.
@@ -5534,6 +5860,8 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				if s.contributor.profile != nil {
 					s.contributor.profile.Model = msg.Model
 				}
+			} else if reportsModelUnknown(msg) {
+				s.contributor.forgetModelLocked()
 			}
 			s.contributor.currentTask = nil
 			// #2539: drop the previewable prompt with the task it belonged to
@@ -5687,6 +6015,9 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			// always wins; with none, recognized no-work and routing outcomes
 			// are honoured while unknown values remain idle for compatibility.
 			verdict := normalizeCompletionVerdict(msg.Verdict, msg.VerdictBlocked, msg.VerdictNeedsDecision, verifiedPR)
+			// The relay itself reported an idle; the hub's own reclassifications
+			// below may demote other verdicts to idle and keep their own booking.
+			relayIdle := verdict == completionVerdictIdle
 			verdictReason := strings.TrimSpace(msg.VerdictReason)
 			wrongBaseTarget := ""
 			// A parked wrong_base keeps the agent's own words: the hub's
@@ -5812,6 +6143,14 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 					// still recorded.
 					h.releaseIdleCompletionKey(completedTask.identityKey(),
 						s.contributor.profile.GitHubUsername, verdictReason, msg.CompletionSignal)
+				} else if relayIdle && verifiedPR == "" && verdict == completionVerdictIdle && strings.TrimSpace(msg.PRURL) == "" {
+					// hivecommons/hive#23906: one contributor's idle drop
+					// keeps THAT contributor off the issue (reclaim
+					// cooldown) and holds it from everyone else only
+					// briefly, until several contributors have dropped it.
+					h.markIdleNoPRCompletionFor(identityOf(s.contributor), accountOf(s.contributor),
+						completedTask.identityKey(), s.contributor.profile.GitHubUsername,
+						verdictReason, msg.CompletionSignal)
 				} else {
 					// #2393 item 7 + #2565: the full week-long cooldown is applied
 					// only for a VERIFIED PR; an unverified or no-PR completion gets
@@ -5904,6 +6243,8 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				Model:               s.contributor.model,
 				Effort:              s.contributor.reasoningEffort,
 				EffortSource:        s.contributor.reasoningEffortSource,
+				ModelSource:         s.contributor.modelSource,
+				ResolvedModel:       s.contributor.resolvedModel,
 				AdvisorModel:        s.contributor.advisorModel,
 				AdvisorEffort:       s.contributor.advisorEffort,
 				RunConfig:           completedRunConfig,
@@ -5926,6 +6267,9 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				PRVerified:     verifiedPR != "",
 				PRVerifyReason: strings.TrimSpace(prDetail.Reason),
 				ModelVersion:   strings.TrimSpace(msg.ModelVersion),
+				HarnessName:    s.contributor.cliBackend,
+				HarnessVersion: contributorHarnessVersion(s.contributor),
+				HiveVersion:    taskRunHiveVersion(),
 				TokenUsage:     runTokenUsageOf(msg.TokenUsage, completedUsage),
 			}
 			if verdict == completionVerdictNoWorkNeeded {
@@ -5936,6 +6280,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			if completedTask != nil {
 				runRec.Repo = completedTask.Repo
 				runRec.Number = completedTask.Number
+				runRec.IssueQuality = completedTask.IssueQuality
 				runRec.RepeatOfferCount = countPriorTaskRunsForIssue(h.taskRunLogPath(), completedTask.Repo, completedTask.Number)
 				appendRunDetailEvent(completedTask.identityKey(), runDetailPersistedEvent{
 					Kind:     "task_complete",
@@ -5959,6 +6304,14 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			if d, ok := runDurationSeconds(runStart, time.Now()); ok {
 				runRec.DurationS = d
 			}
+			// #24003: a completion with nothing behind it is a run the
+			// operator has to diagnose, so it keeps its pane like a failed
+			// or abandoned one. Clean completions still store none. The
+			// frame's own pane is the one to keep: the handler above has
+			// already replaced tmuxOutput with it, so it is all there is.
+			if isNoResultRun(runRec.Outcome, runRec.PRURL, runRec.Verdict, runRec.CompletionSignal) {
+				runRec.PaneTail = boundPaneTail(msg.TmuxOutput)
+			}
 			h.auditRelay(s.contributor, agentaudit.AuditRelayTaskCompleted, completedTask,
 				"pr_url", verifiedPR, "verdict", verdict, "duration_s", int(runRec.DurationS),
 				"model", auditRelayText(s.contributor.model))
@@ -5980,6 +6333,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			// non-escalating issue cooldown in markTaskCompletedVerdictKeySignal.
 			promotedCLI := s.contributor.cliBackend
 			promotedModel := s.contributor.model
+			promotedModelSource := s.contributor.modelSourceInfo()
 			promotedEffort := s.contributor.reasoningEffort
 			promotedEffortSource := s.contributor.reasoningEffortSource
 			countCompletion := !isEvidenceLessCompletion(verifiedPR, verdict, msg.CompletionSignal)
@@ -6035,7 +6389,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			if promoted {
 				h.logger.Info("[contribute-ws] auto-promoted", "username", promotedUser, "tier", promotion.Tier, "prev", promotion.Prev, "reason", promotion.Reason)
 				h.auditTierChange(promotedUser, promotion)
-				h.addActivity(promotedUser, "promoted", "contributor", promotedCLI, promotedModel, promotedEffort, promotedEffortSource, "contributor")
+				h.addActivity(promotedUser, "promoted", "contributor", promotedCLI, promotedModel, promotedEffort, promotedEffortSource, "contributor", promotedModelSource)
 			}
 		} else {
 			// N9: this is now literally true. It previously logged "ignored"
@@ -6072,8 +6426,14 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 	// queue (freeing its slot and refilling it) and never touches currentTask.
 	// hivecommons/hive#14668: a failed fix is requeued with backoff (retried,
 	// then dropped back to the stage engine), not settled as done.
-	if s.contributor != nil && msg.TaskID != "" && h.failFixTask(s.contributor, msg) {
-		return
+	// Terminal provenance is applied only once the frame is identified as a
+	// fix task held on this connection (failFixTask's own test), so a frame
+	// for work this connection does not hold cannot overwrite it.
+	if s.contributor != nil && msg.TaskID != "" && h.fixTaskOnConnection(s.contributor, msg.TaskID) {
+		s.applyTerminalModelSource(msg)
+		if h.failFixTask(s.contributor, msg) {
+			return
+		}
 	}
 	// #22316: an eval task's failure is eval data, not a production run; it
 	// never writes the task-run log or books a failure cooldown.
@@ -6111,6 +6471,12 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 			return
 		}
 		hasTask := s.contributor.currentTask != nil && s.contributor.currentTask.TaskID == msg.TaskID
+		// Terminal provenance (#23828): same placement as task_complete,
+		// after the eval routing and the stale-generation Gate, for the
+		// held task only, so the failed run booked below reads it.
+		if hasTask {
+			s.applyTerminalModelSourceLocked(msg)
+		}
 		failedTask := s.contributor.currentTask
 		// #21931: captured before the clear below rewrites the model.
 		failedRunConfig := h.runConfigLocked(s.contributor, msg.TaskID, false)
@@ -6131,6 +6497,8 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 				if s.contributor.profile != nil {
 					s.contributor.profile.Model = msg.Model
 				}
+			} else if reportsModelUnknown(msg) {
+				s.contributor.forgetModelLocked()
 			}
 			s.contributor.currentTask = nil
 			s.contributor.tokenMintedAt = time.Time{}
@@ -6160,7 +6528,7 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 			// minutes are kept so a queue of relays that are all out of
 			// quota cannot pass one issue around every scan; the quota hold
 			// always lasts five minutes longer than that.
-			quotaExhausted := isProviderQuotaExhaustion(msg.Reason)
+			quotaExhausted := isProviderQuotaExhaustion(msg.Reason) || isContributorEnvironmentFailure(msg.Reason)
 			if quotaExhausted {
 				h.holdContributorForQuota(s.contributor, failedTask, msg.Reason)
 				if failedTask != nil {
@@ -6268,6 +6636,8 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 				Backend:       s.contributor.cliBackend,
 				Provider:      provider,
 				Model:         s.contributor.model,
+				ModelSource:   s.contributor.modelSource,
+				ResolvedModel: s.contributor.resolvedModel,
 				Effort:        s.contributor.reasoningEffort,
 				AdvisorModel:  s.contributor.advisorModel,
 				AdvisorEffort: s.contributor.advisorEffort,
@@ -6283,13 +6653,17 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 				// captures it BEFORE stopping the agent precisely so this
 				// report carries the evidence (see failCurrentTask); until now
 				// the hub read it and kept nothing.
-				PaneTail:     boundPaneTail(msg.TmuxOutput),
-				ModelVersion: strings.TrimSpace(msg.ModelVersion),
-				TokenUsage:   runTokenUsageOf(msg.TokenUsage, failedUsage),
+				PaneTail:       boundPaneTail(msg.TmuxOutput),
+				ModelVersion:   strings.TrimSpace(msg.ModelVersion),
+				HarnessName:    s.contributor.cliBackend,
+				HarnessVersion: contributorHarnessVersion(s.contributor),
+				HiveVersion:    taskRunHiveVersion(),
+				TokenUsage:     runTokenUsageOf(msg.TokenUsage, failedUsage),
 			}
 			if failedTask != nil {
 				runRec.Repo = failedTask.Repo
 				runRec.Number = failedTask.Number
+				runRec.IssueQuality = failedTask.IssueQuality
 			}
 			if d, ok := runDurationSeconds(runStart, time.Now()); ok {
 				runRec.DurationS = d
@@ -6549,6 +6923,12 @@ func (h *ContributeWSHub) checkModelAllowed(model string) (bool, []string) {
 	if config.MatchesAny(model, cfg.ContributeAllowModels) {
 		return true, nil
 	}
+	// Relays may report a provider-prefixed name (anthropic/claude-opus-5-5,
+	// opencode-go/deepseek-v4.1-flash); match the bare model name too so a
+	// pattern like claude-opus* admits it (#24108).
+	if i := strings.LastIndexByte(model, '/'); i >= 0 && config.MatchesAny(model[i+1:], cfg.ContributeAllowModels) {
+		return true, nil
+	}
 	if cfg.ContributeRejectUnknownModels {
 		return false, cfg.ContributeAllowModels
 	}
@@ -6734,6 +7114,7 @@ func (h *ContributeWSHub) Close() {
 	if h.standbyReconcileDone != nil {
 		<-h.standbyReconcileDone
 	}
+	h.flushRelayRejected()
 	if h.server != nil {
 		if stopper, ok := h.server.StageExecutor().(interface{ Stop() }); ok {
 			stopper.Stop()
@@ -6776,14 +7157,26 @@ func sanitizeSessionLabel(s string) string {
 	return b.String()
 }
 
-func identityOf(c *ContributorConnection) string {
+// accountOf returns the bare per-account identity (the ContributorID, or the
+// GitHub username when no ID is recorded) WITHOUT the session suffix. The
+// tier-limit accounting in selection — concurrent holds and the hourly/daily
+// assignment windows — keys on the account, so distinct HIVE_SESSION relays
+// under one account share one allowance instead of multiplying it per relay
+// (#23486). Leases, cooldowns, failure streaks and ownership stay keyed on
+// the session-scoped identityOf, so concurrent relays still hold independent
+// task slots.
+func accountOf(c *ContributorConnection) string {
 	if c == nil || c.profile == nil {
 		return ""
 	}
-	base := c.profile.ContributorID
-	if base == "" {
-		base = c.profile.GitHubUsername
+	if c.profile.ContributorID != "" {
+		return c.profile.ContributorID
 	}
+	return c.profile.GitHubUsername
+}
+
+func identityOf(c *ContributorConnection) string {
+	base := accountOf(c)
 	// Session-scoped identity (multi-session-per-account): a distinct session
 	// label lets concurrent relays under one account hold independent task
 	// leases/cooldowns/ownership. Empty session preserves the historical bare
@@ -6947,6 +7340,11 @@ const wsDrainBudget = 2 * time.Second
 // already-serving hub, instead of discovering the corpse by read error or
 // missed pong seconds later.
 //
+// The drain also marks the hub draining (hivecommons/hive#24088): the Service
+// can route a fast reconnect back to this terminating pod, and without the
+// flag it was upgraded and authenticated here, then dropped a second time
+// when the process exited. HandleWS and registration refuse once it is set.
+//
 // Locking follows cleanupLoop exactly: snapshot the sockets under h.mu, then
 // close OUTSIDE it. Closing under the lock would hold the hub-wide mutex for up
 // to wsCloseFrameDeadline per wedged peer, serially. Connections are NOT
@@ -6960,6 +7358,10 @@ func (h *ContributeWSHub) DrainForShutdown() int {
 	if h == nil {
 		return 0
 	}
+	// Set BEFORE the snapshot below takes h.mu: registration checks the flag
+	// under h.mu, so a relay registering concurrently either lands in the
+	// snapshot and is drained, or sees the flag and is refused.
+	h.draining.Store(true)
 
 	var conns []*websocket.Conn
 	h.mu.RLock()

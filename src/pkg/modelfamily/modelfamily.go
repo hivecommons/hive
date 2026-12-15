@@ -279,10 +279,11 @@ func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 // claude, "flash" → gemini; see cliAliasFamilies), so independence checks
 // and review-model exclusion see an aliased author as its real family.
 // Canonical is unchanged: per-model statistics keep the alias as its own id.
-// Unknown stays Unknown.
+// Unknown stays Unknown. An agy Orchestrator id is Unknown too (see
+// isOrchestrator): its planner and executor are not in the id.
 func Family(model string) string {
 	m := Canonical(model)
-	if m == Unknown {
+	if m == Unknown || isOrchestrator(m) {
 		return Unknown
 	}
 	if f, ok := cliAliasFamily(model); ok {
@@ -292,6 +293,23 @@ func Family(model string) string {
 		return m[:i]
 	}
 	return m
+}
+
+// isOrchestrator reports whether a canonical id is an agy Orchestrator id
+// ("gemini-pro-orchestrator", "gemini-pro-orchestrator-neon", ...). One
+// Orchestrator run uses a planner and an executor chosen in agy's saved
+// settings, which can be Claude models, so the "gemini" prefix does not name
+// the run's family. Until the pair is recorded the family is Unknown, which
+// keeps review-independence checks from treating the run as gemini-only.
+// IsOrchestrator reports whether model names an agy Orchestrator id, in any
+// spelling Canonical accepts. The attribution resolver uses it to decide when
+// to record the run's planner and executor (hivecommons/hive#23583).
+func IsOrchestrator(model string) bool {
+	return isOrchestrator(Canonical(model))
+}
+
+func isOrchestrator(canonical string) bool {
+	return strings.HasPrefix(canonical, "gemini-") && strings.Contains(canonical, "-orchestrator")
 }
 
 // Bucket folds a model's family into the fixed set the accuracy card shows:
@@ -318,4 +336,58 @@ func SameFamily(a, b string) (same, known bool) {
 		return false, false
 	}
 	return fa == fb, true
+}
+
+// RunFamilies is the set of vendor families one run used: a single model
+// contributes its own family, and an agy Orchestrator run contributes the
+// families of its recorded planner and executor (hivecommons/hive#23577).
+// It returns nil when the run's family cannot be known: an unknown model,
+// or an Orchestrator run whose planner or executor is unknown (including
+// no recorded pair at all, which is how a pre-recording trailer reads).
+// A mixed pair (Claude planner, Gemini executor) returns both families.
+func RunFamilies(model, planner, executor string) []string {
+	if !IsOrchestrator(model) {
+		if f := Family(model); f != Unknown {
+			return []string{f}
+		}
+		return nil
+	}
+	pf, ef := Family(planner), Family(executor)
+	if pf == Unknown || ef == Unknown {
+		return nil
+	}
+	if pf == ef {
+		return []string{pf}
+	}
+	return []string{pf, ef}
+}
+
+// RunFamily is the one family a run belongs to when plural families would
+// be guessing: the sole entry of RunFamilies, or Unknown when the run used
+// several families or its families are not known.
+func RunFamily(model, planner, executor string) string {
+	if fams := RunFamilies(model, planner, executor); len(fams) == 1 {
+		return fams[0]
+	}
+	return Unknown
+}
+
+// SameFamilyRun reports whether the run (model plus, for an Orchestrator
+// id, its recorded planner and executor) and other share a family. The
+// second result is false when either side's family is not known, so an
+// Orchestrator run with an unknown pair is "cannot say", never gemini-only,
+// while a recorded Claude planner makes a Claude reviewer same-family and
+// a pair of two Gemini models makes a Gemini reviewer same-family.
+func SameFamilyRun(model, planner, executor, other string) (same, known bool) {
+	fams := RunFamilies(model, planner, executor)
+	of := Family(other)
+	if len(fams) == 0 || of == Unknown {
+		return false, false
+	}
+	for _, f := range fams {
+		if f == of {
+			return true, true
+		}
+	}
+	return false, true
 }

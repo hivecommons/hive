@@ -232,7 +232,9 @@ type StageLabelPolicy struct {
 	// approve-workflows gate and the hive did not approve —
 	// hgithub.PullRequest.HeldWorkflowRunIDs. Such a PR is parked for a
 	// maintainer at 085 with reason `workflow-approval-required:held-runs:<ids>`.
-	// nil = unknown (no park).
+	// A nil result is unknown; a non-nil empty result reports no hold. An
+	// unknown result cannot replace an existing same-head held-runs park
+	// with pending CI. A nil callback disables that check.
 	HeldWorkflowRuns func(repo string, number int, head string) []int64
 	// TransientCITriaged reports whether the hive's own `hive-ci-transient`
 	// triage covers every failing check run on the PR head (repo
@@ -938,6 +940,24 @@ func (c *Engine) revalidateRecordedDecision(ctx context.Context, o stageObservat
 	return req, true
 }
 
+// decisionNoChangeRoute is the 085 route for a hive PR whose fix run for a
+// person's decision pushed no new head (hivecommons/hive#23273): the
+// decision needed no change, so the person approves the head as it is or
+// gives a direction that does change it.
+func decisionNoChangeRoute(head string) stagelabels.Route {
+	return stagelabels.Route{
+		Stage:          stagelabels.NeedsDecision,
+		Reasons:        []string{"your decision needed no change: the hive's fixer ran for it on `" + stagelabels.ShortSHA(head) + "` and pushed no new head; reply `/hive decision approve <reason>` to merge this head"},
+		Head:           head,
+		SelfAuthored:   true,
+		ActionsHeading: "Your options:",
+		Actions: []string{
+			"**Merge this head as it is**: reply `/hive decision approve <reason>`.",
+			"**Give direction**: reply `/hive decision <what to change>` naming the change to make; the hive's fixer runs again with it.",
+		},
+	}
+}
+
 // supersedableDirection reports whether req is a `/hive decision`-sourced
 // direction a later approval of its head may supersede (supersedeDirection):
 // the "Let hive decide" delegate's, or one a person typed or gave from the
@@ -1347,17 +1367,7 @@ func (c *Engine) noteStageDCOGate(owner, repo string, number int, head string, r
 	if !c.stagePolicy().Enabled || number <= 0 {
 		return
 	}
-	gate, squashGate := false, false
-	for _, set := range []map[string]bool{required, observed} {
-		for name := range set {
-			if hgithub.IsDCOContext(name) {
-				gate = true
-			}
-			if isSquashSignoffCheck(name) {
-				squashGate = true
-			}
-		}
-	}
+	gate, squashGate := dcoGateContexts(required, observed)
 	c.stageTrackerOrShared().note(stageKey(owner, repo, number), func(d *stageDetail) {
 		d.DCOGate, d.DCOGateHead, d.SquashSignoffGate = gate, head, squashGate
 	})
@@ -1602,6 +1612,18 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		c.foldBaseRed(ctx, tracker, list, now)
 		verdict, role, obs := resolveStage(list)
 		key := stageKey(obs.Owner, obs.Repo, obs.Number)
+		if policy.HeldWorkflowRuns != nil && obs.HeldWorkflowRuns == nil && obs.HeadSHA != "" &&
+			!verdict.Terminal && (verdict.Stage == stagelabels.ReviewPending || verdict.Stage == stagelabels.Reviewed) &&
+			classifyCIReason(obs.Reason) == ciReasonPending && stagelabels.Current(obs.Labels) == stagelabels.NeedsDecision {
+			// A missing check is not evidence that approval is no longer
+			// needed. Keep both the label and the recorded held-run reason
+			// until the CI index has an answer for this head (#23476).
+			if prev, ok := store.Get(key); ok && prev.Stage == stagelabels.NeedsDecision &&
+				strings.EqualFold(prev.ActivityHead, obs.HeadSHA) && strings.HasPrefix(prev.Reason, prstage.WorkflowRunsHeldPrefix) {
+				result.Skipped++
+				continue
+			}
+		}
 		if verdict.Rank == stageRankNone && c.workflowDerivesPRs(obs.Owner, obs.Repo) {
 			// No lane has a built-in opinion (every one handed the PR
 			// off, or only the workflow lane listed it), but the bound
@@ -2087,7 +2109,22 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 					fixerStage = stagelabels.AdoptedByHive
 				}
 			}
-			if !verdict.Terminal && fixerStage != stagelabels.None && verdict.Stage == fixerStage && fixerKnown && fixer.Exhausted() && hiveFixedPR(obs, pass) && humanDecisionBlocker(obs, prevRec.Reason) {
+			if !verdict.Terminal && fixerStage != stagelabels.None && verdict.Stage == fixerStage && fixerKnown && fixer.DecisionNoChange() && hiveFixedPR(obs, pass) {
+				// A person's `/hive decision <text>` sent the head to
+				// fixing and the fix run for it pushed no new head: the
+				// decision needed no change (it meant "keep it as it is").
+				// The PR goes back to that person at 085 instead of
+				// waiting at 070 for a head that never comes
+				// (hivecommons/hive#23273).
+				verdict.Stage = stagelabels.NeedsDecision
+				verdict.Rank = stageRankOwned
+				obs.Reason = stageReasonDecisionRequested
+				route := decisionNoChangeRoute(obs.HeadSHA)
+				obs.Route = &route
+				// As below: the reconciler re-derives from the pass facts
+				// and would otherwise clamp the PR back to 070.
+				pass.HumanDecisionBlocked = true
+			} else if !verdict.Terminal && fixerStage != stagelabels.None && verdict.Stage == fixerStage && fixerKnown && fixer.Exhausted() && hiveFixedPR(obs, pass) && humanDecisionBlocker(obs, prevRec.Reason) {
 				// The fixer's spent attempts on a PR whose blocker is a
 				// person's decision do not count (hivecommons/hive#21806):
 				// it had nothing to fix, so the PR is neither re-authored
@@ -2442,7 +2479,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			// Presence is read so a forced adoption's note can tell an
 			// online author the maintainer took over; the request itself
 			// does not depend on it.
-			presence, hasPresence := c.contributorPresence(ctx, obs.Author)
+			presence, hasPresence := c.contributorPresence(ctx, obs.Author, obs.Owner+"/"+obs.Repo)
 			n, err := c.adoptContributorPR(ctx, store, key, obs, policy, presence, hasPresence, now)
 			result.Comments += n
 			if err != nil && firstErr == nil {
@@ -2489,7 +2526,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			// author/clanker only: there is a hive on the other end to
 			// interrupt or stand in for. A human-authored PR simply waits
 			// at 071 (docs: "Stage 07x by author kind").
-			presence, hasPresence := c.contributorPresence(ctx, obs.Author)
+			presence, hasPresence := c.contributorPresence(ctx, obs.Author, obs.Owner+"/"+obs.Repo)
 			kind := obs.AuthorKind
 			if kind != authorkind.Clanker && hasPresence && presence.Registered {
 				// Live presence is registry evidence the label pass did

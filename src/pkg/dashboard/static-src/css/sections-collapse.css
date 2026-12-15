@@ -88,6 +88,7 @@
     .agent-collapsed-tile:hover, .agent-collapsed-tile:focus-visible, .repo-collapsed-tile:hover, .repo-collapsed-tile:focus-visible { border-color: var(--border); background: var(--surface-2); outline: none; }
     .agent-collapsed-tile.disabled, .repo-collapsed-tile.paused, .repo-collapsed-tile.idle { opacity: 0.58; }
     .agent-collapsed-tile.stopped, .repo-collapsed-tile.error { border-color: color-mix(in srgb, var(--red) 35%, var(--line-subtle)); }
+    .agent-collapsed-tile.starting { border-color: color-mix(in srgb, var(--status-info) 45%, var(--line-subtle)); }
     .agent-collapsed-tile.needs-login, .agent-collapsed-tile.out-of-quota { border-color: color-mix(in srgb, var(--red) 55%, var(--line-subtle)); }
     .agent-collapsed-tile.active, .repo-collapsed-tile.healthy { border-color: color-mix(in srgb, var(--green) 70%, var(--line-subtle)); }
     .repo-collapsed-tile.blocked { border-color: color-mix(in srgb, var(--yellow) 65%, var(--line-subtle)); }
@@ -105,9 +106,73 @@
     .agent-up-next { justify-self: end; align-self: center; color: var(--accent); font-size: var(--fs-2xs); font-weight: 900; letter-spacing: 0.04em; text-transform: uppercase; }
     .agent-up-next.running-now { color: var(--green); }
     .agent-tile-next { color: var(--muted); grid-column: 1 / -1; }
+    /* Any card that shares a row with another (half/third span) must keep its
+       header inside the card (#24085). The title keeps its natural width; the
+       badges, actions and collapsed summary strip are the parts that shrink.
+       Before this, summary strips kept a fixed min(320–820px, 36–58vw) width
+       and the header's flex children could not shrink, so in a half column the
+       strip started outside the card and painted over the title. Height stays
+       one line in both states, so a refresh cannot change the section height
+       (a height change above the reader moves the page on Safari, which has no
+       native scroll anchoring). */
+    .dash-card-header { min-width: 0; }
+    /* The title keeps a floor so it never shrinks away, but a third-span card
+       cannot hold a long title plus its help mark at full width: let it shrink
+       and ellipsize instead of pushing past the card edge. */
+    .dash-card-header .dash-card-title { flex: 0 1 auto; min-width: 4rem; max-width: 100%; white-space: nowrap; }
+    .dash-card-header .dash-card-title-text { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+    /* A long subtitle is the other header child that overflowed a third-span
+       card (224px of text in a 353px card); clip it to one line instead. */
+    .dash-card-header .dash-card-subtitle { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dash-card-badges, .dash-card-actions { flex: 0 1 auto; min-width: 0; }
+    .dash-card-summary { flex: 1 1 auto; min-width: 0; max-width: 100%; overflow: hidden; justify-content: flex-end; }
+    .dash-card-summary > * { min-width: 0; max-width: 100%; }
+    .dash-card-summary .mini-summary-strip,
+    .dash-card-summary .audit-collapsed-summary {
+      width: auto; max-width: 100%; min-width: 0; flex: 1 1 auto;
+    }
+    .dash-card-summary .agents-collapsed-tiles,
+    .dash-card-summary .repos-collapsed-tiles {
+      width: auto; max-width: 100%; min-width: 0; flex: 1 1 auto;
+      height: auto; padding-block: var(--sp-1); align-items: stretch;
+      overflow-x: auto; overflow-y: hidden; scrollbar-width: thin;
+    }
+    #agents-section {
+      --control-panel-tile-min-w: 9.375rem;
+      --control-panel-tile-w: 11rem;
+      --control-panel-tile-max-w: 12.5rem;
+      --control-panel-tile-h: 2.125rem;
+    }
+    /* An auto-height grid resolves `1fr 1fr` to zero for the second row, so
+       the tile's name, status chip and countdown painted on top of each other
+       in every collapsed summary tile (agent and repo alike). Size the rows to
+       their content, keep a floor on the tile, and let each line ellipsize
+       instead of overlapping. */
+    .agent-collapsed-tile, .repo-collapsed-tile {
+      grid-template-rows: auto auto;
+      align-content: center;
+      row-gap: var(--sp-1);
+      min-height: var(--control-panel-tile-h, 2.125rem);
+    }
+    .agent-collapsed-tile {
+      flex-basis: var(--control-panel-tile-w, 11rem);
+      min-width: var(--control-panel-tile-min-w, 9.375rem);
+      max-width: var(--control-panel-tile-max-w, 12.5rem);
+    }
+    .agent-collapsed-tile .agent-tile-name,
+    .agent-collapsed-tile .agent-tile-next,
+    .agent-collapsed-tile .agent-tile-countdown,
+    .agent-collapsed-tile .agent-tile-state,
+    .repo-collapsed-tile .agent-tile-name,
+    .repo-collapsed-tile .agent-tile-next,
+    .repo-collapsed-tile .repo-collapsed-owner,
+    .repo-collapsed-tile .repo-collapsed-icons {
+      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
     .agent-tile-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 1px color-mix(in srgb, var(--green) 40%, transparent); }
     .agent-collapsed-tile.active .agent-tile-dot { animation: green-pulse 2.4s ease-in-out infinite; }
     .agent-collapsed-tile.stopped .agent-tile-dot, .agent-collapsed-tile.needs-login .agent-tile-dot, .agent-collapsed-tile.out-of-quota .agent-tile-dot, .repo-collapsed-tile.error .agent-tile-dot { background: var(--red); box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 40%, transparent); }
+    .agent-collapsed-tile.starting .agent-tile-dot { background: var(--status-info); box-shadow: 0 0 0 1px color-mix(in srgb, var(--status-info) 40%, transparent); animation: oc-pulse 1.5s ease-in-out infinite; }
     .repo-collapsed-tile.blocked .agent-tile-dot { background: var(--yellow); box-shadow: 0 0 0 1px color-mix(in srgb, var(--yellow) 40%, transparent); }
     .agent-collapsed-tile.disabled .agent-tile-dot, .repo-collapsed-tile.paused .agent-tile-dot, .repo-collapsed-tile.idle .agent-tile-dot { background: var(--muted); box-shadow: none; }
     /* One row of whole tiles, no scrollbar. A tile that does not fit wraps to
@@ -133,6 +198,7 @@
     .agent-navbar-tile.exiting { opacity: 0; transform: translateY(var(--sp-3)); pointer-events: none; }
     .agent-navbar-tile.active { border-color: color-mix(in srgb, var(--green) 70%, var(--line-subtle)); }
     .agent-navbar-tile.stopped, .agent-navbar-tile.needs-login, .agent-navbar-tile.out-of-quota { border-color: color-mix(in srgb, var(--red) 45%, var(--line-subtle)); }
+    .agent-navbar-tile.starting { border-color: color-mix(in srgb, var(--status-info) 45%, var(--line-subtle)); }
     .agent-navbar-tile .agent-tile-dot { grid-column: 2; grid-row: 1; justify-self: end; }
     .agent-navbar-tile .agent-tile-name { grid-column: 1; grid-row: 1; min-width: max-content; overflow: visible; text-overflow: clip; }
     .agent-navbar-tile .agent-tile-next { grid-column: 1; grid-row: 2; color: var(--muted); }
@@ -140,6 +206,7 @@
     .agent-navbar-tile .agent-up-next.running-now { color: var(--green); }
     .agent-navbar-tile.active .agent-tile-dot { animation: green-pulse 2.4s ease-in-out infinite; }
     .agent-navbar-tile.stopped .agent-tile-dot, .agent-navbar-tile.needs-login .agent-tile-dot, .agent-navbar-tile.out-of-quota .agent-tile-dot { background: var(--red); box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 40%, transparent); }
+    .agent-navbar-tile.starting .agent-tile-dot { background: var(--status-info); box-shadow: 0 0 0 1px color-mix(in srgb, var(--status-info) 40%, transparent); animation: oc-pulse 1.5s ease-in-out infinite; }
     /* Border-box like the tiles, so the count is no taller than a tile: a
        pseudo-element does not inherit box-sizing, and the padding and border
        on top of the min-height stretched the row past the cap, cutting the
@@ -217,10 +284,10 @@
     .mini-health-dot.warn { fill: var(--yellow); }
     .mini-health-dot.bad { fill: var(--red); }
     .mini-health-dot.unknown { fill: var(--muted); }
-    .debug-quota-strip { gap: var(--sp-2); width: auto; max-width: min(360px, 40vw); }
-    .debug-quota-chip { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; height: 24px; padding: 0 var(--sp-2); border: 1px solid var(--line-subtle); border-radius: var(--r-pill); background: color-mix(in srgb, var(--surface-2) 70%, transparent); color: var(--muted); font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.02em; text-transform: none; }
-    .debug-quota-label { color: var(--text); max-width: 5.6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .debug-quota-frac { font-variant-numeric: tabular-nums; color: currentColor; }
+    .debug-quota-strip { gap: var(--sp-2); width: auto; max-width: none; height: auto; flex-wrap: wrap; overflow: visible; }
+    .debug-quota-chip { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; height: 24px; flex: 0 0 auto; white-space: nowrap; padding: 0 var(--sp-2); border: 1px solid var(--line-subtle); border-radius: var(--r-pill); background: color-mix(in srgb, var(--surface-2) 70%, transparent); color: var(--muted); font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.02em; text-transform: none; }
+    .debug-quota-label { color: var(--text); white-space: nowrap; }
+    .debug-quota-frac { font-variant-numeric: tabular-nums; color: currentColor; white-space: nowrap; }
     .debug-quota-gauge { width: 54px; height: 10px; flex: 0 0 auto; }
     .debug-quota-gauge-track { fill: var(--surface-1); stroke: var(--line-subtle); stroke-width: 1; }
     .debug-quota-gauge-fill { fill: var(--green); }
@@ -244,10 +311,13 @@
        grid cells (one 280px cell truncated Endpoint and hid Charged/Req/304/429 entirely).
        min-width:0 stops the grid item from growing to the table's min-content width. */
     .gh-api-budget-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); padding: var(--sp-6); grid-column: span 2; min-width: 0; }
-    @media (max-width: 640px) { .gh-api-budget-card { grid-column: span 1; } }
     .gh-api-budget-label { font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); margin-bottom: var(--sp-4); font-weight: 600; }
     .gh-api-budget-row { display: flex; justify-content: space-between; align-items: center; font-size: var(--fs-sm); line-height: 1.45; }
     .gh-api-budget-strong { font-weight: 600; }
+    /* Sentence rows (At this pace, Top burners, Ran low) wrap under a long value. */
+    .gh-api-budget-row--text { align-items: flex-start; gap: var(--sp-4); }
+    .gh-api-budget-row--text > span:first-child { flex: 0 0 auto; white-space: nowrap; }
+    .gh-api-budget-row--text > span:last-child { min-width: 0; text-align: right; overflow-wrap: anywhere; }
     .gh-api-budget-bar { margin-top: var(--sp-3); height: 6px; }
     .gh-api-budget-bar svg { display: block; width: 100%; height: 6px; }
     .gh-api-budget-track { fill: var(--line); }

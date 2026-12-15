@@ -17,10 +17,8 @@ func TestSidebarPairBadgeWiring(t *testing.T) {
 		`<span class="oc-nav-text">Overview</span><span id="overview-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>BP = 0/0</span></a>`,
 		`<span class="oc-nav-text">Governor</span><span id="governor-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0/0</span></a>`,
 		`.oc-nav-count[hidden] { display: none; }`,
-		`function overviewSidebarPill(openIssues, openPRs, equationLabel, staleSince, unlisted)`,
 		`function sidebarPairBadgeText(issues, prs, prefix)`,
 		`function setSidebarPairBadge(el, issues, prs, title, prefix)`,
-		`const pill = overviewSidebarPill(openIssues, openPRs, equationLabel, staleSince, unlisted);`,
 		`setSidebarPairBadge(document.getElementById('overview-sidebar-badge'), pill.issues, pill.prs, pill.title, pill.prefix);`,
 		`if (data && data.actionableNow) setSidebarPairBadge(document.getElementById('governor-sidebar-badge'), issueCount, prCount, 'actionable: ' + issueCount + ' issues / ' + prCount + ' PRs')`,
 		// Contributors uses the roster response for both cards and counts.

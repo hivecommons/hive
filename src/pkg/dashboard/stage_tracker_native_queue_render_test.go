@@ -176,14 +176,9 @@ func TestStageTrackerNativeQueueWiring(t *testing.T) {
 	if strings.Contains(html, "nq-rail") || strings.Contains(html, ".nq-") {
 		t.Error("one-off nq-* classes remain in the page")
 	}
-	start := strings.Index(html, "/* ---- Forge-owned merge queues rail")
-	end := strings.Index(html[start:], ".ham-native-details > summary:hover")
-	if start < 0 || end < 0 {
-		t.Fatal("native queue CSS block not found")
-	}
-	css := html[start : start+end]
+	css := indexSliceBetween(t, html, ".ham-native-rail {", ".ham-native-details > summary:hover")
 	for _, literal := range []string{"#", "rgb(", "rgba(", "hsl("} {
-		if strings.Contains(strings.ReplaceAll(css, "hivecommons/hive#18702", ""), literal) {
+		if strings.Contains(css, literal) {
 			t.Errorf("native queue CSS must use tokens only, found %q in:\n%s", literal, css)
 		}
 	}

@@ -247,11 +247,18 @@ Notes the sketch encodes, for the tasks that implement it:
 | `p` | Pause or resume the selected agent | Agents pane | T15 |
 | `m` | Open the model picker for the selected agent | Agents pane | T17 |
 | `K` | Kick the selected agent now | Agents pane | T21 |
+| `i` | Open the read-only agent detail view: live output (`GET /api/pane/{agent}`) and recent kick outcomes (`GET /api/kick-outcomes?agent=`) for the selected agent; `j` / `k` step to the next agent, `r` refreshes, `esc` or `i` closes | Agents pane | [#23376](https://github.com/hivecommons/hive/issues/23376) |
+| `c` | Open the agent controls: restart, reset restarts, reasoning effort, backend switch and pin/unpin for the selected agent, each behind a y/n question naming the agent and the change | Agents pane | [#23375](https://github.com/hivecommons/hive/issues/23375) |
 | `r` | Focus the Runs pane | global | [#8309](https://github.com/hivecommons/hive/issues/8309) |
 | `A` | Open the ACMM level overlay | global | T19 |
 | `a` | Attach to the selected agent, or approve the selected run checkpoint | Agents / Runs panes | T22, [#8309](https://github.com/hivecommons/hive/issues/8309) |
 | `x` | Reject the selected run checkpoint | Runs pane | [#8309](https://github.com/hivecommons/hive/issues/8309) |
 | `H` | Open the Hives overlay: the contributor profiles this machine can lend a CLI to, with `enter` to switch, `a` add, `d` remove, `r` rename | global | [#8128](https://github.com/hivecommons/hive/issues/8128) |
+| `C` | Open the read-only Contributors roster: list `GET /api/contributors`, `r` refreshes, `esc` closes | global | [#23382](https://github.com/hivecommons/hive/issues/23382) |
+| `S` | Open the Inception sessions overlay: list `GET /api/sessions`, `enter` attaches to the selected session by id through the remote-terminal path | global | [#23380](https://github.com/hivecommons/hive/issues/23380) |
+| `F` | Open the fleet controls overlay: circuit breaker, Drain mode and governor boost | global | [#23374](https://github.com/hivecommons/hive/issues/23374) |
+| `D` | Open the approvals desk: list `GET /api/approvals`, `a` / `x` approve or deny the selection or the cursor's request after a y/n confirmation, through `POST /api/approvals/resolve` or `/bulk` | global | [#23378](https://github.com/hivecommons/hive/issues/23378) |
+| `Q` | Open the read-only review queue: list `GET /api/review/queue` in the server's order with each item's reference, the action it needs and why; `j` / `k` move, `r` refreshes, an empty queue and an unavailable one read differently | global | [#23377](https://github.com/hivecommons/hive/issues/23377) |
 | `?` | Toggle the help overlay | global | T23 |
 | `q` / `ctrl+c` | Quit | global | T1 |
 

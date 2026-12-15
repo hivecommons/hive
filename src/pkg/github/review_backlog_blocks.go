@@ -24,7 +24,10 @@ import (
 //     (reviewBacklogSelfVerify): if its file is gone from the base, or none
 //     of the symbols its title names is in that file any more, the item is
 //     closed as completed with a one-line note; otherwise the block is
-//     lifted with a note that the item is actionable now;
+//     lifted with a note that the item is actionable now. Neither close
+//     happens when a person's recorded `/hive decision` on the PR names the
+//     item: the block is lifted with a note quoting it
+//     (reviewBacklogOwnerKeepsOpen, hivecommons/hive#23655);
 //   - the PR closed without merging: the block is dropped and a note asks for
 //     re-triage against the current base. The item is never closed or
 //     cancelled automatically: a closed PR is often superseded by one that
@@ -304,12 +307,15 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 			switch outcome {
 			case reviewBacklogPRMerged:
 				var closed bool
+				var kept *reviewBacklogOwnerDecision
 				// A finding the PR's own review reported fixed at the
 				// head that merged closes whatever the file-or-symbol
-				// check would say (hivecommons/hive#23071).
-				closed, actErr = c.reviewBacklogCloseReportedFixed(ctx, sink, repo, rec, heads[prKey], logger)
-				if actErr == nil && !closed {
-					closed, actErr = c.reviewBacklogSelfVerify(ctx, sink, repo, rec, bases[prKey], logger)
+				// check would say (hivecommons/hive#23071), unless a
+				// person's recorded decision names the item
+				// (hivecommons/hive#23655).
+				closed, kept, actErr = c.reviewBacklogCloseReportedFixed(ctx, sink, repo, rec, heads[prKey], logger)
+				if actErr == nil && !closed && kept == nil {
+					closed, kept, actErr = c.reviewBacklogSelfVerify(ctx, sink, repo, rec, bases[prKey], logger)
 				}
 				if actErr == nil && closed {
 					rec.BlockState = reviewBacklogBlockClosed
@@ -319,7 +325,16 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 				if actErr != nil {
 					break
 				}
-				note := reviewBacklogLiftNote(repo, rec.BlockedOnPR, c.reviewBacklogAdmission(ctx, sink, repo, ref))
+				admission := c.reviewBacklogAdmission(ctx, sink, repo, ref)
+				note := reviewBacklogLiftNote(repo, rec.BlockedOnPR, admission)
+				if kept != nil {
+					fixedHead := ""
+					if strings.EqualFold(strings.TrimSpace(rec.FixedAtHead), strings.TrimSpace(heads[prKey])) {
+						fixedHead = rec.FixedAtHead
+					}
+					note = reviewBacklogKeptOpenNote(repo, rec.BlockedOnPR, *kept, fixedHead, admission)
+					logger.Info("review backlog block sweep: a recorded decision names the item, kept open", "item", rec.ItemKey, "pr", prKey, "decision", kept.URL)
+				}
 				if canResolve {
 					actErr = resolver.LiftBlock(ctx, repo, ref, note)
 				} else {
@@ -340,7 +355,8 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 							rec.BlockedOnPR = supersededBy
 							rec.FixedAtHead, rec.FixedNote = "", ""
 							var closed bool
-							closed, actErr = c.reviewBacklogSelfVerify(ctx, sink, repo, rec, yBase, logger)
+							var kept *reviewBacklogOwnerDecision
+							closed, kept, actErr = c.reviewBacklogSelfVerify(ctx, sink, repo, rec, yBase, logger)
 							if actErr == nil && closed {
 								rec.BlockState = reviewBacklogBlockClosed
 								res.Closed++
@@ -349,7 +365,11 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 							if actErr != nil {
 								break
 							}
-							note := reviewBacklogLiftNote(repo, supersededBy, c.reviewBacklogAdmission(ctx, sink, repo, ref))
+							admission := c.reviewBacklogAdmission(ctx, sink, repo, ref)
+							note := reviewBacklogLiftNote(repo, supersededBy, admission)
+							if kept != nil {
+								note = reviewBacklogKeptOpenNote(repo, supersededBy, *kept, "", admission)
+							}
 							if canResolve {
 								actErr = resolver.LiftBlock(ctx, repo, ref, note)
 							} else {

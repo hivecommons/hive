@@ -610,6 +610,68 @@ whole and the content ends with `… truncated: N snippets / M bytes omitted
 Unparseable or non-positive overrides fall back to the default rather than
 to no cap.
 
+## Knowledge aging (`knowledge.primer.max_age_days`)
+
+An approved entry whose provenance is older than `knowledge.primer.max_age_days`
+(default 180 days, matching the freshness bucket the
+[confidence scoring](knowledge-confidence.md) already uses) is no longer
+injected into an agent kick as plain fact (#23961). Aging answers the failure
+behind [#23349](https://github.com/hivecommons/hive/issues/23349): stale
+approved entries kept entering kicks as fact forever, because the search layer
+scored freshness but nothing gated injection on it.
+
+**The clock is the provenance the store already records.** Every entry the
+wiki and synthesis layers write carries a `verified_at:` frontmatter
+timestamp (the bead synthesizer records the source PR's date when it knows
+one, else the synthesis time; imports do the same). `verified_at:` joins the
+legacy `synthesized:` / `imported:` / `synced:` dates as the freshness signal,
+so an entry ages from when it was proven, never from when this feature
+shipped. Entries with no recorded freshness are never aged: unknown
+provenance is not staleness.
+
+**Aged entries are marked, not deleted.** The kick still carries them, but
+each one is flagged `(stale, last verified YYYY-MM-DD; re-verify before
+relying on it)` and ranked after every fresh entry, so the `max_facts` and
+`max_bytes` budgets are spent on fresh knowledge first and a stale entry
+reaches the kick only when fresh ones did not fill it. The block's marker
+line names them: `… N stale entries ranked last and marked with their date`.
+Aged entries stay in their stores and stay searchable; the dashboard's
+Knowledge view shows an **Aged** count (the re-verification backlog) next to
+the existing stats.
+
+```yaml
+knowledge:
+  primer:
+    max_age_days: 180      # 0 = default; a very large value disables aging
+```
+
+`HIVE_KNOWLEDGE_PRIMER_MAX_AGE_DAYS` overrides the configured value; an
+unparseable or non-positive value falls back to the configured value or the
+default.
+
+## Retirement registry (`retires:`)
+
+Aging is a rule about time. Some documented-stale entries cannot wait for
+time: the 88 ids behind #23349 live in synthesized and git-source layers the
+owner-only state API cannot rewrite (`knowledge entry not found in a
+writable channel`), and their provenance ages vary. For those, a knowledge
+page can name them directly: any page whose frontmatter carries
+
+```markdown
+retires: [entry-id, another-entry-id]
+```
+
+retires those ids from kick injection, whatever their age or lifecycle state.
+The registry page this repository ships is
+[`src/docs/knowledge/retired-entries.md`](knowledge/retired-entries.md),
+indexed like every other page in the repository knowledge directory, and the
+kick primer withholds its ids on every hive that indexes this directory (the
+default git-source seed does). Retirement is also the documented answer when
+the state API returns 404 for an entry in a read-only layer; see
+[knowledge-lifecycle.md](knowledge-lifecycle.md). Retired entries stay in
+their stores, searchable, and removing an id from the list un-retires it on
+the next index pass.
+
 ## Repository code maps (`knowledge.code_maps`)
 
 A code map is a **generated** knowledge page — never hand-authored — that

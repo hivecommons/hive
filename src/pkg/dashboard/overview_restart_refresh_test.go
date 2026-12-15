@@ -116,6 +116,7 @@ window._lastStatus = {
   repos,
   overviewTotals: { issues: { forge: 16 }, prs: { forge: 20 } },
   staleSince: snapshotAt,
+  overviewKPIIncomplete: true,
   restartRefresh: { restoredAt, snapshotAt, reposScanned: 5, reposTotal: 10 },
 };
 let out = renderOverviewKPIs(repos, issueSlices, prSlices, state);
@@ -124,20 +125,26 @@ assert.match(badge, /^⟳ refreshing after restart \(12m ago\) · 5\/10 repos sc
 assert.doesNotMatch(badge, /stale since/, 'restart window must not read as stale since the previous pod');
 assert.doesNotMatch(badge, /1h ago/, 'the relative time is the restart, not the previous read');
 assert.match(out, /title="Hive restarted 12m ago and its first full scan/);
+assert.equal(pillEl().textContent, 'BP = 16/20');
 assert.match(pillEl().title, /\(refreshing after restart \(12m ago\) · 5\/10 repos scanned · showing snapshot from .+\)$/, pillEl().title);
 
-// The window closes: the server drops restartRefresh with staleSince.
+// The window closes when the server publishes a complete snapshot.
 delete window._lastStatus.restartRefresh;
 delete window._lastStatus.staleSince;
+delete window._lastStatus.overviewKPIIncomplete;
 out = renderOverviewKPIs(repos, issueSlices, prSlices, state);
 assert.doesNotMatch(out, /overview-kpi-stale/);
+assert.equal(pillEl().textContent, 'BP = 16/20');
 assert.doesNotMatch(pillEl().title, /refreshing|stale/);
 
 // An ordinary refusal later keeps the old wording.
 window._lastStatus.staleSince = snapshotAt;
+window._lastStatus.overviewKPIIncomplete = true;
 out = renderOverviewKPIs(repos, issueSlices, prSlices, state);
 assert.match(out, /⚠ stale since .+ \(1h ago\) · serving last-good</);
 assert.doesNotMatch(out, /refreshing after restart/);
+assert.equal(pillEl().textContent, 'BP = 16/20');
+assert.match(pillEl().title, /\(stale since .+ · serving last-good\)$/);
 
 // Scoped to one repo the server-wide restart window does not apply.
 window._lastStatus.restartRefresh = { restoredAt, snapshotAt, reposScanned: 5, reposTotal: 10 };

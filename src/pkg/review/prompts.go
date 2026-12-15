@@ -59,6 +59,14 @@ type PullRequest struct {
 	// author/reviewer model pair is recorded even on a hive with no pool.
 	// Empty when the PR carries no trailer (a person's PR).
 	AuthorModel string
+	// AuthorOrchestratorPlanner and AuthorOrchestratorExecutor are the
+	// trailer's orchestrator_* planner and executor models when
+	// AuthorModel is an agy Orchestrator id (hivecommons/hive#23577): the
+	// id alone names no family, so review_models exclusions compare
+	// candidates against the pair's families. "unknown" or empty means
+	// the pair could not be read and the run's family stays unknown.
+	AuthorOrchestratorPlanner  string
+	AuthorOrchestratorExecutor string
 	// MergeBase is the commit the reviewer should ground its reading in. When
 	// set, the prompt instructs the reviewer to read the repository at this
 	// commit rather than reasoning from the diff alone — see groundingSection
@@ -331,6 +339,10 @@ type PromptOptions struct {
 	// hive has not named any, and the prompt says nothing about bot threads.
 	ReviewBotLogins      []string
 	ReviewBotMinPriority string
+	// BlockAt is review.severity.block_at. Under P3 the reviewer is told low
+	// and info findings block, not to approve them as notes
+	// (nonBlockingFindingsGuidanceFor).
+	BlockAt string
 	// VerifyOwnBlockingNotes asks the reviewer to re-check the hive's own
 	// open blocking notes at this head (buildOwnBlockingNotesInstruction).
 	// Set while review.own_threads.resolve_fixed_blocking is on; false says
@@ -404,6 +416,7 @@ func BuildPerspectivePromptWith(p Perspective, pr PullRequest, opts PromptOption
 	b.WriteString(modelStampInstruction(pr, opts))
 	b.WriteString(findingSchemaInstruction)
 	b.WriteString("Use approve only when this perspective finds no IN-SCOPE blocker. Use changes_requested for agent-fixable in-scope issues. Use requires_human for ambiguous/high-risk in-scope judgment. Use reject for fundamentally unsuitable or harmful PRs. Out-of-scope findings alone must not lower the verdict.\n")
+	b.WriteString(nonBlockingFindingsGuidanceFor(opts.BlockAt))
 	b.WriteString("For Hive-authored PRs, resolve sequencing, naming, config-shape, scope, and land-now-vs-later questions yourself: prefer approve with an advisory note, or changes_requested only for a concrete in-scope fix. Use requires_human only for risk a human must own: security, data loss, irreversible or public-facing behavior, policy/governance, licensing, spend, or when you could not read the diff.\n")
 	b.WriteString(permissionsTighteningGuidance)
 	b.WriteString(hiveSupersedingGuidance)

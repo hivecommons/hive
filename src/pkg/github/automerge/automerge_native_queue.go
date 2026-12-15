@@ -169,6 +169,7 @@ func nativeQueueWithdrawReason(reason string) bool {
 		"label-removed", autoMergeReasonNoHiveQueueApproval, autoMergeReasonUntrustedQueueApproval,
 		"queue-approval-missing-head", "queue-approval-head-changed", "self-merge-ban", autoMergeReasonUntrustedMerger,
 		"changes-requested", autoMergeReasonHumanChangesRequested, contributorLaneReasonChangesRequested,
+		prstage.ContributorLaneReasonNoDCO,
 		nativeQueueReasonPaused, nativeQueueReasonOwnEntryHeadMoved, "repo-auto-merge-disabled", relayLaneReasonDisabled,
 		"draft", "closed", releaseInProgressStatusContext, autoMergeReasonHumanMergePath, autoMergeReasonHumanMergeRequired,
 		// A queued promotion that no longer carries exactly the protected
@@ -177,6 +178,9 @@ func nativeQueueWithdrawReason(reason string) bool {
 		// whenever the target moves, which a queue does all the time.
 		autoMergeReasonPromotionSourceMoved, autoMergeReasonPromotionNoLongerMatches, hgithub.PromotionReasonMergeTreeMismatch,
 		autoMergeReasonPromotionBehindTarget:
+		return true
+	}
+	if _, _, _, linked := prstage.ParseLinkedIssueReason(reason); linked {
 		return true
 	}
 	return strings.HasPrefix(reason, "label:do-not-merge") || strings.HasPrefix(reason, "excluded-label:") ||
@@ -210,8 +214,8 @@ func (c *Engine) nativeQueueEnabled(ctx context.Context, repo string, pr *gh.Pul
 // nativeQueueReasonAlreadyQueued starts the reason of a PR the lane found
 // already in GitHub's merge queue at its current head while GitHub reported
 // its mergeability unknown (nativeQueueEntryWhileUnknown). It is a
-// native-merge-queued reason, so the stage reads 100, but the lane evaluated
-// nothing on that pass: no admission, review or CI gate ran. The store reads
+// native-merge-queued reason, so the stage reads 100, but no admission,
+// review or CI gate ran. The store reads
 // the same constant to book the entry's exit as a hand-back, not a
 // regression (stagelabels.NativeQueueHandBack).
 const nativeQueueReasonAlreadyQueued = stagelabels.LaneReasonNativeQueueAlreadyQueued
@@ -266,6 +270,16 @@ func (c *Engine) nativeQueueEntryWhileUnknown(ctx context.Context, repo string, 
 		// rejection of its entry is still booked as a fall, not a hand-back
 		// (stagelabels.NativeQueueHandBack). The enqueuer is GitHub's
 		// answer, so this holds across a restart too.
+		owner, name, _ := strings.Cut(repo, "/")
+		ctx = hgithub.WithPRCommitList(ctx, owner, name, pr.GetNumber())
+		if reason, _ := c.linkedIssueGate(ctx, owner, name, pr); reason != "" {
+			if _, _, _, linked := prstage.ParseLinkedIssueReason(reason); linked {
+				return reason
+			}
+		}
+		if reason, err := c.contributorDCOGate(ctx, owner, name, pr); err == nil && reason != "" {
+			return reason
+		}
 		return fmt.Sprintf("%s: queued (position %d, %s)", nativeQueueReason, e.Position, e.State)
 	}
 	return fmt.Sprintf("%s (position %d, %s)", nativeQueueReasonAlreadyQueued, e.Position, e.State)

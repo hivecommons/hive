@@ -120,5 +120,6 @@ func nativeLayerWorkPR(pr PullRequest, lower int) RepoWorkPR {
 		ReferencedIssues: pr.ReferencedIssues,
 		CarriedIn:        lower,
 		NativeStack:      &stack,
+		Credits:          append([]string(nil), pr.Credits...),
 	}
 }

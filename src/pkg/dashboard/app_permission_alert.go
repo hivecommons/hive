@@ -241,6 +241,9 @@ func (s *Server) runAppPermissionPreflight(ctx context.Context) {
 		s.reconcileAppPermissionAlerts(nil, apphealth.PermissionGapContext{})
 		return
 	}
+	// The preflight is the documented ten-minute re-read (and the hub's
+	// recheck signal): it reads GitHub, and refreshes what the other probes reuse.
+	auth.ForgetInstallation()
 	info, err := installationPermissionProbe(ctx, auth)
 	if err != nil || info == nil {
 		return

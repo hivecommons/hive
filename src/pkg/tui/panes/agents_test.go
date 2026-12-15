@@ -3,6 +3,7 @@ package panes
 import (
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -289,6 +290,79 @@ func TestSetAgentModelIgnoresUnknownAgentsAndEmptyModels(t *testing.T) {
 		}
 		if view := got.View(60, 10); !strings.Contains(view, "claude-opus") {
 			t.Errorf("SetAgentModel(%q, %q) corrupted the row:\n%s", tc.name, tc.model, view)
+		}
+	}
+}
+
+// TestAgentsDetailFollowsTheSelection: only the selected row's detail is shown,
+// and a row with none leaves the line to the table.
+func TestAgentsDetailFollowsTheSelection(t *testing.T) {
+	loaded, _ := NewAgents().Update(AgentsMsg{
+		Agents: []client.Agent{agent("scanner"), agent("quality"), agent("reviewer")},
+		States: map[string]AgentState{
+			"scanner": {Status: AgentStatusRunning, Label: "working", Detail: "on hivecommons/hive#1"},
+			"quality": {Status: AgentStatusError, Label: "blocked", Detail: "blocked: inference\nauth failed"},
+		},
+	})
+	if view := loaded.View(80, 10); !strings.Contains(view, "on hivecommons/hive#1") || strings.Contains(view, "inference") {
+		t.Fatalf("first row selected, want only its detail:\n%s", view)
+	}
+	moved, _ := loaded.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
+	view := moved.View(80, 10)
+	if !strings.Contains(view, "blocked: inference auth failed") || strings.Contains(view, "hivecommons/hive#1") {
+		t.Fatalf("second row selected, want its detail on one line:\n%s", view)
+	}
+	moved, _ = moved.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
+	if view := moved.View(80, 10); strings.Contains(view, "blocked:") || strings.Contains(view, "hivecommons/hive#1") {
+		t.Fatalf("a row with no detail still shows one:\n%s", view)
+	}
+}
+
+// TestAgentsWithoutLiveStateDoNotClaimOne: before the stream supplies a state,
+// the configured enabled bit is all the pane knows, and the state column says
+// no more than that.
+func TestAgentsWithoutLiveStateDoNotClaimOne(t *testing.T) {
+	disabled := agent("quality")
+	disabled.Enabled = false
+	loaded, _ := NewAgents().Update(AgentsMsg{Agents: []client.Agent{agent("scanner"), disabled}})
+	view := loaded.View(80, 10)
+	for _, want := range []string{"▸ ● scanner    —", "  Ⅱ quality    disabled"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("view missing %q:\n%s", want, view)
+		}
+	}
+}
+
+func TestAgentsSetAgentPausedReplacesTheStaleStateWord(t *testing.T) {
+	loaded, _ := NewAgents().Update(AgentsMsg{
+		Agents: []client.Agent{agent("scanner")},
+		States: map[string]AgentState{"scanner": {Status: AgentStatusRunning, Label: "working", Detail: "on hivecommons/hive#1"}},
+	})
+	paused := loaded.(Agents).SetAgentPaused("scanner", true)
+	if view := paused.View(80, 10); !strings.Contains(view, "paused") || strings.Contains(view, "working") || strings.Contains(view, "hivecommons/hive#1") {
+		t.Fatalf("after a pause the row still describes the agent before it:\n%s", view)
+	}
+	if view := paused.SetAgentPaused("scanner", false).View(80, 10); !strings.Contains(view, "resumed") {
+		t.Fatalf("after a resume the row does not say so:\n%s", view)
+	}
+}
+
+func TestRelativeNext(t *testing.T) {
+	now := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		next time.Time
+		want string
+	}{
+		{time.Time{}, "—"},
+		{now.Add(-time.Minute), "due"},
+		{now, "due"},
+		{now.Add(30 * time.Second), "<1m"},
+		{now.Add(4*time.Minute + 59*time.Second), "4m"},
+		{now.Add(3 * time.Hour), "3h"},
+		{now.Add(50 * time.Hour), "2d"},
+	} {
+		if got := relativeNext(tc.next, now); got != tc.want {
+			t.Errorf("relativeNext(%v) = %q, want %q", tc.next.Sub(now), got, tc.want)
 		}
 	}
 }

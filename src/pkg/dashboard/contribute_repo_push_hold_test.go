@@ -102,7 +102,10 @@ func TestContributorForkPushFailure_Evidence(t *testing.T) {
 		"git push rejected: refusing to allow an OAuth App to create or update workflow .github/workflows/ci.yml without workflow scope",
 		"git push failed: refusing to allow a Personal Access Token to create or update workflow `.github/workflows/build.yml` without `workflow` scope",
 		"could not push to my fork: token lacks workflow scope",
-		"push to fork user/repo\nrejected: token lacks\nworkflow scope"} {
+		"push to fork user/repo\nrejected: token lacks\nworkflow scope",
+		// git's own output, with no sentence of the agent's around it
+		// (hivecommons/hive#23927): GitHub's refusal is evidence on its own.
+		"! [remote rejected] fix/563 -> fix/563 (refusing to allow a Personal Access Token to create or update workflow `.github/workflows/actionlint.yml` without `workflow` scope)"} {
 		if got := classifyContributorForkPushFailure(reason, "myorg/repo"); got != forkPushScopeBacked {
 			t.Errorf("want scope-backed evidence, got %d for %q", got, reason)
 		}
@@ -970,9 +973,11 @@ func TestRepoPushHold_FailureInsideStandingHoldReleasesTheIssue(t *testing.T) {
 }
 
 // TestRepoPushHold_IdleStrikeThenRelease: a no-PR idle that only says the
-// push to the fork was refused is a strike, books nothing, and its issue
-// keeps today's completion cooldown. The second such report within 24 hours
-// books the hold and releases its issue.
+// push to the fork was refused is a strike, books no hold, and its issue gets
+// the ordinary idle booking: for this evidence-less completion that is the
+// short completion cooldown plus the reporter's reclaim cooldown
+// (hivecommons/hive#23906). The second such report within 24 hours books the
+// hold and releases its issue.
 func TestRepoPushHold_IdleStrikeThenRelease(t *testing.T) {
 	hub, s := covK2Hub(t)
 	pushHoldRepos(s, []int{511, 512}, nil)
@@ -983,11 +988,14 @@ func TestRepoPushHold_IdleStrikeThenRelease(t *testing.T) {
 	if _, held := hub.contributorRepoPushHoldActive(contributorFlapIdentity(c), repo, time.Now()); held {
 		t.Fatal("a first report with no scope evidence must not book a hold")
 	}
-	if !hub.isTaskInCooldown(repo, 511) || hub.isTaskInFailureCooldown(repo, 511) {
-		t.Fatal("a strike books nothing, so the issue keeps the completion cooldown and no release cooldown")
+	if !hub.isTaskInCooldown(repo, 511) {
+		t.Fatal("a strike keeps the issue's idle completion cooldown")
 	}
-	if got := recordedCooldown(t, hub, noPRKey(repo, 511)); got != completedNoPRCooldownHours*time.Hour {
-		t.Fatalf("want the usual no-PR completion cooldown after a strike, got %v", got)
+	if got := recordedCooldown(t, hub, noPRKey(repo, 511)); got != failedTaskCooldownMinutes*time.Minute {
+		t.Fatalf("want the short idle completion cooldown after a strike, got %v", got)
+	}
+	if !hub.inReclaimCooldown(identityOf(c), noPRKey(repo, 511)) {
+		t.Fatal("a strike's idle completion must keep the reporter off the issue")
 	}
 	if releasedDecision(hub, "ct-idle-strike") {
 		t.Fatal("a strike must record no release")

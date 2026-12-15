@@ -384,15 +384,132 @@ const unparkApproveAnsweredReply = "`/hive approve` was already accepted for thi
 // recommendation and no options; the park stays.
 const unparkApproveNothingReply = "`/hive approve` accepts the recommendation a park names, and this one names none: neither the issue nor the hive's comments on it recommend an option. The issue stays parked. Reply `/hive decision <your instructions>` to un-park it with your own instructions, or `/hive help` for the commands."
 
+// unparkApproveAsDecisionNote explains why `/hive approve <instructions>`
+// un-parked an issue whose park named no recommendation
+// (hivecommons/hive#23246).
+const unparkApproveAsDecisionNote = "This park named no recommendation, so your `/hive approve` instructions were handled as `/hive decision`."
+
+// hasApproveInstructions reports whether `/hive approve` carried trailing
+// instructions on its command line (beyond bare punctuation), so a park with
+// no recommendation can record them as `/hive decision` instead of refusing
+// and leaving the issue parked (hivecommons/hive#23246).
+func (c unparkCommand) hasApproveInstructions() bool {
+	if c.Kind != unparkCommandApprove {
+		return false
+	}
+	for _, r := range c.Decision {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return true
+		}
+	}
+	return false
+}
+
 // unparkCommandDecisionText is the decision recorded for an accepted command.
 func unparkCommandDecisionText(command unparkCommand) string {
+	return unparkCommandDecisionTextFor(command, unparkMenu{})
+}
+
+// unparkCommandDecisionTextFor is unparkCommandDecisionText with the parked
+// issue's menu, so `/hive decision <letter>` spells out the chosen option's
+// text from unparkOptionTexts ("B: <text>") rather than recording only the
+// bare letter (hivecommons/hive#23238).
+func unparkCommandDecisionTextFor(command unparkCommand, menu unparkMenu) string {
 	if command.Kind == unparkCommandDone {
 		return unparkDoneDecision
 	}
 	if decision := strings.TrimSpace(command.Decision); decision != "" {
+		if command.Kind == unparkCommandDecision {
+			return menu.resolveDecision(decision)
+		}
 		return decision
 	}
 	return "go with the recommendation"
+}
+
+// parseDecisionOptionLetter extracts a chosen option letter (A-F) and any
+// trailing maintainer note from a `/hive decision` string. It accepts a bare
+// letter ("B", "b", "B."), an explicit "option <X>" form, and a letter
+// followed by punctuation and a note ("B — reason", "B: reason", "B, reason").
+// Plain space + prose ("A fix for the bug") is not matched so the article "A"
+// is never mistaken for option A.
+func parseDecisionOptionLetter(decision string) (letter, note string) {
+	s := strings.TrimSpace(decision)
+	if len(s) >= len("option ") && strings.EqualFold(s[:len("option ")], "option ") {
+		s = strings.TrimSpace(s[len("option "):])
+	}
+	if s == "" {
+		return "", ""
+	}
+	ch := strings.ToUpper(s[:1])
+	if ch < "A" || ch > "F" {
+		return "", ""
+	}
+	rest := s[1:]
+	if rest == "" {
+		return ch, ""
+	}
+	if strings.TrimSpace(strings.TrimLeft(rest, ".:)!")) == "" {
+		return ch, ""
+	}
+	trimmedLeft := strings.TrimLeft(rest, " \t")
+	for _, sep := range []string{"\u2014", "\u2013", "-", ":", ",", ";", ")", "."} {
+		if strings.HasPrefix(trimmedLeft, sep) {
+			return ch, strings.TrimSpace(trimmedLeft[len(sep):])
+		}
+	}
+	return "", ""
+}
+
+// resolveDecision expands a lettered `/hive decision` using the option summary
+// found in the issue body or newest options comment (hivecommons/hive#23238).
+// Free-form decisions and letters with no summary are returned unchanged.
+func (m unparkMenu) resolveDecision(decision string) string {
+	decision = strings.TrimSpace(decision)
+	letter, note := parseDecisionOptionLetter(decision)
+	if letter == "" {
+		return decision
+	}
+	text := m.optionText[letter]
+	if text == "" {
+		return decision
+	}
+	if note == "" {
+		return letter + ": " + text
+	}
+	if strings.Contains(strings.ToLower(note), strings.ToLower(text)) {
+		return letter + ": " + note
+	}
+	return letter + ": " + text + " - " + note
+}
+
+// UnparkDecisionInstruction renders the agent instruction for an issue that
+// carries a standing accepted un-park decision (Issue.UnparkDecision,
+// hivecommons/hive#23238). Returns "" when decision is empty.
+func UnparkDecisionInstruction(decision string) string {
+	decision = strings.TrimSpace(decision)
+	if decision == "" {
+		return ""
+	}
+	summary := formatUnparkDecisionSummary(decision)
+	if !strings.HasSuffix(summary, ".") && !strings.HasSuffix(summary, "!") && !strings.HasSuffix(summary, "?") {
+		summary += "."
+	}
+	return "A maintainer decided this issue: " + summary +
+		" Carry out exactly that. If it says to close the issue, close it with `hive-open-issue close` and cite the decision. Do not re-park it or block it for the question it already answered."
+}
+
+// formatUnparkDecisionSummary prefixes a lettered decision ("B" or "B: <text>")
+// with "option " so the prompt reads "option B: <text>". Free-form decisions
+// and `/hive approve` summaries ("go with option A: …") are returned as-is.
+func formatUnparkDecisionSummary(decision string) string {
+	if len(decision) == 1 && decision[0] >= 'A' && decision[0] <= 'F' {
+		return "option " + decision
+	}
+	if len(decision) >= 3 && decision[0] >= 'A' && decision[0] <= 'F' && decision[1] == ':' && decision[2] == ' ' {
+		return "option " + decision
+	}
+	return decision
 }
 
 // unparkMentionsRecommendation reports whether text states a recommendation.

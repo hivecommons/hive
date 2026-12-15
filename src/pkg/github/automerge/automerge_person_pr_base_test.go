@@ -1,6 +1,8 @@
 package automerge
 
 import (
+	"bytes"
+	"log/slog"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +14,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/effects"
+	"github.com/hivecommons/hive/pkg/fleetreport/slogfeed"
 )
 
 // realPersonPRBaseCheck is the production check, captured before init()
@@ -188,5 +191,24 @@ func TestPersonPRBaseCheckWithoutTransportHookFailsClosed(t *testing.T) {
 func TestMergeGateSkipReasonFallsBackToChangeRequests(t *testing.T) {
 	if _, ok := mergeGateSkipReason(errors.New("other")); ok {
 		t.Fatal("an unrelated error mapped onto a skip reason")
+	}
+}
+
+// The refusal is expected policy, so repeating it every sweep must not feed
+// unclassified_error_repeated (#23830).
+func TestPersonPRBaseRefusalIsNotSelfReported(t *testing.T) {
+	realPersonPRBaseGate(t)
+	api := &personBaseAPI{base: "feature", heads: map[string][]map[string]any{"acme:feature": {personHeadPR(3, "bob", "User")}}}
+	c := newAutoMergeSweepClient(api.serve(t).URL)
+	var logs bytes.Buffer
+	observations := 0
+	c.logger = slog.New(slogfeed.NewWithObserver(slog.NewTextHandler(&logs, nil), func(_, _, _, _ string) { observations++ }))
+	for range 5 {
+		if err := c.gatePersonPRBase(context.Background(), "acme", "widget", 7); !errors.Is(err, errPersonPRBase) {
+			t.Fatalf("gate = %v, want a refusal", err)
+		}
+	}
+	if observations != 0 || !strings.Contains(logs.String(), "level=INFO msg=\"person's-PR base gate: merge refused\"") {
+		t.Fatalf("observations = %d, logs = %q", observations, logs.String())
 	}
 }

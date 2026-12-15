@@ -56,41 +56,11 @@ func pushBranchIsolatedGitDir(repoInfo, branch, sha string, ownerUID int) (strin
 	if !pushBranchSHAPattern.MatchString(sha) {
 		return "", nil, nil, fmt.Errorf("resolved commit %q is not an object id", sha)
 	}
-	shallow, _, err := readUntrustedFile(filepath.Join(commonDir, "shallow"), pushBranchShallowMaxBytes)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return "", nil, nil, fmt.Errorf("checkout shallow list: %w", err)
-	}
-
-	dir, err := os.MkdirTemp("", "hive-push-*")
-	if err != nil {
-		return "", nil, nil, err
-	}
-	cleanup := func() { _ = os.RemoveAll(dir) }
-	config := "[core]\n\trepositoryformatversion = 0\n\tbare = true\n"
-	if format == "sha256" {
-		config = "[core]\n\trepositoryformatversion = 1\n\tbare = true\n[extensions]\n\tobjectformat = sha256\n"
-	}
-	files := map[string]string{
-		"config":               config,
+	dir, cleanup, err := pushBranchHiveGitDir("hive-push-*", commonDir, format, map[string]string{
 		"HEAD":                 "ref: refs/heads/" + branch + "\n",
 		"refs/heads/" + branch: sha + "\n",
-	}
-	if len(shallow) > 0 {
-		files["shallow"] = string(shallow)
-	}
-	for name, content := range files {
-		path := filepath.Join(dir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(path), pushBranchIsolatedDirMode); err != nil {
-			cleanup()
-			return "", nil, nil, err
-		}
-		if err := os.WriteFile(path, []byte(content), pushBranchIsolatedFileMode); err != nil {
-			cleanup()
-			return "", nil, nil, err
-		}
-	}
-	if err := os.MkdirAll(filepath.Join(dir, "objects"), pushBranchIsolatedDirMode); err != nil {
-		cleanup()
+	})
+	if err != nil {
 		return "", nil, nil, err
 	}
 	env := []string{
@@ -98,6 +68,60 @@ func pushBranchIsolatedGitDir(repoInfo, branch, sha string, ownerUID int) (strin
 		"GIT_OBJECT_DIRECTORY=" + objects,
 	}
 	return dir, env, cleanup, nil
+}
+
+// pushBranchHiveGitDir writes a fresh hive-owned bare GIT_DIR (a temp dir
+// named by pattern) for a checkout whose common git dir and object format are
+// commonDir and format: the config for that format, the given files (slash
+// paths relative to the dir, at least HEAD), the checkout's shallow list when
+// it has one, and empty objects/ and refs/ directories. git only accepts a
+// GIT_DIR that has a valid HEAD, objects/ and refs/; without them every
+// command dies with "not a git repository" (#23108). The shallow list tells
+// git where the checkout's history ends, so walking it from this dir does not
+// stop at a parent the checkout never had.
+func pushBranchHiveGitDir(pattern, commonDir, format string, files map[string]string) (string, func(), error) {
+	if _, ok := files["HEAD"]; !ok {
+		return "", nil, errors.New("hive-owned git dir has no HEAD")
+	}
+	shallow, _, err := readUntrustedFile(filepath.Join(commonDir, "shallow"), pushBranchShallowMaxBytes)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", nil, fmt.Errorf("checkout shallow list: %w", err)
+	}
+
+	dir, err := os.MkdirTemp("", pattern)
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	config := "[core]\n\trepositoryformatversion = 0\n\tbare = true\n"
+	if format == "sha256" {
+		config = "[core]\n\trepositoryformatversion = 1\n\tbare = true\n[extensions]\n\tobjectformat = sha256\n"
+	}
+	all := map[string]string{"config": config}
+	for name, content := range files {
+		all[name] = content
+	}
+	if len(shallow) > 0 {
+		all["shallow"] = string(shallow)
+	}
+	for name, content := range all {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), pushBranchIsolatedDirMode); err != nil {
+			cleanup()
+			return "", nil, err
+		}
+		if err := os.WriteFile(path, []byte(content), pushBranchIsolatedFileMode); err != nil {
+			cleanup()
+			return "", nil, err
+		}
+	}
+	for _, sub := range []string{"objects", "refs"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), pushBranchIsolatedDirMode); err != nil {
+			cleanup()
+			return "", nil, err
+		}
+	}
+	return dir, cleanup, nil
 }
 
 // pushBranchObjectStore splits pushBranchRepoInfoArgs output and validates the
@@ -133,14 +157,21 @@ func pushBranchObjectStore(repoInfo string, ownerUID int) (commonDir, format, ob
 	return commonDir, format, objects, nil
 }
 
+// pushBranchLeaseHEAD is the lease scratch repo's HEAD. git requires a valid
+// HEAD to accept the dir as GIT_DIR at all; the recovery only ever names its
+// scratch ref and commit ids explicitly, so HEAD stays an unborn branch.
+const pushBranchLeaseHEAD = "ref: refs/heads/hive-push-lease\n"
+
 // pushBranchLeaseGitDir builds the hive-owned scratch GIT_DIR the push relay
 // fetches into when it recovers from a stale --force-with-lease (#21225). The
 // fetch writes its objects into hive-owned storage and reads the checkout's
 // objects through GIT_ALTERNATE_OBJECT_DIRECTORIES, so refreshing the remote
 // branch never writes into the agent-owned object store, and the fetched head
 // and the local commit can still be compared (merge-base, log) in one repo.
+// It is a complete repository to git (pushBranchHiveGitDir); without HEAD and
+// refs/ every refresh died with "not a git repository" (#23108).
 func pushBranchLeaseGitDir(repoInfo string, ownerUID int) (string, []string, func(), error) {
-	_, format, objects, err := pushBranchObjectStore(repoInfo, ownerUID)
+	commonDir, format, objects, err := pushBranchObjectStore(repoInfo, ownerUID)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -150,21 +181,10 @@ func pushBranchLeaseGitDir(repoInfo string, ownerUID int) (string, []string, fun
 	if strings.ContainsRune(objects, os.PathListSeparator) {
 		return "", nil, nil, fmt.Errorf("checkout object store %q contains the path-list separator %q", objects, string(os.PathListSeparator))
 	}
-	dir, err := os.MkdirTemp("", "hive-push-lease-*")
+	dir, cleanup, err := pushBranchHiveGitDir("hive-push-lease-*", commonDir, format, map[string]string{
+		"HEAD": pushBranchLeaseHEAD,
+	})
 	if err != nil {
-		return "", nil, nil, err
-	}
-	cleanup := func() { _ = os.RemoveAll(dir) }
-	config := "[core]\n\trepositoryformatversion = 0\n\tbare = true\n"
-	if format == "sha256" {
-		config = "[core]\n\trepositoryformatversion = 1\n\tbare = true\n[extensions]\n\tobjectformat = sha256\n"
-	}
-	if err := os.WriteFile(filepath.Join(dir, "config"), []byte(config), pushBranchIsolatedFileMode); err != nil {
-		cleanup()
-		return "", nil, nil, err
-	}
-	if err := os.MkdirAll(filepath.Join(dir, "objects"), pushBranchIsolatedDirMode); err != nil {
-		cleanup()
 		return "", nil, nil, err
 	}
 	env := []string{

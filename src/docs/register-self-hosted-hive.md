@@ -95,6 +95,19 @@ and `HIVE_SSO_PUBLIC_KEY` on the spoke. See the
 
 A registered hive is a directory listing and a heartbeat; it does not by itself enable Ask Hive. The hub relay serves hosted hives by default. A hub admin can opt in to registered hives (`HIVE_ASK_RELAY_HIVES=registered`) and the hive then needs `ask.enabled: true` and `ask.mode: hub` ([Ask AI help](ask-ai-help.md#a-self-hosted-hive-on-the-hub-relay)). Whether hive.hivecommons.dev serves registered hives is the hub operator's setting. Until you know it does, configure your own Kapa.ai key with `ask.kapa.api_key_file` ([Ask AI help](ask-ai-help.md#turning-it-on-for-a-self-hosted-hive)).
 
+## Public or private listing
+
+A new registration is listed publicly in Active Hives and the hub registry unless you register it as private. The **Register your own hive** form has no visibility field, so a form registration is always public. To change it later, call the visibility endpoint as the owner while signed in to the hub:
+
+```http
+PUT /api/saas/hives/byo-yourlogin--yourname/visibility
+Content-Type: application/json
+
+{"is_public": false}
+```
+
+Send `{"is_public": true}` to list it publicly again. **My Hives** shows a visibility switch for hosted hives only, so for a self-hosted hive this endpoint is the way to change it. The hub's stored choice overrides the `hub.is_public` value your spoke reports. A hive registered before the hub stored this choice keeps using the spoke's `hub.is_public` until you set it here. The endpoint is listed in the [hub SaaS API reference](api-reference/hub-saas.md).
+
 ## Rotate the key
 
 Open **Self-hosted hives** and click **Rotate key** on the entry. The hub mints a new key and shows it once, the same way as at registration. The previous key keeps working for ten minutes so a running spoke can be updated without a gap; after that only the new key is accepted. Rotate if the key was lost, pasted somewhere it should not have been, or if you suspect it leaked.

@@ -672,6 +672,7 @@
       // Refresh Drain mode state (throttled) so an automatic expiry release is
       // reflected here without its own poller.
       ocRefreshDrainState(false);
+      if (typeof navGroupsRefresh === 'function') navGroupsRefresh();
     }
 
     // ── Drain mode (#22459) ────────────────────────────────────────────────

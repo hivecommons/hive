@@ -3,7 +3,7 @@ module github.com/hivecommons/hive/crux
 go 1.26.12
 
 require (
-	github.com/ai-openshell/sdk-go v0.1.10
+	github.com/ai-openshell/sdk-go v0.1.12
 	github.com/google/cel-go v0.31.0
 	github.com/nats-io/nats-server/v2 v2.15.3
 	github.com/nats-io/nats.go v1.55.0
@@ -17,7 +17,7 @@ require (
 	go.opentelemetry.io/otel/sdk/metric v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
 	golang.org/x/sys v0.50.0
-	google.golang.org/grpc v1.85.0
+	google.golang.org/grpc v1.85.1
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
 )

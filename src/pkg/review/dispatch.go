@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -235,6 +236,9 @@ type DispatchOptions struct {
 	// threads (hivecommons/hive#9360).
 	ReviewBotLogins      []string
 	ReviewBotMinPriority string
+	// BlockAt carries review.severity.block_at into the prompt builder
+	// (PromptOptions.BlockAt).
+	BlockAt string
 	// VerifyOwnBlockingNotes carries review.own_threads.resolve_fixed_blocking
 	// into the prompt builder (PromptOptions.VerifyOwnBlockingNotes), so every
 	// review asked for while it is on re-checks the hive's open blocking
@@ -820,7 +824,24 @@ const (
 	// supersession (PullRequest.SupersededByHive): its fixes go to the
 	// hive's copy, never to the original's branch.
 	FixDispatchExcludedSupersededByHive = "superseded-by-hive-copy"
+	// FixDispatchExcludedDecisionNoChange is a head a person's `/hive
+	// decision <text>` sent to fixing whose fix run was delivered and ended
+	// with no new head: the instruction needed no change (it meant "keep it
+	// as it is"), so the PR goes back to that person instead of being
+	// re-kicked on the same head (hivecommons/hive#23273).
+	FixDispatchExcludedDecisionNoChange = "decision-no-change"
+	// DecisionNoChangeHumanDecisionReason prefixes the hold recorded for
+	// that case; the decision's comment id follows the colon, so a newer
+	// decision on the same head is planned again (DecisionNoChangeHoldReason).
+	DecisionNoChangeHumanDecisionReason = "decision-needed-no-change"
 )
+
+// DecisionNoChangeHoldReason is the hold reason for a decision whose fix
+// run pushed no new head: DecisionNoChangeHumanDecisionReason and the
+// decision's id.
+func DecisionNoChangeHoldReason(requestID int64) string {
+	return DecisionNoChangeHumanDecisionReason + ":" + strconv.FormatInt(requestID, 10)
+}
 
 func LoadDispatchState(path string) (DispatchState, error) {
 	explicit := path != ""
@@ -1030,7 +1051,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 					switch agg.Verdict {
 					case VerdictChangesRequested:
 						if fixPushAllowed(pr, opts) {
-							plan.dispatchFix(pr, agg, opts, now)
+							plan.dispatchFix(pr, agg, artifact, opts, now)
 						} else {
 							plan.withholdFix(pr, agg, opts, now)
 						}
@@ -1186,7 +1207,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 			if len(missing) == 1 {
 				overridePerspective = missing[0]
 			}
-			choice := chooseReviewModel(reviewer, overridePerspective, pr.AuthorModel, opts.PerspectiveModels)
+			choice := chooseReviewModel(reviewer, overridePerspective, pr.AuthorModel, pr.AuthorOrchestratorPlanner, pr.AuthorOrchestratorExecutor, opts.PerspectiveModels)
 			choice, botRouted := applyBotAuthorRoute(choice, pr, opts)
 			if choice.Skip {
 				for _, p := range missing {
@@ -1211,6 +1232,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 				WritingGuideSection:    opts.WritingGuideSection,
 				ReviewBotLogins:        opts.ReviewBotLogins,
 				ReviewBotMinPriority:   opts.ReviewBotMinPriority,
+				BlockAt:                opts.BlockAt,
 				VerifyOwnBlockingNotes: opts.VerifyOwnBlockingNotes,
 				ReviewBackend:          choice.Backend,
 				ReviewModel:            choice.Model,
@@ -1278,7 +1300,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 			}
 			agent := reviewer.Name
 			perspective := missing[i]
-			choice := chooseReviewModel(reviewer, perspective, pr.AuthorModel, opts.PerspectiveModels)
+			choice := chooseReviewModel(reviewer, perspective, pr.AuthorModel, pr.AuthorOrchestratorPlanner, pr.AuthorOrchestratorExecutor, opts.PerspectiveModels)
 			choice, botRouted := applyBotAuthorRoute(choice, pr, opts)
 			if choice.Skip {
 				plan.SkippedReviewModels = append(plan.SkippedReviewModels, SkippedReviewModel{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Perspective: perspective, Agent: agent, AuthorModel: pr.AuthorModel})
@@ -1301,6 +1323,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 				WritingGuideSection:    opts.WritingGuideSection,
 				ReviewBotLogins:        opts.ReviewBotLogins,
 				ReviewBotMinPriority:   opts.ReviewBotMinPriority,
+				BlockAt:                opts.BlockAt,
 				VerifyOwnBlockingNotes: opts.VerifyOwnBlockingNotes,
 				ReviewBackend:          choice.Backend,
 				ReviewModel:            choice.Model,
@@ -1961,6 +1984,13 @@ func answeredHead(pr PullRequest) bool {
 // agent and the swarm re-reviews the head the fix pushes. One kick per head:
 // dispatchFix's pending check.
 func (p *DispatchPlan) answerHead(pr PullRequest, artifact Artifact, opts DispatchOptions, now time.Time) {
+	if decisionNoChangeHeld(p.State.Human, pr) {
+		// The fixer already ran for this decision on this head and pushed
+		// nothing: the head waits for the person, not another kick
+		// (hivecommons/hive#23273).
+		p.recordFixExclusion(pr, FixDispatchExcludedDecisionNoChange, maxHistoricalFixAttemptsForPR(p.State.FixAttempts, pr.Repo, pr.Number))
+		return
+	}
 	p.State.Pending = removePendingForHead(p.State.Pending, pr)
 	p.State.Human = removeHumanForHead(p.State.Human, pr)
 	if f, ok := carriedRequestFixPending(p.State.Fixes, p.State.FixAttempts, pr, opts, now); ok {
@@ -1971,7 +2001,7 @@ func (p *DispatchPlan) answerHead(pr PullRequest, artifact Artifact, opts Dispat
 	}
 	agg, _ := artifact.AggregateForBody(pr.Repo, pr.Number, pr.HeadSHA, pr.BodyDigest)
 	if fixPushAllowed(pr, opts) {
-		p.dispatchFix(pr, agg, opts, now)
+		p.dispatchFix(pr, agg, artifact, opts, now)
 	} else {
 		p.withholdFix(pr, agg, opts, now)
 	}
@@ -2071,12 +2101,25 @@ func (p *DispatchPlan) withholdFix(pr PullRequest, agg Aggregate, opts DispatchO
 	p.recordFixExclusion(pr, excluded, 0)
 }
 
-func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, opts DispatchOptions, now time.Time) {
+func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, artifact Artifact, opts DispatchOptions, now time.Time) {
+	// Read before an expired pending fix comes off the books below: a fix
+	// kicked for a direction spends that direction's grant.
+	lastDispatched := FixDispatchStatusFor(p.State, pr.Repo, pr.Number, pr.HeadSHA).LastDispatched
 	idx := fixIndex(p.State.Fixes, pr.Repo, pr.Number, pr.HeadSHA)
 	pendingAttempts := 0
 	if idx >= 0 {
 		if !adoptedHiveOwnedFix(pr, opts) && !pendingFixExpired(p.State.Fixes[idx], opts, now) {
 			p.recordFixExclusion(pr, FixDispatchExcludedPending, p.State.Fixes[idx].Attempts)
+			return
+		}
+		if f := p.State.Fixes[idx]; pendingFixExpired(f, opts, now) && decisionFixPushedNothing(p.State.FixAttempts, f, pr) {
+			// The fix run for a person's decision was delivered and its
+			// time is up with the head unchanged: the decision needed no
+			// change. Hand the head back to that person rather than
+			// spending the fix budget re-kicking it (hivecommons/hive#23273).
+			p.State.Fixes = append(p.State.Fixes[:idx], p.State.Fixes[idx+1:]...)
+			p.recordFixExclusion(pr, FixDispatchExcludedDecisionNoChange, f.Attempts)
+			p.addHuman(pr, DecisionNoChangeHoldReason(f.RequestID), now)
 			return
 		}
 		pendingAttempts = p.State.Fixes[idx].Attempts
@@ -2089,10 +2132,21 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, opts DispatchO
 	if historical := maxHistoricalFixAttemptsForPR(p.State.FixAttempts, pr.Repo, pr.Number); historical > attempts {
 		attempts = historical
 	}
-	if attempts >= escalation.MaxReEngagements {
-		p.recordFixExclusion(pr, FixDispatchExcludedAttemptsExhausted, attempts)
-		p.addHuman(pr, FixAttemptsExhaustedHumanDecisionReason, now)
-		return
+	granted := pr.HumanChangeRequest != nil && DirectionGrantOpen(*pr.HumanChangeRequest, pr.HeadSHA, lastDispatched)
+	maxAttempts := escalation.MaxReEngagements
+	if attempts >= escalation.MaxReEngagements && !granted {
+		// The attempt that spent the cap introduced what the review of its
+		// head now blocks on: one more attempt, limited to those findings
+		// (hivecommons/hive#23643). A fix already kicked on this head had
+		// its chance at it.
+		regressions, regressionGrant := RegressionGrantFor(p.State, artifact, pr.Repo, pr.Number, pr.HeadSHA)
+		if pendingAttempts > 0 || !regressionGrant {
+			p.recordFixExclusion(pr, FixDispatchExcludedAttemptsExhausted, attempts)
+			p.addHuman(pr, FixAttemptsExhaustedHumanDecisionReason, now)
+			return
+		}
+		agg = regressionFixAggregate(agg, regressions)
+		maxAttempts += RegressionGrantAttempts
 	}
 	// One read of the PR's files at most, shared by both selections below.
 	touchesWorkflows := workflowFilesCheck(pr, opts)
@@ -2126,13 +2180,46 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, opts DispatchO
 		return
 	}
 	attempts++
-	msg := BuildFixPrompt(pr, agg, attempts, escalation.MaxReEngagements)
+	msg := BuildFixPrompt(pr, agg, attempts, maxAttempts)
 	p.FixKicks = append(p.FixKicks, DispatchKick{Agent: agent, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "fix", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, WorkflowsRouted: routed, WorkflowsRoutedFrom: from})
 	fix := PendingFix{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Agent: agent, Attempts: attempts, Dispatched: now}
 	if req := pr.HumanChangeRequest; req != nil && SameHeadSHA(req.HeadSHA, pr.HeadSHA) {
 		fix.RequestSource, fix.RequestID = req.Source, req.SourceID
 	}
 	p.State.Fixes = append(p.State.Fixes, fix)
+}
+
+// decisionFixPushedNothing reports whether f, a pending fix on pr's head,
+// was kicked for the `/hive decision <text>` that still stands on that head
+// and was delivered to its agent (a FixAttempt is recorded): the agent ran
+// for the decision and the head did not move.
+func decisionFixPushedNothing(attempts []FixAttempt, f PendingFix, pr PullRequest) bool {
+	req := pr.HumanChangeRequest
+	if req == nil || req.IsApproval() || req.Source != HumanChangeRequestSourceDecision || req.SourceID == 0 {
+		return false
+	}
+	if f.RequestSource != req.Source || f.RequestID != req.SourceID || !SameHeadSHA(f.HeadSHA, pr.HeadSHA) || !SameHeadSHA(req.HeadSHA, pr.HeadSHA) {
+		return false
+	}
+	return hasFixAttempt(attempts, f)
+}
+
+// decisionNoChangeHeld reports whether pr's head holds for its person
+// because the fix run for the decision standing on it pushed nothing
+// (DecisionNoChangeHoldReason). A newer decision on the same head carries
+// another id and is planned again.
+func decisionNoChangeHeld(holds []HumanReviewHold, pr PullRequest) bool {
+	req := pr.HumanChangeRequest
+	if req == nil || req.Source != HumanChangeRequestSourceDecision || req.SourceID == 0 {
+		return false
+	}
+	want := DecisionNoChangeHoldReason(req.SourceID)
+	for _, h := range holds {
+		if h.Reason == want && samePRHead(h.Repo, h.Number, h.HeadSHA, pr.Repo, pr.Number, pr.HeadSHA) {
+			return true
+		}
+	}
+	return false
 }
 
 // carriedRequestFixPending returns the fix already kicked for pr's

@@ -154,6 +154,8 @@ type overlayEntry struct {
 // hold and what it cannot.
 type decodedOverlay struct {
 	cfg Config
+	// A saved empty debounce is an explicit override, not an absent key.
+	stageLabelDebouncePresent bool
 	// valid lists the known keys that decoded, in file order.
 	valid []overlayEntry
 	carry *overlayCarryState
@@ -245,6 +247,11 @@ func decodeDashboardOverlay(data, primaryData []byte) (*decodedOverlay, error) {
 			if _, derr := decodeEntry(k, v); derr != nil {
 				preserveOverlayBlock(out.carry, k.Value, raw, "it does not parse: "+derr.Error())
 				continue
+			}
+			if k.Value == "governor" {
+				labels := mappingValues(v)["labels"]
+				stage := mappingValues(labels)["stage"]
+				out.stageLabelDebouncePresent = mappingValues(stage)["debounce"] != nil
 			}
 			validMap.Content = append(validMap.Content, k, v)
 			out.valid = append(out.valid, overlayEntry{key: k, expanded: v, raw: raw})

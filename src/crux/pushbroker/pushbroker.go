@@ -37,6 +37,15 @@ var DefaultProtectedPaths = []string{
 	"hive.yaml.dashboard",
 	"OWNERS",
 	".github/OWNERS",
+	// Agent configuration: hooks, MCP servers and instructions an agent would
+	// load from the checkout (GHSA-5vwv-36q6-63ww).
+	"AGENTS.md",
+	"CLAUDE.md",
+	".claude/",
+	".mcp.json",
+	".github/copilot-instructions.md",
+	".codex/",
+	"skills/",
 }
 
 // pushTokenEnvVar carries the minted push token to git out-of-band (audit F5).

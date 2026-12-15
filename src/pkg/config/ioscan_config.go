@@ -95,8 +95,11 @@ func (c IoscanConfig) SourceMemoryDaysOrDefault() int {
 // via CLIBudgetPerEvalOrDefault / CLIDailyQuotaOrDefault. With the HTTP
 // endpoint, EndpointCallsPerEval is the per-pass limit instead; read it via
 // EndpointCallsPerEvalOrDefault. Both per-pass limits count classifier calls
-// (one per untrusted string), not money: text past the limit passes on
-// unclassified with a budget_exhausted skip (hivecommons/hive#20763).
+// (one per untrusted string), not money: text past the limit is skipped
+// with a budget_exhausted audit row (hivecommons/hive#20763), then follows
+// the fail mode: withheld when closed, passed on unclassified when open
+// (hivecommons/hive#23735). A spent CLI daily quota does the same with a
+// daily_quota_exhausted row.
 type IoscanClassifierConfig struct {
 	Enabled          *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	FailMode         string `yaml:"fail_mode,omitempty" json:"fail_mode,omitempty"`
@@ -112,9 +115,14 @@ type IoscanClassifierConfig struct {
 	// ioscan.MaxClassifierTimeoutSeconds); zero uses
 	// ioscan.DefaultClassifierTimeoutSeconds. Read it via TimeoutOrDefault
 	// (hivecommons/hive#20784).
-	TimeoutS       int     `yaml:"timeout_s,omitempty" json:"timeout_s,omitempty"`
-	WarnThreshold  float64 `yaml:"warn_threshold,omitempty" json:"warn_threshold,omitempty"`
-	BlockThreshold float64 `yaml:"block_threshold,omitempty" json:"block_threshold,omitempty"`
+	TimeoutS int `yaml:"timeout_s,omitempty" json:"timeout_s,omitempty"`
+	// ReasoningEffort sets the OpenAI-compatible `reasoning_effort` field on
+	// model endpoint requests (e.g. "none" to disable thinking within the
+	// 180-token verdict cap); empty omits the field so the endpoint's default
+	// applies (hivecommons/hive#23258).
+	ReasoningEffort string  `yaml:"reasoning_effort,omitempty" json:"reasoning_effort,omitempty"`
+	WarnThreshold   float64 `yaml:"warn_threshold,omitempty" json:"warn_threshold,omitempty"`
+	BlockThreshold  float64 `yaml:"block_threshold,omitempty" json:"block_threshold,omitempty"`
 }
 
 // IsEnabled reports whether input/output scanning is active. Absent (nil)
@@ -211,6 +219,12 @@ func (c IoscanClassifierConfig) TimeoutOrDefault() time.Duration {
 	return time.Duration(c.TimeoutSecondsOrDefault()) * time.Second
 }
 
+// NormalizedReasoningEffort returns the trimmed, lower-cased reasoning_effort
+// configured for model endpoint requests, or "" when unset.
+func (c IoscanClassifierConfig) NormalizedReasoningEffort() string {
+	return strings.ToLower(strings.TrimSpace(c.ReasoningEffort))
+}
+
 // CLIDailyQuotaOrDefault returns the per-UTC-day call quota used with a CLI
 // backend.
 func (c IoscanClassifierConfig) CLIDailyQuotaOrDefault() int {
@@ -237,6 +251,10 @@ func (c IoscanClassifierConfig) ValidateCLI() error {
 	// Zero means unset (the default); otherwise 1 to the maximum.
 	if c.TimeoutS < 0 || c.TimeoutS > ioscan.MaxClassifierTimeoutSeconds {
 		return fmt.Errorf("ioscan.classifier.timeout_s: %d is not between 1 and %d (0 uses the default, %d)", c.TimeoutS, ioscan.MaxClassifierTimeoutSeconds, ioscan.DefaultClassifierTimeoutSeconds)
+	}
+	if effort := c.NormalizedReasoningEffort(); effort != "" && ReasoningEffortRank(effort) < 0 {
+		return fmt.Errorf("ioscan.classifier.reasoning_effort: %q is invalid (accepted: %s, or empty for endpoint default)",
+			c.ReasoningEffort, strings.Join(ReasoningEffortLadder, ", "))
 	}
 	return nil
 }

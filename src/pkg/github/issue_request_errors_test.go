@@ -78,6 +78,8 @@ func TestIssueRequestFailureClassification(t *testing.T) {
 		{"repo paused error", &RepoPausedError{Repo: "o/r"}, false, false},
 		{"wrapped writeback repo paused", fmt.Errorf("issue attention o/r#3: %w: %s", writeback.ErrSuppressed, writeback.ReasonRepoPaused), false, false},
 		{"backfill on a repo named repo-paused", fmt.Errorf("issue attention o/repo-paused#3: %w: backfill: #3 was created before hive could write to o/repo-paused", writeback.ErrSuppressed), true, false},
+		{"tracking issue close refusal", fmt.Errorf("closing issue kubestellar/docs#7924: %w", ErrTrackingIssue), true, false},
+		{"closes-on-next-run close refusal", fmt.Errorf("closing issue o/r#12: %w", ErrClosesOnNextRun), true, false},
 	} {
 		if got := issueRequestFailureIsPermanent(tc.err); got != tc.permanent {
 			t.Errorf("%s: issueRequestFailureIsPermanent = %v, want %v", tc.name, got, tc.permanent)

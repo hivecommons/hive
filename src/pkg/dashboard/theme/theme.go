@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
 	"sort"
@@ -40,6 +41,19 @@ const (
 	backgroundCardBeforeSelectors = ".agent-card::before,.repo-card::before,.card-inset::before,.card-tile::before,.row-card::before,.campaigns-card::before,.nous-card::before,.kb-setup-card::before"
 	backgroundCardRaisedSelectors = ".agent-card:hover,.agent-card:focus-within,.repo-card:hover,.repo-card:focus-within,.card-inset:hover,.card-inset:focus-within,.card-tile:hover,.card-tile:focus-within,.row-card:hover,.row-card:focus-within,.campaigns-card:hover,.campaigns-card:focus-within,.nous-card:hover,.nous-card:focus-within,.kb-setup-card:hover,.kb-setup-card:focus-within"
 )
+
+// canvasCSS pins the page canvas (the body background behind the sidebar and
+// the content cards) to the skin's own surface token. It is emitted after the
+// skin's custom CSS, so a literal `body{background:#fff}` in a one-palette
+// skin cannot paint a light canvas in dark mode.
+//
+// The selector is scoped to :not(.light-mode) on purpose. In light mode the
+// dashboard's own body.light-mode rule already carries the light canvas at a
+// higher specificity, and a skin that deliberately styles body.light-mode
+// keeps winning; in dark mode the page canvas is always the dark surface the
+// palette resolves to, including the derived dark palette a light-only skin
+// (dark: false) falls back to (see darkModeTokens).
+const canvasCSS = "body:not(.light-mode){background:var(--surface-0);}\n"
 
 const layoutGuardCSS = `/* hive dashboard theme layout guard: themes may skin tokens, not structural chrome */
 body #oc-topbar.oc-topbar{--topbar-grid-columns:auto minmax(var(--topbar-center-min,0px),1fr) auto!important;position:fixed!important;left:var(--sidebar-w)!important;right:auto!important;display:grid!important;grid-template-columns:var(--topbar-grid-columns)!important;width:100%!important;max-width:calc(100% - var(--sidebar-w))!important;box-sizing:border-box!important;}
@@ -147,7 +161,7 @@ type Overrides struct {
 }
 
 var publicTokenAllowList = map[string]struct{}{
-	"--accent": {}, "--acmm-level-1": {}, "--acmm-level-2": {}, "--acmm-level-3": {}, "--acmm-level-4": {}, "--acmm-level-5": {}, "--acmm-level-6": {}, "--amber": {}, "--badge-count-min-w": {}, "--badge-min-h": {}, "--badge-pad-x": {}, "--badge-pad-y": {}, "--bg": {}, "--bg-soft": {}, "--blue": {}, "--border": {}, "--brand": {}, "--btn-pad-x": {}, "--btn-pad-y": {}, "--btn-sm-pad-x": {}, "--btn-sm-pad-y": {}, "--card-bg": {}, "--cc-amber": {}, "--chart-1": {}, "--chart-2": {}, "--chart-3": {}, "--chart-4": {}, "--chart-5": {}, "--chart-6": {}, "--chart-7": {}, "--chart-8": {}, "--chart-axis": {}, "--chart-fill-opacity": {}, "--chart-grid": {}, "--chart-stroke-w": {}, "--component-border": {}, "--component-border-emphasis": {}, "--component-fill-hover": {}, "--component-status": {}, "--component-tint": {}, "--component-tint-soft": {}, "--component-tint-strong": {}, "--control-compact-min-h": {}, "--control-min-h": {}, "--cyan": {}, "--duration-fast": {}, "--duration-status-pulse": {}, "--ham-move-ease": {}, "--ham-move-enter-ms": {}, "--ham-move-exit-ms": {}, "--ham-move-flash-count": {}, "--ham-move-flash-gap-ms": {}, "--ham-move-flash-ms": {}, "--ham-move-ms": {}, "--ham-move-tint": {}, "--ham-move-tint-soft": {}, "--ham-gutter": {}, "--ham-tool-fade-ms": {}, "--ham-tool-rest-opacity": {}, "--ham-tool-size": {}, "--ham-phone-action-gap": {}, "--ham-phone-action-h": {}, "--ham-phone-action-h-comfortable": {}, "--ham-phone-act-fs": {}, "--ham-phone-age-ink": {}, "--ham-phone-body-fs": {}, "--ham-phone-body-fs-comfortable": {}, "--ham-phone-chip-fs": {}, "--ham-phone-text-floor": {}, "--ham-phone-chip-pad-x": {}, "--ham-phone-chip-pad-y": {}, "--ham-phone-meta-ink": {}, "--ham-phone-pill-scale": {}, "--ham-phone-row-gap": {}, "--ham-phone-row-pad-y": {}, "--ham-phone-row-pad-y-comfortable": {}, "--ham-phone-state-action-gap": {}, "--ham-phone-tap-target": {}, "--ham-phone-soft-bg": {}, "--ham-phone-soft-ink": {}, "--ham-phone-soft-line": {}, "--ham-phone-title-clamp": {}, "--ham-phone-title-fs": {}, "--ham-phone-title-fs-comfortable": {}, "--ham-phone-title-lh": {}, "--ham-phone-warn-bg": {}, "--ham-phone-warn-ink": {}, "--ham-phone-warn-line": {}, "--ham-repo-tint-0": {}, "--ham-repo-tint-1": {}, "--ham-repo-tint-2": {}, "--ham-repo-tint-3": {}, "--ham-repo-tint-4": {}, "--ham-repo-tint-5": {}, "--empty-state-pad-y": {}, "--fg": {}, "--focus-ring-width": {}, "--font-mono": {}, "--font-ui": {}, "--fs-2xl": {}, "--fs-2xs": {}, "--fs-3xl": {}, "--fs-base": {}, "--fs-lg": {}, "--fs-md": {}, "--fs-sm": {}, "--fs-xl": {}, "--fs-xs": {}, "--full-size": {}, "--fw-bold": {}, "--infra-copy-max": {}, "--infra-logo-chip-bg": {}, "--infra-logo-chip-border": {}, "--infra-logo-chip-fg": {}, "--infra-logo-chip-note-fg": {}, "--infra-logo-max-w": {}, "--infra-logo-card-max-w": {}, "--fw-medium": {}, "--fw-semibold": {}, "--green": {}, "--indigo": {}, "--lh-control": {}, "--lh-tight": {}, "--line": {}, "--line-strong": {}, "--line-subtle": {}, "--line-width": {}, "--metric-tile-min": {}, "--modal-scroll-fade": {}, "--modal-scroll-fade-h": {}, "--modal-scrollbar-w": {}, "--modal-sheet-close-glyph": {}, "--modal-sheet-close-size": {}, "--muted": {}, "--nav-chip-border": {}, "--nav-chip-font-size": {}, "--nav-chip-font-weight": {}, "--nav-chip-gap": {}, "--nav-chip-h": {}, "--nav-chip-icon": {}, "--nav-chip-max": {}, "--nav-chip-px": {}, "--nav-chip-radius": {}, "--oc-accent": {}, "--opacity-disabled": {}, "--orange": {}, "--overlay-scrim": {}, "--panel": {}, "--panel-strong": {}, "--preview-column-min": {}, "--purple": {}, "--r": {}, "--r-lg": {}, "--r-pill": {}, "--r-sm": {}, "--radius": {}, "--radius-lg": {}, "--radius-sm": {}, "--red": {}, "--safe-area-bottom": {}, "--safe-area-left": {}, "--safe-area-right": {}, "--safe-area-top": {}, "--shadow-card": {}, "--shadow-modal": {}, "--shadow-raised": {}, "--shadow-status-pulse-active": {}, "--shadow-status-pulse-rest": {}, "--sp-0": {}, "--sp-1": {}, "--sp-2": {}, "--sp-3": {}, "--sp-4": {}, "--sp-5": {}, "--sp-6": {}, "--sp-7": {}, "--sp-8": {}, "--sp-9": {}, "--status-attention": {}, "--status-dot-size": {}, "--status-error": {}, "--status-info": {}, "--status-neutral": {}, "--status-ok": {}, "--status-warn": {}, "--surface": {}, "--surface-0": {}, "--surface-1": {}, "--surface-2": {}, "--surface-3": {}, "--surface-terminal": {}, "--table-cell-pad-x": {}, "--table-cell-pad-y": {}, "--terminal-bg": {}, "--terminal-cyan": {}, "--text": {}, "--text-faint": {}, "--text-muted": {}, "--tracking-eyebrow": {}, "--vendor-anthropic": {}, "--vendor-google": {}, "--vendor-openai": {}, "--yellow": {}, "--z-sticky": {},
+	"--accent": {}, "--acmm-level-1": {}, "--acmm-level-2": {}, "--acmm-level-3": {}, "--acmm-level-4": {}, "--acmm-level-5": {}, "--acmm-level-6": {}, "--amber": {}, "--badge-count-min-w": {}, "--badge-min-h": {}, "--badge-pad-x": {}, "--badge-pad-y": {}, "--bg": {}, "--bg-soft": {}, "--blue": {}, "--border": {}, "--bottom-bar-h": {}, "--brand": {}, "--btn-pad-x": {}, "--btn-pad-y": {}, "--btn-sm-pad-x": {}, "--btn-sm-pad-y": {}, "--card-bg": {}, "--cc-amber": {}, "--chart-1": {}, "--chart-2": {}, "--chart-3": {}, "--chart-4": {}, "--chart-5": {}, "--chart-6": {}, "--chart-7": {}, "--chart-8": {}, "--chart-axis": {}, "--chart-fill-opacity": {}, "--chart-grid": {}, "--chart-stroke-w": {}, "--component-border": {}, "--component-border-emphasis": {}, "--component-fill-hover": {}, "--component-status": {}, "--component-tint": {}, "--component-tint-soft": {}, "--component-tint-strong": {}, "--control-compact-min-h": {}, "--control-min-h": {}, "--cyan": {}, "--duration-fast": {}, "--duration-status-pulse": {}, "--empty-state-pad-y": {}, "--fg": {}, "--focus-ring-width": {}, "--font-mono": {}, "--font-ui": {}, "--fs-2xl": {}, "--fs-2xs": {}, "--fs-3xl": {}, "--fs-base": {}, "--fs-lg": {}, "--fs-md": {}, "--fs-sm": {}, "--fs-xl": {}, "--fs-xs": {}, "--full-size": {}, "--fw-bold": {}, "--fw-medium": {}, "--fw-semibold": {}, "--green": {}, "--ham-gutter": {}, "--ham-move-ease": {}, "--ham-move-enter-ms": {}, "--ham-move-exit-ms": {}, "--ham-move-flash-count": {}, "--ham-move-flash-gap-ms": {}, "--ham-move-flash-ms": {}, "--ham-move-ms": {}, "--ham-move-tint": {}, "--ham-move-tint-soft": {}, "--ham-phone-act-fs": {}, "--ham-phone-action-gap": {}, "--ham-phone-action-h": {}, "--ham-phone-action-h-comfortable": {}, "--ham-phone-age-ink": {}, "--ham-phone-body-fs": {}, "--ham-phone-body-fs-comfortable": {}, "--ham-phone-chip-fs": {}, "--ham-phone-chip-pad-x": {}, "--ham-phone-chip-pad-y": {}, "--ham-phone-meta-ink": {}, "--ham-phone-pill-scale": {}, "--ham-phone-row-gap": {}, "--ham-phone-row-pad-y": {}, "--ham-phone-row-pad-y-comfortable": {}, "--ham-phone-soft-bg": {}, "--ham-phone-soft-ink": {}, "--ham-phone-soft-line": {}, "--ham-phone-state-action-gap": {}, "--ham-phone-tap-target": {}, "--ham-phone-text-floor": {}, "--ham-phone-title-clamp": {}, "--ham-phone-title-fs": {}, "--ham-phone-title-fs-comfortable": {}, "--ham-phone-title-lh": {}, "--ham-phone-warn-bg": {}, "--ham-phone-warn-ink": {}, "--ham-phone-warn-line": {}, "--ham-repo-tint-0": {}, "--ham-repo-tint-1": {}, "--ham-repo-tint-2": {}, "--ham-repo-tint-3": {}, "--ham-repo-tint-4": {}, "--ham-repo-tint-5": {}, "--ham-tool-fade-ms": {}, "--ham-tool-rest-opacity": {}, "--ham-tool-size": {}, "--indigo": {}, "--infra-copy-max": {}, "--infra-logo-card-max-w": {}, "--infra-logo-chip-bg": {}, "--infra-logo-chip-border": {}, "--infra-logo-chip-fg": {}, "--infra-logo-chip-note-fg": {}, "--infra-logo-max-w": {}, "--lh-control": {}, "--lh-tight": {}, "--line": {}, "--line-strong": {}, "--line-subtle": {}, "--line-width": {}, "--metric-tile-min": {}, "--modal-scroll-fade": {}, "--modal-scroll-fade-h": {}, "--modal-scrollbar-w": {}, "--modal-sheet-close-glyph": {}, "--modal-sheet-close-size": {}, "--muted": {}, "--nav-chip-border": {}, "--nav-chip-font-size": {}, "--nav-chip-font-weight": {}, "--nav-chip-gap": {}, "--nav-chip-h": {}, "--nav-chip-icon": {}, "--nav-chip-max": {}, "--nav-chip-px": {}, "--nav-chip-radius": {}, "--oc-accent": {}, "--opacity-disabled": {}, "--orange": {}, "--overlay-scrim": {}, "--panel": {}, "--panel-strong": {}, "--preview-column-min": {}, "--purple": {}, "--r": {}, "--r-lg": {}, "--r-pill": {}, "--r-sm": {}, "--radius": {}, "--radius-lg": {}, "--radius-sm": {}, "--red": {}, "--safe-area-bottom": {}, "--safe-area-left": {}, "--safe-area-right": {}, "--safe-area-top": {}, "--shadow-bar": {}, "--shadow-card": {}, "--shadow-modal": {}, "--shadow-raised": {}, "--shadow-status-pulse-active": {}, "--shadow-status-pulse-rest": {}, "--sp-0": {}, "--sp-1": {}, "--sp-2": {}, "--sp-3": {}, "--sp-4": {}, "--sp-5": {}, "--sp-6": {}, "--sp-7": {}, "--sp-8": {}, "--sp-9": {}, "--status-attention": {}, "--status-dot-size": {}, "--status-error": {}, "--status-info": {}, "--status-neutral": {}, "--status-ok": {}, "--status-warn": {}, "--surface": {}, "--surface-0": {}, "--surface-1": {}, "--surface-2": {}, "--surface-3": {}, "--surface-terminal": {}, "--table-cell-pad-x": {}, "--table-cell-pad-y": {}, "--terminal-bg": {}, "--terminal-cyan": {}, "--text": {}, "--text-faint": {}, "--text-muted": {}, "--tracking-eyebrow": {}, "--tv-focus-ring-w": {}, "--tv-root-font-size": {}, "--tv-safe-inset": {}, "--tv-type-scale": {}, "--vendor-anthropic": {}, "--vendor-google": {}, "--vendor-openai": {}, "--yellow": {}, "--z-sticky": {},
 }
 
 var legacyTokenAllowList = map[string]struct{}{
@@ -474,6 +488,7 @@ func css(th Theme) (string, error) {
 			b.WriteByte('\n')
 		}
 	}
+	b.WriteString(canvasCSS)
 	b.WriteString(layoutGuardCSS)
 	return b.String(), nil
 }
@@ -497,6 +512,17 @@ func lightModeTokens(th Theme) map[string]string {
 	return deriveModeTokens(tokens, true)
 }
 
+// ModeTokens returns th's effective token map for one mode — the same values
+// theme.CSS writes under :root (dark) and body.light-mode — so surfaces that
+// render the look outside the dashboard document (the Übersicht widget's
+// /api/widget/skin, RFC #22969 S-51) resolve identical colours.
+func ModeTokens(th Theme, light bool) map[string]string {
+	if light {
+		return lightModeTokens(th)
+	}
+	return darkModeTokens(th)
+}
+
 func deriveModeTokens(tokens map[string]string, light bool) map[string]string {
 	out := cloneMap(tokens)
 	accent := firstColor(tokens["--accent"], tokens["--brand"], tokens["--status-info"])
@@ -518,6 +544,15 @@ func deriveModeTokens(tokens map[string]string, light bool) map[string]string {
 		out["--shadow-card"] = derivedLightShadowCard
 		out["--shadow-raised"] = derivedLightShadowRaised
 		out["--shadow-modal"] = derivedLightShadowModal
+		// Dark-leaning skins carry bright label colours that wash out on the
+		// light surfaces. Darken those foreground tokens until they read on
+		// every light surface; --accent is left alone (it is the skin's identity).
+		surfaces := []string{out["--surface-0"], out["--surface-1"], out["--surface-2"], out["--surface-3"]}
+		for _, token := range lightLegibleLabelTokens {
+			if value, ok := out[token]; ok {
+				out[token] = legibleOnLight(value, surfaces)
+			}
+		}
 		return out
 	}
 	out["--surface-0"] = mixHex(derivedDarkSurface0Base, accent, derivedDarkSurface0AccentRatio)
@@ -535,6 +570,66 @@ func deriveModeTokens(tokens map[string]string, light bool) map[string]string {
 	out["--shadow-raised"] = derivedDarkShadowRaised
 	out["--shadow-modal"] = derivedDarkShadowModal
 	return out
+}
+
+// lightLegibleLabelTokens are the foreground label colours that a dark-leaning
+// skin's light-mode palette must darken to stay readable on light surfaces.
+var lightLegibleLabelTokens = []string{
+	"--brand", "--status-ok", "--status-warn", "--status-attention",
+	"--status-error", "--status-info", "--acmm-level-2", "--acmm-level-5",
+}
+
+// lightLegibleMinRatio is the WCAG AA contrast floor for label text.
+const lightLegibleMinRatio = 4.5
+
+// legibleOnLight returns color, darkened toward derivedLightText in small
+// steps, until it reaches lightLegibleMinRatio against every surface. Values
+// that are not hex colours are returned unchanged. If no step reaches the
+// floor, derivedLightText is returned; it clears the floor on every derived
+// light surface of every dark skin (TestLightLegibleFallbackMeetsFloor).
+func legibleOnLight(color string, surfaces []string) string {
+	if _, ok := parseHexColor(color); !ok {
+		return color
+	}
+	const steps = 20
+	for step := 0; step <= steps; step++ {
+		candidate := mixHex(color, derivedLightText, float64(step)/steps)
+		if minLegibilityRatio(candidate, surfaces) >= lightLegibleMinRatio {
+			return candidate
+		}
+	}
+	return derivedLightText
+}
+
+// minLegibilityRatio is the lowest WCAG contrast ratio of fg against bgs.
+func minLegibilityRatio(fg string, bgs []string) float64 {
+	lowest := math.Inf(1)
+	for _, bg := range bgs {
+		if _, ok := parseHexColor(bg); !ok {
+			continue
+		}
+		hi, lo := legibilityLuminance(fg), legibilityLuminance(bg)
+		if hi < lo {
+			hi, lo = lo, hi
+		}
+		if ratio := (hi + 0.05) / (lo + 0.05); ratio < lowest {
+			lowest = ratio
+		}
+	}
+	return lowest
+}
+
+// legibilityLuminance is the WCAG relative luminance of a hex colour.
+func legibilityLuminance(value string) float64 {
+	rgb, _ := parseHexColor(value)
+	channel := func(v int) float64 {
+		c := float64(v) / 255
+		if c <= 0.03928 {
+			return c / 12.92
+		}
+		return math.Pow((c+0.055)/1.055, 2.4)
+	}
+	return 0.2126*channel(rgb[0]) + 0.7152*channel(rgb[1]) + 0.0722*channel(rgb[2])
 }
 
 func firstColor(values ...string) string {

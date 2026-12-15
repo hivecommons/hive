@@ -9,6 +9,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/authorkind"
 	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -163,6 +164,123 @@ func (c *Engine) stageDCO(ctx context.Context, store *stagelabels.Store, key str
 		return dcoStats{}, err
 	}
 	return dcoCommitStatsForHive(all, appLogin, obs.Author, selfSquash, policy.HiveAuthor), nil
+}
+
+// dcoGateSeen is what the last CI walk of a PR's head saw: whether a DCO
+// context was required on the base branch or reported on the head.
+type dcoGateSeen struct {
+	head string
+	gate bool
+}
+
+// dcoGateContexts reports whether the required or observed check sets carry
+// a DCO context, and whether they carry the squash sign-off check.
+func dcoGateContexts(required, observed map[string]bool) (gate, squashGate bool) {
+	for _, set := range []map[string]bool{required, observed} {
+		for name := range set {
+			if hgithub.IsDCOContext(name) {
+				gate = true
+			}
+			if isSquashSignoffCheck(name) {
+				squashGate = true
+			}
+		}
+	}
+	return gate, squashGate
+}
+
+func (c *Engine) rememberDCOGate(owner, repo string, number int, head string, required, observed map[string]bool) {
+	if c == nil || number <= 0 || strings.TrimSpace(head) == "" {
+		return
+	}
+	gate, _ := dcoGateContexts(required, observed)
+	c.dcoGateHeadsMu.Lock()
+	defer c.dcoGateHeadsMu.Unlock()
+	if c.dcoGateHeads == nil {
+		c.dcoGateHeads = make(map[string]dcoGateSeen)
+	}
+	c.dcoGateHeads[c.evaluatedHeadKey(owner, repo, number)] = dcoGateSeen{head: head, gate: gate}
+}
+
+// contributorDCORequired reports whether the repo requires DCO for this head,
+// by the same rule the stage pass routes on (dcoRequired): the per-repo
+// governor.labels.stage.dco.required override when set, else a DCO context
+// seen by this head's CI walk. A head with no CI walk on record is treated
+// as required, so missing evidence never lets an unsigned head merge.
+func (c *Engine) contributorDCORequired(owner, repo string, pr *gh.PullRequest) bool {
+	if policy := c.stagePolicy(); policy.DCORequired != nil {
+		if required, ok := policy.DCORequired(owner + "/" + repo); ok {
+			return required
+		}
+	}
+	head := strings.TrimSpace(pr.GetHead().GetSHA())
+	c.dcoGateHeadsMu.Lock()
+	seen, ok := c.dcoGateHeads[c.evaluatedHeadKey(owner, repo, pr.GetNumber())]
+	c.dcoGateHeadsMu.Unlock()
+	if !ok || head == "" || seen.head != head {
+		return true
+	}
+	return seen.gate
+}
+
+// contributorDCOGate requires author-matching sign-off before any Hive merge
+// of a non-Hive PR on a repo that requires DCO (contributorDCORequired). A
+// green label cannot authorize the head and the live no-dco label can
+// refuse it. On a repo without a DCO requirement the no-dco label is
+// informational and the gate passes (hivecommons/hive#24229).
+//
+// Bot authors are exempt for the same reason the squash attribution check
+// skips them: a bot's commits cannot carry a DCO trailer (Renovate and
+// Dependabot sign nothing), and a squash under a [bot] author stays
+// bot-authored, so there is no person whose certification the gate could
+// require. This includes the stage reconciler's own no-dco label, which the
+// gate would otherwise read as a refusal (hivecommons/hive#23951).
+func (c *Engine) contributorDCOGate(ctx context.Context, owner, repo string, pr *gh.PullRequest) (string, error) {
+	author := hgithub.SafeGetLogin(pr.GetUser())
+	if botSquashAuthor(author) || hiveAuthoredPR(stageObservation{Author: author}, c.stagePolicy(), c.transport.AppBotLogin()) {
+		return "", nil
+	}
+	if !c.contributorDCORequired(owner, repo, pr) {
+		return "", nil
+	}
+	for _, label := range pr.Labels {
+		if strings.EqualFold(strings.TrimSpace(label.GetName()), stagelabels.NoDCOLabel) {
+			return prstage.ContributorLaneReasonNoDCO, nil
+		}
+	}
+	const checkReason = "contributor-lane:dco-check"
+	ctx = hgithub.WithRESTCaller(ctx, "hive:automerge_contributor_dco")
+	commits, complete, err := hgithub.ListPRRepositoryCommits(ctx, c.gh, owner, repo, pr.GetNumber())
+	if err != nil {
+		return checkReason, err
+	}
+	if !complete || pr.GetCommits() > len(commits) {
+		return checkReason, fmt.Errorf("incomplete commit list for %s/%s#%d", owner, repo, pr.GetNumber())
+	}
+	head := pr.GetHead().GetSHA()
+	if len(commits) == 0 || head == "" || commits[len(commits)-1].GetSHA() != head {
+		return checkReason, fmt.Errorf("commit list for %s/%s#%d does not match head %s", owner, repo, pr.GetNumber(), head)
+	}
+	for _, commit := range commits {
+		if len(commit.Parents) <= 1 && !commitHasAuthorSignoff(commit) {
+			return prstage.ContributorLaneReasonNoDCO, nil
+		}
+	}
+	return "", nil
+}
+
+func commitHasAuthorSignoff(commit *gh.RepositoryCommit) bool {
+	login := commit.GetAuthor().GetLogin()
+	authorEmail := strings.TrimSpace(commit.GetCommit().GetAuthor().GetEmail())
+	for line := range strings.Lines(commit.GetCommit().GetMessage()) {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if ok && strings.EqualFold(key, "Signed-off-by") {
+			if email := signedOffEmail(value); email != "" && (strings.EqualFold(email, authorEmail) || githubNoreplyMatchesLogin(email, login)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // hiveAuthoredPR reports whether the PR is the hive's own: author/hive by

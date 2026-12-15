@@ -218,21 +218,21 @@ func (s *Server) handleRepoItemAcceptTriage(w http.ResponseWriter, r *http.Reque
 	alreadyAccepted := len(add) == 0
 	if len(add) > 0 {
 		if err := s.deps.GHClient.EnsureIssueLabel(ctx, repoFull, accept, acceptTriageLabelColor, acceptTriageLabelDescription); err != nil {
-			jsonError(w, err.Error(), http.StatusBadGateway)
+			s.finishAcceptTriageFailure(ctx, w, r, out, repoFull, owner, repoName, number, add, remove, err)
 			return
 		}
 	}
 	if stageLabel != "" {
 		if err := s.deps.GHClient.EnsureIssueLabel(ctx, repoFull, stageLabel, stagelabels.StageColor, stagelabels.Actionable.Description()); err != nil {
-			jsonError(w, err.Error(), http.StatusBadGateway)
+			s.finishAcceptTriageFailure(ctx, w, r, out, repoFull, owner, repoName, number, add, remove, err)
 			return
 		}
 	}
 	// Removes before adds so the issue never carries two stage labels
 	// (015 off before 010 on), matching stagelabels.Enforce.
 	for _, label := range remove {
-		if err := s.deps.GHClient.RemoveLabel(ctx, repoFull, number, label); err != nil {
-			jsonError(w, err.Error(), http.StatusBadGateway)
+		if err := s.deps.GHClient.RemoveLabelRetrying(ctx, repoFull, number, label); err != nil {
+			s.finishAcceptTriageFailure(ctx, w, r, out, repoFull, owner, repoName, number, add, remove, err)
 			return
 		}
 	}
@@ -242,12 +242,12 @@ func (s *Server) handleRepoItemAcceptTriage(w http.ResponseWriter, r *http.Reque
 	}
 	if len(add) > 0 {
 		if err := s.deps.GHClient.AddLabels(ctx, repoFull, number, add); err != nil {
-			jsonError(w, err.Error(), http.StatusBadGateway)
+			s.finishAcceptTriageFailure(ctx, w, r, out, repoFull, owner, repoName, number, add, remove, err)
 			return
 		}
 		out.Added = add
 	}
-	s.auditFromRequest(r, acceptTriageAuditAction, auditDetail("repo", repoFull, "number", strconv.Itoa(number), "added", strings.Join(add, ","), "removed", strings.Join(remove, ",")), "")
+	s.auditFromRequest(r, acceptTriageAuditAction, auditDetail("repo", repoFull, "number", strconv.Itoa(number), "added", strings.Join(add, ","), "removed", strings.Join(remove, ","), "outcome", "applied"), "")
 	s.noteDashboardActor(ctx, repoFull, number, dashboardActorKindTriage,
 		dashboardActorEntry("Triage accepted", s.dashboardActorFromRequest(r), dashboardActorLabelChange(add, remove), time.Now()))
 	out.MinStatusSeq, err = s.refreshAcceptedTriage(ctx, repoFull, number)
@@ -268,6 +268,97 @@ func (s *Server) handleRepoItemAcceptTriage(w http.ResponseWriter, r *http.Reque
 	out.Result = &RowActionResult{Action: rowActionTriaged, Target: rowActionTarget(repoFull, rowActionTargetIssue, number), Outcome: outcome + ".",
 		Next: acceptTriageNextText(s.governorNextPassIn(time.Now()))}
 	jsonResponse(w, out)
+}
+
+// finishAcceptTriageFailure reconciles a failed label write from authoritative
+// state instead of handing the operator "effect outcome uncertain". A 5xx can
+// mask an applied write, so the labels are re-read: when they already say
+// triage was accepted the action is reported as applied (reconciled), and
+// otherwise the response names exactly what is still on the issue and whether
+// a retry is safe. The audit entry carries the outcome either way.
+func (s *Server) finishAcceptTriageFailure(ctx context.Context, w http.ResponseWriter, r *http.Request, out repoAcceptTriageResponse, repoFull, owner, repoName string, number int, add, remove []string, cause error) {
+	target := rowActionTarget(repoFull, rowActionTargetIssue, number)
+	issue, _, readErr := s.deps.GHClient.GoGitHub().Issues.Get(ctx, owner, repoName, number)
+	if readErr == nil {
+		labels := make([]string, 0, len(issue.Labels))
+		for _, label := range issue.Labels {
+			labels = append(labels, label.GetName())
+		}
+		if s.acceptTriageLabelsAccepted(labels) {
+			out.Added, out.Removed = add, remove
+			seq, refreshErr := s.refreshAcceptedTriage(ctx, repoFull, number)
+			s.auditFromRequest(r, acceptTriageAuditAction, auditDetail("repo", repoFull, "number", strconv.Itoa(number), "added", strings.Join(add, ","), "removed", strings.Join(remove, ","), "outcome", "applied_after_error"), "")
+			if refreshErr != nil {
+				jsonError(w, "Accept triage reached the accepted state on GitHub, but the work handoff could not be refreshed: "+refreshErr.Error(), http.StatusBadGateway)
+				return
+			}
+			out.OK = true
+			out.MinStatusSeq = seq
+			out.Result = &RowActionResult{Action: rowActionTriaged, Target: target,
+				Outcome: "Triage accepted (reconciled after GitHub returned an error): " + s.acceptTriageObservedText(labels) + ".",
+				Next:    acceptTriageNextText(s.governorNextPassIn(time.Now()))}
+			jsonResponse(w, out)
+			return
+		}
+		observed := s.acceptTriageObservedText(labels)
+		out.OK = false
+		out.Result = &RowActionResult{Action: rowActionNoEffect, Target: target,
+			Outcome: "Accept triage did not change " + repoFull + "#" + strconv.Itoa(number) + ": a re-read shows " + observed + "."}
+		s.auditFromRequest(r, acceptTriageAuditAction, auditDetail("repo", repoFull, "number", strconv.Itoa(number), "outcome", "not_applied", "observed", observed), "")
+		jsonStatusResponse(w, http.StatusBadGateway, map[string]any{
+			"ok":     false,
+			"error":  "Accept triage did not change " + repoFull + "#" + strconv.Itoa(number) + ": " + acceptTriageCauseText(cause) + ". A re-read shows " + observed + ", so no label change was applied. Retrying is safe — the action writes only what is missing.",
+			"result": out.Result,
+		})
+		return
+	}
+	// The re-read failed too: say so plainly and never claim success.
+	out.OK = false
+	out.Result = &RowActionResult{Action: rowActionNoEffect, Target: target,
+		Outcome: "Accept triage failed and the issue could not be re-read, so the change is unconfirmed."}
+	s.auditFromRequest(r, acceptTriageAuditAction, auditDetail("repo", repoFull, "number", strconv.Itoa(number), "outcome", "unconfirmed"), "")
+	jsonStatusResponse(w, http.StatusBadGateway, map[string]any{
+		"ok":     false,
+		"error":  "Accept triage failed: " + acceptTriageCauseText(cause) + ". The issue could not be re-read (" + readErr.Error() + "), so the change is unconfirmed; reload the row before retrying — a retry is safe but may be a no-op.",
+		"result": out.Result,
+	})
+}
+
+// acceptTriageObservedText renders the labels that decide triage acceptance in
+// plain words, for the reconciled failure toast: what is on, what is still
+// awaiting, and therefore whether the write landed.
+func (s *Server) acceptTriageObservedText(labels []string) string {
+	accept, awaiting := s.acceptTriageLabels()
+	var parts []string
+	for _, label := range awaiting {
+		if acceptTriageHasLabel(labels, label) {
+			parts = append(parts, "`"+label+"` is still present")
+		}
+	}
+	if acceptTriageHasLabel(labels, stagelabels.TriageNeeded.Label()) {
+		parts = append(parts, "`"+stagelabels.TriageNeeded.Label()+"` is still present")
+	}
+	if !acceptTriageHasLabel(labels, accept) {
+		parts = append(parts, "`"+accept+"` is not on")
+	}
+	if len(parts) == 0 {
+		return "`" + accept + "` is on and no awaiting label remains"
+	}
+	return strings.Join(parts, " and ")
+}
+
+// acceptTriageCauseText translates the mutation boundary's "effect outcome
+// uncertain, reconciliation required" wrapper into what actually happened, so
+// the toast does not lead with internal ledger phrasing.
+func acceptTriageCauseText(err error) string {
+	if err == nil {
+		return "the label change failed"
+	}
+	msg := strings.TrimSpace(err.Error())
+	if strings.Contains(msg, "effect outcome uncertain") {
+		return "GitHub answered a server error to the label change and did not confirm it"
+	}
+	return msg
 }
 
 // Re-read and classify the persisted labels, rather than only painting them in

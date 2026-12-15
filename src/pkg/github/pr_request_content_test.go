@@ -62,6 +62,20 @@ func TestAddedInternalMetadata(t *testing.T) {
 			wantKind: "agent attribution",
 		},
 		{
+			name:     "footer without dash lead-in added",
+			patch:    "@@ -0,0 +1 @@\n+" + "hive" + ": backend=omp model=m effort=default\n",
+			wantLine: 1,
+			wantKind: "hive run",
+		},
+		{
+			name:  "object literal hive key allowed",
+			patch: "@@ -20,0 +20,2 @@\n+  const mockRouteMaps = {\n+    " + "hive" + ": { ...shared },\n",
+		},
+		{
+			name:  "yaml hive map allowed",
+			patch: "@@ -0,0 +1,3 @@\n+" + "hive" + ":\n+  " + "hive" + ": enabled\n+  replicas: 2\n",
+		},
+		{
 			name:  "ordinary authorship prose allowed",
 			patch: "@@ -1 +1 @@\n+Filed by the release engineering team.\n",
 		},

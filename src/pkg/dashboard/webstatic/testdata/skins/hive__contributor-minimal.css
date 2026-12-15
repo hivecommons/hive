@@ -60,9 +60,9 @@
 }
 body.light-mode{
   --accent: var(--cc-muted);
-  --acmm-level-2: #79c0ff;
-  --acmm-level-5: #bc8cff;
-  --brand: #d29922;
+  --acmm-level-2: #406488;
+  --acmm-level-5: #6f589e;
+  --brand: #7b5f24;
   --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
   --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --line-strong: #b2b5b3;
@@ -71,11 +71,11 @@ body.light-mode{
   --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.08);
   --shadow-modal: 0 20px 60px rgba(15, 23, 42, 0.15);
   --shadow-raised: 0 4px 16px rgba(15, 23, 42, 0.12);
-  --status-attention: #db6d28;
-  --status-error: #f85149;
-  --status-info: #58a6ff;
-  --status-ok: #3fb950;
-  --status-warn: #d29922;
+  --status-attention: #944f28;
+  --status-error: #a73d3d;
+  --status-info: #38669e;
+  --status-ok: #2a713e;
+  --status-warn: #7b5f24;
   --surface-0: #f6f4ef;
   --surface-1: #ecece8;
   --surface-2: #fefcf8;
@@ -128,6 +128,7 @@ body.light-mode{
 .me-card .dz-identity{min-height:0}
 .me-card .me-emblem{display:none}
 .me-card .dz-medallion{background:var(--cc-bg)}
+body:not(.light-mode){background:var(--surface-0);}
 /* hive dashboard theme layout guard: themes may skin tokens, not structural chrome */
 body #oc-topbar.oc-topbar{--topbar-grid-columns:auto minmax(var(--topbar-center-min,0px),1fr) auto!important;position:fixed!important;left:var(--sidebar-w)!important;right:auto!important;display:grid!important;grid-template-columns:var(--topbar-grid-columns)!important;width:100%!important;max-width:calc(100% - var(--sidebar-w))!important;box-sizing:border-box!important;}
 body #oc-topbar.oc-topbar>.oc-topbar-left{justify-self:start!important;justify-content:flex-start!important;text-align:left!important;display:flex!important;max-width:100%!important;min-width:0!important;}

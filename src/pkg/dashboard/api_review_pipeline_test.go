@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
@@ -115,6 +116,68 @@ func TestHandleReviewPipeline_DerivesStagesFiltersAndPages(t *testing.T) {
 	beyond := decodeReviewPipeline(t, doOwnerGet(s, "/api/review/pipeline?offset=10"))
 	if beyond.Total != 3 || beyond.HasMore || len(beyond.Cards) != 0 {
 		t.Fatalf("offset past the end = %+v", beyond)
+	}
+}
+
+// The actionable snapshot uses "common", while the merge sweep records the
+// release under "projectbluefin/common" (hivecommons/hive#23475).
+func TestApprovedReviewReleasesDashboardHold23475(t *testing.T) {
+	dir := t.TempDir()
+	s := reviewPipelineTestServer(t, dir)
+	s.deps.Config.Project.Org = "projectbluefin"
+
+	const full = "projectbluefin/common"
+	since := time.Date(2026, 12, 9, 16, 19, 36, 0, time.UTC)
+	approved := time.Date(2026, 12, 10, 12, 1, 46, 0, time.UTC)
+	pr := ghpkg.PullRequest{
+		Repo: "common", Number: 1857, HeadSHA: "488ce26502d3026939e15920d1d8fe7da26ee998", AppAuthored: true,
+	}
+	s.deps.Scheduler = metricsSchedulerStub{actionable: &ghpkg.ActionableResult{
+		PRs: ghpkg.PRResult{Items: []ghpkg.PullRequest{pr}},
+	}}
+	verdict := review.Aggregate{
+		Repo: full, Number: pr.Number, HeadSHA: pr.HeadSHA,
+		Verdict: review.VerdictRequiresHuman, RequiresHuman: true, RecordedAt: since,
+		Perspectives: map[review.Perspective]review.Verdict{review.PerspectiveSecurity: review.VerdictRequiresHuman},
+	}
+	otherVerdict := verdict
+	otherVerdict.Repo = "other/common"
+	if err := review.WriteArtifact("", review.Artifact{Items: []review.Aggregate{verdict, otherVerdict}}); err != nil {
+		t.Fatal(err)
+	}
+	oldReleasePath := ghpkg.ReviewHoldReleasesPath
+	t.Cleanup(func() { ghpkg.ReviewHoldReleasesPath = oldReleasePath })
+	ghpkg.ReviewHoldReleasesPath = filepath.Join(dir, ghpkg.ReviewHoldReleasesFile)
+
+	env := newOwnershipEnv(s.deps.Config, nil, "", approved, nil)
+	env.loadReviewSwarm()
+	if holds := env.reviewHolds(pr); len(holds) != 1 || holds[0].Kind != pipeline.ReviewHoldRequiresHuman {
+		t.Fatalf("ownership holds before approval = %+v, want requires_human", holds)
+	}
+
+	err := ghpkg.RecordReviewHoldRelease("", full, pr.Number, ghpkg.ReviewHoldRelease{
+		Via: ghpkg.ReviewHoldReleaseViaReview, State: "APPROVED", By: "Danathar", Person: true,
+		At: approved, HoldHeadSHA: pr.HeadSHA, HeldSince: since,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.loadReviewSwarm()
+	for _, repo := range []string{pr.Repo, full} {
+		row := pr
+		row.Repo = repo
+		if holds := env.reviewHolds(row); len(holds) != 0 {
+			t.Errorf("ownership holds for %s after approval = %+v, want none", repo, holds)
+		}
+	}
+	pr.Repo = otherVerdict.Repo
+	if holds := env.reviewHolds(pr); len(holds) != 1 || holds[0].Kind != pipeline.ReviewHoldRequiresHuman {
+		t.Errorf("other organization's ownership holds = %+v, want requires_human", holds)
+	}
+
+	resp := decodeReviewPipeline(t, doOwnerGet(s, "/api/review/pipeline"))
+	if len(resp.Cards) != 1 || resp.Cards[0].Stage != pipeline.StageApproved {
+		t.Fatalf("pipeline cards after approval = %+v, want one approved PR", resp.Cards)
 	}
 }
 

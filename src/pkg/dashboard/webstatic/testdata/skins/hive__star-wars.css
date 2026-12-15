@@ -60,9 +60,9 @@
 }
 body.light-mode{
   --accent: #4cc9f0;
-  --acmm-level-2: #48e5ff;
-  --acmm-level-5: #b99cff;
-  --brand: #ffe066;
+  --acmm-level-2: #276a7d;
+  --acmm-level-5: #655a93;
+  --brand: #645e3d;
   --font-mono: 'SF Mono', 'Cascadia Code', monospace;
   --font-ui: 'Arial Narrow', 'Roboto Condensed', Arial, sans-serif;
   --line-strong: #a2bbcc;
@@ -71,11 +71,11 @@ body.light-mode{
   --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.08);
   --shadow-modal: 0 20px 60px rgba(15, 23, 42, 0.15);
   --shadow-raised: 0 4px 16px rgba(15, 23, 42, 0.12);
-  --status-attention: #ff9f1c;
-  --status-error: #ff4057;
-  --status-info: #4cc9f0;
-  --status-ok: #61ff7e;
-  --status-warn: #ffe066;
+  --status-attention: #885c22;
+  --status-error: #b83449;
+  --status-info: #2c6881;
+  --status-ok: #2d6945;
+  --status-warn: #645e3d;
   --surface-0: #eef7fb;
   --surface-1: #e3eff7;
   --surface-2: #fafdff;
@@ -125,6 +125,7 @@ body.light-mode{
   --cc-purple: var(--acmm-level-5);
 }
 .section-label, .oc-nav-label { color: var(--yellow); letter-spacing: .16em; }
+body:not(.light-mode){background:var(--surface-0);}
 /* hive dashboard theme layout guard: themes may skin tokens, not structural chrome */
 body #oc-topbar.oc-topbar{--topbar-grid-columns:auto minmax(var(--topbar-center-min,0px),1fr) auto!important;position:fixed!important;left:var(--sidebar-w)!important;right:auto!important;display:grid!important;grid-template-columns:var(--topbar-grid-columns)!important;width:100%!important;max-width:calc(100% - var(--sidebar-w))!important;box-sizing:border-box!important;}
 body #oc-topbar.oc-topbar>.oc-topbar-left{justify-self:start!important;justify-content:flex-start!important;text-align:left!important;display:flex!important;max-width:100%!important;min-width:0!important;}

@@ -129,3 +129,44 @@ func TestPaneShowsAgentWorking_ReadinessContract(t *testing.T) {
 			"NOT ready; must be ready because only the visible pane decides busy")
 	}
 }
+
+// TestShowsCopilotBusyFooter is the #23126 guard: Copilot CLI 1.0.118 rotates
+// its spinner glyph and shows "ctrl+c interrupt" mid-turn. The busy fixture is
+// the tail of the ci-maintainer turn-end log archived 22s after its kick.
+func TestShowsCopilotBusyFooter(t *testing.T) {
+	busyCopilot := ` Ran 5 commands, read 1 file
+────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────
+ ◎ Working · 1.8 KiB ctrl+c interrupt`
+
+	idleCopilot := `● Opened the PR.
+────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────
+ /data/agents/ci-maintainer                                  AI Credits: 4.02
+ ctrl+c Exit · ctrl+r Expand recent`
+
+	cases := []struct {
+		name string
+		pane string
+		want bool
+	}{
+		{"1.0.118 busy capture (#23126)", busyCopilot, true},
+		{"other spinner frame", "❯\n ◐ Working · 3.0 KiB", true},
+		{"ctrl+c interrupt hint alone", "❯\n ctrl+c interrupt", true},
+		{"idle copilot prompt", idleCopilot, false},
+		{"transcript bullet is not a spinner", "● Working tree is clean.\n❯", false},
+		{"empty pane", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ShowsCopilotBusyFooter(tc.pane); got != tc.want {
+				t.Errorf("ShowsCopilotBusyFooter = %v, want %v", got, tc.want)
+			}
+			if got := ShowsAgentWorking(tc.pane); got != tc.want {
+				t.Errorf("ShowsAgentWorking = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

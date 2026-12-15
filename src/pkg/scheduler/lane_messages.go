@@ -59,6 +59,9 @@ func (s *Scheduler) buildScannerMessage(issues []github.Issue, actionable *githu
 				tier, issue.ModelRec,
 				strings.Join(issue.Labels, ","),
 				title, tracker))
+			if decisionLine, _ := s.unparkDecisionKickLine(issue); decisionLine != "" {
+				b.WriteString(decisionLine)
+			}
 			b.WriteString(spekPublishedContext(issue))
 			shown++
 		}
@@ -312,6 +315,9 @@ func (s *Scheduler) buildGenericMessage(agentName string, issues []github.Issue,
 			b.WriteString(issuePriorityNote)
 			for _, issue := range agentIssues {
 				b.WriteString(fmt.Sprintf("  %s %s %s\n", issueDisplayRef(issue), issuePriorityMarker(issue), issue.Title))
+				if decisionLine, _ := s.unparkDecisionKickLine(issue); decisionLine != "" {
+					b.WriteString(decisionLine)
+				}
 			}
 		}
 	}
@@ -359,6 +365,9 @@ func (s *Scheduler) buildQualityMessage(issues []github.Issue, actionable *githu
 					issueDisplayRef(issue), issuePriorityMarker(issue),
 					strings.Join(issue.Labels, ","),
 					title))
+				if decisionLine, _ := s.unparkDecisionKickLine(issue); decisionLine != "" {
+					b.WriteString(decisionLine)
+				}
 				shown++
 			}
 		}
@@ -426,6 +435,9 @@ func (s *Scheduler) buildArchitectMessage(issues []github.Issue, actionable *git
 					issueDisplayRef(issue), issuePriorityMarker(issue),
 					strings.Join(issue.Labels, ","),
 					title))
+				if decisionLine, _ := s.unparkDecisionKickLine(issue); decisionLine != "" {
+					b.WriteString(decisionLine)
+				}
 				shown++
 			}
 		}

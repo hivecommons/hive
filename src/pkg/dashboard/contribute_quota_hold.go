@@ -213,6 +213,29 @@ func isProviderQuotaExhaustion(reason string) bool {
 	return false
 }
 
+// contributorEnvironmentFailureRE is a CLI diagnostic that says this
+// contributor's agent CLI cannot run any task: the configured model does not
+// exist or is not accessible, the CLI is not installed, or it is not
+// authenticated. Like the quota wordings it is matched only at the start of
+// the diagnostic (after the headless-exit prefix and the agent loop's own
+// "agent loop failed: model failed: " framing), never inside a sentence an
+// agent wrote about the issue. \x60 is a backtick.
+var contributorEnvironmentFailureRE = regexp.MustCompile(`(?i)^(?:(?:agent loop|model) failed: )*(?:` +
+	`(?:the )?model [\x60'"]?[\w./:@-]+[\x60'"]? (?:does not exist|not found)|` +
+	`\S+: command not found|` +
+	`exec: ["'][^"']+["']: executable file not found|` +
+	`authentication (?:failed|required)|not logged in|invalid api key|API Error: 401\b)`)
+
+// isContributorEnvironmentFailure reports whether a task_failed reason says
+// the sender's agent CLI cannot run at all (unknown model, missing CLI,
+// failed authentication). Such a failure says nothing about the issue and is
+// handled like quota exhaustion: the contributor is held out of work and the
+// issue gets only the release cooldown. Acting on it can only cost the relay
+// that sent the reason.
+func isContributorEnvironmentFailure(reason string) bool {
+	return contributorEnvironmentFailureRE.MatchString(providerQuotaDiagnostic(reason))
+}
+
 // parseProviderQuotaReset reads the reset time a quota refusal states, as of
 // now. It reports false when there is none it can read, so the caller falls
 // back to its own ladder:
@@ -530,6 +553,9 @@ func (h *ContributeWSHub) contributorQuotaHoldSkip(identity string, now time.Tim
 func contributorQuotaHoldNotice(hold contributorQuotaHold) string {
 	until := hold.Until.UTC().Format(time.RFC3339)
 	msg := "Your provider says this account is out of quota, so this hive will offer you no tasks until " + until
+	if isContributorEnvironmentFailure(hold.Reason) {
+		msg = "Your relay's agent CLI cannot run tasks (" + hold.Reason + "), so this hive will offer you no tasks until " + until
+	}
 	if hold.ResetStated {
 		msg += ", the reset time the provider gave."
 	} else {

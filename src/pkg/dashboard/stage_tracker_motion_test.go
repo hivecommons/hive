@@ -95,8 +95,8 @@ func TestStageTrackerMotionWiring(t *testing.T) {
 			t.Errorf("STAGE_TRACKER_MOTION_FNS lacks %q", id)
 		}
 	}
-	start := strings.Index(html, "/* Movement animation: when an item's lit chevron")
-	end := strings.Index(html, "/* Settings modal (gear on the card header)")
+	start := strings.Index(html, ".ham-strip-row { position: relative; --ham-anim-scale: 1;")
+	end := strings.Index(html, ".sts-hint { color: var(--muted); font-size: var(--fs-xs); margin: 0; }")
 	if start < 0 || end < start {
 		t.Fatal("movement animation CSS block not found")
 	}

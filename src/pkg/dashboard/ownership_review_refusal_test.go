@@ -77,7 +77,6 @@ func TestOther085ReasonsStayDecide(t *testing.T) {
 		reason string
 	}{
 		{"fork guard", refusalPR(config.PRNeedsDecisionStageLabel), stageengineprstage.StageReasonForkGuard + "Canary"},
-		{"held workflow runs", refusalPR(config.PRNeedsDecisionStageLabel), stageengineprstage.WorkflowRunsHeldReason([]int64{101, 102})},
 		{"reviewer asked for a person", refusalPR(config.PRNeedsDecisionStageLabel), "reviewer-verdict:requires_human"},
 		{"merge method refused", refusalPR(config.PRNeedsDecisionStageLabel), stageengineprstage.AutoMergeReasonMergeRefusedMethod},
 		{"no reason recorded", refusalPR(config.PRNeedsDecisionStageLabel), ""},

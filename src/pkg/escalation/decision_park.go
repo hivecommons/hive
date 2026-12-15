@@ -83,6 +83,11 @@ func negatedBefore(prefix string) bool {
 // comment: hidden markers and the hive identity footer dropped, blank runs
 // collapsed, capped at agentNoteMaxRunes.
 func noteExcerpt(body string) string {
+	return noteExcerptMax(body, agentNoteMaxRunes)
+}
+
+// noteExcerptMax is noteExcerpt capped at maxRunes.
+func noteExcerptMax(body string, maxRunes int) string {
 	body = noteHTMLCommentRE.ReplaceAllString(strings.ReplaceAll(body, "\r\n", "\n"), "")
 	lines := strings.Split(body, "\n")
 	kept := lines[:0]
@@ -97,8 +102,8 @@ func noteExcerpt(body string) string {
 	// The identity footer opens with a horizontal rule; drop it once the
 	// footer lines under it are gone.
 	text = strings.TrimSpace(strings.TrimSuffix(text, "---"))
-	if runes := []rune(text); len(runes) > agentNoteMaxRunes {
-		text = strings.TrimSpace(string(runes[:agentNoteMaxRunes])) + "…"
+	if runes := []rune(text); len(runes) > maxRunes {
+		text = strings.TrimSpace(string(runes[:maxRunes])) + "…"
 	}
 	return text
 }
@@ -140,6 +145,7 @@ func (s *Store) RecordAgentNote(repo string, number int, agent, body string) {
 	if blocked {
 		e.DecisionBlockedSHA = e.CurRedSHA
 	}
+	s.recordDiagnosedFixLocked(e, agent, body)
 	s.saveLocked()
 }
 

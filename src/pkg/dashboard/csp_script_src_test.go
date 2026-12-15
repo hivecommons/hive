@@ -304,6 +304,7 @@ func TestDynamicHTMLHandlersStampDocumentCSP(t *testing.T) {
 	for file, wantCalls := range map[string]int{
 		"contribute_landing.go": 1, // handleContributeLanding
 		"api_snapshot.go":       1, // handleSnapshotPage
+		"agent_canvas.go":       1, // handleAgentCanvasPage
 	} {
 		src, err := os.ReadFile(file)
 		if err != nil {

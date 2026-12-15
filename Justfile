@@ -12,11 +12,12 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-# :edge is the channel this v6 branch publishes (.github/workflows/docker.yml,
-# "v6 false edge"); :latest is v5's channel and lacks v6 entrypoint features
-# such as the krun VM console (#12278), which left interactive krun sessions
-# unreachable (#13248). Pin another tag with HIVE_CONTRIBUTOR_IMAGE.
-hive_image := env("HIVE_CONTRIBUTOR_IMAGE", "ghcr.io/hivecommons/hive-contributor:edge")
+# :candidate is the channel this v6 branch publishes (.github/workflows/docker.yml,
+# "Channel ownership (#7721)"); v7 owns :edge, which lags v6 between syncs and
+# so misses v6 relay fixes (#23985). :latest is v5's channel and lacks v6
+# entrypoint features such as the krun VM console (#12278, #13248). Pin another
+# tag with HIVE_CONTRIBUTOR_IMAGE.
+hive_image := env("HIVE_CONTRIBUTOR_IMAGE", "ghcr.io/hivecommons/hive-contributor:candidate")
 # The hosted hub moved to hive.hivecommons.dev on 2026-09-04; the old
 # hive.kubestellar.io host answers every path with a 301 to the new one, which
 # a WebSocket handshake does not follow and `curl -sf` (no -L) reports as
@@ -275,11 +276,22 @@ contribute-check-backend backend="claude":
           # confinement mechanism at all" list) — Container is the only mode
           # with any host boundary, and is now possible: src/Dockerfile.contributor
           # installs the agy binary (#5048; it did not before). agy signs in
-          # through an interactive Google OAuth flow with no API-key mode, so
-          # sign in once — either on the host first (this recipe stages a
-          # signed-in ~/.gemini into the container) or interactively inside the
-          # container itself.
-          echo "  Recommended: sign in once (run: agy), then run this backend CONTAINERIZED:"
+          # through an interactive Google OAuth flow with no API-key mode.
+          # A host sign-in transfers only when agy wrote a credential FILE
+          # under ~/.gemini, and this recipe no longer stages it: a
+          # keyring-backed host login (agy logs "authenticated via keyring", no
+          # oauth_creds.json / token file) has nothing to transfer, and the
+          # host keyring is never mounted (#23921). The supported container
+          # sign-in is the interactive one inside the container. The host's
+          # agy home is never read (#23818); with HIVE_AGY_PERSIST_AUTH=1 in
+          # contributor.env that in-container sign-in is saved under the hive
+          # data directory (not mounted into the container) and reused by
+          # later bounded runs.
+          echo "  Sign in:   inside the CONTAINER when the relay banner appears (attach to the pane)."
+          echo "             A host sign-in is never staged; a keyring-backed host login cannot transfer (#23921)."
+          echo "  Persist:   set HIVE_AGY_PERSIST_AUTH=1 to reuse that in-container sign-in across bounded runs;"
+          echo "             without it, a sign-in lives in the disposable staged home and you sign in again next run."
+          echo "  Recommended: run this backend CONTAINERIZED:"
           echo "    just contribute-hive agy"
           echo "  Local mode has no sandbox for agy and REFUSES to launch unless you set"
           echo "  HIVE_AGY_DANGEROUSLY_RUN_UNCONFINED=1, which runs agy directly against your"
@@ -299,6 +311,92 @@ contribute-check-backend backend="claude":
           echo "  there is no interactive-tmux wiring for it, so contribute-hive selects headless for it."
         else
           echo "ERROR: opencode CLI not found. Install: https://opencode.ai/docs/"
+          exit 1
+        fi
+        ;;
+      qwen)
+        if command -v qwen &>/dev/null; then
+          echo "Qwen Code CLI detected ($(qwen --version 2>&1 | head -1))"
+          echo "  Headless only: qwen --approval-mode yolo --model MODEL prompt (positional prompt is one-shot)."
+          echo "  Auth: set OPENAI_API_KEY, DASHSCOPE_API_KEY or QWEN_API_KEY, or configure ~/.qwen/settings.json;"
+          echo "  an OpenAI-compatible gateway works via --openai-base-url/--openai-api-key."
+          echo "  qwen has no sandbox hive can claim: an invalid --sandbox value still exits 0 in 0.30.0, so"
+          echo "  local mode refuses to launch without HIVE_QWEN_DANGEROUSLY_RUN_UNCONFINED=1."
+        else
+          echo "ERROR: qwen CLI not found. Install: npm install -g @qwen-code/qwen-code"
+          exit 1
+        fi
+        ;;
+      crush)
+        if command -v crush &>/dev/null; then
+          echo "Crush CLI detected ($(crush --version 2>&1 | head -1))"
+          echo "  Headless only: crush run -y --model provider/model prompt"
+          echo "  Auth: configure a provider once interactively (config at ~/.config/crush/crush.json,"
+          echo "  see 'crush dirs') or set a provider key such as ANTHROPIC_API_KEY or OPENAI_API_KEY."
+          echo "  crush -y blocks dangerous commands by vendor patterns hive cannot verify, so local"
+          echo "  mode refuses to launch without HIVE_CRUSH_DANGEROUSLY_RUN_UNCONFINED=1."
+        else
+          echo "ERROR: crush CLI not found. Install: https://github.com/charmbracelet/crush/releases"
+          exit 1
+        fi
+        ;;
+      droid)
+        if command -v droid &>/dev/null; then
+          echo "Factory Droid CLI detected ($(droid --version 2>&1 | head -1))"
+          echo "  Headless only: droid exec --auto high --model MODEL prompt (exec is its non-interactive mode)."
+          echo "  Auth: export FACTORY_API_KEY=... (a browser /login on the host is the other path)."
+          echo "  droid --auto is an autonomy level, not a sandbox, and --skip-permissions-unsafe is never wired;"
+          echo "  local mode refuses to launch without HIVE_DROID_DANGEROUSLY_RUN_UNCONFINED=1."
+        else
+          echo "ERROR: droid CLI not found. Install: npm install -g @factory/cli"
+          exit 1
+        fi
+        ;;
+      codewhale)
+        if command -v codewhale &>/dev/null; then
+          echo "CodeWhale CLI detected ($(codewhale --version 2>&1 | head -1))"
+          echo "  Headless only: codewhale exec --auto --model provider/model prompt"
+          echo "  Auth: set the provider key (default provider deepseek: DEEPSEEK_API_KEY) or run 'codewhale auth set'."
+          echo "  exec --auto grants Full Access with no shell sandbox, so local mode refuses without"
+          echo "  HIVE_CODEWHALE_DANGEROUSLY_RUN_UNCONFINED=1."
+        else
+          echo "ERROR: codewhale CLI not found. Install: npm install -g codewhale"
+          exit 1
+        fi
+        ;;
+      kiro)
+        if command -v kiro-cli &>/dev/null; then
+          echo "Kiro CLI detected ($(kiro-cli --version 2>&1 | head -1))"
+          echo "  Headless only: kiro-cli chat --no-interactive --agent-engine v3 --trust-all-tools --model MODEL prompt"
+          echo "  Auth: export KIRO_API_KEY=... or sign in with 'kiro-cli login' (browser OAuth or device flow)."
+          echo "  --trust-all-tools lets the model run any tool without confirmation and is not a boundary;"
+          echo "  local mode refuses to launch without HIVE_KIRO_DANGEROUSLY_RUN_UNCONFINED=1."
+        else
+          echo "ERROR: kiro-cli CLI not found. Install: https://kiro.dev/docs/cli/"
+          exit 1
+        fi
+        ;;
+      grok)
+        if command -v grok &>/dev/null; then
+          echo "Grok Build CLI detected ($(grok --version 2>&1 | head -1))"
+          echo "  Headless only: grok --permission-mode bypassPermissions --model MODEL -p prompt"
+          echo "  Auth: export XAI_API_KEY=... or run 'grok login' (device-code flow works headless)."
+          echo "  Note: an org policy can refuse headless or always-approve runs regardless of local flags."
+          echo "  Local mode refuses to launch without HIVE_GROK_DANGEROUSLY_RUN_UNCONFINED=1."
+        else
+          echo "ERROR: grok CLI not found. Install: https://x.ai/cli/install.sh"
+          exit 1
+        fi
+        ;;
+      hermes)
+        if command -v hermes &>/dev/null; then
+          echo "Hermes Agent CLI detected ($(hermes --version 2>&1 | head -1))"
+          echo "  Headless only: hermes --yolo --model MODEL -z prompt (one-shot mode; approvals auto-bypassed in -z)."
+          echo "  Auth: set a provider key (OPENROUTER_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, ...) or configure ~/.hermes."
+          echo "  There is no confined one-shot posture to wire, so local mode refuses without"
+          echo "  HIVE_HERMES_DANGEROUSLY_RUN_UNCONFINED=1."
+        else
+          echo "ERROR: hermes CLI not found. Install: pip install hermes-agent"
           exit 1
         fi
         ;;
@@ -527,9 +625,18 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
     if gh auth status &>/dev/null; then
       GH_USER=$(gh api user --jq '.login' 2>/dev/null || echo "")
       echo "Already authenticated as: ${GH_USER}"
+      # hivecommons/hive#23930: without the workflow scope GitHub refuses to
+      # push a branch, or sync a fork, that carries upstream workflow changes.
+      GH_SCOPES=$(gh api -i user 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Oo][Aa]uth-[Ss]copes: *//p')
+      if [[ -n "$GH_SCOPES" && ",${GH_SCOPES// /}," != *",workflow,"* ]]; then
+        echo "WARNING: your GitHub token has no 'workflow' scope. When upstream changes a"
+        echo "         file in .github/workflows/, GitHub refuses to sync your fork or push"
+        echo "         your branch, and those tasks fail. Add it with:"
+        echo "           gh auth refresh -h github.com -s workflow"
+      fi
     else
       echo "Logging into GitHub..."
-      gh auth login --web --scopes "repo,read:org"
+      gh auth login --web --scopes "repo,read:org,workflow"
       GH_USER=$(gh api user --jq '.login' 2>/dev/null || echo "")
       echo "Authenticated as: ${GH_USER}"
     fi
@@ -806,9 +913,18 @@ contribute-move backend="claude": check-version (contribute-check-backend backen
     if gh auth status &>/dev/null; then
       GH_USER=$(gh api user --jq '.login' 2>/dev/null || echo "")
       echo "Already authenticated as: ${GH_USER}"
+      # hivecommons/hive#23930: without the workflow scope GitHub refuses to
+      # push a branch, or sync a fork, that carries upstream workflow changes.
+      GH_SCOPES=$(gh api -i user 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Oo][Aa]uth-[Ss]copes: *//p')
+      if [[ -n "$GH_SCOPES" && ",${GH_SCOPES// /}," != *",workflow,"* ]]; then
+        echo "WARNING: your GitHub token has no 'workflow' scope. When upstream changes a"
+        echo "         file in .github/workflows/, GitHub refuses to sync your fork or push"
+        echo "         your branch, and those tasks fail. Add it with:"
+        echo "           gh auth refresh -h github.com -s workflow"
+      fi
     else
       echo "Logging into GitHub..."
-      gh auth login --web --scopes "repo,read:org"
+      gh auth login --web --scopes "repo,read:org,workflow"
       GH_USER=$(gh api user --jq '.login' 2>/dev/null || echo "")
       echo "Authenticated as: ${GH_USER}"
     fi
@@ -823,7 +939,7 @@ contribute-move backend="claude": check-version (contribute-check-backend backen
     GH_TOKEN=$(gh auth token 2>/dev/null || echo "")
     if [[ -z "$GH_USER" || -z "$GH_TOKEN" ]]; then
       echo "ERROR: could not read your GitHub identity or token from gh."
-      echo "  Try: gh auth login --web --scopes 'repo,read:org'"
+      echo "  Try: gh auth login --web --scopes 'repo,read:org,workflow'"
       exit 1
     fi
     # gh-auth.env is the second file contribute-hive hard-requires, and nothing
@@ -1078,13 +1194,23 @@ contribute-hive backend="" mode="docker": check-version
     else
       BACKEND="${AGENT_BACKEND:-claude}"
     fi
+    # qwen and crush are host-installed headless-only backends: the
+    # contributor image does not install them, so a container launch would
+    # only fail later with "CLI not found". Say so now.
+    if [[ "$BACKEND" == "qwen" || "$BACKEND" == "crush" || "$BACKEND" == "droid" || "$BACKEND" == "codewhale" || "$BACKEND" == "kiro" || "$BACKEND" == "grok" || "$BACKEND" == "hermes" ]]; then
+      if [[ "$_MODE" != "local" ]]; then
+        echo "ERROR: ${BACKEND} runs only in local mode (it is not in the contributor image)."
+        echo "  just contribute-hive ${BACKEND} local"
+        exit 1
+      fi
+    fi
     # Refuse an unknown backend before the image pull (#13249): the container
     # would otherwise start and only then report "<backend> CLI not found".
     # Same list contribute-check-backend accepts.
     case "$BACKEND" in
-      claude|copilot|gemini|bob|goose|codex|pi|litellm|agy|opencode|kilo|openhands|muse|omp) ;;
+      claude|copilot|gemini|bob|goose|codex|pi|litellm|agy|opencode|kilo|openhands|muse|omp|qwen|crush|droid|codewhale|kiro|grok|hermes) ;;
       *)
-        echo "ERROR: Unknown backend '${BACKEND}'. Supported: claude, copilot, goose, codex, pi, bob, agy, litellm, opencode, kilo, muse, omp, openhands"
+        echo "ERROR: Unknown backend '${BACKEND}'. Supported: claude, copilot, goose, codex, pi, bob, agy, litellm, opencode, kilo, muse, omp, openhands, qwen, crush, droid, codewhale, kiro, grok, hermes"
         echo "  Usage: just contribute-hive [backend] [docker|local|krun]"
         exit 1
         ;;
@@ -1480,9 +1606,18 @@ contribute-hive backend="" mode="docker": check-version
         codex)
           PERM_FLAG=$(backend_perm_flag_shell "$BACKEND" 2>/dev/null || echo "")
           ;;
+        qwen|crush|droid|codewhale|kiro|grok|hermes)
+          # Headless-only and unconfined (see the unconfined block in
+          # config/backends.conf): refuse local launch without the
+          # per-backend opt-in, then run headless on the host binary.
+          if ! PERM_FLAG=$(unconfined_local_perm_flag_shell "$BACKEND"); then
+            exit 1
+          fi
+          export CONTRIBUTOR_MODE=headless
+          ;;
         goose|agy|bob|pi|aider|kilo|omp|openhands|omnigent|cline)
           # No sandbox, filesystem allowlist, or command deny-list exists for
-          # any of these nine (see the "no confinement mechanism at all"
+          # any of these (see the "no confinement mechanism at all"
           # block in backends.conf) — refuse to launch unconfined by
           # default rather than silently grant full host access (#4918).
           if ! PERM_FLAG=$(unconfined_local_perm_flag_shell "$BACKEND"); then
@@ -2037,6 +2172,24 @@ contribute-hive backend="" mode="docker": check-version
       # trap alongside the container.
       CLI_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/hive-cli-stage.XXXXXX")"
       chmod 700 "${CLI_STAGE}"
+      # SECURITY: contributor.env and gh-auth.env are the two config files
+      # this launcher later runs `source` on, on the HOST, at every launch —
+      # so they are the two files a container must never be able to write.
+      # The config dir mount below stays read-write on purpose (the relay's
+      # state files — relay-status.json, the PID record, relay-activity.jsonl,
+      # hubs-seen.json, relay-audit/ — are host-read data and must keep
+      # flowing), but the env files are replaced, inside the container, with
+      # staged copies: the real files then have no path and no inode in the
+      # container, and a write to the mounted paths (including one made
+      # through a hardlink, which a read-only bind mount would NOT stop) lands
+      # in this throwaway directory and dies with the cleanup trap. The next
+      # launch's `source` can therefore only ever run the bytes the
+      # contributor or contribute-setup wrote.
+      ENV_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/hive-env-stage.XXXXXX")"
+      chmod 700 "${ENV_STAGE}"
+      cp -p "{{config_dir}}/contributor.env" "${ENV_STAGE}/contributor.env" 2>/dev/null || true
+      cp -p "{{config_dir}}/gh-auth.env" "${ENV_STAGE}/gh-auth.env" 2>/dev/null || true
+      chmod 600 "${ENV_STAGE}/contributor.env" "${ENV_STAGE}/gh-auth.env" 2>/dev/null || true
       # stage_copy <host-src> <stage-subpath> : copy host config into staging
       # if it exists. Uses -a to preserve perms; failures are non-fatal so a
       # missing/unreadable source just yields an empty (fresh) config.
@@ -2394,47 +2547,88 @@ contribute-hive backend="" mode="docker": check-version
           fi
           ;;
         agy)
-          # agy 1.1.x keeps its state under ${HOME}/.gemini/antigravity-cli,
-          # NOT the ${HOME}/.antigravitycli this recipe staged before — on a
-          # 1.1.13 install that legacy path does not exist at all, so the mount
-          # was a silent no-op. Stage whichever is present (legacy first-run
-          # installs may still use the old path) so neither layout is dropped.
+          # agy keeps its state under the host's agy home (the .gemini
+          # directory). The contributor's real one is NEVER read or written by
+          # this recipe (#23818): it belongs to the host's own Google sign-in
+          # and OS keyring, and a container must not inherit or disturb either.
           #
-          # CORRECTION (#5048): an earlier version of this comment claimed agy
-          # "keeps no credential file under HOME that a container can inherit."
-          # That was wrong. agy DOES persist OAuth state under ${HOME}/.gemini —
-          # ${HOME}/.gemini/oauth_creds.json (with a refresh_token, not just a
-          # short-lived access_token) and ${HOME}/.gemini/google_accounts.json —
-          # but as SIBLINGS of antigravity-cli/, one level up from what this
-          # recipe staged. Staging only antigravity-cli/ mounted agy's state
-          # directory (conversations, cache, settings) while silently omitting
-          # both credential files, so a "clean container asks for a browser
-          # login regardless of what is mounted" was actually observing an
-          # incomplete mount, not an absence of inheritable credentials. Stage
-          # the whole ${HOME}/.gemini directory so the credential files travel
-          # alongside the state dir.
+          # Instead the container gets a fresh, ephemeral agy home, and an
+          # opted-in, container-only credential store carries a sign-in minted
+          # INSIDE a container across bounded runs (HIVE_AGY_PERSIST_AUTH=1).
+          # The store is deliberately NOT under {{config_dir}}: that directory
+          # is mounted read-write into the container at /home/dev/.config/hive,
+          # which would make the store container-writable and defeat the
+          # allowlisted sync-back. It lives in the XDG data directory instead
+          # (not mounted), separated per named contributor instance.
+          # The store is never seeded from the host: agy's OAuth refresh token
+          # is single-use, so the host and a container copying the same token
+          # would silently log each other out after the first refresh, the
+          # failure #7922 and #22403 closed for omp and claude. Only the
+          # credential agy wrote in a container, a separate grant, ever reaches
+          # the store.
           #
-          # This still does NOT make agy's headless/unattended container
-          # authentication a verified path: whether a mounted refresh_token
-          # actually re-authenticates a headless agy (vs. agy consulting an OS
-          # keyring/Secret Service in some auth modes — the binary links
-          # go-keyring) has not been confirmed end-to-end. Treat a mounted
-          # ${HOME}/.gemini as "gives agy in the container the best chance of
-          # inheriting a signed-in session," not as a guarantee. If the mount
-          # is insufficient, sign in interactively inside the container once
-          # (same `agy` interactive OAuth flow as on a host).
+          # Verified on #23818 in a container with no desktop keyring: an
+          # interactive agy 1.5.x login writes
+          # .gemini/antigravity-cli/antigravity-oauth-token (0600, about 584
+          # bytes), and staging only that file into a clean home skips the
+          # Google login and lets `agy models` and `agy -p` run unattended.
+          # oauth_creds.json and google_accounts.json, named in the original
+          # request, were not written by agy 1.5.x and are not staged.
           #
-          # H6 (CWE-668) is unaffected: this stages into the same ephemeral,
-          # 0700, cleanup_container-destroyed staging dir as every other
-          # backend below, not the host's real ${HOME}/.gemini. A poisoned
-          # agent still cannot write back to the host's real credentials.
-          if [ -d "${HOME}/.gemini" ]; then
-            stage_copy "${HOME}/.gemini" ".gemini"
-            CLI_MOUNTS="-v ${CLI_STAGE}/.gemini:/home/dev/.gemini${VOLSUF}"
-          elif [ -d "${HOME}/.antigravitycli" ]; then
-            stage_copy "${HOME}/.antigravitycli" ".antigravitycli"
-            CLI_MOUNTS="-v ${CLI_STAGE}/.antigravitycli:/home/dev/.antigravitycli${VOLSUF}"
+          # #23921: the host agy home is never read or staged here. A host
+          # sign-in that lives in the OS keyring (agy logs "authenticated via
+          # keyring", no credential file under ~/.gemini) could not transfer
+          # anyway, and the host keyring is deliberately never mounted. The
+          # supported container sign-in is the interactive one inside the
+          # container; HIVE_AGY_PERSIST_AUTH=1 keeps it across bounded runs
+          # through the container-only store below (#23818).
+          # H6 (CWE-668) is intact: the container writes only the ephemeral,
+          # cleanup_container-destroyed staging copy, and bin/agy-backend.js
+          # syncs back exactly one allowlisted regular file, atomically at
+          # 0600, into the host-owned store. The sync never follows a symlink,
+          # is size-bounded, and only replaces a credential the store did not
+          # install at least as recently (a host-recorded install time gates
+          # it). It runs once, at exit, not on a timer while the container is
+          # live.
+          mkdir -p "${CLI_STAGE}/.gemini"
+          chmod 700 "${CLI_STAGE}/.gemini"
+          AGY_AUTH_STORE="${XDG_DATA_HOME:-${HOME}/.local/share}/hive"
+          # AGY_PERSIST is the validated decision that both this staging and
+          # cleanup_container read. The flag accepts the same spellings as the
+          # other hive on/off switches (1|true|yes|on), not only the literal 1.
+          # Validating the instance name here means an invalid value disables
+          # persistence for the whole run instead of staging from one store and
+          # saving to another.
+          AGY_PERSIST=""
+          case "$(printf '%s' "${HIVE_AGY_PERSIST_AUTH:-}" | LC_ALL=C tr 'A-Z' 'a-z')" in
+            1|true|yes|on) AGY_PERSIST=1 ;;
+          esac
+          if [[ -n "${HIVE_CONTRIBUTOR_INSTANCE:-}" && "${AGY_PERSIST}" == "1" ]]; then
+            # The instance name becomes a path component. Match
+            # hive_instance_name (bin/contributor-local-relay.sh): at most 64
+            # characters, and "." and ".." refused, since a ".." would put the
+            # store back at the shared default and two containers would race
+            # one single-use refresh token.
+            if [[ "${HIVE_CONTRIBUTOR_INSTANCE}" =~ ^[A-Za-z0-9._-]{1,64}$ \
+                  && "${HIVE_CONTRIBUTOR_INSTANCE}" != "." \
+                  && "${HIVE_CONTRIBUTOR_INSTANCE}" != ".." ]]; then
+              AGY_AUTH_STORE="${AGY_AUTH_STORE}/instances/${HIVE_CONTRIBUTOR_INSTANCE}"
+            else
+              echo "⚠  HIVE_CONTRIBUTOR_INSTANCE must be 1-64 characters of letters, digits, '.', '_' or '-', and not '.' or '..'; not persisting the agy sign-in this run (#23818)." >&2
+              AGY_PERSIST=""
+            fi
           fi
+          AGY_AUTH_STORE="${AGY_AUTH_STORE}/agy-auth"
+          if [[ "${AGY_PERSIST}" == "1" ]]; then
+            if command -v node >/dev/null 2>&1; then
+              node bin/agy-backend.js --stage "${AGY_AUTH_STORE}" "${CLI_STAGE}/.gemini" \
+                || echo "⚠  could not stage the container-only agy credential store; agy starts signed out this run (#23818)." >&2
+            else
+              echo "⚠  HIVE_AGY_PERSIST_AUTH=1 needs node on the host to stage the container-only agy credential; agy starts signed out this run. Install node or unset HIVE_AGY_PERSIST_AUTH (#23818)." >&2
+              AGY_PERSIST=""
+            fi
+          fi
+          CLI_MOUNTS="-v ${CLI_STAGE}/.gemini:/home/dev/.gemini${VOLSUF}"
           ;;
         opencode)
           # opencode auth login writes a credential file (not an interactive
@@ -2588,6 +2782,39 @@ contribute-hive backend="" mode="docker": check-version
           node bin/omp-backend.js --sync-back "${HOME}/.omp" "${CLI_STAGE}/.omp" "${AGENT_MODEL:-}" \
             || echo "⚠  could not write the container's refreshed omp sign-in back to ${HOME}/.omp; if omp on the host now fails to refresh, run omp and /login again (#7922)." >&2
         fi
+        # A Ctrl-C in the launcher interrupts `logs -f`/`wait` before the
+        # recipe sets FINAL_EXIT, so the EXIT trap would otherwise find it
+        # unset and skip the agy save below. The INT/TERM handler stops the
+        # container first; read the container's own exit code here so a clean
+        # stop (entrypoint cleanup exits 0) still counts as a clean exit.
+        if [ -z "${FINAL_EXIT:-}" ] && [ -n "${CONTAINER_NAME:-}" ]; then
+          FINAL_EXIT=$("$RUNTIME" inspect -f '{{ "{{" }}.State.ExitCode{{ "}}" }}' "${CONTAINER_NAME}" 2>/dev/null || echo "unknown")
+        fi
+        # #23818: agy's OAuth refresh token is single-use too. Save the
+        # credential an interactive login minted in the container before the
+        # throwaway copy is destroyed, so the next bounded run starts signed
+        # in. This is the only sync-back: it runs here, after the container has
+        # exited cleanly (exit code 0), never on a timer while the container is
+        # live and never from a failed run. Narrow by construction: one
+        # allowlisted regular file, atomic 0600 install, no symlink following,
+        # and a host-recorded install time gates rollback (see
+        # syncBackAgyAuth in bin/agy-backend.js).
+        if [ "${BACKEND}" = "agy" ] && [ "${AGY_PERSIST:-}" = "1" ] \
+           && [ "${FINAL_EXIT:-}" = "0" ] \
+           && [ -n "${AGY_AUTH_STORE:-}" ] && [ -d "${CLI_STAGE:-}/.gemini" ]; then
+          # Rootless Docker (below) leaves the container-written file owned by
+          # an unmapped sub-uid, which the host user cannot read. Hand the
+          # staged tree back to the host user before reading it; the later
+          # chown-back is then a no-op. Podman uses keep-id, so it is Docker
+          # only.
+          if [ -n "${DOCKER_ROOTLESS}" ]; then
+            rootless_stage_owner 0:0 "${CLI_STAGE}/.gemini" >/dev/null 2>&1 || true
+          fi
+          if command -v node >/dev/null 2>&1; then
+            node bin/agy-backend.js --sync-back "${AGY_AUTH_STORE}" "${CLI_STAGE}/.gemini" \
+              || echo "⚠  could not save the container's agy sign-in to ${AGY_AUTH_STORE}; a later bounded run may need a new Google sign-in (#23818)." >&2
+          fi
+        fi
         # Remove the ephemeral CLI config staging dir (H6). Any config the
         # container wrote — including a malicious injection — dies with it and
         # never touches the contributor's real host config.
@@ -2597,6 +2824,7 @@ contribute-hive backend="" mode="docker": check-version
           rootless_stage_owner 0:0 "${ROOTLESS_STAGES[@]}" >/dev/null 2>&1 || true
         fi
         [ -n "${CLI_STAGE:-}" ] && rm -rf "${CLI_STAGE}" 2>/dev/null || true
+        [ -n "${ENV_STAGE:-}" ] && rm -rf "${ENV_STAGE}" 2>/dev/null || true
         [ -n "${CONFIG_STAGE:-}" ] && rm -rf "${CONFIG_STAGE}" 2>/dev/null || true
         [ -n "${GH_STAGE:-}" ] && rm -rf "${GH_STAGE}" 2>/dev/null || true
       }
@@ -2614,6 +2842,18 @@ contribute-hive backend="" mode="docker": check-version
         done
         "$RUNTIME" run --rm --user 0:0 --entrypoint chown "${vols[@]}" {{hive_image}} -R "$owner" "${paths[@]}"
       }
+      # Ctrl-C in the launcher (or on the krun "Ctrl-C here stops" prompt)
+      # normally interrupts `logs -f`/`wait` before FINAL_EXIT is set, and the
+      # EXIT trap then sees an unset value and skips the agy save. Stop the
+      # container cleanly instead (its entrypoint cleanup exits 0); the EXIT
+      # trap's inspect then reads that 0 and the sign-in is still saved.
+      stop_container_on_signal() {
+        if [ -n "${CONTAINER_NAME:-}" ]; then
+          "$RUNTIME" stop "${CONTAINER_NAME}" >/dev/null 2>&1 || true
+        fi
+        exit 130
+      }
+      trap stop_container_on_signal INT TERM
       trap cleanup_container EXIT
       report_container_termination() {
         local exit_code="$1" oom_killed
@@ -2653,6 +2893,7 @@ contribute-hive backend="" mode="docker": check-version
           ROOTLESS_STAGES+=("${GH_STAGE}")
         fi
         ROOTLESS_STAGES+=("${CLI_STAGE}")
+        ROOTLESS_STAGES+=("${ENV_STAGE}")
         echo "Rootless Docker detected: staging config for the container user (modes unchanged)."
         if ! rootless_stage_owner 1000:1000 "${ROOTLESS_STAGES[@]}"; then
           echo "ERROR: could not prepare config for rootless Docker; use HIVE_CONTAINER_RUNTIME=podman." >&2
@@ -2665,6 +2906,8 @@ contribute-hive backend="" mode="docker": check-version
         "${RESOURCE_FLAGS[@]}" \
         ${NET_FLAGS} \
         -v "${CONFIG_MOUNT_SRC}:/home/dev/.config/hive${VOLSUF}" \
+        -v "${ENV_STAGE}/contributor.env:/home/dev/.config/hive/contributor.env${VOLSUF}" \
+        -v "${ENV_STAGE}/gh-auth.env:/home/dev/.config/hive/gh-auth.env${VOLSUF}" \
         ${CLI_MOUNTS} \
         "${CLI_ENV_ARGS[@]}" \
         -v "${GH_MOUNT_SRC}:/home/dev/.config/gh${ROSUF}" \
@@ -2746,6 +2989,7 @@ contribute-hive backend="" mode="docker": check-version
           echo "docker failed with 'Permission denied' on the mounted config (UID mapping); retrying with podman."
           cleanup_container
           trap - EXIT
+          trap - INT TERM
           HIVE_CONTAINER_RUNTIME=podman HIVE_RUNTIME_FALLBACK=1 \
             exec "{{just_executable()}}" --justfile "{{justfile()}}" contribute-hive "{{backend}}" "{{mode}}"
         fi
@@ -2805,6 +3049,7 @@ contribute-hive backend="" mode="docker": check-version
         } | _console_launcher
         if [[ "${HIVE_KEEP_CONTAINER:-}" == "true" ]]; then
           trap - EXIT
+          trap - INT TERM
           echo "Container kept: ${RUNTIME} logs ${CONTAINER_NAME}" | _console_launcher
         fi
         exit 1

@@ -296,7 +296,7 @@ func TestSandboxCommand_BackendInvocations(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd, err := sandboxCommand(tc.cfg, sandboxPromptRelPath)
+			cmd, err := sandboxCommand(tc.cfg, sandboxPromptRelPath, false)
 			if err != nil {
 				t.Fatalf("sandboxCommand: %v", err)
 			}
@@ -346,7 +346,7 @@ func TestSandboxBackendBinary(t *testing.T) {
 	if _, err := sandboxBackendBinary("not-a-backend"); err == nil {
 		t.Error("sandboxBackendBinary accepted an unknown backend")
 	}
-	if _, err := sandboxCommand(configSnapshot{Backend: "not-a-backend"}, sandboxPromptRelPath); err == nil {
+	if _, err := sandboxCommand(configSnapshot{Backend: "not-a-backend"}, sandboxPromptRelPath, false); err == nil {
 		t.Error("sandboxCommand accepted an unknown backend")
 	}
 }
@@ -356,7 +356,7 @@ func TestSandboxBackendBinary(t *testing.T) {
 // `--dangerously-skip-permissions`), so it carries the same deny flags the
 // tmux launch path applies in every agent mode.
 func TestSandboxCommand_DeniesGitHubWriteToolsAndHostState(t *testing.T) {
-	copilotCmd, err := sandboxCommand(configSnapshot{Backend: "copilot", Model: "gpt-5"}, sandboxPromptRelPath)
+	copilotCmd, err := sandboxCommand(configSnapshot{Backend: "copilot", Model: "gpt-5"}, sandboxPromptRelPath, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,6 +389,40 @@ func TestSandboxCommand_DeniesGitHubWriteToolsAndHostState(t *testing.T) {
 	}
 	if !strings.Contains(bypassed[2], "--disallowed-tools 'mcp__github__create_issue'") {
 		t.Errorf("GitHub MCP write denies dropped with the host-state bypass: %q", bypassed[2])
+	}
+}
+
+// A configured reasoning effort reaches the headless CLI the same way
+// agent sessions pass theirs, and an effort the backend does not accept
+// is dropped (#23861).
+func TestHeadlessPromptCommandWithEffort(t *testing.T) {
+	for _, tc := range []struct {
+		backend, model, effort, want, absent string
+	}{
+		{"codex", "gpt-x", "xhigh", `-c model_reasoning_effort="xhigh"`, ""},
+		{"codex", "", "high", `-c model_reasoning_effort="high"`, ""},
+		{"claude", "opus", "high", "--effort high", ""},
+		{"claude", "opus", "minimal", "", "--effort"},
+		{"copilot", "gpt-5.6-sol", "high", "--reasoning-effort high", ""},
+		{"copilot", "auto", "high", "", "--reasoning-effort"},
+		{"omp", "m", "xhigh", "--thinking 'xhigh'", ""},
+		{"omp", "m", "bogus", "", "--thinking"},
+		{"agy", "gemini-x", "medium", "--effort medium", ""},
+	} {
+		cmd, err := HeadlessPromptCommandWithEffort(tc.backend, tc.model, tc.effort, "prompt.txt")
+		if err != nil {
+			t.Fatalf("%s/%s: %v", tc.backend, tc.model, err)
+		}
+		joined := strings.Join(cmd, " ")
+		if tc.want != "" && !strings.Contains(joined, tc.want) {
+			t.Errorf("%s effort %q: cmd %q missing %q", tc.backend, tc.effort, joined, tc.want)
+		}
+		if tc.absent != "" && strings.Contains(joined, tc.absent) {
+			t.Errorf("%s effort %q: cmd %q must not carry %q", tc.backend, tc.effort, joined, tc.absent)
+		}
+	}
+	if _, err := HeadlessPromptCommandWithEffort("litellm", "m", "high", "prompt.txt"); err == nil {
+		t.Error("inference backend must still be refused with an effort")
 	}
 }
 

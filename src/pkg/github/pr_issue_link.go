@@ -150,6 +150,11 @@ func (c *Client) EnsureClosingIssueLink(ctx context.Context, repo string, prNumb
 		if node.Number == issueNumber && strings.EqualFold(node.Repository.NameWithOwner, wantRepo) {
 			res.AlreadyLinked = true
 			c.closingLinks.mark(key)
+			// A retract memo taken before this link existed ("not-linked")
+			// must not replay forever now that the pair is linked
+			// (hivecommons/hive#23769): forget it so a later downgrade to
+			// a reference claim re-checks and removes the link.
+			c.closingLinks.forget(c.closingLinks.retractKey(owner, name, issueNumber, prNumber))
 			return res, nil
 		}
 	}
@@ -186,6 +191,7 @@ func (c *Client) EnsureClosingIssueLink(ctx context.Context, repo string, prNumb
 	}
 	res.Linked = true
 	c.closingLinks.mark(key)
+	c.closingLinks.forget(c.closingLinks.retractKey(owner, name, issueNumber, prNumber))
 	return res, nil
 }
 
@@ -321,7 +327,11 @@ func (c *Client) EnsureIssueStagePRLink(ctx context.Context, repo string, issueN
 		res.Skipped = "pr-not-open"
 		return res, nil
 	}
-	if _, ok := FindClosingKeywordReference(pr.Body, owner+"/"+name, owner+"/"+name, issueNumber); ok {
+	// A prose-only closing match ("**Review fix — #838 stays open:**") is
+	// not GitHub closing anything; when the body explicitly leaves the
+	// issue open, fall through to the partial-reference handling below
+	// instead of reporting already-closing (hivecommons/hive#23769).
+	if _, ok := FindClosingKeywordReference(pr.Body, owner+"/"+name, owner+"/"+name, issueNumber); ok && !bodyExplicitlyLeavesIssueOpen(pr.Body, owner+"/"+name, issueNumber) {
 		res.Skipped = "already-closing"
 		return res, nil
 	}
@@ -530,6 +540,32 @@ func crossRepoIssueStagePRLinkComment(prRepo, prURL string, prNumber int) string
 
 func issueStagePRLinkComment(prURL string, prNumber int, explanation string) string {
 	return fmt.Sprintf("<!-- hive:issue-stage-pr-link pr=%d -->\nPR #%d covers this issue: %s\n\n%s", prNumber, prNumber, prURL, explanation)
+}
+
+// bodyExplicitlyLeavesIssueOpen reports whether the text says in so many
+// words that repo#issue stays open — or is only partly done on a reference
+// line — while GitHub's own closing-keyword form would not close it
+// (hivecommons/hive#23769). The claim parser's prose gap matches noun
+// phrases like the "fix" in "**Review fix — #838 stays open:** `Refs #838`",
+// which GitHub never acts on; without this check that false closing match
+// outranks the explicit stays-open statement everywhere it is read (claim
+// grading, the stage-link lane, close-on-merge). A genuine `Fixes #N` next
+// to stays-open wording contains the GitHub form, so it stays closing here
+// and remains the ClosingContradictions merge gate's case.
+func bodyExplicitlyLeavesIssueOpen(body, repo string, issue int) bool {
+	if body == "" || issue <= 0 {
+		return false
+	}
+	text := stripClosingFalsePositiveText(body)
+	if !issueStaysOpenPhrase(text, issue) && !referenceLineSaysPartial(text, repo, issue) {
+		return false
+	}
+	for _, n := range GitHubClosingRefs(body, repo) {
+		if n == issue {
+			return false
+		}
+	}
+	return true
 }
 
 func bodySaysIssueStaysOpen(body, repo string, issue int) bool {

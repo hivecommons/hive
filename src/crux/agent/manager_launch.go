@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/config"
+	"github.com/hivecommons/hive/crux/confighash"
 	"github.com/hivecommons/hive/crux/taskmcp"
 )
 
@@ -164,12 +166,52 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	launchCfg := withTaskMCPConnection(agent.Config, m.project.TaskMCPURL, launchScope, m.taskMCPLaunchToken(launchScope))
 	if mcpFlags := connectionMCPFlags(launchCfg.Connections, backend); mcpFlags != "" {
 		launchCmd += mcpFlags
+		// Hash the MCP tool list this launch will advertise so a change in the
+		// connections config is visible in the audit log (#24005). Hash it
+		// without the per-launch hive-task scope: the launch token and the
+		// generation-derived task_id differ on every launch, and hashing them
+		// reported every relaunch as a config change (#24074).
+		confighash.Observe("mcp-tools", agent.Name+"/"+backend, []byte(mcpToolsHashInput(agent.Config, m.project.TaskMCPURL, backend)))
 	}
 	// Advisor lane (#9722): project the turn-end hook into the backend at
 	// launch — a settings argument for Claude Code — never a config-file edit.
-	if advisorFlag := m.advisorLaunchFlag(agent, backend, isInference); advisorFlag != "" {
-		launchCmd += advisorFlag
+	advisorFlag := m.advisorLaunchFlag(agent, backend, isInference)
+	cavemanHealthy := false
+	cavemanMissing := false
+	if backend == "claude" && !isInference {
+		var cavemanRepaired bool
+		// Repair is allowed even when CavemanMode is empty: repairCavemanForAgent
+		// uninstalls first and its reinstall early-returns on empty mode, so for
+		// agents that never asked for caveman this is an uninstall-only cleanup
+		// of a broken registration. Without it, a missing hook in a shared/manual
+		// install re-probes, re-disables and re-observes on every launch forever
+		// (#23846); with it, the second probe finds no registration and stops.
+		cavemanMissing, cavemanHealthy, cavemanRepaired = probeAndRepairCaveman(
+			func() (bool, bool) { return m.cavemanHooksMissing(agent) },
+			func() { m.repairCavemanForAgent(agent, backend) },
+			true,
+		)
+		if cavemanRepaired {
+			// A surviving pane still runs the CLI that loaded the broken
+			// plugin, and the condition raised by the first probe is only
+			// cleared after a fresh CLI starts: relaunch either way.
+			agent.forceRelaunch = true
+		}
+	} else {
+		m.clearCondition(crux.ClassCavemanPluginMissing, agent.Name)
 	}
+	if cavemanMissing {
+		settings, err := cavemanHookSettings(advisorFlag != "")
+		if err != nil {
+			m.logger.Warn("failed to isolate broken caveman plugin", "agent", agent.Name, "error", err)
+		} else {
+			advisorFlag = " --settings " + shellQuote(settings)
+			// A pane surviving a manager restart may still have the broken
+			// plugin loaded; the settings override needs a fresh process.
+			agent.forceRelaunch = true
+		}
+	}
+	launchCmd += advisorFlag
 	// Repeat-failure check (#14550): omp loads Hive's record extension with
 	// its own --extension, whether or not the advisor is on.
 	launchCmd += m.repeatFailureOmpLaunchFlag(agent, backend)
@@ -365,6 +407,9 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	m.tmuxSendLiteralForAgent(agent, fullCmd)
 	time.Sleep(textToEnterDelay)
 	m.tmuxSendEntersForAgent(agent)
+	if cavemanHealthy {
+		m.clearCondition(crux.ClassCavemanPluginMissing, agent.Name)
+	}
 
 	if isInference && !headless {
 		go m.dismissInferencePrompts(agent)
@@ -778,13 +823,16 @@ func agyInteractiveLaunchCmd(binary, model, effort string) string {
 	// default, so a stale model carried over from another provider degrades to a
 	// warning rather than a dead agent.
 	//
-	// --effort is REQUIRED whenever --model is given. Without it agy silently
-	// ignores the model, so the configured model would never actually take
-	// effect. The configured reasoning effort is used when agy accepts it, else
-	// agyDefaultEffort — "low", the effort agy itself falls back to.
+	// --effort is sent only for an unsuffixed, adjustable model: agy 1.5.30
+	// refuses it for Orchestrator ids and suffixed ids, which take their effort
+	// from the id, and --model alone is honoured. For an unsuffixed id the
+	// configured effort is used when agy accepts it, else agyDefaultEffort.
 	launchCmd := fmt.Sprintf("%s --dangerously-skip-permissions", binary)
 	if modelFlag := config.ModelFlag(model); modelFlag != "" {
-		launchCmd = fmt.Sprintf("%s%s --effort %s", launchCmd, modelFlag, agyLaunchEffort(strings.TrimSpace(model), effort))
+		launchCmd += modelFlag
+		if e := agyLaunchEffort(strings.TrimSpace(model), effort); e != "" {
+			launchCmd += " --effort " + e
+		}
 	}
 	return launchCmd
 }
@@ -898,7 +946,10 @@ var agyTurnRunnerBinary = func() string {
 func agyHeadlessTurnShellCommand(hiveBinary, agyBinary, model, effort, promptFile string, newConversation bool, recordFile string) string {
 	args := []string{shellQuote(hiveBinary), agyTurnSubcommand, "--agy", shellQuote(agyBinary)}
 	if model = strings.TrimSpace(model); model != "" {
-		args = append(args, "--model", shellQuote(model), "--effort", shellQuote(agyLaunchEffort(model, effort)))
+		args = append(args, "--model", shellQuote(model))
+		if e := agyLaunchEffort(model, effort); e != "" {
+			args = append(args, "--effort", shellQuote(e))
+		}
 	}
 	args = append(args, "--prompt-file", shellQuote(promptFile),
 		"--conversation-file", fmt.Sprintf(`"${%s:-}"`, agyConversationFileVar))
@@ -997,6 +1048,14 @@ func withTaskMCPConnection(cfg config.AgentConfig, uri string, scope taskmcp.Lau
 		URI:  scopedURI,
 	})
 	return cfg
+}
+
+// mcpToolsHashInput returns the MCP flag text that identifies the agent's
+// configured tool list: the launch flags with the hive-task connection reset
+// to its unscoped endpoint, so the per-launch token, task_id, repo and number
+// never reach the hash. Only a change to the configured connections changes it.
+func mcpToolsHashInput(cfg config.AgentConfig, taskMCPURL, backend string) string {
+	return connectionMCPFlags(withTaskMCPConnection(cfg, taskMCPURL, taskmcp.LaunchScope{}, "").Connections, backend)
 }
 
 func taskMCPURIWithScope(raw string, scope taskmcp.LaunchScope, token string) string {

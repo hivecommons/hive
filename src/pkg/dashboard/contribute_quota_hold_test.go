@@ -727,3 +727,44 @@ assert(!unsafe.includes('<img>') && !unsafe.includes('<script>') && !unsafe.incl
 		t.Fatalf("quota hold rendering failed: %v\n%s", err, out)
 	}
 }
+
+// TestEnvironmentFailure_HoldsContributorNotIssue: a model-not-found failure
+// holds the contributor and gives the issue only the release cooldown, so
+// another contributor is offered it.
+func TestEnvironmentFailure_HoldsContributorNotIssue(t *testing.T) {
+	for _, reason := range []string{
+		"headless CLI exited with error: code 1: agent loop failed: model failed: model `muse-ember` does not exist or you lack access [request_id=478b736d]",
+		"headless CLI exited with error: code 1: muse: command not found",
+		"headless CLI exited with error: code 1: authentication failed",
+	} {
+		if !isContributorEnvironmentFailure(reason) {
+			t.Errorf("want environment failure: %q", reason)
+		}
+	}
+	for _, reason := range []string{"tests failed", "agent said the model `x` does not exist in the docs, no change needed", ""} {
+		if isContributorEnvironmentFailure(reason) {
+			t.Errorf("must not be an environment failure: %q", reason)
+		}
+	}
+
+	hub, s := covK2Hub(t)
+	pushHoldRepos(s, []int{401}, []int{402})
+	out := streakConn("ct-badmodel")
+	assignedIssue(t, hub, out, "myorg/repo", 401)
+	failAssignedTask(t, hub, out, "headless CLI exited with error: code 1: agent loop failed: model failed: model `muse-ember` does not exist or you lack access")
+
+	if _, held := hub.contributorQuotaHoldActive(identityOf(out), time.Now()); !held {
+		t.Fatal("the contributor must be held out of work")
+	}
+	if refused := hub.selectTask(out); refused == nil || refused.Type != "task_unavailable" || !strings.Contains(refused.Message, "cannot run tasks") {
+		t.Fatalf("the refusal must name the reason, got %+v", refused)
+	}
+	if n := hub.recentFailureCount("myorg/repo", 401); n != 0 {
+		t.Fatalf("the failure must not count toward quarantine, got %d", n)
+	}
+	if !hub.isTaskInFailureCooldown("myorg/repo", 401) {
+		t.Fatal("the issue must get the release cooldown")
+	}
+	ageReleaseCooldown(hub, "myorg/repo", 401)
+	assignedIssue(t, hub, streakConn("ct-other"), "myorg/repo", 401)
+}

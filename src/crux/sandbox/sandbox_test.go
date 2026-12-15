@@ -67,6 +67,22 @@ func TestPodmanArgsHonorsRestrictedNetworkMode(t *testing.T) {
 	}
 }
 
+// Only the kick's own cache entry is mounted, with the shared SELinux label so
+// concurrent containers keep access (#23309).
+func TestPodmanArgsMountOnlyTheVenvEntryWithSharedLabel(t *testing.T) {
+	args, err := PodmanArgs(LaunchSpec{Image: "agent:latest", Workspace: "/workspace-src", Command: []string{"true"}, VenvEntryDir: "/data/cache/sandbox-venvs/abc123"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "-v /data/cache/sandbox-venvs/abc123:/data/cache/sandbox-venvs/abc123:z") {
+		t.Fatalf("args %q missing the shared-label entry mount", joined)
+	}
+	if strings.Contains(joined, "/data/cache/sandbox-venvs:") {
+		t.Fatalf("cache root mounted: %q", joined)
+	}
+}
+
 // TestPodmanRunSkippedWhenUnavailable asserts the behavior the name promises:
 // Run must fail fast with a clear error (never hang or panic) when its podman
 // binary can't be found, instead of depending on whichever binary happens to

@@ -78,6 +78,8 @@ func TestReviewRequestWatcher_ResolveThread(t *testing.T) {
 func TestReviewRequestWatcher_ThreadReply(t *testing.T) {
 	mock, c, dir := threadWatcherFixture(t, testBots)
 	var gotDetail string
+	var actions []AgentAction
+	c.SetAgentActionHook(func(a AgentAction) { actions = append(actions, a) })
 	c.SetAttributionAudit(func(action, detail, agent string) { gotDetail = detail })
 
 	reqPath, err := WriteReviewRequest(dir, ReviewRequest{Repo: "r", Number: 5, Event: "comment", ThreadID: "PRRT_bot", Body: "Added a nil guard in a.go.", Agent: "scanner"})
@@ -98,6 +100,9 @@ func TestReviewRequestWatcher_ThreadReply(t *testing.T) {
 	if resp := readReviewResult(t, reqPath); !resp.OK || resp.State != "thread_replied" {
 		t.Errorf("result wrong: %+v", resp)
 	}
+	if len(actions) != 1 || actions[0].Agent != "scanner" || actions[0].Kind != "review" || actions[0].Repo != "r" || actions[0].Number != 5 || actions[0].At.IsZero() {
+		t.Errorf("reply action = %+v", actions)
+	}
 	// The mock appended the hive's reply, so the thread is now at the
 	// attempt cap: a second reply is denied, while resolving still works.
 	reqPath2, _ := WriteReviewRequest(dir, ReviewRequest{Repo: "r", Number: 5, Event: "comment", ThreadID: "PRRT_bot", Body: "again", Agent: "scanner"})
@@ -112,6 +117,9 @@ func TestReviewRequestWatcher_ThreadReply(t *testing.T) {
 	c.ProcessReviewRequestsOnce(context.Background())
 	if _, err := os.Stat(reqPath3); !os.IsNotExist(err) {
 		t.Error("resolve after the reply must still succeed (attempt cap applies to replies only)")
+	}
+	if len(actions) != 1 {
+		t.Errorf("denied reply and thread resolution must not report a review: %+v", actions)
 	}
 }
 

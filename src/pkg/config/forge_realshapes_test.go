@@ -163,12 +163,19 @@ func TestRealDamagedSpokeShapeIsCaught(t *testing.T) {
 	}
 
 	// The user-visible half of the incident: BotLogin drives EffectiveAIAuthor,
-	// which becomes PROJECT_AI_AUTHOR and made agents author as
-	// hivecommons-hive-ghe[bot] on PUBLIC repos. Pin that this shape is exactly
-	// what produces the wrong bot, so the connection is not lost.
-	if got := cfg.GitHub.BotLogin(); got != "hivecommons-hive-ghe[bot]" {
+	// which becomes PROJECT_AI_AUTHOR and made agents author as a GHE bot on
+	// PUBLIC repos. NormalizedAppSlug now reads the forge, not app_id, so the
+	// configured legacy GHE slug is no longer rewritten to the enterprise one.
+	// The shape is still visibly wrong: it yields the configured GHE bot.
+	const wantBot = "kubestellar-hive-ghe[bot]"
+	if got := cfg.GitHub.BotLogin(); got != wantBot {
 		t.Errorf("BotLogin() = %q; the damaged shape is expected to still yield the GHE bot "+
-			"(that is the symptom) — if this changed, re-check EffectiveAIAuthor", got)
+			"(that is the symptom), got %q", got, wantBot)
+	}
+	// App-bot authorship defaults on, so the wrong bot is what agents would
+	// actually author as. Pin that path too, not just the helper.
+	if got := cfg.EffectiveAIAuthor(); got != wantBot {
+		t.Errorf("EffectiveAIAuthor() = %q, want the wrong GHE bot %q", got, wantBot)
 	}
 	// installation_id is per-forge AND per-org and is never derived. It must
 	// survive untouched: all seven affected IDs were verified intact.

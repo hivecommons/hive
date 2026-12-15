@@ -89,11 +89,14 @@ func adoptionGrace(rec stagelabels.Record, policy StageLabelPolicy) time.Duratio
 // ContributorPresence is what the hub knows about a contributor's relay:
 // whether they have a contributor profile on this hive at all, whether a
 // relay heartbeat is within the presence window right now, and the last
-// heartbeat seen (zero when none this process).
+// heartbeat seen (zero when none this process). PushHeld says the relay
+// cannot push to the PR's repository (ContributorPushHoldSource); a
+// push-held relay is never Online for that PR.
 type ContributorPresence struct {
 	Registered bool
 	Online     bool
 	LastSeen   time.Time
+	PushHeld   bool
 }
 
 // ContributorPresenceSource is the optional second face of the nudge sink:
@@ -103,11 +106,25 @@ type ContributorPresenceSource interface {
 	Presence(ctx context.Context, login string) ContributorPresence
 }
 
+// ContributorPushHoldSource is the optional third face: whether login's
+// relay is held from pushing to repo ("owner/name") because GitHub refused
+// its push (hivecommons/hive#23927). Such an author cannot act on a PR
+// there however online their relay is, so the PR is adopted at once
+// (AdoptReasonPushHeld) or, where the hive will not adopt it, handed to a
+// person, instead of waiting out the online grace while every pushable side
+// commit restarts the clock.
+type ContributorPushHoldSource interface {
+	PushHeld(ctx context.Context, login, repo string) bool
+}
+
 // Adoption reasons recorded on the store and in the adoption marker.
 const (
 	AdoptReasonOffline      = "contributor-offline"
 	AdoptReasonUnregistered = "contributor-unregistered"
 	AdoptReasonGrace        = "grace-elapsed"
+	// AdoptReasonPushHeld: the author's relay is push-held from the
+	// repository (ContributorPushHoldSource), so it cannot land a fix.
+	AdoptReasonPushHeld = "contributor-push-held"
 	// AdoptReasonOperator is an owner-delegate's `adoption/supersede`
 	// request: no nudge or grace, the operator asked (hivecommons/hive#15135).
 	AdoptReasonOperator = "operator-asked"
@@ -169,14 +186,19 @@ const AdoptionWorkflowRefusedMarker = "<!-- hive:adoption-workflow-refused"
 // is terminal for the head: the escalation holds until the head moves.
 const adoptionWorkflowRefusedReason = stagelabels.LaneReasonAdoptionStalledPrefix + contributorLaneReasonWorkflowPath
 
-// contributorPresence asks the sink for live presence; ok is false when the
-// sink does not provide it.
-func (c *Engine) contributorPresence(ctx context.Context, login string) (ContributorPresence, bool) {
+// contributorPresence asks the sink for live presence of login for a PR in
+// repo ("owner/name"); ok is false when the sink does not provide it. A
+// relay the sink reports push-held from repo is PushHeld and not Online.
+func (c *Engine) contributorPresence(ctx context.Context, login, repo string) (ContributorPresence, bool) {
 	src, ok := c.contributorNudge.(ContributorPresenceSource)
 	if !ok || src == nil || strings.TrimSpace(login) == "" {
 		return ContributorPresence{}, false
 	}
-	return src.Presence(ctx, login), true
+	p := src.Presence(ctx, login)
+	if holds, ok := c.contributorNudge.(ContributorPushHoldSource); ok && strings.TrimSpace(repo) != "" && holds.PushHeld(ctx, login, repo) {
+		p.PushHeld, p.Online = true, false
+	}
+	return p, true
 }
 
 // adoptionDue reports whether the PR at head is due for automatic
@@ -228,6 +250,8 @@ func adoptionRetryReason(presence ContributorPresence, hasPresence bool) string 
 	switch {
 	case !hasPresence:
 		return AdoptReasonGrace
+	case presence.PushHeld:
+		return AdoptReasonPushHeld
 	case presence.Registered:
 		return AdoptReasonOffline
 	}
@@ -239,6 +263,8 @@ func adoptReasonText(reason string, grace time.Duration, online bool, wait adopt
 	switch reason {
 	case AdoptReasonOffline:
 		return "your hive has been offline since the nudge"
+	case AdoptReasonPushHeld:
+		return "GitHub refused your hive's push to this repository, so it cannot land the fix on this branch"
 	case AdoptReasonUnregistered:
 		return "no hive of yours is registered here and nothing moved after the nudge"
 	case AdoptReasonOperator:
@@ -485,7 +511,9 @@ func AdoptionPRBody(obs stageObservation, rec stagelabels.Record, dcoRehome bool
 		b.WriteString(CarriedFenceMarker(rec.AdoptDiffFence, obs.Number))
 		b.WriteString("\n")
 	}
-	fmt.Fprintf(&b, "Supersedes #%d (%s; original commits by @%s preserved).\n\n", obs.Number, adoptionBodyCause(rec.AdoptReason, adoptionWaitFor(obs)), obs.Author)
+	forcedBy, _ := rec.AdoptionForced()
+	cause := adoptionBodyCause(rec.AdoptReason, forcedBy, adoptionWaitFor(obs))
+	fmt.Fprintf(&b, "Supersedes #%d (%s; original commits by @%s preserved).\n\n", obs.Number, cause, obs.Author)
 	for _, c := range adoptionCloses(obs.Body) {
 		b.WriteString(c)
 		b.WriteString("\n")
@@ -532,8 +560,17 @@ func AdoptionPRBody(obs stageObservation, rec stagelabels.Record, dcoRehome bool
 	return b.String()
 }
 
+// signAdoptionCopyBody ends a supersede copy's body with the `-- hive: agent=`
+// signature line, on a line of its own outside any code block. Repositories
+// that require the line fail the copy's `signature` check without it
+// (hivecommons/hive#23272). The adoption step wrote the copy, not a model, so
+// the line says so.
+func signAdoptionCopyBody(body string) string {
+	return hgithub.AppendTrailer(body, hgithub.InvocationMeta{Agent: "adoption", Backend: "none", Model: "none"})
+}
+
 // adoptionBodyCause is the parenthetical opening the superseding PR body.
-func adoptionBodyCause(reason string, wait adoptionWait) string {
+func adoptionBodyCause(reason, forcedBy string, wait adoptionWait) string {
 	switch reason {
 	case AdoptReasonSignoffRehome:
 		return "adopted in place, re-homed because a hive commit on the contributor branch cannot carry a squash-safe sign-off"
@@ -547,8 +584,15 @@ func adoptionBodyCause(reason string, wait adoptionWait) string {
 		return "adopted in place, re-homed for DCO repair"
 	case AdoptReasonOperator:
 		return "adopted at a maintainer's request"
+	case AdoptReasonOperatorForced:
+		if login := adoptionOperatorLogin(forcedBy); login != "" {
+			return "adopted at @" + login + "'s request with Adopt now"
+		}
+		return "adopted at an operator's request with Adopt now"
 	case AdoptReasonPersonTimer:
 		return "adopted after its author stayed idle past the repository's takeover timer and its notice"
+	case AdoptReasonPushHeld:
+		return "adopted because GitHub refused the contributor's push to this repository"
 	}
 	switch {
 	case wait.red && len(wait.asks) > 0:
@@ -985,11 +1029,21 @@ func AdoptionComment(obs stageObservation, hiveID string, superseding int, reaso
 	return adoptionCommentBy(obs, nonEmpty(hiveID, "hive"), superseding, reason, grace, online)
 }
 
+// adoptionOperatorLogin normalizes an Adopt now mark's login. The takeover
+// timer records a sentinel in the same field, not a GitHub login.
+func adoptionOperatorLogin(forcedBy string) string {
+	login := strings.TrimPrefix(strings.TrimSpace(forcedBy), "@")
+	if login == stagelabels.AdoptForcedByPersonTimer {
+		return ""
+	}
+	return login
+}
+
 // AdoptionForcedComment is the adoption note for an operator's "Adopt now":
 // the marker names the operator (by=@login reason=operator-forced) and the
 // text tells the author a maintainer took the PR over.
 func AdoptionForcedComment(obs stageObservation, by string, superseding int, online bool) string {
-	return adoptionCommentBy(obs, "@"+strings.TrimPrefix(strings.TrimSpace(by), "@"), superseding, AdoptReasonOperatorForced, 0, online)
+	return adoptionCommentBy(obs, "@"+adoptionOperatorLogin(by), superseding, AdoptReasonOperatorForced, 0, online)
 }
 
 // AdoptionPersonTimerComment is the adoption note when the person-PR
@@ -1241,6 +1295,15 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		// adopted in place without syncing the base (hivecommons/hive#22751).
 		headEditsWorkflows := err != nil || fence == contributorLaneReasonWorkflowPath
 		canPushInPlace = c.canAdoptInPlace(ctx, obs, headEditsWorkflows)
+		if canPushInPlace && adoptionFromFork(obs) && personPRGuardRefusesInPlace(obs, policy, appLogin) {
+			// maintainer_can_modify lets the App push, but the person's-PR
+			// guard refuses every hive lane push to this branch, so the
+			// fixer could never land the fix it would be routed
+			// (hivecommons/hive#23636). Not adopted in place: the fork
+			// path below leaves it with its author and the maintainer ask.
+			c.info("stage labels: fork PR is a person's PR without merge-method/merge; the person's-PR guard would refuse the fixer, not adopting in place", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head_repo", obs.HeadRepo, "head", obs.HeadSHA)
+			canPushInPlace = false
+		}
 	}
 	dcoRehome := adoptionNeedsDCORehome(obs, canPushInPlace, hiveAuthoredPR(obs, policy, appLogin))
 	if !requested && adoptionFromFork(obs) && !(policy.AdoptInPlace && canPushInPlace && !dcoRehome) {
@@ -1527,7 +1590,7 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 				Title: gh.Ptr(nonEmpty(strings.TrimSpace(obs.Title), fmt.Sprintf("Adopt #%d", number))),
 				Head:  gh.Ptr(branch),
 				Base:  gh.Ptr(obs.BaseRef),
-				Body:  gh.Ptr(AdoptionPRBody(obs, rec, dcoRehome, resignedTip) + adoptionCopyConflictNote(obs, fixerResolves) + adoptionCarriedApprovalNote(obs, admittedBy)),
+				Body:  gh.Ptr(signAdoptionCopyBody(AdoptionPRBody(obs, rec, dcoRehome, resignedTip) + adoptionCopyConflictNote(obs, fixerResolves) + adoptionCarriedApprovalNote(obs, admittedBy))),
 			})
 			if apiErr != nil {
 				return effects.Result{}, effects.NotApplied(apiErr)
@@ -1578,7 +1641,7 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 		// A person's PR the takeover timer adopted stays open until its
 		// copy merges (hivecommons/hive#19395): its author may still come
 		// back to it.
-		return c.closeSupersededOriginalFirst(ctx, store, key, obs, policy, superseding, reason, rec.AdoptDiffFence, now)
+		return c.closeSupersededOriginalFirst(ctx, store, key, obs, policy, superseding, reason, forcedBy, rec.AdoptDiffFence, now)
 	}
 	body := AdoptionComment(obs, policy.HiveID, superseding, reason, grace, online)
 	if forcedBy == stagelabels.AdoptForcedByPersonTimer {
@@ -2385,6 +2448,19 @@ func adoptionFromFork(obs stageObservation) bool {
 	return !strings.EqualFold(strings.TrimSpace(obs.HeadRepo), obs.Owner+"/"+obs.Repo)
 }
 
+// personPRGuardRefusesInPlace reports whether the person's-PR push guard
+// (src/crux/proxy/push_person_pr.go and pkg/github person_pr_head.go,
+// hivecommons/hive#19545) would refuse a hive lane's push to the PR's head
+// branch: the PR was opened by an account that is not one of the hive's
+// own and does not carry merge-method/merge. An in-place adoption is not
+// an exemption, so such a PR adopted in place could never take the
+// fixer's push (hivecommons/hive#23636). It is a variable only so this
+// package's older in-place adoption tests, whose fixtures predate the
+// rule, can run without it; the rule's own tests restore it.
+var personPRGuardRefusesInPlace = func(obs stageObservation, policy StageLabelPolicy, appLogin string) bool {
+	return !hiveAuthoredPR(obs, policy, appLogin) && !stagelabels.HasMergeCommitLabel(obs.Labels)
+}
+
 // canPushToPRBranch reports whether the App can push to the PR's head: a
 // head in the base repo always; a fork head only with "allow edits by
 // maintainers", which the list payload omits, so one GET resolves it.
@@ -2452,6 +2528,16 @@ func (c *Engine) forkBaseSyncNeeded(obs stageObservation, pr *gh.PullRequest) st
 		return "conflicting"
 	case strings.EqualFold(pr.GetMergeableState(), "dirty"), strings.EqualFold(pr.GetMergeableState(), "behind"):
 		return "mergeable-state-" + strings.ToLower(pr.GetMergeableState())
+	case obs.Reason == autoMergeReasonForkWorkflowUpdate, obs.LaneReason == autoMergeReasonForkWorkflowUpdate,
+		obs.Reason == "behind", obs.LaneReason == "behind":
+		// A merge-queue base never reports mergeable_state "behind"
+		// (requireCurrentBaseFor is false), so the case above never fires
+		// here. The lane reason is the only signal that the fix this PR
+		// needs *is* the base sync: GitHub already refused to push it
+		// (fork-workflow-update), or the contributor lane's own queue-aware
+		// check already read the head as behind. Adopting in place cannot
+		// finish either (hivecommons/hive#22988).
+		return "lane-needs-base-sync"
 	case supersedeHeadConflicts(obs):
 		return "conflicting"
 	case obs.Detail.RedCheck(obs.HeadSHA) != "",
@@ -3121,6 +3207,17 @@ func adoptionStalledReasonWith(obs stageObservation, rec stagelabels.Record, pol
 	if adoptedHeadSignoffUnfixable(obs, rec) && !hiveAuthoredPR(obs, policy, "") {
 		return stagelabels.LaneReasonAdoptionStalledPrefix + stagelabels.LaneReasonHiveSignoffAttribution
 	}
+	if rec.AdoptedInPlace() && obs.HeadSHA == rec.AdoptedHead && nonEmpty(obs.Reason, obs.LaneReason) == autoMergeReasonForkWorkflowUpdate {
+		// An in-place adoption already pushed on top of this head: the only
+		// unmet need left is the base sync itself, which the App still
+		// cannot push to this fork. Waiting out the generic 074 idle dwell
+		// only re-hides a PR that was correctly parked at 085 before the
+		// adoption (hivecommons/hive#22988); escalate at once instead.
+		if adoptionDecisionHolds(decidedAt, policy, now) {
+			return ""
+		}
+		return stagelabels.LaneReasonAdoptionStalledPrefix + autoMergeReasonForkWorkflowUpdate
+	}
 	if adoptionOptionalCheckOnly(obs) || !adoptionStaleFrom(obs, rec, policy, now, decidedAt) {
 		return ""
 	}
@@ -3416,7 +3513,7 @@ func (c *Engine) escalateUnadoptableFork(ctx context.Context, store *stagelabels
 // queued fix (hivecommons/hive#15018), and without a presence source the
 // hive cannot tell, so the dwell alone decides.
 func (c *Engine) forkAuthorAway(ctx context.Context, rec stagelabels.Record, obs stageObservation, policy StageLabelPolicy, now time.Time) bool {
-	presence, ok := c.contributorPresence(ctx, obs.Author)
+	presence, ok := c.contributorPresence(ctx, obs.Author, obs.Owner+"/"+obs.Repo)
 	return forkAuthorAwayWith(rec, obs.HeadSHA, policy, now, presence, ok)
 }
 

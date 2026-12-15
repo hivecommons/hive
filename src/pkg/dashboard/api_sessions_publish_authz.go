@@ -49,9 +49,12 @@ var (
 //  2. the session exists and the caller may use it with a write role, the
 //     same share rule as POST /api/sessions/{id}/seed (owner, or read-write
 //     as its creator or on a shared session);
-//  3. req.Repo equals, byte for byte, both the hive's configured workspace
-//     repository (cfg.SessionsWorkspaceRepo) and the repository the session
-//     itself opened in (rec.WorkspaceRepo);
+//  3. req.Repo equals, byte for byte, the repository the session itself
+//     opened in (rec.WorkspaceRepo), and that repository is still one the
+//     hive offers sessions in (cfg.IsSessionsWorkspaceRepo: the configured
+//     workspace repo or a managed project repository) — so a session in
+//     any managed repo may publish there, while one whose repository the
+//     hive no longer manages may not;
 //  4. a requested branch is exactly sessionBranch(rec.ID) for a well-formed
 //     session id, and no force push is asked for.
 //
@@ -66,11 +69,16 @@ func authorizeSessionPublish(cfg *config.Config, rec *sessionRecord, actor sessi
 	if !actor.write || !canUseSession(actor, *rec) {
 		return errSessionPublishForbidden
 	}
-	own := cfg.SessionsWorkspaceRepo()
-	if own == "" || rec.WorkspaceRepo == "" {
+	if rec.WorkspaceRepo == "" {
 		return errSessionPublishNoRepo
 	}
-	if rec.WorkspaceRepo != own || req.Repo != own {
+	if _, ok := cfg.NormalizeSessionsWorkspaceRepo(rec.WorkspaceRepo); !ok {
+		if len(cfg.SessionsWorkspaceRepos()) == 0 {
+			return errSessionPublishNoRepo
+		}
+		return errSessionPublishWrongRepo
+	}
+	if req.Repo != rec.WorkspaceRepo {
 		return errSessionPublishWrongRepo
 	}
 	if req.Force {

@@ -560,7 +560,7 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 		c.recordPushBranchFailure(path, req, attempts, err.Error(), nowFn)
 		return
 	} else if reason != "" {
-		c.denyPushBranchRequest(path, req, reason, nowFn)
+		c.refusePushBranchRequest(ctx, path, req, owner, repoName, branch, reason, nowFn)
 		return
 	}
 
@@ -593,7 +593,7 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 	// Hooks are neutralised by pushBranchGitEnv, so the relay checks itself.
 	if log, err := pushBranchExec(ctx, req.Dir, env, "git", UnsignedHiveCommitLogArgs(sha)...); err == nil {
 		if reason := HiveCommitSignoffRefusal(log, HiveCommitIdentities{Logins: c.pushHiveIdentities()}); reason != "" {
-			c.denyPushBranchRequest(path, req, reason, nowFn)
+			c.refusePushBranchRequest(ctx, path, req, owner, repoName, branch, reason, nowFn)
 			return
 		}
 	}
@@ -601,7 +601,7 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 	// Queue-aware base sync: a lone clean merge of the queue-gated base is not
 	// worth a CI restart (enforce mode only; see pushBranchBaseMergeRefusal).
 	if reason := c.pushBranchBaseMergeRefusal(ctx, req.Dir, env, req.Repo, defBranch, sha); reason != "" {
-		c.denyPushBranchRequest(path, req, reason, nowFn)
+		c.refusePushBranchRequest(ctx, path, req, owner, repoName, branch, reason, nowFn)
 		return
 	}
 
@@ -615,7 +615,7 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 		return
 	}
 	if reason := pushBranchConfigRefusal(listing); reason != "" {
-		c.denyPushBranchRequest(path, req, reason, nowFn)
+		c.refusePushBranchRequest(ctx, path, req, owner, repoName, branch, reason, nowFn)
 		return
 	}
 
@@ -627,7 +627,7 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 	}
 	gitDir, isolation, cleanup, err := pushBranchIsolatedGitDir(repoInfo, branch, sha, fileUID)
 	if err != nil {
-		c.denyPushBranchRequest(path, req, err.Error(), nowFn)
+		c.refusePushBranchRequest(ctx, path, req, owner, repoName, branch, err.Error(), nowFn)
 		return
 	}
 	defer cleanup()
@@ -638,7 +638,7 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 	if exempt {
 		name, email, ok := gitidentity.AgentIdentity(req.Agent)
 		if !ok {
-			c.denyPushBranchRequest(path, req, "exempt person's PR: the lane's commit identity could not be resolved", nowFn)
+			c.refusePushBranchRequest(ctx, path, req, owner, repoName, branch, "exempt person's PR: the lane's commit identity could not be resolved", nowFn)
 			return
 		}
 		lane := gitidentity.SignoffLane{Name: name, Emails: []string{email}}
@@ -658,7 +658,7 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 			})
 		if err != nil {
 			if errors.Is(err, ErrExemptPushIdentity) {
-				c.denyPushBranchRequest(path, req, "exempt person's PR: "+err.Error(), nowFn)
+				c.refusePushBranchRequest(ctx, path, req, owner, repoName, branch, "exempt person's PR: "+err.Error(), nowFn)
 				return
 			}
 			c.recordPushBranchFailure(path, req, attempts, "exempt person's PR: "+err.Error(), nowFn)
@@ -669,7 +669,7 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 		// commits even when every commit it adds is the lane's (#20933).
 		if _, err := pushBranchExec(ctx, gitDir, ExemptPushHistoryEnv(pushEnv), "git", "merge-base", "--is-ancestor", exemptOld, sha); err != nil {
 			if req.ForceWithLease {
-				c.denyPushBranchRequest(path, req, ExemptForcePushRefusal, nowFn)
+				c.refusePushBranchRequest(ctx, path, req, owner, repoName, branch, ExemptForcePushRefusal, nowFn)
 				return
 			}
 			// Retried, not denied: the remote head may move on (or the

@@ -42,6 +42,13 @@ func TestAwaitingCINoteOnAdoptedPRWaitsForIntentCheck(t *testing.T) {
 	store.MarkAdoptedInPlace(key, "7e9dfd7", "contributor-offline", now)
 
 	ctx := context.Background()
+	// The head never moved off the contributor's: the agent's claimed push
+	// has not landed, so its note must not read as current (#23654).
+	head = "7e9dfd7"
+	if got := c.adoptedAwaitingCINote(ctx, "o/utah", 1091, agentNote); got != awaitingCIPushPendingNote || strings.Contains(got, "sweep will merge") {
+		t.Fatalf("unmoved head: %q", got)
+	}
+	head = "a75a567"
 	if got := c.adoptedAwaitingCINote(ctx, "o/utah", 1091, agentNote); got != awaitingCIIntentPendingNote {
 		t.Fatalf("unchecked hive head (App-linked commit, not yet recorded): %q", got)
 	}
@@ -71,7 +78,7 @@ func TestAwaitingCINoteOnAdoptedPRWaitsForIntentCheck(t *testing.T) {
 	if got := c.adoptedAwaitingCINote(ctx, "o/utah", 9999, agentNote); got != agentNote {
 		t.Fatalf("not adopted: %q", got)
 	}
-	if relayStatusNoteKey(awaitingCIIntentPendingNote) == "" || relayStatusNoteKey(awaitingCIIntentRefusedNote) == "" {
+	if relayStatusNoteKey(awaitingCIIntentPendingNote) == "" || relayStatusNoteKey(awaitingCIIntentRefusedNote) == "" || relayStatusNoteKey(awaitingCIPushPendingNote) == "" {
 		t.Fatal("rewritten notes must stay awaiting-ci status notes")
 	}
 }

@@ -487,3 +487,21 @@ func TestBundleWorkPackages_SplitFamilyYieldsOnePackagePerFileGroup(t *testing.T
 		t.Fatalf("bundleEntries offered %d packages, want 2", packages)
 	}
 }
+
+func TestBundleCreditMarker_GrowsAndKeepsEarlierCredits(t *testing.T) {
+	w := WorkBundle{
+		Root: github.Issue{Number: 100},
+		Children: []github.Issue{
+			{Number: 101, Body: "x\n\n<!-- hive:credit=spektacular,decomposer:scanner -->"},
+			{Number: 102, Body: "y\n\n<!-- hive:credit=spektacular,decomposer:scanner -->"},
+		},
+	}
+	want := "<!-- hive:credit=spektacular,decomposer:scanner,consolidator:bundle -->"
+	if got := bundleCreditMarker(w); got != want {
+		t.Fatalf("bundleCreditMarker = %q, want %q", got, want)
+	}
+	bare := WorkBundle{Root: github.Issue{Number: 1}, Children: []github.Issue{{Number: 2}}}
+	if got := bundleCreditMarker(bare); got != "<!-- hive:credit=consolidator:bundle -->" {
+		t.Fatalf("bare bundle marker = %q", got)
+	}
+}

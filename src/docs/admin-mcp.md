@@ -8,6 +8,9 @@ write takes a two-step confirmation.
 
 It is available on the `v6` line only.
 
+To list hives across a hub, or to make a small set of writes on a hosted hive
+from one hub session, use the [Hub MCP](hub-mcp.md).
+
 **On this page:** [Quick start](#quick-start) ·
 [Authentication](#authentication) · [Connect your client](#connect-your-client) ·
 [HTTP endpoint](#http-endpoint) · [Stdio binary](#stdio-binary) ·
@@ -340,8 +343,8 @@ capped at 256 KiB.
 
 | Tool                           | Returns                                                                                                                                          |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `hive_status`                  | Hive status summary                                                                                                                              |
-| `fleet_status`                 | Fleet state, including memory limit and out-of-memory kills (see note 1)                                                                         |
+| `hive_status`                  | Hive status summary (includes reduced `governor.producer_hold` summary `{engaged, until, saved_count}` while Drain mode is engaged)              |
+| `fleet_status`                 | Fleet state, including reduced `governor.producer_hold` summary `{engaged, until, saved_count}` while Drain mode is engaged, memory limit and out-of-memory kills (see note 1) |
 | `version_read`                 | Running build from `/api/version` (see note 2)                                                                                                   |
 | `claude_auth_status`           | Claude auth mode (`long-lived token` or `dashboard sign-in`); no token                                                                           |
 | `autonomy_readiness`           | Autonomy readiness                                                                                                                               |
@@ -387,6 +390,14 @@ capped at 256 KiB.
 | `governor_setup_proposal` | Proposed governor setup: each setting with a reason, and the write operation and args that apply it                                                                                                                     |
 | `audit_log`               | Audit entries; optional `repo`, `number`, `action`, `since`, `contributor`, `sensitive`, which search every retained audit file before the cap (see [Audit filters and item history](#audit-filters-and-item-history))  |
 | `item_history_read`       | Everything the hive recorded about one issue or PR, open or closed; needs `repo`, `number` (see [Item history](#item-history))                                                                                          |
+
+**Skins**
+
+| Tool             | Returns                                                                                                                                                                    |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `skins_list`     | The skin catalogue through the public `GET /api/skins`: built-in and installed skins with swatches, digests, the hive's default look and the viewer-choice policy; optional `surface` |
+| `skins_get`      | One full skin document (built-in `hive/<id>` or installed `owner/slug[@version]`) as canonical JSON with its digest, so it can be inspected, remixed or exported; needs `skin`; over HTTP only |
+| `skins_validate` | Validates one skin document without storing it: coded plain-language problems with fixes, or ok plus the digest; needs `document` (see [Skins](#skins))                     |
 
 **Logs**
 
@@ -454,8 +465,9 @@ capped at 256 KiB.
    - To change the queue, see [Contributor queue](#contributor-queue).
 7. **`github_api_usage`:** reads `GET /api/gh-rate-limits`, the endpoint
    behind the dashboard's GitHub API card: the core bucket, the API budget
-   mode, the calls that cost the most, the same hour summed per caller, the
-   per-agent caps and the ETag cache.
+   mode and its last day of conserve and critical stretches, the burn rate and
+   when it runs the budget down, the calls that cost the most, the same hour
+   summed per caller, the per-agent caps and the ETag cache.
    - It needs what the endpoint needs: a signed-in caller, with no role floor.
    - Reading it spends no core API call.
    - See [GitHub API usage](#github-api-usage) for how to read the answer.
@@ -549,7 +561,9 @@ The sections:
   loader accepts it, plus `skills.default` and each agent's skills).
 - **Knowledge:** `knowledge_pipeline`, `knowledge_connectors`,
   `knowledge_connectors_status`, `knowledge_agent_scopes`, `knowledge_public`.
-- **Panels the tabs load:** `upstream_watch`, `linear_agent`,
+- **Panels the tabs load:** `producer_hold` (Drain mode state: `engaged`,
+  `until`, `reason`, `saved_count`, `set_by`, `set_at`, and `producers`),
+  `upstream_watch`, `linear_agent`,
   `compliance_status`, `classifier_stats`, `watchdog_activity`.
 - **One agent** (needs `agent`): `agent`, `agent_prompt`, `agent_variables`.
   Prompt history is `prompt_history_read`.
@@ -580,8 +594,10 @@ and `refuse_operation` with `operation: "access.update"` returns the same reason
 ### GitHub API usage
 
 `github_api_usage` answers "why does this hive keep running out of GitHub API
-calls?". It returns what the dashboard shows on the GitHub API card and under
-Debug → GitHub API budget, plus the last hour summed per caller.
+calls?", "when will it run out at this pace?" and "did it run low in the last
+day?". It returns what the dashboard shows on the GitHub API card, the top-bar
+GitHub API chip and under Debug → GitHub API budget, plus the last hour summed
+per caller.
 
 The tool reads `GET /api/gh-rate-limits?usage=1`, the dashboard's own endpoint,
 as the caller. That endpoint asks for a signed-in caller and nothing more, and
@@ -594,7 +610,8 @@ hive's own in-memory count of the requests it made in the last hour.
 | Field                 | What it holds                                                                                                                                 |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `core`                | The core REST bucket: `limit`, `remaining`, `reset`, `observed_at` (when the hive last saw that reading) and `reset_in_seconds`               |
-| `api_budget`          | `mode`, `since` (when the mode last changed), `skipped_steps`, and the configured `reserve`, `critical` and `agent_reserve_floor` thresholds  |
+| `api_budget`          | `mode`, `since`, `skipped_steps`, `recent` (the last day's stretches), and the `reserve`, `critical` and `agent_reserve_floor` thresholds     |
+| `projection`          | The burn, and when it reaches each threshold before the reset (see **Reading the projection**). `null` with `projection_reason`               |
 | `top_consumers`       | The most charged rows, one per caller, method and endpoint: `requests`, `charged`, `not_modified`, `rate_limited`, `last_status`, `last_seen` |
 | `top_consumers_total` | How many such rows the hour holds. When it is more than `limit`, `top_consumers_truncated` is `true`                                          |
 | `by_caller`           | The same hour summed per caller: `requests`, `charged`, `not_modified`, `rate_limited`. Never cut by `limit`                                  |
@@ -628,6 +645,36 @@ It does not cut `by_caller` or `window_totals`.
 Start with `by_caller`. A caller that spreads its calls over many endpoints
 can be small in `top_consumers` and still be the biggest spender.
 
+**Reading the projection**
+
+`projection` carries `core.remaining` forward at the current pace
+([#23151](https://github.com/hivecommons/hive/issues/23151)):
+
+- `burn_per_min` is the charged core calls per minute over `burn_span_s` (the
+  last 10 minutes), from every caller that spends the hive's own bucket,
+  `agent:*` proxy calls included. `basis` says so in words. Pacing's own
+  `burn_per_min` leaves agent calls out, so the two can differ.
+- `calls_to_conserve` and `calls_to_critical` are the calls left before
+  `remaining` drops below `reserve` and `critical`.
+- `conserve_at`, `critical_at` and `exhausted_at` are set only when the pace
+  reaches that point **before** `core.reset`. `lasts_until_reset` is `true`
+  when none of them does and calls are left.
+- `top_burners` names up to five callers spending the most in the same span,
+  each with `per_min`.
+
+It works whether or not API budget pacing is on. While there is nothing to
+project from (no rate-limit reading, a window that has already reset, or
+under 5 minutes of recorded calls after a start), `projection` is `null` and
+`projection_reason` says why.
+
+`api_budget.recent` answers "did we run low in the last day?": one entry per
+conserve or critical stretch in the last 24 hours, newest first, with
+`entered`, `left` (`null` while it is still the mode), `duration_s` and
+`remaining` when it began. It is held in memory, so it is empty after a
+restart.
+
+See [Burn rate and projected run-out](operator-reference/runtime-and-quota.md#burn-rate-and-projected-run-out).
+
 **The budget modes**
 
 | Mode       | When                                                    | What the hive does                                                                  |
@@ -649,8 +696,10 @@ for the modes.
 
 **An older hive.** A hive built before this tool answers with `usage_view`
 `false`, its fixed ten `top_consumers`, and a `note` saying that `by_caller`,
-`window_totals`, `agent_caps` and `window_seconds` are missing. Upgrade the
-hive for the full answer.
+`window_totals`, `agent_caps` and `window_seconds` are missing. A hive built
+before the projection answers `projection: null` with a `projection_reason`
+asking to upgrade it, and no `api_budget.recent`. Upgrade the hive for the
+full answer.
 
 ### Cost by work item
 
@@ -807,6 +856,49 @@ Not recorded today:
   lack it. Then the issue's rows (an agent's claim) are not included; ask for
   the issue's history separately.
 
+### Skins
+
+The three skin read tools and the `skins.import`, `skins.delete` and
+`skins.select` write operations cover the skin library (RFC #22969 S-52):
+
+- **`skins_list`** pages the same catalogue the dashboard's skin switcher
+  reads (`GET /api/skins`, public): every built-in skin plus the
+  owner-imported library skins, each with id, version, swatches and digest,
+  beside the hive's `default` look and the viewer-choice policy. `surface`
+  filters to one surface (`spoke`, `hub`, `contributor`, `widget`);
+  `offset` pages past the row cap.
+- **`skins_get`** returns one full skin document — a built-in `hive/<id>`
+  (a bare theme id works too, as `?skin=` accepts) or an installed
+  `owner/slug[@version]`, unpinned resolving to the highest stored version —
+  as canonical JSON with its digest, so what an agent reads is exactly what
+  the digest is computed over and a saved file re-validates unchanged. There
+  is deliberately no spoke HTTP endpoint that serves a full document (the
+  public manifest serves metadata only), so this tool reads the library
+  directly and the stdio binary cannot serve it: over stdio it answers
+  "unsupported admin MCP read tool"; use the HTTP endpoint.
+- **`skins_validate`** runs the same Validate the import endpoint runs, on a
+  document passed as `arguments.document`, without storing anything. An
+  invalid document is a normal answer (`valid: false`) carrying each
+  problem's `code`, `field`, `message` and `fix`, not a tool error, so the
+  agent can read the fixes and try again; a valid one answers with the
+  `digest` it hashes to.
+- The write operations follow the two-step contract onto the owner-only,
+  audited library endpoints: `skins.import` (POST `/api/skins/import`,
+  audited `skin_import`) validates the document at preview time and refuses
+  one whose id and version is already stored with a different digest;
+  `skins.delete` (DELETE `/api/skins/{owner}/{slug}/{version}`, audited
+  `skin_delete`) needs a pinned version and names the safe built-in fallback
+  when the version is the current default; `skins.select`
+  (PUT `/api/config/dashboard/skin`, audited `config_dashboard_skin`) sets
+  the hive-wide default — empty derives it from the theme keys,
+  `local/overrides` is the operator palette — and a ref the catalogue does
+  not list is refused at preview. A viewer's own choice still wins over the
+  default.
+
+The public hub serves a separate, read-only skins MCP at
+`POST /api/skins/mcp` for browsing and verifying the marketplace catalogue
+(see [hub-server.md](api-reference/hub-server.md)).
+
 ### What a read masks
 
 Every read result is scrubbed in two ways.
@@ -851,11 +943,65 @@ shell for.
 | `agent_log_read`        | `GET /api/agents/{name}/log`                         | Any authenticated role                              | The agent's live terminal log: the newest `max_bytes` (default 64 KiB, max 128 KiB); needs `agent`, optional `explain` (`only`/`hide`) |
 | `agent_kicks_list`      | `GET /api/agents/{name}/kicks`                       | Any authenticated role                              | The agent's archived kick logs, newest first; needs `agent`                                                                            |
 | `agent_kick_read`       | `GET /api/agents/{name}/kicks/{id}`                  | Any authenticated role                              | One archived kick log, same bounds as `agent_log_read`; needs `agent`, `kick_id`                                                       |
+| `kick_outcomes_read`    | `GET /api/kick-outcomes`                             | Any authenticated role; detail for owner/read-write | What each kick came to (see [Kick outcomes](#kick-outcomes)); optional `agent`, `role`, `outcome`, `since`                             |
 | `run_log_read`          | `GET /api/runs/{key}/log`                            | Read                                                | A run's stage log, same bounds; needs `run`, optional `stage`, `gen`, `tail`                                                           |
 | `run_detail_read`       | `GET /api/runs/{key}/detail`                         | Any authenticated role (pane tails need read-write) | A run's detail; the oldest events, stages, PRs and notes and the oldest raw log bytes are dropped first; needs `run`                   |
 | `health_deep_read`      | `GET /api/health/deep`                               | None (public)                                       | The deep health check, whole                                                                                                           |
 | `prompt_history_read`   | `GET /api/prompt-history`                            | Read-write                                          | Delivered prompts, newest first; each prompt cut at 8 KiB (`cut`, `full_bytes`); optional `agent`, `window_hours`                      |
 | `config_effective_read` | `GET /api/diag/config` (as `/api/config/provenance`) | Owner, verified by the hive                         | Every configuration key and environment name, with the layer that set it; optional `offset`                                            |
+| `sessions_list`         | `GET /api/sessions`                                  | Any authenticated role (private: owner or creator)  | The Inception (spek) sessions the caller may see: status, startup state, error, viewers; oldest dropped first                          |
+| `session_log_read`      | `GET /api/sessions/{id}/log`                         | Any authenticated role (private: owner or creator)  | A session's terminal text (scrollback plus screen), same bounds; needs `session`, optional `lines`, `max_bytes`                        |
+
+### Inception (spek) sessions
+
+`sessions_list` and `session_log_read` (#23425) show what an Inception session
+shows on the dashboard, so a stuck, failed or waiting session can be diagnosed
+without opening the card.
+
+- `sessions_list` wraps `GET /api/sessions` as the caller. Under `response.sessions`
+  each session has its `id`, `name`, `vendor`, `creator`, `status` (`preparing`,
+  `running`, `ended`, `failed`, `deleting`), `message`, `error`, `startup` (the
+  screen a running session is stopped at, for example a login prompt), attached
+  viewers, keyboard holder, workspace and input queue. The list is oldest first;
+  when it passes the cap the oldest sessions are dropped and listed in `trimmed`.
+- `session_log_read` takes a `session` id from that list and wraps
+  `GET /api/sessions/{id}/log`: the tmux scrollback plus the visible screen, as
+  text. `lines` sets how much scrollback is captured (default 1000, at most
+  5000); `max_bytes` bounds the returned text like `agent_log_read`. The result
+  also carries `session` and `session_status`.
+- Visibility is the dashboard's: a private session is listed and readable only
+  for its creator and owners, and an unknown or hidden id answers not found.
+- Read-only. The tools never type into a session, change its keyboard holder or
+  resume it. The text is untrusted terminal output, scrubbed of credentials,
+  and the result carries `untrusted_content`.
+
+### Kick outcomes
+
+`kick_outcomes_read` (#23122) reports what a kick came to, without reading a
+terminal transcript. It wraps `GET /api/kick-outcomes` as the caller, so that
+endpoint's role rule applies: any authenticated role gets the one-line
+summary, and only owner and read-write get the detail (trigger, start/end
+times, PR, branch, sha, refusal code and the quoted stand-down/refusal text).
+A read-only role keeps the one-line summary only.
+
+- No filter: every agent's latest kick under `agents`, as `{kind, summary,
+  at}`, exactly as the endpoint returns it.
+- `agent`: that agent's last kicks (the endpoint's limit) under `kicks`,
+  newest first, with the detail fields a read-only role may not see.
+- `role`: the same per-agent list for every configured agent in that agent
+  role (for example `reviewer` or `scanner`), under `agents[]`, so a
+  fleet-wide pattern like “all reviewers end with no visible action” is one
+  call. It is not combined with `agent`.
+- Optional `outcome` (one of `opened_pr`, `pushed_commit`, `commented`,
+  `recorded_beads`, `stood_down`, `refused`, `still_running`,
+  `ended_no_visible_action`) and `since` (RFC3339, or a duration such as
+  `24h` or `7d`) filter the selection. A role read lists only agents with a
+  matching kick when a filter is set.
+- `counts` holds a count per outcome kind for the selection (zero included),
+  with `total` entries, so the share of unproductive kicks needs no paging.
+- The quoted text is untrusted agent text: the endpoint stores it redacted
+  and capped, the wrapper scrubs it again, and the result carries
+  `untrusted_content`. No raw terminal text is returned.
 
 **Plain-text logs** come back as `{text, content_type, truncated, bytes_total,
 bytes_returned, max_bytes, redactions}`. The dashboard's own plain-text
@@ -1091,24 +1237,27 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | GitHub                       | `github.agent_api_hourly_cap`, `github.settings`                                                                                                                                                                                        |
 | Fleet                        | `fleet.autonomy_level`                                                                                                                                                                                                                  |
 | Hive restart                 | `hive.restart` (owner only; current image, no upgrade) |
+| Skins                        | `skins.import`, `skins.delete`, `skins.select` (see [Skins](#skins)) |
 | Plans                        | `plan.propose`, `plan.approve`, `plan.reject`                                                                                                                                                                                           |
-| Governor                     | `governor.feature_settings`, `governor.general_settings`, `governor.thresholds`, `governor.threshold_scaling`                                                                                                                           |
+| Governor                     | `governor.feature_settings`, `governor.general_settings`, `governor.producer_hold`, `governor.thresholds`, `governor.threshold_scaling`                                                                                                 |
 | Issue filter                 | `project.issue_filter`                                                                                                                                                                                                                  |
 | Project repositories and upstream watch | `project.repos`, `upstream_watch` |
 | Sentinel                     | `sentinel.settings`                                                                                                                                                                                                                     |
 | Label-driven approval        | `governor.label_driven`                                                                                                                                                                                                                 |
-| Stale contributor PRs        | `governor.stage_labels`                                                                                                                                                                                                                 |
+| Stage-label debounce and PR timers | `governor.stage_labels`, `project.filed_for_help_release` |
 | Write-back                   | `writeback.kind_policy`                                                                                                                                                                                                                 |
 | Merge settings               | `auto_merge.update`                                                                                                                                                                                                                     |
 | Let hive decide              | `decisions.delegate_settings`                                                                                                                                                                                                           |
 | Code scanning sweep          | `code_scanning.settings`                                                                                                                                                                                                                |
 | Review settings              | `review.settings`                                                                                                                                                                                                                       |
 | Scanner settings             | `scanner.settings` |
+| Session publishing           | `sessions.publish` |
 | Advisor lane                 | `advisor.settings`, `advisor.agent`, `advisor.roles`                                                                                                                                                                                    |
 | Repositories                 | `repository.pause`, `repository.resume`, `repository.auto_merge`, `repository.item_hold`                                                                                                                                                |
 | Activity monitor row actions | see below                                                                                                                                                                                                                               |
 | Budget                       | `budget.update`, `budget.reset`, `budget.ignore`                                                                                                                                                                                        |
 | Contributor queue            | `contributor_queue.order`, `contributor_queue.hold`, `contributor_queue.hold_clear`                                                                                                                                                     |
+| Contributor admission        | `contribute.admission` (model filter and reasoning effort floor) |
 | Contributors                 | `contributor.trust`, `contributor.agent_role`, `contributor.agent_role_grants`, `contributor.revoke`, `contributor.requeue`, `contributor.delete`                                                                                       |
 | Backup                       | `backup.create` (the archive itself is not returned through MCP)                                                                                                                                                                        |
 | Circuit breaker              | `circuit_breaker.engage`, `circuit_breaker.release`                                                                                                                                                                                     |
@@ -1269,8 +1418,15 @@ primary first. Removing a repository also removes its upstream watch entry.
 
 `upstream_watch` accepts `enabled`, `interval` (a duration such as `6h`), and
 `repos`, a map of repository names to partial entries or `null` to remove an
-entry. Entries accept `upstream`, `sources`, `pr_labels`, `max_issues_per_run`,
-`label`, and `start_from`. A repository must already belong to the project.
+entry. Entries accept `upstream`, `sources`, `branch`, `pr_labels`,
+`exclude_paths`, `max_issues_per_run`, `label`, `start_from`, `candidates`,
+and `candidates_since`. `sources` includes `releases`, `prs`, and the opt-in
+`commits`; `branch` names the branch `commits` watches (blank = the upstream's
+default branch). `candidates: true` labels the fork's merged hive fix PRs the
+upstream still lacks `upstream-candidate`, and `candidates_since` is the
+`YYYY-MM-DD` merge date that scan starts from; see
+[Upstream candidates](upstream-watch.md#upstream-candidates). A repository must
+already belong to the project.
 Both operations require owner access, audit their saves, and refuse a
 confirmation if the settings read by the preview have changed.
 
@@ -1283,6 +1439,9 @@ other role.
   `hard_suppress_labels` buckets (`needs_human`, `needs_direction`,
   `needs_decision`, `needs_spec`), and `reporter_trust` (`enabled`,
   `trusted_associations`, `trusted_logins`, `untrusted_require_labels`).
+  `reporter_trust` also holds the hive-wide clanker-requested PR policy;
+  see [The clanker-requested PR policy](#the-clanker-requested-pr-policy)
+  below.
 - `sentinel.settings` changes Sentinel's `sensitive_paths`,
   `disabled_behaviors`, `exempt_logins` and `trusted_authors_block`. A
   repository with its own list
@@ -1320,6 +1479,17 @@ The preview says plainly when a change lets more through:
   triage labels added, or a hard-suppress label removed. Turning reporter
   trust on is not widening: it makes issues from untrusted reporters wait for
   a triage label.
+- **More pull requests let through by the clanker-requested policy:** the
+  hive-wide action moved down the order `close`, `park`, then `report`
+  (`close` to `park`, `park` to `report`, `close` to `report`), the
+  `clanker_requested` switch turned off, a tier added to
+  `clanker_requested_approved_tiers`, an account added to
+  `clanker_requested_approved_users`, a trusted association or trusted login
+  added (the policy approves trusted reporters too), or the policy label
+  renamed while the policy is on (pull requests still carrying the old label
+  are no longer held). Moving the action up, turning the switch on, or
+  removing a tier or account only tightens and is not flagged; neither is
+  editing a notice or the addendum.
 - **Fewer pull requests flagged by Sentinel:** sensitive paths removed, a
   behavior disabled, an exempt login added, or `trusted_authors_block` turned
   off. The preview names the pull requests that would no longer be held. For
@@ -1334,6 +1504,45 @@ cannot tell from its side whether the record carries one.
 Neither operation itself adds or removes a label, approves, or merges
 anything. Turning reporter trust on does make later scans mark each held
 issue as waiting for triage, with a label and a one-time comment.
+
+### The clanker-requested PR policy
+
+`project.issue_filter` reads and changes every hive-wide setting of the
+clanker-requested PR policy, the same settings as the "Clanker-requested
+PRs" controls on Settings → Labels. They go in the `reporter_trust` object:
+
+| Argument                           | Takes                       | Meaning                                                                                                                                                  |
+| ---------------------------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `clanker_requested`                | `true` or `false`           | The hive-wide switch. Off, only repositories with their own action apply the policy.                                                                    |
+| `clanker_requested_label`          | a label                     | The label the policy parks pull requests with. It cannot be empty.                                                                                      |
+| `clanker_requested_addendum`       | text, at most 1000 bytes    | Appended to the policy's notices; `""` removes it.                                                                                                       |
+| `clanker_requested_action`         | `park`, `close` or `report` | What the policy does with an unapproved author's pull request in repositories that inherit the hive-wide action. There is no hive-wide `off`: use the switch. |
+| `clanker_requested_approved_tiers` | `{add, remove, clear}`      | Contributor tiers (`newcomer`, `contributor`, `trusted`, `merger`, `advisor`) whose verified members count as approved. Emptied, no tier approves anyone; it does not go back to the default `trusted`, `merger`, `advisor`. |
+| `clanker_requested_approved_users` | `{add, remove, clear}`      | GitHub accounts approved whatever their association or tier, given by login.                                                                           |
+| `clanker_requested_close_message`  | text, at most 4000 bytes    | The close notice; `""` restores the built-in notice.                                                                                                     |
+| `clanker_requested_park_message`   | text, at most 4000 bytes    | The park notice; `""` restores the built-in notice.                                                                                                      |
+
+The preview looks up each login added to `clanker_requested_approved_users`
+for its GitHub account ID, through `POST /api/clanker-requested/accounts/resolve`,
+and sends the ID with the login, so the account stays approved after it is
+renamed. A login GitHub does not know is refused, and nothing is previewed.
+Adding an account that is already in the list under another login changes
+nothing. `remove` names the login the list shows.
+
+For example, to close unapproved pull requests hive-wide and approve one more
+account:
+
+```json
+{"operation": "project.issue_filter",
+ "args": {"reporter_trust": {"clanker_requested": true,
+                             "clanker_requested_action": "close",
+                             "clanker_requested_approved_users": {"add": ["ext-maint"]}}}}
+```
+
+The preview states what the policy does after the change, and the confirm is
+refused if any policy setting changed since the preview, including one the
+change does not name. A repository with its own action or tier set keeps it;
+the per-repository overrides are not changed here.
 
 `governor.label_driven` changes label-driven approval, the settings on
 Settings → Repos, through `PUT /api/config/governor/repos` (owner only):
@@ -1366,10 +1575,12 @@ workflows started by untrusted events. The supersede-park actors list
 (`project.label_driven_supersede_park_actors`) is not offered: it has no
 Settings control either. These keys are not hub-managed.
 
-`governor.stage_labels` changes the stale contributor PR settings on
-Settings → Labels, through `PUT /api/config/governor/labels` (owner only).
-It is the first operation for any `governor.labels.stage.*` key:
+`governor.stage_labels` changes stage-label debounce and PR timers on
+Settings → Labels, through `PUT /api/config/governor/labels` (owner only):
 
+- `debounce` (`governor.labels.stage.debounce`), a Go duration such as
+  `5m`, at most `1h`. A proposed stage must hold for this long before the
+  hive moves an existing PR stage label. `"0"` or `""` turns debounce off.
 - `abandon_after` (`governor.labels.stage.abandon_after`), a Go duration
   such as `168h`; `"0"` or `""` turns the idle clock off.
 - `abandon_after_trusted` (`governor.labels.stage.abandon_after_trusted`), a
@@ -1409,6 +1620,11 @@ The timer keys are widening the same way: a repository added to
 `person_grace` where repositories are listed, lets the hive take over a
 person's PR it could not take over before (see
 [stage-labels.md](labels-and-control-signals/stage-labels.md#a-persons-idle-pr-the-opt-in-takeover-timer)).
+
+`project.filed_for_help_release` sets `project.filed_for_help_release_after`
+through `PUT /api/config/governor/labels` (owner only): `release_after` is a
+positive Go duration such as `24h`, `off`, or `""` to keep the filed-for-help
+marker until a maintainer removes it.
 
 `agent.cadences` and `writeback.kind_policy` change two more settings an
 owner otherwise changes on the dashboard, through the endpoints those
@@ -1726,6 +1942,28 @@ dashboard's Review Gate controls. It is owner only.
 - The endpoint records a `config_scanner` audit entry naming you.
   This operation merges, approves and closes nothing itself.
 
+`sessions.publish` turns `dashboard.sessions.publish` on or off through the
+same owner-only `PUT /api/config/dashboard` endpoint as Settings → Dashboard →
+Publish specs from sessions.
+
+- Pass `{"enabled": true}` or `{"enabled": false}`. Only
+  `{"sessions":{"publish":...}}` is sent; every other dashboard setting keeps
+  its value. A request that matches the saved value is refused as no change.
+- The preview reads `settings_read` section `dashboard` and shows the saved
+  value before and after, the effective value after the write and its source
+  (`sessions.publish_effective`, `sessions.publish_source`). When
+  `HIVE_SESSIONS_PUBLISH` is set it decides: the preview says the saved change
+  does not take effect until the variable is unset.
+- Turning it on is disclosed as widening (the hive files issues and pushes the
+  session's own branch with its own GitHub credential); with the variable
+  deciding, as deferred widening. Publish authorization is unchanged and the
+  session never receives a credential.
+- `write_confirm` refuses if the saved value, effective value or source
+  changed after the preview, then reads back all three.
+- The endpoint records a `config_dashboard_settings` audit entry naming you
+  and `sessions.publish`. This operation publishes, merges, approves and
+  closes nothing itself.
+
 `governor.general_settings` changes the governor settings on Settings →
 General through `PUT /api/config/governor/general-advanced`, the endpoint that
 tab saves through. It is owner only. Use it to set the eval interval, to
@@ -1775,6 +2013,79 @@ without the emoji) on or off.
 {"operation": "governor.general_settings", "args": {"write_for_floor_tier": true}}
 {"operation": "governor.general_settings", "args": {"plain_text_agent_footer": true}}
 ```
+
+`governor.producer_hold` engages, extends, or releases [Drain mode (producer hold)](agent-configuration.md#drain-mode-producer-hold) through `POST /api/producers/hold`, the same owner-only path the dashboard uses. Read the full Drain mode state at any time with `settings_read` section `producer_hold` (owner only; returns `engaged`, `until`, `reason`, `saved_count`, `set_by`, `set_at`, and `producers`); `hive_status` and `fleet_status` include only the reduced summary `{engaged, until, saved_count}` under `governor.producer_hold` while a hold is engaged so owner-only metadata stays behind the owner gate.
+
+- **`action` is required:** `"hold"` or `"release"`.
+- **Duration (`action: "hold"` only):** pass `for_s` (seconds, e.g. `7200` for 2h or `28800` for 8h) or `until` (future RFC 3339 timestamp), never both; on a new hold, omitting both (or passing `for_s: 0`) creates an unbounded hold until released. Optional `reason` sets the note shown in the banner. `for_s`, `until`, and `reason` are refused with `action: "release"`.
+- **Extending an engaged hold:** calling `action: "hold"` while Drain mode is already engaged sends `extend: true` and updates only supplied fields without overwriting the saved original cadences: omitting both `for_s` and `until` preserves the current deadline (pass `for_s: 0` to explicitly remove the deadline), and omitting `reason` preserves the existing reason (so a bare `{"action": "hold"}` on an engaged hold is a no-op).
+- **Preview names affected producers:** `write_preview` reads `settings_read` section `producer_hold` and lists the producing agents that will be paused, kept paused, or restored.
+- **Exact restore and audit:** `action: "release"` restores every saved `(mode, agent)` cadence byte-for-byte, and both actions write `producer_hold` / `producer_release` audit rows with `via=admin-mcp`.
+
+```json
+{"operation": "governor.producer_hold", "args": {"action": "hold", "for_s": 28800, "reason": "overnight drain"}}
+{"operation": "governor.producer_hold", "args": {"action": "hold", "until": "2026-12-12T18:00:00Z"}}
+{"operation": "governor.producer_hold", "args": {"action": "release"}}
+```
+
+### Clanker-requested policy
+
+The [clanker-requested policy](contributor-relay.md#steering-outside-prs-to-the-relay-clanker_requested)
+acts on PRs from authors the hive has not approved that did not come through
+the contributor relay. Its settings, in brief:
+
+- **Three actions**, hive-wide in
+  `project.issue_filter.reporter_trust.clanker_requested_action`: `park` (the
+  default: label, hold and one park notice), `close` (one close notice, then
+  close) and `report` (no change on GitHub; a `clanker_requested_would_close`
+  audit entry). The `clanker_requested` switch turns the hive-wide action on.
+- **Per-repository overrides** in `project.repo_policies[]`: an action
+  (`off`, `park`, `close` or `report`) that runs even while the hive-wide
+  switch is off, a tier set that replaces the hive-wide one, extra approved
+  accounts that only add, and notice overrides.
+- **Approval sources and defaults.** Any one approves: a trusted association
+  or trusted login, a verified, non-revoked contributor in an approved tier
+  (default `trusted`, `merger`, `advisor`), or an approved account, matched on
+  its account ID.
+- **Exemptions.** The hive's App and identities, GitHub bot accounts and relay
+  PRs are never parked, closed or reported. No repository setting removes
+  them or association approval.
+- **Editable notices.** Close and park notices, hive-wide and per repository,
+  with the `{linked_issues}` and `{relay_setup_url}` placeholders and a
+  4000-byte limit. No PR receives the same kind of notice twice.
+- **Safety limit.** At most 60 automatic closes per repository per hour;
+  beyond that the PR is parked and a `clanker_requested_safety_deferred` entry
+  is written. Backlog closes and re-closes of an author's reopen do not count.
+- **Backlog.** For a repository in `park` or `close`, an owner can close the
+  PRs this policy parked after confirming the listed PRs; a changed list
+  refuses the confirmation.
+
+What the admin MCP can do with it today:
+
+- **Read.** `settings_read` with section `governor` returns the hive-wide
+  values under `reporterTrust` (`clankerRequested`, `clankerRequestedAction`,
+  `clankerRequestedApprovedTiers`, `clankerRequestedApprovedUsers`, the
+  notices and the built-in defaults) and each repository's `effective` and own
+  `value` under `repoClankerRequested`.
+- **Watch it work.** `audit_log` with `action: clanker_requested_*` and a
+  `repo` lists every park, close, re-close, would-close, safety deferral,
+  release and backlog run, with the author's login and account ID, the
+  recorded reasons and the actor. The report-first rollout reads these: set
+  one repository to `report`, read its `clanker_requested_would_close`
+  entries, then switch it to `close`.
+- **Write the hive-wide settings.** `project.issue_filter` changes every
+  hive-wide `clanker_requested*` key in its `reporter_trust` object; see
+  [The clanker-requested PR policy](#the-clanker-requested-pr-policy).
+- **Not yet: per-repository overrides and the backlog.** There is no
+  per-repository or backlog operation (hivecommons/hive#24145). Change the
+  per-repository settings in the dashboard (**Settings → Repos**) or in
+  `hive.yaml`, and run the backlog close through
+  `POST /api/clanker-requested/backlog/preview` and `/confirm` (owner only);
+  see [Dashboard](dashboard.md#settings--labels--reporter-trust-clanker-requested).
+
+On a hive managed by a hub, upgrade the hub first. The hub's configuration
+sync replaces the whole issue filter, and an older hub drops these settings on
+its next re-save.
 
 ### Contributor queue
 
@@ -1828,6 +2139,28 @@ What the previews show and check:
 The previews read the stored lists through
 `GET /api/contribute/queue?controls=1`, which answers owner and read-write
 only. A hive too old to answer it says so, and the preview is refused.
+
+`contribute.admission` changes the contributor model filter and reasoning
+effort floor (Governor → Hub) through the owner-only
+`PUT /api/config/governor/hub` the dashboard saves them with.
+
+- Pass only what changes: `allow_models` (the whole new list of model
+  patterns; `[]` clears it), `reject_unknown_models`, `min_reasoning_effort`
+  (a level on the effort ladder, or `""` for no floor) and
+  `reject_unknown_effort`. Only changed fields are sent, as the
+  `hub.contribute_*` keys.
+- The preview reads `settings_read` section `governor` and shows each field
+  before and after. It says when a change has no effect: an allowlist with
+  `reject_unknown_models` off rejects nobody.
+- When the model filter changes, the preview lists which models contributor
+  runs reported in the last 30 days would be admitted and which rejected, so
+  a pattern that locks out working relays shows before it is confirmed.
+- The filter applies at each relay's next connection; relays already
+  connected are not disconnected.
+- Clearing the allowlist, turning a reject switch off, adding a pattern or
+  lowering the effort floor is disclosed as widening.
+- `write_confirm` refuses if a named field changed after the preview, then
+  reads the settings back.
 
 ### Activity monitor row actions
 

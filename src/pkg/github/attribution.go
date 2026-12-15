@@ -236,6 +236,7 @@ const (
 const (
 	backendBob     = "bob"      // IBM bobshell CLI; the binary is `bob`
 	backendLiteLLM = "litellm"  // Claude Code pointed at a LiteLLM proxy
+	backendCopilot = "copilot"  // GitHub Copilot CLI
 	toolBobshell   = "bobshell" // display name for the bob binary's version
 	binaryClaude   = "claude"
 	// bobAutoModel mirrors the dashboard's cli_models.go bobAutoModel: bob
@@ -244,7 +245,57 @@ const (
 	// model actually served the session) is a known follow-up, deliberately
 	// out of scope here.
 	bobAutoModel = "auto"
+	// copilotAutoModel mirrors the dashboard's cli_models.go copilotAutoModel:
+	// `copilot --model auto` is Copilot Fusion (Auto), where the CLI picks the
+	// concrete model per task. The trailer renders it as "auto(cli)" so a
+	// reader can tell the CLI resolved the model rather than the value being a
+	// placeholder (#23915).
+	copilotAutoModel = "auto"
+	// copilotCLIResolvedSuffix marks a model the CLI resolves itself, e.g.
+	// "auto(cli)".
+	copilotCLIResolvedSuffix = "(cli)"
+	// fusionTierUnknown is the recorded value for a Copilot Fusion run whose
+	// tier the relay could not read, so a missing tier never reads as
+	// "standard" (#23915).
+	fusionTierUnknown = "unknown"
 )
+
+// renderRequestedModel renders the model descriptor for the trailer. Copilot
+// Fusion (Auto) is the one case where a bare "auto" reads like a defect: the
+// CLI chose the concrete model, so the trailer says so explicitly (#23915).
+// Every other value passes through unchanged.
+func renderRequestedModel(backend, model string) string {
+	m := strings.TrimSpace(model)
+	if backend == backendCopilot && strings.EqualFold(m, copilotAutoModel) {
+		return copilotAutoModel + copilotCLIResolvedSuffix
+	}
+	return m
+}
+
+// isCopilotFusionRun reports whether the invocation is Copilot Fusion (Auto),
+// where the model identity includes the Fusion tier (#23915). A model already
+// rendered with the CLI-resolved suffix is still Fusion.
+func isCopilotFusionRun(backend, model string) bool {
+	if backend != backendCopilot {
+		return false
+	}
+	m := strings.ToLower(strings.TrimSpace(model))
+	m = strings.TrimSuffix(m, copilotCLIResolvedSuffix)
+	return m == copilotAutoModel
+}
+
+// fusionTierFor renders the fusion_tier value: the tier a relay reported, or
+// an explicit "unknown" for a Fusion run whose tier it could not read. Empty
+// for a non-Fusion run, which omits the key entirely.
+func fusionTierFor(backend, model, tier string) string {
+	if t := strings.TrimSpace(tier); t != "" {
+		return t
+	}
+	if isCopilotFusionRun(backend, model) {
+		return fusionTierUnknown
+	}
+	return ""
+}
 
 // InvocationMeta is the launch-time metadata the hive knows about what it
 // invoked. Fields left empty are OMITTED from the trailer and audit detail —
@@ -263,6 +314,14 @@ type InvocationMeta struct {
 	// Effort is the reasoning effort (e.g. "low", "medium", "high", "minimal")
 	// requested at launch for backends that support it. Omitted when empty.
 	Effort string
+	// FusionTier is the effective Copilot Fusion tier (e.g. "high", "max")
+	// a relay reported for a Fusion (model=auto) run (hivecommons/hive#23915),
+	// rendered as "fusion_tier=<v>". Fusion has no reasoning effort, so the
+	// tier is never written into Effort. A Fusion run whose relay reported no
+	// tier renders "fusion_tier=unknown" rather than omitting the key, so an
+	// unread tier never looks like a standard run. Non-Fusion runs omit the
+	// key (additive), leaving their signatures unchanged.
+	FusionTier string
 	// AdvisorModel is the SECOND model that reviewed the work — omp's
 	// --advisor today (hivecommons/hive#7760) — rendered as "advisor=<model>".
 	// Omitted when the launch had no reviewer; a single-model backend's trailer
@@ -279,6 +338,18 @@ type InvocationMeta struct {
 	PrewalkPlannerEffort  string
 	PrewalkExecutorModel  string
 	PrewalkExecutorEffort string
+	// Orchestrator* are the planner and executor (each with its effort) an
+	// agy Orchestrator run used (hivecommons/hive#23583). The Orchestrator id
+	// in Model does not name them: agy keeps them in its saved settings.
+	// Rendered as "orchestrator_planner=<model>",
+	// "orchestrator_planner_effort=<v>", "orchestrator_executor=<model>" and
+	// "orchestrator_executor_effort=<v>"; omitted when empty (additive keys).
+	// Unlike the prewalk keys, a literal "unknown" is a recorded value: the
+	// run was an Orchestrator run whose pair could not be read.
+	OrchestratorPlannerModel   string
+	OrchestratorPlannerEffort  string
+	OrchestratorExecutorModel  string
+	OrchestratorExecutorEffort string
 	// Tool is the display name for the version field (e.g. "bobshell"); the
 	// trailer renders it as "<tool>=<version>".
 	Tool string
@@ -319,7 +390,8 @@ func (m InvocationMeta) pairs() []string {
 	}
 	add("agent", m.Agent)
 	add("backend", m.Backend)
-	add("model", m.Model)
+	add("model", renderRequestedModel(m.Backend, m.Model))
+	add("fusion_tier", fusionTierFor(m.Backend, m.Model, m.FusionTier))
 	add("effort", m.Effort)
 	add("advisor", m.AdvisorModel)
 	add("advisor_effort", m.AdvisorEffort)
@@ -327,6 +399,10 @@ func (m InvocationMeta) pairs() []string {
 	add("prewalk_planner_effort", m.PrewalkPlannerEffort)
 	add("prewalk_executor", m.PrewalkExecutorModel)
 	add("prewalk_executor_effort", m.PrewalkExecutorEffort)
+	add("orchestrator_planner", m.OrchestratorPlannerModel)
+	add("orchestrator_planner_effort", m.OrchestratorPlannerEffort)
+	add("orchestrator_executor", m.OrchestratorExecutorModel)
+	add("orchestrator_executor_effort", m.OrchestratorExecutorEffort)
 	if ver := strings.TrimSpace(m.ToolVersion); ver != "" {
 		tool := strings.TrimSpace(m.Tool)
 		if tool == "" {
@@ -716,6 +792,8 @@ func ParseAttributionTrailer(body string) (InvocationMeta, bool) {
 			meta.Model = value
 		case "effort":
 			meta.Effort = value
+		case "fusion_tier":
+			meta.FusionTier = value
 		case "advisor":
 			meta.AdvisorModel = NormalizeAttributionModel(value)
 		case "advisor_effort":
@@ -728,16 +806,40 @@ func ParseAttributionTrailer(body string) (InvocationMeta, bool) {
 			meta.PrewalkExecutorModel = NormalizeAttributionModel(value)
 		case "prewalk_executor_effort":
 			meta.PrewalkExecutorEffort = value
+		case "orchestrator_planner":
+			meta.OrchestratorPlannerModel = NormalizeAttributionModel(value)
+		case "orchestrator_planner_effort":
+			meta.OrchestratorPlannerEffort = value
+		case "orchestrator_executor":
+			meta.OrchestratorExecutorModel = NormalizeAttributionModel(value)
+		case "orchestrator_executor_effort":
+			meta.OrchestratorExecutorEffort = value
 		case "hive_version":
 			// Version strings are case-sensitive and not normalized like
 			// model names: keep the raw field value.
 			_, raw, _ := strings.Cut(field, "=")
 			meta.HiveVersion = strings.TrimSpace(raw)
+		case "session", "requested_by", "standby_lane", "standby_tier":
+			// Known non-tool metadata keys; leave Tool/ToolVersion untouched.
+		default:
+			// Harness / tool version pair rendered as "<tool>=<version>"
+			// (e.g. "claude=2.1.337", "codex=0.5.2", "tool=2.1.0").
+			_, raw, _ := strings.Cut(field, "=")
+			raw = strings.TrimSpace(raw)
+			if toolVersionPattern.MatchString(raw) {
+				meta.Tool = strings.ToLower(strings.TrimSpace(key))
+				meta.ToolVersion = raw
+			}
 		}
 	}
 	meta.Agent = NormalizeAttributionValue(meta.Agent)
 	meta.Backend = NormalizeAttributionValue(meta.Backend)
 	meta.Model = NormalizeAttributionModel(meta.Model)
+	// A Copilot Fusion trailer says "auto(cli)" so the CLI-resolved provenance
+	// is explicit (#23915); the requested model it records is still "auto".
+	if meta.Backend == backendCopilot && meta.Model == copilotAutoModel+copilotCLIResolvedSuffix {
+		meta.Model = copilotAutoModel
+	}
 	if meta.Agent == "unknown" {
 		meta.Agent = ""
 	}
@@ -751,7 +853,10 @@ func ParseAttributionTrailer(body string) (InvocationMeta, bool) {
 	}
 	// advisor/prewalk keys are additive: a trailer written before they existed
 	// parses with them empty, which means legacy/unknown, never "solo". Only
-	// placeholder values are cleared.
+	// placeholder values are cleared. The orchestrator_* keys are not in this
+	// loop on purpose: their "unknown" means an Orchestrator run whose pair
+	// could not be read, which stats and review independence must tell apart
+	// from a trailer that never had the keys.
 	for _, p := range []*string{
 		&meta.AdvisorModel, &meta.AdvisorEffort,
 		&meta.PrewalkPlannerModel, &meta.PrewalkPlannerEffort,

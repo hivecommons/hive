@@ -58,9 +58,6 @@ func newEditPRMockServerWithBody(t *testing.T, authorLogin, authorType string, m
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
 	}))
-	// A previous httptest server may have cached a 404 on this reused port.
-	dropREST404NegativeEntriesForHost(srv.Listener.Addr().String())
-	t.Cleanup(func() { dropREST404NegativeEntriesForHost(srv.Listener.Addr().String()) })
 	return srv
 }
 
@@ -246,8 +243,6 @@ func TestIssueRequestWatcher_EditPRRefusesNewCarriedFenceMarker(t *testing.T) {
 			srv := newEditPRMockServerWithBody(t, editPRTestBot, "Bot", false, tc.current, &patches)
 			defer srv.Close()
 			c := editPRTestClient(t, srv.URL)
-			// Isolate this server from cached 404s if an earlier server's port is reused.
-			c.client = newTokenClient(t.TempDir(), srv.URL)
 			recs := captureAudit(c)
 			dir := withIssueDir(t)
 

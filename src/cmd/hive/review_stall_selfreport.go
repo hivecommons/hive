@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -9,6 +11,7 @@ import (
 	"github.com/hivecommons/hive/pkg/fleetreport"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // appendReviewStallSelfReports files the hive's own self-report when the
@@ -16,10 +19,11 @@ import (
 // (hivecommons/hive#22933).
 //
 // It reports through the existing fleet-report observation channel: an
-// observation report carries a stable fingerprint per (cause, repository), so
-// the publisher's fingerprint dedupe keeps ONE issue open and updates it, and
-// the observation ledger closes it when the condition stops appearing. No
-// second reporting channel is introduced.
+// observation report carries a stable fingerprint per cause, so every hive and
+// every repository stalled for the same cause joins ONE fleet issue. The
+// publisher's fingerprint dedupe keeps that issue open and updates it, and the
+// observation ledger closes it when no affected hive still reports the
+// condition. No second reporting channel is introduced.
 //
 // A nil FleetReport result is the dry-run / not-attached case: nothing is
 // appended and nothing is filed.
@@ -28,10 +32,19 @@ func appendReviewStallSelfReports(cfg *config.Config, actionable *github.Actiona
 		return
 	}
 	dispatchEnabled := cfg.Review.ReviewDispatchEnabled()
+	var enforcers []string
 	if dispatchEnabled {
 		// When dispatch is on, only a head the planner itself left waiting for
 		// a free reviewer is a stall; a head with no verdict yet is ordinary.
 		if len(plan.Waiting) == 0 {
+			return
+		}
+	} else {
+		// With dispatch off a green head is only held for a verdict when some
+		// merge gate still enforces one; otherwise review is simply off and
+		// nothing is stalled (hivecommons/hive#23165).
+		enforcers = reviewVerdictEnforcers(cfg)
+		if len(enforcers) == 0 {
 			return
 		}
 	}
@@ -39,6 +52,15 @@ func appendReviewStallSelfReports(cfg *config.Config, actionable *github.Actiona
 	stalls := review.PlanReviewStalls(dispatchEnabled, candidates, plan, cfg.Review.ReviewStallSelfReportCycles())
 	if len(stalls) == 0 {
 		return
+	}
+	hive := strings.TrimSpace(cfg.HiveID)
+	resolvedConfig := reviewStallResolvedConfig(cfg)
+	for i := range stalls {
+		stalls[i].Enforcers = enforcers
+		stalls[i].ResolvedConfig = resolvedConfig
+		if hive != "" {
+			stalls[i].Hive = hive
+		}
 	}
 	slug := ""
 	if dashSrv != nil {
@@ -53,17 +75,68 @@ func appendReviewStallSelfReports(cfg *config.Config, actionable *github.Actiona
 		ClusterID:  os.Getenv("HIVE_CLUSTER_ID"),
 		Now:        time.Now().UTC(),
 	}
-	for _, s := range stalls {
+	// One issue per cause for the fleet: fold the per-repository stalls into
+	// their cause group so the title, body and fingerprint aggregate instead
+	// of filing one issue per repository.
+	for _, group := range review.GroupReviewStalls(stalls) {
+		queueDepth := 0
+		for _, s := range group.Stalls {
+			queueDepth += reviewStallQueueDepth(actionable, s.Repo)
+		}
 		finding := fleetreport.ObservationFinding{
-			Kind:           s.ReviewStallCauseLabel(),
-			Title:          s.ReviewStallTitle(),
-			Evidence:       s.ReviewStallEvidence(dispatchEnabled, len(plan.Waiting)),
-			SuspectedCause: reviewStallSuspectedCause(s),
-			NextStep:       s.ReviewStallEvidence(dispatchEnabled, len(plan.Waiting)),
-			Fingerprint:    s.Fingerprint(),
+			Kind:           group.ReviewStallCauseLabel(),
+			Title:          group.ReviewStallTitle(),
+			Evidence:       group.ReviewStallEvidence(dispatchEnabled, queueDepth),
+			SuspectedCause: reviewStallSuspectedCause(group.Stalls[0]),
+			NextStep:       group.ReviewStallAction(),
+			Fingerprint:    group.Fingerprint(),
 		}
 		statusPayload.FleetReport.Reports = append(statusPayload.FleetReport.Reports, fleetreport.BuildObservationReport(finding, meta))
 	}
+}
+
+// reviewStallResolvedConfig renders the knobs that decide whether a verdict
+// can be produced and whether a gate still requires one, with their resolved
+// values. A report that only names the keys leaves an operator guessing which
+// one is wrong (hivecommons/hive#23198): fan_out as saved in hive.yaml is
+// shown next to its effective value, since require_approval implies it. The
+// autoscale knob is review.reviewers.autoscale.enabled; the old spelling
+// review.reviewer_autoscale.enabled does not exist in hive.yaml (#23163).
+func reviewStallResolvedConfig(cfg *config.Config) string {
+	verdict := "false"
+	if cfg.AutoMerge.ContributorLane.IsEnabled() && cfg.AutoMerge.ContributorLane.EffectiveRequireReviewerVerdict() {
+		verdict = "true"
+	}
+	return fmt.Sprintf("review.require_approval=%t, review.fan_out=%t (effective=%t), review.reviewer_agents=%d, review.reviewers.autoscale.enabled=%t, governor.review_gate.mode=%s, auto_merge.contributor_lane.require_reviewer_verdict=%s",
+		cfg.Review.RequireApproval, cfg.Review.FanOut, cfg.Review.EffectiveFanOut(),
+		len(cfg.Review.ReviewerAgents), cfg.Review.Reviewers.Autoscale.Enabled,
+		cfg.Governor.ReviewGate.ModeOrDefault(), verdict)
+}
+
+// reviewStallQueueDepth is the reviewer backlog the report names: open PRs in
+// repo wearing the review-pending stage label, the same queue the reviewer
+// lane depth counts. The dispatch plan's Waiting list is empty while dispatch
+// is disabled, so reporting its length said "review queue depth: 0" beside
+// the green heads the gate was holding (hivecommons/hive#23203).
+func reviewStallQueueDepth(actionable *github.ActionableResult, repo string) int {
+	if actionable == nil {
+		return 0
+	}
+	want := stagelabels.ReviewPending.Label()
+	wantRepo := strings.TrimSpace(repo)
+	count := 0
+	for _, pr := range actionable.PRs.Items {
+		if !strings.EqualFold(strings.TrimSpace(pr.Repo), wantRepo) {
+			continue
+		}
+		for _, label := range pr.Labels {
+			if label == want {
+				count++
+				break
+			}
+		}
+	}
+	return count
 }
 
 func reviewStallCandidates(actionable *github.ActionableResult) []review.StallCandidate {
@@ -80,9 +153,28 @@ func reviewStallCandidates(actionable *github.ActionableResult) []review.StallCa
 	return out
 }
 
+// reviewVerdictEnforcers names the merge-gate knobs that hold a green head
+// until the review swarm has produced a verdict for it. review.require_approval
+// is not listed: it implies fan-out (config.ReviewConfig.EffectiveFanOut), so
+// it never enforces while dispatch is off.
+func reviewVerdictEnforcers(cfg *config.Config) []string {
+	if cfg == nil {
+		return nil
+	}
+	var out []string
+	if cfg.Governor.ReviewGate.ModeOrDefault() == config.ReviewGateModeEnforce {
+		out = append(out, "governor.review_gate.mode: enforce (self-merge lane)")
+	}
+	lane := cfg.AutoMerge.ContributorLane
+	if lane.IsEnabled() && lane.EffectiveRequireReviewerVerdict() && contributorLaneReviewerConfigured(cfg) {
+		out = append(out, "auto_merge.contributor_lane.require_reviewer_verdict (contributor lane)")
+	}
+	return out
+}
+
 func reviewStallSuspectedCause(s review.ReviewStall) string {
 	if s.Cause == review.ReviewStallCauseDispatchDisabled {
-		return "review.require_approval is on while review dispatch is off: the merge gate enforces a verdict that the planner is not producing"
+		return "review.require_approval is off, so the review planner dispatches no reviewer, while " + strings.Join(s.Enforcers, " and ") + " still requires a swarm verdict before merging"
 	}
 	return "every eligible reviewer stayed busy for the configured cycles, so the head never received a review kick"
 }

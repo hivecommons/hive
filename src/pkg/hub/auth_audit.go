@@ -86,10 +86,14 @@ func (s *HubServer) runAuthAudit(ctx context.Context, client *http.Client) {
 	for _, h := range hives {
 		// Only probe hives that report a real dashboard URL (heartbeating spokes).
 		base := strings.TrimRight(h.DashboardURL, "/")
-		if base == "" || strings.Contains(base, "localhost") {
-			continue
-		}
-		if !s.hubFrontedDashboardURL(base) {
+		if base == "" || strings.Contains(base, "localhost") || !s.hubFrontedDashboardURL(base) {
+			// Not part of the wide-open audit, but if /contribute advertises
+			// this hive the hub still checks that its portal answers from
+			// here (#23490): a fresh heartbeat proves the pod is alive, not
+			// that its public ingress is.
+			if s.probeContributeLandingReachability(ctx, client, h) {
+				known[h.ID] = true
+			}
 			continue
 		}
 		probed++
@@ -155,6 +159,41 @@ func probeWideOpen(ctx context.Context, client *http.Client, base string) (statu
 	}
 	defer func() { _ = resp.Body.Close() }()
 	return resp.StatusCode, resp.StatusCode == http.StatusOK, true
+}
+
+// landingProbeTransport builds the transport for landing probes. It is a var so
+// tests can route the dial to a local server.
+var landingProbeTransport = func() http.RoundTripper { return pinnedFetchTransport(isPrivateURL) }
+
+// probeContributeLandingReachability records, in the shared urlHealth state, a
+// reachability probe of the public URL the /contribute landing links to for a
+// hive the wide-open audit does not cover (its dashboard is not hub-fronted,
+// e.g. a spoke behind its own cluster ingress). It only probes hives that pass
+// the landing's heartbeat gate and reports whether it probed, so the caller
+// keeps the result from being forgotten. These observations never raise
+// url-unreachable alerts: urlUnreachableAlerts skips non-hub-fronted URLs
+// before it reads the failure counts; they only gate the public listing.
+func (s *HubServer) probeContributeLandingReachability(ctx context.Context, client *http.Client, h RegistryEntry) bool {
+	if s.urlHealth == nil || !contributeLandingEligible(h) {
+		return false
+	}
+	base := strings.TrimSuffix(registryEntryContributeURL(h), "/contribute")
+	if base == "" {
+		return false
+	}
+	// The URL is self-reported by the spoke: refuse private targets and dial
+	// through the pinned transport so a rebinding name cannot reach one.
+	if isPrivateURL(ctx, base) {
+		return false
+	}
+	guarded := &http.Client{
+		Timeout:       client.Timeout,
+		CheckRedirect: client.CheckRedirect,
+		Transport:     landingProbeTransport(),
+	}
+	status, _, reachable := probeWideOpen(ctx, guarded, base)
+	s.urlHealth.observe(h.ID, urlProbeResult{Status: status, Healthy: reachable && urlHealthyStatus(status)})
+	return true
 }
 
 // reportURLHealth logs the outcome of the reachability side of the audit,

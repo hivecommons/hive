@@ -123,6 +123,9 @@ func newBootAgentsBoot(t *testing.T, f *bootAgentsFake, cfg *config.Config) *boo
 	logger := slog.New(slog.NewTextHandler(&f.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
+	// configureGitHubClient arms the process-wide API budget floors; disarm
+	// them so a later test's low rate-limit headers are not refused.
+	t.Cleanup(func() { github.SetAPIBudgetFloors(0, 0) })
 	b := &boot{
 		ctx:    ctx,
 		cfg:    cfg,

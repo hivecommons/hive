@@ -24,7 +24,7 @@ func TestStageTrackerBlockedOwnerNeedsHuman(t *testing.T) {
 		t.Fatal("owner-action block is not Needs human")
 	}
 	items := []StageTrackerItem{it}
-	if n, _ := stageTrackerHumanCounts(items); n != 1 || !items[0].NeedsHuman {
+	if n, _, _ := stageTrackerHumanCounts(items); n != 1 || !items[0].NeedsHuman {
 		t.Fatalf("needs human count = %d, flag = %v", n, items[0].NeedsHuman)
 	}
 	// A hold still wins, as for every Needs human wait.

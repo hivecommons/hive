@@ -58,9 +58,9 @@
 }
 body.light-mode{
   --accent: #88c0d0;
-  --acmm-level-2: #8fbcbb;
-  --acmm-level-5: #b48ead;
-  --brand: #ebcb8b;
+  --acmm-level-2: #506a71;
+  --acmm-level-5: #735f77;
+  --brand: #68604f;
   --font-mono: 'IBM Plex Mono', monospace;
   --font-ui: 'IBM Plex Sans', -apple-system, sans-serif;
   --line-strong: #a9bac8;
@@ -69,10 +69,10 @@ body.light-mode{
   --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.08);
   --shadow-modal: 0 20px 60px rgba(15, 23, 42, 0.15);
   --shadow-raised: 0 4px 16px rgba(15, 23, 42, 0.12);
-  --status-error: #bf616a;
-  --status-info: #5e81ac;
-  --status-ok: #a3be8c;
-  --status-warn: #ebcb8b;
+  --status-error: #944f59;
+  --status-info: #4b678b;
+  --status-ok: #5a6b5a;
+  --status-warn: #68604f;
   --surface-0: #f1f7f9;
   --surface-1: #e7eff4;
   --surface-2: #fbfdfe;
@@ -120,6 +120,7 @@ body.light-mode{
   --cc-pink: var(--acmm-level-5);
   --cc-purple: var(--acmm-level-5);
 }
+body:not(.light-mode){background:var(--surface-0);}
 /* hive dashboard theme layout guard: themes may skin tokens, not structural chrome */
 body #oc-topbar.oc-topbar{--topbar-grid-columns:auto minmax(var(--topbar-center-min,0px),1fr) auto!important;position:fixed!important;left:var(--sidebar-w)!important;right:auto!important;display:grid!important;grid-template-columns:var(--topbar-grid-columns)!important;width:100%!important;max-width:calc(100% - var(--sidebar-w))!important;box-sizing:border-box!important;}
 body #oc-topbar.oc-topbar>.oc-topbar-left{justify-self:start!important;justify-content:flex-start!important;text-align:left!important;display:flex!important;max-width:100%!important;min-width:0!important;}

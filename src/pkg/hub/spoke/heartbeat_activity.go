@@ -60,6 +60,16 @@ func AgentActivityFor(mgr crux.ActivityObserver, cfg *config.Config, govState go
 	if backend, ok := mgr.EffectiveBackend(name); ok {
 		act.Backend = backend
 	}
+	// Model is the agent's effective model, with the precedence the launch
+	// path's status count uses: a runtime override wins, then a pinned
+	// model, then the configured model.
+	act.Model = proc.Config.Model
+	if proc.PinnedModel != "" {
+		act.Model = proc.PinnedModel
+	}
+	if proc.ModelOverride != "" {
+		act.Model = proc.ModelOverride
+	}
 	ApplyBackendAuth(&act, mgr, name, proc)
 	if total, last24h, lastRestartAt, lastReason, ok := mgr.RestartTelemetry(name); ok {
 		act.Restarts = AgentRestartTelemetry{
@@ -73,6 +83,51 @@ func AgentActivityFor(mgr crux.ActivityObserver, cfg *config.Config, govState go
 	}
 
 	return act
+}
+
+// AgentActivitiesFor is AgentActivityFor for every agent in statuses, keyed by
+// agent name, with the agents probed concurrently. Each agent costs a tmux
+// has-session (SessionMissing), credential-file reads and several runtime
+// calls that wait on the agent manager's lock, and the hub heartbeat runs this
+// inside its 10 s collect budget. Probed one after another, a slow tmux server
+// or a contended manager lock was paid once per agent, and the agents section
+// overran the budget while still in flight (#23939). Probed together, the
+// section costs the slowest agent.
+//
+// A panic in any probe is re-raised on the caller's goroutine once every probe
+// has finished, where the heartbeat collect already recovers it; a panic left
+// on a probe goroutine would crash the hive.
+func AgentActivitiesFor(mgr crux.ActivityObserver, cfg *config.Config, govState governor.State, currentMode string, statuses map[string]*crux.Process, onDemandFromPack map[string]bool) map[string]AgentActivity {
+	type probed struct {
+		name     string
+		act      AgentActivity
+		panicked any
+	}
+	results := make(chan probed, len(statuses))
+	for name, proc := range statuses {
+		go func() {
+			r := probed{name: name}
+			defer func() {
+				r.panicked = recover()
+				results <- r
+			}()
+			r.act = AgentActivityFor(mgr, cfg, govState, currentMode, name, proc, onDemandFromPack)
+		}()
+	}
+	out := make(map[string]AgentActivity, len(statuses))
+	var panicked any
+	for range statuses {
+		r := <-results
+		if r.panicked != nil {
+			panicked = r.panicked
+			continue
+		}
+		out[r.name] = r.act
+	}
+	if panicked != nil {
+		panic(panicked)
+	}
+	return out
 }
 
 // ApplyBackendAuth copies the agent's backend-auth canary (#6558) onto act,

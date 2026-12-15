@@ -177,6 +177,9 @@ type contributeEffectiveModelsResponse struct {
 	// is the share above which a row is flagged as one setup (#22314).
 	Sort                   string  `json:"sort,omitempty"`
 	ConcentrationThreshold float64 `json:"concentration_threshold,omitempty"`
+	// Applied dimension filters and segmentation breakdowns (#24046).
+	effectiveModelsQueryFilter
+	Segments *effectiveModelsSegments `json:"segments,omitempty"`
 }
 
 // contributeEffectiveModelsCoverage reports how much history fed the table.
@@ -214,7 +217,15 @@ type contributeEffectiveModelsCoverage struct {
 // of the nothing-to-ship rate) from the run log (a row with no runs keeps the
 // bound as-is). Unattributed rows (model unknown) are never ranked.
 type contributeEffectiveModelRow struct {
-	Model              string                       `json:"model"`
+	Model string `json:"model"`
+	// Heading is the bold one-line name of the run configuration the row
+	// covers ("claude-sonnet-5.5 (medium) · claude"); empty on the model
+	// rollup. CLI and ModelSpellings explain it: the backend that ran the
+	// configuration and the raw model spellings folded into one row
+	// (hivecommons/hive#23154).
+	Heading            string                       `json:"heading,omitempty"`
+	CLI                string                       `json:"cli,omitempty"`
+	ModelSpellings     []string                     `json:"model_spellings,omitempty"`
 	Backend            string                       `json:"backend"`
 	Backends           []string                     `json:"backends,omitempty"`
 	Sources            []governorPRModelSource      `json:"sources,omitempty"`
@@ -224,6 +235,8 @@ type contributeEffectiveModelRow struct {
 	Score              float64                      `json:"score"`
 	PRs                int                          `json:"prs"`
 	MergedPRs          int                          `json:"merged_prs"`
+	OutsideQueuePRs    int                          `json:"outside_queue_prs"`
+	OutsideQueueShare  float64                      `json:"outside_queue_share"`
 	FirstPassMerged    int                          `json:"first_pass_merged"`
 	FirstPassMergeRate float64                      `json:"first_pass_merge_rate"`
 	AvgReviewRounds    float64                      `json:"avg_review_rounds"`
@@ -293,6 +306,19 @@ type contributeEffectiveModelRow struct {
 	AdjustedScore    float64 `json:"adjusted_score,omitempty"`
 	DifficultyFactor float64 `json:"difficulty_factor,omitempty"`
 	AdjustedFallback bool    `json:"adjusted_fallback,omitempty"`
+	// IssueQualityMix, IssueQualityAdjustedScore, IssueQualityFactor,
+	// IssueQualityAdjustedFallback mirror DifficultyMix for the
+	// issue-specification grade (#24046).
+	IssueQualityMix              *effectiveIssueQualityMix `json:"issue_quality_mix,omitempty"`
+	IssueQualityAdjustedScore    float64                   `json:"issue_quality_adjusted_score,omitempty"`
+	IssueQualityFactor           float64                   `json:"issue_quality_factor,omitempty"`
+	IssueQualityAdjustedFallback bool                      `json:"issue_quality_adjusted_fallback,omitempty"`
+	// HarnessVersions, ReviewerModels, and HiveVersions annotate which
+	// harness versions, reviewer models, and hive builds produced this row's
+	// evidence (#24046).
+	HarnessVersions []string `json:"harness_versions,omitempty"`
+	ReviewerModels  []string `json:"reviewer_models,omitempty"`
+	HiveVersions    []string `json:"hive_versions,omitempty"`
 	// Tier groups ranked rows whose ScoreInterval overlaps the tier leader's
 	// (assignEffectiveModelTiers); unranked rows have neither.
 	Tier          int       `json:"tier,omitempty"`
@@ -305,6 +331,9 @@ type contributeEffectiveModelRow struct {
 	// with no run configuration lands in the explicit "configuration
 	// unknown" bucket and is never merged into solo.
 	Effort        string `json:"effort,omitempty"`
+	EffortLabel   string `json:"effort_label,omitempty"`
+	InferredRuns  int    `json:"inferred_runs,omitempty"`
+	UnknownRuns   int    `json:"unknown_runs,omitempty"`
 	ConfigID      string `json:"config_id,omitempty"`
 	Configuration string `json:"configuration,omitempty"`
 	// ModelVersions is the distinct provider-reported model versions
@@ -347,6 +376,8 @@ type contributeEffectiveModelRow struct {
 
 type effectiveRunStats struct {
 	Runs                  int
+	InferredRuns          int
+	UnknownRuns           int
 	VerifiedPRRuns        int
 	FailedRuns            int
 	TaskFailedRuns        int
@@ -407,7 +438,13 @@ func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.
 	cov := effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
 	applyAttributedPRHistoryCoverage(&cov, history, prs, windowDur, now)
 	runs = clampRunsToPRHistory(runs, &cov, now)
+	prs, runs = s.modelStatsEfforts(prs, runs)
+	artifact, pauses := s.loadEffectiveModelsEnrichmentInputs()
+	prs = enrichEffectiveModelPRs(prs, runs, artifact, pauses, now)
+	qf := parseEffectiveModelsQueryFilter(r.URL.Query())
+	prs, runs = filterEffectiveModelPRsAndRuns(prs, runs, qf)
 	resp := aggregateContributeEffectiveModelsSuperseded(prs, runs, window, filter, sample, order, governorPRModelsSupersededKeys(prs, actionable.PRs.Items), now, attribution, opts)
+	resp.effectiveModelsQueryFilter = qf
 	resp.Coverage = cov
 	annotateEffectiveModelRateIntervals(&resp)
 	w.Header().Set("Content-Type", "application/json")
@@ -608,7 +645,7 @@ func aggregateContributeEffectiveModelsSuperseded(prs []ghpkg.PullRequest, runs 
 	filtered := make([]ghpkg.PullRequest, 0, len(prs))
 	for _, pr := range prs {
 		key := effectivePRKey(effectivePRRepo(pr), pr.Number)
-		isContributor := contributorPRs[key]
+		isContributor := contributorPRs[key] || pr.OutsideQueue
 		if filter == effectiveModelsFilterContributor && !isContributor {
 			continue
 		}
@@ -621,6 +658,7 @@ func aggregateContributeEffectiveModelsSuperseded(prs []ghpkg.PullRequest, runs 
 	applyGovernorPRModelCloseReasons(&prAgg, filtered, superseded, now)
 	resp, sample := rankEffectiveModels(prAgg, filtered, runs, filter, sample, attribution, opts)
 	applyEffectiveModelsEvidence(&resp, collectEffectiveModelEvidence(filtered, runs, window, filter, now), order)
+	resp.Segments = buildEffectiveModelsSegments(filtered, runs, window, filter, now)
 	resp.ModelRollup = runStatsModelRollup
 	resp.Configurations = aggregateEffectiveConfigurations(filtered, runs, window, filter, sample, now, attribution)
 	resp.ExecutorComparison = effectiveModelsConfigCompare(resp.Configurations, sample)
@@ -700,6 +738,12 @@ func aggregateEffectiveRunStatsKeyed(runs []TaskRunRecord, filter string, key fu
 			continue
 		}
 		st.Runs++
+		switch effortSourceOfClass(rec) {
+		case effortSourceInferredDefault:
+			st.InferredRuns++
+		case effortSourceUnknown:
+			st.UnknownRuns++
+		}
 		// Per-role token usage (#22331 family): folded in after the run
 		// counts so a usage-known run is exactly a run the row already
 		// counts, and an environment failure never reports model work.
@@ -741,6 +785,8 @@ func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsRespo
 		row.Sources = append([]governorPRModelSource(nil), b.Sources...)
 		row.PRs = b.PRs
 		row.MergedPRs = b.Merged
+		row.OutsideQueuePRs = b.OutsideQueuePRs
+		row.OutsideQueueShare = b.OutsideQueueShare
 		row.FirstPassMerged = b.Rework.FirstPassMerged
 		row.FirstPassMergeRate = b.Rework.FirstPassMergeRate
 		row.AvgReviewRounds = b.Rework.AvgReviewRounds
@@ -773,7 +819,10 @@ func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsRespo
 	hidden := 0
 	for _, row := range rows {
 		row.Runtime = effectiveModelRuntimeForSources(row.Model, row.Backend, row.Sources)
-		row.Unattributed = row.Model == modelfamily.Unknown
+		row.Unattributed = unattributedStatsModel(row.Model)
+		if row.Model == modelStatsUnresolvedAlias && row.Heading == "" {
+			row.Heading = modelStatsUnresolvedAliasLabel
+		}
 		row.failureAttribution = attribution
 		row.rankBy = opts.RankBy
 		row.Score = effectiveModelScore(*row)
@@ -821,6 +870,7 @@ func (row *contributeEffectiveModelRow) setRunStats(st *effectiveRunStats) {
 		return
 	}
 	row.RunCount = st.Runs
+	row.InferredRuns, row.UnknownRuns = st.InferredRuns, st.UnknownRuns
 	row.VerifiedPRRuns = st.VerifiedPRRuns
 	row.FailedRuns = st.FailedRuns
 	row.TaskFailedRuns = st.TaskFailedRuns

@@ -112,6 +112,20 @@ func (c *Client) recordReviewVerdict(ctx context.Context, req ReviewRequest, dir
 			report.RedundantOf = redundantOf
 		}
 		report.PermissionsTighteningOnly = tightening
+		if emptyRecordOnlyChangeRequest(req, report) {
+			// A change request with no findings and no comment gives the
+			// fixer nothing to fix: recorded, it spent every review-fix
+			// attempt on a placeholder (hivecommons/hive#23392). It is no
+			// verdict, like an unreadable review: the dispatch row stays
+			// open, expires after review.pending_ttl, and the planner asks
+			// this perspective again; review.max_redispatch bounds the
+			// re-asks, so a reviewer that keeps doing it reaches a person.
+			c.logger.Warn("review-request watcher: changes_requested with no findings and no comment not recorded as a verdict; the perspective is re-asked after the pending TTL",
+				slog.String("repo", req.Repo), slog.Int("number", req.Number),
+				slog.String("perspective", string(report.Perspective)),
+				slog.String("agent", req.Agent))
+			continue
+		}
 		reason, capStopped, setAside := c.reviewSetAsideReason(req, report, time.Now().UTC())
 		if setAside && !capStopped {
 			// A rate limit, or a gh refused for want of the agent's token,
@@ -152,6 +166,15 @@ func (c *Client) recordReviewVerdict(ctx context.Context, req ReviewRequest, dir
 		c.notifyReviewVerdict(req.Repo, req.Number)
 	}
 	return recorded
+}
+
+// emptyRecordOnlyChangeRequest reports whether report, carried by a
+// record_verdict request with no body, asks for changes without naming any
+// (review.EmptyChangeRequest). A posted review keeps its verdict: its
+// comment is in the PR conversation for the fixer to read.
+func emptyRecordOnlyChangeRequest(req ReviewRequest, report review.PerspectiveReport) bool {
+	return strings.EqualFold(strings.TrimSpace(req.Event), ReviewEventRecordVerdict) &&
+		strings.TrimSpace(req.Body) == "" && review.EmptyChangeRequest(report)
 }
 
 // reviewSetAsideReason reports whether the relay sets report aside as no
@@ -501,7 +524,7 @@ func (c *Client) workflowPermissionsTighteningOnly(ctx context.Context, req Revi
 			if f == nil {
 				continue
 			}
-			files = append(files, review.ChangedFile{Path: f.GetFilename(), Status: f.GetStatus(), Patch: f.GetPatch()})
+			files = append(files, review.ChangedFile{Path: f.GetFilename(), Status: f.GetStatus(), Patch: f.GetPatch(), PreviousPath: f.GetPreviousFilename()})
 		}
 		if resp == nil || resp.NextPage == 0 {
 			complete = true
@@ -782,6 +805,24 @@ func (c *Client) prepareOneVerdict(ctx context.Context, req ReviewRequest, repor
 	report.Head = auth.ReviewHead
 	report.Decided = auth.Decided
 	report.ReporterAgent = strings.TrimSpace(req.Agent)
+	if meta := c.attributionMeta(req.Agent); req.Agent != "" {
+		if strings.TrimSpace(report.ReviewModel) == "" && strings.TrimSpace(meta.Model) != "" {
+			report.ReviewModel = strings.TrimSpace(meta.Model)
+		}
+		if strings.TrimSpace(report.HarnessName) == "" {
+			if t := strings.TrimSpace(meta.Tool); t != "" {
+				report.HarnessName = t
+			} else if b := strings.TrimSpace(meta.Backend); b != "" {
+				report.HarnessName = b
+			}
+		}
+		if strings.TrimSpace(report.HarnessVersion) == "" && strings.TrimSpace(meta.ToolVersion) != "" {
+			report.HarnessVersion = strings.TrimSpace(meta.ToolVersion)
+		}
+		if strings.TrimSpace(report.HiveVersion) == "" && strings.TrimSpace(meta.HiveVersion) != "" {
+			report.HiveVersion = strings.TrimSpace(meta.HiveVersion)
+		}
+	}
 	if !report.Decided {
 		report.Dispositions = nil
 	}

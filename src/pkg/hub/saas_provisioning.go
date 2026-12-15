@@ -1838,11 +1838,38 @@ func (s *HubServer) handleAssignHive(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"error":"app_private_key must be a PEM private key"}`, http.StatusBadRequest)
 			return
 		}
-		s.storePendingGitHubAppConfig(hiveID, &HeartbeatGitHubAppConfig{
+		// NEVER accept an App from another forge. The admin override is the one
+		// path that can carry a raw app_id, and a github.com hive with the
+		// Enterprise App ID is exactly how an onboarding "install" link ended up
+		// pointing at github.ibm.com. Refuse the request rather than queue it.
+		hiveForge := electedForgeForHive(h, s.clusterForHive(h))
+		if hiveForge == "" && hiveClaimed(h) {
+			hiveForge = publicForgeHost
+		}
+		if msg := crossForgeAppMismatch(hiveForge, appID); msg != "" {
+			s.logger.Warn("assign: refusing a cross-forge GitHub App supplied in the assign request",
+				"hive_id", hiveID,
+				"hive_forge", hiveForge,
+				"mismatch", msg,
+				"remedy", "supply the app_id/installation_id/key for the App registered on this hive's forge",
+			)
+			writeJSONError(w, http.StatusBadRequest, msg+" — refusing to assign a cross-forge App")
+			return
+		}
+		pending := &HeartbeatGitHubAppConfig{
 			AppID:          appID,
 			InstallationID: installID,
 			PrivateKey:     strings.TrimSpace(body.AppPrivateKey),
-		})
+		}
+		// Queue the COMPLETE identity set. An app_id without its slug and forge
+		// URLs lets the spoke keep the previous forge's URLs, which either
+		// builds a wrong install link or makes the spoke refuse the delivery as
+		// inconsistent. Known Apps therefore carry their slug and URLs too.
+		if appForge := config.ForgeOfAppID(appID); appForge != "" {
+			pending.AppSlug = config.SlugOfAppID(appID)
+			pending.APIURL, pending.BaseURL = forgeURLsFor(appForge)
+		}
+		s.storePendingGitHubAppConfig(hiveID, pending)
 		appDelivered = true
 	}
 

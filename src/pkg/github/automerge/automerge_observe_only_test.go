@@ -106,6 +106,7 @@ func TestObserveOnlyPassStagesAutoMergeOffRepoWithoutWrites(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			lane := &observeOnlyLaneAPI{}
 			api := &stageAPI{labels: map[string]string{}, extra: lane.serve}
+			api.commitDetails = signedOffCommitDetails(7, "sha7", "alice", "Alice", "alice@example.com")
 			for _, d := range stagelabels.AllLabelDefs() {
 				api.labels[d.Name] = d.Color
 			}

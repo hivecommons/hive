@@ -173,6 +173,25 @@ func withheldCases() []withheldCase {
 			},
 		},
 		{
+			// #23488: a remembered live-gate refusal withholds the issue from
+			// the queue with the gate's own reason, exactly as selectTask
+			// skips it — the snapshot must not advertise it as ready while
+			// every assignment pass refuses it at the live check.
+			name:   "live gate refusal",
+			reason: withheldReasonLiveGate,
+			arrange: func(t *testing.T, hub *ContributeWSHub, s *Server) {
+				hub.markAssignBlocked(withheldKey601, time.Now(), assignGateBlockedTTL, "awaiting triage: needs one of triage/accepted")
+			},
+			evidence: func(t *testing.T, item AdmissionWithheldItem) {
+				if item.CooldownUntil == "" {
+					t.Error("a live-gate refusal must carry the expiry the gate enforces")
+				}
+				if !strings.Contains(item.Detail, "awaiting triage") {
+					t.Errorf("detail = %q, want the live gate's refusal reason", item.Detail)
+				}
+			},
+		},
+		{
 			name:   "no_work_needed verdict",
 			reason: withheldReasonNoWorkNeeded,
 			// The verdict is voided by activity NEWER than the verdict, and
@@ -804,6 +823,7 @@ func TestWithheld_EveryReasonHasALabel(t *testing.T) {
 		withheldReasonInFlight,
 		withheldReasonContributorFilter,
 		withheldReasonAssignedToOther,
+		withheldReasonLiveGate,
 		contributorAdmissionReasonIssueChurn,
 		contributorAdmissionReasonMergedClaimStale,
 		contributorAdmissionReasonMergedPRClaim,

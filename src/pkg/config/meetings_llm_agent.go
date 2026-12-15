@@ -117,6 +117,13 @@ var meetingsRefusedBackends = map[string]string{
 	"muse":      meetingsNoProfileReason,
 	"openhands": meetingsNoProfileReason,
 	"omnigent":  meetingsNoProfileReason,
+	"qwen":      meetingsNoProfileReason,
+	"crush":     meetingsNoProfileReason,
+	"droid":     meetingsNoProfileReason,
+	"codewhale": meetingsNoProfileReason,
+	"kiro":      meetingsNoProfileReason,
+	"grok":      meetingsNoProfileReason,
+	"hermes":    meetingsNoProfileReason,
 	"watsonx": "watsonx needs a short-lived IAM bearer minted from the IBM Cloud key and a project header, which the meetings " +
 		"OpenAI-compatible path does not send",
 }
@@ -125,6 +132,10 @@ var meetingsRefusedBackends = map[string]string{
 type ResolvedMeetingsCLI struct {
 	// Binary is the CLI executable (a name looked up in PATH, or a path).
 	Binary string
+	// ReasoningEffort is the configured meetings.llm.reasoning_effort the
+	// backend accepts, passed to the CLI the same way agent sessions pass
+	// theirs; empty leaves the model's own default.
+	ReasoningEffort string
 	// Home is the HOME the CLI runs with; empty inherits the hive's.
 	Home                string
 	AddressedTimeoutMS  int
@@ -416,7 +427,8 @@ func (c *Config) resolveMeetingsNamedBackend(ctx context.Context, backend string
 			none.Reason = "rules only, backend omp needs a model (set meetings.llm.model or give the omp agents one)"
 			return none
 		}
-		r.CLI = resolveMeetingsCLI(backend)
+		r.ReasoningEffort = c.meetingsResolvedReasoningEffort(backend)
+		r.CLI = resolveMeetingsCLI(backend, r.ReasoningEffort)
 		return r
 	default:
 		none.Reason = "rules only, backend " + backend + " cannot answer for meetings"
@@ -463,13 +475,14 @@ func (c *Config) meetingsEndpointBackend(r ResolvedMeetingsLLM, backend, endpoin
 	}
 	r.Backend, r.AgentBackend = MeetingsLLMModeOpenAI, backend
 	r.Endpoint, r.APIKey, r.Model, r.CABundle = endpoint, key, model, strings.TrimSpace(caBundle)
+	r.ReasoningEffort = c.meetingsResolvedReasoningEffort(backend)
 	return r
 }
 
 // resolveMeetingsCLI resolves the CLI launch settings for backend. A
 // backend with no warm mode starts the CLI on every call, so its persona
 // timeouts default higher.
-func resolveMeetingsCLI(backend string) ResolvedMeetingsCLI {
+func resolveMeetingsCLI(backend, effort string) ResolvedMeetingsCLI {
 	home := meetingsEnvString(MeetingsCLIHomeEnv, "", "")
 	if home == "" {
 		if st, err := os.Stat(DefaultMeetingsCLIHome); err == nil && st.IsDir() {
@@ -483,6 +496,7 @@ func resolveMeetingsCLI(backend string) ResolvedMeetingsCLI {
 	}
 	return ResolvedMeetingsCLI{
 		Binary:              meetingsEnvString(MeetingsCLIBinaryEnv, "", backend),
+		ReasoningEffort:     effort,
 		Home:                home,
 		AddressedTimeoutMS:  meetingsEnvInt(MeetingsCLIAddressedTimeoutEnv, 0, addressed),
 		UnpromptedTimeoutMS: meetingsEnvInt(MeetingsCLIUnpromptedTimeoutEnv, 0, unprompted),

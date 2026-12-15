@@ -29,6 +29,13 @@ func TestClassifyStageContributorLaneNoDecisionDuringCIReview(t *testing.T) {
 			wantStage: stagelabels.ReviewPending,
 		},
 		{
+			name:       "paused reviewers wait for an operator, not a per-PR decision",
+			reason:     contributorLaneReasonNoVerdict,
+			detail:     stageDetail{VerdictKnown: true, Verdict: ContributorLaneVerdict{Configured: true, ReviewPaused: true}},
+			wantStage:  stagelabels.ReviewPending,
+			wantReason: stagelabels.ReviewersPausedReason,
+		},
+		{
 			name:      "no verdict with CI pending → review pending, not 085",
 			reason:    "check-pending",
 			detail:    stageDetail{},
@@ -61,6 +68,16 @@ func TestClassifyStageContributorLaneNoDecisionDuringCIReview(t *testing.T) {
 			}
 			if tc.wantStage != stagelabels.NeedsDecision && v.Stage == stagelabels.NeedsDecision {
 				t.Fatalf("classified as %+v, want not needs-decision", v)
+			}
+			if tc.detail.Verdict.ReviewPaused {
+				facts := ReviewFactsFrom(tc.detail, goldenHead)
+				roundTrip := ClassifyStage(stageObservation{
+					Lane: stageLaneContributor, Reason: tc.reason, HeadSHA: goldenHead,
+					Detail: stageDetail{VerdictKnown: facts.VerdictKnown, Verdict: VerdictFromReviewFacts(facts)},
+				})
+				if roundTrip.Stage != v.Stage || roundTrip.Reason != v.Reason {
+					t.Fatalf("review facts round trip changed routing: before=%+v after=%+v", v, roundTrip)
+				}
 			}
 		})
 	}

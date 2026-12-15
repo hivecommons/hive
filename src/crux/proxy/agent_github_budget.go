@@ -177,9 +177,10 @@ func (p *GitHubProxy) agentGitHubCap(agentName string) int {
 
 // agentGitHubBudgetKey maps a caller identity to the budget bucket it spends
 // from. Autoscaled replicas (scanner-2, reviewer-3) resolve to their base
-// lane agent by default, so a lane shares ONE hourly budget rather than
-// multiplying it by its replica count (hivecommons/hive#21236); without a
-// resolver every name keeps its own bucket.
+// lane agent by default, so a lane shares ONE hourly bucket
+// (hivecommons/hive#21236), whose cap the hive's cap function sizes by the
+// lane's replica count (hivecommons/hive#23205); without a resolver every
+// name keeps its own bucket.
 func (p *GitHubProxy) agentGitHubBudgetKey(agentName string) string {
 	if p != nil && p.githubBudgetKey != nil {
 		if key := strings.TrimSpace(p.githubBudgetKey(agentName)); key != "" {

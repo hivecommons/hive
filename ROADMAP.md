@@ -5,23 +5,26 @@ Direction-setting follows [GOVERNANCE.md](GOVERNANCE.md): items appear here
 after discussion in public issues, and breaking changes go through the
 supermajority process defined there.
 
-This page covers the **release-line trajectory** — what v4 is, what v5 is
-becoming, and how builds reach operators. For the detailed near-term work
-plan (Now / Next / Later, item by item), see the
+This page covers the **release-line trajectory** - which lines are active
+(v5, v6, v7), what v4 was, and how builds reach operators. For the detailed
+near-term work plan (Now / Next / Later, item by item), see the
 [public roadmap in the docs tree](src/docs/roadmap.md).
 
 ## Release lines at a glance
 
 | Line | Branch | Status | Publishes channels |
 | --- | --- | --- | --- |
-| v4 | `v4` | Maintenance line (feature-frozen; security/critical fixes only) | none — builds publish `v4-latest` and short-SHA tags only ([#7721](https://github.com/hivecommons/hive/issues/7721) Phase 1) |
-| v5 | `v5` | Supported stable line since the 2026-09-21 cut-over | `stable`, `candidate`, `latest` |
-| v6 | `v6` (default) | Release line since 2026-11-07 (cuts `v6.x.y` tags, GitHub Releases and SBOMs from the branch; first tag `v6.0.0`); tracks v5 by forward-merge, and the #7563 dashboard-optional tracks are merged on the branch (see [v6 section](#v6--dashboard-optional-operation-line-open)) | `edge` (plus `v6-latest`); `stable`/`candidate`/`latest` stay on v5 |
+| v4 | `v4` | Historical: retired from CI by [#23260](https://github.com/hivecommons/hive/pull/23260); no longer in `release_lines` | none (it published `v4-latest` and short-SHA tags only, [#7721](https://github.com/hivecommons/hive/issues/7721) Phase 1) |
+| v5 | `v5` | Release line (cuts `v5.x.y` tags) | `latest`, plus `v5-latest`; its `docker.yml` may still retag `candidate` until [#23194](https://github.com/hivecommons/hive/pull/23194) merges |
+| v6 | `v6` (default) | Release line since 2026-11-07 (cuts `v6.x.y` tags, GitHub Releases and SBOMs from the branch; first tag `v6.0.0`); the #7563 dashboard-optional tracks are merged on the branch (see [v6 section](#v6--dashboard-optional-operation-line-open)) | `candidate` and `stable` (promoted from the v6 candidate), `edge` (plus `v6-latest`) |
+| v7 | `v7` | Release line since the #23260 re-cut (cuts `v7.x.y` tags); kept current with v6 by `v7-sync.yml` | `v7-latest` and short-SHA tags only (its `docker.yml` names `v6` as the release branch, so no channel) |
 
 Operators select a line by pointing a hive at a
 [release channel](src/docs/release-channels.md) rather than a branch tag.
 
 ## v4 — Maintenance Line
+
+> v4 was retired from CI on 2026-12-11 by [#23260](https://github.com/hivecommons/hive/pull/23260): it is no longer in `release_lines`. The section below is kept as a record of the policy while it ran; the end-of-life date it gives is superseded.
 
 v4 was the default branch and supported stable line until 2026-09-21, when
 the channels were re-based onto v5 and `v5` became the default branch
@@ -52,7 +55,7 @@ tags only.
   the
   [v4 lifecycle policy](https://github.com/hivecommons/hive/blob/v5/src/docs/v5-ga.md#v4-lifecycle-policy-accepted)
   section for the full accepted text.
-- Support window: **v4 reaches end-of-life on 2026-12-21** — 90 days after
+- Support window (superseded: CI retired v4 on 2026-12-11, see the note above): **v4 was to reach end-of-life on 2026-12-21** - 90 days after
   the first stable v5 release (v5.0.0, 2026-09-21), the conventional
   security/critical support window. Until that date v4 receives security and
   critical fixes only (see the freeze rules above); after it, no further v4
@@ -112,10 +115,11 @@ soak-gated promotion workflow. Structural changes were gated by public
 - **Channel-based release trains.** The three channels — `edge` (newest
   good build), `candidate` (awaiting soak), `stable` (promoted after
   soak) — exist as moving GHCR tags with enforced divergence: since the
-  2026-09-21 re-base, `v5` builds publish `candidate` (and `latest`), the
-  stable-promotion workflow advances `stable` by digest after the
-  soak/evidence/blocker/smoke gate, and `v6` builds publish `edge`; `v4`
-  publishes no channel. Remaining work is digest-verifiable deployment, so
+  2026-09-21 re-base, `v5` builds published `candidate` (and `latest`); since the #23260
+  re-cut, `v6` builds publish `edge` and `candidate`, the stable-promotion
+  workflow advances `stable` by digest from the v6 candidate after the
+  soak/evidence/blocker/smoke gate, and `v5` keeps `latest` (it may still
+  retag `candidate` until #23194 merges); `v4` is retired. Remaining work is digest-verifiable deployment, so
   what a spoke runs is provable rather than inferred from a tag. See
   [release channels](src/docs/release-channels.md).
 - **Multi-spoke constellations.** A production external deployment
@@ -393,11 +397,10 @@ unless that branch is in `.github/release-lines.yml`'s `release_lines` list,
 via a new `check-release-lines.sh --is-release-line` guard
 ([#9154](https://github.com/hivecommons/hive/issues/9154), fixed by
 [#9307](https://github.com/hivecommons/hive/pull/9307) on `v6`). What's
-still true: `release_lines` is still `[v4, v5]` — `v6` has not been added —
-and `docker.yml`'s `v6` rows still only ever publish `edge`, never
-`candidate`/`stable`. So promoting `v6` past `edge` remains gated, but it is
-now a **deliberate, unflipped GA gate** guarded against misfiring, not a
-bug blocking the path. The readiness-runbook gap is resolved
+was true then (historical): `release_lines` was `[v4, v5]` and `docker.yml`'s
+`v6` rows only published `edge`. That gate has since been flipped: `v6` is a
+release line, `release_lines` is now `[v5, v6, v7]`, and `v6` publishes
+`candidate` and owns `stable` promotion (#23193, #23216, #23260). The readiness-runbook gap is resolved
 ([#9200](https://github.com/hivecommons/hive/issues/9200), closed). The
 rollup tracker [#9227](https://github.com/hivecommons/hive/issues/9227) was
 closed 2026-10-03 as consolidated; the go/no-go on flipping the gate now

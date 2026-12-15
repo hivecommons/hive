@@ -10,18 +10,10 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 )
 
-// governor.stage_labels: the stale contributor PR settings under
-// governor.labels.stage that Settings → Labels saves through PUT
-// /api/config/governor/labels — abandon_after (the idle clock),
-// abandon_after_trusted (its longer twin for trusted contributors) and
-// abandon_close_repos (the repositories that close abandoned PRs at ACMM
-// L6) — and the person-PR takeover timer under
-// governor.labels.stage.adoption (hivecommons/hive#19395): person_after,
-// person_grace, person_repos and person_human_repos. Before this op no
-// governor.labels.stage.* key had an admin-MCP write. The endpoint leaves
-// every key it is not sent alone and replaces a list it is sent, so the op
-// merges each list change onto what the preview read and sends only what
-// changes.
+// governor.stage_labels changes stage-label debounce, stale contributor PR
+// settings and the person-PR takeover timer through Settings → Labels.
+// The endpoint replaces any list it receives and leaves omitted fields
+// alone, so the operation merges list changes onto the previewed values.
 
 const WriteOpGovernorStageLabels = "governor.stage_labels"
 
@@ -37,6 +29,7 @@ type stageLabelsState struct {
 	PersonGrace         string   `json:"person_grace"`
 	PersonRepos         []string `json:"person_repos"`
 	PersonHumanRepos    []string `json:"person_human_repos"`
+	Debounce            string   `json:"debounce"`
 	projectRepos        []string
 }
 
@@ -84,6 +77,11 @@ func readStageLabelsState(ctx context.Context, provider Provider) (stageLabelsSt
 	if st.PersonHumanRepos, ok = stringsField(m, "stageAdoptionPersonHumanRepos"); !ok {
 		return st, missingSetting(what, "stageAdoptionPersonHumanRepos")
 	}
+	debounce, ok := m["stageLabelsDebounce"].(string)
+	if !ok {
+		return st, missingSetting(what, "stageLabelsDebounce")
+	}
+	st.Debounce = debounce
 	st.projectRepos, _ = stringsField(m, "repos")
 	return st, nil
 }
@@ -96,12 +94,13 @@ type stageLabelsRequest struct {
 	personGrace      *string
 	personRepos      *listChange
 	personHumanRepos *listChange
+	debounce         *string
 }
 
 func parseStageLabelsArgs(args map[string]any) (stageLabelsRequest, error) {
 	const where = WriteOpGovernorStageLabels
 	var req stageLabelsRequest
-	if err := rejectUnknownKeys(args, where, "abandon_after", "abandon_after_trusted", "abandon_close_repos", "person_after", "person_grace", "person_repos", "person_human_repos"); err != nil {
+	if err := rejectUnknownKeys(args, where, "abandon_after", "abandon_after_trusted", "abandon_close_repos", "person_after", "person_grace", "person_repos", "person_human_repos", "debounce"); err != nil {
 		return req, err
 	}
 	if raw, present := args["abandon_after"]; present && raw != nil {
@@ -148,8 +147,19 @@ func parseStageLabelsArgs(args map[string]any) (stageLabelsRequest, error) {
 	} else if ok {
 		req.personHumanRepos = &c
 	}
-	if req.abandonAfter == nil && req.trustedAfter == nil && req.closeRepos == nil && req.personAfter == nil && req.personGrace == nil && req.personRepos == nil && req.personHumanRepos == nil {
-		return req, fmt.Errorf("give at least one of abandon_after, abandon_after_trusted, abandon_close_repos, person_after, person_grace, person_repos or person_human_repos")
+	if raw, present := args["debounce"]; present {
+		s, ok := raw.(string)
+		if !ok {
+			return req, fmt.Errorf("%s.debounce must be a Go duration string such as \"5m\", or \"0\" for off", where)
+		}
+		norm, err := config.NormalizeStageLabelDebounce(s)
+		if err != nil {
+			return req, fmt.Errorf("%s.debounce: %w", where, err)
+		}
+		req.debounce = &norm
+	}
+	if req.abandonAfter == nil && req.trustedAfter == nil && req.closeRepos == nil && req.personAfter == nil && req.personGrace == nil && req.personRepos == nil && req.personHumanRepos == nil && req.debounce == nil {
+		return req, fmt.Errorf("give at least one of debounce, abandon_after, abandon_after_trusted, abandon_close_repos, person_after, person_grace, person_repos or person_human_repos")
 	}
 	return req, nil
 }
@@ -265,10 +275,11 @@ func personGraceLabel(v string) string {
 
 func (stageLabelsOp) Name() string { return WriteOpGovernorStageLabels }
 func (stageLabelsOp) Description() string {
-	return "Change the stale contributor PR settings under governor.labels.stage — abandon_after (the idle clock: a contributor PR parked at 071 needs-author or at an adoption-stalled 085 with no outside activity this long is flagged abandoned; \"0\" is off), abandon_after_trusted (the same clock for a trusted contributor's PR, role/trusted with no maintainer signal; at least abandon_after, applies only while abandon_after is on; \"0\" never flags one; maintainers' PRs are never flagged) and abandon_close_repos (repositories that close abandoned PRs after a notice and a 24h grace, at ACMM L6 only) — and the person-PR takeover timer under governor.labels.stage.adoption — person_after (how long a person's PR sent back to its author at 071 / 072 for work the hive can do may sit idle before the hive posts a takeover notice; \"0\" is off), person_grace (the wait after that notice before the hive takes the PR over through the Adopt now path; \"0\" or \"\" is the 24h default), person_repos (repositories where it applies to the agent-written PRs of this hive's owners) and person_human_repos (repositories where it applies to author/human PRs), ACMM L6 only — through PUT /api/config/governor/labels, the endpoint Settings → Labels saves through. Each repository list takes {add, remove, clear}: the preview reads the current values, shows each before → after and sends the merged list, and write_confirm is refused if they changed since the preview. Owner only: the endpoint refuses any other role."
+	return "Change stage-label debounce (how long a new PR stage must hold before its stage label moves; at most 1h, \"0\" or \"\" is off), the stale contributor PR settings under governor.labels.stage — abandon_after (the idle clock: a contributor PR parked at 071 needs-author or at an adoption-stalled 085 with no outside activity this long is flagged abandoned; \"0\" is off), abandon_after_trusted (the same clock for a trusted contributor's PR, role/trusted with no maintainer signal; at least abandon_after, applies only while abandon_after is on; \"0\" never flags one; maintainers' PRs are never flagged) and abandon_close_repos (repositories that close abandoned PRs after a notice and a 24h grace, at ACMM L6 only) — and the person-PR takeover timer under governor.labels.stage.adoption — person_after (how long a person's PR sent back to its author at 071 / 072 for work the hive can do may sit idle before the hive posts a takeover notice; \"0\" is off), person_grace (the wait after that notice before the hive takes the PR over through the Adopt now path; \"0\" or \"\" is the 24h default), person_repos (repositories where it applies to the agent-written PRs of this hive's owners) and person_human_repos (repositories where it applies to author/human PRs), ACMM L6 only — through PUT /api/config/governor/labels, the endpoint Settings → Labels saves through. Each repository list takes {add, remove, clear}: the preview reads the current values, shows each before → after and sends the merged list, and write_confirm is refused if they changed since the preview. Owner only: the endpoint refuses any other role."
 }
 func (stageLabelsOp) InputSchema() map[string]any {
 	return map[string]any{"type": "object", "properties": map[string]any{
+		"debounce":              map[string]any{"type": "string", "description": "Go duration such as 5m (at most 1h) that a new PR stage must hold before the stage label moves; \"0\" or \"\" turns debounce off."},
 		"abandon_after":         map[string]any{"type": "string", "description": "Go duration such as 168h after which an idle parked contributor PR is flagged abandoned; \"0\" or \"\" turns the idle clock off."},
 		"abandon_after_trusted": map[string]any{"type": "string", "description": "Go duration, at least abandon_after, after which an idle parked trusted contributor's PR (role/trusted, not a maintainer) is flagged abandoned; \"0\" or \"\" never flags one (the default)."},
 		"abandon_close_repos":   listChangeSchema("Repositories (in project.repos, owner/repo or bare name) whose abandoned contributor PRs the hive closes after a notice and a 24h grace, at ACMM L6 only; an empty list closes nothing."),
@@ -307,6 +318,17 @@ func (stageLabelsOp) PreviewWithProvider(ctx context.Context, args map[string]an
 	after := before
 	body := map[string]any{}
 	var changes []settingChange
+	if req.debounce != nil && *req.debounce != before.Debounce {
+		after.Debounce = *req.debounce
+		body["stage_labels_debounce"] = after.Debounce
+		c := settingChange{Field: "debounce", Before: abandonAfterLabel(before.Debounce), After: abandonAfterLabel(after.Debounce)}
+		if after.Debounce == "" {
+			c.Note = "stage-label moves no longer wait for the proposed stage to hold"
+		} else {
+			c.Note = "a proposed stage must hold for " + after.Debounce + " before an existing stage label moves"
+		}
+		changes = append(changes, c)
+	}
 	if req.abandonAfter != nil {
 		after.AbandonAfter = *req.abandonAfter
 		body["stage_abandon_after"] = after.AbandonAfter
@@ -415,12 +437,12 @@ func (stageLabelsOp) PreviewWithProvider(ctx context.Context, args map[string]an
 	effects = append(effects, "This write itself closes, takes over, comments on and labels nothing.")
 	return WritePreview{
 		Operation:           WriteOpGovernorStageLabels,
-		Summary:             "Change the stale and person PR settings: " + strings.Join(fields, ", "),
+		Summary:             "Change the stage label settings: " + strings.Join(fields, ", "),
 		Target:              "governor.labels.stage",
 		Request:             WriteRequest{Method: http.MethodPut, Path: "/api/config/governor/labels", Body: body},
 		Effects:             effects,
 		WideningDisclosure:  stageLabelsDisclosure(before, after),
-		ConfirmationMessage: "Confirm changing the stale and person PR settings: " + strings.Join(fields, ", ") + ".",
+		ConfirmationMessage: "Confirm changing the stage label settings: " + strings.Join(fields, ", ") + ".",
 		Details:             map[string]any{"changes": changeDetails(changes)},
 		StateFingerprint:    fingerprint,
 	}, nil

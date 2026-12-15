@@ -230,19 +230,16 @@ func (c Config) Policy(kind Kind) KindPolicy {
 	if !ok {
 		return KindPolicy{MinLevel: 99, RequireLabel: true, OwnOnly: true}
 	}
+	// A kind split out of an older one follows the older kind's override
+	// first, so a hive that tuned the older kind sees no change; its own
+	// override, field by field, then wins (hivecommons/hive#23229).
+	if parent := kind.InheritsFrom(); parent != "" {
+		if ov, ok := c.Kinds[string(parent)]; ok {
+			p = ov.apply(p)
+		}
+	}
 	if ov, ok := c.Kinds[string(kind)]; ok {
-		if ov.MinLevel != nil {
-			p.MinLevel = *ov.MinLevel
-		}
-		if ov.RequireLabel != nil {
-			p.RequireLabel = *ov.RequireLabel
-		}
-		if ov.UnlabeledMinLevel != nil {
-			p.UnlabeledMinLevel = *ov.UnlabeledMinLevel
-		}
-		if ov.OwnOnly != nil {
-			p.OwnOnly = *ov.OwnOnly
-		}
+		p = ov.apply(p)
 	}
 	// The global floor is a blunt operator override: only an explicit
 	// writeback.unsolicited.min_level raises the per-kind matrix (the matrix
@@ -252,6 +249,23 @@ func (c Config) Policy(kind Kind) KindPolicy {
 	}
 	if !c.RequireLabelsEnabled() {
 		p.RequireLabel = false
+	}
+	return p
+}
+
+// apply sets every field ov names on p.
+func (ov KindPolicyOverride) apply(p KindPolicy) KindPolicy {
+	if ov.MinLevel != nil {
+		p.MinLevel = *ov.MinLevel
+	}
+	if ov.RequireLabel != nil {
+		p.RequireLabel = *ov.RequireLabel
+	}
+	if ov.UnlabeledMinLevel != nil {
+		p.UnlabeledMinLevel = *ov.UnlabeledMinLevel
+	}
+	if ov.OwnOnly != nil {
+		p.OwnOnly = *ov.OwnOnly
 	}
 	return p
 }

@@ -10,6 +10,7 @@ import (
 
 func stageGovernor() map[string]any {
 	g := surfaceGovernor()
+	g["stageLabelsDebounce"] = ""
 	g["stageAbandonAfter"] = ""
 	g["stageAbandonAfterTrusted"] = ""
 	g["stageAbandonCloseRepos"] = []string{}
@@ -31,15 +32,19 @@ func TestStageLabelsOpRegisteredOnTheLabelsEndpoint(t *testing.T) {
 func TestStageLabelsOpRejectsBadArgs(t *testing.T) {
 	h := surfaceHandler(&surfaceProvider{governor: stageGovernor()})
 	for name, args := range map[string]map[string]any{
-		"no change":       {},
-		"unknown key":     {"abandon_afterr": "1h"},
-		"bad duration":    {"abandon_after": "soon"},
-		"negative":        {"abandon_after": "-1h"},
-		"not a string":    {"abandon_after": 7},
-		"list not object": {"abandon_close_repos": []any{"testrepo"}},
-		"unwatched repo":  {"abandon_close_repos": map[string]any{"add": []any{"elsewhere/unwatched"}}},
-		"remove missing":  {"abandon_close_repos": map[string]any{"remove": []any{"testrepo"}}},
-		"already off":     {"abandon_after": "0"},
+		"no change":          {},
+		"unknown key":        {"abandon_afterr": "1h"},
+		"bad duration":       {"abandon_after": "soon"},
+		"negative":           {"abandon_after": "-1h"},
+		"not a string":       {"abandon_after": 7},
+		"list not object":    {"abandon_close_repos": []any{"testrepo"}},
+		"unwatched repo":     {"abandon_close_repos": map[string]any{"add": []any{"elsewhere/unwatched"}}},
+		"remove missing":     {"abandon_close_repos": map[string]any{"remove": []any{"testrepo"}}},
+		"already off":        {"abandon_after": "0"},
+		"bad debounce":       {"debounce": "soon"},
+		"negative debounce":  {"debounce": "-1m"},
+		"debounce above cap": {"debounce": "1h1ns"},
+		"numeric debounce":   {"debounce": 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := h.PreviewWrite(context.Background(), map[string]any{"operation": WriteOpGovernorStageLabels, "args": args}); err == nil {
@@ -94,6 +99,26 @@ func TestStageLabelsOpIdleClockAloneIsNotWidening(t *testing.T) {
 	p, _ = capPreview(t, surfaceHandler(&surfaceProvider{governor: g}), WriteOpGovernorStageLabels, map[string]any{"abandon_after": "0"})
 	if got := bodyJSON(t, p.Request.Body); got != `{"stage_abandon_after":""}` {
 		t.Fatalf("off body = %s", got)
+	}
+}
+
+func TestStageLabelsOpDebouncePreviewAndStaleConfirm(t *testing.T) {
+	provider := &surfaceProvider{governor: stageGovernor()}
+	provider.governor["stageLabelsDebounce"] = "5m"
+	h := surfaceHandler(provider)
+	p, id := capPreview(t, h, WriteOpGovernorStageLabels, map[string]any{"debounce": " 60m "})
+	if got := bodyJSON(t, p.Request.Body); got != `{"stage_labels_debounce":"60m"}` {
+		t.Fatalf("debounce body = %s", got)
+	}
+	if effects := strings.Join(p.Effects, "\n"); !strings.Contains(effects, "debounce: 5m → 60m") || isWidening(p) {
+		t.Fatalf("effects %q, disclosure %q", effects, p.WideningDisclosure)
+	}
+	provider.governor["stageLabelsDebounce"] = "10m"
+	if _, err := h.ConfirmWrite(context.Background(), map[string]any{"confirmation_id": id}); !errors.Is(err, ErrConfirmationStale) {
+		t.Fatalf("confirm after debounce changed = %v, want ErrConfirmationStale", err)
+	}
+	if len(provider.requests) != 0 {
+		t.Fatalf("a stale confirm wrote %+v", provider.requests)
 	}
 }
 

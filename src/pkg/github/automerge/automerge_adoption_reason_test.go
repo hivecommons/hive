@@ -72,6 +72,23 @@ func TestAdoptionNotesNameReviewAsks(t *testing.T) {
 	}
 }
 
+func TestAdoptionPRBodyNamesForcingOperator(t *testing.T) {
+	obs := stageObservation{Number: 7, HeadSHA: "aaa", Author: "mallory", Reason: "check-failing:unit", LaneReason: "check-failing:unit"}
+	for _, tc := range []struct{ name, mark, request string }{
+		{"login", " @Danathar ", "@Danathar's request"},
+		{"missing login", "", "an operator's request"},
+		{"timer mark", stagelabels.AdoptForcedByPersonTimer, "an operator's request"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := stagelabels.Record{AdoptReason: AdoptReasonOperatorForced, AdoptForcedBy: tc.mark}
+			want := "Supersedes #7 (adopted at " + tc.request + " with Adopt now; original commits by @mallory preserved)."
+			if body := AdoptionPRBody(obs, rec, false, ""); !strings.HasPrefix(body, want+"\n") {
+				t.Fatalf("superseding body should start with %q:\n%s", want, body)
+			}
+		})
+	}
+}
+
 // The same through the sweep: a PR returned to its author for the review
 // swarm's requested changes, CI green, is adopted after the grace with a note
 // naming the review asks.

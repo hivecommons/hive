@@ -13,7 +13,7 @@ VERIFIER_CONTEXTS = ("verify PR contents", "PR Type", "PR Issue")
 
 
 def workflow(name):
-    return yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
+    return yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
 
 
 class NativeQueueWorkflows(unittest.TestCase):
@@ -71,14 +71,14 @@ class NativeQueueWorkflows(unittest.TestCase):
         self.assertEqual(checkout["ref"],
                          "${{ github.event.merge_group.base_sha || format('refs/heads/{0}', github.event.pull_request.base.ref) }}")
         self.assertFalse(checkout["persist-credentials"])
-        manifest = yaml.safe_load((ROOT / ".github/release-lines.yml").read_text())
+        manifest = yaml.safe_load((ROOT / ".github/release-lines.yml").read_text(encoding="utf-8"))
         # The admission gate covers the active feature lines (v5 and v6) and
         # not feature-frozen v4, however the manifest spells that: v6 became a
         # `release_lines` entry on 2026-11-07, so it is covered without an extra.
         pinned = manifest["pinned"]["native-queue-policy.yml"]
         covered = set(manifest["release_lines"]) | {p for p in pinned if not p.startswith("-")}
         covered -= {p[1:] for p in pinned if p.startswith("-")}
-        self.assertEqual(sorted(covered), ["v5", "v6"])
+        self.assertEqual(sorted(covered), ["v5", "v6", "v7"])
 
     def test_owned_gate_retriggers_never_cancel_the_evidence_wait(self):
         # Stage-label flips re-fire the PR-target run every few minutes; a
@@ -156,7 +156,7 @@ class NativeQueueWorkflows(unittest.TestCase):
             % "|".join(re.escape(c) for c in VERIFIER_CONTEXTS))
         found, scanned = [], 0
         for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
-            data = yaml.safe_load(path.read_text())
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
             scanned += 1
             for key, job in (data.get("jobs") or {}).items():
                 if not isinstance(job, dict):
@@ -195,7 +195,7 @@ class NativeQueueWorkflows(unittest.TestCase):
                     self.assertNotIn(context, str(step.get("run", "")), step.get("name"))
 
         for file in ("changelog-fragment-guard.yml", "notice-autofix.yml", "cli-pin-bump.yml"):
-            self.assertNotIn("pr-verifier.yml", (ROOT / ".github/workflows" / file).read_text(), file)
+            self.assertNotIn("pr-verifier.yml", (ROOT / ".github/workflows" / file).read_text(encoding="utf-8"), file)
 
     def test_notice_autofix_installs_gh_before_using_it(self):
         # The self-hosted runner pool has no gh; the re-run step failed with
@@ -215,12 +215,12 @@ class NativeQueueWorkflows(unittest.TestCase):
         # the only evidence for that context; the gate trusts it only from the
         # App bot named in the repository variable, or (fork runs, #21074) in
         # the checked-in base-branch config of the trusted checkout.
-        config = json.loads((ROOT / ".github/hive-pr-gate.json").read_text())
+        config = json.loads((ROOT / ".github/hive-pr-gate.json").read_text(encoding="utf-8"))
         self.assertEqual(config["creator_login"], "hivecommons-hive[bot]")
         policy = workflow("native-queue-policy.yml")["jobs"]["policy"]
         self.assertEqual(policy["env"]["HIVE_PR_GATE_CREATOR_LOGIN"],
                          "${{ vars.HIVE_PR_GATE_CREATOR_LOGIN }}")
-        script = (ROOT / ".github/scripts/native-queue-policy.cjs").read_text()
+        script = (ROOT / ".github/scripts/native-queue-policy.cjs").read_text(encoding="utf-8")
         self.assertIn("const HIVE_STATUS_CHECKS = new Set(['verify PR contents']);", script)
 
     def test_gosec_concurrency_fits_the_runner_cpu_limit(self):
@@ -231,7 +231,7 @@ class NativeQueueWorkflows(unittest.TestCase):
         # in hivecommons/hive#16040. The pod CPU limit is a ceiling, not an
         # OOM diagnosis or memory proof: it only bounds worker fanout.
         values = yaml.safe_load(
-            (ROOT / "src/deploy/ci-runners/lke/hive-runners-lke-values.yaml").read_text())
+            (ROOT / "src/deploy/ci-runners/lke/hive-runners-lke-values.yaml").read_text(encoding="utf-8"))
         runner = next(c for c in values["template"]["spec"]["containers"]
                       if c["name"] == "runner")
         cpu = str(runner["resources"]["limits"]["cpu"])
@@ -248,6 +248,45 @@ class NativeQueueWorkflows(unittest.TestCase):
                 self.assertIsNotNone(match, f"gosec must pass an explicit -concurrency: {scan!r}")
                 self.assertGreaterEqual(int(match.group(1)), 1)
                 self.assertLessEqual(int(match.group(1)), cpu_limit)
+
+    def test_a_job_that_runs_pip_on_a_self_hosted_runner_bootstraps_python(self):
+        # The HIVE_RUNNER_LABELS images carry a /usr/bin/python3 with no pip
+        # module, so a bare `python3 -m pip install` in a lane step dies before
+        # the step's work begins: v7-sync's regenerate step failed on every v6
+        # push from #23843 until #23907 set up Python above it. A job that
+        # installs a Python package must therefore either run the pinned
+        # setup-python action before the step, or keep the get-pip bootstrap
+        # the integration workflows carry. This is a static contract: the
+        # incident was invisible on ubuntu-latest, where pip is preinstalled.
+        pip_steps = 0
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            for job_name, job in (data.get("jobs") or {}).items():
+                steps = job.get("steps") or []
+                if not any("python3 -m pip install" in (step.get("run") or "") for step in steps):
+                    continue
+                self_hosted = "HIVE_RUNNER_LABELS" in str(job.get("runs-on", ""))
+                python_ready = False
+                for step in steps:
+                    uses = step.get("uses") or ""
+                    run = step.get("run") or ""
+                    if uses.startswith("actions/setup-python@"):
+                        ref = uses.split("@", 1)[1].strip()
+                        self.assertRegex(
+                            ref, r"^[0-9a-f]{40}$",
+                            f"{path.name}: {job_name}: setup-python must be pinned to a commit SHA")
+                        python_ready = True
+                    if "python3 -m pip install" not in run:
+                        continue
+                    pip_steps += 1
+                    if not self_hosted:
+                        continue
+                    self.assertTrue(
+                        python_ready or "get-pip.py" in run,
+                        f"{path.name}: job {job_name} runs `python3 -m pip install` on a "
+                        "HIVE_RUNNER_LABELS runner with no actions/setup-python step before it "
+                        "and no get-pip bootstrap in the step")
+        self.assertGreater(pip_steps, 0, "the scan found no pip step; the contract lost its subject")
 
 
 if __name__ == "__main__":

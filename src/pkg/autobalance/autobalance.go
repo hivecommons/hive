@@ -244,11 +244,43 @@ const (
 	bottleneckDrain
 )
 
+// Outcome says why Evaluate returned what it did. It lets a caller tell a
+// noise-control silence (keep showing what was last said) apart from a state
+// that warrants no suggestion at all (drop what was last said).
+type Outcome int
+
+const (
+	// OutcomeSuggested means the result carries a suggestion.
+	OutcomeSuggested Outcome = iota
+	// OutcomeUnchanged means the state fingerprint matches the last one, so
+	// flow balance stays silent.
+	OutcomeUnchanged
+	// OutcomeTooSoon means the last suggestion is inside the interval, so
+	// flow balance stays silent.
+	OutcomeTooSoon
+	// OutcomeNothing means the noise controls passed but the state warrants
+	// no suggestion: an outstanding suggestion no longer holds.
+	OutcomeNothing
+)
+
+// Result is Evaluate's answer with the reason behind it.
+type Result struct {
+	Suggestion  *Suggestion
+	Outcome     Outcome
+	Fingerprint string
+}
+
 // Evaluate returns the suggestion for this state, or nil when nothing should
 // change or the noise controls say it is not time to speak. A suggestion may
 // carry a summary with no changes: that is how flow balance says the queue is
 // drain-bound and there is nothing safe to pause.
 func Evaluate(in Input) *Suggestion {
+	return EvaluateResult(in).Suggestion
+}
+
+// EvaluateResult is Evaluate with the outcome and state fingerprint attached,
+// so a caller can clear a stale suggestion when the state stops warranting it.
+func EvaluateResult(in Input) Result {
 	if in.Interval <= 0 {
 		in.Interval = DefaultInterval
 	}
@@ -258,10 +290,10 @@ func Evaluate(in Input) *Suggestion {
 	band := depthBand(in)
 	fp := fingerprint(in, band)
 	if in.LastFingerprint != "" && fp == in.LastFingerprint {
-		return nil // the state has not moved: stay silent
+		return Result{Outcome: OutcomeUnchanged, Fingerprint: fp} // the state has not moved: stay silent
 	}
 	if !in.LastSuggestedAt.IsZero() && in.Now.Sub(in.LastSuggestedAt) < in.Interval {
-		return nil
+		return Result{Outcome: OutcomeTooSoon, Fingerprint: fp}
 	}
 
 	var changes []Change
@@ -299,8 +331,10 @@ func Evaluate(in Input) *Suggestion {
 				summary = fmt.Sprintf("%d of %d open items need your decision - no producer pause recommended.", shown, total)
 			}
 		case bottleneckDrain:
-			reasons = append(reasons, fmt.Sprintf("drain is the bottleneck: %d PRs actionable, %d blocked", in.ActionablePRs, in.BlockedPRs))
-			summary = fmt.Sprintf("Drain is the bottleneck: %d PRs actionable, %d blocked - no producer pause recommended.",
+			// "Drain lanes", never bare "Drain": the hive also has a Drain
+			// mode (producer hold), and this says that mode would not help.
+			reasons = append(reasons, fmt.Sprintf("drain lanes are the bottleneck: %d PRs actionable, %d blocked", in.ActionablePRs, in.BlockedPRs))
+			summary = fmt.Sprintf("Drain lanes are the bottleneck: %d PRs actionable, %d blocked - Drain mode (producer hold) would not help.",
 				in.ActionablePRs, in.BlockedPRs)
 		default:
 			if band == "surge" {
@@ -329,10 +363,14 @@ func Evaluate(in Input) *Suggestion {
 	// is built from the surviving changes so it cannot name one either.
 	changes = dropUnsafePauses(in, changes)
 	if len(changes) == 0 && summary == "" {
-		return nil
+		return Result{Outcome: OutcomeNothing, Fingerprint: fp}
 	}
 	sort.Slice(changes, func(i, j int) bool { return changes[i].Agent < changes[j].Agent })
-	return &Suggestion{ID: suggestionID(fp, summary, changes), Fingerprint: fp, At: in.Now, Summary: summary, Reasons: reasons, Changes: changes}
+	return Result{
+		Suggestion:  &Suggestion{ID: suggestionID(fp, summary, changes), Fingerprint: fp, At: in.Now, Summary: summary, Reasons: reasons, Changes: changes},
+		Outcome:     OutcomeSuggested,
+		Fingerprint: fp,
+	}
 }
 
 // depthBand maps the depth to the governor ladder's own bands.

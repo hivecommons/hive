@@ -19,6 +19,12 @@
     var _experienceLoadPromise = null;
     var _experienceLastStatus = null;
     var _experienceFingerprint = '';
+    // Sections the viewer opened by clicking their sidebar entry even though
+    // the current experience layer hides them. Like the skin reveal, this is a
+    // session-only response to an explicit request: the next apply keeps the
+    // section and its nav item visible, and a reload returns to the layer's
+    // intended default.
+    var _experienceRevealed = Object.create(null);
 
     function hiveExperienceHiveID(status) {
       var source = status || window._lastStatus || {};
@@ -136,13 +142,13 @@
       Object.keys(known).forEach(function (id) {
         var section = document.getElementById(id) || document.querySelector('[data-dashboard-section="' + id + '"]');
         if (!section) return;
-        section.classList.toggle('xp-section-hidden', visible.indexOf(id) < 0);
+        section.classList.toggle('xp-section-hidden', visible.indexOf(id) < 0 && !_experienceRevealed[id]);
       });
       var navItems = document.querySelectorAll('.oc-nav-item[data-section]');
       for (var j = 0; j < navItems.length; j++) {
         var item = navItems[j];
         var navID = item.getAttribute('data-section');
-        item.classList.toggle('xp-nav-hidden', visible.indexOf(navID) < 0);
+        item.classList.toggle('xp-nav-hidden', visible.indexOf(navID) < 0 && !_experienceRevealed[navID]);
       }
       var active = document.querySelector('.oc-nav-item.active[data-section]');
       if (active && active.classList.contains('xp-nav-hidden') && typeof ocNavigate === 'function') {
@@ -150,6 +156,25 @@
         if (typeof _afterPaint === 'function') _afterPaint(function () { ocNavigate(first, true); });
         else ocNavigate(first, true);
       }
+      if (typeof navGroupsRefresh === 'function') navGroupsRefresh();
+    }
+    // experienceSectionHidden reports whether the current layer is hiding a
+    // section right now.
+    function hiveExperienceSectionHidden(id) {
+      var section = document.getElementById(id);
+      return !!(section && section.classList && section.classList.contains('xp-section-hidden'));
+    }
+    // revealSection honours an explicit click on a destination the layer hides.
+    // Records the id so the next hiveExperienceApplySections keeps the section
+    // (and its nav entry) visible for the rest of the session.
+    function hiveExperienceRevealSection(id) {
+      var section = document.getElementById(id);
+      if (!section || !section.classList || !section.classList.contains('xp-section-hidden')) return false;
+      _experienceRevealed[id] = true;
+      section.classList.remove('xp-section-hidden');
+      var nav = document.querySelector('.oc-nav-item[data-section="' + id + '"]');
+      if (nav && nav.classList) nav.classList.remove('xp-nav-hidden');
+      return true;
     }
     function hiveExperienceApplyCollapsed(layer, level, tier, hiveID) {
       if (!layer || !Array.isArray(layer.collapsedSections)) return;
@@ -177,13 +202,25 @@
       });
     }
     function hiveExperienceUpdateChrome(level, tier) {
-      var button = document.getElementById('oc-xp-tier');
-      if (button) {
-        button.hidden = false;
-        button.textContent = 'View: ' + hiveExperienceTierLabel(tier, level);
-        button.title = 'Experience layer for this hive: ' + hiveExperienceTierLabel(tier, level) +
-          ' at ACMM L' + level + '. Click to switch. Layers change what you see, never what you may do.';
-        button.setAttribute('data-tier', tier);
+      var group = document.getElementById('oc-xp-tier');
+      if (!group) return;
+      group.hidden = false;
+      group.setAttribute('data-tier', tier);
+      var buttons = group.querySelectorAll
+        ? group.querySelectorAll('[data-xp-tier-option]')
+        : document.querySelectorAll('[data-xp-tier-option]');
+      for (var i = 0; i < buttons.length; i++) {
+        var button = buttons[i];
+        var optionTier = hiveExperienceNormalizeTier(button.getAttribute('data-xp-tier-option'));
+        var selected = optionTier === tier;
+        var label = hiveExperienceTierLabel(optionTier, level);
+        button.textContent = label;
+        // The cell ellipsizes when the popover is narrow; keep the tooltip on
+        // the rendered label so "Full console" at L6 reads in full on hover.
+        button.setAttribute('title', label);
+        button.setAttribute('aria-checked', selected ? 'true' : 'false');
+        button.setAttribute('tabindex', selected ? '0' : '-1');
+        button.classList.toggle('xp-tier-option--selected', selected);
       }
     }
     // "New at L4" (RFC #22969 section 6): raising the ACMM level plays a
@@ -259,17 +296,41 @@
       hiveApplyExperienceLayer(_experienceLastStatus);
       return normalized;
     }
-    function hiveExperienceCycleTier() {
+    // The segmented View control picks a tier directly through the same
+    // persistence path a cycle used, then confirms with the same toast.
+    function hiveExperienceSetTierFromControl(tier) {
       var source = _experienceLastStatus || window._lastStatus || {};
+      var normalized = hiveExperienceSetTier(tier, source);
       var level = hiveExperienceLevel(source);
-      var tier = hiveExperiencePersistedTier(hiveExperienceHiveID(source));
-      var next = EXPERIENCE_TIERS[(hiveExperienceTierRank(tier) + 1) % EXPERIENCE_TIERS.length];
-      hiveExperienceSetTier(next, source);
       if (typeof showToast === 'function') {
-        showToast('View: ' + hiveExperienceTierLabel(next, level), 'info');
+        showToast('View: ' + hiveExperienceTierLabel(normalized, level), 'info');
       }
-      return next;
+      return normalized;
     }
+    // Arrow keys follow the ARIA radio pattern: move to the neighbour or an
+    // end option, select it and move focus with it. Tab reaches the group.
+    function hiveExperienceTierKeydown(event) {
+      if (!event || !event.target || typeof event.target.getAttribute !== 'function') return;
+      if (!event.target.getAttribute('data-xp-tier-option')) return;
+      var buttons = document.querySelectorAll('[data-xp-tier-option]');
+      if (!buttons.length) return;
+      var current = -1;
+      for (var i = 0; i < buttons.length; i++) {
+        if (buttons[i] === event.target) { current = i; break; }
+      }
+      if (current < 0) return;
+      var next = current;
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (current + 1) % buttons.length;
+      else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (current - 1 + buttons.length) % buttons.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = buttons.length - 1;
+      else return;
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      var tier = buttons[next].getAttribute('data-xp-tier-option');
+      if (tier) hiveExperienceSetTierFromControl(tier);
+      if (typeof buttons[next].focus === 'function') buttons[next].focus();
+    }
+    document.addEventListener('keydown', hiveExperienceTierKeydown);
     document.addEventListener('DOMContentLoaded', function () {
       hiveExperienceLoadMatrix();
     });

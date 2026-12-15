@@ -59,7 +59,7 @@ func TestStageTrackerRepoGroupingWiring(t *testing.T) {
 		}
 	}
 	// The chip and group CSS rides tokens only (ADR-0018): no literal colour.
-	start := strings.Index(html, "/* Repo chip before the number:")
+	start := strings.Index(html, ".ham-repo-chip { flex: 0 0 auto;")
 	end := strings.Index(html, ".ham-badges { position: absolute;")
 	if start < 0 || end < start {
 		t.Fatal("repo chip CSS block not found")

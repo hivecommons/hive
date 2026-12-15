@@ -368,6 +368,119 @@
       + '<div class="skin-hint">Applying asks Hive to validate the document again server side before saving and selecting it.</div></div>';
   }
 
+  // ── Start from an image or design tokens (#23058) ─────────────────────
+  // Both imports are owner-only server side, size-bounded, and land in the
+  // draft as starting points: the existing preview flow validates them, and
+  // nothing is saved until the person clicks Save.
+  var MAX_PALETTE_UPLOAD_BYTES = 8 * 1024 * 1024;
+
+  function importHTML() {
+    return '<div class="skin-studio-section skin-agent-panel"><h4>Start from an image or design tokens</h4>'
+      + '<div class="skin-hint">Owners can drop a screenshot or mood board to pull its palette, or paste a W3C Design Tokens (DTCG) file from Figma variables, Tokens Studio or Penpot. Both map onto this draft; the preview validates the result.</div>'
+      + '<div class="skin-file-row"><input type="file" id="skin-palette-file" accept="image/png,image/jpeg,image/gif" aria-label="Upload a screenshot or mood board">'
+      + '<button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="palette-import">Extract palette</button></div>'
+      + '<div id="skin-palette-strip" class="skin-card-swatches" aria-label="Extracted palette"></div>'
+      + '<textarea id="skin-dtcg-json" aria-label="Design tokens JSON" placeholder="{ &quot;color&quot;: { &quot;brand&quot;: { &quot;$value&quot;: &quot;#f4c75f&quot; } } }"></textarea>'
+      + '<div class="skin-file-row"><input type="file" id="skin-dtcg-file" accept=".json,application/json" aria-label="Load a design tokens file">'
+      + '<button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="dtcg-import">Import tokens</button></div>'
+      + '<div id="skin-import-report" class="skin-hint"></div></div>';
+  }
+
+  function renderPaletteStrip(palette) {
+    var strip = document.getElementById('skin-palette-strip');
+    if (!strip) return;
+    strip.innerHTML = (palette || []).map(function (colour) {
+      return '<span class="skin-swatch" data-skin-swatch="' + ESC(colour) + '" title="' + ESC(colour) + '"></span>';
+    }).join('');
+    paintSwatches();
+  }
+
+  function renderImportReport(matched, skipped) {
+    var box = document.getElementById('skin-import-report');
+    if (!box) return;
+    var parts = [];
+    if (matched && matched.length) parts.push('Mapped: ' + matched.join(', '));
+    if (skipped && skipped.length) parts.push('Skipped: ' + skipped.join(', '));
+    box.textContent = parts.join(' · ');
+  }
+
+  function applyImportedTokens(tokens, fonts, message) {
+    var target = ensurePath(studio.draft, 'spec.theme.tokens', {});
+    Object.keys(tokens || {}).forEach(function (name) { target[name] = tokens[name]; });
+    if (fonts && fonts.ui) ensurePath(studio.draft, 'spec.theme.fonts', {}).ui = fonts.ui;
+    if (fonts && fonts.mono) ensurePath(studio.draft, 'spec.theme.fonts', {}).mono = fonts.mono;
+    renderStudio();
+    validateDraft();
+    if (typeof showToast === 'function') showToast(message, 'success');
+  }
+
+  async function importPalette() {
+    var input = document.getElementById('skin-palette-file');
+    var file = input && input.files && input.files[0];
+    if (!file) { studioError('Choose a screenshot or mood board first.'); return; }
+    if (file.size > MAX_PALETTE_UPLOAD_BYTES) { studioError('That image is larger than the palette import accepts.'); return; }
+    try {
+      var form = new FormData();
+      form.append('image', file);
+      var res = await fetch('/api/skins/palette', { method: 'POST', headers: { 'Accept': 'application/json' }, body: form });
+      var data = await res.json().catch(function () { return null; });
+      if (!res.ok || !data || !data.ok) {
+        studioError((data && data.error) || 'the palette could not be extracted');
+        return;
+      }
+      // applyImportedTokens re-renders the Studio, which recreates the
+      // strip element; paint the swatches after it, not before.
+      applyImportedTokens(data.tokens, null, 'Palette mapped onto ' + Object.keys(data.tokens || {}).length + ' skin tokens.');
+      renderPaletteStrip(data.palette);
+    } catch (e) { studioError(e.message); }
+  }
+
+  async function importDTCG() {
+    var box = document.getElementById('skin-dtcg-json');
+    var raw = box ? box.value : '';
+    if (!raw.trim()) { studioError('Paste a design tokens file, or load one from disk.'); return; }
+    try {
+      var res = await fetch('/api/skins/dtcg', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: raw
+      });
+      var data = await res.json().catch(function () { return null; });
+      if (!res.ok || !data || !data.ok) {
+        studioError((data && data.error) || 'the tokens file could not be imported');
+        return;
+      }
+      renderImportReport(data.matched, data.skipped);
+      applyImportedTokens(data.tokens, data.fonts, 'Imported ' + (data.matched || []).length + ' design tokens.');
+    } catch (e) { studioError(e.message); }
+  }
+
+  function readDTCGFile(input) {
+    var file = input && input.files && input.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      var box = document.getElementById('skin-dtcg-json');
+      if (box) box.value = String(reader.result || '');
+    };
+    reader.onerror = function () { studioError('Could not read that file.'); };
+    reader.readAsText(file);
+  }
+
+  // importDraft opens any complete skin document as the Studio draft, the
+  // handoff the Skin Coach uses for its auto-tuned proposal (#23049). The
+  // draft is validated immediately; saving still needs the person's click.
+  function importDraft(doc, meta) {
+    if (!doc || typeof doc !== 'object') return;
+    studio.currentDoc = null;
+    studio.draft = clone(doc);
+    studio.agent.label = (meta && meta.source) || 'import';
+    if (studio.mounted && studio.root) {
+      renderStudio();
+      validateDraft();
+    }
+  }
+
   function renderStudio() {
     if (!studio.root || !studio.draft) return;
     studio.root.innerHTML = '<div class="skin-studio-head"><div><div class="skin-studio-title">Skin Studio</div>'
@@ -376,7 +489,7 @@
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="duplicate">Duplicate</button>'
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="reset">Reset</button>'
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="export">Export</button></div></div>'
-      + deckHTML() + studioHTML() + agentHTML()
+      + deckHTML() + studioHTML() + agentHTML() + importHTML()
       + '<div class="skin-actions"><button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="save">Save</button>'
       + '<button type="button" class="hv-btn btn-primary btn-sm" data-skin-act="save-apply">Save and apply</button>'
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="apply-device">Apply to this device only</button>'
@@ -664,6 +777,8 @@
       case 'agent-validate': agentValidate(); break;
       case 'agent-diff': showAgentDiff(null); break;
       case 'agent-apply': agentApply(); break;
+      case 'palette-import': importPalette(); break;
+      case 'dtcg-import': importDTCG(); break;
       default: break;
     }
   }
@@ -719,7 +834,13 @@
     studio.mounted = true;
     studio.device = window.hiveSkinDeviceClass ? window.hiveSkinDeviceClass() : 'phone';
     if (studio.device !== 'phone' && studio.device !== 'tablet' && studio.device !== 'desktop') studio.device = 'desktop';
-    if (!studio.draft) {
+    if (window.__hiveSkinStudioPendingDraft) {
+      // The Skin Coach (or any opener) stashed a draft before the Studio
+      // mounted; it becomes the draft instead of the current selection.
+      var pending = window.__hiveSkinStudioPendingDraft;
+      window.__hiveSkinStudioPendingDraft = null;
+      importDraft(pending, { source: 'coach' });
+    } else if (!studio.draft) {
       var selected = payload().selection && payload().selection.id;
       if (selected) {
         edit(selected);
@@ -736,7 +857,9 @@
       root.addEventListener('change', onChange);
       root.addEventListener('click', onClick);
       root.addEventListener('change', function (e) {
-        if (e.target && e.target.id === 'skin-agent-file') readAgentFile(e.target);
+        if (!e.target) return;
+        if (e.target.id === 'skin-agent-file') readAgentFile(e.target);
+        if (e.target.id === 'skin-dtcg-file') readDTCGFile(e.target);
       });
     }
     if (!window.__hiveSkinStudioListening) {
@@ -750,4 +873,6 @@
   window.hiveSkinStudioMount = mount;
   window.hiveSkinStudioState = studio;
   window.hiveSkinStudioValidate = validateDraft;
+  window.hiveSkinStudioImportDraft = importDraft;
+  window.hiveSkinStudioUserID = userID;
 })();

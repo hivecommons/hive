@@ -326,13 +326,13 @@ func TestStageTrackerSentinelLaneWiring(t *testing.T) {
 			t.Errorf("index.html still carries the chevron-word sentinel gate %q", gone)
 		}
 	}
-	start := strings.Index(html, "/* Sentinel-flagged PR, #13535 follow-up")
+	start := strings.Index(html, ".ham-badge-sentinel {")
 	end := strings.Index(html, ".ham-strip { list-style: none;")
 	if start < 0 || end < start {
 		t.Fatal("sentinel CSS block not found")
 	}
-	// Tokens only: the block's single '#' is the issue reference in its comment.
-	if css := html[start:end]; strings.Count(css, "#") != 1 || strings.Contains(css, "rgb(") || strings.Contains(css, "rgba(") {
+	// Tokens only: no literal colour (CSS comments are stripped by the generator).
+	if css := html[start:end]; strings.Contains(css, "#") || strings.Contains(css, "rgb(") || strings.Contains(css, "rgba(") {
 		t.Errorf("sentinel CSS must use tokens only, found a literal colour:\n%s", css)
 	}
 }

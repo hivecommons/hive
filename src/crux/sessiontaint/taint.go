@@ -53,6 +53,12 @@ const (
 	// SourceCanaryHit is S3: the existing canary leak handler saw a planted
 	// token.
 	SourceCanaryHit Source = "canary-hit"
+	// SourceProxyRead is S2: the agent read a GitHub REST body through the
+	// inspected proxy and the body carried a known-bad shape. The observation
+	// runs off the request path once the body has been relayed, so it can only
+	// add a label, never change the response (GHSA-p6f6-3vf2-p93w follow-up,
+	// #24004).
+	SourceProxyRead Source = "proxy-read"
 )
 
 // SinkKind names a place Hive already mediates an outbound action.

@@ -23,7 +23,7 @@ on:
   # including the create-issue-on-coverage-drop machinery below.
   #
   # v5 is covered by the pre-merge half too: v2-tests.yml's `pull_request`
-  # filter is `branches: [v4, v5, v6]`, so the coverage floor already gates
+  # filter is `branches: [v5, v6, v7]`, so the coverage floor already gates
   # every v5 PR. This workflow is the hourly monitor for whatever lands on
   # v5 between PRs (merge commits, direct pushes) and the issue-filer of
   # record for a sustained drop.

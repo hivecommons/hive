@@ -84,17 +84,7 @@ func (c *Client) tryWaitForRunCommand(ctx context.Context, displayRepo, owner, r
 		return false, err
 	}
 	answered := c.answeredUnparkCommentIDs(comments)
-	pending := false
-	for _, cm := range comments {
-		if cm == nil || answered[cm.GetID()] || cm.GetCreatedAt().Time.Before(cutoff) {
-			continue
-		}
-		if cmd, ok := parseUnparkCommand(cm.GetBody()); ok && cmd.WaitsForRun() {
-			pending = true
-			break
-		}
-	}
-	if !pending {
+	if !hasPendingUnparkCommand(comments, answered, cutoff, unparkCommand.WaitsForRun) {
 		return false, nil
 	}
 	candidate, command, err := c.eligibleUnparkCommand(ctx, owner, repo, comments, answered, cutoff, false, nil, false)

@@ -92,7 +92,10 @@ var heartbeatResponseFieldFence = map[string]heartbeatFieldClass{
 	"Breaker":            heartbeatFieldFenced,
 	"SelfExperimentFlag": heartbeatFieldFenced,
 	// Hub policy over the hive's config and access.
-	"IsPublic":            heartbeatFieldFenced,
+	// Hub-authoritative visibility flag (spoke mirror, #23414): carries the
+	// owner's own toggle from the hub registry back to the spoke. No secret,
+	// no hub policy over the hive — the value originates from the owner.
+	"IsPublic":            heartbeatFieldAllowed,
 	"AuthorizedUsers":     heartbeatFieldFenced,
 	"AuthorizedUserNames": heartbeatFieldFenced,
 	"ProjectConfig":       heartbeatFieldFenced, // claimed project config

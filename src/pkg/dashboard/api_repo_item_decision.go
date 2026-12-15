@@ -605,6 +605,21 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 			jsonError(w, "adoption requires governor.labels.stage.adoption to be enabled on this hive", http.StatusConflict)
 			return
 		}
+		if decision == repoItemDecisionAdopt {
+			// The engine refuses a forced or requested adoption of a head
+			// that edits workflow files on every pass: say so now rather
+			// than answer "queued" (hivecommons/hive#23330).
+			fenced, err := s.repoItemAdoptWorkflowFenced(ctx, repoFull, number)
+			if err != nil {
+				jsonError(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+			if fenced {
+				jsonStatusResponse(w, http.StatusOK, repoItemDecisionResponse{OK: true, Repo: repoFull, Number: number, Decision: decision, Status: rowActionRefused,
+					Result: repoItemAdoptWorkflowRefusedResult(repoFull, number)})
+				return
+			}
+		}
 		if body.Force && decision == repoItemDecisionAdopt {
 			s.handleRepoItemAdoptNow(ctx, w, repoFull, number, user, comment)
 			return

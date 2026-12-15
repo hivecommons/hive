@@ -125,6 +125,64 @@ func TestTrustControls_MaxConcurrentEnforced(t *testing.T) {
 	}
 }
 
+// TestTrustControls_MaxConcurrentCountsAcrossSessions (#23486): two sessions
+// of the SAME account share one tier allowance. Session-scoped identityOf keys
+// leases/cooldowns per relay, but the concurrency gate and the hourly/daily
+// assignment windows key on the bare account (accountOf), so a second session
+// cannot take a parallel slot the tier's max_concurrent does not allow, and
+// assignments recorded under one session count against the other session's
+// hourly window.
+func TestTrustControls_MaxConcurrentCountsAcrossSessions(t *testing.T) {
+	hub, s := covK2Hub(t)
+
+	s.deps.Config.Hub.TierLimits = map[string]config.TierRate{
+		"newcomer": {MaxPerHour: 3, MaxPerDay: 10, MaxConcurrent: 1},
+	}
+
+	profile := func() *ContributorProfile {
+		return &ContributorProfile{GitHubUsername: "bob", ContributorID: "c-bob", TrustTier: "newcomer"}
+	}
+	held := &ContributorConnection{
+		profile:     profile(),
+		session:     "relay-a",
+		currentTask: &WSTaskAssign{TaskID: "t-held", Repo: "myorg/other", Number: 5},
+		lastPong:    time.Now(),
+	}
+	second := &ContributorConnection{
+		profile:  profile(),
+		session:  "relay-b",
+		lastPong: time.Now(),
+	}
+	hub.mu.Lock()
+	hub.connections["conn-held"] = held
+	hub.connections["conn-second"] = second
+	hub.mu.Unlock()
+
+	oneActionableIssue(s)
+
+	// The account already holds 1 == MaxConcurrent (via session relay-a), so
+	// session relay-b is refused too: sessions share the account allowance.
+	msg := hub.selectTask(second)
+	if msg == nil {
+		t.Fatalf("expected a concurrency-limit negative-ack, got nil (silent)")
+	}
+	if msg.Type != "task_unavailable" || msg.Reason != taskUnavailableConcurrencyLimit {
+		t.Fatalf("expected task_unavailable/%s, got type=%q reason=%q",
+			taskUnavailableConcurrencyLimit, msg.Type, msg.Reason)
+	}
+
+	// The hourly window is account-keyed too: stamps recorded under session
+	// relay-a exhaust the allowance session relay-b is checked against.
+	now := time.Now()
+	for range 3 {
+		hub.recordAssignment(accountOf(held), now)
+	}
+	if hit := hub.tierRateLimitReached(accountOf(second), "newcomer", now); hit.Reason != taskUnavailableHourlyLimit {
+		t.Fatalf("expected %s after 3 assignments recorded under the other session, got %+v",
+			taskUnavailableHourlyLimit, hit)
+	}
+}
+
 // newFailingAppAuth builds a real *ghpkg.AppAuth whose JWT generation succeeds
 // (valid RSA key) but whose CreateInstallationToken call hits a server that
 // always 500s, so ScopedToken — and therefore mintScopedToken — returns an

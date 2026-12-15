@@ -438,7 +438,7 @@ type nudge struct {
 // never returned with SeverityDeprovisionWarning, and its copy never mentions
 // de-provisioning. ACMM movement is an invitation, not a demand.
 func nextNudge(h *RegistryEntry, now time.Time) nudge {
-	if h == nil {
+	if h == nil || isAvailablePlaceholderWithoutRepos(*h) {
 		return nudge{}
 	}
 

@@ -60,9 +60,9 @@
 }
 body.light-mode{
   --accent: #ff2bd6;
-  --acmm-level-2: #00e5ff;
-  --acmm-level-5: #bd66ff;
-  --brand: #ffe66d;
+  --acmm-level-2: #0a6a7d;
+  --acmm-level-5: #7847a9;
+  --brand: #646040;
   --font-mono: 'Fira Code', 'SF Mono', monospace;
   --font-ui: Inter, ui-sans-serif, system-ui;
   --line-strong: #b8a8c9;
@@ -71,11 +71,11 @@ body.light-mode{
   --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.08);
   --shadow-modal: 0 20px 60px rgba(15, 23, 42, 0.15);
   --shadow-raised: 0 4px 16px rgba(15, 23, 42, 0.12);
-  --status-attention: #ff9f1c;
-  --status-error: #ff3864;
-  --status-info: #00e5ff;
-  --status-ok: #39ff88;
-  --status-warn: #ffe66d;
+  --status-attention: #7c5522;
+  --status-error: #ac2d4f;
+  --status-info: #0a6a7d;
+  --status-ok: #1f6949;
+  --status-warn: #646040;
   --surface-0: #f8eefa;
   --surface-1: #efe4f5;
   --surface-2: #fff9fe;
@@ -125,6 +125,7 @@ body.light-mode{
   --cc-purple: var(--acmm-level-5);
 }
 .theme-card:hover, .agent-card:hover { box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 35%, transparent); }
+body:not(.light-mode){background:var(--surface-0);}
 /* hive dashboard theme layout guard: themes may skin tokens, not structural chrome */
 body #oc-topbar.oc-topbar{--topbar-grid-columns:auto minmax(var(--topbar-center-min,0px),1fr) auto!important;position:fixed!important;left:var(--sidebar-w)!important;right:auto!important;display:grid!important;grid-template-columns:var(--topbar-grid-columns)!important;width:100%!important;max-width:calc(100% - var(--sidebar-w))!important;box-sizing:border-box!important;}
 body #oc-topbar.oc-topbar>.oc-topbar-left{justify-self:start!important;justify-content:flex-start!important;text-align:left!important;display:flex!important;max-width:100%!important;min-width:0!important;}

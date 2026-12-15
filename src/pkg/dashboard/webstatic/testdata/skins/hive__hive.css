@@ -60,9 +60,9 @@
 }
 body.light-mode{
   --accent: #e0a33a;
-  --acmm-level-2: #7bd8cd;
-  --acmm-level-5: #c0a6f0;
-  --brand: #e0a33a;
+  --acmm-level-2: #3b6569;
+  --acmm-level-5: #695f8c;
+  --brand: #795e31;
   --font-mono: 'IBM Plex Mono', 'SF Mono', monospace;
   --font-ui: 'IBM Plex Sans', Inter, ui-sans-serif, system-ui;
   --line-strong: #b4b6b6;
@@ -71,11 +71,11 @@ body.light-mode{
   --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.08);
   --shadow-modal: 0 20px 60px rgba(15, 23, 42, 0.15);
   --shadow-raised: 0 4px 16px rgba(15, 23, 42, 0.12);
-  --status-attention: #d47a2a;
-  --status-error: #f26d5b;
-  --status-info: #d7972f;
-  --status-ok: #9fd27a;
-  --status-warn: #e0a33a;
+  --status-attention: #905829;
+  --status-error: #984b46;
+  --status-info: #7e5e2b;
+  --status-ok: #516c4c;
+  --status-warn: #795e31;
   --surface-0: #f7f5f0;
   --surface-1: #edecea;
   --surface-2: #fefcf9;
@@ -125,6 +125,7 @@ body.light-mode{
   --cc-purple: var(--acmm-level-5);
 }
 body{isolation:isolate;}body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:-1;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='97' viewBox='0 0 56 97'%3E%3Cpath d='M28 1l27 15.5v31L28 63 1 47.5v-31zM28 34l27 15.5v31L28 96 1 80.5v-31z' fill='none' stroke='%23e0a33a' stroke-opacity='.09'/%3E%3C/svg%3E");background-position:top right;background-size:56px 97px;background-repeat:repeat;background-attachment:fixed;opacity:0.22;}
+body:not(.light-mode){background:var(--surface-0);}
 /* hive dashboard theme layout guard: themes may skin tokens, not structural chrome */
 body #oc-topbar.oc-topbar{--topbar-grid-columns:auto minmax(var(--topbar-center-min,0px),1fr) auto!important;position:fixed!important;left:var(--sidebar-w)!important;right:auto!important;display:grid!important;grid-template-columns:var(--topbar-grid-columns)!important;width:100%!important;max-width:calc(100% - var(--sidebar-w))!important;box-sizing:border-box!important;}
 body #oc-topbar.oc-topbar>.oc-topbar-left{justify-self:start!important;justify-content:flex-start!important;text-align:left!important;display:flex!important;max-width:100%!important;min-width:0!important;}

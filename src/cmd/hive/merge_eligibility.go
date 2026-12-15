@@ -96,6 +96,21 @@ func mergeLaneTakesAuthorFunc(cfg *config.Config, ghClient *github.Client) func(
 	return engine.MergeLaneTakesAuthor
 }
 
+// trustedBotReviewAdvisoryFunc answers, for the dashboard's your-turn
+// decision, whether the merge sweeps treat the review verdict as advisory for
+// a PR's author (trusted-bot lane with trusted_bot_skip_review on). Nil
+// without a client.
+func trustedBotReviewAdvisoryFunc(cfg *config.Config, ghClient *github.Client) func(repo, author string) bool {
+	if cfg == nil || ghClient == nil {
+		return nil
+	}
+	engine := automerge.New(ghClient, automerge.Options{
+		TrustedBotAuthors:    func() map[string]bool { return cfg.AutoMerge.TrustedBotAuthorSet() },
+		TrustedBotSkipReview: func() bool { return cfg.AutoMerge.TrustedBotSkipsReview() },
+	})
+	return func(_, author string) bool { return engine.TrustedBotReviewAdvisory(author) }
+}
+
 // contributorLanePolicyFunc reads auto_merge.contributor_lane.* through cfg
 // on every call so a config reload takes effect without a restart.
 func contributorLanePolicyFunc(cfg *config.Config) func() automerge.ContributorLanePolicy {
@@ -291,25 +306,33 @@ func contributorRegistryTierFunc() automerge.ContributorRegistryTierFunc {
 	return dashboard.ContributorTrustTierByLogin
 }
 
-// contributorLaneReviewerConfigured reports whether any enabled, unpaused
+// contributorLaneReviewerConfigured reports whether any enabled
 // agent is a reviewer under the dispatcher's own rule (review.ReviewCapable).
 // With no reviewer the contributor-lane tier skips (contributor-lane:
 // no-reviewer, #12041): nobody can produce a verdict, so those PRs wait for a
 // human instead of merging unreviewed.
 func contributorLaneReviewerConfigured(cfg *config.Config) bool {
+	configured, _ := contributorLaneReviewerAvailability(cfg)
+	return configured
+}
+
+// A pause temporarily prevents dispatch; it does not remove a reviewer or
+// invalidate a verdict it already recorded.
+func contributorLaneReviewerAvailability(cfg *config.Config) (configured, available bool) {
 	if cfg == nil {
-		return false
+		return false, false
 	}
 	allowed := review.ReviewerAgentSet(cfg.Review.ReviewerAgents)
 	for name, ac := range cfg.EnabledAgents() {
-		if ac.Paused || ac.OnDemand {
+		if ac.OnDemand {
 			continue
 		}
 		if review.ReviewCapable(review.CapabilityFromConfig(name, ac), allowed) {
-			return true
+			configured = true
+			available = available || !ac.Paused
 		}
 	}
-	return false
+	return configured, available
 }
 
 // contributorLaneReviewDispatched reports whether the review planner asks
@@ -329,7 +352,8 @@ func contributorLaneReviewDispatched(cfg *config.Config) bool {
 // (contributor-lane:review-off) instead of waiting at no-verdict forever.
 func contributorLaneVerdictFunc(cfg *config.Config, logger *slog.Logger) automerge.ContributorLaneVerdictFunc {
 	return func(repo string, number int, headSHA string) automerge.ContributorLaneVerdict {
-		if !contributorLaneReviewerConfigured(cfg) {
+		configured, available := contributorLaneReviewerAvailability(cfg)
+		if !configured {
 			return automerge.ContributorLaneVerdict{}
 		}
 		reviewOff := !contributorLaneReviewDispatched(cfg)
@@ -337,16 +361,17 @@ func contributorLaneVerdictFunc(cfg *config.Config, logger *slog.Logger) automer
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				// Nothing was ever reviewed: no verdict for this head either.
-				return automerge.ContributorLaneVerdict{Configured: true, ReviewOff: reviewOff}
+				return automerge.ContributorLaneVerdict{Configured: true, ReviewOff: reviewOff, ReviewPaused: !available}
 			}
 			if logger != nil {
 				logger.Warn("contributor-lane verdict gate: review-verdicts.json unavailable; failing closed", "error", err)
 			}
-			return automerge.ContributorLaneVerdict{Configured: true}
+			return automerge.ContributorLaneVerdict{Configured: true, ReviewPaused: !available}
 		}
 		approved := artifact.HasAggregateApproval(repo, number, headSHA)
 		v := contributorLaneVerdictFromArtifact(artifact, repo, number, headSHA, approved)
 		v.ReviewOff = reviewOff && !approved && strings.TrimSpace(v.Verdict) == ""
+		v.ReviewPaused = !available
 		return v
 	}
 }
@@ -1494,6 +1519,43 @@ func hiveAuthoredPR(pr github.PullRequest) bool {
 	return strings.HasPrefix(author, "app/")
 }
 
+// hiveBotAuthoredPR reports whether the PR's GitHub author is one of this
+// hive's own identities: the App bot (pr.AppAuthored), project.ai_author, the
+// effective AI author, or a github.additional_bot_logins entry. Any other bot
+// account does not count — unlike isHiveAgentAuthor, which treats every
+// non-dependency [bot] as ours to break fix loops on — so a
+// github-actions[bot] workflow PR is not the reviewer lane's to adjudicate
+// unless the operator lists that login (hivecommons/hive#23127).
+func hiveBotAuthoredPR(cfg *config.Config, pr github.PullRequest) bool {
+	if pr.AppAuthored {
+		return true
+	}
+	author := canonicalAuthorLogin(pr.Author)
+	if author == "" || cfg == nil {
+		return false
+	}
+	own := append([]string{cfg.GitHub.BotLogin(), cfg.Project.AIAuthor, cfg.EffectiveAIAuthor()}, cfg.GitHub.AdditionalBotLogins...)
+	for _, login := range own {
+		if canonicalAuthorLogin(login) == author {
+			return true
+		}
+	}
+	return false
+}
+
+// canonicalAuthorLogin folds the spellings one account has across GitHub
+// surfaces ("app/<slug>" in gh output, "<slug>[bot]" in REST) into the REST
+// form, lowercased. The [bot] suffix is kept: a person whose login equals an
+// App's slug is a different account.
+func canonicalAuthorLogin(login string) string {
+	login = strings.ToLower(strings.TrimSpace(login))
+	slug, app := strings.CutPrefix(login, "app/")
+	if !app || slug == "" || strings.HasSuffix(slug, "[bot]") {
+		return slug
+	}
+	return slug + "[bot]"
+}
+
 // rebaseAttempts is the conflict loop-guard ledger; tests swap it.
 var rebaseAttempts = rebasemerge.SharedAttempts
 
@@ -1816,6 +1878,13 @@ func writeMergeEligible(actionable *github.ActionableResult, hold github.HoldRes
 		// to push its own commits there (hivecommons/hive#19110, #19102,
 		// #19063; the attribution check counts no Co-authored-by).
 		PersonAuthored bool `json:"person_authored,omitempty"`
+		// HiveBotAuthored marks a PR authored by one of this hive's own
+		// identities (hiveBotAuthoredPR). The reviewer lane lists only rows
+		// that carry it: its contract tells the adjudicator to skip every PR
+		// this hive's bot did not author, so offering one — a
+		// github-actions[bot] bump PR the escalation sweep tracks as a bot
+		// PR — only buys a kick that ends in a skip (hivecommons/hive#23127).
+		HiveBotAuthored bool `json:"hive_bot_authored,omitempty"`
 		// DeferredIncident is the open [shared-ci] incident issue this red
 		// PR was already deferred to (github.PullRequest.SharedCIIncident,
 		// hivecommons/hive#10528); only red PRs carry one. It applies to a
@@ -2013,6 +2082,7 @@ func writeMergeEligible(actionable *github.ActionableResult, hold github.HoldRes
 			BaseRed:         pr.AllFailuresBaseRed(),
 			AppAuthored:     scheduler.PRAppAuthored(pr),
 			PersonAuthored:  !adopted && !hiveAuthoredPR(pr) && !pr.AuthorNonHuman,
+			HiveBotAuthored: hiveBotAuthoredPR(cfg, pr),
 			HeadPushedAt:    scheduler.PRHeadPushedAt(pr),
 			Issues:          scheduler.PRIssueNumbers(pr),
 		}

@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/governor"
 )
 
 const (
@@ -196,12 +198,18 @@ func TestEnumerateForgeActionableAllReposFailKeepsPriorState(t *testing.T) {
 	srv := httptest.NewServer(fake.handler(t))
 	defer srv.Close()
 
-	got, err := enumerateForgeActionable(context.Background(), forgejoOnlyConfig(srv.URL), discardLogger())
+	cfg := forgejoOnlyConfig(srv.URL)
+	got, err := enumerateForgeActionable(context.Background(), cfg, discardLogger())
 	if err == nil || got != nil {
 		t.Fatalf("want an error and no result when every repo fails, got %+v, %v", got, err)
 	}
 	if !strings.Contains(err.Error(), "all 1 repos failed") {
 		t.Errorf("error = %v, want the all-repos-failed message", err)
+	}
+	gov := governor.New(cfg.Governor, cfg.Agents, nil)
+	status := dashboard.BuildFrontendStatus(gov.GetState(), got, nil, cfg, nil, gov, nil, nil, t.Context(), nil)
+	if !status.OverviewKPIIncomplete || len(status.Repos) != 1 || !status.Repos[0].CountsIncomplete {
+		t.Fatal("a failed first scan must not publish complete dashboard or repository counts")
 	}
 }
 
@@ -224,12 +232,23 @@ func TestEnumerateForgeActionablePartialFailureMarksRepoStale(t *testing.T) {
 	if got.StaleSince.IsZero() {
 		t.Error("StaleSince is zero with a stale repo")
 	}
-	if _, ok := got.TotalByRepo["missing"]; !ok {
-		t.Error("failed repo has no TotalByRepo entry, so the dashboard would drop it")
+	if _, ok := got.TotalByRepo["missing"]; ok {
+		t.Error("failed repo must not report a count as if it were scanned")
 	}
 	if got.Issues.Count != 1 {
 		t.Errorf("issues = %d, want the healthy repo's 1", got.Issues.Count)
 	}
+	gov := governor.New(cfg.Governor, cfg.Agents, nil)
+	status := dashboard.BuildFrontendStatus(gov.GetState(), got, nil, cfg, nil, gov, nil, nil, t.Context(), nil)
+	for _, repo := range status.Repos {
+		if repo.Name == "missing" {
+			if !repo.CountsIncomplete || !repo.CountsStale {
+				t.Fatalf("failed repo counts incomplete=%t stale=%t", repo.CountsIncomplete, repo.CountsStale)
+			}
+			return
+		}
+	}
+	t.Fatal("failed repository must still appear in dashboard status")
 }
 
 func TestEnumerateForgeActionableSkipsPausedRepos(t *testing.T) {

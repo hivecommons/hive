@@ -79,6 +79,10 @@ type UserSessionProbe struct {
 	// Dead is true when the session exists but its CLI has exited (the pane is
 	// kept so the scrollback stays readable).
 	Dead bool
+	// Unknown is true when the probe failed for a reason other than tmux
+	// reporting the session gone (a timeout, a failed su-exec, an unresolved
+	// uid). Exists is false then, but the session must not be treated as ended.
+	Unknown bool
 	// Attached is the number of tmux clients currently attached.
 	Attached int
 	// Activity is tmux's last-activity time for the session.

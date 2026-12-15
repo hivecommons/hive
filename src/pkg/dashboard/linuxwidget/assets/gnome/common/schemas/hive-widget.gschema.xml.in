@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Settings of one Hive GNOME Shell widget. The hive's export writes this
+     template as schemas/<id>.gschema.xml, with the id and path taken from the
+     widget's metadata.json settings-schema, so each Hive widget keeps its own
+     values. gnome-extensions compiles it on install (GNOME 44 and later). -->
+<schemalist>
+  <schema id="@SCHEMA_ID@" path="@SCHEMA_PATH@">
+    <key name="card-opacity" type="i">
+      <default>100</default>
+      <summary>Card opacity</summary>
+      <description>How opaque the widget card's background is, in percent: 100 is solid. The widget snaps the value to one of the shared core's OPACITY_STEPS, never below OPACITY_MIN; below 80 the text gets a shadow.</description>
+      <range min="40" max="100"/>
+    </key>
+  </schema>
+</schemalist>

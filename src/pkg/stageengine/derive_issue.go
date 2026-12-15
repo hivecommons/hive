@@ -41,6 +41,9 @@ const (
 	// proposal / design issue (018); the triggering label follows
 	// (hivecommons/hive#17150).
 	reasonIssueOpenForDiscussion = "open for discussion: "
+	// reasonIssueOperationalAlert is 010 for an infrastructure alert the
+	// operations-family lanes file: operational work, never a 045 park.
+	reasonIssueOperationalAlert = "operations alert worked in the operations lane"
 )
 
 // ReasonIsPartialCover reports whether a 040 reason describes a PR that
@@ -48,6 +51,27 @@ const (
 // "addresses part of" rather than "covers".
 func ReasonIsPartialCover(reason string) bool {
 	return strings.HasPrefix(strings.TrimSpace(reason), "open PR addresses part of it")
+}
+
+// ReasonCoveringPR reads the pull request number the issue's cover reason
+// names — "open PR #15090 covers it (PR at 060-reviewed)" or the partial
+// spelling "open PR #15090 addresses part of it (…)" — or 0 when the reason
+// names no covering PR. A row riding a covering PR uses it to report that PR
+// as its blocker instead of a second human gate.
+func ReasonCoveringPR(reason string) int {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(reason), "open PR #")
+	if !ok {
+		return 0
+	}
+	digits, _, ok := strings.Cut(rest, " ")
+	if !ok {
+		return 0
+	}
+	n, err := strconv.Atoi(digits)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
 }
 
 // ReasonDiscussionLabel reads the discussion signal an 018
@@ -200,6 +224,12 @@ func issueStage(f Facts) (stage stagelabels.Stage, covered bool, reason string) 
 	// (hivecommons/hive#13093).
 	if is.BlockedReason != "" {
 		return stagelabels.None, false, is.BlockedReason
+	}
+	// An operations-family infrastructure alert is operational work at 010,
+	// never a park: a needs-human / needs-decision label added to it later
+	// must not open the decision inbox (see IssueFacts.OperationalAlert).
+	if is.OperationalAlert && (is.Bucket == BucketActionable || is.Bucket == BucketReporterTriage) {
+		return stagelabels.Actionable, false, reasonIssueOperationalAlert
 	}
 	if f.Park.NeedsHuman {
 		// A structured blocker names what would actually unblock the issue

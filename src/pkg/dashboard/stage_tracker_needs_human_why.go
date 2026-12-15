@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -81,6 +82,33 @@ func stageTrackerGateLabel(labels []string) (label string, levelGate bool) {
 	return label, false
 }
 
+// stageTrackerIssueWaitingOnCoveringPR reports whether an issue's only
+// blocker is the open PR that covers it: the row rides its covering PR's
+// stage (Mirrored), its recorded reason names that PR, and it wears no
+// human-gate label or pill of its own. The PR row carries the gate, so the
+// issue is reported in the waiting-on-PR bucket instead of counting as a
+// second Needs human. A genuinely parked issue (its own needs-human /
+// needs-decision label, with no covering PR) is never this.
+func stageTrackerIssueWaitingOnCoveringPR(it StageTrackerItem) bool {
+	if it.Kind != "issue" || !it.Mirrored || stageengine.ReasonCoveringPR(it.Reason) == 0 {
+		return false
+	}
+	if hasOwnHumanGate(it) {
+		return false
+	}
+	return true
+}
+
+// hasOwnHumanGate reports a human-gate label or pill the item itself wears,
+// as opposed to one it inherits from the PR that covers it.
+func hasOwnHumanGate(it StageTrackerItem) bool {
+	labels := labelSet(it.Labels)
+	if labels["needs-human"] || labelsNeedDecision(labels) {
+		return true
+	}
+	return slices.Contains(it.Modifiers, modNeedsHuman) || slices.Contains(it.Modifiers, modUnauthorized)
+}
+
 // stageTrackerNeedsHumanWhyFor derives the row's Needs human state from
 // what the tracker already computed; nil means the row waits on an agent (or
 // nobody). Pure: no I/O, so the derivation is table-testable.
@@ -88,6 +116,11 @@ func stageTrackerNeedsHumanWhyFor(it StageTrackerItem) *StageTrackerNeedsHumanWh
 	// An advisory asks for nothing, a decided row is the hive's to act on
 	// next, a draft is its author's and a merged row is done.
 	if it.Advisory != nil || it.Decided != nil || slices.Contains(it.Modifiers, modDraft) || slices.Contains(it.Modifiers, "merged") {
+		return nil
+	}
+	// An issue riding its covering PR waits on that PR, not on a person:
+	// the PR's own row carries the gate and the reason stays on the issue.
+	if stageTrackerIssueWaitingOnCoveringPR(it) {
 		return nil
 	}
 	if gate, level := stageTrackerGateLabel(it.Labels); gate != "" {
@@ -114,6 +147,12 @@ func stageTrackerNeedsHumanWhyFor(it StageTrackerItem) *StageTrackerNeedsHumanWh
 		// stage stays 070 and a person answers or acts on it
 		// (stage_tracker_hive_fix_stalled.go).
 		return &StageTrackerNeedsHumanWhy{Source: needsHumanSourceHiveFixStalled, Reason: reason}
+	}
+	if reason := stageTrackerFiledForHelpStuckReason(it); reason != "" && !held {
+		// An actionable issue carrying a filed-for-help marker that refuses
+		// its filer when no release setting, contributor lane, or other
+		// eligible agent can claim it (stage_tracker_filed_for_help.go).
+		return &StageTrackerNeedsHumanWhy{Source: needsHumanSourceFiledForHelp, Reason: reason}
 	}
 	if held {
 		// A hold a person set is their own pause and waits on nobody; one

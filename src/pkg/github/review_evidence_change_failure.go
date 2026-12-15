@@ -123,41 +123,47 @@ func reviewEvidenceRevertTargetIDs(repo string, targets evidence.RevertTargets, 
 // before revertedAt. Reverts are rare and the walk is bounded, so the cost is
 // acceptable where it happens.
 func mergedReviewEvidenceIDsBySHA(repo string, shas []string, revertedAt time.Time) []string {
-	dir := filepath.Dir(ReviewEvidenceDir("", repo, 1))
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
+	repoDir := filepath.Dir(ReviewEvidenceDir("", repo, 1))
 	var ids []string
-	scanned := 0
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		number, err := strconv.Atoi(e.Name())
-		if err != nil || number <= 0 {
-			continue
-		}
-		if scanned >= reviewEvidenceMaxRevertSHAScan {
-			break
-		}
-		scanned++
-		bundles, err := ListReviewEvidence("", repo, number)
+	seen := make(map[int]bool)
+	for _, dir := range reviewEvidenceRepoDirs(repoDir) {
+		entries, err := os.ReadDir(dir)
 		if err != nil {
 			continue
 		}
-		for i := len(bundles) - 1; i >= 0; i-- {
-			b := bundles[i].Bundle
-			if b.Merge == nil {
+		for _, e := range entries {
+			if !e.IsDir() {
 				continue
 			}
-			for _, sha := range shas {
-				if evidence.RevertsMergedBundle(b, sha, revertedAt) {
-					ids = append(ids, b.ID)
-					break
-				}
+			name := e.Name()
+			if base, ok := splitEvidenceUIDSibling(name, evidenceFallbackDirMarker); ok {
+				name = base
 			}
-			break
+			number, err := strconv.Atoi(name)
+			if err != nil || number <= 0 || seen[number] {
+				continue
+			}
+			if len(seen) >= reviewEvidenceMaxRevertSHAScan {
+				return ids
+			}
+			seen[number] = true
+			bundles, err := ListReviewEvidence("", repo, number)
+			if err != nil {
+				continue
+			}
+			for i := len(bundles) - 1; i >= 0; i-- {
+				b := bundles[i].Bundle
+				if b.Merge == nil {
+					continue
+				}
+				for _, sha := range shas {
+					if evidence.RevertsMergedBundle(b, sha, revertedAt) {
+						ids = append(ids, b.ID)
+						break
+					}
+				}
+				break
+			}
 		}
 	}
 	return ids

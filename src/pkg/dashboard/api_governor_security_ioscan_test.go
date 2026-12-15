@@ -342,3 +342,47 @@ func TestGovernorSecurityClassifierTimeoutRoundTrip(t *testing.T) {
 		t.Fatalf("0 did not clear the timeout: code=%d value=%d", rec.Code, deps.Config.Ioscan.Classifier.TimeoutS)
 	}
 }
+
+// ioscan.classifier.reasoning_effort is shown and saved by Settings >
+// Security > Input Defense, applies without a restart, and invalid values are
+// rejected without changing anything (#23258).
+func TestGovernorSecurityClassifierReasoningEffortRoundTrip(t *testing.T) {
+	s, deps := apiServer(t)
+	applied := 0
+	deps.IoscanConfigApplied = func() { applied++ }
+
+	sec := decodeJSON(t, doGet(s, "/api/config/governor"))["security"].(map[string]any)
+	if sec["ioscanClassifierReasoningEffort"] != "" {
+		t.Fatalf("reasoning effort default = %v, want empty", sec["ioscanClassifierReasoningEffort"])
+	}
+
+	rec := doPut(s, "/api/config/governor/security", map[string]any{"ioscanClassifierReasoningEffort": " NONE "})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT security = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if got := deps.Config.Ioscan.Classifier.ReasoningEffort; got != "none" {
+		t.Fatalf("stored reasoning effort = %q, want %q", got, "none")
+	}
+	if applied != 1 {
+		t.Fatalf("IoscanConfigApplied calls = %d, want 1", applied)
+	}
+	sec = decodeJSON(t, doGet(s, "/api/config/governor"))["security"].(map[string]any)
+	if sec["ioscanClassifierReasoningEffort"] != "none" {
+		t.Fatalf("reasoning effort reported back as %v, want none", sec["ioscanClassifierReasoningEffort"])
+	}
+
+	// A save that does not touch the key leaves it alone.
+	if rec := doPut(s, "/api/config/governor/security", map[string]any{"ioscanClassifierEndpointCallsPerEval": 512}); rec.Code != http.StatusOK || deps.Config.Ioscan.Classifier.ReasoningEffort != "none" {
+		t.Fatalf("unrelated save changed reasoning effort: code=%d value=%q", rec.Code, deps.Config.Ioscan.Classifier.ReasoningEffort)
+	}
+
+	rec = doPut(s, "/api/config/governor/security", map[string]any{"ioscanClassifierReasoningEffort": "bogus"})
+	if rec.Code != http.StatusBadRequest || deps.Config.Ioscan.Classifier.ReasoningEffort != "none" {
+		t.Fatalf("invalid reasoning effort: code=%d value=%q, want 400 and unchanged", rec.Code, deps.Config.Ioscan.Classifier.ReasoningEffort)
+	}
+
+	// Empty restores the endpoint default (omit reasoning_effort).
+	if rec := doPut(s, "/api/config/governor/security", map[string]any{"ioscanClassifierReasoningEffort": ""}); rec.Code != http.StatusOK || deps.Config.Ioscan.Classifier.ReasoningEffort != "" {
+		t.Fatalf("empty did not clear reasoning effort: code=%d value=%q", rec.Code, deps.Config.Ioscan.Classifier.ReasoningEffort)
+	}
+}

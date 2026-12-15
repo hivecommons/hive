@@ -25,7 +25,11 @@ func sampleGitHubAPIUsage() map[string]any {
 		"core_reset_in_seconds": float64(2395),
 		"graphql":               map[string]any{"limit": float64(5000), "remaining": float64(4100), "reset": "2026-11-12T19:30:00Z"},
 		"search":                map[string]any{"limit": float64(30), "remaining": float64(30), "reset": "2026-11-12T19:01:00Z"},
-		"api_budget":            map[string]any{"mode": "conserve", "remaining": float64(612), "limit": float64(15000), "reset": "2026-11-12T19:40:00Z", "since": "2026-11-12T18:52:00Z", "skipped_steps": []any{"recommendations", "duplicate_guard"}},
+		"api_budget": map[string]any{"mode": "conserve", "remaining": float64(612), "limit": float64(15000), "reset": "2026-11-12T19:40:00Z", "since": "2026-11-12T18:52:00Z", "skipped_steps": []any{"recommendations", "duplicate_guard"},
+			"recent": []any{map[string]any{"mode": "conserve", "entered": "2026-11-12T18:52:00Z", "left": nil, "duration_s": float64(485), "remaining": float64(790)}}},
+		"projection": map[string]any{"burn_per_min": float64(30), "burn_span_s": float64(600), "basis": "charged core calls", "calls_to_conserve": float64(0), "calls_to_critical": float64(362),
+			"conserve_at": nil, "critical_at": "2026-11-12T19:12:09Z", "exhausted_at": "2026-11-12T19:20:29Z", "lasts_until_reset": false,
+			"top_burners": []any{map[string]any{"caller": "agent:builder", "per_min": float64(20)}, map[string]any{"caller": "hive:eval_cycle", "per_min": float64(10)}}},
 		"api_budget_thresholds": map[string]any{"reserve": float64(800), "critical": float64(250), "agent_reserve_floor": float64(400)},
 		"top_consumers": []any{
 			row("hive:issue_unpark", "/repos/{owner}/{repo}/issues/{number}/comments", "GET", 900, 40, 860, 0),
@@ -191,6 +195,40 @@ func TestGitHubAPIUsageResultCarriesEverySection(t *testing.T) {
 	}
 }
 
+// The hive's projection and its recent conserve and critical stretches come
+// through as sent; a hive with too little history sends a null projection and
+// says why, and the tool passes that on.
+func TestGitHubAPIUsageResultCarriesTheProjection(t *testing.T) {
+	out := ghUsageResult(t, sampleGitHubAPIUsage(), map[string]any{})
+	p, _ := out["projection"].(map[string]any)
+	burners, _ := p["top_burners"].([]any)
+	if p["burn_per_min"] != float64(30) || p["calls_to_critical"] != float64(362) || p["conserve_at"] != nil ||
+		p["critical_at"] != "2026-11-12T19:12:09Z" || p["exhausted_at"] != "2026-11-12T19:20:29Z" || p["lasts_until_reset"] != false || len(burners) != 2 {
+		t.Fatalf("projection = %#v", out["projection"])
+	}
+	if _, ok := out["projection_reason"]; ok {
+		t.Fatalf("projection_reason = %v alongside a projection", out["projection_reason"])
+	}
+	budget, _ := out["api_budget"].(map[string]any)
+	if recent, _ := budget["recent"].([]any); len(recent) != 1 || recent[0].(map[string]any)["entered"] != "2026-11-12T18:52:00Z" {
+		t.Fatalf("api_budget.recent = %#v", budget["recent"])
+	}
+
+	early := sampleGitHubAPIUsage()
+	early["projection"] = nil
+	early["projection_reason"] = "not enough GitHub call history yet: a burn rate needs 5 min of recorded calls"
+	delete(early["api_budget"].(map[string]any), "recent")
+	out = ghUsageResult(t, early, map[string]any{})
+	if p, ok := out["projection"]; !ok || p != nil || out["projection_reason"] != early["projection_reason"] {
+		t.Fatalf("projection = %#v reason = %v, want null with the hive's reason", out["projection"], out["projection_reason"])
+	}
+	// A hive that reports projections keeps the history too, so nothing
+	// listed means it never ran low: [] rather than missing.
+	if recent, ok := out["api_budget"].(map[string]any)["recent"].([]any); !ok || len(recent) != 0 {
+		t.Fatalf("api_budget.recent = %#v, want []", out["api_budget"].(map[string]any)["recent"])
+	}
+}
+
 func TestGitHubAPIUsageResultHonoursAndBoundsLimit(t *testing.T) {
 	out := ghUsageResult(t, sampleGitHubAPIUsage(), map[string]any{"limit": float64(2)})
 	if got := ghUsageCallers(out["top_consumers"]); got != "agent:builder,hive:eval_cycle" {
@@ -227,10 +265,11 @@ func TestGitHubAPIUsageResultHonoursAndBoundsLimit(t *testing.T) {
 // answers with what that hive returns and says what is missing.
 func TestGitHubAPIUsageResultFromAHiveWithoutTheUsageView(t *testing.T) {
 	old := sampleGitHubAPIUsage()
-	for _, key := range []string{"core_reset_in_seconds", "api_budget_thresholds", "top_consumers_total", "by_caller", "window_totals", "window_seconds", "agent_caps"} {
+	for _, key := range []string{"core_reset_in_seconds", "api_budget_thresholds", "top_consumers_total", "by_caller", "window_totals", "window_seconds", "agent_caps", "projection"} {
 		delete(old, key)
 	}
 	delete(old["api_budget"].(map[string]any), "skipped_steps")
+	delete(old["api_budget"].(map[string]any), "recent")
 	out := ghUsageResult(t, old, map[string]any{})
 	if out["usage_view"] != false || !strings.Contains(out["note"].(string), "Upgrade the hive") {
 		t.Fatalf("usage_view=%v note=%v", out["usage_view"], out["note"])
@@ -249,6 +288,14 @@ func TestGitHubAPIUsageResultFromAHiveWithoutTheUsageView(t *testing.T) {
 	budget, _ := out["api_budget"].(map[string]any)
 	if steps, ok := budget["skipped_steps"].([]any); !ok || len(steps) != 0 {
 		t.Fatalf("skipped_steps = %#v, want an empty list when the hive skipped nothing", budget["skipped_steps"])
+	}
+	// No projection: null, with a reason that says the hive is too old. The
+	// mode history is left out rather than claimed empty.
+	if p, ok := out["projection"]; !ok || p != nil || !strings.Contains(out["projection_reason"].(string), "upgrade the hive") {
+		t.Fatalf("projection = %#v reason = %v", out["projection"], out["projection_reason"])
+	}
+	if _, ok := budget["recent"]; ok {
+		t.Fatalf("api_budget.recent = %#v from a hive that keeps no history", budget["recent"])
 	}
 	if _, err := GitHubAPIUsageResult([]any{}, map[string]any{}); err == nil {
 		t.Fatal("a non-object answer must be an error")

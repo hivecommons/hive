@@ -1,7 +1,8 @@
 #!/bin/bash
 # Wrapper for ttyd → tmux. Enables mouse mode on attach so the browser scroll
 # wheel drives tmux copy-mode scrollback (issue #3694) and raises the session
-# history-limit for panes created later; both are restored on disconnect.
+# history-limit for panes created later; both are restored when the last
+# browser viewer disconnects.
 # Hold Shift (or Option on macOS) to bypass mouse mode for native browser text
 # selection / clipboard.
 #
@@ -98,11 +99,20 @@ TTYD_STATUS_INTERVAL="${HIVE_TTYD_STATUS_INTERVAL:-2}"
 # cuts the message above off mid-word.
 TTYD_STATUS_RIGHT_LENGTH="${HIVE_TTYD_STATUS_RIGHT_LENGTH:-140}"
 
-PREV_MOUSE=$(tmux show-option -t "$SESSION" -v mouse 2>/dev/null || echo "on")
-PREV_HISTORY=$(tmux show-option -t "$SESSION" -gv history-limit 2>/dev/null || echo "")
-PREV_STATUS=$(tmux show-option -t "$SESSION" -gv status-right 2>/dev/null || echo "")
-PREV_STATUS_LEN=$(tmux show-option -t "$SESSION" -gv status-right-length 2>/dev/null || echo "")
-PREV_INTERVAL=$(tmux show-option -t "$SESSION" -gv status-interval 2>/dev/null || echo "")
+# #23428: the options below are shared by every client of the session, so they
+# are saved when the FIRST browser viewer attaches and restored when the LAST
+# one leaves, never per attach. The viewers are counted in a session user
+# option on the tmux server, and the snapshot and the restore run in the same
+# tmux command list as the count change that triggers them, so concurrent
+# viewers cannot interleave. Same scheme, same option names, as
+# src/deploy/ttyd-tmux.sh (see the comment above TTYD_OPTS_SAVE there).
+TTYD_OPTS_SAVE="set-option -F @hive-ttyd-prev-mouse '#{mouse}' ; set-option -F @hive-ttyd-prev-history-limit '#{history-limit}' ; set-option -F @hive-ttyd-prev-status-right '#{status-right}' ; set-option -F @hive-ttyd-prev-status-right-length '#{status-right-length}' ; set-option -F @hive-ttyd-prev-status-interval '#{status-interval}' ; set-option @hive-ttyd-saved 1"
+TTYD_OPTS_RESTORE="if-shell -F '#{@hive-ttyd-saved}' \"set-option -F mouse '#{@hive-ttyd-prev-mouse}' ; set-option -F history-limit '#{@hive-ttyd-prev-history-limit}' ; set-option -gF status-right '#{@hive-ttyd-prev-status-right}' ; set-option -gF status-right-length '#{@hive-ttyd-prev-status-right-length}' ; set-option -gF status-interval '#{@hive-ttyd-prev-status-interval}'\" ; set-option -u @hive-ttyd-saved ; set-option -u @hive-ttyd-viewers ; set-option -u @hive-ttyd-prev-mouse ; set-option -u @hive-ttyd-prev-history-limit ; set-option -u @hive-ttyd-prev-status-right ; set-option -u @hive-ttyd-prev-status-right-length ; set-option -u @hive-ttyd-prev-status-interval"
+COUNTED=0
+if tmux set-option -t "$SESSION" -F @hive-ttyd-viewers '#{e|+:#{@hive-ttyd-viewers},1}' \; \
+    if-shell -F -t "$SESSION" '#{==:#{@hive-ttyd-viewers},1}' "$TTYD_OPTS_SAVE" 2>/dev/null; then
+  COUNTED=1
+fi
 tmux set-option -t "$SESSION" mouse on 2>/dev/null || true
 tmux set-option -t "$SESSION" history-limit "$TTYD_HISTORY_LIMIT" 2>/dev/null || true
 tmux set-option -gt "$SESSION" status-right "$TTYD_STATUS_RIGHT" 2>/dev/null || true
@@ -155,18 +165,11 @@ if [ "$DETACHED" -eq 1 ]; then
   done
   EXIT_CODE=0
 fi
+# Count this viewer out; the last one restores the snapshot. The trap stays
+# armed until then so a late hang-up cannot kill the script mid-count.
+if [ "$COUNTED" -eq 1 ]; then
+  tmux set-option -t "$SESSION" -F @hive-ttyd-viewers '#{e|-:#{@hive-ttyd-viewers},1}' \; \
+    if-shell -F -t "$SESSION" '#{e|<=:#{@hive-ttyd-viewers},0}' "$TTYD_OPTS_RESTORE" 2>/dev/null || true
+fi
 trap - HUP TERM INT
-tmux set-option -t "$SESSION" mouse "$PREV_MOUSE" 2>/dev/null || true
-if [ -n "$PREV_HISTORY" ]; then
-  tmux set-option -t "$SESSION" history-limit "$PREV_HISTORY" 2>/dev/null || true
-fi
-if [ -n "$PREV_STATUS" ]; then
-  tmux set-option -gt "$SESSION" status-right "$PREV_STATUS" 2>/dev/null || true
-fi
-if [ -n "$PREV_STATUS_LEN" ]; then
-  tmux set-option -gt "$SESSION" status-right-length "$PREV_STATUS_LEN" 2>/dev/null || true
-fi
-if [ -n "$PREV_INTERVAL" ]; then
-  tmux set-option -gt "$SESSION" status-interval "$PREV_INTERVAL" 2>/dev/null || true
-fi
 exit $EXIT_CODE

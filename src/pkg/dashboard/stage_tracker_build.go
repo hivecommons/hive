@@ -41,6 +41,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	if status == nil {
 		return resp
 	}
+	if !overviewKPISnapshotComplete(status) {
+		resp.OpenCountsStaleReason = "The repository scan has not returned a complete, current list."
+	}
 	resp.HiveID = status.HiveID
 	qualifyRepo := stageTrackerRepoQualifier(status)
 	superseded := map[string]github.ReviewQueueSuperseded{}
@@ -161,6 +164,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			// "Merging" whatever the record says (hivecommons/hive#15245).
 			attempt, hasAttempt = attempts[stageTrackerMergeAttemptKey(it.Repo, it.Number)]
 			stage = stageTrackerMergeAttemptStage(stage, attempt, hasAttempt)
+			// Defense in depth: whatever the record, label or attempt path
+			// produced, a PR only ever reads a PR stage (stagelabels.Stage.For).
+			stage = stageTrackerPRStage(stage)
 		}
 		it.Stage = stage.Number()
 		it.StageSlug = stage.Slug()
@@ -271,6 +277,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.Rework = stageTrackerReworkFor(*it, login, stage, rec, hasRec, fixWork, now)
 		}
 		if it.Takeover = stageTrackerTakeover(*it, rec, hasRec, presence, rerouteCandidates, adoptionClock, now); it.Takeover != nil {
+			s.stageTrackerTakeoverWorkflowFence(it.Takeover, *it, rec, hasRec)
 			it.Caption = stageTrackerTakeoverCaption(it.Caption, it.Takeover)
 		}
 		it.PersonTakeover = s.stageTrackerPersonTakeover(*it, rec, hasRec, now)
@@ -384,6 +391,8 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		finish(&it, issue.Labels, stage, rec, ok, false)
 		stageTrackerSetFinisher(&it, decisions, false)
 		it.FiledForHelp = github.ParseFiledForHelpMarker(issue.Body)
+		it.Credits = github.ParseCreditMarker(issue.Body)
+		it.Pipeline = s.stageTrackerPipelineIssue(issue.Repo, issue.Number, issue.Body)
 		stageTrackerBlockedBy(&it, issue.OpenBlockers())
 		stageTrackerBlockedOnPR(&it, issue.Body, bucketReason, status.GitHubBaseURL, prState)
 		stageTrackerSinceUnblock(&it, rec, ok)
@@ -446,6 +455,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 				}
 			}
 		}
+		if advisory == nil {
+			stageTrackerApplyFiledForHelpStuck(&it, issue, cfg, status, qualifyRepo)
+		}
 		it.DecisionNeeded = stageTrackerDecisionNeededWith(it, nil, sentinelLabel, now, itemContext)
 		it.StageActor = stageTrackerStageActor(it, workers, now)
 		applyStageTrackerAdvisory(&it, advisory)
@@ -460,11 +472,19 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			// permission on a fork PR), it is finished work, not a row.
 			return
 		}
+		if ok && !rec.Stage.Applies(stagelabels.PRItem) {
+			// An issue-only stage has no PR meaning (stagelabels.Stage.For):
+			// a record carrying one cannot describe this PR, so the row
+			// falls back to the stage its labels/next pass give it instead
+			// of reading as triage or another issue bay.
+			rec, ok = stagelabels.Record{}, false
+		}
 		it := StageTrackerItem{Repo: repoName, Number: pr.Number, Kind: "pr", Title: pr.Title, Author: pr.Author, Head: pr.HeadSHA,
 			Labels: append([]string(nil), pr.Labels...), CreatedAt: timePtr(pr.CreatedAt), UpdatedAt: timePtr(pr.UpdatedAt),
 			Bucket: bucket, BucketReason: bucketReason,
 			URL: overviewItemURL(pr.URL, pr.Repo, pr.Number, "pr", status.GitHubBaseURL)}
 		it.BaseRef = pr.BaseRef
+		it.Credits = append([]string(nil), pr.Credits...)
 		it.ReviewConversationBlocker = pr.ReviewConversationBlockReason()
 		it.ciRed = strings.EqualFold(pr.CIStatus, "failure") || len(pr.FailingChecks) > 0
 		it.ciChecking = it.Head != "" && !it.ciRed && strings.EqualFold(pr.CIStatus, "pending") && pr.CIChecksRunning
@@ -484,7 +504,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		it.ChangesAddressedBy = stageTrackerChangesAddressedBy(pr)
 		it.ChangesRequestedBy = stageTrackerChangesRequestedBy(pr)
-		finish(&it, pr.Labels, labelStage(pr.Labels), rec, ok, pr.Draft)
+		// A stage/* label is written by the hive, but a hand-applied or
+		// stale one must not cross kinds either: only PR stages survive.
+		finish(&it, pr.Labels, stageTrackerPRStage(labelStage(pr.Labels)), rec, ok, pr.Draft)
 		stageTrackerSetFinisher(&it, decisions, pr.Draft)
 		stageTrackerSetCIReportingStalled(&it, decisions)
 		stageTrackerSetHiveFixStalled(&it, decisions)
@@ -525,6 +547,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			stageTrackerBlockedOnPR(&it, "", reason, status.GitHubBaseURL, prState)
 		}
 		it.LinkedIssues = stageTrackerPRLinkedIssues(pr, repoName, status.GitHubBaseURL)
+		it.Pipeline = s.stageTrackerPipelinePR(pr, it.LinkedIssues)
 		if sup, ok := supersedes[stagelabels.Key(repoName, pr.Number)]; ok {
 			it.Supersedes = &sup
 		}
@@ -561,7 +584,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		it.DecisionNeeded = stageTrackerDecisionNeededWith(it, agg, sentinelLabel, now, bctx)
 		it.StageActor = stageTrackerStageActor(it, workers, now)
-		stageTrackerApplyFixerStatus(&it, review.FixDispatchStatusFor(dispatchState, qualifyRepo(repoName), pr.Number, pr.HeadSHA), workers)
+		stageTrackerApplyFixerStatus(&it, stageTrackerFixerStatus(dispatchState, verdictArtifact, qualifyRepo(repoName), pr.Number, pr.HeadSHA), workers)
 		activityPR := pr
 		activityPR.Repo = qualifyRepo(repoName)
 		// Checks delivered by webhook since the last listing, laid over it;
@@ -617,7 +640,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			default:
 				w := it.WorkPR
 				addPR(repoName, repo.Ownership, github.PullRequest{Repo: w.Repo, Number: w.Number, Title: w.Title, Author: w.Author, Labels: w.Labels, Draft: w.Draft,
-					AppAuthored: w.AppAuthored, HiveAttributed: w.HiveAttributed, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt, URL: w.URL, BaseRef: w.BaseRef, HeadSHA: w.HeadSHA, LinkedIssues: w.LinkedIssues, ReferencedIssues: w.ReferencedIssues}, nil, w.Bucket, w.Reason)
+					AppAuthored: w.AppAuthored, HiveAttributed: w.HiveAttributed, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt, URL: w.URL, BaseRef: w.BaseRef, HeadSHA: w.HeadSHA, LinkedIssues: w.LinkedIssues, ReferencedIssues: w.ReferencedIssues, Credits: w.Credits}, nil, w.Bucket, w.Reason)
 			}
 		}
 	}
@@ -673,7 +696,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		stageTrackerApplyPersonActsOnPRPill(it)
 	}
 	stageTrackerApplyReauthor(resp.Items, store, status.GitHubBaseURL, now)
-	resp.NeedsHuman, resp.OnHold = stageTrackerHumanCounts(resp.Items)
+	resp.NeedsHuman, resp.OnHold, resp.WaitingOnPR = stageTrackerHumanCounts(resp.Items)
 	resp.WaitingOnHuman = stageTrackerWaitingOnHuman(resp.Items)
 	resp.IntegrationQueues = s.stageTrackerNativeQueues(now)
 	resp.IntegrationExecution = s.stageTrackerIntegrationExecution()
@@ -705,6 +728,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerResolveHumanGates(resp.Items, now)
 	resp.People = stageTrackerPeople(resp.Items, s.mergedLedger().Since(now.Add(-mergedLedgerRetention), now), isClankerOwner, now)
 	sort.SliceStable(resp.Items, stageTrackerLess(resp.Items))
+	resp.Rows = len(stageTrackerRowIndices(resp.Items))
 	return resp
 }
 
@@ -754,7 +778,13 @@ func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 	if stageTrackerOnHold(it) || it.Advisory != nil {
 		return false
 	}
-	if it.BlockedOwnerReason != "" {
+	// An issue whose only blocker is the PR covering it is waiting on that
+	// PR, not on a person: the PR row is the one human gate
+	// (stageTrackerIssueWaitingOnCoveringPR), reported in waiting_on_pr.
+	if stageTrackerIssueWaitingOnCoveringPR(it) {
+		return false
+	}
+	if it.BlockedOwnerReason != "" || stageTrackerFiledForHelpStuckReason(it) != "" {
 		return true
 	}
 	if slices.ContainsFunc(it.Modifiers, func(m string) bool { return slices.Contains(stageTrackerNeedsHumanMods, m) }) {
@@ -773,11 +803,12 @@ func stageTrackerOnHold(it StageTrackerItem) bool {
 	return slices.Contains(it.Modifiers, modHold)
 }
 
-// stageTrackerHumanCounts sets every item's NeedsHuman / OnHold flag and
-// returns the two totals for the payload header.
-func stageTrackerHumanCounts(items []StageTrackerItem) (needsHuman, onHold int) {
+// stageTrackerHumanCounts sets every item's NeedsHuman / OnHold / WaitingOnPR
+// flag and returns the three totals for the payload header.
+func stageTrackerHumanCounts(items []StageTrackerItem) (needsHuman, onHold, waitingOnPR int) {
 	for i := range items {
 		items[i].NeedsHumanWhy = stageTrackerNeedsHumanWhyFor(items[i])
+		items[i].WaitingOnPR = stageTrackerIssueWaitingOnCoveringPR(items[i])
 		items[i].NeedsHuman = stageTrackerNeedsHuman(items[i]) || items[i].NeedsHumanWhy != nil
 		items[i].OnHold = stageTrackerOnHold(items[i])
 		if items[i].NeedsHuman {
@@ -786,8 +817,11 @@ func stageTrackerHumanCounts(items []StageTrackerItem) (needsHuman, onHold int) 
 		if items[i].OnHold {
 			onHold++
 		}
+		if items[i].WaitingOnPR {
+			waitingOnPR++
+		}
 	}
-	return needsHuman, onHold
+	return needsHuman, onHold, waitingOnPR
 }
 
 // stageTrackerSunkMods are the modifiers that sink a row to the bottom of

@@ -40,10 +40,6 @@ const mergeCreditCaller = "hive:merge_credit"
 // body closing more issues than this credits the first ones only.
 const mergeCreditMaxIssues = 10
 
-// mergeCreditMaxCommitPages bounds the commit read for the squash message
-// (GitHub caps the endpoint at 250 commits, three pages of 100).
-const mergeCreditMaxCommitPages = 3
-
 // mergeCreditNoreplyDomain is the address domain GitHub resolves a
 // co-author by; the id-prefixed form resolves regardless of profile email.
 const mergeCreditNoreplyDomain = "users.noreply.github.com"
@@ -289,18 +285,9 @@ func isHumanIssueAuthor(user *gh.User) bool {
 }
 
 func (m *MergeCreditor) listCommits(ctx context.Context, owner, repo string, number int) ([]*gh.RepositoryCommit, error) {
-	opts := &gh.ListOptions{PerPage: 100}
-	var all []*gh.RepositoryCommit
-	for page := 0; page < mergeCreditMaxCommitPages; page++ {
-		commits, resp, err := m.gh.PullRequests.ListCommits(ctx, owner, repo, number, opts)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, commits...)
-		if resp == nil || resp.NextPage == 0 {
-			break
-		}
-		opts.Page = resp.NextPage
+	all, _, err := ListPRRepositoryCommits(ctx, m.gh, owner, repo, number)
+	if err != nil {
+		return nil, err
 	}
 	if len(all) == 0 {
 		return nil, fmt.Errorf("pull request has no commits")

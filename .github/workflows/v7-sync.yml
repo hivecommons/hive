@@ -29,11 +29,36 @@ name: v7 Sync
 # squash would drop it and every later sync would replay the whole range
 # (the v5 -> v6 lesson in #18931).
 #
-# CONFLICTS ARE A HUMAN SIGNAL, NOT A RETRY. When the forward-merge conflicts
-# the workflow inventories the damage, writes it to the job summary and to the
-# open sync PR body, pushes nothing, and fails loudly for a maintainer to
-# resolve. It never commits conflict markers and never guesses at a side. This
-# matches the v5-topup / v6-topup policy (#7199 precedent).
+# CONFLICTS: THE CRUX CUT IS RESOLVED, ANYTHING ELSE IS A HUMAN SIGNAL.
+# v7's only intentional divergence from v6 is the Crux module cut (#22792,
+# #23243, #23341): src/crux is deleted and consumed as the external
+# github.com/hivecommons/crux module. Every later v6 change under src/crux,
+# and every change to a Crux import, therefore conflicts forever. That is a
+# mechanical rewrite, not a judgement call, so .github/scripts/v7-sync-resolve.sh
+# re-applies it: keep v7's deletions, take v6's side everywhere else, rewrite
+# the imports, and prove the result differs from v6 only by that rewrite.
+#
+# The resolver never guesses at a real conflict. A delete/modify conflict
+# outside the retired paths, a v7-only file it cannot re-apply, or a .go edit
+# that is not a Crux import fails the run. The workflow then inventories the
+# damage, writes it to the job summary and to the open sync PR body, pushes
+# nothing, and fails loudly for a maintainer, exactly as before. It never
+# commits conflict markers. This matches the v5-topup / v6-topup policy
+# (#7199 precedent).
+#
+# NOTHING BROKEN IS PUSHED. After a resolve the workflow runs `go build ./...`
+# and `go vet ./...`, regenerates the integration workflows, and checks the
+# release-line manifest. Only a tree that passes all of that is committed and
+# pushed. The resulting PR is not auto-labelled: a maintainer reviews and
+# merges it, because the tree is v6 plus a transformation rather than v6's
+# own history.
+#
+# A build that fails on undefined Crux symbols is the stale-pin class: v6
+# added Crux API nobody has ported to hivecommons/crux yet (the mirror
+# retired in #23890). v7-sync-stale-pin.sh recognizes that class and replaces
+# the bare compile error with the port / pin / NOTICE recipe, written to the
+# job summary and the open sync PR body (#24038); anything else still fails
+# with the raw build output.
 #
 # CREDENTIALS. Identical to v6-topup.yml: TOPUP_PUSH_TOKEN when set, otherwise
 # github.token. Pushing a commit that touches .github/workflows/** needs the
@@ -42,10 +67,11 @@ name: v7 Sync
 
 on:
   push:
-    branches: [v6]
+    branches: [v6, v7]
   schedule:
-    # Daily safety net for anything the push trigger missed.
-    - cron: '37 7 * * *'
+    # Safety net for anything the push trigger missed, run every 6 hours
+    # (operator request 2026-12-14: keep v7 within ~6h of v6).
+    - cron: '37 */6 * * *'
   workflow_dispatch:
 
 permissions:
@@ -195,6 +221,23 @@ jobs:
               exit 1 ;;
           esac
 
+      # The merge step checks out v7's tree, which may predate this resolver,
+      # so keep a copy from the triggering ref. When it is absent (first run
+      # after a v7 cut) a conflict falls back to the human path unchanged.
+      - name: Stage the Crux conflict resolver
+        id: resolver
+        if: steps.drift.outputs.behind != '0'
+        run: |
+          set -euo pipefail
+          src=.github/scripts/v7-sync-resolve.sh
+          if [ -f "${src}" ]; then
+            cp "${src}" "$RUNNER_TEMP/v7-sync-resolve.sh"
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No ${src} on this ref; a conflict will go to a maintainer."
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Forward-merge v6 into the sync branch
         id: merge
         if: steps.drift.outputs.behind != '0'
@@ -203,6 +246,7 @@ jobs:
           CARRIED: ${{ steps.ancestry.outputs.carried }}
           SOURCE_PR: ${{ steps.ancestry.outputs.source_pr }}
           AHEAD: ${{ steps.drift.outputs.ahead }}
+          RESOLVER_AVAILABLE: ${{ steps.resolver.outputs.available }}
         run: |
           set -euo pipefail
           # Always rebuild the branch from v7's tip. Reusing a stale sync branch
@@ -224,12 +268,55 @@ jobs:
           if git merge --no-ff --signoff origin/v6 \
                -m "🌱 Forward-merge v6 into v7 (${{ steps.drift.outputs.behind }} commits)"; then
             echo "conflict=false" >> "$GITHUB_OUTPUT"
+            echo "resolved=false" >> "$GITHUB_OUTPUT"
             if [ "${AHEAD}" = "0" ]; then
               echo "diverged=false" >> "$GITHUB_OUTPUT"
             else
               echo "diverged=true" >> "$GITHUB_OUTPUT"
             fi
           else
+            # The conflict v6 produces on this line is, in practice, always the
+            # Crux module cut: v7 deletes src/crux and consumes
+            # github.com/hivecommons/crux, so every v6 Crux change conflicts.
+            # The resolver re-applies that one rewrite and refuses anything it
+            # does not recognise. It only edits the index and worktree; the
+            # build step below decides whether the result is committed.
+            if [ "${RESOLVER_AVAILABLE}" = "true" ] \
+               && bash "$RUNNER_TEMP/v7-sync-resolve.sh" 2>&1 | tee "$RUNNER_TEMP/v7-resolve.log"; then
+              echo "conflict=false" >> "$GITHUB_OUTPUT"
+              echo "resolved=true" >> "$GITHUB_OUTPUT"
+              if [ "${AHEAD}" = "0" ]; then
+                echo "diverged=false" >> "$GITHUB_OUTPUT"
+              else
+                echo "diverged=true" >> "$GITHUB_OUTPUT"
+              fi
+              {
+                echo "### v6 -> v7 sync resolved as a Crux top-up"
+                echo ""
+                echo "Every conflict was the v7 Crux module cut. The resolver kept v7's \`src/crux\` deletion, took v6's side everywhere else, and rewrote the imports to \`github.com/hivecommons/crux\`. The build step gates the push."
+              } >> "$GITHUB_STEP_SUMMARY"
+            else
+            # If the resolver failed early the merge is still conflicted and
+            # the inventory below is accurate. If it failed at a final check
+            # it had already staged its work, so there is nothing left to
+            # inventory; report its own output instead of "0 files".
+            if ! git status --porcelain | grep -qE '^(DD|AU|UD|UA|DU|AA|UU) '; then
+              {
+                echo "### v6 -> v7 conflict resolver failed"
+                echo ""
+                echo "The Crux conflict resolver ran but did not accept this merge. Nothing was pushed and the merge is aborted, so \`sync/v6-to-v7\` is unchanged."
+                echo ""
+                echo '```'
+                tail -n 40 "$RUNNER_TEMP/v7-resolve.log" 2>/dev/null || true
+                echo '```'
+              } > /tmp/conflict-report.md
+              cat /tmp/conflict-report.md >> "$GITHUB_STEP_SUMMARY"
+              cat /tmp/conflict-report.md
+              git merge --abort || true
+              echo "conflict=true" >> "$GITHUB_OUTPUT"
+              echo "resolved=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             # Inventory the conflict BEFORE aborting: hunk and line counts per
             # file so the maintainer sizing the resolution does not rediscover
             # the numbers by hand.
@@ -284,13 +371,87 @@ jobs:
 
             git merge --abort || true
             echo "conflict=true" >> "$GITHUB_OUTPUT"
+            echo "resolved=false" >> "$GITHUB_OUTPUT"
+            fi
           fi
 
+      # Nothing broken is pushed: a tree the resolver produced is committed
+      # only after it builds, vets, regenerates the integration workflows, and
+      # passes the release-line manifest guard.
+      - name: Set up Go for the resolved tree
+        if: steps.merge.outputs.resolved == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+
+      # The runner's /usr/bin/python3 has no pip module (self-hosted runners
+      # from HIVE_RUNNER_LABELS), so `python3 -m pip install` below fails
+      # before the generator ever runs. setup-python puts a python3 with pip
+      # first on PATH; the PyYAML pin in the build step is unchanged.
+      - name: Set up Python for the regenerate step
+        if: steps.merge.outputs.resolved == 'true'
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Build, regenerate, and commit the resolved top-up
+        id: build
+        if: steps.merge.outputs.resolved == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # The tree builds against whatever hivecommons/crux main carries.
+          # A v6 Crux delta nobody has ported there yet (the mirror retired
+          # in #23890) fails the build here and nothing is pushed. That
+          # stale-pin class is the common one (#23980, #24024, #24032), so a
+          # failed build goes to v7-sync-stale-pin.sh first: when the
+          # undefined symbols resolve to the Crux module it writes the port /
+          # pin / NOTICE recipe instead of a bare compile error (#24038).
+          build_log="$RUNNER_TEMP/v7-build.log"
+          : >"${build_log}"
+          if ( cd src
+               export GOWORK=off GOFLAGS=-mod=mod
+               go get "github.com/hivecommons/crux@main" \
+                 && go mod tidy \
+                 && go build ./... >"${build_log}" 2>&1
+             ); then
+            ( cd src
+              export GOWORK=off GOFLAGS=-mod=mod
+              go vet ./...
+            )
+          else
+            if bash .github/scripts/v7-sync-stale-pin.sh "${build_log}" > /tmp/conflict-report.md; then
+              cat /tmp/conflict-report.md >> "$GITHUB_STEP_SUMMARY"
+              cat /tmp/conflict-report.md
+              # Same as a resolver refusal: nothing is pushed, the merge goes
+              # away, and the report step below annotates the open sync PR.
+              git merge --abort 2>/dev/null || git reset --hard ORIG_HEAD
+              echo "stale_pin=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "::error::post-resolve build failed (not the stale Crux pin class); go build output follows."
+              cat "${build_log}" || true
+            fi
+            exit 1
+          fi
+          # integration-candidate.yml and integration-technical-*.yml are
+          # generated from their source workflows; v2-tests.yml changed.
+          python3 -m pip install --quiet --disable-pip-version-check PyYAML==6.0.3
+          python3 .github/scripts/generate-integration-ci.py
+          bash src/scripts/check-release-lines.sh >/dev/null
+          git add -A
+          # --no-edit reuses the merge message the merge step set; --signoff
+          # because the DCO audit treats a merge commit like any other.
+          git commit --no-edit --signoff
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+
       - name: Report a conflicting sync and stop
-        if: steps.merge.outputs.conflict == 'true'
+        if: steps.merge.outputs.conflict == 'true' || steps.build.outputs.stale_pin == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CARRIED: ${{ steps.ancestry.outputs.carried }}
+          STALE_PIN: ${{ steps.build.outputs.stale_pin }}
         run: |
           set -euo pipefail
           # Leave the signal where a maintainer will look first: on the open
@@ -299,18 +460,34 @@ jobs:
           number="$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=open&base=v7&head=${GITHUB_REPOSITORY%%/*}:sync/v6-to-v7" \
             --jq '.[0].number // empty')"
           if [ -n "$number" ]; then
-            {
-              echo "## ⚠️ v6 -> v7 sync is blocked on a conflict"
-              echo ""
-              echo "The latest \`.github/workflows/v7-sync.yml\` run could not forward-merge \`v6\` into \`v7\`. Nothing was pushed, so this PR still points at the last clean merge."
-              echo ""
-              cat /tmp/conflict-report.md
-              echo ""
-              echo "Resolve locally, push \`sync/v6-to-v7\`, and **merge this PR with a merge commit**, never a squash or a rebase."
-            } > "$RUNNER_TEMP/conflict-pr-body.md"
+            if [ "${STALE_PIN}" = "true" ]; then
+              {
+                echo "## ⚠️ v6 -> v7 sync is blocked on a stale Crux pin"
+                echo ""
+                echo "The latest \`.github/workflows/v7-sync.yml\` run resolved the Crux conflicts but the resolved tree did not build: v6 added Crux API that the pinned external \`github.com/hivecommons/crux\` module lacks (\`go get crux@main\` already ran, so the delta is not ported yet). Nothing was pushed, so this PR still points at the last clean merge."
+                echo ""
+                cat /tmp/conflict-report.md
+                echo ""
+                echo "Follow the recipe above (port the \`src/crux\` delta to \`hivecommons/crux\`, bump the v7 pin, regenerate NOTICE), then let the next run re-sync. As always, **merge this PR with a merge commit**, never a squash or a rebase."
+              } > "$RUNNER_TEMP/conflict-pr-body.md"
+            else
+              {
+                echo "## ⚠️ v6 -> v7 sync is blocked on a conflict"
+                echo ""
+                echo "The latest \`.github/workflows/v7-sync.yml\` run could not forward-merge \`v6\` into \`v7\`. Nothing was pushed, so this PR still points at the last clean merge."
+                echo ""
+                cat /tmp/conflict-report.md
+                echo ""
+                echo "Resolve locally, push \`sync/v6-to-v7\`, and **merge this PR with a merge commit**, never a squash or a rebase."
+              } > "$RUNNER_TEMP/conflict-pr-body.md"
+            fi
             gh api -X PATCH "repos/${GITHUB_REPOSITORY}/pulls/${number}" \
               -F body=@"$RUNNER_TEMP/conflict-pr-body.md" >/dev/null || true
-            echo "Annotated open sync PR #${number} with the conflict inventory."
+            echo "Annotated open sync PR #${number} with the failure report."
+          fi
+          if [ "${STALE_PIN}" = "true" ]; then
+            echo "::error::v6 -> v7 sync blocked on a stale Crux pin (#24038): v6 added Crux API that hivecommons/crux does not have yet. Nothing was pushed. Follow the port / pin / NOTICE recipe in the job summary and the sync PR body."
+            exit 1
           fi
           echo "::error::v6 -> v7 forward-merge conflicts and needs a maintainer (see #7199 for the precedent)."
           echo "Nothing was pushed. Check the ancestry FIRST: a squash- or rebase-merged sync (#18931) makes"
@@ -321,7 +498,7 @@ jobs:
           exit 1
 
       - name: Refuse a workflow-file delta the push credential cannot carry (#7959)
-        if: steps.merge.outputs.conflict == 'false'
+        if: steps.merge.outputs.conflict == 'false' && (steps.merge.outputs.resolved != 'true' || steps.build.outputs.ok == 'true')
         env:
           HAS_PUSH_TOKEN: ${{ secrets.TOPUP_PUSH_TOKEN != '' }}
           ANCESTRY_STATE: ${{ steps.ancestry.outputs.state }}
@@ -339,12 +516,12 @@ jobs:
           exit 1
 
       - name: Push the sync branch
-        if: steps.merge.outputs.conflict == 'false'
+        if: steps.merge.outputs.conflict == 'false' && (steps.merge.outputs.resolved != 'true' || steps.build.outputs.ok == 'true')
         run: git push --force-with-lease origin sync/v6-to-v7
 
       - name: Open or refresh the sync PR
         id: pr
-        if: steps.merge.outputs.conflict == 'false'
+        if: steps.merge.outputs.conflict == 'false' && (steps.merge.outputs.resolved != 'true' || steps.build.outputs.ok == 'true')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BEHIND: ${{ steps.drift.outputs.behind }}
@@ -353,6 +530,7 @@ jobs:
           ANCESTRY_STATE: ${{ steps.ancestry.outputs.state }}
           CARRIED: ${{ steps.ancestry.outputs.carried }}
           SOURCE_PR: ${{ steps.ancestry.outputs.source_pr }}
+          RESOLVED: ${{ steps.merge.outputs.resolved }}
         run: |
           set -euo pipefail
           # The v6 head this PR carries is the merge's second parent: the next
@@ -382,6 +560,11 @@ jobs:
             if [ "${ANCESTRY_STATE}" = "lost" ]; then
               printf '%s\n' \
                 "The first commit restores v6 ancestry that was lost when sync PR #${SOURCE_PR} was squash- or rebase-merged: an ours-merge of ${CARRIED}, which records history and changes no file." \
+                ""
+            fi
+            if [ "${RESOLVED}" = "true" ]; then
+              printf '%s\n' \
+                "**This PR is a Crux top-up produced by the conflict resolver.** Every conflict was v7's Crux module cut, so the tree is v6 plus the external \`github.com/hivecommons/crux\` rewrite: v7's \`src/crux\` deletion kept, v6's side taken everywhere else, imports rewritten, and the integration workflows regenerated. The workflow ran \`go build ./...\`, \`go vet ./...\`, and the release-line guard before pushing, and it deliberately did **not** auto-label the PR for Tide: a maintainer reviews the tree and merges it with a merge commit." \
                 ""
             fi
           } > "$RUNNER_TEMP/v7-sync-body.md"
@@ -421,7 +604,9 @@ jobs:
       # labels itself and lets Tide land it through the normal path. This is the
       # same label mechanism maintainers use; nothing is force-merged.
       - name: Label the sync PR for the merge path
-        if: steps.merge.outputs.conflict == 'false' && steps.pr.outputs.bot == 'true'
+        # Deliberately not applied to a resolved top-up: the tree is v6 plus a
+        # transformation, so a maintainer reviews and merges it by hand.
+        if: steps.merge.outputs.conflict == 'false' && steps.merge.outputs.resolved != 'true' && steps.pr.outputs.bot == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NUMBER: ${{ steps.pr.outputs.number }}
@@ -437,7 +622,7 @@ jobs:
       # resolution with 0 jobs and a misleading banner. Re-run those startup
       # failures so the PR shows its evidence; real failures keep their jobs.
       - name: Re-run sync PR startup failures (#7930)
-        if: steps.merge.outputs.conflict == 'false'
+        if: steps.merge.outputs.conflict == 'false' && (steps.merge.outputs.resolved != 'true' || steps.build.outputs.ok == 'true')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

@@ -125,13 +125,22 @@ type ComplexityFunction struct {
 // (hivecommons/hive#17694); both empty on records written before they were
 // stamped.
 type Author struct {
-	Login    string `json:"login"`
-	Kind     string `json:"kind"`
-	Agent    string `json:"agent,omitempty"`
-	Backend  string `json:"backend,omitempty"`
-	Model    string `json:"model,omitempty"`
-	Runtime  string `json:"runtime,omitempty"`
-	TaskKind string `json:"task_kind,omitempty"`
+	Login   string `json:"login"`
+	Kind    string `json:"kind"`
+	Agent   string `json:"agent,omitempty"`
+	Backend string `json:"backend,omitempty"`
+	Model   string `json:"model,omitempty"`
+	// OrchestratorPlanner and OrchestratorExecutor are the planner and
+	// executor models an agy Orchestrator run used, from the attribution
+	// trailer's orchestrator_* keys (hivecommons/hive#23577). Empty on
+	// bundles written before they were stamped, and on every non-
+	// Orchestrator run; "unknown" records a run whose pair could not be
+	// read. SameFamily derivation uses the pair's families when both
+	// are known instead of treating the Orchestrator id as unknown.
+	OrchestratorPlanner  string `json:"orchestrator_planner,omitempty"`
+	OrchestratorExecutor string `json:"orchestrator_executor,omitempty"`
+	Runtime              string `json:"runtime,omitempty"`
+	TaskKind             string `json:"task_kind,omitempty"`
 }
 
 // Policy snapshots the review policy in force when the bundle was written.

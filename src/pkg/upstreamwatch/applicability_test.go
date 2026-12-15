@@ -65,7 +65,7 @@ func TestJudge(t *testing.T) {
 
 	applicable := Item{Kind: KindPR, Title: "fix: thing", Files: []string{"a.go"}, Additions: 2}
 	fc := &fakeContents{exists: map[string]bool{"a.go": true}}
-	j, err := Judge(ctx, fc, applicable)
+	j, err := Judge(ctx, fc, applicable, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestJudge(t *testing.T) {
 	}
 
 	missing := Item{Kind: KindPR, Title: "feat: thing", Files: []string{"gone.go"}}
-	j2, err := Judge(ctx, &fakeContents{exists: map[string]bool{}}, missing)
+	j2, err := Judge(ctx, &fakeContents{exists: map[string]bool{}}, missing, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,9 +86,90 @@ func TestJudge(t *testing.T) {
 	}
 
 	boom := errors.New("boom")
-	if _, err := Judge(ctx, &fakeContents{errs: map[string]error{"a.go": boom}}, applicable); !errors.Is(err, boom) {
+	if _, err := Judge(ctx, &fakeContents{errs: map[string]error{"a.go": boom}}, applicable, nil); !errors.Is(err, boom) {
 		t.Fatalf("Judge err = %v, want boom", err)
 	}
+}
+
+// TestJudgeExcludePaths covers upstream_watch exclude_paths (#23217): a fork
+// that keeps an upstream directory it does not support must not get an issue
+// for an upstream PR touching only that directory, even though the files exist
+// on the fork.
+func TestJudgeExcludePaths(t *testing.T) {
+	ctx := context.Background()
+	exclude := []string{"macos/**", ".github/workflows/macos-*"}
+	fc := &fakeContents{exists: map[string]bool{
+		"macos/a.sh":                    true,
+		".github/workflows/macos-x.yml": true,
+		"bootc-migrate/x.rs":            true,
+	}}
+
+	t.Run("every file excluded is not applicable", func(t *testing.T) {
+		probe := &fakeContents{exists: fc.exists}
+		item := Item{Kind: KindPR, Title: "fix(macos): sign", Files: []string{"macos/a.sh", ".github/workflows/macos-x.yml"}}
+		j, err := Judge(ctx, probe, item, exclude)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j.Applicable || j.Reason != ExcludedReason || len(j.Present) != 0 {
+			t.Fatalf("judgement = %+v, want not applicable with %q", j, ExcludedReason)
+		}
+		if j.Class != ClassBugfix {
+			t.Errorf("class = %s, want bugfix: exclusion must not change classification", j.Class)
+		}
+		if probe.calls != 0 {
+			t.Errorf("contents probed %d times for a fully excluded item, want 0", probe.calls)
+		}
+	})
+
+	t.Run("excluded files are dropped from a mixed change", func(t *testing.T) {
+		item := Item{Kind: KindPR, Title: "fix: migrate", Files: []string{"macos/a.sh", "bootc-migrate/x.rs"}}
+		j, err := Judge(ctx, fc, item, exclude)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !j.Applicable || j.Reason != "" {
+			t.Fatalf("judgement = %+v, want applicable", j)
+		}
+		if len(j.Present) != 1 || j.Present[0] != "bootc-migrate/x.rs" {
+			t.Fatalf("present = %v, want only bootc-migrate/x.rs", j.Present)
+		}
+		if len(item.Files) != 2 {
+			t.Errorf("caller's item.Files = %v, must not be modified", item.Files)
+		}
+	})
+
+	t.Run("no exclude_paths keeps the old verdict", func(t *testing.T) {
+		item := Item{Kind: KindPR, Title: "fix(macos): sign", Files: []string{"macos/a.sh", ".github/workflows/macos-x.yml"}}
+		j, err := Judge(ctx, fc, item, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !j.Applicable || len(j.Present) != 2 {
+			t.Fatalf("judgement = %+v, want applicable with both files present", j)
+		}
+	})
+
+	t.Run("non-matching excludes keep the old verdict", func(t *testing.T) {
+		item := Item{Kind: KindPR, Title: "fix: migrate", Files: []string{"bootc-migrate/x.rs", "gone.go"}}
+		j, err := Judge(ctx, fc, item, exclude)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !j.Applicable || len(j.Present) != 1 || j.Present[0] != "bootc-migrate/x.rs" {
+			t.Fatalf("judgement = %+v", j)
+		}
+	})
+
+	t.Run("a release stays applicable", func(t *testing.T) {
+		j, err := Judge(ctx, fc, Item{Kind: KindRelease, Ref: RefRelease("v1.0.0"), Title: "v1.0.0"}, []string{"**"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !j.Applicable || j.Reason != "" {
+			t.Fatalf("judgement = %+v, want a release applicable whatever exclude_paths says", j)
+		}
+	})
 }
 
 func TestGitHubForkContentsExists(t *testing.T) {

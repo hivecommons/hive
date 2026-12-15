@@ -97,6 +97,7 @@ func FactsFromPRObservations(list []stageObservation) Facts {
 func ReviewFactsFrom(d stageDetail, head string) ReviewFacts {
 	d = NormalizeStageDetail(d)
 	r := ReviewFacts{
+		ReviewPaused:      d.Verdict.ReviewPaused,
 		Verdict:           d.Verdict.Verdict,
 		VerdictKnown:      d.VerdictKnown,
 		HumanReviews:      d.Reviews,
@@ -139,6 +140,7 @@ func VerdictStateFrom(d stageDetail) stagelabels.VerdictState {
 // round-trip classifies identically.
 func VerdictFromReviewFacts(r ReviewFacts) ContributorLaneVerdict {
 	return ContributorLaneVerdict{
+		ReviewPaused:      r.ReviewPaused,
 		Configured:        r.State != stagelabels.VerdictUnavailable,
 		Approved:          r.State == stagelabels.VerdictApproved,
 		Verdict:           r.Verdict,

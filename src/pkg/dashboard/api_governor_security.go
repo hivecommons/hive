@@ -43,10 +43,14 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 		IoscanClassifierEndpointCallsPerEval *int `json:"ioscanClassifierEndpointCallsPerEval"`
 		// ioscan.classifier.timeout_s: the model endpoint request timeout in
 		// seconds (0 = default 20, otherwise 1 to 300, #20784).
-		IoscanClassifierTimeoutS *int    `json:"ioscanClassifierTimeoutS"`
-		IntentEnforce            *bool   `json:"intentEnforce"`
-		IntentShadow             *bool   `json:"intentShadow"`
-		IntentAlignmentModel     *string `json:"intentAlignmentModel"`
+		IoscanClassifierTimeoutS *int `json:"ioscanClassifierTimeoutS"`
+		// ioscan.classifier.reasoning_effort: the OpenAI-compatible
+		// reasoning_effort sent on model endpoint requests ("" = endpoint
+		// default, #23258).
+		IoscanClassifierReasoningEffort *string `json:"ioscanClassifierReasoningEffort"`
+		IntentEnforce                   *bool   `json:"intentEnforce"`
+		IntentShadow                    *bool   `json:"intentShadow"`
+		IntentAlignmentModel            *string `json:"intentAlignmentModel"`
 		// Intent classifier lists. An empty list restores the built-in
 		// defaults (nil), matching how the intent package treats them.
 		IntentTestPathPatterns      *[]string                      `json:"intentTestPathPatterns"`
@@ -201,6 +205,9 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 	if body.IoscanClassifierTimeoutS != nil {
 		nextClassifier.TimeoutS = *body.IoscanClassifierTimeoutS
 	}
+	if body.IoscanClassifierReasoningEffort != nil {
+		nextClassifier.ReasoningEffort = strings.ToLower(strings.TrimSpace(*body.IoscanClassifierReasoningEffort))
+	}
 	if err := nextClassifier.ValidateCLI(); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -277,6 +284,7 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 	cfg.Ioscan.Classifier.CLIDailyQuota = nextClassifier.CLIDailyQuota
 	cfg.Ioscan.Classifier.EndpointCallsPerEval = nextClassifier.EndpointCallsPerEval
 	cfg.Ioscan.Classifier.TimeoutS = nextClassifier.TimeoutS
+	cfg.Ioscan.Classifier.ReasoningEffort = nextClassifier.ReasoningEffort
 	if body.IoscanCanaries != nil {
 		cfg.Ioscan.Canaries = body.IoscanCanaries
 	}
@@ -417,7 +425,8 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 	}
 	ioscanChanged := body.IoscanEnabled != nil || body.IoscanFailMode != nil || body.IoscanClassifierBackend != nil ||
 		body.IoscanClassifierFailMode != nil || body.IoscanClassifierCLIBudgetPerEval != nil || body.IoscanClassifierCLIDailyQuota != nil ||
-		body.IoscanClassifierEndpointCallsPerEval != nil || body.IoscanClassifierTimeoutS != nil
+		body.IoscanClassifierEndpointCallsPerEval != nil || body.IoscanClassifierTimeoutS != nil ||
+		body.IoscanClassifierReasoningEffort != nil
 	if ioscanChanged && s.deps.IoscanConfigApplied != nil {
 		s.deps.IoscanConfigApplied()
 	}
@@ -585,6 +594,8 @@ func securitySectionResponse(cfg *config.Config) map[string]interface{} {
 	// value the classifier uses, for the Input Defense card (#20784).
 	out["ioscanClassifierTimeoutS"] = cfg.Ioscan.Classifier.TimeoutS
 	out["ioscanClassifierEffectiveTimeoutS"] = cfg.Ioscan.Classifier.TimeoutSecondsOrDefault()
+	// ioscan.classifier.reasoning_effort (empty = omit / endpoint default, #23258).
+	out["ioscanClassifierReasoningEffort"] = cfg.Ioscan.Classifier.NormalizedReasoningEffort()
 	for k, v := range sandboxJobDefaultsResponse(cfg) {
 		out[k] = v
 	}

@@ -554,10 +554,18 @@
       return `<div class="yt-inbox-row"><span class="yt-inbox-repo">${esc(item.repo)}</span><a class="yt-inbox-title" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(item.row.title || '')}"><span class="pill-num">#${Number(item.row.number)}</span> <span class="pill-title">${esc(item.row.title || '')}</span></a><span class="yt-verb">${esc(own.verb)}</span><span class="yt-inbox-reason-cell"><span class="yt-reason">${esc(own.reason)}</span>${cpChipsHTML(item.row)}</span><span class="yt-inbox-end">${verdict}${cpActionHTML(item.row)}${yourTurnButtonHTML(item.repo, item.kind, item.row, 'inbox')}</span></div>`;
     }
 
-    function yourTurnInboxHTML(items, levels) {
+    // Empty-state text. When the shown rows are empty but items still wait on
+    // the owner (`hidden`, the unfiltered your-turn count), say so instead of
+    // claiming nothing is waiting.
+    function yourTurnHiddenText(hidden) {
+      const n = Number(hidden) || 0;
+      return n + (n === 1 ? ' item waiting on you is' : ' items waiting on you are') + ' hidden by the current filter.';
+    }
+
+    function yourTurnInboxHTML(items, levels, hidden) {
       const counts = yourTurnCounts(items);
       const head = `<div class="yt-inbox-head" id="yt-inbox-head">${esc(yourTurnInboxHeaderText(counts))}</div>`;
-      if (!items.length) return `${head}<div class="yt-inbox-empty">${esc(yourTurnEmptyText(levels))}</div>`;
+      if (!items.length) return `${head}<div class="yt-inbox-empty">${esc(Number(hidden) > 0 ? yourTurnHiddenText(hidden) : yourTurnEmptyText(levels))}</div>`;
       // Items waiting on another item of the inbox fold under it (#13646).
       const entries = cpCollapse(items);
       const groups = YOUR_TURN_VERB_ORDER.map(verb => {

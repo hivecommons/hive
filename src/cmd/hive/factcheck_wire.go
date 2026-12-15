@@ -246,11 +246,7 @@ func (s factCheckSweep) review(ctx context.Context, key, repo string, number int
 		Rubric: s.Rubric, WritingGuide: s.WritingGuide,
 	})
 	if err := s.Kicker.Kick(reviewer.Name, brief); err != nil {
-		level := slog.LevelWarn
-		if isSharedPoolBusyErr(err) {
-			level = slog.LevelInfo
-		}
-		s.Logger.Log(ctx, level, "analysis fact-check: review kick undeliverable, retrying next pass", "repo", repo, "pr", number, "agent", reviewer.Name, "error", err)
+		logSweepKickUndeliverable(ctx, s.Logger, "analysis fact-check: review kick undeliverable, retrying next pass", repo, number, reviewer.Name, err)
 		return
 	}
 	if err := s.Store.Update(key, s.Now, func(st *factcheck.State) {
@@ -287,7 +283,7 @@ func (s factCheckSweep) revise(key, repo string, number int, owner string, pr gi
 		ReviewURL: rev.URL, Summary: rev.Body, Findings: factCheckFindings(rev), WritingGuide: s.WritingGuide,
 	})
 	if err := s.Kicker.Kick(agent, brief); err != nil {
-		s.Logger.Warn("analysis fact-check: revision kick undeliverable, retrying next pass", "repo", repo, "pr", number, "agent", agent, "error", err)
+		logSweepKickUndeliverable(context.Background(), s.Logger, "analysis fact-check: revision kick undeliverable, retrying next pass", repo, number, agent, err)
 		return
 	}
 	if err := s.Store.Update(key, s.Now, func(st *factcheck.State) {

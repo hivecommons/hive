@@ -62,7 +62,7 @@ func TestModalScrollSheetWiring(t *testing.T) {
 		t.Error(".release-notes-body still owns overflow; .modal-scroll is the scroller")
 	}
 	// Token-only CSS (ADR-0018): the sheet/affordance block names no literal colour.
-	start := strings.Index(html, "/* .modal-scroll — shared long-content scroll region")
+	start := strings.Index(html, ".modal-scroll { position: relative;")
 	end := strings.Index(html, ".modal-sheet-close:hover")
 	if start < 0 || end < start {
 		t.Fatal("modal-scroll CSS block not found")

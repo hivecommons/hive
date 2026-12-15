@@ -133,6 +133,26 @@ func (g *GitHubFiler) File(ctx context.Context, issue Issue) (int, error) {
 	return created.GetNumber(), nil
 }
 
+// UpdateIssue implements Filer. It edits only the title and body: the
+// rolling sync issue's label and state are left as they are.
+func (g *GitHubFiler) UpdateIssue(ctx context.Context, number int, issue Issue) error {
+	req := &gh.IssueRequest{Title: gh.Ptr(issue.Title), Body: gh.Ptr(issue.Body)}
+	if _, _, err := g.client.Issues.Edit(ctx, g.owner, g.repo, number, req); err != nil { // writeback:solicited the operator configured upstream_watch for this fork; one rolling issue per branch
+		return fmt.Errorf("edit issue %s/%s#%d: %w", g.owner, g.repo, number, err)
+	}
+	return nil
+}
+
+// CloseIssue implements Filer. It closes the issue as completed, which is the
+// state the reconciliation pass records as ported.
+func (g *GitHubFiler) CloseIssue(ctx context.Context, number int) error {
+	req := &gh.IssueRequest{State: gh.Ptr("closed"), StateReason: gh.Ptr(stateReasonCompleted)}
+	if _, _, err := g.client.Issues.Edit(ctx, g.owner, g.repo, number, req); err != nil { // writeback:solicited the operator configured upstream_watch for this fork; its own rolling issue
+		return fmt.Errorf("close issue %s/%s#%d: %w", g.owner, g.repo, number, err)
+	}
+	return nil
+}
+
 // GetIssue implements Filer. It is the reconciliation pass's read of one
 // previously filed fork issue's current state.
 func (g *GitHubFiler) GetIssue(ctx context.Context, number int) (IssueOutcome, bool, error) {
@@ -144,9 +164,9 @@ func (g *GitHubFiler) GetIssue(ctx context.Context, number int) (IssueOutcome, b
 		return IssueOutcome{}, false, fmt.Errorf("get issue %s/%s#%d: %w", g.owner, g.repo, number, err)
 	}
 	if issue.GetState() != "closed" {
-		return IssueOutcome{Open: true}, true, nil
+		return IssueOutcome{Open: true, Body: issue.GetBody()}, true, nil
 	}
-	out := IssueOutcome{}
+	out := IssueOutcome{Body: issue.GetBody()}
 	switch {
 	case issueDismissed(issue):
 		out.Dismissed = true

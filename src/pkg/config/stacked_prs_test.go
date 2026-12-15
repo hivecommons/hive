@@ -49,6 +49,33 @@ stacked_prs:
 	}
 }
 
+func TestStackedPRsActiveStackingIsIndependentOfEnabled(t *testing.T) {
+	src := `
+stacked_prs:
+  enabled: false
+  mode: dependent
+`
+	var g GovernorConfig
+	if err := yaml.Unmarshal([]byte(src), &g); err != nil {
+		t.Fatal(err)
+	}
+	p := g.StackedPRsPolicyFor("acme/x")
+	if p.Enabled || p.Detects() {
+		t.Fatalf("enabled: false still detects: %+v", p)
+	}
+	if !p.ActiveStacking() {
+		t.Fatalf("mode: dependent with enabled: false does not actively stack: %+v", p)
+	}
+	p.Mode = StackModeOff
+	if p.ActiveStacking() {
+		t.Fatal("mode: off actively stacks")
+	}
+	p.Mode = StackModeFamily
+	if !p.ActiveStacking() {
+		t.Fatal("mode: family does not actively stack")
+	}
+}
+
 func TestStackedPRsValidateRejectsUnknownAction(t *testing.T) {
 	c := StackedPRsConfig{PerRepo: map[string]StackedPRsRepo{"a/b": {OnStackMerged: "delete"}}}
 	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "per_repo[a/b].on_stack_merged") {

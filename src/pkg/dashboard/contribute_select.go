@@ -64,12 +64,12 @@ const (
 	// hub.disabled_tiers, so the operator has switched that tier off.
 	taskUnavailableTierDisabled = "tier_disabled"
 	// taskUnavailableConcurrencyLimit: assigning would exceed the tier's
-	// tier_limits.max_concurrent for this identity (counting every live
-	// connection this identity holds).
+	// tier_limits.max_concurrent for this account (counting every live
+	// connection across all of the account's sessions, #23486).
 	taskUnavailableConcurrencyLimit = "concurrency_limit"
 	// taskUnavailableHourlyLimit / taskUnavailableDailyLimit (#2566): assigning
 	// would exceed the tier's tier_limits.max_per_hour / max_per_day for this
-	// identity, counting the assignments handed out inside the trailing
+	// account, counting the assignments handed out inside the trailing
 	// rateLimitHourWindow / rateLimitDayWindow. These mirror the enforced-refusal
 	// shape of taskUnavailableConcurrencyLimit (#2436) and the tier_disabled gate:
 	// the fields were admin-writable and displayed by the #2562 control-plane but
@@ -178,10 +178,12 @@ type tierRateLimitHit struct {
 	Count, Max int
 }
 
-// tierRateLimitReached is the one rule for "this identity has used up its
+// tierRateLimitReached is the one rule for "this account has used up its
 // hourly or daily task allowance" (#2566). selectTaskPass refuses work with it,
 // and RoleCoverage uses it so a relay that selection refuses for this reason
-// does not count as contributor-first cover.
+// does not count as contributor-first cover. Callers pass the per-account key
+// (accountOf), so distinct sessions under one account share one allowance
+// (#23486); leases, cooldowns and failure streaks stay session-scoped.
 //
 // The limits are hub.tier_limits[tier] for the connection's trust tier, and
 // nothing else: config load fills in the shipped row for each built-in tier
@@ -294,7 +296,7 @@ func (h *ContributeWSHub) rollbackAssignmentClaim(c *ContributorConnection, task
 	c.currentTaskGen = h.nextTaskGen()
 	c.mu.Unlock()
 	h.revokeLease(identityOf(c), taskID)
-	h.unrecordAssignment(identityOf(c), assignedAt)
+	h.unrecordAssignment(accountOf(c), assignedAt)
 	if releaseClaim && task.Forge == config.ForgeForgejo {
 		if ledger := h.claimsLedger(); ledger != nil {
 			ledger.ReleaseByHolderID(identityOf(c), "assignment not delivered", task.Key)
@@ -530,6 +532,11 @@ func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 	if reason := repoScopeGateReason(c); reason != "" {
 		return h.taskUnavailable(reason)
 	}
+	// #24113: a relay admitted without a model takes no work until it
+	// reports one the hive accepts.
+	if msg := h.modelPendingGate(c); msg != nil {
+		return msg
+	}
 	// hivecommons/hive#12436: "contributors should clean up their mess before
 	// taking on new stuff" — a contributor's queued red-PR fixes are served
 	// before any new issue at every task boundary.
@@ -539,9 +546,14 @@ func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 	// #7869: one selection may drop a candidate whose repository the App cannot
 	// mint a token for and scan again; skippedUnmintable counts those drops so the
 	// re-scan is bounded and an empty re-scan can name the real cause.
-	skippedUnmintable := 0
+	pass := &selectPassState{}
 	for {
-		msg := h.selectTaskPass(c, &skippedUnmintable)
+		pass.retry = false
+		msg := h.selectTaskPass(c, pass)
+		if msg == nil && pass.retry {
+			continue
+		}
+		skippedUnmintable := pass.skippedUnmintable
 		if msg == nil && skippedUnmintable > 0 && skippedUnmintable <= maxUnmintableRepoRetries {
 			continue
 		}
@@ -642,10 +654,30 @@ func (h *ContributeWSHub) offerEvalTask(c *ContributorConnection, now time.Time)
 	}
 }
 
-// selectTaskPass is one selection scan. It returns nil ONLY when it dropped a
-// candidate for a repo-scoped mint failure and the caller should scan again
-// (#7869); every other outcome is a message.
-func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmintable *int) *WSMessage {
+// maxRefusedAtCommitRetries bounds how many candidates one ready may try
+// after their claims were refused at commit (#23609).
+const maxRefusedAtCommitRetries = 3
+
+// selectPassState is what one selectTask call carries across its passes.
+type selectPassState struct {
+	// skippedUnmintable counts candidates dropped for a repo-scoped mint
+	// failure (#7869).
+	skippedUnmintable int
+	// refusedAtCommit maps an issue whose claim the ledger refused at commit
+	// on an earlier pass to the refusal, so the next pass skips it as held
+	// and offers the next candidate (#23609).
+	refusedAtCommit map[string]string
+	// retry is set by a pass that returns nil after a refusal at commit so
+	// the caller scans again.
+	retry bool
+}
+
+// selectTaskPass is one selection scan. It returns nil when it dropped a
+// candidate for a repo-scoped mint failure (#7869) or a claim refused at
+// commit (#23609) and the caller should scan again; every other outcome is a
+// message.
+func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectPassState) *WSMessage {
+	skippedUnmintable := &pass.skippedUnmintable
 	// selectMu makes offer→claim atomic: scan the candidates, pick one, commit
 	// it to the connection, so two contributors are never handed the same item.
 	// It guards IN-MEMORY state only. The GitHub round-trips that decorate a
@@ -730,50 +762,34 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		return h.taskUnavailable(taskUnavailableTierDisabled)
 	}
 
-	// activeIssues tracks issues already held by SOME live connection so we do
-	// not double-assign the same work item. identityHolds counts, per identity,
-	// how many tasks that identity currently holds across ALL of its live
-	// connections — the source of truth for the #2436 finding 3 concurrency gate
-	// (one identity opening several connections must not exceed MaxConcurrent).
-	activeIssues := make(map[string]bool)
+	// identityHolds counts, per account, how many tasks that account currently
+	// holds across ALL of its live connections and sessions, the source of
+	// truth for the #2436 finding 3 concurrency gate (one account opening
+	// several connections or sessions must not exceed MaxConcurrent, #23486).
 	identityHolds := make(map[string]int)
 	h.mu.RLock()
 	for _, conn := range h.connections {
 		conn.mu.Lock()
 		if conn.currentTask != nil {
-			// heldKeys includes a bundle claim's children (#22408).
-			for _, key := range conn.currentTask.heldKeys() {
-				activeIssues[key] = true
-			}
-			identityHolds[identityOf(conn)]++
+			identityHolds[accountOf(conn)]++
 		}
 		conn.mu.Unlock()
 	}
 	h.mu.RUnlock()
 
-	// Also exclude every item some OTHER identity still holds an unexpired lease
-	// on (#7773). The live-connection scan above sees only relays that are
-	// connected right now; a relay whose socket dropped keeps its lease so it can
-	// resume (#4260), and between #2356's ten-minute release hedge lapsing and the
-	// thirty-minute lease expiring the item was offerable here while still
-	// resumable there — a second contributor was handed it, the first came back
-	// and resumed it, and both opened PRs. A lease that can still be resumed is a
-	// hold for exactly as long as it can be resumed. (#5681 applied this to
-	// RESTORED leases during a post-restart grace; it is now the rule for all.)
-	for key := range h.leasedIssueKeys(identityOf(c), time.Now()) {
-		activeIssues[key] = true
-	}
-	// #8380: an item some OTHER holder has a live worker claim on — a human
-	// session, a hub agent, another contributor, or an external author — is
-	// not offerable either. The claim is what lets a person say "mine" before
-	// any PR exists; the relay must honour it exactly like a lease.
-	for key := range h.claimedIssueKeys(identityOf(c)) {
-		activeIssues[key] = true
-	}
-	// #22416: a correlated child of a root held above is born held for that
-	// root's bundle, never offered as individual work.
-	for key := range bundleHeldIssueKeys(h.logger, status.Repos, activeIssues) {
-		activeIssues[key] = true
+	// activeIssues is every issue held against this contributor, named by its
+	// hold, through the one definition the Ready-work queue reads too
+	// (issueHolds, #23609): live relay tasks so we do not double-assign, other
+	// identities' unexpired leases (#7773), other holders' ledger claims
+	// (#8380), a person's claim the issue wears (hive/claimed-by-human) and
+	// the bundle holds of held roots (#22416). An issue whose claim was
+	// refused at commit on an earlier pass of this ready is held too, so the
+	// rescan offers the next candidate instead.
+	activeIssues := h.issueHolds(identityOf(c), status.Repos, time.Now())
+	for key, reason := range pass.refusedAtCommit {
+		if _, held := activeIssues[key]; !held {
+			activeIssues[key] = issueHoldRefusedAtCommit + reason
+		}
 	}
 
 	// #2436 finding 3 / #2566: enforce tier_limits per identity. The config ships
@@ -795,13 +811,13 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	// shipped, at the task_assign site below.
 	if h.server.deps != nil && h.server.deps.Config != nil {
 		if limits, ok := h.server.deps.Config.Hub.TierLimits[tier]; ok {
-			if limits.MaxConcurrent > 0 && identityHolds[identityOf(c)] >= limits.MaxConcurrent {
+			if limits.MaxConcurrent > 0 && identityHolds[accountOf(c)] >= limits.MaxConcurrent {
 				h.logger.Warn("[contribute-ws] refusing task: concurrency limit reached",
 					"username", identityOf(c), "tier", tier,
-					"held", identityHolds[identityOf(c)], "max_concurrent", limits.MaxConcurrent)
+					"held", identityHolds[accountOf(c)], "max_concurrent", limits.MaxConcurrent)
 				h.recordDecision(decisionUsername(c), decisionRefused, "", "", 0,
 					"concurrency limit for tier "+tier+": holding "+
-						strconv.Itoa(identityHolds[identityOf(c)])+" of "+
+						strconv.Itoa(identityHolds[accountOf(c)])+" of "+
 						strconv.Itoa(limits.MaxConcurrent))
 				return h.taskUnavailable(taskUnavailableConcurrencyLimit)
 			}
@@ -809,7 +825,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	}
 	// The hourly/daily caps live in tierRateLimitReached, which RoleCoverage
 	// shares, so a relay refused here is never reported as covering its role.
-	switch hit := h.tierRateLimitReached(identityOf(c), tier, time.Now()); hit.Reason {
+	switch hit := h.tierRateLimitReached(accountOf(c), tier, time.Now()); hit.Reason {
 	case taskUnavailableHourlyLimit:
 		h.logger.Warn("[contribute-ws] refusing task: hourly rate limit reached",
 			"username", identityOf(c), "tier", tier,
@@ -958,15 +974,16 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		// (kubestellar/hive#4245). Every exclusion below keys on ref.Key(), so
 		// two zero-numbered external items are distinct work rather than one
 		// shared "repo#0".
-		ref          worksource.Ref
-		title        string
-		body         string
-		targetBranch string
-		url          string
-		stage        string
-		labels       []string
-		lane         string
-		isOwn        bool
+		ref            worksource.Ref
+		title          string
+		body           string
+		targetBranch   string
+		unparkDecision string
+		url            string
+		stage          string
+		labels         []string
+		lane           string
+		isOwn          bool
 		// interestMatch is true when the issue carries a label the contributor has
 		// opted into (#2637). It is a SOFT priority tier below own-work: matching
 		// work is offered first, but a contributor with no match still gets other
@@ -994,6 +1011,14 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		// bundle is the work package this candidate anchors: claiming the
 		// root hands over the root plus these children (#22408).
 		bundle *scheduler.WorkBundle
+		// stackBlocked marks a candidate withheld only for open GitHub
+		// blocked-by edges, kept for the stack planners (#22903): it is
+		// offered only with a stack plan. stackDecision is that refusal.
+		stackBlocked  bool
+		stackDecision contributorAdmissionDecision
+		// stack is the candidate's active-stacking plan (#22903), nil
+		// when it is offered as before.
+		stack *scheduler.StackLayerPlan
 	}
 	var candidates []candidate
 	capabilityMismatchSeen := false
@@ -1005,6 +1030,11 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	// can say whether the queue is empty or every item was filtered out.
 	issuesSeen := 0
 	filtered := map[string]int{}
+	// liveGateFirst is the first live-gate refusal this pass met (a remembered
+	// one in the scan, or a fresh one in the gate loop below), kept so the
+	// no_matching_work answer can name it instead of leaving the relay and
+	// the operator with an opaque live_gate count (#23488).
+	liveGateFirst := ""
 	// #12805: the connection's acknowledged repository scope. Nil / mode "all"
 	// leaves selection exactly as before; "selected" skips every repo outside
 	// it here, before any lease or mint, so out-of-scope work stays available
@@ -1020,6 +1050,12 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	// dependencies against the same contract. Discarded when the pass ends, so
 	// every selection re-observes current state rather than trusting a cache.
 	admissionSweep := h.newAdmissionSweep()
+
+	// Active stacking (#22903): whether any scanned repository builds
+	// stacks, and the family siblings being worked right now (a relay lease
+	// or an issue claim), which hold their family's next layer.
+	stackingSeen := false
+	stackInFlight := map[string][]int{}
 
 	for _, repo := range status.Repos {
 		if len(repo.ActionableIssues) == 0 {
@@ -1102,10 +1138,28 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 			}
 			continue
 		}
+		repoStacking := h.relayStackingOn(repo.Full)
+		repoFamilyStacking := repoStacking && h.relayStackPolicy(repo.Full).Mode == config.StackModeFamily
+		if repoStacking {
+			stackingSeen = true
+		}
 		forEachActionableIssue(h.logger, "[contribute-ws]", repo.Full, repo.ActionableIssues, func(issue map[string]any, ref worksource.Ref) {
 			itemKey := ref.Key()
 			number := ref.Number
 			issuesSeen++
+			if repoFamilyStacking && relayStackableRef(ref, forge, "") {
+				body, _ := issue["body"].(string)
+				if root := ghpkg.ParseParentMarker(body); root > 0 && root != number {
+					_, inFlight := activeIssues[itemKey]
+					if !inFlight {
+						_, inFlight = h.claimFromIssueMap(issue, time.Now())
+					}
+					if inFlight {
+						key := relayStackFamilyKey(repo.Full, root)
+						stackInFlight[key] = append(stackInFlight[key], number)
+					}
+				}
+			}
 			// Operator HOLD (#queue-hold): skip a manually-parked issue outright. This
 			// is a persistent operator decision, DISTINCT from the time-based cooldown
 			// below — a held issue never becomes a candidate until the operator Resumes
@@ -1117,8 +1171,11 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 			// The live gate below refused this item moments ago (a hold, a
 			// lost triage label, a failed read): leave it out without
 			// another forge read until the refusal lapses.
-			if h.assignBlockedActive(itemKey, time.Now()) {
+			if gateReason, _, gateBlocked := h.assignBlockedRefusal(itemKey, time.Now()); gateBlocked {
 				filtered[filterLiveGate]++
+				if liveGateFirst == "" {
+					liveGateFirst = gateReason
+				}
 				return
 			}
 			if h.isTaskInCooldownKey(itemKey) {
@@ -1154,8 +1211,19 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 				filtered[filterCooldown]++
 				return
 			}
-			if activeIssues[itemKey] {
-				filtered[filterInFlight]++
+			if hold, held := activeIssues[itemKey]; held {
+				// A claim the ledger refused at commit on an earlier pass of
+				// this ready stays an admission refusal in the filter counts,
+				// as it was before the rescan (#23609).
+				if strings.HasPrefix(hold, issueHoldRefusedAtCommit) {
+					filtered[filterAdmission]++
+				} else {
+					filtered[filterInFlight]++
+				}
+				if h.inFlightSkipChanged(itemKey, hold) {
+					h.logger.Info("[contribute-ws] skip: issue is held",
+						"username", decisionUsername(c), "repo", repo.Full, "number", number, "hold", hold)
+				}
 				return
 			}
 			labels := stringSliceFromAny(issue["labels"])
@@ -1241,11 +1309,20 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 				authorCommentedAt:   authorCommentedAt,
 				waitForRunDecidedAt: waitForRunDecidedAt,
 			})
-			// An unchanged refusal was already logged on an earlier pass.
-			if !decision.admitted && !h.admissionSkipChanged(itemKey, decision) {
+			// Active stacking (#22903): a candidate withheld only for its
+			// open GitHub blocked-by edges stays in the pass for the stack
+			// planners below, which offer it as a layer or drop it.
+			stackBlocked := repoStacking && relayStackableRef(ref, forge, extEngine) &&
+				onlyNativeBlockers(decision, dependenciesFromIssueMap(issue))
+			// An unchanged refusal was already logged on an earlier pass,
+			// but it still refuses the item on this one, so it is counted
+			// (#23728): a relay told no_matching_work learns what held the
+			// work back whether or not this pass logged it.
+			if !decision.admitted && !stackBlocked && !h.admissionSkipChanged(itemKey, decision) {
+				filtered[filterAdmission]++
 				return
 			}
-			if !decision.admitted {
+			if !decision.admitted && !stackBlocked {
 				switch decision.reason {
 				case contributorAdmissionReasonOpenPRClaim:
 					h.logger.Info("[contribute-ws] skip: issue already claimed by a PR",
@@ -1337,7 +1414,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 				filtered[filterAdmission]++
 				return
 			}
-			h.admissionSkipCleared(itemKey)
+			if !stackBlocked {
+				h.admissionSkipCleared(itemKey)
+			}
 			// Yank self-exclusion: an issue this SAME clanker was just yanked off is
 			// briefly skipped for it (yankSelfExcludeSeconds), so the immediate post-yank
 			// reassignment moves the clanker to genuinely different work instead of re-
@@ -1442,8 +1521,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 				body:     body,
 				targetBranch: h.wrongBaseTargetBranchKey(
 					itemKey, issueUpdatedAtFromMap(issue)),
-				url:   url,
-				stage: stage,
+				unparkDecision: stringFromAny(issue["unpark_decision"]),
+				url:            url,
+				stage:          stage,
 				// The issue's own labels travel with the candidate so the chosen
 				// task_assign can populate the Labels envelope field (kubestellar/
 				// hive#2393 item 8). They're already computed for filtering above.
@@ -1466,8 +1546,11 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 				family: ghpkg.Issue{
 					Repo: repo.Full, Number: number, Title: title, Body: body,
 					Labels: labels, DependsOn: dependenciesFromIssueMap(issue),
+					UnparkDecision: stringFromAny(issue["unpark_decision"]),
 				},
 				openSubIssues: trackerHold.openSubIssues,
+				stackBlocked:  stackBlocked,
+				stackDecision: decision,
 			})
 		})
 	}
@@ -1485,7 +1568,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	{
 		familyInput := make([]ghpkg.Issue, 0, len(candidates))
 		for _, cand := range candidates {
-			if cand.extEngine == "" && cand.ref.IsGitHubIssue() {
+			// A candidate kept only for the stack planners (#22903) is
+			// not ready work, so it never joins a bundle.
+			if cand.extEngine == "" && cand.ref.IsGitHubIssue() && !cand.stackBlocked {
 				familyInput = append(familyInput, cand.family)
 			}
 		}
@@ -1518,6 +1603,68 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 					"repo", cand.repoFull, "number", cand.number, "title", cand.title, "open_sub_issues", cand.openSubIssues)
 				filtered[filterExcluded]++
 				continue
+			}
+			kept = append(kept, cand)
+		}
+		candidates = kept
+	}
+
+	// Active stacking (#22903): run the scheduler's planners over the pass.
+	// Skipped entirely, native-stack probe included, when no scanned
+	// repository builds stacks.
+	if stackingSeen {
+		var stackCands []scheduler.RelayStackCandidate
+		for _, cand := range candidates {
+			if cand.bundle != nil || !relayStackableRef(cand.ref, cand.forge, cand.extEngine) {
+				continue
+			}
+			stackCands = append(stackCands, scheduler.RelayStackCandidate{Issue: cand.family, Blocked: cand.stackBlocked})
+		}
+		planned := scheduler.PlanRelayStacks(stackCands, h.relayStackView(status.Repos, stackInFlight))
+		kept := candidates[:0]
+		for _, cand := range candidates {
+			key := scheduler.IssueKey(cand.family)
+			// Logged at INFO like every other hold (#23728), once per item
+			// and reason: the planners run on every ready, so the dedupe is
+			// what keeps the line from repeating each pass.
+			stackLogKey := cand.ref.Key() + "\x00" + filterStackHold
+			if reason, held := planned.Held[key]; held {
+				if h.admissionSkipChanged(stackLogKey, contributorAdmissionDecision{reason: reason}) {
+					h.logger.Info("[contribute-ws] skip: held by active stacking",
+						"repo", cand.repoFull, "number", cand.number, "reason", reason)
+				}
+				filtered[filterStackHold]++
+				continue
+			}
+			h.admissionSkipCleared(stackLogKey)
+			plan, ok := planned.Plans[key]
+			if cand.stackBlocked && (!ok || cand.bundle != nil) {
+				// Not stackable: held for its blockers exactly as before.
+				if h.admissionSkipChanged(cand.ref.Key(), cand.stackDecision) {
+					h.logger.Info("[contribute-ws] skip: dependency not satisfied",
+						"repo", cand.repoFull, "number", cand.number,
+						"reason", cand.stackDecision.convergence.Reason,
+						"blockers", strings.Join(cand.stackDecision.convergence.Blockers, ","))
+				}
+				filtered[filterAdmission]++
+				continue
+			}
+			if ok && !relayStackBaseSafe(plan) {
+				// A head branch the prompt cannot name safely: fail closed.
+				h.logger.Warn("[contribute-ws] active stacking: prerequisite head is not a plain branch name; not stacked",
+					"repo", cand.repoFull, "number", cand.number, "prereq", plan.Prereq)
+				if cand.stackBlocked {
+					filtered[filterAdmission]++
+					continue
+				}
+				ok = false
+			}
+			if ok {
+				p := plan
+				cand.stack = &p
+				h.logger.Info("[contribute-ws] active stacking: offered as a stack layer",
+					"repo", cand.repoFull, "number", cand.number, "prereq", p.Prereq,
+					"base", p.BaseRef, "layer", p.Layer, "family", p.Family, "fixes_main", p.FixesMain)
 			}
 			kept = append(kept, cand)
 		}
@@ -1560,6 +1707,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		msg.Message = contributorRepoPushHoldIdleMessage(pushHeldRepos)
 		if msg.Message == "" && filtered[filterCIPressure] > 0 {
 			msg.Message = ciPressureRelayIdleMessage
+		}
+		if msg.Message == "" && filtered[filterLiveGate] > 0 {
+			msg.Message = liveGateRefusalMessage(liveGateFirst, filtered[filterLiveGate])
 		}
 		msg.Filtered = filtered
 		return msg
@@ -1639,6 +1789,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	gateCtx, gateCancel := context.WithTimeout(context.Background(), assignGatePassBudget)
 	defer gateCancel()
 	chosenIdx := -1
+	noGitHubClient := false
 	for i, cand := range ownFirst {
 		if i >= maxAssignGateCandidates {
 			break
@@ -1648,20 +1799,40 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 			chosenIdx = i
 			break
 		}
+		if errors.Is(err, ghpkg.ErrNoGitHubClient) {
+			noGitHubClient = true
+			h.logger.Warn("[contribute-ws] skip: live issue check unavailable because this hive has no GitHub client; not assigning on an unknown verdict",
+				"repo", cand.repoFull, "number", cand.number, "error", err)
+			continue
+		}
 		filtered[filterLiveGate]++
 		if err != nil {
-			h.markAssignBlocked(cand.ref.Key(), time.Now(), assignGateErrorTTL)
+			gateReason := "live issue read failed: " + truncateFailureReason(err.Error())
+			h.markAssignBlocked(cand.ref.Key(), time.Now(), assignGateErrorTTL, gateReason)
+			if liveGateFirst == "" {
+				liveGateFirst = gateReason
+			}
 			h.logger.Warn("[contribute-ws] skip: live issue check failed; not assigning on an unknown verdict",
 				"repo", cand.repoFull, "number", cand.number, "error", err)
 			continue
 		}
-		h.markAssignBlocked(cand.ref.Key(), time.Now(), assignGateBlockedTTL)
+		h.markAssignBlocked(cand.ref.Key(), time.Now(), assignGateBlockedTTL, reason)
+		if liveGateFirst == "" {
+			liveGateFirst = reason
+		}
 		h.logger.Info("[contribute-ws] skip: issue refused by the live check before assignment",
 			"repo", cand.repoFull, "number", cand.number, "reason", reason)
 	}
 	if chosenIdx < 0 {
+		if noGitHubClient {
+			org, installURL := h.appOrgAndInstallURL()
+			msg := h.taskUnavailable(taskUnavailableAppNotInstalled)
+			msg.Message = appNotInstalledMessage(org, installURL)
+			return msg
+		}
 		msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
 		msg.Filtered = filtered
+		msg.Message = liveGateRefusalMessage(liveGateFirst, filtered[filterLiveGate])
 		return msg
 	}
 	chosen := ownFirst[chosenIdx]
@@ -1689,21 +1860,22 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	// either the mint or the send then fails, rollbackAssignment undoes exactly
 	// this claim.
 	assignment := &WSTaskAssign{
-		TaskID:     taskID,
-		Kind:       "issue",
-		Stage:      chosen.stage,
-		Role:       requestedRole,
-		Repo:       chosen.repoFull,
-		Number:     chosen.number,
-		Title:      chosen.title,
-		Key:        chosen.ref.Key(),
-		SourceType: chosen.ref.SourceType,
-		ExternalID: chosen.ref.ExternalID,
-		URL:        chosen.url,
-		Forge:      chosen.forge,
-		Host:       chosen.host,
-		ForgeURL:   chosen.forgeURL,
-		Complexity: taskComplexityFromLabels(chosen.labels),
+		TaskID:       taskID,
+		Kind:         "issue",
+		Stage:        chosen.stage,
+		Role:         requestedRole,
+		Repo:         chosen.repoFull,
+		Number:       chosen.number,
+		Title:        chosen.title,
+		Key:          chosen.ref.Key(),
+		SourceType:   chosen.ref.SourceType,
+		ExternalID:   chosen.ref.ExternalID,
+		URL:          chosen.url,
+		Forge:        chosen.forge,
+		Host:         chosen.host,
+		ForgeURL:     chosen.forgeURL,
+		Complexity:   taskComplexityFromLabels(chosen.labels),
+		IssueQuality: ghpkg.GradeIssueSpecification(chosen.body),
 		Requirements: func() *ContributorTaskRequirements {
 			if chosen.requirements.IsZero() {
 				return nil
@@ -1789,9 +1961,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	// max_per_day. Recorded here, under the lock, so the next selection's count
 	// is exact; a refused pass (which returns early above) never consumes a slot,
 	// and a claim that fails to ship hands its slot back through
-	// rollbackAssignment (#7775). Uses the same identity key as the concurrency
+	// rollbackAssignment (#7775). Uses the same account key as the concurrency
 	// gate.
-	h.recordAssignment(identityOf(c), assignedAt)
+	h.recordAssignment(accountOf(c), assignedAt)
 
 	// The ledger claim is the record every other taker reads: a hive agent's
 	// claim gate (issueClaimCommit) and its kick filter see the ledger, never
@@ -1825,6 +1997,25 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 			// reclaim window; other contributors are judged on their own.
 			if _, human := claims.ParseHumanClaimReason(result.Reason); human && err == nil {
 				h.bookReclaimCooldown(identityOf(c), chosen.ref.Key())
+				// #23609: record the person's claim so the Ready-work
+				// queue and every later ready treat the issue as held.
+				h.recordRefusedHumanClaim(chosen.repoFull, chosen.number, result.Reason)
+			}
+			// hivecommons/hive#23609: a refusal (not an error) says this one
+			// issue is held; the rest of the ready work is not. Scan again
+			// without it, so the same ready hands out the next candidate
+			// instead of no_matching_work.
+			if err == nil && len(pass.refusedAtCommit) < maxRefusedAtCommitRetries {
+				if pass.refusedAtCommit == nil {
+					pass.refusedAtCommit = map[string]string{}
+				}
+				reason := result.Reason
+				if reason == "" {
+					reason = string(result.Outcome)
+				}
+				pass.refusedAtCommit[chosen.ref.Key()] = reason
+				pass.retry = true
+				return nil
 			}
 			msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
 			msg.Filtered = map[string]int{filterAdmission: 1}
@@ -1850,8 +2041,10 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	}
 
 	if chosen.extEngine != "" {
+		hints := h.taskPromptRepoHints(chosen.repoFull)
+		hints.UnparkDecision = chosen.unparkDecision
 		prompt := buildTaskPromptForContributorWithIssue(chosen.ref, chosen.title, chosen.body,
-			chosen.targetBranch, false, h.writingGuideSection(), h.taskPromptRepoHints(chosen.repoFull))
+			chosen.targetBranch, false, h.writingGuideSection(), hints)
 		if chosen.stage != "" {
 			prompt += runStageWorktreePrompt(chosen.repoFull, chosen.ref.Key(), chosen.stage, gen)
 		}
@@ -2000,13 +2193,17 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	// hive's guide on that hive's tasks. Unset renders nothing.
 	guide := h.writingGuideSection()
 	hints := h.taskPromptRepoHints(chosen.repoFull)
+	hints.UnparkDecision = chosen.unparkDecision
 	prompt := buildTaskPromptForContributorWithIssue(chosen.ref, chosen.title, chosen.body,
 		chosen.targetBranch, canPush, guide, hints)
 	if chosen.bundle != nil {
 		prompt += bundleTaskPromptSection(chosen.repoFull, chosen.number, *chosen.bundle)
 	}
+	if chosen.stack != nil {
+		prompt += relayStackPromptSection(*chosen.stack)
+	}
 	if requestedRole != "" {
-		task := ghpkg.Issue{Repo: chosen.repoFull, Number: chosen.number, Title: chosen.title, Body: chosen.body, Labels: chosen.labels}
+		task := ghpkg.Issue{Repo: chosen.repoFull, Number: chosen.number, Title: chosen.title, Body: chosen.body, Labels: chosen.labels, UnparkDecision: chosen.unparkDecision}
 		prompt = wrapRoleTaskPrompt(prompt, requestedRole, h.roleKickPrompt(requestedRole, task))
 	}
 	if chosen.stage != "" {
@@ -2072,6 +2269,10 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		Host:       chosen.host,
 		ForgeURL:   chosen.forgeURL,
 		ForgeLogin: forgejoContributorLogin(h, chosen.forge, chosen.repoFull, ownUsername),
+		// #23930: a contributor without push access works from a fork whose
+		// base branch the relay brings up to date before the agent starts.
+		BaseBranch: taskBaseBranchForIssue(chosen.title, chosen.body, chosen.targetBranch, chosen.repoFull, upstreamBranch()),
+		PushToFork: chosen.forge == config.ForgeGitHub && !canPush,
 		// Source-aware identity (kubestellar/hive#4245). Additive: a GitHub
 		// assignment carries exactly the fields it always did, and these tell a
 		// relay working a Linear or Jira item what the item actually IS instead

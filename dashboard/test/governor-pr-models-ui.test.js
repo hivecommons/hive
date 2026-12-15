@@ -220,7 +220,7 @@ test('PRs by model rework table headers are buttons and sample 0 shows a dash (#
     assert.ok(html.includes(`data-action="setGovernorPRModelReworkSort" data-arg0="${key}"`), key);
   }
   assert.match(html, /keeps its own sort/);
-  const empty = /<tr>\s*<td>z-empty[\s\S]*?<\/tr>/.exec(html)[0];
+  const empty = /<tr>\s*<td><b>z-empty<\/b>[\s\S]*?<\/tr>/.exec(html)[0];
   assert.equal((empty.match(/<td>—<\/td>/g) || []).length, 5, empty);
   assert.ok(!empty.includes('0%'), empty);
   assert.match(empty, /<td>0<\/td>/, 'sample still reads 0');
@@ -241,8 +241,8 @@ test('Rework follows the effort split and reports each effort sample and rank el
   api.sort('fix_attempts');
   assert.deepEqual(Array.from(api.rows(data), r => r.effort), ['high', 'low']);
   const html = api.table(data);
-  assert.match(html, /high<\/span>/);
-  assert.match(html, /low<\/span> <span class="gov-pr-model-sub">unranked/);
+  assert.match(html, /<b>model<\/b> <b title="[^"]*">\(high\)<\/b>/);
+  assert.match(html, /\(low\)<\/b> <span class="gov-pr-model-sub">unranked/);
   assert.match(html, /0\.5 \/ 2/);
   assert.match(html, /<td>1\.5<\/td>\s*<td>20m<\/td>\s*<td>3<\/td>/);
 });

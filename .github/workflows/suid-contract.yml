@@ -20,9 +20,9 @@ name: SUID + NET_ADMIN Contract
 on:
   push:
     branches:
-      - v4
       - v5
       - v6
+      - v7
     paths:
       - 'src/Dockerfile'
       - 'src/deploy/entrypoint.sh'
@@ -38,9 +38,9 @@ on:
       - '.github/workflows/suid-contract.yml'
   pull_request:
     branches:
-      - v4
       - v5
       - v6
+      - v7
     paths:
       - 'src/Dockerfile'
       - 'src/deploy/entrypoint.sh'

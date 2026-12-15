@@ -25,7 +25,7 @@ const codexAuthLinkScript = `if [ -L "$2" ] || [ ! -e "$2" ]; then exec ln -sfn 
 // a variable so tests can run the same script without su-exec on synthetic
 // files.
 var codexAuthLinkCommand = func(userSpec, shared, link string) *exec.Cmd {
-	return exec.Command("su-exec", userSpec, "sh", "-c", codexAuthLinkScript, "sh", shared, link)
+	return agentUserCommand("su-exec", userSpec, "sh", "-c", codexAuthLinkScript, "sh", shared, link)
 }
 
 // linkCodexAuth runs a codexAuthLinkScript command. kept is true when a

@@ -26,6 +26,8 @@ type createClaimFake struct {
 	labelAdds     []string
 	helpRemoved   int
 	failLabelAdds bool
+	bodyEdits     []string // bodies PATCH /issues/99 received
+	comments      []string // comment bodies POSTed to /issues/99/comments
 }
 
 func (f *createClaimFake) server(t *testing.T) *httptest.Server {
@@ -70,7 +72,19 @@ func (f *createClaimFake) server(t *testing.T) *httptest.Server {
 			_, _ = io.WriteString(w, `[]`)
 		case strings.Contains(r.URL.Path, "/labels"):
 			_, _ = io.WriteString(w, `{"name":"x"}`)
+		case r.Method == http.MethodPatch && r.URL.Path == "/repos/o/r/issues/99":
+			var in struct {
+				Body string `json:"body"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			f.bodyEdits = append(f.bodyEdits, in.Body)
+			_, _ = io.WriteString(w, `{"number":99}`)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments"):
+			var in struct {
+				Body string `json:"body"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			f.comments = append(f.comments, in.Body)
 			_, _ = io.WriteString(w, `{"id":1}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)

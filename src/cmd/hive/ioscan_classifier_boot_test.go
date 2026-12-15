@@ -872,3 +872,53 @@ func TestInstallIoscanClassifier_ProbeKeepsFallbackUnlessSignedOut(t *testing.T)
 		t.Fatalf("probed %v for an explicit backend or a resolved endpoint", *probed)
 	}
 }
+
+// ioscan.classifier.reasoning_effort reaches the endpoint request when set,
+// and is omitted when unset, while keeping the 180-token cap (#23258).
+func TestInstallIoscanClassifier_ReasoningEffort(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = map[string]any{}
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("decode request body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"score\":0.1,\"category\":\"benign\",\"rationale\":\"ok\"}"}}]}`))
+	}))
+	defer srv.Close()
+
+	cfg := ioscanBootConfig(6, "", "")
+	cfg.Governor.LiteLLM.Endpoint = srv.URL
+	sink := &fakeClassifierSink{}
+	logger, logs := ioscanBootLogger()
+	installIoscanClassifier(sink, nil, cfg, logger, ioscanBootNow)
+	if _, err := sink.classifier.Score(context.Background(), "plain issue text"); err != nil {
+		t.Fatalf("default Score: %v", err)
+	}
+	if _, present := got["reasoning_effort"]; present {
+		t.Fatalf("unset reasoning_effort still sent %v", got["reasoning_effort"])
+	}
+	if got["max_tokens"] != float64(180) {
+		t.Fatalf("max_tokens = %v, want 180", got["max_tokens"])
+	}
+	if !strings.Contains(logs.String(), `reasoning_effort=""`) {
+		t.Fatalf("boot log missing empty reasoning_effort:\n%s", logs.String())
+	}
+
+	cfg.Ioscan.Classifier.ReasoningEffort = " NONE "
+	sink = &fakeClassifierSink{}
+	logger, logs = ioscanBootLogger()
+	installIoscanClassifier(sink, nil, cfg, logger, ioscanBootNow)
+	if _, err := sink.classifier.Score(context.Background(), "plain issue text"); err != nil {
+		t.Fatalf("configured Score: %v", err)
+	}
+	if got["reasoning_effort"] != "none" {
+		t.Fatalf("reasoning_effort = %v, want %q", got["reasoning_effort"], "none")
+	}
+	if got["max_tokens"] != float64(180) {
+		t.Fatalf("max_tokens = %v, want 180", got["max_tokens"])
+	}
+	if !strings.Contains(logs.String(), "reasoning_effort=none") {
+		t.Fatalf("boot log missing reasoning_effort=none:\n%s", logs.String())
+	}
+}

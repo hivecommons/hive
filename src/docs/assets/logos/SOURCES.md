@@ -64,6 +64,8 @@ third-party artwork and is covered by the repository license.
 | `omp-badge.svg` | Oh My Pi | no redistributable logo found |
 | `openhands-badge.svg` | OpenHands | no redistributable logo found |
 | `gemini-badge.svg` | Gemini | no redistributable logo found |
+| `qwen-badge.svg` | Qwen Code | no redistributable logo found |
+| `crush-badge.svg` | Crush | no redistributable logo found |
 | `gh-aw-badge.svg` | GitHub Agentic Workflows | no redistributable logo found |
 | `keystore-badge.svg` | Hive built-in keystore | Hive feature, no third-party project |
 

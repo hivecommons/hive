@@ -694,6 +694,14 @@ func toWire(p *crux.Process) api.Process {
 	if p.ModelOverride != "" {
 		model = p.ModelOverride
 	}
+	// KickOutcome is the kind of the agent's most recent kicked turn. Only
+	// project it when the recorded outcome belongs to the kick the agent was
+	// last delivered: an outcome from an earlier kick would otherwise paint
+	// the previous turn's badge over the current one.
+	var kickOutcome string
+	if p.KickOutcome.Settled(p.LastKick) {
+		kickOutcome = p.KickOutcome.Kind
+	}
 	return api.Process{
 		Name:               p.Name,
 		ID:                 p.ID,
@@ -714,6 +722,7 @@ func toWire(p *crux.Process) api.Process {
 		KicksUndeliverable: p.KicksUndeliverable,
 		BusyCondition:      p.BusyCondition,
 		StartFailureClass:  p.StartFailureClass,
+		KickOutcome:        kickOutcome,
 	}
 }
 

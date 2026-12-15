@@ -390,6 +390,11 @@ type AgentSummary struct {
 	// hub needs it to interpret NeedsLogin (interactive CLI vs inference key)
 	// and to phrase a blocked reason.
 	Backend string `json:"backend,omitempty"`
+	// Model is the agent's effective model (honoring ModelOverride, then
+	// PinnedModel, then the configured model). Empty on a spoke that does
+	// not report it. The hub MCP fleet_health tool shows it next to Backend
+	// as the per-agent routing signal (#23448).
+	Model string `json:"model,omitempty"`
 	// Enabled distinguishes "configured and meant to run" from "not running":
 	// a config-enabled-but-stopped agent is otherwise indistinguishable from an
 	// unconfigured one, which is exactly the STUCK-vs-disabled ambiguity the
@@ -463,6 +468,7 @@ type AgentActivity struct {
 	CanOpenPR      bool
 	CanMerge       bool
 	Backend        string
+	Model          string
 	Enabled        bool
 	// StartBlockedReason — see the matching AgentSummary field.
 	StartBlockedReason   string
@@ -500,6 +506,7 @@ func NewAgentSummary(name, state, mode string, act AgentActivity) AgentSummary {
 		CanOpenPR:      act.CanOpenPR,
 		CanMerge:       act.CanMerge,
 		Backend:        act.Backend,
+		Model:          act.Model,
 		Enabled:        act.Enabled,
 		Restarts:       act.Restarts,
 

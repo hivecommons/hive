@@ -22,7 +22,8 @@ import (
 //     field stay alerting.
 //   - .github/workflows/*.yml: only a change under jobs that touches no
 //     permissions, secrets, triggers, uses/with, runners, containers,
-//     services, environments, env or network egress is benign.
+//     services, environments, env or network egress is benign, plus YAML
+//     comments and concurrency blocks (top-level or job-level) anywhere.
 //
 // Anything the classifier cannot read with confidence (an added, removed or
 // renamed file, a missing or truncated patch, a hunk whose structure is not
@@ -254,7 +255,17 @@ var (
 	// riskyWorkflowLineRE matches a changed workflow line that touches
 	// triggers, permissions, credentials, actions, runners or egress,
 	// whichever key it sits under.
-	riskyWorkflowLineRE = regexp.MustCompile(`(?i)\bsecrets\b|\bpermissions\b|\bid-token\b|github\.token|GITHUB_TOKEN|ACTIONS_[A-Z_]*(TOKEN|URL)|GITHUB_ENV|GITHUB_PATH|github\.event\.|pull_request_target|pull_request|workflow_run|workflow_call|workflow_dispatch|repository_dispatch|issue_comment|\buses\s*:|\bruns-on\b|\bcontainer\s*:|\bservices\s*:|\benvironment\s*:|\bimage\s*:|\bcredentials\b|https?://|\b(curl|wget|nc|ncat|socat|ssh|scp|rsync|ftp|tftp|telnet)\b|/dev/tcp/|<<\s*:|:\s*[&*][A-Za-z0-9_-]+\s*$|^\s*-\s+\*[A-Za-z0-9_-]+\s*$`)
+	riskyWorkflowLineRE = regexp.MustCompile(`(?i)` + riskyWorkflowEventPattern + `|` + riskyWorkflowPattern)
+	// riskyConcurrencyLineRE is riskyWorkflowLineRE without the event
+	// tokens: a concurrency group or condition routinely reads
+	// github.event.pull_request.number or compares github.event_name to
+	// 'pull_request', and concurrency can only cancel or queue runs.
+	riskyConcurrencyLineRE = regexp.MustCompile(`(?i)` + riskyWorkflowPattern)
+)
+
+const (
+	riskyWorkflowEventPattern = `github\.event\.|pull_request`
+	riskyWorkflowPattern      = `\bsecrets\b|\bpermissions\b|\bid-token\b|github\.token|GITHUB_TOKEN|ACTIONS_[A-Z_]*(TOKEN|URL)|GITHUB_ENV|GITHUB_PATH|pull_request_target|workflow_run|workflow_call|workflow_dispatch|repository_dispatch|issue_comment|\buses\s*:|\bruns-on\b|\bcontainer\s*:|\bservices\s*:|\benvironment\s*:|\bimage\s*:|\bcredentials\b|https?://|\b(curl|wget|nc|ncat|socat|ssh|scp|rsync|ftp|tftp|telnet)\b|/dev/tcp/|<<\s*:|:\s*[&*][A-Za-z0-9_-]+\s*$|^\s*-\s+\*[A-Za-z0-9_-]+\s*$`
 )
 
 // riskyWorkflowKeys are keys whose whole subtree is part of the attack
@@ -269,9 +280,11 @@ var riskyWorkflowKeys = map[string]bool{
 // under jobs.<id>, and run holds the step's shell script.
 var workflowAnchorKeys = map[string]bool{"steps": true, "run": true}
 
-// workflowHunkIsBenign accepts a hunk only when every changed line sits
-// under the top-level jobs key, carries no risky token, and has no risky
-// key among its visible ancestors. The top-level section comes from the
+// workflowHunkIsBenign accepts a hunk only when every changed line is a
+// comment outside any risky block (workflowCommentIsBenign), a line of a
+// concurrency block (workflowConcurrencyLineIsBenign), or sits under the
+// top-level jobs key, carries no risky token, and has no risky key among
+// its visible ancestors. The top-level section comes from the
 // last column-0 key seen in the hunk on the same side, else from the hunk
 // header git prints (the nearest column-0 line above the hunk). A key line
 // must resolve its ancestry to steps/run or to column 0 inside the hunk; a
@@ -293,6 +306,9 @@ func workflowHunkIsBenign(h hunk) bool {
 		changed = true
 		trimmed := strings.TrimSpace(l.text)
 		if trimmed == "" {
+			continue
+		}
+		if workflowCommentIsBenign(h.lines, i, headerSection) || workflowConcurrencyLineIsBenign(h.lines, i, headerSection) {
 			continue
 		}
 		if riskyWorkflowLineRE.MatchString(l.text) {
@@ -362,6 +378,132 @@ func workflowAncestry(lines []hunkLine, i int, op byte, indent int) (section str
 		}
 	}
 	return "", resolved, false
+}
+
+// workflowCommentIsBenign accepts a changed comment line (hivecommons/hive#23064).
+// A column-0 "#" line is always a YAML comment. An indented one may be the
+// content of a block scalar (a run script, an env value), so it is accepted
+// only when neither its visible ancestors nor the section it rests on is a
+// risky key. A line carrying "${{" is never accepted here: inside a run
+// script Actions expands the expression even on a shell comment line.
+func workflowCommentIsBenign(lines []hunkLine, i int, headerSection string) bool {
+	l := lines[i]
+	trimmed := strings.TrimSpace(l.text)
+	if !strings.HasPrefix(trimmed, "#") || strings.Contains(trimmed, "${{") {
+		return false
+	}
+	indent := len(leadingSpace(l.text))
+	if indent == 0 {
+		return true
+	}
+	section, _, risky := workflowAncestry(lines, i, l.op, indent)
+	if risky {
+		return false
+	}
+	if section == "" {
+		section = headerSection
+	}
+	return section != "" && !riskyWorkflowKeys[section]
+}
+
+// concurrencyKeys are the keys a concurrency block may hold.
+var concurrencyKeys = map[string]bool{"concurrency": true, "group": true, "cancel-in-progress": true}
+
+// workflowConcurrencyLineIsBenign accepts a changed line that is a
+// concurrency key, top-level or jobs.<id>.concurrency, or a group or
+// cancel-in-progress key directly inside one (hivecommons/hive#23064).
+// Concurrency expressions cannot read secrets and never run a step; the
+// worst a bad one does is cancel or queue runs, and a cancelled required
+// check blocks the merge. The block's placement must be visible in the hunk
+// (or, for a job-level block whose job id is at indent 2, rest on a jobs
+// hunk header), and the line must carry no secrets, command substitution,
+// URL or other risky token.
+func workflowConcurrencyLineIsBenign(lines []hunkLine, i int, headerSection string) bool {
+	l := lines[i]
+	if strings.HasPrefix(strings.TrimSpace(l.text), "-") {
+		return false
+	}
+	own := yamlKeyRE.FindStringSubmatch(l.text)
+	if own == nil {
+		return false
+	}
+	key := strings.ToLower(own[2])
+	if !concurrencyKeys[key] {
+		return false
+	}
+	lower := strings.ToLower(l.text)
+	for _, bad := range []string{"secrets", "$(", "`", "https://", "http://"} {
+		if strings.Contains(lower, bad) {
+			return false
+		}
+	}
+	if riskyConcurrencyLineRE.MatchString(l.text) {
+		return false
+	}
+	ancestors := yamlAncestors(lines, i, l.op, len(leadingSpace(l.text)))
+	nodeIndent := len(leadingSpace(l.text))
+	if key != "concurrency" {
+		if len(ancestors) == 0 || ancestors[0].key != "concurrency" || ancestors[0].item {
+			return false
+		}
+		nodeIndent = ancestors[0].indent
+		ancestors = ancestors[1:]
+	}
+	if nodeIndent == 0 {
+		return true
+	}
+	if len(ancestors) == 0 {
+		return false
+	}
+	job := ancestors[0]
+	if job.key == "" || job.item || job.indent == 0 || riskyWorkflowKeys[job.key] {
+		return false
+	}
+	switch len(ancestors) {
+	case 1:
+		return job.indent == 2 && headerSection == "jobs"
+	case 2:
+		top := ancestors[1]
+		return top.indent == 0 && top.key == "jobs" && !top.item
+	}
+	return false
+}
+
+// yamlAncestor is one visible ancestor line: key is lower-cased and empty
+// when the line is not a key; item marks a "- " sequence entry.
+type yamlAncestor struct {
+	key    string
+	indent int
+	item   bool
+}
+
+// yamlAncestors walks back from line i over lines visible on the same side
+// of the diff and returns its ancestors, nearest first, ending at column 0
+// or where the hunk starts.
+func yamlAncestors(lines []hunkLine, i int, op byte, indent int) []yamlAncestor {
+	var out []yamlAncestor
+	threshold := indent
+	for j := i - 1; j >= 0 && threshold > 0; j-- {
+		l := lines[j]
+		if l.op != ' ' && l.op != op {
+			continue
+		}
+		t := strings.TrimSpace(l.text)
+		if t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		ind := len(leadingSpace(l.text))
+		if ind >= threshold {
+			continue
+		}
+		threshold = ind
+		a := yamlAncestor{indent: ind, item: strings.HasPrefix(t, "-")}
+		if m := yamlKeyRE.FindStringSubmatch(l.text); m != nil {
+			a.key = strings.ToLower(m[2])
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 func leadingSpace(s string) string {

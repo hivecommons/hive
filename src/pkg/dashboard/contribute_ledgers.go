@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -108,10 +109,21 @@ var noPRStreaksFile = "/data/contributors/no-pr-streaks.json"
 // discarded once it is older than noPRStreakResetAfter — enforced lazily on
 // advance, on save, and on load, so a hub bounce cannot resurrect a stale
 // streak and the map cannot grow without bound.
+//
+// Contributors lists the distinct contributor accounts whose idle no-PR
+// completions are in the streak (hivecommons/hive#23906). Only
+// markIdleNoPRCompletionFor fills it; it decides when an idle drop is the
+// "nobody can do this" signal that earns the escalating global hold.
 type noPRStreakRecord struct {
-	Count  int       `json:"count"`
-	LastAt time.Time `json:"last_at"`
+	Count        int       `json:"count"`
+	LastAt       time.Time `json:"last_at"`
+	Contributors []string  `json:"contributors,omitempty"`
 }
+
+// noPRStreakMaxContributors bounds noPRStreakRecord.Contributors. The ladder
+// reaches the with-PR ceiling long before this many accounts have dropped one
+// issue, so a longer list would change nothing.
+const noPRStreakMaxContributors = 16
 
 func (h *ContributeWSHub) loadNoPRStreaks() {
 	if h != nil && !h.persistTaskLedgers {
@@ -201,9 +213,15 @@ func (h *ContributeWSHub) advanceNoPRStreakLocked(key string, ceiling time.Durat
 	rec.Count++
 	rec.LastAt = time.Now()
 	h.noPRStreaks[key] = rec
+	return noPRLadderCooldown(rec.Count, ceiling)
+}
 
+// noPRLadderCooldown is the no-PR ladder's rung (1-based):
+// completedNoPRCooldownHours doubled per rung above the first, capped at
+// ceiling.
+func noPRLadderCooldown(rung int, ceiling time.Duration) time.Duration {
 	cooldown := completedNoPRCooldownHours * time.Hour
-	for i := 1; i < rec.Count; i++ {
+	for i := 1; i < rung; i++ {
 		if cooldown >= ceiling {
 			break
 		}
@@ -213,6 +231,26 @@ func (h *ContributeWSHub) advanceNoPRStreakLocked(key string, ceiling time.Durat
 		cooldown = ceiling
 	}
 	return cooldown
+}
+
+// advanceNoPRContributorStreakLocked books account's idle no-PR completion in
+// key's streak and returns how many distinct accounts the streak now holds.
+// Callers must hold completedMu.
+func (h *ContributeWSHub) advanceNoPRContributorStreakLocked(key, account string, now time.Time) int {
+	if h.noPRStreaks == nil {
+		h.noPRStreaks = make(map[string]noPRStreakRecord)
+	}
+	rec := h.noPRStreaks[key]
+	if rec.Count > 0 && now.Sub(rec.LastAt) >= noPRStreakResetAfter {
+		rec = noPRStreakRecord{}
+	}
+	rec.Count++
+	rec.LastAt = now
+	if !slices.Contains(rec.Contributors, account) && len(rec.Contributors) < noPRStreakMaxContributors {
+		rec.Contributors = append(slices.Clone(rec.Contributors), account)
+	}
+	h.noPRStreaks[key] = rec
+	return len(rec.Contributors)
 }
 
 // noWorkVerdictsFileName is the on-disk ledger for no_work_needed completion
@@ -253,6 +291,8 @@ type noWorkVerdictRecord struct {
 	EvidencePR            int       `json:"evidence_pr,omitempty"`
 	EvidenceCommit        string    `json:"evidence_commit,omitempty"`
 	AlreadyDoneUnverified bool      `json:"already_done_unverified,omitempty"`
+	AwaitsNextRun         bool      `json:"awaits_next_run,omitempty"`
+	CitedMergedAt         time.Time `json:"cited_merged_at,omitempty"`
 	Blocked               bool      `json:"blocked,omitempty"`
 	WrongBase             bool      `json:"wrong_base,omitempty"`
 	OwnerAction           bool      `json:"owner_action,omitempty"`
@@ -1013,6 +1053,7 @@ func (h *ContributeWSHub) markTaskCompletedVerdictKeySignal(key string, prURL, v
 				SuppressHours: withPRCooldown.Hours(),
 				Reporter:      reporter,
 				Reason:        reason,
+				AwaitsNextRun: ghpkg.AwaitsNextGreenRun(reason),
 			}
 			verdictLedgerDirty = true
 		}
@@ -1061,6 +1102,88 @@ func (h *ContributeWSHub) markTaskCompletedVerdictKeySignal(key string, prURL, v
 		h.saveIdleCompletions()
 	}
 	if failureCleared {
+		h.saveFailedTasks()
+	}
+}
+
+// markIdleNoPRCompletionFor books a no-PR idle completion reported by a known
+// contributor (hivecommons/hive#23906).
+//
+// The four-hour no-PR cooldown is global: it held a freshly filed issue from
+// every relay because ONE relay dropped it, often a minute after the claim
+// with "agent exited without a conclusion". Its only purpose was to stop the
+// same contributor getting the issue straight back, and the per-contributor
+// reclaim cooldown (governor.claims.reclaim_cooldown_s) already does exactly
+// that. So a known contributor's idle no-PR completion books:
+//
+//   - the reclaim cooldown for that contributor, keeping them off the item;
+//   - only the short failedTaskCooldownMinutes hold for everyone else;
+//   - the escalating global ladder only once DIFFERENT contributors have
+//     dropped the item: the second distinct account starts it at
+//     completedNoPRCooldownHours, each further one doubles it. Repeat drops
+//     by one account do not climb it.
+//
+// An evidence-less completion (isEvidenceLessCompletion: no conclusion
+// inferred from idle chrome, or a bare `complete` with no PR) is a failure in
+// all but name, so it is booked like task_failed: the short hold plus one
+// step toward consecutive-failure quarantine, and no ladder step. Failure
+// history is otherwise cleared and kept exactly as markTaskCompletedVerdictKeySignal
+// does.
+//
+// With no identity, or with the reclaim cooldown turned off, there is no
+// per-contributor hold to lean on, so the completion is booked the old way.
+func (h *ContributeWSHub) markIdleNoPRCompletionFor(identity, account, key, reporter, reason, signal string) {
+	if key == "" {
+		return
+	}
+	if identity == "" || account == "" || h.configuredReclaimCooldown() <= 0 {
+		h.markTaskCompletedVerdictKeySignal(key, "", completionVerdictIdle, reporter, reason, signal)
+		return
+	}
+	withPRCooldown := h.configuredWithPRCooldown()
+	evidenceLess := isEvidenceLessCompletion("", completionVerdictIdle, signal)
+	now := time.Now()
+	cooldown := failedTaskCooldownMinutes * time.Minute
+	h.completedMu.Lock()
+	failureDirty := false
+	if evidenceLess {
+		h.failedTasks[key] = now
+		h.consecutiveFailures[key]++
+		failureDirty = true
+	} else {
+		if distinct := h.advanceNoPRContributorStreakLocked(key, account, now); distinct > 1 {
+			cooldown = noPRLadderCooldown(distinct-1, withPRCooldown)
+		}
+		if _, ok := h.failedTasks[key]; ok {
+			delete(h.failedTasks, key)
+			failureDirty = true
+		}
+		if _, ok := h.consecutiveFailures[key]; ok {
+			delete(h.consecutiveFailures, key)
+			failureDirty = true
+		}
+	}
+	if cooldown > withPRCooldown {
+		cooldown = withPRCooldown
+	}
+	idleLedgerDirty := h.bookIdleCompletionLocked(key, "", completionVerdictIdle, reporter, reason, signal)
+	h.completedTasks[key] = now
+	if h.completedTaskCooldown != nil {
+		h.completedTaskCooldown[key] = cooldown
+	}
+	if h.completedTaskPRURL != nil {
+		h.completedTaskPRURL[key] = ""
+	}
+	h.completedMu.Unlock()
+	h.bookReclaimCooldownAt(identity, key, now)
+	h.saveCompletedTasks()
+	if !evidenceLess {
+		h.saveNoPRStreaks()
+	}
+	if idleLedgerDirty {
+		h.saveIdleCompletions()
+	}
+	if failureDirty {
 		h.saveFailedTasks()
 	}
 }

@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"os"
@@ -9,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/crux/claude"
 	"github.com/hivecommons/hive/crux/config"
 )
 
@@ -576,5 +579,98 @@ func TestDecideTokenRestartFireClearsLatch(t *testing.T) {
 	}
 	if a.tokenRestartGaveUp {
 		t.Fatal("gaveUp still latched after a fresh fire")
+	}
+}
+
+// --- the give-up report (#23412) ---------------------------------------------
+
+// writeSignedInClaudeSession writes the session state of a signed-in agent:
+// the half of #23412's report that "looked correct".
+func writeSignedInClaudeSession(t *testing.T, home string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"),
+		[]byte(`{"hasCompletedOnboarding":true,"oauthAccount":{"accountUuid":"a-1"}}`), 0o600); err != nil {
+		t.Fatalf("write session: %v", err)
+	}
+}
+
+// #23412: the give-up self-report said both credential files looked correct
+// and told the reader to check the CLI's output in the agent terminal, which
+// no reader of a fleet report can open. The WARN must carry the line the
+// detector matched and the pane tail it was matched in.
+func TestTokenRestartGiveUpLogsMatchedLoginLineAndPaneTail(t *testing.T) {
+	home := t.TempDir()
+	agent := claudeHomeAgent(t, home)
+	writeClaudeCredential(t, home, time.Now().Add(6*time.Hour))
+	writeSignedInClaudeSession(t, home)
+	var buf bytes.Buffer
+	m := &Manager{logger: slog.New(slog.NewTextHandler(&buf, nil))}
+
+	tail := []string{
+		"│ Welcome back to Claude Code │",
+		"callback https://example.test/cb?token=s3cr3t-value&x=1",
+		"  Not logged in · Please run /login  ",
+	}
+	m.logTokenRestartGiveUp(agent, tail, time.Now())
+
+	if !agent.tokenRestartGaveUp {
+		t.Fatal("give-up latch not set")
+	}
+	if !strings.Contains(agent.LastError, "not on-disk state") {
+		t.Fatalf("LastError is not the diagnosis: %q", agent.LastError)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"giving up on token-triggered restart",
+		"backend=claude",
+		`login_line="Not logged in · Please run /login"`,
+		"Welcome back to Claude Code",
+		"token=<redacted>",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("give-up WARN lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "s3cr3t-value") {
+		t.Errorf("token query value leaked into the give-up WARN:\n%s", out)
+	}
+}
+
+// The diagnosis states the provider's last live verdict on the same file the
+// verifier checked, so "both files look correct" is not the whole account.
+func TestDiagnoseStuckLoginStatesProviderVerdict(t *testing.T) {
+	home := t.TempDir()
+	agent := claudeHomeAgent(t, home)
+	writeClaudeCredential(t, home, time.Now().Add(6*time.Hour))
+	writeSignedInClaudeSession(t, home)
+	m := &Manager{logger: slog.Default()}
+
+	if got := m.diagnoseStuckLogin(agent); !strings.Contains(got, "No live provider check of this credential is on record") {
+		t.Fatalf("unchecked credential must say so:\n%s", got)
+	}
+
+	m.claudeLogin.verify = func(context.Context, string) (claude.CredentialVerdict, string) {
+		return claude.CredentialAccepted, "claude usage HTTP 200"
+	}
+	if verdict, _ := m.verifyClaudeCredential(context.Background(), agent, time.Now()); verdict != claude.CredentialAccepted {
+		t.Fatalf("precondition: verdict = %v, want accepted", verdict)
+	}
+	got := m.diagnoseStuckLogin(agent)
+	if !strings.Contains(got, "last live check of this credential was accepted (claude usage HTTP 200)") {
+		t.Fatalf("diagnosis does not state the provider verdict:\n%s", got)
+	}
+}
+
+func TestLoginPromptLineReturnsTheMatchedLine(t *testing.T) {
+	line, ok := loginPromptLine([]string{"❯ ready", "Not logged in · Please run /login", "footer"})
+	if !ok || line != "Not logged in · Please run /login" {
+		t.Fatalf("loginPromptLine = %q, %v", line, ok)
+	}
+	// The rate-limited validation banner is not a login prompt (its own lane).
+	if line, ok := loginPromptLine([]string{
+		"GitHub returned: API rate limit exceeded for user ID 1.",
+		"Check your network connection and credentials, then restart Copilot. Use /login to re-authenticate.",
+	}); ok || line != "" {
+		t.Fatalf("rate-limit banner read as a login prompt: %q", line)
 	}
 }

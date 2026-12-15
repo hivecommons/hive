@@ -236,7 +236,9 @@ func (h *ContributeWSHub) pickStandbyCandidate(cfg *config.Config, lane, repo st
 			continue
 		}
 		conn.mu.Lock()
-		if conn.currentTask != nil {
+		// #24113 / #24191: a relay pending its model, or held on a refused
+		// one, is not a candidate.
+		if conn.currentTask != nil || conn.modelHeldLocked() {
 			conn.mu.Unlock()
 			continue
 		}
@@ -322,7 +324,7 @@ func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item Ready
 	c.mu.Unlock()
 
 	h.recordLeaseForKey(identityOf(c), taskID, item.Repo, item.Number, item.identityKey(), c.profile.TrustTier, gen, assignedAt)
-	h.recordAssignment(identityOf(c), assignedAt)
+	h.recordAssignment(accountOf(c), assignedAt)
 	h.selectMu.Unlock()
 
 	ghToken, err := h.mintScopedToken(c.profile.TrustTier, item.Repo)
@@ -331,8 +333,10 @@ func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item Ready
 		return nil, fmt.Errorf("standby token mint failed: %w", err)
 	}
 	canPush := h.contributorCanPush(item.Repo, c.profile.GitHubUsername)
-	prompt := buildTaskPromptForContributor(ref, item.Title, canPush, h.writingGuideSection())
-	task := ghpkg.Issue{Repo: item.Repo, Number: item.Number, Title: item.Title, Labels: item.Labels}
+	hints := h.taskPromptRepoHints(item.Repo)
+	hints.UnparkDecision = item.UnparkDecision
+	prompt := buildTaskPromptForContributorWithHints(ref, item.Title, canPush, h.writingGuideSection(), hints)
+	task := ghpkg.Issue{Repo: item.Repo, Number: item.Number, Title: item.Title, Labels: item.Labels, UnparkDecision: item.UnparkDecision}
 	if policy := strings.TrimSpace(h.roleKickPrompt(lane, task)); policy != "" {
 		prompt = buildStandbyTaskPrompt(prompt, lane, policy)
 	} else {

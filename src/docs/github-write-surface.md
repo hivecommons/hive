@@ -315,6 +315,7 @@ writes no entry.
 | Legacy standalone `Fleet report:` close (hourly sweep in the hive watching the report repo, #13470) | `fleet_report_legacy_sweep.go` | yes (`fleet_report_recovered`, `reason=legacy_standalone`) | yes / issue number |
 | Reporter-trust wait notice/comment and owned label cleanup | `client.go` / `reporter_trust_wait.go` (`fetchIssues` reporter-trust reject/admit paths) | yes (`reporter_trust_wait_noticed`, `reporter_trust_wait_cleared`; label adds also record `hive_label_applied` with `reason=reporter_trust_wait`) | yes / issue number |
 | Derived reference repos read-only notice (one `hive:reference-repos-read-only` comment per request issue and repo set, #18158) | `reference_repo_request.go` (`CommentDerivedReadOnly`) | yes (`reference_repos_read_only_noticed`, with `repos`) | yes / issue number |
+| Clanker-requested park, close and re-close (label, one notice per kind, gated close; #23935) | `clanker_executor.go` (`parkClankerPR`, `closeClankerPR`), decided in `clanker_decision.go` | yes (`clanker_requested_parked`, `clanker_requested_closed`, `clanker_requested_reclosed`; park label adds also record `hive_label_applied` with `reason=clanker_requested`; report-only and deferrals record `clanker_requested_would_close`, `clanker_requested_safety_deferred`; label cleanup on release records `clanker_requested_released`; an operator-run backlog close records `clanker_requested_backlog_run` naming the operator) | yes / PR number |
 
 The open-time signed rewrite in `pr_request_signed.go` is part of `open_pr`
 and is covered by that operation's `agent_pr_created` entry. Creating a
@@ -450,8 +451,8 @@ agent to answer. The proxy lets it answer in place, and nothing wider
 
 | Route | Allowed when |
 | --- | --- |
-| `POST /repos/{o}/{r}/pulls/{n}/comments/{id}/replies` (also without `{n}`) | the comment's PR was opened by the hive's own agent (audit trail `agent_pr_created`, reuses and duplicate redirects excluded) and the caller is the agent that opened it |
-| `POST /repos/{o}/{r}/pulls/{n}/comments` | the same: hive-opened PR, opening agent only |
+| `POST /repos/{o}/{r}/pulls/{n}/comments/{id}/replies` (also without `{n}`) | the comment's PR was opened by the hive's own agent (audit trail `agent_pr_created`, reuses and duplicate redirects excluded) and the caller is the agent that opened it, or the agent the sweep last routed the PR's review to while that kick is younger than `RoutedReplyWindow` (24 hours) |
+| `POST /repos/{o}/{r}/pulls/{n}/comments` | the same: hive-opened PR, the opening agent or the agent the review was routed to |
 | `DELETE /repos/{o}/{r}/issues/comments/{id}`, `DELETE /repos/{o}/{r}/pulls/comments/{id}` | GitHub reports the comment was written by the hive's own identity (the App bot, or a reference repo's write login), it is younger than `OwnCommentDeleteWindow` (15 minutes), and it sits on a PR the calling agent opened (read from the comment's own `pull_request_url` or `issue_url`, never the request path, and checked against the audit trail as for replies) |
 
 Every agent posts as the same App bot, so the author check alone would let one
@@ -464,6 +465,14 @@ duplicate redirect) does not make the PR that agent's, so feedback is not
 routed to an agent whose every reply the gate would refuse (on
 Danathar/zfs-kinoite-complex#678 the agent that reused the PR was kicked and
 all four of its replies were handed to a person).
+When the opener is not available (paused, or paused in every governor mode,
+like `operations` in the level-5 pack), the sweep falls back to the review
+fixer (`review.fixer_agent`, else `scanner`). It records which agent it kicked
+for the PR, and the gate lets that one agent reply on that one PR as well, so
+the fallback's replies are posted rather than all handed to a person
+([#22880](https://github.com/hivecommons/hive/issues/22880)). The record is
+replaced by the next kick and lapses after `RoutedReplyWindow`; it never
+allows a delete.
 Any other PR, any other agent, anyone else's comment, an older comment, and
 any lookup that fails are refused with the `review_thread` reason, and the
 agent is told to stop rather than probe another route. The exception is a

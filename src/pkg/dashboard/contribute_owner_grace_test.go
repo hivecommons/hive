@@ -46,6 +46,10 @@ func TestOwnerGraceWithholdsFreshOwnerIssueFromContributors(t *testing.T) {
 		t.Fatalf("the hook must receive the issue's created_at; saw %v", seenCreated)
 	}
 
+	// Revoke the grant's lease and claim: the Ready queue reads them as holds
+	// (issueHolds, hivecommons/hive#23609), and this step is about the grace.
+	releaseTestGrant(hub, conn, task)
+
 	// The hold lapses (grace elapsed or a person added help wanted): offered.
 	holdReasons = map[int]string{}
 	queue = hub.ReadyQueue(readyQueueDefaultLimit)

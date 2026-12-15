@@ -197,7 +197,7 @@ func TestKindSets(t *testing.T) {
 			}
 		case k.IsIssueFileKind(), k == KindSupersessionClose, k == KindIssueClose,
 			k == KindHoldGateNotice, k == KindReviewConversationNotice, k == KindParentIssueEdit, k == KindCIRerun,
-			k == KindBaseRefresh, k == KindBotRebaseRequest, k == KindHumanMergePathRelease:
+			k == KindBaseRefresh, k == KindBotRebaseRequest, k == KindHumanMergePathRelease, k == KindStackRetarget:
 			if k.ContentDeduped() {
 				t.Errorf("%s handles its own idempotence; it must not be content-deduped", k)
 			}

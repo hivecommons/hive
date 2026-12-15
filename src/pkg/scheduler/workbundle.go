@@ -564,6 +564,20 @@ func bundleFixesKeywords(w WorkBundle) string {
 	return strings.Join(refs, ", ")
 }
 
+// bundleCreditMarker renders the growing credit marker the bundle's one PR
+// carries (hivecommons/hive#23634): every credit the root and its children
+// already hold (spektacular, decomposer:<agent>) in order, then
+// consolidator:bundle appended. Nothing earlier is dropped.
+func bundleCreditMarker(w WorkBundle) string {
+	var list []string
+	list = append(list, github.ParseCreditMarker(w.Root.Body)...)
+	for _, child := range w.Children {
+		list = append(list, github.ParseCreditMarker(child.Body)...)
+	}
+	list = append(list, github.CreditConsolidator+":bundle")
+	return github.CreditMarker(list)
+}
+
 // bundleSequenceNote names the implementation order inside a bundle and why:
 // dependencies first, because a child whose output another child consumes
 // must land before its consumer.
@@ -596,12 +610,19 @@ func (s *Scheduler) renderWorkBundle(w WorkBundle) (string, bool) {
 	fmt.Fprintf(&b, "  %dm %s %s [%s] %s\n",
 		root.AgeMinutes, issueDisplayRef(root), issuePriorityMarker(root),
 		strings.Join(labels, ","), title)
+	if decisionLine, decisionFailClosed := s.unparkDecisionKickLine(root); decisionLine != "" || decisionFailClosed {
+		failClosed = failClosed || decisionFailClosed
+		b.WriteString(decisionLine)
+	}
 	fmt.Fprintf(&b, "    ↳ WORK PACKAGE (%d children bundled at dispatch): implement the bundled children together - claim the ROOT %s (one claim covers the family), NOT the children\n",
 		len(w.Children), issueDisplayRef(root))
 	fmt.Fprintf(&b, "    ↳ why bundled: %s\n", w.Reason)
 	b.WriteString(bundleDeltaLines(w))
 	fmt.Fprintf(&b, "    ↳ ONE PR for the whole bundle; its body must carry a closing keyword for EVERY child: %s\n",
 		bundleFixesKeywords(w))
+	if marker := bundleCreditMarker(w); marker != "" {
+		fmt.Fprintf(&b, "    ↳ credit: put this marker in the PR body unchanged: %s\n", marker)
+	}
 	fmt.Fprintf(&b, "    ↳ sequence: %s\n", bundleSequenceNote(w))
 	return b.String(), failClosed
 }

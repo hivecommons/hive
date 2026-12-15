@@ -67,6 +67,9 @@ func buildAgentGitHubCaps(cfg *config.Config) map[string]any {
 			}
 		}
 		if cap > 0 {
+			// budget_cap is the shared lane bucket's cap, which calls is
+			// counted against: cap times the lane's replicas (#23205).
+			row["budget_cap"] = cfg.AgentGitHubAPIBudgetCap(name)
 			row["calls"] = calls[name]
 		} else {
 			row["calls"] = nil

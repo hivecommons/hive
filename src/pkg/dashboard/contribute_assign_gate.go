@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -138,35 +139,59 @@ func (h *ContributeWSHub) assignGateRefusal(ctx context.Context, repoFull string
 	return "", nil
 }
 
-// markAssignBlocked keeps key out of the candidate scan until ttl elapses.
-func (h *ContributeWSHub) markAssignBlocked(key string, now time.Time, ttl time.Duration) {
+// assignBlockedEntry is one remembered live-gate refusal: the reason the
+// gate computed (a hold, awaiting triage, a closed issue, a failed read) and
+// the instant the refusal lapses. The reason rides along so the ready queue
+// and the relay-facing message can name it instead of collapsing every
+// refusal into one opaque live_gate count (hivecommons/hive#23488).
+type assignBlockedEntry struct {
+	until  time.Time
+	reason string
+}
+
+// markAssignBlocked keeps key out of the candidate scan until ttl elapses,
+// remembering why the gate refused it.
+func (h *ContributeWSHub) markAssignBlocked(key string, now time.Time, ttl time.Duration, reason string) {
 	if h == nil || key == "" {
 		return
 	}
 	h.assignBlockedMu.Lock()
 	defer h.assignBlockedMu.Unlock()
 	if h.assignBlocked == nil {
-		h.assignBlocked = make(map[string]time.Time)
+		h.assignBlocked = make(map[string]assignBlockedEntry)
 	}
-	h.assignBlocked[key] = now.Add(ttl)
+	h.assignBlocked[key] = assignBlockedEntry{until: now.Add(ttl), reason: reason}
 }
 
-// assignBlockedActive reports whether a live refusal still excludes key.
-func (h *ContributeWSHub) assignBlockedActive(key string, now time.Time) bool {
+// assignBlockedRefusal returns the remembered live-gate refusal for key while
+// it is still in force, expiring it once its instant has passed.
+func (h *ContributeWSHub) assignBlockedRefusal(key string, now time.Time) (reason string, until time.Time, ok bool) {
 	if h == nil || key == "" {
-		return false
+		return "", time.Time{}, false
 	}
 	h.assignBlockedMu.Lock()
 	defer h.assignBlockedMu.Unlock()
-	until, ok := h.assignBlocked[key]
-	if !ok {
-		return false
+	entry, exists := h.assignBlocked[key]
+	if !exists {
+		return "", time.Time{}, false
 	}
-	if !now.Before(until) {
+	if !now.Before(entry.until) {
 		delete(h.assignBlocked, key)
-		return false
+		return "", time.Time{}, false
 	}
-	return true
+	return entry.reason, entry.until, true
+}
+
+// liveGateRefusalMessage is the task_unavailable message of a selection whose
+// candidates all died at the live assign gate: it names the first refusal the
+// gate computed, the way the CI-pressure and push-hold messages name theirs,
+// so a relay log line distinguishes "awaiting triage" from "forge read
+// failing" without hub-log access (hivecommons/hive#23488).
+func liveGateRefusalMessage(first string, count int) string {
+	if first == "" || count <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("Live check refused %d candidate(s) this round (first refusal: %s). The ready-work queue is built from a snapshot and may still list them; the live check runs again before any assignment.", count, first)
 }
 
 // PreemptIssueHeld revokes every in-flight contributor task on repo#number
@@ -221,7 +246,7 @@ func (h *ContributeWSHub) preemptIssueBlocked(repo string, number int, reason, d
 	// enumeration; keep it out of the reassignment that follows without
 	// another read.
 	for _, tgt := range targets {
-		h.markAssignBlocked(worksource.Ref{Repo: tgt.task.Repo, Number: tgt.task.Number}.Key(), now, assignGateBlockedTTL)
+		h.markAssignBlocked(worksource.Ref{Repo: tgt.task.Repo, Number: tgt.task.Number}.Key(), now, assignGateBlockedTTL, reason)
 	}
 	released, _ := h.yankAndReassign(targets, reason, detail, revokeActivityIssueBlocked)
 	h.logger.Info("[contribute-ws] in-flight task revoked: issue no longer assignable",

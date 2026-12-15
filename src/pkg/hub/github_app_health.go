@@ -38,6 +38,13 @@ type GitHubAppHealth struct {
 }
 
 func githubAppHealthFor(e RegistryEntry, now time.Time) GitHubAppHealth {
+	if isAvailablePlaceholderWithoutRepos(e) {
+		return GitHubAppHealth{
+			Bucket: ghAppBucketUnknown,
+			Host:   githubAppHealthHost(e),
+			Detail: placeholderAuthNote,
+		}
+	}
 	out := GitHubAppHealth{
 		Bucket:          ghAppBucketUnknown,
 		Status:          strings.TrimSpace(e.GitHubAppTokenStatus),

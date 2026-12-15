@@ -1858,6 +1858,7 @@
       ];
       if (cardKPI) overviewCardApplyTiles(cards, cardKPI, issueEq, prEq);
       const coverageCard = overviewCoverageCard();
+      const countsMissing = (repos || []).some(r => r && (r.countsIncomplete || r.issuesSyncing));
       const snapshotComplete = !(repos || []).some(r => r && (r.countsIncomplete || r.countsStale)) && !(_overviewKPILocalScope === 'all' && window._lastStatus?.overviewKPIIncomplete);
       if (snapshotComplete) overviewKPIRecordLocal(overviewKPICurrentSample(coverageCard ? cards.concat([coverageCard]) : cards));
       const ops = ['+', '=', '+', '+', '+', '+', '+'];
@@ -1866,20 +1867,20 @@
       // forgestate reconcile (#13376) are current as of staleSince, not
       // zero; say so beside the KPIs.
       const staleSince = overviewStaleSince(repos);
+      const staleText = staleSince ? overviewStaleBadgeText(staleSince, overviewRestartRefresh()) : null;
       // Open items a source reported in its totals but could not list are
       // not in the counts (the tile, pill and activity monitor count the
       // listed items — open_items.go); they are named beside them instead.
       const unlisted = overviewUnlistedCounts(repos);
-      // The sidebar Overview pill is the same two totals the tiles print,
-      // from the same snapshot, on every tile render — never a separately
-      // counted or separately cached number.
+      // Use the same counts and freshness note as the tiles when a snapshot
+      // covers the selected repos, even if it is last-good rather than fresh.
       if (window._lastStatus) {
-        const pill = overviewSidebarPill(openIssues, openPRs, equationLabel, staleSince, unlisted);
+        const countsAvailable = !countsMissing && (snapshotComplete || !!staleText);
+        const pill = overviewSidebarPill(openIssues, openPRs, equationLabel, unlisted, countsAvailable, staleText);
         setSidebarPairBadge(document.getElementById('overview-sidebar-badge'), pill.issues, pill.prs, pill.title, pill.prefix);
       }
       if (!state.showKPIs) return '';
       if (snapshotComplete) overviewKPIRecordLocal(overviewKPICurrentSample(coverageCard ? cards.concat([coverageCard]) : cards));
-      const staleText = staleSince ? overviewStaleBadgeText(staleSince, overviewRestartRefresh()) : null;
       const staleBadge = staleText ? `<span class="overview-kpi-stale" role="status" title="${esc(staleText.title)}">${esc(staleText.icon)} ${esc(staleText.text)}</span>` : '';
       const unlistedBadge = unlisted.issues + unlisted.prs > 0 ? `<span class="overview-kpi-stale" role="status" title="${esc(overviewUnlistedNote(unlisted))}">+${unlisted.issues + unlisted.prs} not yet listed</span>` : '';
       // A repo listing open PRs but no issues while its issue side is
@@ -1898,10 +1899,6 @@
       }).join('')}${coverageCard ? `<span class="overview-kpi-coverage-spacer" aria-hidden="true"></span>${renderOverviewCoverageKPI(coverageCard, useServerHistory)}` : ''}</div></div>`;
     }
 
-    /* Pure: the sidebar Overview pill mirrors the "Total open issues" /
-       "Total open PRs" tiles exactly; the title carries the tile equation
-       and the last-good "stale" note. overview_sidebar_pill_test.go runs
-       it under node. */
     // Pure: the sidebar Overview pill. The text is the open-item totals the
     // tiles print, named "board pressure" (BP) — the open issues and PRs
     // the configured repos put on this hive's board — so it reads
@@ -1910,11 +1907,12 @@
     // issue plus each PR not drawn under a listed issue — so 33/13 beside
     // Overview and 37 beside the activity monitor are one population, not
     // two disagreeing counts (overviewSidebarPillLead).
-    function overviewSidebarPill(openIssues, openPRs, equationLabel, staleSince, unlisted) {
+    function overviewSidebarPill(openIssues, openPRs, equationLabel, unlisted, countsAvailable, staleText) {
+      if (!countsAvailable) return { issues: null, prs: null, title: 'Board pressure unavailable: the repository scan has not returned a complete list.', prefix: 'BP = ' };
       const issues = Number(openIssues) || 0;
       const prs = Number(openPRs) || 0;
       let title = overviewSidebarPillLead(issues, prs) + ' · ' + (equationLabel || `${issues} total open issues + ${prs} total open PRs`);
-      if (staleSince) title += ` (${overviewStaleBadgeText(staleSince, overviewRestartRefresh()).text})`;
+      if (staleText) title += ` (${staleText.text})`;
       const syncing = overviewSyncingNote(unlisted);
       if (syncing) title += ` · ${syncing}`;
       const note = overviewUnlistedNote(unlisted);

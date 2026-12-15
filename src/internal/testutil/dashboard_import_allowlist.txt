@@ -46,6 +46,11 @@ github.com/hivecommons/hive/crux/taskmcp
 github.com/hivecommons/hive/crux/toolapprove
 github.com/hivecommons/hive/crux/watchdog
 github.com/hivecommons/hive/pkg/acmmadvisor
+# actortrail: the actor-trail pipeline (decomposer, consolidator, worker stages) the
+# tracker row and the pipeline stage view render from the claim ledger; a leaf that
+# turns the ledger trail plus role-credit markers into the ordered stage list
+# (hivecommons/hive#23935).
+github.com/hivecommons/hive/pkg/actortrail
 github.com/hivecommons/hive/pkg/adminmcp
 github.com/hivecommons/hive/pkg/advisor
 github.com/hivecommons/hive/pkg/advisory
@@ -146,6 +151,11 @@ github.com/hivecommons/hive/pkg/search
 # and auto-update routes (RFC #22969 S-38); a leaf importing only the skin
 # document package and pkg/spoke, wired through Dependencies.SkinLibrary.
 github.com/hivecommons/hive/pkg/skinlib
+# spekmarker: Publish spec keeps the first well-formed spek:publish marker by
+# re-rendering it with the same Parse/Format the claim and stage paths read, so
+# the published RFC stays recognisable as spek output; a leaf with no hive
+# imports (hivecommons/hive#23558).
+github.com/hivecommons/hive/pkg/spekmarker
 # spoke: the skin-signature contract (pkg/spoke) verified-install checks
 # bundle signatures against, shared with the hub so both sides cannot drift
 # (RFC #22969 S-33).

@@ -781,7 +781,12 @@ func TestDashboardOverlayBytes_ScrubsAuthToken(t *testing.T) {
 	}
 }
 
-func TestDashboardOverlayBytes_NoScrubWhenTokenDiffers(t *testing.T) {
+// When the deployment Secret supplies the token (DASHBOARD_AUTH_TOKEN or the
+// mounted token file) it is the single source of truth, so the overlay must
+// drop a token that DIFFERS from it too — keeping it would re-persist a stale
+// static value that load() ignores anyway, and invites the hub<->spoke proof
+// drift this contract exists to prevent.
+func TestDashboardOverlayBytes_DropsTokenThatDiffersFromSecret(t *testing.T) {
 	t.Setenv("DASHBOARD_AUTH_TOKEN", "env-token")
 	c := &Config{
 		Project: ProjectConfig{Org: "acme"},
@@ -794,8 +799,8 @@ func TestDashboardOverlayBytes_NoScrubWhenTokenDiffers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dashboardOverlayBytes: %v", err)
 	}
-	if !containsString(string(data), "different-token-not-from-env") {
-		t.Error("overlay should keep a token that does not match the env var value")
+	if containsString(string(data), "different-token-not-from-env") {
+		t.Error("overlay persisted a static token while the Secret is authoritative")
 	}
 }
 

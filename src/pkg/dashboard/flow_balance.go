@@ -54,6 +54,17 @@ func (st *flowBalanceState) currentSuggestion() *autobalance.Suggestion {
 	return st.current
 }
 
+// settle drops an outstanding suggestion the state no longer warrants and
+// remembers the quiet state's fingerprint, so a return to the old state is a
+// change the balancer may speak about again. The interval clock is kept: it
+// spaces suggestions, and clearing one is not a suggestion.
+func (st *flowBalanceState) settle(fp string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.current = nil
+	st.lastFP = fp
+}
+
 // clearCurrent drops the outstanding suggestion after it was applied.
 func (st *flowBalanceState) clearCurrent(at time.Time, fp string) {
 	st.mu.Lock()
@@ -107,12 +118,23 @@ func (s *Server) reconcileFlowBalance(status *StatusPayload) {
 
 	in := s.flowBalanceInput(status)
 	in.LastSuggestedAt, in.LastFingerprint = s.flowBalance.gates()
-	s.flowBalance.remember(autobalance.Evaluate(in))
+	res := autobalance.EvaluateResult(in)
+	switch res.Outcome {
+	case autobalance.OutcomeSuggested:
+		s.flowBalance.remember(res.Suggestion)
+	case autobalance.OutcomeNothing:
+		// The noise controls passed and the state warrants nothing, so an
+		// outstanding suggestion is stale: without this the alert kept
+		// stating old counts until a new suggestion replaced it
+		// (hivecommons/hive#23478). The fingerprint and interval silences
+		// still keep the current suggestion.
+		s.flowBalance.settle(res.Fingerprint)
+	}
 
 	if cur := s.flowBalance.currentSuggestion(); cur != nil {
 		s.AddSystemAlert(flowBalanceAlertID, "warning", flowBalanceMessage(cur))
-		// A suggestion with no cadence changes (for example "drain is the
-		// bottleneck") is advisory prose only: no Apply button and no id. Clear
+		// A suggestion with no cadence changes (for example "drain lanes are
+		// the bottleneck") is advisory prose only: no Apply button and no id. Clear
 		// any id left by an earlier change suggestion.
 		if len(cur.Changes) > 0 {
 			s.SetSystemAlertFlowBalanceID(flowBalanceAlertID, cur.ID)
@@ -149,13 +171,27 @@ func (s *Server) flowBalanceInput(status *StatusPayload) autobalance.Input {
 	if openItems == 0 {
 		openItems = status.OpenItems.Total
 	}
-	needsHuman := 0
-	if status.YourTurn != nil {
-		needsHuman = status.YourTurn.Issues + status.YourTurn.PRs
+	// The assembled status payload does not carry YourTurn: it is set only on
+	// the per-response copy in statusWithOverviewBands. Compute it the same
+	// way here, on a copy of the rows because computeCriticalPath writes
+	// CriticalPath and YourTurn onto the rows it is given. Without this the
+	// decision bottleneck could never fire (hivecommons/hive#23478).
+	yt := status.YourTurn
+	if yt == nil && len(status.Repos) > 0 {
+		yt = computeCriticalPath(append([]FrontendRepo(nil), status.Repos...))
 	}
-	actionablePRs := status.Governor.PRs
+	needsHuman := 0
+	if yt != nil {
+		needsHuman = yt.Issues + yt.PRs
+	}
+	// Drain work is counted in the same bucket family as BlockedPRs. The
+	// governor's PR count is every open, non-held PR, including the ones
+	// waiting on a person, so it overstated drain work and named the drain
+	// lanes as the bottleneck while PRs waited on a decision. It is only a
+	// fallback for a snapshot without bucket counts.
+	actionablePRs := status.OpenItems.Buckets.Actionable.PRs
 	if actionablePRs == 0 {
-		actionablePRs = status.OpenItems.Buckets.Actionable.PRs
+		actionablePRs = status.Governor.PRs
 	}
 
 	cadences := governorCadenceMap(gov)

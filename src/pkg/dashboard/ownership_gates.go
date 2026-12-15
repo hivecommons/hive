@@ -94,25 +94,17 @@ func decidePROwnershipGated(pr github.PullRequest, verdict *github.MergeVerdict,
 	if held || !ownershipGateMayDecide(out) {
 		return out
 	}
-	// A PR parked at 085 only because GitHub refused its merge for a
-	// missing approval waits on the same review as one the hive has not
-	// tried to merge, so it takes the review rule's decision ahead of the
-	// parking label (ownership_review_refusal.go).
-	if refused, ok := prRefusedReviewOwnership(pr, cfg, env); ok {
-		return refused
-	}
-	// Another bot's PR the stage pass parked at 085 for this head because
-	// only non-required checks failed: the park's own decision, naming the
-	// check, ahead of the generic parking label
-	// (ownership_bot_optional_red.go). Another 085 reason never reads as it.
-	if red, ok := botPROptionalRedOwnership(pr, env); ok {
-		return red
-	}
-	if gated, ok := prGateLabelOwnership(pr, cfg, env); ok {
-		return gated
+	if parked, ok := prParkGateOwnership(pr, cfg, env); ok {
+		return parked
 	}
 	if reason, blocks := pr.HumanReviewBlocksMerge(); blocks && !pr.Draft {
-		return reviewDecisionOwnership(reason)
+		// A person's change request against the current head hands the next
+		// move to the author, who must push before any review can approve
+		// (hivecommons/hive#23981). The review rule is for a verdict still
+		// outstanding (an approval needed, or a review of a newer head).
+		if !prChangeRequestOnCurrentHead(pr) {
+			return reviewDecisionOwnership(reason)
+		}
 	}
 	if verdict != nil && verdict.HandMerge && !pr.Draft {
 		// The classifier's Reason already explains the repo switch, or the
@@ -142,6 +134,20 @@ func decidePROwnershipGated(pr github.PullRequest, verdict *github.MergeVerdict,
 		return stalled
 	}
 	return out
+}
+
+func prParkGateOwnership(pr github.PullRequest, cfg config.DashboardIssueBandsConfig, env ownershipEnv) (Ownership, bool) {
+	// A PR parked at 085 only because GitHub refused its merge for a
+	// missing approval waits on the same review as one the hive has not
+	// tried to merge, so it takes the review rule's decision ahead of the
+	// parking label (ownership_review_refusal.go).
+	if refused, ok := prRefusedReviewOwnership(pr, cfg, env); ok {
+		return refused, true
+	}
+	if parked, ok := restageableParkOwnership(pr, env); ok {
+		return parked, true
+	}
+	return prGateLabelOwnership(pr, cfg, env)
 }
 
 // prGateLabelOwnership decides a PR carrying a label that puts it in the

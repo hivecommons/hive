@@ -54,6 +54,12 @@ const (
 // for this head (hivecommons/hive#14589) — GitHub answers 403 "Resource not
 // accessible by integration", the PR is marked via markUnauthorized, and the
 // mark holds until the head's required checks exist or the head changes.
+// A read-only pass (the integration-eligibility probe or an observe-only
+// engine) never approves: its transport refuses the POST by design, so
+// attempting it claimed the head on that pass's ledger and logged the
+// refusal at WARN on every re-evaluation (hivecommons/hive#23791, the same
+// shape as the workflow-fence audit comment in #17668).
+//
 // The pass and any refusal live in the process-wide hgithub.HeldRunApprovals
 // ledger, not on the engine: the sweep builds a new engine every tick, and
 // an engine-local map let a refused head be re-POSTed on every sweep. A
@@ -65,6 +71,13 @@ func (c *Engine) approveHeldRunsForRegistryTrusted(ctx context.Context, displayR
 		return nil, reason
 	}
 	if !policy.ApproveHeldRunsForRegistryTrusted || !claim.admittedByRegistry() {
+		return nil, reason
+	}
+	if c.observeOnly || hgithub.IntegrationReadOnly(ctx) {
+		// Read-only passes make no writes by design (see above); the real
+		// lane approves on its own sweep. Returning before the ledger claim
+		// also keeps a probe from marking the head tried.
+		c.debug("contributor-lane: read-only pass skipped held-run approval", "repo", displayRepo, "pr", number, "head", headSHA, "reason", reason)
 		return nil, reason
 	}
 	if !contributorHeldRunsReason(reason) {

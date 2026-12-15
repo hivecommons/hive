@@ -327,7 +327,7 @@ PR_COMMITS_MAX_PAGES=3
 # every condition holds; otherwise prints `no <reason>` and exits 1.
 # shellcheck disable=SC2016 # Python source, not shell
 pr_evidence_py='
-import json, re, sys
+import json, re, subprocess, sys
 
 NOREPLY = "@users.noreply.github.com"
 SIGNOFF = re.compile(r"^signed-off-by:\s*", re.I)
@@ -415,7 +415,52 @@ if not commits:
     no("pr-has-no-commits")
 if not all(isinstance(c, dict) for c in commits):
     no("pr-commit-not-by-pr-author")
+
+def parent_shas(c):
+    return [str((p or {}).get("sha") or "").lower()
+            for p in (c.get("parents") or []) if isinstance(p, dict)]
+
+PR_SHAS = {str(c.get("sha") or "").lower() for c in commits}
+
+def in_base_history(parent):
+    # The merged-in parent must already be history of the branch the squash
+    # landed on: an ancestor of the first parent of the squash commit. Any git
+    # failure (unknown object, shallow clone) is "not proven".
+    if not re.fullmatch(r"[0-9a-f]{40}", parent):
+        return False
+    try:
+        return subprocess.run(
+            ["git", "merge-base", "--is-ancestor", parent, sha + "^1"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        ).returncode == 0
+    except Exception:
+        return False
+
+def base_sync_merge(c):
+    # A signed base sync (#23300): a maintainer merged the base branch into
+    # the PR branch, e.g. "Merge v6 into fix/...". It is exempt from the
+    # "every commit is by the PR author" rule only when ALL of these hold:
+    # its first parent is a commit on this PR and every other parent is
+    # outside the PR and already in the history of the squash target (so it merges
+    # base content into the PR, not another branch); GitHub attributes it to
+    # an account; and its own author signed it off under the author email,
+    # with that same Signed-off-by carried on the squash. Whatever conflict
+    # resolution it holds is then covered by the sign-off of that author.
+    parents = parent_shas(c)
+    if len(parents) < 2 or parents[0] not in PR_SHAS:
+        return False
+    author = c.get("author") or {}
+    if not author.get("login") or not isinstance(author.get("id"), int):
+        return False
+    body = c.get("commit") or {}
+    a_email = str((body.get("author") or {}).get("email") or "").lower()
+    if not a_email or a_email not in wanted or a_email not in signoffs(body.get("message")):
+        return False
+    return all(p not in PR_SHAS and in_base_history(p) for p in parents[1:])
+
 commits = [c for c in commits if not update_branch_merge(c)]
+syncs = [c for c in commits if not same_user(c.get("author")) and base_sync_merge(c)]
+commits = [c for c in commits if c not in syncs]
 if not commits:
     no("pr-has-no-commits")
 for c in commits:
@@ -427,11 +472,14 @@ for want in wanted:
     if want == author_email:
         continue
     backing = None
-    for c in commits:
+    for c in commits + syncs:
         body = c.get("commit") or {}
         a_email = str((body.get("author") or {}).get("email") or "").lower()
         c_email = str((body.get("committer") or {}).get("email") or "").lower()
         owns = (a_email == want) or (c_email == want and same_user(c.get("committer")))
+        if c in syncs:
+            # A base sync backs only the sign-off of its own author.
+            owns = a_email == want
         if owns and want in signoffs(body.get("message")):
             backing = c
             break
@@ -457,11 +505,16 @@ print("ok pr#%s:%s" % (pr.get("number"), ",".join(evidence)))
 #   - the squash author is that PR author's noreply address, with BOTH the
 #     numeric id and the login matching the PR author;
 #   - EVERY commit on the PR is attributed by GitHub to that same account
-#     (login and id), so a multi-author PR never qualifies. The one exception
-#     is a GitHub "Update branch" merge: a verified web-flow merge commit with
-#     two or more parents authored by the hive App, login and id (#19775),
+#     (login and id), so a multi-author PR never qualifies. There are two
+#     exceptions. One is a GitHub "Update branch" merge: a verified web-flow
+#     merge commit with two or more parents authored by the hive App, login
+#     and id (#19775),
 #     which carries only base-branch content and is ignored, never counted as
-#     evidence;
+#     evidence. The other is a signed base sync (#23300): a merge whose first
+#     parent is a PR commit and whose other parents are not PR commits but
+#     are ancestors of the squash's first parent, authored by an attributed
+#     account that signed it off under its author email, with that
+#     Signed-off-by also on the squash. It backs only that sign-off;
 #   - EVERY Signed-off-by on the squash other than the noreply author itself
 #     is the author or committer email of one of those commits, and that very
 #     commit carried that Signed-off-by.

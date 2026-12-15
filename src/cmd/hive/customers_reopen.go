@@ -38,8 +38,10 @@ type customersOpenFunc func() (*customersDashboard, func(), error)
 
 // reopenCustomersWhenUnlocked retries open while it fails with
 // store.ErrLocked, with doubling backoff, until wait has passed or ctx ends.
-// Every other error returns at once. Each retry is logged. It returns nil
-// when the store did not open.
+// Every other error returns at once. The first retry is logged at Warn and
+// repeats at Debug: a Warn per attempt repeats past the fleet self-report
+// threshold while a handover lock is still held (#23450, as #22858 for the
+// boot open). It returns nil when the store did not open.
 func reopenCustomersWhenUnlocked(ctx context.Context, logger *slog.Logger, open customersOpenFunc, wait time.Duration) (*customersDashboard, func()) {
 	deadline := time.Now().Add(wait)
 	backoff := customersReopenBackoff
@@ -54,8 +56,13 @@ func reopenCustomersWhenUnlocked(ctx context.Context, logger *slog.Logger, open 
 		}
 		pause := min(backoff, remaining)
 		if logger != nil {
-			logger.Warn("[customers] colony.db locked by another process; retrying",
-				"attempt", attempt, "retry_in", pause, "gives_up_in", remaining.Round(time.Second))
+			if attempt == 1 {
+				logger.Warn("[customers] colony.db locked by another process; retrying",
+					"attempt", attempt, "retry_in", pause, "gives_up_in", remaining.Round(time.Second))
+			} else {
+				logger.Debug("[customers] colony.db locked by another process; retrying",
+					"attempt", attempt, "retry_in", pause, "gives_up_in", remaining.Round(time.Second))
+			}
 		}
 		timer := time.NewTimer(pause)
 		select {

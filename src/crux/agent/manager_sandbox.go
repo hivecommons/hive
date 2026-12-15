@@ -336,6 +336,7 @@ func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message, source st
 		// once, a failure is left for the sweep's debugging window.
 		TeardownOnSuccess: true,
 		VenvCacheDir:      cacheDir,
+		VenvExtraKeyFiles: agent.Config.SandboxVenvExtraKeyFiles(m.sandboxConfig),
 	}
 	if m.project.AppAuthoredPRs {
 		spec.appBotUserID = m.project.AppBotUserID
@@ -458,8 +459,12 @@ func (m *Manager) runSandboxKick(ctx context.Context, agent *AgentProcess, gen i
 		PRClient:       prClient,
 		PRReader:       prReader,
 		PRTargetReader: targetReader,
-		Mutation:       mutationBoundary,
-		Logger:         m.logger,
+		// The PR-file field scanner (GHSA-p6f6-3vf2-p93w): whatever the
+		// host wired off the ioscan config, nil (not configured) is a
+		// passthrough.
+		ReviewInputScan: m.project.ReviewInputScan,
+		Mutation:        mutationBoundary,
+		Logger:          m.logger,
 		onStarted: func() {
 			accepted.Store(true)
 			m.mu.Lock()

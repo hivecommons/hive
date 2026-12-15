@@ -16,7 +16,8 @@ repository touches it.
 | Cluster | `hive-ci`, region `us-ord` (Chicago), Kubernetes 1.36, standard tier, **HA control plane** |
 | Pool `arc-system` | 3 × `g8-dedicated-8-4` (4 vCPU / 8 GB), label+taint `hive-role=system` |
 | Pool `runners` | 4 × `g8-dedicated-64-32` (initial) (32 vCPU / 64 GB / 655 GB NVMe), label `hive-ci-runner=true` (set on the **pool**, not per node), autoscaler 4–12 |
-| ARC | `gha-runner-scale-set-controller` 0.14.2 in `arc-systems`; scale set `hive-runners-lke` in `arc-hive` |
+| Pool `runners-b` | optional second runner pool (`runner_b_pool_enabled`), same `g8-dedicated-64-32` plan, label `hive-ci-runner-b=true`, autoscaler 4–12 (defaults) |
+| ARC | `gha-runner-scale-set-controller` 0.14.2 in `arc-systems`; scale sets `hive-runners-lke` and `hive-runners-lke-b` in `arc-hive` |
 | Runner budget | `minRunners: 4`, `maxRunners: 140` (peak assumes 12 worker nodes; each runner requests 1.75 CPU and 3.5 GiB across runner and DinD containers) |
 | Cost | ≈ $3.5k/mo at 4 runner nodes, ≈ $9.6k/mo if pegged at 12 |
 
@@ -215,6 +216,65 @@ unset GITHUB_TOKEN && gh api repos/hivecommons/hive/actions/runners --paginate \
 
 Four idle `hive-runners-lke-*` runners, spread one per runner node, is the
 expected steady state.
+
+## Two pools
+
+Two scale sets share this cluster, one per node pool:
+
+| Scale set | Node pool label | Floor / ceiling | Repository variable | Lanes |
+| --- | --- | --- | --- | --- |
+| `hive-runners-lke` | `hive-ci-runner=true` | 4 / 140 | `HIVE_RUNNER_LABELS` | default lane |
+| `hive-runners-lke-b` | `hive-ci-runner-b=true` | 2 / 60 | `HIVE_HEAVY_RUNNER_LABELS` | heavyweight lanes |
+
+**One variable per pool.** An ARC runner carries one label, its scale-set name.
+`runs-on` also accepts an array, but that array is an AND: a job listing two
+scale-set names matches no runner, because no runner carries both labels. So
+never put both pools into one variable. Keep `HIVE_RUNNER_LABELS` at
+`["hive-runners-lke"]` for the default lane and give the second pool its own
+variable, `HIVE_HEAVY_RUNNER_LABELS` at `["hive-runners-lke-b"]`.
+
+**Split rule.** The heavy lanes go to `hive-runners-lke-b`: the `docker` image
+builds (including the qemu/arm64 matrix), the integration-candidate and
+integration-technical suites, and the `-race` and golangci-lint shards. Fast
+gate lanes (`required-context-scope`, `build-go`, contract/runtime tests,
+security analysis) stay on `hive-runners-lke`. A lane lands on a pool by naming
+that pool's label (its `runnerScaleSetName`) in `runs-on`, or by reading that
+pool's own variable:
+`fromJSON(vars.HIVE_HEAVY_RUNNER_LABELS || '["ubuntu-latest"]')`. Moving the
+heavy lanes onto the second scale set is a follow-up workflow change that
+switches those jobs from `HIVE_RUNNER_LABELS` to `HIVE_HEAVY_RUNNER_LABELS`;
+this change only adds the pool, the scale set and the variable names.
+
+**Same image, same caches.** `hive-runners-lke-b-values.yaml` uses the same
+toolchain image and the same per-node `hostPath` caches
+(`/var/lib/hive-ci/gomod`, `/var/lib/hive-ci/toolcache`) as the first pool, so
+a job behaves the same on either. The caches are per node, not shared, so the
+second pool never contends with the first.
+
+**Why two pools.** A second node pool is an independent failure domain: a bad
+node, a full disk, or a stuck autoscaler in one pool leaves the other serving.
+It also raises concurrency past the first pool's density ceiling instead of
+being capped by it, without stretching that pool's disk budget.
+
+**Apply order.** Create and label the `runners-b` pool (`terraform apply` sets
+`hive-ci-runner-b=true` on the pool), install the scale set with the command in
+the `hive-runners-lke-b-values.yaml` header, confirm its runners are `Idle`,
+then do the last step below.
+
+**Operator step, last.** Only after the `hive-runners-lke-b` scale set is
+online and its runners report `Idle` (section 5), create the heavy-lane
+variable:
+
+```sh
+unset GITHUB_TOKEN && gh variable set HIVE_HEAVY_RUNNER_LABELS --repo hivecommons/hive --body '["hive-runners-lke-b"]'
+unset GITHUB_TOKEN && gh variable get HIVE_RUNNER_LABELS --repo hivecommons/hive
+```
+
+`HIVE_RUNNER_LABELS` must stay `["hive-runners-lke"]`; the two pools are never
+combined into one array. Until a workflow reads `HIVE_HEAVY_RUNNER_LABELS` the
+second pool serves no jobs, which is the safe state. To roll back, delete the
+variable (`gh variable delete HIVE_HEAVY_RUNNER_LABELS`) and
+`helm --kube-context hive-ci uninstall hive-runners-lke-b -n arc-hive`.
 
 ## 6. Cut-over
 

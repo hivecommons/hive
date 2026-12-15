@@ -154,6 +154,7 @@ const terminalClipboardScript = `<script id="` + terminalClipboardMarker + `">
     }
     if (term.hiveOsc52Registered) return;
     term.hiveOsc52Registered = true;
+    enableMacForcedSelection(term);
     term.parser.registerOscHandler(52, function (data) {
       if (!operatorGestureRecent()) return true;
       var text = decodeOsc52(data);
@@ -163,6 +164,16 @@ const terminalClipboardScript = `<script id="` + terminalClipboardMarker + `">
       }
       return true;
     });
+  }
+  /* A drag the CLI owns can be bypassed for xterm.js's own selection with
+     Shift held — except on macOS, where xterm.js uses Option instead and only
+     when macOptionClickForcesSelection is on, which ttyd leaves off. Without
+     it a Mac had no way to select in a pane whose CLI owns the mouse (#23444). */
+  function enableMacForcedSelection(term) {
+    try {
+      if (term.options) term.options.macOptionClickForcesSelection = true;
+      else if (typeof term.setOption === 'function') term.setOption('macOptionClickForcesSelection', true);
+    } catch (e) { /* an xterm without the option keeps Shift-only selection */ }
   }
   registerOsc52(0);
   function textToCopy() {

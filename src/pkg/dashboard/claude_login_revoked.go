@@ -18,17 +18,25 @@ const ClaudeLoginRevokedAlertID = "claude-login-revoked"
 // will fix it, so it is the same severity as a blown provider budget.
 const claudeLoginRevokedAlertSeverity = "error"
 
-// ClaudeLoginRevokedAgents lists, sorted, the agents whose provider rejected
-// the stored Claude credential on a live check.
+// ClaudeLoginRevokedAgents lists, sorted, agents whose Claude credential was
+// rejected or whose Claude login prompt caused a login-detector pause.
 func ClaudeLoginRevokedAgents(statuses map[string]*crux.Process) []string {
 	var names []string
 	for name, proc := range statuses {
-		if proc != nil && proc.BackendAuth.Status == crux.BackendAuthRevoked {
+		if proc != nil && (proc.BackendAuth.Status == crux.BackendAuthRevoked || claudeLoginDetectorPaused(proc)) {
 			names = append(names, name)
 		}
 	}
 	sort.Strings(names)
 	return names
+}
+
+func claudeLoginDetectorPaused(proc *crux.Process) bool {
+	backend := proc.Config.Backend
+	if proc.BackendOverride != "" {
+		backend = proc.BackendOverride
+	}
+	return proc.Paused && proc.PausedTrigger == loginDetectorPauseTrigger && backend == "claude"
 }
 
 // ClaudeLoginRevokedAlertMessage is the banner text. It names the agents and
@@ -59,5 +67,14 @@ func (s *Server) ReconcileClaudeLoginRevokedAlert(statuses map[string]*crux.Proc
 		s.ClearSystemAlert(ClaudeLoginRevokedAlertID)
 		return
 	}
-	s.AddSystemAlert(ClaudeLoginRevokedAlertID, claudeLoginRevokedAlertSeverity, ClaudeLoginRevokedAlertMessage(names))
+	message := ClaudeLoginRevokedAlertMessage(names)
+	for _, name := range names {
+		if claudeLoginDetectorPaused(statuses[name]) {
+			message = "Claude sign-in expired or login required: the login detector paused agents. " +
+				"Review and other paused work resume after an operator signs the hive back in to Claude from the dashboard. " +
+				"Login-paused Claude agents are resumed automatically after sign-in. Affected agents: " + strings.Join(names, ", ") + "."
+			break
+		}
+	}
+	s.AddSystemAlert(ClaudeLoginRevokedAlertID, claudeLoginRevokedAlertSeverity, message)
 }

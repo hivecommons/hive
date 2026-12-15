@@ -376,3 +376,24 @@ func TestNoStageReviewChangesWaitsOnAuthor(t *testing.T) {
 		}
 	}
 }
+
+// A trusted bot's PR whose review verdict the merge sweeps read as advisory
+// (auto_merge.trusted_bot_skip_review) is not parked on the owner for a
+// changes_requested verdict (hivecommons/hive#23644).
+func TestBotPRReviewChangesAdvisoryVerdictParksNothing(t *testing.T) {
+	bot := reviewChangesPR(10, "deps-bot[bot]", "stage/050-review-pending")
+	env := reviewChangesEnv(bot, otherBotWithheld(bot, reviewChangesHead))
+	cfg := config.DashboardIssueBandsConfig{}
+
+	checkOwnership11565(t, decidePROwnershipGated(bot, nil, false, cfg, env),
+		want11565{OwnershipVerbReview, OwnershipReasonBotPRReviewChanges})
+
+	env.trustedBotReviewAdvisory = func(repo, author string) bool { return author == "deps-bot[bot]" }
+	if got := decidePROwnershipGated(bot, nil, false, cfg, env); got.ReasonCode == OwnershipReasonBotPRReviewChanges {
+		t.Fatalf("advisory trusted-bot verdict = %+v, want no bot_pr_review_changes row", got)
+	}
+
+	env.trustedBotReviewAdvisory = func(string, string) bool { return false }
+	checkOwnership11565(t, decidePROwnershipGated(bot, nil, false, cfg, env),
+		want11565{OwnershipVerbReview, OwnershipReasonBotPRReviewChanges})
+}

@@ -138,6 +138,11 @@ var pacingShedLog struct {
 
 // logPacingShedOnce logs one shed per name per pacingShedLogInterval.
 func logPacingShedOnce(name string, now time.Time, attrs ...any) {
+	logShedOnce("github pacing: low-priority work shed while rate-limit caution window is engaged", name, now, attrs...)
+}
+
+// logShedOnce logs msg once per name per pacingShedLogInterval.
+func logShedOnce(msg, name string, now time.Time, attrs ...any) {
 	pacingShedLog.mu.Lock()
 	defer pacingShedLog.mu.Unlock()
 	if pacingShedLog.last == nil {
@@ -147,7 +152,7 @@ func logPacingShedOnce(name string, now time.Time, attrs ...any) {
 		return
 	}
 	pacingShedLog.last[name] = now
-	slog.Warn("github pacing: low-priority work shed while rate-limit caution window is engaged", append([]any{"caller", name}, attrs...)...)
+	slog.Warn(msg, append([]any{"caller", name}, attrs...)...)
 }
 
 // ShedLowPriorityTick reports whether a periodic housekeeping tick named

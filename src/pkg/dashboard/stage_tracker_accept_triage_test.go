@@ -55,6 +55,14 @@ assert.strictEqual(stageTrackerNextPassWord(null), '');
 // The needs-triage pill on another stage (a claimed issue the gate still holds) also offers it.
 assert.ok(ids(stageTrackerRowActions({ ...triage, stage: 20, modifiers: ['needs-triage'] }, ctx)).includes('accept-triage'));
 
+// 018-open-for-discussion is past triage in the stage engine's own rule: a
+// needs-triage label that lingers there (the sweep clears it only once a
+// claim settles triage) is not an ask, so a PR at review nested under the
+// row is not described as needing triage (hivecommons/hive#23836).
+const discussion = { ...triage, stage: 18, modifiers: ['needs-triage'] };
+assert.strictEqual(stageTrackerTriageNeeded(discussion), false, 'an 018 discussion is not waiting on triage');
+assert.ok(!ids(stageTrackerRowActions(discussion, ctx)).includes('accept-triage'), 'no Accept triage on an 018 discussion');
+
 // A label-less 000-new issue the reporter-trust gate holds for a maintainer
 // (hivecommons/hive#15215) offers it too; its hint reads the configured
 // label and the row's own next pass. A 000-new issue the hive moves next

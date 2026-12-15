@@ -293,6 +293,9 @@ func resetParentReopenCacheForTest(t *testing.T) {
 		parentReopenMu.Lock()
 		parentReopenCache = map[string]parentReopenVerdict{}
 		parentReopenMu.Unlock()
+		checklistTickMu.Lock()
+		checklistTickSeen = map[string]checklistTickState{}
+		checklistTickMu.Unlock()
 	}
 	clear()
 	t.Cleanup(clear)
@@ -477,5 +480,160 @@ func TestParentAutoCloseExempt(t *testing.T) {
 		if got := parentAutoCloseExempt(tc.policy, tc.labels) != ""; got != tc.exempt {
 			t.Errorf("policy=%s labels=%v exempt=%v want %v", tc.policy, tc.labels, got, tc.exempt)
 		}
+	}
+}
+
+// spekRFCBody is the body of a Spek-published RFC: the publish marker with
+// no `task=` is the umbrella marker, never-claim like `epic`.
+const spekRFCBody = "RFC body\n<!-- spek:publish name=n artifact_id=a target=github -->"
+
+// runSpekRFCSweep runs one stage sweep over a Spek-published RFC (#7) whose
+// native sub-issues are 3 and 4, under the default parent_autoclose policy.
+// states maps each child to "open" or the state_reason it was closed with.
+func runSpekRFCSweep(t *testing.T, states map[int]string, children IssueChildren, labels ...string) (closed bool, reason string, res IssueStageResult) {
+	t.Helper()
+	resetParentReopenCacheForTest(t)
+	fake := newIssueStageServer(t)
+	c := issueStageTestClient(t, fake.srv, true)
+	store := stagelabels.NewStore("", stageNow)
+	store.Observe(stagelabels.Key("acme/widgets", 7), stagelabels.Actionable, "actionable")
+	fake.mu.Lock()
+	fake.bodies[7] = spekRFCBody
+	for _, n := range []int{3, 4} {
+		ref := subIssueRef{Number: n, State: "open"}
+		if r := states[n]; r != "open" {
+			ref.State = "closed"
+			fake.closed[n] = r
+		}
+		fake.subIssues[7] = append(fake.subIssues[7], ref)
+	}
+	fake.mu.Unlock()
+	rfc := parentInput(&children, append([]string{stagelabels.Actionable.Label()}, labels...)...)
+	rfc.Title = "RFC: plan"
+	rfc.Body = spekRFCBody
+	result := &ActionableResult{}
+	result.Issues = IssueResultFromItems([]Issue{rfc})
+	res = syncSeeded(t, fake, c, result, store, stageNow())
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	reason, closed = fake.closed[7]
+	return closed, reason, res
+}
+
+// hivecommons/hive#23569: an RFC that is never-claim only through the Spek
+// umbrella marker (no `epic` label) stays open while a planned child is open
+// and closes as completed with its last child, under the default policy,
+// with or without an RFC/proposal label.
+func TestParentAutoClose_SpekRFCClosesWithPlannedChildren(t *testing.T) {
+	for _, labels := range [][]string{nil, {"proposal"}, {"rfc"}} {
+		closed, _, res := runSpekRFCSweep(t,
+			map[int]string{3: IssueStateReasonCompleted, 4: "open"},
+			IssueChildren{Total: 2, Completed: 1}, labels...)
+		if closed || res.ParentsClosed != 0 || res.ParentsAwaitingChildren != 1 {
+			t.Fatalf("labels=%v: spek RFC with an open child must stay open: closed=%v res=%+v", labels, closed, res)
+		}
+		closed, reason, res := runSpekRFCSweep(t,
+			map[int]string{3: IssueStateReasonCompleted, 4: IssueStateReasonCompleted},
+			IssueChildren{Total: 2, Completed: 2}, labels...)
+		if !closed || reason != IssueStateReasonCompleted || res.ParentsClosed != 1 {
+			t.Fatalf("labels=%v: spek RFC whose children all completed must close as completed: closed=%v reason=%q res=%+v", labels, closed, reason, res)
+		}
+	}
+}
+
+// A child closed as not planned follows the existing parent policy: it
+// counts as closed, so the RFC closes as completed with its last child
+// (the same rule TestSyncIssueStageLabels_ParentLedgerFallbackClose pins).
+func TestParentAutoClose_SpekRFCChildNotPlannedFollowsPolicy(t *testing.T) {
+	closed, reason, res := runSpekRFCSweep(t,
+		map[int]string{3: IssueStateReasonCompleted, 4: "not_planned"},
+		IssueChildren{Total: 2, Completed: 2})
+	if !closed || reason != IssueStateReasonCompleted || res.ParentsClosed != 1 {
+		t.Fatalf("spek RFC with a not-planned child: closed=%v reason=%q res=%+v", closed, reason, res)
+	}
+}
+
+// The Spek marker lifts only the RFC/proposal label exemption: every other
+// rule still keeps the RFC open.
+func TestParentAutoCloseExempt_SpekUmbrella(t *testing.T) {
+	cases := []struct {
+		policy string
+		labels []string
+		exempt bool
+	}{
+		{"true", nil, false},
+		{"true", []string{"proposal"}, false},
+		{"true", []string{"kind/proposal"}, false},
+		{"true", []string{"rfc"}, false},
+		{"true", []string{"kind/design"}, false},
+		{"true", []string{"epic"}, true},
+		{"true", []string{"hold"}, true},
+		{"true", []string{stagelabels.PartiallyAddressedLabel}, true},
+		{"epics_too", []string{stagelabels.PartiallyAddressedLabel}, true},
+		{"false", nil, true},
+	}
+	for _, tc := range cases {
+		if got := parentAutoCloseExemptFor(tc.policy, tc.labels, true) != ""; got != tc.exempt {
+			t.Errorf("policy=%s labels=%v exempt=%v want %v", tc.policy, tc.labels, got, tc.exempt)
+		}
+	}
+}
+
+// A consolidated root (hive:bundle consolidate) whose children were folded
+// into it and closed as not planned must stay open: nothing was delivered,
+// and its own PR closes it (hivecommons/hive#23727).
+func TestParentAutoClose_ConsolidatedRootStaysOpen(t *testing.T) {
+	resetParentReopenCacheForTest(t)
+	fake := newIssueStageServer(t)
+	c := issueStageTestClient(t, fake.srv, true)
+	store := stagelabels.NewStore("", stageNow)
+	store.Observe(stagelabels.Key("acme/widgets", 7), stagelabels.Actionable, "actionable")
+
+	fake.mu.Lock()
+	fake.subIssues[7] = []subIssueRef{
+		{Number: 3, State: "closed", StateReason: "not_planned"},
+		{Number: 4, State: "closed", StateReason: "not_planned"},
+	}
+	fake.mu.Unlock()
+
+	root := parentInput(&IssueChildren{Total: 2, Completed: 2}, stagelabels.Actionable.Label())
+	root.Title = "Consolidated root"
+	root.Body = "Root body\n<!-- hive:bundle consolidate -->"
+	result := &ActionableResult{}
+	result.Issues = IssueResultFromItems([]Issue{root})
+	syncSeeded(t, fake, c, result, store, stageNow())
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if reason, ok := fake.closed[7]; ok {
+		t.Fatalf("consolidated root closed as %q; it must stay open until its own PR closes it", reason)
+	}
+}
+
+// An ordinary parent whose children were all closed as not planned has
+// delivered nothing and must stay open (hivecommons/hive#23727).
+func TestParentAutoClose_AllChildrenNotPlannedStaysOpen(t *testing.T) {
+	resetParentReopenCacheForTest(t)
+	fake := newIssueStageServer(t)
+	c := issueStageTestClient(t, fake.srv, true)
+	store := stagelabels.NewStore("", stageNow)
+	store.Observe(stagelabels.Key("acme/widgets", 7), stagelabels.Actionable, "actionable")
+
+	fake.mu.Lock()
+	fake.subIssues[7] = []subIssueRef{
+		{Number: 3, State: "closed", StateReason: "not_planned"},
+		{Number: 4, State: "closed", StateReason: "duplicate"},
+	}
+	fake.mu.Unlock()
+
+	root := parentInput(&IssueChildren{Total: 2, Completed: 2}, stagelabels.Actionable.Label())
+	result := &ActionableResult{}
+	result.Issues = IssueResultFromItems([]Issue{root})
+	syncSeeded(t, fake, c, result, store, stageNow())
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if reason, ok := fake.closed[7]; ok {
+		t.Fatalf("parent closed as %q although no child was closed as completed", reason)
 	}
 }

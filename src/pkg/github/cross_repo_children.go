@@ -143,8 +143,9 @@ func withCrossRepoParentReference(body, parentRepo string, parent int) string {
 // count — closing a parent always re-reads its children live. Zero value is
 // ready to use.
 type openIssueSnapshots struct {
-	mu   sync.RWMutex
-	sets map[string]map[int]struct{}
+	mu        sync.RWMutex
+	sets      map[string]map[int]struct{}
+	qualities map[string]map[int]string
 }
 
 func (s *openIssueSnapshots) store(repoFull string, open map[int]struct{}) {
@@ -157,6 +158,31 @@ func (s *openIssueSnapshots) store(repoFull string, open map[int]struct{}) {
 		s.sets = map[string]map[int]struct{}{}
 	}
 	s.sets[strings.ToLower(repoFull)] = open
+}
+
+func (s *openIssueSnapshots) storeIssueQualities(repoFull string, grades map[int]string) {
+	if s == nil || repoFull == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.qualities == nil {
+		s.qualities = map[string]map[int]string{}
+	}
+	s.qualities[strings.ToLower(repoFull)] = grades
+}
+
+func (s *openIssueSnapshots) issueQuality(repoFull string, n int) string {
+	if s == nil || repoFull == "" {
+		return ""
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	grades, ok := s.qualities[strings.ToLower(repoFull)]
+	if !ok {
+		return ""
+	}
+	return grades[n]
 }
 
 // isOpen reports whether repoFull#n was open in the newest snapshot of that

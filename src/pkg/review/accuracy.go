@@ -85,8 +85,23 @@ const (
 // model's family bucket when one was recorded, "human" when the PR is known
 // to be a person's (no model, not hive-authored), "unknown" otherwise.
 func AuthorFamilyBucket(authorModel string, hiveAuthoredKnown, hiveAuthored bool) string {
+	return AuthorFamilyBucketForRun(authorModel, "", "", hiveAuthoredKnown, hiveAuthored)
+}
+
+// AuthorFamilyBucketForRun is AuthorFamilyBucket for a run recorded with
+// its agy Orchestrator pair (hivecommons/hive#23577): a pair of two models
+// of one family buckets as that family, a mixed pair has no single family
+// and buckets unknown, and an unknown pair stays unknown.
+func AuthorFamilyBucketForRun(authorModel, authorPlanner, authorExecutor string, hiveAuthoredKnown, hiveAuthored bool) string {
 	if strings.TrimSpace(authorModel) != "" {
-		return modelfamily.Bucket(authorModel)
+		switch f := modelfamily.RunFamily(authorModel, authorPlanner, authorExecutor); f {
+		case modelfamily.Unknown:
+			return modelfamily.Unknown
+		case modelfamily.BucketClaude, modelfamily.BucketGPT, modelfamily.BucketGemini:
+			return f
+		default:
+			return modelfamily.BucketOther
+		}
 	}
 	if hiveAuthoredKnown && !hiveAuthored {
 		return modelfamily.BucketHuman
@@ -96,7 +111,13 @@ func AuthorFamilyBucket(authorModel string, hiveAuthoredKnown, hiveAuthored bool
 
 // FamilyMatchBucket classifies a reviewer/author model pair.
 func FamilyMatchBucket(reviewModel, authorModel string) string {
-	same, known := modelfamily.SameFamily(reviewModel, authorModel)
+	return FamilyMatchBucketForRun(reviewModel, authorModel, "", "")
+}
+
+// FamilyMatchBucketForRun is FamilyMatchBucket with the author run's
+// recorded Orchestrator pair (hivecommons/hive#23577).
+func FamilyMatchBucketForRun(reviewModel, authorModel, authorPlanner, authorExecutor string) string {
+	same, known := modelfamily.SameFamilyRun(authorModel, authorPlanner, authorExecutor, reviewModel)
 	switch {
 	case !known:
 		return FamilyMatchUnknown

@@ -24,12 +24,17 @@ import (
 //     phantom backlog),
 //   - issues already claimed by any holder (any replica included),
 //   - issues wearing a hold or a hard-suppress label (needs-human, a park),
-//   - trackers, which decompose rather than get worked, and
-//   - issues assigned to a different lane.
+//   - trackers, which decompose rather than get worked,
+//   - issues assigned to a different lane, and
+//   - issues whose filed-for-help marker refuses agent, the scanner lane's
+//     base (FiledForHelpRefusal compares by replica base, so it refuses
+//     every replica), until project.filed_for_help_release_after releases
+//     them (hivecommons/hive#23543). An issue filed for help by some other
+//     agent still counts: scanners can claim it.
 //
 // The controller ages the keys across cycles, so "oldest wait" is the age of
 // the longest-waiting unclaimed issue, not the issue's own age.
-func scannerDemandKeys(actionable *github.ActionableResult) (keys []string, coveredByPR int) {
+func scannerDemandKeys(actionable *github.ActionableResult, agent string, off bool, after time.Duration, now time.Time) (keys []string, coveredByPR int) {
 	if actionable == nil {
 		return nil, 0
 	}
@@ -53,6 +58,9 @@ func scannerDemandKeys(actionable *github.ActionableResult) (keys []string, cove
 			continue
 		}
 		if lane := strings.TrimSpace(issue.Lane); lane != "" && !strings.EqualFold(lane, "scanner") {
+			continue
+		}
+		if github.FiledForHelpRefusal(github.ParseFiledForHelpMarker(issue.Body), agent, off, after, issue.CreatedAt, now) != "" {
 			continue
 		}
 		out = append(out, scannerIssueKey(issue))
@@ -90,7 +98,8 @@ func (r *scannerAutoscaleRuntime) RunScanner(ctx context.Context, cfg *config.Co
 	acfg := cfg.Scanner.Autoscale
 	agent := cfg.ScannerAutoscaleAgent()
 	names := cfg.ScannerAutoscaleReplicas()
-	demandKeys, coveredByPR := scannerDemandKeys(actionable)
+	off, after := cfg.Project.EffectiveFiledForHelpRelease()
+	demandKeys, coveredByPR := scannerDemandKeys(actionable, agent, off, after, now)
 	obs := autoscale.Observation{
 		Now:                 now,
 		WaitingKeys:         demandKeys,

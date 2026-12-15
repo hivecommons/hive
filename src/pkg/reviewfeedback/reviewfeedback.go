@@ -153,6 +153,12 @@ type PRState struct {
 	LastKickIDs []string `json:"last_kick_ids,omitempty"`
 	// LastKickHead is the PR head SHA when the last kick was sent.
 	LastKickHead string `json:"last_kick_head,omitempty"`
+	// RoutedAgent is the agent the last kick was sent to, and RoutedAt when
+	// (hivecommons/hive#22880). The proxy's review-thread gate lets this one
+	// agent reply on this one PR, alongside the agent that opened it, until
+	// RoutedReplyWindow has passed.
+	RoutedAgent string    `json:"routed_agent,omitempty"`
+	RoutedAt    time.Time `json:"routed_at,omitzero"`
 	// Retries counts re-routes of the same stranded feedback.
 	Retries int `json:"retries,omitempty"`
 	// RetryPending says the next kick is a re-route of stranded feedback.
@@ -419,24 +425,7 @@ func (s *Store) RecordKick(key string, items []github.FeedbackItem, now time.Tim
 // stranded feedback (CheckStranded returned StrandedRetry) counts one retry;
 // any other kick starts the count again.
 func (s *Store) RecordKickHead(key string, items []github.FeedbackItem, head string, now time.Time) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st := s.get(key)
-	for _, it := range items {
-		st.Handled[it.ID] = now
-	}
-	st.LastKick = now
-	st.KickTimes = append(st.KickTimes, now)
-	st.LastKickIDs = feedbackIDs(items)
-	sort.Strings(st.LastKickIDs)
-	st.LastKickHead = head
-	if st.RetryPending {
-		st.Retries++
-	} else {
-		st.Retries = 0
-	}
-	st.RetryPending, st.StrandedClosed = false, false
-	return s.saveLocked(now)
+	return s.RecordKickRouted(key, items, head, "", now)
 }
 
 // MarkNeedsHuman records a posted note and reports whether the flag was newly

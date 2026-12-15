@@ -49,14 +49,53 @@ type prTypeEntry struct {
 }
 
 // prTypes is the order PRTypeFromTitle tries shortcodes and emoji in.
+// The security spelling is a ⚠ (breaking) change: a `🔒 security: ...` title
+// is accepted and normalized to the ⚠ type instead of failing with an opaque
+// "no matching PR type" (hivecommons/hive: agents write security PRs that way).
 var prTypes = []prTypeEntry{
 	{"feature", ":sparkles:", "✨"}, {"bugfix", ":bug:", "🐛"}, {"docs", ":book:", "📖"},
-	{"infra", ":seedling:", "🌱"}, {"breaking", ":warning:", "⚠"}, {"release", ":rocket:", "🚀"},
-	{"infra", ":running:", "🏃"},
+	{"infra", ":seedling:", "🌱"}, {"breaking", ":warning:", "⚠"}, {"breaking", ":lock:", "🔒"},
+	{"release", ":rocket:", "🚀"}, {"infra", ":running:", "🏃"},
 }
 
-var prTypeEmoji = map[string]string{
-	"feature": "✨", "bugfix": "🐛", "docs": "📖", "infra": "🌱", "breaking": "⚠", "release": "🚀",
+// prTypeNames are the human names the failure text prints, one per type.
+var prTypeNames = map[string]string{
+	"feature": "Non-breaking feature", "bugfix": "Patch fix", "docs": "Docs",
+	"infra": "Infra/Tests/Other", "breaking": "Breaking change", "release": "Release",
+}
+
+// prTypeGlyph is the glyph a type reports: its FIRST table entry's emoji, so a
+// type with more than one accepted spelling (infra, breaking) is not redefined.
+func prTypeGlyph(kind string) string {
+	for _, t := range prTypes {
+		if t.kind == kind {
+			return t.emoji
+		}
+	}
+	return ""
+}
+
+// prTypeHelp enumerates the accepted set and its spellings from prTypes, so
+// the failure message can never drift from what the parser accepts.
+func prTypeHelp() string {
+	order := make([]string, 0, len(prTypeNames))
+	spellings := map[string][]string{}
+	accepted, seenEmoji := make([]string, 0, len(prTypes)), map[string]bool{}
+	for _, t := range prTypes {
+		if _, seen := spellings[t.kind]; !seen {
+			order = append(order, t.kind)
+		}
+		spellings[t.kind] = append(spellings[t.kind], t.emoji+" (`"+t.code+"`)")
+		if !seenEmoji[t.emoji] {
+			seenEmoji[t.emoji] = true
+			accepted = append(accepted, t.emoji)
+		}
+	}
+	bullets := make([]string, 0, len(order))
+	for _, kind := range order {
+		bullets = append(bullets, "- "+prTypeNames[kind]+": "+strings.Join(spellings[kind], ", "))
+	}
+	return "Your PR title must start with one of: " + strings.Join(accepted, " ") + "\n\n" + strings.Join(bullets, "\n")
 }
 
 var (
@@ -145,19 +184,12 @@ func jsonQuote(text string) string {
 }
 
 const (
-	typeCheckTitle    = "PR Type in Title"
-	issueCheckTitle   = "Issue/PR tag in PR title"
-	typeMissingPrefix = "I saw a title of "
-	typeMissingSuffix = ", which doesn't seem to have any of the acceptable prefixes.\n\n" +
-		"You need to have one of these as the prefix of your PR title:\n\n" +
-		"- Breaking change: ⚠ (`:warning:`)\n" +
-		"- Non-breaking feature: ✨ (`:sparkles:`)\n" +
-		"- Patch fix: 🐛 (`:bug:`)\n" +
-		"- Docs: 📖 (`:book:`)\n" +
-		"- Release: 🚀 (`:rocket:`)\n" +
-		"- Infra/Tests/Other: 🌱 (`:seedling:`)\n\n" +
-		"More details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
-	issueTagText = "The title should just be descriptive.\n" +
+	typeCheckTitle     = "PR Type in Title"
+	issueCheckTitle    = "Issue/PR tag in PR title"
+	typeMissingPrefix  = "I saw a title of "
+	typeMissingMiddle  = ", which doesn't seem to have any of the acceptable prefixes.\n\n"
+	typeMissingTrailer = "\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
+	issueTagText       = "The title should just be descriptive.\n" +
 		"Issue numbers belong in the PR body as either `Fixes #XYZ` (if it closes the issue or PR), " +
 		"or something like `Related to #XYZ` (if it's just related)."
 )
@@ -172,10 +204,10 @@ func PRTypeVerdict(rawTitle string) Verdict {
 	if kind == "" {
 		return Verdict{Name: NamePRType, Conclusion: ConclusionFailure, Title: typeCheckTitle,
 			Summary: "No matching PR type indicator found in title.",
-			Text:    typeMissingPrefix + goQuote(title) + typeMissingSuffix}
+			Text:    typeMissingPrefix + goQuote(title) + typeMissingMiddle + prTypeHelp() + typeMissingTrailer}
 	}
 	return Verdict{Name: NamePRType, Conclusion: ConclusionSuccess, Title: typeCheckTitle,
-		Summary: "Found " + prTypeEmoji[kind] + " PR (" + kind + ")",
+		Summary: "Found " + prTypeGlyph(kind) + " PR (" + kind + ")",
 		Text:    "Final title:\n\n\t" + finalTitle + "\n"}
 }
 

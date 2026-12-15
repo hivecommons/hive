@@ -282,6 +282,7 @@ func (s *Scheduler) promoteStackableBlocked(ready, blocked []github.Issue, prs [
 			plans = map[string]stackLayerPlan{}
 		}
 		plans[issueKey(issue)] = plan
+		github.RecordStackDispatch(issue.Repo)
 		ready = append(ready, issue)
 		if s.logger != nil {
 			s.logger.Info("active stacking: dependent issue dispatched as the next stack layer",

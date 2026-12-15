@@ -107,10 +107,17 @@ func assertQueue(t *testing.T, hub *ContributeWSHub, want ...int) {
 }
 
 // assertAssigns runs a FRESH selectTask (no connection registered, so nothing is
-// counted as active work) and asserts which issue it hands out.
+// counted as active work) and asserts which issue it hands out. The grant's
+// lease and ledger claim are revoked afterwards, so the assignment leaves no
+// hold behind: the Ready queue reads leases and claims as holds (issueHolds,
+// hivecommons/hive#23609) and the next assertion must see the same ready work.
 func assertAssigns(t *testing.T, hub *ContributeWSHub, want int) {
 	t.Helper()
-	msg := hub.selectTask(depTestConn())
+	conn := depTestConn()
+	msg := hub.selectTask(conn)
+	if msg != nil && msg.Type == "task_assign" {
+		releaseTestGrant(hub, conn, msg)
+	}
 	if msg == nil {
 		t.Fatal("expected a message from selectTask")
 	}
@@ -120,6 +127,15 @@ func assertAssigns(t *testing.T, hub *ContributeWSHub, want int) {
 	if msg.Number != want {
 		t.Fatalf("selectTask assigned #%d, want #%d", msg.Number, want)
 	}
+}
+
+// releaseTestGrant revokes the lease and ledger claim a test selectTask grant
+// left behind, the release a relay's task_complete would do.
+func releaseTestGrant(hub *ContributeWSHub, conn *ContributorConnection, msg *WSMessage) {
+	identity := identityOf(conn)
+	key := fmt.Sprintf("%s#%d", msg.Repo, msg.Number)
+	hub.revokeLeaseForKey(identity, key)
+	hub.claimsLedger().ReleaseByHolderID(identity, "test grant released", key)
 }
 
 // seedDependentBead mints the dependent bead for dakota#601 (keyed by the

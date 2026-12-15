@@ -178,6 +178,35 @@ func (c *Config) AgentGitHubAPIHourlyCap(agentName string) int {
 	return c.AgentsGitHubAPIHourlyCap
 }
 
+// AgentGitHubAPIBudgetCap is the cap the proxy checks agentName's budget
+// bucket against. A replica or review head spends its base agent's bucket
+// (hivecommons/hive#21236), so the bucket's cap is the agent's own cap times
+// the number of configured agents that share it: autoscaling reviewer to 3
+// replicas at 300/h gives the reviewer bucket 900/h rather than leaving three
+// panes to drain one 300 (hivecommons/hive#23205). 0 still means no cap.
+func (c *Config) AgentGitHubAPIBudgetCap(agentName string) int {
+	cap := c.AgentGitHubAPIHourlyCap(agentName)
+	if cap <= 0 || c == nil {
+		return cap
+	}
+	return cap * c.agentGitHubBudgetMembers(c.BaseAgentName(agentName))
+}
+
+// agentGitHubBudgetMembers counts base and every configured agent derived
+// from it (replicas and review heads), at least 1.
+func (c *Config) agentGitHubBudgetMembers(base string) int {
+	members := 0
+	for name, a := range c.Agents {
+		if name == base || a.ReplicaOf == base {
+			members++
+		}
+	}
+	if members < 1 {
+		return 1
+	}
+	return members
+}
+
 func (c *Config) GitHubAgentReserveFloor() int {
 	if c == nil || c.GitHub.AgentReserveFloor == 0 {
 		return DefaultGitHubAgentReserveFloor

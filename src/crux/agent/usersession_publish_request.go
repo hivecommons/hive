@@ -9,6 +9,7 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -23,7 +24,8 @@ import (
 // and read AS THE SESSION'S UID through the su-exec helper, never as the
 // hive's uid in a directory the session controls, and a symlink at .hive,
 // .hive/outbound or the file is refused. The file is data only: it carries
-// issue titles and bodies and nothing else. Strict decoding refuses any other
+// issue titles, bodies, child dependencies and the labels to file them with
+// (spektacular's publish.github.labels), nothing else. Strict decoding refuses any other
 // field, so a request can never choose the repository, the branch or the
 // requester; the hive takes those from the session record when it acts on the
 // request. No token, and nothing from sessionEnvForbidden, is involved.
@@ -52,11 +54,13 @@ const (
 	userSessionPublishMaxFileBytes  = 1 << 20
 )
 
-// UserSessionPublishIssue and UserSessionPublishRequest live in crux so the
-// hive (pkg/dashboard) can name them without importing crux/agent.
+// UserSessionPublishIssue, UserSessionPublishPlanTask and
+// UserSessionPublishRequest live in crux so the hive (pkg/dashboard) can name
+// them without importing crux/agent.
 type (
-	UserSessionPublishIssue   = crux.UserSessionPublishIssue
-	UserSessionPublishRequest = crux.UserSessionPublishRequest
+	UserSessionPublishIssue    = crux.UserSessionPublishIssue
+	UserSessionPublishPlanTask = crux.UserSessionPublishPlanTask
+	UserSessionPublishRequest  = crux.UserSessionPublishRequest
 )
 
 // userSessionOutboundWriteScript (run as the session uid): $1 the session
@@ -96,6 +100,23 @@ if [ ! -e "$d/$name" ]; then exit ` + userSessionOutboundMissingExitText + `; fi
 if [ ! -f "$d/$name" ]; then exit ` + userSessionOutboundSymlinkExitText + `; fi
 cat -- "$d/$name"`
 
+// userSessionOutboundListScript (run as the session uid): $1 the session cwd.
+// It prints the handed-over request file names, one per line, refusing a
+// symlink at .hive or .hive/outbound. A missing outbound directory lists
+// nothing. Symlinked or non-regular entries are skipped: they cannot be
+// published (ReadPublishRequest refuses them), so they are not offered.
+const userSessionOutboundListScript = `set -e
+ws=$1
+d="$ws/` + userSessionOutboundDir + `"
+for p in "$ws/.hive" "$d"; do
+  if [ -L "$p" ]; then exit ` + userSessionOutboundSymlinkExitText + `; fi
+done
+if [ ! -d "$d" ]; then exit 0; fi
+for f in "$d"/` + userSessionPublishRequestPrefix + `*` + userSessionPublishRequestSuffix + `; do
+  if [ ! -e "$f" ] || [ -L "$f" ] || [ ! -f "$f" ]; then continue; fi
+  printf '%s\n' "${f##*/}"
+done`
+
 // userSessionPublishRequestFile is the file name for a publish NAME.
 func userSessionPublishRequestFile(name string) (string, error) {
 	if len(name) > userSessionPublishNameMax || !userSessionUploadNamePattern.MatchString(name) {
@@ -119,6 +140,9 @@ func ParseUserSessionPublishRequest(data []byte) (*UserSessionPublishRequest, er
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("invalid publish request: trailing data")
 	}
+	if len(req.Children) > 0 && len(req.Plan) > 0 {
+		return nil, fmt.Errorf("publish request cannot carry both children and plan")
+	}
 	if len(req.Children) > userSessionPublishMaxChildren {
 		return nil, fmt.Errorf("publish request has too many child issues (max %d)", userSessionPublishMaxChildren)
 	}
@@ -128,6 +152,28 @@ func ParseUserSessionPublishRequest(data []byte) (*UserSessionPublishRequest, er
 		}
 		if utf8.RuneCountInString(is.Title) > userSessionPublishMaxTitleRunes || len(is.Body) > userSessionPublishMaxBodyBytes {
 			return nil, fmt.Errorf("publish request issue %d is too large", i)
+		}
+	}
+	childBlockedBy := make([][]int, len(req.Children))
+	for i, c := range req.Children {
+		childBlockedBy[i] = c.BlockedBy
+	}
+	deduped, err := crux.ValidateUserSessionPublishBlockedBy(req.RFC.BlockedBy, childBlockedBy)
+	if err != nil {
+		return nil, err
+	}
+	for i := range req.Children {
+		req.Children[i].BlockedBy = deduped[i]
+	}
+	if req.Labels, err = crux.NormaliseUserSessionPublishLabels(req.Labels); err != nil {
+		return nil, err
+	}
+	if req.Kind, err = crux.NormaliseUserSessionPublishKind(req.Kind); err != nil {
+		return nil, err
+	}
+	if len(req.Plan) > 0 {
+		if err := crux.ValidateUserSessionPublishPlan(req.Plan); err != nil {
+			return nil, err
 		}
 	}
 	return &req, nil
@@ -215,4 +261,48 @@ func (r *UserSessionRuntime) ReadPublishRequest(id, workspace, name string) (*Us
 		return nil, outputErr("reading publish request", err, out)
 	}
 	return ParseUserSessionPublishRequest(out)
+}
+
+// ListPublishRequests lists the names of the session's handed-over publish
+// requests, read as the session uid like ReadPublishRequest. A session that
+// has handed nothing over lists nothing (an empty slice, no error). Names
+// that could not be handed over through userSessionPublishRequestFile are
+// skipped; listing never validates a request body, so a malformed request
+// is still listed and refused when it is published.
+func (r *UserSessionRuntime) ListPublishRequests(id, workspace string) ([]string, error) {
+	if err := checkUserSessionID(id); err != nil {
+		return nil, err
+	}
+	cwd, err := userSessionInboxCwd(id, workspace)
+	if err != nil {
+		return nil, err
+	}
+	uid, err := r.sessionUID(id)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), userSessionUploadTimeout)
+	defer cancel()
+	out, err := r.priv(ctx, userSessionSpec(uid), nil, "sh", "-c", userSessionOutboundListScript, "sh", cwd)
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && ee.ExitCode() == userSessionOutboundSymlinkExit {
+			return nil, crux.ErrUserSessionOutboundSymlink
+		}
+		return nil, outputErr("listing publish requests", err, out)
+	}
+	names := []string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		file := strings.TrimSpace(line)
+		if !strings.HasPrefix(file, userSessionPublishRequestPrefix) || !strings.HasSuffix(file, userSessionPublishRequestSuffix) {
+			continue
+		}
+		name := strings.TrimSuffix(strings.TrimPrefix(file, userSessionPublishRequestPrefix), userSessionPublishRequestSuffix)
+		if _, err := userSessionPublishRequestFile(name); err != nil {
+			continue
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names, nil
 }

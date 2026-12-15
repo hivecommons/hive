@@ -5,15 +5,24 @@ Run weekly by .github/workflows/static-model-freshness.yml. Prints a Markdown
 drift report to stdout (empty body sections are omitted) and exits 0; the
 workflow opens or updates ONE tracking issue with it.
 
+Scheduled workflows only run from the default branch, so that job is the only
+one that can report on any release line. It passes one --report-root per line
+(v5, which owns `candidate`/`:latest`/`stable`, and the default branch, which
+owns `edge`), and the report carries one section per line. Pinning a single
+branch here instead would silently stop covering the branch new work lands on
+after a release-line cutover (#23822).
+
 Sources (all public, no auth):
   * OpenRouter GET https://openrouter.ai/api/v1/models. Used for:
       - the curated OpenRouter suggestions (crux/openrouter SuggestedModels and
-        DefaultModel), which ARE OpenRouter ids: a missing id is drift;
+        DefaultModel), which ARE OpenRouter ids: a missing id is VERIFIED drift
+        and keeps the tracking issue actionable;
       - the Claude, Gemini and OpenAI/Codex/Copilot static fallbacks, mapped
         onto their OpenRouter equivalents (anthropic/, google/, openai/). These
-        are NOT the CLIs' own catalogs, so a miss is a hint to look, and a
-        newer model in the same family that the static list lacks is reported
-        as "newer upstream".
+        are NOT the CLIs' own catalogs, so a miss or a newer same-family id is
+        a HINT: it needs the CLI's own catalog (which needs auth), so the
+        report lists it under "Needs a human check (not actionable)" and it
+        does not count as drift or keep the issue actionable (#23822).
   * npm registry (registry.npmjs.org/<pkg>/latest) for the CLIs that ship as
     npm packages: the latest published version, as context for whether a
     CLI release may have changed its model list since the snapshot.
@@ -430,25 +439,98 @@ def parse_args(argv):
     ap.add_argument("--apply", choices=["claude"], help="edit the Claude lists for newer models the pinned CLI accepts")
     ap.add_argument("--catalog", help="OpenRouter /api/v1/models JSON file instead of fetching it")
     ap.add_argument("--claude-bin", help="the pinned Claude Code binary to probe (without it nothing is added)")
-    ap.add_argument("--root", default=".", help="repository root (default: .)")
+    ap.add_argument("--root", default=".", help="repository root for --apply (default: .)")
+    ap.add_argument("--report-root", action="append", metavar="LABEL=PATH",
+                    help="a checkout to report on, repeatable; LABEL names the release line "
+                         "(default: one unlabelled report for .)")
     ap.add_argument("--dry-run", action="store_true", help="print the edits; write nothing")
     ap.add_argument("--accepted-out", help="write the added CLI ids here, one per line")
     return ap.parse_args(argv)
 
 
-def main():
-    with open(CLI_MODELS_GO, encoding="utf-8") as f:
+REPORT_INTRO = ("Weekly comparison of hive's static model lists against public sources. "
+                "Static lists are fallbacks: Claude, Copilot, Codex, Gemini, goose, agy and omp are probed live at runtime, "
+                "and agents on a gateway inherit the gateway's live `/v1/models` list.")
+REPORT_CLEAN = "No verified drift found against OpenRouter this week."
+REPORT_HINTS_HEADING = "Needs a human check (not actionable)"
+REPORT_HINTS = ("The OpenRouter comparison below is not the CLIs' own catalog: OpenRouter availability does not prove "
+                "CLI support, and a missing OpenRouter id may be a CLI-only alias. Check the CLI's own catalog before "
+                "changing a list. These hints do not count as drift and do not keep the tracking issue actionable.")
+REPORT_NOT_CHECKED = ("Needs auth or has no machine-readable list: the Claude CLI's `/v1/models` (OAuth), the Copilot SDK catalog, "
+                      "the Codex app-server catalog, Kiro (pi), agy, omp, goose providers, bob. The Go unit test `TestStaticModelListsShape` still checks every list is "
+                      "non-empty, duplicate-free and matches `static/index.html`.")
+
+
+def parse_roots(values):
+    """[(label, path)] from repeated LABEL=PATH --report-root values.
+
+    No value means one unlabelled report for the working tree, keeping
+    `python3 .github/scripts/check-static-model-freshness.py` runnable by hand.
+    """
+    if not values:
+        return [("", ".")]
+    roots = []
+    for value in values:
+        label, sep, path = value.partition("=")
+        roots.append((label, path) if sep else ("", value))
+    return roots
+
+
+def fetch_catalog(path):
+    """(catalog, unavailable_note); a failed source is reported, never raised."""
+    source = path or OPENROUTER_MODELS
+    try:
+        if path:
+            with open(path, encoding="utf-8") as f:
+                return json.load(f).get("data", []), ""
+        return fetch_json(OPENROUTER_MODELS).get("data", []), ""
+    except Exception as exc:  # noqa: BLE001 - report, never fail the cron
+        return [], (f"### OpenRouter catalog unavailable\n\n`{source}` failed: `{exc}`. "
+                    "Nothing was compared against it this week.")
+
+
+def npm_releases():
+    versions = []
+    for cli, pkg in NPM_PACKAGES.items():
+        try:
+            versions.append(f"- {cli}: `{pkg}` latest `{fetch_json(NPM_LATEST.format(pkg=pkg)).get('version', '?')}`")
+        except Exception as exc:  # noqa: BLE001
+            versions.append(f"- {cli}: `{pkg}` lookup failed (`{exc}`)")
+    return versions
+
+
+def report_for_root(root, catalog, level="###"):
+    """(verified_drift, sections) for one checkout, empty sections when clean.
+
+    `verified_drift` is True only for a gap the report can confirm from a
+    public, keyless source (currently OpenRouter's own catalog) or for a
+    checker failure. The CLI fallbacks are compared with OpenRouter as a hint
+    only: confirming those needs the CLI's own catalog, which needs auth, so
+    they go in a non-actionable section and do not set drift (#23822).
+
+    `level` is the heading depth so a multi-line report can nest one branch's
+    sections under that branch's heading. The OpenRouter source is optional: a
+    line that retired `src/crux` still gets its CLI-list check.
+    """
+    def path(rel):
+        # Keep the bare relative path for the working tree so callers that
+        # patch builtins.open on the repo-relative names still see them.
+        return rel if root in ("", ".") else os.path.join(root, rel)
+
+    cli_path = path(CLI_MODELS_GO)
+    if not os.path.exists(cli_path):
+        return True, [f"{level} `{CLI_MODELS_GO}` not found\n\nThe checker could not read this checkout's static lists; the report did not run."]
+    with open(cli_path, encoding="utf-8") as f:
         cli_src = f.read()
-    with open(OPENROUTER_GO, encoding="utf-8") as f:
-        or_src = f.read()
+    or_path = path(OPENROUTER_GO)
+    or_src = ""
+    if os.path.exists(or_path):
+        with open(or_path, encoding="utf-8") as f:
+            or_src = f.read()
 
     sections = []
+    hints = []
     drift = False
-    try:
-        catalog = fetch_json(OPENROUTER_MODELS).get("data", [])
-    except Exception as exc:  # noqa: BLE001 — report, never fail the cron
-        catalog = []
-        sections.append(f"### OpenRouter catalog unavailable\n\n`{OPENROUTER_MODELS}` failed: `{exc}`. Nothing was compared against it this week.")
     live_ids = {m.get("id", "") for m in catalog if m.get("id")}
     by_vendor = index_catalog(catalog)
 
@@ -457,49 +539,84 @@ def main():
         missing = [i for i in ids + ([default] if default else []) if i not in live_ids]
         if missing:
             drift = True
-            sections.append("### OpenRouter suggestions no longer in the catalog\n\n"
+            sections.append(f"{level} OpenRouter suggestions no longer in the catalog\n\n"
                             "`crux/openrouter` SuggestedModels / DefaultModel (the dashboard already hides these at runtime; refresh the list and `testdata/models.json`):\n\n"
                             + "\n".join(f"- `{i}`" for i in sorted(set(missing))))
 
         for name, prefix in GO_LISTS.items():
             ids = [i for i in go_string_list(cli_src, name) if i not in ALIASES]
             if not ids:
-                sections.append(f"### `{name}` could not be parsed\n\nThe checker found no ids; update the parser or the list.")
+                drift = True
+                sections.append(f"{level} `{name}` could not be parsed\n\nThe checker found no ids; update the parser or the list.")
                 continue
             not_found, newer_keys = compare_list(ids, prefix, by_vendor)
             newer = {f"{vendor}/{key}" for vendor, key in newer_keys}
-            lines = []
+            list_hints = []
             if newer:
-                lines.append("Newer models of the same family on OpenRouter that the list lacks "
-                             "(check the CLI's own catalog before adding; OpenRouter availability does not imply CLI support):\n\n"
-                             + "\n".join(f"- `{n}`" for n in sorted(newer)))
+                list_hints.append("newer in the same family on OpenRouter: "
+                                  + ", ".join(f"`{n}`" for n in sorted(newer)))
             if not_found:
-                lines.append("Ids with no OpenRouter counterpart (may be CLI-only aliases; check the CLI's own catalog):\n\n" + "\n".join(f"- `{n}`" for n in sorted(not_found)))
-            if lines:
-                drift = True
-                sections.append(f"### `{name}` ({CLI_MODELS_GO})\n\n" + "\n\n".join(lines))
+                list_hints.append("no OpenRouter counterpart: "
+                                  + ", ".join(f"`{n}`" for n in sorted(not_found)))
+            if list_hints:
+                hints.append(f"- `{name}` ({CLI_MODELS_GO}): " + "; ".join(list_hints))
+    if hints:
+        sections.append(f"{level} {REPORT_HINTS_HEADING}\n\n{REPORT_HINTS}\n\n" + "\n".join(hints))
+    return drift, sections
 
-    versions = []
-    for cli, pkg in NPM_PACKAGES.items():
-        try:
-            versions.append(f"- {cli}: `{pkg}` latest `{fetch_json(NPM_LATEST.format(pkg=pkg)).get('version', '?')}`")
-        except Exception as exc:  # noqa: BLE001
-            versions.append(f"- {cli}: `{pkg}` lookup failed (`{exc}`)")
 
+def render_report(roots, catalog, unavailable, versions):
+    """(drift, markdown) for every root. One section per release line."""
+    multi = len(roots) > 1 or any(label for label, _ in roots)
+    level = "####" if multi else "###"
+    body = [unavailable] if unavailable else []
+    drift = False
+    for label, root in roots:
+        root_drift, sections = report_for_root(root, catalog, level)
+        drift = drift or root_drift
+        if sections and not root_drift:
+            # Hints alone: say the verified check is clean, then show them.
+            text = "\n\n".join([REPORT_CLEAN] + sections)
+        else:
+            text = "\n\n".join(sections) if sections else REPORT_CLEAN
+        body.append(f"### {label or root}\n\n{text}" if multi else text)
+    if not body:
+        body.append(REPORT_CLEAN)
+    title = "## Static model list freshness"
+    if multi:
+        title += " (" + ", ".join(label or root for label, root in roots) + ")"
+    return drift, "\n".join([
+        title,
+        "",
+        REPORT_INTRO,
+        "",
+        "\n\n".join(body),
+        "",
+        "### CLI releases (npm, for context)",
+        "",
+        "\n".join(versions),
+        "",
+        "### Not checked",
+        "",
+        REPORT_NOT_CHECKED,
+    ])
+
+
+def main_report(args):
+    roots = parse_roots(args.report_root)
+    catalog, unavailable = fetch_catalog(args.catalog)
+    drift, report = render_report(roots, catalog, unavailable, npm_releases())
     if not drift:
         print("NO_DRIFT")
-    print("## Static model list freshness\n")
-    print("Weekly comparison of hive's static model lists against public sources. "
-          "Static lists are fallbacks: Claude, Copilot, Codex, Gemini, goose, agy and omp are probed live at runtime, "
-          "and agents on a gateway inherit the gateway's live `/v1/models` list.\n")
-    print("\n\n".join(sections) if sections else "No drift found against OpenRouter this week.")
-    print("\n### CLI releases (npm, for context)\n\n" + "\n".join(versions))
-    print("\n### Not checked\n\nNeeds auth or has no machine-readable list: the Claude CLI's `/v1/models` (OAuth), the Copilot SDK catalog, "
-          "the Codex app-server catalog, Kiro (pi), agy, omp, goose providers, bob. The Go unit test `TestStaticModelListsShape` still checks every list is "
-          "non-empty, duplicate-free and matches `static/index.html`.")
+    print(report)
     return 0
+
+
+def main():
+    """Report the working tree; kept for callers that pass no arguments."""
+    return main_report(parse_args([]))
 
 
 if __name__ == "__main__":
     _args = parse_args(sys.argv[1:])
-    sys.exit(main_apply(_args) if _args.apply else main())
+    sys.exit(main_apply(_args) if _args.apply else main_report(_args))

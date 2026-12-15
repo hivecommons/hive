@@ -1,8 +1,11 @@
 package dashboard
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,6 +40,60 @@ func TestUnrelatedReportedPR_OlderPRForAnotherIssueIsDropped(t *testing.T) {
 	var nilHub *ContributeWSHub
 	if nilHub.dropUnrelatedReportedPR(task, pr, "u", "hanthor", assigned).Verified {
 		t.Fatal("nil hub must still downgrade an unrelated PR")
+	}
+}
+
+type unrelatedPRDropLevels struct {
+	mu     sync.Mutex
+	levels []slog.Level
+}
+
+func (r *unrelatedPRDropLevels) Enabled(context.Context, slog.Level) bool { return true }
+func (r *unrelatedPRDropLevels) WithAttrs([]slog.Attr) slog.Handler       { return r }
+func (r *unrelatedPRDropLevels) WithGroup(string) slog.Handler            { return r }
+func (r *unrelatedPRDropLevels) Handle(_ context.Context, rec slog.Record) error {
+	if rec.Message == "[contribute-ws] reported PR NOT counted for the task: it predates the assignment and does not reference the issue" {
+		r.mu.Lock()
+		r.levels = append(r.levels, rec.Level)
+		r.mu.Unlock()
+	}
+	return nil
+}
+
+// Dropping a pane-scraped PR that predates the assignment is the #19985
+// relevance guard working as designed, not a hub fault, and the rejection is
+// recorded on the task-run log and timeline. It must log below Warn so the
+// fleet self-report feed does not file it as unclassified_error_repeated
+// (hivecommons/hive#23597).
+func TestDropUnrelatedReportedPR_LogsBelowWarn(t *testing.T) {
+	assigned := time.Date(2026, 12, 13, 13, 59, 13, 0, time.UTC)
+	task := &WSTaskAssign{Kind: "issue", Repo: "tuna-os/.github", Number: 387}
+	pr := ghpkg.PRVerification{
+		Verified:  true,
+		Title:     "feat(publish-flatpak)!: stop updating the retired tuna-os Flatpak index",
+		Body:      "Policy: TunaOS does not use the tuna-os Flatpak remote.",
+		HeadRef:   "flatpak/retire-tuna-os-index",
+		CreatedAt: assigned.Add(-90 * time.Hour),
+	}
+	levels := &unrelatedPRDropLevels{}
+	hub := &ContributeWSHub{logger: slog.New(levels)}
+
+	got := hub.dropUnrelatedReportedPR(task, pr, "https://github.com/tuna-os/.github/pull/428", "hanthor", assigned)
+	if got.Verified {
+		t.Fatal("dropUnrelatedReportedPR must downgrade an unrelated PR")
+	}
+	if got.Reason != reportedPRUnrelatedReason {
+		t.Fatalf("reason = %q, want %q", got.Reason, reportedPRUnrelatedReason)
+	}
+
+	levels.mu.Lock()
+	gotLevels := append([]slog.Level(nil), levels.levels...)
+	levels.mu.Unlock()
+	if len(gotLevels) != 1 {
+		t.Fatalf("drop logged %d time(s) at %v, want exactly once", len(gotLevels), gotLevels)
+	}
+	if gotLevels[0] >= slog.LevelWarn {
+		t.Fatalf("drop logged at %v, want below Warn so the self-report feed does not file it", gotLevels[0])
 	}
 }
 

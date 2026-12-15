@@ -573,6 +573,7 @@ func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key s
 		Head:             obs.HeadSHA,
 		HeadDirty:        headDirty,
 		Verdict:          humanVerdict(contributorVerdict),
+		ReviewPaused:     contributorVerdict.ReviewPaused,
 		ApprovedAsIsBy:   authorReplyApprovedBy(contributorVerdict),
 		Conflict:         humanConflict(obs) || stageGatedConflict(obs, headDirty),
 		Holds:            stagelabels.Holds(obs.Labels),
@@ -587,6 +588,7 @@ func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key s
 		ManualMerge:      manualMergeReason(obs.Reason),
 		LaneReason:       obs.Reason,
 		ManualMergeRule:  manualMergeRuleReasonFor(obs.Reason, workflowManual),
+		WorkflowRunsHeld: strings.HasPrefix(obs.Reason, prstage.WorkflowRunsHeldPrefix),
 		// The 085 actions ask for the approval that releases the fence
 		// instead of saying none helps (hivecommons/hive#14664).
 		ApprovalReleasesFence: obs.Reason == contributorLaneReasonWorkflowPath && !workflowManual,
@@ -965,7 +967,7 @@ func decisionCauseFor(reason string, workflowManual bool) string {
 			if kind == linkedIssueReasonHoldPrefix {
 				return "issue " + ref + ", which this PR closes, is on hold (`" + label + "`); remove `" + label + "` from " + ref + " to release this PR"
 			}
-			return "issue " + ref + ", which this PR closes, is parked for a decision (`" + label + "`); once it is decided, remove `" + label + "` from " + ref + " to release this PR"
+			return "issue " + ref + ", which this PR works on, is parked for a decision (`" + label + "`); once it is decided, remove `" + label + "` from " + ref + " to release this PR"
 		}
 	case reason == autoMergeReasonMergeRefusedReview:
 		return "GitHub refused the merge: branch protection requires an approving review from someone with write access, and the Hive App cannot give it. A GitHub **Approve** review on this head (or an App bypass in the branch rules) lets the hive merge it; the hive retries once GitHub reports the PR unblocked, or within 30 minutes"
@@ -1423,7 +1425,15 @@ func (c *Engine) fixDispatchStatusFor(obs stageObservation, pass *stageengine.PR
 	if !hiveFixedPR(obs, pass) && !adoptedInPlace {
 		return review.FixDispatchStatus{}, false
 	}
-	return c.fixDispatch(obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA)
+	status, ok := c.fixDispatch(obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA)
+	if ok {
+		// A person's direction recorded after the fixer gave up earns the
+		// head one more fix, which the dispatcher kicks on its next cycle
+		// (review.DirectionGrantOpen, hivecommons/hive#23538): until it
+		// does, the PR stays fixing instead of re-parking at 085.
+		status = status.WithDirectionGrant(c.humanChangeRequests, obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA)
+	}
+	return status, ok
 }
 
 // hiveFixedPR reports whether obs is the hive's own PR for the fixer's

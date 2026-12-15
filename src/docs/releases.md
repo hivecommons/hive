@@ -1,6 +1,6 @@
 # Tagged releases
 
-Hive ships continuously — every merge to a release line (`v5` and `v6` today) publishes moving image tags
+Hive ships continuously - every merge to a release line (`v5`, `v6` and `v7` today) publishes moving image tags
 (`<branch>-latest`, the three channels, an immutable short-SHA tag; see
 [release channels](release-channels.md)) with no human step. This page covers
 the second, **additive** layer on top of that: immutable, semver-tagged
@@ -9,12 +9,13 @@ no human ever pushes a tag or clicks "Draft a release" in the normal path.
 
 ## Release lines and the per-line semver policy
 
-Hive has three release lines, `v4`, `v5` and `v6` — the `release_lines` list
+Hive has three release lines, `v5`, `v6` and `v7` - the `release_lines` list
 in `.github/release-lines.yml` is the single source of truth, and is also the
 run-time allow-list `tagged-release.yml` consults before serving a branch
-(#9154). Since 2026-09-21 (#7721) **`v5` is the stable line** and **`v4` is
-the feature-frozen maintenance line**; since 2026-11-07 **`v6` is a release
-line too** (it was the #7563 development line before that). Each cuts its own
+(#9154). `v4` was retired from CI by #23260 (its section below and in the
+roadmap is historical). `v6` is the default branch and owns the `candidate`
+and `stable` channels (#23193, #23216); `v5` is still a release line and
+`v7` joined as one in the same re-cut (#23260). Each cuts its own
 semver tags:
 
 - **Every line cuts `vN.x.y` tags from its own branch.** `tagged-release.yml`
@@ -30,36 +31,38 @@ semver tags:
   checkout the script **refuses** to run rather than falling back to the
   global latest tag — the fall-through that minted a stray `v4.73.3` from
   `v5` on 2026-09-21 (deleted; see #7721).
-- **`v5` cuts `v5.x.y` tags** and, as the default branch, is the only line
+- **`v5` cuts `v5.x.y` tags.**
+- **`v6` cuts `v6.x.y` tags** and, as the default branch, is the only line
   that receives `workflow_run` and `schedule` events directly.
-- **`v6` cuts `v6.x.y` tags.** GitHub delivers `workflow_run` only to the
-  default branch's copy of the workflow, so the `v5` copy carries a `relay`
+- **`v7` cuts `v7.x.y` tags** through the same relay path as any non-default
+  line.
+- **Non-default lines are reached by a relay.** GitHub delivers `workflow_run`
+  only to the default branch's copy of the workflow, so the `v6` copy carries a `relay`
   job: when `docker.yml` completes a push build on another declared release
   line, it dispatches `tagged-release.yml --ref <line>`, and that line's own
   copy takes the backstop path (resolve the tip, require published images,
   derive, release) under its own `tagged-release-<line>` concurrency group.
-  The hourly schedule backstop stays default-branch only; a `v6` build that
-  was cancelled is picked up by its next completed build or by a manual
-  `gh workflow run tagged-release.yml --ref v6`.
-- **`v4` cuts `v4.x.y` tags** for the security and critical fixes it still
-  accepts under the freeze (#6346). Its copy of `tagged-release.yml` is
-  pinned to `v4` and labels its release PR `v4-freeze-exempt` so the required
-  `freeze-gate` check lets the automated release commit land.
-- Channels are independent of tags and did **not** move with the `v6` cut:
-  `stable`/`candidate`/`latest` follow v5 (`stable` by digest via
-  `promote-stable.yml`, which only ever runs from the default branch), `edge`
-  and `v6-latest` follow v6, and a `v6.x.y` tag is an additional immutable
-  retag of the same digest. See [release-channels.md](release-channels.md)
+  The hourly schedule backstop stays default-branch only; a `v5` or `v7` build
+  that was cancelled is picked up by its next completed build or by a manual
+  `gh workflow run tagged-release.yml --ref v5`.
+- **`v4` (historical)** cut `v4.x.y` tags for the security and critical fixes
+  it accepted under the freeze (#6346). It is no longer in `release_lines`,
+  so CI no longer serves it.
+- Channels are independent of tags. `candidate` and `stable` are owned by
+  `v6` (`stable` by digest via `promote-stable.yml`, which only runs for a
+  `v6` build, `head_branch == 'v6'`); `edge` still publishes from `v6` too,
+  alongside `v6-latest`. `latest` is still published by `v5`, and `v5`'s
+  `docker.yml` may keep publishing `candidate` until #23194 merges. A
+  `v6.x.y` tag is an additional immutable retag of the same digest. See [release-channels.md](release-channels.md)
   and the [digest-verifiable rollback](release-rollback.md) runbook.
 
-The rest of this page describes the path as it runs on `v5`; the `v6` copy is
-the same file reached through the relay, and the `v4` copy differs only in
-the branch name and the exempt label.
+The rest of this page describes the path as it runs on the default branch,
+`v6`; the `v5` and `v7` copies are the same file reached through the relay.
 
 ## What triggers a release
 
 `.github/workflows/tagged-release.yml` runs after every successful
-`Build and Push Docker Image` (`docker.yml`) run on `v5` — a `workflow_run`
+`Build and Push Docker Image` (`docker.yml`) run on `v6` - a `workflow_run`
 trigger, not a tag push, because there is no tag until this workflow decides
 to create one. It never runs for `v2`, `mk`, `dd`, or a manual
 `workflow_dispatch` build.
@@ -199,12 +202,13 @@ errors loudly) rather than a silent pick — remove all but one.
 
 | Tag | Written by | Moves? |
 |---|---|---|
-| `candidate`, `latest` | `docker.yml`, every merge to `v5` | Yes — moving pointers |
+| `candidate` | `docker.yml`, every merge to `v6` (`v5` may still retag it until #23194 merges) | Yes - moving pointer |
+| `latest` | `docker.yml`, every merge to `v5` | Yes - moving pointer |
 | `edge` | `docker.yml`, every merge to `v6` | Yes — moving pointer |
-| `stable` | `promote-stable.yml`, digest promotion of the newest `v5` build that crossed the 24-hour line after the [stable soak gate](stable-soak-policy.md), while the hub stable auto-promotion toggle is playing | Yes — moving pointer |
-| `<branch>-latest` (`v4-latest`, `v5-latest`, `v6-latest`) | `docker.yml`, every merge to that branch | Yes — moving pointers |
+| `stable` | `promote-stable.yml`, digest promotion of the newest `v6` build that crossed the 24-hour line after the [stable soak gate](stable-soak-policy.md), while the hub stable auto-promotion toggle is playing | Yes - moving pointer |
+| `<branch>-latest` (`v5-latest`, `v6-latest`, `v7-latest`; `v4-latest` is historical) | `docker.yml`, every merge to that branch | Yes - moving pointers |
 | `<7-hex-sha>` | `docker.yml`, every successful build | No — immutable, but not a *release* |
-| `v5.x.y`, `v6.x.y` | `tagged-release.yml` on that line, only when a release is cut | No — immutable, and **is** the release |
+| `v5.x.y`, `v6.x.y`, `v7.x.y` | `tagged-release.yml` on that line, only when a release is cut | No - immutable, and **is** the release |
 
 `tagged-release.yml` never writes `stable`/`candidate`/`edge`. Channel promotion is a
 separate, deliberate policy described in
@@ -366,8 +370,8 @@ would mean every release pushes a real, one-off `release-gate/v<version>`
 image and moving tag to GHCR purely to obtain a status check that only needs
 the `gate` job (a few seconds) to run. `docker.yml`'s `gate` job carries a
 `release-gate/*` exception so that never happens, on any trigger: the scratch
-branch name is deliberately not in `docker.yml`'s `LONG_LIVED` set (`v4 v5 mk
-dd`) and the exception forces `push=false` for it unconditionally, so this
+branch name is deliberately not in `docker.yml`'s `LONG_LIVED` set (`v5 mk
+dd v6 v7`) and the exception forces `push=false` for it unconditionally, so this
 detour never pushes a GHCR image or moves a channel tag; `gate` runs
 regardless of push policy, which is all this needs. The scratch branch is
 deleted by the merge step's `trap ... EXIT` once that step starts, whether the

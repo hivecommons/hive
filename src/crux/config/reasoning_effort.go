@@ -10,24 +10,54 @@ import "strings"
 // changing behaviour.
 const AgyDefaultEffort = "low"
 
-// AgyLaunchEffort returns the --effort agy is launched with: the configured
-// reasoning effort when it is one agy accepts (low/medium/high), else the
-// effort encoded in agy's model id suffix, else AgyDefaultEffort. The
-// rejection mirrors the contributor relay's rule — agy refuses efforts from
-// codex's wider vocabulary (e.g. xhigh), and launching with one would make
-// agy ignore the model outright, the exact failure --effort exists to prevent.
-func AgyLaunchEffort(model, effort string) string {
-	for _, v := range ReasoningEffortsByBackend["agy"] {
-		if v == effort {
-			return effort
-		}
-	}
+// agyOrchestratorModelPrefix marks agy's Orchestrator ids (planner and
+// executor, each with its own effort). agy 1.5.30 refuses --effort for them.
+const agyOrchestratorModelPrefix = "gemini-pro-orchestrator"
+
+// isAgyOrchestrator reports whether model is an agy Orchestrator id.
+func isAgyOrchestrator(model string) bool {
+	return strings.HasPrefix(model, agyOrchestratorModelPrefix)
+}
+
+// agyModelSuffixEffort returns the effort encoded in agy's model id suffix
+// (-low/-medium/-high/-xhigh/-max), or "" when the id carries none.
+func agyModelSuffixEffort(model string) string {
 	for _, v := range ReasoningEffortsByBackend["agy"] {
 		if strings.HasSuffix(model, "-"+v) {
 			return v
 		}
 	}
+	return ""
+}
+
+// AgyLaunchEffort returns the --effort agy is launched with, or "" when agy
+// must be given no --effort at all. agy 1.5.30 refuses --effort for
+// Orchestrator ids and for suffixed ids (the suffix is the effort, and --model
+// alone is honoured), so those get "". For an unsuffixed adjustable id it is
+// the configured effort when agy accepts it, else AgyDefaultEffort.
+func AgyLaunchEffort(model, effort string) string {
+	if model == "" || isAgyOrchestrator(model) || agyModelSuffixEffort(model) != "" {
+		return ""
+	}
+	for _, v := range ReasoningEffortsByBackend["agy"] {
+		if v == effort {
+			return effort
+		}
+	}
 	return AgyDefaultEffort
+}
+
+// agyAttributedEffort is the effort the attribution trail records for agy:
+// the model suffix for a suffixed id, nothing for an Orchestrator id, and
+// otherwise what AgyLaunchEffort sends.
+func agyAttributedEffort(model, configured string) string {
+	if model == "" || isAgyOrchestrator(model) {
+		return ""
+	}
+	if s := agyModelSuffixEffort(model); s != "" {
+		return s
+	}
+	return AgyLaunchEffort(model, configured)
 }
 
 // ResolveReasoningEffort reports the reasoning effort the runtime actually
@@ -45,8 +75,9 @@ func AgyLaunchEffort(model, effort string) string {
 // that misreports is worse than one that says nothing.
 //
 // The rules mirror the launch path exactly:
-//   - agy REQUIRES --effort whenever --model is given, so with a model it runs
-//     at AgyLaunchEffort(model, configured) and with no model at no effort at all.
+//   - agy is attributed the effort agyAttributedEffort gives: the suffix for a
+//     suffixed id, nothing for an Orchestrator id, else the effort it is
+//     launched with; with no model, no effort at all.
 //   - codex is launched with `-c model_reasoning_effort` only when an effort
 //     is configured; unset means codex's own default, which the hive does not
 //     resolve, so the honest answer is the configured value verbatim.
@@ -68,10 +99,7 @@ func AgyLaunchEffort(model, effort string) string {
 func ResolveReasoningEffort(backend, model, configured string) string {
 	switch backend {
 	case "agy":
-		if model != "" {
-			return AgyLaunchEffort(model, configured)
-		}
-		return ""
+		return agyAttributedEffort(model, configured)
 	case "codex", "omp", GatewayKindLiteLLM:
 		return configured
 	case CopilotBackend:

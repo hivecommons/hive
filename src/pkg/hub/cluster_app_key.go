@@ -183,9 +183,17 @@ type clusterAppIdentity struct {
 	//
 	// Forge distinguishes "public, whose URLs are legitimately empty" from "no
 	// forge resolved"; the URLs alone cannot.
-	APIURL      string
-	BaseURL     string
-	Forge       string
+	APIURL  string
+	BaseURL string
+	Forge   string
+	// ForgeKnown reports that Forge came from POSITIVE evidence — the hive's
+	// recorded host, an explicitly stated cluster default forge, or a resolved
+	// App — rather than public github.com by SILENCE. It matters because
+	// silence is not evidence: an under-backfilled Enterprise cluster record
+	// (flat github.ibm.com app_id, blank URLs) resolves Forge to public, and
+	// treating that as a real public forge would migrate the enterprise slug and
+	// coerce the App. When false, app_id is the only forge evidence there is.
+	ForgeKnown  bool
 	PrivateKey  string
 	Fingerprint string
 }
@@ -206,12 +214,138 @@ func (i *clusterAppIdentity) normalizePublicSlug() {
 	if i == nil || i.AppSlug == "" {
 		return
 	}
-	if i.AppID == config.PublicGitHubAppID || isPublicForgeHost(i.Forge) {
+	// ONE forge decides the slug migration: the forge this identity resolved
+	// to. app_id is consulted only when that forge is unknown.
+	//
+	// The previous form applied BOTH rules in sequence, so a public-forge
+	// identity carrying EnterpriseGitHubAppID had its slug normalized to the
+	// ENTERPRISE slug by the second rule — silently turning a cross-forge
+	// assignment into a coherent-looking wrong answer. A public forge must never
+	// end up with the enterprise slug; if the App truly belongs elsewhere, the
+	// identity is refused by forgeMismatch/coerceIdentityOntoForge rather than
+	// normalized.
+	switch {
+	case i.ForgeKnown && i.Forge != "":
+		if isPublicForgeHost(i.Forge) {
+			i.AppSlug = config.NormalizePublicGitHubAppSlug(i.AppSlug)
+		} else if sameGitHubHost(i.Forge, forgeHostLabel(config.EnterpriseGitHubBaseURL)) {
+			i.AppSlug = config.NormalizeEnterpriseGitHubAppSlug(i.AppSlug)
+		}
+		// A third forge keeps its explicit slug untouched.
+	case i.AppID == config.PublicGitHubAppID:
 		i.AppSlug = config.NormalizePublicGitHubAppSlug(i.AppSlug)
-	}
-	if i.AppID == config.EnterpriseGitHubAppID || sameGitHubHost(i.Forge, forgeHostLabel(config.EnterpriseGitHubBaseURL)) {
+	case i.AppID == config.EnterpriseGitHubAppID:
 		i.AppSlug = config.NormalizeEnterpriseGitHubAppSlug(i.AppSlug)
+	case i.Forge != "":
+		// No App and no positive forge evidence: fall back to the forge label.
+		if isPublicForgeHost(i.Forge) {
+			i.AppSlug = config.NormalizePublicGitHubAppSlug(i.AppSlug)
+		} else if sameGitHubHost(i.Forge, forgeHostLabel(config.EnterpriseGitHubBaseURL)) {
+			i.AppSlug = config.NormalizeEnterpriseGitHubAppSlug(i.AppSlug)
+		}
 	}
+}
+
+// crossForgeAppMismatch reports a positive cross-forge App assignment: appID is
+// an App this build knows is registered on a DIFFERENT host than hiveForge.
+// Empty means either the pair is coherent or the evidence is unknown.
+//
+// It is the single predicate behind every refusal on the assignment and
+// delivery paths, so the hub, the pending-config queue and the heartbeat repair
+// cannot disagree about what "cross-forge" means.
+func crossForgeAppMismatch(hiveForge string, appID int64) string {
+	if appID == 0 || appID == config.PlaceholderAppID {
+		return ""
+	}
+	appForge := config.ForgeOfAppID(appID)
+	// An EMPTY hive forge is unknown, not public. forgeHostLabel("") resolves
+	// to github.com, so normalising before this check would turn silence into a
+	// confident public claim and refuse every enterprise App on an
+	// under-backfilled hive.
+	if strings.TrimSpace(hiveForge) == "" {
+		return ""
+	}
+	hiveForge = forgeHostLabel(hiveForge)
+	// Only a KNOWN forge can be judged: a cluster's api_url may point at a
+	// proxy or test double, which is not an App registry this build understands.
+	if appForge == "" || !config.KnownForge(hiveForge) || sameGitHubHost(appForge, hiveForge) {
+		return ""
+	}
+	return fmt.Sprintf("app_id %d is the GitHub App on %s, but this hive's forge is %s", appID, appForge, hiveForge)
+}
+
+// forgeMismatch reports whether this identity's App belongs to a different
+// forge than the identity names. Empty means coherent or unknown.
+func (i *clusterAppIdentity) forgeMismatch() string {
+	if i == nil {
+		return ""
+	}
+	if msg := crossForgeAppMismatch(i.Forge, i.AppID); msg != "" {
+		return msg
+	}
+	// The slug is the install-link input, so a known slug from the other forge
+	// is just as disqualifying as the App ID.
+	if i.Forge != "" && config.KnownForge(i.Forge) {
+		if slugForge := config.ForgeOfAppSlug(i.AppSlug); slugForge != "" && !sameGitHubHost(slugForge, i.Forge) {
+			return fmt.Sprintf("app_slug %q is the GitHub App on %s, but this hive's forge is %s", i.AppSlug, slugForge, forgeHostLabel(i.Forge))
+		}
+	}
+	return ""
+}
+
+// forgeURLsFor returns the EXPLICIT api/base URLs for a forge. Public
+// github.com is stated rather than left empty on purpose: the spoke reads an
+// empty URL as "unchanged", so an empty public URL cannot clear a stale
+// Enterprise URL from a misassigned spoke. Stating the full set is what makes
+// the correction atomic.
+func forgeURLsFor(forge string) (apiURL, baseURL string) {
+	if isPublicForgeHost(forge) {
+		return config.DefaultGitHubAPIURL, config.DefaultGitHubBaseURL
+	}
+	host := forgeHostLabel(forge)
+	return "https://" + host + gheAPIPathSuffix, "https://" + host
+}
+
+// coerceIdentityOntoForge refuses to hand out an App issued by a different
+// forge than the identity names. When the elected forge is one this build can
+// name an App on, it rebuilds the identity as that forge's App — with the
+// App-matching key looked up by app_id and the URLs stated explicitly, so the
+// spoke moves registries in one atomic set. When the build cannot name an App
+// on the forge, it reports uncorrected and the caller says nothing.
+//
+// It never blanks key material on the SPOKE: an empty PrivateKey here means
+// "leave the spoke's key alone" (HasKey contract), and the caller only pushes
+// a key when HasKey() is true.
+func (s *HubServer) coerceIdentityOntoForge(i *clusterAppIdentity) (corrected bool, msg string) {
+	if i == nil {
+		return false, ""
+	}
+	msg = i.forgeMismatch()
+	if msg == "" {
+		return false, ""
+	}
+	appID, slug := builtinAppOfForge(i.Forge)
+	if appID == 0 {
+		return false, msg
+	}
+	i.AppID = appID
+	if slug != "" {
+		i.AppSlug = slug
+	}
+	// Whatever key rode in belonged to the WRONG App.
+	i.PrivateKey, i.Fingerprint = "", ""
+	if s != nil {
+		if k, ok := s.appKeysByAppID()[appID]; ok && k.PrivateKey != "" {
+			i.PrivateKey, i.Fingerprint = k.PrivateKey, k.Fingerprint
+			if i.AppSlug == "" {
+				i.AppSlug = k.AppSlug
+			}
+		}
+	}
+	i.APIURL, i.BaseURL = forgeURLsFor(i.Forge)
+	i.ForgeKnown = true
+	i.normalizePublicSlug()
+	return true, msg
 }
 
 // appIdentityForCluster resolves the App identity the hub should enforce on a
@@ -269,8 +403,14 @@ func (s *HubServer) appIdentityForHive(h *SaaSHive, clusterID string) *clusterAp
 		// the two build-constant Apps are per-forge facts, so this is the one
 		// answer that is still knowable. It is deliberately narrow: hive
 		// intent only (an unclaimed placeholder elects nothing and still gets
-		// nil), and only forges this build can name.
-		return s.builtinIdentityForForge(electedForgeForHive(h, nil))
+		// nil), and only forges this build can name. A CLAIMED hive with an
+		// empty github_host means public github.com by the field's contract, so
+		// it must never fall back to an Enterprise cluster's App.
+		forge := electedForgeForHive(h, nil)
+		if forge == "" && hiveClaimed(h) {
+			forge = publicForgeHost
+		}
+		return s.builtinIdentityForForge(forge)
 	}
 	resolved := ResolveHiveIdentityInFleet(h, &c, s.forgeAppsAcrossFleet())
 	// A hive that ELECTED a forge no cluster entry names an App on still has a
@@ -284,7 +424,14 @@ func (s *HubServer) appIdentityForHive(h *SaaSHive, clusterID string) *clusterAp
 	// cluster stated that default forge with positive evidence. This repairs a
 	// GHE-default cluster that omitted github_app_id without treating an empty,
 	// under-backfilled cluster record as proof that it is public github.com.
-	if resolved.AppID == 0 && resolved.Forge != "" && (resolved.FromHiveIntent || clusterDefaultForgeHasPositiveEvidence(&c, resolved.Forge)) {
+	// A dropped cross-forge cluster App may be replaced by the forge's build
+	// App ONLY when the HIVE itself elected that forge. On the cluster's forge
+	// alone the honest answer is "no App yet": substituting the build App would
+	// silently turn a broken cluster entry into a coherent push, which is the
+	// hub inventing an identity for a cluster that names the other registry.
+	allowBuiltin := resolved.FromHiveIntent ||
+		(!resolved.CrossForgeAppDropped && clusterDefaultForgeHasPositiveEvidence(&c, resolved.Forge))
+	if resolved.AppID == 0 && resolved.Forge != "" && allowBuiltin {
 		if appID, slug := builtinAppOfForge(resolved.Forge); appID != 0 {
 			resolved.AppID = appID
 			if resolved.AppSlug == "" {
@@ -295,19 +442,66 @@ func (s *HubServer) appIdentityForHive(h *SaaSHive, clusterID string) *clusterAp
 	if resolved.AppID == 0 {
 		return nil
 	}
+	// Is the resolved forge POSITIVE evidence, or public-by-silence? Hive
+	// intent and an explicitly stated cluster default forge are evidence;
+	// public-by-silence is not (an under-backfilled Enterprise record resolves
+	// its forge to public, and treating that as real would migrate its slug and
+	// coerce its App).
+	//
+	// With positive evidence, a cross-forge App is a HARD MISMATCH: rebuild onto
+	// the elected forge's App when this build can name one, otherwise say
+	// nothing. NEVER write the wrong forge's App.
+	forgeTrusted := resolved.FromHiveIntent || clusterDefaultForgeHasPositiveEvidence(&c, resolved.Forge)
 	identity := &clusterAppIdentity{
-		AppID:   resolved.AppID,
-		AppSlug: resolved.AppSlug,
-		APIURL:  resolved.APIURL,
-		BaseURL: resolved.BaseURL,
-		Forge:   resolved.Forge,
+		AppID:      resolved.AppID,
+		AppSlug:    resolved.AppSlug,
+		APIURL:     resolved.APIURL,
+		BaseURL:    resolved.BaseURL,
+		Forge:      resolved.Forge,
+		ForgeKnown: forgeTrusted,
 	}
 	identity.normalizePublicSlug()
-	// The KEY must follow the APP, not the cluster. A hive that elected a forge
-	// its cluster does not default to needs that App's key; the cluster's key
-	// belongs to a different App and would fail auth even with a correct app_id.
-	if resolved.FromHiveIntent && resolved.AppID != c.GitHubAppID {
-		if k, found := s.appKeysByAppID()[resolved.AppID]; found && k.PrivateKey != "" {
+	if forgeTrusted {
+		if corrected, msg := s.coerceIdentityOntoForge(identity); msg != "" {
+			if !corrected {
+				if s.logger != nil {
+					s.logger.Warn("heartbeat: refusing to assign a cross-forge GitHub App — no App this hub can name on the hive's forge",
+						"hive_id", hiveIDOf(h),
+						"cluster_id", clusterID,
+						"mismatch", msg,
+						"remedy", "name the correct-forge App (app_id and app_slug) for this cluster in clusters.json",
+					)
+				}
+				return nil
+			}
+			if s.logger != nil {
+				s.logger.Info("heartbeat: replaced a cross-forge GitHub App identity with the hive forge's App",
+					"hive_id", hiveIDOf(h),
+					"cluster_id", clusterID,
+					"mismatch", msg,
+					"app_id", identity.AppID,
+					"app_slug", identity.AppSlug,
+					"key_found", identity.HasKey(),
+				)
+			}
+		}
+	}
+	// The KEY must follow the APP, not the cluster. A hive that elected (or was
+	// corrected onto) a forge its cluster does not default to needs that App's
+	// key; the cluster's key belongs to a different App and would fail auth
+	// even with a correct app_id.
+	//
+	// Compare against the cluster's RESOLVED default App, not the flat
+	// github_app_id: a cluster written in the `default_forge` + `forges` map
+	// shape leaves the flat field blank, and reading it would send a hive whose
+	// App IS the cluster default to the fleet lookup instead of its own stored
+	// PEM — a keyless spoke that never gets its key.
+	defaultAppID := int64(0)
+	if def, ok := clusterAppForForge(&c, clusterForgeHost(&c)); ok {
+		defaultAppID = def.AppID
+	}
+	if identity.AppID != defaultAppID {
+		if k, found := s.appKeysByAppID()[identity.AppID]; found && k.PrivateKey != "" {
 			identity.PrivateKey = k.PrivateKey
 			identity.Fingerprint = k.Fingerprint
 			if identity.AppSlug == "" {
@@ -331,6 +525,14 @@ func (s *HubServer) appIdentityForHive(h *SaaSHive, clusterID string) *clusterAp
 	identity.Fingerprint = fp
 	identity.normalizePublicSlug()
 	return identity
+}
+
+// hiveIDOf returns a hive's ID for logging without dereferencing nil.
+func hiveIDOf(h *SaaSHive) string {
+	if h == nil {
+		return ""
+	}
+	return h.ID
 }
 
 // assignTimeAppIdentity resolves the COMPLETE forge identity set an assigning
@@ -367,10 +569,42 @@ func (s *HubServer) assignTimeAppIdentity(h *SaaSHive) *HeartbeatGitHubAppConfig
 		// the elected forge), so appIdentityForHive returned before any App
 		// logic. The elected forge is still a fact, and the two build-constant
 		// Apps are per-forge constants — positive knowledge, not invention.
-		identity = s.builtinIdentityForForge(electedForgeForHive(h, s.clusterForHive(h)))
+		forge := electedForgeForHive(h, s.clusterForHive(h))
+		if forge == "" && hiveClaimed(h) {
+			// Empty github_host on a CLAIMED hive is public github.com by the
+			// field's contract. Never inherit the cluster's App for it.
+			forge = publicForgeHost
+		}
+		identity = s.builtinIdentityForForge(forge)
 	}
 	if identity == nil || identity.AppID == 0 {
 		return nil
+	}
+	// Never assign a cross-forge App — when the forge is POSITIVELY known.
+	// Public-by-silence is not evidence, so an under-backfilled Enterprise
+	// cluster record keeps its App (its URLs stay empty, exactly as before).
+	// An unknown forge (public-by-silence) says nothing about URLs, matching
+	// prior behaviour.
+	trustedForge := electedForgeForHive(h, s.clusterForHive(h)) != "" || hiveClaimed(h)
+	if msg := identity.forgeMismatch(); msg != "" && trustedForge {
+		if corrected, _ := s.coerceIdentityOntoForge(identity); !corrected {
+			if s.logger != nil {
+				s.logger.Warn("assign: refusing to assign a cross-forge GitHub App — no App this hub can name on the hive's forge",
+					"hive_id", h.ID,
+					"mismatch", msg,
+					"remedy", "name the correct-forge App for this cluster in clusters.json, or supply app_id/installation_id/app_private_key on the assign request",
+				)
+			}
+			return nil
+		}
+	}
+	// The complete identity set must travel together. A public App delivered
+	// with empty URLs leaves the spoke's previous Enterprise URLs in place, the
+	// spoke then refuses the set as inconsistent, and the wrong install link
+	// survives. State the forge's URLs explicitly — but only for a coherent
+	// identity, never to stamp a guessed forge onto a silent record.
+	if identity.Forge != "" && identity.forgeMismatch() == "" {
+		identity.APIURL, identity.BaseURL = forgeURLsFor(identity.Forge)
 	}
 	cfg := &HeartbeatGitHubAppConfig{
 		AppID:   identity.AppID,
@@ -399,14 +633,15 @@ func (s *HubServer) builtinIdentityForForge(forge string) *clusterAppIdentity {
 	if appID == 0 {
 		return nil
 	}
-	identity := &clusterAppIdentity{AppID: appID, AppSlug: slug, Forge: forge}
-	// Public github.com is the spoke's default forge, so its URLs stay empty —
-	// writing them would pin a value the spoke already assumes. Enterprise must
-	// be stated explicitly.
-	if !isPublicForgeHost(forge) {
-		identity.BaseURL = config.EnterpriseGitHubBaseURL
-		identity.APIURL = config.EnterpriseGitHubAPIURL
-	}
+	identity := &clusterAppIdentity{AppID: appID, AppSlug: slug, Forge: forge, ForgeKnown: true}
+	// State the URLs EXPLICITLY for every forge, public included.
+	//
+	// The spoke reads an empty api_url/base_url as "leave mine alone", so an
+	// empty public URL cannot clear a stale Enterprise URL from a misassigned
+	// spoke — the delivery is then refused as an inconsistent set and the spoke
+	// stays on the wrong registry. That is exactly how a github.com hive kept a
+	// github.ibm.com install link. The full set must move together.
+	identity.APIURL, identity.BaseURL = forgeURLsFor(forge)
 	if k, found := s.appKeysByAppID()[appID]; found && k.PrivateKey != "" {
 		identity.PrivateKey = k.PrivateKey
 		identity.Fingerprint = k.Fingerprint
@@ -956,6 +1191,33 @@ func (s *HubServer) appKeyConfigForHeartbeat(hiveID, clusterID string, spokeFing
 	}
 	if !decision.Push || identity == nil {
 		return nil
+	}
+	// Every delivery states its forge URLs explicitly when the identity is
+	// coherent. A public identity resolved from a cluster whose URLs are blank
+	// otherwise ships app_id without URLs; the spoke reads that as "unchanged"
+	// and keeps a stale Enterprise api_url/base_url, refusing the mixed set and
+	// never converging. (Cross-forge identities are refused just below.)
+	if identity.Forge != "" && identity.forgeMismatch() == "" {
+		identity.APIURL, identity.BaseURL = forgeURLsFor(identity.Forge)
+	}
+	// LAST LINE OF DEFENCE. Nothing on this path may hand a spoke an App from a
+	// different forge than the identity names, when the hive's forge is
+	// POSITIVELY known. Public-by-silence records keep their under-backfilled
+	// Enterprise App exactly as before.
+	if hiveForgeKnown {
+		if msg := identity.forgeMismatch(); msg != "" {
+			if logger != nil {
+				logger.Warn("REFUSING to push a cross-forge github app config to spoke — nothing was sent",
+					"hive_id", hiveID,
+					"cluster_id", clusterID,
+					"mismatch", msg,
+					"app_id", identity.AppID,
+					"app_slug", identity.AppSlug,
+					"remedy", "correct github_app_id/github_app_slug/github_api_url/github_base_url for this cluster in clusters.json",
+				)
+			}
+			return nil
+		}
 	}
 	// An identity with no key still repairs an app_id. Sending its empty
 	// PrivateKey is safe and intended — the spoke callback reads an empty

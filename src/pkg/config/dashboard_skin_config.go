@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/dashboard/skin"
 	dashboardtheme "github.com/hivecommons/hive/pkg/dashboard/theme"
@@ -67,18 +68,30 @@ const (
 	SkinAutoUpdateMinor = "minor"
 )
 
+// Dashboard PWA display modes (dashboard.pwa_display, RFC #22969 S-19).
+const (
+	PWADisplayBrowser    = "browser"
+	PWADisplayStandalone = "standalone"
+)
+
 // Onboarding steps the getting-started gate may require (dashboard.onboarding
 // .required_steps); the ids are the welcome checklist steps in
 // static-src/js/welcome.js.
 const (
 	OnboardingStepGitHubApp = "github-app"
-	OnboardingStepLogins    = "logins"
+	// OnboardingStepMethods covers the first-time skin's second condition:
+	// every available agent has a concrete method (backend) AND a concrete
+	// model. It is one step on purpose — "pick methods and models for the
+	// agents" is the owner's condition, and splitting it would make the gate
+	// wait twice for one sitting.
+	OnboardingStepMethods = "methods"
+	OnboardingStepLogins  = "logins"
 )
 
 // defaultOnboardingRequiredSteps is dashboard.onboarding.required_steps when
-// the operator leaves it unset (RFC #22969: the forge app and one provider
-// login).
-var defaultOnboardingRequiredSteps = []string{OnboardingStepGitHubApp, OnboardingStepLogins}
+// the operator leaves it unset: the first-time skin's three conditions (forge
+// app, agent methods/models, one AI-provider login).
+var defaultOnboardingRequiredSteps = []string{OnboardingStepGitHubApp, OnboardingStepMethods, OnboardingStepLogins}
 
 // onboardingSteps lists every step dashboard.onboarding.required_steps may
 // name.
@@ -159,8 +172,15 @@ type DashboardOnboardingConfig struct {
 	// the gate off. Default on.
 	Gate *bool `yaml:"gate,omitempty" json:"gate,omitempty"`
 	// RequiredSteps lists the welcome steps that must be done before the
-	// full dashboard shows. Default: github-app and logins.
+	// full dashboard shows. Default: github-app, methods and logins.
 	RequiredSteps []string `yaml:"required_steps,omitempty" json:"required_steps,omitempty"`
+	// ReclaimDeadline is the RFC3339 instant after which a hub-provisioned
+	// hive in its first-run window is reclaimed. It is set by the provisioner
+	// (or the hub), never by the browser; the spoke only renders it. Empty
+	// means this hive is not on a reclaim clock and no countdown shows. The
+	// authoritative fallback is HIVE_PROVISIONED_AT + the 24h first-run TTL
+	// (see FirstTimeReclaimDeadline).
+	ReclaimDeadline string `yaml:"reclaim_deadline,omitempty" json:"reclaim_deadline,omitempty"`
 }
 
 // ViewerChoiceEnabled is the effective dashboard.skins.viewer_choice
@@ -439,6 +459,25 @@ func (d DashboardOnboardingConfig) GateEnabled() bool {
 	return d.Gate == nil || *d.Gate
 }
 
+// PWADisplayOrDefault is the effective dashboard.pwa_display (default
+// browser, the pre-option behaviour).
+func PWADisplayOrDefault(d DashboardConfig) string {
+	if v := strings.TrimSpace(d.PWADisplay); v != "" {
+		return v
+	}
+	return PWADisplayBrowser
+}
+
+// ValidateDashboardPWADisplay validates dashboard.pwa_display.
+func ValidateDashboardPWADisplay(raw string) error {
+	switch strings.TrimSpace(raw) {
+	case "", PWADisplayBrowser, PWADisplayStandalone:
+		return nil
+	default:
+		return fmt.Errorf("dashboard.pwa_display %q: must be %s or %s", raw, PWADisplayBrowser, PWADisplayStandalone)
+	}
+}
+
 // RequiredStepsOrDefault is the effective dashboard.onboarding.required_steps.
 func (d DashboardOnboardingConfig) RequiredStepsOrDefault() []string {
 	if len(d.RequiredSteps) > 0 {
@@ -569,6 +608,11 @@ func ValidateDashboardOnboarding(o DashboardOnboardingConfig) error {
 	for _, step := range o.RequiredSteps {
 		if !slices.Contains(onboardingSteps, step) {
 			return fmt.Errorf("dashboard.onboarding.required_steps: %q is not a welcome step (%s)", step, strings.Join(onboardingSteps, ", "))
+		}
+	}
+	if raw := strings.TrimSpace(o.ReclaimDeadline); raw != "" {
+		if _, err := time.Parse(time.RFC3339, raw); err != nil {
+			return fmt.Errorf("dashboard.onboarding.reclaim_deadline %q: must be an RFC3339 timestamp or empty", raw)
 		}
 	}
 	return nil

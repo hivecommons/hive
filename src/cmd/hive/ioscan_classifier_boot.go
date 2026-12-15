@@ -143,12 +143,15 @@ func installIoscanClassifier(sched ioscanClassifierSink, alerts ioscanClassifier
 	if model == "" {
 		model = ioscan.DefaultClassifierModel
 	}
+	effort := cl.NormalizedReasoningEffort()
 	classifier, cerr := ioscan.NewLLMClassifier(ioscan.LLMClassifierConfig{
 		Endpoint:   endpoint,
 		APIKeyFunc: ioscanClassifierAPIKey(cfg, endpoint, apiKey),
 		Model:      model,
 		// ioscan.classifier.timeout_s; unset keeps the 20s default (#20784).
 		Timeout: cl.TimeoutOrDefault(),
+		// ioscan.classifier.reasoning_effort; empty omits it (#23258).
+		ReasoningEffort: effort,
 	})
 	switch {
 	case cerr != nil && classifierFailClosed:
@@ -169,7 +172,8 @@ func installIoscanClassifier(sched ioscanClassifierSink, alerts ioscanClassifier
 		sched.SetClassifierBudgetPerEval(cl.EndpointCallsPerEvalOrDefault())
 		alert.clear()
 		logger.Info("ioscan semantic classifier enabled", "model", model, "endpoint_from", endpointSource,
-			"calls_per_eval", cl.EndpointCallsPerEvalOrDefault(), "timeout_s", cl.TimeoutSecondsOrDefault(), "fail_closed", classifierFailClosed)
+			"calls_per_eval", cl.EndpointCallsPerEvalOrDefault(), "timeout_s", cl.TimeoutSecondsOrDefault(),
+			"reasoning_effort", effort, "fail_closed", classifierFailClosed)
 	}
 }
 

@@ -1,7 +1,9 @@
 package github
 
 import (
+	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -159,5 +161,38 @@ func TestResetREST404NegativeCacheForTest_ForgetsCached404(t *testing.T) {
 	get()
 	if requests != 2 {
 		t.Fatalf("server requests after reset = %d, want 2 (cached 404 must be forgotten)", requests)
+	}
+}
+
+// TestNewClientForTestForgetsCached404OnReusedPort pins the isolation every
+// NewClientForTest caller relies on (hivecommons/hive#23712): an earlier
+// test's server answered 404 for o/r#5 and the kernel handed its port to a
+// later test's server. A client built for the later server must reach it,
+// not replay the earlier server's 404 from the shared cache.
+func TestNewClientForTestForgetsCached404OnReusedPort(t *testing.T) {
+	ctx := context.Background()
+	earlier := httptest.NewServer(http.NotFoundHandler())
+	addr := earlier.Listener.Addr().String()
+	if _, _, err := NewClientForTest(earlier.URL, "o", []string{"r"}, prTestLogger()).client.PullRequests.Get(ctx, "o", "r", 5); err == nil {
+		t.Fatal("earlier server answered o/r#5, want a 404")
+	}
+	earlier.Close()
+
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Skipf("cannot rebind %s: %v", addr, err)
+	}
+	later := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"number":5}`)
+	}))
+	_ = later.Listener.Close()
+	later.Listener = ln
+	later.Start()
+	defer later.Close()
+
+	pr, _, err := NewClientForTest(later.URL, "o", []string{"r"}, prTestLogger()).client.PullRequests.Get(ctx, "o", "r", 5)
+	if err != nil || pr.GetNumber() != 5 {
+		t.Fatalf("o/r#5 on the reused port = %v, %v; want #5 from the later server", pr, err)
 	}
 }

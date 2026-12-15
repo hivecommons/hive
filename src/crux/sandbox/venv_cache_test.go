@@ -65,6 +65,112 @@ func TestVenvCacheKey(t *testing.T) {
 	}
 }
 
+func TestVenvCacheKeyExtraFiles(t *testing.T) {
+	ws := t.TempDir()
+	writeFile(t, filepath.Join(ws, "runtime", "python-version"), "3.12")
+	if _, ok := VenvCacheKey("o/r", ws, "runtime/python-version"); ok {
+		t.Fatal("extra file alone must not enable Python sharing")
+	}
+
+	writeFile(t, filepath.Join(ws, "uv.lock"), "locked")
+	legacy, ok := VenvCacheKey("o/r", ws)
+	if !ok {
+		t.Fatal("lockfile should enable sharing")
+	}
+	k1, ok := VenvCacheKey("o/r", ws, "runtime/python-version")
+	if !ok || k1 == legacy {
+		t.Fatal("extra file must contribute to the key")
+	}
+	if _, ok := VenvCacheKey("o/r", ws, "runtime/python-version", "missing"); ok {
+		t.Fatal("a missing second extra file must disable sharing")
+	}
+	writeFile(t, filepath.Join(ws, "runtime", "python-version"), "3.13")
+	k2, ok := VenvCacheKey("o/r", ws, "runtime/python-version")
+	if !ok || k2 == k1 {
+		t.Fatal("runtime update must change the key")
+	}
+	if err := os.Remove(filepath.Join(ws, "runtime", "python-version")); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := VenvCacheKey("o/r", ws, "runtime/python-version"); ok {
+		t.Fatal("missing extra file must disable sharing")
+	}
+}
+
+func TestVenvCacheKeyExtraFilePaths(t *testing.T) {
+	ws := t.TempDir()
+	outside := t.TempDir()
+	writeFile(t, filepath.Join(ws, "uv.lock"), "locked")
+	writeFile(t, filepath.Join(ws, "runtime"), "3.12")
+	writeFile(t, filepath.Join(outside, "runtime"), "3.13")
+	if err := os.Symlink("runtime", filepath.Join(ws, "inside")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "runtime"), filepath.Join(ws, "outside")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(ws, "outside-dir")); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := VenvCacheKey("o/r", ws, "inside"); !ok {
+		t.Fatal("symlink within workspace should be readable")
+	}
+	for _, name := range []string{"", "../runtime", filepath.Join(outside, "runtime"), "outside", "outside-dir/runtime", "."} {
+		t.Run(name, func(t *testing.T) {
+			if _, ok := VenvCacheKey("o/r", ws, name); ok {
+				t.Fatalf("unsafe or non-file path %q must disable sharing", name)
+			}
+		})
+	}
+}
+
+func TestVenvCacheKeyUnreadableExtraFile(t *testing.T) {
+	skipIfRoot(t)
+	ws := t.TempDir()
+	writeFile(t, filepath.Join(ws, "uv.lock"), "locked")
+	path := filepath.Join(ws, "runtime")
+	writeFile(t, path, "3.12")
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := VenvCacheKey("o/r", ws, "runtime"); ok {
+		t.Fatal("unreadable extra file must disable sharing")
+	}
+}
+
+func TestPrepareVenvExtraFiles(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), "cache")
+	nonPython := t.TempDir()
+	writeFile(t, filepath.Join(nonPython, "runtime"), "3.12")
+	if dir, ok, err := PrepareVenv(nonPython, cache, "o/r", time.Now(), "runtime"); err != nil || ok || dir != "" {
+		t.Fatalf("non-Python prepare: %q, %v, %v", dir, ok, err)
+	}
+
+	ws := t.TempDir()
+	writeFile(t, filepath.Join(ws, "uv.lock"), "locked")
+	writeFile(t, filepath.Join(ws, "runtime"), "3.12")
+	dir1, ok, err := PrepareVenv(ws, cache, "o/r", time.Now(), "runtime")
+	if err != nil || !ok {
+		t.Fatalf("first prepare: %q, %v, %v", dir1, ok, err)
+	}
+
+	ws2 := t.TempDir()
+	writeFile(t, filepath.Join(ws2, "uv.lock"), "locked")
+	writeFile(t, filepath.Join(ws2, "runtime"), "3.13")
+	dir2, ok, err := PrepareVenv(ws2, cache, "o/r", time.Now(), "runtime")
+	if err != nil || !ok || dir1 == dir2 {
+		t.Fatalf("changed runtime prepare: %q, %v, %v", dir2, ok, err)
+	}
+	ws3 := t.TempDir()
+	writeFile(t, filepath.Join(ws3, "uv.lock"), "locked")
+	if dir, ok, err := PrepareVenv(ws3, cache, "o/r", time.Now(), "runtime"); err != nil || ok || dir != "" {
+		t.Fatalf("missing runtime prepare: %q, %v, %v", dir, ok, err)
+	}
+	if _, err := os.Lstat(filepath.Join(ws3, ".venv")); !os.IsNotExist(err) {
+		t.Fatalf("missing runtime created .venv: %v", err)
+	}
+}
+
 func TestPrepareVenvLinksIdempotentlyAndLeavesRealDir(t *testing.T) {
 	cache := filepath.Join(t.TempDir(), "venvs")
 	ws := t.TempDir()

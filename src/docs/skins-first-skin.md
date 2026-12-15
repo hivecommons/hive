@@ -126,8 +126,8 @@ In the **Assets** section, drag and drop up to 16 images or fonts. Each becomes 
 
 1. Close the studio tab
 2. Open your dashboard on desktop — you should see your new skin
-3. Open the same dashboard on your phone (or use the phone preview in Settings → Appearance) — the phone layout applies
-4. In **Settings → Appearance**, your skin appears in the gallery with a **Selected** badge
+3. Open the same dashboard on your phone (or use the phone preview in Settings → Skins) — the phone layout applies
+4. In **Settings → Skins**, your skin appears in the gallery with a **Selected** badge
 
 ## What just happened
 
@@ -142,7 +142,7 @@ In the **Assets** section, drag and drop up to 16 images or fonts. Each becomes 
 
 ## Next steps
 
-- **Share it**: Click **Export** in the studio to download a `.hiveskin.json` file. Send it to a teammate — they can import it in **Settings → Appearance → Import skin**.
+- **Share it**: Click **Export** in the studio to download a `.hiveskin.json` file. Send it to a teammate — they can import it in **Settings → Skins → Advanced**. Sharing a link is even easier: while a `?skin=` try-on bar is showing, **Copy skin link** copies the URL with the try-on parameter.
 - **Remix**: In the studio, choose **Duplicate this skin** to start a variation.
 - **Marketplace**: When you're happy, publish to `docs.hivecommons.dev/skins` from the studio (owner role required).
 - **Go deeper**: Read the [format reference](skins-format.md), the [agents guide](skins-agents.md), the [layers guide](skins-layers.md) and the [review policy](skins-review-policy.md).

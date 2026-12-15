@@ -45,6 +45,8 @@ func TestReconcileReviewBacklogBlocksSelfVerifiesOnMerge(t *testing.T) {
 		switch {
 		case r.URL.Path == "/repos/o/r/pulls/5":
 			_, _ = io.WriteString(w, `{"number":5,"state":"closed","merged":true,"base":{"ref":"v5"}}`)
+		case r.URL.Path == "/repos/o/r/issues/5/comments":
+			_, _ = io.WriteString(w, `[]`)
 		case strings.HasPrefix(r.URL.Path, "/repos/o/r/contents/"):
 			if r.URL.Query().Get("ref") != "v5" {
 				t.Errorf("contents read at ref %q, want the PR's base v5", r.URL.Query().Get("ref"))

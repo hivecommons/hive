@@ -17,12 +17,14 @@ const (
 	triageReady        = "ready"        // admitted to the ready queue, not yet picked up
 	triageImplementing = "implementing" // a clanker holds it, or an open linked PR exists
 	triageReviewing    = "reviewing"    // linked PR is open + not merged (awaiting review)
+	triageRework       = "rework"       // linked PR is open at a rework stage (070 / 071 / 072 / 074)
 	triageClosed       = "closed"       // issue closed, or its linked PR merged
 )
 
 // triageLevelOrder pins the ladder's render/count order (early → late lifecycle).
+// Rework follows Reviewing: a PR comes back for rework after it was up.
 var triageLevelOrder = []string{
-	triageTriaging, triageReady, triageImplementing, triageReviewing, triageClosed,
+	triageTriaging, triageReady, triageImplementing, triageReviewing, triageRework, triageClosed,
 }
 
 // triageLevelLabel is the human-facing name for each level, shown as the group
@@ -37,6 +39,7 @@ var triageLevelLabel = map[string]string{
 	triageReady:        "Ready to implement",
 	triageImplementing: "Implementing",
 	triageReviewing:    "Reviewing",
+	triageRework:       "Rework",
 	triageClosed:       "Closed",
 }
 
@@ -58,6 +61,10 @@ type triageSignals struct {
 	// prLink is the resolved fix-PR for the issue (part c), or nil when none is
 	// linked. A merged link implies the work landed; an open link implies review.
 	prLink *prLinkStatus
+	// rework: the issue's open PR is at a rework stage on the stage tracker
+	// (sent back to its author, or the hive is fixing it), so it is waiting
+	// for a fix, not for review (hivecommons/hive#23601).
+	rework bool
 }
 
 // deriveTriageLevel maps live signals onto exactly one Warp-style ladder rung.
@@ -69,6 +76,7 @@ type triageSignals struct {
 // item is Ready; anything else open is Triaging.
 //
 //	Closed:       issue closed OR linked PR merged
+//	Rework:       linked PR open at a rework stage, no clanker holds the issue
 //	Reviewing:    linked PR open + not merged (awaiting review)
 //	Implementing: in-flight in the fleet, OR has an open linked PR
 //	Ready:        admitted to the ready queue, not yet picked up
@@ -77,6 +85,10 @@ func deriveTriageLevel(sig triageSignals) string {
 	// Closed wins outright: the fix landed (merged PR) or the issue is done.
 	if sig.closed || (sig.prLink != nil && sig.prLink.State == prLinkStateMerged) {
 		return triageClosed
+	}
+	// A PR sent back for a fix waits on that fix, not on review.
+	if sig.rework && !sig.inFleet {
+		return triageRework
 	}
 	// An open linked PR means a fix is up and awaiting review.
 	if sig.prLink != nil && sig.prLink.State == prLinkStateOpen {
@@ -117,6 +129,9 @@ type triageIssue struct {
 	WithheldReason string `json:"withheld_reason,omitempty"`
 	WithheldTag    string `json:"withheld_tag,omitempty"`
 	WithheldDetail string `json:"withheld_detail,omitempty"`
+	// ReworkGroup is, on a Rework row, the Rework queue group its PR sits in
+	// (waiting, reworking, hive); omitempty, so other rows are unchanged.
+	ReworkGroup string `json:"rework_group,omitempty"`
 }
 
 // Held back reasons the admission pass does not record as withheld, named here
@@ -230,6 +245,12 @@ func (s *Server) buildTriageSnapshot(ctx context.Context) triageSnapshot {
 	byLevel := map[string][]triageIssue{}
 	seen := map[string]bool{}
 
+	// PRs at a rework stage on the stage tracker, so an issue whose PR came
+	// back for a fix reads Rework rather than Reviewing. Empty while the hive
+	// has no tracker yet.
+	reworkRows, _ := s.liveContributeReworkRows(ctx, nil)
+	rework := newReworkIssueIndex(reworkRows)
+
 	// why attaches a Held back row's reason. Only that rung carries one: a row
 	// that advanced to a later rung is explained by the rung itself.
 	place := func(it triageIssue, sig triageSignals, why triageHeldReason) {
@@ -238,10 +259,19 @@ func (s *Server) buildTriageSnapshot(ctx context.Context) triageSnapshot {
 			return
 		}
 		seen[key] = true
+		// A closed issue is not waiting on a fix, whatever its PR's stage.
+		var group string
+		if why.code != triageHeldIssueClosed {
+			group = rework.group(it.Repo, it.Number, sig.prLink)
+			sig.rework = group != ""
+		}
 		it.PR = sig.prLink
 		it.Level = deriveTriageLevel(sig)
-		if it.Level == triageTriaging {
+		switch it.Level {
+		case triageTriaging:
 			it.WithheldReason, it.WithheldTag, it.WithheldDetail = why.code, why.tag, why.detail
+		case triageRework:
+			it.ReworkGroup = group
 		}
 		byLevel[it.Level] = append(byLevel[it.Level], it)
 	}

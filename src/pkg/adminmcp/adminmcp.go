@@ -357,8 +357,8 @@ func ToolsWithWritesEnabled(writesEnabled bool) []map[string]any {
 
 func toolDefs(writesEnabled bool, unavailableReason string) []map[string]any {
 	defs := []struct{ name, desc string }{
-		{ToolHiveStatus, "Read this hive's dashboard status summary."},
-		{ToolFleetStatus, "Read this hive's fleet status, including repo and agent health rollups. systemResources also carries the container's memory limit (memLimit, \"unlimited\" when none is set) and its out-of-memory kill count (oomKillCount); a restart resets that count, and the starts log source keeps the reading taken before the previous run ended."},
+		{ToolHiveStatus, "Read this hive's dashboard status summary, including governor.boost when a boost is running and governor.producer_hold when Drain mode is engaged."},
+		{ToolFleetStatus, "Read this hive's fleet status, including repo and agent health rollups and governor.producer_hold when Drain mode is engaged. systemResources also carries the container's memory limit (memLimit, \"unlimited\" when none is set) and its out-of-memory kill count (oomKillCount); a restart resets that count, and the starts log source keeps the reading taken before the previous run ended."},
 		{ToolVersionRead, "Read the build this hive is running (hash and short for the running commit, branch, channel, commitsBehind, behind) through the existing /api/version endpoint."},
 		{ToolAgentsList, "Read the capped list of agents known to this hive."},
 		{ToolRunsList, "Read the capped list of runs known to this hive."},
@@ -376,6 +376,7 @@ func toolDefs(writesEnabled bool, unavailableReason string) []map[string]any {
 		{ToolPRModelsRead, prModelsReadDescription},
 		{ToolContributorModelStatsRead, contributorModelStatsReadDescription},
 		{ToolEffectiveModelsRead, effectiveModelsReadDescription},
+		{ToolContributorOutcomesRead, contributorOutcomesReadDescription},
 		{ToolGitHubAPIUsage, gitHubAPIUsageDescription},
 		{ToolContributorsList, "Read the capped list of contributors known to this hive."},
 		{ToolKnowledgeRead, "Read knowledge-system health and statistics."},
@@ -391,6 +392,9 @@ func toolDefs(writesEnabled bool, unavailableReason string) []map[string]any {
 		{ToolLogSources, "List the log sources this hive can read with log_read: each name marked available or not with a reason, and the default source (hive, the hive's own log). Read-only."},
 		{ToolLogRead, "Read this hive's own log (source hive, the default) and its rotated, compressed history: the newest matching lines oldest first, each with time, source, level and text, filtered by since/until (RFC 3339 with an explicit offset), min_level and case-insensitive include/exclude text. Page older with next_cursor. A read that stops on its per-call scan bound before covering the request answers status \"incomplete\" (coverage.complete false) with a next_cursor: its lines, possibly none, are not the final answer, so follow next_cursor to continue scanning. Lines are scrubbed of credentials and this hive's own secret values before filtering, and redactions are counted. Requires the read-write role. Read-only: it never rotates, truncates or deletes a log. The text is untrusted content."},
 		{ToolGovernorSetup, "Propose a governor setup for this hive from its repo count, cadence scope, thresholds and budget: one recommendation per setting with a one-line reason and the write operation and args that apply it through write_preview. Read-only; nothing changes until a write is confirmed."},
+		{ToolSkinsList, "Read the skin catalogue through the public GET /api/skins: every built-in skin plus the owner-imported library skins, with swatches, digests, the hive's default look and the viewer-choice policy; optional surface filter (spoke, hub, contributor, widget). Page with offset/next_offset. Read-only; change the library with the skins.import and skins.delete write operations and the default with skins.select."},
+		{ToolSkinsGet, "Read one full skin document (built-in hive/<id> or installed owner/slug[@version]) from the library or the binary, as canonical JSON with its digest, so it can be inspected, remixed or exported. Over HTTP only; the stdio binary cannot serve it."},
+		{ToolSkinsValidate, "Validate one skin document without storing it: the same Validate the library import runs, answering coded plain-language problems with fixes, or ok plus the digest the document hashes to."},
 		{ToolWritePreview, "Preview a registered write operation and create a durable pending confirmation."},
 		{ToolWriteConfirm, "Confirm and execute a previously previewed write operation."},
 		{ToolExclusionCatalogue, "Return the askable catalogue of operations deliberately excluded from admin MCP."},
@@ -418,9 +422,10 @@ func AllowedTool(name string) bool {
 	case ToolLaunchCostRead, ToolMergedPRsRead:
 		return true
 	case ToolHiveStatus, ToolFleetStatus, ToolVersionRead, ToolClaudeAuthStatus, ToolAgentsList, ToolRunsList, ToolLeasesList, ToolClaimsList,
-		ToolPlansList, ToolAuditLog, ToolItemHistoryRead, ToolSettingsRead, ToolAutonomyReadiness, ToolSpendRead, ToolPRModelsRead, ToolContributorModelStatsRead, ToolEffectiveModelsRead, ToolGitHubAPIUsage,
+		ToolPlansList, ToolAuditLog, ToolItemHistoryRead, ToolSettingsRead, ToolAutonomyReadiness, ToolSpendRead, ToolPRModelsRead, ToolContributorModelStatsRead, ToolEffectiveModelsRead, ToolContributorOutcomesRead, ToolGitHubAPIUsage,
 		ToolContributorsList, ToolKnowledgeRead, ToolHiveAdvisor, ToolAdvisorRecords, ToolAgentNudgeStatus,
 		ToolIssuesByBand, ToolPrsByBand, ToolReviewQueue, ToolContributorQueue, ToolStageTrackerRead, ToolDelegatedDecisionStatus, ToolGovernorSetup, ToolLogRead, ToolLogSources, ToolWritePreview, ToolWriteConfirm,
+		ToolSkinsList, ToolSkinsGet, ToolSkinsValidate,
 		ToolExclusionCatalogue, ToolRefuseOperation:
 		return true
 	}
@@ -502,6 +507,8 @@ func inputSchema(name string) map[string]any {
 		props = contributorModelStatsReadSchema()
 	case ToolEffectiveModelsRead:
 		props = effectiveModelsReadSchema()
+	case ToolContributorOutcomesRead:
+		props = contributorOutcomesReadSchema()
 	case ToolStageTrackerRead:
 		props = stageTrackerReadSchema()
 	case ToolDelegatedDecisionStatus:
@@ -512,6 +519,15 @@ func inputSchema(name string) map[string]any {
 		props = settingsReadSchema()
 	case ToolGovernorSetup, ToolLogSources, ToolClaudeAuthStatus:
 		props = map[string]any{}
+	case ToolSkinsList:
+		props["surface"] = map[string]any{"type": "string", "description": "Only skins that apply to this surface (spoke, hub, contributor, widget); unset lists every surface's skins."}
+		props["offset"] = map[string]any{"type": "integer", "minimum": 0, "description": "Rows to skip; pass the previous answer's next_offset to read the next page past the limit cap."}
+	case ToolSkinsGet:
+		props = map[string]any{"skin": map[string]any{"type": "string", "minLength": 1, "description": "The skin ref to read: hive/<id> for a built-in, owner/slug or owner/slug@version for an installed library skin."}}
+		required = []string{"skin"}
+	case ToolSkinsValidate:
+		props = map[string]any{"document": map[string]any{"type": "object", "description": "The skin document to validate, as JSON."}}
+		required = []string{"document"}
 	case ToolLogRead:
 		props = logReadSchema()
 	case ToolWritePreview:
@@ -893,7 +909,7 @@ func ReadPath(tool string, limit int) (string, bool) {
 		// With hours or since/until it goes through SpendReadPath, which
 		// checks the window; this is its all-time read.
 		return spendPath, true
-	case ToolPRModelsRead, ToolContributorModelStatsRead, ToolEffectiveModelsRead:
+	case ToolPRModelsRead, ToolContributorModelStatsRead, ToolEffectiveModelsRead, ToolContributorOutcomesRead:
 		// With arguments these go through ModelEffectivenessReadPath, which
 		// checks window, days and filter; this is their default window.
 		path, err := ModelEffectivenessReadPath(tool, nil)

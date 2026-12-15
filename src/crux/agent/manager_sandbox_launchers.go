@@ -34,17 +34,20 @@ func jobOptionsForKick(job config.SandboxJobConfig, kickTimeout time.Duration, v
 	opts := JobOptionsFromConfig(job)
 	opts.ActiveDeadlineSeconds = kubejob.ActiveDeadlineSeconds(kickTimeout)
 	if v, ok := venvCacheVolume(job, venvCacheDir); ok {
-		opts.ExtraVolumes = append(opts.ExtraVolumes, v)
+		// A template for the cache root: kubejob narrows it to the kick's
+		// own entry (LaunchSpec.VenvEntryDir) when it builds the manifest.
+		opts.VenvCache = &v
 	}
 	return opts
 }
 
-// venvCacheVolume mounts the shared venv cache at the same absolute path
-// inside the Job, as a subtree of the workspace claim, so a workspace's .venv
+// venvCacheVolume describes the shared venv cache root at the same absolute
+// path inside the Job, as a subtree of the workspace claim, so a workspace's .venv
 // symlink resolves without exposing the rest of /data (#21499). kubejob
 // mounts it as a second mount of the workspace volume, not a second volume:
 // one claim as two volume entries hangs kubelet volume setup on some
-// clusters.
+// clusters. The root is only a template: the launcher mounts just the kick's
+// own entry, CACHE_ROOT/KEY, under it (#23309).
 func venvCacheVolume(job config.SandboxJobConfig, cacheDir string) (kubejob.VolumeMount, bool) {
 	if strings.TrimSpace(cacheDir) == "" || job.CopiesWorkspace() || strings.TrimSpace(job.WorkspaceClaim) == "" {
 		return kubejob.VolumeMount{}, false

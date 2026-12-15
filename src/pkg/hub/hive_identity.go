@@ -43,6 +43,14 @@ type HiveIdentity struct {
 	// rather than the cluster default. Purely diagnostic — it is what makes the
 	// six-second-overwrite class of bug legible in logs instead of silent.
 	FromHiveIntent bool
+	// CrossForgeAppDropped records that the cluster's DEFAULT App was refused
+	// because it belongs to a different registry than the cluster's positively
+	// stated forge. The identity then carries no App; callers must NOT fill one
+	// in from a build constant on the strength of the cluster's forge alone —
+	// "no App yet, and say so" is the correct answer for a broken cluster
+	// entry. A hive that ELECTED its own (different) forge still gets that
+	// forge's build App, because its host is independent evidence.
+	CrossForgeAppDropped bool
 }
 
 func normalizeHiveIdentity(id HiveIdentity) HiveIdentity {
@@ -125,6 +133,31 @@ func ResolveHiveIdentity(h *SaaSHive, cluster *ClusterConfig) HiveIdentity {
 		id.AppSlug = config.SlugOfAppID(id.AppID)
 	}
 	id = normalizeHiveIdentity(id)
+
+	// A cluster record can name an App from ANOTHER forge when its own forge
+	// was only implied by silence (a flat github_app_id with blank URLs). If
+	// the cluster states its default forge POSITIVELY (explicit default_forge
+	// or URL fields) and the configured App positively belongs elsewhere, the
+	// pair is not a configuration choice — it is a registry mismatch. Drop the
+	// App rather than inherit it; the caller can then answer with the elected
+	// forge's App (or say "no App yet"), but never with the wrong registry's.
+	//
+	// Silence is still not evidence: an under-backfilled record (flat GHE
+	// app_id, no URLs, no default_forge) keeps its App, exactly as before —
+	// that is the documented heartbeat-only-cluster shape.
+	//
+	// Only a KNOWN forge can be judged this way. A cluster may point its API at
+	// a proxy or a test double (an httptest host), and that host is not an App
+	// registry the build can reason about — refusing the App there would break
+	// legitimate deployments and the tests that exercise them. Unknown is not a
+	// mismatch, exactly as ForgeOfAppID documents.
+	if appForge := config.ForgeOfAppID(id.AppID); appForge != "" &&
+		!sameGitHubHost(appForge, id.Forge) &&
+		config.KnownForge(clusterForge) &&
+		clusterDefaultForgeHasPositiveEvidence(cluster, clusterForge) {
+		id.AppID, id.AppSlug = 0, ""
+		id.CrossForgeAppDropped = true
+	}
 
 	elected := electedForgeForHive(h, cluster)
 	// FORGE IS PER-HIVE, NOT PER-CLUSTER. A CLAIMED hive that records no host
@@ -509,11 +542,20 @@ func clusterAppForForge(c *ClusterConfig, forge string) (clusterAppIdentity, boo
 			// Returning it would hand the caller a half-identity.
 			return clusterAppIdentity{}, false
 		}
-		appSlug := strings.TrimSpace(id.AppSlug)
-		if id.AppID == config.PublicGitHubAppID || isPublicForgeHost(forge) {
-			appSlug = config.NormalizePublicGitHubAppSlug(appSlug)
+		// NEVER answer with an App registered on a different forge. The caller
+		// asked for THIS forge; an App ID is only meaningful on the host that
+		// issued it, so a cross-forge pairing here is a hard mismatch, not a
+		// choice. say-nothing is the answer the caller can repair from.
+		if appForge := config.ForgeOfAppID(id.AppID); appForge != "" && !sameGitHubHost(appForge, forge) && config.KnownForge(forge) {
+			return clusterAppIdentity{}, false
 		}
-		if id.AppID == config.EnterpriseGitHubAppID || sameGitHubHost(forge, forgeHostLabel(config.EnterpriseGitHubBaseURL)) {
+		appSlug := strings.TrimSpace(id.AppSlug)
+		// One forge decides the slug migration, never app_id — applying both
+		// rules in sequence let a wrong-forge app_id rewrite the slug onto its
+		// own registry. See normalizeHiveIdentity.
+		if isPublicForgeHost(forge) {
+			appSlug = config.NormalizePublicGitHubAppSlug(appSlug)
+		} else if sameGitHubHost(forge, forgeHostLabel(config.EnterpriseGitHubBaseURL)) {
 			appSlug = config.NormalizeEnterpriseGitHubAppSlug(appSlug)
 		}
 		return clusterAppIdentity{AppID: id.AppID, AppSlug: appSlug}, true

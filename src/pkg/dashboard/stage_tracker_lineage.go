@@ -89,7 +89,7 @@ func stageTrackerLineageReason(adoptReason string) string {
 // author has no agent here (human). "" when the reason says nothing.
 func stageTrackerLineageAuthorKind(adoptReason string) string {
 	switch adoptReason {
-	case "", automerge.AdoptReasonOffline, automerge.AdoptReasonGrace:
+	case "", automerge.AdoptReasonOffline, automerge.AdoptReasonGrace, automerge.AdoptReasonPushHeld:
 		return authorKindClanker
 	case automerge.AdoptReasonUnregistered:
 		return authorKindHuman

@@ -81,6 +81,8 @@ func TestVerifyCloseIgnoresVerdictBeforeAcceptedDecision(t *testing.T) {
 	for name, reply := range map[string]string{
 		"sweep":        renderUnparkAcceptedReplyKeeping(laWriter, "keep working", nil, false, unparkNeedsHumanOutcome{}),
 		"label-driven": renderUnparkLabelDrivenAcceptedReply(laWriter, "keep working", nil, nil, "", nil, false),
+		// A decision on an issue whose park the hive lifted (#23115).
+		"lifted-decision": renderLiftedParkDecisionReply(laWriter, "keep working", ""),
 	} {
 		events := []IssueEvent{
 			verdict,

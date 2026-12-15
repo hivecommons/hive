@@ -15,11 +15,18 @@
     // the correction is delta-based against a persistent node, it composes
     // with native anchoring instead of double-counting it.
     const SCROLL_STABILIZER_MIN_DELTA_PX = 1;
+    // A phone's address bar hides and shows while the reader scrolls, firing a
+    // burst of viewport resizes between the anchor's capture and its rAF. A
+    // correction measured against a rect from the previous viewport height is
+    // stale and lands the reader in the wrong place. Ignore corrections until
+    // the viewport has been quiet for this long, then re-baseline.
+    const SCROLL_STABILIZER_RESIZE_QUIET_MS = 120;
     let _ssAnchor = null;
     let _ssCaptureQueued = false;
     let _ssSelfScroll = false;
     let _ssObserver = null;
     let _ssDomObserver = null;
+    let _ssResizeQuietUntil = 0;
 
     function _ssSuppressed() {
       // A hash/sidebar navigation is settling: ocSettleScroll owns the
@@ -44,6 +51,11 @@
     // Returns the vertical delta the anchor has drifted by, or 0.
     function _ssDrift(anchor) {
       if (!anchor) return 0;
+      if (anchor.rowKey && anchor.el && anchor.el.isConnected) {
+        const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.rowKey) : String(anchor.rowKey).replace(/["\\]/g, '\\$&');
+        const row = anchor.el.querySelector(`.ham-row[data-ham-key="${safeKey}"]`);
+        if (row && row.getClientRects().length) return row.getBoundingClientRect().top - anchor.rowTop;
+      }
       if (anchor.cardKey && anchor.el && anchor.el.isConnected) {
         const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.cardKey) : String(anchor.cardKey).replace(/["\\]/g, '\\$&');
         const card = anchor.el.querySelector(`.agent-card[data-agent="${safeKey}"]`);
@@ -56,6 +68,7 @@
     }
 
     function _ssCorrect() {
+      if (typeof performance !== 'undefined' && performance.now() < _ssResizeQuietUntil) { _ssQueueCapture(); return; }
       if (_ssSuppressed() || !_ssAnchor || window.scrollY <= 0) { _ssQueueCapture(); return; }
       const delta = _ssDrift(_ssAnchor);
       if (Math.abs(delta) >= SCROLL_STABILIZER_MIN_DELTA_PX) {
@@ -99,12 +112,21 @@
         _ssQueueCapture();
       }, { passive: true });
       // A viewport resize changes every rect; re-measure instead of correcting.
-      window.addEventListener('resize', function() { _ssAnchor = null; _ssQueueCapture(); }, { passive: true });
+      // The quiet window also absorbs the address bar's slide, which fires a
+      // rapid series of resizes on a real phone.
+      window.addEventListener('resize', function() {
+        _ssAnchor = null;
+        _ssResizeQuietUntil = (typeof performance !== 'undefined' ? performance.now() : Date.now()) + SCROLL_STABILIZER_RESIZE_QUIET_MS;
+        _ssQueueCapture();
+      }, { passive: true });
       _ssQueueCapture();
     }
 
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', initScrollStabilizer);
     } else {
-      initScrollStabilizer();
+      // The main script is deferred, so readyState is 'interactive' here.
+      // Defer to a microtask so every top-level declaration in the rest of the
+      // concatenated script is initialized before this runs (TDZ guard).
+      queueMicrotask(initScrollStabilizer);
     }

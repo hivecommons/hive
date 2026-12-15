@@ -367,6 +367,29 @@ func (c *customersDashboard) Export(v dashboard.CustomersViewer, id string) (any
 	return out, nil
 }
 
+// CustomerAggregate implements the focused Customers widget's derived
+// aggregate source (RFC #22969 S-51 follow-up). It maps pkg/customers.Stats —
+// numbers and distributions only — onto the dashboard's wire shape; no name,
+// identity, domain or repository crosses the boundary.
+func (c *customersDashboard) CustomerAggregate() (dashboard.CustomerAggregate, bool) {
+	if c == nil || c.svc == nil {
+		return dashboard.CustomerAggregate{}, false
+	}
+	st := c.svc.Stats()
+	return dashboard.CustomerAggregate{
+		Total:              st.Total,
+		New7d:              st.New7d,
+		New30d:             st.New30d,
+		Previous30d:        st.Previous30d,
+		Active7d:           st.Active7d,
+		Active30d:          st.Active30d,
+		ByTag:              st.ByTag,
+		Satisfaction:       st.Satisfaction,
+		PendingSuggestions: st.PendingSuggestions,
+		Sparkline:          st.NewPerDay,
+	}, true
+}
+
 // customersOnlyInColony reports a data directory whose people.json is gone
 // while colony.db is there: after the colony-only migration it holds the
 // only copy.

@@ -170,6 +170,11 @@ fi
 # corrupt value leaves no half-written credential behind. The variable is
 # unset afterwards — the relay and CLI children have no reason to inherit a
 # second copy of the credential in their environment.
+# The marker beside the materialized file tells hive-quota-publisher this
+# login is the launcher's own, so it may refresh an expired access token
+# there (#23422); a stale marker from an earlier run is removed first so a
+# credential this launcher did not write is never treated as its own.
+rm -f "${HOME}/.claude/.credentials.json.hive-launcher" 2>/dev/null || true
 if [[ -n "${HIVE_CLAUDE_CREDENTIALS_B64:-}" ]]; then
   mkdir -p "${HOME}/.claude"
   _cred_tmp="$(mktemp "${HOME}/.claude/.credentials.json.tmp.XXXXXX")"
@@ -177,6 +182,7 @@ if [[ -n "${HIVE_CLAUDE_CREDENTIALS_B64:-}" ]]; then
       && [[ -s "$_cred_tmp" ]]; then
     chmod 600 "$_cred_tmp"
     mv "$_cred_tmp" "${HOME}/.claude/.credentials.json"
+    ( umask 077 && : > "${HOME}/.claude/.credentials.json.hive-launcher" )
     echo "Claude credential materialized from the delivered secret."
   else
     rm -f "$_cred_tmp"
@@ -442,6 +448,100 @@ detect_cli() {
       if ! omnigent --version &>/dev/null; then
         echo "NOT_AUTHED"
       elif [[ -n "${ANTHROPIC_API_KEY:-}" || -n "${OPENAI_API_KEY:-}" || -n "${GEMINI_API_KEY:-}" || -n "${DATABRICKS_TOKEN:-}" || -n "${OMNIGENT_API_KEY:-}" || -s "${HOME}/.omnigent/auth_tokens.json" || -s "${HOME}/.omnigent/config.yaml" || -s "${HOME}/.databrickscfg" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
+    qwen)
+      # `qwen --version` exits 0 with no credential selected, so probing the
+      # binary alone would report OK for a CLI whose first one-shot run fails
+      # with "No auth type is selected". Probe the documented credentials:
+      # OPENAI_API_KEY / DASHSCOPE_API_KEY / QWEN_API_KEY env (the OpenAI
+      # compatible path also takes --openai-api-key) or a non-empty
+      # ~/.qwen/settings.json.
+      if ! qwen --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -n "${OPENAI_API_KEY:-}" || -n "${DASHSCOPE_API_KEY:-}" || -n "${QWEN_API_KEY:-}" || -s "${HOME}/.qwen/settings.json" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
+    crush)
+      # `crush --version` exits 0 with no provider configured; a first run
+      # then fails with "No providers configured". Probe the config file
+      # crush itself reads (~/.config/crush/crush.json, see `crush dirs`)
+      # or an ambient provider key.
+      if ! crush --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -s "${HOME}/.config/crush/crush.json" || -n "${ANTHROPIC_API_KEY:-}" || -n "${OPENAI_API_KEY:-}" || -n "${GEMINI_API_KEY:-}" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
+    droid)
+      # `droid --version` exits 0 with no credential; a first exec run then
+      # fails with "Authentication failed... set a valid FACTORY_API_KEY".
+      # Probe the documented env credential; a browser /login on the host
+      # is the other supported path and is not probed here.
+      if ! droid --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -n "${FACTORY_API_KEY:-}" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
+    codewhale)
+      # `codewhale --version` exits 0 with no provider key; a first exec run
+      # fails at provider preflight naming the provider env var (default
+      # deepseek: DEEPSEEK_API_KEY). Probe the common provider env vars or
+      # a populated secret store (a failed fresh-HOME run creates neither
+      # config nor secrets, so the directory existing is a real signal).
+      if ! codewhale --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -n "${DEEPSEEK_API_KEY:-}" || -n "${OPENAI_API_KEY:-}" || -n "${ANTHROPIC_API_KEY:-}" ]] || [[ -d "${HOME}/.codewhale/secrets" && -n "$(ls -A "${HOME}/.codewhale/secrets" 2>/dev/null)" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
+    kiro)
+      # `kiro-cli --version` exits 0 logged out. Probe the documented env
+      # credential or ask whoami (exit 1 logged out, verified against
+      # 3.10.2). Do not probe config file existence: kiro-cli creates
+      # settings and a data store even when logged out.
+      if ! kiro-cli --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -n "${KIRO_API_KEY:-}" ]] || kiro-cli whoami &>/dev/null; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
+    grok)
+      # `grok --version` and `grok models` exit 0 with no credential. Probe
+      # the documented resolution order: XAI_API_KEY env fallback or the
+      # session token file a login writes (verified against 1.0.112).
+      if ! grok --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -n "${XAI_API_KEY:-}" || -s "${HOME}/.grok/auth.json" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
+    hermes)
+      # `hermes --version` exits 0 with no provider configured; a first -z
+      # run then fails with "No LLM provider configured". Probe the
+      # documented credential sources: a provider env key, or the pooled
+      # auth / env files under HERMES_HOME (default ~/.hermes). Presence is
+      # not validity, matching the other env-key probes.
+      if ! hermes --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -n "${OPENROUTER_API_KEY:-}" || -n "${OPENAI_API_KEY:-}" || -n "${ANTHROPIC_API_KEY:-}" || -n "${GEMINI_API_KEY:-}" || -n "${DEEPSEEK_API_KEY:-}" || -s "${HERMES_HOME:-${HOME}/.hermes}/.env" || -s "${HERMES_HOME:-${HOME}/.hermes}/auth.json" ]]; then
         echo "OK"
       else
         echo "NOT_AUTHED"
@@ -810,36 +910,13 @@ CMD=$(backend_binary "$AGENT_BACKEND")
 # — raw, bash dies at the first paren before the CLI starts. The raw
 # backend_perm_flag stays for argv consumers; see backends.conf.
 PERM_FLAG=$(backend_perm_flag_shell "$AGENT_BACKEND")
-MODEL_FLAG=""
-if [[ -n "${AGENT_MODEL:-}" ]]; then
-  case "$AGENT_BACKEND" in
-    # goose takes its model from config/env, not a --model flag.
-    #
-    # bob is excluded because --model is actively FATAL, not merely unused:
-    # bob auto-selects its own model, and passing one leaves its model config
-    # undefined so every prompt dies with
-    # "🛑 Cannot read properties of undefined (reading 'maxTokens')".
-    # Verified against bobshell 1.0.6. PR #2249 removed it hub-side; this is
-    # the same fix on the contributor-relay path.
-    goose|bob) ;;
-    *) MODEL_FLAG="--model $AGENT_MODEL" ;;
-  esac
-fi
+# Model and effort flags come from backends.conf's backend_selection_flags_shell,
+# the same function local mode uses and the relay's builder is pinned against
+# (#16222). A private copy here drifted: it gave agy no --effort, so agy ran at
+# its own default whatever AGENT_REASONING_EFFORT asked for (#23982).
+SELECTION_FLAGS=$(backend_selection_flags_shell "$AGENT_BACKEND" "${AGENT_MODEL:-}" "${AGENT_REASONING_EFFORT:-}")
 if [[ "$AGENT_BACKEND" == "pi" && "${AGENT_MODEL:-}" == mlx/* ]]; then
-  MODEL_FLAG+=" --extension $(printf %q "${SCRIPT_DIR}/mlx-pi-extension.js")"
-fi
-REASONING_FLAG=""
-if [[ "$AGENT_BACKEND" == "codex" && -n "${AGENT_REASONING_EFFORT:-}" ]]; then
-  REASONING_FLAG="-c 'model_reasoning_effort=\"${AGENT_REASONING_EFFORT}\"'"
-fi
-# claude takes `--effort low|medium|high|xhigh|max` (hivecommons/hive#8377).
-# Same drop-not-fail rule as the relay: a value claude does not accept is
-# logged and left off rather than handed to a CLI that would refuse it.
-if [[ "$AGENT_BACKEND" == "claude" && -n "${AGENT_REASONING_EFFORT:-}" ]]; then
-  case "$AGENT_REASONING_EFFORT" in
-    low|medium|high|xhigh|max) REASONING_FLAG="--effort ${AGENT_REASONING_EFFORT}" ;;
-    *) echo "contributor-agent: ignoring AGENT_REASONING_EFFORT='${AGENT_REASONING_EFFORT}' (claude accepts low|medium|high|xhigh|max)" >&2 ;;
-  esac
+  SELECTION_FLAGS+=" --extension $(printf %q "${SCRIPT_DIR}/mlx-pi-extension.js")"
 fi
 
 # Seed Claude Code's first-run config for every backend that drives the claude
@@ -863,7 +940,7 @@ if [[ "$CONTRIBUTOR_MODE" == "interactive" ]]; then
   # still forks the pane into the dead directory. The `cd` in the literal
   # launch line is what actually carries the fix; -c is defense-in-depth for a
   # healthy server.
-  tmux send-keys -t "$TMUX_SESSION" "cd $(printf %q "$HIVE_AGENT_CWD") && $CMD $PERM_FLAG $MODEL_FLAG $REASONING_FLAG" Enter
+  tmux send-keys -t "$TMUX_SESSION" "cd $(printf %q "$HIVE_AGENT_CWD") && $CMD $PERM_FLAG $SELECTION_FLAGS" Enter
 
   # Auto-dismiss startup prompts (workspace trust, theme picker, etc.)
   AUTO_DISMISS_ATTEMPTS=10

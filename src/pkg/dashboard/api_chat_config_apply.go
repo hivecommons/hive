@@ -180,6 +180,23 @@ type chatConfigApply struct {
 // and returns ok=false; a passed check returns the in-flight Apply, whose
 // writer the handler must answer through and whose finish it must defer.
 func (s *Server) chatConfigApplyBegin(w http.ResponseWriter, r *http.Request, agent, section string, body any) (*chatConfigApply, bool) {
+	return s.chatConfigApplyBind(w, r, "", agent, section, body)
+}
+
+// chatConfigProposalHash is the current hash of what a proposal of scope is
+// bound to: the agent's section, or a hive-wide section (#23516).
+func (s *Server) chatConfigProposalHash(scope, agent, section string) string {
+	if scope == chatConfigScopeHive {
+		return s.chatConfigHiveHash(section)
+	}
+	hash, _ := s.chatConfigCurrentHash(agent)
+	return hash
+}
+
+// chatConfigApplyBind is the binding check behind chatConfigApplyBegin and
+// chatConfigHiveApplyBegin. scope is "" for one agent's section and
+// chatConfigScopeHive (agent "") for a hive-wide settings endpoint.
+func (s *Server) chatConfigApplyBind(w http.ResponseWriter, r *http.Request, scope, agent, section string, body any) (*chatConfigApply, bool) {
 	id := strings.TrimSpace(r.Header.Get(chatConfigProposalHeader))
 	if id == "" {
 		return nil, true
@@ -203,14 +220,18 @@ func (s *Server) chatConfigApplyBegin(w http.ResponseWriter, r *http.Request, ag
 	// Defense in depth: the proposal was allowlisted when it was made, but
 	// the Apply re-checks it so a seed-owned or secret key can never be
 	// written through this path, whatever ended up in the store.
-	if err := s.chatConfigApplyFieldAllowed(p.Section, p.Field, p.Body); err != nil {
+	allowed := s.chatConfigApplyFieldAllowed
+	if p.Scope == chatConfigScopeHive {
+		allowed = s.chatConfigHiveFieldAllowed
+	}
+	if err := allowed(p.Section, p.Field, p.Body); err != nil {
 		s.chatConfigProposals.drop(p.ID)
 		return fail(http.StatusForbidden, err.Error())
 	}
 	reason := ""
-	hash, _ := s.chatConfigCurrentHash(agent)
+	hash := s.chatConfigProposalHash(scope, agent, section)
 	switch {
-	case p.Agent != agent || p.Section != section:
+	case p.Scope != scope || p.Agent != agent || p.Section != section:
 		reason = "proposal is for a different agent or section"
 	case chatConfigCanonicalJSON(body) != chatConfigCanonicalJSON(p.Body):
 		reason = "request body does not match the proposal"
@@ -243,8 +264,7 @@ func (a *chatConfigApply) finish() {
 				"before_fp", chatConfigValueFingerprint(p.Before), "after_fp", chatConfigValueFingerprint(p.After)), p.Agent)
 			return
 		}
-		hash, _ := s.chatConfigCurrentHash(p.Agent)
-		s.chatConfigProposals.markApplied(p.ID, hash, time.Now())
+		s.chatConfigProposals.markApplied(p.ID, s.chatConfigProposalHash(p.Scope, p.Agent, p.Section), time.Now())
 		s.auditFromRequest(a.r, "chat_config_applied", auditDetail(
 			"proposal", p.ID, "section", p.Section, "field", p.Field,
 			"before_fp", chatConfigValueFingerprint(p.Before), "after_fp", chatConfigValueFingerprint(p.After)), p.Agent)
@@ -284,19 +304,8 @@ var chatConfigSecretFieldRE = regexp.MustCompile(`(?i)(secret|token|password|pas
 // models, cadences or general section, set by a body with exactly that one
 // key, and never a seed-owned config key or a secret.
 func (s *Server) chatConfigApplyFieldAllowed(section, field string, body map[string]any) error {
-	for k := range body {
-		if config.IsSeedOwnedKey(k) {
-			return fmt.Errorf("%q is owned by the config file or the hub and cannot be changed from chat", chatTruncate(k, 64))
-		}
-		if chatConfigSecretFieldRE.MatchString(k) {
-			return fmt.Errorf("%q is a secret and cannot be changed from chat", chatTruncate(k, 64))
-		}
-	}
-	if config.IsSeedOwnedKey(field) || config.IsSeedOwnedKey(section) {
-		return fmt.Errorf("%q is owned by the config file or the hub and cannot be changed from chat", chatTruncate(field, 64))
-	}
-	if chatConfigSecretFieldRE.MatchString(field) {
-		return fmt.Errorf("%q is a secret and cannot be changed from chat", chatTruncate(field, 64))
+	if err := chatConfigNoSeedOrSecret(section, field, body); err != nil {
+		return err
 	}
 	if _, ok := body[field]; !ok || len(body) != 1 {
 		return errors.New("a chat proposal must set exactly its one field")
@@ -312,6 +321,26 @@ func (s *Server) chatConfigApplyFieldAllowed(section, field string, body map[str
 	}
 	if !allowed {
 		return fmt.Errorf("field %q of section %q cannot be changed from chat", chatTruncate(field, 64), chatTruncate(section, 32))
+	}
+	return nil
+}
+
+// chatConfigNoSeedOrSecret refuses a seed-owned config key or a secret in a
+// proposal's section, field or body keys, for every proposal scope.
+func chatConfigNoSeedOrSecret(section, field string, body map[string]any) error {
+	for k := range body {
+		if config.IsSeedOwnedKey(k) {
+			return fmt.Errorf("%q is owned by the config file or the hub and cannot be changed from chat", chatTruncate(k, 64))
+		}
+		if chatConfigSecretFieldRE.MatchString(k) {
+			return fmt.Errorf("%q is a secret and cannot be changed from chat", chatTruncate(k, 64))
+		}
+	}
+	if config.IsSeedOwnedKey(field) || config.IsSeedOwnedKey(section) {
+		return fmt.Errorf("%q is owned by the config file or the hub and cannot be changed from chat", chatTruncate(field, 64))
+	}
+	if chatConfigSecretFieldRE.MatchString(field) {
+		return fmt.Errorf("%q is a secret and cannot be changed from chat", chatTruncate(field, 64))
 	}
 	return nil
 }
@@ -412,7 +441,7 @@ func (s *Server) chatConfigAppliedFromAudit(id, user string) (p chatConfigPropos
 			if chatConfigAuditFields(e.Detail)["reverses"] == id {
 				undone = true
 			}
-		case strings.HasPrefix(e.Action, "config_agent_") && appliedAt < 0:
+		case chatConfigIsSectionAuditAction(e.Action) && appliedAt < 0:
 			if strings.Contains(e.Detail+",", ", via=chat, proposal="+id+",") {
 				appliedAt = i
 			}
@@ -426,9 +455,13 @@ func (s *Server) chatConfigAppliedFromAudit(id, user string) (p chatConfigPropos
 	if !cut {
 		return chatConfigProposal{}, false, false
 	}
-	agent, section := proposed["agent"], proposed["section"]
+	agent, section, scope := proposed["agent"], proposed["section"], proposed["scope"]
+	sectionAction := "config_agent_" + section
+	if scope == chatConfigScopeHive {
+		sectionAction = chatConfigHiveAuditActions[section]
+	}
 	for _, e := range entries[:appliedAt] {
-		if e.Agent == agent && e.Action == "config_agent_"+section {
+		if e.Action == sectionAction && (scope == chatConfigScopeHive || e.Agent == agent) {
 			stale = true
 			break
 		}
@@ -440,7 +473,7 @@ func (s *Server) chatConfigAppliedFromAudit(id, user string) (p chatConfigPropos
 		return v
 	}
 	return chatConfigProposal{
-		ID: id, User: user, Agent: agent, Section: section, Field: field,
+		ID: id, User: user, Scope: scope, Agent: agent, Section: section, Field: field,
 		Before: unset(before), After: unset(after), State: chatConfigApplied,
 	}, stale, true
 }
@@ -462,7 +495,6 @@ func (s *Server) handleChatConfigProposalUndo(w http.ResponseWriter, r *http.Req
 	defer s.agentConfigMu.Unlock()
 
 	id, user, now := r.PathValue("id"), requestUser(r), time.Now()
-	staleMsg := "the agent's settings changed since the change was applied; undo it in the agent config dialog"
 	orig, ok := s.chatConfigProposals.applied(id, user, now)
 	if !ok {
 		var stale bool
@@ -471,10 +503,15 @@ func (s *Server) handleChatConfigProposalUndo(w http.ResponseWriter, r *http.Req
 			return
 		}
 		if stale {
-			jsonError(w, staleMsg, http.StatusConflict)
+			jsonError(w, chatConfigUndoStaleMsg(orig.Scope), http.StatusConflict)
 			return
 		}
 	}
+	if orig.Scope == chatConfigScopeHive {
+		s.chatConfigHiveUndo(w, orig, user, now)
+		return
+	}
+	staleMsg := chatConfigUndoStaleMsg("")
 	agentCfg, ok := s.deps.Config.Agents[orig.Agent]
 	if !ok {
 		jsonError(w, "agent not found", http.StatusConflict)

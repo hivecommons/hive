@@ -107,12 +107,72 @@ func TestDrainModeReleaseRestoresExactCadences(t *testing.T) {
 
 func TestDrainModeSecondHoldDoesNotOverwriteSaved(t *testing.T) {
 	s, g := drainTestServer(t)
-	engageDrain(t, s, map[string]any{"action": "hold", "for_s": 7200})
+	before := time.Now().UTC()
+	first := engageDrain(t, s, map[string]any{"action": "hold", "for_s": 7200, "reason": "initial"})
 	saved := g.ProducerHold.Saved["surge"]["strategist"]
+	firstUntil := *g.ProducerHold.Until
 
-	engageDrain(t, s, map[string]any{"action": "hold", "for_s": 60})
+	// A second dashboard hold without extend=true is an idempotent no-op:
+	// neither saved cadences nor the existing deadline/reason change.
+	second := engageDrain(t, s, map[string]any{"action": "hold", "for_s": 60, "reason": "different"})
 	if got := g.ProducerHold.Saved["surge"]["strategist"]; got != saved {
 		t.Fatalf("second hold overwrote the saved original: %q, want %q", got, saved)
+	}
+	if g.ProducerHold.Until == nil || !g.ProducerHold.Until.Equal(firstUntil) {
+		t.Fatalf("second hold without extend changed until: got %v, want %v", g.ProducerHold.Until, firstUntil)
+	}
+	if g.ProducerHold.Reason != "initial" || second.Until != first.Until || second.Reason != first.Reason {
+		t.Fatalf("second hold without extend mutated state: got %+v, want %+v", second, first)
+	}
+	if audits := s.audit.RecentWithPrefixSince(before.Add(-time.Second), "producer_hold"); len(audits) != 1 {
+		t.Fatalf("second hold without extend wrote %d audit rows, want 1", len(audits))
+	}
+}
+
+func TestDrainModeExtendRequiresExplicitFlagAndPreservesDeadlineWhenOmitted(t *testing.T) {
+	s, g := drainTestServer(t)
+	before := time.Now().UTC()
+	engageDrain(t, s, map[string]any{"action": "hold", "for_s": 7200, "reason": "initial"})
+	saved := g.ProducerHold.Saved["surge"]["strategist"]
+	firstUntil := *g.ProducerHold.Until
+
+	// Bare hold (no for_s/until) even with extend=true preserves the deadline and is a no-op.
+	engageDrain(t, s, map[string]any{"action": "hold", "extend": true})
+	if g.ProducerHold.Until == nil || !g.ProducerHold.Until.Equal(firstUntil) {
+		t.Fatalf("bare extend altered deadline: got %v, want %v", g.ProducerHold.Until, firstUntil)
+	}
+	if g.ProducerHold.Reason != "initial" {
+		t.Fatalf("bare extend altered reason: got %q, want initial", g.ProducerHold.Reason)
+	}
+	if audits := s.audit.RecentWithPrefixSince(before.Add(-time.Second), "producer_hold"); len(audits) != 1 {
+		t.Fatalf("bare extend wrote %d audit rows, want 1", len(audits))
+	}
+
+	// Reason-only extend updates reason without dropping the deadline.
+	engageDrain(t, s, map[string]any{"action": "hold", "extend": true, "reason": "updated"})
+	if g.ProducerHold.Until == nil || !g.ProducerHold.Until.Equal(firstUntil) {
+		t.Fatalf("reason-only extend altered deadline: got %v, want %v", g.ProducerHold.Until, firstUntil)
+	}
+	if g.ProducerHold.Reason != "updated" {
+		t.Fatalf("reason-only extend reason = %q, want updated", g.ProducerHold.Reason)
+	}
+
+	// Explicit for_s extend moves the deadline forward and keeps saved cadences & reason.
+	engageDrain(t, s, map[string]any{"action": "hold", "extend": true, "for_s": 14400})
+	if g.ProducerHold.Until == nil || !g.ProducerHold.Until.After(firstUntil) {
+		t.Fatalf("for_s extend did not move deadline forward: first=%v now=%v", firstUntil, g.ProducerHold.Until)
+	}
+	if g.ProducerHold.Reason != "updated" || g.ProducerHold.Saved["surge"]["strategist"] != saved {
+		t.Fatalf("for_s extend clobbered reason or saved: reason=%q saved=%q", g.ProducerHold.Reason, g.ProducerHold.Saved["surge"]["strategist"])
+	}
+
+	// Explicit for_s=0 with extend=true clears the deadline to unbounded.
+	engageDrain(t, s, map[string]any{"action": "hold", "extend": true, "for_s": 0})
+	if g.ProducerHold.Until != nil {
+		t.Fatalf("for_s=0 extend did not clear deadline: got %v", g.ProducerHold.Until)
+	}
+	if g.ProducerHold.Reason != "updated" || g.ProducerHold.Saved["surge"]["strategist"] != saved {
+		t.Fatalf("for_s=0 extend clobbered reason or saved: reason=%q saved=%q", g.ProducerHold.Reason, g.ProducerHold.Saved["surge"]["strategist"])
 	}
 }
 

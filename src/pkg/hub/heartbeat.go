@@ -37,6 +37,7 @@ type AgentSummary struct {
 	CanOpenPR            bool                  `json:"canOpenPR,omitempty"`
 	CanMerge             bool                  `json:"canMerge,omitempty"`
 	Backend              string                `json:"backend,omitempty"`
+	Model                string                `json:"model,omitempty"`
 	Enabled              bool                  `json:"enabled,omitempty"`
 	StartBlockedReason   string                `json:"startBlockedReason,omitempty"`
 	StartFailureReason   string                `json:"startFailureReason,omitempty"`
@@ -81,6 +82,7 @@ type AgentActivity struct {
 	CanOpenPR            bool
 	CanMerge             bool
 	Backend              string
+	Model                string
 	Enabled              bool
 	StartBlockedReason   string
 	StartFailureReason   string
@@ -114,6 +116,7 @@ func NewAgentSummary(name, state, mode string, act AgentActivity) AgentSummary {
 		CanOpenPR:            act.CanOpenPR,
 		CanMerge:             act.CanMerge,
 		Backend:              act.Backend,
+		Model:                act.Model,
 		Enabled:              act.Enabled,
 		Restarts:             act.Restarts,
 		StartBlockedReason:   act.StartBlockedReason,

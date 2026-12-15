@@ -667,7 +667,7 @@ func renderPRDecisionReply(actor, head string, mode prDecisionMode) string {
 }
 
 func renderPRDecisionRecordedReply(actor, head string) string {
-	return fmt.Sprintf("%s\nDecision recorded by @%s for %s. The hive is treating it as a *changes requested* review: this PR moves to the fixing stage and the author agent pushes a new head following your instruction verbatim. The review swarm then re-reviews that head; if it approves, the PR comes back for your merge approval.",
+	return fmt.Sprintf("%s\nDecision recorded by @%s for %s. The hive is treating it as a *changes requested* review: this PR moves to the fixing stage and the author agent pushes a new head following your instruction verbatim. The review swarm then re-reviews that head; if it approves, the PR comes back for your merge approval. If you meant merge it as it is, reply `/hive decision approve <reason>` instead.",
 		prDecisionHeadMarkerLine(head, prDecisionChangesRequested), actor, prHeadRef(head))
 }
 

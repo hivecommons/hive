@@ -59,7 +59,11 @@ var (
 	shadows        = []string{"flat", "soft", "deep"}
 	motions        = []string{"none", "subtle", "full"}
 	sounds         = []string{"off", "default"}
-	chartKinds     = []string{"sparkline", "bars", "line", "donut", "table", "heat-strip", "arc"}
+	// chartKinds lists every chart kind js/charts.js renders (RFC #22969
+	// S-12: the twelve kinds) plus table, the data-table-only view the skin
+	// menu offers. skin.ChartKindNames mirrors this list to the browser
+	// registry; the drift test keeps the two from parting.
+	chartKinds     = []string{"sparkline", "line", "area", "bars", "step", "stacked-bar", "bar", "donut", "treemap", "arc", "number", "heat-strip", "table"}
 	chartSlots     = []string{"series", "share", "gauge", "distribution"}
 	chartRanges    = []string{"24h", "7d", "14d", "30d"}
 	chartGridlines = []string{"none", "subtle", "strong"}

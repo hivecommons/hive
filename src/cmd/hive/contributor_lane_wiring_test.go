@@ -50,11 +50,14 @@ func TestContributorLaneReviewerConfigured(t *testing.T) {
 		Agents: map[string]config.AgentConfig{
 			"coder":    {Enabled: true, Role: "implementer"},
 			"disabled": {Enabled: false, Role: "reviewer"},
-			"paused":   {Enabled: true, Paused: true, Role: "reviewer"},
 		},
 	}}
 	if contributorLaneReviewerConfigured(cfg) {
-		t.Fatal("disabled/paused reviewers must not count")
+		t.Fatal("disabled reviewers must not count")
+	}
+	cfg.Agents["paused"] = config.AgentConfig{Enabled: true, Paused: true, Role: "reviewer"}
+	if !contributorLaneReviewerConfigured(cfg) {
+		t.Fatal("a paused reviewer is still configured")
 	}
 	cfg.Agents["critic"] = config.AgentConfig{Enabled: true, Role: "reviewer"}
 	if !contributorLaneReviewerConfigured(cfg) {
@@ -67,6 +70,45 @@ func TestContributorLaneReviewerConfigured(t *testing.T) {
 	cfg.Review.ReviewerAgents = []string{"nobody"}
 	if contributorLaneReviewerConfigured(cfg) {
 		t.Fatal("explicit reviewer_agents list excludes every agent")
+	}
+}
+
+func TestContributorLaneVerdictFuncPausedReviewers(t *testing.T) {
+	orig := review.ReviewVerdictsPath
+	review.ReviewVerdictsPath = filepath.Join(t.TempDir(), "verdicts", review.ReviewVerdictsFile)
+	t.Cleanup(func() { review.ReviewVerdictsPath = orig })
+	cfg := &config.Config{AgentRuntimeConfig: config.AgentRuntimeConfig{Agents: map[string]config.AgentConfig{
+		"reviewer": {Enabled: true, Role: "reviewer", Paused: true},
+	}}}
+	cfg.Review.RequireApproval = true
+	gate := contributorLaneVerdictFunc(cfg, nil)
+	if v := gate("acme/widget", 7, "sha7"); !v.Configured || !v.ReviewPaused || v.Approved || v.ReviewOff {
+		t.Fatalf("paused reviewer without a verdict must wait, not become unconfigured: %+v", v)
+	}
+	artifact := review.Artifact{Items: []review.Aggregate{
+		{Repo: "acme/widget", Number: 7, HeadSHA: "sha7", Verdict: review.VerdictApprove, MergeEligible: true},
+		{Repo: "acme/widget", Number: 8, HeadSHA: "sha8", Verdict: review.VerdictChangesRequested},
+	}}
+	if err := review.WriteArtifact(review.ReviewVerdictsPath, artifact); err != nil {
+		t.Fatal(err)
+	}
+	if v := gate("acme/widget", 7, "sha7"); !v.Approved {
+		t.Fatalf("pause must not erase a recorded approval: %+v", v)
+	}
+	if v := gate("acme/widget", 8, "sha8"); v.Approved || v.Verdict != string(review.VerdictChangesRequested) {
+		t.Fatalf("pause must not erase a recorded change request: %+v", v)
+	}
+	cfg.Agents["other"] = config.AgentConfig{Enabled: true, Role: "reviewer"}
+	if v := gate("acme/widget", 7, "newhead"); v.ReviewPaused || v.Approved {
+		t.Fatalf("an available reviewer can review the new head: %+v", v)
+	}
+	cfg.Review.ReviewerAgents = []string{"reviewer"}
+	if v := gate("acme/widget", 7, "newhead"); !v.ReviewPaused || v.Approved {
+		t.Fatalf("an excluded reviewer cannot clear the pause: %+v", v)
+	}
+	cfg.Agents["reviewer"] = config.AgentConfig{Enabled: true, Role: "reviewer"}
+	if v := gate("acme/widget", 7, "newhead"); v.ReviewPaused || !v.Configured || v.Approved {
+		t.Fatalf("resume must clear the pause without approving an unreviewed head: %+v", v)
 	}
 }
 

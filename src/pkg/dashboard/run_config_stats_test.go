@@ -150,6 +150,67 @@ func TestRunConfigStats_TrailerOnlyPRIsUnknownNotSolo(t *testing.T) {
 	}
 }
 
+// TestTrailerRunConfigOrchestratorPair pins hivecommons/hive#23577 step 3:
+// the recorded pair is part of the grouping identity and the label, a
+// recorded unknown pair stays distinct from a pre-pair trailer, and an
+// Orchestrator trailer without pair keys labels both members unknown.
+func TestTrailerRunConfigOrchestratorPair(t *testing.T) {
+	const orch = "gemini-pro-orchestrator-neon"
+	known := trailerRunConfig(ghpkg.PullRequest{
+		HiveBackend: "agy", HiveModel: orch,
+		HiveOrchestratorPlanner: "gemini-4-neon", HiveOrchestratorPlannerEffort: "high",
+		HiveOrchestratorExecutor: "gemini-4-hydrogen", HiveOrchestratorExecutorEffort: "low",
+	})
+	if known.OrchestratorPlanner != "gemini-4-neon" || known.OrchestratorExecutor != "gemini-4-hydrogen" {
+		t.Fatalf("pair not carried: %+v", known)
+	}
+	label := known.ConfigLabel()
+	if !strings.Contains(label, "orchestrator: Orchestrator (gemini-4-neon (high) planner, gemini-4-hydrogen (low) executor)") {
+		t.Errorf("label = %q, want the recorded pair", label)
+	}
+	mixed := trailerRunConfig(ghpkg.PullRequest{
+		HiveBackend: "agy", HiveModel: orch,
+		HiveOrchestratorPlanner:  "claude-opus-5-5",
+		HiveOrchestratorExecutor: "gemini-4-hydrogen",
+	})
+	if groupedRunConfig(mixed).ID == groupedRunConfig(known).ID {
+		t.Errorf("Neon+Hydrogen and Opus+Hydrogen share grouped identity; stats would merge them")
+	}
+	unknownPair := trailerRunConfig(ghpkg.PullRequest{
+		HiveBackend: "agy", HiveModel: orch,
+		HiveOrchestratorPlanner: "unknown", HiveOrchestratorExecutor: "unknown",
+	})
+	if groupedRunConfig(unknownPair).ID == groupedRunConfig(known).ID ||
+		groupedRunConfig(unknownPair).ID == groupedRunConfig(mixed).ID {
+		t.Errorf("recorded-unknown pair shares grouped identity with a known pair")
+	}
+	if !strings.Contains(unknownPair.ConfigLabel(), "Orchestrator (unknown planner, unknown executor)") {
+		t.Errorf("unknown-pair label = %q", unknownPair.ConfigLabel())
+	}
+	legacy := trailerRunConfig(ghpkg.PullRequest{HiveBackend: "agy", HiveModel: orch})
+	if !strings.Contains(legacy.ConfigLabel(), "Orchestrator (unknown planner, unknown executor)") {
+		t.Errorf("pre-pair trailer label = %q, want both members unknown, never guessed", legacy.ConfigLabel())
+	}
+	if groupedRunConfig(legacy).ID == groupedRunConfig(unknownPair).ID {
+		t.Errorf("pre-pair trailer and recorded-unknown pair share grouped identity")
+	}
+	// Spelling variants of one pair fold onto one grouped row.
+	spelled := trailerRunConfig(ghpkg.PullRequest{
+		HiveBackend: "agy", HiveModel: orch,
+		HiveOrchestratorPlanner:  "Claude-Opus-5-5",
+		HiveOrchestratorExecutor: "gemini-4-hydrogen",
+	})
+	if groupedRunConfig(spelled).ID != groupedRunConfig(mixed).ID {
+		t.Errorf("pair spelling variants split grouped rows: %s vs %s", groupedRunConfig(spelled).ID, groupedRunConfig(mixed).ID)
+	}
+	// A non-Orchestrator trailer never gains an orchestrator segment,
+	// and its identity is the pre-existing legacy one.
+	plain := trailerRunConfig(ghpkg.PullRequest{HiveBackend: "agy", HiveModel: "gemini-4-neon-high", HiveEffort: "high"})
+	if plain.OrchestratorLabel() != "" || strings.Contains(plain.ConfigLabel(), "orchestrator:") {
+		t.Errorf("plain Gemini run grew an orchestrator segment: %q", plain.ConfigLabel())
+	}
+}
+
 // rcPRs is one merged PR per verified run of rcRuns, numbered from prBase.
 func rcPRs(now time.Time, count, prBase int) []ghpkg.PullRequest {
 	var out []ghpkg.PullRequest

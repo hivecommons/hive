@@ -16,6 +16,12 @@ name: Static model list freshness
 # report says so. Their lists are shape-checked by the Go unit test
 # TestStaticModelListsShape (non-empty, no duplicates, Go/JS in sync).
 #
+# Scheduled workflows only run from the default branch, so this job is the
+# only place the report can run. It reports on every line that ships the lists,
+# one section per line: v5 (candidate/:latest/stable) and the default branch
+# (edge). A single hardcoded checkout used to freeze the report on v5 after the
+# v6 cutover, so drift on the branch new work lands on went unreported (#23822).
+#
 # The report goes into ONE tracking issue (label static-model-freshness),
 # created on first drift and edited in place afterwards; when nothing drifts
 # an open issue is updated to say so, and no issue is opened. No repository
@@ -30,35 +36,80 @@ on:
         description: 'Print the report only; do not open or edit the tracking issue'
         type: boolean
         default: false
+  pull_request:
+    paths:
+      - '.github/workflows/static-model-freshness.yml'
+      - '.github/scripts/check-static-model-freshness.py'
+      - '.github/scripts/test-static-model-freshness.py'
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
-  group: static-model-freshness
+  group: static-model-freshness-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'report' }}
   cancel-in-progress: false
 
 env:
   TRACKING_LABEL: static-model-freshness
   TRACKING_TITLE: 'Static model lists: weekly freshness report'
+  # The stable line: v5 owns candidate/:latest and promotes `stable`. The
+  # default branch (edge) is added from the event so a cutover needs no edit.
+  EXTRA_REPORT_BRANCH: v5
 
 jobs:
-  check:
-    name: compare static model lists with public sources
-    runs-on: ubuntu-latest
+  selftest:
+    name: hermetic report tests
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',static-model-freshness,') || contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',all,')) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: v5
+          persist-credentials: false
+      - name: Hermetic tests (no network)
+        run: python3 .github/scripts/test-static-model-freshness.py
+
+  check:
+    name: compare static model lists with public sources
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',static-model-freshness,') || contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',all,')) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
           persist-credentials: false
 
       - name: Build the drift report
         id: report
+        env:
+          # Interpolated through env, never the shell line (zizmor: code injection).
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          python3 -I .github/scripts/check-static-model-freshness.py > "$RUNNER_TEMP/raw.md"
+          branches=()
+          for branch in "$EXTRA_REPORT_BRANCH" "$DEFAULT_BRANCH"; do
+            [ -n "$branch" ] || continue
+            case " ${branches[*]-} " in *" $branch "*) continue ;; esac
+            branches+=("$branch")
+          done
+          args=()
+          for branch in "${branches[@]}"; do
+            dir="$RUNNER_TEMP/report/$branch"
+            mkdir -p "$dir/src/pkg/dashboard" "$dir/src/crux/openrouter"
+            git fetch --depth=1 origin "+refs/heads/$branch:refs/remotes/origin/$branch"
+            ref="refs/remotes/origin/$branch"
+            git show "$ref:src/pkg/dashboard/cli_models.go" > "$dir/src/pkg/dashboard/cli_models.go"
+            # crux is in-tree on v5/v6 but retired on later lines; the checker
+            # skips the OpenRouter suggestion check when the file is absent.
+            if git cat-file -e "$ref:src/crux/openrouter/openrouter.go" 2>/dev/null; then
+              git show "$ref:src/crux/openrouter/openrouter.go" > "$dir/src/crux/openrouter/openrouter.go"
+            fi
+            args+=(--report-root "$branch=$dir")
+          done
+          python3 -I .github/scripts/check-static-model-freshness.py "${args[@]}" > "$RUNNER_TEMP/raw.md"
           if head -n 1 "$RUNNER_TEMP/raw.md" | grep -qx 'NO_DRIFT'; then
             echo "drift=false" >> "$GITHUB_OUTPUT"
             tail -n +2 "$RUNNER_TEMP/raw.md" > "$RUNNER_TEMP/report.md"

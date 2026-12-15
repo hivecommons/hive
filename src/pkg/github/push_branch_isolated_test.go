@@ -19,6 +19,22 @@ func commonGitDir(t *testing.T) string {
 	return dir
 }
 
+// testGitRun runs a real git in dir as the scanner lane, with system and
+// global config off, and returns its trimmed output; a failure fails the test.
+func testGitRun(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull,
+		"GIT_AUTHOR_NAME=scanner", "GIT_AUTHOR_EMAIL=scanner@example.invalid",
+		"GIT_COMMITTER_NAME=scanner", "GIT_COMMITTER_EMAIL=scanner@example.invalid")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
 func TestPushBranchIsolatedGitDir_WritesHiveOwnedRepo(t *testing.T) {
 	common := commonGitDir(t)
 	if err := os.WriteFile(filepath.Join(common, "shallow"), []byte("abcd1234\n"), 0o644); err != nil {
@@ -113,16 +129,7 @@ func TestPushBranchIsolatedGitDir_RealGitPushIgnoresCheckoutConfig(t *testing.T)
 	remote := filepath.Join(base, "remote.git")
 	run := func(dir string, args ...string) string {
 		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull,
-			"GIT_AUTHOR_NAME=scanner", "GIT_AUTHOR_EMAIL=scanner@example.invalid",
-			"GIT_COMMITTER_NAME=scanner", "GIT_COMMITTER_EMAIL=scanner@example.invalid")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
+		return testGitRun(t, dir, args...)
 	}
 	seed := gitRepo(t, "main")
 	run(seed, "commit", "-q", "--allow-empty", "-m", "second")
@@ -165,5 +172,72 @@ func TestPushBranchIsolatedGitDir_RealGitPushIgnoresCheckoutConfig(t *testing.T)
 	probe.Dir = nowhere
 	if out, err := probe.CombinedOutput(); err == nil {
 		t.Errorf("the checkout's rewrite was followed: %s has the branch at %s", nowhere, out)
+	}
+}
+
+// Against a real git: the lease-refresh scratch dir is a repository git
+// accepts as GIT_DIR (#23108). From a shallow checkout whose branch the remote
+// has moved past, it fetches the remote branch into the scratch ref, resolves
+// the fetched head, answers merge-base and lists the remote-only commits
+// without stumbling on the checkout's shallow boundary, and the fetch writes
+// nothing into the checkout's object store.
+func TestPushBranchLeaseGitDir_RealGitRefreshesFromShallowCheckout(t *testing.T) {
+	requireGit(t)
+	ctx := context.Background()
+	base := t.TempDir()
+	remote := filepath.Join(base, "remote.git")
+	seed := gitRepo(t, "main")
+	testGitRun(t, seed, "commit", "-q", "--allow-empty", "-m", "second")
+	testGitRun(t, base, "clone", "-q", "--bare", seed, remote)
+	remoteURL := "file://" + remote
+	checkout := filepath.Join(base, "checkout")
+	testGitRun(t, base, "clone", "-q", "--depth", "1", remoteURL, checkout)
+	testGitRun(t, checkout, "checkout", "-q", "-b", "scanner/fix-1")
+	testGitRun(t, checkout, "commit", "-q", "--allow-empty", "-m", "first")
+	first := testGitRun(t, checkout, "rev-parse", "HEAD")
+	testGitRun(t, checkout, "push", "-q", "origin", "scanner/fix-1")
+	// Another clone moves the remote branch on; the checkout never sees it.
+	other := filepath.Join(base, "other")
+	testGitRun(t, base, "clone", "-q", "--branch", "scanner/fix-1", remoteURL, other)
+	testGitRun(t, other, "commit", "-q", "--allow-empty", "-m", "newer")
+	testGitRun(t, other, "push", "-q", "origin", "scanner/fix-1")
+	remoteSHA := testGitRun(t, other, "rev-parse", "HEAD")
+	testGitRun(t, checkout, "commit", "-q", "--allow-empty", "-m", "rework")
+	sha := testGitRun(t, checkout, "rev-parse", "HEAD")
+
+	info, err := runPushBranchCommand(ctx, checkout, pushBranchGitEnv(checkout, remoteURL, ""), "git", pushBranchRepoInfoArgs...)
+	if err != nil {
+		t.Fatalf("repo info: %v\n%s", err, info)
+	}
+	dir, isolation, cleanup, err := pushBranchLeaseGitDir(info, os.Getuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	env := append(pushBranchGitEnv(dir, remoteURL, ""), isolation...)
+	git := func(args ...string) (string, error) {
+		return runPushBranchCommand(ctx, dir, env, "git", args...)
+	}
+	leaseRef := pushBranchLeaseRef("scanner/fix-1")
+	if out, err := git("fetch", "--no-tags", remoteURL, "+refs/heads/scanner/fix-1:"+leaseRef); err != nil || strings.Contains(out, "error:") {
+		t.Fatalf("lease fetch: %v\n%s", err, out)
+	}
+	if out, err := git("rev-parse", "--verify", leaseRef); err != nil || strings.TrimSpace(out) != remoteSHA {
+		t.Fatalf("fetched head = %q, %v; want %s", out, err, remoteSHA)
+	}
+	if out, err := git("merge-base", "--is-ancestor", first, sha); err != nil {
+		t.Errorf("merge-base: the pushed commit is not an ancestor of the local one: %v\n%s", err, out)
+	}
+	if out, err := git("merge-base", "--is-ancestor", remoteSHA, sha); err == nil || strings.Contains(out, "error:") {
+		t.Errorf("merge-base on the diverged remote head = %v\n%s; want a clean non-ancestor answer", err, out)
+	}
+	out, err := git("log", "--no-merges", "--format="+pushBranchLeaseLogFormat, sha+".."+remoteSHA)
+	if err != nil || out != remoteSHA+"\x1fscanner\x1fscanner@example.invalid\x1e\n" {
+		t.Errorf("remote-only commits = %q, %v; want only %s by scanner", out, err, remoteSHA)
+	}
+	probe := exec.Command("git", "cat-file", "-e", remoteSHA)
+	probe.Dir = checkout
+	if err := probe.Run(); err == nil {
+		t.Errorf("the lease fetch wrote %s into the checkout's object store", remoteSHA)
 	}
 }

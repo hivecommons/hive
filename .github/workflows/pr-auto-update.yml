@@ -2,7 +2,7 @@ name: Post-merge PR Auto-update
 
 on:
   push:
-    branches: [v5, v6]
+    branches: [v5, v6, v7]
   issues:
     types: [closed]
 
@@ -14,7 +14,7 @@ permissions:
 jobs:
   update-open-prs:
     if: github.event_name == 'push' || github.event.issue.state_reason != 'not_planned'
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

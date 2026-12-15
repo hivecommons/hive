@@ -894,3 +894,27 @@ func TestJourneyStatusForNilState(t *testing.T) {
 		t.Error("a hive with no state must not report as snoozed")
 	}
 }
+
+func TestJourneyStatusFor_SkipsAvailablePlaceholderWithoutRepos(t *testing.T) {
+	avail := hive(stage1WarnAfter+time.Hour, func(h *RegistryEntry) {
+		h.Org = placeholderOrgPrefix + "vllmd-09"
+		h.ProvStatus = statusAvailable
+		h.GitHubAppRequired = true
+		h.GitHubAppState = "not-installed"
+		h.GitHubAppPermIssue = "GitHub App not installed"
+	})
+	got := JourneyStatusFor(avail, nil, baseTime)
+	if got.Stage != StageNone.String() {
+		t.Fatalf("available placeholder stage = %q, want %q", got.Stage, StageNone.String())
+	}
+
+	assigned := *avail
+	assigned.Org = "ibm-org"
+	assigned.Repos = []string{"model-svc"}
+	assigned.PrimaryRepo = "model-svc"
+	assigned.ProvStatus = statusAssigned
+	gotAssigned := JourneyStatusFor(&assigned, nil, baseTime)
+	if gotAssigned.Stage != StageGitHubApp.String() {
+		t.Fatalf("assigned hive stage = %q, want %q", gotAssigned.Stage, StageGitHubApp.String())
+	}
+}

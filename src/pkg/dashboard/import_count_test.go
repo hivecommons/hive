@@ -125,8 +125,23 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// reach the dashboard through pkg/config (hivecommons/hive#22993), plus
 	// pkg/skinlib for the verified-install store behind the marketplace
 	// install, rollback and auto-update routes, plus pkg/spoke for the
-	// Ed25519 skin-signature contract those installs verify (RFC #22969).
-	const maxDashboardInternalImports = 90
+	// Ed25519 skin-signature contract those installs verify (RFC #22969),
+	// plus pkg/dashboard/theme, whose ModeTokens export gives /api/widget/skin
+	// the same per-mode token values theme.CSS writes so the Übersicht widget
+	// renders the look identically outside the dashboard document, plus
+	// pkg/dashboard/ubersichtwidget for the canonical widget source the
+	// /api/widget/export route bakes a minted token into (RFC #22969 S-51),
+	// plus pkg/spekmarker, whose Parse/Format let Publish spec keep the
+	// spek:publish provenance marker in the canonical form the claim and
+	// stage paths read (hivecommons/hive#23558), plus
+	// pkg/dashboard/linuxwidget for the KDE Plasma and GNOME widget packages
+	// /api/widget/export builds for a Linux desktop target, each with its own
+	// named widget key
+	// (hivecommons/hive#23679), plus pkg/actortrail, the leaf that turns the
+	// claim ledger's trail and role-credit markers into the ordered
+	// decomposer/consolidator/worker stage list the tracker row and the
+	// pipeline stage view render (hivecommons/hive#23935).
+	const maxDashboardInternalImports = 95
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

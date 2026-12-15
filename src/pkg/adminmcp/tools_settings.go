@@ -33,7 +33,7 @@ var settingsSections = []SettingsSection{
 	{"project", "/api/config", "Project summary: org, repos, primary repo, AI author, hive id, hub URL, GitHub base URL, issue bands, writing guide, the active issue filter and plain_text_agent_footer."},
 	{"github_apps", "/api/config/github/forge-apps", "GitHub/forge connection: API and base URLs, App slug, forge, OAuth client id, key file path; under settings, the GitHub API budget and ETag cache settings (api_reserve, api_critical, agent_reserve_floor, pr_detail_ttl_s, graphql_pr_batch_page_size, etag_cache_max_mb, etag_cache_max_entries, with their defaults) that github.settings changes, and the fleet agent cap."},
 	{"authorized_users", "/api/config/authorized-users", "Users authorized on this dashboard, and their roles. Read-only: on a hub-linked hive managed_note says access is changed on the hub's Manage Access screen and manage_access_url links to it."},
-	{"dashboard", "/api/config/dashboard", "Dashboard settings."},
+	{"dashboard", "/api/config/dashboard", "Dashboard settings. sessions.publish is the saved dashboard.sessions.publish; sessions.publish_effective is the value the publish routes enforce and sessions.publish_source what decided it (env: HIVE_SESSIONS_PUBLISH, config: hive.yaml, default: off). Changed through sessions.publish."},
 	{"channels", "/api/config/channels", "Channels: email, push, Slack, Matrix, Microsoft Teams and Telegram targets, GitHub mentions and Actions identity (secret values are never returned; secrets are named by environment variable)."},
 	{"escalation", "/api/config/escalation", "Escalation settings."},
 	{"auto_merge", "/api/config/auto-merge", "Merge settings, including the per-repository merge policy (squash_only, require_current_base, human_merge_paths, human_merge_pin_only, human_merge_owner_approval, promotions), which repositories override the contributor lane's workflow_fence_scope (contributor_lane.workflow_fence_scope_repos), and each project repository's auto-merge switch (repo_auto_merge: the hive's acmm_level, the min_acmm_level auto-merge needs, and per repository the effective enabled and the stored project.repo_policies[].auto_merge value) that repository.auto_merge changes."},
@@ -74,7 +74,8 @@ var settingsSections = []SettingsSection{
 	{"knowledge_agent_scopes", "/api/config/knowledge/agent-scopes", "Knowledge scopes per agent."},
 	{"skills", "/api/config/skills", "Skills registry (Settings → Skills): every file in /data/skills with its parsed metadata and whether the loader accepts it (with the skip reason when it does not), plus skills.default and each agent's skills."},
 	// Panels the Settings tabs load from outside /api/config.
-	{"upstream_watch", "/api/upstream-watch", "Upstream watch (Features tab): watched repos and their divergence."},
+	{"producer_hold", "/api/producers/hold", "Drain mode (producer hold) state: engaged, until, reason, saved_count, set_by, set_at, and the producing agents paused or restored by governor.producer_hold."},
+	{"upstream_watch", "/api/upstream-watch", "Upstream watch (Features tab): watched repos, their divergence, and per repo the upstream candidates (merged hive fix PRs the upstream still lacks, labelled upstream-candidate)."},
 	{"knowledge_public", "/api/knowledge/public", "Public knowledge sharing (Knowledge tab)."},
 	{"linear_agent", "/api/linear/agent/status", "Linear agent install and session status (Features tab)."},
 	{"compliance_status", "/api/compliance/status", "Compliance status (Compliance tab)."},

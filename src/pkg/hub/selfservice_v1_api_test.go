@@ -646,7 +646,7 @@ func TestHubV1LegacyRoutesUnchanged(t *testing.T) {
 	for k := range m {
 		viewKeys[k] = struct{}{}
 	}
-	for _, k := range []string{"id", "owner", "org", "repos", "dashboard_url", "created_at", "ownership_checked_at", "online"} {
+	for _, k := range []string{"id", "owner", "org", "repos", "dashboard_url", "is_public", "created_at", "ownership_checked_at", "online"} {
 		if _, ok := viewKeys[k]; !ok {
 			t.Errorf("legacy view lost %q", k)
 			continue

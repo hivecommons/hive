@@ -2,11 +2,11 @@ GOVERNOR
                                                 
 mode     BUSY                                   
 queue    7 actionable                           
-next eval in 5m                                 
+next eval in 4m                                 
+next     scanner, quality                       
+held     outreach (out of budget)               
 interval 5m                                     
 acmm     L4                                     
-                                                
-                                                
                                                 
                                                 
                                                 

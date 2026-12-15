@@ -60,6 +60,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("GET /api/theme.css", s.handleThemeCSS)
 	s.mux.HandleFunc("GET /api/skins", s.handleSkinsList)
 	s.mux.HandleFunc("GET /api/skin.css", s.handleSkinCSS)
+	s.mux.HandleFunc("GET /api/skin/layout", s.handleSkinLayout)
 	s.mux.HandleFunc("POST /api/skins/import", s.handleSkinsImport)
 	s.mux.HandleFunc("GET /api/skins/{owner}/{slug}/{version}", s.handleSkinManifest)
 	s.mux.HandleFunc("DELETE /api/skins/{owner}/{slug}/{version}", s.handleSkinDelete)
@@ -117,6 +118,14 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("GET /api/snapshot/frame-ancestors", s.handleSnapshotFrameAncestors)
 	s.mux.HandleFunc("GET /api/snapshot", s.handleSnapshotAPI)
 	s.mux.HandleFunc("GET /snapshot", s.handleSnapshotPage)
+	// Agent-first GUI canvas (hivecommons/hive#23416 phase 1): the /ask
+	// front page and its read-only health components. Answers ride the
+	// existing POST /api/chat; the classic dashboard at / stays the
+	// fallback.
+	s.mux.HandleFunc("GET /ask", s.handleAgentCanvasPage)
+	s.mux.HandleFunc("GET /api/canvas/health", s.handleCanvasHealth)
+	// Generated CI-runs-by-repo view (#23503), from the /api/ci-cost data.
+	s.mux.HandleFunc("GET /api/canvas/ci", s.handleCanvasCI)
 	s.mux.HandleFunc("GET /api/history", s.handleHistory)
 	s.mux.HandleFunc("GET /api/trends", s.handleTrends)
 	s.mux.HandleFunc("GET /api/timeline", s.handleTimeline)
@@ -252,6 +261,12 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("PUT /api/config/governor/threshold-scaling", s.handleGovernorThresholdScaling)
 	s.mux.HandleFunc("PUT /api/config/governor/coverage-target", s.handleGovernorCoverageTarget)
 	s.mux.HandleFunc("PUT /api/config/governor/labels", s.handleGovernorLabels)
+	// Clanker-requested policy editor helpers (hivecommons/hive#23935).
+	s.mux.HandleFunc("POST /api/clanker-requested/accounts/resolve", s.handleClankerAccountResolve)
+	s.mux.HandleFunc("POST /api/clanker-requested/notice/preview", s.handleClankerNoticePreview)
+	// Clanker-requested backlog close (hivecommons/hive#23935).
+	s.mux.HandleFunc("POST /api/clanker-requested/backlog/preview", s.handleClankerBacklogPreview)
+	s.mux.HandleFunc("POST /api/clanker-requested/backlog/confirm", s.handleClankerBacklogConfirm)
 	s.mux.HandleFunc("PUT /api/config/governor/budget", s.handleGovernorBudget)
 	s.mux.HandleFunc("POST /api/config/governor/budget/reset", s.handleGovernorBudgetReset)
 	s.mux.HandleFunc("GET /api/governor/notifications", s.handleGovernorNotificationsGet)
@@ -720,6 +735,35 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// (#22797, api_config_skills.go). Registered last so the api-reference
 	// citations stay put.
 	s.registerSkillsRoutes()
+	// Widget surface (RFC #22969 S-51) and the PWA manifest (S-19).
+	// Registered last so the api-reference citations stay put.
+	s.mux.HandleFunc("GET /api/widget/skin", s.handleWidgetSkin)
+	// Each shipped widget's own source, for its in-place self-update. Read-only
+	// and widget-token admitted like the panels below; the name is a closed
+	// allowlist (ubersichtwidget.Known), so it never reaches the filesystem.
+	s.mux.HandleFunc("GET /api/widget/source/{name}", s.handleWidgetSource)
+	s.mux.HandleFunc("GET /api/widget/export", s.handleWidgetExport)
+	// Focused desktop widgets (RFC #22969 S-51 follow-up): one aggregate panel
+	// each, read-only and token-authenticated like the summary and the skin.
+	s.mux.HandleFunc("GET "+widgetActivityPath, s.handleWidgetActivity)
+	s.mux.HandleFunc("GET "+widgetCostPath, s.handleWidgetCost)
+	s.mux.HandleFunc("GET "+widgetGovernorPath, s.handleWidgetGovernor)
+	s.mux.HandleFunc("GET "+widgetContributorsPath, s.handleWidgetContributors)
+	s.mux.HandleFunc("GET "+widgetCustomersPath, s.handleWidgetCustomers)
+	s.mux.HandleFunc("GET "+widgetActivityDetailPath, s.handleWidgetActivityDetail)
+	// The manifest is served with the display member resolved from
+	// dashboard.pwa_display; the exact path wins over the static "GET /"
+	// file server, and it is not an /api/ path, so the OpenAPI parity scan
+	// ignores it like the other page routes.
+	s.mux.HandleFunc("GET /manifest.webmanifest", s.handleManifestWebmanifest)
+	// Linux widget keys (#23679): owner-only list and revoke of the named,
+	// per-widget keys the Linux widget export creates. Registered last so the
+	// api-reference citations stay put.
+	s.mux.HandleFunc("GET /api/widget/keys", s.handleWidgetKeysList)
+	s.mux.HandleFunc("DELETE /api/widget/keys/{id}", s.handleWidgetKeyRevoke)
+	// Security advisory counts for the account menu (#24076): counts by
+	// state only, cached 15 minutes in the GitHub client.
+	s.mux.HandleFunc("GET /api/security-advisories", s.handleSecurityAdvisories)
 }
 
 var (

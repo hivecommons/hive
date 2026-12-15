@@ -158,7 +158,9 @@
     // server; verdict and sentinel.rule narrow the returned hits here, since
     // the endpoint facets on them but does not filter by them. Each project
     // card's health badge reads GET /api/repos/{owner}/{repo}/health (#14638);
-    // a 503 there means search is off, so no card shows one.
+    // a 404 there means search is off or no health is computed yet, so no card
+    // shows one. (Never a 503: the hosted Ingress swaps 503 bodies for its
+    // generic "hive unavailable" page, hiding the real reason.)
     var SEARCH_PANE_FACETS = [
       { field: 'kind', label: 'Kind', server: true },
       { field: 'repo', label: 'Repo', server: true },
@@ -191,6 +193,11 @@
       if (r.status === 404 || r.status === 403) { searchPaneSetAvailable(false); return null; }
       let body = null;
       try { body = await r.json(); } catch (e) { body = null; }
+      // The availability probe answers {available:false} when the search
+      // index is disabled — the normal unconfigured case, which the server
+      // now reports quietly (200) instead of the 404 the browser logged as a
+      // console error on every dashboard load.
+      if (body && body.available === false) { searchPaneSetAvailable(false); return null; }
       searchPaneSetAvailable(true);
       if (!r.ok) return { error: (body && body.error) || ('Search failed: HTTP ' + r.status) };
       return { dto: body || {} };
@@ -411,6 +418,7 @@
       const now = Math.floor(Date.now() / 1000);
 
       maybeRefreshGhRateLimits(ghRateLimits);
+      renderGhBudgetChip(ghRateLimits);
       const coreStatus = debugGhRateLimitStatus(core);
       if (coreStatus.limit > 0 && !coreStatus.resetPassed && coreStatus.remainingPct <= GH_RATE_CRITICAL_REMAINING_PCT && core.reset) {
         const resetDate = new Date(core.reset);
@@ -497,7 +505,7 @@
         if (!res.ok) return;
         const fresh = await res.json();
         if (!fresh || !fresh.core || !window._lastStatus) return;
-        window._lastStatus.ghRateLimits = Object.assign({}, window._lastStatus.ghRateLimits || {}, { core: fresh.core, etag_cache: fresh.etag_cache, top_consumers: fresh.top_consumers, api_budget: fresh.api_budget || fresh.apiBudget });
+        window._lastStatus.ghRateLimits = Object.assign({}, window._lastStatus.ghRateLimits || {}, { core: fresh.core, etag_cache: fresh.etag_cache, top_consumers: fresh.top_consumers, api_budget: fresh.api_budget || fresh.apiBudget, projection: fresh.projection || null, projection_reason: fresh.projection_reason || '' });
         window._lastStatus.api_budget = fresh.api_budget || fresh.apiBudget || window._lastStatus.api_budget;
         renderGhRateLimits(window._lastStatus.ghRateLimits);
         renderDebugSection();

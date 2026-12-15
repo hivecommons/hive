@@ -123,11 +123,9 @@ func ReviewEvidenceDir(root, repo string, number int) string {
 }
 
 // ListReviewEvidence returns every readable bundle for repo#number, oldest
-// first, including bundles a writer put in a <pr>.uid<N> fallback sibling
-// because it could not write the PR directory (#13836). A PR with no
-// directory has no bundles and is not an error. Files that do not parse, or
-// that belong to a different PR, are skipped: the list is what the reader can
-// stand behind.
+// first, including PR- and repo-level fallback bundles. A PR with no
+// directory has no bundles and is not an error. Files that do not parse,
+// or that belong to a different PR, are skipped.
 func ListReviewEvidence(root, repo string, number int) ([]ReviewEvidenceEntry, error) {
 	return listReviewEvidence(root, repo, number, nil)
 }
@@ -143,9 +141,6 @@ func listReviewEvidence(root, repo string, number int, verifier *ReviewEvidenceV
 	dir := ReviewEvidenceDir(root, repo, number)
 	names, err := reviewEvidenceFileNames(dir)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
 		return nil, fmt.Errorf("reading %s: %w", dir, err)
 	}
 	var out []ReviewEvidenceEntry
@@ -234,24 +229,26 @@ func reviewEvidenceMissing(root, repo string, number int, head string, entries [
 		}
 	}
 	if len(entries) == 0 {
-		if info, err := os.Stat(ReviewEvidenceDir(root, repo, number)); err == nil && info.IsDir() {
-			return ReviewEvidenceLookup{Expired: true, Reason: "bundles for this PR were recorded but are no longer retained"}
+		for _, dir := range reviewEvidenceDirs(ReviewEvidenceDir(root, repo, number)) {
+			if info, err := os.Stat(dir); err == nil && info.IsDir() {
+				return ReviewEvidenceLookup{Expired: true, Reason: "bundles for this PR were recorded but are no longer retained"}
+			}
 		}
 		return ReviewEvidenceLookup{Reason: "no review evidence was recorded for this PR"}
 	}
 	return ReviewEvidenceLookup{Reason: fmt.Sprintf("no review evidence was recorded for head %s", head)}
 }
 
-// reviewEvidenceFileNames lists the distinct bundle file names (<head>.json)
-// in the PR directory dir and its fallback siblings. The error is the PR
-// directory's own read error; an unreadable sibling is skipped.
+// reviewEvidenceFileNames lists distinct bundle file names in the canonical
+// directory and fallbacks. A missing canonical directory is not an error:
+// the writer may have recorded the PR only in a fallback.
 func reviewEvidenceFileNames(dir string) ([]string, error) {
 	seen := map[string]bool{}
 	var names []string
 	for i, d := range reviewEvidenceDirs(dir) {
 		entries, err := os.ReadDir(d)
 		if err != nil {
-			if i == 0 {
+			if i == 0 && !errors.Is(err, os.ErrNotExist) {
 				return nil, err
 			}
 			continue

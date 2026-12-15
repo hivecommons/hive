@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -227,15 +230,16 @@ func (c *Client) fingerprintOpenPRs(ctx context.Context, repo string, maxPRs int
 				continue
 			}
 			out = append(out, dupsweep.PR{
-				Repo:       repo,
-				Number:     pr.GetNumber(),
-				Title:      pr.GetTitle(),
-				Author:     safeGetLogin(pr.GetUser()),
-				URL:        pr.GetHTMLURL(),
-				CreatedAt:  pr.GetCreatedAt().Time,
-				Files:      fp.files,
-				DiffHash:   fp.diffHash,
-				FindingKey: findingKeyFromText(pr.GetBody()),
+				Repo:         repo,
+				Number:       pr.GetNumber(),
+				Title:        pr.GetTitle(),
+				Author:       safeGetLogin(pr.GetUser()),
+				URL:          pr.GetHTMLURL(),
+				CreatedAt:    pr.GetCreatedAt().Time,
+				Files:        fp.files,
+				DiffHash:     fp.diffHash,
+				FindingKey:   findingKeyFromText(pr.GetBody()),
+				UpstreamRefs: upstreamRefsFromText(pr.GetBody(), owner+"/"+repoName),
 			})
 		}
 		if resp == nil || resp.NextPage == 0 {
@@ -266,6 +270,115 @@ func findingKeyFromText(text string) string {
 		}
 	}
 	return findingidentity.KeyFromFields(fields)
+}
+
+var (
+	// These are deliberately narrow. A full 40-hex SHA, a GHSA id and an
+	// owner/repo#N (or a github.com/.../pull/N URL) are unambiguous upstream
+	// claims; short hex words, bare "#42" issue refs and free-form prose are
+	// not — bare closing refs are already the same-issue resolver's territory
+	// (#14799), so parsing them here would double-comment those PRs.
+	upstreamGHSARe  = regexp.MustCompile(`(?i)\bGHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}\b`)
+	upstreamSHARe   = regexp.MustCompile(`\b[0-9a-f]{40}\b`)
+	upstreamPRURLRe = regexp.MustCompile(`(?i)https?://github\.com/([a-z0-9_.-]+)/([a-z0-9_.-]+)/pull/([0-9]+)\b`)
+	upstreamPRRefRe = regexp.MustCompile(`(?i)\b([a-z0-9_.-]+)/([a-z0-9_.-]+)#([0-9]+)\b`)
+)
+
+// upstreamRefsFromText extracts the canonical upstream references a PR body
+// cites: GHSA advisory ids, full commit SHAs, and upstream PRs written as
+// owner/repo#N or as a github.com/.../pull/N URL. Extraction is mechanical:
+// regexes over the body, with fenced code skipped so a quoted example SHA
+// cannot manufacture a duplicate, and never interprets prose semantically.
+// Output is de-duplicated and sorted so a body's wording order cannot change
+// which buckets the PR joins.
+//
+// ownRepo identifies the repo being scanned. A PR reference to that same
+// repo is not an upstream port: "Stacked on own/repo#1234" or
+// "Refs own/repo#900" links sibling work, not a shared upstream source, and
+// must not cluster. Dropping same-repo refs also keeps this pass off the
+// same-issue resolver's turf. The production caller passes the canonical
+// owner/repo form; a bare repo name (no owner) still matches refs to that
+// repo name. With no ownRepo to compare against, every ref is kept: a PR
+// number alone never identifies a same-repo reference.
+func upstreamRefsFromText(text, ownRepo string) []string {
+	body := withoutFencedCode(text)
+	ownRepo = strings.ToLower(strings.TrimSpace(ownRepo))
+	seen := map[string]struct{}{}
+	var out []string
+	add := func(ref string) {
+		if ref == "" {
+			return
+		}
+		if _, ok := seen[ref]; ok {
+			return
+		}
+		seen[ref] = struct{}{}
+		out = append(out, ref)
+	}
+	addPRRef := func(owner, name, numStr string) {
+		refRepo := strings.ToLower(owner + "/" + name)
+		num, err := strconv.Atoi(numStr)
+		if err != nil {
+			return
+		}
+		if ownRepo != "" {
+			if refRepo == ownRepo {
+				return
+			}
+			// Bare repo name (no owner): match on the repo-name part.
+			if !strings.Contains(ownRepo, "/") {
+				if _, refName, ok := strings.Cut(refRepo, "/"); ok && refName == ownRepo {
+					return
+				}
+			}
+		}
+		add(refRepo + "#" + strconv.Itoa(num))
+	}
+	for _, m := range upstreamGHSARe.FindAllString(body, -1) {
+		add(strings.ToUpper(m))
+	}
+	for _, m := range upstreamSHARe.FindAllString(body, -1) {
+		add(strings.ToLower(m))
+	}
+	for _, m := range upstreamPRURLRe.FindAllStringSubmatch(body, -1) {
+		addPRRef(m[1], m[2], m[3])
+	}
+	for _, m := range upstreamPRRefRe.FindAllStringSubmatch(body, -1) {
+		addPRRef(m[1], m[2], m[3])
+	}
+	sort.Strings(out)
+	return out
+}
+
+// withoutFencedCode blanks fenced blocks before the upstream-reference regexes
+// run. A body that quotes "GHSA-aaaa-bbbb-cccc" or a sample SHA in a code
+// example is illustrating, not claiming to port it; two such bodies must not
+// be flagged as duplicates of each other.
+func withoutFencedCode(text string) string {
+	var b strings.Builder
+	fence := ""
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		marker := ""
+		if strings.HasPrefix(trimmed, "```") {
+			marker = "```"
+		} else if strings.HasPrefix(trimmed, "~~~") {
+			marker = "~~~"
+		}
+		if marker != "" {
+			if fence == "" {
+				fence = marker
+			} else if marker == fence {
+				fence = ""
+			}
+			continue
+		}
+		if fence == "" {
+			b.WriteString(line)
+			b.WriteString("\n")
+		}
+	}
+	return b.String()
 }
 
 // prChangedFiles resolves a PR's changed-file set and diff hash, cached by

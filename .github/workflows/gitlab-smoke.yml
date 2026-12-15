@@ -22,12 +22,14 @@ on:
   push:
     branches:
       - v5
+      - v7
     paths:
       - 'src/pkg/forge/gitlab*'
       - '.github/workflows/gitlab-smoke.yml'
   pull_request:
     branches:
       - v5
+      - v7
     paths:
       - 'src/pkg/forge/gitlab*'
       - '.github/workflows/gitlab-smoke.yml'

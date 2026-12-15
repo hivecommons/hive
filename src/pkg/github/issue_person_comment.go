@@ -61,6 +61,9 @@ type issuePersonCommentCacheEntry struct {
 	// waitDecidedAt is closesOnNextRunComments' standing wait decision,
 	// kept beside the author comment under the "author:" key.
 	waitDecidedAt time.Time
+	// unparkDecision is standingUnparkDecision's accepted un-park decision,
+	// kept under the "decision:" key (hivecommons/hive#23238).
+	unparkDecision string
 }
 
 // issuePersonComments is the client's cache of latestPersonComment reads,
@@ -339,4 +342,112 @@ func (c *Client) closesOnNextRunComments(ctx context.Context, owner, repo string
 		c.storePersonComment(key, issuePersonCommentCacheEntry{updatedAt: updatedAt, count: count, comment: &IssuePersonComment{Login: author, CreatedAt: authorAt}, waitDecidedAt: waitDecidedAt})
 	}
 	return authorAt, waitDecidedAt
+}
+
+// extractUnparkAcceptedDecision reads the decision text out of an accepted
+// un-park reply (unparkAcceptedMarker + "Decision: <text>"), returning "" when
+// the body is not one or carries ClosesOnNextRunWaitMarker (which has its own
+// wait-for-run handling).
+func extractUnparkAcceptedDecision(body string) string {
+	if strings.Contains(body, ClosesOnNextRunWaitMarker) {
+		return ""
+	}
+	seenMarker := false
+	for _, line := range strings.Split(body, "\n") {
+		if !seenMarker {
+			if strings.Contains(line, unparkAcceptedMarker) {
+				seenMarker = true
+			} else {
+				continue
+			}
+		}
+		if idx := strings.Index(line, unparkDecisionLinePrefix); idx >= 0 {
+			return strings.TrimSpace(line[idx+len(unparkDecisionLinePrefix):])
+		}
+	}
+	return ""
+}
+
+// standingUnparkDecisionFromComments returns the decision recorded in the
+// newest trusted accepted un-park reply (unparkAcceptedMarker) when no
+// maintainer (OWNER, MEMBER or COLLABORATOR) commented after it
+// (hivecommons/hive#23238). Returns "" when there is no such reply or a
+// maintainer commented later.
+func (c *Client) standingUnparkDecisionFromComments(comments []*gh.IssueComment) string {
+	var decided string
+	var decidedAt time.Time
+	var decidedID int64
+	var maintainerAt time.Time
+	var maintainerID int64
+	for _, comment := range comments {
+		if comment == nil {
+			continue
+		}
+		at := comment.GetCreatedAt().Time
+		id := comment.GetID()
+		user := comment.GetUser()
+		switch {
+		case c.markerAuthorTrusted(user) && strings.Contains(comment.GetBody(), unparkAcceptedMarker):
+			if d := extractUnparkAcceptedDecision(comment.GetBody()); d != "" {
+				if decided == "" || at.After(decidedAt) || (at.Equal(decidedAt) && id > decidedID) {
+					decided = d
+					decidedAt = at
+					decidedID = id
+				}
+			}
+		case c.isHumanAuthor(user) && closesOnNextRunAuthorAssociations[strings.ToUpper(strings.TrimSpace(comment.GetAuthorAssociation()))]:
+			if maintainerAt.IsZero() || at.After(maintainerAt) || (at.Equal(maintainerAt) && id > maintainerID) {
+				maintainerAt = at
+				maintainerID = id
+			}
+		}
+	}
+	if decided == "" {
+		return ""
+	}
+	if !maintainerAt.IsZero() && (maintainerAt.After(decidedAt) || (maintainerAt.Equal(decidedAt) && maintainerID > decidedID)) {
+		return ""
+	}
+	return decided
+}
+
+// standingUnparkDecision reads an actionable issue's standing accepted un-park
+// decision from its newest comment page (hivecommons/hive#23238), using the
+// same cache and per-repository read budget as closesOnNextRunComments. A
+// failed or over-budget read keeps the cached decision.
+func (c *Client) standingUnparkDecision(ctx context.Context, owner, repo string, issue *gh.Issue, pass *personCommentPass) string {
+	if c == nil || issue == nil {
+		return ""
+	}
+	count := issue.GetComments()
+	if count <= 0 || c.client == nil {
+		return ""
+	}
+	key := "decision:" + owner + "/" + repo + "#" + strconv.Itoa(issue.GetNumber())
+	updatedAt := issue.GetUpdatedAt().Time
+	c.personComments.mu.Lock()
+	entry, hit := c.personComments.entries[key]
+	c.personComments.mu.Unlock()
+	if hit && !updatedAt.IsZero() && entry.updatedAt.Equal(updatedAt) && entry.count == count {
+		return entry.unparkDecision
+	}
+	if pass != nil {
+		if pass.reads <= 0 {
+			return entry.unparkDecision
+		}
+		pass.reads--
+	}
+	comments, cacheable, err := c.lastCommentPage(ctx, owner, repo, issue.GetNumber(), count)
+	if err != nil {
+		if c.logger != nil {
+			c.logger.Warn("unpark decision: comment read failed; the issue keeps its last known decision this cycle",
+				slog.String("repo", owner+"/"+repo), slog.Int("number", issue.GetNumber()), slog.String("error", err.Error()))
+		}
+		return entry.unparkDecision
+	}
+	decision := c.standingUnparkDecisionFromComments(comments)
+	if cacheable {
+		c.storePersonComment(key, issuePersonCommentCacheEntry{updatedAt: updatedAt, count: count, unparkDecision: decision})
+	}
+	return decision
 }

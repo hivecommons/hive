@@ -29,6 +29,7 @@ func stageTrackerRowActionsPreamble(t *testing.T, html string) string {
 		jsConstLine(t, html, "STAGE_TRACKER_WHY_WRITE"),
 		jsConstLine(t, html, "STAGE_TRACKER_WHY_ROLE"),
 		jsConstLine(t, html, "STAGE_TRACKER_TRIAGE_STAGE"),
+		jsConstLine(t, html, "STAGE_TRACKER_OPEN_FOR_DISCUSSION_STAGE"),
 		jsConstLine(t, html, "STAGE_TRACKER_ACTIONABLE_STAGE"),
 		jsConstLine(t, html, "STAGE_TRACKER_TRIAGE_LABEL"),
 		jsConstLine(t, html, "STAGE_TRACKER_NEW_MOVER_MAINTAINER"),
@@ -280,7 +281,7 @@ func TestStageTrackerRowActionsWiring(t *testing.T) {
 			t.Errorf("row actions must use the in-app dialogs, found %q", banned)
 		}
 	}
-	cssStart := strings.Index(html, "/* Row actions: a left gutter holds the select checkbox")
+	cssStart := strings.Index(html, "#activity-monitor-panel { position: relative; padding-left: var(--ham-gutter); }")
 	cssEnd := strings.Index(html, "@media (prefers-reduced-motion: reduce) { .ham-seg.active")
 	if cssStart < 0 || cssEnd < cssStart {
 		t.Fatal("row actions CSS block not found")

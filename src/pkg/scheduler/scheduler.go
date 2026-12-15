@@ -51,6 +51,11 @@ type Scheduler struct {
 	// for the GitHub fallback in remoteAgentsRepoRoot (#17090).
 	remoteAgents   map[string]remoteAgentsMd
 	remoteAgentsMu sync.Mutex
+	// remoteAgentsHeld is cache key -> the hash of the last fetched AGENTS.md
+	// that was held back because it differed from the accepted copy, so the
+	// change is logged and audited once per distinct hash, not per TTL
+	// (#24005). Guarded by remoteAgentsMu.
+	remoteAgentsHeld map[string]string
 	// remoteSkills is "owner/repo/<skill>" -> when skills/<skill>.md was last
 	// fetched for the same fallback (#20009); guarded by remoteAgentsMu.
 	remoteSkills map[string]time.Time
@@ -84,6 +89,9 @@ type Scheduler struct {
 	// classifierPassTimeouts counts timeouts in a row this pass; at
 	// classifierPassStopTimeouts it sets classifierPassErr.
 	classifierPassTimeouts int
+	// classifierBudgetWarned is set once this pass logged the WARN for a spent
+	// per-pass call limit; resetClassifierBudget clears it (#23722).
+	classifierBudgetWarned bool
 	// classifierQuotaWarnedDay is the UTC day the daily-quota WARN was last
 	// logged, so it is logged once per day.
 	classifierQuotaWarnedDay string

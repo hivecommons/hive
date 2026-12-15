@@ -33,7 +33,7 @@ permissions:
 jobs:
   reopen:
     name: Reopen on reporter request
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     # issue_comment fires for pull requests too; `.pull_request` is present
     # only on those. Reopening a PR is a different operation with different

@@ -452,7 +452,17 @@ const (
 	// duration string (e.g. "30m"). Invalid or non-positive values fall back
 	// to the default.
 	AgentTokenRefreshIntervalEnv = "HIVE_AGENT_TOKEN_REFRESH_INTERVAL"
+	// agentTokenRefreshMaxRetries bounds the quick retries after a failed
+	// refresh; once spent, the agent waits for the next regular tick.
+	agentTokenRefreshMaxRetries = 5
 )
+
+// agentTokenRefreshRetryDelay is how soon agents whose refresh failed are
+// retried. A failed refresh otherwise waits a full interval (40m), so a single
+// timed-out mint left the agent on an expired token for ~20m and two transient
+// blips kept forge_unreachable open long enough to be filed as a sustained
+// outage (hivecommons/hive#23506). A var so tests can shorten it.
+var agentTokenRefreshRetryDelay = 2 * time.Minute
 
 // agentTokenRefreshInterval resolves the per-agent token refresh interval
 // from AgentTokenRefreshIntervalEnv, falling back to the default.
@@ -478,15 +488,41 @@ func agentTokenRefreshInterval() time.Duration {
 // the App was configured at boot, so hosted spokes never refreshed per-agent
 // caches: agent sessions outlived their token, `gh` 401'd and printed
 // "gh auth login", and the login-detector auto-paused the agent.
+//
+// Agents whose refresh fails are retried every agentTokenRefreshRetryDelay,
+// up to agentTokenRefreshMaxRetries times, without moving the regular tick.
 func (m *Manager) StartAgentTokenRefresh(ctx context.Context) {
 	ticker := time.NewTicker(agentTokenRefreshInterval())
 	defer ticker.Stop()
+	var (
+		retryTimer *time.Timer
+		retryC     <-chan time.Time
+		failed     []string
+		retries    int
+	)
+	stopRetry := func() {
+		if retryTimer != nil {
+			retryTimer.Stop()
+		}
+		retryTimer, retryC = nil, nil
+	}
+	defer stopRetry()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			m.refreshAgentTokens(ctx)
+			stopRetry()
+			failed = m.refreshAgentTokens(ctx)
+			retries = 0
+		case <-retryC:
+			retryTimer, retryC = nil, nil
+			failed = m.refreshAgentTokensOnly(ctx, failed)
+			retries++
+		}
+		if len(failed) > 0 && retries < agentTokenRefreshMaxRetries && ctx.Err() == nil {
+			retryTimer = time.NewTimer(agentTokenRefreshRetryDelay)
+			retryC = retryTimer.C
 		}
 	}
 }
@@ -748,18 +784,47 @@ func (m *Manager) RefreshAgentTokenFor(ctx context.Context, name string) error {
 	return nil
 }
 
-func (m *Manager) refreshAgentTokens(ctx context.Context) {
+// refreshAgentTokens refreshes every running agent and returns the names of
+// those whose token could not be written.
+func (m *Manager) refreshAgentTokens(ctx context.Context) []string {
+	return m.refreshAgentTokensFor(ctx, nil)
+}
+
+// refreshAgentTokensOnly re-mints only the named agents (a quick retry of a
+// failed refresh) and returns the names that still failed.
+func (m *Manager) refreshAgentTokensOnly(ctx context.Context, names []string) []string {
+	only := make(map[string]bool, len(names))
+	for _, n := range names {
+		only[n] = true
+	}
+	return m.refreshAgentTokensFor(ctx, only)
+}
+
+// refreshAgentTokensFor refreshes running agents, restricted to only when it
+// is non-nil, and returns the names whose token write failed (a canceled
+// context is not counted as a failure).
+func (m *Manager) refreshAgentTokensFor(ctx context.Context, only map[string]bool) []string {
 	m.mu.RLock()
 	auth := m.appAuth
-	agents := make([]*AgentProcess, 0, len(m.agents))
+	running := make([]*AgentProcess, 0, len(m.agents))
 	for _, a := range m.agents {
 		if a.State == StateRunning && m.agentTokenCacheEnabled(a) {
-			agents = append(agents, a)
+			running = append(running, a)
 		}
 	}
 	m.mu.RUnlock()
 
-	m.clearStoppedAgentTokenConditions(agents)
+	m.clearStoppedAgentTokenConditions(running)
+
+	agents := running
+	if only != nil {
+		agents = make([]*AgentProcess, 0, len(only))
+		for _, a := range running {
+			if only[a.Name] {
+				agents = append(agents, a)
+			}
+		}
+	}
 
 	// Re-push the Linear OAuth token alongside the GitHub one. Linear access
 	// tokens expire (~24h) and liveToken refreshes them through the store;
@@ -781,15 +846,19 @@ func (m *Manager) refreshAgentTokens(ctx context.Context) {
 	}
 
 	if auth == nil {
-		return
+		return nil
 	}
 
+	var failed []string
 	for _, a := range agents {
 		tier := m.agentTokenTier(a)
 		err := auth.WriteAgentToken(ctx, a.Name, tier, a.UID)
 		m.reportAgentTokenRefresh(a.Name, err)
 		if err != nil {
 			m.logger.Warn("agent token refresh failed", "agent", a.Name, "error", err)
+			if !errors.Is(err, context.Canceled) {
+				failed = append(failed, a.Name)
+			}
 			continue
 		}
 		// App auth can arrive after launch. Publish the cache path then too, so
@@ -821,6 +890,7 @@ func (m *Manager) refreshAgentTokens(ctx context.Context) {
 			}
 		}
 	}
+	return failed
 }
 
 // reportAgentTokenRefresh keeps token delivery conditions current for both

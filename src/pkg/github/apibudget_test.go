@@ -64,6 +64,79 @@ func TestAPIBudgetSnapshotCarriesSkippedSteps(t *testing.T) {
 	}
 }
 
+// Recent keeps each conserve and critical stretch after the mode has moved
+// on, newest first, and lets go of finished ones after a day.
+func TestAPIBudgetSnapshotKeepsRecentModeHistory(t *testing.T) {
+	t0 := time.Date(2026, 10, 8, 20, 0, 0, 0, time.UTC)
+	now := t0
+	resetRESTAccountingForTest(t, now)
+	c := &Client{logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	c.rateLimits.now = func() time.Time { return now }
+	c.SetAPIBudgetThresholds(800, 250)
+	observe := func(at time.Duration, remaining int) APIBudgetSnapshot {
+		now = t0.Add(at)
+		c.rateLimits.mu.Lock()
+		if c.rateLimits.windows == nil {
+			c.rateLimits.windows = map[string]rateLimitWindow{}
+		}
+		c.rateLimits.windows[githubCoreRateLimitResource] = rateLimitWindow{limit: 5000, remaining: remaining, reset: now.Add(time.Hour), observedAt: now}
+		c.rateLimits.mu.Unlock()
+		_, snap := c.APIBudgetMode()
+		return snap
+	}
+	if snap := observe(0, 900); snap.Recent != nil {
+		t.Fatalf("recent before the budget ran low = %+v, want none", snap.Recent)
+	}
+	observe(time.Minute, 700)
+	observe(2*time.Minute, 200)
+	observe(3*time.Minute, 500)
+	if snap := observe(4*time.Minute, 950); snap.Mode != "normal" || len(snap.Recent) != 3 {
+		t.Fatalf("back to %s with recent %+v, want normal with three stretches", snap.Mode, snap.Recent)
+	}
+	observe(5*time.Minute, 700)
+	snap := observe(6*time.Minute, 700)
+	type span struct {
+		mode               string
+		entered, left      time.Duration // left < 0: still open
+		duration, remained int
+	}
+	want := []span{
+		{"conserve", 5 * time.Minute, -1, 60, 700},
+		{"conserve", 3 * time.Minute, 4 * time.Minute, 60, 500},
+		{"critical", 2 * time.Minute, 3 * time.Minute, 60, 200},
+		{"conserve", time.Minute, 2 * time.Minute, 60, 700},
+	}
+	if len(snap.Recent) != len(want) {
+		t.Fatalf("recent = %+v, want %d stretches", snap.Recent, len(want))
+	}
+	for i, w := range want {
+		got := snap.Recent[i]
+		open := w.left < 0
+		if got.Mode != w.mode || !got.Entered.Equal(t0.Add(w.entered)) || got.DurationS != w.duration || got.Remaining != w.remained ||
+			(open != (got.Left == nil)) || (!open && !got.Left.Equal(t0.Add(w.left))) {
+			t.Fatalf("recent[%d] = %+v, want %+v", i, got, w)
+		}
+	}
+
+	// A day after the last one closed, only the still-open stretch is left,
+	// its duration still counting.
+	snap = observe(24*time.Hour+4*time.Minute+time.Second, 700)
+	if len(snap.Recent) != 1 || snap.Recent[0].Left != nil || snap.Recent[0].DurationS != int((24*time.Hour-time.Minute+time.Second)/time.Second) {
+		t.Fatalf("recent a day later = %+v, want only the open conserve stretch", snap.Recent)
+	}
+
+	// At most apiBudgetModeHistoryMax stretches are kept, the newest.
+	var s apiBudgetState
+	for i := range apiBudgetModeHistoryMax + 5 {
+		at := t0.Add(time.Duration(i) * time.Minute)
+		s.history = append(s.history, apiBudgetModeStretch{mode: APIBudgetConserve, entered: at, left: at.Add(30 * time.Second), remaining: i})
+	}
+	s.pruneHistoryLocked(t0.Add(time.Hour))
+	if len(s.history) != apiBudgetModeHistoryMax || s.history[0].remaining != 5 {
+		t.Fatalf("kept %d stretches starting at %d, want %d starting at 5", len(s.history), s.history[0].remaining, apiBudgetModeHistoryMax)
+	}
+}
+
 func TestAPIBudgetNilAndUnknownBucketDefaults(t *testing.T) {
 	resetRESTAccountingForTest(t, time.Date(2026, 10, 8, 20, 30, 0, 0, time.UTC))
 	var c *Client

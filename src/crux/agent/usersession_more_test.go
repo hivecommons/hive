@@ -236,6 +236,9 @@ func TestUserSessionEnvPairs(t *testing.T) {
 		plain["HIVE_SESSION_ID"] != testSessionID {
 		t.Errorf("pairs = %v", plain)
 	}
+	if plain["DISABLE_AUTOUPDATER"] != "1" {
+		t.Errorf("DISABLE_AUTOUPDATER not set to 1 in user session env: %q", plain["DISABLE_AUTOUPDATER"])
+	}
 	if _, ok := plain["BASH_ENV"]; ok {
 		t.Error("BASH_ENV set without a scrub script")
 	}

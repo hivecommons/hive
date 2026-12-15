@@ -431,7 +431,7 @@ func (st *EvidenceModelStat) add(approve, block, known, merged, enforced bool) {
 // evidenceAuthorFamily is the family bucket for a bundle's author.
 func evidenceAuthorFamily(a evidence.Author) string {
 	hiveAuthored := a.Kind == evidence.AuthorAgent || a.Kind == evidence.AuthorBot
-	return review.AuthorFamilyBucket(a.Model, a.Kind != "", hiveAuthored)
+	return review.AuthorFamilyBucketForRun(a.Model, a.OrchestratorPlanner, a.OrchestratorExecutor, a.Kind != "", hiveAuthored)
 }
 
 // evidenceAuthorModel is the per-model bucket for a bundle's author: the
@@ -459,7 +459,7 @@ func evidenceVerdictFamilyMatch(v evidence.Verdict, a evidence.Author) string {
 	if authorModel == "" {
 		authorModel = a.Model
 	}
-	return review.FamilyMatchBucket(v.Model, authorModel)
+	return review.FamilyMatchBucketForRun(v.Model, authorModel, a.OrchestratorPlanner, a.OrchestratorExecutor)
 }
 
 // EvidenceModelStat: Approvals/Blocks are verdict counts; MergedAfterBlock and

@@ -249,7 +249,7 @@ func (l *skinLibrary) Get(ref string) (skin.Skin, bool, error) {
 	}
 	best := ""
 	for _, e := range entries {
-		if e.ID == id && (best == "" || versionLess(best, e.Version)) {
+		if e.ID == id && (best == "" || skin.CompareVersions(best, e.Version) < 0) {
 			best = e.Version
 		}
 	}
@@ -257,27 +257,6 @@ func (l *skinLibrary) Get(ref string) (skin.Skin, bool, error) {
 		return skin.Skin{}, false, nil
 	}
 	return l.Get(id + "@" + best)
-}
-
-// versionLess compares two semver strings by major.minor.patch; a
-// non-semver value sorts lowest. Stored versions are validated semver, so
-// this only orders what Validate already admitted.
-func versionLess(a, b string) bool {
-	pa := strings.SplitN(a, ".", 3)
-	pb := strings.SplitN(b, ".", 3)
-	for i := 0; i < 3; i++ {
-		var na, nb int
-		if i < len(pa) {
-			fmt.Sscanf(pa[i], "%d", &na)
-		}
-		if i < len(pb) {
-			fmt.Sscanf(pb[i], "%d", &nb)
-		}
-		if na != nb {
-			return na < nb
-		}
-	}
-	return false
 }
 
 // Import validates and stores sk under its id and version. A stored id and

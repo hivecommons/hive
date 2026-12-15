@@ -152,6 +152,12 @@ func newReviewThreadGuard(org func() string, botLogin func() string, logger *slo
 			}
 			return nil
 		},
+		// The agent the review-feedback sweep handed this PR's review to may
+		// answer its threads too, while the kick is current, even when another
+		// agent opened the PR (hivecommons/hive#22880).
+		RoutedPR: func(repo string, number int) (string, bool) {
+			return openReviewFeedbackStore(logger).RoutedAgentFor(repo, number, time.Now(), reviewfeedback.RoutedReplyWindow)
+		},
 		OnRefused: func(r proxy.ReviewWriteRefusal) {
 			recordRefusedReviewReply(openReviewFeedbackStore(logger), owners.owner, r, logger)
 		},
@@ -161,7 +167,8 @@ func newReviewThreadGuard(org func() string, botLogin func() string, logger *slo
 // recordRefusedReviewReply keeps a reply the proxy refused, or answered with
 // a retryable 503 (Transient), for the sweep's needs-human note. A transient
 // one names no PR: it is filed under the PR whose kick routed the comment it
-// answers, when the replying agent opened that PR, and dropped otherwise.
+// answers, when the replying agent opened that PR or that kick went to it,
+// and dropped otherwise.
 func recordRefusedReviewReply(store *reviewfeedback.Store, owner func(repo string, number int) (string, bool), r proxy.ReviewWriteRefusal, logger *slog.Logger) {
 	if r.Number == 0 {
 		n, ok := 0, false
@@ -170,7 +177,8 @@ func recordRefusedReviewReply(store *reviewfeedback.Store, owner func(repo strin
 		}
 		if ok {
 			agent, owned := owner(r.Repo, n)
-			ok = owned && strings.EqualFold(agent, r.Agent)
+			routed, current := store.RoutedAgentFor(r.Repo, n, r.At, reviewfeedback.RoutedReplyWindow)
+			ok = owned && (strings.EqualFold(agent, r.Agent) || (current && strings.EqualFold(routed, r.Agent)))
 		}
 		if !ok {
 			logger.Warn("review feedback: reply not kept: no routed PR of the agent's holds the comment it answers", "repo", r.Repo, "agent", r.Agent, "in_reply_to", r.InReplyTo, "transient", r.Transient)
@@ -179,7 +187,10 @@ func recordRefusedReviewReply(store *reviewfeedback.Store, owner func(repo strin
 		r.Number = n
 	}
 	key := reviewfeedback.Key(r.Repo, r.Number)
-	err := store.RecordBlockedReply(key, reviewfeedback.ReplyDraft{InReplyTo: r.InReplyTo, Body: r.Body, Agent: r.Agent, At: r.At, Reason: r.Reason, Transient: r.Transient})
+	// The draft is quoted in a public needs-human note, so it is redacted
+	// before it is stored: a credential-bearing draft never reaches the
+	// store or the note (GHSA-5jfc-9x64-jv63).
+	err := store.RecordBlockedReply(key, reviewfeedback.ReplyDraft{InReplyTo: r.InReplyTo, Body: reviewfeedback.RedactReplyBody(r.Body, r.Reason), Agent: r.Agent, At: r.At, Reason: r.Reason, Transient: r.Transient})
 	if err != nil {
 		logger.Warn("review feedback: refused reply not kept for the needs-human note", "repo", r.Repo, "pr", r.Number, "agent", r.Agent, "error", err)
 		return
@@ -407,6 +418,7 @@ func (s reviewFeedbackSweep) run(ctx context.Context, parse func(key string) (re
 		n = len(keys)
 	}
 	res.NextCursor = (start + n) % len(keys)
+	busyAgents := map[string]error{}
 	for i := 0; i < n; i++ {
 		key := keys[(start+i)%len(keys)]
 		repo, number, ok := parse(key)
@@ -482,17 +494,20 @@ func (s reviewFeedbackSweep) run(ctx context.Context, parse func(key string) (re
 				}
 				continue
 			}
+			if busyErr, busy := busyAgents[route.Agent]; busy {
+				logSweepKickUndeliverable(ctx, s.Logger, "review feedback: kick undeliverable, retrying next pass", repo, number, route.Agent, busyErr)
+				continue
+			}
 			prov := reviewfeedback.Authorship(route.Agent, fb.AuthorLogin, fb.Body)
 			brief := reviewfeedback.BuildBriefWithRules(repo, number, fb.HeadRef, s.WritingGuide, prov, d.Items, recorded, s.Rules != nil)
 			if err := s.Kicker.Kick(route.Agent, brief); err != nil {
-				level := slog.LevelWarn
-				if isSharedPoolBusyErr(err) {
-					level = slog.LevelInfo
+				if isKickBackpressureErr(err) {
+					busyAgents[route.Agent] = err
 				}
-				s.Logger.Log(ctx, level, "review feedback: kick undeliverable, retrying next pass", "repo", repo, "pr", number, "agent", route.Agent, "error", err)
+				logSweepKickUndeliverable(ctx, s.Logger, "review feedback: kick undeliverable, retrying next pass", repo, number, route.Agent, err)
 				continue
 			}
-			if err := s.Store.RecordKickHead(key, d.Items, fb.HeadSHA, s.Now); err != nil {
+			if err := s.Store.RecordKickRouted(key, d.Items, fb.HeadSHA, route.Agent, s.Now); err != nil {
 				s.Logger.Warn("review feedback: could not persist handled ids; a later pass may re-kick", "repo", repo, "pr", number, "error", err)
 			}
 			if len(recorded) > 0 {

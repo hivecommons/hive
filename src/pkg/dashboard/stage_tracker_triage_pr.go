@@ -36,10 +36,27 @@ func stageTrackerWaitsOnTriage(it *StageTrackerItem) bool {
 	if it.triageWaiting {
 		return true
 	}
-	if it.Stage == stagelabels.TriageNeeded.Number() || slices.Contains(it.Modifiers, modNeedsTriage) {
+	if it.Stage == stagelabels.TriageNeeded.Number() {
 		return true
 	}
-	return it.New.TriagePending()
+	// 018-open-for-discussion outranks 015 in the stage engine's own rule
+	// (stageengine.unclaimedIssueStage): a proposal or design issue is a
+	// discussion a person or claimant moves, not a triage. The awaiting
+	// label lingers there because the sweep only clears it once a claim
+	// settles triage, so the pill is not an ask at 018.
+	if it.Stage != stagelabels.OpenForDiscussion.Number() && slices.Contains(it.Modifiers, modNeedsTriage) {
+		return true
+	}
+	return it.New != nil && it.New.TriagePending()
+}
+
+// stageTrackerPRStage clamps a PR's stage to the meanings the stage table
+// gives a pull request: a stage that does not apply to a PR yields None
+// (stagelabels.Stage.For), so a stale or hand-applied
+// stage/015-triage-needed on a PR can never describe it as needing triage.
+// A PR has no triage state.
+func stageTrackerPRStage(stage stagelabels.Stage) stagelabels.Stage {
+	return stage.For(stagelabels.PRItem)
 }
 
 // stageTrackerApplyTriagePR marks every triage-waiting issue whose linked

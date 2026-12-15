@@ -34,6 +34,21 @@ const (
 	// sessionIdlePromptTail is how many trailing non-decoration lines the empty
 	// prompt may sit among (the CLIs draw a shortcuts line under the prompt).
 	sessionIdlePromptTail = 4
+	// sessionQueueMaxUndelivered bounds how many dropped or failed items a
+	// session keeps for the queue panel; sessionQueueUndeliveredTTL is how
+	// long one stays listed.
+	sessionQueueMaxUndelivered = 8
+	sessionQueueUndeliveredTTL = 15 * time.Minute
+)
+
+// Outcomes of a queued item that was popped without being typed (#23430).
+const (
+	sessionQueueOutcomeDropped = "dropped"
+	sessionQueueOutcomeFailed  = "failed"
+	// The reasons are fixed phrases shown in the queue panel; a SendText
+	// error stays in the server log, it may name paths or tmux internals.
+	sessionQueueReasonNoIdle     = "no idle prompt before the deadline"
+	sessionQueueReasonSendFailed = "typing it into the terminal failed"
 )
 
 // The worker's pacing (overridable per Server by tests, see sessionQueuePacing).
@@ -234,6 +249,36 @@ type sessionQueueItemView struct {
 	Mine bool `json:"mine"`
 }
 
+// sessionQueueUndelivered is a queued item the worker popped without typing
+// it: dropped (an IdleOnly item that saw no idle prompt) or failed (SendText
+// returned an error). Never the text.
+type sessionQueueUndelivered struct {
+	ID       string
+	User     string
+	Bytes    int
+	Submit   bool
+	QueuedAt time.Time
+	At       time.Time
+	Outcome  string
+	Reason   string
+}
+
+// sessionQueueUndeliveredView is one entry of the queue block's undelivered
+// list, so the queue panel can say what happened instead of the row just
+// disappearing as if it had been delivered.
+type sessionQueueUndeliveredView struct {
+	ID       string `json:"id"`
+	User     string `json:"user"`
+	Bytes    int    `json:"bytes"`
+	Submit   bool   `json:"submit"`
+	QueuedAt string `json:"queued_at"`
+	At       string `json:"at"`
+	// Outcome is "dropped" or "failed"; Reason says why in plain words.
+	Outcome string `json:"outcome"`
+	Reason  string `json:"reason"`
+	Mine    bool   `json:"mine"`
+}
+
 // sessionQueueView is the `queue` block of a session in GET /api/sessions.
 type sessionQueueView struct {
 	Length int    `json:"length"`
@@ -241,14 +286,18 @@ type sessionQueueView struct {
 	// Position is the caller's first item's 1-based place, 0 when none.
 	Position int                    `json:"position"`
 	Items    []sessionQueueItemView `json:"items"`
+	// Undelivered lists recent items that were dropped or failed, oldest
+	// first; omitted when there are none.
+	Undelivered []sessionQueueUndeliveredView `json:"undelivered,omitempty"`
 }
 
 // sessionQueue is one session's FIFO. running is true while a worker drains
 // it. Guarded by the server's sessionQueuesMu.
 type sessionQueue struct {
-	items   []*sessionQueueItem
-	running bool
-	seq     uint64
+	items       []*sessionQueueItem
+	undelivered []sessionQueueUndelivered
+	running     bool
+	seq         uint64
 }
 
 func (s *Server) sessionQueueFor(id string, create bool) *sessionQueue {
@@ -335,7 +384,29 @@ func (s *Server) sessionQueueSnapshot(id, user string) sessionQueueView {
 		v.Items = append(v.Items, sessionQueueItemView{ID: it.ID, User: it.User, Bytes: len(it.Text), Submit: it.Submit,
 			QueuedAt: it.QueuedAt.UTC().Format(time.RFC3339), Delivering: it.Delivering, Mine: mine})
 	}
+	cutoff := s.sessionQueueNow().Add(-sessionQueueUndeliveredTTL)
+	for _, u := range q.undelivered {
+		if u.At.Before(cutoff) {
+			continue
+		}
+		v.Undelivered = append(v.Undelivered, sessionQueueUndeliveredView{ID: u.ID, User: u.User, Bytes: u.Bytes, Submit: u.Submit,
+			QueuedAt: u.QueuedAt.UTC().Format(time.RFC3339), At: u.At.UTC().Format(time.RFC3339),
+			Outcome: u.Outcome, Reason: u.Reason, Mine: user != "" && u.User == user})
+	}
 	return v
+}
+
+// recordSessionQueueUndelivered keeps a dropped or failed item for the queue
+// panel, the newest sessionQueueMaxUndelivered of them.
+func (s *Server) recordSessionQueueUndelivered(id string, item sessionQueueItem, outcome, reason string) {
+	s.sessionQueuesMu.Lock()
+	defer s.sessionQueuesMu.Unlock()
+	q := s.sessionQueueFor(id, true)
+	q.undelivered = append(q.undelivered, sessionQueueUndelivered{ID: item.ID, User: item.User, Bytes: len(item.Text), Submit: item.Submit,
+		QueuedAt: item.QueuedAt, At: s.sessionQueueNow(), Outcome: outcome, Reason: reason})
+	if n := len(q.undelivered); n > sessionQueueMaxUndelivered {
+		q.undelivered = append([]sessionQueueUndelivered(nil), q.undelivered[n-sessionQueueMaxUndelivered:]...)
+	}
 }
 
 // ensureSessionQueueWorker starts the session's worker unless one is running.
@@ -401,6 +472,8 @@ func (s *Server) runSessionQueue(rt SessionRuntime, st *sessionStore, id string)
 			if s.logger != nil {
 				s.logger.Warn("sessions: dropping queued input, no idle prompt before the deadline", "id", rec.ID, "user", item.User)
 			}
+			s.auditSession(item.User, auditSessionInput, auditDetail("session", rec.ID, "bytes", strconv.Itoa(len(item.Text)), "submit", strconv.FormatBool(item.Submit), "outcome", sessionQueueOutcomeDropped, "reason", "no_idle_prompt"))
+			s.recordSessionQueueUndelivered(id, item, sessionQueueOutcomeDropped, sessionQueueReasonNoIdle)
 			s.popSessionQueueHead(id, item.ID)
 			continue
 		}
@@ -408,7 +481,8 @@ func (s *Server) runSessionQueue(rt SessionRuntime, st *sessionStore, id string)
 			if s.logger != nil {
 				s.logger.Warn("sessions: delivering queued input failed", "id", rec.ID, "user", item.User, "error", err)
 			}
-			s.auditSession(item.User, auditSessionInput, auditDetail("session", rec.ID, "bytes", strconv.Itoa(len(item.Text)), "submit", strconv.FormatBool(item.Submit), "outcome", "failed"))
+			s.auditSession(item.User, auditSessionInput, auditDetail("session", rec.ID, "bytes", strconv.Itoa(len(item.Text)), "submit", strconv.FormatBool(item.Submit), "outcome", sessionQueueOutcomeFailed))
+			s.recordSessionQueueUndelivered(id, item, sessionQueueOutcomeFailed, sessionQueueReasonSendFailed)
 		} else {
 			s.touchSession(st, rec.ID)
 			// Who typed, how much, into which session and how long it queued;

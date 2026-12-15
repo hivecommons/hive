@@ -232,6 +232,28 @@ func (p dashboardAdminMCPProvider) Read(_ context.Context, tool string, args map
 		}
 		return p.get(tool, path)
 	}
+	if tool == adminmcp.ToolSkinsList {
+		// The public catalogue, as the caller: built-in and installed skins
+		// with the default look and the viewer-choice policy.
+		path, err := adminmcp.SkinsListReadPath(args)
+		if err != nil {
+			return nil, err
+		}
+		data, err := p.get(tool, path)
+		if err != nil {
+			return nil, err
+		}
+		return adminmcp.SkinsListReadResult(data, args)
+	}
+	if tool == adminmcp.ToolSkinsGet {
+		// The full document: no spoke endpoint serves one, so this reads the
+		// built-ins and the local library directly. Stdio cannot serve it.
+		return p.readSkinsGet(args)
+	}
+	if tool == adminmcp.ToolSkinsValidate {
+		// Pure validation with no hive state; shared with the stdio binary.
+		return adminmcp.SkinsValidateDocument(args)
+	}
 	if tool == adminmcp.ToolSettingsRead {
 		// An unknown section or a missing agent is refused with its reason.
 		path, err := adminmcp.SettingsReadPath(args)

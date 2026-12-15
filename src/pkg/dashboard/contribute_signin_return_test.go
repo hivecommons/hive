@@ -94,6 +94,75 @@ func TestAuthReturnHubProxiedIdentityReturnsToContributorTab(t *testing.T) {
 	}
 }
 
+// Through the real authenticate middleware, not just the mux: a request that
+// arrives with hub identity headers but a missing or wrong X-Hive-Proxy-Auth
+// proof is a hub<->spoke token mismatch. On the gated paths that answers the
+// named 403 page (#9852); on this PUBLIC trampoline the identity was silently
+// stripped and handleAuthReturn then redirected to the hub login, which
+// bounced the still-signed-in browser straight back — the #9785 loop again,
+// reported live on a claimed placeholder hive. /auth/return must answer the
+// same 403 page instead. A valid
+// device-flow session still restores identity and returns to the tab, and a
+// request with no inbound identity at all still starts the hub login.
+func TestAuthReturnThroughAuthenticateRejectsUnverifiedProxyProof(t *testing.T) {
+	cases := []struct {
+		name        string
+		proof       string // header value; "" leaves the header unset unless identity is also unset
+		identity    bool
+		session     bool
+		wantStatus  int
+		wantBody    string // substring required in the body (403 cases)
+		wantLocPref string // required Location prefix (redirect cases)
+	}{
+		{name: "missing proof", identity: true, wantStatus: http.StatusForbidden, wantBody: "missing proxy proof header"},
+		{name: "wrong proof", identity: true, proof: "not-the-token", wantStatus: http.StatusForbidden, wantBody: "invalid proxy proof header"},
+		{name: "valid proof returns to tab", identity: true, proof: "shared-secret-token", wantStatus: http.StatusFound, wantLocPref: "/contribute/profile"},
+		{name: "missing proof but valid session returns to tab", identity: true, session: true, wantStatus: http.StatusFound, wantLocPref: "/contribute/profile"},
+		{name: "no inbound identity starts hub login", wantStatus: http.StatusFound, wantLocPref: "https://hive.hivecommons.dev/login?"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newFullServer(t)
+			s.authToken = "shared-secret-token"
+			s.deps.Config.Dashboard.HubProxied = true
+			s.deps.Config.Hub.URL = "https://hive.hivecommons.dev"
+			handler := s.authenticate(http.HandlerFunc(s.handleAuthReturn))
+
+			req := httptest.NewRequest(http.MethodGet, "/auth/return?to=%2Fcontribute%2Fprofile", nil)
+			req.Header.Set("X-Forwarded-Proto", "https")
+			if tc.identity {
+				req.Header.Set("X-Hive-User", "repires")
+				req.Header.Set("X-Hive-Role", "read")
+				if tc.proof != "" {
+					req.Header.Set(proxyAuthHeader, tc.proof)
+				}
+			}
+			if tc.session {
+				req.AddCookie(&http.Cookie{Name: "hive_session", Value: s.createUserSession("repires", "read")})
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d; Location=%q body=%q", rec.Code, tc.wantStatus, rec.Header().Get("Location"), rec.Body.String())
+			}
+			if tc.wantBody != "" {
+				if !strings.Contains(rec.Body.String(), tc.wantBody) {
+					t.Fatalf("body must name the cause %q, got %q", tc.wantBody, rec.Body.String())
+				}
+				if loc := rec.Header().Get("Location"); loc != "" {
+					t.Fatalf("proof rejection must not redirect (the hub would bounce the signed-in browser straight back in a loop), got Location %q", loc)
+				}
+			}
+			if tc.wantLocPref != "" {
+				if got := rec.Header().Get("Location"); !strings.HasPrefix(got, tc.wantLocPref) {
+					t.Fatalf("Location = %q, want prefix %q", got, tc.wantLocPref)
+				}
+			}
+		})
+	}
+}
+
 func TestContributeSignInLinkFollowsSpokeAuthShape(t *testing.T) {
 	render := func(hubProxied bool) string {
 		t.Helper()

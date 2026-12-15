@@ -1,7 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -89,5 +94,73 @@ func TestWriteIntentVerdictsAgentPREvidenceFetchFailureDeniesTier1(t *testing.T)
 	}
 	if v.Reason == "" {
 		t.Error("denied verdict must carry a non-empty reason")
+	}
+}
+
+// A dropped GitHub connection during the PR evidence fetch must leave the
+// verdict fail-closed but log below WARN: it is retried on the next intent
+// evaluation, and one WARN per PR per tick otherwise trips the fleet's
+// unclassified_error_repeated self-report (hivecommons/hive#23949).
+func TestWriteIntentVerdictsTransientPRFetchFailureLogsInfo(t *testing.T) {
+	redirectVerdictsFile(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			t.Error("response writer cannot hijack")
+			return
+		}
+		conn, _, err := hj.Hijack()
+		if err != nil {
+			t.Errorf("hijack: %v", err)
+			return
+		}
+		_ = conn.Close() // drop the request mid-response -> client sees unexpected EOF
+	}))
+	t.Cleanup(srv.Close)
+
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	client := github.NewClientForTest(srv.URL, "acme", []string{"widgets"}, logger)
+
+	verdicts := writeIntentVerdicts(context.Background(), intentTestConfig(), client,
+		agentPRActionable("Fix widgets crash"), nil, logger)
+
+	v := verdicts["acme/widgets/7"]
+	if v.Authorized {
+		t.Error("agent PR with unfetchable evidence must not be authorized")
+	}
+	out := logs.String()
+	if !strings.Contains(out, "intent verification evidence fetch failed; retrying on next evaluation") ||
+		!strings.Contains(out, "level=INFO") {
+		t.Fatalf("transient fetch failure must log at INFO: %s", out)
+	}
+	if strings.Contains(out, "level=WARN") {
+		t.Fatalf("transient fetch failure must not feed the WARN self-report feed: %s", out)
+	}
+}
+
+// A permanent PR-fetch failure still warns: retrying the same request cannot
+// repair a missing repository or revoked access.
+func TestWriteIntentVerdictsPermanentPRFetchFailureStaysWarn(t *testing.T) {
+	redirectVerdictsFile(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	client := github.NewClientForTest(srv.URL, "acme", []string{"widgets"}, logger)
+
+	verdicts := writeIntentVerdicts(context.Background(), intentTestConfig(), client,
+		agentPRActionable("Fix widgets crash"), nil, logger)
+
+	if verdicts["acme/widgets/7"].Authorized {
+		t.Error("agent PR with unfetchable evidence must not be authorized")
+	}
+	out := logs.String()
+	if !strings.Contains(out, "level=WARN") ||
+		!strings.Contains(out, "intent verification evidence fetch failed") {
+		t.Fatalf("permanent fetch failure must stay at WARN: %s", out)
 	}
 }

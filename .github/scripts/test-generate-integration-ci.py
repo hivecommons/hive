@@ -13,7 +13,7 @@ spec.loader.exec_module(generator)
 class CompositionTest(unittest.TestCase):
     def setUp(self):
         self.documents = {
-            name: generator.yaml.load((generator.ROOT / ".github/workflows" / name).read_text(),
+            name: generator.yaml.load((generator.ROOT / ".github/workflows" / name).read_text(encoding="utf-8"),
                                       Loader=generator.WorkflowLoader)
             for name in generator.SOURCES
         }

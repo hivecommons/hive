@@ -135,6 +135,41 @@ func TestAuthorizeSessionPublishRepoIsHiveSide(t *testing.T) {
 	}
 }
 
+// A session opened in any repository the hive still offers sessions in
+// (the configured default or a managed project repo) may publish there;
+// a session whose repository left that set, or a request naming any
+// other repository, may not (#23446).
+func TestAuthorizeSessionPublishManagedRepo(t *testing.T) {
+	publishTestEnv(t)
+	cfg := publishTestConfig(publishTestBool(true))
+	cfg.Project.Org = "acme"
+	cfg.Project.Repos = []string{"widgets", "other"}
+
+	rec := publishTestRecord()
+	rec.WorkspaceRepo = "acme/other"
+	if err := authorizeSessionPublish(cfg, rec, publishTestOwner(), sessionPublishRequest{Repo: "acme/other", Branch: "hive-session/" + publishTestSessionID}); err != nil {
+		t.Fatalf("session in a managed non-default repo refused: %v", err)
+	}
+	// The request must still name the session's own repo byte for byte.
+	for _, repo := range []string{"acme/widgets", "ACME/OTHER", "acme/other "} {
+		if err := authorizeSessionPublish(cfg, rec, publishTestOwner(), sessionPublishRequest{Repo: repo}); !errors.Is(err, errSessionPublishWrongRepo) {
+			t.Errorf("session in acme/other publishing to %q: err = %v, want wrong repo", repo, err)
+		}
+	}
+	// A repository the hive no longer manages refuses even a request that
+	// matches the record exactly.
+	rec.WorkspaceRepo = "acme/gone"
+	if err := authorizeSessionPublish(cfg, rec, publishTestOwner(), sessionPublishRequest{Repo: "acme/gone"}); !errors.Is(err, errSessionPublishWrongRepo) {
+		t.Errorf("session in an unmanaged repo: err = %v, want wrong repo", err)
+	}
+	// Dropping the repo from project.repos revokes publish for its sessions.
+	cfg.Project.Repos = []string{"widgets"}
+	rec.WorkspaceRepo = "acme/other"
+	if err := authorizeSessionPublish(cfg, rec, publishTestOwner(), sessionPublishRequest{Repo: "acme/other"}); !errors.Is(err, errSessionPublishWrongRepo) {
+		t.Errorf("session in a repo dropped from project.repos: err = %v, want wrong repo", err)
+	}
+}
+
 func TestAuthorizeSessionPublishRefusesWrongBranch(t *testing.T) {
 	publishTestEnv(t)
 	cfg := publishTestConfig(publishTestBool(true))

@@ -165,7 +165,7 @@ on:
 jobs:
   ok-to-test:
     name: Approve trusted bot workflow runs
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     permissions:
       actions: write
       contents: read

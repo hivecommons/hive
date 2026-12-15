@@ -76,3 +76,14 @@ func TestContributorDocsDescribeStandalonePublisher(t *testing.T) {
 		}
 	}
 }
+
+// hivecommons/hive#23985: v7 owns the :edge channel and lags v6 between syncs,
+// so a v6 checkout defaulting to :edge ran a stale relay. The v6 Justfile must
+// default to :candidate while keeping the HIVE_CONTRIBUTOR_IMAGE override.
+func TestV6JustfileDefaultsContributorImageToCandidate(t *testing.T) {
+	justfile := readRepoFile(t, "Justfile")
+	want := `hive_image := env("HIVE_CONTRIBUTOR_IMAGE", "ghcr.io/hivecommons/hive-contributor:candidate")`
+	if !strings.Contains(justfile, want) {
+		t.Fatalf("Justfile must default hive_image to the :candidate channel v6 publishes, keeping the HIVE_CONTRIBUTOR_IMAGE override; want line %q (hivecommons/hive#23985)", want)
+	}
+}

@@ -122,6 +122,7 @@ type IssueRequest struct {
 	// OverrideReason is required to deliberately close a human-filed bug-family
 	// issue before reporter confirmation (duplicate, not-a-bug, reporter asked).
 	OverrideReason string `json:"override_reason,omitempty"` // close only
+	StateReason    string `json:"state_reason,omitempty"`    // close only
 	// Parent is an optional issue number in the same repo. When set on an
 	// "issue" request, the watcher links the newly created issue to it as a
 	// GitHub sub-issue (POST .../issues/{parent}/sub_issues) after creating it,
@@ -751,6 +752,11 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		parentRepo := c.crossRepoParent(req)
 		body = withCrossRepoParentReference(body, parentRepo, req.Parent)
 		body = withParentMarker(body, parentRepo, req.Parent)
+		// Role credit (hivecommons/hive#23629): a --parent child was split
+		// out by the filing agent, so it is credited as the decomposer.
+		// A credit marker in the agent's own text is dropped first: the
+		// relay, not the filer, says who worked the item.
+		body = WithCredit(stripCreditMarker(body), decomposerCredit(req.Agent))
 	}
 	if kind == "issue" {
 		// An empty dedupe checklist is not an issue (hivecommons/hive#15381):
@@ -807,7 +813,13 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 				// action, naming both agents.
 				refusal := repeatBreakdownRefusal(parentRepo, req.Parent, block.Open)
 				reason := "earlier_breakdown"
-				if block.Holder != "" {
+				switch {
+				case block.Sibling.Number > 0:
+					// The duplicate-work rule (#23961): the child repeats an
+					// open sibling of the same root.
+					refusal = duplicateSiblingRefusal(parentRepo, req.Parent, block.Sibling, block.SiblingWhy)
+					reason = "sibling_overlap"
+				case block.Holder != "":
 					refusal = concurrentBreakdownRefusal(parentRepo, req.Parent, block)
 					reason = "concurrent_breakdown"
 					if block.ClaimHeld {
@@ -818,9 +830,12 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 				if block.Holder != "" {
 					extra = append(extra, "holder", block.Holder)
 				}
+				if block.Sibling.Number > 0 {
+					extra = append(extra, "overlap", block.Sibling.String(), "overlap_by", block.SiblingWhy)
+				}
 				c.recordWriteAudit(AuditActionAgentIssueRepeatBreakdownRefused, meta,
 					WriteTarget{Repo: parentRepo, Number: req.Parent}, extra...)
-				c.logger.Info("issue-request watcher: refused a repeat breakdown of a parent",
+				c.logger.Info("issue-request watcher: refused a child request for a decomposed parent",
 					slog.String("repo", req.Repo), slog.Int("parent", req.Parent), slog.Int("open_children", len(block.Open)),
 					slog.String("agent", req.Agent), slog.String("holder", block.Holder), slog.String("reason", reason))
 				c.writeIssueResult(path, IssueResponse{OK: false, Error: refusal, At: nowFn().UTC().Format(time.RFC3339)})
@@ -1297,6 +1312,12 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			}
 		}
 	case "close":
+		switch req.StateReason {
+		case "", IssueStateReasonCompleted, "not_planned":
+		default:
+			c.denyIssueRequest(path, req, fmt.Sprintf("issue close refused: invalid state_reason %q; use completed or not_planned, or omit it", req.StateReason), nowFn)
+			return
+		}
 		// An issue with an open sub-issue is not finished, so an agent may
 		// not close it, with or without an override reason
 		// (automated_close_open_subissues.go). A pull request is not
@@ -1310,7 +1331,10 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			c.denyIssueRequest(path, req, refusal, nowFn)
 			return
 		}
-		closedPR, err = c.closeIssue(ctx, req.Repo, req.Number, IssueCloseOptions{OverrideReason: req.OverrideReason})
+		closedPR, err = c.closeIssue(ctx, req.Repo, req.Number, IssueCloseOptions{
+			OverrideReason: req.OverrideReason,
+			StateReason:    req.StateReason,
+		})
 		if err == nil {
 			resp.OK = true
 			resp.Number = req.Number
@@ -1439,6 +1463,17 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 						slog.String("repo", req.Repo), slog.Int("parent", req.Parent),
 						slog.String("directive", stamped), slog.String("agent", req.Agent))
 				}
+				// Actor trail (hivecommons/hive#22377 follow-up): the child
+				// was split out by the filing agent, so the monitor and the
+				// PR note can name the decomposer next to the claimer.
+				rootRepo := req.Repo
+				if pr := c.crossRepoParent(req); pr != "" {
+					rootRepo = pr
+				}
+				c.recordActorTrail(req.Repo, res.Number, claims.TrailEntry{
+					Stage: claims.TrailStageFiled, Role: claims.TrailRoleDecomposer, Actor: req.Agent,
+					At: nowFn(), RootRepo: rootRepo, Root: req.Parent,
+				})
 			}
 			// Best-effort GitHub "blocked by" links (#9839), same contract as
 			// the parent link: never a failure of the create.
@@ -1600,6 +1635,7 @@ func (c *Client) claimIssueForAgent(ctx context.Context, repo string, number int
 	// ledger's mutex: it admits the agent a kick already listed, or lists an
 	// unheld issue to the first claimant, so exactly one replica wins and the
 	// other finds the sibling's listing and backs off.
+	recorded := false
 	if c.issueClaimCommit != nil {
 		won, holder, err := c.issueClaimCommit(ctx, repo, number, agent)
 		if err != nil {
@@ -1608,6 +1644,7 @@ func (c *Client) claimIssueForAgent(ctx context.Context, repo string, number int
 		if !won {
 			return &claimHeldError{holder: holder}
 		}
+		recorded = holder != IssueClaimUnrecorded
 	}
 	if err := c.AddLabelsFresh(ctx, repo, number, c.claimOwnershipLabel(agent)); err != nil {
 		return err
@@ -1616,6 +1653,13 @@ func (c *Client) claimIssueForAgent(ctx context.Context, repo string, number int
 		return err
 	}
 	c.markInProgressStarted(ctx, repo, number, agent, nowFn())
+	if !recorded {
+		// A ledger-recorded claim's OnClaimed hook releases the marker
+		// (cmd/hive githubClaimHooks). With no guard, or a guard that ran
+		// without a ledger (claims disabled), no hook fires and this claim
+		// is final here.
+		c.ReleaseFiledForHelpForClaim(ctx, repo, number, agent)
+	}
 	return nil
 }
 
@@ -1798,6 +1842,42 @@ func hiveDecisionDowngradeNote(question string) string {
 	return "Hive did not park this: engineering decision taken by hive — " + question + ". Owner may override with `/hive hold` or `needs-human`."
 }
 
+// dedupeTrackerTitlePrefix is the exact title opener of the dedupe agent's
+// rolling checklist. Together with the agent/dedupe lane label it identifies a
+// dedupe tracker; the body check below keeps a single actionable fix filed
+// under that title from being buried as a tracker.
+const dedupeTrackerTitlePrefix = "[dedupe] triage:"
+
+// isDedupeTrackerRequest reports whether req is the dedupe agent's rolling
+// tracker: the agent/dedupe lane, the exact `[dedupe] triage:` title opener,
+// and a dedupe-checklist body that carries more than one task line. A body
+// with one task line is one actionable change, not a tracker, so it
+// classifies normally and is not buried.
+func isDedupeTrackerRequest(req IssueRequest, body string) bool {
+	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(req.Title)), dedupeTrackerTitlePrefix) {
+		return false
+	}
+	if !issueHasLabel(req.Labels, dedupeAgentLabelName) {
+		return false
+	}
+	if _, _, ok := parseDedupeChecklist(body); !ok {
+		return false
+	}
+	return dedupeChecklistTaskLineCount(body) > 1
+}
+
+// dedupeChecklistTaskLineCount counts the checkbox task lines of a dedupe
+// checklist body, ticked or open.
+func dedupeChecklistTaskLineCount(body string) int {
+	n := 0
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		if dedupeTaskLineDonePattern.MatchString(line) || dedupeTaskLineOpenPattern.MatchString(line) {
+			n++
+		}
+	}
+	return n
+}
+
 // issueCreateLabels is the label set and body a `needs_decision` issue
 // request is created with: the configured decision park label, or — when
 // the hive takes the engineering decision itself — stage/010-actionable in
@@ -1805,6 +1885,20 @@ func hiveDecisionDowngradeNote(question string) string {
 // the create call; the stage engine owns them from the first sweep on.
 func (c *Client) issueCreateLabels(ctx context.Context, req IssueRequest, body string) (labels []string, createBody string, d issueDecisionDowngrade) {
 	labels, createBody = req.Labels, body
+	// Auto-filed noise classes are classified at filing time so they never
+	// reach the decision inbox: a dedupe tracker is a rolling checklist the
+	// hive works itself (the `triage/advisory` standing tracker), and an
+	// operations-family infrastructure alert is operational work at 010.
+	// Both drop a requested decision park; neither asks a person anything.
+	if isDedupeTrackerRequest(req, createBody) {
+		labels = removeDecisionParkLabels(labels, c.needsDecisionLabel())
+		return appendLabelIfMissing(labels, dedupeAdvisoryLabelName), createBody, d
+	}
+	if operationalAlertTitle(req.Title) && isOperationalAlertFiler(req.Agent, req.Labels) {
+		labels = removeDecisionParkLabels(labels, c.needsDecisionLabel())
+		labels = appendLabelIfMissing(labels, operationsLaneLabelName)
+		return appendLabelIfMissing(labels, stagelabels.Actionable.Label()), createBody, d
+	}
 	if hiveIssueRequestActor(req.Agent, req.Labels) && summaryAsksMaintainerDecision(body) {
 		// A hive-filed issue whose Summary asks a maintainer to decide,
 		// confirm or accept is parked on the configured decision label
@@ -2219,7 +2313,8 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 	// Every issue the hive files names its filer in the title (`[reviewer]
 	// Review backlog (security): …`). Hive-internal filers and the watcher
 	// both land here, so a caller cannot forget it; AgentIssueTitle is idempotent
-	// for a title an agent already tagged.
+	// for a title an agent already tagged, so a Spek publish's
+	// `[spektacular] …` title keeps its producer tag.
 	title = issueshape.AgentIssueTitle(req.TitleFiler(), title)
 	// Same posture and same placement as validateRepoRef above: a request that
 	// is still carrying its template cannot become a useful issue, and unlike a

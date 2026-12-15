@@ -95,6 +95,8 @@ func (h *verdictHarness) reports(t *testing.T) []review.PerspectiveReport {
 // returns, and answers OK.
 func TestForgeRelayRecordsVerdict(t *testing.T) {
 	h := newVerdictHarness(t)
+	var actions []github.AgentAction
+	h.relay.verdicts.SetAgentActionHook(func(a github.AgentAction) { actions = append(actions, a) })
 	path := writeRelayRequest(t, h.relay.reviewDir, "v.json", h.verdictRequest(t, "reviewer"))
 	h.relay.scanOnce(context.Background())
 
@@ -116,6 +118,9 @@ func TestForgeRelayRecordsVerdict(t *testing.T) {
 	}
 	if len(h.writer.comments)+len(h.writer.specs)+len(h.writer.labels) != 0 {
 		t.Errorf("record_verdict wrote to the forge: %+v", h.writer)
+	}
+	if len(actions) != 1 || actions[0].Agent != "reviewer" || actions[0].Kind != github.AgentActionReview {
+		t.Fatalf("review actions = %+v", actions)
 	}
 }
 

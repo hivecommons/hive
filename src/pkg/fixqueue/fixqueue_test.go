@@ -497,6 +497,38 @@ func TestNextPreviewsDispatchWithoutTakingIt(t *testing.T) {
 	}
 }
 
+func TestFixRevalidationCannotDropOrDispatchAChangedPreview(t *testing.T) {
+	s := New(Options{})
+	cap := Capacity{Max: 1}
+	item := Item{Repo: "org/r", Number: 1, HeadSHA: "old", Cause: Cause{Check: "test", Signature: "check-failing:test"}}
+	s.Enqueue("alice", item)
+	old := s.Next("alice", cap, true)
+	item.HeadSHA = "new"
+	s.Enqueue("alice", item)
+	if s.RemoveQueued("alice", old[0], "head-moved") || s.DispatchChecked("alice", cap, true, old) != nil {
+		t.Fatal("a read of the old head settled the new nudge")
+	}
+	next := s.Next("alice", cap, true)
+	if len(next) != 1 || next[0].HeadSHA != "new" {
+		t.Fatalf("new nudge no longer queued: %+v", next)
+	}
+	item.Number = 2
+	s.Enqueue("alice", item)
+	if s.DispatchChecked("alice", cap, true, next) != nil {
+		t.Fatal("an unchecked coalesced PR was dispatched")
+	}
+	d := s.DispatchChecked("alice", cap, true, s.Next("alice", cap, true))
+	if d == nil || len(d.Items) != 2 {
+		t.Fatalf("validated batch not dispatched: %+v", d)
+	}
+	// The relay declines only #2; the other PR must not disappear with it.
+	dropped := s.DropTarget("alice", d.ID, &item)
+	pending := s.Next("alice", cap, true)
+	if len(dropped) != 1 || dropped[0].Number != 2 || len(pending) != 1 || pending[0].Number != 1 {
+		t.Fatalf("drop target: dropped=%+v pending=%+v", dropped, pending)
+	}
+}
+
 // Release puts an in-flight dispatch back without an attempt or a backoff:
 // the relay never reported on it, so the PR is immediately dispatchable.
 func TestReleaseReturnsDispatchWithoutAttempt(t *testing.T) {

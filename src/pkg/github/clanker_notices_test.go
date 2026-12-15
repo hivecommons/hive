@@ -1,0 +1,337 @@
+package github
+
+import (
+	"strings"
+	"testing"
+
+	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/config"
+)
+
+// --------------------------------------------------------------------------
+// clanker_notices.go pure functions
+// --------------------------------------------------------------------------
+
+func TestClankerLinkedIssueNumbers_Empty(t *testing.T) {
+	got := clankerLinkedIssueNumbers([]int{})
+	if got != "" {
+		t.Errorf("got %q, want empty", got)
+	}
+}
+
+func TestClankerLinkedIssueNumbers_Single(t *testing.T) {
+	got := clankerLinkedIssueNumbers([]int{12})
+	if got != "#12" {
+		t.Errorf("got %q, want #12", got)
+	}
+}
+
+func TestClankerLinkedIssueNumbers_Multiple(t *testing.T) {
+	got := clankerLinkedIssueNumbers([]int{12, 34, 56})
+	if got != "#12, #34, #56" {
+		t.Errorf("got %q, want #12, #34, #56", got)
+	}
+}
+
+func TestClankerDropPlaceholderLines_RemovesLinesWithPlaceholder(t *testing.T) {
+	text := "Line 1\nLine with {placeholder}\nLine 3"
+	got := clankerDropPlaceholderLines(text, "{placeholder}")
+	if got != "Line 1\nLine 3" {
+		t.Errorf("got %q, want 'Line 1\\nLine 3'", got)
+	}
+}
+
+func TestClankerDropPlaceholderLines_NoPlaceholder(t *testing.T) {
+	text := "Line 1\nLine 2\nLine 3"
+	got := clankerDropPlaceholderLines(text, "{placeholder}")
+	if got != text {
+		t.Errorf("got %q, want unchanged", got)
+	}
+}
+
+func TestClankerDropPlaceholderLines_AllLinesHavePlaceholder(t *testing.T) {
+	text := "Line with {placeholder}\nAnother {placeholder}"
+	got := clankerDropPlaceholderLines(text, "{placeholder}")
+	if got != "" {
+		t.Errorf("got %q, want empty", got)
+	}
+}
+
+func TestRenderClankerNotice_UsesCustomText(t *testing.T) {
+	custom := "Custom notice for {linked_issues} and {relay_setup_url}"
+	linked := []int{1, 2}
+	addendum := "Extra info"
+	got := renderClankerNotice("<!-- marker -->", custom, "built-in", linked, addendum)
+	if !strings.Contains(got, "Custom notice") {
+		t.Errorf("custom text not used: %s", got)
+	}
+	if !strings.Contains(got, "#1, #2") {
+		t.Errorf("linked issues not rendered: %s", got)
+	}
+	if !strings.Contains(got, "[contributor relay setup]") {
+		t.Errorf("relay link not rendered: %s", got)
+	}
+	if !strings.Contains(got, "Extra info") {
+		t.Errorf("addendum not appended: %s", got)
+	}
+	if !strings.HasPrefix(got, "<!-- marker -->\n") {
+		t.Errorf("marker not at start: %s", got)
+	}
+}
+
+func TestRenderClankerNotice_FallsBackToBuiltIn(t *testing.T) {
+	linked := []int{1}
+	addendum := "Extra"
+	got := renderClankerNotice("<!-- marker -->", "", "built-in text for {linked_issues} and {relay_setup_url}", linked, addendum)
+	if !strings.Contains(got, "built-in text") {
+		t.Errorf("built-in text not used: %s", got)
+	}
+	if !strings.Contains(got, "#1") {
+		t.Errorf("linked issues not rendered: %s", got)
+	}
+	if !strings.Contains(got, "Extra") {
+		t.Errorf("addendum not appended: %s", got)
+	}
+}
+
+func TestRenderClankerNotice_NoLinkedIssuesDropsPlaceholderLines(t *testing.T) {
+	// Built-in close message has a line with {linked_issues}
+	custom := ""
+	builtIn := "Line 1\nLinked: {linked_issues}\nLine 3"
+	linked := []int{}
+	addendum := ""
+	got := renderClankerNotice("<!-- marker -->", custom, builtIn, linked, addendum)
+	if strings.Contains(got, "{linked_issues}") {
+		t.Errorf("placeholder not dropped: %s", got)
+	}
+	if strings.Contains(got, "Linked:") {
+		t.Errorf("line with placeholder not dropped: %s", got)
+	}
+	if !strings.Contains(got, "Line 1") || !strings.Contains(got, "Line 3") {
+		t.Errorf("other lines lost: %s", got)
+	}
+}
+
+func TestRenderClankerNotice_EmptyAddendum(t *testing.T) {
+	got := renderClankerNotice("<!-- marker -->", "custom", "built-in", []int{1}, "")
+	if strings.HasSuffix(strings.TrimSpace(got), "\n\n") {
+		t.Errorf("trailing newlines from empty addendum: %q", got)
+	}
+}
+
+func TestClankerNoticeDefaultText_Close(t *testing.T) {
+	got := ClankerNoticeDefaultText(config.ClankerActionClose)
+	if got != defaultClankerCloseMessage {
+		t.Errorf("got %q, want default close message", got)
+	}
+}
+
+func TestClankerNoticeDefaultText_Park(t *testing.T) {
+	got := ClankerNoticeDefaultText(config.ClankerActionPark)
+	if got != defaultClankerParkMessage {
+		t.Errorf("got %q, want default park message", got)
+	}
+}
+
+func TestClankerNoticeDefaultText_Report(t *testing.T) {
+	got := ClankerNoticeDefaultText(config.ClankerActionReport)
+	if got != defaultClankerParkMessage {
+		t.Errorf("got %q, want default park message for report", got)
+	}
+}
+
+func TestClankerNoticeDefaultText_Off(t *testing.T) {
+	got := ClankerNoticeDefaultText(config.ClankerActionOff)
+	if got != defaultClankerParkMessage {
+		t.Errorf("got %q, want default park message for off", got)
+	}
+}
+
+func TestRenderClankerNoticePreview_Close(t *testing.T) {
+	custom := "Custom close for {linked_issues}"
+	linked := []int{42}
+	addendum := "See docs"
+	got := RenderClankerNoticePreview(config.ClankerActionClose, custom, linked, addendum)
+	if !strings.Contains(got, "Custom close") {
+		t.Errorf("custom text not used: %s", got)
+	}
+	if !strings.Contains(got, "#42") {
+		t.Errorf("linked issues not rendered: %s", got)
+	}
+	if !strings.Contains(got, "See docs") {
+		t.Errorf("addendum not appended: %s", got)
+	}
+	if !strings.Contains(got, ClankerRequestedCloseNoticeMarker) {
+		t.Errorf("close marker missing: %s", got)
+	}
+}
+
+func TestRenderClankerNoticePreview_Park(t *testing.T) {
+	custom := "Custom park for {label} and {relay_setup_url}"
+	linked := []int{1}
+	addendum := "Details"
+	got := RenderClankerNoticePreview(config.ClankerActionPark, custom, linked, addendum)
+	if !strings.Contains(got, "Custom park") {
+		t.Errorf("custom text not used: %s", got)
+	}
+	if !strings.Contains(got, "clanker-requested") {
+		t.Errorf("label not rendered: %s", got)
+	}
+	if !strings.Contains(got, "[contributor relay setup]") {
+		t.Errorf("relay link not rendered: %s", got)
+	}
+	if !strings.Contains(got, "Details") {
+		t.Errorf("addendum not appended: %s", got)
+	}
+	if !strings.Contains(got, ClankerRequestedNoticeMarker) {
+		t.Errorf("park marker missing: %s", got)
+	}
+}
+
+func TestDefaultClankerParkMessagePlaceholder_ReplacesLabel(t *testing.T) {
+	got := defaultClankerParkMessagePlaceholder()
+	if strings.Contains(got, "{label}") {
+		t.Errorf("label placeholder not replaced: %s", got)
+	}
+	if !strings.Contains(got, config.DefaultClankerRequestedLabel) {
+		t.Errorf("default label not inserted: %s", got)
+	}
+}
+
+func TestClankerCloseNotice_UsesPolicy(t *testing.T) {
+	p := config.ClankerPolicy{
+		Action:      config.ClankerActionClose,
+		CloseMessage: "Policy close for {linked_issues}",
+		Addendum:    "Policy addendum",
+	}
+	linked := []int{7, 8}
+	got := clankerCloseNotice(p, linked)
+	if !strings.Contains(got, "Policy close") {
+		t.Errorf("policy close message not used: %s", got)
+	}
+	if !strings.Contains(got, "#7, #8") {
+		t.Errorf("linked issues not rendered: %s", got)
+	}
+	if !strings.Contains(got, "Policy addendum") {
+		t.Errorf("policy addendum not appended: %s", got)
+	}
+	if !strings.Contains(got, ClankerRequestedCloseNoticeMarker) {
+		t.Errorf("close marker missing: %s", got)
+	}
+}
+
+func TestClankerCloseNotice_FallsBackToDefault(t *testing.T) {
+	p := config.ClankerPolicy{
+		Action: config.ClankerActionClose,
+	}
+	linked := []int{9}
+	got := clankerCloseNotice(p, linked)
+	// The default close message should be used (check for a distinctive phrase)
+	if !strings.Contains(got, "contributor relay") {
+		t.Errorf("default close message not used: %s", got)
+	}
+	if !strings.Contains(got, "#9") {
+		t.Errorf("linked issues not rendered: %s", got)
+	}
+}
+
+func TestClankerParkNotice_UsesPolicy(t *testing.T) {
+	p := config.ClankerPolicy{
+		Action:     config.ClankerActionPark,
+		ParkMessage: "Policy park for {label}", // Note: {label} placeholder is NOT replaced for custom messages
+		Addendum:   "Policy addendum",
+		Label:      "custom-label",
+	}
+	linked := []int{10}
+	got := clankerParkNotice(p, linked)
+	if !strings.Contains(got, "Policy park") {
+		t.Errorf("policy park message not used: %s", got)
+	}
+	// Custom ParkMessage does NOT have {label} replaced - that's only for default
+	if !strings.Contains(got, "{label}") {
+		t.Errorf("custom message keeps placeholder: %s", got)
+	}
+	if !strings.Contains(got, "Policy addendum") {
+		t.Errorf("policy addendum not appended: %s", got)
+	}
+	if !strings.Contains(got, ClankerRequestedNoticeMarker) {
+		t.Errorf("park marker missing: %s", got)
+	}
+}
+
+func TestClankerParkNotice_FallsBackToDefault(t *testing.T) {
+	p := config.ClankerPolicy{
+		Action: config.ClankerActionPark,
+		Label:  "default-label",
+	}
+	linked := []int{11}
+	got := clankerParkNotice(p, linked)
+	if !strings.Contains(got, "default-label") {
+		t.Errorf("default label not rendered: %s", got)
+	}
+	if !strings.Contains(got, "contributor relay") {
+		t.Errorf("relay link not in default: %s", got)
+	}
+}
+
+func TestIsClankerRequestedCloseNotice_DetectsMarker(t *testing.T) {
+	body := "Some text\n" + ClankerRequestedCloseNoticeMarker + "\nMore text"
+	if !IsClankerRequestedCloseNotice(body) {
+		t.Error("should detect close notice marker")
+	}
+}
+
+func TestIsClankerRequestedCloseNotice_NoMarker(t *testing.T) {
+	body := "Some text without marker"
+	if IsClankerRequestedCloseNotice(body) {
+		t.Error("should not detect marker when absent")
+	}
+}
+
+func TestHasClankerNoticeMarker_FindsMarker(t *testing.T) {
+	comments := []*gh.IssueComment{
+		{Body: gh.Ptr("No marker here")},
+		{Body: gh.Ptr("Has " + ClankerRequestedNoticeMarker + " marker")},
+	}
+	if !hasClankerNoticeMarker(comments, "", ClankerRequestedNoticeMarker) {
+		t.Error("should find marker in comments")
+	}
+}
+
+func TestHasClankerNoticeMarker_FiltersByBotLogin(t *testing.T) {
+	comments := []*gh.IssueComment{
+		{Body: gh.Ptr(ClankerRequestedNoticeMarker), User: &gh.User{Login: gh.Ptr("hive-app[bot]")}},
+		{Body: gh.Ptr(ClankerRequestedNoticeMarker), User: &gh.User{Login: gh.Ptr("other-bot")}},
+	}
+	// Should find marker from matching bot
+	if !hasClankerNoticeMarker(comments, "hive-app[bot]", ClankerRequestedNoticeMarker) {
+		t.Error("should find marker from matching bot")
+	}
+	// Should find marker from other-bot when filtering for other-bot
+	if !hasClankerNoticeMarker(comments, "other-bot", ClankerRequestedNoticeMarker) {
+		t.Error("should find marker from other-bot when filtering for other-bot")
+	}
+	// Should NOT find marker when filtering for a bot that didn't post it
+	if hasClankerNoticeMarker(comments, "third-bot", ClankerRequestedNoticeMarker) {
+		t.Error("should not find marker when filtering for third-bot")
+	}
+}
+
+func TestHasClankerNoticeMarker_IgnoresNilComment(t *testing.T) {
+	comments := []*gh.IssueComment{
+		nil,
+		{Body: gh.Ptr(ClankerRequestedNoticeMarker)},
+	}
+	if !hasClankerNoticeMarker(comments, "", ClankerRequestedNoticeMarker) {
+		t.Error("should handle nil comments")
+	}
+}
+
+func TestHasClankerCloseNotice_Delegates(t *testing.T) {
+	comments := []*gh.IssueComment{
+		{Body: gh.Ptr(ClankerRequestedCloseNoticeMarker)},
+	}
+	if !hasClankerCloseNotice(comments, "") {
+		t.Error("should delegate to hasClankerNoticeMarker with close marker")
+	}
+}

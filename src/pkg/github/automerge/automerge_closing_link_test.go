@@ -43,6 +43,7 @@ var closingLinkLanes = []closingLinkLane{
 		t.Cleanup(srv.Close)
 		policy := TrustedAuthorPolicy{Enabled: true, RequireRole: "merger"}
 		engine := newTrustedSweepEngine(srv.URL, policy, Options{})
+		front.configure(engine)
 		return func() (string, error) {
 			_, reason, err := engine.trySweepTrustedAuthorPR(context.Background(), "widget", "acme", "widget", 7, policy)
 			return reason, err
@@ -64,6 +65,7 @@ var closingLinkLanes = []closingLinkLane{
 		srv := newLinkedIssueFront(t, api.URL, front)
 		t.Cleanup(srv.Close)
 		c := newAutoMergeSweepClient(srv.URL)
+		front.configure(c)
 		return func() (string, error) {
 			_, reason, err := c.trySweepQueuedPR(context.Background(), "widget", "acme", "widget", 7, hgithub.AutoMergeQueuedLabel)
 			return reason, err
@@ -78,11 +80,29 @@ var closingLinkLanes = []closingLinkLane{
 		policy := defaultContributorLanePolicy()
 		clock := &contributorLaneClock{at: time.Date(2026, 10, 15, 13, 0, 0, 0, time.UTC)}
 		engine := newContributorLaneEngine(srv.URL, policy, clock, Options{ContributorSoak: soakedTracker(clock)})
+		front.configure(engine)
 		return func() (string, error) {
 			_, reason, err := engine.trySweepContributorLanePR(context.Background(), "widget", "acme", "widget", 7, policy)
 			return reason, err
 		}, func() int { return fx.merges }
 	}},
+}
+
+func TestNonHiveMergeLanesRefuseUnsignedHead(t *testing.T) {
+	for _, lane := range closingLinkLanes {
+		if lane.name != "trusted-author" && lane.name != "queued" {
+			continue
+		}
+		t.Run(lane.name, func(t *testing.T) {
+			front := newClosingLinkFront("Fixes #42")
+			front.commits = []string{"Fix the widget"}
+			front.dcoRequired = true
+			tick, merges := lane.build(t, front)
+			if reason, err := tick(); reason != "contributor-lane:no_dco" || err != nil || merges() != 0 {
+				t.Fatalf("reason=%q err=%v merges=%d; want contributor-lane:no_dco and no merge", reason, err, merges())
+			}
+		})
+	}
 }
 
 // closingContradictionBody is projectbluefin/testsuite#1057's shape: a

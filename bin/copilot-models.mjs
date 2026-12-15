@@ -31,6 +31,10 @@ import { pathToFileURL } from "node:url";
 // instead of being killed mid-flight.
 const INTERNAL_TIMEOUT_MS = 15_000;
 
+// Leave room for a fresh CLI connection after a stalled models.list request.
+// The overall watchdog still bounds both attempts, including startup/cleanup.
+const MODEL_LIST_TIMEOUT_MS = 5_000;
+
 // Process exit codes: 0 = model list on stdout, 1 = any failure (no stdout).
 const EXIT_OK = 0;
 const EXIT_FAIL = 1;
@@ -294,7 +298,13 @@ export function buildClientOptions(api, sdkModule, { cliPath, token } = {}) {
   return options;
 }
 
-async function listModelsWith(candidate, cliPath) {
+class ModelListTimeoutError extends Error {
+  constructor() {
+    super(`timed out after ${MODEL_LIST_TIMEOUT_MS}ms while listing models`);
+  }
+}
+
+async function listModelsAttempt(candidate, cliPath) {
   const { CopilotClient } = candidate.mod;
   // When a token is present, hand it to the SDK explicitly (the documented
   // path for token auth, kubestellar/hive#2519); when absent, the CLI
@@ -305,11 +315,21 @@ async function listModelsWith(candidate, cliPath) {
       token: process.env.COPILOT_GITHUB_TOKEN,
     }),
   );
+  let listTimer;
+  let listTimedOut = false;
   try {
     phase = "starting Copilot CLI";
     await client.start();
     phase = "listing models";
-    const models = await client.listModels();
+    const models = await Promise.race([
+      client.listModels(),
+      new Promise((_, reject) => {
+        listTimer = setTimeout(() => {
+          listTimedOut = true;
+          reject(new ModelListTimeoutError());
+        }, MODEL_LIST_TIMEOUT_MS);
+      }),
+    ]);
     return {
       models: (models || []).map((m) => ({
         id: m.id,
@@ -320,14 +340,29 @@ async function listModelsWith(candidate, cliPath) {
       })),
     };
   } finally {
+    clearTimeout(listTimer);
     phase = "stopping Copilot CLI";
-    // Best-effort server shutdown; the explicit process.exit below reaps
-    // anything a failed stop leaves behind so no copilot server lingers.
-    try {
-      await client.stop();
-    } catch {
-      // ignored — see comment above
+    if (listTimedOut) {
+      // listModels holds the SDK's cache lock until the RPC settles.
+      // Retire that connection before starting a fresh client.
+      await client.forceStop();
+    } else {
+      // Best-effort graceful shutdown, still bounded by the overall watchdog.
+      try {
+        await client.stop();
+      } catch {
+        // The helper exits explicitly below.
+      }
     }
+  }
+}
+
+async function listModelsWith(candidate, cliPath) {
+  try {
+    return await listModelsAttempt(candidate, cliPath);
+  } catch (err) {
+    if (!(err instanceof ModelListTimeoutError)) throw err;
+    return listModelsAttempt(candidate, cliPath);
   }
 }
 
@@ -342,8 +377,8 @@ async function main() {
 
   // Try each installed SDK. A protocol-version mismatch means THIS SDK cannot
   // talk to the installed CLI, not that model discovery is broken — another
-  // installed SDK may speak that version (#21106). Any other failure is real
-  // and is reported immediately.
+  // installed SDK may speak that version (#21106). Other failures are reported
+  // after listModelsWith's single timeout retry, without switching SDKs.
   let lastErr;
   for (let i = 0; i < candidates.length; i++) {
     const candidate = candidates[i];

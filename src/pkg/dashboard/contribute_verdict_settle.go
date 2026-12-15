@@ -28,6 +28,14 @@ const (
 	// The citation verified, but the issue has an open sub-issue, so nothing
 	// was recorded, labelled or closed (contribute_parent_children.go).
 	verdictDispositionAlreadyDoneOpenSubIssues = "already-done-open-sub-issues"
+	// The verdict says the issue closes on the next green run (or its body
+	// does) and no post-merge green run has been observed yet
+	// (contribute_verdict_check_run.go, hivecommons/hive#23245).
+	verdictDispositionAlreadyDoneAwaitingRun = "already-done-awaiting-run"
+	// A later run of the issue's referenced check workflow still failed after
+	// the cited fix merged, so the already-done claim was rejected
+	// (contribute_verdict_check_run.go, hivecommons/hive#23245).
+	verdictDispositionAlreadyDoneCheckFailed = "already-done-check-failed"
 )
 
 var (
@@ -137,6 +145,9 @@ func (h *ContributeWSHub) settleIssueFromVerdictWithEvidence(repo string, number
 		// claim, no likely-done, no already-done, no close.
 		if claim.MergedPR {
 			if held, disposition := h.verdictHeldForOpenChildren(ctx, repo, number, ref.String(), alreadyDone); held {
+				return disposition
+			}
+			if held, disposition := h.verdictHeldForIssueCheckRun(ctx, repo, number, reason, claim, reporter, dispatchedAt, alreadyDone); held {
 				return disposition
 			}
 		}

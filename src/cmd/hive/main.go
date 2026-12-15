@@ -20,6 +20,7 @@ import (
 	"time"
 
 	cruxconfig "github.com/hivecommons/hive/crux/config"
+	"github.com/hivecommons/hive/crux/confighash"
 	"github.com/hivecommons/hive/crux/posture"
 	cruxruntime "github.com/hivecommons/hive/crux/runtime"
 
@@ -263,6 +264,15 @@ func agentActivityFor(mgr crux.Runtime, cfg *config.Config, govState governor.St
 	}
 	if backend, ok := mgr.EffectiveBackend(name); ok {
 		act.Backend = backend
+	}
+	// Effective model: runtime override, then pinned model, then config —
+	// the precedence AgentActivityFor uses on the spoke heartbeat path.
+	act.Model = proc.Config.Model
+	if proc.PinnedModel != "" {
+		act.Model = proc.PinnedModel
+	}
+	if proc.ModelOverride != "" {
+		act.Model = proc.ModelOverride
 	}
 	if sf, ok := mgr.StartFailureState(name); ok && strings.TrimSpace(sf.Reason) != "" && sf.Count > 0 {
 		act.StartFailureReason = sf.Reason
@@ -965,6 +975,7 @@ func (b *boot) wireBootClosures() {
 	b.installReviewEvents()
 	b.installWebhookWake()
 	b.installSentinelEvents()
+	b.installClankerEvents()
 	b.heartbeatFleetStats = func() (*int, *int, *int, string) {
 		var prsMerged, prsRejected, cvesClosed *int
 		collectedAt := ""
@@ -1009,7 +1020,15 @@ func (b *boot) wireBootClosures() {
 	}
 
 	b.heartbeatAgents = func(govState governor.State, currentMode string, includeBlockingChecks bool) []spoke.AgentSummary {
-		statuses := b.agentMgr.AllStatuses()
+		// Its own timed section, so a collect-timeout report tells a
+		// Manager.mu wait apart from slow per-agent probes (#23999).
+		statuses := spoke.TimedSection("agent_statuses", b.agentMgr.AllStatuses)
+		var probed map[string]spoke.AgentActivity
+		if includeBlockingChecks {
+			// All agents at once, so the collect budget pays for the slowest
+			// agent's tmux and lock waits, not their sum (#23939).
+			probed = spoke.AgentActivitiesFor(b.agentMgr, b.cfg, govState, currentMode, statuses, b.onDemandFromPack)
+		}
 		agents := make([]spoke.AgentSummary, 0, len(statuses))
 		for name, proc := range statuses {
 			mode := ""
@@ -1021,7 +1040,7 @@ func (b *boot) wireBootClosures() {
 				laneQueued = b.sched.ReviewerLaneQueuedWork(name)
 			}
 			if includeBlockingChecks {
-				full := spoke.AgentActivityFor(b.agentMgr, b.cfg, govState, currentMode, name, proc, b.onDemandFromPack)
+				full := probed[name]
 				full.LaneQueuedWork = laneQueued
 				agents = append(agents, spoke.NewAgentSummary(name, string(proc.State), mode, full))
 				continue
@@ -1056,6 +1075,15 @@ func (b *boot) wireBootClosures() {
 			}
 			if proc.BackendOverride != "" {
 				act.Backend = proc.BackendOverride
+			}
+			// Effective model, as in AgentActivityFor: runtime override,
+			// then pinned model, then config.
+			act.Model = proc.Config.Model
+			if proc.PinnedModel != "" {
+				act.Model = proc.PinnedModel
+			}
+			if proc.ModelOverride != "" {
+				act.Model = proc.ModelOverride
 			}
 			spoke.ApplyBackendAuth(&act, b.agentMgr, name, proc)
 			if proc.StartedAt != nil {
@@ -1200,6 +1228,7 @@ func (b *boot) wireBootClosures() {
 			WebhookDelivery:         b.webhookDeliveryFunc(),
 			EvalLoop:                b.evalLoopStatusFunc(),
 			SentinelPREvent:         b.sentinelPREventFunc(),
+			ClankerPREvent:          b.clankerPREventFunc(),
 			CIFailureKick:           b.ciFailureKickFunc(),
 			ProjectsV2ItemEvent:     b.projectsV2ItemEventFunc(),
 			GHAppAuth:               b.appAuth,
@@ -1250,6 +1279,9 @@ func (b *boot) wireBootClosures() {
 			// eval-cycle guard.
 			IssueClaimed: func(repo string, number int) (github.IssueClaim, bool) {
 				return getClaimLedger(b.logger).Lookup(repo, number)
+			},
+			IssueReopenedAt: func(repo string, number int) (time.Time, bool) {
+				return getClaimLedger(b.logger).ReopenedAt(repo, number)
 			},
 			// hivecommons/hive#18898: an issue an owner, maintainer or this hive
 			// filed inside the contributor grace window is not offered yet.
@@ -1739,6 +1771,7 @@ func (b *boot) newKnowledgePrimer() *knowledge.Primer {
 		MergeStrategy: b.cfg.Knowledge.Primer.MergeStrategy,
 		MaxBytes:      b.cfg.Knowledge.Primer.MaxBytes,
 		MMRLambda:     b.cfg.Knowledge.Primer.MMRLambda,
+		MaxAgeDays:    b.cfg.Knowledge.Primer.MaxAgeDays,
 	}
 	p := knowledge.NewPrimer(layers, primerCfg, b.logger)
 	b.logger.Info("knowledge primer enabled",
@@ -1746,6 +1779,7 @@ func (b *boot) newKnowledgePrimer() *knowledge.Primer {
 		"max_facts", primerCfg.MaxFacts,
 		"max_bytes", p.MaxBytes(),
 		"mmr_lambda", primerCfg.MMRLambda,
+		"max_age_days", primerCfg.EffectiveMaxAgeDays(),
 	)
 	return p
 }
@@ -1936,6 +1970,11 @@ func (b *boot) bootAdvisoryWith(deps bootAdvisoryDeps) bool {
 		SparseCheckoutPatterns: func(agent, repo string) []string {
 			return b.cfg.RepoSparseCheckoutPatterns(repo, agent)
 		},
+		// PR-file field scanning for sandboxed reviewers
+		// (GHSA-p6f6-3vf2-p93w): the same input policy the kick path
+		// applies, judged per field before the PR file is written into the
+		// reviewer's workspace. Nil (ioscan off) is a passthrough.
+		ReviewInputScan:      b.reviewInputScan,
 		PolicyDir:            b.policyDirPath,
 		SharedUIDReadToken:   b.cfg.GitHub.SharedUIDReadToken,
 		AppAuthoredPRs:       b.cfg.GitHub.AppAuthoredPRsEnabled(),
@@ -2630,6 +2669,10 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		relay.pushAppBotIdentity = func() (int64, string) {
 			return proxy.AppBotPushIdentity(b.cfg.GitHub.AppAuthoredPRsEnabled(), b.appBotUserIDResolver(), b.cfg.GitHub.BotLogin())
 		}
+		relay.reviewAction = func(a github.AgentAction) {
+			kickOutcomeAgentAction(kickOutcomesFor(b.cfg, b.logger), a)
+		}
+		relay.verdicts.SetAgentActionHook(relay.reviewAction)
 		relay.verdicts.SetSandboxStepHandler(b.handleSandboxStepRequest)
 		if a, ok := b.agentMgr.(forgeCloneAuthorizerSource); ok {
 			relay.withCloneRelay(a.AuthorizeForgeClone)
@@ -2771,6 +2814,7 @@ func (b *boot) bootStateWith(deps bootStateDeps) {
 			b.ghClient.SetRepos(b.cfg.Project.Repos)
 			b.observeWritebackRepos()
 			b.ghClient.SetHoldLabels(b.githubHoldLabels())
+			b.reconcileClankerModeEntries()
 			b.ghClient.SetNeverClaimLabels(b.cfg.Governor.Claims.EffectiveNeverClaimLabels())
 			b.ghClient.SetContributorGrace(b.cfg.Governor.Claims.EffectiveContributorGrace())
 			b.ghClient.SetFiledForHelpRelease(b.cfg.Project.EffectiveFiledForHelpRelease())
@@ -2832,6 +2876,11 @@ func (b *boot) bootDashboard() { b.bootDashboardWith(defaultBootDashboardDeps())
 // persistence enables injected; see bootDashboardDeps.
 func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	b.dashSrv = deps.newServer(b.cfg.Dashboard.Port, b.cfg.Dashboard.AuthToken, b.logger)
+	// The dashboard server now exists, so the clanker-requested policy's
+	// mode-entry state and safety-limit seed can be reconciled for a client
+	// configured earlier in boot (#23935).
+	b.reconcileClankerModeEntries()
+	b.seedClankerSafetyLimit(b.ghClient)
 	// Channel for activity-driven agent-status broadcasts (hivecommons/hive#22386).
 	b.agentActivityCh = make(chan struct{}, 16)
 	b.dashSrv.SetIntegrationExecutionEvaluators(b.integrationPreparationEligibility, b.integrationEligibility)
@@ -2860,7 +2909,13 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	// whereas the kick-log archive does PVC I/O on NFS and nobody is waiting on
 	// it. The hub is resolved lazily inside the closure because the contributor
 	// hub is not constructed until registerContributeRoutes runs, below.
+	//
+	// The drain also stops this pod taking relays back (#24088): the hub
+	// refuses new upgrades from then on, and readiness closes first so the
+	// endpoint a fast reconnect could be routed to is withdrawn as early as
+	// possible.
 	b.preShutdownHooks.addUrgent("drain-contributor-websockets", func() {
+		b.dashSrv.MarkShuttingDown()
 		b.dashSrv.DrainContributorsForShutdown()
 	})
 	// Tell the dashboard the pod is going down BEFORE the stream drops
@@ -2899,6 +2954,13 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	// audit-trail UI with no new sink. The closure keeps pkg/scheduler decoupled
 	// from pkg/dashboard — the scheduler only knows a func(action, detail, agent).
 	b.sched.SetAuditFunc(func(action, detail, agent string) {
+		b.dashSrv.AuditLog(agent, action, detail, agent)
+	})
+	// Hash the config artifacts every kick and launch consumes (AGENTS.md,
+	// skills, MCP tool list) and surface a change on the same audit trail
+	// (#24005). Observe never blocks or rewrites; it records a baseline on
+	// first sight and a warn plus audit entry on a change.
+	confighash.Configure(b.logger, func(agent, action, detail string) {
 		b.dashSrv.AuditLog(agent, action, detail, agent)
 	})
 	// Through the client provider, not a captured b.ghClient (#9621).
@@ -3352,6 +3414,7 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 			b.dashSrv.SupersessionStatusOption(),
 			dashboard.WithMergeVerdicts(mergeVerdicts),
 			dashboard.WithMergeLaneTakesAuthor(mergeLaneTakesAuthorFunc(b.cfg, b.ghClient)),
+			dashboard.WithTrustedBotReviewAdvisory(trustedBotReviewAdvisoryFunc(b.cfg, b.ghClient)),
 		)
 		if d := b.dashSrv.GetAdvisoryDigest(); d != nil {
 			payload.AdvisoryDigest = d
@@ -4441,6 +4504,10 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 		}
 		syncAutoMergePolicyToGitHubClient(b.cfg, b.ghClient)
 		syncStageEngineMode(b.cfg, b.ghClient, b.logger)
+		// project.filed_for_help_release_after is cached on the client for
+		// the claim gate, so a hive.yaml edit must re-install it here or the
+		// gate keeps the boot value while forge-relay readers see the new one.
+		b.ghClient.SetFiledForHelpRelease(b.cfg.Project.EffectiveFiledForHelpRelease())
 		// governor.labels.priority (and the legacy priority_order it
 		// replaces) are process-wide ranking state, so a config file edit
 		// applies on the next reload without a restart
@@ -4610,7 +4677,17 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 			b.logger.Warn("failed to persist agent pause state", "agent", name, "paused", paused, "error", err)
 		}
 		_ = changed
+		if configured, available := contributorLaneReviewerAvailability(b.cfg); configured {
+			if recErr := github.RecordReviewerAvailability("", available, "", time.Now()); recErr != nil {
+				b.logger.Warn("failed to record reviewer availability transition", "available", available, "error", recErr)
+			}
+		}
 	})
+	if configured, available := contributorLaneReviewerAvailability(b.cfg); configured {
+		if recErr := github.RecordReviewerAvailability("", available, "", time.Now()); recErr != nil {
+			b.logger.Warn("failed to record initial reviewer availability", "available", available, "error", recErr)
+		}
+	}
 
 	// Persist the fully-expanded prompt text of every kick so owners can review
 	// what their agents were actually told, over a day/week window, in the
@@ -4765,6 +4842,11 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 			})
 		}
 		b.githubProxy.SetCanaryScanner(b.cfg.Ioscan.IsEnabled() && b.cfg.Ioscan.CanariesEnabled(), b.cfg.Ioscan.FailClosedAtLevel(b.cfg.ACMMLevelOrZero()), ioscan.DefaultCanaries, canaryLeakHandler)
+		// Session taint source S2 (#24004): observe the body of an untrusted
+		// GitHub read after it is relayed and label the consuming session. The
+		// observer is nil unless session_taint.enabled, so an unconfigured
+		// hive relays every byte exactly as before.
+		b.githubProxy.SetResponseBodyTaint(b.taintProxyResponseBody)
 		// REST accounting and the shared core-bucket snapshot the agent
 		// GitHub budget reads live in pkg/github; the proxy takes them through
 		// a seam (#13536).
@@ -4845,12 +4927,14 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		}
 		stopWriteCounters := b.githubProxy.StartWriteCounterPersistence(proxy.WriteCountersPath)
 		b.preShutdownHooks.add("flush-write-counters", stopWriteCounters)
-		b.githubProxy.SetAgentGitHubBudgetConfig(b.cfg.AgentGitHubAPIHourlyCap, b.cfg.GitHubAgentReserveFloor)
+		// The cap is the shared lane bucket's: each replica adds its own
+		// allowance (hivecommons/hive#23205).
+		b.githubProxy.SetAgentGitHubBudgetConfig(b.cfg.AgentGitHubAPIBudgetCap, b.cfg.GitHubAgentReserveFloor)
 		// A review whose reads this proxy refused is no verdict, and its
 		// expiry does not spend review.max_redispatch (projectbluefin/utah-packages#959).
 		github.SetAgentGitHubRefusalFunc(b.githubProxy.AgentGitHubRefusal)
-		// A replica spends its base lane's hourly budget, so autoscaling a
-		// lane never multiplies the API allowance (hivecommons/hive#21236).
+		// A replica spends its base lane's hourly budget (hivecommons/hive#21236);
+		// AgentGitHubAPIBudgetCap sizes that bucket by the lane's replica count.
 		b.githubProxy.SetAgentGitHubBudgetIdentity(b.cfg.BaseAgentName)
 		if b.agentMgr != nil {
 			b.githubProxy.SetAgentGitHubBudgetNudgeFunc(b.agentMgr.SendGitHubAPIBudgetNudge)
@@ -5292,6 +5376,10 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 	deps.spawn("dashboard-serve", func() {
 		if err := deps.serve(b.dashSrv); err != nil {
 			b.logger.Error("dashboard server failed", "error", err)
+			// Never leave the readiness gate open behind a dead listener: a
+			// failed Start (port already bound, static FS unreadable) must not
+			// read as Ready just because MarkReady ran.
+			b.dashSrv.MarkListenerStopped("dashboard server failed: " + err.Error())
 		}
 	})
 
@@ -5418,20 +5506,25 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 		fmt.Sprintf("build=%s version=%s; %s", gitShort, reportedVersion(),
 			pausedRestoreDetail(b.cfg.EnabledAgents(), b.onDemandFromPack, b.agentMgr.AllStatuses())), "")
 
-	// Mark the dashboard READY as soon as the HTTP server can serve requests —
-	// which is NOW: config is loaded, GitHub client/App auth are wired, the
-	// dashboard deps are set, and the listener (dashboard-serve above) is up.
-	// None of /api/*, /sso, /open, /api/livez or /api/health depend on the agent
-	// fleet being up; the frontend already handles agents appearing over time.
+	// Mark the dashboard READY as soon as its HTTP server is wired — config is
+	// loaded, GitHub client/App auth are wired, the dashboard deps are set, and
+	// the listener (dashboard-serve above) is starting. This is the /api/health
+	// and /api/livez signal: none of /api/*, /sso, /open or /api/livez depend on
+	// the agent fleet being up, and the frontend already handles agents
+	// appearing over time.
 	//
 	// This MUST precede the staggered agent-launch loop below. That loop sleeps
 	// ~15s per agent (× the whole fleet = several minutes) and previously ran
 	// BEFORE MarkReady, so /api/livez returned 503 "starting" for the entire
 	// launch window. The liveness probe (period 30s × failureThreshold 3 ≈ 90s)
-	// then SIGKILLed the container (exit 137) before readiness was ever reached
-	// on cold start, and rolling upgrades left the Service with no Ready endpoint
-	// for minutes → 503s on /open and /sso. Flipping ready here makes the pod
-	// Ready in seconds and moves the fleet spin-up entirely off the critical path.
+	// then SIGKILLed the container (exit 137) before health was ever reached on
+	// cold start.
+	//
+	// This is NOT the readiness signal. The readinessProbe targets /api/readyz,
+	// whose gate opens only after every boot phase has completed (see
+	// runBoot); /api/health answering here only proves the HTTP server is up,
+	// and reporting Ready on that basis let a rollout retire the old pod while
+	// the new one was still booting.
 	b.dashSrv.MarkReady()
 
 	// Launch the persistent (non-on-demand) agents in the BACKGROUND so the
@@ -5446,6 +5539,16 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 		startupAgents = startupLaunchNames(enabledAgents, b.onDemandFromPack)
 	}
 	b.agentMgr.MarkStartupLaunchQueued(startupAgents)
+	// Rebuild the published status AS SOON AS the stagger queue is known. The
+	// snapshot /api/status is serving was built earlier in boot (bootCollectors,
+	// #24102 follow-up), before this mark, so it reports every queued agent as
+	// "stopped" with no starting flag. Until the first eval cycle finishes —
+	// minutes into a 15s-per-agent stagger — that stale snapshot paints the
+	// whole fleet down-red even though the launches are healthy. refreshDashboard
+	// is defined by bootCollectors, which runs before this phase.
+	if b.refreshDashboard != nil {
+		deps.spawn("startup-status-refresh", b.refreshDashboard)
+	}
 	deps.spawn("agent-launch", func() {
 		agentIndex := 0
 		for _, name := range startupAgents {
@@ -6778,6 +6881,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					b.metricsCollector.SetProjectScope(b.cfg.Project.Org, metricsPrimaryRepo(b.cfg.Project), b.cfg.Project.Repos, b.cfg.EffectiveAIAuthor())
 				}
 				b.ghClient.SetHoldLabels(b.githubHoldLabels())
+				b.reconcileClankerModeEntries()
 				b.ghClient.SetNeverClaimLabels(b.cfg.Governor.Claims.EffectiveNeverClaimLabels())
 				b.ghClient.SetContributorGrace(b.cfg.Governor.Claims.EffectiveContributorGrace())
 				b.ghClient.SetFiledForHelpRelease(b.cfg.Project.EffectiveFiledForHelpRelease())
@@ -7432,7 +7536,9 @@ func (b *boot) runLoopWith(deps runLoopDeps) {
 			}
 			b.logger.Info("continuous re-kick wake: running an early eval cycle",
 				"agent", who, "next_kick", next.UTC().Format(time.RFC3339), "idle_for", idleFor.String(),
+				"due_for", now.Sub(next).Round(time.Second).String(),
 				"was_armed_for", wakeArmedFor.UTC().Format(time.RFC3339))
+			wakeEvalStarted := wakeNow()
 			lastWake = now
 			if reconcileOverdue(now) {
 				// The reconcile pass is owed; run the full tick instead of
@@ -7446,10 +7552,13 @@ func (b *boot) runLoopWith(deps runLoopDeps) {
 				b.persistCycleLocked(deps.persist)
 				b.unlockCfg()
 			}
+			b.logger.Info("continuous re-kick wake: eval cycle complete",
+				"agent", who, "eval_s", wakeNow().Sub(wakeEvalStarted).Round(time.Second).String(),
+				"due_for", now.Sub(next).Round(time.Second).String())
 			after, afterWho := b.gov.NextContinuousKickAt()
 			if backoff, stalled := wakeHold.observe(next, after, who, afterWho, wakeNow()); stalled {
-				b.logger.Info("continuous re-kick wake: eval cycle left the due re-kick unchanged (agent gated outside the governor); backing off",
-					"agent", who, "next_kick", next.UTC().Format(time.RFC3339), "backoff", backoff.String())
+				b.logger.Info("continuous re-kick wake: eval cycle left the due re-kick unchanged (agent gated outside the governor; the specific gate — pause, first-scan, provider budget/backoff, upgrade drain, freshness — is logged by that gate this cycle); backing off",
+					"agent", who, "next_kick", next.UTC().Format(time.RFC3339), "backoff", backoff.String(), "due_for", now.Sub(next).Round(time.Second).String())
 			}
 		}
 	}

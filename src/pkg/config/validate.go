@@ -73,6 +73,15 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		if err := ValidateRepoIgnorePaths(fmt.Sprintf("project.repo_policies: repo %q", rp.Repo), rp.IgnorePaths); err != nil {
 			return err
 		}
+		if err := ValidateRepoPolicyClanker(rp); err != nil {
+			return err
+		}
+	}
+	// The reporter-trust block is validated at load as well as on the
+	// dashboard save, so a typo in hive.yaml cannot silently widen or narrow
+	// a trust set the running hive then acts on (#23935).
+	if err := ValidateReporterTrust(c.Project.IssueFilter.ReporterTrust); err != nil {
+		return err
 	}
 	if err := ValidateMergeFrontTimeout("project", c.Project.MergeFrontTimeout); err != nil {
 		return err
@@ -140,6 +149,11 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	}
 	if err := c.validateGitHubIdentities(); err != nil {
 		return err
+	}
+	for i, a := range c.GitHub.AllowedInstallationAccounts {
+		if a.ID <= 0 {
+			return fmt.Errorf("github.allowed_installation_accounts[%d].id must be the account's positive numeric ID (logins can be renamed, so they are not matched)", i)
+		}
 	}
 	if c.GitHub.GraphQLPRBatchPageSize < 0 || c.GitHub.GraphQLPRBatchPageSize > 100 {
 		return fmt.Errorf("github.graphql_pr_batch_page_size must be between 1 and 100, or 0 for the default")
@@ -278,6 +292,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.validateRepoForges(); err != nil {
 		return err
 	}
+	if err := c.validateForgeTokenTransport(); err != nil {
+		return err
+	}
 	if err := c.validateRepoOpenPRs(); err != nil {
 		return err
 	}
@@ -389,6 +406,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		return err
 	}
 	if err := ValidateDashboardOnboarding(c.Dashboard.Onboarding); err != nil {
+		return err
+	}
+	if err := ValidateDashboardPWADisplay(c.Dashboard.PWADisplay); err != nil {
 		return err
 	}
 	if normalized, err := NormalizeContributeHelpLinks(c.Contribute.HelpLinks); err != nil {

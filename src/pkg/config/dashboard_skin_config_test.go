@@ -140,7 +140,7 @@ func TestDashboardSkinsPolicyDefaults(t *testing.T) {
 		t.Error("onboarding gate defaults on")
 	}
 	steps := strings.Join(o.RequiredStepsOrDefault(), ",")
-	if steps != "github-app,logins" {
+	if steps != "github-app,methods,logins" {
 		t.Errorf("required_steps default = %q", steps)
 	}
 }
@@ -155,3 +155,24 @@ func TestValidateDashboardOnboarding(t *testing.T) {
 }
 
 func skinTestBoolPtr(v bool) *bool { return &v }
+
+func TestPWADisplayOrDefaultAndValidate(t *testing.T) {
+	var d DashboardConfig
+	if PWADisplayOrDefault(d) != PWADisplayBrowser {
+		t.Error("pwa_display defaults to browser")
+	}
+	d.PWADisplay = " standalone "
+	if PWADisplayOrDefault(d) != PWADisplayStandalone {
+		t.Error("pwa_display standalone resolves trimmed")
+	}
+	for _, raw := range []string{"", PWADisplayBrowser, PWADisplayStandalone} {
+		if err := ValidateDashboardPWADisplay(raw); err != nil {
+			t.Errorf("pwa_display %q rejected: %v", raw, err)
+		}
+	}
+	for _, raw := range []string{"fullscreen", "minimal-ui"} {
+		if err := ValidateDashboardPWADisplay(raw); err == nil {
+			t.Errorf("pwa_display %q accepted", raw)
+		}
+	}
+}

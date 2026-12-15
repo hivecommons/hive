@@ -41,7 +41,9 @@ func newJamTestEnv(t *testing.T) *sessionTestEnv {
 	jamPlukPoll = time.Millisecond
 	t.Cleanup(func() { jamPlukPoll = time.Second })
 	e.rt.setCapture("›")
-	// Workers can touch the session store after the create returns.
+	// Workers and startup auto-answer loops can touch the store or audit log
+	// after the test returns, and must finish before jamPlukPoll resets or
+	// TempDir cleanup runs.
 	t.Cleanup(func() {
 		waitSessionsFor(t, "all session queue workers to stop", func() bool {
 			e.s.sessionQueuesMu.Lock()
@@ -53,11 +55,23 @@ func newJamTestEnv(t *testing.T) *sessionTestEnv {
 			}
 			return true
 		})
+		waitSessionsFor(t, "every startup loop to stop", func() bool {
+			e.s.sessionStartupMu.Lock()
+			defer e.s.sessionStartupMu.Unlock()
+			for _, st := range e.s.sessionStartups {
+				if st.state != sessionStartupStarted && st.state != sessionStartupUnknown {
+					return false
+				}
+			}
+			return true
+		})
 	})
 	return e
 }
 
-// createJam starts a seeded jam session and waits for it to run.
+// createJam starts a seeded jam session and waits for it to run, its start
+// worker and seed delivery to finish writing, and pluk capture to attach
+// before cleanup restores jamPlukPoll or removes TempDir.
 func createJam(t *testing.T, e *sessionTestEnv, name string) (*JamSession, sessionRecord) {
 	t.Helper()
 	js, err := e.s.CreateJamSession(JamSessionOptions{Name: name, Vendor: "claude", Creator: "Betty",
@@ -69,6 +83,17 @@ func createJam(t *testing.T, e *sessionTestEnv, name string) (*JamSession, sessi
 	if rec.Status != sessionStatusRunning {
 		t.Fatalf("jam session settled as %s (%s), want running", rec.Status, rec.Error)
 	}
+	t.Cleanup(func() {
+		waitSessionsFor(t, "jam pluk attach to finish", func() bool {
+			for _, a := range e.rt.plukAttachCalls() {
+				if a.id == js.ID {
+					return true
+				}
+			}
+			return false
+		})
+	})
+	e.waitSeedSessionQuiet(t, js.ID)
 	return js, rec
 }
 

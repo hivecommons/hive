@@ -124,8 +124,10 @@ func hubCustomerStoreLockWait(logger *slog.Logger) time.Duration {
 // holds its lock (#20103). During a hub pod handover the old pod keeps the
 // lock until it exits, so one failed attempt must not put the new pod in json
 // mode for its whole life. Only store.ErrLocked is retried, with doubling
-// backoff, until wait has passed; every other error returns at once. Each
-// retry is logged.
+// backoff, until wait has passed; every other error returns at once. The
+// first retry is logged at Warn and repeats at Debug, so a lock held
+// through a handover does not repeat past the fleet self-report threshold
+// (#23450, as #22858 for the Customers boot open).
 func openHubCustomerStoreFile(ctx context.Context, logger *slog.Logger, path, mode string, wait time.Duration) (*store.Store, error) {
 	deadline := time.Now().Add(wait)
 	backoff := hubCustomerStoreRetryBackoff
@@ -148,8 +150,13 @@ func openHubCustomerStoreFile(ctx context.Context, logger *slog.Logger, path, mo
 			return nil, err
 		}
 		pause := min(backoff, remaining)
-		logger.Warn("hub customer store: colony.db locked by another process; retrying",
-			"requested", mode, "attempt", attempt, "retry_in", pause, "gives_up_in", remaining.Round(time.Second))
+		if attempt == 1 {
+			logger.Warn("hub customer store: colony.db locked by another process; retrying",
+				"requested", mode, "attempt", attempt, "retry_in", pause, "gives_up_in", remaining.Round(time.Second))
+		} else {
+			logger.Debug("hub customer store: colony.db locked by another process; retrying",
+				"requested", mode, "attempt", attempt, "retry_in", pause, "gives_up_in", remaining.Round(time.Second))
+		}
 		timer := time.NewTimer(pause)
 		select {
 		case <-ctx.Done():

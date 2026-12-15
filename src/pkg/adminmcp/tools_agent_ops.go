@@ -40,9 +40,12 @@ func DefaultWriteOps() []WriteOp {
 	ops = append(ops, cadenceWritebackWriteOps()...)
 	ops = append(ops, reviewSettingsWriteOps()...)
 	ops = append(ops, scannerSettingsWriteOps()...)
+	ops = append(ops, sessionsPublishWriteOps()...)
 	ops = append(ops, contributorQueueWriteOps()...)
+	ops = append(ops, contributeAdmissionWriteOps()...)
 	ops = append(ops, advisorWriteOps()...)
 	ops = append(ops, agentSettingsWriteOps()...)
+	ops = append(ops, skinsWriteOps()...)
 	ops = append(ops, hiveRestartOp{})
 	return append(ops, governorWriteOps()...)
 }

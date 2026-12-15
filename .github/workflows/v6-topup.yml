@@ -19,7 +19,7 @@ name: v6 Top-up
 
 on:
   push:
-    branches: [v5]
+    branches: [v5, v7]
   schedule:
     # Daily safety net for anything the push trigger missed.
     - cron: '47 6 * * *'

@@ -873,3 +873,70 @@ func TestLogVerdictDispatchRefusalLevel(t *testing.T) {
 		})
 	}
 }
+
+func TestRecordReviewVerdictStampsAttributionVersions(t *testing.T) {
+	cases := []struct {
+		name        string
+		meta        InvocationMeta
+		wantHarness string
+	}{
+		{
+			name: "tool preferred over backend",
+			meta: InvocationMeta{
+				Agent:       "reviewer",
+				Backend:     "claude",
+				Model:       "claude-opus-5",
+				Tool:        "claude-cli",
+				ToolVersion: "2.1.337",
+				HiveVersion: "v6.1.0",
+			},
+			wantHarness: "claude-cli",
+		},
+		{
+			name: "backend fallback when tool empty",
+			meta: InvocationMeta{
+				Agent:       "reviewer",
+				Backend:     "codex",
+				Model:       "gpt-5.4",
+				ToolVersion: "0.42.0",
+				HiveVersion: "v6.1.0",
+			},
+			wantHarness: "codex",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			c := &Client{logger: testLogger()}
+			c.SetAttributionHooks(AttributionHooks{
+				Resolve: func(string) InvocationMeta { return tc.meta },
+			})
+			pending := pendingVerdict("o/r", 1, review.PerspectiveCorrectness, "reviewer")
+			pending.HeadSHA = "abc123"
+			withVerdictDispatchState(t, review.DispatchState{Pending: []review.PendingReview{pending}})
+
+			raw := validVerdictJSON(t, "o/r", 1, "correctness", "approve")
+			if recorded := c.recordReviewVerdict(context.Background(), ReviewRequest{Repo: "o/r", Number: 1, Agent: "reviewer", Report: raw}, dir); len(recorded) != 1 {
+				t.Fatalf("recordReviewVerdict recorded %d reports, want 1", len(recorded))
+			}
+			matches, err := filepath.Glob(filepath.Join(dir, review.ReviewReportFilePrefix+"*"+review.ReviewReportFileSuffix))
+			if err != nil || len(matches) != 1 {
+				t.Fatalf("matches = %v, err = %v", matches, err)
+			}
+			data, err := os.ReadFile(matches[0])
+			if err != nil {
+				t.Fatalf("read verdict: %v", err)
+			}
+			var got review.PerspectiveReport
+			if err := json.Unmarshal(data, &got); err != nil {
+				t.Fatalf("unmarshal verdict: %v", err)
+			}
+			if got.ReviewModel != tc.meta.Model || got.HarnessName != tc.wantHarness ||
+				got.HarnessVersion != tc.meta.ToolVersion || got.HiveVersion != tc.meta.HiveVersion {
+				t.Fatalf("stamped report = (%q, %q, %q, %q), want (%q, %q, %q, %q)",
+					got.ReviewModel, got.HarnessName, got.HarnessVersion, got.HiveVersion,
+					tc.meta.Model, tc.wantHarness, tc.meta.ToolVersion, tc.meta.HiveVersion)
+			}
+		})
+	}
+}

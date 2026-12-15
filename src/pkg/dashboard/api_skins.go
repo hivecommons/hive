@@ -609,5 +609,7 @@ func (s *Server) registerSkinRoutes() {
 	s.mux.HandleFunc("POST /api/skins/preview", s.handleSkinsPreview)
 	s.mux.HandleFunc("POST /api/skins", s.handleSkinSave)
 	s.mux.HandleFunc("PUT /api/skins/selection", s.handleSkinSelectionPut)
+	s.mux.HandleFunc("POST /api/skins/palette", s.handleSkinPaletteImport)
+	s.mux.HandleFunc("POST /api/skins/dtcg", s.handleSkinDTCGImport)
 	s.mux.HandleFunc("DELETE /api/skins/document", s.handleSkinDocumentDelete)
 }

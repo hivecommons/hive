@@ -96,7 +96,5 @@ test('wiring: display mode only — the tick, banner and reload are gated on sta
     'body.display-mode.display-stale #activity-monitor-panel, body.display-mode.display-stale #activity-monitor-meta,',
     '.ham-display-head, .ham-display-stale { display: none; }',
   ]) assert.ok(html.includes(rule), 'missing CSS rule: ' + rule);
-  // The "updated … ago" chip keeps its behaviour everywhere.
-  assert.ok(html.includes('const stale = failing || (ttlMs > 0 && ageMs > 2 * ttlMs);'));
   assert.ok(!html.includes("localStorage.setItem('hive-display"), 'nothing persisted in localStorage');
 });

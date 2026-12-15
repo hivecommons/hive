@@ -67,7 +67,7 @@ func TestSandboxClaudeCommandTurnsAttributionOff(t *testing.T) {
 		t.Fatalf("inline settings %v drift from the seed %v", inline, seed)
 	}
 	for _, backend := range []string{"", "claude"} {
-		cmd, err := sandboxCommand(configSnapshot{Backend: backend, Model: "opus"}, sandboxPromptRelPath)
+		cmd, err := sandboxCommand(configSnapshot{Backend: backend, Model: "opus"}, sandboxPromptRelPath, false)
 		if err != nil {
 			t.Fatalf("sandboxCommand(%q): %v", backend, err)
 		}

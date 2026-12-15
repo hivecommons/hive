@@ -356,6 +356,31 @@ func (c *Client) AddBlockedBy(ctx context.Context, repo string, issueNumber int,
 	return nil
 }
 
+// IssueBlockedByNumbers lists the issues in repo that GitHub records as
+// blocking repo#number (its "blocked by" dependencies), open or closed. A
+// blocker in another repository is left out. Spek publish and release read
+// it so they link only the edges that are missing (hivecommons/hive#23694).
+func (c *Client) IssueBlockedByNumbers(ctx context.Context, repo string, number int) ([]int, error) {
+	if c == nil || c.client == nil {
+		return nil, ErrNoGitHubClient
+	}
+	owner, repoName := c.splitRepo(repo)
+	if err := validateRepoRef(owner, repoName); err != nil {
+		return nil, fmt.Errorf("IssueBlockedByNumbers: %w", err)
+	}
+	refs, err := c.fetchBlockedBy(ctx, owner, repoName, number)
+	if err != nil {
+		return nil, fmt.Errorf("reading what blocks %s/%s#%d: %w", owner, repoName, number, err)
+	}
+	out := make([]int, 0, len(refs))
+	for _, r := range refs {
+		if strings.EqualFold(r.Owner, owner) && strings.EqualFold(r.Repo, repoName) {
+			out = append(out, r.Number)
+		}
+	}
+	return out, nil
+}
+
 // linkBlockedBy resolves each blocker number to its database id and links it
 // as a blocker of child. Best-effort per blocker: one failure (blocker
 // missing, closed, cross-repo, API error) is reported and the rest proceed,

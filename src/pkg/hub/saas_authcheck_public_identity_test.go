@@ -1,6 +1,8 @@
 package hub
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -182,7 +184,7 @@ func TestContributorLandingFetchesAreExplicitlyClassifiedForSaaSPublicAuth(t *te
 		"/api/gh-user-auth/status": true,
 		"/api/themes":              true,
 	}
-	privatePrefixes := []string{"/api/config/governor", "/api/contributors/"}
+	privatePrefixes := []string{"/api/config/governor", "/api/contributors/", "/api/repos/"}
 	privateExact := map[string]bool{
 		"/api/audit":        true,
 		"/api/contributors": true,
@@ -390,5 +392,40 @@ func TestSaaSAuthCheckWebhookRelayPassesToTheSpoke(t *testing.T) {
 	rec = publicPathAuthCheck(t, s, "owned-hive", "/api/webhook/linear", "")
 	if rec.Code == http.StatusOK {
 		t.Errorf("/api/webhook/linear anonymous: status = 200, want gated")
+	}
+}
+
+// A public-path auth-check for a hive whose dashboard token the hub cannot
+// resolve still identifies the signed-in caller, but sends NO proxy proof —
+// and a strict spoke strips identity without proof, so on /auth/return the
+// visitor loops instead of landing on their tab. The gated path warns about
+// exactly this once per hive (logSpokeProxyAuthUnresolved); the public path
+// must warn too, or the operator sees no signal at all. The hive ID here is
+// deliberately absent from the registry so spokeProxyAuthToken resolves to ""
+// without touching a cluster.
+func TestSaaSAuthCheckPublicPathUnresolvedProofTokenWarns(t *testing.T) {
+	cleanup := helperSetupTempDirs(t)
+	defer cleanup()
+	s := newHandlerHub()
+	var buf bytes.Buffer
+	s.logger = slog.New(slog.NewTextHandler(&buf, nil))
+	if err := saveSaaSUser(&SaaSUser{GitHubUsername: "proof-warner", Hives: map[string]string{}}); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := publicPathAuthCheck(t, s, "auth-return-unresolved-hive", "/auth/return?to=%2Fcontribute%2Fprofile", "proof-warner")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (a public path never refuses)", rec.Code)
+	}
+	if got := rec.Header().Get("X-Hive-User"); got != "proof-warner" {
+		t.Fatalf("X-Hive-User = %q, want proof-warner", got)
+	}
+	if got := rec.Header().Get(proxyAuthHeader); got != "" {
+		t.Fatalf("%s = %q, want unset — the fixture hive has no resolvable token", proxyAuthHeader, got)
+	}
+	logged := buf.String()
+	if !strings.Contains(logged, "auth-return-unresolved-hive") || !strings.Contains(logged, "could not resolve") {
+		t.Fatalf("unresolved-token warning must name the hive and the cause; logs:\n%s", logged)
 	}
 }

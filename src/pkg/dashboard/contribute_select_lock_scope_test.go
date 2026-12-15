@@ -308,6 +308,68 @@ func TestHandleReady_SendFailureRollsBackClaim(t *testing.T) {
 	}
 }
 
+// TestHandleReady_TaskUnavailableSendFailureLogLevel is the no-work sibling
+// of TestHandleReady_SendFailureRollsBackClaim (#23916): an empty queue makes
+// selection answer task_unavailable, and when the socket is already closing
+// (heartbeat sent the Close frame while selection ran) that send fails with
+// websocket.ErrCloseSent. Like the task_assign path (#16496) that is expected
+// teardown, not a hub defect: at Warn a flapping relay's repeated ready
+// answers tripped unclassified_error_repeated fleet-wide (30 in 10m). Any
+// other write failure must keep Warn visibility.
+func TestHandleReady_TaskUnavailableSendFailureLogLevel(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		closeSent bool
+		level     string
+	}{
+		{name: "close frame already sent", closeSent: true, level: "INFO"},
+		{name: "other write failure", level: "WARN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub, s := covK2Hub(t)
+			var logs lockedBuffer
+			hub.logger = slog.New(slog.NewTextHandler(&logs, nil))
+			s.statusMu.Lock()
+			s.status = &StatusPayload{}
+			s.statusMu.Unlock()
+
+			server, client := wsPipe(t)
+			t.Cleanup(func() { server.Close() })
+			conn := lockScopeConn(hub, "erin", "c-erin")
+			conn.ws = server
+			if tc.closeSent {
+				if err := server.WriteControl(websocket.CloseMessage,
+					websocket.FormatCloseMessage(websocket.CloseNormalClosure, "closing"),
+					time.Now().Add(time.Second)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				client.Close()
+				server.Close()
+			}
+
+			sess := &wsSession{h: hub, conn: server, contributor: conn}
+			if stop := sess.handleReady(WSMessage{Type: "ready", Seq: 1}); !stop {
+				t.Fatalf("a failed task_unavailable send must stop the session")
+			}
+
+			var failureLine string
+			for _, line := range strings.Split(logs.String(), "\n") {
+				if strings.Contains(line, "failed to send task_unavailable") {
+					failureLine = line
+					break
+				}
+			}
+			if !strings.Contains(failureLine, "level="+tc.level) || !strings.Contains(failureLine, "error=") {
+				t.Fatalf("want %s task_unavailable failure with error details, got: %s", tc.level, logs.String())
+			}
+			if tc.closeSent && !strings.Contains(failureLine, websocket.ErrCloseSent.Error()) {
+				t.Fatalf("expected ErrCloseSent, got: %s", failureLine)
+			}
+		})
+	}
+}
+
 // TestSelectTask_ClaimReleasedDuringMintSendsNothing: if the socket drops while
 // its selection is inside the GitHub round-trips, releaseOnDisconnect clears the
 // claim under the connection lock. selectTask must notice on return and send

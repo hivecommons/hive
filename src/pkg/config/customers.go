@@ -220,9 +220,9 @@ const EnvCustomersAvatarsEnabled = "HIVE_CUSTOMERS_AVATARS_ENABLED"
 
 // CustomersAvatarsConfig (`customers.avatars:`) turns GitHub profile pictures
 // on the Customers list on or off. On, the viewer's browser requests
-// https://github.com/<login>.png for each customer or suggestion whose
-// identity is a GitHub login, with no referrer. Off, the list shows initials
-// and makes no such request.
+// https://avatars.githubusercontent.com/<login> for each customer or
+// suggestion whose identity is a GitHub login, with no referrer. Off, the
+// list shows initials and makes no such request.
 type CustomersAvatarsConfig struct {
 	// Enabled turns avatars on. nil = true.
 	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`

@@ -46,6 +46,13 @@ const (
 	// location. This is stronger than title/file similarity and remains purely
 	// offline.
 	ConfidenceFindingIdentity Confidence = "finding-identity"
+	// ConfidenceSharedUpstreamRef means every PR in the cluster cites the same
+	// upstream commit SHA, upstream PR, or GHSA advisory in its body. Unlike a
+	// changed-file match this is an explicit, author-supplied claim about what
+	// the PR ports, so it survives even when the two diffs touch different
+	// files. It is still only a candidate: two PRs can cite the same advisory
+	// and fix different parts of it, so the rendered output is a suggestion.
+	ConfidenceSharedUpstreamRef Confidence = "shared-upstream-ref"
 	// ConfidenceIdenticalDiff means every PR in the cluster touches the same
 	// files AND produces a byte-identical patch. This is the strongest signal
 	// available without reading intent, and it is the one that separates a
@@ -83,6 +90,10 @@ type PR struct {
 	// associated with the PR. It is populated by callers that can extract the
 	// subject/predicate/location record without reading prose semantically.
 	FindingKey string
+	// UpstreamRefs are the canonical upstream references the PR body cites:
+	// full commit SHAs, owner/repo#N upstream PRs, and GHSA advisory ids.
+	// Callers extract these mechanically; Find clusters PRs sharing one.
+	UpstreamRefs []string
 }
 
 // Cluster is one group of PRs that change the same files, with the survivor
@@ -94,7 +105,12 @@ type Cluster struct {
 	// FindingKey is set when this cluster was formed by the finding identity
 	// pass instead of by exact file-set identity.
 	FindingKey string
-	Confidence Confidence
+	// UpstreamRef is set when this cluster was formed by the shared upstream
+	// reference pass. It is the canonical form of the reference both PRs cite
+	// (a full SHA, an owner/repo#N PR, or a GHSA id) and is shown in the
+	// rendered suggestion so a maintainer can verify the claim.
+	UpstreamRef string
+	Confidence  Confidence
 	// BotSeries marks a cluster whose members are all the same bot account
 	// running the same job again: the same title once versions, dates and
 	// hashes are set aside, or a byte-identical patch (see sameJob). Sharing
@@ -117,6 +133,9 @@ type Cluster struct {
 // new one, and so a cluster whose membership changes still updates rather
 // than duplicates.
 func (c Cluster) Key() string {
+	if c.UpstreamRef != "" {
+		return c.Repo + "@upstream:" + fingerprint([]string{normalizeUpstreamRef(c.UpstreamRef)})
+	}
 	if c.FindingKey != "" {
 		return c.Repo + "@finding:" + fingerprint([]string{c.FindingKey})
 	}
@@ -137,7 +156,15 @@ func (c Cluster) Members() []PR {
 // nothing wrong and does not need a notification, while the author of a
 // duplicate does. For a bot series it is the survivor alone — one summary for
 // the whole series, per #7469.
+//
+// A shared-upstream-ref cluster posts on EVERY member. Both authors believed
+// they were porting the same fix and neither can see the other from their own
+// PR, so both need the link in order to pick one; and deciding which of them
+// is the survivor is deliberately left to a maintainer (#23767).
 func (c Cluster) Targets() []PR {
+	if c.UpstreamRef != "" {
+		return append([]PR(nil), c.Members()...)
+	}
 	if c.BotSeries {
 		return []PR{c.Survivor}
 	}
@@ -184,10 +211,11 @@ const (
 )
 
 type clusterBucket struct {
-	repo       string
-	files      []string
-	findingKey string
-	members    []PR
+	repo        string
+	files       []string
+	findingKey  string
+	upstreamRef string
+	members     []PR
 }
 
 // Find groups PRs whose normalized changed-file sets are identical, within a
@@ -217,6 +245,8 @@ func Find(prs []PR, opts Options) []Cluster {
 	buckets := make(map[string]*clusterBucket, len(prs))
 	identityOrder := make([]string, 0, len(prs))
 	identityBuckets := make(map[string]*clusterBucket, len(prs))
+	upstreamOrder := make([]string, 0, len(prs))
+	upstreamBuckets := make(map[string]*clusterBucket, len(prs))
 
 	for _, pr := range prs {
 		if pr.Draft || pr.Repo == "" || pr.Number <= 0 {
@@ -251,9 +281,20 @@ func Find(prs []PR, opts Options) []Cluster {
 				ib.members = append(ib.members, copyPR)
 			}
 		}
+		for _, ref := range normalizeUpstreamRefs(pr.UpstreamRefs) {
+			upKey := pr.Repo + "@upstream:" + normalizeUpstreamRef(ref)
+			ub, ok := upstreamBuckets[upKey]
+			if !ok {
+				ub = &clusterBucket{repo: pr.Repo, upstreamRef: ref}
+				upstreamBuckets[upKey] = ub
+				upstreamOrder = append(upstreamOrder, upKey)
+			}
+			ub.files = normalizeFiles(append(ub.files, files...))
+			ub.members = append(ub.members, copyPR)
+		}
 	}
 
-	clusters := make([]Cluster, 0, len(order)+len(identityOrder))
+	clusters := make([]Cluster, 0, len(order)+len(identityOrder)+len(upstreamOrder))
 	clusterByMembers := map[string]int{}
 	for _, key := range order {
 		b := buckets[key]
@@ -284,6 +325,27 @@ func Find(prs []PR, opts Options) []Cluster {
 		clusterByMembers[mkey] = len(clusters)
 		clusters = append(clusters, c)
 	}
+	// The shared-upstream-ref pass runs last and replaces a same-member
+	// cluster from the weaker passes: an explicit "I port this commit/advisory"
+	// is a stronger claim than a file-set coincidence, and its marker key is
+	// what makes the comment a durable link between the two PRs (#23767).
+	for _, key := range upstreamOrder {
+		b := upstreamBuckets[key]
+		if len(b.members) < 2 {
+			continue
+		}
+		c, ok := buildCluster(b, opts.BotAuthors, false)
+		if !ok {
+			continue
+		}
+		mkey := memberKey(c.Members())
+		if i, ok := clusterByMembers[mkey]; ok {
+			clusters[i] = c
+			continue
+		}
+		clusterByMembers[mkey] = len(clusters)
+		clusters = append(clusters, c)
+	}
 
 	sort.SliceStable(clusters, func(i, j int) bool {
 		if clusters[i].Repo != clusters[j].Repo {
@@ -298,18 +360,27 @@ func Find(prs []PR, opts Options) []Cluster {
 }
 
 // buildCluster turns a bucket into a cluster. ok is false when the bucket is
-// one bot's independent jobs that merely share a file — renovate bumping
-// different dependencies in one package.json, the false positive #7469 names
-// — which are not duplicates of each other at all. A finding identity or a
+// one bot's independent jobs that merely share a file: renovate bumping
+// different dependencies in one package.json, the false positive #7469 names.
+// Those are not duplicates of each other at all. A finding identity or a
 // byte-identical patch is evidence beyond the shared file, so those still
-// cluster.
+// cluster. A shared upstream reference is deliberately NOT such an exemption
+// for a single bot: dependabot/renovate bodies routinely quote upstream
+// owner/repo#N changelog PRs and advisory ids, so two bumps for different
+// dependencies can cite the same ref without being the same job. The same-bot
+// guard therefore applies to the upstream-ref pass too; only a same-job
+// series (or a byte-identical patch) still clusters there.
 func buildCluster(b *clusterBucket, botAuthors []string, identity bool) (Cluster, bool) {
 	members := append([]PR(nil), b.members...)
 	sort.Slice(members, func(i, j int) bool { return members[i].Number < members[j].Number })
 
-	confidence := gradeConfidence(members, identity)
+	baseConfidence := gradeConfidence(members, identity)
+	confidence := baseConfidence
+	if b.upstreamRef != "" {
+		confidence = ConfidenceSharedUpstreamRef
+	}
 	sameBot := sameBotAuthor(members, botAuthors)
-	botSeries := sameBot && (confidence == ConfidenceIdenticalDiff || sameJob(members))
+	botSeries := sameBot && (baseConfidence == ConfidenceIdenticalDiff || sameJob(members))
 	if sameBot && !botSeries && confidence != ConfidenceFindingIdentity {
 		return Cluster{}, false
 	}
@@ -321,13 +392,14 @@ func buildCluster(b *clusterBucket, botAuthors []string, identity bool) (Cluster
 		}
 	}
 	return Cluster{
-		Repo:       b.repo,
-		Files:      b.files,
-		FindingKey: b.findingKey,
-		Confidence: confidence,
-		BotSeries:  botSeries,
-		Survivor:   survivor,
-		Superseded: superseded,
+		Repo:        b.repo,
+		Files:       b.files,
+		FindingKey:  b.findingKey,
+		UpstreamRef: b.upstreamRef,
+		Confidence:  confidence,
+		BotSeries:   botSeries,
+		Survivor:    survivor,
+		Superseded:  superseded,
 	}, true
 }
 
@@ -516,6 +588,36 @@ func normalizeFiles(files []string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// normalizeUpstreamRefs de-duplicates the refs a PR carries case-insensitively
+// while keeping the first-seen spelling for display. Ordering is by the folded
+// key, so the order a body happens to list refs in cannot change the buckets a
+// PR joins or the rendered evidence.
+func normalizeUpstreamRefs(refs []string) []string {
+	seen := make(map[string]struct{}, len(refs))
+	out := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		key := normalizeUpstreamRef(ref)
+		if key == "" {
+			continue
+		}
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, strings.TrimSpace(ref))
+	}
+	sort.Slice(out, func(i, j int) bool { return normalizeUpstreamRef(out[i]) < normalizeUpstreamRef(out[j]) })
+	return out
+}
+
+// normalizeUpstreamRef folds case and surrounding whitespace into the bucket
+// key. GitHub repo names, SHAs and GHSA ids are all case-insensitive as
+// identities, so the same advisory written with different casing must light up
+// one bucket; the original spelling is kept separately for the rendered text.
+func normalizeUpstreamRef(ref string) string {
+	return strings.ToLower(strings.TrimSpace(ref))
 }
 
 // fingerprint hashes a normalized path list. The separator is "\n", a byte no

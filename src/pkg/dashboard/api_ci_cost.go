@@ -53,6 +53,10 @@ import (
 // listing: closed PRs by last update, newest first, at most ciCostPRMaxPages
 // pages of ciCostPRPerPage, stopping at the first PR last updated before the
 // window. Last green comes from the cached runs listing (no extra reads).
+// The latency report also splits open→merge percentiles and CI runs per
+// merged PR by stacked cohort (#22849), from the same two listings: cohort
+// from each merged PR's body marker, runs joined by their associated PR
+// numbers.
 // Main health (the share of the window the default branch is red, and PR
 // runs started while it was) also comes from the runs listing alone. One
 // cache fill therefore costs at most ciCostMaxPages + ciCostPRMaxPages +
@@ -101,6 +105,11 @@ const (
 	ciOriginPerson  = "person"
 	ciOriginBot     = "bot"
 	ciOriginUnknown = "unknown"
+
+	// Stacked cohorts of a merged PR, by the stacked-layer marker its
+	// body carries (see buildCICostLatency).
+	ciCohortStacked = "stacked"
+	ciCohortOther   = "other"
 )
 
 // CICost is the GET /api/ci-cost response.
@@ -200,8 +209,26 @@ type CICostLatency struct {
 	LastGreenPRs               int      `json:"last_green_prs"`
 	LastGreenToMergeP50Minutes *float64 `json:"last_green_to_merge_p50_minutes,omitempty"`
 	LastGreenToMergeP90Minutes *float64 `json:"last_green_to_merge_p90_minutes,omitempty"`
+	// ByStackedCohort splits open-to-merge percentiles and CI runs per
+	// merged PR between PRs whose body carries the stacked-layer marker
+	// ("stacked") and the rest ("other"), the comparison #22849 asks
+	// for. Absent when no PR merged in the window.
+	ByStackedCohort map[string]CICostLatencyCohort `json:"by_stacked_cohort,omitempty"`
 	// Truncated is true when the PR listing hit its page cap.
 	Truncated bool `json:"truncated,omitempty"`
+}
+
+// CICostLatencyCohort is one stacked cohort's share of the latency
+// report: PRs merged in the window whose bodies do (or do not) carry
+// the stacked-layer marker. Runs counts workflow runs in the window
+// that GitHub associates with one of the cohort's PRs; a run naming
+// PRs in both cohorts counts in each.
+type CICostLatencyCohort struct {
+	MergedPRs           int      `json:"merged_prs"`
+	OpenToMergeP50Hours *float64 `json:"open_to_merge_p50_hours,omitempty"`
+	OpenToMergeP90Hours *float64 `json:"open_to_merge_p90_hours,omitempty"`
+	Runs                int      `json:"runs"`
+	RunsPerMergedPR     *float64 `json:"runs_per_merged_pr,omitempty"`
 }
 
 // CICostMainHealth is the default branch's red time in the window.
@@ -224,6 +251,9 @@ type ciCostPR struct {
 	HeadSHA   string
 	CreatedAt time.Time
 	MergedAt  time.Time
+	// Body is the PR description; the stacked cohort is read from its
+	// stacked-layer marker.
+	Body string
 }
 
 // ciCostJob is the part of a workflow job the cost report reads.
@@ -281,6 +311,9 @@ type ciCostRun struct {
 
 	// WorkflowName is the run's workflow name (merge-queue ejections).
 	WorkflowName string
+	// PullRequestNumbers are the PRs GitHub associates with this run.
+	// Runs with none (merge groups, pushes) attribute to no PR.
+	PullRequestNumbers []int
 }
 
 func ciCostRunFromGitHub(r *gh.WorkflowRun) ciCostRun {
@@ -308,9 +341,11 @@ func ciCostRunFromGitHub(r *gh.WorkflowRun) ciCostRun {
 		out.TreeID = hc.GetTreeID()
 	}
 	for _, pr := range r.PullRequests {
-		if ref := pr.GetBase().GetRef(); ref != "" {
-			out.Base = ref
-			break
+		if out.Base == "" {
+			out.Base = pr.GetBase().GetRef()
+		}
+		if n := pr.GetNumber(); n > 0 {
+			out.PullRequestNumbers = append(out.PullRequestNumbers, n)
 		}
 	}
 	out.DefaultBranch = r.GetRepository().GetDefaultBranch()
@@ -574,10 +609,41 @@ func ciCostLastGreen(byHead map[string][]ciCostRun, head string, mergedAt time.T
 	return green, true
 }
 
+// ciCostCohortOf names a merged PR's stacked cohort: "stacked" when its
+// body carries the stacked-layer marker the kick writes ("Stacked on
+// #N", read with the same parser the stacked-PR veto uses), else
+// "other". The marker is the only cohort signal a merged PR still
+// carries; work that was held and later merged unstacked reads as
+// "other", which is the comparison #22849 asks the report to make
+// possible without a separate record of the hold.
+func ciCostCohortOf(pr ciCostPR) string {
+	if len(github.ParseStackedOn(pr.Body)) > 0 {
+		return ciCohortStacked
+	}
+	return ciCohortOther
+}
+
+func ciCostLatencyCohort(merged int, openHours []float64, runs int) CICostLatencyCohort {
+	out := CICostLatencyCohort{
+		MergedPRs:           merged,
+		OpenToMergeP50Hours: percentileHours(openHours, 0.50),
+		OpenToMergeP90Hours: percentileHours(openHours, 0.90),
+		Runs:                runs,
+	}
+	if merged > 0 {
+		per := float64(runs) / float64(merged)
+		out.RunsPerMergedPR = &per
+	}
+	return out
+}
+
 // buildCICostLatency reports open→merge and last-green→merge percentiles for
 // the PRs merged in [since, end). Last green is read from runs, so a PR
 // whose final head's runs predate the runs listing is left out of the
-// last-green percentiles (LastGreenPRs says how many are in).
+// last-green percentiles (LastGreenPRs says how many are in). The
+// stacked-cohort split reuses the same two listings: cohort from each
+// PR's body marker, CI runs joined to PRs by the run's associated PR
+// numbers. No extra GitHub reads.
 func buildCICostLatency(prs []ciCostPR, runs []ciCostRun, since, end time.Time) *CICostLatency {
 	byHead := map[string][]ciCostRun{}
 	for _, r := range runs {
@@ -587,13 +653,21 @@ func buildCICostLatency(prs []ciCostPR, runs []ciCostRun, since, end time.Time) 
 	}
 	out := &CICostLatency{}
 	var openHours, greenMinutes []float64
+	cohortMerged := map[string]int{}
+	cohortOpen := map[string][]float64{}
+	prCohort := map[int]string{}
 	for _, pr := range prs {
 		if pr.MergedAt.Before(since) || !pr.MergedAt.Before(end) {
 			continue
 		}
 		out.MergedPRs++
+		cohort := ciCostCohortOf(pr)
+		cohortMerged[cohort]++
+		prCohort[pr.Number] = cohort
 		if !pr.CreatedAt.IsZero() && !pr.MergedAt.Before(pr.CreatedAt) {
-			openHours = append(openHours, pr.MergedAt.Sub(pr.CreatedAt).Hours())
+			hours := pr.MergedAt.Sub(pr.CreatedAt).Hours()
+			openHours = append(openHours, hours)
+			cohortOpen[cohort] = append(cohortOpen[cohort], hours)
 		}
 		if green, ok := ciCostLastGreen(byHead, pr.HeadSHA, pr.MergedAt); ok {
 			out.LastGreenPRs++
@@ -604,6 +678,24 @@ func buildCICostLatency(prs []ciCostPR, runs []ciCostRun, since, end time.Time) 
 	out.OpenToMergeP90Hours = percentileHours(openHours, 0.90)
 	out.LastGreenToMergeP50Minutes = percentileHours(greenMinutes, 0.50)
 	out.LastGreenToMergeP90Minutes = percentileHours(greenMinutes, 0.90)
+	if out.MergedPRs > 0 {
+		cohortRuns := map[string]int{}
+		for _, r := range runs {
+			touched := map[string]bool{}
+			for _, n := range r.PullRequestNumbers {
+				if cohort, ok := prCohort[n]; ok {
+					touched[cohort] = true
+				}
+			}
+			for cohort := range touched {
+				cohortRuns[cohort]++
+			}
+		}
+		out.ByStackedCohort = map[string]CICostLatencyCohort{
+			ciCohortStacked: ciCostLatencyCohort(cohortMerged[ciCohortStacked], cohortOpen[ciCohortStacked], cohortRuns[ciCohortStacked]),
+			ciCohortOther:   ciCostLatencyCohort(cohortMerged[ciCohortOther], cohortOpen[ciCohortOther], cohortRuns[ciCohortOther]),
+		}
+	}
 	return out
 }
 
@@ -960,6 +1052,7 @@ var ciCostListMergedPRs = func(ctx context.Context, s *Server, owner, repo strin
 					HeadSHA:   p.GetHead().GetSHA(),
 					CreatedAt: p.GetCreatedAt().Time,
 					MergedAt:  merged,
+					Body:      p.GetBody(),
 				})
 			}
 		}

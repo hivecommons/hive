@@ -87,6 +87,13 @@ type SelfServiceHive struct {
 	// Repos the owner proved admin permission on at OwnershipCheckedAt.
 	Repos        []string `json:"repos,omitempty"`
 	DashboardURL string   `json:"dashboard_url,omitempty"`
+	// IsPublic is the owner's public-directory choice (#23411). Nil on
+	// records written before the field existed: no hub-side choice yet, so
+	// the spoke's self-report stands at ingest. Registrations always store
+	// a resolved value (public unless the owner registers private), and
+	// the visibility toggle updates it; when set, it is authoritative over
+	// the spoke's report, mirroring the SaaS store overlay.
+	IsPublic *bool `json:"is_public,omitempty"`
 	// KeyHash is the SHA-256 (hex) of the current heartbeat key.
 	KeyHash string `json:"key_hash"`
 	// PrevKeyHash is the hash of the key before the last rotation; it keeps

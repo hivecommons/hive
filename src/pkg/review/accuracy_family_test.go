@@ -86,3 +86,28 @@ func TestAuthorFamilyBucket(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthorFamilyBucketForRunOrchestrator(t *testing.T) {
+	const orch = "gemini-pro-orchestrator-neon"
+	cases := []struct {
+		planner, executor string
+		want              string
+	}{
+		{"gemini-4-neon", "gemini-4-hydrogen", "gemini"},
+		{"claude-opus-5-5", "claude-sonnet-5-5", "claude"},
+		{"claude-opus-5-5", "gemini-4-hydrogen", "unknown"},
+		{"unknown", "unknown", "unknown"},
+		{"", "", "unknown"},
+	}
+	for _, c := range cases {
+		if got := AuthorFamilyBucketForRun(orch, c.planner, c.executor, true, true); got != c.want {
+			t.Errorf("AuthorFamilyBucketForRun(orchestrator,%q,%q)=%q want %q", c.planner, c.executor, got, c.want)
+		}
+	}
+	if got := FamilyMatchBucketForRun("claude-sonnet-5-5", orch, "claude-opus-5-5", "gemini-4-hydrogen"); got != FamilyMatchSame {
+		t.Errorf("FamilyMatchBucketForRun(claude vs Claude-planner pair)=%q want same", got)
+	}
+	if got := FamilyMatchBucketForRun("gemini-4-neon", orch, "unknown", "unknown"); got != FamilyMatchUnknown {
+		t.Errorf("FamilyMatchBucketForRun(unknown pair)=%q want unknown", got)
+	}
+}

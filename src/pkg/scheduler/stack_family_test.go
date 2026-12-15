@@ -48,8 +48,20 @@ func assertKick(t *testing.T, out string, want []string, notWant []string) {
 	}
 }
 
+// stackDispatchCount reads the process-wide stacked-dispatch counter for
+// repo (#22849: family/red-main promotions are counted, not only dependent).
+func stackDispatchCount(repo string) int {
+	for _, sample := range github.DefaultStackCounters().Snapshot() {
+		if sample.Repo == repo {
+			return sample.Dispatches
+		}
+	}
+	return 0
+}
+
 func TestStackFamily_ThreeSiblingsBecomeOneStackInOrder(t *testing.T) {
 	s := newStackingScheduler(config.StackModeFamily, 0, true)
+	dispatchesBefore := stackDispatchCount("test-org/console")
 
 	// Kick 1: no layer yet. The first sibling opens the bottom; the others
 	// wait instead of racing it on the default branch.
@@ -67,6 +79,10 @@ func TestStackFamily_ThreeSiblingsBecomeOneStackInOrder(t *testing.T) {
 		[]string{"top open layer is PR #500", "base `hive/fix-101`", "layer 2 of #500", "Stacked on #500",
 			"test-org/console#103 waits for the PR of test-org/console#102"},
 		[]string{"bottom layer"})
+
+	if after := stackDispatchCount("test-org/console"); after <= dispatchesBefore {
+		t.Errorf("family promotions not counted: dispatches %d -> %d", dispatchesBefore, after)
+	}
 
 	// Kick 3: #102's PR #501 is open on #500's head. #103 is layer 3 on
 	// #501, found by the base chain without GitHub's stack entry.
@@ -188,15 +204,15 @@ func TestFamilyLayerPRs_Guards(t *testing.T) {
 		"fork": fork, "person's PR": person, "closed": closed, "other repo": otherRepo,
 		"does not name the root": noRoot, "closes only the root": rootOnly,
 	} {
-		if got := familyLayerPRs([]github.PullRequest{pr}, "test-org/console", 100, nil); len(got) != 0 {
+		if got := familyLayerPRs([]github.PullRequest{pr}, "test-org/console", 100, nil, nil); len(got) != 0 {
 			t.Errorf("%s: counted as a family layer: %+v", name, got)
 		}
 	}
-	if got := familyLayerPRs([]github.PullRequest{good, good}, "test-org/console", 100, nil); len(got) != 1 {
+	if got := familyLayerPRs([]github.PullRequest{good, good}, "test-org/console", 100, nil, nil); len(got) != 1 {
 		t.Fatalf("the hive's own PR naming the root is one layer, got %+v", got)
 	}
 	// The sibling the ledger waits on counts even without `Part of #root`.
-	if got := familyLayerPRs([]github.PullRequest{noRoot}, "test-org/console", 100, map[int]bool{101: true}); len(got) != 1 {
+	if got := familyLayerPRs([]github.PullRequest{noRoot}, "test-org/console", 100, map[int]bool{101: true}, nil); len(got) != 1 {
 		t.Fatalf("the pending sibling's PR is a layer, got %+v", got)
 	}
 }

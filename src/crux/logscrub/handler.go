@@ -48,6 +48,7 @@ type secretPattern struct {
 var secretPatterns = []secretPattern{
 	{category: "hive-canary", regexp: regexp.MustCompile(`HIVE-CANARY-[A-Fa-f0-9]{48}`)},
 	{category: "github-token", regexp: regexp.MustCompile(githubTokenPattern)},
+	{category: "hive-mcp-lease", regexp: leaseTokenRedactor},
 	{category: "jwt", regexp: regexp.MustCompile(jwtPattern)},
 	{category: "api-key", regexp: regexp.MustCompile(apiKeyPattern), heuristic: true},
 	{category: "slack-webhook-url", regexp: regexp.MustCompile(slackWebhookURLPattern)},

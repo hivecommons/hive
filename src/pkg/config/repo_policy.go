@@ -106,6 +106,25 @@ type RepoPolicy struct {
 	// (hivecommons/hive#22937). Nil inherits the hive-wide value. Read it
 	// through Config.RepoDraftFirst.
 	DraftFirst *bool `yaml:"draft_first,omitempty" json:"draft_first,omitempty"`
+	// ClankerRequestedAction overrides the clanker-requested policy's action
+	// for this repo (hivecommons/hive#23935): "off", "park", "close" or
+	// "report". Omitted inherits the hive-wide action while the hive-wide
+	// switch is on, so a single repository can opt in alone. Read it through
+	// Config.ClankerRequestedPolicyForRepo.
+	ClankerRequestedAction *string `yaml:"clanker_requested_action,omitempty" json:"clanker_requested_action,omitempty"`
+	// ClankerRequestedApprovedTiers replaces the hive-wide approved tier set
+	// for this repo. nil inherits; an explicitly empty set approves no tier
+	// here, which differs from inheriting.
+	ClankerRequestedApprovedTiers *[]string `yaml:"clanker_requested_approved_tiers,omitempty" json:"clanker_requested_approved_tiers,omitempty"`
+	// ClankerRequestedApprovedUsers adds GitHub accounts approved in this
+	// repo on top of the hive-wide list. Matched on ID; Login is display
+	// only.
+	ClankerRequestedApprovedUsers []ClankerApprovedUser `yaml:"clanker_requested_approved_users,omitempty" json:"clanker_requested_approved_users,omitempty"`
+	// ClankerRequestedCloseMessage overrides the close notice for this repo.
+	// nil inherits the hive-wide text (empty meaning the built-in wording).
+	ClankerRequestedCloseMessage *string `yaml:"clanker_requested_close_message,omitempty" json:"clanker_requested_close_message,omitempty"`
+	// ClankerRequestedParkMessage overrides the park notice the same way.
+	ClankerRequestedParkMessage *string `yaml:"clanker_requested_park_message,omitempty" json:"clanker_requested_park_message,omitempty"`
 }
 
 // Per-repo merge strategies (hivecommons/hive#10886). The strategy decides how
@@ -460,7 +479,7 @@ func (c *Config) SetSelfAuthorizationHoldForRepoAndSave(repo string, enabled *bo
 
 func repoPolicyHasNoOverrides(rp RepoPolicy) bool {
 	return rp.SelfAuthorizationHold == nil && rp.ReporterTrustHold == nil && rp.AutoMerge == nil && strings.TrimSpace(rp.OpenPRs) == "" && rp.ACMMLevel == nil && !rp.ACMMPinned && rp.ACMMLastAutomatic == nil && !rp.LabelDriven && !rp.ReleaseOnApprove && rp.ReleaseVersionSource == "" && rp.MergeStrategy == "" && rp.MergeFrontTimeout == "" && rp.RedMainThreshold == "" && rp.RedMainCancelledIsRed == nil && rp.RedMainSettledLookback == nil && rp.MaxOpenHeldPRs == nil && len(rp.LabelDrivenApprovalLabels) == 0 && len(rp.LabelDrivenSupersedeParkActors) == 0 && len(rp.CompanionRepos) == 0 && rp.SentinelSensitivePaths == nil && len(rp.IgnorePaths) == 0 && rp.SparseCheckoutIgnorePaths == nil && strings.TrimSpace(rp.WorkflowFenceScope) == "" &&
-		strings.TrimSpace(rp.Forge) == "" && strings.TrimSpace(rp.ForgeURL) == "" && strings.TrimSpace(rp.ReviewEvent) == "" && rp.DraftFirst == nil
+		strings.TrimSpace(rp.Forge) == "" && strings.TrimSpace(rp.ForgeURL) == "" && strings.TrimSpace(rp.ReviewEvent) == "" && rp.DraftFirst == nil && rp.ClankerRequestedAction == nil && rp.ClankerRequestedApprovedTiers == nil && len(rp.ClankerRequestedApprovedUsers) == 0 && rp.ClankerRequestedCloseMessage == nil && rp.ClankerRequestedParkMessage == nil
 }
 
 // ValidateRepoMergeStrategy accepts "" (unset, meaning direct), "direct" and
@@ -784,6 +803,96 @@ func (c *Config) SetReporterTrustHoldForRepos(values map[string]*bool) {
 			c.Project.RepoPolicies = append(c.Project.RepoPolicies, RepoPolicy{Repo: name, ReporterTrustHold: &v})
 		}
 	}
+}
+
+// ClankerRepoSetting is one repository's clanker-requested overrides as
+// edited from the dashboard Repos tab or the admin MCP (hivecommons/hive
+// #23935). A nil entry clears every override for the repository. Within a
+// non-nil entry, a nil pointer clears that one setting (inherit), and a
+// non-nil empty tier slice is a real value: no tier approves in this
+// repository, which differs from inheriting.
+type ClankerRepoSetting struct {
+	Action        *string
+	ApprovedTiers *[]string
+	// ApprovedUsers replaces this repository's additive account list.
+	ApprovedUsers []ClankerApprovedUser
+	CloseMessage  *string
+	ParkMessage   *string
+}
+
+// SetClankerRequestedForRepos records or clears per-repository
+// clanker-requested overrides in memory. Persistence is the caller's job (the
+// dashboard handler saves once for the whole request), and the caller
+// validates each entry first.
+func (c *Config) SetClankerRequestedForRepos(values map[string]*ClankerRepoSetting) {
+	if c == nil || len(values) == 0 {
+		return
+	}
+	repoPauseMu.Lock()
+	defer repoPauseMu.Unlock()
+	for repo, setting := range values {
+		name := strings.TrimSpace(repo)
+		if name == "" {
+			continue
+		}
+		name, _ = NormalizeRepoForOrg(c.Project.Org, name)
+		key := repoPauseKey(c.Project.Org, name)
+		idx := -1
+		for i, rp := range c.Project.RepoPolicies {
+			if repoPauseKey(c.Project.Org, rp.Repo) == key {
+				idx = i
+				break
+			}
+		}
+		if setting == nil {
+			if idx >= 0 {
+				clearClankerRepoPolicy(&c.Project.RepoPolicies[idx])
+				if repoPolicyHasNoOverrides(c.Project.RepoPolicies[idx]) {
+					c.Project.RepoPolicies = append(c.Project.RepoPolicies[:idx:idx], c.Project.RepoPolicies[idx+1:]...)
+				}
+			}
+			continue
+		}
+		if idx < 0 {
+			c.Project.RepoPolicies = append(c.Project.RepoPolicies, RepoPolicy{Repo: name})
+			idx = len(c.Project.RepoPolicies) - 1
+		}
+		rp := &c.Project.RepoPolicies[idx]
+		rp.ClankerRequestedAction = copyStringPtr(setting.Action)
+		rp.ClankerRequestedApprovedTiers = copyStringSlicePtr(setting.ApprovedTiers)
+		rp.ClankerRequestedApprovedUsers = append([]ClankerApprovedUser(nil), setting.ApprovedUsers...)
+		rp.ClankerRequestedCloseMessage = copyStringPtr(setting.CloseMessage)
+		rp.ClankerRequestedParkMessage = copyStringPtr(setting.ParkMessage)
+		if repoPolicyHasNoOverrides(*rp) {
+			c.Project.RepoPolicies = append(c.Project.RepoPolicies[:idx:idx], c.Project.RepoPolicies[idx+1:]...)
+		}
+	}
+}
+
+// clearClankerRepoPolicy removes every clanker-requested override from one
+// repo policy, leaving its other settings untouched.
+func clearClankerRepoPolicy(rp *RepoPolicy) {
+	rp.ClankerRequestedAction = nil
+	rp.ClankerRequestedApprovedTiers = nil
+	rp.ClankerRequestedApprovedUsers = nil
+	rp.ClankerRequestedCloseMessage = nil
+	rp.ClankerRequestedParkMessage = nil
+}
+
+func copyStringPtr(in *string) *string {
+	if in == nil {
+		return nil
+	}
+	v := *in
+	return &v
+}
+
+func copyStringSlicePtr(in *[]string) *[]string {
+	if in == nil {
+		return nil
+	}
+	v := append([]string{}, *in...)
+	return &v
 }
 
 // LabelDrivenRepoSetting is one repo's label-driven policy as edited from the

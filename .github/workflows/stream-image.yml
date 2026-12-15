@@ -24,7 +24,7 @@
 # workflow_dispatch  builds AND pushes from whatever ref it is run on; the
 #                    moving tag is `<ref>-latest`.
 #
-# `branches: [v5]` only: the dashboard's `?kiosk=1` mode the streamer depends
+# `branches: [v5, v7]` only: the dashboard's `?kiosk=1` mode the streamer depends
 # on lives on v5 and v4 is feature-frozen, so it is listed as `[-v4]` under
 # `pinned` in .github/release-lines.yml.
 #
@@ -42,7 +42,7 @@ name: Stream Image
 
 on:
   push:
-    branches: [v5]
+    branches: [v5, v7]
     paths:
       - 'src/deploy/stream/**'
       - '.github/workflows/stream-image.yml'

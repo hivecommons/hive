@@ -1647,6 +1647,28 @@ func TestSentinelListingTransportDropFeedClass(t *testing.T) {
 	}
 }
 
+func TestOpenPRGuardTransportDropFeedClass(t *testing.T) {
+	const msg = "open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone"
+	for _, tc := range []struct {
+		name, reason, err, class string
+	}{
+		{"network unreachable", "open-pr-listing-failed", `Get "https://api.github.com/repos/o/r/pulls?state=open": dial tcp: read: network is unreachable`, fleetreport.ClassGitHubFetchTransient},
+		{"timeout reason", "open-pr-listing-timeout", "context deadline exceeded", fleetreport.ClassGitHubFetchTransient},
+		{"http status", "open-pr-listing-failed", "GET https://api.github.com/repos/o/r/pulls: 500 Internal Server Error []", fleetreport.ClassOpenPRGuardListingFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, seen, out := newFeed(t)
+			logger.Warn(msg, "repo", "o/r", "issue", 1, "reason", tc.reason, "error", tc.err)
+			if len(*seen) != 1 || (*seen)[0].class != tc.class {
+				t.Fatalf("observations = %+v, want class %s", *seen, tc.class)
+			}
+			if !strings.Contains(out.String(), "could not list open PRs") {
+				t.Fatalf("local log lost warning: %s", out.String())
+			}
+		})
+	}
+}
+
 func TestSentinelPacingSkipLogsWithoutFleetReport(t *testing.T) {
 	logger, seen, out := newFeed(t)
 	const detail = `website: list PRs: listing open PRs for supersession sweep in projectbluefin/website: Get "https://api.github.com/repos/projectbluefin/website/pulls?per_page=100&state=open": github pacing: slot would miss request deadline: context deadline exceeded`
@@ -1807,6 +1829,33 @@ func TestInferenceProxyUIDClaimRefusalNotReported(t *testing.T) {
 	}
 	if ev := tr.Evidence(); len(ev) != 1 || ev[0].Class != fleetreport.ClassInferenceCallerUnknown {
 		t.Fatalf("uid_not_mapped refusals = %+v", ev)
+	}
+}
+
+// hivecommons/hive#24122: a translator refusal because no UID map was loaded is
+// a deployment shape (as for the GitHub write path, #20496) and must not file a
+// gateway issue, while per-request reasons keep reporting.
+func TestInferenceNoUIDMapRefusalNotReported(t *testing.T) {
+	now := time.Date(2026, 12, 15, 15, 12, 0, 0, time.UTC)
+	tr := fleetreport.NewRuntimeTracker(func() time.Time { return now })
+	var out bytes.Buffer
+	logger := slog.New(NewWithObserver(slog.NewJSONHandler(&out, nil), tr.Observe))
+	const msg = "inference request from unidentified caller refused"
+	for i := 0; i < 10; i++ {
+		logger.Warn(msg, "remote", "127.0.0.1:53712", "method", "POST", "path", "/v1/messages", "reason", "no_uid_map", "has_api_key", true)
+		now = now.Add(time.Second)
+	}
+	if ev := tr.Evidence(); len(ev) != 0 {
+		t.Fatalf("no_uid_map refusal produced evidence: %+v", ev)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 10 {
+		t.Fatalf("wrapped handler saw %d records, want 10", n)
+	}
+	for i := 0; i < 5; i++ {
+		logger.Warn(msg, "remote", "127.0.0.1:53712", "method", "POST", "path", "/v1/messages", "reason", "socket_owner_unresolved", "error", "port not found", "has_api_key", true)
+	}
+	if ev := tr.Evidence(); len(ev) != 1 || ev[0].Class != fleetreport.ClassInferenceCallerUnknown || ev[0].Count != 5 {
+		t.Fatalf("socket_owner_unresolved refusals = %+v", ev)
 	}
 }
 

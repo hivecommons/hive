@@ -245,7 +245,7 @@ def evaluate(template, ctx):
 # --- workflow inspection -----------------------------------------------------
 
 def load(path):
-    data = yaml.safe_load(path.read_text())
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
     # PyYAML's YAML 1.1 loader reads the key `on` as True.
     events = data.get("on", data.get(True)) or {}
     if isinstance(events, str):

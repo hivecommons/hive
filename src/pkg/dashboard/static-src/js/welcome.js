@@ -451,10 +451,11 @@
       const match = pred ? agents.find(pred) : null;
       return (match || agents[0] || {}).name || null;
     }
-    /** Focus the first agent card (method/model dropdowns live there). */
-    function welcomeShowAgentCard() {
+    /** Focus the named agent card, else the first agent needing a method or model. */
+    function welcomeShowAgentCard(agentName) {
       closeWelcomeDialog();
-      const name = _welcomeFirstAgentName();
+      const target = typeof agentName === 'string' ? agentName.trim() : '';
+      const name = target || _welcomeFirstAgentName(a => !_welcomeConfiguredValue(_welcomeAgentBackend(a)) || !_welcomeAgentHasConcreteModel(a));
       if (name) ocSelectAgent(name);
     }
     /** Focus the first agent whose method still needs a login. */

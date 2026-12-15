@@ -17,6 +17,7 @@ import (
 type dupWirePR struct {
 	Number       int              `json:"number"`
 	Title        string           `json:"title"`
+	Body         string           `json:"body"`
 	User         map[string]any   `json:"user"`
 	Draft        bool             `json:"draft"`
 	CreatedAt    string           `json:"created_at"`
@@ -462,5 +463,81 @@ func TestSweepDuplicatePRs_DependencyBotBumpsGetNoComment(t *testing.T) {
 	defer rec.mu.Unlock()
 	if len(rec.writes) != 0 {
 		t.Errorf("sweep wrote to GitHub for independent bumps: %v", rec.writes)
+	}
+}
+
+// hivecommons/hive#23767: two PRs porting the same advisory must be linked on
+// BOTH PRs. Before the shared-upstream-ref pass the sweep only compared file
+// sets, and two same-file ports were either missed or posted on only the later
+// PR, leaving the earlier author unable to see the collision.
+func TestSweepDuplicatePRs_SharedUpstreamRefPostsOnBothPRs(t *testing.T) {
+	resetDupCache()
+	const advisory = "GHSA-mc24-57rv-x778"
+	a := dupPR(534, "Xarianne", "harden first-boot storage repair", "sha534", "2026-12-13T08:46:00Z",
+		dupWireFile{Filename: "src/storage.rs", Patch: "@@ as_owner @@"})
+	a.Body = "Ports tuna-os/escape-hatch#206 / " + advisory + ". Fixes #532."
+	b := dupPR(535, "dtg01100", "Escape Hatch 0.10.3", "sha535", "2026-12-13T08:58:00Z",
+		dupWireFile{Filename: "src/storage.rs", Patch: "@@ rustix thread @@"})
+	b.Body = "Ports " + advisory + " from upstream. Fixes #533."
+
+	srv, rec := newDupSweepServer(t, "projectbluefin", "media-writer", []dupWirePR{a, b})
+	c := newTestClient(t, srv, "projectbluefin", []string{"projectbluefin/media-writer"})
+	result, err := c.SweepDuplicatePRs(context.Background(), DuplicateSweepOptions{PostComments: true})
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if len(result.Clusters) != 1 {
+		t.Fatalf("want 1 shared-upstream-ref cluster, got %+v", result.Clusters)
+	}
+	if result.Clusters[0].Confidence != string(dupsweep.ConfidenceSharedUpstreamRef) {
+		t.Errorf("confidence = %q, want shared-upstream-ref", result.Clusters[0].Confidence)
+	}
+	if result.Commented != 2 {
+		t.Fatalf("want one comment on each PR, got %d", result.Commented)
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	for _, n := range []int{534, 535} {
+		if len(rec.posted[n]) != 1 {
+			t.Errorf("PR #%d got %d comments, want 1", n, len(rec.posted[n]))
+			continue
+		}
+		body := rec.posted[n][0]
+		if !strings.Contains(body, "GHSA-MC24-57RV-X778") {
+			t.Errorf("comment on #%d does not name the shared advisory:\n%s", n, body)
+		}
+		if !strings.Contains(body, "#534") || !strings.Contains(body, "#535") {
+			t.Errorf("comment on #%d does not link both PRs:\n%s", n, body)
+		}
+	}
+}
+
+// Negative control for hivecommons/hive#23767 review: two PRs in the swept
+// repo that both cite a prior PR in that same repo (stacked work / sibling
+// fixes under one ref) are not ports of a shared upstream change. Disjoint
+// files isolate the upstream-ref pass, so only same-repo extraction could
+// cluster them. Expect no cluster and no comment.
+func TestSweepDuplicatePRs_SameRepoRefDoesNotCluster(t *testing.T) {
+	resetDupCache()
+	a := dupPR(11, "alice", "stacked fix part one", "sha11", "2026-12-13T08:46:00Z",
+		dupWireFile{Filename: "src/one.rs", Patch: "@@ one @@"})
+	a.Body = "Stacked on projectbluefin/media-writer#100. Refs projectbluefin/media-writer#900."
+	b := dupPR(12, "bob", "stacked fix part two", "sha12", "2026-12-13T08:58:00Z",
+		dupWireFile{Filename: "src/two.rs", Patch: "@@ two @@"})
+	b.Body = "Also stacked on https://github.com/projectbluefin/media-writer/pull/100. Refs projectbluefin/media-writer#900."
+
+	srv, rec := newDupSweepServer(t, "projectbluefin", "media-writer", []dupWirePR{a, b})
+	c := newTestClient(t, srv, "projectbluefin", []string{"projectbluefin/media-writer"})
+	result, err := c.SweepDuplicatePRs(context.Background(), DuplicateSweepOptions{PostComments: true})
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if len(result.Clusters) != 0 || result.Commented != 0 {
+		t.Fatalf("same-repo refs must not cluster: clusters %+v, commented %d", result.Clusters, result.Commented)
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if len(rec.writes) != 0 {
+		t.Errorf("sweep wrote to GitHub for same-repo refs: %v", rec.writes)
 	}
 }

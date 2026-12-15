@@ -2,6 +2,15 @@ package automerge
 
 import "strings"
 
+// TrustedBotReviewAdvisory reports whether the review swarm's verdict is
+// advisory for pull requests by author: a trusted-bot lane author while
+// auto_merge.trusted_bot_skip_review is on. The dashboard's your-turn
+// decision reads it so a verdict the merge sweep ignores parks nothing.
+func (c *Engine) TrustedBotReviewAdvisory(author string) bool {
+	lane, ok := c.sweepLaneForAuthor(author)
+	return ok && c.trustedBotReviewAdvisory(lane)
+}
+
 // MergeLaneTakesAuthor reports whether one of Hive's merge lanes admits pull
 // requests by author in repo, using the author gates the sweeps apply: the
 // App's own PRs and allow-listed bots (the self-authored lane), an author the

@@ -1,0 +1,16 @@
+{
+  "uuid": "hive-activity-detail@hivecommons.org",
+  "name": "Hive Activity Detail",
+  "description": "Open work by lane with chevron progress, needs-human flags and the BP issue/PR split. Read-only.",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ],
+  "url": "https://github.com/hivecommons/hive",
+  "settings-schema": "org.gnome.shell.extensions.hive-activity-detail",
+  "version": 1
+}

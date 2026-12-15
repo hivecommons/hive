@@ -54,6 +54,8 @@ const (
 	ClassAgentStall       = "agent_stall"
 	ClassAgentCrashLoop   = "agent_crash_loop"
 	ClassCIPollNudge      = "ci_poll_nudge"
+	// A configured Claude caveman plugin references a missing hook script.
+	ClassCavemanPluginMissing = "caveman_plugin_missing"
 	// ClassSandboxJobNeverStarted: a Job-runtime kick's pod was placed on a
 	// node but its sandbox or containers never started within the start grace
 	// (a hung container-runtime sandbox or volume mount, hivecommons/hive#22253).

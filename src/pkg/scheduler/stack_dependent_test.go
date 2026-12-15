@@ -191,3 +191,35 @@ func TestPlanDependentLayer_Guards(t *testing.T) {
 		t.Fatalf("top of a 2-layer stack: plan %+v, %q; want layer 3", plan, reason)
 	}
 }
+
+// The stacked-dispatch counter (#22849) moves when the kick planner
+// promotes a dependent issue to a stacked dispatch for its repository,
+// and does not move when the issue stays held (mode off).
+func TestStackDependent_DispatchCounterMoves(t *testing.T) {
+	dispatches := func() int {
+		for _, s := range github.DefaultStackCounters().Snapshot() {
+			if s.Repo == "test-org/console" {
+				return s.Dispatches
+			}
+		}
+		return 0
+	}
+
+	before := dispatches()
+	s := newStackingScheduler(config.StackModeDependent, 0, true)
+	if out, _ := s.formatIssueListLeased("fixer", stackDependentIssues(), false, leaseAt("fixer", 0, stackPrereqPR())); !strings.Contains(out, "stacked dispatch") {
+		t.Fatalf("expected a stacked dispatch in the kick:\n%s", out)
+	}
+	if got := dispatches(); got != before+1 {
+		t.Fatalf("stacked dispatches for test-org/console = %d, want %d after one stacked dispatch", got, before+1)
+	}
+
+	held := dispatches()
+	off := newStackingScheduler(config.StackModeOff, 0, true)
+	if out, _ := off.formatIssueListLeased("fixer", stackDependentIssues(), false, leaseAt("fixer", 0, stackPrereqPR())); strings.Contains(out, "stacked dispatch") {
+		t.Fatalf("mode off must not dispatch as a stack layer:\n%s", out)
+	}
+	if got := dispatches(); got != held {
+		t.Fatalf("stacked dispatches for test-org/console = %d with mode off, want unchanged %d", got, held)
+	}
+}

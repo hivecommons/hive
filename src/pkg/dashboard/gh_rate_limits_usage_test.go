@@ -332,6 +332,17 @@ func TestAdminMCPGitHubAPIUsageReadsTheUsageView(t *testing.T) {
 	if budget["mode"] != "normal" || budget["since"] == nil || budget["skipped_steps"] == nil || budget["reserve"] != float64(900) || budget["critical"] != float64(300) {
 		t.Fatalf("api_budget = %#v", budget)
 	}
+	if recent, ok := budget["recent"].([]any); !ok || len(recent) != 0 {
+		t.Fatalf("api_budget.recent = %#v, want [] on a hive that never ran low", budget["recent"])
+	}
+	// Every call was recorded just now, so there is no burn rate yet: the
+	// projection is null and projection_reason says why.
+	if p, ok := out["projection"]; !ok || p != nil {
+		t.Fatalf("projection = %#v, want null", out["projection"])
+	}
+	if reason, _ := out["projection_reason"].(string); !strings.HasPrefix(reason, "not enough GitHub call history") {
+		t.Fatalf("projection_reason = %q", out["projection_reason"])
+	}
 	if out["window_seconds"] != float64(3600) {
 		t.Fatalf("window_seconds = %v", out["window_seconds"])
 	}

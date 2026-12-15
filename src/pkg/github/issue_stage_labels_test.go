@@ -84,6 +84,9 @@ type issueStageServer struct {
 	// pullRequests marks numbers GET /issues/N reports as pull requests,
 	// with their merged_at ("" = not merged), for the verified-close sweep.
 	pullRequests map[int]string
+	// bodyEdits counts PATCH /issues/N requests that set a body (the
+	// edited body lands in bodies).
+	bodyEdits int
 }
 
 func newIssueStageServer(t *testing.T) *issueStageServer {
@@ -267,10 +270,15 @@ func newIssueStageServer(t *testing.T) *issueStageServer {
 			var n int
 			_, _ = sscanIssue(rest, &n)
 			var body struct {
-				State       string `json:"state"`
-				StateReason string `json:"state_reason"`
+				State       string  `json:"state"`
+				StateReason string  `json:"state_reason"`
+				Body        *string `json:"body"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Body != nil {
+				s.bodies[n] = *body.Body
+				s.bodyEdits++
+			}
 			if body.State == "closed" && s.closeFails[n] {
 				w.WriteHeader(http.StatusBadGateway)
 				return
@@ -1234,6 +1242,52 @@ func TestSyncIssueStageLabels_MergedFullFixPRClosesIssue(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#24062: a close the freshness guard deferred because the
+// repo's share of the snapshot is last-good data after a GitHub refusal is
+// the guard working as designed, not a failure to warn and retry-warn about
+// every pass; the stale repo is already logged at WARN once where it is
+// produced. This must log at DEBUG like the sibling ErrItemNotOpen case
+// (hivecommons/hive#19369), or a repo that stays stale for several passes
+// files an unclassified_error_repeated fleet self-report for the deferral
+// itself.
+func TestSyncIssueStageLabels_MergedFullFixPRCloseDeferredOnStaleSnapshot(t *testing.T) {
+	const marker = "<!-- hive:closed-by-merged-pr pr=67 -->"
+	const warnMsg = "issue stage labels: merged full-fix PR issue close failed"
+	const deferMsg = "issue stage labels: merged full-fix PR issue close deferred (stale snapshot)"
+	fake := newIssueStageServer(t)
+	c := issueStageTestClient(t, fake.srv, true)
+	store := stagelabels.NewStore("", stageNow)
+	result := &ActionableResult{StaleRepos: []string{"acme/widgets"}}
+	result.Issues = IssueResultFromItems([]Issue{{Repo: "acme/widgets", Number: 64, Labels: []string{stagelabels.CoveredByPR.Label()}, ClaimContext: &IssueClaimContext{PRNumber: 67, PRURL: "https://x/pr/67", Closing: true, MergedPR: true}}})
+	fake.seed(result)
+	ResetRateLimitPacingForTest()
+	resetRESTAccountingForTest(t, stageNow())
+	resetParentReopenCacheForTest(t)
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	res := SyncIssueStageLabels(context.Background(), c, result, store, stageNow(), logger)
+	if res.MergedPRIssuesClosed != 0 {
+		t.Fatalf("result = %+v, want no close while the repo's snapshot is stale", res)
+	}
+	fake.mu.Lock()
+	closed, comments := fake.closed[64], append([]string(nil), fake.commentBodies[64]...)
+	fake.mu.Unlock()
+	if closed != "" {
+		t.Fatalf("issue closed = %q, want it left open while deferred", closed)
+	}
+	if len(comments) != 1 || !strings.HasPrefix(comments[0], marker) {
+		t.Fatalf("comment bodies = %q, want the one closing note posted before the deferred close", comments)
+	}
+	out := buf.String()
+	if strings.Contains(out, warnMsg) {
+		t.Fatalf("log still carries the generic WARN for a deferred close:\n%s", out)
+	}
+	if !strings.Contains(out, deferMsg) {
+		t.Fatalf("log missing the stale-snapshot DEBUG line:\n%s", out)
+	}
+}
+
 // hivecommons/hive#13316: #13221 was covered by open PR #13272 but wore no
 // stage label — the claim release had stripped stage/040 and no cycle put
 // it back. annotateIssueWithClaim had added the label to the in-memory
@@ -1983,4 +2037,29 @@ func TestSyncIssueStageLabels_HeldParentFallIsProgressNotRegression(t *testing.T
 			t.Fatalf("comments = %q, want the one stage-regression note", fake.commentBodies[64])
 		}
 	})
+}
+
+// TestIsRFCTitleSkipsFilerTag pins hivecommons/hive#23558: CreateIssue
+// prefixes the filer tag, so an RFC published from the dashboard is titled
+// "[dashboard] RFC: ..." and must still stage 018 by its title.
+func TestIsRFCTitleSkipsFilerTag(t *testing.T) {
+	cases := []struct {
+		title string
+		want  bool
+	}{
+		{"[dashboard] RFC: x", true},
+		{"[dashboard] [RFC] sidebar group reorder", true},
+		{"[Dashboard] 📝 RFC: sidebar group reorder", true},
+		{"[RFC] v6 agent runtime", true},
+		{"RFC: v6 agent runtime", true},
+		{"[dashboard] Reorder the sidebar groups", false},
+		{"[dashboard] Fix the RFC: parser", false},
+		{"[dashboard]RFC: no space after the tag", false},
+		{"[two words] RFC: not a filer tag", false},
+	}
+	for _, tc := range cases {
+		if got := isRFCTitle(tc.title); got != tc.want {
+			t.Errorf("isRFCTitle(%q) = %v; want %v", tc.title, got, tc.want)
+		}
+	}
 }

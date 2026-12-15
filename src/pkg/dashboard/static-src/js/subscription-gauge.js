@@ -15,6 +15,7 @@
         rate_limited: name + ' rate-limited the usage check; hive will try again.',
         timeout: 'The usage check timed out; hive will try again.',
         unrecognized_schema: name + ' changed its usage format, so hive could not read it.',
+        usage_unavailable: name + ' reported no usage figures for this account yet; hive will try again.',
         probe_failed: 'The usage check failed; hive will try again.',
       })[cause];
       const NOT_USED = ['not_installed', 'no_credentials'];

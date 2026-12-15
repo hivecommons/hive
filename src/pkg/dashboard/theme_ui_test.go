@@ -164,7 +164,7 @@ func TestAppearanceThemeHoverCannotResizeSettingsModal(t *testing.T) {
 	if start < 0 {
 		t.Fatal("missing .config-modal CSS block")
 	}
-	end := strings.Index(html[start:], "\n    } /* modal panel recipe */")
+	end := strings.Index(html[start:], "\n    }\n")
 	if end < 0 {
 		t.Fatal(".config-modal CSS block terminator changed")
 	}

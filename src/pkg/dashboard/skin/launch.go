@@ -12,8 +12,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// The launch collection (RFC #22969 items S-47 and S-48): twelve authored
-// skin documents embedded in the binary beside the theme presets. They are
+// The launch collection (RFC #22969 items S-47 and S-48): seventeen authored
+// skin documents embedded in the binary beside the theme presets, including
+// the four radical default skins (broadcast, phosphor, editorial, command)
+// and the customer-first basic view. They are
 // full documents, not theme wrappers — each carries its own palette,
 // typography, feel, per-device layouts and chart choices — so they load
 // through the same Validate every imported skin passes and register under

@@ -78,6 +78,13 @@ type Agent struct {
 	Name    string
 	Backend string
 	Model   string
+	// OrchestratorPlanner and OrchestratorExecutor are the planner and
+	// executor models when Model is an agy Orchestrator id
+	// (hivecommons/hive#23577), from the PR's attribution trailer when
+	// the caller read one. Empty means the pair is unknown: the run's
+	// family is then unknown, never the id's gemini prefix.
+	OrchestratorPlanner  string
+	OrchestratorExecutor string
 }
 
 var replicaSuffix = regexp.MustCompile(`-\d+$`)
@@ -118,14 +125,30 @@ func CheckIndependent(level Independence, author, reviewer Agent, reviewerModel 
 		return false, fmt.Sprintf("the model of %s or %s is unknown, so independence cannot be shown", author.Name, reviewer.Name)
 	}
 	if level == IndependenceFamily {
-		same, known := modelfamily.SameFamily(author.Model, model)
-		if !known || same {
+		authorFamilies := modelfamily.RunFamilies(author.Model, author.OrchestratorPlanner, author.OrchestratorExecutor)
+		reviewerFamilies := modelfamily.RunFamilies(model, reviewer.OrchestratorPlanner, reviewer.OrchestratorExecutor)
+		same := false
+		for _, f := range reviewerFamilies {
+			for _, af := range authorFamilies {
+				if f == af {
+					same = true
+				}
+			}
+		}
+		if len(authorFamilies) == 0 || len(reviewerFamilies) == 0 || same {
 			return false, fmt.Sprintf("%s (%s) is in the same model family as the author %s (%s) or the family is unknown", reviewer.Name, model, author.Name, author.Model)
 		}
 		return true, ""
 	}
 	if modelfamily.Canonical(author.Model) == modelfamily.Canonical(model) {
 		return false, fmt.Sprintf("%s runs the author's model %s", reviewer.Name, model)
+	}
+	// An Orchestrator author's recorded pair names the models that ran:
+	// a reviewer on either member runs the author's model too.
+	for _, member := range []string{author.OrchestratorPlanner, author.OrchestratorExecutor} {
+		if member != "" && modelfamily.Canonical(member) == modelfamily.Canonical(model) {
+			return false, fmt.Sprintf("%s runs the author's model %s", reviewer.Name, model)
+		}
 	}
 	return true, ""
 }

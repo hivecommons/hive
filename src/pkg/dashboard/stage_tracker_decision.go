@@ -244,9 +244,12 @@ func stageTrackerDecisionNeededWith(it StageTrackerItem, verdict *review.Aggrega
 		return decisionForOwnerOnlyIssue(it, held)
 	case it.Kind == "issue" && (it.Stage == stagelabels.IssueNeedsDecision.Number() || slices.Contains(it.Modifiers, modNeedsDecision)):
 		return decisionForIssue(it, held)
-	case it.Kind == "issue" && !it.authorTrusted && (it.Stage == stagelabels.TriageNeeded.Number() || slices.Contains(it.Modifiers, modNeedsTriage)):
+	case it.Kind == "issue" && !it.authorTrusted && stageTrackerWaitsOnTriage(&it):
 		// A trusted author's issue is never asked about triage, even on a
 		// 015 the engine has not re-derived yet (hivecommons/hive#13298).
+		// The predicate is the tracker's one triage rule, so a lingering
+		// needs-triage label on an 018 discussion (which the stage engine
+		// deliberately puts past 015) no longer asks to accept triage.
 		return decisionForTriage(it, held)
 	case slices.Contains(it.Modifiers, modNeedsHuman):
 		return decisionForNeedsHuman(it, held)
@@ -257,10 +260,13 @@ func stageTrackerDecisionNeededWith(it StageTrackerItem, verdict *review.Aggrega
 	case it.Kind == "pr" && it.Adoption != nil && it.Adoption.QueuedBy != "":
 		// Adopt now already pressed: nothing is asked until the sweep lands.
 		return nil
-	case it.Kind == "pr" && it.Takeover != nil && it.Takeover.GraceElapsed && it.Adoption != nil && it.Adoption.BlockedBy != stagelabels.AdoptBlockedAuthorMaintainer:
+	case it.Kind == "pr" && it.Takeover != nil && it.Takeover.GraceElapsed && it.Adoption != nil && (it.Adoption.BlockedBy == "" || stageTrackerAdoptionNeedsDecision(it.Adoption.BlockedBy, it.Adoption.Policy)):
 		// The nudge grace ran out and the engine has not adopted (ask is
 		// the case above; never stays the policy's word): the wait is a
 		// person's to end (Adopt now / Reroute) — hivecommons/hive#15038.
+		// No recorded block (grace elapsed, engine not yet adopted) asks too.
+		// Blocks that already settled the wait elsewhere (operator
+		// admission, a human claim, another open PR) ask nobody.
 		return decisionForWaitingOnContributor(it, held, now)
 	case it.Kind == "pr" && it.AuthorKind == authorKindHuman && slices.Contains(stageTrackerNeedsHumanAuthorStages, it.Stage):
 		if stageTrackerPushPending(it) {

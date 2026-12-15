@@ -278,6 +278,12 @@ func incompleteIssueReason(issue *gh.Issue) string {
 	if why, ok := isTrackingIssue(issue); ok {
 		return "issue is a tracking/archive issue (" + why + "); merging does not resolve it"
 	}
+	// A consolidated root (hive:bundle consolidate) is the work package itself:
+	// its children are folded into it, so its task list is the tracking signal
+	// that would otherwise withhold the keyword. Its own PR closes it.
+	if ParseBundleDirective(issue.GetBody()) == BundleDirectiveConsolidate {
+		return ""
+	}
 	labels := make([]string, 0, len(issue.Labels))
 	for _, label := range issue.Labels {
 		name := label.GetName()

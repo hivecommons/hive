@@ -3,7 +3,121 @@ package skin
 import (
 	"strings"
 	"testing"
+
+	"github.com/hivecommons/hive/pkg/dashboard/theme"
 )
+
+// canvasRule is the page-canvas rule every compiled skin carries: the body
+// background is the skin's own surface in dark mode, so the gap behind the
+// sidebar and the content cards can never fall back to a light literal.
+const canvasRule = "body:not(.light-mode){background:var(--surface-0);}"
+
+// modeSurface returns the surface-0 the compiled CSS carries for one mode, so
+// the tests assert against the palette the compiler resolved rather than a
+// hard-coded colour.
+func modeSurface(t *testing.T, s Skin, light bool) string {
+	t.Helper()
+	th, err := ResolvedTheme(s)
+	if err != nil {
+		t.Fatalf("ResolvedTheme(%s): %v", s.Metadata.ID, err)
+	}
+	v := theme.ModeTokens(th, light)["--surface-0"]
+	if v == "" {
+		t.Fatalf("theme %s carries no --surface-0", s.Metadata.ID)
+	}
+	return v
+}
+
+// cssBlock returns the declarations of the first rule whose selector is
+// exactly selector, or "" when the sheet has no such rule.
+func cssBlock(css, selector string) string {
+	at := strings.Index(css, selector+"{")
+	if at < 0 {
+		return ""
+	}
+	rest := css[at+len(selector)+1:]
+	end := strings.Index(rest, "}")
+	if end < 0 {
+		return rest
+	}
+	return rest[:end]
+}
+
+// A skin that defines a dark palette gets a dark page canvas in dark mode,
+// and only a dark-mode selector may carry it: the light block stays intact.
+func TestCompileDarkSkinEmitsDarkCanvas(t *testing.T) {
+	sk, ok := Builtin("hive/nord")
+	if !ok {
+		t.Fatal("hive/nord is not a built-in skin")
+	}
+	css, err := CSS(sk)
+	if err != nil {
+		t.Fatalf("CSS: %v", err)
+	}
+	dark := modeSurface(t, sk, false)
+	light := modeSurface(t, sk, true)
+	if dark == light {
+		t.Fatalf("fixture is not a two-palette skin: both modes resolve --surface-0 %s", dark)
+	}
+	if root := cssBlock(css, ":root"); !strings.Contains(root, "--surface-0: "+dark+";") {
+		t.Fatalf(":root does not carry the dark surface %s:\n%s", dark, root)
+	}
+	if !strings.Contains(css, canvasRule) {
+		t.Fatalf("compiled CSS has no page-canvas rule %q", canvasRule)
+	}
+	// The rule is emitted last so equal-specificity literals in the skin's
+	// custom CSS cannot outrank it.
+	if canvasAt, lightAt := strings.Index(css, canvasRule), strings.Index(css, "body.light-mode{"); canvasAt < 0 || canvasAt < lightAt {
+		t.Fatalf("canvas rule must follow the light-mode block (canvas %d, light %d)", canvasAt, lightAt)
+	}
+	// The light palette assertion stays: body.light-mode still carries the
+	// light surface token the dashboard remaps to.
+	if lightBlock := cssBlock(css, "body.light-mode"); !strings.Contains(lightBlock, "--surface-0: "+light+";") {
+		t.Fatalf("body.light-mode does not carry the light surface %s:\n%s", light, lightBlock)
+	}
+}
+
+// A one-palette skin (dark: false, light tokens only) falls back to the dark
+// palette the theme derives from its tokens; its literal light body
+// background must not survive into dark mode.
+func TestCompileOnePaletteSkinFallsBackToDerivedCanvas(t *testing.T) {
+	sk, ok := Builtin("hive/basic-view")
+	if !ok {
+		t.Fatal("hive/basic-view is not a built-in skin")
+	}
+	if sk.Spec.Theme.Dark {
+		t.Fatal("fixture is not a one-palette (light-only) skin")
+	}
+	css, err := CSS(sk)
+	if err != nil {
+		t.Fatalf("CSS: %v", err)
+	}
+	literal := sk.Spec.Theme.Tokens["--surface-0"]
+	dark := modeSurface(t, sk, false)
+	if dark == literal {
+		t.Fatalf("one-palette skin resolved the same surface for both modes (%s)", dark)
+	}
+	if root := cssBlock(css, ":root"); !strings.Contains(root, "--surface-0: "+dark+";") {
+		t.Fatalf(":root does not carry the derived dark surface %s:\n%s", dark, root)
+	}
+	if lightBlock := cssBlock(css, "body.light-mode"); !strings.Contains(lightBlock, "--surface-0: "+literal+";") {
+		t.Fatalf("body.light-mode does not keep the skin's own light surface %s:\n%s", literal, lightBlock)
+	}
+	if !strings.Contains(css, canvasRule) {
+		t.Fatalf("compiled CSS has no page-canvas rule %q", canvasRule)
+	}
+	// The skin's custom CSS paints body with a literal light gradient. The
+	// canvas rule is emitted after it, so the token-driven dark canvas wins
+	// the cascade instead of the literal.
+	literalAt := strings.Index(css, "linear-gradient(180deg, #f9fbfa, #f2f6f5)")
+	canvasAt := strings.Index(css, canvasRule)
+	if literalAt < 0 {
+		t.Fatal("fixture custom CSS no longer paints a literal light body background")
+	}
+	if canvasAt < literalAt {
+		t.Fatalf("canvas rule must be emitted after the skin's custom CSS (canvas %d, literal %d)", canvasAt, literalAt)
+	}
+}
 
 // Compile resolves one skin for every form factor. Colours and fonts are
 // one shared sheet; only layout geometry changes by device (#23003).

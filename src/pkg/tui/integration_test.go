@@ -2174,6 +2174,20 @@ func footerAdvertises(key string) bool {
 		key = "tab"
 	case "ctrl+c":
 		key = "q"
+	case "enter":
+		// Help's "z / enter" zoom pair; the footer names only `z zoom` (#23374).
+		key = "z"
+	case "C", "Q":
+		// The Contributors roster (#23382) and the read-only review queue
+		// (#23377) are deliberately left out of the strip: either one would
+		// push the footer past comfortableWidth. See the footerText comment
+		// in app.go; help is where both are listed.
+		return true
+	case "i", "c":
+		// The agent detail view (#23376) and the agent controls (#23375) are
+		// Agents-pane keys and, like `C`, are left out of the strip: the footer
+		// is already at comfortableWidth. Help is where they are listed.
+		return true
 	case "↓", "↑", "j", "k":
 		// Pane-local movement. The footer names the panes' actions, not their
 		// cursors, and help marks these as pane-scoped rather than global.

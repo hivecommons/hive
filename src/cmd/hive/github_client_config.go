@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
 	cruxconfig "github.com/hivecommons/hive/crux/config"
 
 	"github.com/hivecommons/hive/pkg/attention"
@@ -102,8 +103,7 @@ func (b *boot) githubHoldLabels() []string {
 // cfg: the hive's own pause label, the sentinel alert label and the
 // reporter-trust hold labels.
 func githubHoldLabelsFor(cfg *config.Config) []string {
-	labels := []string{github.CanonicalHiveHoldLabel(cfg.HiveID), cfg.Sentinel.LabelOrDefault()}
-	return append(labels, cfg.Project.IssueFilter.ReporterTrust.ExtraHoldLabels()...)
+	return append([]string{github.CanonicalHiveHoldLabel(cfg.HiveID)}, cfg.ConfiguredHoldLabels()...)
 }
 
 // openPRLinkGuardTimeout bounds the live open-PR listing behind the
@@ -177,6 +177,9 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// restart would forget every recorded (path, shape) pair.
 	client.SetSentinelReleasesPath(sentinelReleasesStatePath)
 	client.SetAPIBudgetThresholds(b.cfg.GitHub.APIReserve, b.cfg.GitHub.APICritical)
+	// The same floors arm the shared transport's hard reserve below
+	// github.api_critical and its cold-start pacing (#22866).
+	github.SetAPIBudgetFloors(b.cfg.GitHub.APIReserve, b.cfg.GitHub.APICritical)
 	// The conditional-request cache is process-wide, not per client; size it
 	// from github.etag_cache_max_mb / _max_entries so a hive that evicts
 	// within hours can be given more room without a rebuild.
@@ -285,6 +288,12 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// ledger is read per call because the client can be configured before
 	// it is built.
 	client.SetRelayContributor(b.relayContributor)
+	// The clanker-requested policy's per-repository close and report modes
+	// (#23935): policy resolution, approval sources, durable relay
+	// provenance, mode-entry state and the safety-limit seed. All of it is
+	// resolved per call, so a client configured before the dashboard server
+	// exists picks the state up once it does.
+	b.installClankerRequestedPolicy(client)
 	// Park-text provenance for the park re-check (#16697): the live claim
 	// above expires with the relay task lease, but the re-check reads park
 	// comments days later, so it keys on the durable registry-backed
@@ -303,6 +312,16 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// Correlation-first dispatch (hivecommons/hive#22416): a claim on a child
 	// whose work bundle is formable lands on the bundle's root.
 	client.SetIssueClaimBundle(issueClaimBundle(b.claimBundleScheduler, func() *claims.Ledger { return b.issueClaims }, b.cfg.Project.Org))
+	// Actor-trail recording (hivecommons/hive#22377): the relay records the
+	// filed, consolidated and carried stages on the same claim ledger the
+	// dashboard reads. Installed here so a rebuilt client keeps the recorder,
+	// exactly like the claim hooks above; the ledger is built after this
+	// client (main.go), so resolve it per call.
+	client.SetActorTrailRecorder(func(repo string, issue int, entry claims.TrailEntry) {
+		if b.issueClaims != nil {
+			b.issueClaims.RecordTrail(repo, issue, entry)
+		}
+	})
 	// Every replica of a lane shares one claimed-by label, so a sibling sees
 	// the hold instead of checking only its own per-replica label.
 	client.SetIssueClaimLane(issueClaimLane(b.cfg))
@@ -332,6 +351,12 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// person's by the same registry the stage engine uses
 	// (hivecommons/hive#15469).
 	client.SetRelayKnownFunc(contributorRelayKnown)
+	// A registered contributor's trailer-less PR was opened outside the
+	// queue: keep it in the attributed PR history (with no model) so its
+	// merge and any later revert reach the 30d/all windows and the 14-day
+	// revert check (hivecommons/hive#24053). The hub's contributor profiles
+	// are the registry, injected as a live per-call predicate.
+	client.SetRegisteredContributorFunc(contributorRelayKnown)
 	syncAutoMergePolicyToGitHubClient(b.cfg, client)
 	// Merge strategy (#10889): the self-merge sweep, the lgtm queue sweep and
 	// the hive-merge relay read the live per-repo strategy from config alone;
@@ -542,7 +567,7 @@ func (b *boot) applyGitHubClientAgentHooks(client *github.Client) {
 			}
 		}
 		tool, toolVersion := github.ResolveToolVersion(backend)
-		return github.InvocationMeta{
+		meta := github.InvocationMeta{
 			Agent:   agentName,
 			Backend: backend,
 			// bob self-selects (no catalog): requested model is honestly
@@ -556,6 +581,15 @@ func (b *boot) applyGitHubClientAgentHooks(client *github.Client) {
 			// `--version` and the hub heartbeat report.
 			HiveVersion: reportedVersion(),
 		}
+		// An agy Orchestrator id runs a planner and an executor saved in the
+		// agent's agy settings (#23583); read them from the agent HOME, or
+		// record unknown. Only the in-process manager can read that HOME.
+		var readPair func() (crux.AgyOrchestratorPair, bool)
+		if r, ok := b.agentMgr.(agyOrchestratorPairReader); ok && known {
+			readPair = func() (crux.AgyOrchestratorPair, bool) { return r.AgyOrchestratorPair(agentName) }
+		}
+		applyAgyOrchestratorPair(&meta, readPair)
+		return meta
 	})
 	client.SetSelfAuthorizationHoldEnabled(b.selfAuthorizationHoldEnabled)
 	// #11313 label-driven approval: the same live resolver the un-park sweep

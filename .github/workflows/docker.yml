@@ -135,12 +135,26 @@ jobs:
       sha: ${{ steps.decide.outputs.sha }}
       release_version: ${{ steps.decide.outputs.release_version }}
       ref_name: ${{ steps.decide.outputs.ref_name }}
+      release_branch: ${{ steps.decide.outputs.release_branch }}
+      channels: ${{ steps.decide.outputs.channels }}
       refresh_only: ${{ steps.refresh.outputs.refresh_only }}
+      # true only on a same-repo pull request whose every changed path is
+      # provably outside the Go and image surface (non-code-diff.sh); empty on
+      # any error, which builds.
+      non_code: ${{ steps.noncode.outputs.non_code }}
+      # 'false' only when docker-affected-images.py proved the diff cannot
+      # change that image; empty (error, push, unprovable) means build.
+      build_hive: ${{ steps.noncode.outputs.build_hive }}
+      build_hub: ${{ steps.noncode.outputs.build_hub }}
+      build_contributor: ${{ steps.noncode.outputs.build_contributor }}
+      build_mx: ${{ steps.noncode.outputs.build_mx }}
+      build_relays: ${{ steps.noncode.outputs.build_relays }}
     # Job-level permissions replace the workflow's: gate pushes nothing, and
     # the refresh-only check below reads commits and this workflow's runs.
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     steps:
       - name: Decide push policy
         id: decide
@@ -148,11 +162,11 @@ jobs:
           # v5 added (RFC #4000/#4001/#4002 implementation line, branched from v4
           # HEAD): without it here the '**' trigger above still BUILDS v5 as a CI
           # gate, but never PUSHES, so v5-latest would never exist on GHCR. This
-          # Channel ownership (#7721 Phase 1): v5 publishes candidate + :latest
-          # (stable moves only via promote-stable.yml after soak), v6 publishes
-          # edge, v4 is maintenance and publishes no channel — see the
+          # Channel ownership (#7721 Phase 2): v7 publishes edge, v6 publishes candidate
+          # (stable moves only via promote-stable.yml after soak), v5 keeps :latest
+          # only, older lines are maintenance and publish no channel — see the
           # RELEASE_BRANCH/CHANNELS args on each publish step below.
-          LONG_LIVED: "v4 v5 mk dd v6"
+          LONG_LIVED: "v5 mk dd v6 v7"
           EVENT: ${{ github.event_name }}
           TARGET_SHA: ${{ inputs.release_sha || github.sha }}
           RELEASE_VERSION: ${{ inputs.release_version || '' }}
@@ -191,6 +205,20 @@ jobs:
           echo "sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
           echo "release_version=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
           echo "ref_name=$REF_NAME" >> "$GITHUB_OUTPUT"
+          # Channel ownership (#7721 Phase 2): each long-lived line owns exactly
+          # one moving channel so a promotion on one line never re-points
+          # another's. edge follows the newest line (v7 = v6+crux); candidate
+          # stays on v6; stable moves only via promote-stable.yml; v5 and the
+          # maintenance lines own no channel. release_branch is the running
+          # branch, so publish-image-tags.sh applies channels only on that
+          # branch's pushes, and the same file stays valid on every line.
+          case "$REF_NAME" in
+            v7) CHANNELS=edge ;;
+            v6) CHANNELS=candidate ;;
+            *)  CHANNELS='' ;;
+          esac
+          echo "release_branch=$REF_NAME" >> "$GITHUB_OUTPUT"
+          echo "channels=$CHANNELS" >> "$GITHUB_OUTPUT"
           echo "Push to GHCR: $push (branch=$REF_NAME sha=$TARGET_SHA event=$EVENT release_version=${RELEASE_VERSION:-<git describe>})"
 
       # #6419: well-formed 40-hex is NOT "reachable from this branch". Without
@@ -234,8 +262,52 @@ jobs:
         with:
           path: .refresh-check
           persist-credentials: false
-          sparse-checkout: .github/scripts/refresh-only-head.sh
+          sparse-checkout: |
+            .github/scripts/refresh-only-head.sh
+            .github/scripts/non-code-diff.sh
+            .github/scripts/docker-affected-images.py
+            /src/Dockerfile*
+            /src/**/*.go
+            /src/**/go.mod
           sparse-checkout-cone-mode: false
+
+      # Docs, changelog and runner-provisioning-only pull requests build
+      # nothing: the image cannot change, so the multi-arch build-* jobs skip
+      # and `gate` still reports. Same allowlist, kill switch and fail-closed
+      # behaviour as v2-ci.yml's required-context-scope. A PR that edits
+      # non-code-diff.sh matches no allowlist entry, so it cannot widen its
+      # own skip. Any failure leaves non_code empty, which means "build".
+      - name: Classify non-code diff
+        id: noncode
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SELECTION_SWITCH: ${{ vars.HIVE_AFFECTED_TEST_SELECTION }}
+        run: |
+          set -euo pipefail
+          [ "${SELECTION_SWITCH:-}" != off ] || exit 0
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename' > changed-files.txt
+          if [ "$(bash .refresh-check/.github/scripts/non-code-diff.sh < changed-files.txt)" = non-code ]; then
+            echo "non_code=true" >> "$GITHUB_OUTPUT"
+            echo "Diff touches only non-code paths; the image builds are skipped."
+            exit 0
+          fi
+          # Go-only diffs: skip each image whose Dockerfile build targets do
+          # not depend on a changed package (see docker-affected-images.py;
+          # anything unprovable answers `all`, which sets nothing and builds).
+          images=$(cd .refresh-check && python3 .github/scripts/docker-affected-images.py < ../changed-files.txt) || images=all
+          echo "Affected images: $images"
+          if [ "$images" != all ]; then
+            for i in hive hub contributor mx; do
+              case " $images " in
+                *" $i "*) echo "build_$i=true" >> "$GITHUB_OUTPUT" ;;
+                *) echo "build_$i=false" >> "$GITHUB_OUTPUT" ;;
+              esac
+            done
+            echo "build_relays=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Detect refresh-only head
         id: refresh
@@ -281,7 +353,9 @@ jobs:
       (needs.gate.outputs.push == 'true' ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
-        needs.gate.outputs.refresh_only != 'true')) &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_relays != 'false')) &&
       !startsWith(github.ref, 'refs/heads/release-gate/')
     permissions:
       contents: read
@@ -378,8 +452,7 @@ jobs:
           src/scripts/publish-image-tags.sh \
             ghcr.io/${{ github.repository_owner }}/hive-relays /tmp/relay-digests \
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
-            v6 false edge
-
+            "${{ needs.gate.outputs.release_branch }}" false "${{ needs.gate.outputs.channels }}"
       # Bake the digest behind the immutable <sha7> tag (a tagged manifest is
       # never pruned as untagged), and only once an anonymous client can pull
       # it: a cluster that pulls the public hive image without a pull secret
@@ -442,7 +515,9 @@ jobs:
       (needs.gate.outputs.push == 'true' ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
-        needs.gate.outputs.refresh_only != 'true')) &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_hive != 'false')) &&
       !startsWith(github.ref, 'refs/heads/release-gate/')
     strategy:
       matrix:
@@ -828,7 +903,7 @@ jobs:
           src/scripts/publish-image-tags.sh \
             ghcr.io/${{ github.repository_owner }}/hive /tmp/digests \
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
-            v6 false edge
+            "${{ needs.gate.outputs.release_branch }}" false "${{ needs.gate.outputs.channels }}"
 
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
@@ -880,8 +955,8 @@ jobs:
           # Mirror publish-image-tags.sh's positional args in the publish step
           # above — keep in lockstep with that call.
           SIGN_LATEST_TAG: "false"
-          RELEASE_BRANCH: "v6"
-          CHANNELS: "edge"
+          RELEASE_BRANCH: ${{ needs.gate.outputs.release_branch }}
+          CHANNELS: ${{ needs.gate.outputs.channels }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -933,7 +1008,9 @@ jobs:
       (needs.gate.outputs.push == 'true' ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
-        needs.gate.outputs.refresh_only != 'true')) &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_contributor != 'false')) &&
       !startsWith(github.ref, 'refs/heads/release-gate/')
     strategy:
       matrix:
@@ -1099,7 +1176,7 @@ jobs:
           src/scripts/publish-image-tags.sh \
             ghcr.io/${{ github.repository_owner }}/hive-contributor /tmp/contrib-digests \
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
-            v6 false edge
+            "${{ needs.gate.outputs.release_branch }}" false "${{ needs.gate.outputs.channels }}"
 
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
@@ -1151,8 +1228,8 @@ jobs:
           # Mirror publish-image-tags.sh's positional args in the publish step
           # above — keep in lockstep with that call.
           SIGN_LATEST_TAG: "false"
-          RELEASE_BRANCH: "v6"
-          CHANNELS: "edge"
+          RELEASE_BRANCH: ${{ needs.gate.outputs.release_branch }}
+          CHANNELS: ${{ needs.gate.outputs.channels }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -1204,7 +1281,9 @@ jobs:
       (needs.gate.outputs.push == 'true' ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
-        needs.gate.outputs.refresh_only != 'true')) &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_hub != 'false')) &&
       !startsWith(github.ref, 'refs/heads/release-gate/')
     strategy:
       matrix:
@@ -1386,7 +1465,7 @@ jobs:
           src/scripts/publish-image-tags.sh \
             ghcr.io/${{ github.repository_owner }}/hive-hub /tmp/hub-digests \
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
-            v6 false edge
+            "${{ needs.gate.outputs.release_branch }}" false "${{ needs.gate.outputs.channels }}"
 
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
@@ -1438,8 +1517,8 @@ jobs:
           # Mirror publish-image-tags.sh's positional args in the publish step
           # above — keep in lockstep with that call.
           SIGN_LATEST_TAG: "false"
-          RELEASE_BRANCH: "v6"
-          CHANNELS: "edge"
+          RELEASE_BRANCH: ${{ needs.gate.outputs.release_branch }}
+          CHANNELS: ${{ needs.gate.outputs.channels }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -1496,7 +1575,9 @@ jobs:
       (needs.gate.outputs.push == 'true' ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
-        needs.gate.outputs.refresh_only != 'true')) &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_mx != 'false')) &&
       !startsWith(github.ref, 'refs/heads/release-gate/')
     strategy:
       matrix:
@@ -1675,7 +1756,7 @@ jobs:
           src/scripts/publish-image-tags.sh \
             ghcr.io/${{ github.repository_owner }}/hive-mx /tmp/mx-digests \
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
-            v6 false edge
+            "${{ needs.gate.outputs.release_branch }}" false "${{ needs.gate.outputs.channels }}"
 
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
@@ -1727,8 +1808,8 @@ jobs:
           # Mirror publish-image-tags.sh's positional args in the publish step
           # above — keep in lockstep with that call.
           SIGN_LATEST_TAG: "false"
-          RELEASE_BRANCH: "v6"
-          CHANNELS: "edge"
+          RELEASE_BRANCH: ${{ needs.gate.outputs.release_branch }}
+          CHANNELS: ${{ needs.gate.outputs.channels }}
         run: |
           set -euo pipefail
           shopt -s nullglob

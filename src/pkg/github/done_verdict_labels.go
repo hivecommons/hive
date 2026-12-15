@@ -55,6 +55,75 @@ func reconcileDoneVerdictLabels(ctx context.Context, client *Client, in IssueSta
 	return true
 }
 
+// reconcileAlreadyDoneCheckFailure drops the already-done label (and
+// hive/likely-done if present) and explains why when an open issue whose body
+// links a GitHub Actions run has a later failing run of that workflow after
+// the cited fix merged or after the label was applied (hivecommons/hive#23245).
+// Issues without the already-done label return immediately with zero API calls;
+// issues whose body carries no Actions run URL make zero Actions API calls.
+func reconcileAlreadyDoneCheckFailure(ctx context.Context, client *Client, in IssueStageInput, logger *slog.Logger) bool {
+	if client == nil || client.client == nil || in.Number <= 0 {
+		return false
+	}
+	label := client.configuredAlreadyDoneLabel()
+	if !issueHasLabel(in.Labels, label) {
+		if strings.EqualFold(label, AlreadyDoneLabel) || !issueHasLabel(in.Labels, AlreadyDoneLabel) {
+			return false
+		}
+		label = AlreadyDoneLabel
+	}
+	owner, name := client.splitRepo(in.Repo)
+	if owner == "" || name == "" {
+		return false
+	}
+	body := in.Body
+	if body == "" {
+		issue, _, err := client.client.Issues.Get(WithRESTCaller(ctx, "hive:already_done_check"), owner, name, in.Number)
+		if err != nil || issue == nil {
+			if err != nil && logger != nil {
+				logger.Warn("already-done check: reading issue body failed; retrying next sweep",
+					"repo", in.Repo, "issue", in.Number, "error", err)
+			}
+			return false
+		}
+		body = issue.GetBody()
+	}
+	ref, ok := ParseIssueCheckRunRef(body, owner+"/"+name)
+	if !ok {
+		return false
+	}
+	var since time.Time
+	if in.Claim != nil && in.Claim.MergedPR && !in.Claim.MergedAt.IsZero() {
+		since = in.Claim.MergedAt
+	} else if labeledAt, _, err := client.latestLabeledAt(ctx, owner, name, in.Number, label, ""); err == nil && !labeledAt.IsZero() {
+		since = labeledAt
+	}
+	outcome, err := client.CheckWorkflowRunSince(ctx, ref, since)
+	if err != nil {
+		if logger != nil {
+			logger.Warn("already-done check: reading workflow runs failed; retrying next sweep",
+				"repo", in.Repo, "issue", in.Number, "run", ref.URL, "error", err)
+		}
+		return false
+	}
+	if outcome.State != IssueCheckRunFailed {
+		return false
+	}
+	dropped, err := client.DropAlreadyDoneForFailingCheck(ctx, in.Repo, in.Number, label, outcome)
+	if err != nil {
+		if logger != nil {
+			logger.Warn("already-done check: dropping label after failing run failed",
+				"repo", in.Repo, "issue", in.Number, "label", label, "run", outcome.LatestURL, "error", err)
+		}
+		return dropped
+	}
+	if dropped && logger != nil {
+		logger.Info("already-done check: dropped already-done label because a later run still failed",
+			"repo", in.Repo, "issue", in.Number, "label", label, "run", outcome.LatestURL, "conclusion", outcome.Conclusion)
+	}
+	return dropped
+}
+
 // latestLabeledAt returns when each of a and b was last added to the issue
 // (zero when never seen in its events).
 func (c *Client) latestLabeledAt(ctx context.Context, owner, name string, number int, a, b string) (atA, atB time.Time, err error) {

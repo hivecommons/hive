@@ -21,6 +21,10 @@ import (
 
 func mergedRefIssueHub(t *testing.T, live ...ghpkg.IssueClaim) (*ContributeWSHub, *Server) {
 	t.Helper()
+	// A fresh contributors dir per hub: the Ready-work queue reads unexpired
+	// leases (#23609), and an earlier hub's assignment in the same test would
+	// otherwise be restored here as a lease on the issue it handed out.
+	t.Setenv("HIVE_CONTRIBUTORS_DIR", t.TempDir())
 	hub, s := covK2Hub(t)
 	claimedIssueStatus(s)
 	ledger := ghpkg.NewClaimLedger(filepath.Join(t.TempDir(), "l.json"), s.logger)

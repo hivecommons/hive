@@ -2,7 +2,9 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -112,6 +114,17 @@ func (e fetchErrMsg) Error() string {
 	return fmt.Sprintf("%s poll failed: %v", e.source, e.err)
 }
 
+// fetchErrReason is the operator-facing, credential-free summary of a failed
+// read: the HTTP status for an API error, otherwise a generic category. The
+// response body and request URL are deliberately left out.
+func fetchErrReason(err error) string {
+	var apiErr *client.APIError
+	if errors.As(err, &apiErr) {
+		return fmt.Sprintf("HTTP %d %s", apiErr.StatusCode, http.StatusText(apiErr.StatusCode))
+	}
+	return "dashboard unreachable"
+}
+
 // scheduleReconcileTick arms the next reconciliation heartbeat.
 //
 // tea.Tick fires ONCE, so a loop is kept alive by re-arming from its own tick
@@ -202,6 +215,7 @@ func (m model) pollReconcile() tea.Cmd {
 		m.fetchGovernor(),
 		m.fetchGovernorInterval(),
 		m.fetchHiveID(),
+		m.fetchVersion(),
 	)
 }
 
@@ -219,12 +233,20 @@ func (m model) pollReconcile() tea.Cmd {
 // connected stream stretched them to 60s: the Tokens and Events panes were at
 // their stalest precisely when the header said the frame was live.
 func (m model) pollActivity() tea.Cmd {
-	return tea.Batch(
+	cmds := []tea.Cmd{
 		m.fetchTokens(),
 		m.fetchCosts(),
 		m.fetchEvents(),
 		m.fetchRuns(),
-	)
+		m.fetchPlanGates(),
+	}
+	// The Contributors overlay refreshes on this cadence only while it is
+	// open: nothing else in the frame renders the roster, so reading it with
+	// the overlay closed would spend a request to learn nothing.
+	if m.contributorsVisible {
+		cmds = append(cmds, m.fetchContributors())
+	}
+	return tea.Batch(cmds...)
 }
 
 // fetchAgents resolves to a panes.AgentsMsg on success and a fetchErrMsg on
@@ -259,6 +281,25 @@ func (m model) fetchAgents() tea.Cmd {
 // `governor:` field.
 type governorStatusMsg struct {
 	status client.GovernorStatus
+
+	// alerts is the systemAlerts list from the same /api/status read, for the
+	// header (hivecommons/hive#23381). Nil means this message did not carry
+	// an alert reading at all; a successful read with no alerts is a non-nil
+	// empty slice, so the two cannot be confused.
+	alerts []client.SystemAlert
+}
+
+// governorFetchSource and versionFetchSource name the fetchErrMsg sources the
+// header's health fields react to. Constants rather than literals so the
+// fetch and the handler that clears the field cannot drift apart.
+const (
+	governorFetchSource = "governor"
+	versionFetchSource  = "version"
+)
+
+// versionMsg is a successful GET /api/version read.
+type versionMsg struct {
+	version client.VersionStatus
 }
 
 // governorIntervalMsg is a successful configuration read from
@@ -293,11 +334,11 @@ type hiveIDMsg struct {
 // did.
 func (m model) fetchGovernor() tea.Cmd {
 	return func() tea.Msg {
-		status, err := m.api.Governor(context.Background())
+		status, alerts, err := m.api.GovernorAndAlerts(context.Background())
 		if err != nil {
-			return fetchErrMsg{source: "governor", err: err}
+			return fetchErrMsg{source: governorFetchSource, err: err}
 		}
-		return governorStatusMsg{status: status}
+		return governorStatusMsg{status: status, alerts: alerts}
 	}
 }
 
@@ -418,6 +459,31 @@ func (m model) fetchEvents() tea.Cmd {
 			return fetchErrMsg{source: "events", err: err}
 		}
 		return panes.EventsMsg{Events: events}
+	}
+}
+
+// fetchVersion reads the running version and upgrade availability for the
+// header. It is in the reconcile class: a build changes on human timescales.
+func (m model) fetchVersion() tea.Cmd {
+	return func() tea.Msg {
+		version, err := m.api.Version(context.Background())
+		if err != nil {
+			return fetchErrMsg{source: versionFetchSource, err: err}
+		}
+		return versionMsg{version: version}
+	}
+}
+
+// fetchContributors reads the contributor roster for the Contributors
+// overlay. Unlike the grid's fetches a failure is delivered, not swallowed,
+// because the overlay must tell a failed read from an empty roster.
+func (m model) fetchContributors() tea.Cmd {
+	return func() tea.Msg {
+		contributors, err := m.api.Contributors(context.Background())
+		if err != nil {
+			return panes.ContributorsMsg{Err: err}
+		}
+		return panes.ContributorsMsg{Contributors: contributors, ObservedAt: time.Now()}
 	}
 }
 

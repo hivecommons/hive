@@ -12,6 +12,27 @@ import (
 	hgithub "github.com/hivecommons/hive/pkg/github"
 )
 
+// noteInaccessibleRepo logs a 404 repo skip at WARN once per streak and at
+// Info on later sweeps (#23312). A deleted repo, or one the App lost access
+// to, is a standing condition; a WARN every sweep tripped the selfreporter's
+// repeated-error class.
+func (c *Engine) noteInaccessibleRepo(msg, repo string, err error) {
+	if c.memory().markOnce(inaccessibleRepoKey(msg, repo), c.clock()) {
+		c.warn(msg, "repo", repo, "error", err)
+		return
+	}
+	c.info(msg, "repo", repo, "error", err)
+}
+
+// noteRepoAccessible re-arms the WARN once the repo answers again.
+func (c *Engine) noteRepoAccessible(msg, repo string) {
+	c.memory().forgetOnce(inaccessibleRepoKey(msg, repo))
+}
+
+func inaccessibleRepoKey(msg, repo string) string {
+	return "inaccessible-repo|" + msg + "|" + repo
+}
+
 // SweepQueuedAutoMerges consumes the configured Hive merger-queue label. It
 // only squashes open, labelled, non-draft PRs in managed repos after GitHub
 // reports them mergeable, commit statuses/check-runs are green, the latest
@@ -56,11 +77,12 @@ func (c *Engine) SweepQueuedAutoMerges(ctx context.Context, opts AutoMergeSweepO
 		issues, err := c.listQueuedPullRequestIssues(ctx, owner, repoName, label)
 		if err != nil {
 			if isGitHubStatus(err, http.StatusNotFound) {
-				c.warn("automerge sweep skipped inaccessible repo", "repo", repo, "error", err)
+				c.noteInaccessibleRepo("automerge sweep skipped inaccessible repo", repo, err)
 				continue
 			}
 			return result, err
 		}
+		c.noteRepoAccessible("automerge sweep skipped inaccessible repo", repo)
 		for _, issue := range issues {
 			if len(result.Merged) >= maxMerges {
 				break
@@ -202,11 +224,12 @@ func (c *Engine) SweepSelfAuthoredAutoMerges(ctx context.Context, opts AutoMerge
 		prs, skipReason, err := c.openPullRequests(ctx, owner, repoName, opts.Targets)
 		if err != nil {
 			if isGitHubStatus(err, http.StatusNotFound) {
-				c.warn("self-authored automerge sweep skipped inaccessible repo", "repo", repo, "error", err)
+				c.noteInaccessibleRepo("self-authored automerge sweep skipped inaccessible repo", repo, err)
 				continue
 			}
 			return result, err
 		}
+		c.noteRepoAccessible("self-authored automerge sweep skipped inaccessible repo", repo)
 		if skipReason != "" {
 			c.info("self-authored automerge sweep skipped repo", "repo", repo, "reason", skipReason)
 			continue

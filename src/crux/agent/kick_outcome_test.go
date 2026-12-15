@@ -117,6 +117,9 @@ func TestPaneShowsTurnEnded(t *testing.T) {
 	if paneShowsTurnEnded("❯\n────────\n ● Waiting for background agents · 500 B esc stop agents") {
 		t.Error("a pane waiting for background agents must not read as turn ended")
 	}
+	if paneShowsTurnEnded(" Ran 5 commands, read 1 file\n❯\n────────\n ◎ Working · 1.8 KiB ctrl+c interrupt") {
+		t.Error("a Copilot 1.0.118 mid-turn footer must not read as turn ended (#23126)")
+	}
 	if paneShowsTurnEnded("") {
 		t.Error("an empty capture is not a finished turn")
 	}

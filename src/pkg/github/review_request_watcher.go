@@ -611,7 +611,11 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 							slog.String("repo", req.Repo), slog.Int("number", req.Number), slog.String("error", ferr.Error()))
 					}
 				}
-				c.recordReviewEvidence(ctx, verdictReq, c.recordReviewVerdict(ctx, verdictReq, ""), nil, nowFn())
+				verdicts := c.recordReviewVerdict(ctx, verdictReq, "")
+				c.recordReviewEvidence(ctx, verdictReq, verdicts, nil, nowFn())
+				if len(verdicts) > 0 {
+					c.notifyReviewAction(req, nowFn())
+				}
 				if err := c.fileOutOfScopeReviewBacklog(ctx, verdictReq, nowFn().UTC()); err != nil {
 					c.logger.Warn("review-request watcher: could not file out-of-scope backlog",
 						slog.String("repo", req.Repo), slog.Int("number", req.Number),
@@ -660,6 +664,9 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 			}
 			verdicts := c.recordReviewVerdict(ctx, verdictReq, "")
 			c.recordReviewEvidence(ctx, verdictReq, verdicts, nil, nowFn())
+			if len(verdicts) > 0 {
+				c.notifyReviewAction(req, nowFn())
+			}
 			c.dismissOwnStaleChangeRequests(ctx, verdictReq, verdicts)
 			if err := c.fileOutOfScopeReviewBacklog(ctx, verdictReq, nowFn().UTC()); err != nil {
 				c.logger.Warn("review-request watcher: could not file out-of-scope backlog",
@@ -729,6 +736,9 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 		}
 		verdicts := c.recordReviewVerdict(ctx, verdictReq, "")
 		c.recordReviewEvidence(ctx, verdictReq, verdicts, nil, nowFn())
+		if len(verdicts) > 0 {
+			c.notifyReviewAction(req, nowFn())
+		}
 		c.dismissOwnStaleChangeRequests(ctx, verdictReq, verdicts)
 		if err := c.fileOutOfScopeReviewBacklog(ctx, verdictReq, nowFn().UTC()); err != nil {
 			c.logger.Warn("review-request watcher: could not file out-of-scope backlog",
@@ -754,7 +764,7 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 		// Not on a same-head COMMENT downgrade: the score would count the
 		// refused perspectives' verdicts the body leaves out.
 		if c.confidenceScoreOn() && sameHeadNote == "" {
-			b = appendConfidenceLine(b, req.Report, c.perspectives)
+			b = appendConfidenceLine(b, req.Report, c.perspectives, c.reviewBlockAt())
 		}
 		if c.attributionTrailerOn() {
 			b = AppendTrailer(b, meta)
@@ -811,6 +821,7 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	decisionDeduped := false
 	ownPRNote := ""
 	reviewSubmitted := false
+	reviewWritten := false
 	if leak, ok := c.scanCanaryText(req.Body+"\n"+inlineCommentsText(req.Comments), "hive-review:"+req.Repo); ok && c.canaryFailClosed {
 		err = fmt.Errorf("ioscan canary leak detected: agent=%s source=%s", leak.Agent, leak.Source)
 	} else if req.Revise {
@@ -819,9 +830,11 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 		// normally: a first review is not a revision.
 		var revised bool
 		created, revised, err = c.reviseReview(ctx, req, body)
+		reviewWritten = revised && err == nil
 		if err == nil && created == nil && !revised {
 			reviewSubmitted = true
 			created, _, err = postClient.PullRequests.CreateReview(ctx, owner, repoName, req.Number, reviewReq)
+			reviewWritten = err == nil
 		}
 	} else if existing := c.findOwnOpenDecisionReview(ctx, owner, repoName, req.Number, req.Body); existing != nil && apiEvent == "COMMENT" {
 		// The same decision question is already standing on this PR from
@@ -833,8 +846,10 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 			body = buildBody(foldInlineComments(req.Body, req.Comments))
 			c.logInlineFold(req, len(req.Comments), "decision review refreshed in place")
 		}
+		changed := reviseBodyDigest(existing.GetBody()) != reviseBodyDigest(body)
 		created, err = c.refreshDecisionReview(ctx, owner, repoName, req.Number, existing, body)
 		if err == nil {
+			reviewWritten = changed
 			decisionDeduped = true
 		}
 	} else {
@@ -859,6 +874,7 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 				for {
 					created, _, apiErr = postClient.PullRequests.CreateReview(ctx, owner, repoName, req.Number, reviewReq)
 					if !IsOwnPullRequestReviewRefusal(apiErr) || ownPRNote != "" {
+						reviewWritten = apiErr == nil
 						return effects.Result{Provenance: provenance}, apiErr
 					}
 					// GitHub never lets the App approve or request changes on
@@ -981,6 +997,9 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	// review that never actually landed. The evidence bundle for the head
 	// records the same two things (review_evidence.go).
 	verdicts := c.recordReviewVerdict(ctx, verdictReq, "")
+	if reviewWritten || len(verdicts) > 0 {
+		c.notifyReviewAction(req, nowFn())
+	}
 	c.recordReviewEvidence(ctx, verdictReq, verdicts, created, nowFn())
 	c.dismissOwnStaleChangeRequests(ctx, verdictReq, verdicts)
 	if err := c.fileReviewBacklog(ctx, verdictReq, nowFn().UTC(), created); err != nil {
@@ -998,6 +1017,10 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	c.logger.Info("review-request watcher: review submitted by App bot",
 		slog.String("repo", req.Repo), slog.Int("number", req.Number),
 		slog.String("state", state), slog.String("agent", req.Agent))
+}
+
+func (c *Client) notifyReviewAction(req ReviewRequest, at time.Time) {
+	c.notifyAgentAction(AgentAction{Agent: req.Agent, Kind: AgentActionReview, Repo: req.Repo, Number: req.Number, At: at})
 }
 
 func (c *Client) denyReviewRequest(path string, req ReviewRequest, reason string, nowFn func() time.Time) {
@@ -1087,6 +1110,9 @@ func (c *Client) handleReviewThreadRequest(ctx context.Context, path string, req
 		return
 	}
 
+	if !resolve {
+		c.notifyReviewAction(req, nowFn())
+	}
 	c.recordWriteAudit(AuditActionPRReviewed, meta,
 		WriteTarget{Repo: req.Repo, Number: req.Number},
 		"state", state,
@@ -1166,7 +1192,9 @@ func WriteReviewRequest(dir string, req ReviewRequest) (string, error) {
 // disagree. A request without a parseable verdict gets no line: the score is
 // a function of the verdict, and a guess would be worse than silence. The
 // line goes above the attribution trailer so it reads as part of the review.
-func appendConfidenceLine(body, rawReport string, set review.PerspectiveSet) string {
+// blockAt is review.severity.block_at, the line the aggregation judges with,
+// so a low-only change request scores as one under P3 here too.
+func appendConfidenceLine(body, rawReport string, set review.PerspectiveSet, blockAt string) string {
 	raw := strings.TrimSpace(rawReport)
 	if raw == "" {
 		return body
@@ -1175,7 +1203,7 @@ func appendConfidenceLine(body, rawReport string, set review.PerspectiveSet) str
 	if err != nil || len(reports) == 0 {
 		return body
 	}
-	conf := review.ScoreConfidence(review.ScopeEffectiveReports(reports), set.Len())
+	conf := review.ScoreConfidence(review.ScopeEffectiveReportsAt(reports, blockAt), set.Len())
 	line := conf.Render()
 	// A redundant PR is not bad code: name the reason instead of a 0/5.
 	if of := redundantOfFromBody(body); of != "" && conf.Score < review.ConfidenceSafeFloor {

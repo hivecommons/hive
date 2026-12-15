@@ -29,9 +29,6 @@ import (
 )
 
 const (
-	// closingLinkCommitPages bounds the commit read: GitHub lists at most
-	// 250 commits for a pull request.
-	closingLinkCommitPages = 3
 	// closingLinkCacheMax bounds each closing-link cache; past it the cache
 	// starts over rather than growing with every head the hive ever saw.
 	closingLinkCacheMax = 4096
@@ -185,22 +182,16 @@ func (c *Engine) commitClosingRefs(ctx context.Context, owner, repo string, pr *
 		return refs, nil
 	}
 	caller := hgithub.WithRESTCaller(ctx, "hive:automerge_closing_link")
-	opts := &gh.ListOptions{PerPage: 100}
-	var messages []string
-	for page := 0; page < closingLinkCommitPages; page++ {
-		commits, resp, err := c.gh.PullRequests.ListCommits(caller, owner, repo, pr.GetNumber(), opts)
-		if err != nil {
-			return nil, fmt.Errorf("listing commits for %s#%d: %w", fullRepo, pr.GetNumber(), err)
-		}
-		for _, commit := range commits {
-			messages = append(messages, commit.GetCommit().GetMessage())
-		}
-		if resp == nil || resp.NextPage == 0 {
-			break
-		}
-		opts.Page = resp.NextPage
+	commits, _, err := hgithub.ListPRRepositoryCommits(caller, c.gh, owner, repo, pr.GetNumber())
+	if err != nil {
+		return nil, err
 	}
-	refs = hgithub.GitHubClosingRefs(strings.Join(messages, "\n\n"), fullRepo)
+	var messages strings.Builder
+	for _, commit := range commits {
+		messages.WriteString(commit.GetCommit().GetMessage())
+		messages.WriteString("\n\n")
+	}
+	refs = hgithub.GitHubClosingRefs(messages.String(), fullRepo)
 	c.closingLinkMu.Lock()
 	if c.closingCommitRefs == nil || len(c.closingCommitRefs) >= closingLinkCacheMax {
 		c.closingCommitRefs = map[string][]int{}

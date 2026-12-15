@@ -208,6 +208,14 @@ func onlineContributorIDs(profiles []ContributorProfile, lastSeen map[string]tim
 }
 
 func (s *Server) registerContributeRoutes() {
+	// Quarantine any bot/app/test contributor profiles that predate the
+	// registration guard (isBotOrTestLogin). Renames into quarantine/, never
+	// deletes, and is idempotent, so this is a safe boot-time migration.
+	if moved, err := quarantineBotContributorProfiles(); err != nil {
+		s.logger.Error("contributor bot-record quarantine failed", "error", err)
+	} else if len(moved) > 0 {
+		s.logger.Info("quarantined bot/test contributor profiles", "logins", moved)
+	}
 	// Persist legacy token timestamps at migration, not their original signup.
 	for _, p := range listContributorProfiles() {
 		if err := s.contributorTokenPolicy().migrate(&p, time.Now().UTC()); err != nil {
@@ -284,6 +292,9 @@ func (s *Server) registerContributeRoutes() {
 	// aggregate model/CLI counts only, no contributor usernames, tokens, reasons,
 	// or per-contributor rows.
 	s.mux.HandleFunc("GET /api/contribute/effective-models", s.handleContributeEffectiveModels)
+	// Per-contributor PR outcomes with 14-day revert rate and outside-the-queue
+	// share over the same PR history and window (#24054).
+	s.mux.HandleFunc("GET /api/contribute/contributor-outcomes", s.handleContributeContributorOutcomes)
 	// Eval family (hivecommons/hive#22316, children #22336/#22351/#22354/
 	// #22357/#22358/#22359): the scored results, the Bradley-Terry
 	// head-to-head, and the (off-by-default) blinded judge. The operator's
@@ -325,6 +336,12 @@ func (s *Server) registerContributeRoutes() {
 	// (only public issue metadata + public PR numbers; no tokens, no PII). Fetched
 	// after page load so a slow GitHub PR-link lookup never delays the page render.
 	s.mux.HandleFunc("GET /api/contribute/triage", s.handleContributeTriage)
+	// Read-only REWORK queue (hivecommons/hive#23601): every open PR at a
+	// rework stage (070 / 071 / 072 / 074), grouped Waiting on operator / Waiting
+	// on author / Reworking / Hive fixing, projected from the memoised stage tracker plus
+	// the fleet snapshot. Public like /triage, but a caller without a
+	// dashboard role sees only the hive's public repositories.
+	s.mux.HandleFunc("GET /api/contribute/rework", s.handleContributeRework)
 	// Operator eval queue (hivecommons/hive#22339). Owner/read-write only,
 	// enforced IN-HANDLER via requireContributorWrite (the prefix is public).
 	s.mux.HandleFunc("GET /api/contribute/eval/tasks", s.handleContributeEvalTasks)
@@ -369,6 +386,8 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("PUT /api/contributors/{id}/trust", s.handleContributorTrust)
 	s.mux.HandleFunc("PUT /api/contributors/{id}/agent-role", s.handleContributorAgentRole)
 	s.mux.HandleFunc("PUT /api/contributors/{id}/agent-role-grants", s.handleContributorAgentRoleGrants)
+	s.mux.HandleFunc("PUT /api/contributors/{id}/model-exception", s.handleContributorModelExceptionPut)
+	s.mux.HandleFunc("DELETE /api/contributors/{id}/model-exception", s.handleContributorModelExceptionDelete)
 	s.mux.HandleFunc("POST /api/contributors/{id}/revoke", s.handleContributorRevoke)
 	s.mux.HandleFunc("POST /api/contributors/{id}/requeue", s.handleContributorRequeue)
 	s.mux.HandleFunc("DELETE /api/contributors/{id}", s.handleContributorDelete)
@@ -510,6 +529,13 @@ func (s *Server) handleContributeRegister(w http.ResponseWriter, r *http.Request
 	username := strings.TrimSpace(req.GitHubUsername)
 	if username == "" || !isValidUsername(username) {
 		jsonError(w, "Invalid github_username", http.StatusBadRequest)
+		return
+	}
+	// A GitHub App, bot, or synthetic test/probe login is never a newcomer
+	// contributor. Reject it here so it never becomes a profile record; the
+	// boot-time quarantine cleans up any that predate this guard.
+	if isBotOrTestLogin(username) {
+		jsonError(w, "github_username may not be a bot, app, or test account", http.StatusBadRequest)
 		return
 	}
 
@@ -1201,6 +1227,24 @@ func (s *Server) handleContributeFleet(w http.ResponseWriter, r *http.Request) {
 		heldCount = s.contributeHub.HeldCount()
 		umbrellaCount, humanOnlyCount = s.contributeHub.ExcludedCounts()
 	}
+	// hivecommons/hive#23606: the hive's own agents holding an issue or PR,
+	// as sanitized rows beside the contributor rows. fleetHiveWork copies
+	// named fields only, so no prompt, pane or token reaches a row, but a
+	// row still names its repo, number and URL. A caller without a dashboard
+	// role therefore only sees rows for the hive's public repositories.
+	var hiveAllow func(string) bool
+	if !s.fleetHiveViewerSeesAllRepos(r) {
+		hiveAllow = s.publicRepos().allows
+	}
+	if hive := s.hiveFleetWork(hiveAllow); len(hive) > 0 {
+		snap.Work = append(snap.Work, hive...)
+		sort.SliceStable(snap.Work, func(i, j int) bool {
+			if snap.Work[i].Repo != snap.Work[j].Repo {
+				return snap.Work[i].Repo < snap.Work[j].Repo
+			}
+			return snap.Work[i].Number < snap.Work[j].Number
+		})
+	}
 	// #7317 item 3: the live pane tail is gated exactly like the stored one on
 	// /api/contribute/runs — see paneTailViewer. The snapshot builds it for
 	// every viewer (it is a bounded copy, cheap) and this boundary decides who
@@ -1291,6 +1335,9 @@ func (s *Server) handleContributeQueue(w http.ResponseWriter, r *http.Request) {
 	if username := s.resolveViewerUsername(r); username != "" {
 		if profile := findContributor(username); profile != nil {
 			personalizeQueueByInterests(queue, profile.LabelInterests)
+			// #23728: mark the rows the assigner would refuse this viewer
+			// and keep them off the top, after the interest float.
+			s.contributeHub.markQueueNotOffered(queue, profile, time.Now())
 			// Echo the viewer's own interests so the Operations tab can render the
 			// editor pre-filled without a second round-trip.
 			resp["interests"] = profile.LabelInterests

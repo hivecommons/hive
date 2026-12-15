@@ -2,7 +2,8 @@
        The stage tracker payload carries waiting_on_human (stage_tracker_waiting.go):
        every open item parked on the signed-in operator / maintainers, with a
        kind (needs-decision, ready-for-human-merge, approve-needed,
-       returned-to-contributor-offline, re-review-requested,
+       returned-to-contributor, returned-to-contributor-offline,
+       re-review-requested,
        other-human-wait) and who the wait
        is attributed to. Three surfaces read it so a human wait is never
        silent (hivecommons/hive#15638): a second, attention-coloured badge on
@@ -19,6 +20,7 @@
       'needs-decision': 'needs your decision',
       'ready-for-human-merge': 'ready for you to merge',
       'approve-needed': 'needs your approval',
+      'returned-to-contributor': 'contributor online, grace elapsed — adopt or wait',
       'returned-to-contributor-offline': 'contributor offline — adopt or reroute',
       're-review-requested': 'waiting on a re-review',
       'other-human-wait': 'needs a person',
@@ -89,6 +91,13 @@
 
     // One toast per ten minutes at most, only when the count rose since the
     // previous payload, never in kiosk mode (a wall display cannot act).
+    // The item set the operator last dismissed with the ×; the same set
+    // never toasts again until it changes.
+    let _stageTrackerWaitingDismissedSig = '';
+    function stageTrackerWaitingSig(w) {
+      return w.items.map(it => (it.repo || '') + '#' + it.number).sort().join(',');
+    }
+
     function stageTrackerWaitingToast(w, nowMs) {
       const prev = _stageTrackerWaitingPrevCount;
       _stageTrackerWaitingPrevCount = w.count;
@@ -97,9 +106,11 @@
       let last = 0;
       try { last = Number(localStorage.getItem(STAGE_TRACKER_WAITING_TOAST_KEY)) || 0; } catch {}
       if (nowMs - last < STAGE_TRACKER_WAITING_TOAST_GAP_MS) return;
+      const sig = stageTrackerWaitingSig(w);
+      if (sig === _stageTrackerWaitingDismissedSig) return;
       try { localStorage.setItem(STAGE_TRACKER_WAITING_TOAST_KEY, String(nowMs)); } catch {}
       if (typeof showToast !== 'function') return;
-      showToast(stageTrackerWaitingToastText(w), 'warning', { actionLabel: 'Show', onAction: showWaitingOnYou, autoDismissMs: stageTrackerToastMs('info') });
+      showToast(stageTrackerWaitingToastText(w), 'warning', { actionLabel: 'Show', onAction: showWaitingOnYou, autoDismissMs: stageTrackerToastMs('info'), dismissible: true, onDismiss: () => { _stageTrackerWaitingDismissedSig = sig; } });
     }
 
     function stageTrackerWaitingToastText(w) {

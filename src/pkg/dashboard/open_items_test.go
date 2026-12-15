@@ -252,10 +252,8 @@ func TestSeedOpenItemsFromForge(t *testing.T) {
 	}
 }
 
-// The SPA side of the same contract: the Overview sidebar pill prints the
-// tile's totals and the activity monitor's header prints the tracker's
-// open_issues/open_prs — fed from one status snapshot they are the same
-// numbers, stale or not.
+// The sidebar, tiles and Activity Monitor count the same last-good rows
+// and identify them as stale.
 func TestOpenItemsPillAndTrackerHeaderDerivation(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not installed")
@@ -290,9 +288,10 @@ const prSlices = ['waiting', 'eligible', 'blocked', 'in-review', 'open', 'draft'
 renderOverviewKPIs(status.repos, issueSlices, prSlices, { showKPIs: true });
 const pillEl = document.getElementById('overview-sidebar-badge');
 const tile = status.overviewTotals;
-assert.strictEqual(pillEl.textContent, 'BP = ' + tile.issues.forge + '/' + tile.prs.forge, 'pill mirrors the tile');
+assert.strictEqual(pillEl.textContent, 'BP = ' + tile.issues.forge + '/' + tile.prs.forge);
+assert.match(pillEl.title, /stale since .+ · serving last-good/);
 assert.strictEqual(pillEl.hidden, false);
-assert.ok(pillEl.title.includes('stale since'), 'pill title names the last-good state: ' + pillEl.title);
+assert.ok(tracker.open_counts_stale_reason, 'tracker marks the same snapshot stale');
 assert.strictEqual(tile.issues.forge, status.openItems.issues);
 assert.strictEqual(tile.prs.forge, status.openItems.prs);
 const open = stageTrackerOpenCounts(tracker);

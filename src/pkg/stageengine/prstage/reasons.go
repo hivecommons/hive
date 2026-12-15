@@ -76,6 +76,7 @@ const (
 	ContributorLaneReasonClaimTier         = "contributor-lane:claim-tier-untrusted"
 	ContributorLaneReasonClaimUnverified   = "contributor-lane:claim-unverified"
 	ContributorLaneReasonFilesEvidence     = "contributor-lane:files-evidence"
+	ContributorLaneReasonNoDCO             = "contributor-lane:no_dco"
 	ContributorLaneReasonNoAppBotLogin     = "contributor-lane:no-app-bot-login"
 	// ContributorLaneReasonOperatorApproval is the admit reason when a
 	// person's Approve admitted the head (hivecommons/hive#15136).

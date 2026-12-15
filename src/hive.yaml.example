@@ -58,13 +58,30 @@ project:
   #     write_token_file: /data/secrets/ref-pat   # optional; only with write
 
 # Optional opt-in "clanker-requested" policy, under project.issue_filter.reporter_trust.
-# Off by default. While on, a PR carrying the label below is treated as held.
+# Off by default. It acts on PRs from authors the hive has not approved that did not
+# come through the contributor relay: park (label, hold, one notice), close (one
+# notice, then close; at most 60 per repository per hour) or report (audit only,
+# no change on GitHub). Bots, the hive's own identities and relay PRs are exempt.
+# Roll out with report first, then close. On a hub-managed hive, upgrade the hub
+# first. See docs/contributor-relay.md#steering-outside-prs-to-the-relay-clanker_requested.
 # project:
 #   issue_filter:
 #     reporter_trust:
-#       clanker_requested: true                       # default: false
+#       clanker_requested: true                       # default: false (hive-wide switch)
 #       clanker_requested_label: clanker-requested    # default: clanker-requested; must not be blank
 #       clanker_requested_addendum: ""                # optional free text, max 1000 bytes
+#       clanker_requested_action: park                # park (default) | close | report
+#       clanker_requested_approved_tiers: [trusted, merger, advisor]  # the default; verified, non-revoked only
+#       clanker_requested_approved_users:             # optional; matched on the account ID
+#         - id: 1234567
+#           login: someone
+#       clanker_requested_close_message: ""           # empty = built-in wording; {linked_issues}, {relay_setup_url}; max 4000 bytes
+#       clanker_requested_park_message: ""            # empty = built-in wording; same placeholders and limit
+#   repo_policies:
+#     - repo: owner/name
+#       clanker_requested_action: report              # off | park | close | report; omit to inherit
+#       clanker_requested_approved_tiers: [trusted]   # replaces the hive-wide set; [] = no tier approves
+#       clanker_requested_approved_users: []          # adds to the hive-wide list
 
 # Agent-filed strategist and outreach proposals are held by default until
 # acknowledged. Set this to {} to disable, or configure marker lists; see
@@ -279,8 +296,11 @@ project:
 #       upstream: origin-owner/thing   # optional owner/repo
 #       sources: [releases, prs]       # default: both
 #       pr_labels: [bug, security]     # empty = all merged PRs
+#       exclude_paths: [macos/**]      # upstream files this fork keeps but does not support
 #       max_issues_per_run: 5          # omit = no cap
 #       label: upstream/port           # default upstream/port
+#       candidates: true               # label merged fork fixes upstream still needs as upstream-candidate
+#       candidates_since: 2026-01-01   # optional merge date to scan from; default start_from, else the fork point
 
 ioscan:
   enabled: true                           # default: true; scans untrusted text before agent kicks
@@ -290,6 +310,7 @@ ioscan:
     enabled: false                        # default: false; optional LLM judge for semantic plain-English injections
     model: ""                             # empty uses governor.litellm default_model, then gpt-4o-mini
     backend: ""                           # empty = HTTP endpoint; "claude" runs the classifier through the tool-less CLI (copilot/codex/gemini refused at boot)
+    reasoning_effort: ""                  # model endpoint only: optional OpenAI reasoning_effort (e.g. "none" to disable thinking within the 180-token cap); empty omits it
     cli_budget_per_eval: 8                # CLI backend only: classifier calls per scheduler pass
     cli_daily_quota: 500                  # CLI backend only: classifier calls per UTC day
     warn_threshold: 0.55                  # advisory bead/audit threshold
@@ -1285,6 +1306,15 @@ github:
   # Batch open PR detail and CI rollups with GraphQL during scans (default true).
   graphql_pr_batch: true
   graphql_pr_batch_page_size: 50
+  # Set webhooks.polling_only: true only when this hive cannot receive
+  # webhooks at all (behind NAT, on a private tailnet, ...): polling is then
+  # the intended mode, so the dashboard raises neither webhook banner and
+  # /api/status reports mode_reason_code owner_chose_polling. Leave unset to
+  # keep the missing/dead-webhook warning banners (#23188). A hive that never
+  # had a delivery and whose dashboard.public_url names a private, tailnet or
+  # local host is detected without this key (not_reachable, #23269).
+  # webhooks:
+  #   polling_only: true
 
   # Option 2: GitHub App (recommended for production)
   # app_id: 12345
@@ -1648,6 +1678,13 @@ knowledge:
     # 1 ranks by relevance alone; lower values prefer a different source over
     # a restatement. Near-duplicates always collapse before selection.
     mmr_lambda: 0.7
+    # Knowledge aging (#23961): an approved entry whose provenance
+    # (verified_at, a source date, or the page's update time) is older than
+    # this many days is carried in kicks marked stale with its date and
+    # ranked after fresh entries, not injected as plain fact. 0 = default
+    # (180, the freshness bucket the confidence scoring uses); a very large
+    # value disables aging.
+    max_age_days: 180
 
 # Write-back containment — what the platform may say on GitHub unasked.
 # Applies to comments/labels/reviews on PRs and issues hive did not open and

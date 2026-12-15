@@ -1397,22 +1397,51 @@ func contributorLaneLinkedIssues(body, fullRepo string) []int {
 // CI workflow/action definitions and test deletion. It returns "" when the
 // diff may be merged unattended.
 func contributorLaneDiffReason(files []intent.ChangedFile) string {
-	for _, f := range files {
-		if intent.PathMatchesAny(f.Filename, contributorLaneWorkflowPaths) {
-			return contributorLaneReasonWorkflowPath
-		}
+	if AdoptionWorkflowFenced(files) {
+		return contributorLaneReasonWorkflowPath
 	}
 	return contributorLaneTestsRemovedReason(files)
+}
+
+// AdoptionWorkflowFenced reports whether files edit a GitHub workflow or
+// action definition (contributorLaneWorkflowPaths), the diff fence
+// contributorLaneDiffReason calls contributor-lane:workflow-path. A forced
+// or requested adoption of such a head is always refused: supersession
+// would publish the edits on a branch of the base repository
+// (AdoptionWorkflowRefusedComment). The dashboard reads it before it
+// accepts Adopt / Adopt now (hivecommons/hive#23330). A workflow or action
+// file renamed away is listed under its new path, so the old path counts
+// too (GHSA-g7f3-mc7r-ffvm).
+func AdoptionWorkflowFenced(files []intent.ChangedFile) bool {
+	for _, f := range files {
+		if intent.PathMatchesAny(f.Filename, contributorLaneWorkflowPaths) {
+			return true
+		}
+		if prev := strings.TrimSpace(f.PreviousFilename); prev != "" && intent.PathMatchesAny(prev, contributorLaneWorkflowPaths) {
+			return true
+		}
+	}
+	return false
 }
 
 // contributorLaneTestsRemovedReason is contributorLaneDiffReason's test
 // deletion fence on its own: contributorLaneReasonTestsRemoved when the diff
 // deletes a test file or removes test lines past the floor and ratio, else "".
+// A test file renamed to a non-test path is a deletion (GHSA-g7f3-mc7r-ffvm):
+// the files API lists the rename under its new path, but the tests are gone.
 func contributorLaneTestsRemovedReason(files []intent.ChangedFile) string {
 	adds, dels := 0, 0
 	for _, f := range files {
 		if !contributorLaneIsTestPath(f.Filename) {
-			continue
+			if prev := strings.TrimSpace(f.PreviousFilename); prev == "" || !contributorLaneIsTestPath(prev) {
+				continue
+			}
+			// The old path was a test file; only a rename to another test
+			// path keeps them.
+			if !strings.EqualFold(strings.TrimSpace(f.Status), "renamed") {
+				continue
+			}
+			return contributorLaneReasonTestsRemoved
 		}
 		if strings.EqualFold(f.Status, "removed") {
 			return contributorLaneReasonTestsRemoved
@@ -1756,6 +1785,9 @@ func (c *Engine) evaluateContributorLanePR(ctx context.Context, displayRepo, own
 		return eval, reason, nil
 	}
 	c.clearUnauthorized(ctx, displayRepo, owner, repo, pr, number, unauthorizedStepApproveWorkflowRuns)
+	if reason, err := c.contributorDCOGate(ctx, owner, repo, pr); err != nil || reason != "" {
+		return eval, reason, err
+	}
 	if !verdict.Configured {
 		return eval, contributorLaneReasonNoReviewer, nil
 	}
@@ -1831,6 +1863,7 @@ func (c *Engine) trySweepContributorLanePR(ctx context.Context, displayRepo, own
 		return AutoMergeSweepEvent{}, "fetch-pr", err
 	}
 	defer unlock()
+	ctx = hgithub.WithPRCommitList(ctx, owner, repo, number)
 	eval, reason, err := c.evaluateContributorLanePR(ctx, displayRepo, owner, repo, number, policy, false)
 	if err != nil {
 		return AutoMergeSweepEvent{}, reason, err

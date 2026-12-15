@@ -151,6 +151,27 @@ func resolveIssueLabelFacts(in IssueStageInput, f *stageengine.Facts) {
 	if issueHasLabel(in.Labels, triageAwaitingLabel) {
 		is.TriageAwaitingLabel = triageAwaitingLabel
 	}
+	// A dedupe/hive advisory is a standing tracker, not work, by its label
+	// alone: the enumeration sets BucketHiveAdvisory, and the deriver agrees
+	// here so an out-of-cycle fact (a claim, a re-park) never stages it 010
+	// or, worse, 045 from a needs-human a triage bot added.
+	if issueHasLabel(in.Labels, dedupeAdvisoryLabelName) || issueHasLabel(in.Labels, advisoryLabelName) {
+		is.Bucket = stageengine.BucketHiveAdvisory
+	}
+	is.OperationalAlert = isOperationalAlertIssue(in.Title, in.Labels)
+	if is.OperationalAlert {
+		// An operations-family infrastructure alert is worked at 010, never
+		// parked on a person: clearing the park facts keeps a needs-human /
+		// needs-decision label added later from deriving 045, and a filtered
+		// park bucket is lifted back to actionable for the same reason.
+		f.Park.NeedsHuman = false
+		f.Park.DecisionLabel = ""
+		is.NeedsHumanLabel = ""
+		if is.Bucket == stageengine.BucketFiltered && hardSuppressIssueLabel([]string{in.Reason}) != "" &&
+			!strings.EqualFold(strings.TrimSpace(in.Reason), PossiblyExistsStageLabel) {
+			is.Bucket = stageengine.BucketActionable
+		}
+	}
 }
 
 // issueBlockerLookup reads the structured blocker recorded on an issue

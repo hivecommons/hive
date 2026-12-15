@@ -109,8 +109,8 @@ func TestContributeIssueGateResolvesGitHubClientPerCall(t *testing.T) {
 
 	var client *github.Client
 	gate := contributeIssueGate(&config.Config{}, func() *github.Client { return client })
-	if _, err := gate(context.Background(), "acme/widgets", 42); err == nil {
-		t.Fatal("missing GitHub client admitted")
+	if _, err := gate(context.Background(), "acme/widgets", 42); !errors.Is(err, github.ErrNoGitHubClient) {
+		t.Fatalf("missing GitHub client error = %v, want ErrNoGitHubClient", err)
 	}
 	client = github.NewClientForTest(server.URL, "acme", []string{"widgets"}, nil)
 	got, err := gate(context.Background(), "acme/widgets", 42)

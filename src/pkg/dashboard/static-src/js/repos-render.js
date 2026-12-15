@@ -18,6 +18,11 @@
       // pill and Overview filters.
       const inboxItems = yourTurnInboxItems(visibleRepos, pillFilter, overviewFilter);
       const inboxCounts = yourTurnCounts(inboxItems);
+      // Items the filters hide: the unfiltered set on every repository, or the
+      // server's own count when that is larger. Never claim "nothing waiting"
+      // while either is above zero.
+      const serverYourTurn = ((window._lastStatus || {}).yourTurn) || {};
+      const inboxHidden = inboxItems.length ? 0 : Math.max(yourTurnInboxItems(repos, null, null).length, (Number(serverYourTurn.prs) || 0) + (Number(serverYourTurn.issues) || 0));
       renderRepoLegend();
       renderOverviewCharts(repos);
       const activeSwarmRepo = ((status.swarm || {}).active || {}).repo || '';
@@ -69,7 +74,7 @@
         nhEl.style.display = counterText ? 'inline' : 'none';
       }
       const inboxEl = document.getElementById('repos-inbox');
-      if (inboxEl) setIfChanged(inboxEl, yourTurnInboxHTML(inboxItems, visibleRepos.map(repoEffectiveLevel)));
+      if (inboxEl) setIfChanged(inboxEl, yourTurnInboxHTML(inboxItems, visibleRepos.map(repoEffectiveLevel), inboxHidden));
       // "Reset layout" only appears once there is a layout to reset (#8000) —
       // a hive whose cards are all at the default has nothing for it to do.
       const resetBtn = document.getElementById('repos-reset-layout-btn');

@@ -42,7 +42,7 @@ func TestCheckEffortAllowed(t *testing.T) {
 		{"meets floor", "medium", false, "codex", "high", true},
 		{"below floor", "medium", false, "codex", "low", false},
 		{"below floor even when lenient on unknown", "high", false, "claude", "medium", false},
-		{"clamped floor for agy", "max", false, "agy", "high", true},
+		{"no longer clamped: agy accepts max, high is below it", "max", false, "agy", "high", false},
 		{"empty effort lenient", "medium", false, "codex", "", true},
 		{"empty effort strict", "medium", true, "codex", "", false},
 		{"invalid-for-backend strict", "low", true, "agy", "minimal", false},

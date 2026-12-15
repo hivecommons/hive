@@ -107,6 +107,8 @@ type taskListSweepFixture struct {
 	IsPR        bool
 	AuthorLogin string
 	AuthorType  string // "User" (default) or "Bot"
+	// SubIssues is the issue's sub_issues_summary block (nil = none).
+	SubIssues *IssueChildren
 }
 
 // taskListMergedPR is a closed+merged PR on the wire whose title/body may
@@ -215,6 +217,9 @@ func taskListSweepServer(t *testing.T, org, repo string, issues []taskListSweepF
 			entry["user"] = map[string]any{"login": iss.AuthorLogin, "type": authorType}
 			if iss.IsPR {
 				entry["pull_request"] = map[string]any{"url": fmt.Sprintf("/repos/%s/%s/pulls/%d", org, repo, iss.Number)}
+			}
+			if iss.SubIssues != nil {
+				entry["sub_issues_summary"] = iss.SubIssues
 			}
 			wire = append(wire, entry)
 		}

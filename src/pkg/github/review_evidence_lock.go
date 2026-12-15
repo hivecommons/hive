@@ -1,6 +1,7 @@
 package github
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -23,7 +24,16 @@ const reviewEvidenceLockName = ".lock"
 func lockReviewEvidenceDir(path string) func() {
 	dir := filepath.Dir(path)
 	if err := mkdirEvidenceDirs(dir); err != nil {
-		return func() {}
+		if !errors.Is(err, os.ErrPermission) {
+			return func() {}
+		}
+		// The canonical PR may not be creatable under a foreign-owned repo.
+		// Serialize read-modify-writes sharing this UID's repo fallback.
+		dir = filepath.Dir(reviewEvidenceRepoFallbackPath(path))
+		if err := mkdirEvidenceDirs(dir); err != nil {
+			return func() {}
+		}
+		forgetEvidenceSiblings(filepath.Dir(dir))
 	}
 	lockPath := filepath.Join(dir, reviewEvidenceLockName)
 	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o664)

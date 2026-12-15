@@ -67,7 +67,7 @@ func TestReasoningEffortMeetsFloor(t *testing.T) {
 		{"claude max meets xhigh", "claude", "max", "xhigh", true, true},
 		{"codex xhigh below max floor clamps to xhigh", "codex", "xhigh", "max", true, true},
 		{"codex high below clamped max floor", "codex", "high", "max", false, true},
-		{"agy high meets clamped max floor", "agy", "high", "max", true, true},
+		{"agy high below max floor now agy accepts max", "agy", "high", "max", false, true},
 		{"agy medium below clamped floor", "agy", "medium", "xhigh", false, true},
 		{"open-vocabulary backend uses ladder", "omp", "low", "medium", false, true},
 		{"open-vocabulary backend meets", "omp", "HIGH", "medium", true, true},

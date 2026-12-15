@@ -134,6 +134,12 @@ To retract an issue you filed by mistake, use `hive-open-issue close --repo
 <owner/repo> <number>` — it goes through the watcher with the App token, so it
 works even when the agent's own scoped token cannot edit or comment.
 
+Use `hive-open-issue close --repo <owner/repo> <number> --state-reason
+not_planned` when declining work rather than completing it. The `close`-only
+flag accepts `completed` or `not_planned` (also as `--state-reason=value`).
+Omitting it leaves GitHub's default (`completed`). The flag is ignored when
+closing a pull request and does not bypass any close gate for issues.
+
 A `close` request for an issue that still has an open GitHub sub-issue is
 refused: the request is parked as `.denied`, never retried, and the result
 carries the reason (`issue close refused: <owner/repo>#<n> has 2 open
@@ -213,6 +219,32 @@ the child through. The refusal is audited as
 ([#21062](https://github.com/hivecommons/hive/issues/21062)). In the kick's
 issue list such a parent carries an `already broken down` line.
 
+A parent is broken down by exactly one owner, and the decomposition request
+establishes that owner itself: the first `--parent` child of an unheld parent
+claims the parent for the requesting agent in the same step, recording the
+claim in the ledger the claim gate writes. Automatic decomposition therefore
+needs no human and no separate claim call. Only a real conflict is refused: a
+parent another principal already holds (`reason=parent_claimed`) is not broken
+down by this agent, the holder's own children are allowed, and a breakdown
+already in progress continues without a fresh claim check. A concurrent
+decomposition that loses the claim race is refused the same way. Without this,
+a spec can be split while nobody holds it and two agents build the same
+feature ([#23961](https://github.com/hivecommons/hive/issues/23961)).
+
+A parent is not broken down twice into the same work. A `--parent` child that
+duplicates an open sibling of the same root is refused (`reason=sibling_overlap`)
+and the result names the existing item: the earliest-created open sibling whose
+normalized title (the same canonical subject issue dedupe uses) or whose cited
+file-reference set (the same computation the PR-overlap guard and dispatch-time
+bundling run) matches the request. The file-set evidence needs two or more
+shared cited paths: a single shared file is the same-file signal the
+dispatch-time bundler groups on, so two steps of one feature that edit one file
+still bundle rather than being refused as duplicates. This applies even inside one agent's own
+breakdown, which is where a second write of the same feature arrives looking
+like a legitimate next child. Work or comment on the existing item instead; if
+the work is genuinely different, say how in the title and body and re-submit.
+An unrelated child of the same root is unaffected.
+
 ## A decomposition stamps the root's bundle directive
 
 Filing a `--parent` child is a decomposition, and a decomposed family is
@@ -243,6 +275,22 @@ makes; with no flag the default is consolidate. An explicit instruction also
 flips the root's earlier stamp, because the typed markers' precedence is
 last-wins - the same way a maintainer re-rules a family by appending a new
 marker.
+
+## Role credit on decomposed and planned items
+
+Every role that worked a hive-made item is credited, in order, in one hidden
+body marker that only grows
+([#23629](https://github.com/hivecommons/hive/issues/23629)):
+`<!-- hive:credit=spektacular,decomposer:scanner,consolidator:bundle -->`.
+An entry is a role, optionally qualified by what played it. The watcher
+credits a `--parent` child to its filing agent as `decomposer:<agent>`, and a
+task spektacular releases as an issue is credited `spektacular`. A credit
+marker in the agent's own text is dropped first: the relay, not the filer,
+says who worked the item. The GitHub author is unchanged; the Activity
+Monitor draws the list as one badge per role next to the title (for example
+`spektacular · decomposer: scanner · consolidator: bundle`), and on a PR row
+next to the PR number when the PR body carries the marker, as a bundled PR's
+does ([#23707](https://github.com/hivecommons/hive/issues/23707)).
 
 `--blocked-by <n[,n]>` records that the new issue must wait for issue(s) `n`
 in the same repo, as GitHub "blocked by" dependencies
