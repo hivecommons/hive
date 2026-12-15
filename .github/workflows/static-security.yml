@@ -85,8 +85,13 @@ jobs:
       # than a marketplace action.
       - name: Install semgrep
         run: |
-          python3 -m venv "$RUNNER_TEMP/semgrep"
-          "$RUNNER_TEMP/semgrep/bin/pip" install --quiet --disable-pip-version-check semgrep==1.183.0
+          # The pool image bakes this exact version into /opt/semgrep.
+          if [ "$(/opt/semgrep/bin/semgrep --version --disable-version-check 2>/dev/null)" = 1.183.0 ]; then
+            ln -s /opt/semgrep "$RUNNER_TEMP/semgrep"
+          else
+            python3 -m venv "$RUNNER_TEMP/semgrep"
+            "$RUNNER_TEMP/semgrep/bin/pip" install --quiet --disable-pip-version-check semgrep==1.183.0
+          fi
 
       - name: Rule fixtures
         run: '"$RUNNER_TEMP/semgrep/bin/semgrep" --test --metrics=off --disable-version-check .semgrep/rules'
@@ -185,8 +190,13 @@ jobs:
 
       - name: Install zizmor
         run: |
-          python3 -m venv "$RUNNER_TEMP/zizmor"
-          "$RUNNER_TEMP/zizmor/bin/pip" install --quiet --disable-pip-version-check zizmor==1.31.1
+          # The pool image bakes this exact version into /opt/zizmor.
+          if [ "$(/opt/zizmor/bin/zizmor --version 2>/dev/null)" = "zizmor 1.31.1" ]; then
+            ln -s /opt/zizmor "$RUNNER_TEMP/zizmor"
+          else
+            python3 -m venv "$RUNNER_TEMP/zizmor"
+            "$RUNNER_TEMP/zizmor/bin/pip" install --quiet --disable-pip-version-check zizmor==1.31.1
+          fi
 
       - name: Audit the workflows this PR adds or changes (blocking)
         if: github.event_name == 'pull_request'
