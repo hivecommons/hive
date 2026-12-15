@@ -125,6 +125,19 @@ state="$RPR_STATE"
 # so dispatch on the argv containing a /merge endpoint rather than on $1 $2.
 args="$*"
 case "$args" in
+  *"/commits/"*)
+    # The release step reads the merged commit back and refuses to tag when its
+    # body has no Signed-off-by trailer (#24045). An unsigned merge commit on
+    # protected history blocks every later v6 -> v7 forward merge on DCO.
+    echo commits >> "$state/timeline"
+    # The step passes --jq '.commit.message', which the stub does not interpret,
+    # so answer with the extracted text itself: subject, blank line, trailer.
+    if [ "$RPR_SCENARIO" = unsigned_merge_commit ]; then
+      printf '%s\n' 'release: v4.0.1'
+    else
+      printf '%s\n\n%s\n' 'release: v4.0.1' 'Signed-off-by: Andy Anderson <andy@clubanderson.com>'
+    fi
+    exit 0 ;;
   *"/statuses/"*)
     echo status >> "$state/timeline"
     if [ "$RPR_SCENARIO" = status_fails ]; then
@@ -143,8 +156,15 @@ case "$args" in
       *"sha=deadbeefcafe0000000000000000000000000000"*) ;;
       *) echo "STUBFAIL: merge called without -f sha=<head commit>: $args" >&2; exit 1 ;;
     esac
+    # merge_method=merge synthesises the commit server-side, so the sign-off can
+    # only arrive through commit_message. Dropping it silently reintroduces the
+    # unsigned-merge-commit class (#24045).
+    case "$args" in
+      *"commit_message="*"Signed-off-by: "*) ;;
+      *) echo "STUBFAIL: merge called without a Signed-off-by commit_message: $args" >&2; exit 1 ;;
+    esac
     case "$RPR_SCENARIO" in
-      ok|dispatch_fails) echo '{"sha":"feedfacefeedfacefeedfacefeedfacefeedface","merged":true,"message":"Pull Request successfully merged"}'; exit 0 ;;
+      ok|dispatch_fails|unsigned_merge_commit) echo '{"sha":"feedfacefeedfacefeedfacefeedfacefeedface","merged":true,"message":"Pull Request successfully merged"}'; exit 0 ;;
       missing_merge_sha) echo '{"merged":true,"message":"Pull Request successfully merged"}'; exit 0 ;;
       settle_then_ok)
         if [ "$n" -le 2 ]; then
@@ -252,9 +272,18 @@ grep -q '^pushed=true$' <<<"$ghout" && note_ok "pushed=true" || note_fail "GITHU
 [ "$(cat "$st/tag_target" 2>/dev/null)" = deadbeefcafe0000000000000000000000000000 ] \
   && note_ok "version tag targets the release commit (built tree + changelog), not the merge commit" \
   || note_fail "version tag did not target the release commit: $(cat "$st/tag_target" 2>/dev/null)"
-[ "$(tr '\n' ' ' < "$st/timeline")" = "status pr merge dispatch status " ] \
+[ "$(tr '\n' ' ' < "$st/timeline")" = "status pr merge commits dispatch status " ] \
   && note_ok "gate, PR, merge, exact-SHA dispatch, and hold-clear status are ordered" \
   || note_fail "unexpected status/PR/merge order: $(tr '\n' ' ' < "$st/timeline")"
+
+echo "case: merged commit without a sign-off refuses to tag (#24045)"
+run_step unsigned_merge_commit
+[ "$rc" -ne 0 ] && note_ok "non-zero exit" || note_fail "an unsigned merge commit must fail the release, got exit 0"
+grep -q 'no Signed-off-by trailer' <<<"$output" \
+  && note_ok "the failure names the missing trailer" \
+  || note_fail "the release did not report the missing trailer: $output"
+[ -f "$st/tag" ] && note_fail "tag was pushed despite an unsigned merge commit" || note_ok "no tag pushed"
+grep -q '^pushed=true$' <<<"$ghout" && note_fail "pushed=true was reported despite the refusal" || note_ok "pushed is not reported"
 
 echo "case: gate status publication failure stops before opening the PR"
 run_step status_fails
@@ -290,7 +319,7 @@ run_step dispatch_fails
 grep -q 'failed to create workflow dispatch event' <<<"$output" \
   && note_ok "dispatch API error preserved" \
   || note_fail "dispatch failure diagnostic absent: $output"
-[ "$(tr '\n' ' ' < "$st/timeline")" = "status pr merge dispatch " ] \
+[ "$(tr '\n' ' ' < "$st/timeline")" = "status pr merge commits dispatch " ] \
   && note_ok "dispatch attempted immediately after merge" \
   || note_fail "unexpected dispatch ordering: $(tr '\n' ' ' < "$st/timeline")"
 [ -f "$st/tag" ] && note_fail "tag was pushed despite dispatch failure" || note_ok "no tag pushed"
@@ -348,7 +377,7 @@ RPR_TIP=moved run_step ok
 grep -q '^pushed=true$' <<<"$ghout" && note_ok "pushed=true" || note_fail "GITHUB_OUTPUT lacks pushed=true: $ghout"
 grep -q 'past the built commit' <<<"$output" && note_ok "moved tip announced, not deferred" || note_fail "moved-tip path not taken: $output"
 grep -q 'Trying direct v5 push' <<<"$output" && note_fail "direct push attempted although it can only be non-fast-forward" || note_ok "direct push skipped"
-[ "$(tr '\n' ' ' < "$st/timeline")" = "status pr merge dispatch status " ] \
+[ "$(tr '\n' ' ' < "$st/timeline")" = "status pr merge commits dispatch status " ] \
   && note_ok "PR path ordered as usual" \
   || note_fail "unexpected order on moved tip: $(tr '\n' ' ' < "$st/timeline")"
 [ "$(cat "$st/tag_target" 2>/dev/null)" = deadbeefcafe0000000000000000000000000000 ] \
