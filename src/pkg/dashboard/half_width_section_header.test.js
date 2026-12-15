@@ -40,8 +40,11 @@ function selectorList(selector) {
 
 test('the card header can shrink while the title keeps its width', () => {
   assert.match(block('.dash-card-header {'), /min-width:\s*0/, 'header must be allowed to shrink');
-  assert.match(block('.dash-card-header .dash-card-title {'), /flex:\s*0 0 auto/, 'title must not shrink to zero');
-  assert.match(block('.dash-card-header .dash-card-title {'), /white-space:\s*nowrap/);
+  const title = block('.dash-card-header .dash-card-title {');
+  assert.match(title, /flex:\s*0 1 auto/, 'title may shrink, but only to its floor');
+  assert.match(title, /min-width:\s*4rem/, 'title keeps a floor');
+  assert.match(block('.dash-card-header .dash-card-title-text {'), /text-overflow:\s*ellipsis/, 'a long title ellipsizes inside the card');
+  assert.match(block('.dash-card-header .dash-card-subtitle {'), /max-width:\s*100%/, 'a long subtitle is clipped to the card');
 });
 
 test('the collapsed summary is a shrinkable, clipped flex item', () => {

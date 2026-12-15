@@ -115,7 +115,14 @@
        (a height change above the reader moves the page on Safari, which has no
        native scroll anchoring). */
     .dash-card-header { min-width: 0; }
-    .dash-card-header .dash-card-title { flex: 0 0 auto; white-space: nowrap; }
+    /* The title keeps a floor so it never shrinks away, but a third-span card
+       cannot hold a long title plus its help mark at full width: let it shrink
+       and ellipsize instead of pushing past the card edge. */
+    .dash-card-header .dash-card-title { flex: 0 1 auto; min-width: 4rem; max-width: 100%; white-space: nowrap; }
+    .dash-card-header .dash-card-title-text { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+    /* A long subtitle is the other header child that overflowed a third-span
+       card (224px of text in a 353px card); clip it to one line instead. */
+    .dash-card-header .dash-card-subtitle { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .dash-card-badges, .dash-card-actions { flex: 0 1 auto; min-width: 0; }
     .dash-card-summary { flex: 1 1 auto; min-width: 0; max-width: 100%; overflow: hidden; justify-content: flex-end; }
     .dash-card-summary > * { min-width: 0; max-width: 100%; }

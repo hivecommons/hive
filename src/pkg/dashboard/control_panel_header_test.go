@@ -18,7 +18,7 @@ func TestControlPanelCollapsedHeaderConstrainsTiles(t *testing.T) {
 	html := indexHTML(t)
 	for _, snippet := range []string{
 		".dash-card-header { min-width: 0; }",
-		".dash-card-header .dash-card-title { flex: 0 0 auto; white-space: nowrap; }",
+		".dash-card-header .dash-card-title { flex: 0 1 auto; min-width: 4rem;",
 		".dash-card-summary { flex: 1 1 auto; min-width: 0; max-width: 100%; overflow: hidden;",
 		".dash-card-summary .agents-collapsed-tiles,",
 		"grid-template-rows: auto auto;",

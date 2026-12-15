@@ -47,9 +47,10 @@ function harness(cards) {
   const src = fs.readFileSync(path.join(__dirname, 'static-src/js/layout.js'), 'utf8');
   vm.runInContext(
     extract(src, 'dashboardReservedFullWidth') + '\n' +
+      extract(src, 'dashboardRowFillSpans') + '\n' +
       extract(src, 'dashboardLayoutSpansRead') + '\n' +
       extract(src, 'dashboardApplySpansRegions') + '\n' +
-      'this.fns = { dashboardReservedFullWidth, dashboardLayoutSpansRead, dashboardApplySpansRegions };',
+      'this.fns = { dashboardReservedFullWidth, dashboardRowFillSpans, dashboardLayoutSpansRead, dashboardApplySpansRegions };',
     ctx
   );
   return ctx.fns;
@@ -61,13 +62,75 @@ test('agents-section is reserved full width', () => {
   assert.equal(fns.dashboardReservedFullWidth('runs-section'), false);
 });
 
-test('a skin snapshot asking for a half Control panel still applies full width', () => {
-  const cards = { 'agents-section': card(['span-half']), 'runs-section': card(['span-half']) };
+test('a lone half is promoted to full; a half pair stays half', () => {
+  const cards = { 'a-section': card(), 'full-section': card(), 'b-section': card(), 'c-section': card() };
+  const fns = harness(cards);
+  const lone = fns.dashboardRowFillSpans(['a-section', 'full-section'], { 'a-section': 'half' }, [], []);
+  assert.equal(lone['a-section'], 'full', 'a lone half leaves a gap and must render full');
+  const pair = fns.dashboardRowFillSpans(['a-section', 'b-section'], { 'a-section': 'half', 'b-section': 'half' }, [], []);
+  assert.equal(pair['a-section'], 'half');
+  assert.equal(pair['b-section'], 'half', 'two halves fill the row and keep their spans');
+});
+
+test('a third trio fills its row; a partial third group is promoted', () => {
+  const fns = harness({});
+  const trio = fns.dashboardRowFillSpans(['a-section', 'b-section', 'c-section'],
+    { 'a-section': 'third', 'b-section': 'third', 'c-section': 'third' }, [], []);
+  assert.deepEqual([trio['a-section'], trio['b-section'], trio['c-section']], ['third', 'third', 'third']);
+  const pair = fns.dashboardRowFillSpans(['a-section', 'b-section', 'c-section', 'd-section', 'e-section'],
+    { 'a-section': 'third', 'b-section': 'third', 'c-section': 'third', 'd-section': 'half', 'e-section': 'half' }, [], []);
+  assert.equal(pair['d-section'], 'half', 'the next row is independent');
+  assert.equal(pair['e-section'], 'half');
+  const partial = fns.dashboardRowFillSpans(['a-section', 'b-section'],
+    { 'a-section': 'third', 'b-section': 'third' }, [], []);
+  assert.equal(partial['a-section'], 'full');
+  assert.equal(partial['b-section'], 'full', 'a partial third row leaves a gap and both stragglers render full');
+});
+
+test('a half plus a third under-fills and is promoted', () => {
+  const fns = harness({});
+  const spans = fns.dashboardRowFillSpans(['a-section', 'b-section'], { 'a-section': 'half', 'b-section': 'third' }, [], []);
+  assert.deepEqual([spans['a-section'], spans['b-section']], ['full', 'full']);
+});
+
+test('hidden sections do not fill a row', () => {
+  const fns = harness({});
+  const spans = fns.dashboardRowFillSpans(['a-section', 'hidden-section'], { 'a-section': 'half', 'hidden-section': 'half' }, [], ['hidden-section']);
+  assert.equal(spans['a-section'], 'full', 'a hidden sibling cannot complete the row');
+});
+
+test('aside-region members do not fill a main-grid row', () => {
+  const fns = harness({});
+  const spans = fns.dashboardRowFillSpans(['a-section', 'aside-section'], { 'a-section': 'half', 'aside-section': 'half' }, ['aside-section'], []);
+  assert.equal(spans['a-section'], 'full');
+  assert.equal(spans['aside-section'], 'half', 'region geometry is not the main grid row flow');
+});
+
+test('the Control panel invariant wins, and its orphaned half neighbor is promoted', () => {
+  const cards = { 'agents-section': card(), 'runs-section': card() };
   const fns = harness(cards);
   fns.dashboardApplySpansRegions({ spans: { 'agents-section': 'half', 'runs-section': 'half' } });
+  assert.equal(cards['agents-section'].classList.has('span-full'), true, 'agents-section is reserved full');
+  assert.equal(cards['runs-section'].classList.has('span-full'), true, 'the half orphaned by the invariant is promoted');
+  assert.equal(cards['runs-section'].classList.has('span-half'), false, 'a lone half never renders half');
+});
+
+test('two halves after the Control panel still pair up', () => {
+  const cards = { 'agents-section': card(), 'runs-section': card(), 'repos-section': card() };
+  const fns = harness(cards);
+  fns.dashboardApplySpansRegions({ spans: { 'agents-section': 'half', 'runs-section': 'half', 'repos-section': 'half' } });
+  assert.equal(cards['agents-section'].classList.has('span-full'), true, 'agents-section is reserved full');
+  assert.equal(cards['runs-section'].classList.has('span-half'), true, 'the remaining pair still fills its row');
+  assert.equal(cards['repos-section'].classList.has('span-half'), true);
+});
+
+test('a skin snapshot asking for a half Control panel still applies full width', () => {
+  const cards = { 'agents-section': card(['span-half']), 'runs-section': card(['span-half']), 'repos-section': card(['span-half']) };
+  const fns = harness(cards);
+  fns.dashboardApplySpansRegions({ spans: { 'agents-section': 'half', 'runs-section': 'half', 'repos-section': 'half' } });
   assert.equal(cards['agents-section'].classList.has('span-full'), true, 'Control panel must render full');
   assert.equal(cards['agents-section'].classList.has('span-half'), false, 'Control panel must not keep a half class');
-  assert.equal(cards['runs-section'].classList.has('span-half'), true, 'other sections keep their skin span');
+  assert.equal(cards['runs-section'].classList.has('span-half'), true, 'the following half pair still fills its row');
 });
 
 test('read-back records the Control panel as full so exports re-apply full', () => {
