@@ -29,8 +29,9 @@ func waitRelayRejectedRows(t *testing.T, hub *ContributeWSHub, want int) []Audit
 	testutil.Eventually(t, 5*time.Second, func() bool {
 		return len(relayAuditEntries(t, hub, agentaudit.AuditRelayRejected)) >= want
 	}, "#24183: want %d relay_rejected rows", want)
-	// Let any row that should not exist have its chance to appear.
-	time.Sleep(2 * relayRejectSummaryWindow)
+	// A refusal that wrongly opened a second window is still pending here:
+	// flush it, so the extra row is counted without waiting the window out.
+	hub.flushRelayRejected()
 	return relayAuditEntries(t, hub, agentaudit.AuditRelayRejected)
 }
 
