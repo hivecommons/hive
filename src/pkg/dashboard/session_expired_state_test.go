@@ -65,6 +65,15 @@ func TestSessionExpiredEmitsOneEvent(t *testing.T) {
 	if !strings.Contains(wrapper, "if (_sessionExpired && !_isSessionRecoveryRequest(url)) return _sessionExpiredResponse();") {
 		t.Error("the fetch guard does not answer further guarded calls locally once the session is known expired, so pollers keep generating failures")
 	}
+	// Terminal assertion renewal is a probe: its redirect must be handed back
+	// as a 401 WITHOUT latching, or a signed-in owner's handoff is answered
+	// locally as a synthetic session_expired and the terminal never opens.
+	if !strings.Contains(wrapper, "const SESSION_EXPIRED_PROBE_PATHS = ['/api/terminal/assertion/renew'];") {
+		t.Error("the fetch guard has no terminal-assertion probe path, so renewal's expected 401 latches a false session expiry")
+	}
+	if !strings.Contains(wrapper, "if (_isSessionProbeRequest(url)) return _sessionExpiredResponse();") {
+		t.Error("the fetch guard latches the page-wide expiry on the terminal-assertion probe redirect before the handoff runs")
+	}
 	// A latched session expiry must not be mistaken for a rejected dashboard
 	// token: the 401 retry branch would drop a still-valid stored token.
 	if !strings.Contains(wrapper, "&& !_sessionExpired && !opts.__hiveAuthRetried") {
@@ -97,8 +106,11 @@ func TestSessionExpiredModuleStopsPollersAndShowsAffordance(t *testing.T) {
 		"const BANNER_ID = 'hive-session-expired-banner';",
 		"document.getElementById('toast-container')",
 		"const HOP_ATTEMPT_STORAGE_KEY = 'hive.session.hop.at';",
-		"const HOP_RATE_LIMIT_MS = 15000;",
-		"window.location.reload()",
+		// An explicit click must always navigate; the server's hop counter is
+		// the loop backstop, not a client timer that leaves the toast inert.
+		"function recordHop()",
+		"const target = window.location.href;",
+		"window.location.assign(target)",
 	} {
 		if !strings.Contains(mod, want) {
 			t.Errorf("the session-expired module is missing %q", want)

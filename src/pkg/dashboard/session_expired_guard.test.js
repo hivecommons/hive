@@ -51,7 +51,7 @@ function loadRuntime(overrides) {
   byId['toast-container'] = container;
   const body = makeElement('body', byId);
   const clearedTimers = [];
-  const reloads = [];
+  const navigations = [];
   const prompts = [];
 
   let fetchCalls = [];
@@ -69,7 +69,7 @@ function loadRuntime(overrides) {
     origin: 'https://hive.example',
     pathname: '/dashboard',
     search: '',
-    reload() { reloads.push(Date.now()); },
+    assign(url) { navigations.push(url); },
   };
 
   // A real EventTarget so core.js's dispatchEvent reaches the module's
@@ -112,7 +112,7 @@ function loadRuntime(overrides) {
     container,
     body,
     clearedTimers,
-    reloads,
+    navigations,
     prompts,
     localStorage,
     calls: () => fetchCalls,
@@ -182,7 +182,7 @@ test('after the latch further guarded api calls are answered locally and login m
   assert.equal(res.status, 401, 'a gate redirect on a recovery path still reads as the synthetic 401');
 });
 
-test('the sign-in affordance navigates once and is rate-limited so a failed hop cannot loop', async () => {
+test('the sign-in affordance always performs a full-page navigation on an explicit click', async () => {
   const rt = loadRuntime();
   rt.setFetch(opaqueRedirect);
   await rt.ctx.fetch('/api/inbox');
@@ -190,18 +190,71 @@ test('the sign-in affordance navigates once and is rate-limited so a failed hop 
   const button = rt.byId['hive-session-expired-sign-in'];
   assert.ok(button);
   button.click();
-  assert.equal(rt.reloads.length, 1, 'sign-in is a full-page navigation (the browser can follow the gate 302)');
-  assert.ok(rt.localStorage.getItem('hive.session.hop.at'), 'the hop is recorded for rate limiting');
+  assert.equal(rt.navigations.length, 1, 'sign-in is a full-page navigation (the browser can follow the gate 302)');
+  assert.equal(rt.navigations[0], 'https://hive.example/dashboard', 'the current URL is the navigation target, so the gate returns the browser here after login');
+  assert.ok(rt.localStorage.getItem('hive.session.hop.at'), 'the hop is recorded for diagnosis and server-side counting');
 
-  // A bounce-back within the window (failed SSO handoff) must not hop again.
+  // A deliberate retry must NEVER be silently dropped: the user clicked Sign in.
+  // The SSO hop counter on the server is the loop backstop, not a client timer
+  // that swallows the click and leaves the toast inert.
   button.click();
-  assert.equal(rt.reloads.length, 1, 'the hop is rate-limited');
+  assert.equal(rt.navigations.length, 2, 'a second explicit click still navigates');
+});
 
-  // After the window passes, a deliberate retry is allowed.
-  const stored = Number(rt.localStorage.getItem('hive.session.hop.at'));
-  rt.localStorage.setItem('hive.session.hop.at', String(stored - 20000));
-  button.click();
-  assert.equal(rt.reloads.length, 2);
+test('a terminal assertion renewal redirect is a probe: it never latches the page-wide expiry, so the handoff still reaches the server', async () => {
+  const rt = loadRuntime();
+  let events = 0;
+  rt.win.addEventListener('hive:session-expired', () => { events += 1; });
+  const seen = [];
+  rt.setFetch((url) => {
+    const u = String(url);
+    seen.push(u);
+    // A hosted hive has no shared dashboard token, so /api/auth/token is a
+    // real 404 — the mutation wrapper's token probe is not a session signal.
+    if (u.indexOf('/api/auth/token') === 0) return Promise.resolve({ ok: false, status: 404, type: 'basic', json: () => Promise.resolve({}) });
+    // The spoke answers renewal 401 for a hub-SSO-only visitor; on a hive
+    // without the hive-api-xhr Ingress nginx turns that into a login 302.
+    if (u.indexOf('/api/terminal/assertion/renew') === 0) return opaqueRedirect();
+    if (u.indexOf('/api/terminal/handoff') === 0) {
+      return Promise.resolve({ ok: true, status: 200, type: 'basic', json: () => Promise.resolve({ code: 'handoff-code' }) });
+    }
+    return Promise.resolve({ ok: true, status: 200, type: 'basic' });
+  });
+
+  const renew = await rt.ctx.fetch('/api/terminal/assertion/renew', { method: 'POST' });
+  assert.equal(renew.status, 401, 'the renewal redirect is handed to its caller as a readable 401');
+  assert.equal(events, 0, 'a renewal probe failure must NOT declare the whole session expired');
+
+  const handoff = await rt.ctx.fetch('/api/terminal/handoff', { method: 'POST' });
+  assert.equal(handoff.status, 200, 'the handoff that actually opens the terminal still reaches the server');
+  const body = await handoff.json();
+  assert.equal(body.code, 'handoff-code', 'the terminal-preparation code is delivered to openTerminal');
+  assert.equal(seen.filter((u) => u.indexOf('/api/terminal/handoff') === 0).length, 1);
+  assert.equal(events, 0, 'a signed-in owner opening a terminal never sees a session-expired signal');
+  assert.equal(rt.byId['hive-session-expired-banner'], undefined, 'no false sign-in affordance');
+});
+
+test('a terminal handoff redirect IS a genuine expiry: one latch and the sign-in flow, not a raw failure', async () => {
+  const rt = loadRuntime();
+  let events = 0;
+  rt.win.addEventListener('hive:session-expired', () => { events += 1; });
+  rt.setFetch((url) => {
+    // The token probe is a hosted-hive 404, not a redirect; only the terminal
+    // paths hit the gate's login redirect in this scenario.
+    if (String(url).indexOf('/api/auth/token') === 0) return Promise.resolve({ ok: false, status: 404, type: 'basic', json: () => Promise.resolve({}) });
+    return opaqueRedirect();
+  });
+
+  const renew = await rt.ctx.fetch('/api/terminal/assertion/renew', { method: 'POST' });
+  assert.equal(renew.status, 401);
+  assert.equal(events, 0, 'the probe alone does not latch');
+
+  const handoff = await rt.ctx.fetch('/api/terminal/handoff', { method: 'POST' });
+  assert.equal(handoff.status, 401);
+  const body = await handoff.json();
+  assert.equal(body.error, 'session_expired', 'the caller gets a readable expired-session body, not an opaque redirect');
+  assert.equal(events, 1, 'a real expiry latches exactly once');
+  assert.ok(rt.byId['hive-session-expired-banner'], 'the sign-in affordance is shown for a genuine expiry');
 });
 
 test('a CORS TypeError is not a session-expired signal', async () => {
