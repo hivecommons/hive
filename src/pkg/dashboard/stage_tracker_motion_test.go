@@ -41,6 +41,7 @@ func TestStageTrackerMotionWiring(t *testing.T) {
 		`function stageTrackerAnimateMoves(root)`,
 		`function stageTrackerMotionEffect(setting, reduced)`,
 		`stageTrackerReconcileMerges(data); stageTrackerNoteOpened(data); stageTrackerNoteMoves(data); }`,
+		`const ctx = { nowMs, stages, moves: _stageTrackerMoves, viewerLogin };`,
 		`if (Object.keys(_stageTrackerMoves).length) { stageTrackerAnimateMoves(el); _stageTrackerMoves = {}; }`,
 		`window.matchMedia('(prefers-reduced-motion: reduce)').matches`,
 		`@media (prefers-reduced-motion: reduce) { .ham-anim-layer { display: none; } }`,
