@@ -264,6 +264,9 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// Clanker-requested policy editor helpers (hivecommons/hive#23935).
 	s.mux.HandleFunc("POST /api/clanker-requested/accounts/resolve", s.handleClankerAccountResolve)
 	s.mux.HandleFunc("POST /api/clanker-requested/notice/preview", s.handleClankerNoticePreview)
+	// Clanker-requested backlog close (hivecommons/hive#23935).
+	s.mux.HandleFunc("POST /api/clanker-requested/backlog/preview", s.handleClankerBacklogPreview)
+	s.mux.HandleFunc("POST /api/clanker-requested/backlog/confirm", s.handleClankerBacklogConfirm)
 	s.mux.HandleFunc("PUT /api/config/governor/budget", s.handleGovernorBudget)
 	s.mux.HandleFunc("POST /api/config/governor/budget/reset", s.handleGovernorBudgetReset)
 	s.mux.HandleFunc("GET /api/governor/notifications", s.handleGovernorNotificationsGet)

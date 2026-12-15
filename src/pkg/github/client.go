@@ -389,6 +389,9 @@ type Client struct {
 	// them or a person releases them (clanker_review_gate.go). Guarded by
 	// reporterTrustMu.
 	clankerReviewHold map[string]bool
+	// clankerBacklog holds operator-confirmed backlog lists waiting for the
+	// poll to close (clanker_backlog.go). Guarded by reporterTrustMu.
+	clankerBacklog map[string]*clankerBacklogQueue
 	// mttrIssueCache remembers issue creation times used by the MTTR dashboard
 	// card so the hourly metrics pass does not refetch the same referenced issue
 	// every cycle. Guarded by mttrIssueMu.
@@ -3193,6 +3196,10 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 			Reverts:            PRRevertsReference(pr.GetBody()),
 		})
 	}
+
+	// An operator-confirmed backlog close runs after the open PRs above, so a
+	// new PR that needs handling is never starved by the backlog.
+	c.processClankerBacklog(ctx, repo, clankerBudget)
 
 	attributed = append(attributed, collectAttributedPRsFromList(repo, allPRs)...)
 	repoFull := fullRepoName(owner, repoName)

@@ -467,11 +467,11 @@ func (c *Client) executeClankerOutcome(ctx context.Context, repo string, pr *gh.
 			c.recordClankerAudit(AuditActionClankerRequestedSafetyDeferred, repo, number, facts, outcome)
 			return c.parkClankerPR(ctx, repo, pr, labels, budget, p, facts, outcome)
 		}
-		return c.closeClankerPR(ctx, repo, pr, labels, budget, p, facts, outcome, false)
+		return c.closeClankerPR(ctx, repo, pr, labels, budget, p, facts, outcome, false, true, "")
 	case ClankerOutcomeReclose:
 		// A silent re-close: no second notice, and it does not count
 		// against the hourly limit.
-		return c.closeClankerPR(ctx, repo, pr, labels, budget, p, facts, outcome, true)
+		return c.closeClankerPR(ctx, repo, pr, labels, budget, p, facts, outcome, true, false, "")
 	}
 	return labels
 }
@@ -522,7 +522,7 @@ func (c *Client) parkClankerPR(ctx context.Context, repo string, pr *gh.PullRequ
 // posts the one-shot close notice and applies the policy label first:
 // nothing is closed without its notice, and a failed notice rolls the label
 // back. A re-close closes silently.
-func (c *Client) closeClankerPR(ctx context.Context, repo string, pr *gh.PullRequest, labels []string, budget *reporterTrustWaitBudget, p config.ClankerPolicy, facts ClankerPRFacts, outcome ClankerOutcome, reclose bool) []string {
+func (c *Client) closeClankerPR(ctx context.Context, repo string, pr *gh.PullRequest, labels []string, budget *reporterTrustWaitBudget, p config.ClankerPolicy, facts ClankerPRFacts, outcome ClankerOutcome, reclose, countSafety bool, actor string) []string {
 	number := pr.GetNumber()
 	owner, repoName := c.splitRepo(repo)
 	added := false
@@ -578,11 +578,13 @@ func (c *Client) closeClankerPR(ctx context.Context, repo string, pr *gh.PullReq
 		return labels
 	}
 	if reclose {
-		c.recordClankerAudit(AuditActionClankerRequestedReclosed, repo, number, facts, outcome)
+		c.recordClankerAuditActor(AuditActionClankerRequestedReclosed, repo, number, facts, outcome, actor)
 		return labels
 	}
-	c.clankerRecordSafetyClose(repo, time.Now())
-	c.recordClankerAudit(AuditActionClankerRequestedClosed, repo, number, facts, outcome)
+	if countSafety {
+		c.clankerRecordSafetyClose(repo, time.Now())
+	}
+	c.recordClankerAuditActor(AuditActionClankerRequestedClosed, repo, number, facts, outcome, actor)
 	if added {
 		return append(labels, p.Label)
 	}
@@ -592,12 +594,22 @@ func (c *Client) closeClankerPR(ctx context.Context, repo string, pr *gh.PullReq
 // recordClankerAudit writes one policy action's audit row with the author's
 // login and account identity, the recorded reasons and the actor.
 func (c *Client) recordClankerAudit(action, repo string, number int, facts ClankerPRFacts, outcome ClankerOutcome, extra ...string) {
+	c.recordClankerAuditActor(action, repo, number, facts, outcome, AttributionAgentGovernor, extra...)
+}
+
+// recordClankerAuditActor is recordClankerAudit with an explicit actor, so an
+// operator-run action (the backlog close) names the operator instead of the
+// governor.
+func (c *Client) recordClankerAuditActor(action, repo string, number int, facts ClankerPRFacts, outcome ClankerOutcome, actor string, extra ...string) {
+	if actor == "" {
+		actor = AttributionAgentGovernor
+	}
 	pairs := make([]string, 0, 8+len(extra))
 	pairs = append(pairs,
 		"author_login", facts.AuthorLogin,
 		"author_id", strconv.FormatInt(facts.AuthorID, 10),
 		"reasons", ClankerReasonsText(outcome.Reasons),
-		"actor", AttributionAgentGovernor,
+		"actor", actor,
 	)
 	pairs = append(pairs, extra...)
 	c.recordWriteAudit(action, hiveWriteMeta(), WriteTarget{Repo: c.reporterTrustAuditRepo(repo), Number: number}, pairs...)
