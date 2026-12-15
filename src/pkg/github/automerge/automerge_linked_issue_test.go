@@ -52,6 +52,18 @@ type linkedIssueFront struct {
 	// (base.ref and base.repo.default_branch) alongside body.
 	baseRef       string
 	defaultBranch string
+	// dcoRequired configures the lane's repo to require DCO
+	// (governor.labels.stage.dco.required), see configure.
+	dcoRequired bool
+}
+
+// configure applies the front's repo policy to a lane's engine.
+func (f *linkedIssueFront) configure(c *Engine) {
+	if f.dcoRequired {
+		c.stageLabelPolicy = func() StageLabelPolicy {
+			return StageLabelPolicy{DCORequired: func(string) (bool, bool) { return true, true }}
+		}
+	}
 }
 
 func (f *linkedIssueFront) setBody(body string) {

@@ -138,7 +138,7 @@ spec:
           pr-throughput-section: full
           overview-section: third
           runs-section: third
-          agents-section: third
+          agents-section: full
       wide:
         order: [activity-monitor-section, pr-throughput-section, overview-section, runs-section, agents-section]
         spans:
@@ -146,7 +146,7 @@ spec:
           pr-throughput-section: full
           overview-section: third
           runs-section: third
-          agents-section: third
+          agents-section: full
       tv:
         order: [activity-monitor-section, pr-throughput-section, overview-section, runs-section, agents-section]
         spans:
@@ -154,7 +154,7 @@ spec:
           pr-throughput-section: full
           overview-section: third
           runs-section: third
-          agents-section: third
+          agents-section: full
         widgets:
           overview.kpis:
             chart: number

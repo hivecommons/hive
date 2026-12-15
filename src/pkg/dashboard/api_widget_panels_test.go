@@ -582,6 +582,11 @@ func TestWidgetActivityDetailCarriesMergedLedger(t *testing.T) {
 	if merged["tz"] != "UTC" {
 		t.Errorf("merged.tz = %v, want UTC", merged["tz"])
 	}
+	// The card applies the ledger's midnight to a merge it watched land, so
+	// the payload must carry that instant, not only the zone name.
+	if ds, _ := merged["dayStart"].(string); ds == "" {
+		t.Errorf("merged.dayStart = %v, want the ledger's midnight (the dashboard chip's day_start)", merged["dayStart"])
+	}
 	recent, _ := merged["recent"].([]any)
 	if len(recent) != 3 {
 		t.Fatalf("merged.recent = %v, want 3 deduped idents", merged["recent"])

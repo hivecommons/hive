@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -297,19 +298,155 @@ func TestNavbarThemeMenuHasSingleModeToggle(t *testing.T) {
 	}
 }
 
+// The View tier control is a full-width segmented grid: three equal cells that
+// cannot overlap at any label length or popover width, with an ellipsized label
+// and a title tooltip per cell. The CSS pins the equal columns and the ellipsis
+// rules; the markup pins the per-option titles so a clipped label still reads
+// in full on hover.
+func TestNavbarThemeTierSelectorUsesEqualSegments(t *testing.T) {
+	topbar := dashboardTopbarHTML(t)
+	group := regexp.MustCompile(`<div class="xp-tier-segmented"[^>]*>`).FindString(topbar)
+	if group == "" {
+		t.Fatal("topbar is missing the .xp-tier-segmented group")
+	}
+	for _, want := range []string{
+		`role="radiogroup"`,
+		`aria-label="View level"`,
+		`aria-describedby="oc-xp-tier-caption"`,
+	} {
+		if !strings.Contains(group, want) {
+			t.Errorf("segmented group missing %q: %s", want, group)
+		}
+	}
+
+	options := []struct{ tier, label string }{
+		{"beginner", "Beginner"},
+		{"intermediate", "Intermediate"},
+		{"advanced", "Advanced"},
+	}
+	for _, opt := range options {
+		tag := regexp.MustCompile(`<button[^>]*data-xp-tier-option="` + opt.tier + `"[^>]*>`).FindString(topbar)
+		if tag == "" {
+			t.Fatalf("theme menu is missing the %q tier option", opt.tier)
+		}
+		for _, want := range []string{
+			`class="xp-tier-option"`,
+			`role="radio"`,
+			`aria-checked="false"`,
+			`tabindex="-1"`,
+			`data-ux-tier="beginner"`,
+			`data-action="setExperienceTier" data-arg0="` + opt.tier + `"`,
+			`title="` + opt.label + `"`,
+		} {
+			if !strings.Contains(tag, want) {
+				t.Errorf("tier option %q missing %q: %s", opt.tier, want, tag)
+			}
+		}
+	}
+
+	raw, err := os.ReadFile("static-src/css/topbar.css")
+	if err != nil {
+		t.Fatalf("reading static-src/css/topbar.css: %v", err)
+	}
+	css := string(raw)
+	// A CSS grid with three minmax(0, 1fr) columns is what makes the cells
+	// equal and non-overflowing: each cell is exactly a third of the popover
+	// and can shrink below its label's min-content width.
+	seg := cssDeclarationBlock(t, css, ".xp-tier-segmented")
+	for _, want := range []string{
+		"display: grid",
+		"grid-template-columns: repeat(3, minmax(0, 1fr))",
+	} {
+		if !strings.Contains(seg, want) {
+			t.Errorf(".xp-tier-segmented must declare %q: %s", want, seg)
+		}
+	}
+	// Ellipsis keeps a long label (Advanced's "Full console" at L6) inside its
+	// own cell instead of inking over the neighbouring one.
+	option := cssDeclarationBlock(t, css, ".xp-tier-option")
+	for _, want := range []string{
+		"min-width: 0",
+		"overflow: hidden",
+		"text-overflow: ellipsis",
+		"white-space: nowrap",
+	} {
+		if !strings.Contains(option, want) {
+			t.Errorf(".xp-tier-option must declare %q: %s", want, option)
+		}
+	}
+}
+
+// cssDeclarationBlock returns the body of the first `selector { ... }` rule in
+// css, so a test can pin the declarations of one class without a CSS parser.
+func cssDeclarationBlock(t *testing.T, css, selector string) string {
+	t.Helper()
+	start := strings.Index(css, selector+" {")
+	if start < 0 {
+		t.Fatalf("css is missing the %s rule", selector)
+	}
+	end := strings.Index(css[start:], "}")
+	if end < 0 {
+		t.Fatalf("css rule %s is not closed", selector)
+	}
+	return css[start : start+end]
+}
+
 // The Skins row in the theme menu carries a label span the runtime fills with
-// the current look from the /api/skins selection.
+// the current look from the /api/skins selection, and it reads as a menu row
+// that opens a list: button role, menu popup ARIA, and a caret on the right.
 func TestNavbarSkinsRowCarriesCurrentSkinLabel(t *testing.T) {
 	topbar := dashboardTopbarHTML(t)
-	btn := regexp.MustCompile(`<[^>]+id="oc-skin-btn"[^>]*>`).FindString(topbar)
-	if btn == "" {
+	start := regexp.MustCompile(`<button[^>]+id="oc-skin-btn"`).FindStringIndex(topbar)
+	if start == nil {
 		t.Fatal("topbar is missing #oc-skin-btn")
 	}
-	if !strings.Contains(btn, `data-action="toggleSkinMenu"`) {
-		t.Errorf("skins row must still open the picker: %s", btn)
+	end := strings.Index(topbar[start[0]:], "</button>")
+	if end < 0 {
+		t.Fatal("#oc-skin-btn is not closed")
 	}
-	if !strings.Contains(topbar, `id="oc-skin-btn-label"`) {
-		t.Error("skins row is missing #oc-skin-btn-label for the current-skin text")
+	btn := topbar[start[0] : start[0]+end]
+	for _, want := range []string{
+		`data-action="toggleSkinMenu"`,
+		`class="avatar-menu-item avatar-menu-item--submenu"`,
+		`role="menuitem"`,
+		`aria-haspopup="menu"`,
+		`aria-expanded="false"`,
+		`aria-controls="oc-skin-menu"`,
+		`class="avatar-menu-item__text" id="oc-skin-btn-label"`,
+		`class="avatar-menu-item__caret" aria-hidden="true"`,
+	} {
+		if !strings.Contains(btn, want) {
+			t.Errorf("skins row missing %q: %s", want, btn)
+		}
+	}
+	// The caret is the last child, so it sits at the row's right edge after the
+	// shrinkable label rather than before it.
+	if caret, label := strings.Index(btn, `avatar-menu-item__caret`), strings.Index(btn, `id="oc-skin-btn-label"`); caret < label {
+		t.Errorf("skins row caret must follow the label: %s", btn)
+	}
+
+	raw, err := os.ReadFile("static-src/css/topbar.css")
+	if err != nil {
+		t.Fatalf("reading static-src/css/topbar.css: %v", err)
+	}
+	css := string(raw)
+	row := cssDeclarationBlock(t, css, ".avatar-menu-item--submenu")
+	for _, want := range []string{"display: flex", "align-items: center"} {
+		if !strings.Contains(row, want) {
+			t.Errorf(".avatar-menu-item--submenu must declare %q: %s", want, row)
+		}
+	}
+	// The label is the only shrinkable child: a long skin name ellipsizes
+	// before the caret instead of widening or overflowing the menu.
+	labelRule := cssDeclarationBlock(t, css, ".avatar-menu-item--submenu .avatar-menu-item__text")
+	for _, want := range []string{"flex: 1 1 auto", "min-width: 0", "overflow: hidden", "text-overflow: ellipsis"} {
+		if !strings.Contains(labelRule, want) {
+			t.Errorf("skins row label must declare %q: %s", want, labelRule)
+		}
+	}
+	caretRule := cssDeclarationBlock(t, css, ".avatar-menu-item--submenu .avatar-menu-item__caret")
+	if !strings.Contains(caretRule, "flex: 0 0 auto") {
+		t.Errorf("skins row caret must not shrink: %s", caretRule)
 	}
 }
 

@@ -140,6 +140,57 @@ func TestBootLaunchWithMarksReadyAndLaunchesPersistentAgents(t *testing.T) {
 	}
 }
 
+// TestBootLaunchWithRefreshesStatusWhenStaggerQueueIsMarked pins the restart
+// window fix (#24102 follow-up): the status snapshot published earlier in boot
+// predates MarkStartupLaunchQueued, so bootLaunch must rebuild it as soon as
+// the queue is known, while the queued agents are still stopped-but-Starting.
+// Without this republish /api/status serves the pre-mark red snapshot for
+// minutes until the first eval cycle.
+func TestBootLaunchWithRefreshesStatusWhenStaggerQueueIsMarked(t *testing.T) {
+	b := newLaunchBoot(t, map[string]config.AgentConfig{
+		"scanner": {Enabled: true},
+		"guide":   {Enabled: true},
+		"lazy":    {Enabled: true, OnDemand: true},
+	})
+	var mu sync.Mutex
+	refreshes := 0
+	startingAtRefresh := map[string]bool{}
+	b.refreshDashboard = func() {
+		mu.Lock()
+		defer mu.Unlock()
+		refreshes++
+		startingAtRefresh = map[string]bool{}
+		for name, proc := range b.agentMgr.AllStatuses() {
+			if proc != nil {
+				startingAtRefresh[name] = proc.Starting
+			}
+		}
+	}
+
+	h := &launchHarness{}
+	b.bootLaunchWith(h.deps())
+
+	mu.Lock()
+	gotRefreshes := refreshes
+	gotStarting := map[string]bool{}
+	for name, starting := range startingAtRefresh {
+		gotStarting[name] = starting
+	}
+	mu.Unlock()
+
+	if gotRefreshes != 1 {
+		t.Fatalf("status refreshes after marking the stagger queue = %d, want 1", gotRefreshes)
+	}
+	for _, name := range []string{"scanner", "guide"} {
+		if !gotStarting[name] {
+			t.Fatalf("agent %q was not Starting in the snapshot built for the stagger window: %+v", name, gotStarting)
+		}
+	}
+	if gotStarting["lazy"] {
+		t.Fatalf("on-demand agent must not be Starting in the stagger snapshot: %+v", gotStarting)
+	}
+}
+
 func TestBootLaunchWithLogsServeAndStartFailures(t *testing.T) {
 	b := newLaunchBoot(t, map[string]config.AgentConfig{"alpha": {Enabled: true}})
 	var sb strings.Builder

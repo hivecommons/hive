@@ -189,7 +189,7 @@ Each merged PR gets a difficulty bucket. The first rule that applies decides it:
 3. **An issue-type label that leans one way.** Docs, typo and dependency labels (`kind/docs`, `kind/documentation`, `kind/typo`, `kind/dependencies`, `dependencies` and similar) lean easy. `kind/feature`, `kind/refactor`, `kind/epic` and `kind/design` lean hard.
 4. Otherwise the PR is **unknown**.
 
-The diff size comes from the single-PR fetch Hive already makes for open PRs. The attributed PR history keeps it once seen, so it survives after the PR closes. A PR the hive never fetched on its own (for example, one opened and merged between two passes, or one stored before this change) has no size and falls back to its labels.
+The diff size comes from the single-PR fetch Hive already makes for open PRs, and the attributed PR history keeps it after the PR closes. A low-priority backfill looks up merged PRs with missing sizes or labels, at most five requests per pass and five incomplete reads per PR. Temporary GitHub errors don't use up a PR's tries. While a PR's size is unavailable, its difficulty falls back to its labels or stays unknown.
 
 `difficulty_mix` gives a row's merged PRs per bucket (`easy`, `medium`, `hard`, `unknown`). The four counts add up to `merged_prs`. Buckets are computed when the rankings are read, so the thresholds can change without a migration.
 
