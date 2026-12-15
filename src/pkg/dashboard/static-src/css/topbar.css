@@ -284,14 +284,14 @@
        popover whatever the label length; a label that does not fit ellipsizes
        inside its own cell (title carries the full text) instead of inking over
        the neighbour, and the selected cell fills its own box only. */
-    .avatar-menu-xp { padding: var(--sp-1) var(--sp-4) var(--sp-3); }
+    .avatar-menu-xp { padding: var(--sp-1) var(--sp-2) var(--sp-3); }
     .xp-tier-segmented { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-1); padding: var(--sp-1); border: var(--line-width) solid var(--line); border-radius: var(--r); background: var(--surface-2); }
     .xp-tier-option {
       display: block; width: 100%; min-width: 0; box-sizing: border-box;
       padding: var(--sp-3) var(--sp-1);
       border: var(--line-width) solid transparent; border-radius: var(--r-sm);
       background: transparent; color: var(--muted);
-      font: inherit; font-size: var(--fs-sm); line-height: 1.2;
+      font: inherit; font-size: var(--fs-xs); line-height: 1.2; letter-spacing: 0;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center;
       cursor: pointer;
     }
