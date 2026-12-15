@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -166,9 +167,17 @@ func (c *Client) markInProgressStarted(ctx context.Context, repo string, number 
 		return
 	}
 	body := InProgressCommentBody(agent, set.HiveID, now, now.Add(set.TTL))
-	if err := c.CreateIssueCommentBudgeted(ctx, repo, number, body); err != nil && c.logger != nil {
-		c.logger.Warn("in-progress: posting start mark failed", "repo", repo, "issue", number, "agent", agent, "error", err)
+	err := c.CreateIssueCommentBudgeted(ctx, repo, number, body)
+	if err == nil || c.logger == nil {
+		return
 	}
+	if errors.Is(err, ErrIssueCommentBudget) {
+		// A deliberate suppression (the issue already has its daily quota of
+		// hive comments), not a failure: debug, so it is not self-reported.
+		c.logger.Debug("in-progress: start mark suppressed by comment budget", "repo", repo, "issue", number, "agent", agent)
+		return
+	}
+	c.logger.Warn("in-progress: posting start mark failed", "repo", repo, "issue", number, "agent", agent, "error", err)
 }
 
 // clearInProgressForPR moves every issue a freshly opened PR names from the
