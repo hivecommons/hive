@@ -122,10 +122,15 @@ type ContributorConnection struct {
 	// modelSource / resolvedModel are the provenance of model and, for a
 	// router_alias, the upstream model the CLI recorded (#23359). Sanitized at
 	// auth and refreshed on task_progress. Display metadata only.
-	modelSource     string
-	resolvedModel   string
-	knowledgeLoaded *bool
-	knowledgeError  string
+	modelSource   string
+	resolvedModel string
+	// modelPendingSince is when this relay was admitted without a model under
+	// contribute_reject_unknown_models (#24113); zero once it reported an
+	// accepted one, or when it was never pending. No work is assigned while
+	// it is set (contribute_model_pending.go).
+	modelPendingSince time.Time
+	knowledgeLoaded   *bool
+	knowledgeError    string
 	// advisorModel / advisorEffort name the SECOND model that reviewed this
 	// contributor's work and the effort it ran at (hivecommons/hive#7760) —
 	// omp's --advisor today; any backend that grows a reviewer role can fill
@@ -1695,7 +1700,10 @@ type ContributeWSHub struct {
 	forgejoVerified   map[string]time.Time
 	forgejoVerifiedMu sync.Mutex
 	logger            *slog.Logger
-	seq               int
+	// authFails folds missing/invalid token failures into a rate-limited
+	// summary log (hivecommons/hive#24132).
+	authFails authFailTracker
+	seq       int
 	// admissionSkipLogged maps an item key to the last admission refusal
 	// selectTask logged for it, so an unchanged refusal is logged once rather
 	// than on every pass. Its own mutex for the same reason as unmintableMu.
@@ -3873,6 +3881,7 @@ func relayTierPermissions(tier string) []string {
 func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	h := s.h
 	if msg.RegistrationToken == "" {
+		h.recordAuthFailure(s.conn.RemoteAddr(), "", "missing registration token", msg)
 		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: "Missing registration token"})
 		closeWithReason(s.conn, websocket.ClosePolicyViolation, "missing registration token")
 		return true
@@ -3881,6 +3890,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	profile, tokenFailure := authenticateContributorToken(msg.RegistrationToken, h.server.contributorTokenPolicy())
 
 	if profile == nil {
+		h.recordAuthFailure(s.conn.RemoteAddr(), msg.RegistrationToken, tokenFailure, msg)
 		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: tokenFailure})
 		closeWithReason(s.conn, websocket.ClosePolicyViolation, "invalid registration token")
 		return true
@@ -3893,27 +3903,21 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		return true
 	}
 
-	if allowed, acceptedModels := h.checkModelAllowed(msg.Model); !allowed {
-		reason := fmt.Sprintf("Model %q is not accepted by this hive", msg.Model)
-		if msg.Model == "" {
-			reason = "No model specified — this hive requires an accepted model"
-		}
-		// #24110: name the accepted models the way /contribute does — the
-		// owner's readable names when set — plus where to request another.
-		rejection := WSMessage{Type: "auth_failed", Reason: reason, AcceptedModels: acceptedModels, AcceptedModelsArePatterns: len(acceptedModels) > 0}
-		if notice := h.server.contributeModelNotice(); notice.ModelsEnforced {
-			rejection.AcceptedModels = notice.Models
-			rejection.AcceptedModelsArePatterns = notice.ModelsArePatterns
-			rejection.ModelRequestURL = notice.RequestURL
-		}
-		_ = sendJSON(s.conn, rejection)
+	// #24113: a relay that has not worked out its model yet is admitted
+	// pending rather than refused; settleModelPending filters the name it
+	// reports later, and no work is assigned until then.
+	modelPending := false
+	if allowed, acceptedModels := h.checkModelAllowedFor(profile, msg.Model); !allowed && msg.Model == "" {
+		modelPending = true
+	} else if !allowed {
+		_ = sendJSON(s.conn, h.modelRejection(msg.Model, acceptedModels))
 		h.logger.Info("[contribute-ws] model rejected", "username", profile.GitHubUsername, "model", msg.Model)
 		h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "model_not_accepted")
 		closeWithReason(s.conn, websocket.ClosePolicyViolation, "model not accepted by this hive")
 		return true
 	}
 
-	if allowed, floor := h.checkEffortAllowed(msg.CLIBackend, msg.ReasoningEffort); !allowed {
+	if allowed, floor := h.checkEffortAllowedFor(profile, msg.CLIBackend, msg.ReasoningEffort); !allowed {
 		reason := fmt.Sprintf("Reasoning effort %q is below this hive's floor (%s)", msg.ReasoningEffort, floor)
 		// "default" is the relay saying no effort was set and the backend
 		// runs at its own default (#21723): for the floor that is a missing
@@ -4082,6 +4086,11 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		lastPong:              time.Now(),
 		capabilities:          caps,
 	}
+	if modelPending {
+		contributor.modelPendingSince = contributor.connectedAt
+		h.logger.Info("[contribute-ws] admitted without a model; no work until it reports an accepted one",
+			"username", profile.GitHubUsername, "limit", contributeModelPendingLimit)
+	}
 
 	// Hand the slot over from the pending counter to h.connections
 	// under the same lock, so the connection is counted exactly once
@@ -4163,7 +4172,8 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	h.lastRelayConnectNanos.Store(time.Now().UnixNano())
 	h.auditRelay(s.contributor, agentaudit.AuditRelayConnected, nil,
 		"backend", auditRelayText(msg.CLIBackend), "model", auditRelayText(msg.Model), "tier", profile.TrustTier,
-		"relay_version", auditRelayText(declared.RelayProtocolVersion))
+		"relay_version", auditRelayText(declared.RelayProtocolVersion),
+		"model_exception", h.admittedByModelException(profile, msg.Model, msg.CLIBackend, msg.ReasoningEffort))
 
 	h.logger.Info("[contribute-ws] authenticated",
 		"id", s.connID,
@@ -4201,6 +4211,11 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 
 func (s *wsSession) handleStandbyDeclare(msg WSMessage) {
 	if s.contributor == nil {
+		return
+	}
+	// #24113: standby_declare names the model too; a refused relay's socket
+	// is already closed.
+	if s.settleModelPending(msg, time.Now()) {
 		return
 	}
 	standby := msg.Standby
@@ -4625,23 +4640,21 @@ func (s *wsSession) handleKnowledgeState(msg WSMessage) {
 	}
 }
 
+// saveContributorKnowledgeState records the latest knowledge state reported by
+// the contributor. The two fields are overwritten from the newest frame, so the
+// update runs under the profile save lock instead of a load-then-CAS loop: a
+// contributor with busy sessions kept losing that race and logged a version
+// conflict on every frame (hivecommons/hive#24150). An unchanged state skips
+// the write, so repeated frames no longer bump the profile version either.
 func saveContributorKnowledgeState(username string, loaded bool, errText string) (*ContributorProfile, error) {
-	for attempt := 0; attempt < 2; attempt++ {
-		profile, err := loadContributorProfile(username)
-		if err != nil || profile == nil {
-			return profile, err
+	return updateContributorProfile(username, func(p *ContributorProfile) bool {
+		if p.KnowledgeLoaded != nil && *p.KnowledgeLoaded == loaded && p.KnowledgeError == errText {
+			return false
 		}
-		profile.KnowledgeLoaded = boolPtr(loaded)
-		profile.KnowledgeError = errText
-		if err := saveContributorProfile(profile); err != nil {
-			if errors.Is(err, errProfileConflict) {
-				continue
-			}
-			return nil, err
-		}
-		return profile, nil
-	}
-	return nil, errProfileConflict
+		p.KnowledgeLoaded = boolPtr(loaded)
+		p.KnowledgeError = errText
+		return true
+	})
 }
 
 func cloneContributorProfileForSave(p *ContributorProfile) *ContributorProfile {
@@ -4742,6 +4755,9 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 	h := s.h
 	if s.contributor == nil {
 		return false
+	}
+	if s.settleModelPending(msg, time.Now()) {
+		return true
 	}
 	s.contributor.mu.Lock()
 	// #12805: the scope version this ready was sent under; selection only
@@ -6899,6 +6915,12 @@ func (h *ContributeWSHub) checkModelAllowed(model string) (bool, []string) {
 		return !cfg.ContributeRejectUnknownModels, cfg.ContributeAllowModels
 	}
 	if config.MatchesAny(model, cfg.ContributeAllowModels) {
+		return true, nil
+	}
+	// Relays may report a provider-prefixed name (anthropic/claude-opus-5-5,
+	// opencode-go/deepseek-v4.1-flash); match the bare model name too so a
+	// pattern like claude-opus* admits it (#24108).
+	if i := strings.LastIndexByte(model, '/'); i >= 0 && config.MatchesAny(model[i+1:], cfg.ContributeAllowModels) {
 		return true, nil
 	}
 	if cfg.ContributeRejectUnknownModels {

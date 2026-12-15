@@ -19,6 +19,21 @@ func (s *Server) contributeModelNotice() config.ContributeModelNotice {
 	return cfg.Hub.ContributeModelNotice(acmmKnowledgePrimaryRepo(cfg))
 }
 
+// modelRejection is the auth_failed message for a model the hive does not
+// accept. While the allowlist is enforced it names the accepted models the way
+// /contribute does (the owner's readable names when set) and where to request
+// another. The connect-time check and a pending relay's later report both send
+// it, so a refused relay reads the same notice either way.
+func (h *ContributeWSHub) modelRejection(model string, accepted []string) WSMessage {
+	msg := WSMessage{Type: "auth_failed", Reason: modelRefusalReason(model), AcceptedModels: accepted, AcceptedModelsArePatterns: len(accepted) > 0}
+	if notice := h.server.contributeModelNotice(); notice.ModelsEnforced {
+		msg.AcceptedModels = notice.Models
+		msg.AcceptedModelsArePatterns = notice.ModelsArePatterns
+		msg.ModelRequestURL = notice.RequestURL
+	}
+	return msg
+}
+
 // contributeModelNoticeHTML renders n as a note for the /contribute page. It
 // returns "" when there is nothing to say (every model accepted, no floor).
 // Every configured value is HTML-escaped here.

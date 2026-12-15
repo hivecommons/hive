@@ -1,0 +1,57 @@
+name: CI benchmark
+
+# Read-only hot-CI instrumentation. Samples recent PR workflow runs through the
+# Actions API and publishes queue wait per runner pool, prep vs test share,
+# cancelled-minute share and runner-minutes per PR head, as a job summary and a
+# JSON artifact so each hot-CI phase can be compared before and after.
+#
+# Runs on GitHub-hosted runners on purpose: it must not depend on the pool it
+# measures. Set the repository variable HIVE_CI_BENCHMARK=off to pause it.
+# Compare two artifacts with:
+#   python3 .github/scripts/ci-benchmark.py --compare before.json after.json
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: "Completed PR workflow runs to sample"
+        default: "300"
+      label:
+        description: "Label for this sample, e.g. baseline or after-phase-2"
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: ci-benchmark
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    if: vars.HIVE_CI_BENCHMARK != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts/ci-benchmark.py
+          sparse-checkout-cone-mode: false
+      - name: Sample PR runs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SAMPLE_RUNS: ${{ inputs.runs || '300' }}
+          SAMPLE_LABEL: ${{ inputs.label || vars.HIVE_CI_BENCHMARK_LABEL || 'scheduled' }}
+        run: |
+          python3 .github/scripts/ci-benchmark.py \
+            --repo "$GITHUB_REPOSITORY" --runs "$SAMPLE_RUNS" --label "$SAMPLE_LABEL" \
+            --json ci-benchmark.json --summary "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-benchmark
+          path: ci-benchmark.json
+          retention-days: 90

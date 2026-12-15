@@ -1691,8 +1691,8 @@ Contributors declare their CLI backend and model when the relay connects. The **
 
 | Control | Config key | Behavior |
 |---|---|---|
-| **Allowed Models** | `contribute_allow_models` | Patterns for acceptable models — presets (`claude-opus*`, `claude-sonnet*`, `gpt-4o*`, `gemini*`, `deepseek*`, …) or custom wildcards/regex. **Empty list = all models accepted.** |
-| **Reject Unknown Models** | `contribute_reject_unknown_models` | When on (and the allowlist is non-empty), a contributor whose model matches nothing on the list is rejected **at connect time**. The rejection message lists the accepted models (the display names below, else the patterns) and the model request link, so the contributor knows what to switch to or whom to ask. |
+| **Allowed Models** | `contribute_allow_models` | Patterns for acceptable models — presets (`claude-opus*`, `claude-sonnet*`, `gpt-*`, `gemini*`, `deepseek*`) or custom wildcards/regex. A provider-prefixed name such as `anthropic/claude-opus-5-5` is checked both as reported and without its prefix, so `claude-opus*` admits it. **Empty list = all models accepted.** |
+| **Reject Unknown Models** | `contribute_reject_unknown_models` | When on (and the allowlist is non-empty), a contributor whose model matches nothing on the list is rejected **at connect time**. The rejection message lists the accepted models (the display names below, else the patterns) and the model request link, so the contributor knows what to switch to or whom to ask. A relay that connects before it has detected its model is admitted as pending instead: it is assigned no work until a later `ready` names a model, that name is checked against the list the same way, and a relay that names none within 5 minutes is rejected with a message saying how to set one. The 5-minute limit is checked when the relay next sends `ready` or declares standby, so a pending relay that sends neither keeps its connection, still with no work, until it disconnects. |
 | **Accepted models shown to contributors** | `contribute_accepted_model_names` | Readable names, such as `Claude Opus 5`, shown in place of the patterns. Display only: admission still follows `contribute_allow_models`. Empty = show the patterns. The Model Filter settings warn when a name matches no pattern or a pattern has no name. |
 | **Model request link** | `contribute_model_request_url` | Where "Want to use a different model? Put in a request with a maintainer." points. Empty = a new issue on the hive's primary repository. Must be an absolute `http`/`https` URL. |
 
@@ -1798,57 +1798,141 @@ hub:
 
 ## Steering outside PRs to the relay (`clanker_requested`)
 
-Hives that take outside contributions only through ClankeR can turn on the opt-in `clanker_requested` policy. It is off by default and changes nothing until enabled. Set it in `hive.yaml`, or in the dashboard under **Settings → Labels → Reporter trust** (see [Dashboard](dashboard.md)):
+Hives that take outside contributions only through ClankeR can turn on the opt-in `clanker_requested` policy. It acts on pull requests opened directly on GitHub by authors the hive has not approved, and steers them to file an issue or contribute through the relay. It is off by default and changes nothing until an operator turns it on. Nothing is ever closed or reported until an operator chooses the `close` or `report` action.
+
+Set it in `hive.yaml`, or in the dashboard under **Settings → Labels → Reporter trust** (hive-wide) and **Settings → Repos** (per repository); see [Dashboard](dashboard.md#settings--labels--reporter-trust-clanker-requested).
+
+### Settings and defaults
 
 ```yaml
 project:
   issue_filter:
     reporter_trust:
-      clanker_requested: true                       # default: false
+      clanker_requested: true                       # default: false (the hive-wide switch)
       clanker_requested_label: clanker-requested    # default: clanker-requested; must not be blank
-      clanker_requested_addendum: ""                # optional free text, max 1000 bytes
+      clanker_requested_addendum: ""                # optional free text appended to every notice; max 1000 bytes
       clanker_requested_action: park                # park (default) | close | report
-      clanker_requested_approved_tiers:             # default: [trusted, merger, advisor]
+      clanker_requested_approved_tiers:             # default when omitted: [trusted, merger, advisor]
         - trusted
-      clanker_requested_approved_users:             # optional; matched on account ID
-        - id: 1234567                               # survives a GitHub rename
-          login: someone
-      clanker_requested_close_message: ""           # optional; max 4000 bytes
-      clanker_requested_park_message: ""            # optional; max 4000 bytes
+        - merger
+        - advisor
+      clanker_requested_approved_users:             # optional; matched on the account ID
+        - id: 1234567                               # stays matched after a GitHub rename
+          login: someone                            # shown in the dashboard and audit entries
+      clanker_requested_close_message: ""           # optional; empty uses the built-in wording; max 4000 bytes
+      clanker_requested_park_message: ""            # optional; empty uses the built-in wording; max 4000 bytes
 ```
 
-A repository can override the hive-wide settings under `repo_policies`:
+Any repository can override the hive-wide settings under `repo_policies`. Every key is optional; an omitted key inherits:
 
 ```yaml
 project:
   repo_policies:
     - repo: owner/name
-      clanker_requested_action: close               # off | park | close | report
-      clanker_requested_approved_tiers: [trusted]   # replaces the hive-wide set
-      clanker_requested_approved_users:             # adds to the hive-wide list
+      clanker_requested_action: close               # off | park | close | report; omit to inherit
+      clanker_requested_approved_tiers: [trusted]   # replaces the hive-wide set; [] means no tier approves here
+      clanker_requested_approved_users:             # adds to the hive-wide list; never removes from it
         - id: 7654321
           login: maintainer
-      clanker_requested_close_message: ""           # optional per-repo override
-      clanker_requested_park_message: ""            # optional per-repo override
+      clanker_requested_close_message: ""           # optional per-repository notice
+      clanker_requested_park_message: ""            # optional per-repository notice
 ```
 
-There is no hive-wide `off`: leave `clanker_requested` false instead. A per-repository `off` switches the policy off for that repository alone.
+Settings are validated when the configuration loads and when it is saved: an unknown action or tier, a notice over 4,000 bytes, an account entry without a positive ID or a login, and a duplicate account ID are refused. The dashboard and its account lookup refuse a login GitHub does not know.
 
-While it is on:
+### The three actions
 
-- **Issues.** The one-shot reporter-trust wait comment on an untrusted reporter's issue gains a paragraph that links [Basic setup](#basic-setup) and says the issue will be offered to their relay once connected.
-- **PRs.** An open PR from an author not approved for that repository, which did not come through the relay (no contributor claim for that author, and not App-authored), gets the configured label within one scanner tick. New parkings are capped per poll, so switching the policy on does not label a whole PR backlog at once.
-- **What `park` does.** The PR shows as held and Hive posts a one-shot notice saying it is parked until it is resubmitted through the relay or a maintainer removes the label.
-- **What `close` does.** Hive posts one close notice, then closes the PR through the gated write-back path. A notice that fails to post rolls the close back, so nothing is closed without its notice. An automatic close is never repeated with a second notice, and closes are capped at 60 per repository per hour; beyond that a PR is parked instead. Only PRs opened after the repository entered `close` are closed. PRs already open at that moment are left alone, so enabling the mode does not sweep a backlog.
-- **What `report` does.** The policy changes nothing on GitHub; Hive records what `close` would have closed in its audit log, so an operator can preview the decision before turning `close` on.
-- **Speed, and a poll backstop.** Hive evaluates a new or reopened PR on GitHub's `pull_request` `opened` and `reopened` deliveries as well as on the regular poll, so with webhook delivery a `close` lands within minutes. A hive that receives no webhooks is not left behind: the poll is the backstop and closes within 15 minutes. The webhook worker is a single, bounded, de-duplicating queue, so a burst of deliveries for one PR costs one evaluation.
-- **Review waits for the decision.** In a `close` repository, Hive starts no review, approval or merge-queue work on an unapproved author's PR until the policy has decided on it, including a PR the hourly limit or a failed check deferred. A released or approved PR, and every PR in a `park`, `report` or `off` repository, is reviewed as usual.
-- **Approval.** An author is approved for a repository if any one source says so: GitHub's trusted-reporter association (unchanged), a verified contributor tier in `clanker_requested_approved_tiers`, or an account in `clanker_requested_approved_users`. A revoked contributor never approves, and a contributor profile that has not proven its login never approves. Relay PRs and bot accounts are never parked or closed.
-- **Clearing the parked backlog.** For a repository whose action is `park` or `close`, an operator can close the PRs this policy parked. Hive shows the eligible list first and refuses a confirmation when the list changed since it was shown, excludes released, relay, automation and now-approved PRs, re-checks each PR as it closes it, runs in batches of ten behind new PRs, and records the run as the operator's action. Each closed PR receives the close notice, and backlog closes do not count against the hourly safety limit.
-- **Human override.** Removing the label releases the PR permanently: once anyone other than the Hive App has removed it, Hive never re-applies it to that PR. A maintainer who reopens a PR the policy closed also releases it.
-- **Addendum.** `clanker_requested_addendum` is appended to both the issue comment and the PR notices. The close and park notices accept the `{linked_issues}` and `{relay_setup_url}` placeholders; the linked-issue line is dropped when the PR closes no issue.
+- **`park`** (the default). Hive labels the PR, treats it as held, and posts one park notice saying it is parked until it is resubmitted through the relay or a maintainer removes the label. The PR stays open.
+- **`close`**. Hive posts one close notice, labels the PR and closes it. The close goes through the gated write-back path, and a notice that fails to post rolls the close back, so nothing is closed without its notice.
+- **`report`**. Hive changes nothing on GitHub: no label, comment or close. For each PR opened or reopened since the repository entered `report` that `close` would have closed, it writes one `clanker_requested_would_close` audit entry with the recorded reasons.
 
-See [Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md#clanker-requested-policy-for-outside-prs) for how this relates to trust tiers.
+Per repository there is a fourth value, **`off`**: the policy never labels, closes or reports a PR in that repository. There is no hive-wide `off`; the `clanker_requested` switch already means off.
+
+### Which action applies to a repository
+
+A repository's **effective action** is its own `clanker_requested_action` if set, otherwise the hive-wide action while the `clanker_requested` switch is on, otherwise `off`. So while the hive-wide switch is off, a repository that inherits does nothing, and a repository with its own `park`, `close` or `report` runs that action anyway: one repository can opt in alone. The policy's label joins the hive's hold labels as soon as any repository opts in.
+
+A repository **enters** `close` or `report` whenever its effective action changes to that value, through its own setting, the hive-wide action or the hive-wide switch. Hive records the moment in `clanker-mode-entries.json` in its data directory, outside the saved configuration. Each new entry restarts the "already open" boundary:
+
+- In `close`, only PRs opened (or reopened) after the entry are closed. An unapproved author's PR that was already open gets the park treatment instead, so switching to `close` never sweeps the open backlog shut.
+- In `report`, PRs already open at the entry get no "would close" entry, matching what `close` would do to them.
+
+### Who is approved
+
+An author is approved for a repository when **any one** source says so. There is no setting that requires several sources, and no deny list. The same rules apply in `park`, `close` and `report`.
+
+- **Association or trusted reporter.** The author's GitHub association with that repository is in `reporter_trust.trusted_associations` (owner, member and collaborator by default), or the login is in `reporter_trust.trusted_logins`. Everyone the policy never parked before stays approved.
+- **Contributor trust tier.** The author has a [contributor profile](contributor-trust-and-roles.md#contributor-trust-tiers) in one of the approved tiers and has proven they own the GitHub login. The default tiers are the operator-granted ones, `trusted`, `merger` and `advisor`; `contributor` and `newcomer` approve nobody unless an operator adds them. A revoked contributor never matches. A repository's own tier set replaces the hive-wide set there, so it can narrow or widen tier approval; an empty set means no tier approves anyone in that repository, which differs from inheriting.
+- **Account list.** The account is on the hive-wide `clanker_requested_approved_users` list or on the repository's own list. Entries are matched on the GitHub account ID, so a renamed account stays approved; the stored login is only for display. Add accounts by login in the dashboard, which looks up the account ID and refuses a login GitHub does not know. A repository list only adds accounts.
+
+Approval for PRs is separate from reporter trust: these tiers and accounts do not admit issues and do not lift the reporter-trust merge hold.
+
+Approval is decided at the moment Hive acts, with the current settings. Gaining approval applies from the author's next PR: a closed PR stays closed, and a parked PR stays parked until a person removes the label. Losing approval (a revoked contributor, a tier dropped from the set, an account removed from a list, a lost association) never closes an open PR: on its next evaluation such a PR is parked in a `park` or `close` repository and left alone in a `report` or `off` repository. Nothing already closed is reopened.
+
+When the policy parks, closes or reports a PR, the audit entry records why each source failed: `no_association`, `no_profile`, `login_unverified`, `tier_not_approved`, `contributor_revoked`, `not_on_account_list`.
+
+### Always exempt
+
+No repository setting removes these:
+
+- **Automation.** PRs from the hive's own App and identities and from any GitHub bot account (for example a dependency updater) are never parked, closed or reported. A human-type account driven by an LLM is not exempt.
+- **Relay work.** A PR that came through the contributor relay is never parked, closed or reported, including after the relay task that produced it has ended.
+- **Association approval.** A repository's tier set and account list cannot remove the association source.
+
+### Close, reopen and release
+
+- **Speed, and a poll backstop.** Hive evaluates a new or reopened PR on GitHub's `pull_request` `opened` and `reopened` deliveries, so with webhook delivery a close lands within minutes. The regular poll is the backstop: a hive that receives no webhooks, or one whose deliveries stop, still closes within 15 minutes. The webhook worker is a single, bounded, de-duplicating queue, so a burst of deliveries for one PR costs one evaluation.
+- **Drafts, forks and linked issues.** Draft PRs, fork PRs and branch PRs are treated alike. When the PR links issues, the notice names them.
+- **Review waits for the decision.** In a `close` repository, Hive starts no review, approval or merge-queue work on an unapproved author's PR until the policy has decided on it, including a PR a limit or a failed check deferred. A released or approved PR, and every PR in a `park`, `report` or `off` repository, is reviewed as usual.
+- **No action without certainty.** When the approval check or the relay check cannot complete (a GitHub or registry error), Hive takes no action on that PR and tries again later.
+- **A person's release is permanent.** A PR is released when a person other than the hive and the author reopens it after the policy closed it, or removes the policy's label after the policy parked or closed it. Hive never parks or closes a released PR again, removes its own label if still present, and the PR goes through review like any other. A maintainer reopening a PR the policy did not close is not a release: that reopen is handled as a new PR.
+- **The author's reopen follows the current action.** When an unapproved author reopens a PR the policy closed: in `close` it is closed again without a second close notice; in `park` it is parked with the park notice; in `report` it gets a "would close" entry; in `off` nothing happens. If the author has since been approved, the label is removed and the PR proceeds normally. Hive never reopens a PR itself.
+
+### Hourly safety limit
+
+A repository's policy closes at most 60 new or reopened PRs in any rolling hour. Beyond that, each further PR that would be closed is parked with the park notice instead, and Hive writes a `clanker_requested_safety_deferred` audit entry. The window is seeded from the audit log on restart. Silent re-closes of an author's reopen and operator-confirmed backlog closes do not count toward the limit and are never parked because of it.
+
+### Notices
+
+Both notices can be edited for the whole hive and overridden per repository. An empty notice uses the built-in wording. Two placeholders are filled in:
+
+- `{linked_issues}` becomes the PR's linked issues, joined as `#1, #2`. When the PR links none, the line that holds the placeholder is dropped.
+- `{relay_setup_url}` becomes a link to the relay's [Basic setup](#basic-setup) for the hive's current release line.
+
+A notice is limited to 4,000 bytes. The `clanker_requested_addendum` is appended after the notice, custom or default. The dashboard previews a notice with an example linked issue without posting anything, and resets it to the built-in wording.
+
+Hive marks each notice with a hidden marker of its kind, so no PR ever receives a second park notice or a second close notice, however often the wording changes or the PR is evaluated again.
+
+While the policy is on, the one-shot reporter-trust wait comment on an untrusted reporter's issue also gains a paragraph that links [Basic setup](#basic-setup) and says the issue will be offered to their relay once connected.
+
+### Clearing the parked backlog
+
+For a repository whose effective action is `park` or `close`, an operator can close the PRs this policy has parked. The owner-only endpoints are `POST /api/clanker-requested/backlog/preview` with `{"repo": "owner/name"}`, which returns the eligible PRs and a fingerprint, and `POST /api/clanker-requested/backlog/confirm` with the repository and that fingerprint.
+
+- The list excludes released PRs, relay and automation PRs, and PRs whose author is now approved.
+- A confirmation whose fingerprint no longer matches is refused with `409` and the new list; nothing is closed.
+- Hive closes the queued PRs at most 10 per poll, after any new PRs waiting to be handled, and re-checks each one at the moment it closes it: a PR whose author became approved, that was released, or that was closed in the meantime is skipped.
+- Each closed PR receives the close notice, so its author learns why. Backlog closes do not count toward the hourly safety limit.
+- The run is recorded as the operator's action (`clanker_requested_backlog_run`).
+
+The backlog is not offered for a repository in `report` or `off`.
+
+### Seeing the policy work
+
+Every action is in the [audit log](audit-log.md), with the repository, the PR, the author's login and account ID, the recorded reasons and the actor: `clanker_requested_parked`, `clanker_requested_closed`, `clanker_requested_reclosed`, `clanker_requested_would_close`, `clanker_requested_safety_deferred`, `clanker_requested_released` and `clanker_requested_backlog_run`. Changes to the action, tiers, account lists and notices are audited with the values before and after. Filter the dashboard's Audit Log section, or the admin MCP `audit_log` tool, with `action: clanker_requested_*` and a `repo`.
+
+### Rolling it out: report first
+
+1. Leave the hive-wide action at `park`, or the switch off, and set one repository's `clanker_requested_action` to `report`.
+2. Watch the `clanker_requested_would_close` entries for that repository for a while. Each one names the PR and why the author was not approved. Add missing maintainers to the approved accounts or tiers until only the PRs you would close appear.
+3. Switch that repository to `close`. Only PRs opened after this switch are closed; PRs already open are parked.
+4. Optionally clear the parked backlog for the repository, then repeat for the next repository or set the hive-wide action.
+
+### Hub-managed hives: upgrade the hub first
+
+On a hive managed by a hub, upgrade the hub before you set any of these keys. The hub's configuration sync replaces the hive's whole issue filter with the hub's copy, and a hub built before this policy does not know the new `reporter_trust` fields, so its next re-save drops them and the hive falls back to the defaults. Per-repository `repo_policies` entries are not part of the hub sync.
+
+See [Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md#clanker-requested-policy-for-outside-prs) for how this relates to trust tiers, and [Admin MCP](admin-mcp.md#clanker-requested-policy) for what the admin MCP reads and writes.
 
 ## Kubernetes contributor workload
 
@@ -2835,7 +2919,11 @@ not "fix" an adapter back to a source that was deliberately rejected:
   payload (no percent in `limits` and no top-level utilization) is reported as
   an explicit error and enters the unknown-data behaviour rather than a
   permissive full-headroom reading; the error names the response's shape (key
-  names and JSON types, never values).
+  names and JSON types, never values). The known envelope with nothing in it
+  (`limits: []` and null `five_hour` / `seven_day`, as a signed-in account can
+  return) is the same hold, but its cause is `usage_unavailable` rather than
+  `unrecognized_schema`, so the Overview gauge does not claim Claude changed
+  its usage format.
 
 - **Agy** — the `/usage` command's structured print-mode envelope, rather than
   the decorative text the earlier prober scraped, and windows carry their reset

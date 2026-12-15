@@ -115,7 +115,7 @@ func Key(msg string) string {
 }
 
 func (h *Handler) feed(r slog.Record) {
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || claudeFirstRunSeedUnreadable(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceProxyUIDClaimRefused(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || claudeFirstRunSeedUnreadable(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceRefusalNotReportable(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -443,26 +443,39 @@ func taskMCPLeaseScopeRefusal(r slog.Record) bool {
 	return r.Level == slog.LevelWarn && strings.TrimSpace(r.Message) == taskMCPLeaseScopeRefusalMessage
 }
 
-// inferenceProxyUIDClaimRefused is the inference translator refusing a caller
-// at the shared proxy UID that asserts the name of an agent owning its own UID
-// (reason=proxy_uid_claims_isolated_agent). The refusal is the designed
-// defence against borrowing that agent's inference route (#18115) and the
-// caller is a misconfigured or hostile process, not a gateway defect, so
-// filing it upstream was noise (hivecommons/hive#21335). The WARN stays in
-// local logs. Other identification failures stay reportable.
-func inferenceProxyUIDClaimRefused(r slog.Record) bool {
+// inferenceRefusalNotReportable is the inference translator refusing a caller
+// for a reason no code change can address:
+//
+//   - proxy_uid_claims_isolated_agent: a caller at the shared proxy UID
+//     asserting the name of an agent owning its own UID. The refusal is the
+//     designed defence against borrowing that agent's inference route (#18115)
+//     and the caller is a misconfigured or hostile process, not a gateway
+//     defect (hivecommons/hive#21335).
+//   - no_uid_map: no uid-map.json was loaded at proxy start, so without
+//     HIVE_PROXY_ADVISORY_OK every translator caller is refused. That is the
+//     same deployment shape unidentifiedWriterDeploymentShape covers for the
+//     GitHub write path (hivecommons/hive#20496): the startup log already tells
+//     the operator to restart with agents configured or set
+//     HIVE_PROXY_ADVISORY_OK, and filing it upstream was noise
+//     (hivecommons/hive#24122).
+//
+// The WARN stays in local logs. Other identification failures stay reportable.
+func inferenceRefusalNotReportable(r slog.Record) bool {
 	if r.Level != slog.LevelWarn || strings.TrimSpace(r.Message) != "inference request from unidentified caller refused" {
 		return false
 	}
-	claim := false
+	skip := false
 	r.Attrs(func(a slog.Attr) bool {
 		if a.Key != "reason" {
 			return true
 		}
-		claim = a.Value.String() == "proxy_uid_claims_isolated_agent"
+		switch a.Value.String() {
+		case "proxy_uid_claims_isolated_agent", "no_uid_map":
+			skip = true
+		}
 		return false
 	})
-	return claim
+	return skip
 }
 
 // privateTunnelRefused is the proxy's destination guard refusing a CONNECT or
