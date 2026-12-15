@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -490,13 +491,54 @@ func newBufferedReader(c net.Conn) *bufio.Reader {
 	return bufio.NewReader(c)
 }
 
+// inferenceErrorEnvelope is the Anthropic-style error document the proxy returns
+// to a CLI. Its members are JSON strings, so the whole document is
+// json.Marshal's output and nothing textual is ever spliced in by hand: a
+// message that carries a quote, a backslash (`\|` in a grep pattern), a control
+// byte, a lone trailing backslash or invalid UTF-8 cannot turn the body into an
+// unparseable document. A hand-built `"message":"%s"` emitted exactly that and
+// broke every strict parser, the dashboard's own JSON.parse included.
+type inferenceErrorEnvelope struct {
+	Type  string                     `json:"type"`
+	Error inferenceErrorEnvelopeData `json:"error"`
+}
+
+type inferenceErrorEnvelopeData struct {
+	Type    string `json:"type"`
+	Message string `json:"message"`
+}
+
+// inferenceErrorJSON marshals one inference error envelope. It is the only
+// builder for these bodies; callers pass text, never a pre-escaped fragment.
+func inferenceErrorJSON(errorType, message string) []byte {
+	if errorType == "" {
+		errorType = "api_error"
+	}
+	body, err := json.Marshal(inferenceErrorEnvelope{
+		Type:  "error",
+		Error: inferenceErrorEnvelopeData{Type: errorType, Message: message},
+	})
+	if err != nil {
+		// A struct of strings cannot fail to marshal; keep the fallback so a
+		// future field type cannot turn this into a non-JSON body.
+		return []byte(`{"type":"error","error":{"type":"api_error","message":"error encoding response"}}`)
+	}
+	return body
+}
+
 func (p *GitHubProxy) writeHTTPError(conn net.Conn, status int, msg string) {
+	body := inferenceErrorJSON("api_error", msg)
 	resp := &http.Response{
 		StatusCode: status,
 		ProtoMajor: 1,
 		ProtoMinor: 1,
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body:       io.NopCloser(strings.NewReader(fmt.Sprintf(`{"type":"error","error":{"type":"api_error","message":"%s"}}`, msg))),
+		// Set ContentLength explicitly: Response.Write only infers it for the
+		// unwrapped reader types, and a NopCloser-wrapped reader would leave the
+		// response length-framed only by EOF, which a CLI on a CONNECT tunnel
+		// cannot see. Without it the body has no terminator short of close.
+		ContentLength: int64(len(body)),
+		Body:          io.NopCloser(bytes.NewReader(body)),
 	}
 	_ = resp.Write(conn)
 }
