@@ -351,6 +351,12 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// person's by the same registry the stage engine uses
 	// (hivecommons/hive#15469).
 	client.SetRelayKnownFunc(contributorRelayKnown)
+	// A registered contributor's trailer-less PR was opened outside the
+	// queue: keep it in the attributed PR history (with no model) so its
+	// merge and any later revert reach the 30d/all windows and the 14-day
+	// revert check (hivecommons/hive#24053). The hub's contributor profiles
+	// are the registry, injected as a live per-call predicate.
+	client.SetRegisteredContributorFunc(contributorRelayKnown)
 	syncAutoMergePolicyToGitHubClient(b.cfg, client)
 	// Merge strategy (#10889): the self-merge sweep, the lgtm queue sweep and
 	// the hive-merge relay read the live per-repo strategy from config alone;
