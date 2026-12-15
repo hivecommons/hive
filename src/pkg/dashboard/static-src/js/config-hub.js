@@ -191,14 +191,14 @@
         </div>
 
         <div class="config-field">
-          <label for="hub-accepted-model-names">Accepted models shown to contributors ${settingHelpMark('contributor-relay', '', 'Accepted models shown to contributors', `Readable model names, one per line (for example Claude Opus 5), shown on the contributor page and in the relay's rejection message while the allowlist is enforced. Display only: admission still follows the patterns above. Empty = show the patterns.`)}</label>
-          <textarea id="hub-accepted-model-names" rows="3" style="width:100%;font-size:0.72rem;resize:vertical" placeholder="Claude Opus 5\nClaude Sonnet 5" data-change-action="setContributeAcceptedModelNamesFromText" data-arg-types="v">${esc(acceptedModelNamesText)}</textarea>
+          <label for="hub-accepted-model-names">Accepted models shown to contributors ${yamlHint('hub.contribute_accepted_model_names[]')} ${settingHelpMark('contributor-relay', '', 'Accepted models shown to contributors', `Readable model names, one per line (for example Claude Opus 5), shown on the contributor page and in the relay's rejection message while the allowlist is enforced. Display only: admission still follows the patterns above. Empty = show the patterns.`)}</label>
+          <textarea id="hub-accepted-model-names" data-ux-tier="advanced" rows="3" style="width:100%;font-size:0.72rem;resize:vertical" placeholder="Claude Opus 5\nClaude Sonnet 5" data-change-action="setContributeAcceptedModelNamesFromText" data-arg-types="v">${esc(acceptedModelNamesText)}</textarea>
           ${(modelNamesUnmatched.length || modelPatternsUncovered.length) ? '<div class="config-hint" role="alert" style="color:var(--yellow);font-size:0.72rem;margin-top:var(--sp-2)">The names and the patterns have drifted apart' + (modelNamesUnmatched.length ? '; no pattern admits: ' + modelNamesUnmatched.map(esc).join(', ') : '') + (modelPatternsUncovered.length ? '; no name shown for: ' + modelPatternsUncovered.map(esc).join(', ') : '') + '. Contributors see the names, but admission follows the patterns.</div>' : ''}
         </div>
 
         <div class="config-field">
           <label for="hub-model-request-url">Model request link ${settingHelpMark('contributor-relay', '', 'Model request link', `Where the "Want to use a different model? Put in a request with a maintainer." line points. Empty = a new issue on the hive's primary repository.`)}</label>
-          <input type="text" id="hub-model-request-url" value="${esc(modelRequestURL)}" placeholder="https://github.com/owner/repo/issues/new" data-change-action="markDirty" data-arg0="hub" data-arg1="contribute_model_request_url" data-arg-types="s,s,v">
+          <input type="text" id="hub-model-request-url" data-ux-tier="advanced" value="${esc(modelRequestURL)}" placeholder="https://github.com/owner/repo/issues/new" data-change-action="markDirty" data-arg0="hub" data-arg1="contribute_model_request_url" data-arg-types="s,s,v">
         </div>
 
         <div class="config-field">
