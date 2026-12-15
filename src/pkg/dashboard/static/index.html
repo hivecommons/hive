@@ -69376,7 +69376,7 @@ function burnAreaChart() {
     // Remember the topmost visible section and the reader's offset within it,
     // so a repaint that resizes content above doesn't move them elsewhere.
     function captureScrollAnchor() {
-      const anchor = { el: null, top: 0, scrollY: window.scrollY, cardKey: '', cardTop: 0 };
+      const anchor = { el: null, top: 0, scrollY: window.scrollY, cardKey: '', cardTop: 0, rowKey: '', rowTop: 0 };
       // A sidebar navigation is settling: pin the section the reader asked
       // for, not whichever section above it still peeks out under the
       // sticky navbar — otherwise a repaint that resizes that neighbour
@@ -69406,10 +69406,33 @@ function burnAreaChart() {
           if (rect.bottom > 0 && rect.height > 0) { anchor.cardKey = cards[i].getAttribute('data-agent'); anchor.cardTop = rect.top; break; }
         }
       }
+      // The Activity Monitor is a single tall section whose own top edge is
+      // far above the viewport while the reader is inside the list, so a
+      // section-level anchor cannot see rows inserted or removed above them:
+      // native scroll anchoring corrects the shift and this anchor then
+      // reverses it, moving the reader on every refresh. Anchor on the first
+      // visible keyed row instead; the row is kept across the keyed reconcile
+      // (stageTrackerReconcile) whenever it is still in the payload.
+      if (anchor.el && anchor.top < 0 && !anchor.cardKey) {
+        const rows = anchor.el.querySelectorAll('.ham-row[data-ham-key]');
+        for (let i = 0; i < rows.length; i++) {
+          const rect = rows[i].getBoundingClientRect();
+          if (rect.bottom > 0 && rect.height > 0) { anchor.rowKey = rows[i].getAttribute('data-ham-key'); anchor.rowTop = rect.top; break; }
+        }
+      }
       return anchor;
     }
 
     function restoreScrollAnchor(anchor) {
+      if (anchor.rowKey && anchor.el && anchor.el.isConnected) {
+        const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.rowKey) : String(anchor.rowKey).replace(/["\\]/g, '\\$&');
+        const row = anchor.el.querySelector(`.ham-row[data-ham-key="${safeKey}"]`);
+        if (row && row.getClientRects().length) {
+          const delta = row.getBoundingClientRect().top - anchor.rowTop;
+          if (delta) window.scrollBy(0, delta);
+          return;
+        }
+      }
       if (anchor.cardKey && anchor.el && anchor.el.isConnected) {
         const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.cardKey) : String(anchor.cardKey).replace(/["\\]/g, '\\$&');
         const card = anchor.el.querySelector(`.agent-card[data-agent="${safeKey}"]`);
@@ -70977,11 +71000,18 @@ function burnAreaChart() {
     // the correction is delta-based against a persistent node, it composes
     // with native anchoring instead of double-counting it.
     const SCROLL_STABILIZER_MIN_DELTA_PX = 1;
+    // A phone's address bar hides and shows while the reader scrolls, firing a
+    // burst of viewport resizes between the anchor's capture and its rAF. A
+    // correction measured against a rect from the previous viewport height is
+    // stale and lands the reader in the wrong place. Ignore corrections until
+    // the viewport has been quiet for this long, then re-baseline.
+    const SCROLL_STABILIZER_RESIZE_QUIET_MS = 120;
     let _ssAnchor = null;
     let _ssCaptureQueued = false;
     let _ssSelfScroll = false;
     let _ssObserver = null;
     let _ssDomObserver = null;
+    let _ssResizeQuietUntil = 0;
 
     function _ssSuppressed() {
       // A hash/sidebar navigation is settling: ocSettleScroll owns the
@@ -71006,6 +71036,11 @@ function burnAreaChart() {
     // Returns the vertical delta the anchor has drifted by, or 0.
     function _ssDrift(anchor) {
       if (!anchor) return 0;
+      if (anchor.rowKey && anchor.el && anchor.el.isConnected) {
+        const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.rowKey) : String(anchor.rowKey).replace(/["\\]/g, '\\$&');
+        const row = anchor.el.querySelector(`.ham-row[data-ham-key="${safeKey}"]`);
+        if (row && row.getClientRects().length) return row.getBoundingClientRect().top - anchor.rowTop;
+      }
       if (anchor.cardKey && anchor.el && anchor.el.isConnected) {
         const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.cardKey) : String(anchor.cardKey).replace(/["\\]/g, '\\$&');
         const card = anchor.el.querySelector(`.agent-card[data-agent="${safeKey}"]`);
@@ -71018,6 +71053,7 @@ function burnAreaChart() {
     }
 
     function _ssCorrect() {
+      if (typeof performance !== 'undefined' && performance.now() < _ssResizeQuietUntil) { _ssQueueCapture(); return; }
       if (_ssSuppressed() || !_ssAnchor || window.scrollY <= 0) { _ssQueueCapture(); return; }
       const delta = _ssDrift(_ssAnchor);
       if (Math.abs(delta) >= SCROLL_STABILIZER_MIN_DELTA_PX) {
@@ -71061,7 +71097,13 @@ function burnAreaChart() {
         _ssQueueCapture();
       }, { passive: true });
       // A viewport resize changes every rect; re-measure instead of correcting.
-      window.addEventListener('resize', function() { _ssAnchor = null; _ssQueueCapture(); }, { passive: true });
+      // The quiet window also absorbs the address bar's slide, which fires a
+      // rapid series of resizes on a real phone.
+      window.addEventListener('resize', function() {
+        _ssAnchor = null;
+        _ssResizeQuietUntil = (typeof performance !== 'undefined' ? performance.now() : Date.now()) + SCROLL_STABILIZER_RESIZE_QUIET_MS;
+        _ssQueueCapture();
+      }, { passive: true });
       _ssQueueCapture();
     }
 
