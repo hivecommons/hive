@@ -33,6 +33,27 @@ func newNudgeEngineAt(t *testing.T, apiURL, storePath string, clock *contributor
 	})
 }
 
+func TestOptionalRedQueuedContributorDoesNotGetFixTask(t *testing.T) {
+	api, closeAPI := seededStageAPI(t)
+	defer closeAPI()
+	clock := &contributorLaneClock{at: time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)}
+	sink := &fakeNudgeSink{outcome: ContributorNudgeOutcome{Mode: "preempt", Online: true}}
+	e := newNudgeEngineAt(t, apiURLOf(t, api), filepath.Join(t.TempDir(), "stage.json"), clock, sink,
+		StageLabelPolicy{Enabled: true, ContributorNudge: true})
+	pr := nudgePR(7, "aaa", "stage/100-merge-queue", "role/contributor", "author/clanker")
+
+	e.noteStageRedChecks("acme", "widget", 7, "aaa", []string{"e2e (utah)"})
+	e.recordStage(stageLaneContributor, "acme/widget", "acme", "widget", pr, "native-merge-queued", false, nil)
+	e.noteStageRole("acme", "widget", 7, stagelabels.RoleContributor)
+	if _, err := e.ApplyStageLabels(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	rec, ok := e.stageStore.Get(stageKey("acme", "widget", 7))
+	if !ok || rec.Stage != stagelabels.MergeQueue || len(nudgeComments(api)) != 0 || len(sink.nudges) != 0 {
+		t.Fatalf("queued head with only optional red: stage=%v (recorded=%v), nudges=%d, comments=%v", rec.Stage, ok, len(sink.nudges), nudgeComments(api))
+	}
+}
+
 // CI-failure nudges are keyed on the failing-check set (hivecommons/hive#17328):
 // the reason prefix flapping between check-failing / optional- / required-
 // on one head is one class; a check joining the set on the same head folds
