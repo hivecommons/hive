@@ -24005,7 +24005,7 @@
       "get": {
         "tags": ["Contribute"],
         "summary": "Check contributor model and reasoning effort",
-        "description": "Evaluates the current model and effort policy before launching a contributor. Does not authenticate or register a contributor; the relay handshake still enforces admission.",
+        "description": "Evaluates the current model and effort policy before launching a contributor. No login is needed. A registered relay may send its registration token as a bearer token so that its own model exception applies; an invalid token gets the hive-wide answer. The relay handshake still enforces admission.",
         "security": [],
         "parameters": [
           { "name": "backend", "in": "query", "schema": { "type": "string" } },
@@ -24025,7 +24025,9 @@
                     "reason": { "type": "string" },
                     "accepted_models": { "type": "array", "items": { "type": "string" } },
                     "min_reasoning_effort": { "type": "string" },
-                    "request_url": { "type": "string", "format": "uri" }
+                    "note": { "type": "string" },
+                    "accepted_models_are_patterns": { "type": "boolean" },
+                    "model_request_url": { "type": "string", "format": "uri" }
                   }
                 }
               }

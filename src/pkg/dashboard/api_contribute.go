@@ -1108,59 +1108,34 @@ func (s *Server) handleContributeActivity(w http.ResponseWriter, r *http.Request
 	})
 }
 
-type contributeAdmissionResult struct {
-	Allowed            bool     `json:"allowed"`
-	Reason             string   `json:"reason,omitempty"`
-	AcceptedModels     []string `json:"accepted_models,omitempty"`
-	MinReasoningEffort string   `json:"min_reasoning_effort,omitempty"`
-	RequestURL         string   `json:"request_url,omitempty"`
-
-	modelRejected bool
-}
-
-// handleContributeCheck previews only the model and effort gates. The WebSocket
-// handshake still verifies identity and applies all connection requirements.
-func (s *Server) handleContributeCheck(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	w.Header().Set("Cache-Control", "no-store")
-	jsonResponse(w, s.contributeHub.checkAdmission(nil, q.Get("backend"), q.Get("model"), q.Get("effort")))
-}
-
-func (s *Server) contributeModelRequestURL(cfg *config.Config) string {
-	repo := qualifyProjectRepo(cfg.Project.Org, cfg.Project.PrimaryRepo)
-	if repo != "" && repoRefRE.FindString(repo) == repo && s.publicRepos().allows(repo) &&
-		cfg.RepoOnGitHub(repo) && cfg.GitHub.Forge() == config.ForgePublic &&
-		cfg.ForgeURLForRepo(repo) == config.DefaultGitHubBaseURL {
-		return githubRepoURL(repo) + "/issues/new"
-	}
-	return feedbackPrefillBaseHive
-}
-
 // ContributeAdmissionPolicy is a read-only summary of the merge/automation
 // posture and the contributor admission filters that ALREADY exist server-side.
 // It is surfaced to the Management & Operations tab so an operator can read what
 // is configured; it adds no controls and changes nothing.
 type ContributeAdmissionPolicy struct {
-	Suspended            bool                                   `json:"suspended"`
-	TitlesMode           string                                 `json:"titles_mode,omitempty"`
-	AuthorsMode          string                                 `json:"authors_mode,omitempty"`
-	LabelsMode           string                                 `json:"labels_mode,omitempty"`
-	DenyTitles           []string                               `json:"deny_titles,omitempty"`
-	DenyAuthors          []string                               `json:"deny_authors,omitempty"`
-	DenyLabels           []string                               `json:"deny_labels,omitempty"`
-	AllowLabels          []string                               `json:"allow_labels,omitempty"`
-	AllowModels          []string                               `json:"allow_models,omitempty"`
-	RepoFilters          map[string]config.ContributeRepoFilter `json:"repo_filters,omitempty"`
-	RejectUnknownModels  bool                                   `json:"reject_unknown_models"`
-	MinReasoningEffort   string                                 `json:"min_reasoning_effort,omitempty"`
-	RejectUnknownEffort  bool                                   `json:"reject_unknown_effort"`
-	SkipAssignedToOthers bool                                   `json:"skip_assigned_to_others"`
-	DisabledTiers        []string                               `json:"disabled_tiers,omitempty"`
-	DisabledRepos        []string                               `json:"disabled_repos,omitempty"`
-	AgentRoleGrantable   []string                               `json:"agent_role_grantable_roles,omitempty"`
-	AgentRoleAssignable  []string                               `json:"agent_role_assignable_roles,omitempty"`
-	AutoPromoteAt        int                                    `json:"auto_promote_at"`
-	TrustedAt            int                                    `json:"trusted_at"`
+	Suspended           bool                                   `json:"suspended"`
+	TitlesMode          string                                 `json:"titles_mode,omitempty"`
+	AuthorsMode         string                                 `json:"authors_mode,omitempty"`
+	LabelsMode          string                                 `json:"labels_mode,omitempty"`
+	DenyTitles          []string                               `json:"deny_titles,omitempty"`
+	DenyAuthors         []string                               `json:"deny_authors,omitempty"`
+	DenyLabels          []string                               `json:"deny_labels,omitempty"`
+	AllowLabels         []string                               `json:"allow_labels,omitempty"`
+	AllowModels         []string                               `json:"allow_models,omitempty"`
+	RepoFilters         map[string]config.ContributeRepoFilter `json:"repo_filters,omitempty"`
+	RejectUnknownModels bool                                   `json:"reject_unknown_models"`
+	MinReasoningEffort  string                                 `json:"min_reasoning_effort,omitempty"`
+	RejectUnknownEffort bool                                   `json:"reject_unknown_effort"`
+	// ModelNotice is the accepted-models notice contributors see
+	// (hivecommons/hive#24110): readable names, effort floor, request link.
+	ModelNotice          config.ContributeModelNotice `json:"model_notice"`
+	SkipAssignedToOthers bool                         `json:"skip_assigned_to_others"`
+	DisabledTiers        []string                     `json:"disabled_tiers,omitempty"`
+	DisabledRepos        []string                     `json:"disabled_repos,omitempty"`
+	AgentRoleGrantable   []string                     `json:"agent_role_grantable_roles,omitempty"`
+	AgentRoleAssignable  []string                     `json:"agent_role_assignable_roles,omitempty"`
+	AutoPromoteAt        int                          `json:"auto_promote_at"`
+	TrustedAt            int                          `json:"trusted_at"`
 }
 
 // buildContributeAdmissionPolicy reads the configured contributor admission
@@ -1188,6 +1163,7 @@ func (s *Server) buildContributeAdmissionPolicy() ContributeAdmissionPolicy {
 	p.RejectUnknownModels = h.ContributeRejectUnknownModels
 	p.MinReasoningEffort = h.ContributeMinReasoningEffort
 	p.RejectUnknownEffort = h.ContributeRejectUnknownEffort
+	p.ModelNotice = s.contributeModelNotice()
 	p.SkipAssignedToOthers = h.ContributeSkipAssignedToOthers
 	p.DisabledTiers = h.DisabledTiers
 	p.DisabledRepos = h.DisabledRepos

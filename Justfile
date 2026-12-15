@@ -510,6 +510,11 @@ contribute-check backend="claude": (contribute-check-backend backend)
       source "{{config_dir}}/contributor.env"
       set +a
     fi
+    # The saved registration token belongs to the saved hive: never send it to
+    # a different one named with HIVE_HUB.
+    if [[ -n "$_EXPLICIT_HUB" && "$_EXPLICIT_HUB" != "${HIVE_HUB:-}" ]]; then
+      export HIVE_REGISTRATION_TOKEN=""
+    fi
     if command -v node >/dev/null 2>&1; then
       HIVE_HUB="${_EXPLICIT_HUB:-${HIVE_HUB:-{{hive_hub}}}}" AGENT_BACKEND="{{backend}}" \
         AGENT_MODEL="${_REQUESTED_MODEL:-${AGENT_MODEL:-}}" \
@@ -631,8 +636,11 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
     fi
     _HUB="${HIVE_HUB:-{{hive_hub}}}"
     if command -v node >/dev/null 2>&1; then
-      HIVE_HUB="$_HUB" AGENT_BACKEND="{{backend}}" \
-        node "{{justfile_directory()}}/bin/contributor-relay.js" --check-admission
+      # Only a warning here: a model exception can be granted only to someone
+      # who has registered. Starting the contributor checks again and stops.
+      HIVE_HUB="$_HUB" HIVE_REGISTRATION_TOKEN="" AGENT_BACKEND="{{backend}}" \
+        node "{{justfile_directory()}}/bin/contributor-relay.js" --check-admission \
+        || echo "NOTE: Setup will continue, but change the model or effort, or ask a maintainer for an exception, before you start the contributor." >&2
     else
       echo "NOTE: Node.js is not installed; hive admission will be checked inside the contributor container." >&2
     fi

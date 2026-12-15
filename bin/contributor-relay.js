@@ -719,11 +719,12 @@ const VERDICT_WATCH_INTERVAL_MS = RELAY_TEST_TIMING ? 30 : 5000;
 let VERDICT_SETTLE_MS = 2000;
 const MAX_RECONNECT_DELAY_MS = 60000;
 const BASE_RECONNECT_DELAY_MS = 1000;
-// hivecommons/hive#24183: a hive that refuses this relay for its model or
-// reasoning effort will refuse it again on an immediate retry. The relay used
-// to exit on that refusal, and a supervisor that restarted it at once retried
-// more than once a second, each attempt a relay_rejected audit row on the hub.
-// It now stays up and retries that hub on this slower, growing delay instead.
+// hivecommons/hive#24183, #24233: a hive that refuses this relay for its model,
+// reasoning effort, registration token or revoked account will refuse it again
+// on an immediate retry. The relay used to exit on that refusal, and a
+// supervisor that restarted it at once retried every second or two, each
+// attempt a refusal logged on the hub. It now stays up and retries that hub on
+// this slower, growing delay instead.
 const REFUSED_RETRY_BASE_MS = 60 * 1000;
 const REFUSED_RETRY_MAX_MS = 30 * 60 * 1000;
 const TOKEN_REFRESH_MARGIN_MS = 300000;
@@ -2386,8 +2387,9 @@ function makeHub(url, token, disabled = false, contributorId = '', repoScope = n
     readyRequestSeq: 0,
     authenticated: false,
     authFailed: false,
-    // #24183: set when this hub refused the relay for its model or effort;
-    // the close handler then waits refusedRetryMs before reconnecting.
+    // #24183, #24233: set when this hub refused the relay for its model,
+    // effort, token or revoked account; the close handler then waits
+    // refusedRetryMs before reconnecting.
     refusedRetryMs: 0,
     refusedReason: '',
     // #16462/#16463: set by standby_ack, cleared whenever the connection it
@@ -4157,6 +4159,8 @@ function reloadHubsFromProjection() {
         stopHub(existing, 'registration token changed');
         existing.regToken = entry.token;
         existing.authFailed = false;
+        existing.refusedRetryMs = 0;
+        existing.refusedReason = '';
         existing.tlsHostMismatch = false;
         existing.reconnectDelay = BASE_RECONNECT_DELAY_MS;
         connectHub(existing);
@@ -5082,6 +5086,36 @@ function sanitizeDeclaredValue(raw) {
 // point. Line-oriented cousin of sanitizeDeclaredValue, which guards the
 // other direction (local CLI output leaving for the hub).
 const HUB_TEXT_MAX_LEN = 2000;
+// modelRejectionLines is what the relay and the launch check print when a hive
+// refuses a model or effort (hivecommons/hive#24110, #24112): the accepted
+// models as the hive names them on its /contribute page, the effort floor, how
+// to set each, and where to request another model. A hive that only has
+// patterns sends accepted_models_are_patterns, since a pattern is not a value
+// that can be put in AGENT_MODEL.
+function modelRejectionLines(msg) {
+  const models = (msg && Array.isArray(msg.accepted_models)) ? msg.accepted_models.map(sanitizeHubText).filter(Boolean) : [];
+  const floor = sanitizeHubText(msg && msg.min_reasoning_effort);
+  const lines = [];
+  if (models.length) {
+    lines.push('', 'Models this hive accepts:');
+    models.forEach(m => lines.push('  - ' + m));
+    lines.push('');
+    if (msg.accepted_models_are_patterns) {
+      lines.push('Set your model to a model ID matching one of these: export AGENT_MODEL=<model-id>');
+    } else {
+      lines.push('Set your model to the model ID of one of these: export AGENT_MODEL=<model-id>');
+    }
+  }
+  if (floor) {
+    lines.push(`Minimum reasoning effort: ${floor}. To set it: export AGENT_REASONING_EFFORT=<level>`);
+  }
+  if (models.length) {
+    const link = sanitizeHubText(msg.model_request_url);
+    lines.push('Want to use a different model? Put in a request with a maintainer' + (/^https?:\/\//i.test(link) ? ': ' + link : '.'));
+  }
+  return lines;
+}
+
 function sanitizeHubText(raw) {
   if (typeof raw !== 'string') return '';
   const clean = raw
@@ -5092,21 +5126,6 @@ function sanitizeHubText(raw) {
   return points.length > HUB_TEXT_MAX_LEN
     ? points.slice(0, HUB_TEXT_MAX_LEN).join('').trim()
     : clean;
-}
-
-function printAdmissionGuidance(result) {
-  const models = Array.isArray(result.accepted_models) ? result.accepted_models.map(sanitizeHubText).filter(Boolean) : [];
-  if (models.length) {
-    console.error(`  Accepted models: ${models.join(', ')}`);
-    console.error('  Switch model: export AGENT_MODEL=<model> then run the command again.');
-  }
-  const floor = sanitizeHubText(result.min_reasoning_effort);
-  if (floor) {
-    console.error(`  Minimum reasoning effort: ${floor}`);
-    console.error('  Set effort: export AGENT_REASONING_EFFORT=<level> then run the command again.');
-  }
-  const link = sanitizeHubText(result.request_url);
-  console.error(`  Want to use a different model? Put in a request with a maintainer${/^https?:\/\//i.test(link) ? `: ${link}` : '.'}`);
 }
 
 // Use launch-time configuration, not a prior session's transcript or a live
@@ -5124,6 +5143,10 @@ async function checkAdmission() {
     backend: BACKEND, model: effectiveModel(), effort: reportedReasoningEffort(),
   });
   const enabled = hubs.filter(h => !h.disabled);
+  // A hive needs the registration token to apply this contributor's model
+  // exception. Each hive gets only its own: without one token per hive, makeHub
+  // falls back to the first, which must not reach another hive.
+  const tokensPaired = rawTokenList.length === rawHubList.length;
   const outcomes = await Promise.all(enabled.map(async hub => {
     const label = sanitizeHubText(hub.sourceURL);
     try {
@@ -5132,7 +5155,8 @@ async function checkAdmission() {
       url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
       url.pathname = url.pathname.replace(/\/api\/contribute\/ws\/?$/, '/api/contribute/check');
       url.search = selection.toString();
-      const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(3000) });
+      const headers = tokensPaired && hub.regToken ? { Authorization: `Bearer ${hub.regToken}` } : {};
+      const response = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(3000) });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const result = await response.json();
       if (typeof result?.allowed !== 'boolean' || (!result.allowed && !sanitizeHubText(result.reason))) throw new Error('unexpected response');
@@ -5147,7 +5171,10 @@ async function checkAdmission() {
       console.error(`Note: model admission check unavailable for ${label}; the relay will check when it connects.`);
     } else if (!result.allowed) {
       console.error(`✗ ${label}: ${sanitizeHubText(result.reason)}${refused ? '. The contributor was not started.' : ''}`);
-      printAdmissionGuidance(result);
+      for (const line of modelRejectionLines(result)) console.error(line);
+    } else if (sanitizeHubText(result.note)) {
+      console.error(`Note: ${label}: ${sanitizeHubText(result.note)}`);
+      for (const line of modelRejectionLines(result)) console.error(line);
     }
   }
   return !refused;
@@ -14944,23 +14971,25 @@ function handleMessage(data, hub) {
 
     case 'auth_failed':
       console.error(`Authentication with ${hub.url} failed: ${sanitizeHubText(msg.reason)}`);
-      if (msg.accepted_models?.length || msg.min_reasoning_effort || msg.request_url) printAdmissionGuidance(msg);
+      for (const line of modelRejectionLines(msg)) console.error(line);
       // A bad token for ONE hub must not take down a working connection to
       // another — only abort the whole process when every configured hub has
       // failed auth (or there is only one, matching the prior behaviour).
       hub.authFailed = true;
-      // #24183: a model or effort refusal is permanent until the hive's list
-      // or this relay's model changes, so an immediate retry (or an exit a
-      // supervisor turns into one) only repeats it. Keep running and retry
-      // this hub on a growing delay instead.
-      if (permanentRefusalKind(msg)) {
+      // #24183, #24233: a model, effort, token or revoked-account refusal
+      // lasts until the hive's list, this relay's settings or the account
+      // changes, so an immediate retry (or an exit a supervisor turns into
+      // one) only repeats it. Keep running and retry this hub on a growing
+      // delay instead.
+      const refusalKind = permanentRefusalKind(msg);
+      if (refusalKind) {
         hub.refusedRetryMs = hub.refusedRetryMs
           ? Math.min(hub.refusedRetryMs * 2, REFUSED_RETRY_MAX_MS)
           : REFUSED_RETRY_BASE_MS;
         hub.refusedReason = sanitizeHubText(msg.reason);
-        console.error(`Not exiting: ${hub.url} refused this relay's ${permanentRefusalKind(msg)}, ` +
+        console.error(`Not exiting: ${hub.url} refused this relay's ${REFUSAL_SUBJECT[refusalKind]}, ` +
           `and retrying straight away would be refused again. Retrying in ${formatQuotaHoldRemaining(hub.refusedRetryMs)}; ` +
-          'change the model (or effort) and restart the relay to try again sooner.');
+          refusalRemediation(refusalKind));
       }
       writeRelayStatus();
       if (hubs.every(h => h.authFailed)) {
@@ -15573,8 +15602,11 @@ function wsCloseCorrelation(hub, now = Date.now()) {
 }
 
 // permanentRefusalKind names what an auth_failed refused when retrying cannot
-// help: 'model' or 'effort', or null for any other failure (a bad token, a
-// revoked account, a role claim), which keeps the old exit behaviour.
+// help until something is fixed: 'model' or 'effort' for a refused model or
+// reasoning effort (#24183), 'token' for an invalid, missing, expired or
+// revoked registration token, 'revoked' for a revoked account (#24233), or
+// null for any other failure (a role claim, a transient auth error), which
+// keeps the old exit behaviour.
 function permanentRefusalKind(msg) {
   if (!msg) return null;
   if (Array.isArray(msg.accepted_models) && msg.accepted_models.length > 0) return 'model';
@@ -15582,7 +15614,29 @@ function permanentRefusalKind(msg) {
   const reason = String(msg.reason || '');
   if (/not accepted by this hive|^No model reported/i.test(reason)) return 'model';
   if (/reasoning effort/i.test(reason)) return 'effort';
+  // Before 'revoked': a revoked TOKEN is reissued, a revoked account is not.
+  if (/registration token|token expired/i.test(reason)) return 'token';
+  if (/\brevoked\b/i.test(reason)) return 'revoked';
   return null;
+}
+
+const REFUSAL_SUBJECT = {
+  model: 'model',
+  effort: 'reasoning effort',
+  token: 'registration token',
+  revoked: 'account',
+};
+
+// refusalRemediation says how a contributor ends a lasting refusal.
+function refusalRemediation(kind) {
+  if (kind === 'revoked') {
+    return 'an operator has to restore this account\'s access before this relay can connect.';
+  }
+  if (kind === 'token') {
+    return 'reissue the registration token with `hivectl contribute login` (POST /api/contribute/reissue-token), ' +
+      'or register again with `just contribute-setup <backend>`, and restart the relay if it does not pick the new token up.';
+  }
+  return 'change the model (or effort) and restart the relay to try again sooner.';
 }
 
 function connectHub(hub) {
@@ -15661,8 +15715,8 @@ function connectHub(hub) {
       invalidateReadyRetry(hub, 'tls hostname mismatch');
       return;
     }
-    // #24183: a hub that refused this relay for its model or effort is
-    // retried on the slower refusal delay, with the reason kept on screen.
+    // #24183, #24233: a hub that gave this relay a lasting refusal is retried
+    // on the slower refusal delay, with the reason kept on screen.
     const refused = hub.authFailed && hub.refusedRetryMs > 0;
     const delay = refused ? hub.refusedRetryMs : hub.reconnectDelay;
     if (refused) {
@@ -15799,6 +15853,7 @@ if (CHECK_ADMISSION) {
     optInTeamMetadata,
     detectAgentCLIVersion,
     sanitizeDeclaredValue,
+    modelRejectionLines,
     handleMessage,
     injectGhToken,
     installTaskMCPConfig,

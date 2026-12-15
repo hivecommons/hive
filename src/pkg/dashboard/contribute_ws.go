@@ -923,10 +923,16 @@ type WSMessage struct {
 	Summary        string   `json:"summary,omitempty"`
 	TmuxOutput     []string `json:"tmux_output,omitempty"`
 	AcceptedModels []string `json:"accepted_models,omitempty"`
-	// MinReasoningEffort and RequestURL are echoed on a model or effort
-	// rejection to show the floor and where to request another model.
+	// AcceptedModelsArePatterns reports that AcceptedModels are the raw
+	// allowlist patterns rather than the owner's readable model names, and
+	// ModelRequestURL is where to ask a maintainer for another model
+	// (hivecommons/hive#24110). Both ride an auth_failed model rejection.
+	AcceptedModelsArePatterns bool   `json:"accepted_models_are_patterns,omitempty"`
+	ModelRequestURL           string `json:"model_request_url,omitempty"`
+	// MinReasoningEffort is the hive's contributor reasoning-effort floor,
+	// echoed on an auth_failed rejection so the relay knows what to raise its
+	// effort to.
 	MinReasoningEffort string `json:"min_reasoning_effort,omitempty"`
-	RequestURL         string `json:"request_url,omitempty"`
 	// PRURL is the pull request the agent opened for this task, reported on
 	// task_complete. It is best-effort: the relay fills it when it can spot a
 	// PR link in the agent's output, and it is empty when the agent went idle
@@ -3905,16 +3911,19 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		return true
 	}
 
+	// #24113: a relay that has not worked out its model yet is admitted
+	// pending rather than refused; settleModelPending filters the name it
+	// reports later, and no work is assigned until then.
 	admission := h.checkAdmission(profile, msg.CLIBackend, msg.Model, msg.ReasoningEffort)
-	modelPending := admission.Allowed && admission.modelRejected
-	if !admission.Allowed {
-		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: admission.Reason, AcceptedModels: admission.AcceptedModels, MinReasoningEffort: admission.MinReasoningEffort, RequestURL: admission.RequestURL})
-		if admission.modelRejected {
+	modelPending := admission.modelPending
+	if admission.refusal != nil {
+		_ = sendJSON(s.conn, *admission.refusal)
+		if admission.modelRefused {
 			h.logger.Info("[contribute-ws] model rejected", "username", profile.GitHubUsername, "model", msg.Model, "backend", msg.CLIBackend, "session", sanitizeSessionLabel(msg.Session))
 			h.recordRelayRejected(relayRejection{user: profile.GitHubUsername, session: msg.Session, reason: "model_not_accepted", model: msg.Model, backend: msg.CLIBackend})
 			closeWithReason(s.conn, websocket.ClosePolicyViolation, "model not accepted by this hive")
 		} else {
-			h.logger.Info("[contribute-ws] reasoning effort rejected", "username", profile.GitHubUsername, "backend", msg.CLIBackend, "effort", msg.ReasoningEffort, "floor", admission.MinReasoningEffort)
+			h.logger.Info("[contribute-ws] reasoning effort rejected", "username", profile.GitHubUsername, "backend", msg.CLIBackend, "effort", msg.ReasoningEffort, "floor", admission.refusal.MinReasoningEffort)
 			h.recordRelayRejected(relayRejection{user: profile.GitHubUsername, session: msg.Session, reason: "effort_below_floor", model: msg.Model, backend: msg.CLIBackend, effort: msg.ReasoningEffort})
 			closeWithReason(s.conn, websocket.ClosePolicyViolation, "reasoning effort below this hive's floor")
 		}
@@ -6892,46 +6901,6 @@ func (h *ContributeWSHub) taskReadoptedByLiveConnection(self *ContributorConnect
 		}
 	}
 	return false
-}
-
-// checkAdmission shares the gate order and refusal details between the public
-// preview and the authoritative relay handshake.
-func (h *ContributeWSHub) checkAdmission(profile *ContributorProfile, backend, model, effort string) contributeAdmissionResult {
-	result := contributeAdmissionResult{}
-	modelAllowed, models := h.checkModelAllowedFor(profile, model)
-	modelPending := !modelAllowed && profile != nil && model == ""
-	if !modelAllowed && !modelPending {
-		result.modelRejected = true
-		result.AcceptedModels = models
-		if model == "" {
-			result.Reason = "No model specified — this hive requires an accepted model"
-		} else {
-			result.Reason = fmt.Sprintf("Model %q is not accepted by this hive", model)
-		}
-	} else if allowed, floor := h.checkEffortAllowedFor(profile, backend, effort); !allowed {
-		result.MinReasoningEffort = floor
-		// "default" means the relay did not set an effort (#21723).
-		if effort == "" || strings.EqualFold(strings.TrimSpace(effort), "default") {
-			result.Reason = fmt.Sprintf("No reasoning effort specified — this hive requires at least %q", floor)
-		} else if _, known := config.ReasoningEffortMeetsFloor(backend, effort, floor); !known {
-			result.Reason = fmt.Sprintf("Reasoning effort %q is not recognised for backend %q — this hive requires at least %q", effort, backend, floor)
-		} else {
-			result.Reason = fmt.Sprintf("Reasoning effort %q is below this hive's floor (%s)", effort, floor)
-		}
-	} else {
-		return contributeAdmissionResult{Allowed: true, modelRejected: modelPending}
-	}
-
-	cfg := h.server.deps.Config // A rejection requires a configured filter.
-	if result.modelRejected {
-		if floor := cfg.Hub.ContributeMinReasoningEffort; config.ReasoningEffortRank(floor) >= 0 {
-			result.MinReasoningEffort = floor
-		}
-	} else if cfg.Hub.ContributeRejectUnknownModels {
-		result.AcceptedModels = cfg.Hub.ContributeAllowModels
-	}
-	result.RequestURL = h.server.contributeModelRequestURL(cfg)
-	return result
 }
 
 func (h *ContributeWSHub) checkModelAllowed(model string) (bool, []string) {

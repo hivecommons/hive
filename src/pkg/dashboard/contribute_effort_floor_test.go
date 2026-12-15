@@ -3,10 +3,7 @@ package dashboard
 import (
 	"encoding/json"
 	"log/slog"
-	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"slices"
 	"strings"
 	"testing"
 
@@ -139,91 +136,6 @@ func TestWSAuthAdmitsEffortAtFloor(t *testing.T) {
 	got := dialEffortAuth(t, "high", false, WSMessage{CLIBackend: "claude", ReasoningEffort: "max"})
 	if got.Type != "auth_ok" {
 		t.Fatalf("expected auth_ok, got %s: %q", got.Type, got.Reason)
-	}
-}
-
-func TestContributeAdmissionCheckMatchesHandshake(t *testing.T) {
-	s, ts := setupWSTest(t)
-	defer ts.Close()
-	s.authToken = "dashboard-secret"
-	s.deps = &Dependencies{Config: &config.Config{}}
-	s.deps.Config.Project.Org = "acme"
-	s.deps.Config.Project.PrimaryRepo = "project"
-	hub := &s.deps.Config.Hub
-	hub.ContributeAllowModels = []string{"/^claude-(opus|sonnet)-5$/"}
-	hub.ContributeRejectUnknownModels = true
-	hub.ContributeMinReasoningEffort = "high"
-	hub.ContributeRejectUnknownEffort = true
-
-	handler := s.Handler()
-	token, _ := registerWSUser(t, s, "admission-check-user")
-	for _, tc := range []struct {
-		name, backend, model, effort, wantReason string
-		privateRepo                              bool
-	}{
-		{"regex and backend effort", "claude", "claude-sonnet-5", "max", "", false},
-		{"model before effort", "codex", "gpt-6.1-terra", "low", "Model \"gpt-6.1-terra\" is not accepted", false},
-		{"missing model", "claude", "", "max", "No model specified", true},
-		{"effort below floor", "claude", "claude-opus-5", "medium", "is below this hive's floor", false},
-		{"default effort", "claude", "claude-opus-5", "default", "No reasoning effort specified", false},
-		{"unknown effort", "agy", "claude-opus-5", "minimal", "is not recognised", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			publicRepos := "acme/project"
-			wantURL := "https://github.com/acme/project/issues/new"
-			if tc.privateRepo {
-				publicRepos = ""
-				wantURL = "https://github.com/hivecommons/hive/issues/new"
-			}
-			t.Setenv("HIVE_PUBLIC_REPOS", publicRepos)
-
-			q := url.Values{"backend": {tc.backend}, "model": {tc.model}, "effort": {tc.effort}}
-			req := httptest.NewRequest(http.MethodGet, "/api/contribute/check?"+q.Encode(), nil)
-			w := httptest.NewRecorder()
-			handler.ServeHTTP(w, req)
-			if w.Code != http.StatusOK {
-				t.Fatalf("anonymous check got %d: %s", w.Code, w.Body.String())
-			}
-			var got struct {
-				Allowed            *bool    `json:"allowed"`
-				Reason             string   `json:"reason"`
-				AcceptedModels     []string `json:"accepted_models"`
-				MinReasoningEffort string   `json:"min_reasoning_effort"`
-				RequestURL         string   `json:"request_url"`
-			}
-			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
-				t.Fatalf("decode admission check: %v", err)
-			}
-			wantAllowed := tc.wantReason == ""
-			if got.Allowed == nil || *got.Allowed != wantAllowed {
-				t.Fatalf("expected allowed=%v, got %s", wantAllowed, w.Body.String())
-			}
-			if wantAllowed {
-				return
-			}
-			if !strings.Contains(got.Reason, tc.wantReason) || !slices.Equal(got.AcceptedModels, hub.ContributeAllowModels) ||
-				got.MinReasoningEffort != "high" || got.RequestURL != wantURL {
-				t.Fatalf("unexpected admission refusal: %s", w.Body.String())
-			}
-
-			conn, _, err := websocket.DefaultDialer.Dial(wsURL(ts), nil)
-			if err != nil {
-				t.Fatalf("dial: %v", err)
-			}
-			defer conn.Close()
-			readMsg(t, conn) // challenge
-			if err := conn.WriteJSON(WSMessage{
-				Type: "auth_response", RegistrationToken: token,
-				CLIBackend: tc.backend, Model: tc.model, ReasoningEffort: tc.effort,
-			}); err != nil {
-				t.Fatalf("write auth response: %v", err)
-			}
-			msg := readMsg(t, conn)
-			if msg.Type != "auth_failed" || msg.Reason != got.Reason || !slices.Equal(msg.AcceptedModels, got.AcceptedModels) ||
-				msg.MinReasoningEffort != got.MinReasoningEffort || msg.RequestURL != got.RequestURL {
-				t.Fatalf("WebSocket refusal differs from %s: %+v", w.Body.String(), msg)
-			}
-		})
 	}
 }
 

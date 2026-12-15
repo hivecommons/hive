@@ -28,10 +28,10 @@ test('launcher checks model admission before starting work', async t => {
       return;
     }
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify(url.pathname.startsWith('/allow/') ? { allowed: true } : {
-      allowed: false, reason: url.searchParams.get('model') ? 'Model is not accepted' : 'No model specified',
-      accepted_models: ['Claude Opus 5'], min_reasoning_effort: 'low', request_url: 'https://github.com/example/repo/issues/new',
-    }));
+    const guidance = { accepted_models: ['Claude Opus 5'], min_reasoning_effort: 'low', model_request_url: 'https://github.com/example/repo/issues/new' };
+    if (url.pathname.startsWith('/allow/') || req.headers.authorization === 'Bearer excepted') res.end(JSON.stringify({ allowed: true }));
+    else if (!url.searchParams.get('model')) res.end(JSON.stringify({ allowed: true, note: 'No model reported', ...guidance }));
+    else res.end(JSON.stringify({ allowed: false, reason: 'Model is not accepted', ...guidance }));
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const hub = `ws://127.0.0.1:${server.address().port}`;
@@ -39,9 +39,9 @@ test('launcher checks model admission before starting work', async t => {
     await new Promise(resolve => server.close(resolve));
     await fs.rm(home, { recursive: true, force: true });
   });
-  async function launch(hubs, mode = 'krun', model = 'gpt-6.1-terra') {
+  async function launch(hubs, mode = 'krun', model = 'gpt-6.1-terra', tokens = hubs.split(',').map((_, i) => `token-${i}`).join(',')) {
     await fs.writeFile(calls, '');
-    await fs.writeFile(path.join(config, 'contributor.env'), `HIVE_HUB=${hubs}\nHIVE_REGISTRATION_TOKEN=fixture,fixture\n`);
+    await fs.writeFile(path.join(config, 'contributor.env'), `HIVE_HUB=${hubs}\nHIVE_REGISTRATION_TOKEN=${tokens}\n`);
     const result = await run('just', ['contribute-hive', 'claude', mode], {
       cwd: path.join(__dirname, '..'), timeout: 8000,
       env: { HOME: home, PATH: `${bin}:${process.env.PATH}`, HIVE_SKIP_VERSION_CHECK: 'true', AGENT_MODEL: model, AGENT_REASONING_EFFORT: 'low' },
@@ -64,8 +64,11 @@ test('launcher checks model admission before starting work', async t => {
     if (hubs.includes(':0/') || hubs.includes('/old/')) assert.match(result.terminal, /admission.*unavailable/i);
   }
   const missing = await launch(`${hub}/deny/contribute`, 'krun', '');
-  assert.match(missing.terminal, /No model specified/);
-  assert.doesNotMatch(missing.calls, /podman |tmux new-session/);
+  assert.match(missing.terminal, /No model reported/);
+  assert.match(missing.terminal, /Claude Opus 5/);
+  assert.match(missing.calls, /podman info/, 'a missing model warns and starts');
+  const excepted = await launch(`${hub}/deny/contribute`, 'krun', 'gpt-6.1-terra', 'excepted');
+  assert.match(excepted.calls, /podman info/, 'a model exception starts');
   for (const mode of ['interactive', 'headless']) {
     await fs.writeFile(calls, '');
     const container = await run('bash', ['bin/contributor-agent.sh'], {
@@ -82,5 +85,28 @@ test('launcher checks model admission before starting work', async t => {
   }
   assert.equal(requests[0].url.searchParams.get('model'), 'gpt-6.1-terra');
   assert.equal(requests[0].url.searchParams.get('effort'), 'low');
+  // Each hive sees only its own token, and never in the URL.
+  requests.length = 0;
+  await launch(`${hub}/deny/contribute,${hub}/allow/contribute`);
+  assert.deepEqual(requests.map(req => [req.url.pathname.split('/')[1], req.authorization]).sort(),
+    [['allow', 'Bearer token-1'], ['deny', 'Bearer token-0']]);
+  assert.ok(requests.every(req => !req.url.href.includes('token-')));
+  // A saved token is not sent to a different hive named with HIVE_HUB, and
+  // without one token per hive none is sent.
+  const env = { HOME: home, PATH: `${bin}:${process.env.PATH}`, AGENT_BACKEND: 'claude', AGENT_MODEL: 'gpt-6.1-terra' };
+  requests.length = 0;
+  await run('node', ['bin/contributor-relay.js', '--check-admission'], {
+    cwd: path.join(__dirname, '..'), timeout: 8000,
+    env: { ...env, HIVE_HUB: `${hub}/deny/contribute,${hub}/allow/contribute`, HIVE_REGISTRATION_TOKEN: 'token-0' },
+  });
+  assert.equal(requests.length, 2);
+  assert.ok(requests.every(req => req.authorization === undefined));
+  requests.length = 0;
+  await fs.writeFile(path.join(bin, 'claude'), '#!/bin/sh\necho OK\n', { mode: 0o755 });
+  await run('just', ['contribute-check', 'claude'], {
+    cwd: path.join(__dirname, '..'), timeout: 8000,
+    env: { ...env, HIVE_HUB: `${hub}/allow/contribute` },
+  }).catch(error => error);
+  assert.ok(requests.length > 0, 'contribute-check asks the hive');
   assert.ok(requests.every(req => req.authorization === undefined));
 });
