@@ -129,8 +129,13 @@ type ContributorConnection struct {
 	// accepted one, or when it was never pending. No work is assigned while
 	// it is set (contribute_model_pending.go).
 	modelPendingSince time.Time
-	knowledgeLoaded   *bool
-	knowledgeError    string
+	// modelHold is set when a relay admitted on an accepted model later names
+	// one on a ready or standby_declare that the hive refuses (#24191). Like
+	// modelPendingSince it withholds all work; a later report the hive
+	// accepts clears it (contribute_model_recheck.go).
+	modelHold       *modelHold
+	knowledgeLoaded *bool
+	knowledgeError  string
 	// advisorModel / advisorEffort name the SECOND model that reviewed this
 	// contributor's work and the effort it ran at (hivecommons/hive#7760) —
 	// omp's --advisor today; any backend that grows a reviewer role can fill
@@ -4212,6 +4217,7 @@ func (s *wsSession) handleStandbyDeclare(msg WSMessage) {
 	if s.settleModelPending(msg, time.Now()) {
 		return
 	}
+	s.recheckReportedModel(msg)
 	standby := msg.Standby
 	if standby == nil {
 		standby = &WSStandby{}
@@ -4753,6 +4759,9 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 	if s.settleModelPending(msg, time.Now()) {
 		return true
 	}
+	// #24191: the model a relay names on this ready is the one the task it is
+	// handed will run on, so it goes through the filter again.
+	s.recheckReportedModel(msg)
 	s.contributor.mu.Lock()
 	// #12805: the scope version this ready was sent under; selection only
 	// proceeds when it matches the acknowledged scope (0 = not stated).
