@@ -188,9 +188,32 @@
     return effective.layouts[device] || effective.layouts.desktop || effective.layouts.base || null;
   }
 
+  // The Skins row in the theme menu shows what is applied without opening the
+  // picker. A selection id names a specific look; an empty id means the viewer
+  // follows the hive default. Names come from the same catalogue the picker
+  // lists; an id the list omits (a look that vanished) falls back to the id.
+  function skinRowLabel(payload) {
+    var selection = (payload && payload.selection) || {};
+    if (!selection.id) return 'Skins: follow';
+    var skins = (payload && payload.skins) || [];
+    for (var i = 0; i < skins.length; i++) {
+      if (skins[i] && skins[i].id === selection.id) return 'Skins — ' + (skins[i].name || skins[i].id);
+    }
+    return 'Skins — ' + selection.id;
+  }
+
+  function updateThemeSkinRow(payload) {
+    var label = document.getElementById('oc-skin-btn-label');
+    if (label) label.textContent = skinRowLabel(payload);
+  }
+
   // ── Applying a server payload ─────────────────────────────────────────
   function applyPayload(payload) {
     state.payload = payload || null;
+    // Keep the theme menu's Skins row naming the current look. It reads the
+    // same /api/skins payload as the picker: an empty selection id means the
+    // viewer follows the hive default (the server clears it on fallback).
+    updateThemeSkinRow(payload);
     state.loaded = true;
     state.error = '';
     state.sessionExpired = false;
@@ -672,6 +695,7 @@
   window.hiveSkinRenderMenu = renderMenu;
   window.hiveSkinApplyLayout = applySkinLayout;
   window.hiveSkinEsc = skinEsc;
+  window.hiveSkinRowLabel = skinRowLabel;
   window.hiveSkinPaintSwatches = paintSwatches;
   window.hiveSkinTryOnParamFor = tryOnParamFor;
   window.hiveSkinTryOnRefFor = tryOnRefFor;
