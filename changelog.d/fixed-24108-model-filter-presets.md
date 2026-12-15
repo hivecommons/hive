@@ -1,1 +1,0 @@
-- The dashboard Model Filter now admits provider-prefixed model names (`anthropic/claude-opus-5-5` matches `claude-opus*`), and its presets drop `gpt-4o`/`haiku` for a `gpt-*` preset and read as "add" buttons ([#24108](https://github.com/hivecommons/hive/issues/24108)).

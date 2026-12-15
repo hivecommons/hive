@@ -1857,6 +1857,32 @@ github:
 - **Merge.** A PR whose rationale (its closing or referencing links, or the request's declared issue list) traces to an untrusted reporter's issue without any `untrusted_require_labels` acceptance label receives `hold` at **every** ACMM level, including L6, together with a marked notice naming the issue reporter (not the PR author). Any one unaccepted untrusted citation holds. A configured acceptance label supplies maintainer sign-off, so accepted issues do not trigger a new reporter-trust PR hold. A human removes the label; Hive never auto-releases a reporter-trust hold — the level-hold release path recognises the notice and leaves the label, and holdguard re-holds on a new head SHA. `github.reporter_trust_hold` follows `reporter_trust.enabled` unless set explicitly; `project.repo_policies[].reporter_trust_hold` overrides per repo; `HIVE_REPORTER_TRUST_HOLD` locks it from the environment, exactly like the #5117 knobs.
 - **Where you see it.** Both halves are edited in the dashboard: **Settings → Labels → Reporter trust** (the switch, the association checkboxes, extra logins, triage labels) and **Settings → Repos** (the hold, with the same all-repos default / per-repo override / inherit rows as #5117). An active gate is stated in the read-only note under **Projects**, and each repo card counts issues **needs triage** separately from generic filter refusals. The issue itself carries `needs-triage` while waiting when Hive had to add it. The Overview card shows such an issue in **Admit**, except a design proposal (`stage/018-open-for-discussion`), which is **Decide**, and one whose newest comment by a person is a maintainer's (younger than the dashboard's stale period), which waits on someone else; this is display only and never admits the issue. Holds carry the reason in the PR notice and in the `agent_pr_created` audit entry (`reporter_trust_held`, `reporter_login`, `reporter_association`).
 
+#### Clanker-requested PRs: outside PRs that skip the relay
+
+The same `reporter_trust` block carries the opt-in clanker-requested policy, which acts on PRs from authors the hive has not approved and that did not come through the contributor relay. The full behaviour, the report-first rollout and the backlog close are in [Steering outside PRs to the relay](contributor-relay.md#steering-outside-prs-to-the-relay-clanker_requested); this is the key reference.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `project.issue_filter.reporter_trust.clanker_requested` | `false` | Hive-wide switch. Off: repositories that inherit do nothing. |
+| `…reporter_trust.clanker_requested_label` | `clanker-requested` | The policy's label; joins the hold labels while any repository has the policy active. Must not be blank. |
+| `…reporter_trust.clanker_requested_addendum` | `""` | Text appended to the issue comment and both PR notices; max 1000 bytes. |
+| `…reporter_trust.clanker_requested_action` | `park` | Hive-wide action: `park`, `close` or `report`. There is no hive-wide `off`. |
+| `…reporter_trust.clanker_requested_approved_tiers` | `[trusted, merger, advisor]` when omitted | Contributor tiers that approve a verified, non-revoked author. `[]` means no tier approves. |
+| `…reporter_trust.clanker_requested_approved_users` | none | Approved accounts as `{id, login}`; matched on `id`, so a rename keeps the approval. |
+| `…reporter_trust.clanker_requested_close_message` | built-in wording | Close notice; `{linked_issues}` and `{relay_setup_url}` placeholders; max 4000 bytes. |
+| `…reporter_trust.clanker_requested_park_message` | built-in wording | Park notice; same placeholders and limit. |
+| `project.repo_policies[].clanker_requested_action` | inherit | `off`, `park`, `close` or `report` for this repository; runs even while the hive-wide switch is off. |
+| `project.repo_policies[].clanker_requested_approved_tiers` | inherit | Replaces the hive-wide tier set here; `[]` means no tier approves in this repository. |
+| `project.repo_policies[].clanker_requested_approved_users` | none | Adds accounts for this repository; never removes a hive-wide one. |
+| `project.repo_policies[].clanker_requested_close_message` | inherit | Close notice override for this repository. |
+| `project.repo_policies[].clanker_requested_park_message` | inherit | Park notice override for this repository. |
+
+- **Actions.** `park` labels, holds and posts one park notice. `close` posts one close notice and closes the PR, at most 60 automatic closes per repository per hour (beyond that the PR is parked). `report` changes nothing on GitHub and writes a `clanker_requested_would_close` audit entry. Only PRs opened after a repository enters `close` or `report` are closed or reported; older ones are parked in `close` and ignored in `report`.
+- **Approval.** Any one source approves: a trusted association or trusted login (as for issues), an approved tier with a verified login, or an approved account. These sources do not change issue admission or the reporter-trust merge hold.
+- **Always exempt.** The hive's App and identities, GitHub bot accounts, and PRs that came through the relay. No repository setting removes these or association approval.
+- **Validation.** Unknown actions and tiers, over-long notices and malformed or duplicate account entries are refused at load and on save.
+- **Hub-managed hives.** Upgrade the hub first. The hub's configuration sync replaces the whole issue filter, and an older hub drops these fields on its next re-save.
+
 ### Notification mode: how much of the hive's bookkeeping becomes email
 
 ```yaml

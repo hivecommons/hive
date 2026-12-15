@@ -1439,6 +1439,8 @@ other role.
   `hard_suppress_labels` buckets (`needs_human`, `needs_direction`,
   `needs_decision`, `needs_spec`), and `reporter_trust` (`enabled`,
   `trusted_associations`, `trusted_logins`, `untrusted_require_labels`).
+  The `clanker_requested*` keys are refused; see
+  [Clanker-requested policy](#clanker-requested-policy).
 - `sentinel.settings` changes Sentinel's `sensitive_paths`,
   `disabled_behaviors`, `exempt_logins` and `trusted_authors_block`. A
   repository with its own list
@@ -1974,6 +1976,63 @@ without the emoji) on or off.
 {"operation": "governor.producer_hold", "args": {"action": "hold", "until": "2026-12-12T18:00:00Z"}}
 {"operation": "governor.producer_hold", "args": {"action": "release"}}
 ```
+
+### Clanker-requested policy
+
+The [clanker-requested policy](contributor-relay.md#steering-outside-prs-to-the-relay-clanker_requested)
+acts on PRs from authors the hive has not approved that did not come through
+the contributor relay. Its settings, in brief:
+
+- **Three actions**, hive-wide in
+  `project.issue_filter.reporter_trust.clanker_requested_action`: `park` (the
+  default: label, hold and one park notice), `close` (one close notice, then
+  close) and `report` (no change on GitHub; a `clanker_requested_would_close`
+  audit entry). The `clanker_requested` switch turns the hive-wide action on.
+- **Per-repository overrides** in `project.repo_policies[]`: an action
+  (`off`, `park`, `close` or `report`) that runs even while the hive-wide
+  switch is off, a tier set that replaces the hive-wide one, extra approved
+  accounts that only add, and notice overrides.
+- **Approval sources and defaults.** Any one approves: a trusted association
+  or trusted login, a verified, non-revoked contributor in an approved tier
+  (default `trusted`, `merger`, `advisor`), or an approved account, matched on
+  its account ID.
+- **Exemptions.** The hive's App and identities, GitHub bot accounts and relay
+  PRs are never parked, closed or reported. No repository setting removes
+  them or association approval.
+- **Editable notices.** Close and park notices, hive-wide and per repository,
+  with the `{linked_issues}` and `{relay_setup_url}` placeholders and a
+  4000-byte limit. No PR receives the same kind of notice twice.
+- **Safety limit.** At most 60 automatic closes per repository per hour;
+  beyond that the PR is parked and a `clanker_requested_safety_deferred` entry
+  is written. Backlog closes and re-closes of an author's reopen do not count.
+- **Backlog.** For a repository in `park` or `close`, an owner can close the
+  PRs this policy parked after confirming the listed PRs; a changed list
+  refuses the confirmation.
+
+What the admin MCP can do with it today:
+
+- **Read.** `settings_read` with section `governor` returns the hive-wide
+  values under `reporterTrust` (`clankerRequested`, `clankerRequestedAction`,
+  `clankerRequestedApprovedTiers`, `clankerRequestedApprovedUsers`, the
+  notices and the built-in defaults) and each repository's `effective` and own
+  `value` under `repoClankerRequested`.
+- **Watch it work.** `audit_log` with `action: clanker_requested_*` and a
+  `repo` lists every park, close, re-close, would-close, safety deferral,
+  release and backlog run, with the author's login and account ID, the
+  recorded reasons and the actor. The report-first rollout reads these: set
+  one repository to `report`, read its `clanker_requested_would_close`
+  entries, then switch it to `close`.
+- **Write.** Not yet. `project.issue_filter` refuses every
+  `clanker_requested*` key, and there is no per-repository or backlog
+  operation (hivecommons/hive#24144, hivecommons/hive#24145). Change the
+  settings in the dashboard (**Settings → Labels → Reporter trust** and
+  **Settings → Repos**) or in `hive.yaml`, and run the backlog close through
+  `POST /api/clanker-requested/backlog/preview` and `/confirm` (owner only);
+  see [Dashboard](dashboard.md#settings--labels--reporter-trust-clanker-requested).
+
+On a hive managed by a hub, upgrade the hub first. The hub's configuration
+sync replaces the whole issue filter, and an older hub drops these settings on
+its next re-save.
 
 ### Contributor queue
 
