@@ -678,15 +678,15 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
 # Shipped in the hub/spoke image so agents can launch backend: opencode (parity with Dockerfile.contributor; keep the two layers identical).
 # The release tarball holds one self-contained executable (`opencode`). Pins are
 # the digests GitHub publishes for the glibc linux-x64 / linux-arm64 assets of
-# anomalyco/opencode v2.3.2; bump OPENCODE_VERSION and both digests together.
+# anomalyco/opencode v2.5.1; bump OPENCODE_VERSION and both digests together.
 # Download failures are tolerated like Goose/agy/omp (the backend is optional and
 # a Releases outage must not block every other backend's image); checksum
 # mismatches never are. No credential is baked in: opencode reads
 # $XDG_DATA_HOME/opencode/auth.json or provider env vars, and its bundled
 # `opencode/*-free` models need none.
-ARG OPENCODE_VERSION=2.3.2
-ARG OPENCODE_SHA256_AMD64=563b5d663637226b6e3bb4bb6803281bc39b0d2cd88db06d674b6420aab009b0
-ARG OPENCODE_SHA256_ARM64=9d10185acdb72336e086e699ca363a6065f410fd3c1caed0dc8046e95ac06ccb
+ARG OPENCODE_VERSION=2.5.1
+ARG OPENCODE_SHA256_AMD64=44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def
+ARG OPENCODE_SHA256_ARM64=6afc1b953127381518082622e338aec53d4f11f4840d99c3123e3b8845f23372
 RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
   && case "$ARCH" in \
        amd64|x86_64) OPENCODE_ASSET=opencode-linux-x64; OPENCODE_SHA256="$OPENCODE_SHA256_AMD64" ;; \

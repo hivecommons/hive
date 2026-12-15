@@ -1,1 +1,0 @@
-- Filter the Activity monitor by who filed an issue or PR, using **Filed by → Me**, a GitHub login, or the `author:` search shortcut ([#24208](https://github.com/hivecommons/hive/issues/24208)).

@@ -1,1 +1,0 @@
-- Add a per-hive `rossoctl:` block (`enabled`, `control_url`, `harness_url`, `token_env`) and a Settings, Features control to switch the opt-in Rossoctl runtime backend. Off by default; restart required; a misconfigured switch stops the hive at boot instead of falling back to Crux.

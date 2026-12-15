@@ -1,1 +1,0 @@
-- GitHub Actions lint keeps using the local Go build cache when the remote cache is enabled, so missing cache entries no longer fail the lint check ([#24223](https://github.com/hivecommons/hive/issues/24223)).

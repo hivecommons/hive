@@ -97,6 +97,32 @@ func TestSignedCommitOwnershipSkipStaysInLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#24236: the scheduler logs one WARN per pass when the
+// ioscan classifier per-pass call limit is spent and untrusted text is
+// withheld for the rest of that pass. A busy hive runs several passes in ten
+// minutes, so that one-per-pass line crossed the repeat threshold and filed
+// unclassified_error_repeated for the configured cap. The WARN stays in
+// local logs; an ERROR with the same text and classifier failures remain
+// reportable.
+func TestClassifierBudgetExhaustedWarningStaysInLogs(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	const msg = "ioscan classifier per-pass call limit reached; untrusted text withheld for the rest of this pass"
+	for range 5 {
+		logger.Warn(msg, "limit", 8, "fail_mode", "open", "fix", "raise ioscan.classifier.endpoint_calls_per_eval (model endpoint) or ioscan.classifier.cli_budget_per_eval (CLI backend)")
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("per-pass call limit warnings produced observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), msg); n != 5 || !strings.Contains(out.String(), `"limit":8`) {
+		t.Fatalf("local logs lost the warning or its context: %s", out.String())
+	}
+	logger.Error(msg, "limit", 8)
+	logger.Warn("ioscan classifier failed closed; text withheld", "error", "connection refused")
+	if len(*seen) != 2 || (*seen)[0].class != fleetreport.ClassUnclassifiedRepeated || (*seen)[1].class != fleetreport.ClassIOScanClassifierUnavail {
+		t.Fatalf("an ERROR and a classifier outage must remain reportable: %+v", *seen)
+	}
+}
+
 // hivecommons/hive#18230: the proxy warns once per distinct (agent, method,
 // path) it refuses, so one agent probing several forbidden endpoints crossed
 // the repeat threshold. The refusals stay in local logs; proxy transport
