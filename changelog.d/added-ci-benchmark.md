@@ -1,0 +1,1 @@
+- Add a read-only scheduled CI benchmark that reports queue wait per runner pool, prep share, cancelled minutes and runner minutes per PR head (hot-CI phase 0)
