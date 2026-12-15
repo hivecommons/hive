@@ -240,8 +240,18 @@ func TestAuditWriterLease_StaleLeaseAndOrphanSpillAtStartup(t *testing.T) {
 		t.Fatalf("lease = %+v ok=%v, want holder fresh-pod", l, ok)
 	}
 	canonical := readAuditFileForTest(t, logPath)
-	if canonical != line {
-		t.Fatalf("canonical = %q, want only the valid orphaned entry", canonical)
+	if strings.Contains(canonical, "not json") {
+		t.Fatalf("canonical = %q, invalid spill line was not skipped", canonical)
+	}
+	rows := readAuditRows(t, logPath)
+	if len(rows) != 1 || rows[0].User != "alice" || rows[0].Action != "chat.dashboard.message" || rows[0].Detail != "orphaned" {
+		t.Fatalf("canonical rows = %+v, want only the valid orphaned entry", rows)
+	}
+	if rows[0].Seq != 1 || rows[0].RowHash == "" {
+		t.Fatalf("merged orphaned entry was not sealed onto the chain: %+v", rows[0])
+	}
+	if report, err := VerifyAuditLog(logPath); err != nil || !report.OK() {
+		t.Fatalf("VerifyAuditLog after orphan merge failed: err=%v report=%+v", err, report)
 	}
 	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
 		t.Fatalf("orphan spill not removed: %v", err)
