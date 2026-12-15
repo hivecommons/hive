@@ -11,6 +11,33 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.226.0)
+
+### Added
+
+- The admin MCP's `project.issue_filter` operation now reads and changes every hive-wide clanker-requested PR setting (switch, label, addendum, action, approved tiers, approved accounts and both notices); an added account login is looked up for its GitHub ID and an unknown one is refused, and the preview flags any change that lets more pull requests through.
+- activity-detail widget: odometer counters (total/today/7d) and live merge detection (#24180)
+
+### Changed
+
+- Skip the per-image Docker build legs on pull requests whose Go changes cannot reach that image (dependency closure of each Dockerfile build target, test files ignored); the required docker contexts still report success, and any non-Go or unprovable change builds every image. Revert the PR to restore the old behaviour.
+- Lint only the Go packages a pull request can affect (changed packages plus reverse dependencies, same selection as the test shards) in the golangci-lint job; go.mod, workflows, scripts, internal/ and non-Go src files still run the whole-program lint, as do push and scheduled runs. Revert the PR to restore the old behaviour.
+
+### Fixed
+
+- With **Reject Unknown Models** on, a relay that connects before it has detected its own model is no longer refused at connect: the hive admits it as pending, assigns it no work until a later `ready` names a model, then checks that name against the allowlist and refuses an unlisted one, or one that names none within 5 minutes with a message saying how to set it. The relay now also reads omp's one-line `modelRoles: { default: … }` config form, so a fresh omp relay reports its configured model at connect, and names the model on every `ready` ([#24113](https://github.com/hivecommons/hive/issues/24113)).
+- The inference gateway no longer files a fleet self-report when it refuses translator callers because no UID map was loaded (`reason=no_uid_map`). Like the matching GitHub write-path refusal, that is a deployment shape the startup log already explains (restart with agents configured or set `HIVE_PROXY_ADVISORY_OK=true`), so the WARN stays in local logs only; other refusal reasons still report ([#24122](https://github.com/hivecommons/hive/issues/24122)).
+
+## 2026-12-15 (v6.225.0)
+
+### Added
+
+- Settings → Repos now offers owners a **Close parked backlog…** action on each repository whose clanker-requested action is `park` or `close` (not `report` or `off`). It lists the eligible parked PRs before anything happens; the confirmation carries that list's fingerprint, and when the list changed in the meantime nothing is closed and the new list is shown for another decision. Confirmed PRs close at most 10 per poll behind new PRs, each re-checked and given the close notice, and the run is recorded as the operator's action ([#24140](https://github.com/hivecommons/hive/issues/24140)).
+
+### Fixed
+
+- Test inventory: classify the rossoctl MOCA client request as a machine model-prompt send site, unblocking the outbound-sites inventory test after the MOCA client landed.
+
 ## 2026-12-15 (v6.224.0)
 
 ### Added

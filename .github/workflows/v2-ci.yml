@@ -1208,6 +1208,18 @@ jobs:
         working-directory: .
         run: bash src/deploy/test_ttyd_url_arg.sh
 
+      # #23978 decided the ttyd transport in the entrypoint and exported it as
+      # HIVE_TTYD_TRANSPORT — without assigning it, so the value was empty. The
+      # Go dashboard and the Node proxy then dialed TCP :7681 while ttyd was on
+      # its Unix socket, and every /terminal/ answered 502 "Terminal
+      # unavailable". This runs the real decision block in a child bash and
+      # asserts on the environment that child inherits, for the socket branch
+      # and both TCP paths. The variable name is read out of
+      # src/pkg/dashboard/terminal_proxy.go, so the two cannot drift apart.
+      - name: ttyd transport decision reaches child processes (#23978)
+        working-directory: .
+        run: bash src/deploy/test_ttyd_transport_export.sh
+
       - name: ttyd attach scrubs the environment before su-exec (GHSA-4gvf-ww8h-xwq9)
         working-directory: .
         run: bash src/deploy/test_ttyd_attach_env_scrub.sh
