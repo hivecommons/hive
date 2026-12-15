@@ -141,8 +141,10 @@ const (
 	// installation cannot write a repository in the project's repos (GitHub
 	// answered 403 "Resource not accessible by integration";
 	// hivecommons/hive#22598). The sweep records the refusal once per
-	// repository and stops retrying, and the report names the remedy:
-	// install the App on the repository or drop it from the project's repos.
+	// repository and stops retrying, and the WARN names the remedy: install
+	// the App on the repository or drop it from the project's repos. Only
+	// the owner can act on it, so it is local-only (localOnlyCondition,
+	// hivecommons/hive#24213).
 	ClassGFILabellingForbidden       = "gfi_labelling_forbidden"
 	ClassGitHubAppAlertsPermission   = "github_app_alerts_permission_missing"
 	ClassGitHubAppStatusesPermission = "github_app_statuses_permission_missing"

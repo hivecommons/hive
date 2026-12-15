@@ -492,12 +492,19 @@ func Evaluate(obs Observation, prev State, dryRun bool) Result {
 //     #17803, #19915, #22636, #23318). The class stays log-fed so the state is
 //     still recognised, counted and cleared, and the recurring line does not
 //     fall back to unclassified_error_repeated.
+//   - gfi_labelling_forbidden: the good-first-issue sweep got GitHub's 403
+//     "Resource not accessible by integration" on a repository in the
+//     project's repos, so the App installation cannot write it (#22598). The
+//     sweep already stops retrying that repository, and the WARN names the
+//     repository and the remedy (install the App on it, or drop it from the
+//     project's repos). Both are owner actions on that hive; an upstream
+//     issue only routes them back to the owner (#24213).
 //
 // A tracker a pre-fix release opened retires through the ordinary recovery
 // path, because the skipped evidence no longer marks its fingerprint active.
 func localOnlyCondition(ev Evidence) bool {
 	switch ev.Class {
-	case ClassGitHubAppNotInstalled, ClassAgentLoginRequired, ClassGitHubCredentialsRejected, ClassGitHubAppStatusesPermission, ClassGitHubAppRepoNotCovered:
+	case ClassGitHubAppNotInstalled, ClassAgentLoginRequired, ClassGitHubCredentialsRejected, ClassGitHubAppStatusesPermission, ClassGitHubAppRepoNotCovered, ClassGFILabellingForbidden:
 		return true
 	}
 	return false
