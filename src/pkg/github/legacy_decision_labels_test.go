@@ -249,3 +249,44 @@ func TestRetireLegacyDecisionLabelDefinitions_DeleteFailure(t *testing.T) {
 		})
 	}
 }
+
+// hivecommons/hive#24079: below the GitHub API critical reserve the transport
+// refuses the carrier list without reaching GitHub. That is a budget
+// stand-down, not a failure: it logs at Debug, not Warn (the Warn
+// self-reported 20 times in ten minutes), and leaves the repo unmarked so
+// the retirement retries once the budget recovers.
+func TestRetireLegacyDecisionLabelDefinitions_ReserveRefusalIsQuietDeferral(t *testing.T) {
+	now := time.Now()
+	resetRESTAccountingForTest(t, now)
+	armAPIBudgetFloorsForTest(t, 800, 250)
+	RecordRESTRequest("hive:eval_cycle", http.MethodGet, "/repos/acme/widgets/issues", http.StatusOK,
+		coreRateLimitHeader(249, 7200, now.Add(3*time.Minute)))
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("[]"))
+	}))
+	t.Cleanup(srv.Close)
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	c := NewClientForTest(srv.URL, "acme", []string{"widgets"}, logger)
+
+	ctx := WithRESTCaller(context.Background(), "hive:issue_stage_labels")
+	if got := c.retireLegacyDecisionLabelDefinitions(ctx, "acme/widgets", logger); got != 0 {
+		t.Fatalf("deleted %d below the critical reserve, want 0", got)
+	}
+	if n := requests.Load(); n != 0 {
+		t.Fatalf("refused requests reached GitHub %d times, want 0", n)
+	}
+	out := buf.String()
+	if strings.Contains(out, "level=WARN") {
+		t.Fatalf("reserve refusal logged at Warn:\n%s", out)
+	}
+	if !strings.Contains(out, "retirement deferred by api pacing") {
+		t.Fatalf("reserve refusal not logged as a deferral:\n%s", out)
+	}
+	if c.legacyDecisionLabels.has("acme/widgets") {
+		t.Fatal("repo marked done after a reserve refusal; the next cycle would never retry")
+	}
+}
