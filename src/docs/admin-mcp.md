@@ -1439,6 +1439,9 @@ other role.
   `hard_suppress_labels` buckets (`needs_human`, `needs_direction`,
   `needs_decision`, `needs_spec`), and `reporter_trust` (`enabled`,
   `trusted_associations`, `trusted_logins`, `untrusted_require_labels`).
+  `reporter_trust` also holds the hive-wide clanker-requested PR policy;
+  see [The clanker-requested PR policy](#the-clanker-requested-pr-policy)
+  below.
 - `sentinel.settings` changes Sentinel's `sensitive_paths`,
   `disabled_behaviors`, `exempt_logins` and `trusted_authors_block`. A
   repository with its own list
@@ -1476,6 +1479,17 @@ The preview says plainly when a change lets more through:
   triage labels added, or a hard-suppress label removed. Turning reporter
   trust on is not widening: it makes issues from untrusted reporters wait for
   a triage label.
+- **More pull requests let through by the clanker-requested policy:** the
+  hive-wide action moved down the order `close`, `park`, then `report`
+  (`close` to `park`, `park` to `report`, `close` to `report`), the
+  `clanker_requested` switch turned off, a tier added to
+  `clanker_requested_approved_tiers`, an account added to
+  `clanker_requested_approved_users`, a trusted association or trusted login
+  added (the policy approves trusted reporters too), or the policy label
+  renamed while the policy is on (pull requests still carrying the old label
+  are no longer held). Moving the action up, turning the switch on, or
+  removing a tier or account only tightens and is not flagged; neither is
+  editing a notice or the addendum.
 - **Fewer pull requests flagged by Sentinel:** sensitive paths removed, a
   behavior disabled, an exempt login added, or `trusted_authors_block` turned
   off. The preview names the pull requests that would no longer be held. For
@@ -1490,6 +1504,45 @@ cannot tell from its side whether the record carries one.
 Neither operation itself adds or removes a label, approves, or merges
 anything. Turning reporter trust on does make later scans mark each held
 issue as waiting for triage, with a label and a one-time comment.
+
+### The clanker-requested PR policy
+
+`project.issue_filter` reads and changes every hive-wide setting of the
+clanker-requested PR policy, the same settings as the "Clanker-requested
+PRs" controls on Settings → Labels. They go in the `reporter_trust` object:
+
+| Argument                           | Takes                       | Meaning                                                                                                                                                  |
+| ---------------------------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `clanker_requested`                | `true` or `false`           | The hive-wide switch. Off, only repositories with their own action apply the policy.                                                                    |
+| `clanker_requested_label`          | a label                     | The label the policy parks pull requests with. It cannot be empty.                                                                                      |
+| `clanker_requested_addendum`       | text, at most 1000 bytes    | Appended to the policy's notices; `""` removes it.                                                                                                       |
+| `clanker_requested_action`         | `park`, `close` or `report` | What the policy does with an unapproved author's pull request in repositories that inherit the hive-wide action. There is no hive-wide `off`: use the switch. |
+| `clanker_requested_approved_tiers` | `{add, remove, clear}`      | Contributor tiers (`newcomer`, `contributor`, `trusted`, `merger`, `advisor`) whose verified members count as approved. Emptied, no tier approves anyone; it does not go back to the default `trusted`, `merger`, `advisor`. |
+| `clanker_requested_approved_users` | `{add, remove, clear}`      | GitHub accounts approved whatever their association or tier, given by login.                                                                           |
+| `clanker_requested_close_message`  | text, at most 4000 bytes    | The close notice; `""` restores the built-in notice.                                                                                                     |
+| `clanker_requested_park_message`   | text, at most 4000 bytes    | The park notice; `""` restores the built-in notice.                                                                                                      |
+
+The preview looks up each login added to `clanker_requested_approved_users`
+for its GitHub account ID, through `POST /api/clanker-requested/accounts/resolve`,
+and sends the ID with the login, so the account stays approved after it is
+renamed. A login GitHub does not know is refused, and nothing is previewed.
+Adding an account that is already in the list under another login changes
+nothing. `remove` names the login the list shows.
+
+For example, to close unapproved pull requests hive-wide and approve one more
+account:
+
+```json
+{"operation": "project.issue_filter",
+ "args": {"reporter_trust": {"clanker_requested": true,
+                             "clanker_requested_action": "close",
+                             "clanker_requested_approved_users": {"add": ["ext-maint"]}}}}
+```
+
+The preview states what the policy does after the change, and the confirm is
+refused if any policy setting changed since the preview, including one the
+change does not name. A repository with its own action or tier set keeps it;
+the per-repository overrides are not changed here.
 
 `governor.label_driven` changes label-driven approval, the settings on
 Settings → Repos, through `PUT /api/config/governor/repos` (owner only):
