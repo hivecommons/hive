@@ -56,6 +56,7 @@ mkdir -p "$FAKE_HOME/.config/hive" "$STUB_BIN" "$FAKE_RUNTIME_DIR" "$FAKE_TMP"
 
 printf '%s\n' \
   'HIVE_HUB=wss://hive.example.test/contribute' \
+  'HIVE_HUB_DISABLED=true' \
   'HIVE_REGISTRATION_TOKEN=placeholder-registration-token' \
   'AGENT_BACKEND=codex' \
   > "$FAKE_HOME/.config/hive/contributor.env"
@@ -482,9 +483,13 @@ started_nothing "krun mode on macOS"
 
 # Defence in depth for an image launched by hand with an unknown backend: the
 # entrypoint must not suggest `just contribute-hive krun local`, since there
-# is no host CLI for it to fall back to (#13249). The stub PATH has no
-# `krun` binary, so detect_cli reports NOT_INSTALLED.
-OUT="$(cd "$ROOT" && env "${ENV_UNSET[@]}" HOME="$FAKE_HOME" PATH="$STUB_BIN:/usr/bin:/bin" \
+# is no host CLI for it to fall back to (#13249). Simulate a runner without
+# usable Node to ensure admission cannot mask the unsupported-backend error.
+NO_ADMISSION_BIN="$WORK/no-admission-bin"
+mkdir -p "$NO_ADMISSION_BIN"
+printf '%s\n' '#!/bin/sh' 'exit 127' > "$NO_ADMISSION_BIN/node"
+chmod +x "$NO_ADMISSION_BIN/node"
+OUT="$(cd "$ROOT" && env "${ENV_UNSET[@]}" HOME="$FAKE_HOME" PATH="$NO_ADMISSION_BIN:$STUB_BIN:/usr/bin:/bin" \
   AGENT_BACKEND=krun HIVE_HUB=wss://hive.example.test/contribute \
   HIVE_REGISTRATION_TOKEN=placeholder-registration-token \
   timeout 60 bash bin/contributor-agent.sh 2>&1)"; RC=$?

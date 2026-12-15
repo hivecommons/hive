@@ -665,6 +665,14 @@ if [[ "${HIVE_CONTRIBUTOR_AGENT_TEST_SEED_CLAUDE_CONFIG:-}" == "1" ]]; then
   exit 0
 fi
 
+# A mode name or mistyped backend has no CLI to run locally and should
+# be rejected before contacting any hive.
+if [[ -n "${KNOWN_BACKENDS:-}" && " ${KNOWN_BACKENDS} " != *" ${AGENT_BACKEND} "* ]]; then
+  echo "ERROR: $AGENT_BACKEND CLI not found."
+  echo "'$AGENT_BACKEND' is not a supported backend. Supported: ${KNOWN_BACKENDS}"
+  exit 1
+fi
+
 # Check the settings the CLI and relay will inherit before either starts.
 # Direct container and Kubernetes launches have no host preflight.
 export GOOSE_MODEL
@@ -711,11 +719,7 @@ case "$STATUS" in
     # command that does run: local mode uses the host CLI (#7661). The
     # predicate is the root-owned marker src/Dockerfile.contributor bakes in,
     # the same one the codex sandbox probe keys off.
-    # An unknown backend (e.g. `krun`, #13249) has no host CLI to fall back
-    # to, so never suggest `just contribute-hive <it> local` for it.
-    if [[ -n "${KNOWN_BACKENDS:-}" && " ${KNOWN_BACKENDS} " != *" ${AGENT_BACKEND} "* ]]; then
-      echo "'$AGENT_BACKEND' is not a supported backend. Supported: ${KNOWN_BACKENDS}"
-    elif declare -F codex_inside_contributor_container >/dev/null 2>&1 \
+    if declare -F codex_inside_contributor_container >/dev/null 2>&1 \
         && codex_inside_contributor_container; then
       echo "$AGENT_BACKEND is not in the contributor image, so container mode cannot run it."
       echo "(Your host's $AGENT_BACKEND, if any, is not what the container sees.)"
