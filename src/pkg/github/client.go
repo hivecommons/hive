@@ -240,6 +240,7 @@ type Client struct {
 	workflowApprovals         workflowApprovalLedger
 	heldRunApprovals          HeldRunApprovals
 	installationPerms         installationPermissionCache
+	securityAdvisories        securityAdvisoryCache
 	claimScanTransient        sync.Map        // "<scan>/<repo>" -> true while that claim scan is timing out
 	stageFacts                stageFactsState // out-of-cycle stage writes; see StageFacts
 	apiBudget                 apiBudgetState

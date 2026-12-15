@@ -692,6 +692,8 @@
     #welcome-topbar-btn .nav-chip__caret, .theme-menu-caret { font-size: var(--fs-2xs); opacity: 0.8; }
     .avatar-menu-item .nav-chip__icon { width: auto; height: auto; margin-right: var(--sp-2); }
     .avatar-menu-item.gh-budget-chip { white-space: normal; overflow-wrap: anywhere; }
+    .security-advisories .avatar-menu-item, .security-advisories-total { white-space: normal; overflow-wrap: anywhere; }
+    .security-advisories[data-status="open"] .security-advisories-link { color: var(--amber); }
     #oc-gh-avatar-wrap.layout-unsaved::after { content: ''; position: absolute; top: calc(-1 * var(--sp-1)); right: calc(-1 * var(--sp-1)); width: var(--sp-3); height: var(--sp-3); border-radius: var(--r-pill); background: var(--amber); border: var(--line-width) solid var(--panel); box-shadow: var(--shadow-soft); }
     #oc-gh-avatar { object-fit: cover; cursor: pointer; border-color: var(--green); vertical-align: middle; }
     .oc-gh-avatar-btn { display: inline-flex; flex: 0 0 auto; align-items: center; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; line-height: 0; cursor: pointer; border-radius: var(--r-pill); }
@@ -11057,6 +11059,10 @@ html[data-ff="phone"] .hive-row-menu {
             <div class="avatar-menu-label">Activity</div>
             <a class="avatar-menu-item" role="menuitem" id="oc-matrix-tab" href="?kiosk=1&amp;view=reader" target="_blank" rel="noopener" title="Code activity — published pushed changes as readable paragraphs (opens in a new tab)" aria-label="Code activity" hidden><span class="nav-chip__label">Code activity</span></a>
             <button type="button" data-ux-tier="beginner" class="avatar-menu-item gh-budget-chip" id="oc-gh-budget" role="menuitem" data-action="openGhBudgetDiagnostics" data-status="neutral" aria-label="GitHub API budget" hidden><span class="nav-chip__icon" aria-hidden="true">⏳</span><span class="gh-budget-label"></span></button>
+            <!-- Open security advisories (#24076): counts only, each linked to
+                 the repo's GitHub advisories page; filled by
+                 renderSecurityAdvisories() from /api/security-advisories. -->
+            <div id="oc-security-advisories" class="security-advisories" hidden></div>
           </div>
           <div class="avatar-menu-divider"></div>
           <div id="oc-gh-menu-export-label" class="avatar-menu-label" hidden>Export</div>
@@ -74692,6 +74698,91 @@ function burnAreaChart() {
         .replace(/\r/g, '');
     }
 
+    // ── Security advisory count (#24076) ────────────────────────────────
+    // The account menu's Activity group shows how many repository security
+    // advisories are open (triage + draft), linked to GitHub's advisories
+    // page. GET /api/security-advisories returns counts only, so nothing here
+    // can show a title or reporter; details stay behind GitHub's permissions.
+    // Unknown is never 0: when the hive cannot see every advisory the reading
+    // is "—" with the reason in the tooltip, and the link stays.
+    const SECURITY_ADVISORIES_POLL_MS = 5 * 60 * 1000;
+
+    function securityAdvisoriesHref(base, repo) {
+      return String(base || 'https://github.com').replace(/\/+$/, '') + '/' + repo + '/security/advisories';
+    }
+    function securityAdvisoriesStates(c) {
+      const parts = [`${Number(c.open) || 0} open (${Number(c.triage) || 0} in triage, ${Number(c.draft) || 0} draft)`];
+      parts.push(`${Number(c.closed) || 0} closed`, `${Number(c.published) || 0} published`);
+      return parts.join(' · ');
+    }
+    // securityAdvisoriesModel turns the payload into one link per repo plus
+    // the total line. data null (not read yet) or no repos hides the item.
+    function securityAdvisoriesModel(data, base) {
+      const repos = data && Array.isArray(data.repos) ? data.repos : [];
+      if (!data || repos.length === 0) return { hidden: true, label: '', title: '', links: [] };
+      const reading = c => (c.known ? `${Number(c.open) || 0} open` : '—');
+      const detail = c => (c.known ? securityAdvisoriesStates(c) : 'Unknown: ' + (c.reason || 'the hive could not read the advisories'));
+      const opens = "Opens GitHub's advisories page in a new tab; GitHub decides who sees the details.";
+      const label = `Security advisories: ${reading(data)}`;
+      // One repo: its own reason is the specific one. Several: the total,
+      // then each repo's reading.
+      const title = repos.length === 1 ? detail(repos[0])
+        : detail(data) + '\n' + repos.map(r => `${r.repo}: ${detail(r)}`).join('\n');
+      const links = repos.map(r => ({
+        repo: r.repo,
+        href: securityAdvisoriesHref(base, r.repo),
+        label: repos.length > 1 ? `${r.repo}: ${reading(r)}` : label,
+        title: repos.length > 1 ? `${r.repo}: ${detail(r)}\n${opens}` : `${title}\n${opens}`,
+      }));
+      const status = !data.known ? 'unknown' : (Number(data.open) > 0 ? 'open' : 'clear');
+      return { hidden: false, status, label, title, links };
+    }
+    function securityAdvisoryLink(link) {
+      const a = document.createElement('a');
+      a.className = 'avatar-menu-item security-advisories-link';
+      a.setAttribute('role', 'menuitem');
+      a.href = link.href;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.title = link.title;
+      const icon = document.createElement('span');
+      icon.className = 'nav-chip__icon';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.textContent = '🛡';
+      a.append(icon, document.createTextNode(link.label + ' ↗'));
+      return a;
+    }
+    function renderSecurityAdvisories(data) {
+      const wrap = document.getElementById('oc-security-advisories');
+      if (!wrap) return;
+      const m = securityAdvisoriesModel(data, window._githubBaseUrl);
+      wrap.hidden = m.hidden;
+      if (m.hidden) { wrap.replaceChildren(); return; }
+      wrap.dataset.status = m.status;
+      const nodes = [];
+      if (m.links.length > 1) {
+        const total = document.createElement('div');
+        total.className = 'avatar-menu-caption security-advisories-total';
+        total.title = m.title;
+        total.textContent = m.label;
+        nodes.push(total);
+      }
+      for (const link of m.links) nodes.push(securityAdvisoryLink(link));
+      wrap.replaceChildren(...nodes);
+    }
+    async function refreshSecurityAdvisories() {
+      let data = null;
+      try {
+        const res = await fetch('/api/security-advisories', { cache: 'no-store' });
+        if (res.ok) data = await res.json();
+      } catch (_) {
+        // Leave the last reading; the next poll retries.
+        return;
+      }
+      if (data) renderSecurityAdvisories(data);
+    }
+    dashboardScheduleWork('security-advisories', refreshSecurityAdvisories).catch(console.error);
+    dashboardSetInterval('security-advisories', refreshSecurityAdvisories, SECURITY_ADVISORIES_POLL_MS);
     // ── Shared help-tooltip helper ──
     // Every `.config-info` trigger (card "?" marks, settings help marks, Overview
     // ⓘ terms) renders its `.config-tooltip` into one body-level fixed portal.

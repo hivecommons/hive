@@ -183,6 +183,8 @@
     /* In the menu the budget reading has room to wrap, so the full figure
        stays readable instead of ellipsizing like the old compact chip. */
     .avatar-menu-item.gh-budget-chip { white-space: normal; overflow-wrap: anywhere; }
+    .security-advisories .avatar-menu-item, .security-advisories-total { white-space: normal; overflow-wrap: anywhere; }
+    .security-advisories[data-status="open"] .security-advisories-link { color: var(--amber); }
     #oc-gh-avatar-wrap.layout-unsaved::after { content: ''; position: absolute; top: calc(-1 * var(--sp-1)); right: calc(-1 * var(--sp-1)); width: var(--sp-3); height: var(--sp-3); border-radius: var(--r-pill); background: var(--amber); border: var(--line-width) solid var(--panel); box-shadow: var(--shadow-soft); }
     #oc-gh-avatar { object-fit: cover; cursor: pointer; border-color: var(--green); vertical-align: middle; }
     .oc-gh-avatar-btn { display: inline-flex; flex: 0 0 auto; align-items: center; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; line-height: 0; cursor: pointer; border-radius: var(--r-pill); }
