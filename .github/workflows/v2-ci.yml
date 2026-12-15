@@ -226,6 +226,19 @@ jobs:
       - name: Guard shared Go cache (fall back when the runner volume is full)
         if: steps.select.outputs.run == 'true'
         run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+      # Opt-in remote Go build cache (HIVE_GOCACHEPROG, default off): read-only here,
+      # local GOCACHE fallback when the backend is unreachable. See .github/actions/gocacheprog.
+      - name: Remote Go build cache (read-only, flag-gated)
+        if: steps.select.outputs.run == 'true'
+        uses: ./.github/actions/gocacheprog
+        with:
+          mode: read
+          flavor: plain
+          enabled: ${{ vars.HIVE_GOCACHEPROG }}
+          endpoint: ${{ vars.HIVE_GOCACHEPROG_ENDPOINT }}
+          access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+          access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+          head-repo: ${{ github.event.pull_request.head.repo.full_name }}
       # Fill GOMODCACHE up front with bounded retries so a transient
       # proxy.golang.org stream reset (INTERNAL_ERROR, #14976) cannot fail the
       # job's first module-fetching step; see .github/actions/go-mod-download-retry.
@@ -319,6 +332,11 @@ jobs:
         if: steps.select.outputs.run == 'true'
         working-directory: .
         run: python3 .github/scripts/test-docker-base-registry-retry.py
+
+      - name: Docker affected-image selector tests
+        if: steps.select.outputs.run == 'true'
+        working-directory: .
+        run: python3 .github/scripts/test-docker-affected-images.py
 
       # test-rest selector and non-code diff classification (#23910
       # follow-up): hermetic bash, exercises the shard skip logic and the
@@ -1203,6 +1221,18 @@ jobs:
         working-directory: .
         run: bash src/deploy/test_ttyd_url_arg.sh
 
+      # #23978 decided the ttyd transport in the entrypoint and exported it as
+      # HIVE_TTYD_TRANSPORT — without assigning it, so the value was empty. The
+      # Go dashboard and the Node proxy then dialed TCP :7681 while ttyd was on
+      # its Unix socket, and every /terminal/ answered 502 "Terminal
+      # unavailable". This runs the real decision block in a child bash and
+      # asserts on the environment that child inherits, for the socket branch
+      # and both TCP paths. The variable name is read out of
+      # src/pkg/dashboard/terminal_proxy.go, so the two cannot drift apart.
+      - name: ttyd transport decision reaches child processes (#23978)
+        working-directory: .
+        run: bash src/deploy/test_ttyd_transport_export.sh
+
       - name: ttyd attach scrubs the environment before su-exec (GHSA-4gvf-ww8h-xwq9)
         working-directory: .
         run: bash src/deploy/test_ttyd_attach_env_scrub.sh
@@ -1623,6 +1653,9 @@ jobs:
     if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-ci == 'true') }}
     runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
     strategy:
       fail-fast: false
       matrix:
@@ -1670,6 +1703,29 @@ jobs:
       - name: Skip non-hive images on push
         if: "!inputs.integration_candidate && github.event_name != 'pull_request' && matrix.name != 'hive'"
         run: echo "skip=true" >> "$GITHUB_ENV"
+
+      # Go-only diffs: skip the legs whose Dockerfile build targets do not
+      # depend on a changed package (docker-affected-images.py). The leg still
+      # reports success, so every required `docker (...)` context is kept.
+      # Anything unprovable, any error and every non-pull-request run builds.
+      - name: Skip images this diff cannot change
+        if: steps.select.outputs.run == 'true' && !inputs.integration_candidate && github.event_name == 'pull_request' && vars.HIVE_AFFECTED_TEST_SELECTION != 'off'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          LEG: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename' > "$RUNNER_TEMP/changed-files.txt"
+          images=$(python3 .github/scripts/docker-affected-images.py < "$RUNNER_TEMP/changed-files.txt")
+          echo "Affected images: $images"
+          if [ "$images" != all ]; then
+            case " $images " in
+              *" $LEG "*) ;;
+              *) echo "skip=true" >> "$GITHUB_ENV"; echo "No dependency of the $LEG image changed; reporting success without building it." ;;
+            esac
+          fi
 
       - name: Set up Docker Buildx
         if: env.skip != 'true' && steps.select.outputs.run == 'true'

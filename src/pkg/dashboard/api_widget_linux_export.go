@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -206,6 +207,13 @@ func (s *Server) handleLinuxWidgetExport(w http.ResponseWriter, r *http.Request,
 		hiveLabel = shortHiveLabel(s.publicHiveName())
 	}
 	hiveURL := widgetHiveURL(r, "")
+	hiveOrigin := hiveURL
+	if s.deps != nil && s.deps.Config != nil {
+		cfg := s.deps.Config
+		if canonical := cmp.Or(strings.TrimSpace(cfg.Dashboard.PublicURL), strings.TrimSpace(cfg.Hub.DashboardURL)); canonical != "" {
+			hiveOrigin = widgetHiveURL(r, canonical)
+		}
+	}
 
 	// 2. Create one named key per widget, all or nothing.
 	specs := make([]widgetKeySpec, 0, len(selected))
@@ -237,13 +245,14 @@ func (s *Server) handleLinuxWidgetExport(w http.ResponseWriter, r *http.Request,
 	var zipBytes []byte
 	for _, c := range created {
 		pkg, err := linuxwidget.Render(linuxwidget.Config{
-			Target:    target,
-			Widget:    c.Record.Widget,
-			HiveURL:   hiveURL,
-			Key:       c.Token,
-			SkinMode:  skinMode,
-			HiveLabel: hiveLabel,
-			Opacity:   opacity,
+			Target:     target,
+			Widget:     c.Record.Widget,
+			HiveURL:    hiveURL,
+			Key:        c.Token,
+			SkinMode:   skinMode,
+			HiveOrigin: hiveOrigin,
+			HiveLabel:  hiveLabel,
+			Opacity:    opacity,
 		})
 		if err != nil {
 			rollback()

@@ -532,6 +532,11 @@ func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 	if reason := repoScopeGateReason(c); reason != "" {
 		return h.taskUnavailable(reason)
 	}
+	// #24113: a relay admitted without a model takes no work until it
+	// reports one the hive accepts.
+	if msg := h.modelPendingGate(c); msg != nil {
+		return msg
+	}
 	// hivecommons/hive#12436: "contributors should clean up their mess before
 	// taking on new stuff" — a contributor's queued red-PR fixes are served
 	// before any new issue at every task boundary.

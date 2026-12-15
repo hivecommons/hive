@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"os"
@@ -15,6 +16,10 @@ import (
 	"testing"
 	"testing/fstest"
 )
+
+// Pin the slug for https://hive.example.test so upgrades across releases
+// continue to find the existing package.
+const fixtureHiveSlug = "hdc1cf112465fc14f"
 
 func render(t *testing.T, target, widget string) Package {
 	t.Helper()
@@ -83,7 +88,7 @@ func TestAvailableIsFalseForATargetWithoutPackages(t *testing.T) {
 func TestKDEPackagesRenderForPlasma6(t *testing.T) {
 	for _, id := range WidgetIDs() {
 		pkg := render(t, TargetKDE, id)
-		if pkg.Name != "hive-"+id || pkg.ID != "org.hivecommons.hive."+id || pkg.Extension() != ".plasmoid" {
+		if pkg.Name != "hive-"+fixtureHiveSlug+"-"+id || pkg.ID != "org.hivecommons.hive."+fixtureHiveSlug+"."+id || pkg.Extension() != ".plasmoid" {
 			t.Errorf("%s: name=%q id=%q ext=%q", id, pkg.Name, pkg.ID, pkg.Extension())
 		}
 		want := []string{"contents/code/config.js", "contents/code/hive-widget-core.js", "contents/config/config.qml", "contents/config/main.xml", "contents/ui/configGeneral.qml", "contents/ui/main.qml", "metadata.json"}
@@ -102,7 +107,7 @@ func TestKDEPackagesRenderForPlasma6(t *testing.T) {
 		if err := json.Unmarshal([]byte(meta), &m); err != nil {
 			t.Fatalf("%s: metadata.json does not parse: %v", id, err)
 		}
-		if m.KPlugin.ID != "org.hivecommons.hive."+id || m.KPlugin.Name == "" {
+		if m.KPlugin.ID != pkg.ID || !strings.HasSuffix(m.KPlugin.Name, " (knuckle)") {
 			t.Errorf("%s: KPlugin = %+v", id, m.KPlugin)
 		}
 		if m.Structure != "Plasma/Applet" {
@@ -146,11 +151,11 @@ func TestKDEPackagesRenderForPlasma6(t *testing.T) {
 func TestGNOMEPackagesRenderForShell45AndLater(t *testing.T) {
 	for _, id := range WidgetIDs() {
 		pkg := render(t, TargetGNOME, id)
-		uuid := "hive-" + id + "@hivecommons.org"
+		uuid := "hive-" + fixtureHiveSlug + "-" + id + "@hivecommons.org"
 		if pkg.Name != uuid || pkg.ID != uuid || pkg.Extension() != ".zip" {
 			t.Errorf("%s: name=%q id=%q ext=%q", id, pkg.Name, pkg.ID, pkg.Extension())
 		}
-		want := []string{"config.js", "extension.js", "hive-widget-core.js", "metadata.json", "prefs.js", "schemas/org.gnome.shell.extensions.hive-" + id + ".gschema.xml", "stylesheet.css"}
+		want := []string{"config.js", "extension.js", "hive-widget-core.js", "metadata.json", "prefs.js", "schemas/org.gnome.shell.extensions.hive-" + fixtureHiveSlug + "-" + id + ".gschema.xml", "stylesheet.css"}
 		if got := fileNames(pkg); !slices.Equal(got, want) {
 			t.Errorf("%s: files = %v, want %v", id, got, want)
 		}
@@ -164,7 +169,7 @@ func TestGNOMEPackagesRenderForShell45AndLater(t *testing.T) {
 		if err := json.Unmarshal([]byte(meta), &m); err != nil {
 			t.Fatalf("%s: metadata.json does not parse: %v", id, err)
 		}
-		if m.UUID != uuid || m.Name == "" || m.Description == "" {
+		if m.UUID != uuid || !strings.HasSuffix(m.Name, " (knuckle)") || m.Description == "" {
 			t.Errorf("%s: metadata = %+v", id, m)
 		}
 		if !slices.Contains(m.ShellVersion, "45") {
@@ -209,6 +214,51 @@ func TestRenderRefreshDefaultsToTheMacOSCadence(t *testing.T) {
 		if want := "var REFRESH_MS = " + strconv.Itoa(w.RefreshMs) + ";"; !strings.Contains(cfg, want) {
 			t.Errorf("%s: config.js missing %q", w.ID, want)
 		}
+	}
+}
+
+func TestPackageIdentityFollowsTheHiveNotTheLabelOrKey(t *testing.T) {
+	for _, target := range []string{TargetKDE, TargetGNOME} {
+		t.Run(target, func(t *testing.T) {
+			cfg := Config{Target: target, Widget: "cost", HiveURL: "https://desk.example.test", HiveLabel: "Team", Key: "old"}
+			export := func() Package {
+				t.Helper()
+				pkg, err := Render(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return pkg
+			}
+			first := export()
+			if !safeID(first.ID) {
+				t.Fatalf("unsafe package ID %q", first.ID)
+			}
+			cfg.HiveURL = "https://desk.example.test:8443"
+			other := export()
+			if first.ID == other.ID || first.Name == other.Name {
+				t.Fatalf("different hives with the same label share an install ID or package name: %q / %q, %q / %q", first.ID, other.ID, first.Name, other.Name)
+			}
+			cfg.HiveURL, cfg.HiveLabel, cfg.Key = "https://DESK.example.test:443/", "New name", "new"
+			again := export()
+			if first.ID != again.ID || first.Name != again.Name {
+				t.Fatalf("re-export is not an upgrade: %q / %q, %q / %q", first.ID, again.ID, first.Name, again.Name)
+			}
+			if target == TargetGNOME {
+				schemaPath := func(pkg Package) string {
+					t.Helper()
+					id := strings.TrimSuffix(pkg.ID, "@hivecommons.org")
+					raw, ok := fileOf(pkg, "schemas/org.gnome.shell.extensions."+id+".gschema.xml")
+					var doc gschema
+					if !ok || xml.Unmarshal([]byte(raw), &doc) != nil || len(doc.Schemas) != 1 {
+						t.Fatalf("package %q has no usable GSettings schema", pkg.ID)
+					}
+					return doc.Schemas[0].Path
+				}
+				if schemaPath(first) == schemaPath(other) || schemaPath(first) != schemaPath(again) {
+					t.Fatal("GSettings paths do not isolate hives and persist across upgrades")
+				}
+			}
+		})
 	}
 }
 
@@ -356,7 +406,7 @@ var b64RE = regexp.MustCompile(`printf '%s' '([A-Za-z0-9+/=]+)' \| base64 -d`)
 func TestInstallCommandDecodesToThePackageArchive(t *testing.T) {
 	for _, target := range []string{TargetKDE, TargetGNOME} {
 		for _, id := range WidgetIDs() {
-			pkg, err := Render(Config{Target: target, Widget: id, HiveURL: "https://h.example/$(id)`x`'q", Key: "hwk_'$(reboot)", SkinMode: "a;b|c&d"})
+			pkg, err := Render(Config{Target: target, Widget: id, HiveURL: "https://h.example/$(id)`x`'q", Key: "hwk_'$(reboot)", SkinMode: "a;b|c&d", HiveLabel: `$(printf "bad-label")`})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -389,7 +439,7 @@ func TestInstallCommandDecodesToThePackageArchive(t *testing.T) {
 			// Outside the base64 the command is fixed text plus the package id:
 			// no export value reaches the shell.
 			rest := strings.Replace(cmd, m[1], "", 1)
-			for _, bad := range []string{"h.example", "reboot", "a;b", "`"} {
+			for _, bad := range []string{"h.example", "reboot", "a;b", "`", "bad-label"} {
 				if strings.Contains(rest, bad) {
 					t.Errorf("%s/%s: install command leaks %q outside the archive", target, id, bad)
 				}

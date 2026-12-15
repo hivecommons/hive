@@ -1,1 +1,0 @@
-- Contributor knowledge-state updates no longer fail with "contributor profile version conflict" when other profile writes land at the same time. The update now reads, changes and writes the profile under the save lock, and skips the write when the state is unchanged, so busy contributor sessions stop flooding the hive log and the fleet self-report (#24150)

@@ -449,7 +449,20 @@
       if (!detail) return;
       const mode = behavior || 'smooth';
       const targetY = () => Math.max(0, detail.getBoundingClientRect().top + window.scrollY - OC_TOPBAR_HEIGHT);
-      ocSettleScroll(targetY, () => window.scrollTo({ top: targetY(), behavior: mode }), OC_SCROLL_SETTLE_MS, null);
+      // Hand the detail to the settle helper as its anchor. captureScrollAnchor
+      // pins it for the whole hold, so a repaint that lands mid-flight measures
+      // the target's own offset instead of whichever section (or #24050 tracker
+      // row) happens to be under the viewport — the latter would read the
+      // in-flight scroll as anchor drift and drag the reader backwards.
+      ocSettleScroll(targetY, () => window.scrollTo({ top: targetY(), behavior: mode }), OC_SCROLL_SETTLE_MS, detail);
+    }
+
+    // True while ocSettleScroll owns the scroll position. Every render-time
+    // anchor restore must stand down for the duration: the settle loop already
+    // recomputes the target's document Y each frame and re-issues the scroll,
+    // so an anchor captured before the click only competes with it.
+    function ocScrollSettleActive() {
+      return !!_ocScrollSettleCancel;
     }
 
     function ocSelectAgent(name) {

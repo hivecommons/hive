@@ -3241,7 +3241,16 @@ if [ -z "$TTYD_BIND" ]; then
     echo "[entrypoint] WARN: cannot use ttyd socket ${TTYD_SOCKET} (dir missing, unwritable or not 0700); falling back to loopback TCP with the ttyd credential"
   fi
 fi
-export HIVE_TTYD_TRANSPORT
+# The LOCAL name is TTYD_TRANSPORT; the name the Go dashboard and the Node
+# proxy read is HIVE_TTYD_TRANSPORT. #23978 ended this block with a bare
+# `export HIVE_TTYD_TRANSPORT` — the right name, never assigned — so an EMPTY
+# value was exported: the Go proxy read "" and, correctly, fell back to TCP
+# :7681 while ttyd was listening on the Unix socket, and every /terminal/
+# request answered 502 "Terminal unavailable". Assign the local INTO the
+# exported name, on BOTH branches (socket AND the TCP fallback), so all three
+# processes always agree. src/deploy/test_ttyd_transport_export.sh asserts on
+# the environment a child process actually inherits.
+export HIVE_TTYD_TRANSPORT="${TTYD_TRANSPORT}"
 
 echo "[entrypoint] Starting Go binary on :${HIVE_API_PORT} (uid=$(id -u))"
 hive "$@" &

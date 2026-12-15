@@ -733,6 +733,13 @@
       white-space: nowrap;
     }
     .avatar-menu-item:hover { background: var(--surface-2); }
+    .avatar-menu-item--submenu { display: flex; align-items: center; }
+    .avatar-menu-item--submenu .avatar-menu-item__text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .avatar-menu-item--submenu .avatar-menu-item__caret { flex: 0 0 auto; margin-left: var(--sp-3); color: var(--muted); font-size: var(--fs-2xs); line-height: 1; transition: color var(--duration-fast) ease, transform var(--duration-fast) ease; }
+    .avatar-menu-item--submenu:hover .avatar-menu-item__caret,
+    .avatar-menu-item--submenu[aria-expanded="true"] .avatar-menu-item__caret { color: var(--text); }
+    .avatar-menu-item--submenu[aria-expanded="true"] { background: var(--surface-2); }
+    .avatar-menu-item--submenu:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
     .avatar-menu-item.theme-mode-toggle { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); }
     #oc-theme-mode-label { flex: 1 1 auto; }
     .theme-mode-switch {
@@ -769,11 +776,20 @@
     .avatar-menu-layout-action { padding: var(--sp-1) var(--sp-2); border: var(--line-width) solid var(--border); border-radius: var(--r-sm); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
     .avatar-menu-layout-action:hover { color: var(--text); background: var(--surface-2); }
     .avatar-menu-caption { display: block; margin-top: var(--sp-1); color: var(--muted); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; }
+    .theme-menu { min-width: min(280px, calc(100vw - 24px)); }
     .avatar-menu-xp { padding: var(--sp-1) var(--sp-4) var(--sp-3); }
-    .xp-tier-segmented { display: flex; gap: var(--sp-1); padding: var(--sp-1); border: var(--line-width) solid var(--line); border-radius: var(--r); background: var(--surface-2); }
-    .xp-tier-option { flex: 1 1 0; min-width: 0; padding: var(--sp-3) var(--sp-1); border: var(--line-width) solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-sm); line-height: 1.2; white-space: nowrap; text-align: center; cursor: pointer; }
+    .xp-tier-segmented { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-1); padding: var(--sp-1); border: var(--line-width) solid var(--line); border-radius: var(--r); background: var(--surface-2); }
+    .xp-tier-option {
+      display: block; width: 100%; min-width: 0; box-sizing: border-box;
+      padding: var(--sp-3) var(--sp-1);
+      border: var(--line-width) solid transparent; border-radius: var(--r-sm);
+      background: transparent; color: var(--muted);
+      font: inherit; font-size: var(--fs-sm); line-height: 1.2;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center;
+      cursor: pointer;
+    }
     .xp-tier-option:hover { color: var(--text); }
-    .xp-tier-option[aria-checked="true"] { background: color-mix(in srgb, var(--brand) 22%, transparent); border-color: var(--brand); color: var(--text); font-weight: 700; }
+    .xp-tier-option[aria-checked="true"] { background: color-mix(in srgb, var(--brand) 26%, var(--surface-1)); border-color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand); color: var(--text); font-weight: 700; }
     .xp-tier-option:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
     .avatar-menu-xp-caption { margin: var(--sp-2) var(--sp-0) var(--sp-0); color: var(--muted); font-size: var(--fs-xs); line-height: 1.3; white-space: normal; }
     .avatar-menu-signout { color: var(--red); }
@@ -4172,6 +4188,8 @@
     .toast.sticky { cursor: pointer; padding-right: 30px; position: relative; }
     .toast-close { position: absolute; top: 4px; right: 8px; font-size: 0.9rem; line-height: 1; color: var(--muted); background: none; border: none; padding: var(--sp-1) var(--sp-2); cursor: pointer; }
     .toast-close:hover { color: var(--text); }
+    .toast.closable { padding-right: 44px; }
+    .toast.closable .toast-close { position: absolute; top: 0; right: 0; min-width: var(--tap-target-touch, 44px); min-height: var(--tap-target-touch, 44px); width: var(--tap-target-touch, 44px); height: var(--tap-target-touch, 44px); padding: 0; display: inline-flex; align-items: center; justify-content: center; }
     .toast-action { margin-left: 10px; vertical-align: middle; }
     .ham-result-toast { display: grid; gap: var(--sp-2); }
     .ham-result-head { font-weight: var(--fw-medium); }
@@ -6313,6 +6331,7 @@
     .agent-collapsed-tile:hover, .agent-collapsed-tile:focus-visible, .repo-collapsed-tile:hover, .repo-collapsed-tile:focus-visible { border-color: var(--border); background: var(--surface-2); outline: none; }
     .agent-collapsed-tile.disabled, .repo-collapsed-tile.paused, .repo-collapsed-tile.idle { opacity: 0.58; }
     .agent-collapsed-tile.stopped, .repo-collapsed-tile.error { border-color: color-mix(in srgb, var(--red) 35%, var(--line-subtle)); }
+    .agent-collapsed-tile.starting { border-color: color-mix(in srgb, var(--status-info) 45%, var(--line-subtle)); }
     .agent-collapsed-tile.needs-login, .agent-collapsed-tile.out-of-quota { border-color: color-mix(in srgb, var(--red) 55%, var(--line-subtle)); }
     .agent-collapsed-tile.active, .repo-collapsed-tile.healthy { border-color: color-mix(in srgb, var(--green) 70%, var(--line-subtle)); }
     .repo-collapsed-tile.blocked { border-color: color-mix(in srgb, var(--yellow) 65%, var(--line-subtle)); }
@@ -6329,9 +6348,54 @@
     .agent-up-next { justify-self: end; align-self: center; color: var(--accent); font-size: var(--fs-2xs); font-weight: 900; letter-spacing: 0.04em; text-transform: uppercase; }
     .agent-up-next.running-now { color: var(--green); }
     .agent-tile-next { color: var(--muted); grid-column: 1 / -1; }
+    .dash-card-header { min-width: 0; }
+    .dash-card-header .dash-card-title { flex: 0 1 auto; min-width: 4rem; max-width: 100%; white-space: nowrap; }
+    .dash-card-header .dash-card-title-text { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+    .dash-card-header .dash-card-subtitle { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dash-card-badges, .dash-card-actions { flex: 0 1 auto; min-width: 0; }
+    .dash-card-summary { flex: 1 1 auto; min-width: 0; max-width: 100%; overflow: hidden; justify-content: flex-end; }
+    .dash-card-summary > * { min-width: 0; max-width: 100%; }
+    .dash-card-summary .mini-summary-strip,
+    .dash-card-summary .audit-collapsed-summary {
+      width: auto; max-width: 100%; min-width: 0; flex: 1 1 auto;
+    }
+    .dash-card-summary .agents-collapsed-tiles,
+    .dash-card-summary .repos-collapsed-tiles {
+      width: auto; max-width: 100%; min-width: 0; flex: 1 1 auto;
+      height: auto; padding-block: var(--sp-1); align-items: stretch;
+      overflow-x: auto; overflow-y: hidden; scrollbar-width: thin;
+    }
+    #agents-section {
+      --control-panel-tile-min-w: 9.375rem;
+      --control-panel-tile-w: 11rem;
+      --control-panel-tile-max-w: 12.5rem;
+      --control-panel-tile-h: 2.125rem;
+    }
+    .agent-collapsed-tile, .repo-collapsed-tile {
+      grid-template-rows: auto auto;
+      align-content: center;
+      row-gap: var(--sp-1);
+      min-height: var(--control-panel-tile-h, 2.125rem);
+    }
+    .agent-collapsed-tile {
+      flex-basis: var(--control-panel-tile-w, 11rem);
+      min-width: var(--control-panel-tile-min-w, 9.375rem);
+      max-width: var(--control-panel-tile-max-w, 12.5rem);
+    }
+    .agent-collapsed-tile .agent-tile-name,
+    .agent-collapsed-tile .agent-tile-next,
+    .agent-collapsed-tile .agent-tile-countdown,
+    .agent-collapsed-tile .agent-tile-state,
+    .repo-collapsed-tile .agent-tile-name,
+    .repo-collapsed-tile .agent-tile-next,
+    .repo-collapsed-tile .repo-collapsed-owner,
+    .repo-collapsed-tile .repo-collapsed-icons {
+      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
     .agent-tile-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 1px color-mix(in srgb, var(--green) 40%, transparent); }
     .agent-collapsed-tile.active .agent-tile-dot { animation: green-pulse 2.4s ease-in-out infinite; }
     .agent-collapsed-tile.stopped .agent-tile-dot, .agent-collapsed-tile.needs-login .agent-tile-dot, .agent-collapsed-tile.out-of-quota .agent-tile-dot, .repo-collapsed-tile.error .agent-tile-dot { background: var(--red); box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 40%, transparent); }
+    .agent-collapsed-tile.starting .agent-tile-dot { background: var(--status-info); box-shadow: 0 0 0 1px color-mix(in srgb, var(--status-info) 40%, transparent); animation: oc-pulse 1.5s ease-in-out infinite; }
     .repo-collapsed-tile.blocked .agent-tile-dot { background: var(--yellow); box-shadow: 0 0 0 1px color-mix(in srgb, var(--yellow) 40%, transparent); }
     .agent-collapsed-tile.disabled .agent-tile-dot, .repo-collapsed-tile.paused .agent-tile-dot, .repo-collapsed-tile.idle .agent-tile-dot { background: var(--muted); box-shadow: none; }
     .agent-navbar-upnext {
@@ -6351,6 +6415,7 @@
     .agent-navbar-tile.exiting { opacity: 0; transform: translateY(var(--sp-3)); pointer-events: none; }
     .agent-navbar-tile.active { border-color: color-mix(in srgb, var(--green) 70%, var(--line-subtle)); }
     .agent-navbar-tile.stopped, .agent-navbar-tile.needs-login, .agent-navbar-tile.out-of-quota { border-color: color-mix(in srgb, var(--red) 45%, var(--line-subtle)); }
+    .agent-navbar-tile.starting { border-color: color-mix(in srgb, var(--status-info) 45%, var(--line-subtle)); }
     .agent-navbar-tile .agent-tile-dot { grid-column: 2; grid-row: 1; justify-self: end; }
     .agent-navbar-tile .agent-tile-name { grid-column: 1; grid-row: 1; min-width: max-content; overflow: visible; text-overflow: clip; }
     .agent-navbar-tile .agent-tile-next { grid-column: 1; grid-row: 2; color: var(--muted); }
@@ -6358,6 +6423,7 @@
     .agent-navbar-tile .agent-up-next.running-now { color: var(--green); }
     .agent-navbar-tile.active .agent-tile-dot { animation: green-pulse 2.4s ease-in-out infinite; }
     .agent-navbar-tile.stopped .agent-tile-dot, .agent-navbar-tile.needs-login .agent-tile-dot, .agent-navbar-tile.out-of-quota .agent-tile-dot { background: var(--red); box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 40%, transparent); }
+    .agent-navbar-tile.starting .agent-tile-dot { background: var(--status-info); box-shadow: 0 0 0 1px color-mix(in srgb, var(--status-info) 40%, transparent); animation: oc-pulse 1.5s ease-in-out infinite; }
     .agent-navbar-upnext[data-agent-more]::after { display: none; align-items: center; justify-content: center; min-height: calc(var(--nav-chip-h) + var(--sp-4)); box-sizing: border-box; padding: var(--sp-2) var(--nav-chip-px); border: 1px solid var(--line-subtle); border-radius: var(--r); background: color-mix(in srgb, var(--surface-2) 64%, transparent); color: var(--text); font-size: var(--fs-xs); font-weight: 800; white-space: nowrap; }
     @container navbar-center (width > 340px) {
       .agent-navbar-upnext[data-agent-more]::after { content: attr(data-agent-more); display: inline-flex; flex: 0 0 auto; }
@@ -10978,18 +11044,22 @@ html[data-ff="phone"] .hive-row-menu {
                The container keeps the #oc-xp-tier id (hidden until a status
                frame resolves a layer, and hidden by the getting-started gate)
                so the existing hide rules keep working. Each option is a
-               role="radio" button; experience.js renders the selected state
-               and the "Full console" advanced label at ACMM L6. -->
+               role="radio" button in a three-cell segmented grid; a cell never
+               grows past its third of the menu width, so a long label (the
+               "Full console" advanced name at ACMM L6) ellipsizes inside its
+               own cell instead of inking over its neighbour. The titles repeat
+               the full label for the ellipsized cases. experience.js renders
+               the selected state and the "Full console" advanced label. -->
           <div class="avatar-menu-xp" id="oc-xp-tier" hidden>
             <div class="xp-tier-segmented" role="radiogroup" aria-label="View level" aria-describedby="oc-xp-tier-caption" title="Experience layer for this hive. Layers change what you see, never what you may do.">
-              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="beginner" data-action="setExperienceTier" data-arg0="beginner">Beginner</button>
-              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="intermediate" data-action="setExperienceTier" data-arg0="intermediate">Intermediate</button>
-              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="advanced" data-action="setExperienceTier" data-arg0="advanced">Advanced</button>
+              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="beginner" data-action="setExperienceTier" data-arg0="beginner" title="Beginner">Beginner</button>
+              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="intermediate" data-action="setExperienceTier" data-arg0="intermediate" title="Intermediate">Intermediate</button>
+              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="advanced" data-action="setExperienceTier" data-arg0="advanced" title="Advanced">Advanced</button>
             </div>
             <p class="avatar-menu-xp-caption" id="oc-xp-tier-caption">View level changes what you see, never what you may do.</p>
           </div>
           <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="skin-coach-btn" data-action="openSkinCoach" title="Skin Coach: answer four questions and get a proposed look and layer. Nothing applies until you confirm."><span class="nav-chip__icon" aria-hidden="true">✨</span> Coach</button>
-          <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="oc-skin-btn" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Skins"><span class="nav-chip__icon" aria-hidden="true">🎨</span><span id="oc-skin-btn-label">Skins</span></button>
+          <button type="button" data-ux-tier="beginner" class="avatar-menu-item avatar-menu-item--submenu" role="menuitem" id="oc-skin-btn" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Skins"><span class="nav-chip__icon" aria-hidden="true">🎨</span><span class="avatar-menu-item__text" id="oc-skin-btn-label">Skins</span><span class="avatar-menu-item__caret" aria-hidden="true">▾</span></button>
         </div>
       </div>
       <button type="button" class="nav-chip nav-chip--action" id="oc-settings-btn" data-action="openConfigDialog" data-arg0="governor" title="Settings — governor, agents, thresholds, and all hive settings" aria-label="Settings"><span class="nav-chip__icon" aria-hidden="true">⚙</span><span class="nav-chip__label">Settings</span><span class="settings-skills-warn" id="oc-settings-skills-warn" hidden></span></button>
@@ -14718,9 +14788,12 @@ html[data-ff="phone"] .hive-row-menu {
         `last kick: ${agentCollapsedTimestampDetail(Number.isFinite(lastMs) ? lastMs : null, a && a.lastKick)}`,
       ].join('\n');
     }
-    function agentCollapsedStateLabel(disabled, isDown, auth) {
+    function agentCollapsedStateLabel(disabled, isDown, auth, isStarting) {
       if (disabled) return 'disabled';
       if (auth && auth.needsLogin) return auth.label;
+      // A launch in flight is not a stopped session (agent-cards.js renders the
+      // same "starting" window); the tile must not read "stopped" there.
+      if (isStarting) return 'starting';
       if (isDown) return 'stopped';
       if (auth && auth.quota) return auth.label;
       return '';
@@ -14775,16 +14848,24 @@ html[data-ff="phone"] .hive-row-menu {
       const key = (a && a.name) || name;
       const replica = agentTileReplicaInfo(a);
       const disabled = agentIsDisabled(a);
-      const isDown = a && a.state !== 'running';
-      const active = tileState.running === true || agentTileIsRunning(a);
+      // Same derivation as the agent card (agent-cards.js): a launch in flight
+      // (a.starting) is a "starting" tile, never a down-red one. The boot
+      // stagger sets it for every queued agent, so this is what keeps a
+      // normal restart from painting the fleet stopped.
+      const isOnDemand = a && a.onDemand === true;
+      const isPaused = a && a.paused === true && !isOnDemand;
+      const isOff = a && agentHeldByMode(a) && !isPaused && !isOnDemand;
+      const isStarting = !!(a && a.starting) && a.state !== 'running' && !isPaused && !isOff;
+      const isDown = a && a.state !== 'running' && !isStarting;
+      const active = !isStarting && (tileState.running === true || agentTileIsRunning(a));
       const auth = agentCollapsedAuthInfo(a || {}, isDown);
-      const power = disabled ? 'disabled' : (isDown ? 'stopped' : 'running');
+      const power = disabled ? 'disabled' : (isStarting ? 'starting' : (isDown ? 'stopped' : 'running'));
       const nextMs = Number.isFinite(tileState.nextMs) ? tileState.nextMs : agentCollapsedNextKickMs(a, nowMs);
       const countdown = tileState.countdown || (active ? agentTileRunningLabel(a, nowMs) : agentTileCadenceLabel(a, nowMs));
-      const state = agentCollapsedStateLabel(disabled, isDown, auth);
+      const state = agentCollapsedStateLabel(disabled, isDown, auth, isStarting);
       const sortKey = tileState.sortKey || agentCollapsedSortKey(a, 0, nowMs);
       const label = tileState.label || null;
-      const classes = ['agent-collapsed-tile', active ? 'active' : '', label === 'running' ? 'running-now' : '', disabled ? 'disabled' : '', isDown && !disabled ? 'stopped' : '', auth.needsLogin ? 'needs-login' : '', auth.quota ? 'out-of-quota' : '', label === 'next' ? 'up-next' : ''].filter(Boolean).join(' ');
+      const classes = ['agent-collapsed-tile', active ? 'active' : '', label === 'running' ? 'running-now' : '', disabled ? 'disabled' : '', isStarting && !disabled ? 'starting' : '', isDown && !disabled ? 'stopped' : '', auth.needsLogin ? 'needs-login' : '', auth.quota ? 'out-of-quota' : '', label === 'next' ? 'up-next' : ''].filter(Boolean).join(' ');
       const title = agentCollapsedTileTitle(a || {}, agentTileTitleName(name, replica), power, auth, nextMs);
       const labelHtml = agentTileLabelHtml(label);
       const stateHtml = state ? `<span class="agent-tile-state"> · ${esc(state)}</span>` : '<span class="agent-tile-state"></span>';
@@ -14843,13 +14924,19 @@ html[data-ff="phone"] .hive-row-menu {
       const name = (a && (a.displayName || a.name)) || 'agent';
       const key = (a && a.name) || name;
       const disabled = agentIsDisabled(a);
-      const isDown = a && a.state !== 'running';
-      const active = tileState.running === true || agentTileIsRunning(a);
+      // Starting is not stopped here either; the navbar tile follows the same
+      // rule as the card and the collapsed tile.
+      const isOnDemand = a && a.onDemand === true;
+      const isPaused = a && a.paused === true && !isOnDemand;
+      const isOff = a && agentHeldByMode(a) && !isPaused && !isOnDemand;
+      const isStarting = !!(a && a.starting) && a.state !== 'running' && !isPaused && !isOff;
+      const isDown = a && a.state !== 'running' && !isStarting;
+      const active = !isStarting && (tileState.running === true || agentTileIsRunning(a));
       const auth = agentCollapsedAuthInfo(a || {}, isDown);
       const nextMs = Number.isFinite(tileState.nextMs) ? tileState.nextMs : agentCollapsedNextKickMs(a, nowMs);
       const countdown = tileState.countdown || (active ? agentTileRunningLabel(a, nowMs) : agentTileCadenceLabel(a, nowMs));
       const label = tileState.label || null;
-      const classes = ['agent-navbar-tile', active ? 'active' : '', label === 'running' ? 'running-now' : '', isDown && !disabled ? 'stopped' : '', auth.needsLogin ? 'needs-login' : '', auth.quota ? 'out-of-quota' : '', label === 'next' ? 'up-next' : ''].filter(Boolean).join(' ');
+      const classes = ['agent-navbar-tile', active ? 'active' : '', label === 'running' ? 'running-now' : '', disabled ? 'disabled' : '', isStarting && !disabled ? 'starting' : '', isDown && !disabled ? 'stopped' : '', auth.needsLogin ? 'needs-login' : '', auth.quota ? 'out-of-quota' : '', label === 'next' ? 'up-next' : ''].filter(Boolean).join(' ');
       const replica = agentTileReplicaInfo(a);
       const title = `${agentTileTitleName(name, replica)}${auth.quota ? '\nprovider: out of quota' : ''}
 next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextKick))}`;
@@ -15517,9 +15604,55 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Spans and regions (RFC #22969 S-16/S-17) ride in the layout snapshot
     // beside order, collapse and hide, so a skin's arrangement and a
     // viewer's tweaks save, export and compare as one document.
-    function dashboardLayoutSpansRead(){var spans={};dashboardLayoutAllIds().forEach(function(id){var el=dashboardCardEl(id);if(!el)return;if(el.classList.contains('span-third'))spans[id]='third';else if(el.classList.contains('span-half'))spans[id]='half';else if(el.classList.contains('span-full'))spans[id]='full';});return spans;}
+    // The Control panel (agents-section) is a reserved full-width card: its
+    // collapsed header carries the per-agent tile strip, which overlaps the
+    // title in a half or third column. A skin cannot narrow it, and a snapshot
+    // saved by an older skin that asked for half still renders full. Keep in
+    // step with FullWidthSections in pkg/dashboard/skin/layout.go.
+    function dashboardReservedFullWidth(id){return id==='agents-section';}
+    function dashboardLayoutSpansRead(){var spans={};dashboardLayoutAllIds().forEach(function(id){var el=dashboardCardEl(id);if(!el)return;// A reserved section is not part of the skin's span document: it always
+      // renders full (dashboardApplySpansRegions), so reporting it here would
+      // make the default layout compare as "custom (unsaved)" after a reset.
+      if(dashboardReservedFullWidth(id))return;if(el.classList.contains('span-third'))spans[id]='third';else if(el.classList.contains('span-half'))spans[id]='half';else if(el.classList.contains('span-full'))spans[id]='full';});return spans;}
     function dashboardLayoutRegionsRead(){var regions={};var aside=dashboardLayoutAllIds().filter(function(id){var el=dashboardCardEl(id);return !!(el&&el.classList.contains('region-aside'));});if(aside.length)regions.aside=aside;return regions;}
-    function dashboardApplySpansRegions(state){var spans=(state&&state.spans)||{},regions=(state&&state.regions)||{},aside=regions.aside||[];dashboardLayoutAllIds().forEach(function(id){var el=dashboardCardEl(id);if(!el)return;el.classList.remove('span-full','span-half','span-third','region-aside');var sp=spans[id];if(sp==='half'||sp==='third'||sp==='full')el.classList.add('span-'+sp);if(aside.indexOf(id)>=0)el.classList.add('region-aside');});}
+    // A half or third span only makes sense when the sections after it fill the
+    // rest of its row; a lone half (or a pair of thirds) leaves an empty gap and
+    // renders full instead. Mirrors fillRowSpans in
+    // pkg/dashboard/skin/layout.go, and runs for saved snapshots too, so an old
+    // snapshot with a lone half is corrected on apply. Regions place sections in
+    // their own container, so aside members are left alone.
+    function dashboardRowFillSpans(order, spans, aside, hidden){
+      var cols={half:6,third:4,full:12},out={},i;
+      hidden=hidden||[];
+      for(i=0;i<order.length;i++)if(Object.prototype.hasOwnProperty.call(spans,order[i]))out[order[i]]=spans[order[i]];
+      function isAway(id){return aside.indexOf(id)>=0;}
+      function isHidden(id){return hidden.indexOf(id)>=0;}
+      function colOf(id){var s=out[id];if(!s)return 12;return cols[s]||0;}
+      function part(id){var s=out[id];return !!s&&(s==='half'||s==='third');}
+      for(i=0;i<order.length;){
+        if(isHidden(order[i])||isAway(order[i])||!part(order[i])){i++;continue;}
+        var total=colOf(order[i]),end=i+1;
+        while(end<order.length&&total<12){
+          if(isHidden(order[end])){end++;continue;}
+          if(isAway(order[end]))break;
+          if(!part(order[end]))break;
+          total+=colOf(order[end]);end++;
+        }
+        if(total!==12)for(var k=i;k<end;k++)if(!isHidden(order[k])&&!isAway(order[k]))out[order[k]]='full';
+        i=end;
+      }
+      return out;
+    }
+    function dashboardApplySpansRegions(state){
+      var spans=(state&&state.spans)||{},regions=(state&&state.regions)||{},aside=regions.aside||[],ids=dashboardLayoutAllIds();
+      var hidden=[],srcHidden=state&&state.hidden;
+      if(srcHidden&&typeof srcHidden==='object')for(var h=0;h<ids.length;h++)if(srcHidden[ids[h]])hidden.push(ids[h]);
+      var base={};
+      for(var b=0;b<ids.length;b++)if(Object.prototype.hasOwnProperty.call(spans,ids[b]))base[ids[b]]=spans[ids[b]];
+      for(var r=0;r<ids.length;r++)if(dashboardReservedFullWidth(ids[r]))base[ids[r]]='full';
+      var resolved=dashboardRowFillSpans(ids,base,aside,hidden);
+      ids.forEach(function(id){var el=dashboardCardEl(id);if(!el)return;el.classList.remove('span-full','span-half','span-third','region-aside');var sp=resolved[id];if(sp==='half'||sp==='third'||sp==='full')el.classList.add('span-'+sp);if(aside.indexOf(id)>=0)el.classList.add('region-aside');});
+    }
     function dashboardNormalizeSnapshot(value){var src=value&&typeof value==='object'?value:{};var layout=src.layout?src.layout:src;var collapsed={},hidden={},extras={},spans={},regions={},widgets={};if(src.collapsed&&typeof src.collapsed==='object'&&!Array.isArray(src.collapsed)){dashboardLayoutAllIds().forEach(function(id){if(src.collapsed[id])collapsed[id]=true;});}if(src.hidden&&typeof src.hidden==='object'&&!Array.isArray(src.hidden)){dashboardLayoutAllIds().forEach(function(id){if(src.hidden[id]&&dashboardCanHideSection(id))hidden[id]=true;});}if(src.extras&&typeof src.extras==='object'&&!Array.isArray(src.extras)){Object.keys(src.extras).forEach(function(k){if(k.indexOf('hive-repos-pill-filter:')===0||/^hive[-.]repo/.test(k)||k.indexOf('hive-agent-card-layout:')===0||k.indexOf(AGENT_COMPACT_LS_PREFIX)===0||k===ALL_AGENTS_COMPACT_KEY)extras[k]=String(src.extras[k]);});}if(src.spans&&typeof src.spans==='object'&&!Array.isArray(src.spans)){dashboardLayoutAllIds().forEach(function(id){var sp=src.spans[id];if(DASHBOARD_LAYOUT_SPANS.indexOf(sp)>=0)spans[id]=sp;});}if(src.regions&&typeof src.regions==='object'&&!Array.isArray(src.regions)){Object.keys(src.regions).forEach(function(r){if(DASHBOARD_LAYOUT_REGIONS.indexOf(r)<0)return;var ids=Array.isArray(src.regions[r])?src.regions[r].filter(function(id){return dashboardLayoutAllIds().indexOf(id)>=0;}):[];if(ids.length)regions[r]=ids;});}if(src.widgets&&typeof src.widgets==='object'&&!Array.isArray(src.widgets)){Object.keys(src.widgets).forEach(function(id){var p=src.widgets[id];if(p&&typeof p==='object'&&typeof p.chart==='string')widgets[id]={chart:p.chart};});}var navGroupOrder=typeof navGroupsNormalizeOrder==='function'?navGroupsNormalizeOrder(Array.isArray(src.navGroupOrder)?src.navGroupOrder:null):[];var navGroupCollapsed=typeof navGroupsNormalizeCollapsed==='function'?navGroupsNormalizeCollapsed(src.navGroupCollapsed&&typeof src.navGroupCollapsed==='object'?src.navGroupCollapsed:null):{};return {v:DASHBOARD_LAYOUT_SNAPSHOT_VERSION,layout:dashboardLayoutNormalize(layout),collapsed:collapsed,hidden:hidden,extras:extras,spans:spans,regions:regions,widgets:widgets,navGroupOrder:navGroupOrder,navGroupCollapsed:navGroupCollapsed};}
     function dashboardSnapshotEquals(a,b){a=dashboardNormalizeSnapshot(a);b=dashboardNormalizeSnapshot(b);if(!dashboardLayoutEquals(a.layout,b.layout))return false;var ac=Object.keys(a.collapsed).sort(),bc=Object.keys(b.collapsed).sort();if(JSON.stringify(ac)!==JSON.stringify(bc))return false;var ah=Object.keys(a.hidden).sort(),bh=Object.keys(b.hidden).sort();if(JSON.stringify(ah)!==JSON.stringify(bh))return false;var ae=Object.keys(a.extras).sort(),be=Object.keys(b.extras).sort();if(JSON.stringify(ae)!==JSON.stringify(be))return false;for(var i=0;i<ae.length;i++){if(a.extras[ae[i]]!==b.extras[ae[i]])return false;}if(JSON.stringify(a.spans)!==JSON.stringify(b.spans))return false;if(JSON.stringify(a.regions)!==JSON.stringify(b.regions))return false;if(JSON.stringify(a.widgets)!==JSON.stringify(b.widgets))return false;if(JSON.stringify(a.navGroupOrder)!==JSON.stringify(b.navGroupOrder))return false;if(JSON.stringify(Object.keys(a.navGroupCollapsed).sort())!==JSON.stringify(Object.keys(b.navGroupCollapsed).sort()))return false;return true;}
     function dashboardLayoutDefaultCollapsed(){var collapsed={};dashboardLayoutAllIds().forEach(function(id){if(dashboardDefaultCollapsed(id))collapsed[id]=true;});return collapsed;}
@@ -18128,7 +18261,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!detail) return;
       const mode = behavior || 'smooth';
       const targetY = () => Math.max(0, detail.getBoundingClientRect().top + window.scrollY - OC_TOPBAR_HEIGHT);
-      ocSettleScroll(targetY, () => window.scrollTo({ top: targetY(), behavior: mode }), OC_SCROLL_SETTLE_MS, null);
+      // Hand the detail to the settle helper as its anchor. captureScrollAnchor
+      // pins it for the whole hold, so a repaint that lands mid-flight measures
+      // the target's own offset instead of whichever section (or #24050 tracker
+      // row) happens to be under the viewport — the latter would read the
+      // in-flight scroll as anchor drift and drag the reader backwards.
+      ocSettleScroll(targetY, () => window.scrollTo({ top: targetY(), behavior: mode }), OC_SCROLL_SETTLE_MS, detail);
+    }
+
+    // True while ocSettleScroll owns the scroll position. Every render-time
+    // anchor restore must stand down for the duration: the settle loop already
+    // recomputes the target's document Y each frame and re-issues the scroll,
+    // so an anchor captured before the click only competes with it.
+    function ocScrollSettleActive() {
+      return !!_ocScrollSettleCancel;
     }
 
     function ocSelectAgent(name) {
@@ -38011,6 +38157,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // One toast per ten minutes at most, only when the count rose since the
     // previous payload, never in kiosk mode (a wall display cannot act).
+    // The item set the operator last dismissed with the ×; the same set
+    // never toasts again until it changes.
+    let _stageTrackerWaitingDismissedSig = '';
+    function stageTrackerWaitingSig(w) {
+      return w.items.map(it => (it.repo || '') + '#' + it.number).sort().join(',');
+    }
+
     function stageTrackerWaitingToast(w, nowMs) {
       const prev = _stageTrackerWaitingPrevCount;
       _stageTrackerWaitingPrevCount = w.count;
@@ -38019,9 +38172,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       let last = 0;
       try { last = Number(localStorage.getItem(STAGE_TRACKER_WAITING_TOAST_KEY)) || 0; } catch {}
       if (nowMs - last < STAGE_TRACKER_WAITING_TOAST_GAP_MS) return;
+      const sig = stageTrackerWaitingSig(w);
+      if (sig === _stageTrackerWaitingDismissedSig) return;
       try { localStorage.setItem(STAGE_TRACKER_WAITING_TOAST_KEY, String(nowMs)); } catch {}
       if (typeof showToast !== 'function') return;
-      showToast(stageTrackerWaitingToastText(w), 'warning', { actionLabel: 'Show', onAction: showWaitingOnYou, autoDismissMs: stageTrackerToastMs('info') });
+      showToast(stageTrackerWaitingToastText(w), 'warning', { actionLabel: 'Show', onAction: showWaitingOnYou, autoDismissMs: stageTrackerToastMs('info'), dismissible: true, onDismiss: () => { _stageTrackerWaitingDismissedSig = sig; } });
     }
 
     function stageTrackerWaitingToastText(w) {
@@ -69503,6 +69658,16 @@ function burnAreaChart() {
     }
 
     function restoreScrollAnchor(anchor) {
+      // A sidebar or agent navigation is settling: ocSettleScroll owns the
+      // scroll until its window ends, recomputing the target's document Y on
+      // every frame. An anchor captured before the click measures the
+      // in-flight scroll as drift, so applying it yanks the reader backwards;
+      // on Safari, which has no native scroll anchoring to mask the move, that
+      // is the visible "dashboard jumps upward" on an agent click. Chrome hides
+      // it behind native anchoring, which is why it reads as Safari-only.
+      // Row anchoring (#24050) is unaffected: an in-section refresh never holds
+      // a navigation, so it still restores against the keyed row below.
+      if (typeof ocScrollSettleActive === 'function' && ocScrollSettleActive()) return;
       if (anchor.rowKey && anchor.el && anchor.el.isConnected) {
         const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.rowKey) : String(anchor.rowKey).replace(/["\\]/g, '\\$&');
         const row = anchor.el.querySelector(`.ham-row[data-ham-key="${safeKey}"]`);
@@ -69976,7 +70141,11 @@ function burnAreaChart() {
         var button = buttons[i];
         var optionTier = hiveExperienceNormalizeTier(button.getAttribute('data-xp-tier-option'));
         var selected = optionTier === tier;
-        button.textContent = hiveExperienceTierLabel(optionTier, level);
+        var label = hiveExperienceTierLabel(optionTier, level);
+        button.textContent = label;
+        // The cell ellipsizes when the popover is narrow; keep the tooltip on
+        // the rendered label so "Full console" at L6 reads in full on hover.
+        button.setAttribute('title', label);
         button.setAttribute('aria-checked', selected ? 'true' : 'false');
         button.setAttribute('tabindex', selected ? '0' : '-1');
         button.classList.toggle('xp-tier-option--selected', selected);
@@ -75761,6 +75930,23 @@ function burnAreaChart() {
         action.textContent = opts.actionLabel;
         action.addEventListener('click', (e) => { e.stopPropagation(); opts.onAction(); dismissToast(el, null, null, true); });
         el.appendChild(action);
+      }
+      if (opts.dismissible) {
+        // × on a timed toast: dismisses early without making it sticky, so
+        // the countdown bar and hover-pause stay as on every other toast.
+        el.classList.add('closable');
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'toast-close';
+        close.textContent = '×';
+        close.setAttribute('aria-label', 'Dismiss');
+        close.setAttribute('data-ux-tier', 'beginner');
+        close.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (typeof opts.onDismiss === 'function') opts.onDismiss();
+          dismissToast(el, null, null, true);
+        });
+        el.appendChild(close);
       }
       container.appendChild(el);
       if (persistent) {

@@ -1,0 +1,177 @@
+# In-cluster S3 store for the optional remote Go build cache (GOCACHEPROG).
+#
+# NOT applied by any workflow. An operator applies it (see README.md in this
+# directory). It is additive: its own namespace, nothing shared with the
+# runner pool, no existing object is touched. Deleting the namespace is the
+# whole rollback.
+#
+# No credentials live in this file. Create the secrets first (README step 2).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hive-gocache
+  labels:
+    app.kubernetes.io/part-of: hive-ci
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: minio-data
+  namespace: hive-gocache
+spec:
+  accessModes: [ReadWriteOnce]
+  # Not the cluster default: that class retains volumes on delete, which is
+  # what you want for data, but this is a disposable cache.
+  storageClassName: linode-block-storage
+  resources:
+    requests:
+      storage: 100Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: minio
+  namespace: hive-gocache
+  labels:
+    app.kubernetes.io/name: minio
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: minio
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: minio
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: minio
+          # Pinned by digest (multi-arch index of RELEASE.2026-12-14). MinIO is
+          # AGPLv3; it is run unmodified as a network service.
+          image: cgr.dev/chainguard/minio@sha256:f6ecf956e424c4c2e1fc441a1066a49bf6fc941712572799185bc9670a595990
+          args: ["server", "/data", "--address", ":9000", "--console-address", ":9001"]
+          env:
+            - name: MINIO_ROOT_USER
+              valueFrom: {secretKeyRef: {name: minio-root, key: user}}
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom: {secretKeyRef: {name: minio-root, key: password}}
+            - name: MINIO_BROWSER
+              value: "off"
+          ports:
+            - {name: s3, containerPort: 9000}
+          readinessProbe:
+            httpGet: {path: /minio/health/ready, port: s3}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /minio/health/live, port: s3}
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {memory: 2Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: minio-data}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio
+  namespace: hive-gocache
+spec:
+  selector:
+    app.kubernetes.io/name: minio
+  ports:
+    - {name: s3, port: 9000, targetPort: s3}
+---
+# Only the ARC runner namespace may reach the store.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: minio-from-runners
+  namespace: hive-gocache
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: minio
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: arc-hive
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: minio-init
+      ports:
+        - {protocol: TCP, port: 9000}
+---
+# One-shot bucket + least-privilege users + expiry. Re-runnable (idempotent).
+# Secrets it reads: minio-root, minio-ro, minio-rw (README step 2).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: minio-init
+  namespace: hive-gocache
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: minio-init
+    spec:
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mc
+          image: cgr.dev/chainguard/minio-client@sha256:7d0068d26ca0ecfe404614b8bdc898cf0e66a936e72019e4353ccce290a3210f
+          # The -dev image variant: the default one is distroless and has no shell.
+          command: ["/usr/bin/sh", "-ec"]
+          args:
+            - |
+              export MC_CONFIG_DIR=/tmp/mc
+              until mc alias set local http://minio:9000 "$ROOT_USER" "$ROOT_PASSWORD" >/dev/null 2>&1; do sleep 2; done
+              mc mb --ignore-existing local/hive-gocache >/dev/null
+              # Cache objects are disposable: expire after 14 days.
+              mc ilm rule add --expire-days 14 local/hive-gocache >/dev/null 2>&1 || true
+              cat >/tmp/ro.json <<'EOF'
+              {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject","s3:ListBucket","s3:GetBucketLocation"],"Resource":["arn:aws:s3:::hive-gocache","arn:aws:s3:::hive-gocache/*"]}]}
+              EOF
+              cat >/tmp/rw.json <<'EOF'
+              {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject","s3:PutObject","s3:ListBucket","s3:GetBucketLocation"],"Resource":["arn:aws:s3:::hive-gocache","arn:aws:s3:::hive-gocache/*"]}]}
+              EOF
+              mc admin policy create local gocache-ro /tmp/ro.json >/dev/null
+              mc admin policy create local gocache-rw /tmp/rw.json >/dev/null
+              mc admin user add local "$RO_KEY" "$RO_SECRET" >/dev/null
+              mc admin user add local "$RW_KEY" "$RW_SECRET" >/dev/null
+              mc admin policy attach local gocache-ro --user "$RO_KEY" >/dev/null
+              mc admin policy attach local gocache-rw --user "$RW_KEY" >/dev/null
+              echo "minio-init done"
+          env:
+            - {name: ROOT_USER, valueFrom: {secretKeyRef: {name: minio-root, key: user}}}
+            - {name: ROOT_PASSWORD, valueFrom: {secretKeyRef: {name: minio-root, key: password}}}
+            - {name: RO_KEY, valueFrom: {secretKeyRef: {name: minio-ro, key: key}}}
+            - {name: RO_SECRET, valueFrom: {secretKeyRef: {name: minio-ro, key: secret}}}
+            - {name: RW_KEY, valueFrom: {secretKeyRef: {name: minio-rw, key: key}}}
+            - {name: RW_SECRET, valueFrom: {secretKeyRef: {name: minio-rw, key: secret}}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}

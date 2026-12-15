@@ -68,7 +68,9 @@ func TestCompileLayoutBase(t *testing.T) {
 	if !snap.Collapsed["faq-section"] || len(snap.Collapsed) != 1 {
 		t.Fatalf("collapsed = %v", snap.Collapsed)
 	}
-	if snap.Spans["pr-throughput-section"] != "half" || snap.Spans["activity-monitor-section"] != "full" {
+	// A lone half has no sibling to fill its row and is promoted to full; a
+	// full stays full. (Row fill: see TestLoneHalfIsPromoted.)
+	if snap.Spans["pr-throughput-section"] != "full" || snap.Spans["activity-monitor-section"] != "full" {
 		t.Fatalf("spans = %v", snap.Spans)
 	}
 	if !reflect.DeepEqual(snap.Regions["aside"], []string{"token-panel"}) {
@@ -186,7 +188,9 @@ func TestCompileLayoutAliasesInRegionsAndSpans(t *testing.T) {
 	if !reflect.DeepEqual(snap.Regions["aside"], []string{"review-queue-section"}) {
 		t.Fatalf("regions = %v", snap.Regions)
 	}
-	if snap.Spans["sessions-section"] != "half" || snap.Spans["bogus-section"] != "" {
+	// The alias normalizes inception-section to sessions-section; with no
+	// sibling half it is then promoted to full by the row-fill rule.
+	if snap.Spans["sessions-section"] != "full" || snap.Spans["bogus-section"] != "" {
 		t.Fatalf("spans = %v", snap.Spans)
 	}
 }
