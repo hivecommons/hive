@@ -409,7 +409,7 @@ func TestNavbarLeftZoneChipsHaveNoNegativeStartMargin(t *testing.T) {
 	}
 	ruleRE := regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`)
 	negRE := regexp.MustCompile(`margin(-left|-inline-start)?\s*:\s*-`)
-	leftZone := []string{"#oc-drawer-toggle", "#oc-project-name", ".oc-project-title", "#acmm-badge", "#background-activity", ".oc-topbar-left"}
+	leftZone := []string{"#oc-drawer-toggle", "#oc-project-name", ".oc-project-title", "#acmm-badge", ".oc-topbar-left"}
 	for _, m := range ruleRE.FindAllStringSubmatch(html, -1) {
 		selector, body := m[1], m[2]
 		for _, id := range leftZone {

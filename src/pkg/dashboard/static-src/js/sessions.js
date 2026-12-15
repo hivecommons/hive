@@ -23,6 +23,9 @@
     const SESSIONS_TMUX_PREFIX = 'hive-sess-';
     const SESSIONS_UNGROUPED = '';
     const SESSIONS_UNGROUPED_LABEL = 'Ungrouped';
+    // A jam session is the meeting persona's shared design session; the server
+    // files it under this group (jamSessionGroup in api_sessions_jam.go).
+    const SESSIONS_JAM_GROUP = 'meetings';
     const SESSIONS_SELECTED_KEY = 'hive.sessions.selected';
     const SESSIONS_COLLAPSED_KEY = 'hive.sessions.collapsedGroups';
     // The CLI vendor of the last session this browser started; the Inbox's
@@ -289,6 +292,35 @@
     // Running and preparing sessions both hold (or are about to hold) a slot.
     function sessionsIsLive(s) {
       return !!s && (s.status === SESSIONS_STATUS_RUNNING || s.status === SESSIONS_STATUS_PREPARING);
+    }
+    // sessionsNavLiveState reports whether a jam session is active: a shared
+    // meeting design session that is running or still preparing.
+    function sessionsNavLiveState(sessions) {
+      let count = 0;
+      (sessions || []).forEach(function(s) {
+        if (s && s.group === SESSIONS_JAM_GROUP && sessionsIsLive(s)) count++;
+      });
+      return { live: count > 0, count: count };
+    }
+    // sessionsApplyNavLive paints the Inception nav entry's "live" badge from
+    // the sessions the shared poll already loaded, so the sidebar and the
+    // section never disagree and there is no second poll. nav is a test seam:
+    // the real call resolves the sidebar item from the document.
+    function sessionsApplyNavLive(sessions, nav) {
+      nav = nav || (typeof document !== 'undefined' ? document.querySelector('.oc-nav-item[data-section="sessions-section"]') : null);
+      if (!nav) return false;
+      const live = sessionsNavLiveState(sessions).live;
+      const badge = typeof nav.querySelector === 'function' ? nav.querySelector('.oc-nav-live') : null;
+      if (badge) badge.hidden = !live;
+      if (nav.classList && typeof nav.classList.toggle === 'function') nav.classList.toggle('oc-nav-item--live', live);
+      // Only touch the attribute when it changes: nav-groups.js watches
+      // .oc-nav-item attributes and a per-poll rewrite would re-run its order
+      // refresh for nothing.
+      const label = 'Inception (spek), a jam session is running';
+      const current = typeof nav.getAttribute === 'function' ? nav.getAttribute('aria-label') : null;
+      if (live && current !== label) nav.setAttribute('aria-label', label);
+      else if (!live && current === label) nav.removeAttribute('aria-label');
+      return live;
     }
     function sessionsHasPreparing(sessions) {
       return (sessions || []).some(function(s) { return s && s.status === SESSIONS_STATUS_PREPARING; });
@@ -649,6 +681,9 @@
       const wasEnabled = sessionsIsEnabled();
       window._sessionsEnabled = _sessionsData.enabled;
       _sessionsLoaded = true;
+      // The Inception nav entry shows "live" while a jam session runs; it is
+      // painted from this same list so there is no second poll.
+      sessionsApplyNavLive(_sessionsData.sessions);
       if (wasEnabled !== _sessionsData.enabled) sessionsApplyVisibility();
       if (!_sessionsData.enabled) { dashboardClearInterval('sessions-poll'); return; }
       if (!_sessionsRole) {
