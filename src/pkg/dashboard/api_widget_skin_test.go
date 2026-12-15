@@ -368,6 +368,35 @@ func TestWidgetSkinFollowsTheQuickPickerSelection(t *testing.T) {
 	}
 }
 
+// TestWidgetSkinFollowsASavedDocumentPick: the look a person makes in Skin
+// Studio is a saved document under dashboard.skins.documents, not a built-in,
+// and the widget must serve it too. Before the resolution fix the palette
+// endpoint could not reach a saved document at all.
+func TestWidgetSkinFollowsASavedDocumentPick(t *testing.T) {
+	s := widgetSkinTokenServer(t)
+	token := mintWidgetTokenFor(t, s, "owner")
+	rec := skinRequest(s, http.MethodPost, "/api/skins", "owner", map[string]any{
+		"document": apiSkinDocument("owner/calm-hive"),
+		"select":   true,
+		"scope":    "person",
+		"device":   "desktop",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save-and-select saved document = %d: %s", rec.Code, rec.Body.String())
+	}
+	dash := decodeSkinsResponse(t, skinRequest(s, http.MethodGet, "/api/skins?device=desktop", "owner", nil))
+	if dash.Effective.ID != "owner/calm-hive" {
+		t.Fatalf("dashboard effective = %+v, want the saved document", dash.Effective)
+	}
+	_, body := widgetSkinViaToken(t, s, token, "")
+	if body["skin"] != "owner/calm-hive@1.0.0" {
+		t.Fatalf("widget skin = %v, want the saved document the owner picked", body["skin"])
+	}
+	if body["digest"] != dash.Effective.Digest {
+		t.Fatalf("widget digest = %v, dashboard digest = %v", body["digest"], dash.Effective.Digest)
+	}
+}
+
 // TestWidgetSkinResolutionOrder pins person > device > hive > default.
 func TestWidgetSkinResolutionOrder(t *testing.T) {
 	s := widgetSkinTokenServer(t)

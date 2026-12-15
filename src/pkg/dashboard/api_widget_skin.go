@@ -261,10 +261,35 @@ func (s *Server) resolveWidgetSkin(ref string) (skin.Skin, string, error) {
 	if sk, ok := skin.Builtin(ref); ok {
 		return sk, sk.Metadata.ID + "@" + sk.Metadata.Version, nil
 	}
+	// A saved document (Skin Studio, dashboard.skins.documents) is what a
+	// person's own pick usually names, so it resolves before the shared
+	// library store. A saved document that no longer validates falls through
+	// to the default, the same fallback GET /api/skins reports.
+	if doc, ok := s.savedSkinDoc(ref); ok && skin.Validate(&doc) == nil {
+		if doc.Digest == "" {
+			if digest, err := skin.Digest(&doc); err == nil {
+				doc.Digest = digest
+			}
+		}
+		return doc, doc.Metadata.ID + "@" + doc.Metadata.Version, nil
+	}
 	if sk, ok, err := s.skins().Get(ref); err == nil && ok {
 		return sk, sk.Metadata.ID + "@" + sk.Metadata.Version, nil
 	}
 	return skin.Skin{}, "", errUnknownSkin{ref: ref}
+}
+
+// savedSkinDoc returns the saved skin document with id ref, if any.
+func (s *Server) savedSkinDoc(ref string) (skin.Skin, bool) {
+	cfg, ok := s.skinsConfig()
+	if !ok {
+		return skin.Skin{}, false
+	}
+	doc, found := cfg.Document(ref)
+	if !found || doc == nil {
+		return skin.Skin{}, false
+	}
+	return *doc, true
 }
 
 // widgetPaletteKeys maps the widget's palette slots onto the ADR-0018 tokens
