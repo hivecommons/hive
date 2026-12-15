@@ -347,6 +347,9 @@ type ContributorProfile struct {
 	// no owner override (the relay's optional HIVE_AGENT_ROLE claim may apply);
 	// "none" is an explicit owner override to general contribute work.
 	AssignedAgentRole string `json:"assigned_agent_role,omitempty"`
+	// ModelException is an owner-granted, time-limited exception to the hive's
+	// Model Filter and effort floor for this one contributor (#24114).
+	ModelException *ContributorModelException `json:"model_exception,omitempty"`
 	// ── Contributor dossier (self-service, ALL optional — see dossier.go) ──
 	// Free-choice identity fields the contributor sets themselves via
 	// POST /api/contribute/dossier. They gate nothing, decay never, and are
@@ -486,7 +489,37 @@ func saveContributorProfileTokenCAS(p *ContributorProfile, adminOverride, tokenU
 	}
 	contributorSaveMu.Lock()
 	defer contributorSaveMu.Unlock()
+	return saveContributorProfileLocked(p, adminOverride, tokenUpdate)
+}
 
+// updateContributorProfile applies mutate to the current on-disk profile and
+// writes it, all under contributorSaveMu, so the read-modify-write cannot lose
+// a race to another writer (hivecommons/hive#24150). It suits updates that
+// overwrite fields from fresh input and so have no stale base to protect.
+// mutate returns false to skip the write; the loaded profile is then returned
+// unchanged. A missing profile yields (nil, nil).
+func updateContributorProfile(username string, mutate func(*ContributorProfile) bool) (*ContributorProfile, error) {
+	if strings.Contains(username, "..") || strings.Contains(username, "/") || strings.Contains(username, "\\") {
+		return nil, fmt.Errorf("invalid username for save")
+	}
+	contributorSaveMu.Lock()
+	defer contributorSaveMu.Unlock()
+	p, err := loadContributorProfile(username)
+	if err != nil || p == nil {
+		return p, err
+	}
+	if !mutate(p) {
+		return p, nil
+	}
+	if err := saveContributorProfileLocked(p, false, false); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// saveContributorProfileLocked is the body of saveContributorProfileTokenCAS;
+// the caller holds contributorSaveMu.
+func saveContributorProfileLocked(p *ContributorProfile, adminOverride, tokenUpdate bool) error {
 	// Reload the authoritative on-disk copy (bypasses any in-memory staleness).
 	if cur, err := loadContributorProfile(p.GitHubUsername); err == nil && cur != nil {
 		// Revocation is server-authoritative and terminal for non-admin writers:

@@ -79,7 +79,7 @@ spec:
         order: [overview-section, runs-section, pr-throughput-section, agents-section, review-queue-section, repos-section, inbox-section, advisory-section, fleet-report-section, activity-monitor-section]
         spans:
           overview-section: full
-          agents-section: third
+          agents-section: full
           runs-section: third
           pr-throughput-section: third
           review-queue-section: third
@@ -92,7 +92,7 @@ spec:
           aside: [repos-section, review-queue-section]
         spans:
           overview-section: full
-          agents-section: third
+          agents-section: full
           runs-section: third
           pr-throughput-section: third
       tv:
@@ -100,7 +100,7 @@ spec:
         spans:
           overview-section: full
           runs-section: half
-          agents-section: half
+          agents-section: full
   charts:
     defaults:
       series: line

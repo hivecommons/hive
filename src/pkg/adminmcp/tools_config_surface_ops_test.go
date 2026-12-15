@@ -15,6 +15,11 @@ import (
 type surfaceProvider struct {
 	governor map[string]any
 	requests []WriteRequest
+	// accounts answers the clanker account lookup (login → account ID); a
+	// login it lacks is a 404, as from the hive. Lookups are not writes and
+	// are counted in lookups, not requests.
+	accounts map[string]int64
+	lookups  []string
 }
 
 func (p *surfaceProvider) Read(_ context.Context, tool string, args map[string]any) (any, error) {
@@ -31,6 +36,16 @@ func (p *surfaceProvider) Read(_ context.Context, tool string, args map[string]a
 }
 
 func (p *surfaceProvider) ExecuteWrite(_ context.Context, req WriteRequest) (any, error) {
+	if req.Method == http.MethodPost && req.Path == clankerAccountResolvePath {
+		login, _ := req.Body.(map[string]any)["login"].(string)
+		p.lookups = append(p.lookups, login)
+		for l, id := range p.accounts {
+			if strings.EqualFold(l, login) {
+				return map[string]any{"id": float64(id), "login": l}, nil
+			}
+		}
+		return nil, &HiveRefusalError{StatusCode: http.StatusNotFound, Message: "unknown GitHub login: " + login}
+	}
 	p.requests = append(p.requests, req)
 	return map[string]any{"status": "updated"}, nil
 }
@@ -43,10 +58,18 @@ func surfaceGovernor() map[string]any {
 			"needsDecision": []string{"stage/045-needs-decision"}, "needsSpec": []string{"needs-spec"},
 		},
 		"reporterTrust": map[string]any{
-			"enabled":                false,
-			"trustedAssociations":    []string{"OWNER", "MEMBER", "COLLABORATOR"},
-			"trustedLogins":          []string{"ext-maint", "other-maint"},
-			"untrustedRequireLabels": []string{"triage/accepted"},
+			"enabled":                       false,
+			"trustedAssociations":           []string{"OWNER", "MEMBER", "COLLABORATOR"},
+			"trustedLogins":                 []string{"ext-maint", "other-maint"},
+			"untrustedRequireLabels":        []string{"triage/accepted"},
+			"clankerRequested":              true,
+			"clankerRequestedLabel":         "clanker-requested",
+			"clankerRequestedAddendum":      "",
+			"clankerRequestedAction":        "park",
+			"clankerRequestedApprovedTiers": []string{"trusted", "merger", "advisor"},
+			"clankerRequestedApprovedUsers": []any{map[string]any{"id": 101, "login": "known-helper"}},
+			"clankerRequestedCloseMessage":  "",
+			"clankerRequestedParkMessage":   "",
 		},
 		"hub": map[string]any{"settings": map[string]any{"hub_managed": false}},
 		"security": map[string]any{"sentinel": map[string]any{
@@ -107,17 +130,25 @@ func mustOp(t *testing.T, name string) WriteOp {
 func TestIssueFilterOpRejectsUnknownFields(t *testing.T) {
 	h := surfaceHandler(&surfaceProvider{governor: surfaceGovernor()})
 	for name, args := range map[string]map[string]any{
-		"top-level typo":    {"require_label": map[string]any{"add": []any{"x"}}},
-		"writing guide":     {"writing_guide": "anything"},
-		"nested typo":       {"reporter_trust": map[string]any{"trusted_login": map[string]any{"add": []any{"x"}}}},
-		"clanker field":     {"reporter_trust": map[string]any{"clanker_requested": true}},
-		"bucket typo":       {"hard_suppress_labels": map[string]any{"needs_humans": map[string]any{"add": []any{"x"}}}},
-		"list change verb":  {"require_labels": map[string]any{"set": []any{"x"}}},
-		"list not object":   {"require_labels": []any{"x"}},
-		"empty change":      {"require_labels": map[string]any{}},
-		"clear and remove":  {"require_labels": map[string]any{"clear": true, "remove": []any{"hive/approved"}}},
-		"no change at all":  {},
-		"bogus association": {"reporter_trust": map[string]any{"trusted_associations": map[string]any{"add": []any{"MAINTAINER"}}}},
+		"top-level typo":        {"require_label": map[string]any{"add": []any{"x"}}},
+		"writing guide":         {"writing_guide": "anything"},
+		"nested typo":           {"reporter_trust": map[string]any{"trusted_login": map[string]any{"add": []any{"x"}}}},
+		"clanker typo":          {"reporter_trust": map[string]any{"clanker_request": true}},
+		"clanker not bool":      {"reporter_trust": map[string]any{"clanker_requested": "off"}},
+		"clanker off action":    {"reporter_trust": map[string]any{"clanker_requested_action": "off"}},
+		"clanker bad action":    {"reporter_trust": map[string]any{"clanker_requested_action": "delete"}},
+		"clanker bad tier":      {"reporter_trust": map[string]any{"clanker_requested_approved_tiers": map[string]any{"add": []any{"revoked"}}}},
+		"clanker empty label":   {"reporter_trust": map[string]any{"clanker_requested_label": " "}},
+		"clanker long notice":   {"reporter_trust": map[string]any{"clanker_requested_close_message": strings.Repeat("x", 4001)}},
+		"clanker long addendum": {"reporter_trust": map[string]any{"clanker_requested_addendum": strings.Repeat("x", 1001)}},
+		"clanker same switch":   {"reporter_trust": map[string]any{"clanker_requested": true}},
+		"bucket typo":           {"hard_suppress_labels": map[string]any{"needs_humans": map[string]any{"add": []any{"x"}}}},
+		"list change verb":      {"require_labels": map[string]any{"set": []any{"x"}}},
+		"list not object":       {"require_labels": []any{"x"}},
+		"empty change":          {"require_labels": map[string]any{}},
+		"clear and remove":      {"require_labels": map[string]any{"clear": true, "remove": []any{"hive/approved"}}},
+		"no change at all":      {},
+		"bogus association":     {"reporter_trust": map[string]any{"trusted_associations": map[string]any{"add": []any{"MAINTAINER"}}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := h.PreviewWrite(context.Background(), map[string]any{"operation": WriteOpProjectIssueFilter, "args": args}); err == nil {

@@ -1229,11 +1229,34 @@ jobs:
             # silently fell back to being named by its path, its `on:` block
             # was never read, and the workflow_run trigger stopped firing for
             # four days while every run looked merely "failed".
+            # merge_method=merge without commit_message makes GitHub synthesize
+            # a merge commit with no body/trailer, which fails the DCO check on
+            # the v6->v7 forward-merge (#24045). Pass a commit_message with a
+            # Signed-off-by trailer so the merge commit is properly signed.
+            #
+            # The message is assembled in two parts on purpose: an ANSI-C quoted
+            # string ($'...') does NOT expand ${VERSION}, so writing the version
+            # inside it would land the literal text "v${VERSION}" in the release
+            # commit. Double-quoted prefix expands, the $'...' part only supplies
+            # the newlines and trailer.
+            RELEASE_SIGNOFF="${RELEASE_SIGNOFF:-Andy Anderson <andy@clubanderson.com>}"
+            merge_message="release: v${VERSION}"$'\n\n'"Signed-off-by: ${RELEASE_SIGNOFF}"
             if out="$(gh api -X PUT "repos/${GITHUB_REPOSITORY}/pulls/${pr_number}/merge" \
-                        -f merge_method=merge -f sha="${commit_sha}" 2>&1)"; then
+                        -f merge_method=merge -f sha="${commit_sha}" \
+                        -f commit_message="${merge_message}" 2>&1)"; then
               echo "$out"
               if ! release_sha="$(jq -er '.sha | select(type == "string" and test("^[0-9a-f]{40}$"))' <<<"$out")"; then
                 echo "::error::merge succeeded but its API response did not contain the exact 40-character release SHA; refusing to tag or dispatch an ambiguous commit." >&2
+                exit 1
+              fi
+              # Read the merge commit back and prove it carries a sign-off. The
+              # commit that lands here is the one every later forward-merge
+              # syncs, and an unsigned one blocks DCO there with no way to fix
+              # it on protected history (#24045). Failing the release now is the
+              # only moment this can be caught cheaply.
+              merge_body="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${release_sha}" --jq '.commit.message' 2>/dev/null || true)"
+              if ! grep -qE '^Signed-off-by: .+ <[^>]+@[^>]+>$' <<<"${merge_body}"; then
+                echo "::error::release merge commit ${release_sha} has no Signed-off-by trailer; it would block the next v6->v7 forward-merge on DCO. Refusing to tag." >&2
                 exit 1
               fi
               merged=true
