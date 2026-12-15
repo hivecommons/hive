@@ -1,0 +1,1 @@
+- Inception (spek) and other user sessions on GitHub Copilot CLI no longer try to self-update and print a misleading `EACCES` error: the session environment now sets `COPILOT_AUTO_UPDATE=false` beside `DISABLE_AUTOUPDATER=1`, so new and resumed sessions run the version the image pins (#24218).
