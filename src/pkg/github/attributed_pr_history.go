@@ -915,10 +915,10 @@ func (c *Client) recordAttributedPRHistory(repo string, prs []PullRequest, rewor
 	h.upsert(prs, reworkCache, time.Now())
 }
 
-// syncAttributedPRHistory runs the enumeration pass's backfill step and
+// syncAttributedPRHistory advances the enumeration pass's backfills and
 // writes the store. Errors are logged, never returned: the history is a
-// dashboard aid and must not fail enumeration. Only one backfill step runs at
-// a time; a pass that finds another step running skips its own.
+// dashboard aid and must not fail enumeration. Only one pass advances the
+// backfills at a time.
 func (c *Client) syncAttributedPRHistory(ctx context.Context, repos []string) {
 	h := c.attributedPRHistory()
 	if h == nil {
@@ -927,6 +927,7 @@ func (c *Client) syncAttributedPRHistory(ctx context.Context, repos []string) {
 	now := time.Now()
 	if h.stepMu.TryLock() {
 		c.backfillAttributedPRHistory(ctx, h, repos, now)
+		c.backfillAttributedPRDifficulty(ctx, h, repos)
 		h.stepMu.Unlock()
 	}
 	if err := h.flush(now, c.getRepos()); err != nil {

@@ -25,15 +25,18 @@ func attributedPRLabels(labels []*gh.Label) []string {
 }
 
 func (r *attributedPRRecord) difficultyPending() bool {
-	return !r.MergedAt.IsZero() && (!r.SizeKnown || r.Labels == nil) && r.DifficultyTries < attributedPRDifficultyMaxTries
+	// Outside-queue PRs do not contribute to model difficulty scores.
+	return !r.OutsideQueue && !r.MergedAt.IsZero() && (!r.SizeKnown || r.Labels == nil) && r.DifficultyTries < attributedPRDifficultyMaxTries
 }
 
+// backfillAttributedPRDifficulty fetches at most attributedPRDifficultyPerPass
+// PRs per enumeration pass, at low pacing and only with a normal API budget.
 func (c *Client) backfillAttributedPRDifficulty(ctx context.Context, h *attributedPRHistory, repos []string) {
 	if len(repos) == 0 || !c.attributedPRBackfillAllowed(ctx) {
 		return
 	}
 	ctx = WithPacingClass(ctx, PacingLow)
-	for i, pr := range h.difficultyPending(repos) {
+	for i, pr := range h.difficultyCandidates(repos) {
 		if i == attributedPRDifficultyPerPass || !c.attributedPRBackfillAllowed(ctx) {
 			return
 		}
@@ -52,9 +55,9 @@ type attributedPRDifficultyCandidate struct {
 	mergedAt      time.Time
 }
 
-// Difficulty catch-up is independent of the original history/rework cursor:
-// older stores can already have completed that walk without ever seeing sizes.
-func (h *attributedPRHistory) difficultyPending(repos []string) []attributedPRDifficultyCandidate {
+// difficultyCandidates is independent of the history/rework cursor: older
+// stores can already have completed that walk without ever seeing sizes.
+func (h *attributedPRHistory) difficultyCandidates(repos []string) []attributedPRDifficultyCandidate {
 	h.mu.Lock()
 	var pending []attributedPRDifficultyCandidate
 	for key, rec := range h.file.Records {
@@ -77,6 +80,8 @@ func (h *attributedPRHistory) difficultyPending(repos []string) []attributedPRDi
 	return pending
 }
 
+// recordDifficulty fills only missing data and counts incomplete reads
+// toward attributedPRDifficultyMaxTries.
 func (h *attributedPRHistory) recordDifficulty(key string, full *gh.PullRequest) {
 	var size PullRequest
 	stampPRDiffSize(&size, full)
