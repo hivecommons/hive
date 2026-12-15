@@ -1,0 +1,1 @@
+- A review verdict is no longer refused (and its review discarded) because a `beads_filed` or `prs_opened` title copied from a bead or PR exceeds 200 characters: the relay shortens those bookkeeping titles to 200 characters with a trailing `…` instead; finding titles stay strictly bounded ([#23988](https://github.com/hivecommons/hive/issues/23988)).

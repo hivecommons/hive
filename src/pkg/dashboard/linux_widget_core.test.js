@@ -414,3 +414,38 @@ test('every built-in skin and every recorded panel response (Go-driven)', (t) =>
     }
   }
 });
+
+// Card opacity (#23879; the GNOME widgets share these steps, #23885).
+test('opacity steps and floor are shared constants', () => {
+  assert.deepEqual(Core.OPACITY_STEPS, [100, 90, 80, 70, 60, 50, 40]);
+  assert.equal(Core.OPACITY_MIN, 40);
+  assert.equal(Core.normalizeOpacity(undefined), 100);
+  assert.equal(Core.normalizeOpacity('junk'), 100);
+  assert.equal(Core.normalizeOpacity(0), 40);
+  assert.equal(Core.normalizeOpacity(73), 70);
+  assert.equal(Core.normalizeOpacity(250), 100);
+});
+
+test('opacity scales the background alpha in both dialects', () => {
+  const spec = { skin: 's', dark: { background: '#0f0f19' }, light: {} };
+  assert.equal(Core.palette(spec, true, 'qml', 50).background, '#80' + '0f0f19');
+  assert.equal(Core.palette(spec, true, 'css', 50).background, 'rgba(15, 15, 25, 0.5)');
+  // 100 (or unset) leaves the skin colour untouched.
+  assert.equal(Core.palette(spec, true, 'css').background, '#0f0f19');
+  assert.equal(Core.palette(spec, true, 'css', 100).background, '#0f0f19');
+  // the plain background already carries 0.88 alpha; opacity multiplies it.
+  assert.equal(Core.palette(null, true, 'css', 50).background, 'rgba(15, 15, 25, 0.44)');
+  assert.match(Core.palette(null, true, 'qml', 50).background, QML_COLOR);
+  // text colours are never touched
+  assert.equal(Core.palette(spec, true, 'css', 50).text, Core.palette(spec, true, 'css').text);
+});
+
+test('opacity below 80 asks for a text shadow and never drops under the floor', () => {
+  assert.equal(Core.palette(null, true, 'qml', 100).textShadow, false);
+  assert.equal(Core.palette(null, true, 'qml', 80).textShadow, false);
+  assert.equal(Core.palette(null, true, 'qml', 70).textShadow, true);
+  assert.equal(Core.palette(null, true, 'qml', 5).opacity, 40);
+  const card = Core.card('cost', {}, null, true, 'qml', '', 60);
+  assert.equal(card.palette.opacity, 60);
+  assert.equal(card.palette.textShadow, true);
+});

@@ -60,6 +60,17 @@ type fakePublishGH struct {
 	// creates, blocked-by link attempts and label removals in order.
 	removed [][2]string
 	calls   []string
+	// files are the repository paths PathExistsAtRef finds at any ref;
+	// pathChecks records each check as owner/name@ref:path.
+	files      map[string]bool
+	pathChecks []string
+}
+
+func (f *fakePublishGH) PathExistsAtRef(_ context.Context, owner, repo, path, ref string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pathChecks = append(f.pathChecks, owner+"/"+repo+"@"+ref+":"+path)
+	return f.files[path], nil
 }
 
 func (f *fakePublishGH) RepoLabelNames(_ context.Context, repo string) ([]string, error) {

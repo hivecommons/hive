@@ -20,7 +20,7 @@ permissions:
 jobs:
   mutation:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     continue-on-error: true
     permissions:
       contents: read
@@ -70,9 +70,11 @@ jobs:
         if: steps.refresh.outputs.refresh_only != 'true'
         env:
           BASE_REF: ${{ github.base_ref }}
-          # Must stay under timeout-minutes (20m = 1200s): a job killed by that
-          # timeout is `cancelled` and loses the report; the script stops itself first.
-          MUTATION_BUDGET_SECONDS: '900'
+          # Must stay under timeout-minutes (40m = 2400s): a job killed by that
+          # timeout is `cancelled` and loses the report; the script stops itself
+          # first. pkg/dashboard's coverage gathering alone takes about 9m, so a
+          # 20m cap killed the run before any mutant verdict was written.
+          MUTATION_BUDGET_SECONDS: '2100'
         run: |
           export PATH="$(go env GOPATH)/bin:$PATH"
           bash src/scripts/mutation-report.sh run
