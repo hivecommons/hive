@@ -15,6 +15,7 @@
     },
     "CheckoutsDir": "",
     "AgentsMdMaxBytes": 0,
+    "AgentsMdPin": "",
     "Style": "",
     "StyleFile": "",
     "StyleMaxBytes": 0,

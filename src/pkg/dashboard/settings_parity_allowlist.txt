@@ -613,6 +613,7 @@ planning.design_labels[] # TODO #11854
 planning.plan_labels[] # TODO #11854
 project.agent_issue_decision_policy # TODO #12851
 project.agents_md_max_bytes # TODO #11854
+project.agents_md_pin # TODO #24005 (remote AGENTS.md pin; edited in hive.yaml, Settings control pending)
 project.checkouts_dir # TODO #11854
 project.style_max_bytes # TODO #14575
 project.issue_filter.agent_proposal.labels[] # agent proposal gate; yaml-only (#15329)
@@ -678,6 +679,7 @@ repeat_failure.exclude[] # yaml-only until the check reaches the dashboard (#145
 repeat_failure.threshold # yaml-only until the check reaches the dashboard (#14550)
 repeat_failure.window_s # yaml-only until the check reaches the dashboard (#14550)
 repos.<key>.agents_md_max_bytes # TODO #18495 (per-repo AGENTS.md cap; Settings control pending)
+repos.<key>.agents_md_pin # TODO #24005 (per-repo remote AGENTS.md pin; Settings control pending)
 retro.lesson_confidence_cap # TODO #11854
 retro.lesson_confidence_step # TODO #11854
 repos.<key>.review_preflight.block_severity # TODO #19069 (review preflight; Settings control pending)
