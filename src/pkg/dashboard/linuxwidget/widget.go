@@ -157,6 +157,36 @@ type Config struct {
 	HiveLabel string
 	// RefreshMs overrides the widget's default refresh; 0 keeps the default.
 	RefreshMs int
+	// Opacity is the KDE card's default opacity in percent (#23879); 0 keeps
+	// it fully opaque. The core snaps it to a step and applies the floor.
+	Opacity int
+}
+
+// Card opacity rules (#23879). The widget core (hive-widget-core.js) owns the
+// steps a settings page offers; these mirror them for the export API, and
+// TestOpacityRulesMatchTheCoreAndDialog pins Go, the core and the export
+// dialog together.
+const (
+	// OpacityMin is the readability floor, in percent.
+	OpacityMin = 40
+	// OpacityMax is fully opaque, the default.
+	OpacityMax = 100
+	// OpacityStep is the gap between offered steps.
+	OpacityStep = 10
+)
+
+// ValidOpacity reports whether pct is one of the offered steps.
+func ValidOpacity(pct int) bool {
+	return pct >= OpacityMin && pct <= OpacityMax && pct%OpacityStep == 0
+}
+
+// OpacityHint is the sentence the export API returns for a refused value.
+func OpacityHint() string {
+	var steps []string
+	for n := OpacityMin; n <= OpacityMax; n += OpacityStep {
+		steps = append(steps, fmt.Sprintf("%d", n))
+	}
+	return "opacity must be one of " + strings.Join(steps, ", ")
 }
 
 // File is one file of a package, path relative to the package root.
@@ -212,6 +242,11 @@ func Render(cfg Config) (Package, error) {
 	refresh := w.RefreshMs
 	if cfg.RefreshMs > 0 {
 		refresh = cfg.RefreshMs
+	}
+
+	opacity := cfg.Opacity
+	if !ValidOpacity(opacity) {
+		opacity = OpacityMax
 	}
 
 	files := map[string]string{}
@@ -271,7 +306,8 @@ func Render(cfg Config) (Package, error) {
 		pkg.ID = m.KPlugin.ID
 		pkg.Name = "hive-" + w.ID
 		files["contents/code/hive-widget-core.js"] = ".pragma library\n" + string(core)
-		files["contents/code/config.js"] = renderConfig(".pragma library\n", "var ", values)
+		kdeValues := append(append([]configValue{}, values...), configValue{"OPACITY", fmt.Sprintf("%d", opacity)})
+		files["contents/code/config.js"] = renderConfig(".pragma library\n", "var ", kdeValues)
 	case TargetGNOME:
 		var m struct {
 			UUID   string `json:"uuid"`
