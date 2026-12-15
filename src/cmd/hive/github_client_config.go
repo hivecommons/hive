@@ -288,6 +288,12 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// ledger is read per call because the client can be configured before
 	// it is built.
 	client.SetRelayContributor(b.relayContributor)
+	// The clanker-requested policy's per-repository close and report modes
+	// (#23935): policy resolution, approval sources, durable relay
+	// provenance, mode-entry state and the safety-limit seed. All of it is
+	// resolved per call, so a client configured before the dashboard server
+	// exists picks the state up once it does.
+	b.installClankerRequestedPolicy(client)
 	// Park-text provenance for the park re-check (#16697): the live claim
 	// above expires with the relay task lease, but the re-check reads park
 	// comments days later, so it keys on the durable registry-backed

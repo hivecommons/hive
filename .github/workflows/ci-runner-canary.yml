@@ -92,6 +92,10 @@ jobs:
         # same happens when bin/node exists but bin/npm/npx do not (a
         # half-written extraction, #10505), so every binary the jobs use is
         # checked. `[ -x ]` follows symlinks, so a dangling bin/npm is caught.
+        # Binary names come from each setup-* action's layout, not from the
+        # tool directory name: setup-python writes Python/<v>/x64/bin/python3
+        # (#24027). A tool with no entry here is reported and skipped, since a
+        # guessed name turns a healthy entry red and deletes its marker.
         run: |
           set -u
           bad=0
@@ -102,7 +106,11 @@ jobs:
             case "$tool" in
               node) bins="node npm npx" ;;
               go) bins="go gofmt" ;;
-              *) bins="$tool" ;;
+              Python) bins="python3 python" ;;
+              *)
+                echo "::notice::tool cache entry $dir: no binary list for '$tool'; integrity not checked"
+                continue
+                ;;
             esac
             for b in $bins; do
               if [ ! -x "$dir/bin/$b" ]; then

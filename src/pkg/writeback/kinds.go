@@ -68,6 +68,10 @@ const (
 	// KindSupersessionClose closes a superseded contributor PR after the
 	// grace period.
 	KindSupersessionClose Kind = "supersession_close"
+	// KindClankerRequestedClose closes a PR from an author the
+	// clanker-requested policy does not approve for that repository
+	// (hivecommons/hive#23935).
+	KindClankerRequestedClose Kind = "clanker_requested_close"
 	// KindDuplicateFixNotice is the `<!-- hive:duplicate-fix -->` comment on
 	// the later of two PRs fixing one issue, and the
 	// `<!-- hive:create-pr-duplicate-guard -->` note on an issue whose

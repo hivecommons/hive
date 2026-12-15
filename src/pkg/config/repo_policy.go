@@ -106,6 +106,25 @@ type RepoPolicy struct {
 	// (hivecommons/hive#22937). Nil inherits the hive-wide value. Read it
 	// through Config.RepoDraftFirst.
 	DraftFirst *bool `yaml:"draft_first,omitempty" json:"draft_first,omitempty"`
+	// ClankerRequestedAction overrides the clanker-requested policy's action
+	// for this repo (hivecommons/hive#23935): "off", "park", "close" or
+	// "report". Omitted inherits the hive-wide action while the hive-wide
+	// switch is on, so a single repository can opt in alone. Read it through
+	// Config.ClankerRequestedPolicyForRepo.
+	ClankerRequestedAction *string `yaml:"clanker_requested_action,omitempty" json:"clanker_requested_action,omitempty"`
+	// ClankerRequestedApprovedTiers replaces the hive-wide approved tier set
+	// for this repo. nil inherits; an explicitly empty set approves no tier
+	// here, which differs from inheriting.
+	ClankerRequestedApprovedTiers *[]string `yaml:"clanker_requested_approved_tiers,omitempty" json:"clanker_requested_approved_tiers,omitempty"`
+	// ClankerRequestedApprovedUsers adds GitHub accounts approved in this
+	// repo on top of the hive-wide list. Matched on ID; Login is display
+	// only.
+	ClankerRequestedApprovedUsers []ClankerApprovedUser `yaml:"clanker_requested_approved_users,omitempty" json:"clanker_requested_approved_users,omitempty"`
+	// ClankerRequestedCloseMessage overrides the close notice for this repo.
+	// nil inherits the hive-wide text (empty meaning the built-in wording).
+	ClankerRequestedCloseMessage *string `yaml:"clanker_requested_close_message,omitempty" json:"clanker_requested_close_message,omitempty"`
+	// ClankerRequestedParkMessage overrides the park notice the same way.
+	ClankerRequestedParkMessage *string `yaml:"clanker_requested_park_message,omitempty" json:"clanker_requested_park_message,omitempty"`
 }
 
 // Per-repo merge strategies (hivecommons/hive#10886). The strategy decides how
@@ -460,7 +479,7 @@ func (c *Config) SetSelfAuthorizationHoldForRepoAndSave(repo string, enabled *bo
 
 func repoPolicyHasNoOverrides(rp RepoPolicy) bool {
 	return rp.SelfAuthorizationHold == nil && rp.ReporterTrustHold == nil && rp.AutoMerge == nil && strings.TrimSpace(rp.OpenPRs) == "" && rp.ACMMLevel == nil && !rp.ACMMPinned && rp.ACMMLastAutomatic == nil && !rp.LabelDriven && !rp.ReleaseOnApprove && rp.ReleaseVersionSource == "" && rp.MergeStrategy == "" && rp.MergeFrontTimeout == "" && rp.RedMainThreshold == "" && rp.RedMainCancelledIsRed == nil && rp.RedMainSettledLookback == nil && rp.MaxOpenHeldPRs == nil && len(rp.LabelDrivenApprovalLabels) == 0 && len(rp.LabelDrivenSupersedeParkActors) == 0 && len(rp.CompanionRepos) == 0 && rp.SentinelSensitivePaths == nil && len(rp.IgnorePaths) == 0 && rp.SparseCheckoutIgnorePaths == nil && strings.TrimSpace(rp.WorkflowFenceScope) == "" &&
-		strings.TrimSpace(rp.Forge) == "" && strings.TrimSpace(rp.ForgeURL) == "" && strings.TrimSpace(rp.ReviewEvent) == "" && rp.DraftFirst == nil
+		strings.TrimSpace(rp.Forge) == "" && strings.TrimSpace(rp.ForgeURL) == "" && strings.TrimSpace(rp.ReviewEvent) == "" && rp.DraftFirst == nil && rp.ClankerRequestedAction == nil && rp.ClankerRequestedApprovedTiers == nil && len(rp.ClankerRequestedApprovedUsers) == 0 && rp.ClankerRequestedCloseMessage == nil && rp.ClankerRequestedParkMessage == nil
 }
 
 // ValidateRepoMergeStrategy accepts "" (unset, meaning direct), "direct" and

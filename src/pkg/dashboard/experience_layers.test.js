@@ -91,11 +91,15 @@ function harness() {
     },
     addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
     dispatchEvent() {},
-    getElementById(id) { return elements[id] || null; },
+    getElementById(id) {
+      return elements[id] || sections.find((el) => el.getAttribute('data-dashboard-section') === id) || null;
+    },
     querySelector(selector) {
       if (selector === '.oc-nav-item.active[data-section]') return navOverview;
       const section = selector.match(/^\[data-dashboard-section="(.+)"\]$/);
       if (section) return sections.find(el => el.getAttribute('data-dashboard-section') === section[1]) || null;
+      const navMatch = selector.match(/^\.oc-nav-item\[data-section="(.+)"\]$/);
+      if (navMatch) return navItems.find(el => el.getAttribute('data-section') === navMatch[1]) || null;
       if (selector[0] === '#') return elements[selector.slice(1)] || null;
       return null;
     },
@@ -489,4 +493,31 @@ test('onboarding gate passes step.agent to welcomeShowAgentCard and welcomeShowA
   welcomeCtx.window._lastStatus.agents[1].model = 'claude-sonnet-4-6';
   welcomeCtx.welcomeShowAgentCard();
   assert.deepEqual(selected, ['architect', 'architect', 'guide']);
+});
+
+// Regression: a visible sidebar entry whose section the layer hides must open
+// on click (and stay open for the session), instead of scrolling to a
+// display:none card. The reveal is session-only; a reload returns to the
+// tier's intended default.
+test('an explicit click reveals a section the layer hides, for the session', () => {
+  const h = harness();
+  h.ctx.hiveSetExperienceMatrix(matrixFixture());
+  // L1 beginner hides repos-section; apply the layer to the fake DOM.
+  h.ctx.hiveApplyExperienceLayer({ hiveId: 'h1', acmmLevel: 1 });
+  const repos = h.sections.find((s) => s.getAttribute('data-dashboard-section') === 'repos-section');
+  assert.equal(repos.classList.contains('xp-section-hidden'), true);
+  const navRepos = h.navItems.find((n) => n.getAttribute('data-section') === 'repos-section');
+  assert.equal(navRepos.classList.contains('xp-nav-hidden'), true);
+
+  assert.equal(h.ctx.hiveExperienceSectionHidden('repos-section'), true);
+  assert.equal(h.ctx.hiveExperienceRevealSection('repos-section'), true);
+  assert.equal(repos.classList.contains('xp-section-hidden'), false);
+  assert.equal(navRepos.classList.contains('xp-nav-hidden'), false);
+
+  // Re-applying the same layer must not re-hide what the viewer opened.
+  h.ctx.hiveApplyExperienceLayer({ hiveId: 'h1', acmmLevel: 1 });
+  assert.equal(repos.classList.contains('xp-section-hidden'), false);
+
+  // A section the layer already shows is a no-op.
+  assert.equal(h.ctx.hiveExperienceRevealSection('overview-section'), false);
 });

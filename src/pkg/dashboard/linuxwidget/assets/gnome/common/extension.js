@@ -226,6 +226,10 @@ export default class HiveWidgetExtension extends Extension {
         this._results = {};
         this._skinSpec = null;
         this._skinFetchedAt = 0;
+        // The digest the last data response reported (X-Hive-Skin-Digest):
+        // a change means the owner picked another skin, so the palette is
+        // re-read on this poll instead of after the TTL.
+        this._liveSkinDigest = '';
         this._session = new Soup.Session({timeout: 20});
         this._interface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
         this._schemeId = this._interface.connect('changed::color-scheme', () => this._render());
@@ -308,6 +312,9 @@ export default class HiveWidgetExtension extends Extension {
             } catch (e) {
                 body = null;
             }
+            const digest = msg.response_headers.get_one('x-hive-skin-digest');
+            if (digest)
+                this._liveSkinDigest = digest;
             done(code, body);
         });
     }
@@ -327,7 +334,7 @@ export default class HiveWidgetExtension extends Extension {
             });
         }
         const now = Date.now();
-        if (now - this._skinFetchedAt >= HiveWidgetCore.SKIN_REFRESH_MS) {
+        if (HiveWidgetCore.skinDue(now, this._skinFetchedAt, this._liveSkinDigest, HiveWidgetCore.skinDigest(this._skinSpec), Cfg.SKIN_MODE)) {
             this._skinFetchedAt = now;
             this._request(HiveWidgetCore.skinPath(Cfg.TARGET, Cfg.SKIN_MODE), (code, body) => {
                 // A refused or failed skin read drops back to the plain palette.

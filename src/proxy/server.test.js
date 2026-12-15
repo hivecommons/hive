@@ -1,4 +1,5 @@
 import { createServer, request as httpRequest } from 'http';
+import net from 'net';
 import { WebSocketServer, WebSocket } from 'ws';
 import { strict as assert } from 'assert';
 import { spawn } from 'child_process';
@@ -314,6 +315,57 @@ async function testOtherRoutesStillDenyFraming() {
   assert.equal(resp.headers.get('x-frame-options'), 'DENY');
   assert.match(resp.headers.get('content-security-policy') || '', /frame-ancestors 'none'/);
   console.log('  ✓ non-snapshot routes still deny framing');
+}
+
+// GHSA-63v5: an Upgrade request to a path with no websocket endpoint behind it
+// must not leave the socket open. Node removes its own 'error' listener from
+// the socket before emitting 'upgrade', so a socket the handler never passed
+// on has none: a client reset on it is an unhandled 'error' that exits the
+// proxy process, and without the reset the socket stays open indefinitely.
+async function testUnhandledUpgradePathIsClosed() {
+  // Case 1: the proxy must close the socket itself.
+  await new Promise((resolve, reject) => {
+    const sock = net.connect(PROXY_PORT, '127.0.0.1');
+    const timeout = setTimeout(() => {
+      sock.destroy();
+      reject(new Error('upgrade to unhandled path left the socket open'));
+    }, 4000);
+    sock.on('connect', () => {
+      sock.write(
+        'GET /not-a-ws-endpoint HTTP/1.1\r\n' +
+        `Host: localhost:${PROXY_PORT}\r\n` +
+        'Upgrade: websocket\r\n' +
+        'Connection: Upgrade\r\n' +
+        'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n' +
+        'Sec-WebSocket-Version: 13\r\n\r\n');
+    });
+    const done = () => { clearTimeout(timeout); resolve(); };
+    sock.on('close', done);
+    sock.on('end', done);
+    sock.on('error', done);
+  });
+  // Case 2: a client that resets such a socket must not take the proxy down.
+  await new Promise((resolve) => {
+    const sock = net.connect(PROXY_PORT, '127.0.0.1');
+    sock.on('connect', () => {
+      sock.write(
+        'GET /also-not-a-ws-endpoint HTTP/1.1\r\n' +
+        `Host: localhost:${PROXY_PORT}\r\n` +
+        'Upgrade: websocket\r\n' +
+        'Connection: Upgrade\r\n' +
+        'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n' +
+        'Sec-WebSocket-Version: 13\r\n\r\n');
+      setTimeout(() => {
+        if (typeof sock.resetAndDestroy === 'function') sock.resetAndDestroy();
+        else sock.destroy();
+        resolve();
+      }, 300);
+    });
+    sock.on('error', () => {});
+  });
+  const resp = await fetch(`http://localhost:${PROXY_PORT}/api/health`);
+  assert.equal(resp.status, 200, 'proxy must stay alive after unhandled upgrade paths');
+  console.log('  ✓ upgrade to unhandled path closes the socket, proxy stays up');
 }
 
 async function testNoFINError() {
@@ -1102,6 +1154,7 @@ try {
   console.log('\nWebSocket tests:');
   await testWSContributeConnect();
   await testNoFINError();
+  await testUnhandledUpgradePathIsClosed();
 
   await teardown();
   mockSnapshotFrameAncestors = ['https://docs.projectbluefin.io'];

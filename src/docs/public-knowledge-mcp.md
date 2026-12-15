@@ -86,6 +86,20 @@ disclose even the name of a private one. `knowledge_get` and
 `knowledge_export` return complete bodies; `knowledge_search` results do too,
 re-read per hit.
 
+A slug is unique only within one store (a vault, a git source, a wiki layer),
+so two stores can hold the same slug. Each copy is judged on its own: one that
+is a private type, not `approved`, or outside the tag filter is never served,
+whatever else shares its slug. The complete body is read back by slug, which
+finds the first store that has it, so the copy read back has to pass the same
+filter as the listing AND be the copy that was listed (file stores stamp both
+listings and reads with the page's size and modification time). A public fact
+whose slug resolves to another store's copy is served with its own listing
+snippet instead of that copy's text; give same-named facts different file
+names to get each in full. Fact files are also parsed with CRLF line endings
+and a byte-order mark normalized away, so a file saved by a Windows editor
+keeps the type and state its frontmatter declares instead of loading as an
+approved `pattern` with the frontmatter in its body.
+
 ## Tools
 
 | Tool | Arguments | Returns |

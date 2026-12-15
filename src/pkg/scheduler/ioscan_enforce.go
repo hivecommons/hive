@@ -422,13 +422,9 @@ func (s *Scheduler) enforceTextFrom(text string, src ioscan.Source) (string, ios
 		s.recordClassifierSkip("budget_exhausted")
 		limit := s.classifierBudgetLimit()
 		// One WARN per pass, like the daily quota, so the skip shows where
-		// operators look in either fail mode.
+		// operators look.
 		if s.logger != nil && s.markClassifierBudgetWarned() {
-			outcome := "untrusted text passes on unclassified for the rest of this pass"
-			if s.classifierFailClosed() {
-				outcome = "untrusted text withheld for the rest of this pass"
-			}
-			s.logger.Warn("ioscan classifier per-pass call limit reached; "+outcome,
+			s.logger.Warn("ioscan classifier per-pass call limit reached; untrusted text withheld for the rest of this pass",
 				"limit", limit, "fail_mode", s.classifierFailModeName(), "fix", classifierBudgetFixHint)
 		}
 		return s.classifierSkipped(sanitized, v, "budget_exhausted",
@@ -448,21 +444,25 @@ func (s *Scheduler) enforceTextFrom(text string, src ioscan.Source) (string, ios
 		return s.withholdFlagged(src, "classifier_error")
 	}
 	if errors.As(err, &quotaErr) {
-		// Same path as an exhausted per-pass budget: the fail mode decides
-		// whether the unscored text is withheld or passes on.
+		// Same path as an exhausted per-pass budget: the text is withheld
+		// whatever fail_mode says (GHSA-p6f6-3vf2-p93w).
 		s.recordClassifierSkip("daily_quota_exhausted")
 		if s.markClassifierQuotaWarned(quotaErr.Day) {
 			s.recordClassifierDailyQuota(quotaErr)
 			if s.logger != nil {
-				outcome := "untrusted text passes on unclassified until the next UTC day"
-				if s.classifierFailClosed() {
-					outcome = "untrusted text withheld until the next UTC day"
-				}
-				s.logger.Warn("ioscan classifier daily quota reached; "+outcome,
+				s.logger.Warn("ioscan classifier daily quota reached; untrusted text withheld until the next UTC day",
 					"quota", quotaErr.Quota, "day", quotaErr.Day, "fix", classifierQuotaFixHint)
 			}
 		}
 		return s.classifierSkipped(sanitized, v, "daily_quota_exhausted", quotaErr.Error(), classifierQuotaFixHint)
+	}
+	var tooLarge *ioscan.InputTooLargeError
+	if errors.As(err, &tooLarge) {
+		// Text the classifier's window budget cannot cover is unclassified:
+		// it is withheld whatever fail_mode says, never passed on because
+		// the windows that did fit looked benign (GHSA-p6f6-3vf2-p93w).
+		s.recordClassifierSkip("input_truncated")
+		return s.classifierSkipped(sanitized, v, "input_truncated", tooLarge.Error(), classifierTooLargeFixHint)
 	}
 	if err != nil {
 		return s.classifierErrored(sanitized, v, err)
@@ -495,22 +495,22 @@ func (s *Scheduler) enforceTextFrom(text string, src ioscan.Source) (string, ios
 
 // Fix hints for text the classifier skipped because a call limit is spent.
 const (
-	classifierBudgetFixHint = "raise ioscan.classifier.endpoint_calls_per_eval (model endpoint) or ioscan.classifier.cli_budget_per_eval (CLI backend)"
-	classifierQuotaFixHint  = "raise ioscan.classifier.cli_daily_quota (Settings → Security → Input Defense)"
+	classifierBudgetFixHint   = "raise ioscan.classifier.endpoint_calls_per_eval (model endpoint) or ioscan.classifier.cli_budget_per_eval (CLI backend)"
+	classifierQuotaFixHint    = "raise ioscan.classifier.cli_daily_quota (Settings → Security → Input Defense)"
+	classifierTooLargeFixHint = "the text exceeded the classifier's window coverage budget; split the source text or raise the per-eval call limit so long text can be windowed (ioscan.classifier.endpoint_calls_per_eval)"
 )
 
-// classifierSkipped applies the fail mode to text the classifier never scored
-// because its per-pass call limit or daily quota is spent (#23735). Closed
-// mode never passes unscored text, so it withholds the text like a classifier
-// error, under the skip reason; open mode passes it on. The caller has
+// classifierSkipped withholds text the classifier never scored because its
+// per-pass call limit or daily quota is spent, or because the text exceeded
+// the window coverage budget (#23735, GHSA-p6f6-3vf2-p93w). The withholding
+// holds in BOTH fail modes: the volume that spends a budget is itself
+// attacker-controlled, so passing unclassified text on under fail-open would
+// let a burst of comments walk the next one through unscored. The caller has
 // already audited the skip, in both modes. It does not raise the
 // classifier-unavailable alert, nor add the agent to that alert's blocked
 // list: the classifier works, and that alert's fixes (a model endpoint, a
 // backend) would not help. The blocked-kick WARN names msg and fix instead.
 func (s *Scheduler) classifierSkipped(sanitized string, v ioscan.Verdict, reason, msg, fix string) (string, ioscan.Verdict) {
-	if !s.classifierFailClosed() {
-		return sanitized, v
-	}
 	s.lastClassifierErr.Store(classifierErrState{msg: msg, fix: fix, limit: true})
 	cv := ioscan.UnavailableVerdict(msg)
 	s.recordIoscanFailClosed(cv)

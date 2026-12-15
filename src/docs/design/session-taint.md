@@ -372,7 +372,12 @@ What the observe-only recorder does today, and what it deliberately does not.
   owner/repo id, a source name and a timestamp. No credential, token, body, title or file content is stored,
   logged or audited, and free text given as an origin is replaced by the
   placeholder `invalid`.
-- **Where labels come from.** S3: the existing canary leak handler sets a
+- **Where labels come from.** S2 (partial, #24004): the GitHub proxy relays an
+  issue, pull or comment read body unchanged and hands a bounded prefix to the
+  host once the body has been read; a body carrying a critical injection shape
+  sets `unknown`, one carrying a credential-shaped value sets `secret`, both
+  with origin `github-body` and source `proxy-read`. The observation runs after
+  the response is relayed, so it can only add a label. S3: the existing canary leak handler sets a
   `secret` label, origin `hive-canary`, on the session of the agent whose token
   was seen. S0: when a sandboxed kick starts (the runtime's `sandbox-kick`
   prompt record), a private target repository sets `private-repo`, origin the

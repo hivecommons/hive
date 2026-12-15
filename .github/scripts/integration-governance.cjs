@@ -52,12 +52,33 @@ async function snapshot(github, subject) {
 // required `PR Type` / `PR Issue` statuses replays (src/pkg/prgate, shared
 // golden corpus; pr-verifier.yml was retired in #19040).
 // [type, String(), shortcodes and emoji in the order PRTypeFromTitle tries them]
+// The security spelling is a ⚠ (breaking) change: a `🔒 security: ...` title is
+// accepted and normalized to the ⚠ type instead of failing with an opaque
+// "no matching PR type" (hivecommons/hive: agents write security PRs that way).
 const PR_TYPES = [
   ['feature', ':sparkles:', '✨'], ['bugfix', ':bug:', '🐛'], ['docs', ':book:', '📖'],
-  ['infra', ':seedling:', '🌱'], ['breaking', ':warning:', '⚠'], ['release', ':rocket:', '🚀'],
-  ['infra', ':running:', '🏃'],
+  ['infra', ':seedling:', '🌱'], ['breaking', ':warning:', '⚠'], ['breaking', ':lock:', '🔒'],
+  ['release', ':rocket:', '🚀'], ['infra', ':running:', '🏃'],
 ];
-const EMOJI = {feature: '✨', bugfix: '🐛', docs: '📖', infra: '🌱', breaking: '⚠', release: '🚀'};
+// The glyph a type reports is its FIRST table entry's emoji, so a type with
+// more than one accepted spelling (infra, breaking) is not redefined here.
+const typeGlyph = type => PR_TYPES.find(([t]) => t === type)[2];
+// Human names for the help text, one per type; the accepted spellings
+// themselves come from PR_TYPES so the set is named once.
+const PR_TYPE_NAMES = {
+  feature: 'Non-breaking feature', bugfix: 'Patch fix', docs: 'Docs',
+  infra: 'Infra/Tests/Other', breaking: 'Breaking change', release: 'Release',
+};
+const PR_TYPE_HELP = (() => {
+  const spellings = new Map();
+  for (const [type, code, emoji] of PR_TYPES) {
+    if (!spellings.has(type)) spellings.set(type, []);
+    spellings.get(type).push(`${emoji} (\`${code}\`)`);
+  }
+  const accepted = [...new Set(PR_TYPES.map(([, , emoji]) => emoji))].join(' ');
+  const bullets = [...spellings].map(([type, list]) => `- ${PR_TYPE_NAMES[type]}: ${list.join(', ')}`).join('\n');
+  return `Your PR title must start with one of: ${accepted}\n\n${bullets}`;
+})();
 
 // notes/common/prefix.go PRTypeFromTitle: [type or null, title without prefix].
 function prTypeFromTitle(title) {
@@ -85,19 +106,12 @@ function prTypeVerdict(rawTitle) {
       summary: 'No matching PR type indicator found in title.',
       text: `I saw a title of ${goQuote(title)}, which doesn't seem to have any of the acceptable prefixes.
 
-You need to have one of these as the prefix of your PR title:
-
-- Breaking change: ⚠ (\`:warning:\`)
-- Non-breaking feature: ✨ (\`:sparkles:\`)
-- Patch fix: 🐛 (\`:bug:\`)
-- Docs: 📖 (\`:book:\`)
-- Release: 🚀 (\`:rocket:\`)
-- Infra/Tests/Other: 🌱 (\`:seedling:\`)
+${PR_TYPE_HELP}
 
 More details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md).`};
   }
   return {name: 'PR Type', conclusion: 'success', title: 'PR Type in Title',
-    summary: `Found ${EMOJI[type]} PR (${type})`, text: `Final title:\n\n\t${finalTitle}\n`};
+    summary: `Found ${typeGlyph(type)} PR (${type})`, text: `Final title:\n\n\t${finalTitle}\n`};
 }
 
 // verify/issue.go checkIssueInTitle; output title from verify/main.go.
@@ -217,4 +231,4 @@ async function verify(kind, subject, members, github) {
   }
 }
 
-module.exports = {SOURCE, row, digest, snapshot, prTypeVerdict, prIssueVerdict, verifyContents, verify};
+module.exports = {SOURCE, PR_TYPES, row, digest, snapshot, prTypeVerdict, prIssueVerdict, verifyContents, verify};

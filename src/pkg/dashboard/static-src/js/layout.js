@@ -334,11 +334,20 @@
       const lbl = LAYOUT_LABELS[mode] || LAYOUT_LABELS.dark;
       const ttl = LAYOUT_TITLES[mode] || LAYOUT_TITLES.dark;
       document.querySelectorAll('.layout-toggle').forEach(btn => {
-        btn.textContent = lbl;
+        // The top-bar trigger splits its face into a glyph plus a menu caret;
+        // update only the glyph so the caret survives. Other toggles are
+        // text-only.
+        const glyph = btn.querySelector('.theme-menu-glyph');
+        if (glyph) glyph.textContent = lbl;
+        else btn.textContent = lbl;
         btn.title = ttl;
         btn.setAttribute('aria-label', ttl);
         btn.classList.toggle('active', mode !== 'dark');
       });
+      // Keep the menu's single light/dark switch in step with every entry
+      // point: the glyph button, the switch itself, an explicit choice, or a
+      // boot-time apply. State lives here so the two controls cannot drift.
+      hiveSyncThemeModeSwitch(mode);
       const sidebar = document.getElementById('oc-sidebar');
       if (sidebar) sidebar.style.display = 'flex';
       const h1 = document.querySelector('body > h1');
@@ -356,6 +365,126 @@
         hiveSkinCoachRecordDensityChange();
       }
     }
+    // ── Theme dropdown (light/dark switch + View, Coach, Skins) ──
+    // The glyph button toggles light/dark on its own and never opens this menu;
+    // the adjacent chevron button (or ArrowDown on it) opens the menu. The menu
+    // holds a single light/dark switch plus the View (experience), Coach and
+    // Skins entries that used to be standalone nav chips.
+    function hiveThemeMenuItems() {
+      const menu = document.getElementById('oc-theme-menu');
+      if (!menu) return [];
+      // The light/dark row is a menuitemcheckbox so it can carry aria-checked;
+      // include it in roving focus alongside the plain menuitems.
+      return Array.from(menu.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')).filter(el => !el.hidden);
+    }
+    // The chevron button owns the menu popup affordances; the glyph button is
+    // a plain action toggle and must not advertise a popup.
+    function hiveSyncThemeMenuTrigger() {
+      const menu = document.getElementById('oc-theme-menu');
+      const btn = document.getElementById('oc-theme-menu-btn');
+      if (menu && btn) btn.setAttribute('aria-expanded', menu.hidden ? 'false' : 'true');
+    }
+    // Reflect the current mode in the menu's single switch: checked means
+    // light mode is on, and the label names the mode now in effect.
+    function hiveSyncThemeModeSwitch(mode) {
+      const row = document.getElementById('oc-theme-mode');
+      const label = document.getElementById('oc-theme-mode-label');
+      const light = mode === 'light';
+      if (row) row.setAttribute('aria-checked', light ? 'true' : 'false');
+      if (label) label.textContent = light ? 'Light mode' : 'Dark mode';
+    }
+    function openThemeMenu(focusWhich) {
+      const menu = document.getElementById('oc-theme-menu');
+      if (!menu) return;
+      menu.hidden = false;
+      hiveSyncThemeMenuTrigger();
+      hiveSyncThemeModeSwitch(getLayout());
+      const items = hiveThemeMenuItems();
+      if (focusWhich && items.length) (focusWhich === 'last' ? items[items.length - 1] : items[0]).focus();
+    }
+    function closeThemeMenu(returnFocus) {
+      const menu = document.getElementById('oc-theme-menu');
+      if (!menu || menu.hidden) return;
+      menu.hidden = true;
+      hiveSyncThemeMenuTrigger();
+      if (returnFocus) {
+        const btn = document.getElementById('oc-theme-menu-btn');
+        if (btn) btn.focus();
+      }
+    }
+    function toggleThemeMenu() {
+      const menu = document.getElementById('oc-theme-menu');
+      if (!menu) return;
+      if (menu.hidden) openThemeMenu(null); else closeThemeMenu(false);
+    }
+    // Explicit theme choice from the dropdown. Same persisted mode and side
+    // effects as the one-click toggle, so the two entry points cannot drift.
+    // keepMenuOpen is set by the switch row so the user sees the state change
+    // without the menu vanishing under the pointer.
+    function hiveChooseLayout(mode, keepMenuOpen) {
+      if (mode !== 'light' && mode !== 'dark') return;
+      setLayout(mode);
+      applyLayout(mode);
+      if (!keepMenuOpen) closeThemeMenu(false);
+      if (!(window.hiveDisplayMode && window.hiveDisplayMode()) && typeof hiveSkinCoachRecordDensityChange === 'function') {
+        hiveSkinCoachRecordDensityChange();
+      }
+    }
+    // The menu's single light/dark switch. It flips to the other mode through
+    // the same persisted path as an explicit choice, but keeps the menu open so
+    // the on/off state and label update in view.
+    function hiveToggleThemeMode() {
+      hiveChooseLayout(getLayout() === 'light' ? 'dark' : 'light', true);
+    }
+    (function installThemeMenu() {
+      // Capture phase so the chevron can open the menu without also firing the
+      // glyph's delegated toggleLayout action on the same click.
+      document.addEventListener('click', function(e) {
+        const wrap = document.getElementById('oc-theme-menu-wrap');
+        const menu = document.getElementById('oc-theme-menu');
+        if (!wrap || !menu) return;
+        // The chevron opens or closes the menu whether it is currently open or
+        // shut; it never falls through to a theme toggle.
+        if (e.target.closest && e.target.closest('#oc-theme-menu-btn')) {
+          e.preventDefault();
+          e.stopPropagation();
+          toggleThemeMenu();
+          return;
+        }
+        if (menu.hidden) return;
+        if (!wrap.contains(e.target)) { closeThemeMenu(false); return; }
+        // A click on the glyph button toggles the theme; close the menu so its
+        // state does not outlive the action.
+        if (e.target.closest && e.target.closest('#oc-theme-btn')) { closeThemeMenu(false); return; }
+        // Choosing a one-shot menu item runs its action and closes the menu.
+        // The light/dark switch (menuitemcheckbox) stays open on purpose.
+        if (e.target.closest && e.target.closest('#oc-theme-menu [role="menuitem"]')) closeThemeMenu(false);
+      }, true);
+      document.addEventListener('keydown', function(e) {
+        const menu = document.getElementById('oc-theme-menu');
+        const btn = document.getElementById('oc-theme-menu-btn');
+        if (!menu || !btn) return;
+        if (e.target === btn && menu.hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+          e.preventDefault();
+          openThemeMenu(e.key === 'ArrowUp' ? 'last' : 'first');
+          return;
+        }
+        if (menu.hidden || (!menu.contains(document.activeElement) && document.activeElement !== btn)) return;
+        if (e.key === 'Escape') { e.preventDefault(); closeThemeMenu(true); return; }
+        if (e.key === 'Tab') { closeThemeMenu(false); return; }
+        const items = hiveThemeMenuItems();
+        if (!items.length) return;
+        const idx = items.indexOf(document.activeElement);
+        let next = -1;
+        if (e.key === 'ArrowDown') next = (idx + 1) % items.length;
+        else if (e.key === 'ArrowUp') next = idx <= 0 ? items.length - 1 : idx - 1;
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = items.length - 1;
+        if (next < 0) return;
+        e.preventDefault();
+        items[next].focus();
+      });
+    })();
     // Body scroll-lock while ANY modal overlay is open — otherwise wheel
     // scrolling leaks through the backdrop to the dashboard behind it. A
     // single observer covers every overlay (config, acmm, welcome, gh-auth,

@@ -28,16 +28,21 @@ import (
 // The verdict rule (documented in docs/model-rankings.md):
 //
 //   - Baseline: the hive's pooled effectiveness over every attributed row in
-//     the window: first-pass merges / merged PRs x (1 - task failures /
-//     model-attributable runs) x (1 - nothing-to-ship runs / those runs).
-//     A row with no recorded runs is compared with the first-pass factor of
-//     the baseline only, as its own score has no run factors.
+//     the window: first-pass merges / merged PRs x merged / decided PRs x
+//     (1 - task failures / model-attributable runs) x (1 - nothing-to-ship
+//     runs / those runs). A row with no recorded runs is compared with the
+//     first-pass and merge factors of the baseline only, as its own score has
+//     no run factors.
 //   - Interval: the row's effectiveness interval, every rate at its 95%
-//     Wilson bound: the low end is the existing pessimistic score (lower bound
-//     of first pass, upper bounds of the failure and nothing-to-ship rates),
-//     the high end swaps every bound.
-//   - Good: the whole interval is above the baseline. Poor: the whole
-//     interval is below it. Mixed: the interval contains it.
+//     Wilson bound: the low end is the existing pessimistic score (lower
+//     bounds of first pass and merge rate, upper bounds of the failure and
+//     nothing-to-ship rates), the high end swaps every bound. The baseline's
+//     own interval is built the same way from the pooled counts.
+//   - Good: the row's whole interval is above the baseline interval's low
+//     bound. Poor: the row's whole interval is below that low bound. Mixed:
+//     otherwise. Comparing low bound with low bound, not with the baseline's
+//     point estimate, keeps a row that is better on every component from
+//     reading Mixed only because its own sample is smaller.
 //   - Not enough data: below the hive's minimum sample, or no model recorded.
 //     Such a row is never Good or Poor.
 
@@ -68,7 +73,7 @@ var prModelVerdictOrder = map[string]int{
 // prModelVerdictRule is the rule the summary applies, in plain words, served
 // with every summary so an operator or agent can read why a row got its
 // verdict.
-const prModelVerdictRule = "Each model and setup is compared with this hive's baseline: the pooled first-pass merge rate times the share of runs that did not fail or ship nothing, over every attributed PR and run in the window. A row's interval puts every rate at its 95% Wilson bound. Good: the whole interval is above the baseline. Poor: the whole interval is below it. Mixed: the interval includes the baseline. Not enough data: fewer merged PRs (or runs) than the hive's minimum sample, or no model recorded; such a row is never Good or Poor. Rows without recorded runs are compared with the first-pass part of the baseline only."
+const prModelVerdictRule = "Each model and setup is compared with this hive's baseline: the pooled first-pass merge rate times the pooled merge rate over decided PRs times the share of runs that did not fail or ship nothing, over every attributed PR and run in the window. Both the row and the baseline put every rate at its 95% Wilson bound; the verdict compares the row's low bound with the baseline's low bound, not its point estimate. Good: the row's whole interval is above that baseline low bound. Poor: the row's whole interval is below it. Mixed: otherwise. Not enough data: fewer merged PRs (or runs) than the hive's minimum sample, or no model recorded; such a row is never Good or Poor. Rows without recorded runs are compared with the first-pass and merge factors of the baseline only."
 
 type governorPRModelsSummary struct {
 	Window string `json:"window"`
@@ -77,11 +82,20 @@ type governorPRModelsSummary struct {
 	Rule string `json:"rule"`
 	// Baseline is the hive's pooled effectiveness; BaselineFirstPass is its
 	// first-pass factor alone, the baseline for rows with no recorded runs.
+	// Both are point estimates kept for display. The verdict compares a row's
+	// low bound with the low bound of the matching baseline interval, so a
+	// small row sample cannot read Mixed only because its low bound sits below
+	// the baseline's point estimate.
 	Baseline          float64 `json:"baseline"`
 	BaselineFirstPass float64 `json:"baseline_first_pass"`
-	MinMergedPRs      int     `json:"min_merged_prs"`
-	MinRuns           int     `json:"min_runs,omitempty"`
-	Total             int     `json:"total"`
+	// BaselineInterval is the pooled interval over every rate, including the
+	// merge rate over decided PRs; BaselineFirstPassInterval leaves the run
+	// factors out, matching rows with no recorded runs.
+	BaselineInterval          []float64 `json:"baseline_interval,omitempty"`
+	BaselineFirstPassInterval []float64 `json:"baseline_first_pass_interval,omitempty"`
+	MinMergedPRs              int       `json:"min_merged_prs"`
+	MinRuns                   int       `json:"min_runs,omitempty"`
+	Total                     int       `json:"total"`
 	// Columns lists the summary numbers that have data in the window, in
 	// display order; a column no row has data for is left out.
 	Columns []string `json:"columns"`
@@ -111,6 +125,11 @@ type governorPRModelSummaryRow struct {
 	Reason         string   `json:"reason"`
 	PRs            int      `json:"prs"`
 	MergedPRs      int      `json:"merged_prs"`
+	// DecidedPRs is merged + closed unmerged, the denominator of MergeRate
+	// and MergeRate's reason. It is rendered beside the rate because the
+	// detail bar divides by PRs (which also counts open PRs), so an operator
+	// needs both counts to reconcile the two views.
+	DecidedPRs int `json:"decided_prs,omitempty"`
 	// MergeRate is merged over decided (merged + closed unmerged) PRs;
 	// omitted when none was decided.
 	MergeRate     *float64 `json:"merge_rate,omitempty"`
@@ -155,11 +174,12 @@ func prModelSummarySetup(mode string, legacy bool) string {
 // model-attributable failures.
 type prModelSummaryCounts struct {
 	merged, firstPass   int
+	closed              int
 	runs, failed, empty int
 }
 
-func prModelSummaryCountsFor(eff *governorPRModelEffectiveness, merged, firstPass int) prModelSummaryCounts {
-	c := prModelSummaryCounts{merged: merged, firstPass: firstPass}
+func prModelSummaryCountsFor(eff *governorPRModelEffectiveness, merged, firstPass, closed int) prModelSummaryCounts {
+	c := prModelSummaryCounts{merged: merged, firstPass: firstPass, closed: closed}
 	if eff == nil {
 		return c
 	}
@@ -170,12 +190,19 @@ func prModelSummaryCountsFor(eff *governorPRModelEffectiveness, merged, firstPas
 }
 
 // interval is the row's effectiveness interval at the 95% Wilson bounds.
+// The first-pass term is multiplied by the merge rate over decided PRs:
+// without it a model could merge 17% of the PRs it decides, do well on those
+// few, and read Good however many PRs it rejected.
 func (c prModelSummaryCounts) interval() (low, high float64, ok bool) {
 	fpLow, fpHigh, ok := wilsonInterval(c.firstPass, c.merged)
 	if !ok {
 		return 0, 0, false
 	}
-	low, high = fpLow, fpHigh
+	mergeLow, mergeHigh, ok := wilsonInterval(c.merged, c.merged+c.closed)
+	if !ok {
+		return 0, 0, false
+	}
+	low, high = fpLow*mergeLow, fpHigh*mergeHigh
 	if c.runs > 0 {
 		failLow, failHigh, _ := wilsonInterval(c.failed, c.runs)
 		emptyLow, emptyHigh, _ := wilsonInterval(c.empty, c.runs)
@@ -185,12 +212,20 @@ func (c prModelSummaryCounts) interval() (low, high float64, ok bool) {
 	return low, high, true
 }
 
-// prModelVerdictFor applies the verdict rule to one eligible row.
-func prModelVerdictFor(low, high, baseline float64) string {
+// firstPassInterval is the interval of the first-pass and merge factors
+// alone, the baseline for rows with no recorded runs.
+func (c prModelSummaryCounts) firstPassInterval() (low, high float64, ok bool) {
+	c.runs, c.failed, c.empty = 0, 0, 0
+	return c.interval()
+}
+
+// prModelVerdictFor applies the verdict rule to one eligible row against the
+// low bound of the baseline's own interval.
+func prModelVerdictFor(low, high, baselineLow float64) string {
 	switch {
-	case low > baseline:
+	case low > baselineLow:
 		return prModelVerdictGood
-	case high < baseline:
+	case high < baselineLow:
 		return prModelVerdictPoor
 	default:
 		return prModelVerdictMixed
@@ -221,10 +256,11 @@ func buildGovernorPRModelsSummary(resp governorPRModelsResponse, sample effectiv
 	for _, b := range resp.Buckets {
 		unattributed := b.Model == modelfamily.Unknown
 		for _, c := range b.Configurations {
-			counts := prModelSummaryCountsFor(c.Effectiveness, c.Merged, c.FirstPassMerged)
+			counts := prModelSummaryCountsFor(c.Effectiveness, c.Merged, c.FirstPassMerged, c.ClosedUnmerged)
 			if !unattributed {
 				pool.merged += counts.merged
 				pool.firstPass += counts.firstPass
+				pool.closed += counts.closed
 				pool.runs += counts.runs
 				pool.failed += counts.failed
 				pool.empty += counts.empty
@@ -241,6 +277,7 @@ func buildGovernorPRModelsSummary(resp governorPRModelsResponse, sample effectiv
 			if decided := c.Merged + c.ClosedUnmerged; decided > 0 {
 				v := float64(c.Merged) / float64(decided)
 				r.MergeRate = &v
+				r.DecidedPRs = decided
 			}
 			if c.Merged > 0 {
 				v := float64(c.FirstPassMerged) / float64(c.Merged)
@@ -263,11 +300,24 @@ func buildGovernorPRModelsSummary(resp governorPRModelsResponse, sample effectiv
 			rows = append(rows, p)
 		}
 	}
+	// The verdict compares like with like: a row's 95% low bound against the
+	// baseline's own 95% low bound, not its point estimate. A row can be
+	// better on every component and still have a low bound below the pooled
+	// point estimate; judging against the point made Mixed dominate.
+	var baselineLow, baselineFirstPassLow float64
 	if pool.merged > 0 {
 		out.BaselineFirstPass = float64(pool.firstPass) / float64(pool.merged)
 		out.Baseline = out.BaselineFirstPass
 		if pool.runs > 0 {
 			out.Baseline *= math.Max(0, 1-float64(pool.failed)/float64(pool.runs)) * math.Max(0, 1-float64(pool.empty)/float64(pool.runs))
+		}
+		if low, high, ok := pool.interval(); ok {
+			out.BaselineInterval = []float64{low, high}
+			baselineLow = low
+		}
+		if low, high, ok := pool.firstPassInterval(); ok {
+			out.BaselineFirstPassInterval = []float64{low, high}
+			baselineFirstPassLow = low
 		}
 	}
 	cols := map[string]bool{prModelSummaryColMergedPRs: true}
@@ -277,9 +327,9 @@ func buildGovernorPRModelsSummary(resp governorPRModelsResponse, sample effectiv
 		case !p.ok || !p.hasInt:
 			p.row.Verdict = prModelVerdictInsufficient
 		case p.counts.runs > 0:
-			p.row.Verdict = prModelVerdictFor(p.low, p.high, out.Baseline)
+			p.row.Verdict = prModelVerdictFor(p.low, p.high, baselineLow)
 		default:
-			p.row.Verdict = prModelVerdictFor(p.low, p.high, out.BaselineFirstPass)
+			p.row.Verdict = prModelVerdictFor(p.low, p.high, baselineFirstPassLow)
 		}
 		p.row.Reason = prModelSummaryReason(p.row, p.counts, sample, p.row.Model == modelfamily.Unknown)
 		out.Counts[p.row.Verdict]++
@@ -380,7 +430,10 @@ func prModelSummaryReason(r governorPRModelSummaryRow, c prModelSummaryCounts, s
 	}
 	var parts []string
 	if r.MergeRate != nil {
-		lead := fmt.Sprintf("Merged %s of its PRs", prModelSummaryPct(*r.MergeRate))
+		// Name the decided denominator and its count: the detail bar divides
+		// by every PR including open, so the same row can read a different
+		// percentage there. Both counts let the operator reconcile them.
+		lead := fmt.Sprintf("Merged %s of its decided PRs (%d of %d)", prModelSummaryPct(*r.MergeRate), r.MergedPRs, r.DecidedPRs)
 		if r.FirstPassRate != nil {
 			lead += fmt.Sprintf(", %s on the first try", prModelSummaryPct(*r.FirstPassRate))
 		}

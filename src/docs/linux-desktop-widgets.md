@@ -40,6 +40,14 @@ change of look shows up within 10 minutes. It picks the skin's light or dark
 palette from the desktop: Plasma's colour scheme on KDE, the GNOME
 *Appearance* (light/dark) setting on GNOME.
 
+**Card opacity (KDE).** The KDE card can be translucent so the wallpaper shows
+through. Pick the default in the export dialog (*Card opacity (KDE)*, 100% to
+40% in steps of 10) or with `opacity=` on the export API; change it later in the
+widget's own settings (*Configure → Appearance*). 100% keeps the skin's own
+background; lower values scale its alpha, never below the 40% readability
+floor, and below 80% the text gets a shadow so it stays legible. GNOME widgets
+ignore the setting.
+
 **Offline and refused keys.** When the hive cannot be reached, the widget shows
 a plain palette and "no data". When the hive refuses the key (HTTP 401 or
 403, for example because the key was revoked), it shows the plain palette,
@@ -125,6 +133,10 @@ dashboard's shared token:
 # JSON: every widget's files, key name and install command
 curl -H "Authorization: Bearer $HIVE_TOKEN" \
   "$HIVE/api/widget/export?target=kde&widgets=cost,governor&skin=follow&name=Desk"
+
+# KDE with a translucent card: opacity= is 40..100 in steps of 10 (default 100)
+curl -H "Authorization: Bearer $HIVE_TOKEN" \
+  "$HIVE/api/widget/export?target=kde&widgets=cost&opacity=70"
 
 # One widget as the installable archive (.plasmoid for KDE, .zip for GNOME)
 curl -H "Authorization: Bearer $HIVE_TOKEN" -o hive-cost.plasmoid \

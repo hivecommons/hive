@@ -72,14 +72,18 @@ type StageExecutionTracker interface {
 }
 
 type SpekHubExecutor struct {
-	Server    *Server
-	Config    config.RunsConfig
-	Backend   string
-	Model     string
-	Identity  string
-	CloneAuth SpekHubCloneAuth
-	Logger    *slog.Logger
-	Exec      func(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, error)
+	Server  *Server
+	Config  config.RunsConfig
+	Backend string
+	Model   string
+	// ReasoningEffort is the configured hub-executor reasoning effort
+	// (runs.spektacular.hub_executor.reasoning_effort), passed to the
+	// stage CLI the same way agent sessions pass theirs.
+	ReasoningEffort string
+	Identity        string
+	CloneAuth       SpekHubCloneAuth
+	Logger          *slog.Logger
+	Exec            func(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, error)
 	// LookPath resolves the spektacular binary before a stage launches. Nil
 	// means exec.LookPath when Exec is nil (real processes) and no check
 	// when Exec is an injected double.
@@ -170,13 +174,14 @@ type FrontendSpektacularHubExecutor struct {
 
 func NewSpekHubExecutor(s *Server, runs config.RunsConfig, backend, model string, cloneAuth SpekHubCloneAuth, logger *slog.Logger) *SpekHubExecutor {
 	return &SpekHubExecutor{
-		Server:    s,
-		Config:    runs,
-		Backend:   runs.Spektacular.HubExecutor.BackendOrDefault(backend),
-		Model:     firstSpekNonEmpty(strings.TrimSpace(runs.Spektacular.HubExecutor.Model), strings.TrimSpace(model)),
-		Identity:  runs.Spektacular.HubExecutor.IdentityOrDefault(),
-		CloneAuth: cloneAuth,
-		Logger:    logger,
+		Server:          s,
+		Config:          runs,
+		Backend:         runs.Spektacular.HubExecutor.BackendOrDefault(backend),
+		Model:           firstSpekNonEmpty(strings.TrimSpace(runs.Spektacular.HubExecutor.Model), strings.TrimSpace(model)),
+		ReasoningEffort: runs.Spektacular.HubExecutor.NormalizedReasoningEffort(),
+		Identity:        runs.Spektacular.HubExecutor.IdentityOrDefault(),
+		CloneAuth:       cloneAuth,
+		Logger:          logger,
 	}
 }
 
@@ -677,7 +682,7 @@ func (e *SpekHubExecutor) executeStage(parent context.Context, st spekHubStage) 
 	if err := writeSpekHubPrompt(worktree, prompt); err != nil {
 		return err
 	}
-	cmd, err := agent.HeadlessPromptCommand(e.backend(), e.Model, spekHubPromptRelPath)
+	cmd, err := agent.HeadlessPromptCommandWithEffort(e.backend(), e.Model, e.ReasoningEffort, spekHubPromptRelPath)
 	if err != nil {
 		return err
 	}

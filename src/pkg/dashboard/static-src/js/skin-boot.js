@@ -23,6 +23,19 @@
     window.__hiveSkinBoot = null;
   }
 
+  // hiveSkinDropBootStyle removes ONLY the pre-paint sheet. The cached sheet
+  // is a first-paint stand-in, so once an authoritative sheet is on the
+  // document (the engine's link or the server-resolved style js/skins.js
+  // writes) the cached copy must go: left in place it keeps winning the
+  // cascade for selectors the new sheet does not repeat, e.g. a previous
+  // light-only skin's literal body background painting over a dark canvas.
+  // The data-skin-active/data-skin-id flags stay: the applied skin still
+  // owns them.
+  window.hiveSkinDropBootStyle = function () {
+    var old = document.getElementById(STYLE_ID);
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+  };
+
   try {
     var safe = false;
     try { safe = new URL(window.location.href).searchParams.get('skin') === 'off'; } catch (e) {}

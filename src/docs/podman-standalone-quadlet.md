@@ -94,9 +94,10 @@ both hold rather than relying on either:
 
 1. **Nothing publishes it.** The only `--publish` in the generated units is the
    gateway's `3001:3001`.
-2. **ttyd binds loopback inside the container.** `src/deploy/entrypoint.sh`
-   defaults `HIVE_TTYD_BIND` to `127.0.0.1`, so 7681 is not even reachable from
-   the gateway.
+2. **ttyd is unreachable inside the container.** `src/deploy/entrypoint.sh`
+   starts ttyd on a Unix socket in a `0700` directory by default (and
+   `HIVE_TTYD_BIND` keeps the older loopback-TCP mode), so 7681 is not even
+   reachable from the gateway.
 
 Both were measured rather than assumed — see
 [What was verified](#what-was-verified) for the commands and their output.

@@ -288,7 +288,7 @@ that gives the named person's profile the matching GitHub activity.
 
 One part of this section is a request your browser makes, not the hive. The list
 shows a GitHub picture for each person with a confirmed GitHub login. Your
-browser asks `github.com/<login>.png` over https for the people on screen. It does
+browser asks `avatars.githubusercontent.com/<login>` over https for the people on screen. It does
 this late, only for rows you can see, and it sends no referrer. GitHub learns
 your IP address and which logins were asked for. So it can tell you have those
 GitHub users in your customer list. It learns nothing else about them. The hive

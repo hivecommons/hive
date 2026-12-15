@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/crux/logscrub"
 )
 
 // The stored reason is the reduced one and survives a reload; the note lists
@@ -59,5 +61,28 @@ func TestRefusalReason_OneLineNoCredentialsBounded(t *testing.T) {
 	long := RefusalReason(strings.Repeat("x", refusalReasonRunes+50))
 	if n := len([]rune(long)); n != refusalReasonRunes+len("...") || !strings.HasSuffix(long, "...") {
 		t.Errorf("a long reason must be cut to %d runes plus an ellipsis, got %d", refusalReasonRunes, n)
+	}
+}
+
+// A draft the proxy refused is stored for the needs-human note, so its body
+// must never persist a credential the proxy itself would have blocked
+// (GHSA-5jfc-9x64-jv63): a credential-guard refusal keeps a placeholder, and
+// every other refusal keeps the draft scrubbed, withheld when a shape
+// survives the scrub.
+func TestRedactReplyBody(t *testing.T) {
+	// Assembled at runtime so the literal never resembles a real credential
+	// to repository scanners.
+	token := "token gh" + "p_abcdefghijklmnopqrstuvwxyz"
+	if _, found := logscrub.FindSecret(token); !found {
+		t.Fatal("fixture is not credential-shaped")
+	}
+	if got := RedactReplyBody("plain draft", "review-thread write refused: someone else's PR"); got != "plain draft" {
+		t.Fatalf("plain draft changed: %q", got)
+	}
+	if got := RedactReplyBody("use "+token+" here", "review-thread write refused: someone else's PR"); strings.Contains(got, "p_abcdefghijklmnopqrstuvwxyz") {
+		t.Fatalf("credential-bearing draft stored unredacted: %q", got)
+	}
+	if got := RedactReplyBody("here: "+token, "credential shape in write body: github-token"); got != WithheldReplyBody {
+		t.Fatalf("credential-guard refusal must keep the placeholder, got %q", got)
 	}
 }

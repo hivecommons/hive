@@ -219,6 +219,32 @@ the child through. The refusal is audited as
 ([#21062](https://github.com/hivecommons/hive/issues/21062)). In the kick's
 issue list such a parent carries an `already broken down` line.
 
+A parent is broken down by exactly one owner, and the decomposition request
+establishes that owner itself: the first `--parent` child of an unheld parent
+claims the parent for the requesting agent in the same step, recording the
+claim in the ledger the claim gate writes. Automatic decomposition therefore
+needs no human and no separate claim call. Only a real conflict is refused: a
+parent another principal already holds (`reason=parent_claimed`) is not broken
+down by this agent, the holder's own children are allowed, and a breakdown
+already in progress continues without a fresh claim check. A concurrent
+decomposition that loses the claim race is refused the same way. Without this,
+a spec can be split while nobody holds it and two agents build the same
+feature ([#23961](https://github.com/hivecommons/hive/issues/23961)).
+
+A parent is not broken down twice into the same work. A `--parent` child that
+duplicates an open sibling of the same root is refused (`reason=sibling_overlap`)
+and the result names the existing item: the earliest-created open sibling whose
+normalized title (the same canonical subject issue dedupe uses) or whose cited
+file-reference set (the same computation the PR-overlap guard and dispatch-time
+bundling run) matches the request. The file-set evidence needs two or more
+shared cited paths: a single shared file is the same-file signal the
+dispatch-time bundler groups on, so two steps of one feature that edit one file
+still bundle rather than being refused as duplicates. This applies even inside one agent's own
+breakdown, which is where a second write of the same feature arrives looking
+like a legitimate next child. Work or comment on the existing item instead; if
+the work is genuinely different, say how in the title and body and re-submit.
+An unrelated child of the same root is unaffected.
+
 ## A decomposition stamps the root's bundle directive
 
 Filing a `--parent` child is a decomposition, and a decomposed family is

@@ -201,6 +201,36 @@ func TestWidgetPaletteFunctionPresent(t *testing.T) {
 	}
 }
 
+// TestWidgetSkinRefreshFollowsTheDigest pins the palette refresh contract on
+// every shipped widget, macOS and Linux alike: the data response's
+// X-Hive-Skin-Digest is compared with the digest the cached palette was built
+// from, the refresh runs AFTER the data read (so it can see that digest), and
+// the staleness bound is one minute rather than the earlier ten.
+func TestWidgetSkinRefreshFollowsTheDigest(t *testing.T) {
+	for _, name := range Names() {
+		raw := widgetSources[name]
+		for _, want := range []string{
+			"const SKIN_REFRESH_S = 60;",
+			"X-Hive-Skin-Digest",
+			`const DATA_HEADERS = "`,
+			`-D "${DATA_HEADERS}"`,
+			`[ "$LIVE_SKIN" != "$CACHED_SKIN" ]`,
+			"const skinDigestClause = SKIN_MODE === \"follow\"",
+			"export const command = `${updateCmd}CODE=",
+			`[ -n "$CODE" ] || CODE=000; ${skinFetch}echo `,
+		} {
+			if !strings.Contains(raw, want) {
+				t.Errorf("%s: palette refresh is missing %q", name, want)
+			}
+		}
+		for _, stale := range []string{"SKIN_REFRESH_S = 600;", "${updateCmd}${skinFetch}CODE="} {
+			if strings.Contains(raw, stale) {
+				t.Errorf("%s still carries the old refresh behaviour %q", name, stale)
+			}
+		}
+	}
+}
+
 // TestSourceReturnsEmbeddedCopy pins the Source accessor: the export path
 // serves exactly the embedded bytes.
 func TestSourceReturnsEmbeddedCopy(t *testing.T) {

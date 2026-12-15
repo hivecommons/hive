@@ -3,6 +3,7 @@ package spoke
 import (
 	"io"
 	"log/slog"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -113,6 +114,87 @@ func TestAgentActivityForExpectedActiveHonorsOnDemandPack(t *testing.T) {
 	otherMode := AgentActivityFor(mgr, cfg, governor.State{}, "idle", "scanner", proc, nil)
 	if otherMode.ExpectedActive {
 		t.Error("agent with no cadence in current mode must not report ExpectedActive")
+	}
+}
+
+// stubObserver is a crux.ActivityObserver whose SessionMissing (the tmux
+// has-session probe) is supplied by the test.
+type stubObserver struct{ sessionMissing func(name string) bool }
+
+func (o stubObserver) SessionMissing(name string) bool { return o.sessionMissing(name) }
+func (stubObserver) AgentCapabilities(string) (bool, bool, bool, bool) {
+	return false, false, false, false
+}
+func (stubObserver) EffectiveBackend(string) (string, bool)         { return "claude", true }
+func (stubObserver) AgentCredentialRefreshable(string) (bool, bool) { return false, false }
+func (stubObserver) RestartTelemetry(string) (int, int, time.Time, string, bool) {
+	return 0, 0, time.Time{}, "", false
+}
+
+// #23939: the hub heartbeat's agents section probed agents one after another,
+// so a tmux server or manager lock that answered slowly was paid once per
+// agent and the section overran the 10 s collect budget. Every probe here
+// blocks until all of them have started, which only happens when the agents
+// are probed together.
+func TestAgentActivitiesForProbesAgentsConcurrently(t *testing.T) {
+	names := []string{"scanner", "reviewer", "reviewer-2", "guide"}
+	statuses := make(map[string]*crux.Process, len(names))
+	for _, n := range names {
+		statuses[n] = &crux.Process{PausedReason: "proc-" + n}
+	}
+	var started atomic.Int32
+	var stalled atomic.Bool
+	release := make(chan struct{})
+	mgr := stubObserver{sessionMissing: func(name string) bool {
+		if started.Add(1) == int32(len(names)) {
+			close(release)
+		}
+		select {
+		case <-release:
+		case <-time.After(5 * time.Second):
+			stalled.Store(true)
+		}
+		return name == "reviewer-2"
+	}}
+
+	got := AgentActivitiesFor(mgr, activityTestConfig(), governor.State{}, "busy", statuses, nil)
+
+	if stalled.Load() {
+		t.Fatal("agents were probed one after another; the heartbeat pays every agent's probe latency in sequence")
+	}
+	if len(got) != len(names) {
+		t.Fatalf("got activity for %d agents, want %d: %+v", len(got), len(names), got)
+	}
+	for _, n := range names {
+		act := got[n]
+		if act.PausedReason != "proc-"+n {
+			t.Errorf("%s: activity built from the wrong process (PausedReason %q)", n, act.PausedReason)
+		}
+		if act.SessionMissing != (n == "reviewer-2") {
+			t.Errorf("%s: SessionMissing = %v, want %v", n, act.SessionMissing, n == "reviewer-2")
+		}
+	}
+}
+
+// A probe panic must reach the caller, whose heartbeat collect recovers it. On
+// the probe's own goroutine it would crash the hive.
+func TestAgentActivitiesForRaisesAProbePanicOnTheCaller(t *testing.T) {
+	statuses := map[string]*crux.Process{"scanner": {}, "guide": {}}
+	mgr := stubObserver{sessionMissing: func(name string) bool {
+		if name == "guide" {
+			panic("tmux probe exploded")
+		}
+		return false
+	}}
+
+	recovered := func() (r any) {
+		defer func() { r = recover() }()
+		AgentActivitiesFor(mgr, activityTestConfig(), governor.State{}, "busy", statuses, nil)
+		return nil
+	}()
+
+	if recovered != "tmux probe exploded" {
+		t.Fatalf("caller recovered %v, want the probe's panic", recovered)
 	}
 }
 

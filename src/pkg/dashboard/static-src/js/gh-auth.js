@@ -419,7 +419,7 @@
          falls back to an initials avatar and the server-resolved
          display_name. */
       var ghAvatar = roleData.user.indexOf(':') === -1
-        ? 'https://github.com/' + roleData.user + '.png'
+        ? ghAvatarURL(roleData.user)
         : '';
       showGHAuthState(true, roleData.user, ghAvatar, roleData.role, roleData.display_name);
       return true;

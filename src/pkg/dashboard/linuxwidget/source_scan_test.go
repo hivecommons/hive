@@ -126,3 +126,31 @@ func TestSharedCoreStaysPlainScript(t *testing.T) {
 		}
 	}
 }
+
+// preferredRepRE matches the Planar form-factor binding: a desktop applet must
+// request the full card instead of leaving the choice to Plasma's size switch
+// (#23878).
+var preferredRepRE = regexp.MustCompile(`preferredRepresentation:\s*Plasmoid\.formFactor\s*===\s*PlasmaCore\.Types\.Planar\s*\?\s*fullRepresentation\s*:\s*compactRepresentation`)
+
+// TestPlasmaWidgetShowsFullCardOnDesktop pins the desktop representation so a
+// freshly added KDE widget shows the full card rather than only its compact
+// line in an empty frame. Plasma's default size for a new desktop applet can
+// fall below switchWidth/switchHeight, and without a preferredRepresentation
+// the size switch picked compact (#23878).
+func TestPlasmaWidgetShowsFullCardOnDesktop(t *testing.T) {
+	src, ok := widgetSources(t)["plasma/common/contents/ui/main.qml"]
+	if !ok {
+		t.Fatal("plasma/common/contents/ui/main.qml is missing")
+	}
+	if !strings.Contains(src, "import org.kde.plasma.core as PlasmaCore") {
+		t.Error("main.qml must import org.kde.plasma.core as PlasmaCore to name the Planar form factor")
+	}
+	if !preferredRepRE.MatchString(src) {
+		t.Error("main.qml must set preferredRepresentation to fullRepresentation for the Planar form factor so a desktop widget shows the full card")
+	}
+	for _, want := range []string{"switchWidth: 220", "switchHeight: 80"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("main.qml must set %q, the full card's minimum size, so a small desktop widget stays on the full card", want)
+		}
+	}
+}

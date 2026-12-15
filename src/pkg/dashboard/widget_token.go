@@ -231,6 +231,7 @@ type widgetSummaryAgent struct {
 // read-only call: the eval history the sparklines are drawn from and a
 // minimal agent list (name + state) for the running/total footer.
 func (s *Server) handleWidgetSummary(w http.ResponseWriter, r *http.Request) {
+	s.setWidgetSkinDigest(w, r)
 	hiveID := ""
 	if s.deps != nil && s.deps.Config != nil {
 		hiveID = s.deps.Config.HiveID

@@ -694,7 +694,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		stageTrackerApplyPersonActsOnPRPill(it)
 	}
 	stageTrackerApplyReauthor(resp.Items, store, status.GitHubBaseURL, now)
-	resp.NeedsHuman, resp.OnHold = stageTrackerHumanCounts(resp.Items)
+	resp.NeedsHuman, resp.OnHold, resp.WaitingOnPR = stageTrackerHumanCounts(resp.Items)
 	resp.WaitingOnHuman = stageTrackerWaitingOnHuman(resp.Items)
 	resp.IntegrationQueues = s.stageTrackerNativeQueues(now)
 	resp.IntegrationExecution = s.stageTrackerIntegrationExecution()
@@ -776,6 +776,12 @@ func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 	if stageTrackerOnHold(it) || it.Advisory != nil {
 		return false
 	}
+	// An issue whose only blocker is the PR covering it is waiting on that
+	// PR, not on a person: the PR row is the one human gate
+	// (stageTrackerIssueWaitingOnCoveringPR), reported in waiting_on_pr.
+	if stageTrackerIssueWaitingOnCoveringPR(it) {
+		return false
+	}
 	if it.BlockedOwnerReason != "" || stageTrackerFiledForHelpStuckReason(it) != "" {
 		return true
 	}
@@ -795,11 +801,12 @@ func stageTrackerOnHold(it StageTrackerItem) bool {
 	return slices.Contains(it.Modifiers, modHold)
 }
 
-// stageTrackerHumanCounts sets every item's NeedsHuman / OnHold flag and
-// returns the two totals for the payload header.
-func stageTrackerHumanCounts(items []StageTrackerItem) (needsHuman, onHold int) {
+// stageTrackerHumanCounts sets every item's NeedsHuman / OnHold / WaitingOnPR
+// flag and returns the three totals for the payload header.
+func stageTrackerHumanCounts(items []StageTrackerItem) (needsHuman, onHold, waitingOnPR int) {
 	for i := range items {
 		items[i].NeedsHumanWhy = stageTrackerNeedsHumanWhyFor(items[i])
+		items[i].WaitingOnPR = stageTrackerIssueWaitingOnCoveringPR(items[i])
 		items[i].NeedsHuman = stageTrackerNeedsHuman(items[i]) || items[i].NeedsHumanWhy != nil
 		items[i].OnHold = stageTrackerOnHold(items[i])
 		if items[i].NeedsHuman {
@@ -808,8 +815,11 @@ func stageTrackerHumanCounts(items []StageTrackerItem) (needsHuman, onHold int) 
 		if items[i].OnHold {
 			onHold++
 		}
+		if items[i].WaitingOnPR {
+			waitingOnPR++
+		}
 	}
-	return needsHuman, onHold
+	return needsHuman, onHold, waitingOnPR
 }
 
 // stageTrackerSunkMods are the modifiers that sink a row to the bottom of

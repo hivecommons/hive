@@ -195,7 +195,7 @@ type boot struct {
 	// agentActivityCh receives activity-driven agent-status broadcast requests
 	// (hivecommons/hive#22386). Buffered to avoid blocking the GitHub relay.
 	agentActivityCh chan struct{}
-	dataJanitor             *datajanitor.Janitor // set by wireDataJanitor; nil until bootCollectors
+	dataJanitor     *datajanitor.Janitor // set by wireDataJanitor; nil until bootCollectors
 	// taskEngine is nil unless workflow.tasks.enabled; it is published to the sandbox relay after the runner starts.
 	taskEngine                    atomic.Pointer[taskworkflow.Engine]
 	writeback                     *writeback.Gate
@@ -375,6 +375,9 @@ type boot struct {
 	// sentinelEvents serializes the per-PR sentinel evaluations that
 	// `pull_request` webhooks request (#13379).
 	sentinelEvents *sentinelEventQueue
+	// clankerEvents serializes the clanker-requested policy evaluations that
+	// `pull_request` opened/reopened webhooks request (#23935).
+	clankerEvents *clankerEventQueue
 	// forgeView is the owner/name view over forgeState the automerge lanes
 	// read and sweepTrigger their webhook trigger over it (#13377).
 	forgeView    *github.ForgeStateView

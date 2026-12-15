@@ -19,6 +19,12 @@
     var _experienceLoadPromise = null;
     var _experienceLastStatus = null;
     var _experienceFingerprint = '';
+    // Sections the viewer opened by clicking their sidebar entry even though
+    // the current experience layer hides them. Like the skin reveal, this is a
+    // session-only response to an explicit request: the next apply keeps the
+    // section and its nav item visible, and a reload returns to the layer's
+    // intended default.
+    var _experienceRevealed = Object.create(null);
 
     function hiveExperienceHiveID(status) {
       var source = status || window._lastStatus || {};
@@ -136,13 +142,13 @@
       Object.keys(known).forEach(function (id) {
         var section = document.getElementById(id) || document.querySelector('[data-dashboard-section="' + id + '"]');
         if (!section) return;
-        section.classList.toggle('xp-section-hidden', visible.indexOf(id) < 0);
+        section.classList.toggle('xp-section-hidden', visible.indexOf(id) < 0 && !_experienceRevealed[id]);
       });
       var navItems = document.querySelectorAll('.oc-nav-item[data-section]');
       for (var j = 0; j < navItems.length; j++) {
         var item = navItems[j];
         var navID = item.getAttribute('data-section');
-        item.classList.toggle('xp-nav-hidden', visible.indexOf(navID) < 0);
+        item.classList.toggle('xp-nav-hidden', visible.indexOf(navID) < 0 && !_experienceRevealed[navID]);
       }
       var active = document.querySelector('.oc-nav-item.active[data-section]');
       if (active && active.classList.contains('xp-nav-hidden') && typeof ocNavigate === 'function') {
@@ -151,6 +157,24 @@
         else ocNavigate(first, true);
       }
       if (typeof navGroupsRefresh === 'function') navGroupsRefresh();
+    }
+    // experienceSectionHidden reports whether the current layer is hiding a
+    // section right now.
+    function hiveExperienceSectionHidden(id) {
+      var section = document.getElementById(id);
+      return !!(section && section.classList && section.classList.contains('xp-section-hidden'));
+    }
+    // revealSection honours an explicit click on a destination the layer hides.
+    // Records the id so the next hiveExperienceApplySections keeps the section
+    // (and its nav entry) visible for the rest of the session.
+    function hiveExperienceRevealSection(id) {
+      var section = document.getElementById(id);
+      if (!section || !section.classList || !section.classList.contains('xp-section-hidden')) return false;
+      _experienceRevealed[id] = true;
+      section.classList.remove('xp-section-hidden');
+      var nav = document.querySelector('.oc-nav-item[data-section="' + id + '"]');
+      if (nav && nav.classList) nav.classList.remove('xp-nav-hidden');
+      return true;
     }
     function hiveExperienceApplyCollapsed(layer, level, tier, hiveID) {
       if (!layer || !Array.isArray(layer.collapsedSections)) return;

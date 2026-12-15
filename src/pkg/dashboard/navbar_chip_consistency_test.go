@@ -158,6 +158,197 @@ func TestNavbarStickyThreeZoneLayout(t *testing.T) {
 	}
 }
 
+// The theme control is a dropdown: the light/dark trigger keeps its one-click
+// toggle, and its menu carries the View (experience), Coach and Skins entries
+// that used to be separate nav chips. This pins the grouping so the bar does
+// not drift back to one chip per action.
+func TestNavbarThemeDropdownGroupsViewCoachAndSkins(t *testing.T) {
+	topbar := dashboardTopbarHTML(t)
+	wrapStart := strings.Index(topbar, `id="oc-theme-menu-wrap"`)
+	if wrapStart < 0 {
+		t.Fatal("topbar is missing #oc-theme-menu-wrap")
+	}
+	// The settings chip is the next control after the theme wrapper, so every
+	// moved id must appear before it to count as inside the dropdown.
+	settingsPos := strings.Index(topbar[wrapStart:], `id="oc-settings-btn"`)
+	if settingsPos < 0 {
+		t.Fatal("topbar is missing #oc-settings-btn after the theme wrapper")
+	}
+	themeBlock := topbar[wrapStart : wrapStart+settingsPos]
+	for _, want := range []string{
+		`id="oc-theme-menu"`,
+		`class="avatar-menu theme-menu"`,
+		`id="oc-theme-mode"`,
+		`id="oc-theme-mode-label"`,
+		`id="oc-xp-tier"`,
+		`id="skin-coach-btn"`,
+		`id="oc-skin-btn"`,
+	} {
+		if !strings.Contains(themeBlock, want) {
+			t.Errorf("theme dropdown missing %q", want)
+		}
+	}
+	// The light/dark rows were replaced by one toggle switch; the old explicit
+	// rows must not linger.
+	for _, gone := range []string{`id="oc-theme-light"`, `id="oc-theme-dark"`} {
+		if strings.Contains(topbar, gone) {
+			t.Errorf("topbar still carries the removed explicit theme row %q", gone)
+		}
+	}
+	// Each moved entry now exists exactly once, and standalone chips do not
+	// linger elsewhere in the top bar.
+	for _, id := range []string{`id="oc-xp-tier"`, `id="skin-coach-btn"`, `id="oc-skin-btn"`} {
+		if got := strings.Count(topbar, id); got != 1 {
+			t.Fatalf("topbar must carry exactly one %s, found %d", id, got)
+		}
+		if strings.Index(topbar, id) < wrapStart {
+			t.Errorf("%s must live inside the theme dropdown, found before it", id)
+		}
+	}
+}
+
+// The theme control is one segmented group of two independent buttons: the
+// glyph toggles light/dark and never opens the menu; the chevron owns the menu
+// popup. This pins both the split and the ARIA, so they cannot collapse back
+// into a single button that does both on one click.
+func TestNavbarThemeControlIsTwoSeparateButtons(t *testing.T) {
+	topbar := dashboardTopbarHTML(t)
+	wrapStart := strings.Index(topbar, `id="oc-theme-menu-wrap"`)
+	if wrapStart < 0 {
+		t.Fatal("topbar is missing #oc-theme-menu-wrap")
+	}
+	settingsPos := strings.Index(topbar[wrapStart:], `id="oc-settings-btn"`)
+	if settingsPos < 0 {
+		t.Fatal("topbar is missing #oc-settings-btn after the theme wrapper")
+	}
+	themeBlock := topbar[wrapStart : wrapStart+settingsPos]
+
+	glyph := regexp.MustCompile(`<[^>]+id="oc-theme-btn"[^>]*>`).FindString(themeBlock)
+	chevron := regexp.MustCompile(`<[^>]+id="oc-theme-menu-btn"[^>]*>`).FindString(themeBlock)
+	if glyph == "" {
+		t.Fatal("topbar is missing the #oc-theme-btn glyph button")
+	}
+	if chevron == "" {
+		t.Fatal("topbar is missing the #oc-theme-menu-btn chevron button")
+	}
+
+	// Glyph: a plain layout toggle, not a popup trigger.
+	if !strings.Contains(glyph, `class="nav-chip nav-chip--icon nav-chip--action layout-toggle"`) {
+		t.Errorf("glyph button must keep the layout-toggle nav-chip classes: %s", glyph)
+	}
+	if !strings.Contains(glyph, `data-action="toggleLayout"`) {
+		t.Errorf("glyph button must toggle the layout: %s", glyph)
+	}
+	for _, forbidden := range []string{`aria-haspopup`, `aria-expanded`, `aria-controls`} {
+		if strings.Contains(glyph, forbidden) {
+			t.Errorf("glyph toggle must not advertise a menu popup (%s): %s", forbidden, glyph)
+		}
+	}
+
+	// Chevron: the menu trigger, never a layout toggle.
+	if !strings.Contains(chevron, `aria-label="Theme and view menu"`) {
+		t.Errorf("chevron button must be labelled \"Theme and view menu\": %s", chevron)
+	}
+	for _, want := range []string{`aria-haspopup="menu"`, `aria-expanded="false"`, `aria-controls="oc-theme-menu"`} {
+		if !strings.Contains(chevron, want) {
+			t.Errorf("chevron button missing %q: %s", want, chevron)
+		}
+	}
+	if strings.Contains(chevron, `data-action="toggleLayout"`) {
+		t.Errorf("chevron button must not toggle the layout: %s", chevron)
+	}
+
+	// Both are tagged for the untagged-control ratchet and both exist once.
+	for _, tag := range []string{glyph, chevron} {
+		if !strings.Contains(tag, `data-ux-tier="beginner"`) {
+			t.Errorf("theme control button is missing data-ux-tier: %s", tag)
+		}
+	}
+	for _, id := range []string{`id="oc-theme-btn"`, `id="oc-theme-menu-btn"`} {
+		if got := strings.Count(topbar, id); got != 1 {
+			t.Fatalf("topbar must carry exactly one %s, found %d", id, got)
+		}
+	}
+}
+
+// The menu's Theme section is a single toggle row (an on/off switch with the
+// current mode named), backed by the hiveToggleThemeMode action that routes to
+// the same persistence as an explicit choice.
+func TestNavbarThemeMenuHasSingleModeToggle(t *testing.T) {
+	topbar := dashboardTopbarHTML(t)
+	row := regexp.MustCompile(`<[^>]+id="oc-theme-mode"[^>]*>`).FindString(topbar)
+	if row == "" {
+		t.Fatal("topbar is missing the #oc-theme-mode toggle row")
+	}
+	for _, want := range []string{
+		`role="menuitemcheckbox"`,
+		`aria-checked=`,
+		`data-action="hiveToggleThemeMode"`,
+		`data-ux-tier="beginner"`,
+	} {
+		if !strings.Contains(row, want) {
+			t.Errorf("theme mode toggle row missing %q: %s", want, row)
+		}
+	}
+	for _, want := range []string{`id="oc-theme-mode-label"`, `class="theme-mode-switch"`} {
+		if !strings.Contains(topbar, want) {
+			t.Errorf("theme mode toggle missing %q", want)
+		}
+	}
+}
+
+// The Skins row in the theme menu carries a label span the runtime fills with
+// the current look from the /api/skins selection.
+func TestNavbarSkinsRowCarriesCurrentSkinLabel(t *testing.T) {
+	topbar := dashboardTopbarHTML(t)
+	btn := regexp.MustCompile(`<[^>]+id="oc-skin-btn"[^>]*>`).FindString(topbar)
+	if btn == "" {
+		t.Fatal("topbar is missing #oc-skin-btn")
+	}
+	if !strings.Contains(btn, `data-action="toggleSkinMenu"`) {
+		t.Errorf("skins row must still open the picker: %s", btn)
+	}
+	if !strings.Contains(topbar, `id="oc-skin-btn-label"`) {
+		t.Error("skins row is missing #oc-skin-btn-label for the current-skin text")
+	}
+}
+
+// Code activity and the GitHub API budget indicator moved out of the top bar
+// into the account (avatar) menu, keeping their ids and hidden-until-data
+// behavior.
+func TestNavbarCodeActivityAndBudgetLiveInAvatarMenu(t *testing.T) {
+	topbar := dashboardTopbarHTML(t)
+	avatarStart := strings.Index(topbar, `id="oc-gh-avatar-wrap"`)
+	if avatarStart < 0 {
+		t.Fatal("topbar is missing #oc-gh-avatar-wrap")
+	}
+	avatarBlock := topbar[avatarStart:]
+	for _, want := range []string{
+		`id="oc-gh-menu-activity"`,
+		`id="oc-matrix-tab" href="?kiosk=1&amp;view=reader"`,
+		`class="avatar-menu-item gh-budget-chip" id="oc-gh-budget"`,
+	} {
+		if !strings.Contains(avatarBlock, want) {
+			t.Errorf("avatar menu missing moved activity entry %q", want)
+		}
+	}
+	for _, id := range []string{`id="oc-matrix-tab"`, `id="oc-gh-budget"`} {
+		if got := strings.Count(topbar, id); got != 1 {
+			t.Fatalf("topbar must carry exactly one %s, found %d", id, got)
+		}
+		if strings.Index(topbar, id) < avatarStart {
+			t.Errorf("%s must live inside the avatar menu, found before it", id)
+		}
+	}
+	// The navbar surfaces are gone: these ids are no longer standalone chips.
+	if strings.Contains(topbar[:avatarStart], `id="oc-matrix-tab"`) {
+		t.Error("Code activity must not remain a standalone nav chip")
+	}
+	if strings.Contains(topbar[:avatarStart], `id="oc-gh-budget"`) {
+		t.Error("GitHub API budget indicator must not remain a standalone nav chip")
+	}
+}
+
 func TestNavbarRemovedChipSpecificMetricOverrides(t *testing.T) {
 	html := indexHTML(t)
 	for _, forbidden := range []string{

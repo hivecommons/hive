@@ -200,6 +200,55 @@
       return null;
     }
 
+    // ── Spektacular hub executor backend/model/effort pickers ──
+    // Catalog dropdowns like the agents' pickers, with the reasoning-effort
+    // dropdown beside the model (hivecommons/hive#23861). Changing the
+    // backend rebuilds the model options in place and clears model/effort;
+    // changing the model clears an effort it does not offer. The effort
+    // field is patched in place so the rest of the dirty form is untouched.
+    function spekHubBackendOptions(current) {
+      const list = (typeof backendOptionList === 'function' ? backendOptionList() : []).slice();
+      if (current && list.indexOf(current) < 0) list.unshift(current);
+      return list.map(b => `<option value="${esc(b)}"${b === current ? ' selected' : ''}>${esc(typeof backendLabel === 'function' ? backendLabel(b) : b)}</option>`).join('');
+    }
+    function spekHubModelOptions(backend, current) {
+      const models = typeof modelsForBackend === 'function' ? modelsForBackend(backend) : [];
+      let opts = `<option value=""${current ? '' : ' selected'}>backend default</option>`;
+      let found = false;
+      opts += (models || []).map(m => { const sel = m.value === current; if (sel) found = true; return `<option value="${esc(m.value)}"${sel ? ' selected' : ''}>${esc(m.label || m.value)}</option>`; }).join('');
+      if (current && !found) opts += `<option value="${esc(current)}" selected>${esc(current + ' (current)')}</option>`;
+      return opts;
+    }
+    function spekHubEffortFieldHtml(f) {
+      if (typeof spekEffortOptionsHtml !== 'function') return '';
+      const backend = f.spektacularHubExecutorBackend || 'copilot';
+      const opts = spekEffortOptionsHtml(backend, f.spektacularHubExecutorModel || '', f.spektacularHubExecutorReasoningEffort || '');
+      if (!opts) return '';
+      return `<label for="ext-spektacular-hub-effort">Reasoning effort ${yamlHint('runs.spektacular.hub_executor.reasoning_effort')}</label><select id="ext-spektacular-hub-effort" data-ux-tier="beginner" data-change-action="spekHubInput" data-arg0="reasoning_effort" data-arg-types="s,v">${opts}</select>`;
+    }
+    function spekHubInput(key, value) {
+      const fields = { backend: 'spektacularHubExecutorBackend', model: 'spektacularHubExecutorModel', reasoning_effort: 'spektacularHubExecutorReasoningEffort' };
+      if (!fields[key]) return;
+      markDirty('features', fields[key], value || '');
+      const state = typeof _configState !== 'undefined' ? _configState : {};
+      const f = Object.assign({}, (state.data || {}).features || {}, (state.dirty || {}).features || {});
+      if (key === 'backend') {
+        markDirty('features', fields.model, '');
+        markDirty('features', fields.reasoning_effort, '');
+        f.spektacularHubExecutorModel = ''; f.spektacularHubExecutorReasoningEffort = '';
+        const ms = document.getElementById('ext-spektacular-hub-model');
+        if (ms) ms.innerHTML = spekHubModelOptions(value || '', '');
+      }
+      if (key === 'model' && f.spektacularHubExecutorReasoningEffort && typeof spekEffortsFor === 'function') {
+        if (spekEffortsFor(f.spektacularHubExecutorBackend || 'copilot', value || '').indexOf(f.spektacularHubExecutorReasoningEffort) < 0) {
+          markDirty('features', fields.reasoning_effort, '');
+          f.spektacularHubExecutorReasoningEffort = '';
+        }
+      }
+      const wrap = document.getElementById('ext-spektacular-hub-effort-wrap');
+      if (wrap) wrap.innerHTML = spekHubEffortFieldHtml(f);
+    }
+
     function renderGovExtensions(f) {
       const status = window._lastStatus || {};
       const spek = status.spektacular || status.spektacular_status || (((status.health || {}).spektacular) || {});
@@ -242,8 +291,9 @@
           ${extensionSubsection('Hub executor', `
             ${extensionToggleHTML(!!f.spektacularHubExecutor, 'spektacularHubExecutor', 'Hub executes unclaimed spec/plan stages (no ClankeR needed)')}
             <div class="config-field-row">
-              <div class="config-field"><label for="ext-spektacular-hub-backend">Backend</label><input id="ext-spektacular-hub-backend" type="text" value="${esc(f.spektacularHubExecutorBackend || 'copilot')}" placeholder="copilot" data-change-action="markDirty" data-arg0="features" data-arg1="spektacularHubExecutorBackend" data-arg-types="s,s,w"></div>
-              <div class="config-field"><label for="ext-spektacular-hub-model">Model</label><input id="ext-spektacular-hub-model" type="text" value="${esc(f.spektacularHubExecutorModel || '')}" placeholder="backend default" data-change-action="markDirty" data-arg0="features" data-arg1="spektacularHubExecutorModel" data-arg-types="s,s,w"></div>
+              <div class="config-field"><label for="ext-spektacular-hub-backend">Backend ${yamlHint('runs.spektacular.hub_executor.backend')}</label><select id="ext-spektacular-hub-backend" data-change-action="spekHubInput" data-arg0="backend" data-arg-types="s,v">${spekHubBackendOptions(f.spektacularHubExecutorBackend || 'copilot')}</select></div>
+              <div class="config-field"><label for="ext-spektacular-hub-model">Model ${yamlHint('runs.spektacular.hub_executor.model')}</label><select id="ext-spektacular-hub-model" data-change-action="spekHubInput" data-arg0="model" data-arg-types="s,v">${spekHubModelOptions(f.spektacularHubExecutorBackend || 'copilot', f.spektacularHubExecutorModel || '')}</select></div>
+              <div class="config-field" id="ext-spektacular-hub-effort-wrap">${spekHubEffortFieldHtml(f)}</div>
               <div class="config-field"><label for="ext-spektacular-hub-timeout">Timeout seconds</label><input id="ext-spektacular-hub-timeout" type="number" min="1" step="1" value="${esc(String(f.spektacularHubExecutorTimeoutS || 1800))}" data-change-action="markDirty" data-arg0="features" data-arg1="spektacularHubExecutorTimeoutS" data-arg-types="s,s,N"></div>
             </div>
             <div class="config-field-row">
@@ -1313,7 +1363,7 @@
           ${f.customersInferenceEffective !== f.customersInference ? `<p class="config-help">HIVE_CUSTOMERS_INFERENCE_ENABLED (or turning Customers off) overrides this setting: suggestions are currently <b>${f.customersInferenceEffective ? 'on' : 'off'}</b>.</p>` : ''}
           <div class="config-toggle">
             <div class="config-toggle-switch ${f.customersAvatars ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="customersAvatarsEnabled"></div>
-            <span class="config-toggle-label">Customer avatars ${yamlHint('customers.avatars.enabled')} ${settingHelpMark('settings', 'features', 'Customer avatars', `ON by default. The Customers list shows a person's GitHub picture next to their name when they have a confirmed GitHub login. This is the one thing in Customers that leaves your browser: it asks github.com for https://github.com/<login>.png, once per person on screen, and sends no referrer. Nothing goes to the hive's server or the hub, and nobody known only by email is looked up anywhere. Off, the list shows initials and makes no request to github.com. Applies on the next refresh. HIVE_CUSTOMERS_AVATARS_ENABLED overrides it. See src/docs/design/customers.md.`)}</span>
+            <span class="config-toggle-label">Customer avatars ${yamlHint('customers.avatars.enabled')} ${settingHelpMark('settings', 'features', 'Customer avatars', `ON by default. The Customers list shows a person's GitHub picture next to their name when they have a confirmed GitHub login. This is the one thing in Customers that leaves your browser: it asks GitHub's image host for https://avatars.githubusercontent.com/<login>, once per person on screen, and sends no referrer. Nothing goes to the hive's server or the hub, and nobody known only by email is looked up anywhere. Off, the list shows initials and makes no request to GitHub. Applies on the next refresh. HIVE_CUSTOMERS_AVATARS_ENABLED overrides it. See src/docs/design/customers.md.`)}</span>
           </div>
           ${f.customersAvatarsEffective !== f.customersAvatars ? `<p class="config-help">HIVE_CUSTOMERS_AVATARS_ENABLED overrides this setting: avatars are currently <b>${f.customersAvatarsEffective ? 'on' : 'off'}</b>.</p>` : ''}
           <div class="config-toggle">

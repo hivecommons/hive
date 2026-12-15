@@ -1473,6 +1473,18 @@ if [ "$(id -u)" = "0" ]; then
     chmod 440 /data/secrets/bob_api_key 2>/dev/null || true
   fi
 
+  # The ttyd Unix socket's directory (GHSA-4gvf-ww8h-xwq9; see the ttyd
+  # startup block at the bottom of this script): dev-owned and 0700, so only
+  # the hive's own uid — ttyd, the Go dashboard and the Node proxy, all dev —
+  # can traverse to the socket. Group is deliberately NOT node: group node IS
+  # the agents, and the socket is a writable terminal into this container.
+  # Created here because /var/run is root-owned and the dev phase cannot mkdir
+  # under it; the dev phase verifies the mode and falls back to TCP when it is
+  # wrong.
+  _ttyd_sock_dir="$(dirname "${HIVE_TTYD_SOCKET:-/var/run/hive/ttyd.sock}")"
+  mkdir -p "$_ttyd_sock_dir" && chown dev:node "$_ttyd_sock_dir" 2>/dev/null || true
+  chmod 700 "$_ttyd_sock_dir" 2>/dev/null || true
+  unset _ttyd_sock_dir
   mkdir -p /var/run/hive-metrics && chown dev:node /var/run/hive-metrics 2>/dev/null || true
   mkdir -p /var/run/hive-metrics/agent-tokens && chown dev:node /var/run/hive-metrics/agent-tokens 2>/dev/null || true
   # 0755 explicitly, not umask-dependent: gh-wrapper.sh's author gate trusts
@@ -3194,6 +3206,43 @@ hive_ensure_ttyd_attach_key() {
 }
 hive_ensure_ttyd_attach_key
 
+
+
+# ── ttyd transport decision (GHSA-4gvf-ww8h-xwq9) ──────────────────────
+# SECURITY: ttyd is a WRITABLE terminal into the container that holds the
+# GitHub credentials, so the only path to it is the Node proxy's /terminal
+# route (and the Go dashboard's own /terminal proxy), which authenticate
+# first (cookie on hosted hives, ?token= on self-hosted). By DEFAULT ttyd
+# listens on a Unix socket in a 0700 directory only the hive's own uid can
+# traverse, so no other uid in the container can reach it at all and no
+# credential is needed (ttyd's -c credential used to be the dashboard token,
+# world-readable in /proc/<ttyd-pid>/cmdline). An operator who sets
+# HIVE_TTYD_BIND keeps the legacy TCP mode, credentialed exactly as before.
+# The DECISION is made and exported here, before the Go binary and the Node
+# proxy start, so all three processes pick the same transport; the ttyd
+# launch itself (credential, listen args, respawn loop) happens at the
+# bottom of this script, after the servers are up.
+TTYD_BIND="${HIVE_TTYD_BIND:-}"
+TTYD_SOCKET="${HIVE_TTYD_SOCKET:-/var/run/hive/ttyd.sock}"
+TTYD_TRANSPORT="tcp"
+TTYD_LISTEN_ARGS=""
+if [ -z "$TTYD_BIND" ]; then
+  TTYD_SOCK_DIR="$(dirname "$TTYD_SOCKET")"
+  # 0700 owner-only is the control: the socket grants a writable terminal,
+  # and group node IS the agents, so neither group nor other may traverse.
+  # Both stat dialects so the check also behaves on the shells the tests
+  # run under. Anything not provably 0700-and-writable falls back to TCP.
+  mkdir -p "$TTYD_SOCK_DIR" 2>/dev/null && chmod 700 "$TTYD_SOCK_DIR" 2>/dev/null || true
+  TTYD_SOCK_MODE="$(stat -c %a "$TTYD_SOCK_DIR" 2>/dev/null || stat -f %Lp "$TTYD_SOCK_DIR" 2>/dev/null || echo 000)"
+  if [ -d "$TTYD_SOCK_DIR" ] && [ -w "$TTYD_SOCK_DIR" ] && [ "$TTYD_SOCK_MODE" = "700" ]; then
+    TTYD_TRANSPORT="socket"
+    TTYD_LISTEN_ARGS="-i ${TTYD_SOCKET}"
+  else
+    echo "[entrypoint] WARN: cannot use ttyd socket ${TTYD_SOCKET} (dir missing, unwritable or not 0700); falling back to loopback TCP with the ttyd credential"
+  fi
+fi
+export HIVE_TTYD_TRANSPORT
+
 echo "[entrypoint] Starting Go binary on :${HIVE_API_PORT} (uid=$(id -u))"
 hive "$@" &
 HIVE_PID=$!
@@ -3259,17 +3308,17 @@ cd /opt/hive/proxy && node server.js &
 PROXY_PID=$!
 
 TTYD_PORT="${HIVE_TTYD_PORT:-7681}"
-# SECURITY: ttyd is a WRITABLE terminal into the container that holds the GitHub
-# credentials, so :7681 must NEVER be reachable directly — the only path to it is
-# the Node proxy's /terminal route, which authenticates first (cookie on hosted
-# hives, ?token= on self-hosted). It binds to loopback so nothing on the pod
-# network (or a raw nginx stream proxy) can reach it without going through that
-# gate. As defense in depth, ttyd is additionally credentialed when a dashboard
-# token is available.
-TTYD_BIND="${HIVE_TTYD_BIND:-127.0.0.1}"
-TTYD_CRED="${HIVE_TTYD_CREDENTIAL:-}"
-if [ -z "$TTYD_CRED" ] && [ -n "${HIVE_DASHBOARD_TOKEN:-}" ]; then
-  TTYD_CRED="hive:${HIVE_DASHBOARD_TOKEN}"
+# The ttyd launch. The transport was decided and exported above (before the
+# Go binary and the proxy started); this half only renders the flags.
+TTYD_CRED=""
+if [ "$TTYD_TRANSPORT" = "tcp" ]; then
+  TTYD_CRED="${HIVE_TTYD_CREDENTIAL:-}"
+  if [ -z "$TTYD_CRED" ] && [ -n "${HIVE_DASHBOARD_TOKEN:-}" ]; then
+    TTYD_CRED="hive:${HIVE_DASHBOARD_TOKEN}"
+  fi
+fi
+if [ -n "${HIVE_TTYD_CREDENTIAL:-}" ] && [ "$TTYD_TRANSPORT" = "socket" ]; then
+  echo "[entrypoint] NOTE: HIVE_TTYD_CREDENTIAL is ignored in socket mode — the socket's 0700 directory is the gate, and a -c credential would put its value on ttyd's world-readable argv (GHSA-4gvf-ww8h-xwq9). Set HIVE_TTYD_BIND to run TCP mode with a credential."
 fi
 # CRED_ARGS carries ONLY the credential. --url-arg (-a) is passed unconditionally
 # on the ttyd command line below and must never live in here: #4593 was caused by
@@ -3282,7 +3331,21 @@ CRED_ARGS=""
 if [ -n "$TTYD_CRED" ]; then
   CRED_ARGS="-c ${TTYD_CRED}"
 fi
-echo "[entrypoint] Starting ttyd on ${TTYD_BIND}:${TTYD_PORT}"
+# The listen arguments: a socket path in socket mode, bind address and port
+# in TCP mode (the loopback bind is the TCP-mode control from #2178; the
+# socket's 0700 directory replaces it in socket mode).
+TTYD_ADDR_ARGS="${TTYD_LISTEN_ARGS}"
+if [ "$TTYD_TRANSPORT" != "socket" ]; then
+  [ -z "$TTYD_BIND" ] && TTYD_BIND="127.0.0.1"
+  TTYD_ADDR_ARGS="-i ${TTYD_BIND} -p ${TTYD_PORT}"
+fi
+# The socket path is not a secret: it grants nothing without traverse on the
+# 0700 directory that holds it.
+TTYD_DESC="unix socket ${TTYD_SOCKET}"
+if [ "$TTYD_TRANSPORT" != "socket" ]; then
+  TTYD_DESC="${TTYD_BIND}:${TTYD_PORT}"
+fi
+echo "[entrypoint] Starting ttyd on ${TTYD_DESC}"
 # Wrap ttyd in a respawn loop: ttyd exits on SIGHUP (its close signal),
 # and orphaned LISTEN sockets block rebind, so we wait before retrying.
 #
@@ -3305,9 +3368,9 @@ TTYD_RESPAWN_DELAY_SECS=5
     # back to its default session name, and the browser terminal dies with
     # "no tmux socket found for session 'supervisor'" (#4593).
     # shellcheck disable=SC2086
-    ttyd -W -a ${CRED_ARGS} -i "${TTYD_BIND}" -p "${TTYD_PORT}" -t fontSize=14 -t disableLeaveAlert=true /usr/local/bin/ttyd-tmux.sh
+    ttyd -W -a ${CRED_ARGS} ${TTYD_ADDR_ARGS} -t fontSize=14 -t disableLeaveAlert=true /usr/local/bin/ttyd-tmux.sh
     echo "[entrypoint] ttyd exited (rc=$?), respawning in ${TTYD_RESPAWN_DELAY_SECS}s..."
-    sleep "$TTYD_RESPAWN_DELAY_SECS"
+    sleep "$TTYD_RESPAWN_DELAY_SECS}"
   done
 ) &
 TTYD_PID=$!

@@ -166,7 +166,7 @@ func TestCIReportingStalledWaitsOnYouInTheTracker(t *testing.T) {
 	}
 
 	items := build(repos[0].Ownership)
-	needsHuman, _ := stageTrackerHumanCounts(items)
+	needsHuman, _, _ := stageTrackerHumanCounts(items)
 	waiting := stageTrackerWaitingOnHuman(items)
 	it := items[0]
 	if needsHuman != 1 || it.NeedsHumanWhy == nil || it.NeedsHumanWhy.Source != needsHumanSourceCIReportingStalled || it.NeedsHumanWhy.Reason != decision.Reason {

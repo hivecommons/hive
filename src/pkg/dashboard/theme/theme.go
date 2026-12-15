@@ -42,6 +42,19 @@ const (
 	backgroundCardRaisedSelectors = ".agent-card:hover,.agent-card:focus-within,.repo-card:hover,.repo-card:focus-within,.card-inset:hover,.card-inset:focus-within,.card-tile:hover,.card-tile:focus-within,.row-card:hover,.row-card:focus-within,.campaigns-card:hover,.campaigns-card:focus-within,.nous-card:hover,.nous-card:focus-within,.kb-setup-card:hover,.kb-setup-card:focus-within"
 )
 
+// canvasCSS pins the page canvas (the body background behind the sidebar and
+// the content cards) to the skin's own surface token. It is emitted after the
+// skin's custom CSS, so a literal `body{background:#fff}` in a one-palette
+// skin cannot paint a light canvas in dark mode.
+//
+// The selector is scoped to :not(.light-mode) on purpose. In light mode the
+// dashboard's own body.light-mode rule already carries the light canvas at a
+// higher specificity, and a skin that deliberately styles body.light-mode
+// keeps winning; in dark mode the page canvas is always the dark surface the
+// palette resolves to, including the derived dark palette a light-only skin
+// (dark: false) falls back to (see darkModeTokens).
+const canvasCSS = "body:not(.light-mode){background:var(--surface-0);}\n"
+
 const layoutGuardCSS = `/* hive dashboard theme layout guard: themes may skin tokens, not structural chrome */
 body #oc-topbar.oc-topbar{--topbar-grid-columns:auto minmax(var(--topbar-center-min,0px),1fr) auto!important;position:fixed!important;left:var(--sidebar-w)!important;right:auto!important;display:grid!important;grid-template-columns:var(--topbar-grid-columns)!important;width:100%!important;max-width:calc(100% - var(--sidebar-w))!important;box-sizing:border-box!important;}
 body #oc-topbar.oc-topbar>.oc-topbar-left{justify-self:start!important;justify-content:flex-start!important;text-align:left!important;display:flex!important;max-width:100%!important;min-width:0!important;}
@@ -475,6 +488,7 @@ func css(th Theme) (string, error) {
 			b.WriteByte('\n')
 		}
 	}
+	b.WriteString(canvasCSS)
 	b.WriteString(layoutGuardCSS)
 	return b.String(), nil
 }

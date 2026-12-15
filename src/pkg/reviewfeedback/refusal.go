@@ -26,6 +26,36 @@ var (
 	credentialQuery = regexp.MustCompile(`(?i)([?&](?:access_token|token|client_secret|password|sig|signature|key)=)[^&\s"')]+`)
 )
 
+// WithheldReplyBody replaces a draft the proxy refused because it contained
+// a credential-shaped string: the draft is never stored or quoted, but the
+// needs-human note still tells a person a reply was refused
+// (GHSA-5jfc-9x64-jv63).
+const WithheldReplyBody = "reply withheld: the proxy refused it because it contained a credential-shaped string"
+
+// writeBodyRefusalPrefix opens the proxy's credential-shape guard refusal
+// (crux/proxy inspectGitHubWriteEgress): "credential shape in write body:
+// <category>".
+const writeBodyRefusalPrefix = "credential shape in write body"
+
+// RedactReplyBody is the body RecordBlockedReply keeps for a refused reply:
+// the drafted text scrubbed of credential shapes, or WithheldReplyBody when
+// the refusal was the credential guard itself, or when a shape survives the
+// scrub. A draft is quoted in a public PR comment by the needs-human note,
+// so it must never carry a credential the proxy would have blocked
+// (GHSA-5jfc-9x64-jv63).
+func RedactReplyBody(body, reason string) string {
+	if strings.HasPrefix(strings.TrimSpace(reason), writeBodyRefusalPrefix) {
+		return WithheldReplyBody
+	}
+	scrubbed := logscrub.ScrubString(body)
+	scrubbed = urlUserinfo.ReplaceAllString(scrubbed, "${1}[REDACTED]@")
+	scrubbed = credentialQuery.ReplaceAllString(scrubbed, "${1}[REDACTED]")
+	if _, found := logscrub.FindSecret(scrubbed); found {
+		return WithheldReplyBody
+	}
+	return scrubbed
+}
+
 // RefusalReason reduces the reason the proxy gave for refusing a reply to one
 // line a person can read in the needs-human note and the log: credentials
 // (tokens, URL userinfo, credential query parameters) are masked, whitespace

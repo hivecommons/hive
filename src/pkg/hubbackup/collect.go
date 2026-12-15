@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -411,7 +412,33 @@ func buildSpokeReadScript() string {
 	return sb.String()
 }
 
-// parseSpokeStream decodes the marker-delimited base64 stream.
+// validSpokeFileName reports whether name is one of the files the spoke read
+// script can emit. The marker lines of the exec stream are controlled by the
+// spoke (its owner has root inside its own container and can change what the
+// script prints), so a name is only accepted when the backup itself asked for
+// it: one of spokeFiles, or the basename of a gh-app-key*.pem key. A traversal
+// such as ../../secrets/x.json, an absolute path, or any other name must be
+// refused before it can steer the archive builder's filepath.Join somewhere
+// under another directory of the restore tree.
+func validSpokeFileName(name string) bool {
+	if name == "" || !filepath.IsLocal(name) {
+		return false
+	}
+	if strings.ContainsAny(name, `/\`) {
+		return false
+	}
+	for _, f := range spokeFiles {
+		if name == f {
+			return true
+		}
+	}
+	return strings.HasPrefix(name, "gh-app-key") && strings.HasSuffix(name, ".pem")
+}
+
+// parseSpokeStream decodes the marker-delimited base64 stream. Every file name
+// in the stream is spoke-controlled, so it must be one of the expected spoke
+// files (see validSpokeFileName); anything else fails the spoke's backup
+// rather than reaching the archive.
 func parseSpokeStream(data []byte) (map[string][]byte, error) {
 	out := map[string][]byte{}
 	var current string
@@ -438,6 +465,9 @@ func parseSpokeStream(data []byte) (map[string][]byte, error) {
 			}
 			name := strings.TrimSuffix(strings.TrimPrefix(line, spokeStreamPrefix), spokeStreamDelim)
 			current = strings.TrimSpace(name)
+			if !validSpokeFileName(current) {
+				return nil, fmt.Errorf("spoke stream names %q, which the spoke read script never emits", current)
+			}
 			continue
 		}
 		if current != "" && strings.TrimSpace(line) != "" {

@@ -89,6 +89,54 @@ func TestSpekHubExecutorClaimPreservesTriageAndSkipsRelayLease(t *testing.T) {
 	}
 }
 
+// The configured hub-executor reasoning effort reaches the stage CLI the
+// same way agent sessions pass theirs (#23861).
+func TestSpekHubExecutorPassesReasoningEffortToStageCLI(t *testing.T) {
+	hub, s, _, _ := spekHub(t)
+	now := time.Now()
+	runKey := "myorg/repo1#57"
+	key := spekRepo + "!" + runKey + ":" + StageSpec
+	admitTask := runAdmissionTaskPrefix + sanitizeReceiptSegment(runKey)
+	hub.leaseMu.Lock()
+	hub.leases[leaseKey(runAdmissionIdentity, admitTask)] = &taskLease{identity: runAdmissionIdentity, taskID: admitTask, repo: spekRepo, number: 57, key: key, title: "Do thing", stage: StageSpec, gen: 1, triageVerdict: "spec", triageRationale: "needs design", expiresAt: now.Add(leaseTTL)}
+	if err := hub.saveLeasesLocked(); err != nil {
+		t.Fatal(err)
+	}
+	hub.leaseMu.Unlock()
+	worktree := runStageWorktreePath(config.DefaultSpektacularHubExecutorIdentity, runKey, StageSpec, 1)
+	if err := os.MkdirAll(filepath.Join(worktree, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(worktree, ".spektacular"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runs := config.RunsConfig{MaxStageRetries: 2, Spektacular: config.SpektacularConfig{Enabled: true, HubExecutor: config.SpektacularHubExecutorConfig{Backend: "codex", ReasoningEffort: "High"}}}
+	e := NewSpekHubExecutor(s, runs, "copilot", "", nil, nil)
+	if e.ReasoningEffort != "high" {
+		t.Fatalf("ReasoningEffort = %q, want high", e.ReasoningEffort)
+	}
+	var stageCmd string
+	e.Exec = func(_ context.Context, _ string, _ []string, name string, args ...string) ([]byte, error) {
+		if name == "spektacular" && len(args) >= 2 && args[0] == "status" {
+			return spekStatusReportJSON(StageSpec, args[1], "draft", ""), nil
+		}
+		if name == "sh" {
+			stageCmd = strings.Join(args, " ")
+		}
+		return []byte("ok"), nil
+	}
+	stages, err := e.unclaimedStages()
+	if err != nil || len(stages) != 1 {
+		t.Fatalf("unclaimed stages = %d, %v", len(stages), err)
+	}
+	if err := e.executeStage(context.Background(), stages[0]); err != nil {
+		t.Fatalf("executeStage: %v", err)
+	}
+	if !strings.Contains(stageCmd, `model_reasoning_effort="high"`) {
+		t.Fatalf("stage CLI missing reasoning effort: %q", stageCmd)
+	}
+}
+
 func TestSpekHubExecutorPrepareWorkspaceCreatesCloneAndWorktree(t *testing.T) {
 	for _, tc := range []struct{ name, binary, want string }{
 		{"default", "", "spektacular"},

@@ -910,36 +910,13 @@ CMD=$(backend_binary "$AGENT_BACKEND")
 # — raw, bash dies at the first paren before the CLI starts. The raw
 # backend_perm_flag stays for argv consumers; see backends.conf.
 PERM_FLAG=$(backend_perm_flag_shell "$AGENT_BACKEND")
-MODEL_FLAG=""
-if [[ -n "${AGENT_MODEL:-}" ]]; then
-  case "$AGENT_BACKEND" in
-    # goose takes its model from config/env, not a --model flag.
-    #
-    # bob is excluded because --model is actively FATAL, not merely unused:
-    # bob auto-selects its own model, and passing one leaves its model config
-    # undefined so every prompt dies with
-    # "🛑 Cannot read properties of undefined (reading 'maxTokens')".
-    # Verified against bobshell 1.0.6. PR #2249 removed it hub-side; this is
-    # the same fix on the contributor-relay path.
-    goose|bob) ;;
-    *) MODEL_FLAG="--model $AGENT_MODEL" ;;
-  esac
-fi
+# Model and effort flags come from backends.conf's backend_selection_flags_shell,
+# the same function local mode uses and the relay's builder is pinned against
+# (#16222). A private copy here drifted: it gave agy no --effort, so agy ran at
+# its own default whatever AGENT_REASONING_EFFORT asked for (#23982).
+SELECTION_FLAGS=$(backend_selection_flags_shell "$AGENT_BACKEND" "${AGENT_MODEL:-}" "${AGENT_REASONING_EFFORT:-}")
 if [[ "$AGENT_BACKEND" == "pi" && "${AGENT_MODEL:-}" == mlx/* ]]; then
-  MODEL_FLAG+=" --extension $(printf %q "${SCRIPT_DIR}/mlx-pi-extension.js")"
-fi
-REASONING_FLAG=""
-if [[ "$AGENT_BACKEND" == "codex" && -n "${AGENT_REASONING_EFFORT:-}" ]]; then
-  REASONING_FLAG="-c 'model_reasoning_effort=\"${AGENT_REASONING_EFFORT}\"'"
-fi
-# claude takes `--effort low|medium|high|xhigh|max` (hivecommons/hive#8377).
-# Same drop-not-fail rule as the relay: a value claude does not accept is
-# logged and left off rather than handed to a CLI that would refuse it.
-if [[ "$AGENT_BACKEND" == "claude" && -n "${AGENT_REASONING_EFFORT:-}" ]]; then
-  case "$AGENT_REASONING_EFFORT" in
-    low|medium|high|xhigh|max) REASONING_FLAG="--effort ${AGENT_REASONING_EFFORT}" ;;
-    *) echo "contributor-agent: ignoring AGENT_REASONING_EFFORT='${AGENT_REASONING_EFFORT}' (claude accepts low|medium|high|xhigh|max)" >&2 ;;
-  esac
+  SELECTION_FLAGS+=" --extension $(printf %q "${SCRIPT_DIR}/mlx-pi-extension.js")"
 fi
 
 # Seed Claude Code's first-run config for every backend that drives the claude
@@ -963,7 +940,7 @@ if [[ "$CONTRIBUTOR_MODE" == "interactive" ]]; then
   # still forks the pane into the dead directory. The `cd` in the literal
   # launch line is what actually carries the fix; -c is defense-in-depth for a
   # healthy server.
-  tmux send-keys -t "$TMUX_SESSION" "cd $(printf %q "$HIVE_AGENT_CWD") && $CMD $PERM_FLAG $MODEL_FLAG $REASONING_FLAG" Enter
+  tmux send-keys -t "$TMUX_SESSION" "cd $(printf %q "$HIVE_AGENT_CWD") && $CMD $PERM_FLAG $SELECTION_FLAGS" Enter
 
   # Auto-dismiss startup prompts (workspace trust, theme picker, etc.)
   AUTO_DISMISS_ATTEMPTS=10

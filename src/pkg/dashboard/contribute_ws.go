@@ -800,6 +800,13 @@ type WSMessage struct {
 	Prompt      string `json:"prompt,omitempty"`
 	// PlainTextAgentFooter is the assigning hub's setting for this task.
 	PlainTextAgentFooter bool `json:"plain_text_agent_footer,omitempty"`
+	// BaseBranch and PushToFork tell the relay which branch the task's work
+	// belongs on and that the contributor cannot push upstream, so the PR comes
+	// from their fork. The relay then syncs the fork's copy of BaseBranch with
+	// upstream before the agent starts (#23930); an empty BaseBranch means the
+	// upstream default branch. Additive: older relays ignore both.
+	BaseBranch string `json:"base_branch,omitempty"`
+	PushToFork bool   `json:"push_to_fork,omitempty"`
 	// Requirements carries the hub-derived task-side capability requirements
 	// used by #2547 routing. Additive and advisory: older relays ignore it, and
 	// enforcement already happened server-side before assignment.
@@ -3921,7 +3928,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		profile.Team = nil
 	}
 	if profile.AvatarURL == "" {
-		profile.AvatarURL = fmt.Sprintf("https://github.com/%s.png", profile.GitHubUsername)
+		profile.AvatarURL = githubAvatarURL(profile.GitHubUsername)
 	}
 	if clientRole != "" {
 		profile.PreferredRole = clientRole
@@ -5660,7 +5667,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 	// held fix task, and before settlement records its activity snapshot.
 	if s.contributor != nil && msg.TaskID != "" && h.fixTaskHeldForComplete(s.contributor, msg.TaskID) {
 		s.applyTerminalModelSource(msg)
-		if h.completeFixTask(s.contributor, msg.TaskID) {
+		if h.completeFixTask(s.contributor, msg.TaskID, msg.VerdictReason) {
 			h.logger.Info("[contribute-ws] fix-pr task done", "username", identityOf(s.contributor), "task", msg.TaskID)
 			return
 		}
@@ -6180,6 +6187,14 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			}
 			if d, ok := runDurationSeconds(runStart, time.Now()); ok {
 				runRec.DurationS = d
+			}
+			// #24003: a completion with nothing behind it is a run the
+			// operator has to diagnose, so it keeps its pane like a failed
+			// or abandoned one. Clean completions still store none. The
+			// frame's own pane is the one to keep: the handler above has
+			// already replaced tmuxOutput with it, so it is all there is.
+			if isNoResultRun(runRec.Outcome, runRec.PRURL, runRec.Verdict, runRec.CompletionSignal) {
+				runRec.PaneTail = boundPaneTail(msg.TmuxOutput)
 			}
 			h.auditRelay(s.contributor, agentaudit.AuditRelayTaskCompleted, completedTask,
 				"pr_url", verifiedPR, "verdict", verdict, "duration_s", int(runRec.DurationS),

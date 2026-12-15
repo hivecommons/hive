@@ -485,6 +485,7 @@ func meetingPersonaFactory(cfg *config.Config, persona config.ResolvedMeetingsPe
 // profile.
 func meetingCLIModel(llm config.ResolvedMeetingsLLM, mc meetllm.Config, meetingID string, logger *slog.Logger) (betty.MeetLLM, bool) {
 	mc.Provider, mc.Backend, mc.Model = meetllm.ProviderAgentBackend, llm.AgentBackend, llm.Model
+	mc.ReasoningEffort = llm.CLI.ReasoningEffort
 	mc.CLIBinary, mc.CLIHome, mc.RecycleTurns = llm.CLI.Binary, llm.CLI.Home, llm.CLI.RecycleTurns
 	mc.Timeout = time.Duration(llm.CLI.AddressedTimeoutMS) * time.Millisecond
 	mc.Getenv = meetingCLIGetenv(os.Getenv)
@@ -645,6 +646,9 @@ func meetingSpekEnv(getenv func(string) string, llm config.ResolvedMeetingsLLM, 
 			meetllm.EnvSlotsDir+"="+slotsDir,
 			meetllm.EnvMaxInFlight+"="+strconv.Itoa(llm.MaxInFlight),
 		)
+		if llm.ReasoningEffort != "" {
+			env = append(env, meetllm.EnvReasoningEffort+"="+llm.ReasoningEffort)
+		}
 		if llm.APIKey != "" {
 			env = append(env, meetllm.EnvAPIKey+"="+llm.APIKey)
 		}
@@ -666,6 +670,9 @@ func meetingSpekEnv(getenv func(string) string, llm config.ResolvedMeetingsLLM, 
 			meetllm.EnvSlotsDir+"="+slotsDir,
 			meetllm.EnvMaxInFlight+"="+strconv.Itoa(llm.MaxInFlight),
 		)
+		if llm.CLI.ReasoningEffort != "" {
+			env = append(env, meetllm.EnvReasoningEffort+"="+llm.CLI.ReasoningEffort)
+		}
 		if llm.CLI.Binary != "" {
 			env = append(env, meetllm.EnvCLIBinary+"="+llm.CLI.Binary)
 		}
