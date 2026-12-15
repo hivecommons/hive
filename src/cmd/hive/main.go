@@ -2909,7 +2909,13 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	// whereas the kick-log archive does PVC I/O on NFS and nobody is waiting on
 	// it. The hub is resolved lazily inside the closure because the contributor
 	// hub is not constructed until registerContributeRoutes runs, below.
+	//
+	// The drain also stops this pod taking relays back (#24088): the hub
+	// refuses new upgrades from then on, and readiness closes first so the
+	// endpoint a fast reconnect could be routed to is withdrawn as early as
+	// possible.
 	b.preShutdownHooks.addUrgent("drain-contributor-websockets", func() {
+		b.dashSrv.MarkShuttingDown()
 		b.dashSrv.DrainContributorsForShutdown()
 	})
 	// Tell the dashboard the pod is going down BEFORE the stream drops

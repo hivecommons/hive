@@ -25,6 +25,10 @@ const ReadinessPath = "/api/readyz"
 // opens the gate. Named so the message and its tests agree.
 const readinessNotServing = "boot not complete; hive is not serving yet"
 
+// readinessShuttingDown is the blocker reported once the process has started
+// shutting down. Named so the message and its tests agree.
+const readinessShuttingDown = "shutting down; this hive process is exiting"
+
 // MarkListenerBound records that the dashboard's TCP listener is bound and
 // accepting. It is separate from MarkServing because the listener is started
 // in a goroutine: MarkServing can run before net.Listen has returned.
@@ -73,6 +77,22 @@ func (s *Server) MarkNotServing(reason string) {
 	}
 }
 
+// MarkShuttingDown closes the readiness gate for the rest of the process's life
+// (hivecommons/hive#24088). The SIGTERM hooks call it so the probe fails while
+// they run and the pod's endpoint is withdrawn as early as possible, instead
+// of the terminating pod reporting Ready until it exits. It is a separate flag
+// rather than MarkNotServing so a MarkServing that runs after it (a SIGTERM
+// that lands while boot is still finishing) cannot reopen the gate.
+func (s *Server) MarkShuttingDown() {
+	s.servingMu.Lock()
+	already := s.shuttingDown
+	s.shuttingDown = true
+	s.servingMu.Unlock()
+	if !already && s.logger != nil {
+		s.logger.Info("dashboard serving gate closed for shutdown")
+	}
+}
+
 // ServingBlockers returns why the hive is not ready to serve real requests.
 // An empty slice means it is.
 func (s *Server) ServingBlockers() []string {
@@ -85,9 +105,13 @@ func (s *Server) ServingBlockers() []string {
 	servingReason := s.servingReason
 	listenerBound := s.listenerBound
 	listenerReason := s.listenerReason
+	shuttingDown := s.shuttingDown
 	s.servingMu.RUnlock()
 
 	var blockers []string
+	if shuttingDown {
+		blockers = append(blockers, readinessShuttingDown)
+	}
 	if !ready {
 		blockers = append(blockers, "dashboard not marked ready")
 	}
