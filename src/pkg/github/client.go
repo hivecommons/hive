@@ -3204,6 +3204,9 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 			refRepo := ref.Repo
 			if refRepo == "" {
 				refRepo = repoFull
+			} else if !strings.Contains(refRepo, "/") {
+				refOwner, refName := c.splitRepo(refRepo)
+				refRepo = fullRepoName(refOwner, refName)
 			}
 			if q := c.openSnapshots.issueQuality(refRepo, ref.Number); q != "" {
 				attributed[i].IssueQuality = q
