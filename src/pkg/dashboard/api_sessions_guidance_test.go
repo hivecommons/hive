@@ -251,6 +251,10 @@ func TestSessionGuidanceTypedOnArrowComposerAfterInput(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newSessionTestEnv(t, true)
+			// The fake runtime offers claude and codex only; Copilot is
+			// registered here so creating a copilot session is not refused
+			// as an unknown vendor.
+			e.rt.vendors = append(e.rt.vendors, crux.UserSessionVendor{ID: "copilot", Label: "GitHub Copilot", Available: true})
 			withGuidanceWorkspace(t, e)
 			e.rt.showStartup(typed)
 			e.rt.setCapture(c.pane)
