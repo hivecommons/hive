@@ -11,6 +11,37 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v7.1.0)
+
+### Added
+
+- Hub MCP: a hive's owner can mint a read-only, single-hive token (`POST /api/hub/mcp/tokens`, 30-day default, 90-day max, hashed at rest, revocable with `DELETE /api/hub/mcp/tokens?id=`) so agents can read fleet data without a session cookie; mint, use and revoke are audited by token ID (#23448).
+- The GNOME Shell widgets can now be made translucent: each widget's preferences page has a card opacity setting (100% to 40%, the same steps as KDE) that also clears the widget's own dropdown background so the desktop shows through, with a text shadow below 80% ([#23885](https://github.com/hivecommons/hive/issues/23885)).
+- The contributor signature now carries the Copilot Fusion tier (`fusion_tier=high`) when a copilot relay declares it with `AGENT_COPILOT_FUSION_TIER`; unset leaves signatures unchanged (#23915)
+- Linux desktop widgets now show a hive label on every card: `HIVE_LABEL` is baked into each package's `config.js` (default the hive's name, overridable in the **⬇ Linux widgets** dialog or with `label=` on the export) and appears in the card header, the tooltip, the Plasma widget title and the GNOME indicator name (#23944).
+- dashboard: merge toast and merged counter in the activity-detail widget (#23959)
+- Knowledge aging: an approved knowledge entry whose provenance (`verified_at:`, a source date, or the page's update time) is older than `knowledge.primer.max_age_days` (default 180 days, `HIVE_KNOWLEDGE_PRIMER_MAX_AGE_DAYS` overrides) is no longer injected into agent kicks as plain fact. Aged entries stay in their stores, searchable, carried in kicks marked `(stale, last verified YYYY-MM-DD)` and ranked after fresh entries, and the dashboard Knowledge view shows an Aged count as the re-verification backlog. Every entry the wiki and synthesis layers write now carries a `verified_at:` provenance timestamp on the same clock the confidence scoring already reads (#23961, the stale-entry class behind #23349).
+- Knowledge retirement registry: a knowledge page whose frontmatter lists entry ids under `retires:` withholds those ids from kick injection whatever their age or state, which is the retirement path for entries living in non-writable layers (synthesized, wiki, git-source) that the owner-only state API cannot rewrite. The shipped registry `src/docs/knowledge/retired-entries.md` retires the 88 documented-stale ids from #23349, and the state API's 404 `knowledge entry not found in a writable channel` now names the read-only source layer holding the entry instead of leaving the operator with nowhere to go (#23961).
+
+### Changed
+
+- The activity-detail Übersicht widget draws one line per row (an inline `PR #N` chip when a row folds a PR), names each decision as a single letter (`a` approve, `l` let hive decide, `m` merge, `h` hold), and shows a filled `h` chip on rows already on hold.
+
+### Fixed
+
+- **Contributor cards no longer list closed or merged PRs as awaiting rework when the open-PR index or forge cache lacks an entry.** Webhook close/merge handling now clears author-wait (`071`/`072`) records from the stage-label store (while preserving close-first supersession records and non-rework records such as `090` merge admissions), the forge-cache check reads PR tombstones and complete non-stale snapshots, and unvouched/uncached candidates use a bounded, cached GitHub check (omitting PRs whose state remains unknown). ([#23893](https://github.com/hivecommons/hive/issues/23893))
+- fix(hub): a contributor socket already closing (`websocket: close sent`) when the hub answers a `ready` with `task_unavailable` — or an eval/external assignment — is now logged at INFO instead of WARN, matching the existing `task_assign` handling (#16496), so a flapping relay's repeated answers no longer file a fleet-wide `unclassified_error_repeated` self-report (#23916).
+- The activity monitor's **Waiting on you** list no longer calls a returned PR `returned-to-contributor-offline` when its contributor is online ([#23945](https://github.com/hivecommons/hive/issues/23945)). A 071 / 072 row past the author's grace now gets `returned-to-contributor` (*contributor online, grace elapsed — adopt or wait*) while presence, adoption or takeover reports the author online, and keeps `returned-to-contributor-offline` only when the author is offline or unknown. In `stage_tracker_read` this changes `wait_kind` and `waiting_on_human.items[].kind` on those rows.
+- Transient GitHub failures fetching intent-verification PR evidence now log at INFO (retried on the next evaluation) instead of WARN, so a brief network blip no longer trips the `unclassified_error_repeated` self-report; permanent failures still warn and the verdict remains fail-closed (#23949).
+- fix(v7): bump the crux pin for the ported v6 crux delta (#24024)
+- fix(dashboard): the contributor card no longer states "N PRs awaiting rework" twice — the idle line repeated the pending-rework line's count, so it is suppressed while rework is waiting.
+- fix(relay): an omp router alias now resolves from the `upstreamModel` field omp persists on assistant records (the relay read only `responseModel`/`response_model`), so routed aliases stop reading "upstream unknown" whenever omp records the served model there.
+- The Übersicht widget self-updater no longer downgrades itself: `GET /api/widget/source/<name>` now returns the serving build's commit time in `X-Hive-Widget-Built-At` (stamped into the source's `WIDGET_BUILT_AT` line), and a widget replaces its file only when the served build is strictly newer than the one it records, so a hive running an older build cannot strip newer widget features.
+
+### Security
+
+- **Security:** the contributor relay's periodic PR review prompt no longer prefixes its `gh pr list` command lines with `GH_TOKEN=$GH_TOKEN`. gh reads `GH_TOKEN` from the environment either way, but the agent is told to run the lines verbatim and at least one backend renders an env-prefixed command as a tool call whose header prints the expanded value — putting the contributor's personal GitHub token on screen in clear text (tmux scrollback, `just contribute-watch`, any screen share) once per authorized repository. The unprefixed command authenticates identically and prints nothing.
+
 ## 2026-12-14 (v6.208.1)
 
 ### Changed
