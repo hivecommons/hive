@@ -27,6 +27,8 @@ TMUX_SESSION="contributor"
 
 # Save env vars passed via docker -e (before config file overrides them)
 _DOCKER_BACKEND="${AGENT_BACKEND:-}"
+_DOCKER_MODEL="${AGENT_MODEL:-}"
+_DOCKER_EFFORT="${AGENT_REASONING_EFFORT:-}"
 _DOCKER_MAX_PARALLEL_FIXES="${HIVE_MAX_PARALLEL_FIXES:-}"
 _DOCKER_FIX_PR_TIMEOUT_MS="${HIVE_FIX_PR_TIMEOUT_MS:-}"
 _DOCKER_QUOTA_POOL_DIR="${HIVE_CONTRIBUTOR_QUOTA_POOL_DIR:-}"
@@ -89,6 +91,9 @@ HIVE_FIX_PR_TIMEOUT_MS="${_DOCKER_FIX_PR_TIMEOUT_MS:-${HIVE_FIX_PR_TIMEOUT_MS:-}
 [[ -n "$HIVE_MAX_PARALLEL_FIXES" ]] && export HIVE_MAX_PARALLEL_FIXES || true
 [[ -n "$HIVE_FIX_PR_TIMEOUT_MS" ]] && export HIVE_FIX_PR_TIMEOUT_MS || true
 export AGENT_BACKEND="${_DOCKER_BACKEND:-${AGENT_BACKEND:-claude}}"
+export AGENT_MODEL="${_DOCKER_MODEL:-${AGENT_MODEL:-}}"
+export AGENT_REASONING_EFFORT="${_DOCKER_EFFORT:-${AGENT_REASONING_EFFORT:-}}"
+unset _DOCKER_MODEL _DOCKER_EFFORT
 export HIVE_AGENT_SESSION="$TMUX_SESSION"
 export HIVE_AGENT_ID="contributor"
 export HIVE_CONTRIBUTOR_MODE="true"
@@ -659,6 +664,11 @@ if [[ "${HIVE_CONTRIBUTOR_AGENT_TEST_SEED_CLAUDE_CONFIG:-}" == "1" ]]; then
   seed_claude_config
   exit 0
 fi
+
+# Check the settings the CLI and relay will inherit before either starts.
+# Direct container and Kubernetes launches have no host preflight.
+export GOOSE_MODEL
+node "${SCRIPT_DIR}/contributor-relay.js" --check-admission
 
 echo "=== Hive Contributor Agent (ClankeR) ==="
 echo "Hub:     $HIVE_HUB"

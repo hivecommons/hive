@@ -1,0 +1,1 @@
+- Contributor launchers check the hive’s model and reasoning-effort policy before starting a session, and show accepted models and how to ask a maintainer when the hive refuses ([#24112](https://github.com/hivecommons/hive/issues/24112)).

@@ -248,6 +248,7 @@ func (s *Server) registerContributeRoutes() {
 	// IS the subject — see handleContributorDossierPage.
 	s.mux.HandleFunc("GET /contribute/dossier/{username}", s.handleContributorDossierPage)
 	s.mux.HandleFunc("GET /api/contribute/ws", s.contributeHub.HandleWS)
+	s.mux.HandleFunc("GET /api/contribute/check", s.handleContributeCheck)
 	s.mux.HandleFunc("POST /api/contribute/register", s.handleContributeRegister)
 	// Trusted invite link (issue #2598). A trusted/merger/advisor contributor mints an
 	// attributed invite link here; the caller's identity is resolved server-side
@@ -1104,6 +1105,34 @@ func (s *Server) handleContributeActivity(w http.ResponseWriter, r *http.Request
 		"retained": len(all),
 		"capacity": maxActivityEntries,
 	})
+}
+
+type contributeAdmissionResult struct {
+	Allowed            bool     `json:"allowed"`
+	Reason             string   `json:"reason,omitempty"`
+	AcceptedModels     []string `json:"accepted_models,omitempty"`
+	MinReasoningEffort string   `json:"min_reasoning_effort,omitempty"`
+	RequestURL         string   `json:"request_url,omitempty"`
+
+	modelRejected bool
+}
+
+// handleContributeCheck previews only the model and effort gates. The WebSocket
+// handshake still verifies identity and applies all connection requirements.
+func (s *Server) handleContributeCheck(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	w.Header().Set("Cache-Control", "no-store")
+	jsonResponse(w, s.contributeHub.checkAdmission(nil, q.Get("backend"), q.Get("model"), q.Get("effort")))
+}
+
+func (s *Server) contributeModelRequestURL(cfg *config.Config) string {
+	repo := qualifyProjectRepo(cfg.Project.Org, cfg.Project.PrimaryRepo)
+	if repo != "" && repoRefRE.FindString(repo) == repo && s.publicRepos().allows(repo) &&
+		cfg.RepoOnGitHub(repo) && cfg.GitHub.Forge() == config.ForgePublic &&
+		cfg.ForgeURLForRepo(repo) == config.DefaultGitHubBaseURL {
+		return githubRepoURL(repo) + "/issues/new"
+	}
+	return feedbackPrefillBaseHive
 }
 
 // ContributeAdmissionPolicy is a read-only summary of the merge/automation
