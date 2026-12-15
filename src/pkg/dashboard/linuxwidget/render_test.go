@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -84,7 +86,7 @@ func TestKDEPackagesRenderForPlasma6(t *testing.T) {
 		if pkg.Name != "hive-"+id || pkg.ID != "org.hivecommons.hive."+id || pkg.Extension() != ".plasmoid" {
 			t.Errorf("%s: name=%q id=%q ext=%q", id, pkg.Name, pkg.ID, pkg.Extension())
 		}
-		want := []string{"contents/code/config.js", "contents/code/hive-widget-core.js", "contents/ui/main.qml", "metadata.json"}
+		want := []string{"contents/code/config.js", "contents/code/hive-widget-core.js", "contents/config/config.qml", "contents/config/main.xml", "contents/ui/configGeneral.qml", "contents/ui/main.qml", "metadata.json"}
 		if got := fileNames(pkg); !slices.Equal(got, want) {
 			t.Errorf("%s: files = %v, want %v", id, got, want)
 		}
@@ -126,13 +128,14 @@ func TestKDEPackagesRenderForPlasma6(t *testing.T) {
 			`var WIDGET_ID = "` + id + `";`,
 			`var TARGET = "kde";`,
 			"var REFRESH_MS = ",
+			"var OPACITY = 100;",
 		} {
 			if !strings.Contains(cfg, want) {
 				t.Errorf("%s: config.js missing %q:\n%s", id, want, cfg)
 			}
 		}
 		qml, _ := fileOf(pkg, "contents/ui/main.qml")
-		for _, want := range []string{"PlasmoidItem", `import "../code/hive-widget-core.js" as Core`, `import "../code/config.js" as Cfg`} {
+		for _, want := range []string{"PlasmoidItem", "ConfigurableBackground", "Plasmoid.configuration.cardOpacity", `import "../code/hive-widget-core.js" as Core`, `import "../code/config.js" as Cfg`} {
 			if !strings.Contains(qml, want) {
 				t.Errorf("%s: main.qml missing %q", id, want)
 			}
@@ -449,5 +452,60 @@ func TestInstallCommandKDEUsesStatusCheckNotStderrRedirect(t *testing.T) {
 	// The command must still be a single line
 	if strings.Count(cmd, "\n") != 0 {
 		t.Errorf("KDE install command must be one line:\n%s", cmd)
+	}
+}
+
+func TestKDEExportCarriesTheOpacityDefault(t *testing.T) {
+	pkg, err := Render(Config{Target: TargetKDE, Widget: "cost", HiveURL: "https://hive.example.test", Key: "hwk_testkey", Opacity: 70})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := fileOf(pkg, "contents/code/config.js")
+	if !strings.Contains(cfg, "var OPACITY = 70;\n") {
+		t.Errorf("config.js missing the opacity default:\n%s", cfg)
+	}
+	xml, _ := fileOf(pkg, "contents/config/main.xml")
+	if !strings.Contains(xml, `name="cardOpacity"`) {
+		t.Errorf("main.xml missing the cardOpacity entry:\n%s", xml)
+	}
+	gnome := render(t, TargetGNOME, "cost")
+	if g, _ := fileOf(gnome, "config.js"); strings.Contains(g, "OPACITY") {
+		t.Errorf("GNOME config.js must not carry the KDE opacity default")
+	}
+}
+
+// TestOpacityRulesMatchTheCoreAndDialog pins the opacity steps the export API
+// validates (Go), the widget core offers, and the export dialog sends.
+func TestOpacityRulesMatchTheCoreAndDialog(t *testing.T) {
+	var want []string
+	for n := OpacityMax; n >= OpacityMin; n -= OpacityStep {
+		want = append(want, fmt.Sprintf("%d", n))
+	}
+	list := strings.Join(want, ", ")
+
+	core, err := os.ReadFile("../../../../dashboard/linux/shared/hive-widget-core.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(core), "var OPACITY_STEPS = ["+list+"];") ||
+		!strings.Contains(string(core), fmt.Sprintf("var OPACITY_MIN = %d;", OpacityMin)) {
+		t.Errorf("hive-widget-core.js OPACITY_STEPS/OPACITY_MIN drifted from Go (want [%s], min %d)", list, OpacityMin)
+	}
+	dlg, err := os.ReadFile("../static-src/js/linux-widgets.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(dlg), "LINUX_WIDGET_OPACITY_STEPS = ["+list+"];") {
+		t.Errorf("linux-widgets.js LINUX_WIDGET_OPACITY_STEPS drifted from Go (want [%s])", list)
+	}
+	for _, n := range []int{39, 45, 101, 0, -10} {
+		if ValidOpacity(n) {
+			t.Errorf("ValidOpacity(%d) = true", n)
+		}
+	}
+	for n := OpacityMin; n <= OpacityMax; n += OpacityStep {
+		if !ValidOpacity(n) {
+			t.Errorf("ValidOpacity(%d) = false", n)
+		}
 	}
 }

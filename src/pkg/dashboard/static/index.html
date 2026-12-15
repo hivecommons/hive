@@ -684,8 +684,10 @@
     .oc-topbar .git-version { color: var(--muted); }
     .oc-health-badge, #welcome-topbar-btn, #oc-help-menu-wrap, #oc-gh-avatar-wrap, #oc-theme-menu-wrap { flex: 0 0 auto; }
     #oc-gh-avatar-wrap, #oc-help-menu-wrap, #oc-theme-menu-wrap { position: relative; }
+    #oc-theme-menu-wrap { display: inline-flex; align-items: stretch; }
+    #oc-theme-btn { border-top-right-radius: 0; border-bottom-right-radius: 0; border-right-width: 0; }
+    #oc-theme-menu-btn { border-top-left-radius: 0; border-bottom-left-radius: 0; }
     #welcome-topbar-btn .nav-chip__caret, .theme-menu-caret { font-size: var(--fs-2xs); opacity: 0.8; }
-    .theme-menu-caret { margin-left: var(--sp-1); }
     .avatar-menu-item .nav-chip__icon { width: auto; height: auto; margin-right: var(--sp-2); }
     .avatar-menu-item.gh-budget-chip { white-space: normal; overflow-wrap: anywhere; }
     #oc-gh-avatar-wrap.layout-unsaved::after { content: ''; position: absolute; top: calc(-1 * var(--sp-1)); right: calc(-1 * var(--sp-1)); width: var(--sp-3); height: var(--sp-3); border-radius: var(--r-pill); background: var(--amber); border: var(--line-width) solid var(--panel); box-shadow: var(--shadow-soft); }
@@ -727,6 +729,34 @@
       white-space: nowrap;
     }
     .avatar-menu-item:hover { background: var(--surface-2); }
+    .avatar-menu-item.theme-mode-toggle { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); }
+    #oc-theme-mode-label { flex: 1 1 auto; }
+    .theme-mode-switch {
+      --theme-switch-w: 36px;
+      --theme-switch-h: 20px;
+      --theme-switch-pad: var(--sp-1);
+      display: inline-flex;
+      align-items: center;
+      flex: 0 0 auto;
+      box-sizing: border-box;
+      width: var(--theme-switch-w);
+      height: var(--theme-switch-h);
+      padding: var(--theme-switch-pad);
+      border: var(--line-width) solid var(--line-strong);
+      border-radius: var(--r-pill);
+      background: var(--surface-2);
+      transition: background var(--duration-fast) ease, border-color var(--duration-fast) ease;
+    }
+    .theme-mode-switch__knob {
+      width: calc(var(--theme-switch-h) - 2 * (var(--theme-switch-pad) + var(--line-width)));
+      height: calc(var(--theme-switch-h) - 2 * (var(--theme-switch-pad) + var(--line-width)));
+      border-radius: var(--r-pill);
+      background: var(--muted);
+      transform: translateX(0);
+      transition: transform var(--duration-fast) ease, background var(--duration-fast) ease;
+    }
+    #oc-theme-mode[aria-checked="true"] .theme-mode-switch { background: color-mix(in srgb, var(--green) 30%, transparent); border-color: var(--green); }
+    #oc-theme-mode[aria-checked="true"] .theme-mode-switch__knob { background: var(--green); transform: translateX(calc(var(--theme-switch-w) - var(--theme-switch-h))); }
     .avatar-menu-layout-status { padding: var(--sp-1) var(--sp-6) var(--sp-3); color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
     .avatar-menu-layout-list { display: grid; gap: var(--sp-1); padding: var(--sp-1) var(--sp-6) var(--sp-3); }
     .avatar-menu-layout-snapshot { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: var(--sp-1); align-items: center; color: var(--text); font-size: var(--fs-xs); }
@@ -6753,7 +6783,8 @@
       .oc-waiting-on-you::after {
         content: attr(data-count);
       }
-      .oc-topbar .layout-toggle.nav-chip {
+      .oc-topbar .layout-toggle.nav-chip,
+      #oc-theme-menu-wrap {
         display: none;
       }
       .dash-card,
@@ -9426,6 +9457,19 @@ html[data-ff="phone"] .hive-row-menu {
     window.__hiveSkinBoot = null;
   }
 
+  // hiveSkinDropBootStyle removes ONLY the pre-paint sheet. The cached sheet
+  // is a first-paint stand-in, so once an authoritative sheet is on the
+  // document (the engine's link or the server-resolved style js/skins.js
+  // writes) the cached copy must go: left in place it keeps winning the
+  // cascade for selectors the new sheet does not repeat, e.g. a previous
+  // light-only skin's literal body background painting over a dark canvas.
+  // The data-skin-active/data-skin-id flags stay: the applied skin still
+  // owns them.
+  window.hiveSkinDropBootStyle = function () {
+    var old = document.getElementById(STYLE_ID);
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+  };
+
   try {
     var safe = false;
     try { safe = new URL(window.location.href).searchParams.get('skin') === 'off'; } catch (e) {}
@@ -10288,7 +10332,13 @@ html[data-ff="phone"] .hive-row-menu {
       link.rel = 'stylesheet';
       link.onerror = hiveSkinFallback;
       // First moment the computed body background reflects the new look.
-      link.onload = window.hiveSkinSyncThemeColor;
+      // The pre-paint sheet has served its purpose once this one parses:
+      // leaving it would let an earlier skin's rules (a literal body
+      // background, a body.light-mode token block) outrank the new look.
+      link.onload = function(){
+        window.hiveSkinSyncThemeColor();
+        if (typeof window.hiveSkinDropBootStyle === 'function') window.hiveSkinDropBootStyle();
+      };
       var head = document.head || document.getElementsByTagName('head')[0];
       if (!head) return false;
       head.appendChild(link);
@@ -10897,21 +10947,27 @@ html[data-ff="phone"] .hive-row-menu {
     </div>
     <div class="oc-topbar-right">
       <button type="button" class="nav-chip nav-chip--icon nav-chip--action feedback-bug-btn" id="feedback-bug-btn" data-action="openFeedbackModal" data-arg0="submit" title="Report a bug or request a feature" aria-label="Report a bug or request a feature"><span class="nav-chip__icon" aria-hidden="true">🐛</span><span class="feedback-pill" id="feedback-unread-pill" hidden>0</span></button>
-      <!-- Theme menu: the light/dark trigger keeps its one-click toggle; the
-           caret (or ArrowDown) opens this dropdown. It also carries the View
-           (experience), Coach and Skins entries that used to be standalone
-           nav chips, so the bar stays uncluttered. -->
+      <!-- Theme control: one segmented group, two independent buttons. The
+           glyph button (#oc-theme-btn) toggles light/dark on a single click
+           and never opens the menu; the adjacent chevron button
+           (#oc-theme-menu-btn, or ArrowDown) opens the dropdown. The menu
+           carries a single light/dark switch plus the View (experience),
+           Coach and Skins entries that used to be standalone nav chips, so
+           the bar stays uncluttered. -->
       <div id="oc-theme-menu-wrap">
-        <button type="button" class="nav-chip nav-chip--icon nav-chip--action layout-toggle" id="oc-theme-btn" data-ux-tier="beginner" data-action="toggleLayout" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-theme-menu" title="Switch to Dark Mode" aria-label="Switch to Dark Mode"><span class="theme-menu-glyph" aria-hidden="true">☾</span><span class="theme-menu-caret" aria-hidden="true">▾</span></button>
+        <button type="button" class="nav-chip nav-chip--icon nav-chip--action layout-toggle" id="oc-theme-btn" data-ux-tier="beginner" data-action="toggleLayout" title="Switch to Dark Mode" aria-label="Switch to Dark Mode"><span class="theme-menu-glyph" aria-hidden="true">☾</span></button>
+        <button type="button" class="nav-chip nav-chip--icon nav-chip--action theme-menu-open" id="oc-theme-menu-btn" data-ux-tier="beginner" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-theme-menu" title="Theme and view menu" aria-label="Theme and view menu"><span class="theme-menu-caret" aria-hidden="true">▾</span></button>
         <div id="oc-theme-menu" class="avatar-menu theme-menu" role="menu" aria-label="Theme and view" hidden>
           <div class="avatar-menu-label">Theme</div>
-          <button type="button" class="avatar-menu-item" role="menuitem" id="oc-theme-light" data-ux-tier="beginner" data-action="hiveChooseLayout" data-arg0="light">☀ Light</button>
-          <button type="button" class="avatar-menu-item" role="menuitem" id="oc-theme-dark" data-ux-tier="beginner" data-action="hiveChooseLayout" data-arg0="dark">☾ Dark</button>
+          <button type="button" class="avatar-menu-item theme-mode-toggle" role="menuitemcheckbox" id="oc-theme-mode" data-ux-tier="beginner" data-action="hiveToggleThemeMode" aria-checked="true" title="Toggle light and dark mode">
+            <span id="oc-theme-mode-label">Light mode</span>
+            <span class="theme-mode-switch" aria-hidden="true"><span class="theme-mode-switch__knob"></span></span>
+          </button>
           <div class="avatar-menu-divider"></div>
           <div class="avatar-menu-label">View and look</div>
           <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="oc-xp-tier" data-action="cycleExperienceTier" hidden title="Experience layer for this hive. Layers change what you see, never what you may do."><span class="nav-chip__label">View: Beginner</span></button>
           <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="skin-coach-btn" data-action="openSkinCoach" title="Skin Coach: answer four questions and get a proposed look and layer. Nothing applies until you confirm."><span class="nav-chip__icon" aria-hidden="true">✨</span> Coach</button>
-          <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="oc-skin-btn" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Skins"><span class="nav-chip__icon" aria-hidden="true">🎨</span> Skins</button>
+          <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="oc-skin-btn" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Skins"><span class="nav-chip__icon" aria-hidden="true">🎨</span><span id="oc-skin-btn-label">Skins</span></button>
         </div>
       </div>
       <button type="button" class="nav-chip nav-chip--action" id="oc-settings-btn" data-action="openConfigDialog" data-arg0="governor" title="Settings — governor, agents, thresholds, and all hive settings" aria-label="Settings"><span class="nav-chip__icon" aria-hidden="true">⚙</span><span class="nav-chip__label">Settings</span><span class="settings-skills-warn" id="oc-settings-skills-warn" hidden></span></button>
@@ -15671,6 +15727,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         btn.setAttribute('aria-label', ttl);
         btn.classList.toggle('active', mode !== 'dark');
       });
+      // Keep the menu's single light/dark switch in step with every entry
+      // point: the glyph button, the switch itself, an explicit choice, or a
+      // boot-time apply. State lives here so the two controls cannot drift.
+      hiveSyncThemeModeSwitch(mode);
       const sidebar = document.getElementById('oc-sidebar');
       if (sidebar) sidebar.style.display = 'flex';
       const h1 = document.querySelector('body > h1');
@@ -15688,26 +15748,40 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         hiveSkinCoachRecordDensityChange();
       }
     }
-    // ── Theme dropdown (light/dark + View, Coach, Skins) ──
-    // The trigger keeps its one-click theme toggle; the caret inside it (or
-    // ArrowDown on the trigger) opens this menu. The menu holds explicit
-    // Light/Dark choices plus the View (experience), Coach and Skins entries
-    // that used to be standalone nav chips.
+    // ── Theme dropdown (light/dark switch + View, Coach, Skins) ──
+    // The glyph button toggles light/dark on its own and never opens this menu;
+    // the adjacent chevron button (or ArrowDown on it) opens the menu. The menu
+    // holds a single light/dark switch plus the View (experience), Coach and
+    // Skins entries that used to be standalone nav chips.
     function hiveThemeMenuItems() {
       const menu = document.getElementById('oc-theme-menu');
       if (!menu) return [];
-      return Array.from(menu.querySelectorAll('[role="menuitem"]')).filter(el => !el.hidden);
+      // The light/dark row is a menuitemcheckbox so it can carry aria-checked;
+      // include it in roving focus alongside the plain menuitems.
+      return Array.from(menu.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')).filter(el => !el.hidden);
     }
+    // The chevron button owns the menu popup affordances; the glyph button is
+    // a plain action toggle and must not advertise a popup.
     function hiveSyncThemeMenuTrigger() {
       const menu = document.getElementById('oc-theme-menu');
-      const btn = document.getElementById('oc-theme-btn');
+      const btn = document.getElementById('oc-theme-menu-btn');
       if (menu && btn) btn.setAttribute('aria-expanded', menu.hidden ? 'false' : 'true');
+    }
+    // Reflect the current mode in the menu's single switch: checked means
+    // light mode is on, and the label names the mode now in effect.
+    function hiveSyncThemeModeSwitch(mode) {
+      const row = document.getElementById('oc-theme-mode');
+      const label = document.getElementById('oc-theme-mode-label');
+      const light = mode === 'light';
+      if (row) row.setAttribute('aria-checked', light ? 'true' : 'false');
+      if (label) label.textContent = light ? 'Light mode' : 'Dark mode';
     }
     function openThemeMenu(focusWhich) {
       const menu = document.getElementById('oc-theme-menu');
       if (!menu) return;
       menu.hidden = false;
       hiveSyncThemeMenuTrigger();
+      hiveSyncThemeModeSwitch(getLayout());
       const items = hiveThemeMenuItems();
       if (focusWhich && items.length) (focusWhich === 'last' ? items[items.length - 1] : items[0]).focus();
     }
@@ -15717,7 +15791,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       menu.hidden = true;
       hiveSyncThemeMenuTrigger();
       if (returnFocus) {
-        const btn = document.getElementById('oc-theme-btn');
+        const btn = document.getElementById('oc-theme-menu-btn');
         if (btn) btn.focus();
       }
     }
@@ -15728,25 +15802,33 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     // Explicit theme choice from the dropdown. Same persisted mode and side
     // effects as the one-click toggle, so the two entry points cannot drift.
-    function hiveChooseLayout(mode) {
+    // keepMenuOpen is set by the switch row so the user sees the state change
+    // without the menu vanishing under the pointer.
+    function hiveChooseLayout(mode, keepMenuOpen) {
       if (mode !== 'light' && mode !== 'dark') return;
       setLayout(mode);
       applyLayout(mode);
-      closeThemeMenu(false);
+      if (!keepMenuOpen) closeThemeMenu(false);
       if (!(window.hiveDisplayMode && window.hiveDisplayMode()) && typeof hiveSkinCoachRecordDensityChange === 'function') {
         hiveSkinCoachRecordDensityChange();
       }
     }
+    // The menu's single light/dark switch. It flips to the other mode through
+    // the same persisted path as an explicit choice, but keeps the menu open so
+    // the on/off state and label update in view.
+    function hiveToggleThemeMode() {
+      hiveChooseLayout(getLayout() === 'light' ? 'dark' : 'light', true);
+    }
     (function installThemeMenu() {
-      // Capture phase so the caret can open the menu without also firing the
-      // trigger's delegated toggleLayout action on the same click.
+      // Capture phase so the chevron can open the menu without also firing the
+      // glyph's delegated toggleLayout action on the same click.
       document.addEventListener('click', function(e) {
         const wrap = document.getElementById('oc-theme-menu-wrap');
         const menu = document.getElementById('oc-theme-menu');
         if (!wrap || !menu) return;
-        // The caret opens or closes the menu whether it is currently open or
-        // shut; it must never fall through to the trigger's theme toggle.
-        if (e.target.closest && e.target.closest('.theme-menu-caret')) {
+        // The chevron opens or closes the menu whether it is currently open or
+        // shut; it never falls through to a theme toggle.
+        if (e.target.closest && e.target.closest('#oc-theme-menu-btn')) {
           e.preventDefault();
           e.stopPropagation();
           toggleThemeMenu();
@@ -15754,15 +15836,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         }
         if (menu.hidden) return;
         if (!wrap.contains(e.target)) { closeThemeMenu(false); return; }
-        // A click on the rest of the trigger toggles the theme; close the menu
-        // so its state does not outlive the action.
+        // A click on the glyph button toggles the theme; close the menu so its
+        // state does not outlive the action.
         if (e.target.closest && e.target.closest('#oc-theme-btn')) { closeThemeMenu(false); return; }
-        // Choosing any menu item runs its action and closes the menu.
+        // Choosing a one-shot menu item runs its action and closes the menu.
+        // The light/dark switch (menuitemcheckbox) stays open on purpose.
         if (e.target.closest && e.target.closest('#oc-theme-menu [role="menuitem"]')) closeThemeMenu(false);
       }, true);
       document.addEventListener('keydown', function(e) {
         const menu = document.getElementById('oc-theme-menu');
-        const btn = document.getElementById('oc-theme-btn');
+        const btn = document.getElementById('oc-theme-menu-btn');
         if (!menu || !btn) return;
         if (e.target === btn && menu.hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
           e.preventDefault();
@@ -16042,9 +16125,32 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     return effective.layouts[device] || effective.layouts.desktop || effective.layouts.base || null;
   }
 
+  // The Skins row in the theme menu shows what is applied without opening the
+  // picker. A selection id names a specific look; an empty id means the viewer
+  // follows the hive default. Names come from the same catalogue the picker
+  // lists; an id the list omits (a look that vanished) falls back to the id.
+  function skinRowLabel(payload) {
+    var selection = (payload && payload.selection) || {};
+    if (!selection.id) return 'Skins: follow';
+    var skins = (payload && payload.skins) || [];
+    for (var i = 0; i < skins.length; i++) {
+      if (skins[i] && skins[i].id === selection.id) return 'Skins — ' + (skins[i].name || skins[i].id);
+    }
+    return 'Skins — ' + selection.id;
+  }
+
+  function updateThemeSkinRow(payload) {
+    var label = document.getElementById('oc-skin-btn-label');
+    if (label) label.textContent = skinRowLabel(payload);
+  }
+
   // ── Applying a server payload ─────────────────────────────────────────
   function applyPayload(payload) {
     state.payload = payload || null;
+    // Keep the theme menu's Skins row naming the current look. It reads the
+    // same /api/skins payload as the picker: an empty selection id means the
+    // viewer follows the hive default (the server clears it on fallback).
+    updateThemeSkinRow(payload);
     state.loaded = true;
     state.error = '';
     state.sessionExpired = false;
@@ -16063,6 +16169,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     if (safeMode()) effective = {};
     state.device = (payload && payload.device) || deviceClass();
     document.documentElement.setAttribute('data-skin-device', state.device);
+    // The pre-paint sheet js/skin-boot.js wrote is a stand-in for this one.
+    // Drop it in the same synchronous step that applies the authoritative
+    // sheet: a stale copy keeps winning the cascade wherever the new sheet
+    // has no equally specific rule, which is how a previous light-only skin's
+    // body background survived a switch and painted the page canvas light in
+    // dark mode.
+    if (window.hiveSkinDropBootStyle) window.hiveSkinDropBootStyle();
     if (effective.css) {
       styleEl().textContent = effective.css;
       document.documentElement.setAttribute('data-skin-active', 'on');
@@ -16526,6 +16639,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
   window.hiveSkinRenderMenu = renderMenu;
   window.hiveSkinApplyLayout = applySkinLayout;
   window.hiveSkinEsc = skinEsc;
+  window.hiveSkinRowLabel = skinRowLabel;
   window.hiveSkinPaintSwatches = paintSwatches;
   window.hiveSkinTryOnParamFor = tryOnParamFor;
   window.hiveSkinTryOnRefFor = tryOnRefFor;
@@ -68383,6 +68497,16 @@ function burnAreaChart() {
       }).join('');
     }
 
+    // A live relay whose GitHub token lacks the workflow scope (#23930): it
+    // cannot push a branch that carries upstream workflow changes, and the
+    // hive cannot sync its fork when the fork is behind on one.
+    function contributorWorkflowScope(c) {
+      if (c.can_update_workflows !== false) return '';
+      const tooltip = 'The relay reported at start that its GitHub token has no workflow scope. ' +
+        'Pushes and fork syncs that touch .github/workflows/ are refused until the contributor runs: gh auth refresh -h github.com -s workflow';
+      return `<div class="contrib-push-hold" title="${esc(tooltip)}">Token lacks the workflow scope</div>`;
+    }
+
     // The holds that keep this contributor from being offered any task right
     // now because their provider account is out of quota (quota_holds on
     // GET /api/contributors), one row per relay session; the reported reason
@@ -68481,6 +68605,7 @@ function burnAreaChart() {
             </div>
             ${contributorQuotaHolds(c)}
             ${contributorPushHolds(c)}
+            ${contributorWorkflowScope(c)}
             ${(c.active_tasks && c.active_tasks.length > 0) ? '<div style="font-size:0.65rem;color:var(--muted);margin-bottom:var(--sp-1);font-weight:600">Current tasks</div>' + c.active_tasks.map(t => `<div style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:var(--sp-2);padding:6px 10px;background:rgba(56,139,253,0.08);border:1px solid rgba(56,139,253,0.2);border-radius:var(--r-sm);word-wrap:break-word;overflow-wrap:break-word"><span class="text-info">${esc(t.kind)}</span> <a href="https://github.com/${esc(t.repo)}/issues/${t.number}" target="_blank" rel="noopener" style="color:var(--blue);text-decoration:underline;font-weight:600">${esc(t.repo)}#${t.number} ↗</a> — ${esc(t.title)}</div>`).join('') : (c.current_task ? `<div style="font-size:0.65rem;color:var(--muted);margin-bottom:var(--sp-1);font-weight:600">Current task</div><div style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:10px;padding:8px 10px;background:rgba(56,139,253,0.08);border:1px solid rgba(56,139,253,0.2);border-radius:var(--r-sm);word-wrap:break-word;overflow-wrap:break-word"><span class="text-info">${esc(c.current_task.kind)}</span> <a href="https://github.com/${esc(c.current_task.repo)}/issues/${c.current_task.number}" target="_blank" rel="noopener" style="color:var(--blue);text-decoration:underline;font-weight:600">${esc(c.current_task.repo)}#${c.current_task.number} ↗</a> — ${esc(c.current_task.title)}</div>` : (c.last_completed_task ? `<div style="font-size:0.65rem;color:var(--muted);margin-bottom:var(--sp-1);font-weight:600">Last completed</div><div style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:10px;padding:6px 10px;background:rgba(34,197,94,0.08);border:1px solid rgba(34,197,94,0.2);border-radius:var(--r-sm);word-wrap:break-word;overflow-wrap:break-word"><span class="text-success">${esc(c.last_completed_task.kind)}</span> <a href="https://github.com/${esc(c.last_completed_task.repo)}/issues/${c.last_completed_task.number}" target="_blank" rel="noopener" style="color:var(--green);text-decoration:underline">${esc(c.last_completed_task.repo)}#${c.last_completed_task.number} ↗</a> — ${esc(c.last_completed_task.title)}</div>` : (c.active ? '<div style="font-size:var(--fs-sm);color:var(--green);margin-bottom:10px">Idle — waiting for task</div>' : '')))}
             ${c.sessions > 1 ? `<div style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-3)">${c.sessions} active sessions</div>` : ''}
             <div style="display:flex;gap:var(--sp-4);align-items:center;font-size:var(--fs-sm)">
@@ -106844,6 +106969,9 @@ function burnAreaChart() {
       'hive-status': 'Hive status', 'activity': 'Activity', 'activity-detail': 'Activity detail',
       'contributors': 'Contributors', 'cost': 'Cost', 'customers': 'Customers', 'governor': 'Governor',
     };
+    // Card opacity steps (KDE only). Pinned to the widget core and the export
+    // API by TestOpacityRulesMatchTheCoreAndDialog in the linuxwidget package.
+    const LINUX_WIDGET_OPACITY_STEPS = [100, 90, 80, 70, 60, 50, 40];
     const LINUX_WIDGET_DESKTOPS = { kde: 'KDE Plasma', gnome: 'GNOME' };
     const LINUX_WIDGET_DOCS_URL = 'https://github.com/hivecommons/hive/blob/v6/src/docs/linux-desktop-widgets.md';
     let linuxWidgetsLastExport = null;
@@ -106877,6 +107005,10 @@ function burnAreaChart() {
             <label class="linux-widgets-choice"><input type="radio" name="linux-widgets-skin" value="follow" checked> Follow the hive's look</label>
             <label class="linux-widgets-choice"><input type="radio" name="linux-widgets-skin" value="pin"> Pin the current skin</label>
           </fieldset>
+          <fieldset class="linux-widgets-group" id="linux-widgets-opacity-group"><legend>Card opacity (KDE)</legend>
+            <select id="linux-widgets-opacity" aria-label="Card opacity">${LINUX_WIDGET_OPACITY_STEPS.map(n => `<option value="${n}">${n === 100 ? '100% (opaque)' : n + '%'}</option>`).join('')}</select>
+            <span class="muted-xs">The default for the card background; changeable later in the widget's settings. Text gets a shadow below 80%.</span>
+          </fieldset>
           <label class="linux-widgets-group">Key name <input type="text" id="linux-widgets-name" maxlength="64" placeholder="KDE" autocomplete="off"></label>
           <label class="linux-widgets-group">Hive label <input type="text" id="linux-widgets-label" maxlength="24" placeholder="this hive's name" autocomplete="off"></label>
           <p class="iphone-widget-note">The label is shown small on every card, so widgets from several hives are easy to tell apart. Leave it empty to use the hive's name.</p>
@@ -106893,6 +107025,8 @@ function burnAreaChart() {
         if (e.target && e.target.name === 'linux-widgets-target') {
           const name = document.getElementById('linux-widgets-name');
           if (name) name.placeholder = e.target.value === 'gnome' ? 'GNOME' : 'KDE';
+          const op = document.getElementById('linux-widgets-opacity-group');
+          if (op) op.hidden = e.target.value === 'gnome';
         }
       });
       document.body.appendChild(overlay);
@@ -106927,6 +107061,8 @@ function burnAreaChart() {
         if (skin) params.set('skin', skin);
         else showToast('No skin to pin: the widgets will follow the hive\'s look', 'info');
       }
+      const opacityEl = document.getElementById('linux-widgets-opacity');
+      if (target === 'kde' && opacityEl && opacityEl.value !== '100') params.set('opacity', opacityEl.value);
       const nameEl = document.getElementById('linux-widgets-name');
       const name = nameEl ? nameEl.value.trim() : '';
       if (name) params.set('name', name);

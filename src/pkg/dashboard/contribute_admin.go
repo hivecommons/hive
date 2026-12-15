@@ -100,6 +100,7 @@ func (s *Server) handleContributorsList(w http.ResponseWriter, r *http.Request) 
 			profiles[i].CurrentTask = ls.CurrentTask
 			profiles[i].ActiveTasks = ls.Tasks
 			profiles[i].Sessions = ls.Sessions
+			profiles[i].CanUpdateWorkflows = ls.CanUpdateWorkflows
 		}
 		profiles[i].RepoPushHolds = pushHolds[profiles[i].ContributorID]
 		profiles[i].QuotaHolds = quotaHolds[profiles[i].ContributorID]

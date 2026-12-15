@@ -35,21 +35,27 @@
     </div>
     <div class="oc-topbar-right">
       <button type="button" class="nav-chip nav-chip--icon nav-chip--action feedback-bug-btn" id="feedback-bug-btn" data-action="openFeedbackModal" data-arg0="submit" title="Report a bug or request a feature" aria-label="Report a bug or request a feature"><span class="nav-chip__icon" aria-hidden="true">🐛</span><span class="feedback-pill" id="feedback-unread-pill" hidden>0</span></button>
-      <!-- Theme menu: the light/dark trigger keeps its one-click toggle; the
-           caret (or ArrowDown) opens this dropdown. It also carries the View
-           (experience), Coach and Skins entries that used to be standalone
-           nav chips, so the bar stays uncluttered. -->
+      <!-- Theme control: one segmented group, two independent buttons. The
+           glyph button (#oc-theme-btn) toggles light/dark on a single click
+           and never opens the menu; the adjacent chevron button
+           (#oc-theme-menu-btn, or ArrowDown) opens the dropdown. The menu
+           carries a single light/dark switch plus the View (experience),
+           Coach and Skins entries that used to be standalone nav chips, so
+           the bar stays uncluttered. -->
       <div id="oc-theme-menu-wrap">
-        <button type="button" class="nav-chip nav-chip--icon nav-chip--action layout-toggle" id="oc-theme-btn" data-ux-tier="beginner" data-action="toggleLayout" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-theme-menu" title="Switch to Dark Mode" aria-label="Switch to Dark Mode"><span class="theme-menu-glyph" aria-hidden="true">☾</span><span class="theme-menu-caret" aria-hidden="true">▾</span></button>
+        <button type="button" class="nav-chip nav-chip--icon nav-chip--action layout-toggle" id="oc-theme-btn" data-ux-tier="beginner" data-action="toggleLayout" title="Switch to Dark Mode" aria-label="Switch to Dark Mode"><span class="theme-menu-glyph" aria-hidden="true">☾</span></button>
+        <button type="button" class="nav-chip nav-chip--icon nav-chip--action theme-menu-open" id="oc-theme-menu-btn" data-ux-tier="beginner" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-theme-menu" title="Theme and view menu" aria-label="Theme and view menu"><span class="theme-menu-caret" aria-hidden="true">▾</span></button>
         <div id="oc-theme-menu" class="avatar-menu theme-menu" role="menu" aria-label="Theme and view" hidden>
           <div class="avatar-menu-label">Theme</div>
-          <button type="button" class="avatar-menu-item" role="menuitem" id="oc-theme-light" data-ux-tier="beginner" data-action="hiveChooseLayout" data-arg0="light">☀ Light</button>
-          <button type="button" class="avatar-menu-item" role="menuitem" id="oc-theme-dark" data-ux-tier="beginner" data-action="hiveChooseLayout" data-arg0="dark">☾ Dark</button>
+          <button type="button" class="avatar-menu-item theme-mode-toggle" role="menuitemcheckbox" id="oc-theme-mode" data-ux-tier="beginner" data-action="hiveToggleThemeMode" aria-checked="true" title="Toggle light and dark mode">
+            <span id="oc-theme-mode-label">Light mode</span>
+            <span class="theme-mode-switch" aria-hidden="true"><span class="theme-mode-switch__knob"></span></span>
+          </button>
           <div class="avatar-menu-divider"></div>
           <div class="avatar-menu-label">View and look</div>
           <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="oc-xp-tier" data-action="cycleExperienceTier" hidden title="Experience layer for this hive. Layers change what you see, never what you may do."><span class="nav-chip__label">View: Beginner</span></button>
           <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="skin-coach-btn" data-action="openSkinCoach" title="Skin Coach: answer four questions and get a proposed look and layer. Nothing applies until you confirm."><span class="nav-chip__icon" aria-hidden="true">✨</span> Coach</button>
-          <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="oc-skin-btn" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Skins"><span class="nav-chip__icon" aria-hidden="true">🎨</span> Skins</button>
+          <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="oc-skin-btn" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Skins"><span class="nav-chip__icon" aria-hidden="true">🎨</span><span id="oc-skin-btn-label">Skins</span></button>
         </div>
       </div>
       <button type="button" class="nav-chip nav-chip--action" id="oc-settings-btn" data-action="openConfigDialog" data-arg0="governor" title="Settings — governor, agents, thresholds, and all hive settings" aria-label="Settings"><span class="nav-chip__icon" aria-hidden="true">⚙</span><span class="nav-chip__label">Settings</span><span class="settings-skills-warn" id="oc-settings-skills-warn" hidden></span></button>

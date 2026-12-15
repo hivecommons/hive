@@ -188,7 +188,11 @@
       .oc-waiting-on-you::after {
         content: attr(data-count);
       }
-      .oc-topbar .layout-toggle.nav-chip {
+      /* The theme control is one segmented group (glyph toggle + menu
+         chevron). Hide the group whole on phones, matching the old
+         single-button behavior instead of leaving a lone chevron. */
+      .oc-topbar .layout-toggle.nav-chip,
+      #oc-theme-menu-wrap {
         display: none;
       }
       .dash-card,

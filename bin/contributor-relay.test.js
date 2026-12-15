@@ -12714,6 +12714,183 @@ test('#18238 a narrow classic token, no token, or a failed probe does not warn',
   }
 });
 
+// ── #23930: workflow scope probe and fork sync before every task ─────────────
+
+test('#23930 the start probe warns about a classic token without the workflow scope and reports it to the hub', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const origWarn = console.warn;
+  const warnings = [];
+  console.warn = (m) => { warnings.push(String(m)); };
+  try {
+    const got = relay.checkPersonalTokenAtStart(() => ['public_repo', 'read:org'], { GH_TOKEN: 'set' });
+    assert.ok(got.workflow && got.workflow.includes(relay.WORKFLOW_SCOPE_FIX), `expected the workflow warning with its fix, got: ${got.workflow}`);
+    assert.ok(warnings.some(w => /no `workflow` scope/.test(w)), 'the warning never reached the log');
+    assert.strictEqual(relay.detectCapabilities().can_update_workflows, false, 'the hub must see the missing scope');
+  } finally {
+    console.warn = origWarn;
+    teardown(relay);
+  }
+});
+
+test('#23930 the start probe stays silent for a token with the workflow scope, and says nothing it cannot know', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const origWarn = console.warn;
+  const warnings = [];
+  console.warn = (m) => { warnings.push(String(m)); };
+  try {
+    assert.strictEqual(relay.checkPersonalTokenAtStart(() => ['public_repo', 'workflow'], { GH_TOKEN: 'set' }).workflow, null);
+    assert.ok(!warnings.some(w => /workflow/.test(w)), `no workflow warning expected, got: ${warnings}`);
+    assert.strictEqual(relay.detectCapabilities().can_update_workflows, true);
+    assert.strictEqual(relay.workflowScopeWarning(null), null, 'a fine-grained token has no scopes to read');
+    assert.strictEqual(relay.tokenCanUpdateWorkflows(null), undefined);
+  } finally {
+    console.warn = origWarn;
+    teardown(relay);
+  }
+});
+
+const FORK_TASK = { type: 'task_assign', task_id: 't-23930', kind: 'issue', repo: 'up/proj', number: 7, title: 'fork task', prompt: 'do the thing', push_to_fork: true, base_branch: 'v6' };
+
+test('#23930 forkSyncPlan syncs only a fork-backed GitHub issue task of a contributor who is not the owner', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  try {
+    assert.deepStrictEqual(relay.forkSyncPlan(FORK_TASK, 'me'), { repo: 'up/proj', upstreamOwner: 'up', fork: 'me/proj', base: 'v6' });
+    assert.strictEqual(relay.forkSyncPlan({ ...FORK_TASK, push_to_fork: undefined }, 'me'), null, 'an older hub sends no mark: today\'s behaviour');
+    assert.strictEqual(relay.forkSyncPlan({ ...FORK_TASK, kind: 'fix-pr' }, 'me'), null);
+    assert.strictEqual(relay.forkSyncPlan({ ...FORK_TASK, forge: 'forgejo' }, 'me'), null);
+    assert.strictEqual(relay.forkSyncPlan(FORK_TASK, ''), null);
+    assert.strictEqual(relay.forkSyncPlan(FORK_TASK, 'UP'), null, 'the owner works in the repository itself');
+    assert.strictEqual(relay.forkSyncPlan({ ...FORK_TASK, base_branch: 'a..b' }, 'me'), null);
+  } finally { teardown(relay); }
+});
+
+// fakeForkAPI answers the three sync calls from a script and records them.
+function fakeForkAPI({ fork, compare, sync }) {
+  const calls = [];
+  const api = (args, cb) => {
+    calls.push(args);
+    const path = args.find(a => a.startsWith('repos/'));
+    if (/merge-upstream$/.test(path)) cb(sync);
+    else if (/\/compare\//.test(path)) cb(compare);
+    else cb(fork);
+  };
+  return { api, calls };
+}
+const FORK_OK = { ok: true, status: 200, body: { fork: true, parent: { full_name: 'up/proj', default_branch: 'main' } } };
+
+test('#23930 the relay syncs the fork\'s copy of the base branch; fast-forward and already up to date both succeed', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  try {
+    const ff = fakeForkAPI({ fork: FORK_OK, compare: { ok: true, status: 200, body: { ahead_by: 0, behind_by: 483 } }, sync: { ok: true, status: 200, body: { merge_type: 'fast-forward' } } });
+    let got;
+    relay.syncContributorFork(FORK_TASK, r => { got = r; }, ff.api, 'me');
+    assert.strictEqual(got.outcome, 'fast_forwarded');
+    assert.deepStrictEqual(ff.calls[2], ['-X', 'POST', 'repos/me/proj/merge-upstream', '-f', 'branch=v6'], 'the sync API is called for the task\'s base branch');
+    assert.strictEqual(ff.calls[1][0], 'repos/me/proj/compare/up:v6...v6?per_page=1');
+
+    const current = fakeForkAPI({ fork: FORK_OK, compare: { ok: true, status: 200, body: { ahead_by: 0, behind_by: 0 } } });
+    relay.syncContributorFork(FORK_TASK, r => { got = r; }, current.api, 'me');
+    assert.strictEqual(got.outcome, 'up_to_date');
+    assert.strictEqual(current.calls.length, 2, 'a current fork is not synced');
+
+    const noBase = fakeForkAPI({ fork: FORK_OK, compare: { ok: true, status: 200, body: { ahead_by: 0, behind_by: 0 } } });
+    relay.syncContributorFork({ ...FORK_TASK, base_branch: '' }, r => { got = r; }, noBase.api, 'me');
+    assert.strictEqual(got.base, 'main', 'with no base from the hub the upstream default branch is synced');
+  } finally { teardown(relay); }
+});
+
+test('#23930 a diverged fork base is reported, not overwritten', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  try {
+    const f = fakeForkAPI({ fork: FORK_OK, compare: { ok: true, status: 200, body: { ahead_by: 2, behind_by: 40 } } });
+    let got;
+    relay.syncContributorFork(FORK_TASK, r => { got = r; }, f.api, 'me');
+    assert.strictEqual(got.outcome, 'diverged');
+    assert.ok(!f.calls.some(a => a.includes('POST')), 'a fork branch with commits of its own is never synced');
+  } finally { teardown(relay); }
+});
+
+test('#23930 a bare 403 or 422 from the sync is not a workflow-scope refusal, even for a token without the scope', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const origWarn = console.warn;
+  console.warn = () => {};
+  try {
+    relay.checkPersonalTokenAtStart(() => ['public_repo'], { GH_TOKEN: 'set' });
+    assert.strictEqual(relay.detectCapabilities().can_update_workflows, false);
+    for (const refusal of [
+      { ok: false, status: 403, body: null, message: 'API rate limit exceeded for user ID 1. (HTTP 403)' },
+      { ok: false, status: 403, body: null, message: 'Resource protected by organization SAML enforcement. (HTTP 403)' },
+      { ok: false, status: 422, body: null, message: 'Validation Failed (HTTP 422)' },
+    ]) {
+      const f = fakeForkAPI({ fork: FORK_OK, compare: { ok: true, status: 200, body: { ahead_by: 0, behind_by: 9 } }, sync: refusal });
+      let got;
+      relay.syncContributorFork(FORK_TASK, r => { got = r; }, f.api, 'me');
+      assert.strictEqual(got.outcome, 'failed', `${refusal.message} must let the task go ahead, got ${got.outcome}`);
+    }
+  } finally {
+    console.warn = origWarn;
+    teardown(relay);
+  }
+});
+
+test('#23930 a sync refused for the workflow scope ends the task as an environment failure before the agent starts', () => {
+  const relay = loadRelay({ backend: 'claude', execFileResult: { defer: true }, env: { HIVE_CONTRIBUTOR_USERNAME: 'me' } });
+  const origWarn = console.warn; const origErr = console.error; const origLog = console.log;
+  console.warn = () => {}; console.error = () => {}; console.log = () => {};
+  try {
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify(FORK_TASK));
+    const typed = () => relay.__commands.some(c => /send-keys/.test(c) && /do the thing/.test(c));
+    assert.ok(!typed(), 'the prompt waits for the fork sync');
+    relay.__completeDeferredExecFile(null, JSON.stringify(FORK_OK.body), '');
+    relay.__completeDeferredExecFile(null, JSON.stringify({ ahead_by: 0, behind_by: 3517 }), '');
+    const refusal = 'refusing to allow a Personal Access Token to create or update workflow `.github/workflows/ci.yml` without `workflow` scope';
+    relay.__completeDeferredExecFile(Object.assign(new Error('exit 1'), { code: 1 }), JSON.stringify({ message: refusal }), 'gh: ' + refusal + ' (HTTP 422)\n');
+    assert.ok(!typed(), 'no agent run on a branch known to be unpushable');
+    const failed = relay.__sent.filter(m => m.type === 'task_failed');
+    assert.strictEqual(failed.length, 1);
+    assert.strictEqual(failed[0].failure_kind, 'environment');
+    assert.ok(failed[0].reason.includes(refusal), 'GitHub\'s own text is carried');
+    // The hub books the push hold from this reason (contribute_repo_push_hold.go,
+    // forkPushScopeRefusalRE): a push that cannot be made, then the workflow
+    // scope, and the fork named as <login>/<repo>.
+    assert.ok(/cannot push to fork me\/proj: .{0,140}workflow scope/.test(failed[0].reason), failed[0].reason);
+    assert.strictEqual(relay.getCurrentTask(), null);
+  } finally {
+    console.warn = origWarn; console.error = origErr; console.log = origLog;
+    teardown(relay);
+  }
+});
+
+test('#23930 a fast-forwarded fork lets the task go ahead; a failed sync goes ahead as before', () => {
+  const relay = loadRelay({ backend: 'claude', execFileResult: { defer: true }, env: { HIVE_CONTRIBUTOR_USERNAME: 'me' } });
+  const origWarn = console.warn; const origLog = console.log;
+  console.warn = () => {}; console.log = () => {};
+  try {
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify(FORK_TASK));
+    relay.__completeDeferredExecFile(null, JSON.stringify(FORK_OK.body), '');
+    relay.__completeDeferredExecFile(null, JSON.stringify({ ahead_by: 0, behind_by: 5 }), '');
+    relay.__completeDeferredExecFile(null, JSON.stringify({ merge_type: 'fast-forward' }), '');
+    assert.ok(relay.__commands.some(c => /send-keys/.test(c) && /do the thing/.test(c)), 'the prompt goes out after the sync');
+    assert.strictEqual(relay.__sent.filter(m => m.type === 'task_failed').length, 0);
+  } finally {
+    console.warn = origWarn; console.log = origLog;
+    teardown(relay);
+  }
+  const offline = loadRelay({ backend: 'claude', execFileResult: { defer: true }, env: { HIVE_CONTRIBUTOR_USERNAME: 'me' } });
+  console.warn = () => {}; console.log = () => {};
+  try {
+    offline.setCliReady(true);
+    offline.handleMessage(JSON.stringify(FORK_TASK));
+    offline.__completeDeferredExecFile(Object.assign(new Error('exit 1'), { code: 1 }), '', 'gh: Server Error (HTTP 502)\n');
+    assert.ok(offline.__commands.some(c => /send-keys/.test(c) && /do the thing/.test(c)), 'a sync that fails for another reason does not stop the task');
+  } finally {
+    console.warn = origWarn; console.log = origLog;
+    teardown(offline);
+  }
+});
+
 test('#5447 an expired token still does NOT refuse the work (clock skew)', () => {
   const relay = loadRelay({ backend: 'claude' });
   const origWarn = console.warn;
@@ -23401,6 +23578,29 @@ test('#23358 an omp alias whose record carries upstreamModel reports resolved_mo
   } finally {
     teardown(relay);
     fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+// #23899 follow-up: omp persists the `upstreamModel` key on records whose
+// served model it could not name (the completions paths the relay's docs call
+// out), as null or an empty string. A field present but unusable must not hide
+// the older `responseModel` spelling the same record still carries, or the
+// "falls back for older transcripts" promise is false for exactly those
+// transcripts.
+test('#23358 an unusable upstreamModel does not hide a usable responseModel', () => {
+  for (const extra of [{ upstreamModel: null }, { upstreamModel: '' }]) {
+    const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn({ ...extra, responseModel: 'qwen3-coder-480b' })] });
+    fs.writeFileSync(path.join(fx.agentDir, 'models.yml'), OMP_ROUTER_MODELS_YML);
+    const relay = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+    try {
+      assert.deepStrictEqual(authModelFields(relay),
+        { model: '9router/hive-free', model_source: 'router_alias', resolved_model: 'qwen3-coder-480b' },
+        `upstreamModel ${JSON.stringify(extra.upstreamModel)} must fall through to responseModel`);
+      assert.strictEqual(relay.progressModelFields().resolved_model, 'qwen3-coder-480b');
+    } finally {
+      teardown(relay);
+      fs.rmSync(fx.root, { recursive: true, force: true });
+    }
   }
 });
 

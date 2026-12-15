@@ -257,6 +257,10 @@ type ContributorProfile struct {
 	// (contribute_repo_push_hold.go); filled on the list response only,
 	// never persisted.
 	RepoPushHolds []ContributorRepoPushHoldView `json:"repo_push_holds,omitempty"`
+	// CanUpdateWorkflows is what the live relay sessions declared about the
+	// workflow scope of their GitHub token (#23930); filled on the list
+	// response only, never persisted.
+	CanUpdateWorkflows *bool `json:"can_update_workflows,omitempty"`
 	// QuotaHolds lists the holds that keep this contributor from being
 	// offered any task right now because their provider account is out of
 	// quota (contribute_quota_hold.go), one per relay session; filled on the

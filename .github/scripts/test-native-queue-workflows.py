@@ -249,6 +249,45 @@ class NativeQueueWorkflows(unittest.TestCase):
                 self.assertGreaterEqual(int(match.group(1)), 1)
                 self.assertLessEqual(int(match.group(1)), cpu_limit)
 
+    def test_a_job_that_runs_pip_on_a_self_hosted_runner_bootstraps_python(self):
+        # The HIVE_RUNNER_LABELS images carry a /usr/bin/python3 with no pip
+        # module, so a bare `python3 -m pip install` in a lane step dies before
+        # the step's work begins: v7-sync's regenerate step failed on every v6
+        # push from #23843 until #23907 set up Python above it. A job that
+        # installs a Python package must therefore either run the pinned
+        # setup-python action before the step, or keep the get-pip bootstrap
+        # the integration workflows carry. This is a static contract: the
+        # incident was invisible on ubuntu-latest, where pip is preinstalled.
+        pip_steps = 0
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            for job_name, job in (data.get("jobs") or {}).items():
+                steps = job.get("steps") or []
+                if not any("python3 -m pip install" in (step.get("run") or "") for step in steps):
+                    continue
+                self_hosted = "HIVE_RUNNER_LABELS" in str(job.get("runs-on", ""))
+                python_ready = False
+                for step in steps:
+                    uses = step.get("uses") or ""
+                    run = step.get("run") or ""
+                    if uses.startswith("actions/setup-python@"):
+                        ref = uses.split("@", 1)[1].strip()
+                        self.assertRegex(
+                            ref, r"^[0-9a-f]{40}$",
+                            f"{path.name}: {job_name}: setup-python must be pinned to a commit SHA")
+                        python_ready = True
+                    if "python3 -m pip install" not in run:
+                        continue
+                    pip_steps += 1
+                    if not self_hosted:
+                        continue
+                    self.assertTrue(
+                        python_ready or "get-pip.py" in run,
+                        f"{path.name}: job {job_name} runs `python3 -m pip install` on a "
+                        "HIVE_RUNNER_LABELS runner with no actions/setup-python step before it "
+                        "and no get-pip bootstrap in the step")
+        self.assertGreater(pip_steps, 0, "the scan found no pip step; the contract lost its subject")
+
 
 if __name__ == "__main__":
     unittest.main()

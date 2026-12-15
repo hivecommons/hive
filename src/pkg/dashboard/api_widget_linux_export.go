@@ -23,6 +23,8 @@ import (
 //	widget=<name>      exactly one widget by name (linuxwidget.WidgetIDs())
 //	widgets=a,b|all    which of the seven widgets (default all)
 //	skin=<ref>|follow  pin one skin (default follow the hive's current look)
+//	opacity=<percent>  KDE card opacity default, 40..100 in steps of 10 (default 100;
+//	                   the GNOME target ignores it)
 //	name=<label>       key name prefix (default the desktop's name)
 //	label=<text>       hive label shown on every card (default the hive's name)
 //	format=zip         one widget only: the installable archive itself
@@ -158,6 +160,15 @@ func (s *Server) handleLinuxWidgetExport(w http.ResponseWriter, r *http.Request,
 			return
 		}
 	}
+	opacity := linuxwidget.OpacityMax
+	if raw := strings.TrimSpace(q.Get("opacity")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || !linuxwidget.ValidOpacity(n) {
+			jsonError(w, linuxwidget.OpacityHint(), http.StatusBadRequest)
+			return
+		}
+		opacity = n
+	}
 	format := strings.TrimSpace(q.Get("format"))
 	switch format {
 	case "", "json":
@@ -232,6 +243,7 @@ func (s *Server) handleLinuxWidgetExport(w http.ResponseWriter, r *http.Request,
 			Key:       c.Token,
 			SkinMode:  skinMode,
 			HiveLabel: hiveLabel,
+			Opacity:   opacity,
 		})
 		if err != nil {
 			rollback()

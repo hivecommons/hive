@@ -800,6 +800,13 @@ type WSMessage struct {
 	Prompt      string `json:"prompt,omitempty"`
 	// PlainTextAgentFooter is the assigning hub's setting for this task.
 	PlainTextAgentFooter bool `json:"plain_text_agent_footer,omitempty"`
+	// BaseBranch and PushToFork tell the relay which branch the task's work
+	// belongs on and that the contributor cannot push upstream, so the PR comes
+	// from their fork. The relay then syncs the fork's copy of BaseBranch with
+	// upstream before the agent starts (#23930); an empty BaseBranch means the
+	// upstream default branch. Additive: older relays ignore both.
+	BaseBranch string `json:"base_branch,omitempty"`
+	PushToFork bool   `json:"push_to_fork,omitempty"`
 	// Requirements carries the hub-derived task-side capability requirements
 	// used by #2547 routing. Additive and advisory: older relays ignore it, and
 	// enforcement already happened server-side before assignment.
