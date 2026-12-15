@@ -1,1 +1,0 @@
-- Skip the multi-arch image builds, the static security scans and the dupl report on pull requests that change only docs, changelog or runner-provisioning paths; the required `gate` check still reports, and push runs build in full. Revert the PR to restore the old behaviour.
