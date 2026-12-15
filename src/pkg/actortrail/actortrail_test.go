@@ -50,6 +50,56 @@ func TestBuildConsolidatedPRRow(t *testing.T) {
 	}
 }
 
+// A consolidation of a single child reads "child issue" (singular) and falls
+// back to the decomposer role when the marker names no filer.
+func TestBuildConsolidatedPRSingleChildDefaultsRole(t *testing.T) {
+	got := Build(Input{
+		Kind:       "pr",
+		PRRef:      "o/r#301",
+		ChildCount: 1,
+		Credits:    []string{"consolidator:bundle"},
+	})
+	if got == nil {
+		t.Fatal("Build returned nil for a single-child consolidation")
+	}
+	if want := "consolidated 1 child issue filed by decomposer"; got.Note != want {
+		t.Fatalf("note = %q, want %q", got.Note, want)
+	}
+}
+
+// An entry whose child or PR names no repo still yields a readable "#N"
+// reference rather than a bare "#".
+func TestBuildReferencesWithoutRepo(t *testing.T) {
+	issue := Build(Input{
+		Kind: "issue",
+		Trail: []claims.TrailEntry{
+			{Stage: claims.TrailStageFiled, Role: claims.TrailRoleDecomposer, Actor: "scanner", Root: 100},
+		},
+	})
+	if issue == nil {
+		t.Fatal("Build returned nil for a filed entry with no root repo")
+	}
+	if issue.Root != "#100" {
+		t.Fatalf("root = %q, want %q", issue.Root, "#100")
+	}
+	if want := "from RFC #100"; issue.Note != want {
+		t.Fatalf("note = %q, want %q", issue.Note, want)
+	}
+
+	pr := Build(Input{
+		Kind: "pr",
+		Trail: []claims.TrailEntry{
+			{Stage: claims.TrailStageConsolidated, Role: claims.TrailRoleConsolidator, Actor: "bundle", PR: 201, Children: []int{101}},
+		},
+	})
+	if pr == nil {
+		t.Fatal("Build returned nil for a consolidated entry with no PR repo")
+	}
+	if pr.PR != "#201" {
+		t.Fatalf("pr = %q, want %q", pr.PR, "#201")
+	}
+}
+
 // An ordinary PR with no pipeline signal renders nothing, so its row is
 // exactly what it is today.
 func TestBuildOrdinaryPRHasNoPipeline(t *testing.T) {
