@@ -162,6 +162,12 @@ func (b *boot) installClankerRequestedPolicy(client *github.Client) {
 		return b.dashSrv != nil && b.dashSrv.ClankerLedgerHasPR(repo, number)
 	})
 	client.SetClankerModeEntries(lazyClankerModeEntries{b: b})
+	// Review dispatch and verdict refresh consult the client's close-mode
+	// review hold, so an unapproved author's PR gets no review work before
+	// the policy decides (hivecommons/hive#23935).
+	reviewClankerBlocked = func(repo string, number int, labels []string) bool {
+		return client.ClankerRequestedBlocksReview(repo, number, labels)
+	}
 	b.reconcileClankerModeEntries()
 	b.seedClankerSafetyLimit(client)
 }
