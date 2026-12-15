@@ -174,12 +174,12 @@
           <label>Allowed Models ${settingHelpMark('contributor-relay', '', 'Allowed Models', `Models matching these patterns are accepted. Supports wildcards (*) and regex (/pattern/). Empty = allow all.`)}</label>
           <div id="hub-allow-models" style="display:flex;flex-wrap:wrap;gap:var(--sp-2);margin-bottom:var(--sp-2)">${allowModels.map(function(m) { return '<span style="display:inline-flex;align-items:center;gap:var(--sp-2);padding:var(--sp-1) var(--sp-4);border-radius:var(--r-pill);font-size:0.72rem;background:rgba(34,197,94,0.15);color:var(--green);border:1px solid rgba(34,197,94,0.3)">' + esc(m) + ' <span data-action="removeHubFilter" data-arg0="contribute_allow_models" data-arg1="' + esc(m) + '" style="cursor:pointer;opacity:0.7">✕</span></span>';}).join('')}</div>
           <div style="display:flex;flex-wrap:wrap;gap:var(--sp-2);margin-bottom:var(--sp-3)">
-            <button class="hv-btn btn-danger btn-sm" data-action="addModelPreset" data-arg0="claude-opus*">+ opus</button>
-            <button class="hv-btn btn-danger btn-sm" data-action="addModelPreset" data-arg0="claude-sonnet*">+ sonnet</button>
-            <button class="hv-btn btn-danger btn-sm" data-action="addModelPreset" data-arg0="claude-haiku*">+ haiku</button>
-            <button class="hv-btn btn-danger btn-sm" data-action="addModelPreset" data-arg0="gpt-4o*">+ gpt-4o</button>
-            <button class="hv-btn btn-danger btn-sm" data-action="addModelPreset" data-arg0="gemini*">+ gemini</button>
-            <button class="hv-btn btn-danger btn-sm" data-action="addModelPreset" data-arg0="deepseek*">+ deepseek</button>
+            <span style="font-size:0.72rem;color:var(--muted);align-self:center">Add preset:</span>
+            <button class="hv-btn btn-secondary btn-sm" data-action="addModelPreset" data-arg0="claude-opus*" title="Add claude-opus* (also matches provider-prefixed names such as anthropic/claude-opus-…)">+ opus</button>
+            <button class="hv-btn btn-secondary btn-sm" data-action="addModelPreset" data-arg0="claude-sonnet*" title="Add claude-sonnet*">+ sonnet</button>
+            <button class="hv-btn btn-secondary btn-sm" data-action="addModelPreset" data-arg0="gpt-*" title="Add gpt-* (any GPT model)">+ gpt</button>
+            <button class="hv-btn btn-secondary btn-sm" data-action="addModelPreset" data-arg0="gemini*" title="Add gemini*">+ gemini</button>
+            <button class="hv-btn btn-secondary btn-sm" data-action="addModelPreset" data-arg0="deepseek*" title="Add deepseek*">+ deepseek</button>
           </div>
           <div style="display:flex;gap:var(--sp-2)"><input type="text" id="hub-allow-model-input" placeholder="e.g. claude-opus*, /gemini-\\d/" style="flex:1" data-keydown-action="addHubFilter" data-arg0="contribute_allow_models" data-arg1="hub-allow-model-input" data-prevent="1" data-keys="Enter"><button class="hv-btn btn-primary btn-sm" data-action="addHubFilter" data-arg0="contribute_allow_models" data-arg1="hub-allow-model-input">Add</button></div>
         </div>
