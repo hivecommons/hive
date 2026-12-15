@@ -3211,6 +3211,13 @@ func reviewCIPending(pr github.PullRequest) bool {
 // tests swap it.
 var reviewPlanChangeRequests = func() review.HumanChangeRequestStore { return review.DefaultHumanChangeRequests() }
 
+// reviewClankerBlocked reports whether the clanker-requested policy is still
+// deciding on a PR in a close repository, so review, approval and merge-queue
+// work must skip it (hivecommons/hive#23935). Boot points it at the GitHub
+// client; tests swap it. The default blocks nothing, so a hive whose client is
+// not wired keeps today's behaviour.
+var reviewClankerBlocked = func(repo string, number int, labels []string) bool { return false }
+
 // anyAnsweredReviewHead reports whether any open or held PR's current head
 // carries a maintainer's answer.
 func anyAnsweredReviewHead(cfg *config.Config, actionable *github.ActionableResult, answered func(fullRepo string, pr github.PullRequest) bool) bool {
@@ -3272,6 +3279,12 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 			}
 			seenPRs[key] = true
 			if answeredOnly && !answered(fullRepo, pr) {
+				continue
+			}
+			// The clanker-requested close policy is still deciding on this
+			// PR: spend no review work on it until it is closed or
+			// released (hivecommons/hive#23935).
+			if reviewClankerBlocked(fullRepo, pr.Number, pr.Labels) {
 				continue
 			}
 			// review.require_labels: an unlabelled PR is never dispatched

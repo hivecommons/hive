@@ -513,6 +513,13 @@ type Dependencies struct {
 	// repo is the configured slug. It must not block the webhook response.
 	// Nil leaves PRs to the sentinel's reconcile cadence.
 	SentinelPREvent func(repo string, number int)
+	// ClankerPREvent evaluates one PR with the clanker-requested policy after
+	// a verified `pull_request` opened/reopened delivery named it
+	// (hivecommons/hive#23935); repo is the repository slug and sender the
+	// delivery actor. It must not block the webhook response and reports
+	// whether the PR was queued (false: already pending or queue full). Nil
+	// leaves PRs to the governor poll's backstop.
+	ClankerPREvent func(repo string, number int, event, sender string) bool
 	// CIFailureKick reacts to one webhook CI-failure signal on a
 	// hive-authored PR: attributes it to the owning agent and, when the
 	// agent is enabled, unpaused, governor-eligible and outside the per-head

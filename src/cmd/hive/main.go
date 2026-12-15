@@ -974,6 +974,7 @@ func (b *boot) wireBootClosures() {
 	b.installReviewEvents()
 	b.installWebhookWake()
 	b.installSentinelEvents()
+	b.installClankerEvents()
 	b.heartbeatFleetStats = func() (*int, *int, *int, string) {
 		var prsMerged, prsRejected, cvesClosed *int
 		collectedAt := ""
@@ -1226,6 +1227,7 @@ func (b *boot) wireBootClosures() {
 			WebhookDelivery:         b.webhookDeliveryFunc(),
 			EvalLoop:                b.evalLoopStatusFunc(),
 			SentinelPREvent:         b.sentinelPREventFunc(),
+			ClankerPREvent:          b.clankerPREventFunc(),
 			CIFailureKick:           b.ciFailureKickFunc(),
 			ProjectsV2ItemEvent:     b.projectsV2ItemEventFunc(),
 			GHAppAuth:               b.appAuth,

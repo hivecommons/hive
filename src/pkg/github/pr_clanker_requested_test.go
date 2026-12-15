@@ -198,6 +198,33 @@ func (h *clankerPRHarness) server() *httptest.Server {
 		h.mu.Unlock()
 		writeJSONStatus(w, http.StatusOK, out)
 	})
+	mux.HandleFunc("GET /repos/o/r/pulls/{n}", func(w http.ResponseWriter, r *http.Request) {
+		// The single-PR read the webhook event path makes before deciding.
+		n := h.number(r)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for _, pr := range h.prs {
+			if pr.number != n {
+				continue
+			}
+			labels := []map[string]string{}
+			for l := range h.labels[n] {
+				labels = append(labels, map[string]string{"name": l})
+			}
+			createdHours := pr.createdHoursAgo
+			if createdHours == 0 {
+				createdHours = 1
+			}
+			writeJSONStatus(w, http.StatusOK, map[string]any{
+				"number": pr.number, "title": "change " + strconv.Itoa(pr.number), "state": "open",
+				"user":               map[string]any{"login": pr.login, "type": pr.userType, "id": pr.userID},
+				"author_association": pr.association, "labels": labels, "created_at": hoursAgo(createdHours),
+				"body": pr.body,
+			})
+			return
+		}
+		writeJSONStatus(w, http.StatusNotFound, map[string]string{"message": "no such PR"})
+	})
 	mux.HandleFunc("GET /repos/o/r/issues/{n}/comments", func(w http.ResponseWriter, r *http.Request) {
 		if h.record("list-comments") {
 			failJSON(w)

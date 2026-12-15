@@ -185,33 +185,83 @@ func (c *Client) PruneClankerModeEntries(repo string, number int) {
 }
 
 // evaluateClankerRequestedPR runs the clanker-requested policy on one open
-// PR and returns the PR's labels as they now stand. It replaces the old
-// park-only routine: the same cheap exits (policy off, non-human author,
-// relay provenance, trusted author, already labelled in park mode) still
-// settle the outcome without a single GitHub API call.
+// PR from the governor poll (the backstop path) and returns the PR's labels
+// as they now stand.
 func (c *Client) evaluateClankerRequestedPR(ctx context.Context, repo string, pr *gh.PullRequest, labels []string, budget *reporterTrustWaitBudget) []string {
+	return c.evaluateClankerRequestedPRWithEvent(ctx, repo, pr, labels, budget, ClankerEventPoll, "")
+}
+
+// EvaluateClankerRequestedPR evaluates one PR named by a verified webhook
+// delivery. It re-reads the PR so the decision sees its live labels and
+// state, then runs the same decision and executor the poll backstop uses;
+// this is what lets a close land within minutes of an "opened" or "reopened"
+// delivery instead of waiting for the next poll. Off and park repositories
+// are left to the poll. It never blocks the webhook response (the caller
+// runs it on a bounded worker).
+func (c *Client) EvaluateClankerRequestedPR(ctx context.Context, repo string, number int, event ClankerEvent, sender string) []string {
+	if c == nil || c.client == nil || number <= 0 || strings.TrimSpace(repo) == "" {
+		return nil
+	}
+	p := c.clankerPolicyForRepo(repo)
+	if p.Action != config.ClankerActionClose && p.Action != config.ClankerActionReport {
+		return nil
+	}
+	owner, repoName := c.splitRepo(repo)
+	pr, _, err := c.client.PullRequests.Get(WithRESTCaller(ctx, "hive:clanker_event"), owner, repoName, number)
+	if err != nil {
+		c.warnClankerRequested("event PR read failed", repo, number, err)
+		return nil
+	}
+	if pr == nil {
+		return nil
+	}
+	labels := extractPRLabels(pr.Labels)
+	return c.evaluateClankerRequestedPRWithEvent(ctx, repo, pr, labels, nil, event, sender)
+}
+
+// evaluateClankerRequestedPRWithEvent runs the clanker-requested policy on
+// one open PR and returns the PR's labels as they now stand. It replaces the
+// old park-only routine: the same cheap exits (policy off, non-human author,
+// relay provenance, trusted author, already labelled in park mode) still
+// settle the outcome without a single GitHub API call. event is what
+// triggered this pass (poll, opened, reopened) and sender is the webhook
+// actor, used to tell a maintainer's reopen from the author's own when the
+// issue timeline has not caught up.
+func (c *Client) evaluateClankerRequestedPRWithEvent(ctx context.Context, repo string, pr *gh.PullRequest, labels []string, budget *reporterTrustWaitBudget, event ClankerEvent, sender string) []string {
 	if c == nil || c.client == nil || pr == nil || pr.GetUser() == nil {
 		return labels
 	}
 	p := c.clankerPolicyForRepo(repo)
+	number := pr.GetNumber()
 	if p.Action == config.ClankerActionOff || p.Label == "" {
+		c.clearClankerReviewHold(repo, number)
 		return labels
 	}
 	// App-authored (hive-open-pr), bot and hive-identity PRs are not a
 	// stranger's direct PR.
 	if !c.isHumanAuthor(pr.GetUser()) {
+		c.clearClankerReviewHold(repo, number)
 		return labels
 	}
-	number := pr.GetNumber()
 	login := strings.TrimSpace(pr.GetUser().GetLogin())
 	if c.isRelayPR(repo, number, login) {
+		c.clearClankerReviewHold(repo, number)
 		return labels
 	}
 	approval, err := c.clankerApprovalFor(repo, login, pr.GetUser().GetID(), strings.TrimSpace(pr.GetAuthorAssociation()))
 	if err != nil {
-		// No action without certainty; the next poll retries.
+		// No action without certainty; the next poll retries. In a close
+		// repository the PR stays held from review until a decision lands.
+		c.markClankerReviewHold(repo, number, p.Action)
 		c.warnClankerRequested("approval check failed", repo, number, err)
 		return labels
+	}
+	if approval.Approved {
+		c.clearClankerReviewHold(repo, number)
+	} else {
+		// An unapproved author in a close repository gets no review work
+		// before the policy decides, including when the decision defers.
+		c.markClankerReviewHold(repo, number, p.Action)
 	}
 	labelled := hasExactLabel(labels, p.Label)
 	if approval.Approved {
@@ -236,16 +286,30 @@ func (c *Client) evaluateClankerRequestedPR(ctx context.Context, repo string, pr
 	}
 	if p.Action == config.ClankerActionReport && c.clankerReportedWouldClose(repo, number) {
 		// Already recorded: report mode re-reads nothing.
+		c.clearClankerReviewHold(repo, number)
 		return labels
 	}
-	facts, ok, settled := c.gatherClankerFacts(ctx, repo, pr, p, labels, ClankerEventPoll)
-	if !ok || settled {
+	facts, ok, settled := c.gatherClankerFacts(ctx, repo, pr, p, labels, event, sender)
+	if !ok {
+		// The read failed: no action this time, and the PR stays held from
+		// review until a later pass can decide.
+		return labels
+	}
+	if settled {
+		// The policy acted before and the label is gone: released.
+		c.clearClankerReviewHold(repo, number)
 		return labels
 	}
 	facts.SeenApproved = c.clankerSeenApproved(repo, number)
 	entered, enteredOK := c.clankerEnteredAt(repo, p.Action)
 	outcome := DecideClankerRequested(p, facts, approval, false, entered, enteredOK)
-	return c.executeClankerOutcome(ctx, repo, pr, labels, budget, p, facts, outcome)
+	labels = c.executeClankerOutcome(ctx, repo, pr, labels, budget, p, facts, outcome)
+	if outcome.Kind != ClankerOutcomeDefer && outcome.Kind != ClankerOutcomePark {
+		// The decision landed (closed, re-closed, released, reported or
+		// nothing to do): normal review rules apply again.
+		c.clearClankerReviewHold(repo, number)
+	}
+	return labels
 }
 
 // gatherClankerFacts collects the decision's inputs that cost GitHub API
@@ -254,7 +318,7 @@ func (c *Client) evaluateClankerRequestedPR(ctx context.Context, repo string, pr
 // when a read failed, in which case the caller takes no action. settled is
 // true when the comments alone settled the outcome (the policy acted on
 // this PR before and its label is gone), so the events are not read at all.
-func (c *Client) gatherClankerFacts(ctx context.Context, repo string, pr *gh.PullRequest, p config.ClankerPolicy, labels []string, event ClankerEvent) (facts ClankerPRFacts, ok, settled bool) {
+func (c *Client) gatherClankerFacts(ctx context.Context, repo string, pr *gh.PullRequest, p config.ClankerPolicy, labels []string, event ClankerEvent, sender string) (facts ClankerPRFacts, ok, settled bool) {
 	owner, repoName := c.splitRepo(repo)
 	number := pr.GetNumber()
 	comments, err := c.listIssueComments(ctx, owner, repoName, number)
@@ -274,6 +338,21 @@ func (c *Client) gatherClankerFacts(ctx context.Context, repo string, pr *gh.Pul
 	if err != nil {
 		c.warnClankerRequested("label history scan failed", repo, number, err)
 		return ClankerPRFacts{}, false, false
+	}
+	// A webhook reopen names its actor even before the issue timeline lists
+	// the reopen, so a maintainer's reopen (a release) is told apart from the
+	// author's own (which follows the current action).
+	if event == ClankerEventReopened {
+		if strings.TrimSpace(reopenedBy) == "" {
+			reopenedBy = strings.TrimSpace(sender)
+		}
+		if !hasReopen {
+			// The delivery proves the reopen; the timeline may lag it.
+			hasReopen = true
+			if at := pr.GetUpdatedAt(); !at.IsZero() {
+				reopenedAt = at.Time
+			}
+		}
 	}
 	user := pr.GetUser()
 	openedAt := time.Time{}
