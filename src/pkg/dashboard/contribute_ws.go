@@ -1160,6 +1160,7 @@ type WSTaskAssign struct {
 	// contributor routing. Nil means this task carried no explicit requirements.
 	Requirements *ContributorTaskRequirements `json:"requirements,omitempty"`
 	Complexity   string                       `json:"complexity,omitempty"`
+	IssueQuality string                       `json:"issue_quality,omitempty"`
 	MCP          *WSTaskMCP                   `json:"mcp,omitempty"`
 	// Priority, Mode and FixPRs are set on Kind "fix-pr" tasks
 	// (hivecommons/hive#12436; docs/contributor-relay.md): Priority is
@@ -2678,6 +2679,27 @@ func abandonReason(cause string) string {
 // goroutine after releasing that lock, and these fields are set once at
 // registration and not mutated afterwards — the same access the addActivity
 // call immediately above each site already makes.
+func contributorHarnessVersion(c *ContributorConnection) string {
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.capabilities == nil {
+		return ""
+	}
+	return strings.TrimSpace(c.capabilities.AgentCLIVersion)
+}
+
+func taskRunHiveVersion() string {
+	ver, _ := fleetReportBuildInfo()
+	ver = strings.TrimSpace(ver)
+	if ver == "" || ver == "unknown" {
+		return ""
+	}
+	return ver
+}
+
 func (h *ContributeWSHub) appendAbandonedRun(c *ContributorConnection, task *WSTaskAssign, cause string, assignedAt time.Time) {
 	if c == nil || c.profile == nil || task == nil {
 		return
@@ -2687,23 +2709,27 @@ func (h *ContributeWSHub) appendAbandonedRun(c *ContributorConnection, task *WST
 		provider, _, _ = strings.Cut(c.model, "/")
 	}
 	rec := TaskRunRecord{
-		TaskID:        task.TaskID,
-		Repo:          task.Repo,
-		Number:        task.Number,
-		Username:      c.profile.GitHubUsername,
-		Backend:       c.cliBackend,
-		Provider:      provider,
-		Model:         c.model,
-		Effort:        c.reasoningEffort,
-		EffortSource:  c.reasoningEffortSource,
-		ModelSource:   c.modelSource,
-		ResolvedModel: c.resolvedModel,
-		AdvisorModel:  c.advisorModel,
-		AdvisorEffort: c.advisorEffort,
-		Role:          c.role,
-		Outcome:       outcomeAbandoned,
-		AbandonCause:  cause,
-		Reason:        abandonReason(cause),
+		TaskID:         task.TaskID,
+		Repo:           task.Repo,
+		Number:         task.Number,
+		Username:       c.profile.GitHubUsername,
+		Backend:        c.cliBackend,
+		HarnessName:    c.cliBackend,
+		HarnessVersion: contributorHarnessVersion(c),
+		HiveVersion:    taskRunHiveVersion(),
+		IssueQuality:   task.IssueQuality,
+		Provider:       provider,
+		Model:          c.model,
+		Effort:         c.reasoningEffort,
+		EffortSource:   c.reasoningEffortSource,
+		ModelSource:    c.modelSource,
+		ResolvedModel:  c.resolvedModel,
+		AdvisorModel:   c.advisorModel,
+		AdvisorEffort:  c.advisorEffort,
+		Role:           c.role,
+		Outcome:        outcomeAbandoned,
+		AbandonCause:   cause,
+		Reason:         abandonReason(cause),
 	}
 	// Zero when the task's start is unknown: a task adopted on the resume
 	// path from a lease written before leases recorded their assignment
@@ -6155,6 +6181,9 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				PRVerified:     verifiedPR != "",
 				PRVerifyReason: strings.TrimSpace(prDetail.Reason),
 				ModelVersion:   strings.TrimSpace(msg.ModelVersion),
+				HarnessName:    s.contributor.cliBackend,
+				HarnessVersion: contributorHarnessVersion(s.contributor),
+				HiveVersion:    taskRunHiveVersion(),
 				TokenUsage:     runTokenUsageOf(msg.TokenUsage, completedUsage),
 			}
 			if verdict == completionVerdictNoWorkNeeded {
@@ -6165,6 +6194,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			if completedTask != nil {
 				runRec.Repo = completedTask.Repo
 				runRec.Number = completedTask.Number
+				runRec.IssueQuality = completedTask.IssueQuality
 				runRec.RepeatOfferCount = countPriorTaskRunsForIssue(h.taskRunLogPath(), completedTask.Repo, completedTask.Number)
 				appendRunDetailEvent(completedTask.identityKey(), runDetailPersistedEvent{
 					Kind:     "task_complete",
@@ -6537,13 +6567,17 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 				// captures it BEFORE stopping the agent precisely so this
 				// report carries the evidence (see failCurrentTask); until now
 				// the hub read it and kept nothing.
-				PaneTail:     boundPaneTail(msg.TmuxOutput),
-				ModelVersion: strings.TrimSpace(msg.ModelVersion),
-				TokenUsage:   runTokenUsageOf(msg.TokenUsage, failedUsage),
+				PaneTail:       boundPaneTail(msg.TmuxOutput),
+				ModelVersion:   strings.TrimSpace(msg.ModelVersion),
+				HarnessName:    s.contributor.cliBackend,
+				HarnessVersion: contributorHarnessVersion(s.contributor),
+				HiveVersion:    taskRunHiveVersion(),
+				TokenUsage:     runTokenUsageOf(msg.TokenUsage, failedUsage),
 			}
 			if failedTask != nil {
 				runRec.Repo = failedTask.Repo
 				runRec.Number = failedTask.Number
+				runRec.IssueQuality = failedTask.IssueQuality
 			}
 			if d, ok := runDurationSeconds(runStart, time.Now()); ok {
 				runRec.DurationS = d

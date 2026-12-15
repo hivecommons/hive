@@ -139,6 +139,14 @@ type TaskRunRecord struct {
 	// claude-sonnet-4-5-20250929. Informational only: rows are never split
 	// by version. Empty when the relay reported none; never guessed.
 	ModelVersion string `json:"model_version,omitempty"`
+	// HarnessName, HarnessVersion, HiveVersion, and IssueQuality record the
+	// contributor CLI harness name/version, hub hive version, and the
+	// coarse issue-specification grade ("specified", "partial", "bare") at
+	// claim time (#24046).
+	HarnessName    string `json:"harness_name,omitempty"`
+	HarnessVersion string `json:"harness_version,omitempty"`
+	HiveVersion    string `json:"hive_version,omitempty"`
+	IssueQuality   string `json:"issue_quality,omitempty"`
 	// RunConfig is the versioned configuration the task ran under
 	// (hivecommons/hive#21931): executor, prewalk and advisor, each with its
 	// own state and effort, plus which roles were observed doing work. Nil on

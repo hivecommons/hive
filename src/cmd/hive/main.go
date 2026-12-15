@@ -4668,7 +4668,17 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 			b.logger.Warn("failed to persist agent pause state", "agent", name, "paused", paused, "error", err)
 		}
 		_ = changed
+		if configured, available := contributorLaneReviewerAvailability(b.cfg); configured {
+			if recErr := github.RecordReviewerAvailability("", available, "", time.Now()); recErr != nil {
+				b.logger.Warn("failed to record reviewer availability transition", "available", available, "error", recErr)
+			}
+		}
 	})
+	if configured, available := contributorLaneReviewerAvailability(b.cfg); configured {
+		if recErr := github.RecordReviewerAvailability("", available, "", time.Now()); recErr != nil {
+			b.logger.Warn("failed to record initial reviewer availability", "available", available, "error", recErr)
+		}
+	}
 
 	// Persist the fully-expanded prompt text of every kick so owners can review
 	// what their agents were actually told, over a day/week window, in the

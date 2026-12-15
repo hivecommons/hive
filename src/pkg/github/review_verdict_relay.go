@@ -805,6 +805,24 @@ func (c *Client) prepareOneVerdict(ctx context.Context, req ReviewRequest, repor
 	report.Head = auth.ReviewHead
 	report.Decided = auth.Decided
 	report.ReporterAgent = strings.TrimSpace(req.Agent)
+	if meta := c.attributionMeta(req.Agent); req.Agent != "" {
+		if strings.TrimSpace(report.ReviewModel) == "" && strings.TrimSpace(meta.Model) != "" {
+			report.ReviewModel = strings.TrimSpace(meta.Model)
+		}
+		if strings.TrimSpace(report.HarnessName) == "" {
+			if t := strings.TrimSpace(meta.Tool); t != "" {
+				report.HarnessName = t
+			} else if b := strings.TrimSpace(meta.Backend); b != "" {
+				report.HarnessName = b
+			}
+		}
+		if strings.TrimSpace(report.HarnessVersion) == "" && strings.TrimSpace(meta.ToolVersion) != "" {
+			report.HarnessVersion = strings.TrimSpace(meta.ToolVersion)
+		}
+		if strings.TrimSpace(report.HiveVersion) == "" && strings.TrimSpace(meta.HiveVersion) != "" {
+			report.HiveVersion = strings.TrimSpace(meta.HiveVersion)
+		}
+	}
 	if !report.Decided {
 		report.Dispositions = nil
 	}

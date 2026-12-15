@@ -177,6 +177,9 @@ type contributeEffectiveModelsResponse struct {
 	// is the share above which a row is flagged as one setup (#22314).
 	Sort                   string  `json:"sort,omitempty"`
 	ConcentrationThreshold float64 `json:"concentration_threshold,omitempty"`
+	// Applied dimension filters and segmentation breakdowns (#24046).
+	effectiveModelsQueryFilter
+	Segments *effectiveModelsSegments `json:"segments,omitempty"`
 }
 
 // contributeEffectiveModelsCoverage reports how much history fed the table.
@@ -301,6 +304,19 @@ type contributeEffectiveModelRow struct {
 	AdjustedScore    float64 `json:"adjusted_score,omitempty"`
 	DifficultyFactor float64 `json:"difficulty_factor,omitempty"`
 	AdjustedFallback bool    `json:"adjusted_fallback,omitempty"`
+	// IssueQualityMix, IssueQualityAdjustedScore, IssueQualityFactor,
+	// IssueQualityAdjustedFallback mirror DifficultyMix for the
+	// issue-specification grade (#24046).
+	IssueQualityMix              *effectiveIssueQualityMix `json:"issue_quality_mix,omitempty"`
+	IssueQualityAdjustedScore    float64                   `json:"issue_quality_adjusted_score,omitempty"`
+	IssueQualityFactor           float64                   `json:"issue_quality_factor,omitempty"`
+	IssueQualityAdjustedFallback bool                      `json:"issue_quality_adjusted_fallback,omitempty"`
+	// HarnessVersions, ReviewerModels, and HiveVersions annotate which
+	// harness versions, reviewer models, and hive builds produced this row's
+	// evidence (#24046).
+	HarnessVersions []string `json:"harness_versions,omitempty"`
+	ReviewerModels  []string `json:"reviewer_models,omitempty"`
+	HiveVersions    []string `json:"hive_versions,omitempty"`
 	// Tier groups ranked rows whose ScoreInterval overlaps the tier leader's
 	// (assignEffectiveModelTiers); unranked rows have neither.
 	Tier          int       `json:"tier,omitempty"`
@@ -421,7 +437,12 @@ func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.
 	applyAttributedPRHistoryCoverage(&cov, history, prs, windowDur, now)
 	runs = clampRunsToPRHistory(runs, &cov, now)
 	prs, runs = s.modelStatsEfforts(prs, runs)
+	artifact, pauses := s.loadEffectiveModelsEnrichmentInputs()
+	prs = enrichEffectiveModelPRs(prs, runs, artifact, pauses, now)
+	qf := parseEffectiveModelsQueryFilter(r.URL.Query())
+	prs, runs = filterEffectiveModelPRsAndRuns(prs, runs, qf)
 	resp := aggregateContributeEffectiveModelsSuperseded(prs, runs, window, filter, sample, order, governorPRModelsSupersededKeys(prs, actionable.PRs.Items), now, attribution, opts)
+	resp.effectiveModelsQueryFilter = qf
 	resp.Coverage = cov
 	annotateEffectiveModelRateIntervals(&resp)
 	w.Header().Set("Content-Type", "application/json")
@@ -635,6 +656,7 @@ func aggregateContributeEffectiveModelsSuperseded(prs []ghpkg.PullRequest, runs 
 	applyGovernorPRModelCloseReasons(&prAgg, filtered, superseded, now)
 	resp, sample := rankEffectiveModels(prAgg, filtered, runs, filter, sample, attribution, opts)
 	applyEffectiveModelsEvidence(&resp, collectEffectiveModelEvidence(filtered, runs, window, filter, now), order)
+	resp.Segments = buildEffectiveModelsSegments(filtered, runs, window, filter, now)
 	resp.ModelRollup = runStatsModelRollup
 	resp.Configurations = aggregateEffectiveConfigurations(filtered, runs, window, filter, sample, now, attribution)
 	resp.ExecutorComparison = effectiveModelsConfigCompare(resp.Configurations, sample)

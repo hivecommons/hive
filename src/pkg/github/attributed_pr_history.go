@@ -101,32 +101,40 @@ type AttributedPRCoverage struct {
 // attributedPRRecord is one stored PR: the attribution trailer's parsed
 // values and the outcome and rework fields the PRs-by-model cards read.
 type attributedPRRecord struct {
-	Repo       string        `json:"repo"`
-	Number     int           `json:"number"`
-	Title      string        `json:"title,omitempty"`
-	URL        string        `json:"url,omitempty"`
-	Labels     []string      `json:"labels,omitempty"`
-	Agent      string        `json:"agent,omitempty"`
-	Backend    string        `json:"backend,omitempty"`
-	Model      string        `json:"model,omitempty"`
-	Effort     string        `json:"effort,omitempty"`
-	Advisor    string        `json:"advisor,omitempty"`
-	AdvisorEff string        `json:"advisor_effort,omitempty"`
-	PWPlanner  string        `json:"prewalk_planner,omitempty"`
-	PWPlanEff  string        `json:"prewalk_planner_effort,omitempty"`
-	PWExec     string        `json:"prewalk_executor,omitempty"`
-	PWExecEff  string        `json:"prewalk_executor_effort,omitempty"`
-	OrPlanner  string        `json:"orchestrator_planner,omitempty"`
-	OrPlanEff  string        `json:"orchestrator_planner_effort,omitempty"`
-	OrExec     string        `json:"orchestrator_executor,omitempty"`
-	OrExecEff  string        `json:"orchestrator_executor_effort,omitempty"`
-	State      string        `json:"state,omitempty"`
-	CreatedAt  time.Time     `json:"created_at,omitzero"`
-	ClosedAt   time.Time     `json:"closed_at,omitzero"`
-	MergedAt   time.Time     `json:"merged_at,omitzero"`
-	Supersedes int           `json:"supersedes,omitempty"`
-	Reverts    string        `json:"reverts,omitempty"`
-	Rework     PRReworkStats `json:"rework,omitzero"`
+	Repo                 string        `json:"repo"`
+	Number               int           `json:"number"`
+	Title                string        `json:"title,omitempty"`
+	URL                  string        `json:"url,omitempty"`
+	Labels               []string      `json:"labels,omitempty"`
+	Agent                string        `json:"agent,omitempty"`
+	Backend              string        `json:"backend,omitempty"`
+	Model                string        `json:"model,omitempty"`
+	Effort               string        `json:"effort,omitempty"`
+	Advisor              string        `json:"advisor,omitempty"`
+	AdvisorEff           string        `json:"advisor_effort,omitempty"`
+	PWPlanner            string        `json:"prewalk_planner,omitempty"`
+	PWPlanEff            string        `json:"prewalk_planner_effort,omitempty"`
+	PWExec               string        `json:"prewalk_executor,omitempty"`
+	PWExecEff            string        `json:"prewalk_executor_effort,omitempty"`
+	OrPlanner            string        `json:"orchestrator_planner,omitempty"`
+	OrPlanEff            string        `json:"orchestrator_planner_effort,omitempty"`
+	OrExec               string        `json:"orchestrator_executor,omitempty"`
+	OrExecEff            string        `json:"orchestrator_executor_effort,omitempty"`
+	HiveTool             string        `json:"hive_tool,omitempty"`
+	HiveToolVersion      string        `json:"hive_tool_version,omitempty"`
+	HiveVersion          string        `json:"hive_version,omitempty"`
+	IssueQuality         string        `json:"issue_quality,omitempty"`
+	ReviewModel          string        `json:"review_model,omitempty"`
+	ReviewHarnessName    string        `json:"review_harness_name,omitempty"`
+	ReviewHarnessVersion string        `json:"review_harness_version,omitempty"`
+	ReviewHiveVersion    string        `json:"review_hive_version,omitempty"`
+	State                string        `json:"state,omitempty"`
+	CreatedAt            time.Time     `json:"created_at,omitzero"`
+	ClosedAt             time.Time     `json:"closed_at,omitzero"`
+	MergedAt             time.Time     `json:"merged_at,omitzero"`
+	Supersedes           int           `json:"supersedes,omitempty"`
+	Reverts              string        `json:"reverts,omitempty"`
+	Rework               PRReworkStats `json:"rework,omitzero"`
 	// Additions, Deletions and ChangedFiles are the PR's size when a single-PR
 	// fetch reported it (SizeKnown); older records leave them unknown.
 	Additions    int  `json:"additions,omitempty"`
@@ -178,6 +186,14 @@ func (r *attributedPRRecord) pullRequest() PullRequest {
 		HiveOrchestratorPlannerEffort:  r.OrPlanEff,
 		HiveOrchestratorExecutor:       r.OrExec,
 		HiveOrchestratorExecutorEffort: r.OrExecEff,
+		HiveTool:                       r.HiveTool,
+		HiveToolVersion:                r.HiveToolVersion,
+		HiveVersion:                    r.HiveVersion,
+		IssueQuality:                   r.IssueQuality,
+		ReviewModel:                    r.ReviewModel,
+		ReviewHarnessName:              r.ReviewHarnessName,
+		ReviewHarnessVersion:           r.ReviewHarnessVersion,
+		ReviewHiveVersion:              r.ReviewHiveVersion,
 		Supersedes:                     r.Supersedes,
 		Reverts:                        r.Reverts,
 		Rework:                         r.Rework,
@@ -190,32 +206,40 @@ func (r *attributedPRRecord) pullRequest() PullRequest {
 
 func attributedPRRecordFrom(pr PullRequest) *attributedPRRecord {
 	return &attributedPRRecord{
-		Repo:       pr.Repo,
-		Number:     pr.Number,
-		Title:      pr.Title,
-		URL:        pr.URL,
-		Labels:     append([]string(nil), pr.Labels...),
-		Agent:      pr.HiveAgent,
-		Backend:    pr.HiveBackend,
-		Model:      pr.HiveModel,
-		Effort:     pr.HiveEffort,
-		Advisor:    pr.HiveAdvisor,
-		AdvisorEff: pr.HiveAdvisorEffort,
-		PWPlanner:  pr.HivePrewalkPlanner,
-		PWPlanEff:  pr.HivePrewalkPlannerEffort,
-		PWExec:     pr.HivePrewalkExecutor,
-		PWExecEff:  pr.HivePrewalkExecutorEffort,
-		OrPlanner:  pr.HiveOrchestratorPlanner,
-		OrPlanEff:  pr.HiveOrchestratorPlannerEffort,
-		OrExec:     pr.HiveOrchestratorExecutor,
-		OrExecEff:  pr.HiveOrchestratorExecutorEffort,
-		State:      pr.State,
-		CreatedAt:  utcOrZero(pr.CreatedAt),
-		ClosedAt:   utcOrZero(pr.ClosedAt),
-		MergedAt:   utcOrZero(pr.MergedAt),
-		Supersedes: pr.Supersedes,
-		Reverts:    pr.Reverts,
-		Rework:     pr.Rework,
+		Repo:                 pr.Repo,
+		Number:               pr.Number,
+		Title:                pr.Title,
+		URL:                  pr.URL,
+		Labels:               append([]string(nil), pr.Labels...),
+		Agent:                pr.HiveAgent,
+		Backend:              pr.HiveBackend,
+		Model:                pr.HiveModel,
+		Effort:               pr.HiveEffort,
+		Advisor:              pr.HiveAdvisor,
+		AdvisorEff:           pr.HiveAdvisorEffort,
+		PWPlanner:            pr.HivePrewalkPlanner,
+		PWPlanEff:            pr.HivePrewalkPlannerEffort,
+		PWExec:               pr.HivePrewalkExecutor,
+		PWExecEff:            pr.HivePrewalkExecutorEffort,
+		OrPlanner:            pr.HiveOrchestratorPlanner,
+		OrPlanEff:            pr.HiveOrchestratorPlannerEffort,
+		OrExec:               pr.HiveOrchestratorExecutor,
+		OrExecEff:            pr.HiveOrchestratorExecutorEffort,
+		HiveTool:             pr.HiveTool,
+		HiveToolVersion:      pr.HiveToolVersion,
+		HiveVersion:          pr.HiveVersion,
+		IssueQuality:         pr.IssueQuality,
+		ReviewModel:          pr.ReviewModel,
+		ReviewHarnessName:    pr.ReviewHarnessName,
+		ReviewHarnessVersion: pr.ReviewHarnessVersion,
+		ReviewHiveVersion:    pr.ReviewHiveVersion,
+		State:                pr.State,
+		CreatedAt:            utcOrZero(pr.CreatedAt),
+		ClosedAt:             utcOrZero(pr.ClosedAt),
+		MergedAt:             utcOrZero(pr.MergedAt),
+		Supersedes:           pr.Supersedes,
+		Reverts:              pr.Reverts,
+		Rework:               pr.Rework,
 
 		Additions:    pr.DiffAdditions,
 		Deletions:    pr.DiffDeletions,
@@ -439,9 +463,16 @@ func (h *attributedPRHistory) upsert(prs []PullRequest, reworkCache map[string]P
 		if !rec.SizeKnown && old.SizeKnown {
 			rec.Additions, rec.Deletions, rec.ChangedFiles, rec.SizeKnown = old.Additions, old.Deletions, old.ChangedFiles, true
 		}
+		if rec.IssueQuality == "" && old.IssueQuality != "" {
+			rec.IssueQuality = old.IssueQuality
+		}
 		if !old.closed() && !rec.closed() {
 			if rec.SizeKnown && !sameAttributedPRSize(old, rec) {
 				old.Additions, old.Deletions, old.ChangedFiles, old.SizeKnown = rec.Additions, rec.Deletions, rec.ChangedFiles, true
+				h.dirty = true
+			}
+			if rec.IssueQuality != "" && old.IssueQuality != rec.IssueQuality {
+				old.IssueQuality = rec.IssueQuality
 				h.dirty = true
 			}
 			if now.Sub(old.LastSeenAt) >= attributedPRHistoryOpenSeenRefresh {

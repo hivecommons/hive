@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -25,6 +26,11 @@ type governorPRModelQuality struct {
 	MaintainerEditSamples int     `json:"maintainer_edit_samples"`
 	MaintainerEditedPRs   int     `json:"maintainer_edited_prs"`
 	MaintainerEditRate    float64 `json:"maintainer_edit_rate"`
+	// HiveFixerSamples / HiveFixerPRs / HiveFixerShare track decided PRs
+	// where the hive's own fixer agent pushed fix commits (#24046).
+	HiveFixerSamples int     `json:"hive_fixer_samples"`
+	HiveFixerPRs     int     `json:"hive_fixer_prs"`
+	HiveFixerShare   float64 `json:"hive_fixer_share"`
 	// RevertEligible14d is how many merged PRs were at least 14 days old at
 	// now, the denominator behind RevertRate14d; Reverted14d is how many of
 	// them were reverted within 14 days of their merge (#22348).
@@ -36,6 +42,7 @@ type governorPRModelQuality struct {
 type prQualityAccumulator struct {
 	firstPushSamples, firstPushPassed int
 	maintainerSamples, maintainerEdit int
+	hiveFixerSamples, hiveFixerPRs    int
 	revertEligible, reverted          int
 }
 
@@ -50,6 +57,12 @@ func (a *prQualityAccumulator) add(outcome string, r ghpkg.PRReworkStats) {
 		a.maintainerSamples++
 		if r.MaintainerCommits > 0 {
 			a.maintainerEdit++
+		}
+	}
+	if outcome != "open" && r.HiveFixerCommitsKnown {
+		a.hiveFixerSamples++
+		if r.HiveFixerCommits > 0 || slices.Contains(r.FixCommitAuthors, ghpkg.FixCommitAuthorHiveFixer) {
+			a.hiveFixerPRs++
 		}
 	}
 }
@@ -74,6 +87,8 @@ func (a prQualityAccumulator) finish() governorPRModelQuality {
 		FirstPushCIPassed:     a.firstPushPassed,
 		MaintainerEditSamples: a.maintainerSamples,
 		MaintainerEditedPRs:   a.maintainerEdit,
+		HiveFixerSamples:      a.hiveFixerSamples,
+		HiveFixerPRs:          a.hiveFixerPRs,
 		RevertEligible14d:     a.revertEligible,
 		Reverted14d:           a.reverted,
 	}
@@ -82,6 +97,9 @@ func (a prQualityAccumulator) finish() governorPRModelQuality {
 	}
 	if a.maintainerSamples > 0 {
 		out.MaintainerEditRate = float64(a.maintainerEdit) / float64(a.maintainerSamples)
+	}
+	if a.hiveFixerSamples > 0 {
+		out.HiveFixerShare = float64(a.hiveFixerPRs) / float64(a.hiveFixerSamples)
 	}
 	if a.revertEligible > 0 {
 		out.RevertRate14d = float64(a.reverted) / float64(a.revertEligible)
@@ -101,13 +119,14 @@ func (a prQualityAccumulator) finish() governorPRModelQuality {
 // merge of merged PRs. A median with zero samples is 0 and means "unknown".
 type effectiveModelQualityColumns struct {
 	governorPRModelQuality
-	ClosedUnmerged         int                         `json:"closed_unmerged"`
-	ClosedUnmergedRate     float64                     `json:"closed_unmerged_rate"`
-	ClosedUnmergedReasons  governorPRModelCloseReasons `json:"closed_unmerged_reasons"`
-	ClaimToPRSamples       int                         `json:"claim_to_pr_samples"`
-	MedianClaimToPRMinutes int                         `json:"median_claim_to_pr_minutes"`
-	PRToMergeSamples       int                         `json:"pr_to_merge_samples"`
-	MedianPRToMergeMinutes int                         `json:"median_pr_to_merge_minutes"`
+	ClosedUnmerged          int                         `json:"closed_unmerged"`
+	ClosedUnmergedRate      float64                     `json:"closed_unmerged_rate"`
+	ClosedUnmergedReasons   governorPRModelCloseReasons `json:"closed_unmerged_reasons"`
+	ClaimToPRSamples        int                         `json:"claim_to_pr_samples"`
+	MedianClaimToPRMinutes  int                         `json:"median_claim_to_pr_minutes"`
+	PRToMergeSamples        int                         `json:"pr_to_merge_samples"`
+	MedianPRToMergeMinutes  int                         `json:"median_pr_to_merge_minutes"`
+	ReviewerPauseDelayedPRs int                         `json:"reviewer_pause_delayed_prs,omitempty"`
 }
 
 // setBucketQuality copies a PR bucket's quality and timing figures.
@@ -120,6 +139,7 @@ func (q *effectiveModelQualityColumns) setBucketQuality(b governorPRModelBucket)
 	}
 	q.PRToMergeSamples = b.Rework.TimeToMergeSamples
 	q.MedianPRToMergeMinutes = b.Rework.MedianTimeToMergeMin
+	q.ReviewerPauseDelayedPRs = b.Rework.ReviewerPauseDelayedPRs
 }
 
 // setClaimToPR copies the run log's claim-to-PR figures.
