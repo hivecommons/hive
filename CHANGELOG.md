@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.222.3)
+
+### Fixed
+
+- Overview's **Usage left** card no longer says "Claude changed its usage format" when Claude's usage response is the known envelope with no figures in it (`limits: []`, `five_hour: null`, `seven_day: null`): the probe now reports cause `usage_unavailable` and the gauge says Claude reported no usage figures for the account yet. It is still a hold with no windows; other window-less responses stay `unrecognized_schema` ([#23923](https://github.com/hivecommons/hive/issues/23923)).
+- Stop terminal-auth probe from faking a session expiry; fix Sign in + stale login-waiting copy (#24102)
+
 ## 2026-12-15 (v6.222.2)
 
 ### Fixed
