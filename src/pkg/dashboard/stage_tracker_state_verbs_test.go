@@ -183,3 +183,29 @@ func TestStageTrackerDecisionOptionsCIGate(t *testing.T) {
 		t.Fatalf("running head lost approve: %v", optionActions(dr.Options))
 	}
 }
+
+// The widget row carries the same CI state, so its letters can apply the
+// matrix without re-deriving it from a payload it does not receive: on a
+// PR row it is the lead's head state.
+func TestWidgetActivityDetailCIField(t *testing.T) {
+	now := time.Now()
+	pr := StageTrackerItem{Repo: "acme/api", Number: 73, Kind: "pr", Stage: 85, Head: "abc1234",
+		Modifiers: []string{modNeedsDecision}, NeedsHuman: true,
+		CIActivity: &StageTrackerActivity{Head: "abc1234", State: "failing"}}
+	items := widgetActivityDetailRows(&StageTrackerResponse{Items: []StageTrackerItem{pr}}, now)
+	if len(items) != 1 {
+		t.Fatalf("items = %d, want 1", len(items))
+	}
+	if items[0].CI != gateCIRed {
+		t.Fatalf("widget ci = %q, want %q", items[0].CI, gateCIRed)
+	}
+	pr.CIActivity.State = "passing"
+	if got := widgetActivityDetailRows(&StageTrackerResponse{Items: []StageTrackerItem{pr}}, now)[0].CI; got != gateCIGreen {
+		t.Fatalf("green widget ci = %q", got)
+	}
+	// No CI evidence: the field is omitted rather than guessed.
+	pr.CIActivity = nil
+	if got := widgetActivityDetailRows(&StageTrackerResponse{Items: []StageTrackerItem{pr}}, now)[0].CI; got != "" {
+		t.Fatalf("unknown widget ci = %q", got)
+	}
+}
