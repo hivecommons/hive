@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.215.0)
+
+### Added
+
+- The clanker-requested policy now evaluates a new or reopened pull request on GitHub's `pull_request` `opened` and `reopened` deliveries, so a `close` repository closes an unapproved author's PR within minutes instead of at the next poll; hives without webhook delivery still meet the 15-minute bound through the poll backstop, and review, approval and merge-queue work waits until the policy has decided ([#23935](https://github.com/hivecommons/hive/issues/23935)).
+
+### Fixed
+
+- The Projects pill legend no longer draws its pills over the next group's captions when a skin places Projects in a narrow column, such as Calm Hive's aside on a wide desktop: the legend's groups now stack or wrap to fit the legend's own width.
+
 ## 2026-12-15 (v6.214.0)
 
 ### Added
