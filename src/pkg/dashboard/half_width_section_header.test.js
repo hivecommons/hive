@@ -20,10 +20,27 @@ const path = require('node:path');
 const CSS = path.join(__dirname, 'static-src/css/sections-collapse.css');
 const css = fs.readFileSync(CSS, 'utf8');
 
+// lastRuleIndex finds the last rule whose selector list contains `selector`
+// exactly. A later pseudo-element rule (…-tiles::-webkit-scrollbar) repeats the
+// class name as a substring, so a bare lastIndexOf lands inside that rule and
+// asserts on its declarations instead of the strip's.
+function isSelectorEnd(i, selector) {
+  const ch = css[i + selector.length] || '';
+  return ch === '' || ch === '{' || ch === ',' || /\s/.test(ch);
+}
+
+function lastRuleIndex(selector) {
+  let found = -1;
+  for (let i = css.indexOf(selector); i >= 0; i = css.indexOf(selector, i + 1)) {
+    if (isSelectorEnd(i, selector)) found = i;
+  }
+  return found;
+}
+
 function block(selector) {
   // Later rules override earlier ones; the tightened rules are appended after
   // the original declarations, so inspect the last matching rule.
-  const i = css.lastIndexOf(selector);
+  const i = lastRuleIndex(selector);
   assert.ok(i >= 0, 'selector not found: ' + selector);
   const open = css.indexOf('{', i);
   const close = css.indexOf('}', open);
@@ -32,7 +49,7 @@ function block(selector) {
 }
 
 function selectorList(selector) {
-  const i = css.lastIndexOf(selector);
+  const i = lastRuleIndex(selector);
   assert.ok(i >= 0, 'selector not found: ' + selector);
   const open = css.indexOf('{', i);
   return css.slice(css.lastIndexOf('\n', i) + 1, open);
