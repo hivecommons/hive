@@ -30,7 +30,7 @@ import (
 // `adoption-covered` marker and posts once per head (the stage record's
 // AdoptBlockedCoveredByOpenPR guard) but is not one of the in-place editors
 // this scan recognises.
-const commentMarkerBaseline = 47
+const commentMarkerBaseline = 46
 
 // commentEmitterCalls are the raw comment-create calls the ratchet looks
 // for. Marker-aware helpers (EditIssueMarkerComment, UpsertPRStatusSection,

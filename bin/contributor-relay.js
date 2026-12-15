@@ -718,6 +718,13 @@ const VERDICT_WATCH_INTERVAL_MS = RELAY_TEST_TIMING ? 30 : 5000;
 let VERDICT_SETTLE_MS = 2000;
 const MAX_RECONNECT_DELAY_MS = 60000;
 const BASE_RECONNECT_DELAY_MS = 1000;
+// hivecommons/hive#24183: a hive that refuses this relay for its model or
+// reasoning effort will refuse it again on an immediate retry. The relay used
+// to exit on that refusal, and a supervisor that restarted it at once retried
+// more than once a second, each attempt a relay_rejected audit row on the hub.
+// It now stays up and retries that hub on this slower, growing delay instead.
+const REFUSED_RETRY_BASE_MS = 60 * 1000;
+const REFUSED_RETRY_MAX_MS = 30 * 60 * 1000;
 const TOKEN_REFRESH_MARGIN_MS = 300000;
 const TMUX_COMMAND_TIMEOUT_MS = Number(process.env.HIVE_TMUX_COMMAND_TIMEOUT_MS) || 15000;
 const LIVE_CLI_FIRST_INTERRUPT_DELAY_MS = Number(process.env.HIVE_LIVE_CLI_FIRST_INTERRUPT_DELAY_MS) || 1000;
@@ -2378,6 +2385,10 @@ function makeHub(url, token, disabled = false, contributorId = '', repoScope = n
     readyRequestSeq: 0,
     authenticated: false,
     authFailed: false,
+    // #24183: set when this hub refused the relay for its model or effort;
+    // the close handler then waits refusedRetryMs before reconnecting.
+    refusedRetryMs: 0,
+    refusedReason: '',
     // #16462/#16463: set by standby_ack, cleared whenever the connection it
     // was granted on goes away.
     standbyAcked: false,
@@ -14769,6 +14780,8 @@ function handleMessage(data, hub) {
       printOperatorMessageOnce(hub, msg.operator_message);
       hub.authenticated = true;
       hub.authFailed = false;
+      hub.refusedRetryMs = 0;
+      hub.refusedReason = '';
       hub.connectionId = msg.connection_id || '';
       hub.serverCapabilities = Array.isArray(msg.server_capabilities) ? msg.server_capabilities.slice() : [];
       // #22607: report this hive's console diagnostics sharing state and
@@ -14878,9 +14891,22 @@ function handleMessage(data, hub) {
       // another — only abort the whole process when every configured hub has
       // failed auth (or there is only one, matching the prior behaviour).
       hub.authFailed = true;
+      // #24183: a model or effort refusal is permanent until the hive's list
+      // or this relay's model changes, so an immediate retry (or an exit a
+      // supervisor turns into one) only repeats it. Keep running and retry
+      // this hub on a growing delay instead.
+      if (permanentRefusalKind(msg)) {
+        hub.refusedRetryMs = hub.refusedRetryMs
+          ? Math.min(hub.refusedRetryMs * 2, REFUSED_RETRY_MAX_MS)
+          : REFUSED_RETRY_BASE_MS;
+        hub.refusedReason = sanitizeHubText(msg.reason);
+        console.error(`Not exiting: ${hub.url} refused this relay's ${permanentRefusalKind(msg)}, ` +
+          `and retrying straight away would be refused again. Retrying in ${formatQuotaHoldRemaining(hub.refusedRetryMs)}; ` +
+          'change the model (or effort) and restart the relay to try again sooner.');
+      }
       writeRelayStatus();
       if (hubs.every(h => h.authFailed)) {
-        process.exit(1);
+        if (!hubs.some(h => h.refusedRetryMs > 0)) exitProcess(1);
       } else {
         console.error(`Continuing with the remaining ${hubs.filter(h => !h.authFailed).length} hub(s).`);
         if (!currentTask && hub === hubs[activeHubIndex]) {
@@ -15488,6 +15514,19 @@ function wsCloseCorrelation(hub, now = Date.now()) {
     `heartbeat_interval_ms=${HEARTBEAT_INTERVAL_MS} heartbeat_timeout_ms=${HEARTBEAT_TIMEOUT_MS}`;
 }
 
+// permanentRefusalKind names what an auth_failed refused when retrying cannot
+// help: 'model' or 'effort', or null for any other failure (a bad token, a
+// revoked account, a role claim), which keeps the old exit behaviour.
+function permanentRefusalKind(msg) {
+  if (!msg) return null;
+  if (Array.isArray(msg.accepted_models) && msg.accepted_models.length > 0) return 'model';
+  if (msg.min_reasoning_effort) return 'effort';
+  const reason = String(msg.reason || '');
+  if (/not accepted by this hive|^No model reported/i.test(reason)) return 'model';
+  if (/reasoning effort/i.test(reason)) return 'effort';
+  return null;
+}
+
 function connectHub(hub) {
   if (hub.reconnectTimer) { clearTimeout(hub.reconnectTimer); hub.reconnectTimer = null; }
   if (hub.heartbeatInterval) { clearInterval(hub.heartbeatInterval); hub.heartbeatInterval = null; }
@@ -15564,8 +15603,17 @@ function connectHub(hub) {
       invalidateReadyRetry(hub, 'tls hostname mismatch');
       return;
     }
-    console.log(`Connection to ${hub.url} closed (${describeWsClose(code, reason)}). ` +
-      `${wsCloseCorrelation(hub)}. Reconnecting in ${hub.reconnectDelay}ms...`);
+    // #24183: a hub that refused this relay for its model or effort is
+    // retried on the slower refusal delay, with the reason kept on screen.
+    const refused = hub.authFailed && hub.refusedRetryMs > 0;
+    const delay = refused ? hub.refusedRetryMs : hub.reconnectDelay;
+    if (refused) {
+      console.log(`Connection to ${hub.url} closed (${describeWsClose(code, reason)}). ` +
+        `Refused: ${hub.refusedReason}. Retrying in ${formatQuotaHoldRemaining(delay)}...`);
+    } else {
+      console.log(`Connection to ${hub.url} closed (${describeWsClose(code, reason)}). ` +
+        `${wsCloseCorrelation(hub)}. Reconnecting in ${hub.reconnectDelay}ms...`);
+    }
     // #7732: a `ready` in flight on this socket died with it; the auth_ok of
     // the reconnect asks afresh.
     hub.readyOutstanding = false;
@@ -15575,8 +15623,8 @@ function connectHub(hub) {
     hub.scopePending = hub.repoScope !== null || !!hub.scopeSent;
     writeRelayStatus();
     invalidateReadyRetry(hub, 'socket closed');
-    hub.reconnectTimer = setTimeout(() => connectHub(hub), hub.reconnectDelay);
-    hub.reconnectDelay = Math.min(hub.reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
+    hub.reconnectTimer = setTimeout(() => connectHub(hub), delay);
+    if (!refused) hub.reconnectDelay = Math.min(hub.reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
   }));
 
   hub.ws.on('error', (err) => inConsoleHub(hub, () => {
@@ -16265,6 +16313,9 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     currentHiveURLFromRegistry,
     handleTLSHostMismatch,
     connectHub,
+    permanentRefusalKind,
+    REFUSED_RETRY_BASE_MS,
+    REFUSED_RETRY_MAX_MS,
     __setRegistryFetch: fn => { fetchHubRegistry = fn; },
     recordHubSeen,
     writeHubsSeenNow,

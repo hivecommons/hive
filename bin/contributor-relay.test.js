@@ -24495,3 +24495,123 @@ test('fusionTierFields reports the declared Copilot Fusion tier only for copilot
     if (prior === undefined) delete process.env.AGENT_COPILOT_FUSION_TIER; else process.env.AGENT_COPILOT_FUSION_TIER = prior;
   }
 });
+
+// ---------------------------------------------------------------------------
+// hivecommons/hive#24183: a relay refused for its model used to exit, and a
+// supervisor restarting it at once retried more than once a second. It now
+// stays up and retries the refusing hub on a growing delay.
+
+function refusedHub(relay) {
+  const hub = relay.getHubs()[0];
+  relay.__wsInstances.length = 0;
+  relay.connectHub(hub);
+  const ws = relay.__wsInstances[0];
+  assert.ok(ws, 'setup: connectHub must open a socket');
+  return { hub, ws };
+}
+
+function withQuietConsole(fn) {
+  const log = console.log; const error = console.error; const warn = console.warn;
+  const lines = [];
+  console.log = (...a) => lines.push(a.join(' '));
+  console.error = (...a) => lines.push(a.join(' '));
+  console.warn = () => {};
+  try { return fn(lines); } finally { console.log = log; console.error = error; console.warn = warn; }
+}
+
+const MODEL_REFUSAL = { type: 'auth_failed', reason: 'Model "openai/gpt-5" is not accepted by this hive', accepted_models: ['anthropic/*'] };
+
+test('#24183 a relay refused with model_not_accepted by its only hub neither exits nor reconnects at once', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const exits = [];
+  relay.__setExitProcess(code => { exits.push(code); });
+  const origSetTimeout = global.setTimeout; const scheduled = [];
+  try {
+    withQuietConsole(lines => {
+      const { hub, ws } = refusedHub(relay);
+      global.setTimeout = (cb, ms) => { scheduled.push(ms); return 0; };
+      relay.handleMessage(JSON.stringify(MODEL_REFUSAL), hub);
+      ws.emit('close', 1008, 'model not accepted by this hive');
+      global.setTimeout = origSetTimeout;
+
+      assert.deepStrictEqual(exits, [], 'a permanent refusal must not exit into a supervisor restart');
+      assert.deepStrictEqual(scheduled, [relay.REFUSED_RETRY_BASE_MS], `want one retry after ${relay.REFUSED_RETRY_BASE_MS}ms, got ${JSON.stringify(scheduled)}`);
+      assert.ok(relay.REFUSED_RETRY_BASE_MS >= 60000, 'the first retry waits at least a minute');
+      assert.ok(lines.some(l => /not accepted by this hive/.test(l) && /Retrying in/.test(l)), `the reason stays on screen: ${lines.join(' | ')}`);
+    });
+  } finally {
+    global.setTimeout = origSetTimeout;
+    teardown(relay);
+  }
+});
+
+test('#24183 repeated model refusals back off from 1 minute up to 30 minutes', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  relay.__setExitProcess(() => {});
+  const origSetTimeout = global.setTimeout; const scheduled = [];
+  try {
+    withQuietConsole(() => {
+      for (let i = 0; i < 8; i++) {
+        const { hub, ws } = refusedHub(relay);
+        global.setTimeout = (cb, ms) => { scheduled.push(ms); return 0; };
+        relay.handleMessage(JSON.stringify(MODEL_REFUSAL), hub);
+        ws.emit('close', 1008, 'model not accepted by this hive');
+        global.setTimeout = origSetTimeout;
+      }
+    });
+    assert.strictEqual(relay.REFUSED_RETRY_MAX_MS, 30 * 60 * 1000);
+    assert.deepStrictEqual(scheduled, [60000, 120000, 240000, 480000, 960000, 1800000, 1800000, 1800000]);
+  } finally {
+    global.setTimeout = origSetTimeout;
+    teardown(relay);
+  }
+});
+
+test('#24183 a relay whose model becomes accepted connects on its next retry and asks for work', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  relay.__setExitProcess(() => {});
+  const origSetTimeout = global.setTimeout;
+  try {
+    withQuietConsole(() => {
+      relay.setCliReady(true);
+      let { hub, ws } = refusedHub(relay);
+      global.setTimeout = () => 0;
+      relay.handleMessage(JSON.stringify(MODEL_REFUSAL), hub);
+      ws.emit('close', 1008, 'model not accepted by this hive');
+      global.setTimeout = origSetTimeout;
+      assert.strictEqual(hub.authFailed, true);
+
+      ({ hub, ws } = refusedHub(relay));
+      relay.__sent.length = 0;
+      relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor' }), hub);
+      assert.strictEqual(hub.authFailed, false);
+      assert.strictEqual(hub.refusedRetryMs, 0, 'an accepted connection clears the refusal backoff');
+      assert.ok(relay.__sent.some(m => m.type === 'ready'), 'the accepted relay asks for work');
+
+      const scheduled = [];
+      global.setTimeout = (cb, ms) => { scheduled.push(ms); return 0; };
+      ws.emit('close', 1006, '');
+      global.setTimeout = origSetTimeout;
+      assert.ok(scheduled.length === 1 && scheduled[0] < relay.REFUSED_RETRY_BASE_MS, `an ordinary drop reconnects on the normal delay, got ${JSON.stringify(scheduled)}`);
+    });
+  } finally {
+    global.setTimeout = origSetTimeout;
+    teardown(relay);
+  }
+});
+
+test('#24183 a bad token on the only hub still exits; only model and effort refusals are permanent', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const exits = [];
+  relay.__setExitProcess(code => { exits.push(code); });
+  try {
+    withQuietConsole(() => {
+      relay.handleMessage(JSON.stringify({ type: 'auth_failed', reason: 'invalid registration token' }), relay.getHubs()[0]);
+    });
+    assert.deepStrictEqual(exits, [1]);
+    assert.strictEqual(relay.permanentRefusalKind({ reason: 'invalid registration token' }), null);
+    assert.strictEqual(relay.permanentRefusalKind(MODEL_REFUSAL), 'model');
+    assert.strictEqual(relay.permanentRefusalKind({ reason: 'No model reported: this hive accepts only listed models.' }), 'model');
+    assert.strictEqual(relay.permanentRefusalKind({ reason: 'Reasoning effort "low" is below this hive\'s floor (high)', min_reasoning_effort: 'high' }), 'effort');
+  } finally { teardown(relay); }
+});
