@@ -7,8 +7,8 @@
 # Ordering (#2543): contribute-setup runs the backend-CLI preflight FIRST —
 # before the GH token is written to disk and before hub registration — so a
 # machine that isn't ready fails before it costs a credential write or a
-# contributor slot. `just contribute-check <cli>` runs the same preflight
-# standalone, any time, with zero side effects.
+# contributor slot. After hub selection, setup also checks admission before
+# writing credentials. `just contribute-check <cli>` runs both checks read-only.
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
@@ -496,13 +496,35 @@ contribute-check-backend backend="claude":
     esac
     echo "✓ {{backend}} preflight passed."
 
-# Read-only preflight you can run standalone, any time, before setup — checks
-# the agent backend CLI without writing a credential or registering with the
-# hub. Run this FIRST if you're not sure your machine is ready.
+# Read-only preflight: check the backend CLI and the selected hive's admission
+# policy without writing a credential or registering with the hub.
 # Usage: just contribute-check claude
 contribute-check backend="claude": (contribute-check-backend backend)
-    @echo ""
-    @echo "✓ Machine looks ready for 'just contribute-setup {{backend}}'."
+    #!/usr/bin/env bash
+    set -euo pipefail
+    _EXPLICIT_HUB="${HIVE_HUB:-}"
+    _REQUESTED_MODEL="${AGENT_MODEL:-}"
+    _REQUESTED_EFFORT="${AGENT_REASONING_EFFORT:-}"
+    if [[ -f "{{config_dir}}/contributor.env" ]]; then
+      set -a
+      source "{{config_dir}}/contributor.env"
+      set +a
+    fi
+    # The saved registration token belongs to the saved hive: never send it to
+    # a different one named with HIVE_HUB.
+    if [[ -n "$_EXPLICIT_HUB" && "$_EXPLICIT_HUB" != "${HIVE_HUB:-}" ]]; then
+      export HIVE_REGISTRATION_TOKEN=""
+    fi
+    if command -v node >/dev/null 2>&1; then
+      HIVE_HUB="${_EXPLICIT_HUB:-${HIVE_HUB:-{{hive_hub}}}}" AGENT_BACKEND="{{backend}}" \
+        AGENT_MODEL="${_REQUESTED_MODEL:-${AGENT_MODEL:-}}" \
+        AGENT_REASONING_EFFORT="${_REQUESTED_EFFORT:-${AGENT_REASONING_EFFORT:-}}" \
+        node "{{justfile_directory()}}/bin/contributor-relay.js" --check-admission
+    else
+      echo "NOTE: Node.js is not installed; hive admission will be checked inside the contributor container." >&2
+    fi
+    echo ""
+    echo "✓ Machine looks ready for 'just contribute-setup {{backend}}'."
 
 # End-to-end smoke of the contributor backend integration: the real relay
 # against a fake hub, and — where a CLI + credential exist locally — the real
@@ -561,6 +583,7 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
           # never let jq's exit status abort the lookup. An empty result here
           # is a valid answer that means "fall through to the registry".
           HIVE_LIST=$(echo "$MY_HIVES" | jq -r '(.hives // empty) | select(type == "array") | .[] | select(type == "object") | "\(.id)|\(.name // .project_name // .id)"' 2>/dev/null || true)
+          HIVES_JSON="$MY_HIVES"
         fi
       fi
       if [[ -z "$HIVE_LIST" ]]; then
@@ -611,6 +634,16 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
       echo "TIP: Next time, run: export HIVE_HUB=${HIVE_HUB}"
       echo ""
     fi
+    _HUB="${HIVE_HUB:-{{hive_hub}}}"
+    if command -v node >/dev/null 2>&1; then
+      # Only a warning here: a model exception can be granted only to someone
+      # who has registered. Starting the contributor checks again and stops.
+      HIVE_HUB="$_HUB" HIVE_REGISTRATION_TOKEN="" AGENT_BACKEND="{{backend}}" \
+        node "{{justfile_directory()}}/bin/contributor-relay.js" --check-admission \
+        || echo "NOTE: Setup will continue, but change the model or effort, or ask a maintainer for an exception, before you start the contributor." >&2
+    else
+      echo "NOTE: Node.js is not installed; hive admission will be checked inside the contributor container." >&2
+    fi
     mkdir -p "{{config_dir}}"
     echo "=== Hive Contributor Setup (ClankeR) ==="
     echo "✓ Preflight passed — {{backend}} CLI is ready. Proceeding to credential + registration."
@@ -657,7 +690,6 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
 
     # ── Step 2: Register with hive hub ──
     echo "── Step 2/2: Hive Registration ──"
-    _HUB="${HIVE_HUB:-{{hive_hub}}}"
     HUB_HTTP=$(echo "$_HUB" | sed 's|^wss://|https://|;s|^ws://|http://|;s|/contribute$||')
     # SECURITY (H7 / CWE-522): Do NOT forward the contributor's GitHub PAT
     # (gh auth token) to the hub. HUB_HTTP is derived from a registry entry's
@@ -1145,10 +1177,15 @@ contribute-hive backend="" mode="docker": check-version
       exit 1
     fi
     _MLX_LAUNCH_MODEL="${HIVE_MLX_LAUNCH_MODEL:-}"
+    _REQUESTED_MODEL="${AGENT_MODEL:-}"
+    _REQUESTED_EFFORT="${AGENT_REASONING_EFFORT:-}"
     set -a
     source "{{config_dir}}/gh-auth.env"
     source "{{config_dir}}/contributor.env"
     set +a
+    export AGENT_MODEL="${_REQUESTED_MODEL:-${AGENT_MODEL:-}}"
+    export AGENT_REASONING_EFFORT="${_REQUESTED_EFFORT:-${AGENT_REASONING_EFFORT:-}}"
+    unset _REQUESTED_MODEL _REQUESTED_EFFORT
     # Launcher diagnostics (#22606): with HIVE_CONSOLE_DIAGNOSTICS opting a hive
     # in, the launch summary also goes, sanitized, to a contributor-private
     # spool. The terminal text is unchanged; without the opt-in (or without
@@ -1308,14 +1345,6 @@ contribute-hive backend="" mode="docker": check-version
     if [[ "$BACKEND" == "opencode" ]]; then
       export CONTRIBUTOR_MODE=headless
     fi
-    if [[ "$BACKEND" == "cline" ]]; then
-      export CONTRIBUTOR_MODE=headless
-      if ! command -v "${HIVE_CLINE_RUNNER:-crux}" >/dev/null 2>&1; then
-        echo "ERROR: Cline requires a current crux (or HIVE_CLINE_RUNNER=hive) with cline-turn support."
-        exit 1
-      fi
-      "${HIVE_CLINE_RUNNER:-crux}" cline-turn --model "${AGENT_MODEL:-}" --check
-    fi
     # MLX-only launch override: preserve an explicit selection over saved profiles.
     if [[ -n "${_MLX_LAUNCH_MODEL:-}" ]]; then
       if [[ "$BACKEND" != "pi" || "$_MLX_LAUNCH_MODEL" != mlx/* ]]; then
@@ -1326,6 +1355,24 @@ contribute-hive backend="" mode="docker": check-version
     fi
     unset HIVE_MLX_LAUNCH_MODEL _MLX_LAUNCH_MODEL
     # End MLX-only launch override.
+    # Gate every launch path here, including the krun smoke container below.
+    if command -v node >/dev/null 2>&1; then
+      HIVE_HUB="${HIVE_HUB:-{{hive_hub}}}" \
+        node "{{justfile_directory()}}/bin/contributor-relay.js" --check-admission
+    elif [[ "$_MODE" == "local" ]]; then
+      echo "ERROR: Node.js is required for the local contributor relay. Install Node.js or use container mode." >&2
+      exit 1
+    else
+      echo "NOTE: Node.js is not installed; hive admission will be checked inside the contributor container." >&2
+    fi
+    if [[ "$BACKEND" == "cline" ]]; then
+      export CONTRIBUTOR_MODE=headless
+      if ! command -v "${HIVE_CLINE_RUNNER:-crux}" >/dev/null 2>&1; then
+        echo "ERROR: Cline requires a current crux (or HIVE_CLINE_RUNNER=hive) with cline-turn support."
+        exit 1
+      fi
+      "${HIVE_CLINE_RUNNER:-crux}" cline-turn --model "${AGENT_MODEL:-}" --check
+    fi
     # Bob has no headless credential other than its API key — without it the
     # agent would launch and sit at Bob's key prompt forever. Fail fast.
     if [[ "$BACKEND" == "bob" && -z "${BOB_API_KEY:-}" && -z "${BOBSHELL_API_KEY:-}" ]]; then
@@ -2911,7 +2958,7 @@ contribute-hive backend="" mode="docker": check-version
         ${CLI_MOUNTS} \
         "${CLI_ENV_ARGS[@]}" \
         -v "${GH_MOUNT_SRC}:/home/dev/.config/gh${ROSUF}" \
-        -e HIVE_HUB="{{hive_hub}}" \
+        -e HIVE_HUB="${HIVE_HUB:-{{hive_hub}}}" \
         -e AGENT_BACKEND="${BACKEND}" \
         -e GH_TOKEN="${GH_TOKEN:-}" \
         -e HIVE_USE_CONTRIBUTOR_GH=true \
@@ -3520,8 +3567,12 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
       exit 1
     fi
 
+    _REQUESTED_MODEL="${AGENT_MODEL:-}"
+    _REQUESTED_EFFORT="${AGENT_REASONING_EFFORT:-}"
     # shellcheck disable=SC1090
     source "$ENV_FILE"
+    AGENT_MODEL="${_REQUESTED_MODEL:-${AGENT_MODEL:-}}"
+    AGENT_REASONING_EFFORT="${_REQUESTED_EFFORT:-${AGENT_REASONING_EFFORT:-}}"
 
     # Load GH_TOKEN if available
     GH_TOKEN=""
@@ -3698,6 +3749,13 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
     YAML+="  CONTRIBUTOR_ID: \"${CONTRIBUTOR_ID:-}\""$'\n'
     YAML+="  CONTRIBUTOR_USERNAME: \"${CONTRIBUTOR_USERNAME:-}\""$'\n'
     YAML+="  AGENT_BACKEND: \"${BACKEND}\""$'\n'
+    # JSON-quoted strings keep model names and effort values from altering YAML.
+    if [[ -n "$AGENT_MODEL" ]]; then
+      YAML+="  AGENT_MODEL: $(jq -n --arg value "$AGENT_MODEL" '$value')"$'\n'
+    fi
+    if [[ -n "$AGENT_REASONING_EFFORT" ]]; then
+      YAML+="  AGENT_REASONING_EFFORT: $(jq -n --arg value "$AGENT_REASONING_EFFORT" '$value')"$'\n'
+    fi
     # A pod has no TTY, so the relay MUST run headless (#2660/#2549); the
     # interactive tmux path would stall forever. Carried in the ConfigMap so the
     # Deployment picks it up via envFrom with everything else.

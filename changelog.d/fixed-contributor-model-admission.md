@@ -1,0 +1,1 @@
+- Contributor launchers check the hive’s model and reasoning-effort policy before starting a session, and show accepted models and how to ask a maintainer when the hive refuses. A contributor with a model exception passes the check, and one with no model set yet is told how to set it and still starts ([#24112](https://github.com/hivecommons/hive/issues/24112)).

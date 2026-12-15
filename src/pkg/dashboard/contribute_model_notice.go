@@ -30,6 +30,7 @@ func (h *ContributeWSHub) modelRejection(model string, accepted []string) WSMess
 		msg.AcceptedModels = notice.Models
 		msg.AcceptedModelsArePatterns = notice.ModelsArePatterns
 		msg.ModelRequestURL = notice.RequestURL
+		msg.MinReasoningEffort = notice.MinReasoningEffort
 	}
 	return msg
 }

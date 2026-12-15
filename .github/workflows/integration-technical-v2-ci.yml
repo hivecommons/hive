@@ -507,6 +507,9 @@ jobs:
         tar -xzf /tmp/just.tgz -C /tmp just
         sudo install -m 0755 /tmp/just /usr/local/bin/just
         just --version
+    - name: Contributor launch admission
+      working-directory: .
+      run: node --test bin/contributor-admission.test.js
     - name: Contributor K8s Workload Generation
       working-directory: .
       env:

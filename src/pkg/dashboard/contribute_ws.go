@@ -930,8 +930,8 @@ type WSMessage struct {
 	AcceptedModelsArePatterns bool   `json:"accepted_models_are_patterns,omitempty"`
 	ModelRequestURL           string `json:"model_request_url,omitempty"`
 	// MinReasoningEffort is the hive's contributor reasoning-effort floor,
-	// echoed on an auth_failed effort rejection so the relay knows what to
-	// raise its effort to.
+	// echoed on an auth_failed rejection so the relay knows what to raise its
+	// effort to.
 	MinReasoningEffort string `json:"min_reasoning_effort,omitempty"`
 	// PRURL is the pull request the agent opened for this task, reported on
 	// task_complete. It is best-effort: the relay fills it when it can spot a
@@ -3920,31 +3920,19 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	// #24113: a relay that has not worked out its model yet is admitted
 	// pending rather than refused; settleModelPending filters the name it
 	// reports later, and no work is assigned until then.
-	modelPending := false
-	if allowed, acceptedModels := h.checkModelAllowedFor(profile, msg.Model); !allowed && msg.Model == "" {
-		modelPending = true
-	} else if !allowed {
-		_ = sendJSON(s.conn, h.modelRejection(msg.Model, acceptedModels))
-		h.logger.Info("[contribute-ws] model rejected", "username", profile.GitHubUsername, "model", msg.Model, "backend", msg.CLIBackend, "session", sanitizeSessionLabel(msg.Session))
-		h.recordRelayRejected(relayRejection{user: profile.GitHubUsername, session: msg.Session, reason: "model_not_accepted", model: msg.Model, backend: msg.CLIBackend})
-		closeWithReason(s.conn, websocket.ClosePolicyViolation, "model not accepted by this hive")
-		return true
-	}
-
-	if allowed, floor := h.checkEffortAllowedFor(profile, msg.CLIBackend, msg.ReasoningEffort); !allowed {
-		reason := fmt.Sprintf("Reasoning effort %q is below this hive's floor (%s)", msg.ReasoningEffort, floor)
-		// "default" is the relay saying no effort was set and the backend
-		// runs at its own default (#21723): for the floor that is a missing
-		// effort, not an unrecognised level.
-		if msg.ReasoningEffort == "" || strings.EqualFold(strings.TrimSpace(msg.ReasoningEffort), "default") {
-			reason = fmt.Sprintf("No reasoning effort specified — this hive requires at least %q", floor)
-		} else if _, known := config.ReasoningEffortMeetsFloor(msg.CLIBackend, msg.ReasoningEffort, floor); !known {
-			reason = fmt.Sprintf("Reasoning effort %q is not recognised for backend %q — this hive requires at least %q", msg.ReasoningEffort, msg.CLIBackend, floor)
+	admission := h.checkAdmission(profile, msg.CLIBackend, msg.Model, msg.ReasoningEffort)
+	modelPending := admission.modelPending
+	if admission.refusal != nil {
+		_ = sendJSON(s.conn, *admission.refusal)
+		if admission.modelRefused {
+			h.logger.Info("[contribute-ws] model rejected", "username", profile.GitHubUsername, "model", msg.Model, "backend", msg.CLIBackend, "session", sanitizeSessionLabel(msg.Session))
+			h.recordRelayRejected(relayRejection{user: profile.GitHubUsername, session: msg.Session, reason: "model_not_accepted", model: msg.Model, backend: msg.CLIBackend})
+			closeWithReason(s.conn, websocket.ClosePolicyViolation, "model not accepted by this hive")
+		} else {
+			h.logger.Info("[contribute-ws] reasoning effort rejected", "username", profile.GitHubUsername, "backend", msg.CLIBackend, "effort", msg.ReasoningEffort, "floor", admission.refusal.MinReasoningEffort)
+			h.recordRelayRejected(relayRejection{user: profile.GitHubUsername, session: msg.Session, reason: "effort_below_floor", model: msg.Model, backend: msg.CLIBackend, effort: msg.ReasoningEffort})
+			closeWithReason(s.conn, websocket.ClosePolicyViolation, "reasoning effort below this hive's floor")
 		}
-		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: reason, MinReasoningEffort: floor})
-		h.logger.Info("[contribute-ws] reasoning effort rejected", "username", profile.GitHubUsername, "backend", msg.CLIBackend, "effort", msg.ReasoningEffort, "floor", floor)
-		h.recordRelayRejected(relayRejection{user: profile.GitHubUsername, session: msg.Session, reason: "effort_below_floor", model: msg.Model, backend: msg.CLIBackend, effort: msg.ReasoningEffort})
-		closeWithReason(s.conn, websocket.ClosePolicyViolation, "reasoning effort below this hive's floor")
 		return true
 	}
 
