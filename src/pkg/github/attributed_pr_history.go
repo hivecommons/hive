@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -106,7 +107,7 @@ type attributedPRRecord struct {
 	Title                string    `json:"title,omitempty"`
 	Author               string    `json:"author,omitempty"`
 	URL                  string    `json:"url,omitempty"`
-	Labels               []string  `json:"labels,omitempty"`
+	Labels               []string  `json:"labels,omitzero"` // nil means the source omitted labels; [] means no labels
 	Agent                string    `json:"agent,omitempty"`
 	Backend              string    `json:"backend,omitempty"`
 	Model                string    `json:"model,omitempty"`
@@ -142,10 +143,11 @@ type attributedPRRecord struct {
 	Rework       PRReworkStats `json:"rework,omitzero"`
 	// Additions, Deletions and ChangedFiles are the PR's size when a single-PR
 	// fetch reported it (SizeKnown); older records leave them unknown.
-	Additions    int  `json:"additions,omitempty"`
-	Deletions    int  `json:"deletions,omitempty"`
-	ChangedFiles int  `json:"changed_files,omitempty"`
-	SizeKnown    bool `json:"size_known,omitempty"`
+	Additions       int  `json:"additions,omitempty"`
+	Deletions       int  `json:"deletions,omitempty"`
+	ChangedFiles    int  `json:"changed_files,omitempty"`
+	SizeKnown       bool `json:"size_known,omitempty"`
+	DifficultyTries int  `json:"difficulty_tries,omitempty"`
 	// ReworkKnown marks Rework as the closed PR's measurement (from the
 	// rework cache or a backfill fetch), not a zero left by a failed fetch.
 	ReworkKnown bool `json:"rework_known,omitempty"`
@@ -175,7 +177,7 @@ func (r *attributedPRRecord) pullRequest() PullRequest {
 		Title:                          r.Title,
 		Author:                         r.Author,
 		URL:                            r.URL,
-		Labels:                         append([]string(nil), r.Labels...),
+		Labels:                         slices.Clone(r.Labels),
 		CreatedAt:                      r.CreatedAt,
 		ClosedAt:                       r.ClosedAt,
 		MergedAt:                       r.MergedAt,
@@ -221,7 +223,7 @@ func attributedPRRecordFrom(pr PullRequest) *attributedPRRecord {
 		Title:                pr.Title,
 		Author:               pr.Author,
 		URL:                  pr.URL,
-		Labels:               append([]string(nil), pr.Labels...),
+		Labels:               slices.Clone(pr.Labels),
 		Agent:                pr.HiveAgent,
 		Backend:              pr.HiveBackend,
 		Model:                pr.HiveModel,
@@ -478,6 +480,10 @@ func (h *attributedPRHistory) upsert(prs []PullRequest, reworkCache map[string]P
 		if rec.IssueQuality == "" && old.IssueQuality != "" {
 			rec.IssueQuality = old.IssueQuality
 		}
+		if rec.Labels == nil && !old.MergedAt.IsZero() && !rec.MergedAt.IsZero() {
+			rec.Labels = old.Labels
+		}
+		rec.DifficultyTries = old.DifficultyTries
 		if !old.closed() && !rec.closed() {
 			if rec.SizeKnown && !sameAttributedPRSize(old, rec) {
 				old.Additions, old.Deletions, old.ChangedFiles, old.SizeKnown = rec.Additions, rec.Deletions, rec.ChangedFiles, true

@@ -1,7 +1,11 @@
 package github
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,6 +38,57 @@ func TestAttributedPRHistoryKeepsDiffSize(t *testing.T) {
 	got := h.file.Records["r#1"].pullRequest()
 	if !got.DiffSizeKnown || got.DiffChangedFiles != 3 || got.DiffAdditions != 40 || got.DiffDeletions != 5 {
 		t.Fatalf("closed record lost its size: %+v", got)
+	}
+}
+
+func TestAttributedPRHistoryBackfillsDifficultyAfterHistoryCompleted(t *testing.T) {
+	now := time.Now().UTC()
+	resetRESTAccountingForTest(t, now)
+	var detailCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/o/r/pulls/17" {
+			t.Errorf("unexpected request: %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		detailCalls.Add(1)
+		writeJSON(t, w, map[string]any{
+			"labels":    []map[string]string{{"name": "kind/feature"}},
+			"additions": 500, "deletions": 100, "changed_files": 3,
+		})
+	}))
+	defer srv.Close()
+
+	path := filepath.Join(t.TempDir(), AttributedPRHistoryFile)
+	c := NewClientForTest(srv.URL, "o", []string{"r"}, historyTestLogger())
+	h := useHistoryAt(c, path)
+	h.repoLocked("r").Backfill.Done = true
+	legacy := PullRequest{
+		Repo: "r", Number: 17, HiveAttributed: true, State: "closed",
+		CreatedAt: now.Add(-21 * 24 * time.Hour), MergedAt: now.Add(-20 * 24 * time.Hour),
+	}
+	h.upsert([]PullRequest{legacy}, nil, now)
+	if err := h.flush(now, []string{"r"}); err != nil {
+		t.Fatal(err)
+	}
+	useHistoryAt(c, path)
+	c.syncAttributedPRHistory(context.Background(), []string{"r"})
+
+	// A later thin list must not undo the persisted backfill.
+	h = useHistoryAt(c, path)
+	h.upsert([]PullRequest{legacy}, nil, now)
+	prs, _ := c.AttributedPRHistory()
+	if len(prs) != 1 {
+		t.Fatalf("stored PRs = %v, want #17", historyNumbers(prs))
+	}
+	pr := prs[0]
+	if !pr.DiffSizeKnown || pr.DiffAdditions != 500 || pr.DiffDeletions != 100 || pr.DiffChangedFiles != 3 ||
+		len(pr.Labels) != 1 || pr.Labels[0] != "kind/feature" {
+		t.Fatalf("stored PR lost difficulty inputs: %+v", pr)
+	}
+	c.syncAttributedPRHistory(context.Background(), []string{"r"})
+	if got := detailCalls.Load(); got != 1 {
+		t.Fatalf("GETs across both passes and a restart = %d, want 1", got)
 	}
 }
 

@@ -2480,9 +2480,8 @@ func (c *Client) EnumerateActionable(ctx context.Context) (*ActionableResult, er
 		return nil, fmt.Errorf("all %d repos failed to enumerate (last error: %w)", len(repos), lastFetchErr)
 	}
 
-	// Write this pass's attributed PR history and take one bounded step of
-	// its one-time backfill. Best-effort: neither can fail enumeration, and
-	// a finished backfill makes no calls (attributed_pr_history.go).
+	// Write this pass's attributed PR history and advance its bounded history
+	// and difficulty backfills. Neither can fail enumeration.
 	c.syncAttributedPRHistory(ctx, repos)
 
 	RankActionableIssues(allIssues)
@@ -3496,12 +3495,12 @@ func (c *Client) warnAttributedClosedPRScan(repo, owner, repoName string, err er
 }
 
 func pullRequestAttributionRecord(repo string, pr *gh.PullRequest, meta InvocationMeta) PullRequest {
-	return PullRequest{
+	record := PullRequest{
 		Repo:                           repo,
 		Number:                         pr.GetNumber(),
 		Title:                          pr.GetTitle(),
 		Author:                         safeGetLogin(pr.GetUser()),
-		Labels:                         extractPRLabels(pr.Labels),
+		Labels:                         attributedPRLabels(pr.Labels),
 		Draft:                          pr.GetDraft(),
 		CreatedAt:                      pr.GetCreatedAt().Time,
 		UpdatedAt:                      pr.GetUpdatedAt().Time,
@@ -3540,6 +3539,8 @@ func pullRequestAttributionRecord(repo string, pr *gh.PullRequest, meta Invocati
 		Supersedes: prSupersedesNumberOrZero(pr.GetBody()),
 		Reverts:    PRRevertsReference(pr.GetBody()),
 	}
+	stampPRDiffSize(&record, pr)
+	return record
 }
 
 // EnrichCIStatus fetches check-run results for each PR's HEAD commit
