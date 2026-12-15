@@ -1257,6 +1257,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Activity monitor row actions | see below                                                                                                                                                                                                                               |
 | Budget                       | `budget.update`, `budget.reset`, `budget.ignore`                                                                                                                                                                                        |
 | Contributor queue            | `contributor_queue.order`, `contributor_queue.hold`, `contributor_queue.hold_clear`                                                                                                                                                     |
+| Contributor admission        | `contribute.admission` (model filter and reasoning effort floor) |
 | Contributors                 | `contributor.trust`, `contributor.agent_role`, `contributor.agent_role_grants`, `contributor.revoke`, `contributor.requeue`, `contributor.delete`                                                                                       |
 | Backup                       | `backup.create` (the archive itself is not returned through MCP)                                                                                                                                                                        |
 | Circuit breaker              | `circuit_breaker.engage`, `circuit_breaker.release`                                                                                                                                                                                     |
@@ -2026,6 +2027,28 @@ What the previews show and check:
 The previews read the stored lists through
 `GET /api/contribute/queue?controls=1`, which answers owner and read-write
 only. A hive too old to answer it says so, and the preview is refused.
+
+`contribute.admission` changes the contributor model filter and reasoning
+effort floor (Governor → Hub) through the owner-only
+`PUT /api/config/governor/hub` the dashboard saves them with.
+
+- Pass only what changes: `allow_models` (the whole new list of model
+  patterns; `[]` clears it), `reject_unknown_models`, `min_reasoning_effort`
+  (a level on the effort ladder, or `""` for no floor) and
+  `reject_unknown_effort`. Only changed fields are sent, as the
+  `hub.contribute_*` keys.
+- The preview reads `settings_read` section `governor` and shows each field
+  before and after. It says when a change has no effect: an allowlist with
+  `reject_unknown_models` off rejects nobody.
+- When the model filter changes, the preview lists which models contributor
+  runs reported in the last 30 days would be admitted and which rejected, so
+  a pattern that locks out working relays shows before it is confirmed.
+- The filter applies at each relay's next connection; relays already
+  connected are not disconnected.
+- Clearing the allowlist, turning a reject switch off, adding a pattern or
+  lowering the effort floor is disclosed as widening.
+- `write_confirm` refuses if a named field changed after the preview, then
+  reads the settings back.
 
 ### Activity monitor row actions
 
