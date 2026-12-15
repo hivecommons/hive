@@ -180,8 +180,12 @@ func decisionForAdoption(it StageTrackerItem, held bool, now time.Time) *StageTr
 	if held {
 		d.Blocker += " " + decisionHeldBlocker(it.Hold)
 	}
+	adoptOK, adoptWhy := !held, "Release the hold first"
+	if it.Takeover != nil && it.Takeover.AdoptNowReason == takeoverAdoptNowDisabledWorkflowPath {
+		adoptOK, adoptWhy = false, takeoverAdoptNowDisabledWorkflowPath
+	}
 	d.Options = []StageTrackerDecisionOption{
-		decisionOption(decisionActionAdopt, "Adopt (hive takes over)", !held, "Release the hold first"),
+		decisionOption(decisionActionAdopt, "Adopt (hive takes over)", adoptOK, adoptWhy),
 	}
 	d.Options = append(d.Options, takeoverDecisionOptions(it.Takeover, held)...)
 	d.Options = append(d.Options, decisionHoldOption(held))

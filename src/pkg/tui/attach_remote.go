@@ -27,7 +27,12 @@ import (
 // the connection dropping — Run returns, and the TUI resumes and refreshes,
 // identically to returning from a local attach.
 type remoteAttach struct {
-	agent   string
+	// tmuxName is the remote tmux session the bridge is attached to
+	// ("hive-<agent>" or "hive-sess-<id>"), printed in the banner.
+	tmuxName string
+	// title, when set, names what the operator chose ahead of the tmux name —
+	// an Inception session's display name, which alone may not be unique.
+	title   string
 	session *client.TerminalSession
 	// target is the dashboard base URL, for the banner. NEVER the full dial
 	// URL: that may carry a short-lived ?code=, and the banner is written to a scrollback
@@ -45,7 +50,7 @@ type remoteAttach struct {
 }
 
 func newRemoteAttach(agent string, session *client.TerminalSession, target string, viaFallback bool) *remoteAttach {
-	return &remoteAttach{agent: agent, session: session, target: target, viaFallback: viaFallback}
+	return &remoteAttach{tmuxName: tmuxSessionFor(agent), session: session, target: target, viaFallback: viaFallback}
 }
 
 // SetStdin, SetStdout and SetStderr are Bubble Tea's side of tea.ExecCommand:
@@ -76,8 +81,12 @@ func (r *remoteAttach) Run() error {
 	if r.viaFallback {
 		how = "no local tmux session; attaching via dashboard"
 	}
+	subject := r.tmuxName
+	if r.title != "" {
+		subject = r.title + " (" + r.tmuxName + ")"
+	}
 	fmt.Fprintf(r.stdout, "hivectl: %s %s — %s — detach: tmux prefix + d\n",
-		how, r.target, tmuxSessionFor(r.agent))
+		how, r.target, subject)
 
 	cols, rows := 80, 24
 	stdinFile, _ := r.stdin.(*os.File)

@@ -30,6 +30,7 @@ func TestStageTrackerUpdatedChipReportsPollFailure(t *testing.T) {
 		`const d = { generated_at: '2026-10-26T19:26:00Z', cache_ttl_s: 120, source: 'fresh' };`,
 		`const out = {`,
 		`  healthy: stageTrackerUpdatedHtml({ generated_at: '2026-10-26T19:33:30Z', cache_ttl_s: 120, source: 'fresh' }, now, '', 0),`,
+		`  incomplete: stageTrackerUpdatedHtml({ generated_at: '2026-10-26T19:33:30Z', source: 'fresh', open_counts_stale_reason: 'Repository scan incomplete.' }, now, '', 0),`,
 		`  staleOk: stageTrackerUpdatedHtml(d, now, '', 0),`,
 		`  failing: stageTrackerUpdatedHtml(d, now, 'HTTP 504', Date.parse('2026-10-26T19:27:00Z')),`,
 		`  unreachable: stageTrackerUpdatedHtml({ generated_at: '2026-10-26T19:33:50Z', cache_ttl_s: 120, source: 'cache' }, now, 'unreachable', 0),`,
@@ -48,6 +49,9 @@ func TestStageTrackerUpdatedChipReportsPollFailure(t *testing.T) {
 	// Healthy: a young fresh payload reads as before.
 	if h := got["healthy"]; !strings.Contains(h, "updated 30s ago · fresh") || strings.Contains(h, "ham-stale") || strings.Contains(h, "poll failing") {
 		t.Errorf("healthy chip = %s", h)
+	}
+	if h := got["incomplete"]; !strings.Contains(h, "ham-stale") || !strings.Contains(h, "counts stale") || !strings.Contains(h, "Repository scan incomplete.") || strings.Contains(h, "· fresh") {
+		t.Errorf("incomplete scan chip = %s", h)
 	}
 	// Polls succeeding but the payload is older than two TTLs: amber, still
 	// honest about its source, no failure tag.

@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"strconv"
 	"strings"
+
+	"github.com/hivecommons/hive/pkg/modelfamily"
 )
 
 // runConfigVersion is the schema version written on every new RunConfig
@@ -73,18 +75,28 @@ type RunConfig struct {
 	Version int `json:"version"`
 	// Legacy marks a view synthesized for a record written before RunConfig
 	// existed. Such a record is never classified as solo.
-	Legacy         bool           `json:"legacy,omitempty"`
-	Backend        string         `json:"backend,omitempty"`
-	ExecutorModel  string         `json:"executor_model,omitempty"`
-	ExecutorEffort string         `json:"executor_effort,omitempty"`
-	Prewalk        RunConfigRole  `json:"prewalk"`
-	Advisor        RunConfigRole  `json:"advisor"`
-	Usage          RunConfigUsage `json:"usage"`
-	Mode           string         `json:"mode"`
+	Legacy         bool   `json:"legacy,omitempty"`
+	Backend        string `json:"backend,omitempty"`
+	ExecutorModel  string `json:"executor_model,omitempty"`
+	ExecutorEffort string `json:"executor_effort,omitempty"`
+	// OrchestratorPlanner and OrchestratorExecutor (each with its effort)
+	// are the pair an agy Orchestrator run used when the executor model is
+	// an Orchestrator id (hivecommons/hive#23577). Empty on every other
+	// run and on records written before the pair was carried; a literal
+	// "unknown" records an Orchestrator run whose pair could not be read,
+	// which stats must tell apart from a run that never recorded one.
+	OrchestratorPlanner        string         `json:"orchestrator_planner,omitempty"`
+	OrchestratorPlannerEffort  string         `json:"orchestrator_planner_effort,omitempty"`
+	OrchestratorExecutor       string         `json:"orchestrator_executor,omitempty"`
+	OrchestratorExecutorEffort string         `json:"orchestrator_executor_effort,omitempty"`
+	Prewalk                    RunConfigRole  `json:"prewalk"`
+	Advisor                    RunConfigRole  `json:"advisor"`
+	Usage                      RunConfigUsage `json:"usage"`
+	Mode                       string         `json:"mode"`
 	// ID is a stable identity derived from the configured fields only
-	// (version, backend, executor, prewalk, advisor). Usage is evidence about
-	// one run and does not change it, so the prewalk handoff cannot split a
-	// run into two configurations.
+	// (version, backend, executor, orchestrator pair, prewalk, advisor).
+	// Usage is evidence about one run and does not change it, so the
+	// prewalk handoff cannot split a run into two configurations.
 	ID string `json:"id"`
 	// Summary is Label(), filled when a record is served (never needed to
 	// derive anything), so a reader sees the roles without decoding ID.
@@ -142,13 +154,23 @@ func runConfigID(rc RunConfig) string {
 		}
 		return r.State + ":" + norm(r.Model) + "@" + norm(r.Effort)
 	}
-	canon := strings.Join([]string{
+	parts := []string{
 		"v" + strconv.Itoa(rc.Version),
 		norm(rc.Backend),
 		norm(rc.ExecutorModel) + "@" + norm(rc.ExecutorEffort),
 		"prewalk=" + role(rc.Prewalk),
 		"advisor=" + role(rc.Advisor),
-	}, "|")
+	}
+	// The Orchestrator segment joins the identity only when a pair is
+	// recorded, so configurations written before the pair existed keep
+	// their IDs and rows.
+	if rc.OrchestratorPlanner != "" || rc.OrchestratorPlannerEffort != "" ||
+		rc.OrchestratorExecutor != "" || rc.OrchestratorExecutorEffort != "" {
+		parts = append(parts, "orchestrator="+
+			norm(rc.OrchestratorPlanner)+"@"+norm(rc.OrchestratorPlannerEffort)+"/"+
+			norm(rc.OrchestratorExecutor)+"@"+norm(rc.OrchestratorExecutorEffort))
+	}
+	canon := strings.Join(parts, "|")
 	sum := sha256.Sum256([]byte(canon))
 	prefix := "rc" + strconv.Itoa(rc.Version) + "-"
 	if rc.Legacy {
@@ -312,6 +334,24 @@ func (rec TaskRunRecord) EffectiveRunConfig() RunConfig {
 	return legacyRunConfig(rec)
 }
 
+// OrchestratorLabel renders the planner/executor pair of an agy
+// Orchestrator run, e.g. "Orchestrator (gemini-4-neon (high) planner,
+// gemini-4-hydrogen (low) executor)" (hivecommons/hive#23577). Empty when
+// the executor is not an Orchestrator id and no pair is recorded. An
+// Orchestrator run with no recorded pair (a trailer written before the
+// pair keys existed, or a contributor run) reads both members unknown:
+// naming the pair unknown is evidence, guessing it would not be.
+func (rc RunConfig) OrchestratorLabel() string {
+	if !modelfamily.IsOrchestrator(rc.ExecutorModel) &&
+		rc.OrchestratorPlanner == "" && rc.OrchestratorExecutor == "" &&
+		rc.OrchestratorPlannerEffort == "" && rc.OrchestratorExecutorEffort == "" {
+		return ""
+	}
+	planner := runConfigModelEffort(rc.OrchestratorPlanner, rc.OrchestratorPlannerEffort)
+	executor := runConfigModelEffort(rc.OrchestratorExecutor, rc.OrchestratorExecutorEffort)
+	return "Orchestrator (" + planner + " planner, " + executor + " executor)"
+}
+
 // Label renders the configuration for a person, naming every role and its
 // effort, e.g.
 //
@@ -354,6 +394,9 @@ func (rc RunConfig) Label() string {
 		backend,
 		"executor: "+runConfigModelEffort(rc.ExecutorModel, rc.ExecutorEffort),
 	)
+	if orch := rc.OrchestratorLabel(); orch != "" {
+		parts = append(parts, "orchestrator: "+orch)
+	}
 	if rc.Prewalk.State == runRoleStateUnreported && rc.Advisor.State == runRoleStateUnreported {
 		parts = append(parts, "roles: not reported")
 	} else {

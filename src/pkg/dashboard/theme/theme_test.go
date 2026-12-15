@@ -282,6 +282,31 @@ func TestBuiltinThemesProvideAccessibleLightAndDarkModes(t *testing.T) {
 	}
 }
 
+func TestDarkLeaningSkinsLabelColorsReadableInLightMode(t *testing.T) {
+	for _, th := range Catalog() {
+		if !th.Dark {
+			continue
+		}
+		light := lightModeTokens(th)
+		surfaces := []string{light["--surface-0"], light["--surface-1"], light["--surface-2"], light["--surface-3"]}
+		for _, token := range []string{"--brand", "--status-ok", "--status-warn", "--status-attention", "--status-error", "--status-info", "--acmm-level-2", "--acmm-level-5"} {
+			fg := strings.TrimSpace(light[token])
+			if _, ok := parseHexColor(fg); !ok {
+				continue
+			}
+			for _, bg := range surfaces {
+				ratio, ok := contrastRatio(fg, bg)
+				if !ok {
+					t.Fatalf("%s light mode %s has non-hex surface %q", th.ID, token, bg)
+				}
+				if ratio < wcagAAMinContrastRatio {
+					t.Fatalf("%s light mode %s contrast %.2f:1 for %s on %s, want at least %.1f:1", th.ID, token, ratio, fg, bg, wcagAAMinContrastRatio)
+				}
+			}
+		}
+	}
+}
+
 func assertModeContrast(t *testing.T, themeID, mode string, tokens map[string]string) {
 	t.Helper()
 	bg := strings.TrimSpace(tokens["--surface-0"])

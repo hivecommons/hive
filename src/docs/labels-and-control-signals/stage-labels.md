@@ -592,11 +592,10 @@ re-engagement kick states it for any author. The rule is prompt-level for
 agents that push outside the sandbox push broker, which only sees sandboxed
 kicks.
 
-The labels are written on every managed repo; the **072 routing is per
-repo**. It applies only where the repo actually enforces DCO — detected when
-a `dco` / `DCO` context is in the branch's required checks or reported on
-the PR head (the DCO GitHub App, Prow's plugin) during the lane's CI walk,
-no extra API call — or where `governor.labels.stage.dco.required` says so:
+For the stage pass itself, early DCO routing is per repo. It applies when a
+`dco` / `DCO` context is in the branch's required checks or reported on the
+PR head (the DCO GitHub App, Prow's plugin), or when
+`governor.labels.stage.dco.required` says so:
 
 ```yaml
 governor:
@@ -608,20 +607,23 @@ governor:
           acme/playground: false
 ```
 
-On an ungated repo an unsigned head keeps the lane's stage, carries `no-dco`
-as information only, and the nudge does not ask for a rebase.
+The automatic merge lanes separately require sign-off on non-Hive PRs even
+on repos without a required DCO check. A `no-dco` label or a non-merge
+commit without a `Signed-off-by:` matching its own author refuses the PR
+with `contributor-lane:no_dco`. The author gets the corresponding 071 or 072
+stage; at 072 the nudge asks for sign-off. A `dco` label or approval does
+not override this guard.
 
-The same rule decides the hive's squash merges. A squash body is rebuilt from
-the branch commits so every branch `Signed-off-by` lands in the merged commit
-([#18203](https://github.com/hivecommons/hive/issues/18203)). When no branch
-commit carries a sign-off at all, the hive refuses the squash (skip reason
-`squash-unsigned`) only where the repo requires DCO: the `dco.required`
-override above, else a `dco` / `DCO` context required on the base branch or
-reported on the head, read at merge time. A head whose checks cannot be read
-keeps the refusal. On an ungated repo the unsigned squash merges with the
-message as built, so Renovate and Dependabot PRs and unsigned human commits
-are not held at `080` with nothing a person can do. The sweep lanes and the
-merge relay (`MergePR`) apply the same rule.
+A PR that references or closes an open, same-repo issue labeled `blocked`
+or held also stays out of automatic merge. The reason names the issue and
+label. A PR approval can release `needs-human` or a decision park on the
+issue, but does not lift a hold.
+
+Independently, Hive rebuilds squash bodies to preserve branch
+`Signed-off-by` trailers ([#18203](https://github.com/hivecommons/hive/issues/18203)).
+The squash writer refuses a squash with no sign-off (`squash-unsigned`) where
+the repo requires DCO or the head's checks cannot be read. This also applies
+to the merge relay (`MergePR`).
 
 Prow's `dco-signoff: yes` / `dco-signoff: no` (the Prow `dco` plugin's
 hard-coded names, also written by the repo's DCO workflow) are **foreign**:
@@ -896,6 +898,41 @@ Per repo, `repos.<repo>.parent_autoclose` chooses the policy:
 | `trackers_too` | `epics_too`, and also close tracker/umbrella issues that have no sub-issue children once everything they reference is finished (below) |
 | `false` | never auto-close a parent in this repo |
 
+Under every value, a parent labelled `hive/partially-addressed`, `proposal`,
+`kind/proposal`, `rfc` or `kind/design` is never auto-closed by its children
+([#22998](https://github.com/hivecommons/hive/issues/22998)), because such an
+umbrella's children may cover only part of it. The exception is a
+Spek-published RFC, whose body carries the `<!-- spek:publish ... -->` marker
+with no `task=`: its children are the whole plan, so it closes as completed
+with its last child even when it wears an RFC or proposal label, and it needs
+no `epic` label to stay unclaimed meanwhile
+([#23569](https://github.com/hivecommons/hive/issues/23569)). The sweep reads
+the marker from the enumeration whichever list the RFC came in, including a
+work-detail row that carries no body
+([#23709](https://github.com/hivecommons/hive/issues/23709)). When the RFC
+carries a plan (`<!-- spek:plan ... -->`), it also waits until every planned
+task has a filed sub-issue carrying that task's Spek child marker: closed
+children alone, or an unrelated sub-issue in a missing task's place, do not
+close it while a task is still unfiled
+([#23693](https://github.com/hivecommons/hive/issues/23693)). A child closed
+as not planned counts as closed, as for any parent. `hive/partially-addressed`,
+`epic` and `hold` keep such an RFC open as they would any parent.
+
+**Checklist boxes tick as children complete.** When a tracked parent (a
+decomposed parent or a Spek RFC) lists its children as a task list
+(`- [ ] #N title` or `- [ ] owner/repo#N title`), the sweep ticks a child's box
+once that child closes as completed
+([#23562](https://github.com/hivecommons/hive/issues/23562)). Only lines whose
+leading reference is one of the parent's own children change, and only from
+`[ ]` to `[x]`; other boxes (requirements, acceptance criteria, fenced
+examples) are never touched, and nothing is ever unticked. A child closed as
+not planned or as a duplicate stays unticked. The hive records each child it
+ticked in a hidden `<!-- hive:checklist-ticked ... -->` marker in the body, so
+a box a person unticks afterwards stays unticked. The edit is the
+`parent_issue_edit` write-back kind. Ticked boxes never close a parent on
+their own: the task-list sweep leaves an issue with an open sub-issue alone,
+and the parent closes through parent auto-close as above.
+
 ```yaml
 repos:
   torch-spyre/spyre-inference:
@@ -978,8 +1015,14 @@ does not bump itself.
   reached (6/6)"), so a maintainer's GitHub **Approve**, `/hive approve` or
   `/hive decision approve` on that head releases it; the hive never
   re-authors a contributor's PR. Its decision comment and tracker row lead
-  with Approve and offer no *Give direction*: at the cap the dispatcher
-  refuses every further fix, a person's direction included.
+  with Approve and offer no *Give direction*. At the cap the dispatcher
+  refuses further fixes, with two exceptions. A person's direction recorded
+  on that head after the newest fix was kicked (for example
+  `/hive decision <direction>`) earns exactly one more fix, spent by the
+  kick it allows (hivecommons/hive#23538). And when the attempt that spent
+  the cap closed its findings and the review of the head it pushed blocks
+  only on new findings that each name a concrete fix, the hive's own PR
+  earns one more fix limited to those findings (hivecommons/hive#23643).
 - **Cleared at once on any activity.** The next cycle that sees a new head,
   a new comment, a new review submission (an Approve / Request changes with
   only a body counts: the comment counters miss it) or a changed

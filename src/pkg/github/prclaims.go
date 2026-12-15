@@ -1017,14 +1017,40 @@ func claimsFromPR(pr *gh.PullRequest, repo string, identity HiveIdentity, now ti
 	// re-listed here, so no claim that existed before changes target or
 	// strength — this only adds weak ones, each bounded by
 	// weakClaimDeferWindow exactly as a lone reference always was.
-	strong := make(map[string]bool, len(refs))
+	// hivecommons/hive#23769: a strong claim the text explicitly leaves
+	// open — "#838 stays open", or a partial Refs line — with no
+	// GitHub-form closing keyword downgrades to the reference tier, the
+	// same override #12144 gives an explicit non-closing reference over a
+	// branch-name claim. Without it the prose-gap match in "**Review fix
+	// — #838 stays open:** `Refs #838`" graded the PR as closing #838, the
+	// link sweep added a Development closing link, and the issue closed
+	// on merge. A genuine `Fixes #N` (GitHub form) keeps its strong claim;
+	// bodyExplicitlyLeavesIssueOpen returns false for it and the
+	// ClosingContradictions merge gate owns that contradiction.
+	var strongRefs []ClaimedRef
+	var referenced []ClaimedRef
+	seenRef := make(map[string]bool, len(refs)+len(referencedRefs))
 	for _, ref := range refs {
+		k := claimKey(ref.Repo, ref.Issue)
+		if seenRef[k] {
+			continue
+		}
+		seenRef[k] = true
+		if bodyExplicitlyLeavesIssueOpen(text, ref.Repo, ref.Issue) {
+			referenced = append(referenced, ref)
+			continue
+		}
+		strongRefs = append(strongRefs, ref)
+	}
+	strong := make(map[string]bool, len(strongRefs))
+	for _, ref := range strongRefs {
 		strong[claimKey(ref.Repo, ref.Issue)] = true
 	}
-	var referenced []ClaimedRef
 	for _, ref := range referencedRefs {
-		if !strong[claimKey(ref.Repo, ref.Issue)] {
+		k := claimKey(ref.Repo, ref.Issue)
+		if !strong[k] && !seenRef[k] {
 			referenced = append(referenced, ref)
+			seenRef[k] = true
 		}
 	}
 
@@ -1046,7 +1072,7 @@ func claimsFromPR(pr *gh.PullRequest, repo string, identity HiveIdentity, now ti
 			Reference:       reference,
 		})
 	}
-	for _, ref := range refs {
+	for _, ref := range strongRefs {
 		add(ref, false, refsAreClosing)
 	}
 	for _, ref := range referenced {
@@ -1899,6 +1925,106 @@ func (l *ClaimLedger) ReconcileReopenedIssues(ctx context.Context, client *Clien
 				"repo", issue.Repo, "issue", issue.Number, "issue_title", issue.Title,
 				"claimed_by_pr", claim.PRNumber, "pr_repo", claim.PRRepo, "pr_url", claim.PRURL,
 				"merged_at", claim.MergedAt, "reopened_at", at, "source", "poll")
+		}
+	}
+	return voided
+}
+
+// Delete removes any claim covering (repo, issue) from the ledger and reports
+// whether a claim was present. Callers persist with Save.
+func (l *ClaimLedger) Delete(repo string, issue int) bool {
+	if l == nil || issue <= 0 || repo == "" {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	key := l.keyLocked(repo, issue)
+	if _, ok := l.claims[key]; !ok {
+		return false
+	}
+	delete(l.claims, key)
+	return true
+}
+
+// ReconcileFailingCheckVerdictClaims invalidates a merged ClaimSourceVerdict
+// claim (and drops hive/already-done if worn) when an open issue whose body
+// references a GitHub Actions run has a later failing run of that workflow
+// after the cited fix merged or the label was added (hivecommons/hive#23245).
+// Issues with neither a merged verdict claim nor the already-done label — or
+// whose body links no Actions run — cost zero API calls.
+func (l *ClaimLedger) ReconcileFailingCheckVerdictClaims(ctx context.Context, client *Client, result *ActionableResult, logger *slog.Logger) int {
+	if l == nil || client == nil || client.client == nil || result == nil {
+		return 0
+	}
+	voided := 0
+	for i := range result.Issues.Items {
+		issue := &result.Issues.Items[i]
+		if issue.Number <= 0 {
+			continue
+		}
+		claim, ok := l.Lookup(issue.Repo, issue.Number)
+		verdictClaim := ok && claim.MergedPR && claim.Source == ClaimSourceVerdict
+		alreadyDoneLabel := client.configuredAlreadyDoneLabel()
+		hasAlreadyDone := issueHasLabel(issue.Labels, alreadyDoneLabel)
+		if !hasAlreadyDone && !strings.EqualFold(alreadyDoneLabel, AlreadyDoneLabel) && issueHasLabel(issue.Labels, AlreadyDoneLabel) {
+			alreadyDoneLabel = AlreadyDoneLabel
+			hasAlreadyDone = true
+		}
+		if !verdictClaim && !hasAlreadyDone {
+			continue
+		}
+		owner, name := client.splitRepo(issue.Repo)
+		repoFull := issue.Repo
+		if owner != "" && name != "" {
+			repoFull = owner + "/" + name
+		}
+		ref, hasRun := ParseIssueCheckRunRef(issue.Body, repoFull)
+		if !hasRun {
+			continue
+		}
+		var since time.Time
+		if verdictClaim {
+			since = claim.MergedAt
+			if since.IsZero() {
+				since = claim.SettledAt()
+			}
+		} else if owner != "" && name != "" {
+			if labeledAt, _, err := client.latestLabeledAt(ctx, owner, name, issue.Number, alreadyDoneLabel, ""); err == nil && !labeledAt.IsZero() {
+				since = labeledAt
+			}
+		}
+		outcome, err := client.CheckWorkflowRunSince(ctx, ref, since)
+		if err != nil {
+			if logger != nil {
+				logger.Warn("failing check reconcile: could not read workflow runs; keeping claim this pass",
+					"repo", issue.Repo, "issue", issue.Number, "run", ref.URL, "error", err)
+			}
+			continue
+		}
+		if outcome.State != IssueCheckRunFailed {
+			continue
+		}
+		if verdictClaim && l.Delete(issue.Repo, issue.Number) {
+			voided++
+		}
+		dropped := false
+		if hasAlreadyDone {
+			d, derr := client.DropAlreadyDoneForFailingCheck(ctx, issue.Repo, issue.Number, alreadyDoneLabel, outcome)
+			if derr != nil && logger != nil {
+				logger.Warn("failing check reconcile: dropping already-done label failed",
+					"repo", issue.Repo, "issue", issue.Number, "label", alreadyDoneLabel, "run", outcome.LatestURL, "error", derr)
+			}
+			if d {
+				dropped = true
+				issue.Labels = removeIssueLabel(removeIssueLabel(issue.Labels, alreadyDoneLabel), AlreadyDoneLabel)
+				issue.Labels = removeIssueLabel(issue.Labels, LikelyDoneLabel)
+			}
+		}
+		if logger != nil {
+			logger.Info("failing check re-queued: verdict claim invalidated",
+				"repo", issue.Repo, "issue", issue.Number,
+				"claimed_by_pr", claim.PRNumber, "run", outcome.LatestURL,
+				"conclusion", outcome.Conclusion, "dropped_already_done", dropped)
 		}
 	}
 	return voided
@@ -2791,6 +2917,10 @@ func ApplyDuplicatePRGuardScoped(
 	// claim before labels are mirrored or the filter runs, so the issue
 	// comes out plain actionable this very pass.
 	ledger.ReconcileReopenedIssues(ctx, client, identity, result, logger)
+	// A later failing run of the issue's referenced check workflow voids a
+	// merged no_work_needed verdict claim and drops hive/already-done before
+	// labels are mirrored or the filter runs (hivecommons/hive#23245).
+	ledger.ReconcileFailingCheckVerdictClaims(ctx, client, result, logger)
 
 	if saveErr := ledger.Save(); saveErr != nil && logger != nil {
 		logger.Warn("duplicate-PR guard: failed to persist claim ledger", "error", saveErr)

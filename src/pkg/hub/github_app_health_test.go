@@ -67,6 +67,48 @@ func TestGitHubAppHealthBuckets(t *testing.T) {
 			in:   RegistryEntry{},
 			want: ghAppBucketUnknown,
 		},
+		{
+			name: "available placeholder without repos suppresses broken app check",
+			in: RegistryEntry{
+				ID:                   "hosted-available-vllmd-09",
+				Org:                  placeholderOrgPrefix + "vllmd-09",
+				ProvStatus:           statusAvailable,
+				GitHubHost:           "github.ibm.com",
+				GitHubAppRequired:    true,
+				GitHubAppState:       "not-installed",
+				GitHubAppTokenStatus: GitHubAppTokenStatusError,
+				GitHubAppTokenError:  "no installation for this org",
+			},
+			want: ghAppBucketUnknown,
+		},
+		{
+			name: "assigned hive on same forge keeps broken bucket",
+			in: RegistryEntry{
+				ID:                "hosted-available-vllmd-09",
+				Org:               "ibm-org",
+				Repos:             []string{"model-svc"},
+				PrimaryRepo:       "model-svc",
+				ProvStatus:        statusAssigned,
+				GitHubHost:        "github.ibm.com",
+				GitHubAppRequired: true,
+				GitHubAppState:    "not-installed",
+			},
+			want: ghAppBucketBroken,
+		},
+		{
+			name: "available status with repos keeps broken bucket",
+			in: RegistryEntry{
+				ID:                "hosted-available-vllmd-10",
+				Org:               "ibm-org",
+				Repos:             []string{"model-svc"},
+				PrimaryRepo:       "model-svc",
+				ProvStatus:        statusAvailable,
+				GitHubHost:        "github.ibm.com",
+				GitHubAppRequired: true,
+				GitHubAppState:    "not-installed",
+			},
+			want: ghAppBucketBroken,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

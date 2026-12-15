@@ -15,6 +15,7 @@ import (
 	"github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/github/automerge"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // Stage-072 contributor nudge → relay `fix-pr` task (hivecommons/hive#12436).
@@ -84,6 +85,7 @@ const (
 	fixPRStateOpen
 	// fixPRStateGone: merged, closed or deleted; the fix is dropped.
 	fixPRStateGone
+	fixPRStateHeadMoved
 )
 
 // WSFixPR is one red PR inside a fix-pr task_assign.
@@ -513,14 +515,9 @@ func (h *ContributeWSHub) dispatchFixesHeld(user string, conns []*ContributorCon
 			// The queue changed under the preview: look again.
 			continue
 		}
-		var d *fixqueue.Dispatch
-		if atBoundary {
-			d = sched.DispatchAtBoundary(user, cap)
-		} else {
-			d = sched.Dispatch(user, cap)
-		}
+		d := sched.DispatchChecked(user, cap, atBoundary, next)
 		if d == nil {
-			break
+			continue // A concurrent nudge or dispatch changed the preview.
 		}
 		// At a boundary the `ready` handler ships the returned message
 		// itself; pushing it here as well delivered the same task twice,
@@ -549,19 +546,25 @@ func fixTargetIdle(c *ContributorConnection) bool {
 	return c.currentTask == nil && len(c.fixTasks) == 0 && c.unseenPrimaryFix == "" && !c.busyElsewhere
 }
 
-// dropClosedFixes checks the PRs about to be dispatched to user. A PR that
-// merged or closed since it was queued, or whose queued conflict reason no
-// longer holds for its current head (fixReasonStale), leaves the queue
-// (logged), so no relay is sent to rework it. hold is true when a PR's state could not be
-// read: no fix is dispatched this tick (the relay gets ordinary work at a
-// boundary, see selectFixTask), and the next one asks again.
+// dropClosedFixes removes PRs whose queued work no longer applies (closed,
+// superseded CI head, carried in a stack or conflict cleared). A read error
+// holds the fix until the next pass; at a boundary the relay gets ordinary
+// work meanwhile.
 func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (dropped, hold bool) {
 	sched := h.fixQueue()
 	for _, it := range items {
-		state, reason, err := h.fixPRStateOf(context.Background(), it.Repo, it.Number)
+		state, reason, err := h.fixPRStateOf(context.Background(), it)
 		if err != nil {
 			h.logger.Warn("[contribute-ws] fix queue: could not read the PR's state; holding the dispatch", "username", user, "pr", it.Key(), "error", err)
 			return dropped, true
+		}
+		if state == fixPRStateHeadMoved {
+			if sched.RemoveQueued(user, it, fixRemoveReasonCleared) {
+				h.forgetFixOwner(user, it.Key())
+				h.logger.Info("[contribute-ws] fix queue: dropped a check failure from a superseded head", "username", user, "pr", it.Key(), "queued_head", shortSHA(it.HeadSHA), "current_head", shortSHA(reason))
+			}
+			dropped = true
+			continue
 		}
 		if state != fixPRStateGone {
 			if stack, carried := h.fixCarriedIn(it.Repo, it.Number, it.HeadSHA); carried {
@@ -604,15 +607,16 @@ func (h *ContributeWSHub) fixCarriedIn(repo string, number int, head string) (in
 	return cp.Stack, ok
 }
 
-// fixPRStateOf answers whether repo#number is still open, from the state
+// fixPRStateOf answers whether the queued PR is still open, from the state
 // cache when it holds the repo (a cached copy inside its freshness bound
 // costs nothing; an older one is re-read once), else with one PR read.
 // reason says "merged" or "closed" for a gone PR. A read that fails is an
-// error, never "open".
-func (h *ContributeWSHub) fixPRStateOf(ctx context.Context, repo string, number int) (fixPRState, string, error) {
+// error, never "open". For a check failure tied to a head, read the live PR
+// even if cached: after a restart the persisted nudge can predate a fix push.
+func (h *ContributeWSHub) fixPRStateOf(ctx context.Context, it fixqueue.Item) (fixPRState, string, error) {
 	// A bare configured name is qualified here so it is never read as
 	// "unchecked" (and so dispatched) for lack of an owner.
-	repo = h.canonicalRepoKey(repo)
+	repo, number := h.canonicalRepoKey(it.Repo), it.Number
 	if h.fixPRStateHook != nil {
 		return h.fixPRStateHook(ctx, repo, number)
 	}
@@ -626,7 +630,8 @@ func (h *ContributeWSHub) fixPRStateOf(ctx context.Context, repo string, number 
 	client := h.server.deps.GHClient
 	ctx, cancel := context.WithTimeout(github.WithRESTCaller(ctx, fixPRStateRESTCaller), fixPRStateTimeout)
 	defer cancel()
-	if view := client.ForgeStateView(); view != nil {
+	verifyHead := it.HeadSHA != "" && (it.Cause.Check != "" || stagelabels.NudgeReasonSlug(it.Cause.Signature) == stagelabels.NudgeReasonCIFailure)
+	if view := client.ForgeStateView(); !verifyHead && view != nil {
 		if _, held := view.Snapshot(repo); held {
 			_, open, err := view.ReadThrough(ctx, repo, forgestate.KindPR, number, 0)
 			switch {
@@ -658,6 +663,15 @@ func (h *ContributeWSHub) fixPRStateOf(ctx context.Context, repo string, number 
 		return fixPRStateGone, "merged", nil
 	case !strings.EqualFold(pr.GetState(), "open"):
 		return fixPRStateGone, "closed", nil
+	}
+	if verifyHead {
+		head := pr.GetHead().GetSHA()
+		if head == "" {
+			return fixPRStateUnchecked, "", errors.New("open PR has no head SHA")
+		}
+		if !strings.EqualFold(head, it.HeadSHA) {
+			return fixPRStateHeadMoved, head, nil
+		}
 	}
 	return fixPRStateOpen, "", nil
 }
@@ -818,6 +832,63 @@ func (h *ContributeWSHub) selectFixOnlyTask(c *ContributorConnection) *WSMessage
 	return h.taskUnavailable(taskUnavailableFixOnlyNoFix)
 }
 
+// fixTaskOnConnection reports whether taskID is a fix task held on this
+// connection. It is the identification failFixTask itself makes, peeked
+// without settling so a caller can act (terminal model provenance,
+// #23828) only for a frame naming work the connection actually holds.
+func (h *ContributeWSHub) fixTaskOnConnection(c *ContributorConnection, taskID string) bool {
+	if c == nil || taskID == "" {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.fixTasks[taskID]
+	return ok
+}
+
+// schedulerFixDispatch returns the scheduler's in-flight dispatch taskID
+// booked to user, if any. It is the one scan behind both paths to a fix
+// handed out on an earlier socket (the 1006 flap):
+// fixTaskHeldForComplete (peek) and completeFixTask's scheduler fallback
+// (settle), which rebuilds its PRs (in dispatch order) and dispatchedAt
+// (d.At) from the entry. Dispatch IDs are unique per contributor, so the
+// first match is the only match.
+//
+// The peek and the settle deliberately remain separate critical sections
+// rather than one combined lookup-and-settle: handleTaskComplete must
+// apply terminal provenance only once the peek identifies a held fix,
+// but before completeFixTask settles and snapshot-records it; and
+// completeFixTask first drops the task from c.fixTasks under c.mu,
+// releasing it, before it ever consults the scheduler. Folding the two
+// together would either record provenance after settlement (missing
+// from the snapshot it records) or hold c.mu across the apply and the
+// scheduler scan.
+func (h *ContributeWSHub) schedulerFixDispatch(user, taskID string) (fixqueue.Dispatch, bool) {
+	for _, d := range h.fixQueue().InFlight(user) {
+		if d.ID == taskID {
+			return d, true
+		}
+	}
+	return fixqueue.Dispatch{}, false
+}
+
+// fixTaskHeldForComplete is fixTaskOnConnection plus completeFixTask's
+// scheduler fallback: a fix dispatched on an earlier socket (the 1006
+// flap) that this connection never saw assigned but the scheduler still
+// books to this contributor. Peeking both lets the terminal-provenance
+// apply in handleTaskComplete precede the settlement that records it,
+// without applying it for a frame naming no held fix at all.
+func (h *ContributeWSHub) fixTaskHeldForComplete(c *ContributorConnection, taskID string) bool {
+	if h.fixTaskOnConnection(c, taskID) {
+		return true
+	}
+	if c == nil || c.profile == nil || taskID == "" {
+		return false
+	}
+	_, ok := h.schedulerFixDispatch(c.profile.GitHubUsername, taskID)
+	return ok
+}
+
 // completeFixTask settles a fix-pr task the relay reported done/failed. It
 // returns false when taskID is not a fix task on this connection.
 func (h *ContributeWSHub) completeFixTask(c *ContributorConnection, taskID string) bool {
@@ -841,18 +912,13 @@ func (h *ContributeWSHub) completeFixTask(c *ContributorConnection, taskID strin
 		// 1006 flap): this connection never saw the task_assign, but the
 		// scheduler still books the dispatch under this contributor. Settle
 		// it there rather than leaving the slot occupied for good.
-		for _, d := range sched.InFlight(user) {
-			if d.ID != taskID {
-				continue
-			}
-			ok = true
-			dispatchedAt = d.At
-			for _, it := range d.Items {
-				prs = append(prs, WSFixPR{Repo: it.Repo, Number: it.Number})
-			}
-		}
-		if !ok {
+		d, found := h.schedulerFixDispatch(user, taskID)
+		if !found {
 			return false
+		}
+		dispatchedAt = d.At
+		for _, it := range d.Items {
+			prs = append(prs, WSFixPR{Repo: it.Repo, Number: it.Number})
 		}
 	}
 	h.recordFixTaskFinished(c, taskID, prs, dispatchedAt)
@@ -877,6 +943,19 @@ func (h *ContributeWSHub) completeFixTask(c *ContributorConnection, taskID strin
 // "completed": that one reads as a merged PR on the battle log and feeds the
 // success streaks, while a finished fix attempt proves neither CI nor merge.
 // Nothing here touches currentTask, rewards or the run ledger.
+//
+// Decision recorded for #23828: fix-pr settlements stay activity-only and
+// write no TaskRunRecord. A fix attempt is not a completed primary run —
+// one dispatch can cover several PRs (a run record names one repo/number),
+// a finished attempt proves neither CI nor merge, and a failed attempt is
+// requeued for a retry rather than terminal. Booking it as a completed or
+// failed run would distort run history and model stats. The terminal
+// frame's model provenance (#23828) is still recorded: the caller applies
+// it before settlement, so the activity snapshot below and the live
+// contributor/profile carry it. Whether fix settlements should also write
+// a run-ledger entry is flagged for an explicit maintainer decision on
+// #23828; until then this activity-only shape is the documented behavior,
+// and the changelog says so.
 func (h *ContributeWSHub) recordFixTaskFinished(c *ContributorConnection, taskID string, prs []WSFixPR, dispatchedAt time.Time) {
 	if c == nil || c.profile == nil {
 		return
@@ -996,14 +1075,9 @@ func (h *ContributeWSHub) revokeFixTask(c *ContributorConnection, taskID string)
 // fix this connection holds, under the nonzero generation it was dispatched
 // with, counts: a stale, unknown, or unversioned decline releases nothing and
 // leaves every other task on the connection alone. The dispatch leaves the
-// connection and the scheduler's in-flight set, but its PRs are not put back
-// in this contributor's queue: a decline (out_of_contributor_scope, say) means
-// the work does not belong on this relay, and requeueing would hand it straight
-// back. No attempt, failure, or cooldown is recorded; the stage engine
-// re-nudges a PR that still needs a fix. That re-nudge still targets the PR's
-// author, so an out-of-scope relay can get it again and decline it once per
-// nudge interval; the slot is freed each time, but nothing yet keeps the PR off
-// this relay. It returns false when msg is not such a decline.
+// connection and the scheduler's in-flight set without counting a failed
+// attempt. Out-of-scope work is not requeued. A queued-fix preflight decline
+// names the PR it checked; other PRs in the batch and newer nudges survive.
 func (h *ContributeWSHub) declineFixTask(c *ContributorConnection, msg WSMessage) bool {
 	if c == nil || msg.TaskID == "" || msg.TaskGen == 0 {
 		return false
@@ -1026,13 +1100,29 @@ func (h *ContributeWSHub) declineFixTask(c *ContributorConnection, msg WSMessage
 		return true
 	}
 	user := c.profile.GitHubUsername
-	dropped := h.fixQueue().Drop(user, msg.TaskID)
+	var target *fixqueue.Item
+	switch msg.Reason {
+	case "fix_pr_closed", "fix_pr_head_moved", "fix_pr_no_failing_checks", "fix_pr_state_unverified":
+		for _, pr := range assign.FixPRs {
+			if strings.EqualFold(pr.Repo, msg.Repo) && pr.Number == msg.Number {
+				target = &fixqueue.Item{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA,
+					Cause: fixqueue.Cause{Check: firstOf(pr.FailingChecks), Signature: pr.Reason}}
+				break
+			}
+		}
+	}
+	dropped := h.fixQueue().DropTarget(user, msg.TaskID, target)
 	for _, it := range dropped {
 		h.forgetFixOwner(user, it.Key())
+		if target != nil {
+			// A ready may arrive before the stage pass sees the fix. Do not
+			// immediately rebuild the assignment the relay just handed back.
+			h.holdFixRecovery(user, it.Key(), time.Now())
+		}
 	}
-	h.logger.Info("[contribute-ws] fix-pr task declined by relay; released without requeue",
+	h.logger.Info("[contribute-ws] fix-pr task declined by relay",
 		"username", user, "task", msg.TaskID, "prs", len(dropped), "reason", reason)
-	if len(dropped) > 0 {
+	if len(dropped) > 0 || target != nil {
 		// Refill the freed slot with another queued fix, if any.
 		if conns, online := h.liveConnectionsFor(user, time.Now()); online {
 			h.dispatchFixes(user, conns, false)
@@ -1184,10 +1274,18 @@ var relayCLICredentialFailures = []string{
 // headless agent CLI itself exited with an error.
 const relayHeadlessCLIErrorPrefix = "headless cli exited with error:"
 
+// relayCLIModelUnavailable is the lower-cased refusal an agent CLI prints
+// when the model the contributor configured is unknown to its provider or
+// not granted to the contributor's account ("model `x` does not exist or you
+// lack access"). A fix-pr assignment names no model, so the model is the
+// contributor's own setting (hivecommons/hive#23459).
+const relayCLIModelUnavailable = "does not exist or you lack access"
+
 // relayEnvironmentFailure reports whether a relay's task_failed blames the
 // contributor's runtime rather than the work: the relay declared
 // failure_kind "environment", or reason shows its agent CLI could not
-// authenticate or has exhausted its organization's monthly spend limit.
+// authenticate, has exhausted its organization's monthly spend limit, or
+// cannot reach the model the contributor configured.
 // The relay may send no kind for these failures, hence the reason match.
 // The answer picks a log level and the run record's failure kind
 // (recordedTaskFailureKind); it never touches retries or cooldowns.
@@ -1196,10 +1294,12 @@ func relayEnvironmentFailure(msg WSMessage, reason string) bool {
 		return true
 	}
 	lower := strings.ToLower(reason)
-	// Match the CLI's own refusal, not a generic mention of a spend limit in
-	// task output. This is the contributor's provider account, not the hub.
+	// Match the CLI's own refusal, not a generic mention of a spend limit or
+	// a missing model in task output. This is the contributor's provider
+	// account, not the hub.
 	if strings.Contains(lower, relayHeadlessCLIErrorPrefix) &&
-		strings.Contains(lower, "you've hit your org's monthly spend limit") {
+		(strings.Contains(lower, "you've hit your org's monthly spend limit") ||
+			strings.Contains(lower, relayCLIModelUnavailable)) {
 		return true
 	}
 	for _, phrase := range relayCLICredentialFailures {

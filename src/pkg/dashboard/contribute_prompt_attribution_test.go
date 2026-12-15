@@ -98,3 +98,17 @@ func TestSelectTask_PromptCarriesAttributionInstruction(t *testing.T) {
 		t.Fatalf("assignment prompt missing real model/effort trailer: %q", msg.Prompt)
 	}
 }
+
+// #23915: a Copilot Fusion relay's reported tier signs the trailer the agent
+// is told to use, and a relay that reports none leaves it unchanged.
+func TestAttributionPromptInstruction_FusionTier(t *testing.T) {
+	c := &ContributorConnection{role: "w", cliBackend: "copilot", model: "auto", reasoningEffort: "default", fusionTier: "high"}
+	got := attributionPromptInstruction(promptInvocationMeta(c))
+	if !strings.Contains(got, "model=auto fusion_tier=high effort=default") {
+		t.Fatalf("instruction missing fusion tier: %q", got)
+	}
+	c.fusionTier = ""
+	if got := attributionPromptInstruction(promptInvocationMeta(c)); strings.Contains(got, "fusion_tier") {
+		t.Fatalf("unset tier must be omitted: %q", got)
+	}
+}

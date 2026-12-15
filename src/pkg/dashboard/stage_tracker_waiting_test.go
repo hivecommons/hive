@@ -109,6 +109,35 @@ func TestStageTrackerWaitingOnHuman_ReturnedOfflineSignals(t *testing.T) {
 	}
 }
 
+// A 072 row past the grace whose author is online is not "offline": PR
+// hivecommons/hive#23940 read returned-to-contributor-offline while its
+// presence was online (hivecommons/hive#23945). Offline or unknown
+// presence keeps the offline kind.
+func TestStageTrackerWaitKind_ReturnedOnlineIsNotOffline(t *testing.T) {
+	stage := stagelabels.ReturnedToContributor.Number()
+	cases := map[string]struct {
+		it   StageTrackerItem
+		want string
+	}{
+		"presence-online":  {StageTrackerItem{Kind: "pr", Stage: stage, Author: "dan", Presence: &StageTrackerPresence{Login: "dan", State: presenceStateOnline, Next: presenceNextAdopt}}, waitKindReturned},
+		"adoption-online":  {StageTrackerItem{Kind: "pr", Stage: stage, Author: "dan", Adoption: &StageTrackerAdoption{Author: "dan", Due: true, AuthorOnline: true}}, waitKindReturned},
+		"takeover-online":  {StageTrackerItem{Kind: "pr", Stage: stage, Author: "dan", Takeover: &StageTrackerTakeover{GraceElapsed: true, AuthorOnline: true}}, waitKindReturned},
+		"presence-offline": {StageTrackerItem{Kind: "pr", Stage: stage, Author: "dan", Presence: &StageTrackerPresence{Login: "dan", State: presenceStateOffline, Next: presenceNextAdopt}}, waitKindReturnedOffline},
+		"presence-unknown": {StageTrackerItem{Kind: "pr", Stage: stage, Author: "dan", Presence: &StageTrackerPresence{Login: "dan", State: presenceStateUnknown, Next: presenceNextAdopt}}, waitKindReturnedOffline},
+	}
+	for name, c := range cases {
+		items := []StageTrackerItem{c.it}
+		got := stageTrackerWaitingOnHuman(items)
+		if got.Count != 1 || got.Items[0].Kind != c.want || got.Items[0].Who != "dan" {
+			t.Errorf("%s: items = %+v, want one %s for dan", name, got.Items, c.want)
+			continue
+		}
+		if items[0].WaitKind != c.want {
+			t.Errorf("%s: wait_kind = %q, want %q", name, items[0].WaitKind, c.want)
+		}
+	}
+}
+
 // A standing meta issue waits on nobody, whatever it wears: the four
 // Renovate Dependency Dashboards on projectbluefin (common#245,
 // gutenprint-printer-app#45, hplip-printer-app#42, ps-printer-app#50)
@@ -184,5 +213,20 @@ func TestStageTrackerWaitingOnHuman_AuthorWaitIsNotTheOperators(t *testing.T) {
 		if _, flagged := want[it.Number]; it.WaitingOnYou != flagged {
 			t.Errorf("#%d: waiting_on_you = %v, want %v (wait_kind %q)", it.Number, it.WaitingOnYou, flagged, it.WaitKind)
 		}
+	}
+}
+
+// The inbox's your-turn set (Finisher person) is the Waiting on you set: a
+// bot PR returned for changes at 050 carries no needs-human flag yet counts
+// (hivecommons/hive#23669), while a hold or an advisory still does not.
+func TestStageTrackerWaitingOnHuman_FollowsYourTurnFinisher(t *testing.T) {
+	items := []StageTrackerItem{
+		{Repo: "o/r", Number: 1013, Kind: "pr", Stage: 50, Finisher: finisherPerson, FinisherReason: "bot_pr_review_changes"},
+		{Repo: "o/r", Number: 1014, Kind: "pr", Stage: 50, Finisher: finisherHive},
+		{Repo: "o/r", Number: 1015, Kind: "pr", Stage: 50, Finisher: finisherPerson, Advisory: &StageTrackerAdvisory{}},
+	}
+	got := stageTrackerWaitingOnHuman(items)
+	if got.Count != 1 || got.Items[0].Number != 1013 || !items[0].WaitingOnYou || items[1].WaitingOnYou || items[2].WaitingOnYou {
+		t.Fatalf("waiting = %+v", got)
 	}
 }

@@ -1,0 +1,16 @@
+{
+  "uuid": "hive-contributors@hivecommons.org",
+  "name": "Hive Contributors",
+  "description": "Registered, online and active contributors and the top contributors by PRs. Read-only.",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ],
+  "url": "https://github.com/hivecommons/hive",
+  "settings-schema": "org.gnome.shell.extensions.hive-contributors",
+  "version": 1
+}

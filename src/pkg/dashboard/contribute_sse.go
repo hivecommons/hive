@@ -130,6 +130,16 @@ type ReadyQueueItem struct {
 	// Empty when the operator held with no note, so the badge falls back to its
 	// generic text. omitempty so a hold without a reason is byte-for-byte unchanged.
 	HeldReason string `json:"held_reason,omitempty"`
+	// NotOfferedReason, NotOfferedDetail and NotOfferedUntil are set per
+	// VIEWER (hivecommons/hive#23728) on a row the assigner would refuse the
+	// signed-in contributor for a hold of their own: a failure streak, a
+	// fork-push hold, a reclaim cooldown, a contributor cool-off or a yank
+	// self-exclusion. Reason is the code, Detail the plain words, Until the
+	// RFC 3339 end of the hold when known. Such rows sort behind the rows the
+	// viewer can be given. Never set on the shared/anonymous snapshot.
+	NotOfferedReason string `json:"not_offered_reason,omitempty"`
+	NotOfferedDetail string `json:"not_offered_detail,omitempty"`
+	NotOfferedUntil  string `json:"not_offered_until,omitempty"`
 }
 
 // identityKey returns the canonical identity this row is matched by. It prefers
@@ -326,9 +336,10 @@ func (h *ContributeWSHub) admissionQueueSnapshot(limit int, scope withheldScope)
 	}
 	snap.candidateTotal = snap.candidateRawTotal - snap.umbrellaTotal - snap.humanOnlyTotal
 
-	// Which issues are already being worked right now — exclude them from "ready"
-	// exactly as selectTask does (an in-flight issue is not waiting to be picked).
-	active := h.activeIssueKeys()
+	// Which issues are held right now: the same holds selectTask skips, read
+	// through the one shared definition (issueHolds, #23609), so a held issue
+	// is withheld here with its hold rather than advertised as ready work.
+	active := h.issueHolds("", status.Repos, time.Now())
 
 	var disabledRepos []string
 	var held map[string]struct{}
@@ -461,6 +472,19 @@ func (h *ContributeWSHub) admissionQueueSnapshot(limit int, scope withheldScope)
 				withheld.add(withheldTrackerItem(cand, hold))
 				return
 			}
+			// The live assign gate refused this item on a recent read and the
+			// remembered refusal is still in force: selectTask skips it
+			// without another forge read, so this projection of the same
+			// offer pool withholds it with the gate's own reason instead of
+			// advertising ready work nobody will be handed (#23488).
+			if gateReason, until, gateBlocked := h.assignBlockedRefusal(itemKey, time.Now()); gateBlocked {
+				item := withheldCooldownItem(cand, withheldReasonLiveGate, until)
+				if gateReason != "" && !until.IsZero() {
+					item.Detail = fmt.Sprintf("%s until %s — %s", withheldReasonLabel(withheldReasonLiveGate), until.UTC().Format("15:04 MST"), gateReason)
+				}
+				withheld.add(item)
+				return
+			}
 			if h.isTaskInCooldownKey(itemKey) {
 				// When the completion behind the cooldown was a no-PR idle, the
 				// row also says why the relay dropped the issue.
@@ -485,8 +509,10 @@ func (h *ContributeWSHub) admissionQueueSnapshot(limit int, scope withheldScope)
 				withheld.add(withheldCooldownItem(cand, withheldReasonFailureCooldown, h.failureCooldownExpiryKey(itemKey)))
 				return
 			}
-			if active[itemKey] {
-				withheld.addReason(cand, withheldReasonInFlight)
+			if hold, isActive := active[itemKey]; isActive {
+				item := newWithheldItem(cand, withheldReasonInFlight)
+				item.Detail = withheldReasonLabel(withheldReasonInFlight) + ": " + hold
+				withheld.add(item)
 				return
 			}
 			labels := stringSliceFromAny(issue["labels"])
@@ -728,6 +754,8 @@ func (s *Server) handleContributeEvents(w http.ResponseWriter, r *http.Request) 
 	// the hello frame's queue and withheld collections come from the same sweep.
 	scope := s.convergenceWithheldScope()
 	snap := s.contributeHub.admissionQueueSnapshot(readyQueueDefaultLimit, scope)
+	// #23728: a signed-in contributor's hello marks the rows not offered to them.
+	snap.queue = s.markQueueForViewer(r, snap.queue)
 	hello := sseEvent{
 		Type:   "hello",
 		Replay: replay,

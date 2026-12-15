@@ -19,7 +19,7 @@ import (
 // IntersectionObserver or row index.
 func TestStageTrackerGutterVisibilityRule(t *testing.T) {
 	html := indexHTML(t)
-	start := strings.Index(html, "/* Row actions: a left gutter holds the select checkbox")
+	start := strings.Index(html, "#activity-monitor-panel { position: relative; padding-left: var(--ham-gutter); }")
 	end := strings.Index(html, ".ham-menu { position: fixed;")
 	if start < 0 || end < start {
 		t.Fatal("row actions gutter CSS block not found")

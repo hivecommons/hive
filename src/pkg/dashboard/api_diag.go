@@ -47,6 +47,8 @@ func (s *Server) registerDiagRoutes() {
 	s.mux.HandleFunc("GET /api/diag/prompt-history", s.handleDiagPromptHistory)
 	s.mux.HandleFunc("GET /api/diag/config", s.handleDiagConfig)
 	s.mux.HandleFunc("GET /api/diag/kick-outcomes", s.handleDiagKickOutcomes)
+	s.mux.HandleFunc("GET /api/diag/sessions", s.handleDiagSessionsList)
+	s.mux.HandleFunc("GET /api/diag/sessions/{id}/log", s.handleDiagSessionLog)
 }
 
 // diagInner serves path through the dashboard mux as the caller of r. Only
@@ -110,6 +112,9 @@ type diagTextResult struct {
 	ResultByteCap          int                 `json:"result_byte_cap"`
 	Redactions             []logread.Redaction `json:"redactions"`
 	PreExistingMarkerLines int                 `json:"pre_existing_marker_lines,omitempty"`
+	// Session and SessionStatus are set only by the session log read.
+	Session       string `json:"session,omitempty"`
+	SessionStatus string `json:"session_status,omitempty"`
 }
 
 // diagMaxBytes parses max_bytes: default DiagDefaultTextBytes, clamped to
@@ -133,6 +138,12 @@ func diagMaxBytes(r *http.Request) (n int, clamped bool, msg string) {
 // of it, fitted under the result cap. The work is bounded: only the newest
 // maxBytes plus diagScrubOverlapBytes of body are scrubbed.
 func buildDiagText(read, contentType string, body []byte, maxBytes int, clamped bool, secrets *logread.SecretScrubber) diagTextResult {
+	return buildDiagTextMarked(read, contentType, body, maxBytes, clamped, secrets, nil)
+}
+
+// buildDiagTextMarked is buildDiagText with mark applied to the result before
+// it is fitted, so fields a read adds are counted against the result cap.
+func buildDiagTextMarked(read, contentType string, body []byte, maxBytes int, clamped bool, secrets *logread.SecretScrubber, mark func(*diagTextResult)) diagTextResult {
 	start := 0
 	if window := maxBytes + diagScrubOverlapBytes; len(body) > window {
 		start = len(body) - window
@@ -148,6 +159,9 @@ func buildDiagText(read, contentType string, body []byte, maxBytes int, clamped 
 		Text: text, Truncated: start > 0 || cut, BytesTotal: len(body), MaxBytes: maxBytes, MaxBytesClamped: clamped,
 		ResultByteCap: adminmcp.DiagResultByteCap, Redactions: logread.RedactionList(scrub.Counts),
 		PreExistingMarkerLines: scrub.PreExistingMarkerLines,
+	}
+	if mark != nil {
+		mark(&res)
 	}
 	for round := 0; round < diagMaxFitRounds; round++ {
 		res.BytesReturned = len(res.Text)

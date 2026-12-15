@@ -316,6 +316,10 @@ type ownershipEnv struct {
 	// author in repo (automerge.Engine.MergeLaneTakesAuthor); nil turns the
 	// hand-merge rule off.
 	mergeLaneTakesAuthor func(repo, author string) bool
+	// trustedBotReviewAdvisory reports whether the merge sweeps read the
+	// review verdict as advisory for a PR by author in repo (a trusted bot
+	// while auto_merge.trusted_bot_skip_review is on). Nil means never.
+	trustedBotReviewAdvisory func(repo, author string) bool
 	// admitLabels are project.issue_filter.require_labels: the labels that
 	// let an issue the filter refuses onto the agent queues.
 	admitLabels []string
@@ -1285,6 +1289,7 @@ func newOwnershipEnv(cfg *config.Config, agentStatuses map[string]*crux.Process,
 	if cfg != nil {
 		org = cfg.Project.Org
 	}
+	env.reviewSwarm.org = org
 	env.reviewSwarm.answer = decisionAnswerLookup(org)
 	env.adoptedPushRefused = adoptedPushRefusalFor(org)
 	env.abandonedPR = abandonedPRFor(org, now)

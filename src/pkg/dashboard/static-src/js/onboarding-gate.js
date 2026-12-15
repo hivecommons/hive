@@ -57,8 +57,14 @@
         default: return '•';
       }
     }
-    function hiveOnboardingGateStepActions(id, owner) {
+    function _onboardingEsc(value) {
+      if (typeof escapeHtml === 'function') return escapeHtml(value);
+      return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+    function hiveOnboardingGateStepActions(stepOrId, owner) {
       if (!owner) return '';
+      var id = typeof stepOrId === 'string' ? stepOrId : (stepOrId && stepOrId.id) || '';
+      var agent = (stepOrId && typeof stepOrId === 'object' && stepOrId.agent) ? String(stepOrId.agent).trim() : '';
       if (id === 'github-app') {
         return '<div class="onboarding-gate-actions">' +
           '<button type="button" data-ux-tier="beginner" class="hv-btn btn-primary btn-sm" data-action="welcomeInstallGitHubApp">Install GitHub App</button>' +
@@ -66,8 +72,9 @@
           '</div>';
       }
       if (id === 'methods' || id === 'models') {
+        var agentAttr = agent ? ' data-arg0="' + _onboardingEsc(agent) + '"' : '';
         return '<div class="onboarding-gate-actions">' +
-          '<button type="button" data-ux-tier="beginner" class="hv-btn btn-primary btn-sm" data-action="welcomeShowAgentCard">Pick a method and model</button>' +
+          '<button type="button" data-ux-tier="beginner" class="hv-btn btn-primary btn-sm" data-action="welcomeShowAgentCard"' + agentAttr + '>Pick a method and model</button>' +
           '</div>';
       }
       if (id === 'logins') {
@@ -236,9 +243,7 @@
     function hiveOnboardingGateRender(status) {
       var target = document.getElementById('onboarding-gate');
       if (!target || !status) return;
-      var esc = typeof escapeHtml === 'function' ? escapeHtml : function (value) {
-        return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-      };
+      var esc = _onboardingEsc;
       var steps = Array.isArray(status.steps) ? status.steps : [];
       var done = steps.filter(function (step) { return step && step.done === true; }).length;
       var total = steps.length || 3;
@@ -274,7 +279,7 @@
             '<span class="onboarding-gate-step-state">' + (isDone ? 'Done' : 'Waiting') + '</span>' +
           '</div>' +
           '<p>' + esc(step.reason || '') + '</p>' +
-          hiveOnboardingGateStepActions(step.id, owner) +
+          hiveOnboardingGateStepActions(step, owner) +
         '</div>';
       }).join('');
     }
@@ -376,7 +381,7 @@
       _onboardingBudgetPresets = presets;
       if (!presets.length) { host.hidden = true; host.innerHTML = ''; return; }
       host.hidden = false;
-      var esc = typeof escapeHtml === 'function' ? escapeHtml : function (v) { return String(v == null ? '' : v); };
+      var esc = _onboardingEsc;
       var header = '<div class="onboarding-gate-optional-head">' +
         '<h3>Set a budget <span class="onboarding-gate-optional-tag">optional, recommended</span></h3>' +
         '<p>The governor suspends agent kicks when the token budget for the window runs out, and resumes when the window resets. Agents on the budget-ignore list keep running. You can change this any time in Settings &rarr; Budget.</p>' +

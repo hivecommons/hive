@@ -147,6 +147,9 @@ func refreshStaleRedBehindPRs(
 		if skip != "" && !botBranch {
 			continue
 		}
+		if baseRefreshSupersededSkip(repo, pr.Number) != "" {
+			continue
+		}
 		if botBranch {
 			// Decided without an API call, before the base tip is read.
 			if bots == nil {
@@ -343,6 +346,23 @@ func staleRedOnlyNonRequiredRed(pr github.PullRequest) bool {
 		}
 	}
 	return true
+}
+
+// baseRefreshStageStore is where the base refresh reads the hive's
+// adoption records; tests inject their own.
+var baseRefreshStageStore = stagelabels.Shared
+
+// baseRefreshSupersededSkip names why the hive must not update repo#number's
+// branch because an open hive adoption copy supersedes it, or "" when none
+// does (stagelabels.Store.BaseSyncSupersededBy, hivecommons/hive#23328). It
+// is read from the stage record, not the labels: the original may sit at
+// 072, which the stale-red refresh otherwise lets through. The stale-red
+// and the missing-check base refresh share it.
+func baseRefreshSupersededSkip(repo string, number int) string {
+	if baseRefreshStageStore().BaseSyncSupersededBy(repo, number) > 0 {
+		return "superseded-by-adoption-copy"
+	}
+	return ""
 }
 
 // baseRefreshBranchOwnerSkip names why the hive must not update pr's branch

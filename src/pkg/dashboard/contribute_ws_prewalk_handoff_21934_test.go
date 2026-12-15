@@ -328,6 +328,7 @@ function ccPaneScrollsRestore() {}
 function ccTaskRefLink(t) { return t; }
 ` + extractJSFunc(t, body, "function esc(s){") + "\n" +
 		jsFunc(t, body, "ccEffortWithSource") + "\n" +
+		jsFunc(t, body, "ccModelWithSource") + "\n" +
 		jsFunc(t, body, "ccAdvisorLabel") + "\n" +
 		jsFunc(t, body, "ccPrewalkLabel") + "\n" +
 		jsFunc(t, body, "ccPrewalkActiveLabel") + "\n" +

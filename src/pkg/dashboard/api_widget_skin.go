@@ -25,8 +25,22 @@ const (
 // carried. The response is presentation only — the same values /api/theme.css
 // writes as tokens — so the widget token (or a normal session) may read it.
 
-// widgetTarget is the only desktop widget target this hive serves today.
+// widgetTargetUbersicht is the macOS Übersicht widget, the default target.
 const widgetTargetUbersicht = "ubersicht"
+
+// The Linux desktop widget targets (#23679): KDE Plasma and GNOME Shell get
+// the same palette, fonts and feel metrics as the macOS widget.
+const (
+	widgetTargetKDE   = "kde"
+	widgetTargetGNOME = "gnome"
+)
+
+// widgetTargets is the set of targets the skin endpoint answers for.
+var widgetTargets = map[string]bool{
+	widgetTargetUbersicht: true,
+	widgetTargetKDE:       true,
+	widgetTargetGNOME:     true,
+}
 
 // widgetPanels lists the panels the widget renders, in display order: the
 // governor readouts (mode gauge, MTTR, budget), the agent cards and the repo
@@ -56,7 +70,8 @@ type widgetSkinResponse struct {
 	Charts  map[string]string `json:"charts"`
 }
 
-// handleWidgetSkin serves the resolved widget palette for ?target=ubersicht.
+// handleWidgetSkin serves the resolved widget palette for ?target=ubersicht
+// (the default), kde or gnome.
 // With no ?skin= it resolves the hive's default look, so a widget that
 // follows the dashboard tracks the owner's choice; ?skin=<ref> pins one look
 // (the export flow bakes a pin into the widget file). The widget token
@@ -68,7 +83,7 @@ func (s *Server) handleWidgetSkin(w http.ResponseWriter, r *http.Request) {
 	if target == "" {
 		target = widgetTargetUbersicht
 	}
-	if target != widgetTargetUbersicht {
+	if !widgetTargets[target] {
 		jsonError(w, "unknown widget target "+target, http.StatusBadRequest)
 		return
 	}

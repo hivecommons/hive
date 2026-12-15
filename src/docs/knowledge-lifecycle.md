@@ -89,6 +89,13 @@ hivectl knowledge state old-deploy-flow deprecated --reason "deploy flow removed
   layers, git sources and the reserved automation channel return 404. The one
   exception is a drained CLI-memory entry (`source: cli-memory`) in the
   `bead-synth-wiki` channel; see [Auto-memory drafts](#auto-memory-drafts).
+  When the entry can be located in a readable source, the 404 names it: the
+  error says which read-only source layer holds the entry (for example
+  `vault:sha256:…`, `git_source:<name>` or `wiki:<endpoint layer>`) and points
+  at the retirement path below, so the run is actionable instead of a dead
+  end. This matters in practice: the owner-run deprecation pass behind
+  [#23349](https://github.com/hivecommons/hive/issues/23349) found all 88
+  stale entries living in non-writable layers.
 - Every change writes an audit entry: `knowledge_set_state`, or
   `knowledge_supersede` for supersession. The entry records the actor, the
   entry id and channel, the previous and new state, `superseded_by`, and the
@@ -98,6 +105,27 @@ hivectl knowledge state old-deploy-flow deprecated --reason "deploy flow removed
 
 Restoring a fact to `approved` clears its `superseded_by` link. It then
 reaches primers and the table of contents again.
+
+## Aging and retirement
+
+Two further mechanisms keep stale knowledge out of kicks without deleting
+anything (#23961); both leave the entry in its store, searchable, and only
+change what a kick may carry as fact:
+
+- **Aging** (`knowledge.primer.max_age_days`, default 180): an approved entry
+  whose provenance (`verified_at:`, a source date, or the page's update time)
+  is older than the threshold is carried in kicks marked
+  `(stale, last verified YYYY-MM-DD)` and ranked after every fresh entry, not
+  injected as plain fact. See
+  [knowledge-curator.md](knowledge-curator.md#knowledge-aging-knowledgeprimermax_age_days).
+- **Retirement registry** (`retires:`): a knowledge page whose frontmatter
+  lists entry ids under `retires:` withholds those ids from kicks entirely,
+  whatever their age or state. This is the retirement path for entries the
+  state API cannot rewrite — the 404 error above names the owning layer and
+  points here. The registry this repository ships is
+  [`src/docs/knowledge/retired-entries.md`](knowledge/retired-entries.md),
+  holding the 88 documented-stale ids from #23349. Removing an id from the
+  list un-retires it on the next index pass.
 
 ## Auto-memory drafts
 

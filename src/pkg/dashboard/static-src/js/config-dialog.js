@@ -628,6 +628,7 @@
         // recording anything in hiddenAgents, reopening the diagnostic gap
         // #6581/#6652 closed. The server decision is the only pack gate; the
         // client no longer second-guesses it.
+        if (typeof navGroupsRefresh === 'function') navGroupsRefresh();
     }
 
     function focusAuthorizedUsersAccessList() {

@@ -84,6 +84,9 @@ type Scheduler struct {
 	// classifierPassTimeouts counts timeouts in a row this pass; at
 	// classifierPassStopTimeouts it sets classifierPassErr.
 	classifierPassTimeouts int
+	// classifierBudgetWarned is set once this pass logged the WARN for a spent
+	// per-pass call limit; resetClassifierBudget clears it (#23722).
+	classifierBudgetWarned bool
 	// classifierQuotaWarnedDay is the UTC day the daily-quota WARN was last
 	// logged, so it is logged once per day.
 	classifierQuotaWarnedDay string

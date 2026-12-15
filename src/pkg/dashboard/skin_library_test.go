@@ -290,3 +290,30 @@ func TestSkinCSSDefaultFallsBackWhenLibrarySkinRemoved(t *testing.T) {
 		t.Fatalf("broken default (%d) did not fall back to the safe skin", rec.Code)
 	}
 }
+
+// TestSkinLibraryBareRefResolvesNewestPrerelease pins the library to the
+// same semver precedence as skin.CompareVersions: with only prereleases
+// stored, a bare owner/slug reference resolves to the newest one, and a
+// release outranks its own prerelease.
+func TestSkinLibraryBareRefResolvesNewestPrerelease(t *testing.T) {
+	lib := openSkinLibrary(t.TempDir())
+	for _, v := range []string{"2.0.0-rc.1", "2.0.0-rc.2"} {
+		if _, _, err := lib.Import(librarySkin("alice/honey", v, "nord"), "alice"); err != nil {
+			t.Fatalf("import %s: %v", v, err)
+		}
+	}
+	sk, ok, err := lib.Get("alice/honey")
+	if err != nil || !ok {
+		t.Fatalf("Get bare ref: ok=%v err=%v", ok, err)
+	}
+	if got := sk.Metadata.Version; got != "2.0.0-rc.2" {
+		t.Fatalf("bare ref resolved %q, want 2.0.0-rc.2", got)
+	}
+	if _, _, err := lib.Import(librarySkin("alice/honey", "2.0.0", "nord"), "alice"); err != nil {
+		t.Fatalf("import 2.0.0: %v", err)
+	}
+	sk, _, _ = lib.Get("alice/honey")
+	if got := sk.Metadata.Version; got != "2.0.0" {
+		t.Fatalf("bare ref resolved %q, want 2.0.0 over its prereleases", got)
+	}
+}

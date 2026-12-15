@@ -365,6 +365,8 @@ type statusOptions struct {
 	hub                  *ContributeWSHub
 	mergeVerdicts        map[string]github.MergeVerdict
 	mergeLaneTakesAuthor func(repo, author string) bool
+	// trustedBotReviewAdvisory: see ownershipEnv.trustedBotReviewAdvisory.
+	trustedBotReviewAdvisory func(repo, author string) bool
 }
 
 // StatusOption adjusts BuildFrontendStatus.
@@ -388,6 +390,13 @@ func WithMergeLaneTakesAuthor(takes func(repo, author string) bool) StatusOption
 	return func(o *statusOptions) { o.mergeLaneTakesAuthor = takes }
 }
 
+// WithTrustedBotReviewAdvisory lets the your-turn decision ask whether the
+// merge sweeps treat the review verdict as advisory for a PR's author
+// (automerge.Engine.TrustedBotReviewAdvisory).
+func WithTrustedBotReviewAdvisory(advisory func(repo, author string) bool) StatusOption {
+	return func(o *statusOptions) { o.trustedBotReviewAdvisory = advisory }
+}
+
 // stageStore is the store BuildFrontendStatus stamps suppressed stages from:
 // the hub's server's (Server.stageStoreOrShared), not the hub's own injected
 // store, so the build and the publish (UpdateStatusIfFresh) stamp from one
@@ -404,6 +413,7 @@ func (o statusOptions) stageStore() *stagelabels.Store {
 // environment.
 func (o statusOptions) ownershipEnvAdjust(env *ownershipEnv) {
 	env.mergeLaneTakesAuthor = o.mergeLaneTakesAuthor
+	env.trustedBotReviewAdvisory = o.trustedBotReviewAdvisory
 	env.supersededPR = o.supersededPR
 }
 
@@ -1220,6 +1230,13 @@ func buildAgentsWithHidden(statuses map[string]*crux.Process, cfg *config.Config
 		}
 
 		agentCfg := proc.Config
+		// Provenance for the getting-started gate: prefer the live effective
+		// config so an owner's pick is visible before the agent restarts, and
+		// fall back to the launch-time snapshot the process carries.
+		modelOwner, backendOwner := agentCfg.ModelOwner, agentCfg.BackendOwner
+		if current, ok := cfg.Agents[name]; ok {
+			modelOwner, backendOwner = current.ModelOwner, current.BackendOwner
+		}
 		var sandboxRun *FrontendSandboxRun
 		if agentCfg.SandboxEnabled(cfg.AgentSandbox) {
 			sr := sandboxRunHealth(proc, cadenceValue, agentCfg.OnDemand || onDemandSet[name], time.Now())
@@ -1272,6 +1289,8 @@ func buildAgentsWithHidden(statuses map[string]*crux.Process, cfg *config.Config
 			NoCadence:       noCadence,
 			CLI:             cli,
 			Model:           model,
+			ModelOwner:      modelOwner,
+			BackendOwner:    backendOwner,
 			ReasoningEffort: agentCfg.ReasoningEffort,
 			Cadence:         cadence,
 			PinnedCli:       pinnedCli,
@@ -1586,6 +1605,8 @@ func buildMissingRuntimeAgent(name string, agentCfg config.AgentConfig, cfg *con
 		NoCadence:       noCadence,
 		CLI:             cli,
 		Model:           model,
+		ModelOwner:      agentCfg.ModelOwner,
+		BackendOwner:    agentCfg.BackendOwner,
 		ReasoningEffort: agentCfg.ReasoningEffort,
 		Cadence:         cadenceDisplay(cadenceValue),
 		Continuous:      agentCfg.ContinuousInMode(currentMode, cadenceValue),
@@ -2806,7 +2827,7 @@ func buildReposWithForge(cfg *config.Config, actionable *github.ActionableResult
 		if st, ok := agentsmd.StatusFor(full); ok {
 			r.AgentsMd = &st
 		}
-		if actionable != nil && !r.Paused && !countsPresent {
+		if !r.Paused && !countsPresent {
 			r.CountsIncomplete = true
 		}
 		r.ownershipDataMissing = actionable == nil

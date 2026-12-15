@@ -166,6 +166,7 @@ func TestTrustedBotLaneReviewGateAdvisory(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			merges := 0
 			fx := selfSweepFixture{author: "dependabot[bot]", mergeApplied: true, mergeCalls: &merges}
+			fx = withSignedOffCommits(fx, "dependabot[bot]")
 			api := newSelfSweepGuardAPI(t, fx)
 			defer api.Close()
 			var rec reviewGateRecords
@@ -229,7 +230,10 @@ func TestTrustedBotLaneReviewVerdictHoldAdvisory(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			merges := 0
-			api := newSelfSweepGuardAPI(t, selfSweepFixture{author: tc.author, mergeApplied: true, mergeCalls: &merges})
+			fx := withSignedOffCommits(selfSweepFixture{author: tc.author}, tc.author)
+			fx.mergeApplied = true
+			fx.mergeCalls = &merges
+			api := newSelfSweepGuardAPI(t, fx)
 			defer api.Close()
 			srv := newReviewHoldFront(t, api.URL, &reviewHoldFront{})
 			defer srv.Close()

@@ -7,12 +7,8 @@ import (
 )
 
 // TestOverviewSidebarPillMirrorsTileTotals runs renderOverviewKPIs under node
-// and asserts the left-nav Overview "x/y" pill is the very same two numbers
-// the "Total open issues" / "Total open PRs" tiles print — from the same
-// /api/status snapshot, on the same render pass — for the server-totals
-// path, the per-repo fallback path, the stale/last-good path, and with the
-// KPI strip hidden. Before this the pill counted stage-tracker rows (tracked
-// items only), so it read 24/11 while the tiles read 31/18.
+// and asserts the left-nav Overview "x/y" pill mirrors the open-item totals
+// including when the KPI strip is hidden or the counts are last-good.
 func TestOverviewSidebarPillMirrorsTileTotals(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -59,16 +55,24 @@ assert.ok(!('data-zero' in pillEl().attrs));
 assert.match(pillEl().title, /^Board pressure \(BP\): 31 open issues \/ 18 open PRs — the Hive activity monitor pill counts rows of this same set \(every issue, plus each PR not shown under a listed issue\), so it can read differently · 31 total open issues \+ 18 total open PRs = 3 actionable now \+ /, 'pill title opens with the term, names each half, says how the activity-monitor pill differs, then carries the tile equation');
 assert.doesNotMatch(pillEl().title, /stale/);
 
-// 2. Stale / last-good: GitHub refused the enumeration, the tiles show the
-// last successful read with a stale badge — the pill shows the same numbers
-// and says so in its title.
+// 2. A last-good snapshot keeps its pair and explains why it is stale.
 window._lastStatus.staleSince = '2026-10-21T15:04:05Z';
+window._lastStatus.overviewKPIIncomplete = true;
 out = renderOverviewKPIs(repos, issueSlices, prSlices, state);
 kpi = tiles(out);
 assert.match(out, /overview-kpi-stale/);
-assert.equal(pillEl().textContent, 'BP = ' + kpi['open-issues'] + '/' + kpi['open-prs']);
+assert.equal(kpi['open-issues'], 31);
+assert.equal(kpi['open-prs'], 18);
 assert.equal(pillEl().textContent, 'BP = 31/18');
 assert.match(pillEl().title, /\(stale since .+ · serving last-good\)$/);
+
+// A stale timestamp alone cannot turn a partial list into a usable pair.
+repos[0].countsIncomplete = true;
+renderOverviewKPIs(repos, issueSlices, prSlices, state);
+assert.equal(pillEl().textContent, 'BP = —/—');
+assert.match(pillEl().title, /repository scan has not returned a complete list/);
+delete repos[0].countsIncomplete;
+delete window._lastStatus.overviewKPIIncomplete;
 delete window._lastStatus.staleSince;
 
 // 3. Per-repo fallback (no overviewTotals): the tiles sum repo forge counts,

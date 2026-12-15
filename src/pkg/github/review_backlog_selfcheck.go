@@ -51,19 +51,24 @@ const (
 // finding's title names, means the finding is gone and the item is closed as
 // completed with a one-line note. Anything less certain — no file recorded,
 // a title naming no symbol, a lookup error, or a sink that cannot close —
-// reports not closed, and the caller lifts the block as before.
-func (c *Client) reviewBacklogSelfVerify(ctx context.Context, sink ReviewBacklogSink, repo string, rec reviewBacklogFingerprintRecord, baseRef string, logger *slog.Logger) (bool, error) {
+// reports not closed, and the caller lifts the block as before. A person's
+// recorded decision naming the item (reviewBacklogOwnerKeepsOpen) keeps it
+// open: that decision is returned and nothing is closed.
+func (c *Client) reviewBacklogSelfVerify(ctx context.Context, sink ReviewBacklogSink, repo string, rec reviewBacklogFingerprintRecord, baseRef string, logger *slog.Logger) (bool, *reviewBacklogOwnerDecision, error) {
 	closer, can := sink.(ReviewBacklogCloser)
 	if !can || strings.TrimSpace(rec.File) == "" {
-		return false, nil
+		return false, nil, nil
 	}
 	verdict, why := c.reviewBacklogFindingOnBase(ctx, repo, baseRef, rec.File, rec.Title)
 	if verdict != reviewBacklogBaseGone {
-		return false, nil
+		return false, nil, nil
+	}
+	if kept, err := c.reviewBacklogOwnerKeepsOpen(ctx, repo, rec); err != nil || kept != nil {
+		return false, kept, err
 	}
 	note := fmt.Sprintf("%s\nClosed as completed: %s#%d merged and %s, so this finding no longer applies. Reopen if it does.", blockedUnblockedMarker, repo, rec.BlockedOnPR, why)
 	if err := closer.CloseItem(ctx, repo, rec.ref(), note); err != nil {
-		return false, err
+		return false, nil, err
 	}
 	if rec.ItemNumber > 0 {
 		c.recordWriteAudit(AuditActionReviewBacklogIssueClosed, hiveWriteMeta(),
@@ -74,7 +79,7 @@ func (c *Client) reviewBacklogSelfVerify(ctx context.Context, sink ReviewBacklog
 	if logger != nil {
 		logger.Info("review backlog block sweep: finding gone from base, item closed", "item", rec.ItemKey, "pr", repo+"#"+strconv.Itoa(rec.BlockedOnPR), "why", why)
 	}
-	return true, nil
+	return true, nil, nil
 }
 
 // reviewBacklogFindingOnBase reads file at baseRef ("" for the default

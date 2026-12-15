@@ -150,6 +150,35 @@ func TestRouteHumanPendingStaysAtReview(t *testing.T) {
 	}
 }
 
+func TestRouteHumanPausedReviewersWait(t *testing.T) {
+	e := readyEvidence()
+	e.Verdict, e.ReviewPaused = VerdictPending, true
+	r := RouteHuman(e)
+	if r.Stage != ReviewPending || len(r.Reasons) != 1 || r.Reasons[0] != ReviewersPausedReason {
+		t.Fatalf("paused reviewers = %+v", r)
+	}
+	for _, want := range []string{"reviewer agents are paused", "Claude sign-in expired", "signs the hive back in"} {
+		if !strings.Contains(r.Reasons[0], want) {
+			t.Fatalf("pause reason missing %q: %s", want, r.Reasons[0])
+		}
+	}
+	if strings.Contains(r.Reasons[0], "never") || strings.Contains(r.Reasons[0], "no reviewer agent is configured") {
+		t.Fatalf("pause described as permanent: %+v", r)
+	}
+	e.Verdict = VerdictApproved
+	if r := RouteHuman(e); r.Stage != ReadyForHumanMerge {
+		t.Fatalf("pause must not erase an approval: %+v", r)
+	}
+	e.Verdict = VerdictRequiresHuman
+	if r := RouteHuman(e); r.Stage != NeedsDecision {
+		t.Fatalf("pause must not erase a real decision: %+v", r)
+	}
+	e.Verdict, e.DecisionParked = VerdictPending, true
+	if r := RouteHuman(e); r.Stage != NeedsDecision {
+		t.Fatalf("pause must not release an explicit decision park: %+v", r)
+	}
+}
+
 // TestRouteHumanApprovedFreshHeadIsReviewed: a sentinel-blocked
 // contributor PR whose head the reviewer approved, while its workflow runs
 // wait for a maintainer's "Approve and run", so nothing has reported on

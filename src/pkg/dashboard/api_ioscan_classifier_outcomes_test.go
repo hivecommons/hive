@@ -30,10 +30,11 @@ func ioscanClassifierOutcomesFixture(now time.Time) []AuditEntry {
 		ioscanClassifierEntry(now.Add(-1*h), "rule=semantic_classifier, score=0.05, category=benign, action=allow"),
 		ioscanClassifierEntry(now.Add(-1*h), "rule=semantic_classifier, score=0.12, category=benign, action=allow"),
 		ioscanClassifierEntry(now.Add(-2*h), "rule=semantic_classifier, score=0.97, category=override, action=block"),
+		// Written before the fail_mode= field existed: passed on (#23735).
 		ioscanClassifierEntry(now.Add(-2*h), "rule=semantic_classifier, action=skip, reason=budget_exhausted"),
-		ioscanClassifierEntry(now.Add(-2*h), "rule=semantic_classifier, action=skip, reason=budget_exhausted"),
-		ioscanClassifierEntry(now.Add(-2*h), "rule=semantic_classifier, action=skip, reason=budget_exhausted"),
-		ioscanClassifierEntry(now.Add(-3*h), "rule=semantic_classifier, action=skip, reason=daily_quota_exhausted"),
+		ioscanClassifierEntry(now.Add(-2*h), "rule=semantic_classifier, action=skip, reason=budget_exhausted, fail_mode=open"),
+		ioscanClassifierEntry(now.Add(-2*h), "rule=semantic_classifier, action=skip, reason=budget_exhausted, fail_mode=closed"),
+		ioscanClassifierEntry(now.Add(-3*h), "rule=semantic_classifier, action=skip, reason=daily_quota_exhausted, fail_mode=closed"),
 		ioscanClassifierEntry(now.Add(-3*h), "rule=semantic_classifier, action=skip, reason=error_fail_closed, error=timeout"),
 		ioscanClassifierEntry(now.Add(-3*h), "rule=semantic_classifier, action=skip, reason=error_fail_closed, error=pass_stopped"),
 		ioscanClassifierEntry(now.Add(-3*h), "rule=semantic_classifier, action=skip, reason=error, error=http_502"),
@@ -57,11 +58,11 @@ func TestBuildIoscanClassifierOutcomesCountsEachOutcome(t *testing.T) {
 	if got.Scored != 3 || got.ScoredByAction["allow"] != 2 || got.ScoredByAction["block"] != 1 {
 		t.Errorf("scored = %d %v, want 3 (allow 2, block 1)", got.Scored, got.ScoredByAction)
 	}
-	if got.SkippedCallLimit != 3 {
-		t.Errorf("skippedCallLimit = %d, want 3", got.SkippedCallLimit)
+	if got.SkippedCallLimit != 3 || got.SkippedCallLimitWithheld != 1 {
+		t.Errorf("skippedCallLimit = %d (withheld %d), want 3 (withheld 1)", got.SkippedCallLimit, got.SkippedCallLimitWithheld)
 	}
-	if got.SkippedDailyQuota != 1 {
-		t.Errorf("skippedDailyQuota = %d, want 1", got.SkippedDailyQuota)
+	if got.SkippedDailyQuota != 1 || got.SkippedDailyQuotaWithheld != 1 {
+		t.Errorf("skippedDailyQuota = %d (withheld %d), want 1 (withheld 1)", got.SkippedDailyQuota, got.SkippedDailyQuotaWithheld)
 	}
 	if got.Failed != 4 || got.FailedClosed != 2 {
 		t.Errorf("failed = %d (closed %d), want 4 (closed 2)", got.Failed, got.FailedClosed)
@@ -220,13 +221,13 @@ const empty = renderIoscanClassifierOutcomes({ hours: 24, total: 0 });
 check('zero outcomes say so', empty.includes('No classifier outcomes in the last 24 hours'));
 
 const html = renderIoscanClassifierOutcomes({
-  hours: 24, total: 10, scored: 2, skippedCallLimit: 5, skippedDailyQuota: 1,
+  hours: 24, total: 10, scored: 2, skippedCallLimit: 5, skippedCallLimitWithheld: 3, skippedDailyQuota: 1,
   failed: 2, failedClosed: 1, failedByCause: { timeout: 1, '<b>x</b>': 1 },
 });
 check('unscored share is called out', html.includes('8 of 10 classifier outcomes (80%)'));
 check('scored row', html.includes('<td>Scored</td><td>2</td>'));
-check('call limit row', html.includes('budget_exhausted') && html.includes('<td>5</td>'));
-check('daily quota row', html.includes('Skipped: daily quota</td><td>1</td>'));
+check('call limit row', html.includes('budget_exhausted') && html.includes('<td>5</td><td>3 withheld (fail closed), 2 passed on unscored</td>'));
+check('daily quota row', html.includes('Skipped: daily quota</td><td>1</td><td>0 withheld (fail closed), 1 passed on unscored</td>'));
 check('failed row with causes', html.includes('<td>Failed</td><td>2</td>') && html.includes('timeout 1') && html.includes('1 withheld'));
 check('causes are escaped', !html.includes('<b>x</b>') && html.includes('&lt;b&gt;x&lt;/b&gt;'));
 

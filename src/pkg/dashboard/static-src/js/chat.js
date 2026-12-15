@@ -98,22 +98,33 @@
     // section endpoint with X-Hive-Chat-Proposal, checked server-side), "Open
     // in agent config" (the existing dialog, pre-filled; the owner's own Save
     // is the write) and Dismiss. Typing in chat never applies a proposal.
+    // A hive-wide proposal (#23516, scope "hive") names its field as
+    // section.field, lists the agents it affects, and has no agent dialog.
     function chatConfigProposalCardHtml(p) {
-      const field = p.section === 'cadences' ? 'cadence in ' + String(p.field || '') + ' mode' : String(p.field || '');
+      const hive = p.scope === 'hive';
+      const field = hive ? String(p.section || '') + '.' + String(p.field || '') : (p.section === 'cadences' ? 'cadence in ' + String(p.field || '') + ' mode' : String(p.field || ''));
+      const affects = Array.isArray(p.affects) ? p.affects.map(a => String(a)) : [];
+      const title = hive ? 'Proposed hive-wide change: <strong>' + escapeHtml(field) + '</strong>' : 'Proposed change for <strong>' + escapeHtml(String(p.agent || '')) + '</strong>: ' + escapeHtml(field);
       return '<div class="chat-config-proposal">' +
-        '<div class="chat-config-proposal-title">Proposed change for <strong>' + escapeHtml(String(p.agent || '')) + '</strong>: ' + escapeHtml(field) + '</div>' +
+        '<div class="chat-config-proposal-title">' + title + '</div>' +
         '<div class="chat-config-proposal-diff"><code>' + escapeHtml(String(p.before || '(unset)')) + '</code> → <code>' + escapeHtml(String(p.after || '(unset)')) + '</code></div>' +
+        (hive ? '<div class="chat-config-proposal-affects fs-sm">' + (affects.length ? 'Affects ' + affects.length + (affects.length === 1 ? ' agent: ' : ' agents: ') + escapeHtml(affects.join(', ')) : 'Affects no agent right now.') + '</div>' : '') +
         (p.effect ? '<div class="fs-sm text-muted">' + escapeHtml(String(p.effect)) + '</div>' : '') +
         (p.why ? '<div class="chat-config-proposal-why fs-sm text-muted">' + escapeHtml(String(p.why)) + '</div>' : '') +
         '<div class="chat-config-proposal-actions"><button type="button" class="hv-btn btn-sm chat-config-proposal-apply">Apply</button> ' +
-        '<button type="button" class="hv-btn btn-sm chat-config-proposal-open">Open in agent config</button> ' +
+        (hive ? '' : '<button type="button" class="hv-btn btn-sm chat-config-proposal-open">Open in agent config</button> ') +
         '<button type="button" class="hv-btn btn-sm chat-config-proposal-dismiss">Dismiss</button></div></div>';
     }
     // chatApplyConfigProposal is the owner's Apply (or Undo) click: it PUTs the
     // stored body to the existing section endpoint with the proposal id in
     // X-Hive-Chat-Proposal. The server checks the id, user, body and section
     // hash under its config lock and answers 409 for a stale proposal. The card
-    // says "applied" only on a 2xx.
+    // says "applied" only on a 2xx. A hive-wide proposal goes to the governor
+    // or backends settings endpoint instead.
+    function chatConfigProposalApplyUrl(p) {
+      if (p.scope === 'hive') return p.section === 'backends' ? '/api/config/backends' : '/api/config/governor/general-advanced';
+      return '/api/config/agent/' + encodeURIComponent(String(p.agent || '')) + '/' + encodeURIComponent(String(p.section || ''));
+    }
     async function chatApplyConfigProposal(card, p) {
       const actions = card.querySelector('.chat-config-proposal-actions');
       if (!actions) return;
@@ -121,7 +132,7 @@
       let res = null;
       let data = {};
       try {
-        res = await fetch('/api/config/agent/' + encodeURIComponent(String(p.agent || '')) + '/' + encodeURIComponent(String(p.section || '')), {
+        res = await fetch(chatConfigProposalApplyUrl(p), {
           method: 'PUT',
           headers: Object.assign({}, _inceptionAuthHeaders(), { 'X-Hive-Chat-Proposal': String(p.id || '') }),
           body: JSON.stringify((p.body && typeof p.body === 'object') ? p.body : {})

@@ -44,12 +44,17 @@ type IoscanClassifierOutcomes struct {
 	// block).
 	Scored         int            `json:"scored"`
 	ScoredByAction map[string]int `json:"scoredByAction"`
-	// SkippedCallLimit counts strings passed on unscored because the
-	// per-pass call limit was used up (reason=budget_exhausted).
-	SkippedCallLimit int `json:"skippedCallLimit"`
-	// SkippedDailyQuota counts strings passed on unscored because the CLI
-	// daily quota was reached (reason=daily_quota_exhausted).
-	SkippedDailyQuota int `json:"skippedDailyQuota"`
+	// SkippedCallLimit counts strings left unscored because the per-pass
+	// call limit was used up (reason=budget_exhausted), and
+	// SkippedCallLimitWithheld the part of it withheld under fail-closed
+	// (fail_mode=closed); the rest passed on unscored (#23735).
+	SkippedCallLimit         int `json:"skippedCallLimit"`
+	SkippedCallLimitWithheld int `json:"skippedCallLimitWithheld"`
+	// SkippedDailyQuota counts strings left unscored because the CLI daily
+	// quota was reached (reason=daily_quota_exhausted), and
+	// SkippedDailyQuotaWithheld the part of it withheld under fail-closed.
+	SkippedDailyQuota         int `json:"skippedDailyQuota"`
+	SkippedDailyQuotaWithheld int `json:"skippedDailyQuotaWithheld"`
 	// Failed counts calls that did not return a score; FailedClosed is the
 	// part of it whose text was withheld (reason=error_fail_closed), and
 	// FailedByCause splits Failed by the error= cause (timeout, http_<status>,
@@ -127,11 +132,19 @@ func buildIoscanClassifierOutcomes(entries []AuditEntry, since time.Time, hours 
 			out.ScoredByAction[action]++
 			continue
 		}
+		// Entries written before the fail_mode= field passed on unscored.
+		withheld := attrs["fail_mode"] == "closed"
 		switch reason := attrs["reason"]; reason {
 		case "budget_exhausted":
 			out.SkippedCallLimit++
+			if withheld {
+				out.SkippedCallLimitWithheld++
+			}
 		case "daily_quota_exhausted":
 			out.SkippedDailyQuota++
+			if withheld {
+				out.SkippedDailyQuotaWithheld++
+			}
 		case "error", "error_fail_closed":
 			out.Failed++
 			if reason == "error_fail_closed" {

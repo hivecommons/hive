@@ -158,8 +158,24 @@ blocked by an issue outside the family keeps the `dependent` rules. Without
 place in its family's stack takes precedence over stacking on the fix-main PR
 below, with one exception: while main is red and the fix-main PR qualifies, a
 family's bottom layer opens as the layer above that fix instead of on the red
-default branch, and the family's upper layers stack on it as usual. The
-comparison metrics are not built yet.
+default branch, and the family's upper layers stack on it as usual.
+
+The comparison metrics ([#22849](https://github.com/hivecommons/hive/issues/22849))
+start with two per-repository counters on the dashboard's `/metrics`
+endpoint, labelled with the repository's configured `mode` so a repo
+running stacking reads apart from one that does not:
+`hive_stacked_dispatch_total` counts dependent issues the kick planner
+promoted from held to offered as the next stack layer, and
+`hive_stack_refresh_heads_total` counts successful hive-initiated
+update-branch refreshes (refreshes an agent pushes itself are not
+counted). Both reset on restart. The ci-cost report
+(`GET /api/ci-cost`) additionally splits open-to-merge p50/p90 and CI
+runs per merged PR by stacked cohort — PRs whose body carries the
+stacked-layer marker versus the rest — joined from the same runs and
+merged-PR listings it already reads, so the cohort comparison costs
+no extra GitHub reads. Runs GitHub associates with a cohort's PRs
+count toward that cohort; runs naming no PR (merge groups, pushes)
+count toward neither.
 
 ### Stacking on the fix-main PR
 
@@ -196,7 +212,9 @@ layer is left targeting a branch nobody will merge
 enumeration, for an open PR whose base is not the default branch and not the
 head of any open PR, and whose body says `Stacked on #N`, the hive reads #N.
 When #N was closed unmerged, its head branch is the PR's base, and both PRs
-are the hive App's own from branches in the repository, the hive:
+are the hive's own from branches in the repository — App-authored, or named
+by the relay's ownership record (see "Contributor-relay work" below) — the
+hive:
 
 1. adds the `hive/stack-retargeted` label, before anything else, so every
    automerge lane refuses the PR (`stack-retargeted`) from then on;
@@ -228,7 +246,8 @@ saying so. If CI still does not run, the next push to the PR, or a person
 removing the label, releases it.
 
 A merged layer is left to GitHub, which re-stacks the next layer itself. A
-stack a person built (either PR not opened by the App) is left to its author,
+stack a person built (either PR neither App-authored nor named by the relay
+ownership record) is left to its author,
 and with `mode: off` nothing is re-targeted; a PR that still carries the label
 after `mode` is turned off is released the same way. The writes go through the
 write-back gate as `stack_retarget` (hive PRs only, L≥4). A read or write that
@@ -252,7 +271,12 @@ alongside an App-authored one. The one rule serves the dependent, family and
 fix-main planners for the hive's own agents and the relay planners below. A
 person's PR the record does not name, including one that carries the hive
 attribution trailer, never qualifies
-([#20635](https://github.com/hivecommons/hive/issues/20635)).
+([#20635](https://github.com/hivecommons/hive/issues/20635)). The re-target
+sweep above reads the same record for both layers, so a relay-built layer on
+a relay-built prerequisite is re-targeted when the layer below closes
+unmerged, labelled and released on the same terms as an App layer
+([#22911](https://github.com/hivecommons/hive/issues/22911)); a fork head is
+never re-targeted, record or not.
 
 **Relay selection.** For a repository with `mode: dependent` or `family`, a
 relay selection pass runs the same planners

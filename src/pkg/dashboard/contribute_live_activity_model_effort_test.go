@@ -154,6 +154,7 @@ func TestCCFormatLoadout_Behaviour(t *testing.T) {
 
 	script := extractJSFunc(t, page, "function esc(s){") + "\n" +
 		extractJSFunc(t, page, "function ccEffortWithSource(o){") + "\n" +
+		extractJSFunc(t, page, "function ccModelWithSource(o,model){") + "\n" +
 		extractJSFunc(t, page, "function ccAdvisorLabel(o){") + "\n" +
 		extractJSFunc(t, page, "function ccPrewalkLabel(o){") + "\n" +
 		extractJSFunc(t, page, "function ccFormatLoadout(e,cls){") + "\n" +

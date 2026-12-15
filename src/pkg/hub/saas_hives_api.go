@@ -662,6 +662,7 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 			return
 		}
 		entry.ProvStatus = sh.Status
+		entry.RegistryEntry.ProvStatus = sh.Status
 		entry.HubProvisioned = true
 		// The tracked release channel comes from meta, never the registry: the
 		// spoke's heartbeat rewrites GitBranch with the image's baked-in branch
@@ -1967,7 +1968,13 @@ func (s *HubServer) handleToggleVisibility(w http.ResponseWriter, r *http.Reques
 
 	h := loadSaaSHive(id)
 	if h == nil {
-		http.Error(w, `{"error":"hive not found — only hosted hives can be toggled from here"}`, http.StatusNotFound)
+		// Self-service (byo-) hives have no SaaS record; their owner toggles
+		// visibility on the self-service record instead (#23411).
+		if IsSelfServiceHiveID(id) {
+			s.toggleSelfServiceVisibility(w, r, id, username)
+			return
+		}
+		http.Error(w, `{"error":"hive not found"}`, http.StatusNotFound)
 		return
 	}
 	if !userIsHiveOwner(username, h) {

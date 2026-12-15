@@ -87,6 +87,31 @@ test('detection table: the RFC §5 rows', () => {
   assert.equal(detect({ width: 1920, height: 1080, coarse: false, displayTV: true }), 'tv');
 });
 
+test('Split View and Slide Over widths resolve to phone or tablet by width', () => {
+  const ctx = loadFormFactors();
+  const detect = ctx.detect;
+  // Slide Over and a one-third Split View are phone-width in either
+  // orientation.
+  assert.equal(detect({ width: 320, height: 1024, coarse: true }), 'phone');
+  assert.equal(detect({ width: 320, height: 768, coarse: true }), 'phone');
+  // A one-half Split View on an 11-inch iPad (507 wide) is phone, whether
+  // the page is portrait or the split leaves a portrait-shaped window.
+  assert.equal(detect({ width: 507, height: 1024, coarse: true }), 'phone');
+  assert.equal(detect({ width: 507, height: 768, coarse: true }), 'phone');
+  // A two-thirds split in portrait (678 wide) stays phone, while the same
+  // window shape in landscape is a tablet and gets the two-column halves.
+  assert.equal(detect({ width: 678, height: 1024, coarse: true }), 'phone');
+  assert.equal(detect({ width: 981, height: 678, coarse: true }), 'tablet');
+  // A 12.9-inch two-thirds window (981 wide, portrait height) is a tablet.
+  assert.equal(detect({ width: 981, height: 1024, coarse: true }), 'tablet');
+  // Full-screen reference sizes stay tablet.
+  assert.equal(detect({ width: 1180, height: 820, coarse: true }), 'tablet');
+  // Stage Manager and Split View on iPadOS with a trackpad report a fine
+  // pointer, but maxTouchPoints > 1 keeps the touch rules on.
+  assert.equal(detect({ width: 678, height: 1024, coarse: false, maxTouchPoints: 5 }), 'phone');
+  assert.equal(detect({ width: 1180, height: 820, coarse: false, maxTouchPoints: 5 }), 'tablet');
+});
+
 test('resolve order: ?ff= override beats the pin and detection', () => {
   const ctx = loadFormFactors();
   assert.equal(ctx.resolve({ param: 'tv', stored: 'phone', detect: { width: 1440 } }), 'tv');
@@ -142,4 +167,115 @@ test('the ff change event fires only when the class changes', () => {
   ctx.pin('wide');
   assert.equal(events.length, before + 1);
   assert.equal(events[events.length - 1].detail.formFactor, 'wide');
+});
+
+test('long-press row menu: tablet opens the row actions, click proxies the original button', () => {
+  const handlers = {};
+  const body = { kids: [], appendChild(n) { n.parentNode = this; this.kids.push(n); }, removeChild(n) { this.kids = this.kids.filter((k) => k !== n); n.parentNode = null; } };
+  const mkEl = () => ({
+    attrs: {}, kids: [], style: {}, listeners: {},
+    setAttribute(k, v) { this.attrs[k] = v; },
+    getAttribute(k) { return this.attrs[k]; },
+    appendChild(n) { n.parentNode = this; this.kids.push(n); this.firstChild = this.kids[0]; },
+    addEventListener(t, fn) { this.listeners[t] = fn; },
+    focus() {},
+  });
+  let clicked = 0;
+  const btn = { disabled: false, getAttribute: (k) => (k === 'title' ? 'Delete' : null), textContent: 'x', click() { clicked++; } };
+  const row = {
+    querySelector: () => ({ querySelectorAll: () => [btn] }),
+    querySelectorAll: () => [{ querySelectorAll: () => [btn] }],
+    closest: () => null,
+    parentElement: null,
+  };
+  const ctx = loadFormFactors({
+    document: {
+      documentElement: { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; } },
+      body,
+      createElement: mkEl,
+      addEventListener: (t, fn) => { handlers[t] = fn; },
+    },
+  });
+  ctx.pin('tablet');
+  const menu = ctx.window.hiveRowActionMenu(row, 40, 50);
+  assert.equal(menu.attrs.role, 'menu');
+  assert.equal(menu.kids.length, 1);
+  assert.equal(menu.kids[0].attrs.role, 'menuitem');
+  assert.equal(menu.kids[0].textContent, 'Delete');
+  menu.kids[0].listeners.click({ stopPropagation() {} });
+  assert.equal(clicked, 1);
+  assert.equal(body.kids.length, 0);
+  // Escape dismisses an open menu
+  ctx.window.hiveRowActionMenu(row, 1, 1);
+  assert.equal(body.kids.length, 1);
+  handlers.keydown({ key: 'Escape' });
+  assert.equal(body.kids.length, 0);
+  // desktop: no menu
+  ctx.pin('desktop');
+  assert.equal(ctx.window.hiveRowActionMenu(row, 1, 1), null);
+});
+
+test('long-press gestures: hold opens menu and swallows the release click; move/up cancel; contextmenu suppressed while pressing', () => {
+  const handlers = {};
+  const timers = [];
+  const body = { kids: [], appendChild(n) { n.parentNode = this; this.kids.push(n); }, removeChild(n) { this.kids = this.kids.filter((k) => k !== n); n.parentNode = null; } };
+  const mkEl = () => ({
+    attrs: {}, kids: [], style: {}, listeners: {},
+    className: '',
+    setAttribute(k, v) { this.attrs[k] = v; },
+    getAttribute(k) { return this.attrs[k]; },
+    appendChild(n) { n.parentNode = this; this.kids.push(n); this.firstChild = this.kids[0]; },
+    addEventListener(t, fn) { this.listeners[t] = fn; },
+    focus() {},
+  });
+  let clicked = 0;
+  const btn = { disabled: false, getAttribute: () => 'Delete', textContent: 'x', click() { clicked++; } };
+  const box = { querySelectorAll: () => [btn] };
+  const row = {
+    querySelector: () => box,
+    querySelectorAll: () => [box],
+    closest: () => null,
+    parentElement: null,
+  };
+  const target = { closest: () => null, querySelector: () => null, parentElement: row };
+  const ctx = loadFormFactors({
+    setTimeout: (fn) => { timers.push(fn); return timers.length; },
+    clearTimeout: (id) => { timers[id - 1] = null; },
+    document: {
+      documentElement: { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; } },
+      body,
+      createElement: mkEl,
+      addEventListener: (t, fn) => { handlers[t] = fn; },
+    },
+  });
+  ctx.pin('tablet');
+
+  // Press and hold: firing the 500ms timer opens the menu.
+  handlers.pointerdown({ target, button: 0, clientX: 10, clientY: 10 });
+  assert.equal(timers.length, 1);
+  assert.equal(body.kids.length, 0);
+  timers[0]();
+  assert.equal(body.kids.length, 1, 'hold should open the row menu');
+
+  // The click that follows the long-press is swallowed, not delivered.
+  let swallowed = false;
+  handlers.click({ target, preventDefault() { swallowed = true; }, stopPropagation() {} });
+  assert.equal(swallowed, true);
+  assert.equal(clicked, 0);
+
+  // Move tolerance: a press moved beyond tolerance is cancelled before opening.
+  handlers.pointerdown({ target, button: 0, clientX: 10, clientY: 10 });
+  handlers.pointermove({ clientX: 100, clientY: 10 });
+  assert.equal(timers[timers.length - 1], null, 'move beyond tolerance should clear the timer');
+
+  // Release before the hold elapses cancels too.
+  handlers.pointerdown({ target, button: 0, clientX: 10, clientY: 10 });
+  handlers.pointerup({});
+  assert.equal(timers[timers.length - 1], null, 'pointerup should clear the timer');
+
+  // contextmenu is suppressed while a press is active on a row.
+  handlers.pointerdown({ target, button: 0, clientX: 10, clientY: 10 });
+  let prevented = false;
+  handlers.contextmenu({ target, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
 });

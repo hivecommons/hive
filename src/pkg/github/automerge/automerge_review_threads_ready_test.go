@@ -416,6 +416,7 @@ func TestReadyForHumanMergeAutoMergeOffRepoResolvesOwnThreads(t *testing.T) {
 			for _, d := range stagelabels.AllLabelDefs() {
 				api.labels[d.Name] = d.Color
 			}
+			api.commitDetails = signedOffCommitDetails(7, "sha7", "alice", "Alice", "alice@example.com")
 			srv := newStageAPI(t, api)
 			defer srv.Close()
 			setStagePRTruth(7)

@@ -1,11 +1,15 @@
 package dashboard
 
 import (
+	"encoding/json"
 	"net/http"
+	"slices"
 	"sort"
+	"strconv"
 	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // Focused desktop widgets (RFC #22969 S-51 follow-up).
@@ -33,6 +37,21 @@ const (
 	widgetCostMaxPoints = 288
 	// widgetContributorsTop is how many contributors the panel names.
 	widgetContributorsTop = 5
+	// widgetActivityDetailMaxItems bounds the activity-detail item list so a
+	// big queue cannot bloat the payload or the card. The header counts still
+	// describe the whole queue; the list is what is truncated.
+	widgetActivityDetailMaxItems = 40
+	// widgetActivityDetailTitleMax caps a rendered title so one long title
+	// cannot dominate a row.
+	widgetActivityDetailTitleMax = 80
+	// widgetActivityDetailHoldLabel / ReleaseHoldLabel are the widget's short
+	// control labels. The full sentences live in the row's tooltip; the chip
+	// itself stays one or two words so it does not widen the row.
+	widgetActivityDetailHoldLabel    = "Hold"
+	widgetActivityDetailReleaseLabel = "Release hold"
+	// widgetUsageMaxProviders bounds the mini usage horseshoes the cost and
+	// governor panels carry so a hive with many providers keeps a compact row.
+	widgetUsageMaxProviders = 4
 )
 
 // widgetStatusSnapshot returns the current status payload (may be nil) under
@@ -57,16 +76,20 @@ type widgetActivityRun struct {
 // issues the hive opened, and the merges it landed, over the window, with a
 // compact per-bucket merge sparkline.
 type widgetActivityResponse struct {
-	Available     bool                `json:"available"`
-	WindowHours   int                 `json:"windowHours"`
-	Since         string              `json:"since,omitempty"`
-	PRsOpened     int                 `json:"prsOpened"`
-	IssuesCreated int                 `json:"issuesCreated"`
-	Merged        int                 `json:"merged"`
-	Closed        int                 `json:"closed"`
-	BucketSeconds int                 `json:"bucketSeconds"`
-	Sparkline     []int               `json:"sparkline"`
-	RecentRuns    []widgetActivityRun `json:"recentRuns"`
+	Available     bool   `json:"available"`
+	WindowHours   int    `json:"windowHours"`
+	Since         string `json:"since,omitempty"`
+	PRsOpened     int    `json:"prsOpened"`
+	IssuesCreated int    `json:"issuesCreated"`
+	Merged        int    `json:"merged"`
+	Closed        int    `json:"closed"`
+	BucketSeconds int    `json:"bucketSeconds"`
+	Sparkline     []int  `json:"sparkline"`
+	// SparklinePartialOmitted is true when the trailing, still-filling bucket
+	// was dropped: a per-interval series drawn with a partial sample reads as
+	// a false collapse to zero at the right edge.
+	SparklinePartialOmitted bool                `json:"sparklinePartialOmitted"`
+	RecentRuns              []widgetActivityRun `json:"recentRuns"`
 }
 
 func (s *Server) handleWidgetActivity(w http.ResponseWriter, r *http.Request) {
@@ -96,6 +119,9 @@ func (s *Server) handleWidgetActivity(w http.ResponseWriter, r *http.Request) {
 	for _, b := range throughput.Buckets {
 		resp.Sparkline = append(resp.Sparkline, b.Merged)
 	}
+	// The final bucket is the current, still-filling hour; drawing it makes the
+	// line dive toward zero at the right edge from nothing but incompleteness.
+	resp.Sparkline, resp.SparklinePartialOmitted = trimPartialSparkline(resp.Sparkline)
 	resp.IssuesCreated = widgetIssueCreatedCount(prThroughputEntries(audit), now, hours)
 
 	if status != nil && status.RunHistory != nil {
@@ -158,12 +184,16 @@ type widgetCostResponse struct {
 	TokenOutput    int64             `json:"tokenOutput"`
 	WindowHours    int               `json:"windowHours"`
 	Sparkline      []widgetCostPoint `json:"sparkline"`
+	// Usage is the bounded per-provider mini horseshoe row (max
+	// widgetUsageMaxProviders): provider label + % left only.
+	Usage []widgetUsageReading `json:"usage"`
 }
 
 func (s *Server) handleWidgetCost(w http.ResponseWriter, r *http.Request) {
 	resp := widgetCostResponse{
 		WindowHours: widgetCostWindowHours,
 		Sparkline:   []widgetCostPoint{},
+		Usage:       []widgetUsageReading{},
 	}
 	status := s.widgetStatusSnapshot()
 	resp.Available = status != nil
@@ -190,11 +220,22 @@ func (s *Server) handleWidgetCost(w http.ResponseWriter, r *http.Request) {
 		if e.Timestamp < cutoff {
 			continue
 		}
-		resp.Sparkline = append(resp.Sparkline, widgetCostPoint{T: e.Timestamp, USD: e.USD})
+		// The sparkline is a CUMULATIVE estimated-$ series: a running total can
+		// never decrease. A poll that read a partial or stale source lands a
+		// sample below its predecessor; carry the predecessor forward so the
+		// widget never draws a phantom cliff. Real growth is left untouched
+		// (the series also has irregular gaps, which are acceptable as-is).
+		usd := e.USD
+		if n := len(resp.Sparkline); n > 0 && usd < resp.Sparkline[n-1].USD {
+			usd = resp.Sparkline[n-1].USD
+		}
+		resp.Sparkline = append(resp.Sparkline, widgetCostPoint{T: e.Timestamp, USD: usd})
 	}
 	if len(resp.Sparkline) > widgetCostMaxPoints {
 		resp.Sparkline = resp.Sparkline[len(resp.Sparkline)-widgetCostMaxPoints:]
 	}
+
+	resp.Usage = s.widgetUsageReadings()
 
 	w.Header().Set("Cache-Control", "no-store")
 	jsonResponse(w, resp)
@@ -218,20 +259,29 @@ type widgetGovernorHold struct {
 // widgetGovernorResponse is the governor panel: status first (active, mode,
 // breaker), then the budget, holds and paused lanes. Minimal numbers.
 type widgetGovernorResponse struct {
-	Available        bool                 `json:"available"`
-	Active           bool                 `json:"active"`
-	Mode             string               `json:"mode"`
-	NextKick         string               `json:"nextKick,omitempty"`
-	BreakerEngaged   bool                 `json:"breakerEngaged"`
-	BreakerAgents    []string             `json:"breakerAgents"`
-	Issues           int                  `json:"issues"`
-	PRs              int                  `json:"prs"`
+	Available      bool     `json:"available"`
+	Active         bool     `json:"active"`
+	Mode           string   `json:"mode"`
+	NextKick       string   `json:"nextKick,omitempty"`
+	BreakerEngaged bool     `json:"breakerEngaged"`
+	BreakerAgents  []string `json:"breakerAgents"`
+	Issues         int      `json:"issues"`
+	PRs            int      `json:"prs"`
+	// BacklogIssues and BacklogPRs split the tracker's whole open backlog by
+	// kind, and NeedsHuman counts the items parking on a person — the same
+	// figures the activity-detail panel's BP header reports.
+	BacklogIssues    int                  `json:"backlogIssues"`
+	BacklogPRs       int                  `json:"backlogPRs"`
+	NeedsHuman       int                  `json:"needsHuman"`
 	Budget           widgetGovernorBudget `json:"budget"`
 	Hold             widgetGovernorHold   `json:"hold"`
 	SuppressedLanes  []string             `json:"suppressedLanes"`
 	LanePauseReasons map[string]string    `json:"lanePauseReasons"`
 	LaneQueueDepths  map[string]int       `json:"laneQueueDepths"`
 	CoveredLanes     map[string]string    `json:"coveredLanes"`
+	// Usage is the bounded per-provider mini horseshoe row (max
+	// widgetUsageMaxProviders): provider label + % left only.
+	Usage []widgetUsageReading `json:"usage"`
 }
 
 func (s *Server) handleWidgetGovernor(w http.ResponseWriter, r *http.Request) {
@@ -241,6 +291,7 @@ func (s *Server) handleWidgetGovernor(w http.ResponseWriter, r *http.Request) {
 		LanePauseReasons: map[string]string{},
 		LaneQueueDepths:  map[string]int{},
 		CoveredLanes:     map[string]string{},
+		Usage:            []widgetUsageReading{},
 	}
 	status := s.widgetStatusSnapshot()
 	resp.Available = status != nil
@@ -282,7 +333,16 @@ func (s *Server) handleWidgetGovernor(w http.ResponseWriter, r *http.Request) {
 			PRs:    status.Hold.PRs,
 			Total:  status.Hold.Total,
 		}
+		// Reuse the activity-detail backlog split so the two panels cannot
+		// disagree on issues vs PRs or the needs-human count.
+		now := time.Now().UTC()
+		if tr := s.widgetTrackerPayload(r, status, now); tr != nil {
+			resp.BacklogIssues, resp.BacklogPRs = widgetBacklogSplit(tr)
+			resp.NeedsHuman = tr.NeedsHuman
+		}
 	}
+
+	resp.Usage = s.widgetUsageReadings()
 
 	w.Header().Set("Cache-Control", "no-store")
 	jsonResponse(w, resp)
@@ -376,6 +436,9 @@ type CustomerAggregate struct {
 	Satisfaction       map[string]int `json:"satisfaction"`
 	PendingSuggestions int            `json:"pendingSuggestions"`
 	Sparkline          []int          `json:"sparkline"`
+	// SparklinePartialOmitted is true when the trailing, still-filling day was
+	// dropped (same false-collapse reason as the activity panel).
+	SparklinePartialOmitted bool `json:"sparklinePartialOmitted"`
 }
 
 // customerAggregateSource is implemented by the customers adapter
@@ -408,6 +471,7 @@ func (s *Server) handleWidgetCustomers(w http.ResponseWriter, r *http.Request) {
 				if resp.Sparkline == nil {
 					resp.Sparkline = []int{}
 				}
+				resp.Sparkline, resp.SparklinePartialOmitted = trimPartialSparkline(resp.Sparkline)
 				resp.GrowthPct = customerGrowthPct(resp.New30d, resp.Previous30d)
 			}
 		}
@@ -424,4 +488,454 @@ func customerGrowthPct(current, previous int) float64 {
 		return 0
 	}
 	return (float64(current-previous) / float64(previous)) * 100
+}
+
+// ── Activity detail ─────────────────────────────────────────────────────────
+
+type widgetActivityDetailLane struct {
+	Number int    `json:"number"`
+	Name   string `json:"name"`
+}
+
+// widgetActivityDetailLaneNumbers is the Activity Monitor's main strip — the
+// columns stage_tracker_vocabulary.go's trackerColumn* constants head, in
+// pipeline order — plus the merged cap. It mirrors the SPA's
+// STAGE_TRACKER_PATH ([0, 10, 20, 30, 50, 80]) plus its ✓ merged cap, so the
+// widget reads the same lanes the monitor draws rather than inventing a new
+// taxonomy. Each item's progress is stageTrackerItemColumn resolved against
+// this list.
+var widgetActivityDetailLaneNumbers = []int{
+	trackerColumnOpen,
+	trackerColumnActionable,
+	trackerColumnClaimed,
+	trackerColumnPR,
+	trackerColumnReview,
+	trackerColumnMergeGate,
+	trackerColumnMerged,
+}
+
+// widgetActivityDetailLaneName is a lane's operator-facing heading: "Open" and
+// "Merged" for the two caps, else the stage's short caption the monitor's
+// column header prints (stageTrackerShort), derived from the same source.
+func widgetActivityDetailLaneName(column int) string {
+	switch column {
+	case trackerColumnOpen:
+		return "Open"
+	case trackerColumnMerged:
+		return "Merged"
+	}
+	if st := stageByNumber(column); st != stagelabels.None {
+		if short := stageTrackerShort(st); short != "" {
+			return short
+		}
+	}
+	return strconv.Itoa(column)
+}
+
+func widgetActivityDetailLanes() []widgetActivityDetailLane {
+	lanes := make([]widgetActivityDetailLane, 0, len(widgetActivityDetailLaneNumbers))
+	for _, n := range widgetActivityDetailLaneNumbers {
+		lanes = append(lanes, widgetActivityDetailLane{Number: n, Name: widgetActivityDetailLaneName(n)})
+	}
+	return lanes
+}
+
+type widgetActivityDetailItem struct {
+	Repo   string `json:"repo,omitempty"`
+	Number int    `json:"number"`
+	Kind   string `json:"kind"`
+	Title  string `json:"title"`
+	Stage  int    `json:"stage"`
+	// PR is, on an issue row, the furthest-along PR drawn on that row (the
+	// one the monitor's stageTrackerSortKey anchors the row on); Stage, Lane
+	// and the age are then that PR's. 0 when the row's own item leads, so a
+	// single item (an issue with no PR yet, or a PR with no nested issue)
+	// stays one entry.
+	PR int `json:"pr,omitempty"`
+	// PRTitle is the paired PR's title when PR is set — the second line the
+	// widget renders under the issue's own kind/number and title. Empty for
+	// an unpaired row. It is trimmed the same way as Title.
+	PRTitle          string `json:"prTitle,omitempty"`
+	Lane             int    `json:"lane"`
+	LaneName         string `json:"laneName"`
+	AgeSeconds       int64  `json:"ageSeconds"`
+	NeedsHuman       bool   `json:"needsHuman"`
+	OnHold           bool   `json:"onHold"`
+	NeedsHumanReason string `json:"needsHumanReason,omitempty"`
+	// Decisions are the row's human-decision verbs as the Activity Monitor
+	// offers them, in the server's order: the parked row's own options
+	// (Let hive decide, Approve, Accept triage) followed by the hold control
+	// (Hold, or Release hold on a held row). The widget token is read-only,
+	// so a decision renders as a labelled link that opens this exact item in
+	// the dashboard, where the action executes under the operator's session.
+	// Empty when the row offers none (a merged row, or a row nobody parked).
+	Decisions []widgetActivityDetailDecision `json:"decisions,omitempty"`
+}
+
+// widgetActivityDetailDecision is one decision affordance on a widget row. It
+// names the SPA action the dashboard would run and the operator-facing label
+// the dashboard uses, so the widget reuses the monitor's wording instead of
+// inventing its own. Enabled is the server's own answer (a held row's "Let
+// hive decide" is off, and Reason says why); the widget links only the
+// enabled ones.
+type widgetActivityDetailDecision struct {
+	Action  string `json:"action"`
+	Label   string `json:"label"`
+	Enabled bool   `json:"enabled"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// widgetActivityDetailResponse is the activity-detail panel: the hive's work
+// lanes, a backlog / needs-human / moving header, and the bounded item list —
+// each item with its lane progress (a chevron index) and age in the lane.
+// Every count is over the Activity Monitor's rows (stageTrackerRowIndices),
+// so Backlog and Total equal the monitor's count pill and the tracker's
+// `rows`, not len(items) (hivecommons/hive#23622).
+type widgetActivityDetailResponse struct {
+	Available bool                       `json:"available"`
+	Lanes     []widgetActivityDetailLane `json:"lanes"`
+	Backlog   int                        `json:"backlog"`
+	// Merged is the durable merge ledger's summary the Activity Monitor's
+	// "Merged" chip reads (merged_ledger.go): AllTime is the number on that
+	// chip, Today its count since midnight in TZ, and Recent the repo/number
+	// idents the monitor uses to settle a merge it just watched (the ledger's
+	// newest entries united with the stage tracker's recently_merged window).
+	// The block is a pointer so it is omitted when the stage-tracker payload
+	// carries no merged ledger (an older hive, or no tracker yet): the widget
+	// then hides its counter instead of drawing a fake zero. Reusing the
+	// tracker's own summary keeps the widget's number identical to the
+	// dashboard's by construction.
+	Merged *widgetActivityDetailMerged `json:"merged,omitempty"`
+	// BacklogIssues and BacklogPRs split the whole backlog by kind, computed
+	// from the full tracker item set before the Items truncation.
+	BacklogIssues int                        `json:"backlogIssues"`
+	BacklogPRs    int                        `json:"backlogPRs"`
+	NeedsHuman    int                        `json:"needsHuman"`
+	OnHold        int                        `json:"onHold"`
+	Moving        int                        `json:"moving"`
+	Total         int                        `json:"total"`
+	Truncated     bool                       `json:"truncated"`
+	Items         []widgetActivityDetailItem `json:"items"`
+}
+
+// widgetActivityDetailMerged is the widget's copy of the durable merge
+// ledger summary (StageTrackerMergedSummary), trimmed to what the card needs.
+// AllTime and Today carry the ledger's own numbers, never len(items). Recent
+// carries only the identities of the newest merges — repo and number, no
+// title, author or URL — because that is all the merge settlement the monitor
+// does with them, and it keeps the widget payload free of PR content. TZ
+// names the zone Today is computed in so the card's label can say which
+// midnight it means.
+type widgetActivityDetailMerged struct {
+	AllTime int                               `json:"allTime"`
+	Today   int                               `json:"today"`
+	TZ      string                            `json:"tz,omitempty"`
+	Recent  []widgetActivityDetailMergedEntry `json:"recent,omitempty"`
+}
+
+// widgetActivityDetailMergedEntry is one recent merge ident: the same
+// repo#number key the Activity Monitor settles a merge on.
+type widgetActivityDetailMergedEntry struct {
+	Repo   string `json:"repo"`
+	Number int    `json:"number"`
+}
+
+// widgetActivityDetailMergedFrom projects the tracker's merged summary and
+// recently-merged window into the widget's minimal block. The recent list is
+// the monitor's union (ledger newest first, then the tracker window), deduped
+// by repo#number and bounded to mergedLedgerRecentMax, so the widget settles
+// a merge against exactly the idents the dashboard does.
+func widgetActivityDetailMergedFrom(sum *StageTrackerMergedSummary, tr *StageTrackerResponse) *widgetActivityDetailMerged {
+	if sum == nil {
+		return nil
+	}
+	out := &widgetActivityDetailMerged{AllTime: sum.AllTime, Today: sum.Today, TZ: sum.TZ}
+	seen := make(map[string]bool)
+	add := func(repo string, number int) {
+		if repo == "" || number <= 0 || len(out.Recent) >= mergedLedgerRecentMax {
+			return
+		}
+		key := repo + "#" + strconv.Itoa(number)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out.Recent = append(out.Recent, widgetActivityDetailMergedEntry{Repo: repo, Number: number})
+	}
+	for i := range sum.Recent {
+		add(sum.Recent[i].Repo, sum.Recent[i].Number)
+	}
+	if tr != nil {
+		for i := range tr.RecentlyMerged {
+			add(tr.RecentlyMerged[i].Repo, tr.RecentlyMerged[i].Number)
+		}
+	}
+	return out
+}
+
+// widgetTrackerPayload unmarshals the memoised stage-tracker payload for the
+// activity-detail and governor panels. markServed=false adds no SSE nudges;
+// preferStale keeps a widget poll from ever being the synchronous builder.
+// Returns nil when the hive has no status snapshot or no payload yet.
+func (s *Server) widgetTrackerPayload(r *http.Request, status *StatusPayload, now time.Time) *StageTrackerResponse {
+	if status == nil {
+		return nil
+	}
+	body, _, _, _ := s.stageTrackerPayloadFrom(r.Context(), status, now, false, true)
+	if len(body) == 0 {
+		return nil
+	}
+	var tr StageTrackerResponse
+	if err := json.Unmarshal(body, &tr); err != nil {
+		return nil
+	}
+	return &tr
+}
+
+// widgetBacklogSplit counts the tracker's whole item set by kind, the same
+// "issue" vs "pr" semantics the stage tracker and monitor use. It runs over
+// the full set before any widget truncation, so the header describes the whole
+// backlog. Unknown kinds are counted as neither.
+func widgetBacklogSplit(tr *StageTrackerResponse) (issues, prs int) {
+	if tr == nil {
+		return 0, 0
+	}
+	for i := range tr.Items {
+		switch tr.Items[i].Kind {
+		case "issue":
+			issues++
+		case "pr":
+			prs++
+		}
+	}
+	return issues, prs
+}
+
+// handleWidgetActivityDetail serves the activity-detail panel. It reuses the
+// memoised /api/stage-tracker payload (never the synchronous builder) so a
+// widget poll adds no evidence read, and reports the same lanes, rows,
+// needs-human markers and per-row column the Activity Monitor renders. It
+// carries the hive's own work queue (titles or short refs), never customer
+// data, a token, a secret or a private setting.
+func (s *Server) handleWidgetActivityDetail(w http.ResponseWriter, r *http.Request) {
+	resp := widgetActivityDetailResponse{
+		Lanes: widgetActivityDetailLanes(),
+		Items: []widgetActivityDetailItem{},
+	}
+	status := s.widgetStatusSnapshot()
+	resp.Available = status != nil
+	if status != nil {
+		now := time.Now().UTC()
+		// markServed=false: an in-process reader adds no SSE nudges. preferStale
+		// keeps this poll from ever being the synchronous tracker builder.
+		body, _, _, _ := s.stageTrackerPayloadFrom(r.Context(), status, now, false, true)
+		if len(body) > 0 {
+			var tr StageTrackerResponse
+			if err := json.Unmarshal(body, &tr); err == nil {
+				// Probe for the presence of the `merged` block rather than
+				// trusting the value struct: an older hive's payload omits it,
+				// and a zero value there would read as a real "0 merged". A
+				// pointer field is nil when the key is absent.
+				var mergedProbe struct {
+					Merged *StageTrackerMergedSummary `json:"merged"`
+				}
+				if err := json.Unmarshal(body, &mergedProbe); err == nil && mergedProbe.Merged != nil {
+					resp.Merged = widgetActivityDetailMergedFrom(mergedProbe.Merged, &tr)
+				}
+				rows := widgetActivityDetailRows(&tr, now)
+				resp.Total = len(rows)
+				resp.Backlog = resp.Total
+				// BP split counts the full item set by kind, before the item
+				// list is truncated.
+				resp.BacklogIssues, resp.BacklogPRs = widgetBacklogSplit(&tr)
+				for _, row := range rows {
+					if row.NeedsHuman {
+						resp.NeedsHuman++
+					}
+					if row.OnHold {
+						resp.OnHold++
+					}
+					if !row.NeedsHuman && !row.OnHold {
+						resp.Moving++
+					}
+				}
+				if len(rows) > widgetActivityDetailMaxItems {
+					rows = rows[:widgetActivityDetailMaxItems]
+				}
+				resp.Items = rows
+				resp.Truncated = len(resp.Items) < resp.Total
+			}
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	jsonResponse(w, resp)
+}
+
+// widgetActivityDetailDecisionActions is the closed set of parked-row verbs the
+// widget names on a row: the ones the monitor leads a decision target with
+// (Let hive decide, Approve / Approve and let hive merge / Merge now, Accept
+// triage). Every other menu verb (close, direction, reroute, adopt…) needs a
+// dialog or context the dashboard owns, so it stays in the dashboard's row
+// menu reached from the row link.
+var widgetActivityDetailDecisionActions = map[string]bool{
+	decisionActionDelegate:     true,
+	decisionActionApprove:      true,
+	decisionActionQueueMerge:   true,
+	decisionActionMergeNow:     true,
+	decisionActionAcceptTriage: true,
+}
+
+// widgetActivityDetailDecisions builds a row's decision affordances: the
+// parked row's allowlisted options in the server's order, then the hold
+// control. A merged row has no hold control (the monitor offers none); a held
+// row offers Release hold instead of Hold. The labels are the server's own, so
+// the widget speaks the dashboard's words.
+func widgetActivityDetailDecisions(onHold, merged bool, dec *StageTrackerDecision) []widgetActivityDetailDecision {
+	out := make([]widgetActivityDetailDecision, 0, 4)
+	if dec != nil {
+		for _, o := range dec.Options {
+			if !widgetActivityDetailDecisionActions[o.Action] {
+				continue
+			}
+			out = append(out, widgetActivityDetailDecision{
+				Action:  o.Action,
+				Label:   o.Label,
+				Enabled: o.Enabled,
+				Reason:  o.ReasonIfDisabled,
+			})
+		}
+	}
+	if !merged {
+		if onHold {
+			out = append(out, widgetActivityDetailDecision{Action: decisionActionRelease, Label: widgetActivityDetailReleaseLabel, Enabled: true})
+		} else {
+			out = append(out, widgetActivityDetailDecision{Action: decisionActionHold, Label: widgetActivityDetailHoldLabel, Enabled: true})
+		}
+	}
+	return out
+}
+
+// widgetActivityDetailRows projects the Activity Monitor's rows
+// (stageTrackerRowIndices), needs-human first then furthest along the
+// pipeline; the caller bounds the list to widgetActivityDetailMaxItems. A PR
+// drawn on its issue's row is not a line of its own: the issue's line takes
+// the lane and age of its furthest such PR (as the monitor's
+// stageTrackerSortKey anchors it) and its needs-human flag, so folding the PR
+// never hides its ask. The paired PR's number and title ride along on the row
+// (PR / PRTitle) so the widget can draw both identities; a PR with no nested
+// issue stays a single row and never invents an issue pair. A truncating poll
+// must never hide the asks either, so
+// needs-human ordering comes before lane order.
+func widgetActivityDetailRows(tr *StageTrackerResponse, now time.Time) []widgetActivityDetailItem {
+	rowIdx := stageTrackerRowIndices(tr.Items)
+	key := func(repo string, number int) string { return repo + "#" + strconv.Itoa(number) }
+	issueRows := map[string]bool{}
+	for _, i := range rowIdx {
+		if it := &tr.Items[i]; it.Kind == "issue" {
+			issueRows[key(it.Repo, it.Number)] = true
+		}
+	}
+	onRow := map[string][]*StageTrackerItem{}
+	for i := range tr.Items {
+		pr := &tr.Items[i]
+		if pr.Kind != "pr" || pr.NestedUnder == 0 {
+			continue
+		}
+		if k := key(pr.Repo, pr.NestedUnder); issueRows[k] {
+			onRow[k] = append(onRow[k], pr)
+		}
+	}
+	laneOf := func(it *StageTrackerItem) (int, int) {
+		column := stageTrackerItemColumn(it)
+		laneIdx := slices.Index(widgetActivityDetailLaneNumbers, column)
+		if laneIdx < 0 {
+			laneIdx = 0
+		}
+		return column, laneIdx
+	}
+	items := make([]widgetActivityDetailItem, 0, len(rowIdx))
+	for _, i := range rowIdx {
+		it := &tr.Items[i]
+		lead := it
+		_, leadLane := laneOf(it)
+		needsHuman, why := it.NeedsHuman, it.NeedsHumanWhy
+		for _, pr := range onRow[key(it.Repo, it.Number)] {
+			if _, lane := laneOf(pr); lead == it || lane > leadLane {
+				lead, leadLane = pr, lane
+			}
+			if pr.NeedsHuman && !needsHuman {
+				needsHuman, why = true, pr.NeedsHumanWhy
+			}
+		}
+		column, laneIdx := laneOf(lead)
+		// The decision rides on the item or, when the issue row's field is
+		// absent, on the paired PR whose ask the row is showing. A merged row
+		// keeps no hold control, so pass that in rather than inventing one.
+		decision := it.DecisionNeeded
+		if decision == nil {
+			decision = lead.DecisionNeeded
+		}
+		merged := stageTrackerItemColumn(lead) == trackerColumnMerged
+		out := widgetActivityDetailItem{
+			Repo:       it.Repo,
+			Number:     it.Number,
+			Kind:       it.Kind,
+			Title:      widgetActivityDetailTitle(it.Title),
+			Stage:      lead.Stage,
+			Lane:       laneIdx,
+			LaneName:   widgetActivityDetailLaneName(column),
+			NeedsHuman: needsHuman,
+			OnHold:     it.OnHold,
+			Decisions:  widgetActivityDetailDecisions(it.OnHold, merged, decision),
+		}
+		if lead != it {
+			out.PR = lead.Number
+			out.PRTitle = widgetActivityDetailTitle(lead.Title)
+		}
+		since := lead.StageSince
+		if since == nil {
+			since = it.StageSince
+		}
+		if since != nil && now.After(*since) {
+			out.AgeSeconds = int64(now.Sub(*since) / time.Second)
+		}
+		if why != nil {
+			out.NeedsHumanReason = why.Reason
+		}
+		items = append(items, out)
+	}
+	slices.SortStableFunc(items, func(a, b widgetActivityDetailItem) int {
+		if a.NeedsHuman != b.NeedsHuman {
+			if a.NeedsHuman {
+				return -1
+			}
+			return 1
+		}
+		return b.Lane - a.Lane
+	})
+	return items
+}
+
+// widgetActivityDetailTitle trims a title to widgetActivityDetailTitleMax on a
+// rune boundary so a multibyte title is never cut mid-rune.
+func widgetActivityDetailTitle(title string) string {
+	if len(title) <= widgetActivityDetailTitleMax {
+		return title
+	}
+	runes := []rune(title)
+	if len(runes) <= widgetActivityDetailTitleMax {
+		return title
+	}
+	return string(runes[:widgetActivityDetailTitleMax]) + "…"
+}
+
+// trimPartialSparkline drops the trailing, still-filling bucket from a
+// per-interval series: a partial sample reads as a false collapse to zero at
+// the chart's right edge. It never empties a series (a single bucket stays)
+// and reports whether a trim happened so the payload can say so.
+func trimPartialSparkline(series []int) ([]int, bool) {
+	if len(series) <= 1 {
+		return series, false
+	}
+	return series[:len(series)-1], true
 }

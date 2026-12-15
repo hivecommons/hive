@@ -1245,7 +1245,7 @@
     function markDashboardSessions(key, value) {
       const d = _configState.data.dashboard = _configState.data.dashboard || {};
       const sessions = d.sessions = Object.assign({}, d.sessions || {});
-      sessions[key] = (key === 'enabled' || key === 'autostart') ? !!value : Math.max(0, parseInt(value || '0', 10) || 0);
+      sessions[key] = (key === 'enabled' || key === 'autostart' || key === 'publish') ? !!value : Math.max(0, parseInt(value || '0', 10) || 0);
       markDirty('dashboard', 'sessions', sessions);
     }
 
@@ -1326,7 +1326,20 @@
           limit('max_per_user', 'Max per user', 'Live sessions one person may create. 0 uses the default (4); HIVE_SESSIONS_MAX_PER_USER overrides.') +
           limit('idle_ttl_hours', 'Idle close (hours)', 'A session with no input and nobody attached ends after this long. 0 uses the default (72); HIVE_SESSIONS_IDLE_TTL_HOURS overrides.') +
         '</div>' +
-        '<div class="config-toggle"><div class="config-toggle-switch ' + (sessions.autostart !== false ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard-sessions" data-key="autostart"></div><span class="config-toggle-label">Answer the CLI startup screens ' + yamlHint('dashboard.sessions.autostart') + ' ' + settingHelpMark('settings', 'dashboard', 'Session startup', 'When a session starts, Hive takes the vendor CLI through its startup screens (first-run notice, trust for the session folder, onboarding) to its input prompt, so the first request runs without a person. It never answers a tool or command permission prompt and never signs in. On by default; the HIVE_SESSIONS_AUTOSTART environment variable, when set, overrides this switch.') + '</span></div>';
+        '<div class="config-toggle"><div class="config-toggle-switch ' + (sessions.autostart !== false ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard-sessions" data-key="autostart"></div><span class="config-toggle-label">Answer the CLI startup screens ' + yamlHint('dashboard.sessions.autostart') + ' ' + settingHelpMark('settings', 'dashboard', 'Session startup', 'When a session starts, Hive takes the vendor CLI through its startup screens (first-run notice, trust for the session folder, onboarding) to its input prompt, so the first request runs without a person. It never answers a tool or command permission prompt and never signs in. On by default; the HIVE_SESSIONS_AUTOSTART environment variable, when set, overrides this switch.') + '</span></div>' +
+        renderGovDashboardSessionsPublish(sessions);
+    }
+
+    // dashboard.sessions.publish (#23355): owner opt-in for the hive-side
+    // Publish spec… action. The switch shows the SAVED value; the note always
+    // states the effective value and, when HIVE_SESSIONS_PUBLISH decides, says
+    // the saved value is not what the hive enforces.
+    function renderGovDashboardSessionsPublish(sessions) {
+      const effective = sessions.publish_effective === true ? 'on' : 'off';
+      const note = sessions.publish_source === 'env'
+        ? 'Effective: <strong>' + effective + '</strong>, set by <code>HIVE_SESSIONS_PUBLISH</code> on this hive. The switch shows the saved value, which takes effect only once that variable is unset.'
+        : 'Effective: <strong>' + effective + '</strong>' + (sessions.publish_source === 'config' ? ' (saved setting).' : ' (default).');
+      return '<div class="config-toggle"><div class="config-toggle-switch ' + (sessions.publish === true ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard-sessions" data-key="publish"></div><span class="config-toggle-label">Publish specs from sessions ' + yamlHint('dashboard.sessions.publish') + ' ' + settingHelpMark('settings', 'dashboard', 'Session publishing', 'Lets the creator of an Inception (spek) session use Publish spec… to have the hive file that session\'s RFC and child issues in the session\'s own workspace repository, and push only the session\'s own hive-session/&lt;id&gt; branch, with the hive\'s GitHub credential. The session itself never receives a credential. Off by default; applies to the next publish without a restart. The HIVE_SESSIONS_PUBLISH environment variable, when set, overrides this switch.') + ' <span class="text-muted" data-testid="sessions-publish-effective">' + note + '</span></span></div>';
     }
 
     // dashboard.effective_models.* (#21606): the minimum sample before the

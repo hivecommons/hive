@@ -1,0 +1,1 @@
+- The GNOME Shell widgets can now be made translucent: each widget's preferences page has a card opacity setting (100% to 40%, the same steps as KDE) that also clears the widget's own dropdown background so the desktop shows through, with a text shadow below 80% ([#23885](https://github.com/hivecommons/hive/issues/23885)).

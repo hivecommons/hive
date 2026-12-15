@@ -130,8 +130,15 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// the same per-mode token values theme.CSS writes so the Übersicht widget
 	// renders the look identically outside the dashboard document, plus
 	// pkg/dashboard/ubersichtwidget for the canonical widget source the
-	// /api/widget/export route bakes a minted token into (RFC #22969 S-51).
-	const maxDashboardInternalImports = 92
+	// /api/widget/export route bakes a minted token into (RFC #22969 S-51),
+	// plus pkg/spekmarker, whose Parse/Format let Publish spec keep the
+	// spek:publish provenance marker in the canonical form the claim and
+	// stage paths read (hivecommons/hive#23558), plus
+	// pkg/dashboard/linuxwidget for the KDE Plasma and GNOME widget packages
+	// /api/widget/export builds for a Linux desktop target, each with its own
+	// named widget key
+	// (hivecommons/hive#23679).
+	const maxDashboardInternalImports = 94
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

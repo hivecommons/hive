@@ -241,6 +241,10 @@ type Server struct {
 	// (api_repo_item_decision_reroute.go); zero/nil use the real clock.
 	adoptNowWait     time.Duration
 	rerouteAfterFunc func(time.Duration, func())
+	// adoptWorkflowFence remembers the PR heads whose files the decision
+	// endpoint found to edit workflow or action files, so the row stops
+	// offering Adopt now there (adopt_workflow_fence.go).
+	adoptWorkflowFence adoptWorkflowFenceCache
 	// rerouteCandidates overrides the contribute hub as the tracker's
 	// online-clanker source for the Reroute submenu; tests only.
 	rerouteCandidates func(author string) []RerouteCandidate
@@ -544,6 +548,10 @@ type Server struct {
 	// THIS process; a `preparing` record without one is left over from a
 	// restart and is marked failed on the next reconcile. Guarded by sessionsMu.
 	sessionsPreparing map[string]bool
+	// sessionUnknownSince holds when each running session's probe started
+	// failing as unknown; past sessionUnknownGrace it counts as gone
+	// (api_sessions.go). Guarded by sessionsMu.
+	sessionUnknownSince map[string]time.Time
 	// sessionSeeds holds Inbox seeds parked for sessions being created; the
 	// background start delivers each once its session is running
 	// (api_sessions_seed.go). Guarded by sessionsMu.
@@ -552,6 +560,11 @@ type Server struct {
 	// (api_sessions_publish.go), so a double click cannot file twice.
 	// Guarded by sessionsMu.
 	sessionPublishing map[string]bool
+	// sessionPublishAttempts holds the outcome of each publish-request
+	// attempt by "<session id>/<attempt id>", so a dashboard whose response
+	// was lost can read what that attempt did without publishing again
+	// (api_sessions_publish_attempt.go, #23691). Guarded by sessionsMu.
+	sessionPublishAttempts map[string]*sessionPublishAttempt
 	// sessionPublishGH overrides the GitHub writer of the publish action
 	// (tests); nil means deps.GHClient.
 	sessionPublishGH sessionPublishClient
@@ -1024,10 +1037,18 @@ type StatusPayload struct {
 	// ReclaimDeadline is the provisioner's RFC3339 first-run deadline, when a
 	// hub (or a heartbeat push) supplies one. The onboarding status resolver
 	// reads it as its last fallback; empty means no reclaim clock.
-	ReclaimDeadline   string             `json:"reclaim_deadline,omitempty"`
-	InferenceBackends []InferenceBackend `json:"inferenceBackends,omitempty"`
-	SystemAlerts      []SystemAlert      `json:"systemAlerts,omitempty"`
-	HubBanner         *HubBannerState    `json:"hubBanner,omitempty"`
+	ReclaimDeadline string `json:"reclaim_deadline,omitempty"`
+	// OwnerProviderLogins names the AI providers whose credential the owner
+	// established by their own action — a dashboard sign-in or an in-agent
+	// /login — rather than a credential provisioning staged (an env token the
+	// pack injected). The getting-started gate's logins step reads it so a
+	// staged credential on a fresh placeholder never satisfies "sign in to a
+	// model provider". Populated at status build from the agent manager's
+	// credential provenance; absent means "none or not yet known".
+	OwnerProviderLogins []string           `json:"ownerProviderLogins,omitempty"`
+	InferenceBackends   []InferenceBackend `json:"inferenceBackends,omitempty"`
+	SystemAlerts        []SystemAlert      `json:"systemAlerts,omitempty"`
+	HubBanner           *HubBannerState    `json:"hubBanner,omitempty"`
 	// Platform surfaces the v4 spoke capabilities — the configured forge, the
 	// mint token service state, and the skills registry. It is additive and
 	// nil-safe: a github-only, mint-off hive with no skills dir still gets a
@@ -1247,10 +1268,17 @@ type FrontendAgent struct {
 	// names it instead of a generic needs-login.
 	CredentialBridgeBroken bool `json:"credentialBridgeBroken,omitempty"`
 
-	AuthAvailable   bool   `json:"authAvailable"`
-	AuthKnown       bool   `json:"authKnown"`
-	CLI             string `json:"cli"`
-	Model           string `json:"model"`
+	AuthAvailable bool   `json:"authAvailable"`
+	AuthKnown     bool   `json:"authKnown"`
+	CLI           string `json:"cli"`
+	Model         string `json:"model"`
+	// ModelOwner / BackendOwner record WHO last set Model / Backend (pack,
+	// operator, spec). The getting-started gate reads them to tell a method or
+	// model the owner picked from one the provisioning pack supplied: a
+	// pack-owned pair is a provisioning default, not an owner choice
+	// (#22979 follow-up).
+	ModelOwner      string `json:"modelOwner,omitempty"`
+	BackendOwner    string `json:"backendOwner,omitempty"`
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 	Cadence         string `json:"cadence"`
 	Doing           string `json:"doing"`
@@ -2618,16 +2646,37 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 			// visible to handlers only when backed by the hub's proxy proof.
 			// With no proxy proof (self-hosted hive, no hub in front), resolve the
 			// session cookie so in-handler gates such as requireContributorWrite see
-			// the caller's role. Anonymous requests are never rejected here.
-			if ok, _ := trustProxyIdentity(true); !ok {
+			// the caller's role. A request carrying NO inbound identity is never
+			// rejected here. One carrying identity headers whose proof does not
+			// verify is a hub<->spoke token mismatch: the identity is stripped
+			// and the request continues anonymously (logging the cause), EXCEPT
+			// on /auth/return, whose whole job is to bounce the visitor to the
+			// hub login when no identity is visible — answering there with the
+			// named 403 page (as the gated paths do) is what stops the
+			// hub<->spoke redirect loop instead of recreating it (#9785 class).
+			proofReason := ""
+			sessionRestored := false
+			if ok, reason := trustProxyIdentity(true); !ok {
+				proofReason = reason
 				if sess := s.sessionFromRequest(r); sess != nil {
 					if role, ok := s.liveSessionRole(sess); ok {
 						r.Header.Set("X-Hive-User", sess.Username)
 						r.Header.Set("X-Hive-Role", role)
+						sessionRestored = true
 						if isOwnerRole(role) {
 							r.Header.Set(ownerRoleVerifiedHeader, "true")
 						}
 					}
+				}
+			}
+			if proofReason != "" && !sessionRestored {
+				if r.URL.Path == "/auth/return" {
+					writeProxyProofRejected(w, r, proofReason)
+					return
+				}
+				if n, logged := proxyProofWarnGate.allow(proofReason+"|"+r.URL.Path, time.Now()); logged {
+					slog.Warn("dashboard: public request arrived with unverified hub proxy proof; identity stripped, request continues anonymously",
+						"reason", proofReason, "path", r.URL.Path, "user", inboundUser, "suppressed", n)
 				}
 			}
 			next.ServeHTTP(w, r)
@@ -2854,6 +2903,11 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 		if !trusted && widgetTokenAuthenticates(r) {
 			trusted = true
 			widgetTokenIdentity(r)
+		}
+		// Linux widget keys (#23679): the same read-only gate, checked against
+		// their own store, so they never disturb the token above.
+		if !trusted && linuxWidgetKeyAuthenticates(r) {
+			trusted = true
 		}
 
 		// Desktop companion token (#18596): admits ONLY the companion meeting
@@ -3625,6 +3679,9 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 		onboardingCfg = s.deps.Config
 	}
 	status.OnboardingIssues = onboardingIssuesFor(status, onboardingCfg)
+	// Credential provenance for the gate: which providers the owner actually
+	// signed in to, as opposed to ones provisioning staged a token for.
+	status.OwnerProviderLogins = s.ownerProviderLogins()
 	status.Onboarding = onboardingStatusFor(status, onboardingCfg)
 
 	status.InferenceBackends = s.buildInferenceBackends()

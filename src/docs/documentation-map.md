@@ -70,6 +70,7 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Hive Labels and Control Signals](labels-and-control-signals.md) — authoritative operator reference for labels, holds, approvals, contributor skip labels, planning labels, and dashboard bands. The old [Hive issue labels](issue-labels.md) page redirects here.
 - [Central stage engine implementation plan](stage-engine-plan.md) — the ADR-0025 rollout plan for `pkg/stageengine`: the PR sequence, shadow→enforce gates, and the facts/deriver/writer seams the issue and PR sweeps share.
 - [GitHub webhooks: cadence, patch and reconcile](webhooks.md) — configure event-driven updates, understand snapshot accuracy, and diagnose fallback to polling.
+- [Agent-first GUI](agent-first-gui.md) — the RFC phase-1 `/ask` canvas: typed and spoken ask, composable result cards, the guardrails phase 1 keeps, and the RFC questions left open (#23416).
 - [Spoke dashboard](dashboard.md) — the static dashboard FAQ panel contract: not ACMM-gated, no JS/fetch, grouped L1-L6/runs/contributors/claims/cost help, and guarded config-key references.
 - [Dashboard sections explained](dashboard-sections.md) — plain-language operator help for every dashboard section: what it shows, how its numbers are worked out, what to do about them, when it appears, and which settings change it. The **?** mark on each section title opens its entry.
 - [Dashboard settings explained](settings.md) — one entry per Settings tab: what it controls and which guide explains it. The **?** mark next to each setting opens its guide or this page.
@@ -90,6 +91,7 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Dashboard history reads](dashboard-history-api.md) - **Developer:** how `/api/history`, `/api/cost/history` and `/api/knowledge/fact-history` cap their arrays at 512 points by default.
 - [Activity monitor copy inventory](dashboard-copy-inventory.md) - **Developer reference:** the operator-visible activity monitor strings and their wording before and after [#15394](https://github.com/hivecommons/hive/issues/15394).
 - [Hive on your iPhone Home Screen](ios-widget.md) - a Home Screen widget for a hive, beyond the Add to Home Screen bookmark.
+- [Hive widgets on Linux desktops](linux-desktop-widgets.md) - KDE Plasma and GNOME desktop widgets with named, revocable read-only keys.
 - [Monitoring with Prometheus and Grafana](monitoring.md) - **Operator:** turn on `/metrics` (off by default), scrape it, chart it and alert on it.
 ### Recovery, moves, and fleet health
 
@@ -100,6 +102,7 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Kick refusals](kick-refusals.md) — what `kick_refusal` and "Kick failed" mean in the dashboard: every reason a kick is refused, what to do, and when it is normal.
 - [Troubleshooting](troubleshooting.md) — container logs, config validation, agent tmux sessions, dashboard auth, GitHub credential checks, and GitHub App workflow-permission push rejections.
 - [Admin MCP reference](https://github.com/hivecommons/hive/blob/v6/src/docs/admin-mcp.md) (v6) — diagnostic reads for logs, startup output, request logs, agent terminals and kick logs, and crash/restart/memory evidence via the admin MCP: `log_sources`, `log_read` and its diagnostic read companions, and what still needs a host shell.
+- [Hub MCP reference](https://github.com/hivecommons/hive/blob/v6/src/docs/hub-mcp.md) (v6), the Hub MCP endpoint at `POST /api/hub/mcp`: `list_hives` and `fleet_health` for the hives visible to a Hub session, `list_registry` and `contributor_trust_tiers` for the public registry, and `write_preview` / `write_confirm` for a few writes on one hosted hive as the caller, plus scoped read-only tokens an owner mints for one hive (`/api/hub/mcp/tokens`).
 - [Community and support](community.md) — Discord, contributor portal, issue tracker, and where to ask Hive Commons questions.
 - [Integration guide](integration-guide.md) — third-party extension surfaces for work source providers, ClankeR/Flue-style external execution, and Spektacular-backed Project Inception.
 - [Cross-cluster migration](cross-cluster-migration.md) — the manual procedure for moving a hive between clusters.
@@ -230,6 +233,7 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Knowledge curator](knowledge-curator.md) — configure fact extraction, sources, vaults, document imports, code maps, and retention.
 - [Knowledge confidence scoring](knowledge-confidence.md) — interpret confidence badges and score explanations.
 - [Knowledge lifecycle states](knowledge-lifecycle.md) — approve, deprecate, or supersede facts and keep stale knowledge out of prompts.
+- [Deprecated knowledge entries](knowledge-deprecations.md) — the stale knowledge-store entries listed in #23349, their claims, and the page that now owns each one; the owner-run `hivectl knowledge state` call is separate.
 - [Scoped knowledge table of contents](knowledge-toc.md) — **Developer reference:** list and read knowledge through API/MCP.
 - [Public knowledge MCP endpoint](public-knowledge-mcp.md) — the owner-switched, read-only `POST /mcp/knowledge` surface that lets any external agent (Goose, Claude, Copilot) read a hive's operational knowledge without a session; what is and is not exposed, and client configuration.
 - [Skill registry](skills.md) — opt agents into reusable skills; covers registry/repository lookup, live reload, and whole-skill size limits.

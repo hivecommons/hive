@@ -154,3 +154,33 @@
 
 /* GitHub API budget card: one column on phones (was a raw 640px rule). */
 html[data-ff="phone"] .gh-api-budget-card { grid-column: span 1; }
+
+/* Long-press row-action menu (#23030): tablet and phone only. */
+html[data-ff="tablet"] .hive-row-menu,
+html[data-ff="phone"] .hive-row-menu {
+  position: fixed;
+  z-index: calc(var(--navbar-sticky-z) + 4);
+  display: flex;
+  flex-direction: column;
+  min-width: 12em;
+  padding: var(--sp-1);
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  box-shadow: var(--shadow-bar);
+}
+.hive-row-menu-item {
+  min-height: var(--tap-target-touch);
+  padding: var(--sp-1) var(--sp-3);
+  background: none;
+  border: var(--sp-0);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.hive-row-menu-item:active,
+.hive-row-menu-item:focus-visible {
+  background: var(--panel-strong);
+}
+

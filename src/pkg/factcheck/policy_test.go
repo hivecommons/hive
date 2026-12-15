@@ -67,6 +67,15 @@ func TestCheckIndependent(t *testing.T) {
 		{"claude opus alias author refuses a claude reviewer", IndependenceFamily, Agent{Name: "quality", Model: "opus"}, Agent{Name: "reviewer", Model: "claude-opus-5-5"}, "", false},
 		{"gemini alias author accepts a claude reviewer", IndependenceFamily, Agent{Name: "quality", Model: "flash"}, Agent{Name: "reviewer", Model: "claude-opus-5-5"}, "", true},
 		{"auto author still refused at family level", IndependenceFamily, Agent{Name: "quality", Model: "auto"}, Agent{Name: "reviewer", Model: "claude-opus-5-5"}, "", false},
+		// An agy Orchestrator author is its recorded pair's families
+		// (hivecommons/hive#23577): a Claude planner refuses a Claude
+		// reviewer, a both-Gemini pair accepts one, an unknown pair
+		// refuses everyone at family level.
+		{"orchestrator Claude planner refuses a Claude reviewer", IndependenceFamily, Agent{Name: "quality", Model: "gemini-pro-orchestrator-neon", OrchestratorPlanner: "claude-opus-5-5", OrchestratorExecutor: "gemini-4-hydrogen"}, Agent{Name: "reviewer", Model: "claude-sonnet-5-5"}, "", false},
+		{"orchestrator both-Gemini pair accepts a Claude reviewer", IndependenceFamily, Agent{Name: "quality", Model: "gemini-pro-orchestrator-neon", OrchestratorPlanner: "gemini-4-neon", OrchestratorExecutor: "gemini-4-hydrogen"}, Agent{Name: "reviewer", Model: "claude-sonnet-5-5"}, "", true},
+		{"orchestrator both-Gemini pair refuses a Gemini reviewer", IndependenceFamily, Agent{Name: "quality", Model: "gemini-pro-orchestrator-neon", OrchestratorPlanner: "gemini-4-neon", OrchestratorExecutor: "gemini-4-hydrogen"}, Agent{Name: "reviewer", Model: "gemini-4-carbon-high"}, "", false},
+		{"orchestrator unknown pair refuses at family level", IndependenceFamily, Agent{Name: "quality", Model: "gemini-pro-orchestrator-neon"}, Agent{Name: "reviewer", Model: "gpt-6.1-sol"}, "", false},
+		{"orchestrator pair member refused at model level", IndependenceModel, Agent{Name: "quality", Model: "gemini-pro-orchestrator-neon", OrchestratorPlanner: "claude-opus-5-5", OrchestratorExecutor: "gemini-4-hydrogen"}, Agent{Name: "reviewer", Model: "claude-opus-5-5"}, "", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

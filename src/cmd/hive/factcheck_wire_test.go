@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strconv"
@@ -10,8 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/crux"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/factcheck"
+	"github.com/hivecommons/hive/pkg/fleetreport"
+	"github.com/hivecommons/hive/pkg/fleetreport/slogfeed"
 	"github.com/hivecommons/hive/pkg/github"
 )
 
@@ -535,5 +540,64 @@ func TestSweepAnalysisFactCheckIsInertUnlessEnabled(t *testing.T) {
 	sweepAnalysisFactCheck(context.Background(), cfg, nil, nil, logger)
 	if !factCheckLastRun.Equal(before) {
 		t.Fatal("a disabled pass must not even start its timer")
+	}
+}
+
+func TestFactCheckSweepBusyKickLogsBelowWarn(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		err         error
+		wantLevel   string
+		wantReports int
+		wantClass   string
+	}{
+		{
+			name:        "agent turn in progress",
+			err:         fmt.Errorf("%w: agent reviewer CLI did not reach input prompt", crux.ErrAgentBusy),
+			wantLevel:   "INFO",
+			wantReports: 0,
+		},
+		{
+			name:        "shared session pool busy",
+			err:         errors.New("shared session pool is busy"),
+			wantLevel:   "INFO",
+			wantReports: 0,
+		},
+		{
+			name:        "genuine failure",
+			err:         errors.New("agent reviewer CLI did not reach input prompt"),
+			wantLevel:   "WARN",
+			wantReports: 1,
+			wantClass:   fleetreport.ClassAgentPaneTimeout,
+		},
+	} {
+		for _, mode := range []string{"review", "revise"} {
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				pr := fcPR(fcHead1)
+				if mode == "revise" {
+					pr.Reviews = []github.FactCheckReview{{Hive: true, Body: fcMarkerBody(1, factcheck.VerdictFindings, fcHead1)}}
+				}
+				r := newFCRig(t, pr)
+				var logs bytes.Buffer
+				var classes []string
+				r.sweep.Logger = slog.New(slogfeed.NewWithObserver(slog.NewJSONHandler(&logs, nil),
+					func(class, _, _, _ string) { classes = append(classes, class) }))
+				r.kicker.err = tc.err
+
+				res := r.run(fcNow)
+				if res.Reviews != 0 || res.Revisions != 0 {
+					t.Fatalf("undeliverable kick counted as round: %+v", res)
+				}
+				if len(classes) != tc.wantReports {
+					t.Fatalf("slogfeed reports = %v, want %d", classes, tc.wantReports)
+				}
+				if tc.wantClass != "" && classes[0] != tc.wantClass {
+					t.Fatalf("slogfeed class = %q, want %q", classes[0], tc.wantClass)
+				}
+				if !strings.Contains(logs.String(), `"level":"`+tc.wantLevel+`"`) {
+					t.Fatalf("missing log at %s: %s", tc.wantLevel, logs.String())
+				}
+			})
+		}
 	}
 }

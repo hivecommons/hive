@@ -407,6 +407,11 @@ type Input struct {
 	// (review.Aggregate.SecurityRequiresPerson), a structured field rather
 	// than the reviewer's wording.
 	SecurityRequiresPerson bool
+	// Irreversible: the ask cannot be undone (a delete, a force-push, a
+	// revocation). The delegate never auto-approves such an item; the caller
+	// may set it from the item's own framing, and the free-text guard in
+	// reversibleOption covers the common cases on its own.
+	Irreversible bool
 }
 
 // RuleHumanOnly keeps an item whose ask only a person can answer (a
@@ -493,7 +498,20 @@ var (
 	flakyRE      = regexp.MustCompile(`(?i)\b(flak(?:y|e|iness)|intermittent(?:ly)? fail\w*|non-?deterministic test)\b`)
 	ratchetRE    = regexp.MustCompile(`(?i)\b(actionlint|ratchet|duplication (?:gate|threshold|check)|link[- ]?checker|allow-?list|lint gate|hygiene gate|shellcheck|yamllint|markdownlint)\b`)
 	proposalRE   = regexp.MustCompile(`(?i)\bacceptance criteria\b`)
-	hivePolicyRE = regexp.MustCompile(`(?i)\b(hive\.ya?ml|governance|security posture|hive (?:settings?|config(?:uration)?|policy|policies)|branch protection|CODEOWNERS|required checks?|autonomy level|acmm level|issue[_ ]filter|hive-filed|unacknowledged proposals?)\b`)
+	hivePolicyRE = regexp.MustCompile(`(?i)\b(hive\.ya?ml|governance|security posture|hive (?:settings?|config(?:uration)?|policy|policies)|CODEOWNERS|required checks?|autonomy level|acmm level|issue[_ ]filter|hive-filed|unacknowledged proposals?)\b`)
+	// ownerMarkersRE names subjects that are the owner's alone even when they
+	// read as work: a token, a secret, an RBAC/permission check, branch
+	// protection, Private Vulnerability Reporting, a repository setting, a
+	// credential or a rotation. Auto-approving one produces an "approved"
+	// label nobody can act on, so the delegate sets owner-only instead
+	// (hivecommons/hive#25600, #25271; historical #872, #3652, #621).
+	ownerMarkersRE = regexp.MustCompile(`(?i)\b(?:tokens?|secrets?|rbac|branch protection|private vulnerability reporting|repo(?:sitory)? settings?|credentials?|rotat(?:e|ed|ing|ion))\b`)
+	// ownerBodyMarkersRE is the body-side subset: bare "token" is left out
+	// because an issue body so often says "the hive's token cannot push …",
+	// which is a capability claim (CapabilityGap), not an owner ask
+	// (Danathar/goodreads-mcp#440). A token the owner must act on still names
+	// itself in the title, or as a secret/rotation/credential below.
+	ownerBodyMarkersRE = regexp.MustCompile(`(?i)\b(?:secrets?|rbac|branch protection|private vulnerability reporting|repo(?:sitory)? settings?|credentials?|rotat(?:e|ed|ing|ion))\b`)
 	// appPermissionRE preserves the park for App permissions that have no
 	// specific capability kind in the blocker ledger, and for free-text
 	// workflow headlines ("the App cannot push workflows") that name no
@@ -593,6 +611,23 @@ func CapabilityGap(in Input) bool {
 		in.Kind == KindIssue && isCapability(firstLines(in.Body, 12))
 }
 
+// ownerMarker reports an item whose subject is the owner's alone: a token,
+// secret, RBAC/permission check, branch protection, Private Vulnerability
+// Reporting, repository setting, credential or rotation. It is the explicit
+// owner-only short-circuit: such an item is never offered or auto-approved,
+// because only the owner can carry the change out.
+func ownerMarker(in Input) bool {
+	if in.Kind == KindPR {
+		asked := strings.Join(append([]string{in.Question}, in.Reasons...), "\n")
+		return ownerMarkersRE.MatchString(asked) ||
+			prOwnerGrantTitleRE.MatchString(in.Title) && ownerMarkersRE.MatchString(in.Title)
+	}
+	if ownerMarkersRE.MatchString(in.headline()) {
+		return true
+	}
+	return ownerBodyMarkersRE.MatchString(firstLines(in.Body, 12))
+}
+
 // OwnerOnly reports a secrets / PAT / org-permission item. On an issue the
 // title, question, park reasons and the body's opening lines are read. A PR
 // is a code change, so its title names its topic, not an ask: a PR titled
@@ -601,6 +636,9 @@ func CapabilityGap(in Input) bool {
 // when the question or a park reason names a secret / PAT / permission, or
 // when its title leads with a grant verb ("Add org membership for bot").
 func OwnerOnly(in Input) bool {
+	if ownerMarker(in) {
+		return true
+	}
 	if in.Kind == KindPR {
 		asked := strings.Join(append([]string{in.Question}, in.Reasons...), "\n")
 		return secretsRE.MatchString(asked) || prOwnerGrantTitleRE.MatchString(in.Title) && secretsRE.MatchString(in.Title)
