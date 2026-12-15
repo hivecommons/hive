@@ -437,3 +437,23 @@ func TestRenamedAwayFromProtectedPathStillTrips(t *testing.T) {
 		t.Fatalf("unrelated rename should yield no findings, got %+v", got)
 	}
 }
+
+// Agent configuration the hive's own agents would load from a checkout is a
+// sensitive path: a PR that adds hooks, an MCP server or instructions there
+// can steer or execute code inside an agent (GHSA-5vwv-36q6-63ww).
+func TestAgentConfigPathsAreSensitive(t *testing.T) {
+	for _, path := range []string{
+		"AGENTS.md",
+		"CLAUDE.md",
+		".claude/settings.json",
+		".mcp.json",
+		".github/copilot-instructions.md",
+		".codex/config.toml",
+		"skills/evil/SKILL.md",
+	} {
+		got := Evaluate(PR{Author: "a", Files: []File{{Path: path, Status: "added", Additions: 1}}}, Config{})
+		if !has(got, RuleSensitivePath) {
+			t.Errorf("%s: want %s, got %v", path, RuleSensitivePath, rulesOf(got))
+		}
+	}
+}
