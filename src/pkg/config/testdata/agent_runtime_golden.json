@@ -769,6 +769,7 @@
     "upstream_proxy": {},
     "tunnel_egress": {}
   },
+  "rossoctl": {},
   "Mint": {
     "Enabled": false,
     "KeyPath": "",
