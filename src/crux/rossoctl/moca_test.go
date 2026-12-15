@@ -262,9 +262,13 @@ func TestMocaFailsClosedOnVersionAndRedirect(t *testing.T) {
 
 func TestMocaRequiresTerminalEventFromTheNewSession(t *testing.T) {
 	for name, terminal := range map[string]string{
-		"truncated":     "",
-		"wrong session": `{"type":"done","sessionId":"previous-session","stopReason":"stop"}`,
-		"model failure": `{"type":"error","sessionId":"session-1","stopReason":"error","errorMessage":"secret in error"}`,
+		"truncated":      "",
+		"wrong session":  `{"type":"done","sessionId":"previous-session","stopReason":"stop"}`,
+		"model failure":  `{"type":"error","sessionId":"session-1","stopReason":"error","errorMessage":"secret in error"}`,
+		"length limit":   `{"type":"done","sessionId":"session-1","stopReason":"length"}`,
+		"token limit":    `{"type":"done","sessionId":"session-1","stopReason":"max_tokens"}`,
+		"unknown reason": `{"type":"done","sessionId":"session-1","stopReason":"unknown"}`,
+		"invalid JSON":   `{"type":`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := harness(t, func(w http.ResponseWriter, _ *http.Request, _, _ string) {
@@ -282,6 +286,134 @@ func TestMocaRequiresTerminalEventFromTheNewSession(t *testing.T) {
 			}
 			if d, _ := rt.KickDispatchState("quality"); d.Phase != crux.KickPhaseFailed {
 				t.Fatalf("failed kick dispatch = %+v", d)
+			}
+		})
+	}
+}
+
+func TestMocaArchiveBoundsAndRedaction(t *testing.T) {
+	s := harness(t, func(w http.ResponseWriter, _ *http.Request, id, prompt string) {
+		fmt.Fprint(w, "data: {\"type\":\"text\",\"delta\":\"control-\"}\n\n")
+		answer(w, id, "token "+id+"-token\n"+prompt)
+	})
+	rt := pilot(t, s)
+	if err := rt.Start(t.Context(), "quality"); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := rt.GetBufferOutput("quality", 1); err != nil || len(output) != 0 {
+		t.Fatalf("output before first kick = %q, %v", output, err)
+	}
+	for i := 0; i <= archiveLimit; i++ {
+		if err := rt.SendKick("quality", fmt.Sprintf("kick %d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	logs, err := rt.ListKickLogs("quality")
+	if err != nil || len(logs) != archiveLimit || logs[0].ID != "9" || logs[len(logs)-1].ID != "2" {
+		t.Fatalf("archive order/retention = %+v, %v", logs, err)
+	}
+	if _, err := rt.ReadKickLog("quality", "1"); err == nil {
+		t.Fatal("evicted archive entry remained readable")
+	}
+	if got, err := rt.ReadKickLog("quality", logs[0].ID); err != nil || got != "[REDACTED] [REDACTED]\nkick 8" {
+		t.Fatalf("archive = %q, %v", got, err)
+	}
+	if output, err := rt.GetBufferOutput("quality", 1); err != nil || len(output) != 1 || output[0] != "kick 8" {
+		t.Fatalf("last line = %q, %v", output, err)
+	}
+	if p := rt.AllStatuses()["quality"]; p == nil || p.LastKick == nil || !p.HasLaunched || p.State != crux.StateIdle {
+		t.Fatalf("completed agent status = %+v", p)
+	}
+}
+
+func TestMocaPauseCannotBeClearedByStartOrRestart(t *testing.T) {
+	s := harness(t, func(w http.ResponseWriter, _ *http.Request, id, prompt string) {
+		answer(w, id, prompt)
+	})
+	rt := pilot(t, s)
+	if err := rt.Start(t.Context(), "quality"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Pause("quality", "operator", "maintenance"); err != nil {
+		t.Fatal(err)
+	}
+	if !rt.IsPaused("quality") {
+		t.Fatal("operator pause was not visible")
+	}
+	for name, start := range map[string]func(context.Context, string) error{
+		"start":   rt.Start,
+		"restart": rt.Restart,
+		"model change": func(ctx context.Context, name string) error {
+			return rt.RestartAfterModelChange(ctx, name, "new-model")
+		},
+	} {
+		if err := start(t.Context(), "quality"); err == nil || !rt.IsPaused("quality") {
+			t.Fatalf("%s lifted the operator pause: %v", name, err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := rt.Resume(ctx, "quality", "operator", "ready"); !errors.Is(err, context.Canceled) || !rt.IsPaused("quality") {
+		t.Fatalf("canceled resume changed the pause: %v", err)
+	}
+	if err := rt.Resume(t.Context(), "quality", "operator", "ready"); err != nil || rt.IsPaused("quality") {
+		t.Fatalf("explicit resume did not lift the pause: %v", err)
+	}
+}
+
+func TestMocaRejectsInvalidEndpoints(t *testing.T) {
+	for name, endpoints := range map[string][3]string{
+		"relative control": {"/control", "https://harness.example", "token"},
+		"harness query":    {"https://control.example", "https://harness.example?q=1", "token"},
+		"credentials":      {"https://user:pass@control.example", "https://harness.example", "token"},
+		"blank token":      {"https://control.example", "https://harness.example", " "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := New(endpoints[0], endpoints[1], endpoints[2], "quality"); err == nil {
+				t.Fatal("accepted invalid endpoint configuration")
+			}
+		})
+	}
+}
+
+func TestMocaRejectsInvalidSessionAndTurnResponses(t *testing.T) {
+	for _, name := range []string{"session HTTP failure", "missing session token", "turn HTTP failure", "wrong content type"} {
+		t.Run(name, func(t *testing.T) {
+			var turns atomic.Int32
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("X-Moca-Version", MocaVersion)
+			})
+			mux.HandleFunc("POST /v1/sessions", func(w http.ResponseWriter, _ *http.Request) {
+				switch name {
+				case "session HTTP failure":
+					w.WriteHeader(http.StatusServiceUnavailable)
+				case "missing session token":
+					fmt.Fprint(w, `{"sessionId":"session-1"}`)
+				default:
+					fmt.Fprint(w, `{"sessionId":"session-1","token":"session-token"}`)
+				}
+			})
+			mux.HandleFunc("POST /turn", func(w http.ResponseWriter, _ *http.Request) {
+				turns.Add(1)
+				if name == "turn HTTP failure" {
+					w.WriteHeader(http.StatusServiceUnavailable)
+				} else {
+					w.Header().Set("Content-Type", "application/json")
+					answer(w, "session-1", "not an SSE response")
+				}
+			})
+			s := httptest.NewServer(mux)
+			t.Cleanup(s.Close)
+			rt := pilot(t, s)
+			if err := rt.Start(t.Context(), "quality"); err != nil {
+				t.Fatal(err)
+			}
+			if err := rt.SendKick("quality", "do work"); err == nil {
+				t.Fatal("invalid response marked the kick delivered")
+			}
+			if strings.Contains(name, "session") && turns.Load() != 0 {
+				t.Fatal("sent a turn without a valid session")
 			}
 		})
 	}

@@ -172,8 +172,10 @@ func readTurn(body io.Reader, sessionID string) (string, error) {
 				return "", errors.New("moca completed a different session")
 			}
 			switch frame.StopReason {
-			case "stop", "end_turn", "length", "max_tokens":
+			case "stop", "end_turn":
 				return text.String(), nil
+			case "length", "max_tokens":
+				return "", errors.New("moca turn reached its output token limit")
 			}
 			return "", errors.New("moca turn has an unrecognized completion reason")
 		case "error":
