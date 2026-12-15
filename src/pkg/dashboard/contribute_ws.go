@@ -1689,7 +1689,10 @@ type ContributeWSHub struct {
 	forgejoVerified   map[string]time.Time
 	forgejoVerifiedMu sync.Mutex
 	logger            *slog.Logger
-	seq               int
+	// authFails folds missing/invalid token failures into a rate-limited
+	// summary log (hivecommons/hive#24132).
+	authFails authFailTracker
+	seq       int
 	// admissionSkipLogged maps an item key to the last admission refusal
 	// selectTask logged for it, so an unchanged refusal is logged once rather
 	// than on every pass. Its own mutex for the same reason as unmintableMu.
@@ -3867,6 +3870,7 @@ func relayTierPermissions(tier string) []string {
 func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	h := s.h
 	if msg.RegistrationToken == "" {
+		h.recordAuthFailure(s.conn.RemoteAddr(), "", "missing registration token", msg)
 		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: "Missing registration token"})
 		closeWithReason(s.conn, websocket.ClosePolicyViolation, "missing registration token")
 		return true
@@ -3875,6 +3879,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	profile, tokenFailure := authenticateContributorToken(msg.RegistrationToken, h.server.contributorTokenPolicy())
 
 	if profile == nil {
+		h.recordAuthFailure(s.conn.RemoteAddr(), msg.RegistrationToken, tokenFailure, msg)
 		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: tokenFailure})
 		closeWithReason(s.conn, websocket.ClosePolicyViolation, "invalid registration token")
 		return true
