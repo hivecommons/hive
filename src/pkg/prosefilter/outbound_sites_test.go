@@ -174,6 +174,7 @@ var outboundSites = map[string]outboundSite{
 	"hub.topRepoRequest":                                 machine(reasonStateOnly),
 	"hubbackup.(*ObjectStore).do":                        machine(reasonPlatform),
 	"intent.(*AlignmentReviewer).reviewUncached":         machine(reasonModelPrompt),
+	"rossoctl.(*mocaClient).request":                     machine(reasonModelPrompt),
 	"ioscan.(*openAIChatClient).completeOnce":            machine(reasonModelPrompt),
 	"jev.(*Client).Decide":                               machine(reasonModelPrompt),
 	"jev.callEndpoint":                                   machine(reasonModelPrompt),
