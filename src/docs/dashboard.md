@@ -1698,14 +1698,35 @@ none when the batch PR query already answered.
 
 ### Settings → Labels → Reporter trust: clanker-requested
 
-The Reporter trust block also controls the opt-in `clanker_requested` policy, which steers untrusted contributors to the [ClankeR relay](contributor-relay.md#steering-outside-prs-to-the-relay-clanker_requested):
+The Reporter trust block also controls the opt-in `clanker_requested` policy, which parks, closes or reports pull requests from authors the hive has not approved and steers them to the [ClankeR relay](contributor-relay.md#steering-outside-prs-to-the-relay-clanker_requested). That section has the full rules; this one covers the controls.
 
-- **Toggle** for `project.issue_filter.reporter_trust.clanker_requested` (off by default).
+Hive-wide controls, under **Clanker-requested PRs**:
+
+- **Toggle** for `project.issue_filter.reporter_trust.clanker_requested`, the hive-wide switch (off by default). While it is off, repositories that inherit do nothing, and a repository with its own action still runs it.
 - **Label name** (placeholder `clanker-requested`) for `clanker_requested_label`; it must not be blank.
-- **Comment addendum** textarea for `clanker_requested_addendum` (optional, max 1000 bytes).
-- A live **preview** of the comment text, updated as you type.
+- **Comment addendum** textarea for `clanker_requested_addendum` (optional, max 1000 bytes), appended to the issue comment and to both PR notices. A live **preview** of the issue comment updates as you type.
+- **Action for unapproved PRs**: `park` (the default: label, hold and one notice), `close` (one close notice, then close) or `report` (no change on GitHub; a `clanker_requested_would_close` audit entry).
+- **Approved tiers**: one checkbox per contributor trust tier for `clanker_requested_approved_tiers`. Unconfigured, `trusted`, `merger` and `advisor` are checked. A tier approves an author only with a verified GitHub login and never when the contributor is revoked.
+- **Approved accounts**: add a GitHub login and the dashboard looks up its account ID (`POST /api/clanker-requested/accounts/resolve`, owner only; an unknown login returns `404` and is not added). Each entry shows the login and the ID, and is matched on the ID, so it survives a rename.
+- **Close notice** and **Park notice** textareas (max 4000 bytes; empty uses the built-in wording) with the `{linked_issues}` and `{relay_setup_url}` placeholders. **Preview** renders the notice with an example linked issue, the relay link and the addendum through `POST /api/clanker-requested/notice/preview` and posts nothing to GitHub. **Reset** restores the built-in wording.
 
-`GET`/`PUT /api/config/governor` expose and validate `clankerRequested`, `clankerRequestedLabel` and `clankerRequestedAddendum`. See [Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md#clanker-requested-policy-for-outside-prs).
+Association approval (the trusted associations and trusted logins above in the same block) always applies, and PRs from the hive's App and identities, from GitHub bot accounts and through the relay are always exempt; no control removes them.
+
+Per-repository overrides are on each repository's row in **Settings → Repos**:
+
+- **Clanker-requested action**: `inherit`, `off`, `park`, `close` or `report`. A repository with its own action runs it even while the hive-wide switch is off, so one repository can opt in alone.
+- **Approved tiers**: a comma-separated list that replaces the hive-wide set for this repository. Blank inherits; `none` saves an empty set, so no tier approves anyone there.
+- **Extra approved accounts**: added by login through the same lookup. They add to the hive-wide list and never remove from it.
+- **Close notice** and **Park notice** overrides; blank inherits the hive notice.
+- **Clear all overrides** returns the repository to the hive-wide policy.
+
+`GET /api/config/governor` returns the hive-wide values in `reporterTrust` (`clankerRequested`, `clankerRequestedLabel`, `clankerRequestedAddendum`, `clankerRequestedAction`, `clankerRequestedApprovedTiers`, `clankerRequestedApprovedUsers`, `clankerRequestedCloseMessage`, `clankerRequestedParkMessage`, plus `knownClankerActions`, `knownClankerRepoActions`, `knownContributorTiers` and the built-in `defaultClankerCloseMessage` and `defaultClankerParkMessage`), and each repository's `effective` and own `value` in `repoClankerRequested`. `PUT /api/config/governor` saves the hive-wide values and `PUT /api/config/governor/repos` saves `repoClankerRequested`. Both validate the values and audit each change with its before and after values.
+
+**Clearing the parked backlog.** For a repository whose effective action is `park` or `close`, an owner can close the PRs this policy parked: `POST /api/clanker-requested/backlog/preview` lists the eligible PRs with a fingerprint, and `POST /api/clanker-requested/backlog/confirm` queues them. A confirmation for a list that changed since the preview is refused with `409` and the new list. Hive closes at most 10 per poll, after new PRs, re-checks each one first, posts the close notice, does not count these closes toward the hourly safety limit, and records the run as the operator's action. The Repos row has no backlog button yet; call the endpoints with an owner session.
+
+**Seeing it work.** Automatic closes are capped at 60 per repository per hour; beyond that a PR is parked and a `clanker_requested_safety_deferred` entry is written. Every park, close, re-close, would-close, deferral, release and backlog run is in the **Audit Log** section: filter by action `clanker_requested_*` and the repository. The recommended rollout is to set one repository to `report`, read its would-close entries, then switch it to `close`. On a hub-managed hive, upgrade the hub before changing these settings; an older hub's configuration sync drops them.
+
+See [Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md#clanker-requested-policy-for-outside-prs).
 
 ## Appearance themes
 
