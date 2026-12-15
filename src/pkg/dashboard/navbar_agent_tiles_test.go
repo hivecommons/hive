@@ -217,6 +217,7 @@ function _agentNeedsLogin() { return false; }
 // predicate (#18111); quota is out of scope for the replica marker.
 function agentOutOfQuotaShown() { return false; }
 function formatDashboardDateTime() { return 'local time'; }
+` + jsFunc(t, html, "agentHeldByMode") + `
 ` + jsFunc(t, html, "esc") + `
 ` + html[start:start+end] + `
 ` + jsFunc(t, html, "agentNavbarTileHtml") + `
