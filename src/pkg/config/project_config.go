@@ -54,6 +54,17 @@ type ProjectConfig struct {
 	// repos.<repo>.agents_md_max_bytes overrides this per repo (#18495).
 	AgentsMdMaxBytes int `yaml:"agents_md_max_bytes,omitempty"`
 
+	// AgentsMdPin pins the SHA-256 of the AGENTS.md a hosted spoke accepts from
+	// the forge (GHSA-5vwv-36q6-63ww residual, #24005). When set, a fetch whose
+	// hash differs is not adopted: the last accepted copy keeps serving kicks
+	// and the change is logged and audited so an operator can review it and
+	// move the pin. "sha256:<hex>" and a bare hex digest are both accepted.
+	// Empty (the default) is trust-on-first-use: the first content is accepted
+	// and its hash recorded, and any later change is held and surfaced the same
+	// way rather than silently becoming the next kick's instructions.
+	// repos.<repo>.agents_md_pin overrides this per repo.
+	AgentsMdPin string `yaml:"agents_md_pin,omitempty"`
+
 	// Style is the hive-wide house style: a short list of how-to-change rules
 	// prepended to every kick on every backend. A managed repo's HIVE_STYLE.md
 	// overrides it; when both this and StyleFile are empty the built-in text

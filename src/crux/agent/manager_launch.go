@@ -13,6 +13,7 @@ import (
 
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/config"
+	"github.com/hivecommons/hive/crux/confighash"
 	"github.com/hivecommons/hive/crux/taskmcp"
 )
 
@@ -165,6 +166,10 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	launchCfg := withTaskMCPConnection(agent.Config, m.project.TaskMCPURL, launchScope, m.taskMCPLaunchToken(launchScope))
 	if mcpFlags := connectionMCPFlags(launchCfg.Connections, backend); mcpFlags != "" {
 		launchCmd += mcpFlags
+		// Hash the MCP tool list this launch will advertise so a change in the
+		// connections config is visible in the audit log (#24005). The flag
+		// text references credentials by env var, never by value.
+		confighash.Observe("mcp-tools", agent.Name+"/"+backend, []byte(mcpFlags))
 	}
 	// Advisor lane (#9722): project the turn-end hook into the backend at
 	// launch — a settings argument for Claude Code — never a config-file edit.

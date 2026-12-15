@@ -23,6 +23,9 @@ type RepoSettings struct {
 	// project.agents_md_max_bytes. Zero inherits it. The agentsmd floor and
 	// hard ceiling still apply (agentsmd.EffectiveMaxBytes).
 	AgentsMdMaxBytes int `yaml:"agents_md_max_bytes,omitempty" json:"agents_md_max_bytes,omitempty"`
+	// AgentsMdPin pins this repo's accepted remote AGENTS.md hash, overriding
+	// project.agents_md_pin (#24005). Empty inherits it.
+	AgentsMdPin string `yaml:"agents_md_pin,omitempty" json:"agents_md_pin,omitempty"`
 	// ParentAutoClose is the decomposed-parent auto-close policy for this
 	// repo (hivecommons/hive#18869): "true" (the default when empty) closes a
 	// decomposed parent once every child is closed, except an issue labelled
@@ -204,4 +207,20 @@ func (c *Config) AgentsMdMaxBytesFor(repo string) int {
 		return rs.AgentsMdMaxBytes
 	}
 	return c.Project.AgentsMdMaxBytes
+}
+
+// AgentsMdPinFor is the configured AGENTS.md hash pin for repo:
+// repos.<repo>.agents_md_pin when set, else project.agents_md_pin. Empty means
+// no pin: the remote refresher then accepts the first content (trust on first
+// use) and holds, rather than adopts, any later change (#24005).
+func (c *Config) AgentsMdPinFor(repo string) string {
+	if c == nil {
+		return ""
+	}
+	if rs, ok := c.RepoSettingsFor(repo); ok {
+		if pin := strings.TrimSpace(rs.AgentsMdPin); pin != "" {
+			return pin
+		}
+	}
+	return strings.TrimSpace(c.Project.AgentsMdPin)
 }

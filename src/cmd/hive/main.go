@@ -20,6 +20,7 @@ import (
 	"time"
 
 	cruxconfig "github.com/hivecommons/hive/crux/config"
+	"github.com/hivecommons/hive/crux/confighash"
 	"github.com/hivecommons/hive/crux/posture"
 	cruxruntime "github.com/hivecommons/hive/crux/runtime"
 
@@ -2940,6 +2941,13 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	// audit-trail UI with no new sink. The closure keeps pkg/scheduler decoupled
 	// from pkg/dashboard — the scheduler only knows a func(action, detail, agent).
 	b.sched.SetAuditFunc(func(action, detail, agent string) {
+		b.dashSrv.AuditLog(agent, action, detail, agent)
+	})
+	// Hash the config artifacts every kick and launch consumes (AGENTS.md,
+	// skills, MCP tool list) and surface a change on the same audit trail
+	// (#24005). Observe never blocks or rewrites; it records a baseline on
+	// first sight and a warn plus audit entry on a change.
+	confighash.Configure(b.logger, func(agent, action, detail string) {
 		b.dashSrv.AuditLog(agent, action, detail, agent)
 	})
 	// Through the client provider, not a captured b.ghClient (#9621).

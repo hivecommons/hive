@@ -4,10 +4,12 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/crux/agentsmd"
+	"github.com/hivecommons/hive/crux/confighash"
 	"github.com/hivecommons/hive/pkg/atomicfile"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
@@ -29,6 +31,14 @@ const (
 	// remoteAgentsMdFetchTimeout bounds one fetch so a slow API cannot stall
 	// a kick; on timeout the last-known-good copy (if any) is served.
 	remoteAgentsMdFetchTimeout = 10 * time.Second
+	// agentsMdHashFile is the sidecar next to a materialised AGENTS.md that
+	// remembers the hash of the copy the hive accepted (#24005). It survives a
+	// restart, so a change that happened while the hive was down is still
+	// surfaced on the next fetch rather than silently adopted.
+	agentsMdHashFile = "AGENTS.md.sha256"
+	// auditActionAgentsMdHeld is recorded when a fetched AGENTS.md differs
+	// from the accepted copy and is therefore not adopted.
+	auditActionAgentsMdHeld = "agentsmd_remote_change_held"
 )
 
 // remoteAgentsMdDir is where fetched AGENTS.md files are materialised, as
@@ -85,6 +95,9 @@ func (s *Scheduler) remoteAgentsRepoRoot(repo string) string {
 	if s.remoteAgents == nil {
 		s.remoteAgents = map[string]remoteAgentsMd{}
 	}
+	if s.remoteAgentsHeld == nil {
+		s.remoteAgentsHeld = map[string]string{}
+	}
 	now := time.Now()
 	cached, have := s.remoteAgents[key]
 	if have && now.Sub(cached.fetched) < remoteAgentsMdTTL {
@@ -109,6 +122,8 @@ func (s *Scheduler) remoteAgentsRepoRoot(repo string) string {
 					"repo", key, "root", root)
 			}
 			removeCachedFile(filepath.Join(root, agentsmd.AgentsFileName))
+			removeCachedFile(filepath.Join(root, agentsMdHashFile))
+			delete(s.remoteAgentsHeld, key)
 			s.remoteAgents[key] = remoteAgentsMd{fetched: now}
 			return ""
 		}
@@ -126,6 +141,42 @@ func (s *Scheduler) remoteAgentsRepoRoot(repo string) string {
 		return ""
 	}
 
+	// Content hash and acceptance (#24005). A configured pin, or the hash of
+	// the copy accepted so far, decides whether this body may become the next
+	// kick's instructions. A change is held and surfaced (log + audit) rather
+	// than silently adopted; the last accepted copy keeps serving kicks, so a
+	// hive with no pin neither breaks nor follows a remote change unreviewed.
+	sum := confighash.Sum([]byte(body))
+	confighash.Observe("agentsmd", key, []byte(body))
+	pin := ""
+	if s.cfg != nil {
+		pin = s.cfg.AgentsMdPinFor(repo)
+	}
+	accepted := readAcceptedAgentsMdHash(root)
+	if !agentsMdAdopt(sum, pin, accepted) {
+		if s.noteAgentsMdHeld(key, sum) {
+			s.logger.Warn("agentsmd: fetched AGENTS.md differs from the accepted copy; not adopting it",
+				"repo", key, "sha256", sum, "accepted_sha256", accepted, "pin_set", pin != "")
+			if fn := s.auditLogger(); fn != nil {
+				fn(auditActionAgentsMdHeld,
+					"repo="+key+", sha256="+sum+", accepted="+accepted+", pin_set="+strconv.FormatBool(pin != ""),
+					ioscanAuditUser)
+			}
+		}
+		// Keep serving the accepted copy: the one cached in memory, or the one
+		// materialised on disk after a restart cleared the cache.
+		if have && cached.root != "" {
+			s.remoteAgents[key] = remoteAgentsMd{root: cached.root, fetched: now}
+			return cached.root
+		}
+		if fileExists(filepath.Join(root, agentsmd.AgentsFileName)) {
+			s.remoteAgents[key] = remoteAgentsMd{root: root, fetched: now}
+			return root
+		}
+		s.remoteAgents[key] = remoteAgentsMd{fetched: now}
+		return ""
+	}
+
 	if err := writeFileAtomic(filepath.Join(root, agentsmd.AgentsFileName), []byte(body)); err != nil {
 		s.logger.Warn("agentsmd: cannot materialise fetched AGENTS.md, skipping injection",
 			"repo", key, "root", root, "error", err)
@@ -134,7 +185,13 @@ func (s *Scheduler) remoteAgentsRepoRoot(repo string) string {
 		}
 		return ""
 	}
-	s.logger.Info("agentsmd: fetched AGENTS.md from GitHub", "repo", key, "bytes", len(body), "root", root)
+	if err := writeFileAtomic(filepath.Join(root, agentsMdHashFile), []byte(sum+"\n")); err != nil {
+		// Losing the sidecar means the next process start trusts the next fetch
+		// again; the content itself is already accepted, so this is a warning.
+		s.logger.Warn("agentsmd: cannot record the accepted AGENTS.md hash", "repo", key, "root", root, "error", err)
+	}
+	delete(s.remoteAgentsHeld, key)
+	s.logger.Info("agentsmd: fetched AGENTS.md from GitHub", "repo", key, "bytes", len(body), "root", root, "sha256", sum)
 	s.remoteAgents[key] = remoteAgentsMd{root: root, fetched: now}
 	return root
 }
@@ -271,6 +328,63 @@ func removeCachedFile(path string) {
 // is operator-written, so this is belt-and-braces rather than a trust gate.
 func safeRepoPathSegment(seg string) bool {
 	return seg != "." && seg != ".." && !strings.ContainsAny(seg, `/\`)
+}
+
+// agentsMdAdopt reports whether a fetched body with hash sum may be adopted.
+// pin is the configured pin (empty when unset) and accepted is the hash of the
+// copy accepted so far (empty on first sight).
+//
+//   - A pin set: adopt only on an exact match. A malformed pin can never
+//     match, so a typo fails closed (the last accepted copy keeps serving).
+//   - No pin, an accepted hash: adopt only when unchanged. A remote change is
+//     held and surfaced for review.
+//   - No pin, no accepted hash: first sight, adopt and record the baseline.
+//
+// Both hashes are normalised to bare lower-case hex so "sha256:<hex>" and a
+// bare digest compare equal.
+func agentsMdAdopt(sum, pin, accepted string) bool {
+	hexSum := normalizeAgentsMdHash(sum)
+	if p := normalizeAgentsMdHash(pin); p != "" {
+		return p == hexSum
+	}
+	if a := normalizeAgentsMdHash(accepted); a != "" {
+		return a == hexSum
+	}
+	return true
+}
+
+// normalizeAgentsMdHash reduces a hash or pin to bare lower-case hex. An empty
+// input stays empty.
+func normalizeAgentsMdHash(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	return strings.TrimPrefix(s, "sha256:")
+}
+
+// readAcceptedAgentsMdHash returns the hash recorded beside root's AGENTS.md,
+// or "" when there is none.
+func readAcceptedAgentsMdHash(root string) string {
+	b, err := os.ReadFile(filepath.Join(root, agentsMdHashFile))
+	if err != nil {
+		return ""
+	}
+	return normalizeAgentsMdHash(string(b))
+}
+
+// noteAgentsMdHeld records that sum was held for key and reports whether the
+// warn/audit line should be emitted: once per distinct held hash, so a muzzled
+// refresh every TTL does not flood the log. The caller holds remoteAgentsMu.
+func (s *Scheduler) noteAgentsMdHeld(key, sum string) bool {
+	if s.remoteAgentsHeld[key] == sum {
+		return false
+	}
+	s.remoteAgentsHeld[key] = sum
+	return true
+}
+
+// fileExists reports whether path is a readable regular file.
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // writeFileAtomic writes data to path via a sibling temp file and rename so a
