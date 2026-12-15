@@ -1898,3 +1898,22 @@ func TestExpectedRemoteURL(t *testing.T) {
 		t.Fatal("sameRemoteURL must be false when no expected URL is known")
 	}
 }
+
+// An agent must not be able to push agent configuration into a repository,
+// since a checkout of it could then be loaded by a reviewing or working agent
+// (GHSA-5vwv-36q6-63ww).
+func TestAgentConfigPathsAreProtected(t *testing.T) {
+	files := []string{
+		"AGENTS.md",
+		"CLAUDE.md",
+		".claude/settings.json",
+		".mcp.json",
+		".github/copilot-instructions.md",
+		".codex/config.toml",
+		"skills/evil/SKILL.md",
+	}
+	got := ProtectedPathViolations(files, DefaultProtectedPaths)
+	if len(got) != len(files) {
+		t.Fatalf("protected %v, want every one of %v refused", got, files)
+	}
+}
