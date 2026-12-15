@@ -80,8 +80,12 @@ func removeLegacyDecisionLabels(ctx context.Context, client *Client, in IssueSta
 // (hivecommons/hive#12983). A deadline or cancellation — the 30s bound, the
 // caller's sync deadline, or a pacing slot that would miss either — is the
 // same stand-down, logged at Debug: it is expected under pacing pressure and
-// once warned 42 times in ten minutes (hivecommons/hive#14171). Either way
-// the retirement retries next cycle. An explicit integration permission denial
+// once warned 42 times in ten minutes (hivecommons/hive#14171). A pacing
+// refusal — the transport shedding the call, or refusing it below the
+// GitHub API critical reserve — or a GitHub rate-limit response is the same
+// stand-down at Debug: the hive is already short of budget, and the reserve
+// refusal self-reported 20 times in ten minutes (hivecommons/hive#24079).
+// Either way the retirement retries next cycle. An explicit integration permission denial
 // on deletion instead disables this optional cleanup for the repo until the
 // client restarts; retrying with the same credentials cannot repair it.
 func (c *Client) retireLegacyDecisionLabelDefinitions(ctx context.Context, repo string, logger *slog.Logger) int {
@@ -110,9 +114,9 @@ func (c *Client) retireLegacyDecisionLabelDefinitions(ctx context.Context, repo 
 	for _, label := range legacyDecisionLabels {
 		items, _, err := c.client.Issues.ListByRepo(ctx, owner, name, &gh.IssueListByRepoOptions{State: "open", Labels: []string{label}, ListOptions: gh.ListOptions{PerPage: 1}})
 		if err != nil {
-			if isLegacyDecisionDeferral(err) {
+			if reason, ok := legacyDecisionDeferral(err); ok {
 				if logger != nil {
-					logger.Debug("legacy decision label: retirement deferred by deadline", "repo", repo, "label", label, "error", err)
+					logger.Debug("legacy decision label: retirement deferred by "+reason, "repo", repo, "label", label, "error", err)
 				}
 				return deleted
 			}
@@ -135,9 +139,9 @@ func (c *Client) retireLegacyDecisionLabelDefinitions(ctx context.Context, repo 
 				}
 				return deleted
 			}
-			if isLegacyDecisionDeferral(err) {
+			if reason, ok := legacyDecisionDeferral(err); ok {
 				if logger != nil {
-					logger.Debug("legacy decision label: retirement deferred by deadline", "repo", repo, "label", label, "error", err)
+					logger.Debug("legacy decision label: retirement deferred by "+reason, "repo", repo, "label", label, "error", err)
 				}
 				return deleted
 			}
@@ -157,9 +161,18 @@ func (c *Client) retireLegacyDecisionLabelDefinitions(ctx context.Context, repo 
 	return deleted
 }
 
-// isLegacyDecisionDeferral reports whether a retirement call failed only
-// because its context ran out (directly, or via the pacing transport's
-// slot-would-miss-deadline fail-fast, which wraps context.DeadlineExceeded).
-func isLegacyDecisionDeferral(err error) bool {
-	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+// legacyDecisionDeferral reports whether a retirement call failed only for
+// want of time or API budget, and which: "deadline" when its context ran out
+// (directly, or via the pacing transport's slot-would-miss-deadline
+// fail-fast, which wraps context.DeadlineExceeded); "api pacing" when the
+// transport shed it or refused it below the critical reserve (both match
+// ErrPacingShed) or GitHub answered with a rate limit.
+func legacyDecisionDeferral(err error) (string, bool) {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
+		return "deadline", true
+	case errors.Is(err, ErrPacingShed) || isRateLimitErr(err):
+		return "api pacing", true
+	}
+	return "", false
 }
