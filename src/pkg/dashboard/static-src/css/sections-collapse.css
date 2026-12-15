@@ -105,6 +105,62 @@
     .agent-up-next { justify-self: end; align-self: center; color: var(--accent); font-size: var(--fs-2xs); font-weight: 900; letter-spacing: 0.04em; text-transform: uppercase; }
     .agent-up-next.running-now { color: var(--green); }
     .agent-tile-next { color: var(--muted); grid-column: 1 / -1; }
+    /* Any card that shares a row with another (half/third span) must keep its
+       header inside the card (#24085). The title keeps its natural width; the
+       badges, actions and collapsed summary strip are the parts that shrink.
+       Before this, summary strips kept a fixed min(320–820px, 36–58vw) width
+       and the header's flex children could not shrink, so in a half column the
+       strip started outside the card and painted over the title. Height stays
+       one line in both states, so a refresh cannot change the section height
+       (a height change above the reader moves the page on Safari, which has no
+       native scroll anchoring). */
+    .dash-card-header { min-width: 0; }
+    .dash-card-header .dash-card-title { flex: 0 0 auto; white-space: nowrap; }
+    .dash-card-badges, .dash-card-actions { flex: 0 1 auto; min-width: 0; }
+    .dash-card-summary { flex: 1 1 auto; min-width: 0; max-width: 100%; overflow: hidden; justify-content: flex-end; }
+    .dash-card-summary > * { min-width: 0; max-width: 100%; }
+    .dash-card-summary .mini-summary-strip,
+    .dash-card-summary .audit-collapsed-summary {
+      width: auto; max-width: 100%; min-width: 0; flex: 1 1 auto;
+    }
+    .dash-card-summary .agents-collapsed-tiles,
+    .dash-card-summary .repos-collapsed-tiles {
+      width: auto; max-width: 100%; min-width: 0; flex: 1 1 auto;
+      height: auto; padding-block: var(--sp-1); align-items: stretch;
+      overflow-x: auto; overflow-y: hidden; scrollbar-width: thin;
+    }
+    #agents-section {
+      --control-panel-tile-min-w: 9.375rem;
+      --control-panel-tile-w: 11rem;
+      --control-panel-tile-max-w: 12.5rem;
+      --control-panel-tile-h: 2.125rem;
+    }
+    /* An auto-height grid resolves `1fr 1fr` to zero for the second row, so
+       the tile's name, status chip and countdown painted on top of each other
+       in every collapsed summary tile (agent and repo alike). Size the rows to
+       their content, keep a floor on the tile, and let each line ellipsize
+       instead of overlapping. */
+    .agent-collapsed-tile, .repo-collapsed-tile {
+      grid-template-rows: auto auto;
+      align-content: center;
+      row-gap: var(--sp-1);
+      min-height: var(--control-panel-tile-h, 2.125rem);
+    }
+    .agent-collapsed-tile {
+      flex-basis: var(--control-panel-tile-w, 11rem);
+      min-width: var(--control-panel-tile-min-w, 9.375rem);
+      max-width: var(--control-panel-tile-max-w, 12.5rem);
+    }
+    .agent-collapsed-tile .agent-tile-name,
+    .agent-collapsed-tile .agent-tile-next,
+    .agent-collapsed-tile .agent-tile-countdown,
+    .agent-collapsed-tile .agent-tile-state,
+    .repo-collapsed-tile .agent-tile-name,
+    .repo-collapsed-tile .agent-tile-next,
+    .repo-collapsed-tile .repo-collapsed-owner,
+    .repo-collapsed-tile .repo-collapsed-icons {
+      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
     .agent-tile-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 1px color-mix(in srgb, var(--green) 40%, transparent); }
     .agent-collapsed-tile.active .agent-tile-dot { animation: green-pulse 2.4s ease-in-out infinite; }
     .agent-collapsed-tile.stopped .agent-tile-dot, .agent-collapsed-tile.needs-login .agent-tile-dot, .agent-collapsed-tile.out-of-quota .agent-tile-dot, .repo-collapsed-tile.error .agent-tile-dot { background: var(--red); box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 40%, transparent); }

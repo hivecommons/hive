@@ -74,7 +74,7 @@ spec:
         order: [overview-section, agents-section, runs-section, review-queue-section, repos-section, inbox-section, meetings-section, calendar-section, faq-section]
         spans:
           overview-section: full
-          agents-section: half
+          agents-section: full
           runs-section: half
           review-queue-section: half
           repos-section: half
@@ -85,7 +85,7 @@ spec:
         order: [overview-section, agents-section, runs-section]
         spans:
           overview-section: full
-          agents-section: half
+          agents-section: full
           runs-section: half
   charts:
     defaults:

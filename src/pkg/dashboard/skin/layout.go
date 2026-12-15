@@ -58,6 +58,14 @@ func CompileLayout(s Skin, surface, ff string) LayoutSnapshot {
 }
 
 // compileMerged turns one merged layout into the applied snapshot.
+// FullWidthSections are ids the layout compiler always resolves to a full
+// span, whatever a skin's spans map requests. The Control panel (agents-section)
+// carries the per-agent tile strip in its collapsed header; a half or third
+// span squeezes the header until the tiles overflow and paint over the title,
+// so full width is a layout invariant, not a per-skin choice. The browser
+// renderer repeats the guard for snapshots persisted by older skins.
+var FullWidthSections = []string{"agents-section"}
+
 func compileMerged(l Layout) LayoutSnapshot {
 	snap := LayoutSnapshot{
 		V:         SnapshotLayoutVersion,
@@ -115,6 +123,15 @@ func compileMerged(l Layout) LayoutSnapshot {
 			}
 			snap.Spans[aliasSection(id)] = span
 		}
+	}
+	// Reserved full-width sections win over any skin request (see
+	// FullWidthSections). Applied after the merge so base and form-factor
+	// blocks that disagree still resolve to full.
+	for _, id := range FullWidthSections {
+		if snap.Spans == nil {
+			snap.Spans = map[string]string{}
+		}
+		snap.Spans[id] = "full"
 	}
 	for region, ids := range l.Regions {
 		if !slices.Contains(regions, region) {

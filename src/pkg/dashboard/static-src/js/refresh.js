@@ -466,6 +466,16 @@
     }
 
     function restoreScrollAnchor(anchor) {
+      // A sidebar or agent navigation is settling: ocSettleScroll owns the
+      // scroll until its window ends, recomputing the target's document Y on
+      // every frame. An anchor captured before the click measures the
+      // in-flight scroll as drift, so applying it yanks the reader backwards;
+      // on Safari, which has no native scroll anchoring to mask the move, that
+      // is the visible "dashboard jumps upward" on an agent click. Chrome hides
+      // it behind native anchoring, which is why it reads as Safari-only.
+      // Row anchoring (#24050) is unaffected: an in-section refresh never holds
+      // a navigation, so it still restores against the keyed row below.
+      if (typeof ocScrollSettleActive === 'function' && ocScrollSettleActive()) return;
       if (anchor.rowKey && anchor.el && anchor.el.isConnected) {
         const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.rowKey) : String(anchor.rowKey).replace(/["\\]/g, '\\$&');
         const row = anchor.el.querySelector(`.ham-row[data-ham-key="${safeKey}"]`);
