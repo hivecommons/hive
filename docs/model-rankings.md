@@ -54,6 +54,27 @@ The rule:
   merges. It is served as `baseline`. A row with no recorded runs (hive-agent
   PRs) is compared with `baseline_first_pass`, the first-pass and merge
   factors alone, because its own score has no run factors.
+- **Per-repo baseline.** First pass and merge rate depend on the repo as much
+  as on the model: one repo is hand-merged by a single maintainer, another
+  needs two approvals. So each row is compared with its own baseline
+  (`baseline_scope: "repo"`), built from the pool of the repos the row worked
+  in: the pool's first-pass and merge rates in each repo, weighted by the
+  row's own share of merged and decided PRs there, over the pool's decided PRs
+  in those repos (so a baseline resting on one small repo stays as wide as
+  that repo's evidence). The run factors stay pooled across the hive. A row
+  whose PRs are all in one repo is compared with that repo alone; on a
+  single-repo hive the per-repo baseline is the pooled one. The baseline a row
+  was compared with is served on the row as `baseline_interval`; the top-level
+  `baseline` and `baseline_interval` stay the hive-wide pool, for display.
+- **One contributor.** A row whose PRs come from one contributor, or more
+  than the concentration threshold (see [Evidence breadth](#evidence-breadth))
+  from one, mostly measures that contributor's habits and choice of work, not
+  the model. Its reason starts with "1 contributor: this mostly measures that
+  contributor" (or "N% of its PRs from 1 of M contributors: ..."), it carries
+  `contributors`, `top_contributor_share` and `concentrated`, and it is never
+  listed as Good: an interval above the baseline reads Mixed. A PR's
+  contributor is the hub user whose verified run produced it, else the PR
+  author, so every PR the hive's own agents open counts as one contributor.
 - **Confidence.** The row's interval puts every rate at its 95% Wilson
   bound. The low end is the pessimistic score used for ranking (lower bounds
   of first pass and merge rate, upper bounds of the failure and
@@ -85,6 +106,19 @@ included), not by decided PRs; showing both counts lets an operator reconcile
 the two percentages. `columns` lists only the numbers some row has data for
 in the window; the dashboard hides the rest instead of showing a dash on
 every row.
+
+### Same contributor, different models
+
+The verdicts compare rows made by different people on different work. The
+only comparison that holds the person fixed is one contributor's models side
+by side, so the summary also serves `contributor_comparison`: one entry for
+every contributor who used more than one attributed model in the window,
+busiest first. Each lists that contributor's models with merged and decided
+PRs, merge rate, first-pass rate and the first-pass x merge-rate
+`score_interval` (runs are not split by contributor here), best low bound
+first. Contributors are numbered (`contributor 1`, `contributor 2`, ...)
+within a response and never named. The dashboard shows them under **Same
+contributor, different models** below the verdicts.
 
 ## Verified default effort
 
@@ -205,6 +239,7 @@ A run whose relay or backend exposed no token counts is not a zero: it lowers `u
 
 - **Task assignment is not random.** Models got different issues, repos, contributors and time periods. The difficulty and issue-quality adjustments correct for the PR difficulty and issue-specification buckets (`sort=adjusted` and `sort=issue_quality_adjusted`), not for repo or who triaged it.
 - **Issue specification, fixer attribution, and reviewer pauses.** Each PR records its issue-specification grade (`specified`, `partial`, `bare`), who pushed fix commits after the first review (`contributor`, `hive_fixer`, `maintainer`), harness name/version, reviewer model, and hive version. Merges that needed the hive fixer are tracked via `hive_fixer_share` next to `maintainer_edit_rate` and do not earn first-pass credit for the author model. PRs reviewed during a recorded reviewer pause are marked (`reviewer_pause_delayed`) and excluded from `median_pr_to_merge_minutes` / `time_to_merge_samples`. Rankings can be filtered (`harness`, `harness_version`, `reviewer_model`, `hive_version`, `issue_quality`) and include `segments` summaries by harness version, reviewer model, hive version, and issue quality.
+- **Repo and contributor spread.** The verdict summary's per-repo baseline and the one-contributor note cover repo and contributor effects where the ranking itself does not; a row flagged as single-contributor is that model's work for one person, not a population.
 - **Difficulty is a proxy.** A large diff is not always a hard task (generated files, vendored code), and a small one is not always easy. Labels are only as good as whoever applied them. Many older PRs have no known size.
 - **The baseline includes the row itself.** Each bucket's population rate pools every model, including the one being scored, so a model with most of the PRs pulls the baseline toward its own record.
 - **Self-reported fields.** Model, effort and configuration come from attribution trailers and relay reports, and contributors' run logs are only as complete as the relay that wrote them.

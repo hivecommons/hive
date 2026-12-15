@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/modelfamily"
 )
@@ -32,7 +33,13 @@ import (
 //     (1 - task failures / model-attributable runs) x (1 - nothing-to-ship
 //     runs / those runs). A row with no recorded runs is compared with the
 //     first-pass and merge factors of the baseline only, as its own score has
-//     no run factors.
+//     no run factors. When the PRs are known (every served summary), the
+//     first-pass and merge factors are taken per repo instead: each row is
+//     compared with the pool of the repos it worked in, weighted by its own
+//     share of PRs in each (#24043, see prModelSummaryFacts.rowBaseline).
+//   - Concentration: a row whose PRs come from one contributor, or more than
+//     the concentration threshold from one, says so in its reason and is
+//     never Good (an interval above the baseline reads Mixed) (#24043).
 //   - Interval: the row's effectiveness interval, every rate at its 95%
 //     Wilson bound: the low end is the existing pessimistic score (lower
 //     bounds of first pass and merge rate, upper bounds of the failure and
@@ -73,7 +80,7 @@ var prModelVerdictOrder = map[string]int{
 // prModelVerdictRule is the rule the summary applies, in plain words, served
 // with every summary so an operator or agent can read why a row got its
 // verdict.
-const prModelVerdictRule = "Each model and setup is compared with this hive's baseline: the pooled first-pass merge rate times the pooled merge rate over decided PRs times the share of runs that did not fail or ship nothing, over every attributed PR and run in the window. Both the row and the baseline put every rate at its 95% Wilson bound; the verdict compares the row's low bound with the baseline's low bound, not its point estimate. Good: the row's whole interval is above that baseline low bound. Poor: the row's whole interval is below it. Mixed: otherwise. Not enough data: fewer merged PRs (or runs) than the hive's minimum sample, or no model recorded; such a row is never Good or Poor. Rows without recorded runs are compared with the first-pass and merge factors of the baseline only."
+const prModelVerdictRule = "Each model and setup is compared with this hive's baseline: the pooled first-pass merge rate times the pooled merge rate over decided PRs times the share of runs that did not fail or ship nothing, over every attributed PR and run in the window. The first-pass and merge rates are taken per repo: a row is compared with the PRs of the repos it worked in, weighted by its own share of PRs in each, so a model used mostly in a strict repo is not judged against lenient ones. Both the row and the baseline put every rate at its 95% Wilson bound; the verdict compares the row's low bound with the baseline's low bound, not its point estimate. Good: the row's whole interval is above that baseline low bound. Poor: the row's whole interval is below it. Mixed: otherwise. A row that rests on one contributor (or mostly on one) says so and is never Good: it mostly measures that contributor. Not enough data: fewer merged PRs (or runs) than the hive's minimum sample, or no model recorded; such a row is never Good or Poor. Rows without recorded runs are compared with the first-pass and merge factors of the baseline only."
 
 type governorPRModelsSummary struct {
 	Window string `json:"window"`
@@ -93,9 +100,18 @@ type governorPRModelsSummary struct {
 	// factors out, matching rows with no recorded runs.
 	BaselineInterval          []float64 `json:"baseline_interval,omitempty"`
 	BaselineFirstPassInterval []float64 `json:"baseline_first_pass_interval,omitempty"`
-	MinMergedPRs              int       `json:"min_merged_prs"`
-	MinRuns                   int       `json:"min_runs,omitempty"`
-	Total                     int       `json:"total"`
+	// BaselineScope is "repo" when each row was compared with the pool of
+	// the repos it worked in (its own baseline_interval), "pooled" when
+	// every row was compared with the hive-wide baseline above (#24043).
+	BaselineScope string `json:"baseline_scope"`
+	// ConcentrationThreshold is the top-contributor share above which a row
+	// is concentrated; ContributorComparison puts each contributor's models
+	// side by side for every contributor who used more than one (#24043).
+	ConcentrationThreshold float64                                `json:"concentration_threshold"`
+	ContributorComparison  []governorPRModelContributorComparison `json:"contributor_comparison"`
+	MinMergedPRs           int                                    `json:"min_merged_prs"`
+	MinRuns                int                                    `json:"min_runs,omitempty"`
+	Total                  int                                    `json:"total"`
 	// Columns lists the summary numbers that have data in the window, in
 	// display order; a column no row has data for is left out.
 	Columns []string `json:"columns"`
@@ -142,6 +158,16 @@ type governorPRModelSummaryRow struct {
 	// ScoreInterval is [low, high], the interval the verdict compares with
 	// the baseline; omitted for a row with no merged PR.
 	ScoreInterval []float64 `json:"score_interval,omitempty"`
+	// BaselineInterval is the baseline interval this row was compared with:
+	// the per-repo one under baseline_scope "repo" (#24043).
+	BaselineInterval []float64 `json:"baseline_interval,omitempty"`
+	// Contributors is the number of distinct contributors behind the row's
+	// PRs and TopContributorShare the largest one's share; Concentrated is
+	// set when one contributor, or a share above the threshold, produced it
+	// (#24043). Usernames are never returned.
+	Contributors        int     `json:"contributors,omitempty"`
+	TopContributorShare float64 `json:"top_contributor_share,omitempty"`
+	Concentrated        bool    `json:"concentrated,omitempty"`
 	// headingDetail names the role, prefix, tag or ID that tells this row
 	// from another one of the same model, heading and setup.
 	headingDetail string
@@ -236,12 +262,27 @@ func prModelVerdictFor(low, high, baselineLow float64) string {
 // response whose configurations were scored under sample (the hive's default
 // sample rule and model-attributable failures).
 func buildGovernorPRModelsSummary(resp governorPRModelsResponse, sample effectiveModelsSample) governorPRModelsSummary {
+	return buildGovernorPRModelsSummaryFacts(resp, nil, sample)
+}
+
+// buildGovernorPRModelsSummaryFacts is buildGovernorPRModelsSummary with the
+// repo and contributor facts of the PRs behind resp (#24043). With nil facts
+// every row is compared with the pooled baseline and no row is flagged as
+// concentrated.
+func buildGovernorPRModelsSummaryFacts(resp governorPRModelsResponse, facts *prModelSummaryFacts, sample effectiveModelsSample) governorPRModelsSummary {
 	sample = sample.normalized()
+	threshold := effectiveModelsConcentration()
 	out := governorPRModelsSummary{
 		Window: resp.Window, View: prModelsViewSummary, Rule: prModelVerdictRule,
 		MinMergedPRs: sample.MinMergedPRs, MinRuns: sample.MinRuns, Total: resp.Total,
-		Counts: map[string]int{prModelVerdictGood: 0, prModelVerdictMixed: 0, prModelVerdictPoor: 0, prModelVerdictInsufficient: 0},
-		Rows:   []governorPRModelSummaryRow{},
+		BaselineScope: prModelSummaryBaselinePooled, ConcentrationThreshold: threshold,
+		ContributorComparison: []governorPRModelContributorComparison{},
+		Counts:                map[string]int{prModelVerdictGood: 0, prModelVerdictMixed: 0, prModelVerdictPoor: 0, prModelVerdictInsufficient: 0},
+		Rows:                  []governorPRModelSummaryRow{},
+	}
+	if facts != nil {
+		out.BaselineScope = prModelSummaryBaselineRepo
+		out.ContributorComparison = facts.contributorComparison()
 	}
 	type pending struct {
 		row    governorPRModelSummaryRow
@@ -250,6 +291,7 @@ func buildGovernorPRModelsSummary(resp governorPRModelsResponse, sample effectiv
 		low    float64
 		high   float64
 		hasInt bool
+		key    string
 	}
 	var rows []pending
 	var pool prModelSummaryCounts
@@ -291,7 +333,10 @@ func buildGovernorPRModelsSummary(resp governorPRModelsResponse, sample effectiv
 				v := c.Effectiveness.CostPerMergedPRUSD.Total
 				r.CostPerMergedPRUSD = &v
 			}
-			p := pending{row: r, counts: counts}
+			p := pending{row: r, counts: counts, key: prModelSummaryRowKey(b.Model, c.ConfigID)}
+			if facts != nil {
+				p.row.Contributors, p.row.TopContributorShare, p.row.Concentrated = facts.rows[p.key].concentration(threshold)
+			}
 			p.low, p.high, p.hasInt = counts.interval()
 			if p.hasInt {
 				p.row.ScoreInterval = []float64{p.low, p.high}
@@ -323,15 +368,41 @@ func buildGovernorPRModelsSummary(resp governorPRModelsResponse, sample effectiv
 	cols := map[string]bool{prModelSummaryColMergedPRs: true}
 	for i := range rows {
 		p := &rows[i]
+		demoted := false
 		switch {
 		case !p.ok || !p.hasInt:
 			p.row.Verdict = prModelVerdictInsufficient
-		case p.counts.runs > 0:
-			p.row.Verdict = prModelVerdictFor(p.low, p.high, baselineLow)
 		default:
-			p.row.Verdict = prModelVerdictFor(p.low, p.high, baselineFirstPassLow)
+			// The row's own baseline: the pool of its repos when the PRs
+			// are known (#24043), else the hive-wide pool.
+			low, interval := baselineLow, out.BaselineInterval
+			if p.counts.runs == 0 {
+				low, interval = baselineFirstPassLow, out.BaselineFirstPassInterval
+			}
+			if base, ok := facts.rowBaseline(p.key, pool); ok {
+				var bl, bh float64
+				var bok bool
+				if p.counts.runs > 0 {
+					bl, bh, bok = base.interval()
+				} else {
+					bl, bh, bok = base.firstPassInterval()
+				}
+				if bok {
+					low, interval = bl, []float64{bl, bh}
+				}
+			}
+			p.row.BaselineInterval = interval
+			p.row.Verdict = prModelVerdictFor(p.low, p.high, low)
+			// A concentrated row mostly measures one contributor: it is
+			// never listed as Good (#24043).
+			if p.row.Concentrated && p.row.Verdict == prModelVerdictGood {
+				p.row.Verdict, demoted = prModelVerdictMixed, true
+			}
 		}
 		p.row.Reason = prModelSummaryReason(p.row, p.counts, sample, p.row.Model == modelfamily.Unknown)
+		if p.row.Concentrated && p.row.Verdict != prModelVerdictInsufficient {
+			p.row.Reason = prModelSummaryConcentrationNote(p.row.Contributors, p.row.TopContributorShare, demoted) + "; " + p.row.Reason
+		}
 		out.Counts[p.row.Verdict]++
 		if p.row.MergeRate != nil {
 			cols[prModelSummaryColMergeRate] = true
@@ -486,8 +557,9 @@ func prModelSummaryDuration(minutes int) string {
 // any other request knob, so every surface that serves it agrees.
 func (s *Server) prModelsVerdictSummary(window string) governorPRModelsSummary {
 	window = normalizeGovernorPRModelsWindow(window)
-	resp, _, _ := s.buildGovernorPRModels(url.Values{"window": {window}})
-	return buildGovernorPRModelsSummary(resp, s.effectiveModelsSample())
+	resp, prs, runs := s.buildGovernorPRModels(url.Values{"window": {window}})
+	facts := collectPRModelSummaryFacts(prs, runs, window, time.Now())
+	return buildGovernorPRModelsSummaryFacts(resp, facts, s.effectiveModelsSample())
 }
 
 // prModelsSummaryRequested reports whether the request asks for the summary
