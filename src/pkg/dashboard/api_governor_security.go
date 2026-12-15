@@ -48,9 +48,13 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 		// reasoning_effort sent on model endpoint requests ("" = endpoint
 		// default, #23258).
 		IoscanClassifierReasoningEffort *string `json:"ioscanClassifierReasoningEffort"`
-		IntentEnforce                   *bool   `json:"intentEnforce"`
-		IntentShadow                    *bool   `json:"intentShadow"`
-		IntentAlignmentModel            *string `json:"intentAlignmentModel"`
+		// ioscan.classifier.model: the model the classifier asks for, on the
+		// model endpoint or the CLI backend ("" = the endpoint or gateway
+		// default model, or for a CLI backend the model its agents use).
+		IoscanClassifierModel *string `json:"ioscanClassifierModel"`
+		IntentEnforce         *bool   `json:"intentEnforce"`
+		IntentShadow          *bool   `json:"intentShadow"`
+		IntentAlignmentModel  *string `json:"intentAlignmentModel"`
 		// Intent classifier lists. An empty list restores the built-in
 		// defaults (nil), matching how the intent package treats them.
 		IntentTestPathPatterns      *[]string                      `json:"intentTestPathPatterns"`
@@ -280,6 +284,9 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 	if body.IoscanClassifierBackend != nil {
 		cfg.Ioscan.Classifier.Backend = strings.TrimSpace(*body.IoscanClassifierBackend)
 	}
+	if body.IoscanClassifierModel != nil {
+		cfg.Ioscan.Classifier.Model = strings.TrimSpace(*body.IoscanClassifierModel)
+	}
 	cfg.Ioscan.Classifier.CLIBudgetPerEval = nextClassifier.CLIBudgetPerEval
 	cfg.Ioscan.Classifier.CLIDailyQuota = nextClassifier.CLIDailyQuota
 	cfg.Ioscan.Classifier.EndpointCallsPerEval = nextClassifier.EndpointCallsPerEval
@@ -426,7 +433,7 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 	ioscanChanged := body.IoscanEnabled != nil || body.IoscanFailMode != nil || body.IoscanClassifierBackend != nil ||
 		body.IoscanClassifierFailMode != nil || body.IoscanClassifierCLIBudgetPerEval != nil || body.IoscanClassifierCLIDailyQuota != nil ||
 		body.IoscanClassifierEndpointCallsPerEval != nil || body.IoscanClassifierTimeoutS != nil ||
-		body.IoscanClassifierReasoningEffort != nil
+		body.IoscanClassifierReasoningEffort != nil || body.IoscanClassifierModel != nil
 	if ioscanChanged && s.deps.IoscanConfigApplied != nil {
 		s.deps.IoscanConfigApplied()
 	}
@@ -596,6 +603,8 @@ func securitySectionResponse(cfg *config.Config) map[string]interface{} {
 	out["ioscanClassifierEffectiveTimeoutS"] = cfg.Ioscan.Classifier.TimeoutSecondsOrDefault()
 	// ioscan.classifier.reasoning_effort (empty = omit / endpoint default, #23258).
 	out["ioscanClassifierReasoningEffort"] = cfg.Ioscan.Classifier.NormalizedReasoningEffort()
+	// ioscan.classifier.model (empty = endpoint/gateway default model).
+	out["ioscanClassifierModel"] = cfg.Ioscan.Classifier.Model
 	for k, v := range sandboxJobDefaultsResponse(cfg) {
 		out[k] = v
 	}

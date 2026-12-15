@@ -129,8 +129,13 @@ type ContributorConnection struct {
 	// accepted one, or when it was never pending. No work is assigned while
 	// it is set (contribute_model_pending.go).
 	modelPendingSince time.Time
-	knowledgeLoaded   *bool
-	knowledgeError    string
+	// modelHold is set when a relay admitted on an accepted model later names
+	// one on a ready or standby_declare that the hive refuses (#24191). Like
+	// modelPendingSince it withholds all work; a later report the hive
+	// accepts clears it (contribute_model_recheck.go).
+	modelHold       *modelHold
+	knowledgeLoaded *bool
+	knowledgeError  string
 	// advisorModel / advisorEffort name the SECOND model that reviewed this
 	// contributor's work and the effort it ran at (hivecommons/hive#7760) —
 	// omp's --advisor today; any backend that grows a reviewer role can fill
@@ -918,6 +923,12 @@ type WSMessage struct {
 	Summary        string   `json:"summary,omitempty"`
 	TmuxOutput     []string `json:"tmux_output,omitempty"`
 	AcceptedModels []string `json:"accepted_models,omitempty"`
+	// AcceptedModelsArePatterns reports that AcceptedModels are the raw
+	// allowlist patterns rather than the owner's readable model names, and
+	// ModelRequestURL is where to ask a maintainer for another model
+	// (hivecommons/hive#24110). Both ride an auth_failed model rejection.
+	AcceptedModelsArePatterns bool   `json:"accepted_models_are_patterns,omitempty"`
+	ModelRequestURL           string `json:"model_request_url,omitempty"`
 	// MinReasoningEffort is the hive's contributor reasoning-effort floor,
 	// echoed on an auth_failed effort rejection so the relay knows what to
 	// raise its effort to.
@@ -1697,7 +1708,10 @@ type ContributeWSHub struct {
 	// authFails folds missing/invalid token failures into a rate-limited
 	// summary log (hivecommons/hive#24132).
 	authFails authFailTracker
-	seq       int
+	// relayRejects folds repeated model and effort refusals into one
+	// relay_rejected audit row per window (hivecommons/hive#24183).
+	relayRejects relayRejectTracker
+	seq          int
 	// admissionSkipLogged maps an item key to the last admission refusal
 	// selectTask logged for it, so an unchanged refusal is logged once rather
 	// than on every pass. Its own mutex for the same reason as unmintableMu.
@@ -3910,9 +3924,9 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	if allowed, acceptedModels := h.checkModelAllowedFor(profile, msg.Model); !allowed && msg.Model == "" {
 		modelPending = true
 	} else if !allowed {
-		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: modelRefusalReason(msg.Model), AcceptedModels: acceptedModels})
-		h.logger.Info("[contribute-ws] model rejected", "username", profile.GitHubUsername, "model", msg.Model)
-		h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "model_not_accepted")
+		_ = sendJSON(s.conn, h.modelRejection(msg.Model, acceptedModels))
+		h.logger.Info("[contribute-ws] model rejected", "username", profile.GitHubUsername, "model", msg.Model, "backend", msg.CLIBackend, "session", sanitizeSessionLabel(msg.Session))
+		h.recordRelayRejected(relayRejection{user: profile.GitHubUsername, session: msg.Session, reason: "model_not_accepted", model: msg.Model, backend: msg.CLIBackend})
 		closeWithReason(s.conn, websocket.ClosePolicyViolation, "model not accepted by this hive")
 		return true
 	}
@@ -3929,7 +3943,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		}
 		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: reason, MinReasoningEffort: floor})
 		h.logger.Info("[contribute-ws] reasoning effort rejected", "username", profile.GitHubUsername, "backend", msg.CLIBackend, "effort", msg.ReasoningEffort, "floor", floor)
-		h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "effort_below_floor")
+		h.recordRelayRejected(relayRejection{user: profile.GitHubUsername, session: msg.Session, reason: "effort_below_floor", model: msg.Model, backend: msg.CLIBackend, effort: msg.ReasoningEffort})
 		closeWithReason(s.conn, websocket.ClosePolicyViolation, "reasoning effort below this hive's floor")
 		return true
 	}
@@ -4218,6 +4232,7 @@ func (s *wsSession) handleStandbyDeclare(msg WSMessage) {
 	if s.settleModelPending(msg, time.Now()) {
 		return
 	}
+	s.recheckReportedModel(msg)
 	standby := msg.Standby
 	if standby == nil {
 		standby = &WSStandby{}
@@ -4759,6 +4774,9 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 	if s.settleModelPending(msg, time.Now()) {
 		return true
 	}
+	// #24191: the model a relay names on this ready is the one the task it is
+	// handed will run on, so it goes through the filter again.
+	s.recheckReportedModel(msg)
 	s.contributor.mu.Lock()
 	// #12805: the scope version this ready was sent under; selection only
 	// proceeds when it matches the acknowledged scope (0 = not stated).
@@ -7108,6 +7126,7 @@ func (h *ContributeWSHub) Close() {
 	if h.standbyReconcileDone != nil {
 		<-h.standbyReconcileDone
 	}
+	h.flushRelayRejected()
 	if h.server != nil {
 		if stopper, ok := h.server.StageExecutor().(interface{ Stop() }); ok {
 			stopper.Stop()

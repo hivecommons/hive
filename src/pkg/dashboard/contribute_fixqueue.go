@@ -505,8 +505,9 @@ func (h *ContributeWSHub) dispatchFixesHeld(user string, conns []*ContributorCon
 		}
 		c.mu.Lock()
 		pong := c.lastPong
-		// #24113: a relay still pending its model takes no fix either.
-		pending := c.modelPendingLocked()
+		// #24113 / #24191: a relay still pending its model, or held on one
+		// the hive refuses, takes no fix either.
+		pending := c.modelHeldLocked()
 		c.mu.Unlock()
 		if pending {
 			continue

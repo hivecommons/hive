@@ -162,21 +162,53 @@ const MODEL_ROTATION_SEED = process.env.HIVE_CONTAINER_NAME || process.env.AGENT
 const MODEL_ROTATION = !MODEL
   ? createModelRotation(parseModelRotation(process.env.AGENT_MODEL_ROTATION), MODEL_ROTATION_SEED)
   : null;
-let modelRotationDispatched = false;
+// hivecommons/hive#24191: the hub filters the model named on each `ready`,
+// so the rotation moves on BEFORE the ready that asks for the next task, not
+// at dispatch: the model the hub checked is the model the task runs on. A
+// headless dispatch only marks the current entry used.
+let modelRotationUsed = false;
 if (MODEL_ROTATION && MODEL_ROTATION.size) {
   MODEL = MODEL_ROTATION.current();
   PI_SELECTION = parsePiModelSelection(MODEL);
   console.log(`Model rotation: ${MODEL_ROTATION.size} models from AGENT_MODEL_ROTATION; starting with ${MODEL} (seed ${MODEL_ROTATION_SEED})`);
 }
-function advanceModelRotationForTask() {
+function markModelRotationDispatched() {
   if (!MODEL_ROTATION || !MODEL_ROTATION.size) return;
-  if (!modelRotationDispatched) { modelRotationDispatched = true; return; }
-  const next = MODEL_ROTATION.advance();
-  if (next !== MODEL) {
-    MODEL = next;
-    if (BACKEND === 'pi') PI_SELECTION = parsePiModelSelection(MODEL);
-    console.log(`Model rotation: next model ${MODEL}`);
+  modelRotationUsed = true;
+}
+function setRotationModel(next) {
+  if (next === MODEL) return;
+  MODEL = next;
+  if (BACKEND === 'pi') PI_SELECTION = parsePiModelSelection(MODEL);
+  console.log(`Model rotation: next model ${MODEL}`);
+}
+// selectRotationModelForReady picks the rotation entry a `ready` to hub names:
+// the next entry once the current one has run a task, and never one this hub
+// refused (model_not_accepted). False when the hub refused every entry: the
+// relay then stops asking it for work and says so once.
+function selectRotationModelForReady(hub) {
+  if (!MODEL_ROTATION || !MODEL_ROTATION.size) return true;
+  if (modelRotationUsed) {
+    modelRotationUsed = false;
+    setRotationModel(MODEL_ROTATION.advance());
   }
+  const refused = (hub && hub.refusedModels) || null;
+  if (!refused || !refused.size) return true;
+  for (let tries = 0; refused.has(MODEL) && tries < MODEL_ROTATION.size; tries++) {
+    const skipped = MODEL;
+    const next = MODEL_ROTATION.advance();
+    if (!refused.has(next)) console.log(`Model rotation: skipping ${skipped} (not accepted by ${hiveShortName(hub)})`);
+    setRotationModel(next);
+  }
+  if (!refused.has(MODEL)) {
+    hub.rotationExhaustedLogged = false;
+    return true;
+  }
+  if (!hub.rotationExhaustedLogged) {
+    hub.rotationExhaustedLogged = true;
+    console.error(`Model rotation: ${hiveShortName(hub)} accepts none of the AGENT_MODEL_ROTATION models (${[...refused].join(', ')}); not asking it for work. Add a model it accepts${hub.acceptedModels && hub.acceptedModels.length ? ` (${hub.acceptedModels.join(', ')})` : ''} and restart the relay.`);
+  }
+  return false;
 }
 // Process environment is immutable for a running container in normal use. Keep
 // the startup view so readiness/redaction stays consistent across reconnects
@@ -686,6 +718,14 @@ const VERDICT_WATCH_INTERVAL_MS = RELAY_TEST_TIMING ? 30 : 5000;
 let VERDICT_SETTLE_MS = 2000;
 const MAX_RECONNECT_DELAY_MS = 60000;
 const BASE_RECONNECT_DELAY_MS = 1000;
+// hivecommons/hive#24183, #24233: a hive that refuses this relay for its model,
+// reasoning effort, registration token or revoked account will refuse it again
+// on an immediate retry. The relay used to exit on that refusal, and a
+// supervisor that restarted it at once retried every second or two, each
+// attempt a refusal logged on the hub. It now stays up and retries that hub on
+// this slower, growing delay instead.
+const REFUSED_RETRY_BASE_MS = 60 * 1000;
+const REFUSED_RETRY_MAX_MS = 30 * 60 * 1000;
 const TOKEN_REFRESH_MARGIN_MS = 300000;
 const TMUX_COMMAND_TIMEOUT_MS = Number(process.env.HIVE_TMUX_COMMAND_TIMEOUT_MS) || 15000;
 const LIVE_CLI_FIRST_INTERRUPT_DELAY_MS = Number(process.env.HIVE_LIVE_CLI_FIRST_INTERRUPT_DELAY_MS) || 1000;
@@ -763,6 +803,8 @@ const TASK_UNAVAILABLE_RETRY_MS = 30000;
 // slow cadence, announces when work appears, and checks less often while the
 // answer stays the same.
 const NO_MATCHING_WORK_REASON = 'no_matching_work';
+// hivecommons/hive#24191: the hub answers a ready whose model it refuses.
+const MODEL_NOT_ACCEPTED_REASON = 'model_not_accepted';
 const QUEUE_EMPTY_REASON = 'queue_empty';
 const NO_WORK_BACKOFF_MAX_MS = 5 * 60 * 1000;
 const NO_WORK_BACKOFF_FACTOR = 2;
@@ -2344,6 +2386,11 @@ function makeHub(url, token, disabled = false, contributorId = '', repoScope = n
     readyRequestSeq: 0,
     authenticated: false,
     authFailed: false,
+    // #24183, #24233: set when this hub refused the relay for its model,
+    // effort, token or revoked account; the close handler then waits
+    // refusedRetryMs before reconnecting.
+    refusedRetryMs: 0,
+    refusedReason: '',
     // #16462/#16463: set by standby_ack, cleared whenever the connection it
     // was granted on goes away.
     standbyAcked: false,
@@ -3742,6 +3789,10 @@ function sendTo(hub, msg) {
       return;
     }
   }
+  // hivecommons/hive#24191: the rotation entry is chosen here, at the one
+  // point every `ready` passes through, so the model the hub checks is the one
+  // the next task runs on and an entry the hub refused is never offered again.
+  if (msg && msg.type === 'ready' && msg.model === undefined && !selectRotationModelForReady(hub)) return;
   if (hub && hub.ws && hub.ws.readyState === WebSocket.OPEN) {
     if (msg && msg.type === 'ready' && msg.model === undefined) msg = { ...msg, ...readyModelFields() };
     // #7932: a frame the hub cannot read is a frame that never arrives — it is
@@ -4107,6 +4158,8 @@ function reloadHubsFromProjection() {
         stopHub(existing, 'registration token changed');
         existing.regToken = entry.token;
         existing.authFailed = false;
+        existing.refusedRetryMs = 0;
+        existing.refusedReason = '';
         existing.tlsHostMismatch = false;
         existing.reconnectDelay = BASE_RECONNECT_DELAY_MS;
         connectHub(existing);
@@ -5032,6 +5085,27 @@ function sanitizeDeclaredValue(raw) {
 // point. Line-oriented cousin of sanitizeDeclaredValue, which guards the
 // other direction (local CLI output leaving for the hub).
 const HUB_TEXT_MAX_LEN = 2000;
+// modelRejectionLines is what the relay prints when a hive refuses its model
+// (hivecommons/hive#24110): the accepted models as the hive names them on its
+// /contribute page, how to set one, and where to request another. A hive that
+// only has patterns sends accepted_models_are_patterns, since a pattern is not
+// a value that can be put in AGENT_MODEL.
+function modelRejectionLines(msg) {
+  const models = (msg && Array.isArray(msg.accepted_models)) ? msg.accepted_models : [];
+  if (models.length === 0) return [];
+  const lines = ['', 'Models this hive accepts:'];
+  models.forEach(m => lines.push('  - ' + sanitizeHubText(m)));
+  lines.push('');
+  if (msg.accepted_models_are_patterns) {
+    lines.push('Set your model to a model ID matching one of these: export AGENT_MODEL=<model-id>');
+  } else {
+    lines.push('Set your model to the model ID of one of these: export AGENT_MODEL=<model-id>');
+  }
+  const requestURL = typeof msg.model_request_url === 'string' ? sanitizeHubText(msg.model_request_url) : '';
+  lines.push('Want to use a different model? Put in a request with a maintainer' + (requestURL ? ': ' + requestURL : '.'));
+  return lines;
+}
+
 function sanitizeHubText(raw) {
   if (typeof raw !== 'string') return '';
   const clean = raw
@@ -8962,7 +9036,7 @@ function runHeadlessTask(task) {
     return;
   }
 
-  advanceModelRotationForTask();
+  markModelRotationDispatched();
   let built;
   try {
     built = buildHeadlessArgv(prompt);
@@ -14731,6 +14805,8 @@ function handleMessage(data, hub) {
       printOperatorMessageOnce(hub, msg.operator_message);
       hub.authenticated = true;
       hub.authFailed = false;
+      hub.refusedRetryMs = 0;
+      hub.refusedReason = '';
       hub.connectionId = msg.connection_id || '';
       hub.serverCapabilities = Array.isArray(msg.server_capabilities) ? msg.server_capabilities.slice() : [];
       // #22607: report this hive's console diagnostics sharing state and
@@ -14831,18 +14907,29 @@ function handleMessage(data, hub) {
 
     case 'auth_failed':
       console.error(`Authentication with ${hub.url} failed: ${sanitizeHubText(msg.reason)}`);
-      if (msg.accepted_models && msg.accepted_models.length > 0) {
-        console.error('\nThis hive accepts the following models:');
-        msg.accepted_models.forEach(m => console.error('  - ' + sanitizeHubText(m)));
-        console.error('\nSet your model: export AGENT_MODEL=<model>');
-      }
+      for (const line of modelRejectionLines(msg)) console.error(line);
       // A bad token for ONE hub must not take down a working connection to
       // another — only abort the whole process when every configured hub has
       // failed auth (or there is only one, matching the prior behaviour).
       hub.authFailed = true;
+      // #24183, #24233: a model, effort, token or revoked-account refusal
+      // lasts until the hive's list, this relay's settings or the account
+      // changes, so an immediate retry (or an exit a supervisor turns into
+      // one) only repeats it. Keep running and retry this hub on a growing
+      // delay instead.
+      const refusalKind = permanentRefusalKind(msg);
+      if (refusalKind) {
+        hub.refusedRetryMs = hub.refusedRetryMs
+          ? Math.min(hub.refusedRetryMs * 2, REFUSED_RETRY_MAX_MS)
+          : REFUSED_RETRY_BASE_MS;
+        hub.refusedReason = sanitizeHubText(msg.reason);
+        console.error(`Not exiting: ${hub.url} refused this relay's ${REFUSAL_SUBJECT[refusalKind]}, ` +
+          `and retrying straight away would be refused again. Retrying in ${formatQuotaHoldRemaining(hub.refusedRetryMs)}; ` +
+          refusalRemediation(refusalKind));
+      }
       writeRelayStatus();
       if (hubs.every(h => h.authFailed)) {
-        process.exit(1);
+        if (!hubs.some(h => h.refusedRetryMs > 0)) exitProcess(1);
       } else {
         console.error(`Continuing with the remaining ${hubs.filter(h => !h.authFailed).length} hub(s).`);
         if (!currentTask && hub === hubs[activeHubIndex]) {
@@ -15312,6 +15399,19 @@ function handleMessage(data, hub) {
         console.log(`Ignoring task_unavailable from inactive hub ${hub.url}`);
         break;
       }
+      // hivecommons/hive#24191: the hub refused the model this ready named.
+      // With AGENT_MODEL_ROTATION, drop that entry for this hub and ask again
+      // at once on the next one; selectRotationModelForReady stops asking
+      // when none is left. Without rotation the generic path below prints the
+      // hub's message (the accepted models) and keeps asking.
+      if (msg.reason === MODEL_NOT_ACCEPTED_REASON && MODEL_ROTATION && MODEL_ROTATION.size && MODEL) {
+        if (!hub.refusedModels) hub.refusedModels = new Set();
+        hub.refusedModels.add(MODEL);
+        hub.acceptedModels = Array.isArray(msg.accepted_models) ? msg.accepted_models.map(m => sanitizeHubText(String(m))).filter(Boolean) : [];
+        console.log(`${hiveShortName(hub)} does not accept model ${MODEL}${hub.acceptedModels.length ? ` (accepted: ${hub.acceptedModels.join(', ')})` : ''}`);
+        requestWork(hub, 'model_not_accepted');
+        break;
+      }
       // hivecommons/hive#22785: a fix-only ask with no rework waiting. Ask
       // again at the batch poll interval, and say so once, not every retry.
       if (msg.reason === FIX_ONLY_NO_FIX_REASON) {
@@ -15437,6 +15537,44 @@ function wsCloseCorrelation(hub, now = Date.now()) {
     `heartbeat_interval_ms=${HEARTBEAT_INTERVAL_MS} heartbeat_timeout_ms=${HEARTBEAT_TIMEOUT_MS}`;
 }
 
+// permanentRefusalKind names what an auth_failed refused when retrying cannot
+// help until something is fixed: 'model' or 'effort' for a refused model or
+// reasoning effort (#24183), 'token' for an invalid, missing, expired or
+// revoked registration token, 'revoked' for a revoked account (#24233), or
+// null for any other failure (a role claim, a transient auth error), which
+// keeps the old exit behaviour.
+function permanentRefusalKind(msg) {
+  if (!msg) return null;
+  if (Array.isArray(msg.accepted_models) && msg.accepted_models.length > 0) return 'model';
+  if (msg.min_reasoning_effort) return 'effort';
+  const reason = String(msg.reason || '');
+  if (/not accepted by this hive|^No model reported/i.test(reason)) return 'model';
+  if (/reasoning effort/i.test(reason)) return 'effort';
+  // Before 'revoked': a revoked TOKEN is reissued, a revoked account is not.
+  if (/registration token|token expired/i.test(reason)) return 'token';
+  if (/\brevoked\b/i.test(reason)) return 'revoked';
+  return null;
+}
+
+const REFUSAL_SUBJECT = {
+  model: 'model',
+  effort: 'reasoning effort',
+  token: 'registration token',
+  revoked: 'account',
+};
+
+// refusalRemediation says how a contributor ends a lasting refusal.
+function refusalRemediation(kind) {
+  if (kind === 'revoked') {
+    return 'an operator has to restore this account\'s access before this relay can connect.';
+  }
+  if (kind === 'token') {
+    return 'reissue the registration token with `hivectl contribute login` (POST /api/contribute/reissue-token), ' +
+      'or register again with `just contribute-setup <backend>`, and restart the relay if it does not pick the new token up.';
+  }
+  return 'change the model (or effort) and restart the relay to try again sooner.';
+}
+
 function connectHub(hub) {
   if (hub.reconnectTimer) { clearTimeout(hub.reconnectTimer); hub.reconnectTimer = null; }
   if (hub.heartbeatInterval) { clearInterval(hub.heartbeatInterval); hub.heartbeatInterval = null; }
@@ -15513,8 +15651,17 @@ function connectHub(hub) {
       invalidateReadyRetry(hub, 'tls hostname mismatch');
       return;
     }
-    console.log(`Connection to ${hub.url} closed (${describeWsClose(code, reason)}). ` +
-      `${wsCloseCorrelation(hub)}. Reconnecting in ${hub.reconnectDelay}ms...`);
+    // #24183, #24233: a hub that gave this relay a lasting refusal is retried
+    // on the slower refusal delay, with the reason kept on screen.
+    const refused = hub.authFailed && hub.refusedRetryMs > 0;
+    const delay = refused ? hub.refusedRetryMs : hub.reconnectDelay;
+    if (refused) {
+      console.log(`Connection to ${hub.url} closed (${describeWsClose(code, reason)}). ` +
+        `Refused: ${hub.refusedReason}. Retrying in ${formatQuotaHoldRemaining(delay)}...`);
+    } else {
+      console.log(`Connection to ${hub.url} closed (${describeWsClose(code, reason)}). ` +
+        `${wsCloseCorrelation(hub)}. Reconnecting in ${hub.reconnectDelay}ms...`);
+    }
     // #7732: a `ready` in flight on this socket died with it; the auth_ok of
     // the reconnect asks afresh.
     hub.readyOutstanding = false;
@@ -15524,8 +15671,8 @@ function connectHub(hub) {
     hub.scopePending = hub.repoScope !== null || !!hub.scopeSent;
     writeRelayStatus();
     invalidateReadyRetry(hub, 'socket closed');
-    hub.reconnectTimer = setTimeout(() => connectHub(hub), hub.reconnectDelay);
-    hub.reconnectDelay = Math.min(hub.reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
+    hub.reconnectTimer = setTimeout(() => connectHub(hub), delay);
+    if (!refused) hub.reconnectDelay = Math.min(hub.reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
   }));
 
   hub.ws.on('error', (err) => inConsoleHub(hub, () => {
@@ -15638,6 +15785,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     optInTeamMetadata,
     detectAgentCLIVersion,
     sanitizeDeclaredValue,
+    modelRejectionLines,
     handleMessage,
     injectGhToken,
     installTaskMCPConfig,
@@ -15676,7 +15824,8 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     scheduleReadyRetry,
     startProgressReporting,
     progressTick,
-    advanceModelRotationForTask,
+    markModelRotationDispatched,
+    selectRotationModelForReady,
     // Local-only (synthetic pr-review) task surface — kubestellar/hive#5715.
     // PR_REVIEW_EVERY_N is exported so a test can enter the REAL cycle rather
     // than hand-build the task it is meant to be asserting about.
@@ -16213,6 +16362,9 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     currentHiveURLFromRegistry,
     handleTLSHostMismatch,
     connectHub,
+    permanentRefusalKind,
+    REFUSED_RETRY_BASE_MS,
+    REFUSED_RETRY_MAX_MS,
     __setRegistryFetch: fn => { fetchHubRegistry = fn; },
     recordHubSeen,
     writeHubsSeenNow,

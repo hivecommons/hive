@@ -258,7 +258,15 @@ func (s *Server) handleContributeLanding(w http.ResponseWriter, r *http.Request)
 	if s.hubProxied() {
 		hubProxiedJS = "true"
 	}
-	fmt.Fprintf(&page, strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(`<!DOCTYPE html>
+	// {{ACCEPTED_MODELS_ONBOARDING}} / {{ACCEPTED_MODELS_OPERATIONS}}
+	// (hivecommons/hive#24110): the accepted-models notice, rendered from the
+	// live settings on each request. Its values are HTML-escaped by
+	// contributeModelNoticeHTML and %-escaped by fmtLiteral, since it lands in
+	// the format string.
+	modelNotice := s.contributeModelNotice()
+	onboardingModelNoticeHTML := fmtLiteral(contributeModelNoticeHTML(modelNotice, "onboarding-accepted-models"))
+	opsModelNoticeHTML := fmtLiteral(contributeModelNoticeHTML(modelNotice, "ops-accepted-models"))
+	fmt.Fprintf(&page, strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(`<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Contribute to %s</title>
 <!-- #4549 theme FOUC guard. Runs BEFORE the stylesheet below is parsed, so a
      visitor who pinned a theme never sees a frame of the other one. Kept to the
@@ -1087,6 +1095,8 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-audit-share{margin-bottom:var(--sp-5);background:var(--surface-2);border:1px solid var(--line-strong);border-left:3px solid var(--cc-accent);border-radius:var(--r);padding:var(--sp-5) var(--sp-6);font-size:var(--fs-base);color:var(--text);line-height:1.5}
 .cc-audit-share strong{color:var(--text)}
 .cc-audit-share a{color:var(--cc-accent)}
+.cc-model-notice p{margin:0}
+.cc-model-notice p+p{margin-top:var(--sp-2)}
 /* Your assignments (#13454): the caller's own relay_* audit rows, read-only. */
 .cc-assign-card{margin-bottom:var(--sp-7)}
 .cc-assign-card[hidden]{display:none}
@@ -1659,6 +1669,7 @@ select.admin-act{min-width:0;max-width:100%%}
 <div class="stat"><div class="stat-num" style="color:var(--cc-accent)">%d</div><div class="stat-label">Total</div></div>
 %s
 </div>
+{{ACCEPTED_MODELS_ONBOARDING}}
 <div class="steps">
 <h3>How it works</h3>
 <!-- #2548 Branded client entry points: a find-by-SIGHT tile grid. Rendered by
@@ -2348,6 +2359,7 @@ update();  // initial paint: copy block + branded UI in sync from first load
 <span class="pipe-node">approved</span><span class="pipe-arrow">&rarr;</span>
 <span class="pipe-node">merged</span>
 </div>
+{{ACCEPTED_MODELS_OPERATIONS}}
 <div id="policy-body"><div class="ops-empty">Loading policy&hellip;</div></div>
 <!-- Owner-facing Label interests roster (#2637). The contributor editor (#cc-interests)
      and the per-clanker "prefers:" mirror only surface interests to the contributor
@@ -6656,7 +6668,12 @@ function renderPolicy(p){
        allow_labels in allow-mode showed an empty list even when a real allow-list
        was configured (the source of the "Allow: (nothing)" + empty-queue confusion). */
     ['Label filter',esc(p.labels_mode||'deny')+': '+list(p.deny_labels)],
-    ['Model allowlist',(p.reject_unknown_models?'strict &middot; ':'')+list(p.allow_models)],
+    ['Model allowlist',(p.reject_unknown_models?'strict &middot; ':'')+(function(n){
+      /* #24110: show the owner's readable names when they are set, keeping the
+         stored patterns visible for the operator. */
+      if(n&&n.models_enforced&&!n.models_are_patterns&&n.models&&n.models.length)return list(n.models)+' <span class="ops-note">(patterns: '+list(p.allow_models)+')</span>';
+      return list(p.allow_models);
+    })(p.model_notice)],
     ['Reasoning-effort floor',p.min_reasoning_effort?(p.reject_unknown_effort?'strict &middot; ':'')+'&ge; '+esc(p.min_reasoning_effort):'none'],
     ['Skip assigned-to-others',p.skip_assigned_to_others?'yes':'no'],
     ['Repo filter overrides',repoFilterList(p.repo_filters)],
@@ -9044,7 +9061,7 @@ function ccLoadVersion(){
 }
 ccLoadVersion();
 </script>
-</body></html>`, "{{HIVE_BRANCH}}", upstreamBranch()), "{{HIVE_HUB_PROXIED}}", hubProxiedJS), "{{KNOWLEDGE_STATE_PROTOCOL_VERSION}}", knowledgeStateProtocolVersionJS), "{{DASHBOARD_ASSET_LINKS}}", contributeDashboardAssetLinksHTML), "{{CONTRIBUTOR_THEME_LINK}}", themeHeadHTML), projectName, webstatic.MichromaFontFaceCSS, "", customStyleHeadHTML, projectName, len(profiles), tierBoxes.String(), hubURL, hubURLJS, projectNameJS, tierTableRows, customStyleNoticeHTML)
+</body></html>`, "{{HIVE_BRANCH}}", upstreamBranch()), "{{HIVE_HUB_PROXIED}}", hubProxiedJS), "{{KNOWLEDGE_STATE_PROTOCOL_VERSION}}", knowledgeStateProtocolVersionJS), "{{DASHBOARD_ASSET_LINKS}}", contributeDashboardAssetLinksHTML), "{{CONTRIBUTOR_THEME_LINK}}", themeHeadHTML), "{{ACCEPTED_MODELS_ONBOARDING}}", onboardingModelNoticeHTML), "{{ACCEPTED_MODELS_OPERATIONS}}", opsModelNoticeHTML), projectName, webstatic.MichromaFontFaceCSS, "", customStyleHeadHTML, projectName, len(profiles), tierBoxes.String(), hubURL, hubURLJS, projectNameJS, tierTableRows, customStyleNoticeHTML)
 	webstatic.ApplyDocumentScriptSrcElem(w, page.Bytes())
 	_, _ = w.Write(page.Bytes())
 }

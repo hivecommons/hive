@@ -6518,6 +6518,12 @@ type RepoWorkIssue struct {
 	// sweep applies the Spek RFC auto-close rule to a work-detail row as it
 	// does to an actionable one (hivecommons/hive#23709).
 	SpekUmbrella bool `json:"spek_umbrella,omitempty"`
+	// BundleDirective is the root body's maintainer bundle directive
+	// (ParseBundleDirective: consolidate, separate or ""), read here for the
+	// same reason, so the decomposed-parent auto-close keeps a consolidated
+	// root open when the sweep sees it only as a work-detail row
+	// (hivecommons/hive#24210).
+	BundleDirective string `json:"bundle_directive,omitempty"`
 	// LatestPersonComment is the newest comment a person (not a bot, not
 	// this hive) left on the issue, set on reporter_triage rows only
 	// (issue_person_comment.go); nil when there is none or it was not read.
@@ -6557,6 +6563,7 @@ func repoWorkIssueFromIssue(issue Issue, bucket, reason string) RepoWorkIssue {
 		IsTracker:                RendersAsTracker(issue.IsTracker, issue.Labels, progress),
 		Advisory:                 IssueAdvisoryFromBody(issue.Body),
 		SpekUmbrella:             spekmarker.IsUmbrella(issue.Body),
+		BundleDirective:          ParseBundleDirective(issue.Body),
 	}
 }
 
@@ -6613,6 +6620,7 @@ func (c *Client) repoWorkIssue(repo string, issue *gh.Issue, labels []string, bu
 		Reason:          reason,
 		Advisory:        IssueAdvisoryFromBody(issue.GetBody()),
 		SpekUmbrella:    spekmarker.IsUmbrella(issue.GetBody()),
+		BundleDirective: ParseBundleDirective(issue.GetBody()),
 	}
 }
 
