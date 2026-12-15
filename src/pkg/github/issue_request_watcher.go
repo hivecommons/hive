@@ -1463,6 +1463,17 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 						slog.String("repo", req.Repo), slog.Int("parent", req.Parent),
 						slog.String("directive", stamped), slog.String("agent", req.Agent))
 				}
+				// Actor trail (hivecommons/hive#22377 follow-up): the child
+				// was split out by the filing agent, so the monitor and the
+				// PR note can name the decomposer next to the claimer.
+				rootRepo := req.Repo
+				if pr := c.crossRepoParent(req); pr != "" {
+					rootRepo = pr
+				}
+				c.recordActorTrail(req.Repo, res.Number, claims.TrailEntry{
+					Stage: claims.TrailStageFiled, Role: claims.TrailRoleDecomposer, Actor: req.Agent,
+					At: nowFn(), RootRepo: rootRepo, Root: req.Parent,
+				})
 			}
 			// Best-effort GitHub "blocked by" links (#9839), same contract as
 			// the parent link: never a failure of the create.

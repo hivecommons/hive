@@ -176,6 +176,7 @@
             ${stageTrackerIcon('issue', 'ham-kind-ico')}${chip}
             <a class="ham-ref" href="${esc(item.url || '#')}" target="_blank" rel="noopener" title="${esc(stageTrackerTooltip(shown, nowMs))}">#${Number(item.number) || 0}</a>
             ${typeof stageTrackerCreditHtml === 'function' ? stageTrackerCreditHtml(item.credits) : ''}
+            ${typeof stageTrackerPipelineNoteHtml === 'function' ? stageTrackerPipelineNoteHtml(item.pipeline) : ''}
             ${item.claim_reference ? `<span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : ''}
             ${typeof stageTrackerLinkedElsewhereHtml === 'function' ? stageTrackerLinkedElsewhereHtml(item) : ''}
             ${item.umbrella ? `<span class="ham-badge" title="${esc('Umbrella (' + String(item.umbrella) + '): the owner and the hive coordinate it; it is not offered to contributors and can still be closed')}">Umbrella · owner${item.children && item.children.total ? ' ' + Number(item.children.completed) + '/' + Number(item.children.total) : ''}</span>` : item.is_tracker ? `<span class="ham-badge">tracker${item.children && item.children.total ? ' ' + Number(item.children.completed) + '/' + Number(item.children.total) : ''}</span>` : ''}
@@ -188,7 +189,7 @@
         // PR cell keeps its identity (#N, author, lineage, credit) and the
         // full text stays in the link's title= tooltip.
         titleLine = title ? stageTrackerTitleHtml(title) : '';
-        prRefs = [stageTrackerPRRef(item.number, item.url, item.author_kind || '', item.author, title, (title ? title + ' · ' : '') + stageTrackerTooltip(shown, nowMs), false) + (item.lineage && typeof stageTrackerLineageChipHtml === 'function' ? ' ' + stageTrackerLineageChipHtml(item, nowMs) : '') + (typeof stageTrackerCreditHtml === 'function' && item.credits && item.credits.length ? ' ' + stageTrackerCreditHtml(item.credits) : '')];
+        prRefs = [stageTrackerPRRef(item.number, item.url, item.author_kind || '', item.author, title, (title ? title + ' · ' : '') + stageTrackerTooltip(shown, nowMs), false) + (item.lineage && typeof stageTrackerLineageChipHtml === 'function' ? ' ' + stageTrackerLineageChipHtml(item, nowMs) : '') + (typeof stageTrackerCreditHtml === 'function' && item.credits && item.credits.length ? ' ' + stageTrackerCreditHtml(item.credits) : '') + (typeof stageTrackerPipelineNoteHtml === 'function' ? ' ' + stageTrackerPipelineNoteHtml(item.pipeline) : '')];
         leadHtml = li.number
           ? `<div class="ham-head-main${li.closed ? ' ham-issue-closed' : ''}">
             ${stageTrackerIcon('issue', 'ham-kind-ico')}${chip}

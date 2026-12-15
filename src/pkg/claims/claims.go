@@ -388,7 +388,10 @@ type Ledger struct {
 	// on it, so one run is escalated once however often it is observed.
 	escalated map[string]time.Time
 	// listed holds the kick listings (#10527) by issue key.
-	listed      map[string]Listing
+	listed map[string]Listing
+	// trail holds the actor trail per issue key (trail.go): the middle
+	// pipeline stages the claim gate's record makes visible.
+	trail       map[string][]TrailEntry
 	path        string
 	policy      Policy
 	hooks       Hooks
@@ -413,6 +416,7 @@ func New(path string, policy Policy, hooks Hooks) (*Ledger, error) {
 		attempts:  map[string][]Attempt{},
 		escalated: map[string]time.Time{},
 		listed:    map[string]Listing{},
+		trail:     map[string][]TrailEntry{},
 		path:      path,
 		policy:    policy,
 		hooks:     hooks,
@@ -548,6 +552,7 @@ func (l *Ledger) Claim(req Request) (Result, error) {
 		l.claims[key] = next
 		res = Result{Outcome: OutcomeClaimed, Claim: next}
 		l.recordAttemptLocked(next)
+		l.recordTrailLocked(key, TrailEntry{Stage: TrailStageClaimed, Role: TrailRoleClaim, Actor: next.Holder, At: claimedAt})
 	case sameHolder(prev, req):
 		prev.ExpiresAt = now.Add(ttl)
 		prev.PRStarted = prev.PRStarted || req.PRStarted
@@ -561,6 +566,7 @@ func (l *Ledger) Claim(req Request) (Result, error) {
 		res = Result{Outcome: OutcomeTakenOver, Claim: next, Previous: &p}
 		l.endAttemptLocked(prev, "taken over by "+req.Holder, now)
 		l.recordAttemptLocked(next)
+		l.recordTrailLocked(key, TrailEntry{Stage: TrailStageClaimed, Role: TrailRoleClaim, Actor: next.Holder, At: claimedAt})
 	case req.Kind.rank() == prev.Kind.rank():
 		p := prev
 		res = Result{Outcome: OutcomeHeld, Claim: prev, Previous: &p}
@@ -1351,6 +1357,8 @@ type persisted struct {
 	Escalated map[string]time.Time `json:"escalated,omitempty"`
 	// Listed carries the kick listings (#10527).
 	Listed []Listing `json:"listed,omitempty"`
+	// Trail carries the per-issue actor trail (trail.go).
+	Trail map[string][]TrailEntry `json:"trail,omitempty"`
 }
 
 const persistVersion = 1
@@ -1391,6 +1399,16 @@ func (l *Ledger) load() error {
 			l.listed[li.Key()] = li
 		}
 	}
+	for k, list := range p.Trail {
+		if k == "" {
+			continue
+		}
+		for _, e := range list {
+			if e.Stage != "" {
+				l.trail[k] = append(l.trail[k], e)
+			}
+		}
+	}
 	return nil
 }
 
@@ -1416,6 +1434,9 @@ func (l *Ledger) saveLocked() error {
 		p.Listed = append(p.Listed, li)
 	}
 	sort.Slice(p.Listed, func(i, j int) bool { return p.Listed[i].Key() < p.Listed[j].Key() })
+	if len(l.trail) > 0 {
+		p.Trail = l.trail
+	}
 	data, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
 		return err

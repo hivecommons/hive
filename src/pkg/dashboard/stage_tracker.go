@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/actortrail"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
 	forgequeue "github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/github"
@@ -440,6 +441,11 @@ type StageTrackerItem struct {
 	// each (hivecommons/hive#23629, PR rows hivecommons/hive#23707). Empty
 	// when the body carries none.
 	Credits []string `json:"credits,omitempty"`
+	// Pipeline is the actor trail read from the claim ledger: which root RFC
+	// a child came from, who filed it, who claimed it, which consolidator
+	// folded it and which PR carries it. It is display-only metadata; nil on
+	// an item outside the Spek pipeline, so an ordinary row is unchanged.
+	Pipeline *actortrail.Pipeline `json:"pipeline,omitempty"`
 	// Lane is the pipeline route the item is on: issue, hive or contributor.
 	Lane string `json:"lane"`
 	// Stage is the stage number (0 = no stage known); StageSince is when
