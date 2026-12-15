@@ -825,6 +825,11 @@ func runEvalCycle(
 	reviewTargets := make([]review.PullRequest, 0, len(actionable.PRs.Items)+len(actionable.PRs.Held))
 	for _, items := range [][]github.PullRequest{actionable.PRs.Items, actionable.PRs.Held} {
 		for _, pr := range items {
+			// The clanker-requested close policy is still deciding on this PR
+			// (hivecommons/hive#23935): refresh no verdict until it lands.
+			if reviewClankerBlocked(fullRepoName(pr.Repo, cfg.Project.Org), pr.Number, pr.Labels) {
+				continue
+			}
 			// The login author and App authorship scope the fix cycle
 			// cap to PRs the hive did not open (reviewFixAttemptsFor).
 			reviewTargets = append(reviewTargets, review.PullRequest{Repo: fullRepoName(pr.Repo, cfg.Project.Org), Number: pr.Number, Author: pr.Author, AppAuthored: pr.AppAuthored})

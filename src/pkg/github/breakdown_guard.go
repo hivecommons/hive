@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -54,27 +55,26 @@ const duplicateFileSetMinPaths = 2
 // it, and they never compared a new child against the siblings already filed.
 // A spec could therefore be decomposed while unheld, and the same feature
 // could be written twice from one root (#23966 and #23971). Two rules close
-// that gap: the first child of a parent requires the parent claimed by the
-// requesting agent (an unclaimed root is refused with the claim that unblocks
-// it), and every child is compared against the open relay-filed siblings of
-// the same root by normalized title and cited file set, refusing a duplicate
-// and naming the existing item.
+// that gap: the first child of an unheld parent claims the parent for the
+// requesting agent in the same request (so the root always has exactly one
+// owner, and an automatic decomposition needs no separate claim step), and
+// every child is compared against the open relay-filed siblings of the same
+// root by normalized title and cited file set, refusing a duplicate and
+// naming the existing item. Only real conflicts are refused: a root another
+// principal holds, and a duplicate sibling.
 
 // breakdownBlock is the repeat-breakdown guard's verdict on one child
 // request. Open lists the open hive-filed children the refusal names; Holder
 // is the other agent whose breakdown (or claim on the parent) the request
 // would collide with, empty for the sequential #21062 case; ClaimHeld says
-// Holder holds the parent's claim rather than its open children; Unclaimed
-// says the parent has no claim at all, so no one owns the root the child
-// would decompose (hivecommons/hive#23961); Sibling and SiblingWhy name the
-// open sibling this request duplicates. Own reports that the requesting
-// agent is continuing a breakdown of its own, which the root-claim check
-// leaves alone.
+// Holder holds the parent's claim rather than its open children; Sibling and
+// SiblingWhy name the open sibling this request duplicates. Own reports that
+// the requesting agent is continuing a breakdown of its own, which the
+// root-claim step leaves alone.
 type breakdownBlock struct {
 	Open       []ChildRef
 	Holder     string
 	ClaimHeld  bool
-	Unclaimed  bool
 	Own        bool
 	Sibling    ChildRef
 	SiblingWhy string
@@ -82,19 +82,21 @@ type breakdownBlock struct {
 
 // Blocked reports whether the request must be refused.
 func (b breakdownBlock) Blocked() bool {
-	return len(b.Open) > 0 || b.ClaimHeld || b.Unclaimed || b.Sibling.Number > 0
+	return len(b.Open) > 0 || b.ClaimHeld || b.Sibling.Number > 0
 }
 
 // priorBreakdownChildren decides whether req, a child request for its
 // parent, may be filed: it is refused when the parent's open hive-filed
 // children come from an earlier breakdown, from another agent's breakdown in
-// progress, when another principal holds the parent's claim, when the root
-// is unclaimed, or when the child duplicates an open sibling of the same
-// root. requestedAt is when the request was written. An error reading the
-// parent's sub-issues is returned for the caller to log; the guard then lets
-// the request through. A failed claim lookup is logged and lets the request
-// through too, like an unreadable sub-issue list: the guard never stalls a
-// breakdown on a transient read.
+// progress, when another principal holds the parent's claim, or when the
+// child duplicates an open sibling of the same root. An unheld parent is
+// claimed for the requesting agent as part of the same request, so an
+// automatic decomposition needs no separate claim step. requestedAt is when
+// the request was written. An error reading the parent's sub-issues is
+// returned for the caller to log; the guard then lets the request through. A
+// failed claim lookup or claim write is logged and lets the request through
+// too, like an unreadable sub-issue list: the guard never stalls a breakdown
+// on a transient read or write.
 func (c *Client) priorBreakdownChildren(ctx context.Context, req IssueRequest, requestedAt time.Time) (breakdownBlock, error) {
 	if req.Parent <= 0 {
 		return breakdownBlock{}, nil
@@ -119,10 +121,12 @@ func (c *Client) priorBreakdownChildren(ctx context.Context, req IssueRequest, r
 	if block.Blocked() || block.Own {
 		return block, nil
 	}
-	// Starting a breakdown: the root must be held by exactly one owner, and
-	// that owner is the agent filing the children (hivecommons/hive#23961).
-	// A child with no open siblings is the first child, so there is no
-	// earlier breakdown to inherit an owner from.
+	// Starting a breakdown: the root has exactly one owner, and that owner is
+	// the agent filing the children (hivecommons/hive#23961). A child with no
+	// open siblings is the first child, so there is no earlier breakdown to
+	// inherit an owner from. An unheld root is claimed here, in the same
+	// request, so an automatic decomposition keeps working with no human and
+	// no second call; only a root another principal holds is refused.
 	claim, found, cErr := c.prRequestTargetClaim(ctx, owner, name, req.Parent, time.Now())
 	if cErr != nil {
 		if c.logger != nil {
@@ -131,13 +135,36 @@ func (c *Client) priorBreakdownChildren(ctx context.Context, req IssueRequest, r
 		}
 		return block, nil
 	}
-	if !found {
-		block.Unclaimed = true
+	if found {
+		if !c.isOwnTargetClaim(claim, req.Agent) {
+			block.Holder = claim.Identity
+			block.ClaimHeld = true
+		}
 		return block, nil
 	}
-	if !c.isOwnTargetClaim(claim, req.Agent) {
-		block.Holder = claim.Identity
-		block.ClaimHeld = true
+	if strings.TrimSpace(req.Agent) == "" {
+		// No agent to hold it; the request was already authenticated, so let
+		// it through rather than invent a holder.
+		return block, nil
+	}
+	if aErr := c.claimIssueForAgent(ctx, parentRepo, req.Parent, req.Agent, time.Now); aErr != nil {
+		var held *claimHeldError
+		if errors.As(aErr, &held) {
+			// A concurrent decomposition claimed the root between the read and
+			// the write. That is a real conflict; the loser is refused.
+			block.Holder = held.holder
+			block.ClaimHeld = true
+			return block, nil
+		}
+		if c.logger != nil {
+			c.logger.Warn("issue-request watcher: could not claim the parent for a breakdown; child filed without the root claim",
+				slog.String("repo", parentFull), slog.Int("parent", req.Parent), slog.String("agent", req.Agent), slog.String("error", aErr.Error()))
+		}
+		return block, nil
+	}
+	if c.logger != nil {
+		c.logger.Info("issue-request watcher: decomposition claimed its root",
+			slog.String("repo", parentFull), slog.Int("parent", req.Parent), slog.String("agent", req.Agent))
 	}
 	return block, nil
 }
@@ -329,14 +356,6 @@ func concurrentBreakdownRefusal(parentRepo string, parent int, b breakdownBlock)
 	}
 	return fmt.Sprintf("not filed: %s is already breaking %s#%d down and its sub-issues %s are open; do not split it again. Work or comment on those sub-issues, or comment on the parent if that breakdown missed something",
 		b.Holder, parentRepo, parent, strings.Join(names, ", "))
-}
-
-// rootUnclaimedRefusal is the result text for a child refused because nobody
-// holds the root. It names the root and the one action that unblocks the
-// decomposition, so the request is not a dead end (hivecommons/hive#23961).
-func rootUnclaimedRefusal(parentRepo string, parent int) string {
-	return fmt.Sprintf("not filed: %s#%d is not claimed, so no one owns the root you are decomposing. Claim it first (`gh issue edit %d --add-assignee @me`, or the claim relay request) and file its children from that agent, so the root has exactly one owner; if another agent is working it, do not decompose it. Decomposing an unheld root is how two agents build the same feature (#23961)",
-		parentRepo, parent, parent)
 }
 
 // duplicateSiblingRefusal is the result text for a child that duplicates an
