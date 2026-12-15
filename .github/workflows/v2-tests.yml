@@ -3204,7 +3204,7 @@ jobs:
   # Not a required check; failures here never affect PRs.
   warm-gocacheprog:
     if: "!inputs.integration_candidate && vars.HIVE_GOCACHEPROG == '1' && github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch && contains(vars.HIVE_RUNNER_LABELS, 'hive-runners')"
-    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS) }}
+    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
     environment: gocache-write
     timeout-minutes: 40
     defaults:
