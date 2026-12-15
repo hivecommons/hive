@@ -8069,6 +8069,59 @@ test('#7760: a bare omp with no advisor and no session reports config default an
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
+// hivecommons/hive#24113: omp writes modelRoles as a one-line flow mapping.
+// The reader knew only the block form, so a fresh omp relay (no session
+// record yet) authenticated with no model and a hive that accepts only listed
+// models refused it at connect.
+test('#24113: parseOmpConfig reads the flow-mapping form omp writes', () => {
+  const fx = makeOmpFixture({ config: [
+    'modelRoles: { default: anthropic/claude-opus-5-5:high, advisor: "openai-codex/gpt-5.6-terra" }',
+    'advisor: { enabled: true }',
+    'theme: { dark: titanium }',
+    '',
+  ].join('\n') });
+  const relay = loadRelay({ backend: 'omp' });
+  try {
+    assert.deepStrictEqual(relay.parseOmpConfig(path.join(fx.agentDir, 'config.yml')), {
+      defaultSelection: 'anthropic/claude-opus-5-5:high',
+      advisorSelection: 'openai-codex/gpt-5.6-terra',
+      advisorEnabled: true,
+    });
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#24113: a flow-mapping prewalk config resolves its roles', () => {
+  const fx = makeOmpFixture({ config: [
+    'modelRoles: { default: anthropic/claude-opus-5-5, smol: openai-codex/gpt-5.6-luna:low }',
+    'prewalk: { enabled: true }',
+    'defaultThinkingLevel: medium',
+    '',
+  ].join('\n') });
+  const relay = loadRelay({ backend: 'omp' });
+  try {
+    assert.deepStrictEqual(relay.parseOmpPrewalkConfig(path.join(fx.agentDir, 'config.yml')), {
+      enabled: true, from: '@default', into: '@smol', defaultThinkingLevel: 'medium',
+      roles: { default: 'anthropic/claude-opus-5-5', smol: 'openai-codex/gpt-5.6-luna:low' },
+    });
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#24113: with AGENT_MODEL unset and no session record, auth_response and ready carry the configured omp model', () => {
+  const fx = makeOmpFixture({ config: 'modelRoles: { default: anthropic/claude-opus-5-5 }\nsetupVersion: 3\n' });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }));
+    const auth = relay.__sent.find(m => m.type === 'auth_response');
+    assert.strictEqual(auth.model, 'anthropic/claude-opus-5-5');
+    assert.strictEqual(auth.model_source, 'configured');
+    relay.sendTo(relay.getHubs()[0], { type: 'ready', seq: 1 });
+    const ready = relay.__sent.find(m => m.type === 'ready');
+    assert.ok(ready, 'expected a ready frame');
+    assert.strictEqual(ready.model, 'anthropic/claude-opus-5-5', 'a ready names the model so a pending hive can admit the relay');
+    assert.strictEqual(ready.model_source, 'configured');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
 // ---------------------------------------------------------------------------
 // hivecommons/hive#22887: after a relay restart, the newest omp session file
 // by mtime alone is the PREVIOUS process's transcript until the relaunched

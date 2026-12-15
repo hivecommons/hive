@@ -505,7 +505,12 @@ func (h *ContributeWSHub) dispatchFixesHeld(user string, conns []*ContributorCon
 		}
 		c.mu.Lock()
 		pong := c.lastPong
+		// #24113: a relay still pending its model takes no fix either.
+		pending := c.modelPendingLocked()
 		c.mu.Unlock()
+		if pending {
+			continue
+		}
 		if target == nil || pong.After(targetPong) {
 			target, targetPong = c, pong
 		}
@@ -887,6 +892,9 @@ func (h *ContributeWSHub) selectFixTask(c *ContributorConnection) *WSMessage {
 func (h *ContributeWSHub) selectFixOnlyTask(c *ContributorConnection) *WSMessage {
 	if reason := repoScopeGateReason(c); reason != "" {
 		return h.taskUnavailable(reason)
+	}
+	if msg := h.modelPendingGate(c); msg != nil {
+		return msg
 	}
 	if msg := h.selectFixTask(c); msg != nil {
 		return msg

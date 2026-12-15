@@ -122,10 +122,15 @@ type ContributorConnection struct {
 	// modelSource / resolvedModel are the provenance of model and, for a
 	// router_alias, the upstream model the CLI recorded (#23359). Sanitized at
 	// auth and refreshed on task_progress. Display metadata only.
-	modelSource     string
-	resolvedModel   string
-	knowledgeLoaded *bool
-	knowledgeError  string
+	modelSource   string
+	resolvedModel string
+	// modelPendingSince is when this relay was admitted without a model under
+	// contribute_reject_unknown_models (#24113); zero once it reported an
+	// accepted one, or when it was never pending. No work is assigned while
+	// it is set (contribute_model_pending.go).
+	modelPendingSince time.Time
+	knowledgeLoaded   *bool
+	knowledgeError    string
 	// advisorModel / advisorEffort name the SECOND model that reviewed this
 	// contributor's work and the effort it ran at (hivecommons/hive#7760) —
 	// omp's --advisor today; any backend that grows a reviewer role can fill
@@ -3887,12 +3892,14 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		return true
 	}
 
-	if allowed, acceptedModels := h.checkModelAllowedFor(profile, msg.Model); !allowed {
-		reason := fmt.Sprintf("Model %q is not accepted by this hive", msg.Model)
-		if msg.Model == "" {
-			reason = "No model specified — this hive requires an accepted model"
-		}
-		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: reason, AcceptedModels: acceptedModels})
+	// #24113: a relay that has not worked out its model yet is admitted
+	// pending rather than refused; settleModelPending filters the name it
+	// reports later, and no work is assigned until then.
+	modelPending := false
+	if allowed, acceptedModels := h.checkModelAllowedFor(profile, msg.Model); !allowed && msg.Model == "" {
+		modelPending = true
+	} else if !allowed {
+		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: modelRefusalReason(msg.Model), AcceptedModels: acceptedModels})
 		h.logger.Info("[contribute-ws] model rejected", "username", profile.GitHubUsername, "model", msg.Model)
 		h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "model_not_accepted")
 		closeWithReason(s.conn, websocket.ClosePolicyViolation, "model not accepted by this hive")
@@ -4068,6 +4075,11 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		lastPong:              time.Now(),
 		capabilities:          caps,
 	}
+	if modelPending {
+		contributor.modelPendingSince = contributor.connectedAt
+		h.logger.Info("[contribute-ws] admitted without a model; no work until it reports an accepted one",
+			"username", profile.GitHubUsername, "limit", contributeModelPendingLimit)
+	}
 
 	// Hand the slot over from the pending counter to h.connections
 	// under the same lock, so the connection is counted exactly once
@@ -4188,6 +4200,11 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 
 func (s *wsSession) handleStandbyDeclare(msg WSMessage) {
 	if s.contributor == nil {
+		return
+	}
+	// #24113: standby_declare names the model too; a refused relay's socket
+	// is already closed.
+	if s.settleModelPending(msg, time.Now()) {
 		return
 	}
 	standby := msg.Standby
@@ -4729,6 +4746,9 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 	h := s.h
 	if s.contributor == nil {
 		return false
+	}
+	if s.settleModelPending(msg, time.Now()) {
+		return true
 	}
 	s.contributor.mu.Lock()
 	// #12805: the scope version this ready was sent under; selection only

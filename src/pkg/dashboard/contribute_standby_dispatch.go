@@ -236,7 +236,8 @@ func (h *ContributeWSHub) pickStandbyCandidate(cfg *config.Config, lane, repo st
 			continue
 		}
 		conn.mu.Lock()
-		if conn.currentTask != nil {
+		// #24113: a relay still pending its model is not a candidate.
+		if conn.currentTask != nil || conn.modelPendingLocked() {
 			conn.mu.Unlock()
 			continue
 		}
