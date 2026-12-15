@@ -736,7 +736,7 @@
 
     function hubExceptionDate(value) {
       if (hubExceptionExpiry(value) === null) return '';
-      return new Date(value).toLocaleDateString();
+      return formatDashboardDate(value);
     }
 
     // hubExceptionState says whether an exception is in force. The server is
@@ -807,7 +807,7 @@
             '<div class="hub-exc-head">' +
               '<strong>' + esc(p.github_username || p.contributor_id) + '</strong>' + badge +
               '<span class="fs-xs text-muted">' + esc(state.why) + '</span>' +
-              '<button class="hv-btn btn-danger btn-sm hub-exc-remove" data-action="removeModelException" data-arg0="' + esc(p.github_username) + '" data-arg-types="s">Remove</button>' +
+              '<button class="hv-btn btn-danger btn-sm hub-exc-remove" data-ux-tier="advanced" data-action="removeModelException" data-arg0="' + esc(p.github_username) + '" data-arg-types="s">Remove</button>' +
             '</div>' +
             '<div class="fs-xs hub-exc-line">Models: ' + models + ' &middot; Effort: ' + effort + '</div>' +
             (ex.note ? '<div class="fs-xs text-muted hub-exc-line">' + esc(ex.note) + '</div>' : '') +
@@ -822,16 +822,16 @@
         .join('');
       const form = '<div class="fs-xs text-muted hub-exc-intro">Grant an exception. The default is ' + HUB_EXCEPTION_DEFAULT_DAYS + ' days; no expiry is a deliberate choice.</div>' +
         '<div class="config-field-row">' +
-          '<div class="config-field"><label for="hub-exc-login">GitHub login</label><input type="text" id="hub-exc-login" placeholder="octocat"></div>' +
-          '<div class="config-field"><label for="hub-exc-models">Models</label><input type="text" id="hub-exc-models" placeholder="gpt-x*, /claude-opus-\\d/"></div>' +
+          '<div class="config-field"><label for="hub-exc-login">GitHub login</label><input type="text" id="hub-exc-login" data-ux-tier="advanced" placeholder="octocat"></div>' +
+          '<div class="config-field"><label for="hub-exc-models">Models</label><input type="text" id="hub-exc-models" data-ux-tier="advanced" placeholder="gpt-x*, /claude-opus-\\d/"></div>' +
         '</div>' +
         '<div class="config-field-row">' +
-          '<div class="config-field"><label for="hub-exc-effort">Effort floor</label><select id="hub-exc-effort">' + effortOptions + '</select></div>' +
-          '<div class="config-field"><label for="hub-exc-days">Days</label><input type="number" id="hub-exc-days" min="1" max="365" value="' + HUB_EXCEPTION_DEFAULT_DAYS + '">' +
-            '<label class="hub-exc-check"><input type="checkbox" id="hub-exc-noexpiry"> No expiry</label></div>' +
+          '<div class="config-field"><label for="hub-exc-effort">Effort floor</label><select id="hub-exc-effort" data-ux-tier="advanced">' + effortOptions + '</select></div>' +
+          '<div class="config-field"><label for="hub-exc-days">Days</label><input type="number" id="hub-exc-days" data-ux-tier="advanced" min="1" max="365" value="' + HUB_EXCEPTION_DEFAULT_DAYS + '">' +
+            '<label class="hub-exc-check"><input type="checkbox" id="hub-exc-noexpiry" data-ux-tier="advanced"> No expiry</label></div>' +
         '</div>' +
-        '<div class="config-field"><label for="hub-exc-note">Why (optional)</label><input type="text" id="hub-exc-note" maxlength="500" placeholder="testing gpt-x for two weeks"></div>' +
-        '<button class="hv-btn btn-primary btn-sm" data-action="grantModelException">Grant exception</button>';
+        '<div class="config-field"><label for="hub-exc-note">Why (optional)</label><input type="text" id="hub-exc-note" data-ux-tier="advanced" maxlength="500" placeholder="testing gpt-x for two weeks"></div>' +
+        '<button class="hv-btn btn-primary btn-sm" data-ux-tier="advanced" data-action="grantModelException">Grant exception</button>';
 
       return list + form;
     }
