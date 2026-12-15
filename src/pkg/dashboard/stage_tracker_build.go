@@ -392,6 +392,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		stageTrackerSetFinisher(&it, decisions, false)
 		it.FiledForHelp = github.ParseFiledForHelpMarker(issue.Body)
 		it.Credits = github.ParseCreditMarker(issue.Body)
+		it.Pipeline = s.stageTrackerPipelineIssue(issue.Repo, issue.Number, issue.Body)
 		stageTrackerBlockedBy(&it, issue.OpenBlockers())
 		stageTrackerBlockedOnPR(&it, issue.Body, bucketReason, status.GitHubBaseURL, prState)
 		stageTrackerSinceUnblock(&it, rec, ok)
@@ -546,6 +547,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			stageTrackerBlockedOnPR(&it, "", reason, status.GitHubBaseURL, prState)
 		}
 		it.LinkedIssues = stageTrackerPRLinkedIssues(pr, repoName, status.GitHubBaseURL)
+		it.Pipeline = s.stageTrackerPipelinePR(pr, it.LinkedIssues)
 		if sup, ok := supersedes[stagelabels.Key(repoName, pr.Number)]; ok {
 			it.Supersedes = &sup
 		}

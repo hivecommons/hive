@@ -312,6 +312,16 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// Correlation-first dispatch (hivecommons/hive#22416): a claim on a child
 	// whose work bundle is formable lands on the bundle's root.
 	client.SetIssueClaimBundle(issueClaimBundle(b.claimBundleScheduler, func() *claims.Ledger { return b.issueClaims }, b.cfg.Project.Org))
+	// Actor-trail recording (hivecommons/hive#22377): the relay records the
+	// filed, consolidated and carried stages on the same claim ledger the
+	// dashboard reads. Installed here so a rebuilt client keeps the recorder,
+	// exactly like the claim hooks above; the ledger is built after this
+	// client (main.go), so resolve it per call.
+	client.SetActorTrailRecorder(func(repo string, issue int, entry claims.TrailEntry) {
+		if b.issueClaims != nil {
+			b.issueClaims.RecordTrail(repo, issue, entry)
+		}
+	})
 	// Every replica of a lane shares one claimed-by label, so a sibling sees
 	// the hold instead of checking only its own per-replica label.
 	client.SetIssueClaimLane(issueClaimLane(b.cfg))
