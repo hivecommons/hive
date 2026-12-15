@@ -2514,13 +2514,18 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 	}
 	openByNumber := make(map[int]*gh.Issue, len(allIssues))
 	openNumbers := make(map[int]struct{}, len(allIssues))
+	openQualities := make(map[int]string, len(allIssues))
 	for _, issue := range allIssues {
 		if !issue.IsPullRequest() {
-			openByNumber[issue.GetNumber()] = issue
-			openNumbers[issue.GetNumber()] = struct{}{}
+			num := issue.GetNumber()
+			openByNumber[num] = issue
+			openNumbers[num] = struct{}{}
+			openQualities[num] = GradeIssueSpecification(issue.GetBody())
 		}
 	}
-	c.openSnapshots.store(fullRepoName(owner, repoName), openNumbers)
+	repoFull := fullRepoName(owner, repoName)
+	c.openSnapshots.store(repoFull, openNumbers)
+	c.openSnapshots.storeIssueQualities(repoFull, openQualities)
 
 	holdSources := c.newHoldSourceDetector(HoldKindIssue, owner, repoName, passStart)
 	defer holdSources.flush()
@@ -3190,13 +3195,18 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 	}
 
 	attributed = append(attributed, collectAttributedPRsFromList(repo, allPRs)...)
+	repoFull := fullRepoName(owner, repoName)
 	for i := range attributed {
 		if attributed[i].IssueQuality != "" {
 			continue
 		}
 		for _, ref := range attributed[i].ReferencedIssues {
-			if iss := openByNumber[ref.Number]; iss != nil {
-				attributed[i].IssueQuality = GradeIssueSpecification(iss.GetBody())
+			refRepo := ref.Repo
+			if refRepo == "" {
+				refRepo = repoFull
+			}
+			if q := c.openSnapshots.issueQuality(refRepo, ref.Number); q != "" {
+				attributed[i].IssueQuality = q
 				break
 			}
 		}
