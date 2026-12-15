@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.218.0)
+
+### Added
+
+- **Model verdicts now separate the model from the person and the repo** ([#24043](https://github.com/hivecommons/hive/issues/24043)). On a hive where most rows come from one or two contributors, a model's verdict mostly measured that person's habits. The PRs-by-model verdict summary (Governor, Operations → Most effective models, MCP `pr_models_read view=summary`) now says so: a row that rests on one contributor, or mostly on one, starts its reason with "1 contributor: this mostly measures that contributor", carries `contributors`, `top_contributor_share` and `concentrated`, and is never listed as Good. Each row is compared with a per-repo baseline (the pool of the repos it worked in, weighted by its share of PRs in each; `baseline_scope: "repo"`, the row's `baseline_interval`), so a model used mostly in a strict repo is no longer marked Poor against a pool dominated by lenient repos. A new `contributor_comparison` puts each contributor's models side by side for everyone who used more than one, numbered rather than named, shown under **Same contributor, different models**.
+
 ## 2026-12-15 (v6.217.0)
 
 ### Added
