@@ -74,7 +74,7 @@ EXTRACT="${WORK}/ttyd-flags.sh"
 #   (a) the transport decision, which the entrypoint runs (and exports)
 #       before the Go binary starts so all three processes agree
 #   (b) the launch flag assembly, from TTYD_PORT= down to the startup banner
-sed -n '/^# ── ttyd transport decision/,/^export HIVE_TTYD_TRANSPORT$/p' "$ENTRYPOINT" > "$EXTRACT"
+sed -n '/^# ── ttyd transport decision/,/^export HIVE_TTYD_TRANSPORT=/p' "$ENTRYPOINT" > "$EXTRACT"
 echo "" >> "$EXTRACT"
 sed -n '/^TTYD_PORT=/,/^[[:space:]]*echo "\[entrypoint\] Starting ttyd/p' "$ENTRYPOINT" \
   | sed '/^[[:space:]]*echo "\[entrypoint\] Starting ttyd/d' >> "$EXTRACT"
