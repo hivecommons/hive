@@ -114,6 +114,9 @@ func New(cfg config.RuntimeConfig, opts ...Option) (crux.Runtime, error) {
 			opt(&o)
 		}
 	}
+	if cfg.Backend != config.BackendCrux {
+		return newAlternateBackend(cfg, o)
+	}
 	if o.sharedPool != nil && cfg.Mode != config.ModeInProcess {
 		return nil, fmt.Errorf("shared session pool is not supported by runtime mode %q", cfg.Mode)
 	}

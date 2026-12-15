@@ -1,5 +1,5 @@
 // Package rossoctl provides an isolated moca Preview pilot, not a selectable
-// Hive runtime. It implements crux.Lifecycle, crux.Observer and crux.Kicker.
+// Hive runtime on its own (backend.go wraps it). It implements crux.Lifecycle, crux.Observer and crux.Kicker.
 package rossoctl
 
 import (

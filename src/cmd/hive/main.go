@@ -2163,6 +2163,18 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		b.logger.Warn("cleared invalid inference launch_cmd; inference and gateway backends launch through claude", "agent", name)
 	}
 	rtCfg := cruxconfig.RuntimeConfigFromEnv()
+	rossoDecision, err := decideRossoctl(b.cfg.Rossoctl, rtCfg.Backend, os.Getenv)
+	if err != nil {
+		b.logger.Error("rossoctl backend is enabled but cannot be configured", "error", err)
+		deps.exit(1)
+		return
+	}
+	if rossoDecision.Register() {
+		rtCfg.Backend = rossoDecision.Backend
+		if deps.registerRossoctl != nil {
+			deps.registerRossoctl(rossoDecision.Endpoints)
+		}
+	}
 	runtimeOptions := []cruxruntime.Option{
 		cruxruntime.WithDefinitions(b.cfg.EnabledAgents()),
 		cruxruntime.WithLogger(b.logger),
