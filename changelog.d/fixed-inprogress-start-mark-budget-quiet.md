@@ -1,0 +1,1 @@
+- An agent start mark skipped because the issue already has its daily quota of hive comments is now logged at debug instead of warning, so it no longer files repeated `in-progress: posting start mark failed` self-reports (#24171).
