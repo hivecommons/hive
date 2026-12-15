@@ -708,15 +708,24 @@ func approvedVerdict(string, int, string) ContributorLaneVerdict {
 
 func TestContributorLaneRefusesNoDCO(t *testing.T) {
 	signed := "Fix the widget\n\nSigned-off-by: Alice <" + contributorLaneTestAuthor + "@example.com>"
+	dcoCheck := []map[string]any{
+		{"name": "build", "status": "completed", "conclusion": "success"},
+		{"name": "DCO", "status": "completed", "conclusion": "success"},
+	}
 	for _, tc := range []struct {
 		name   string
 		labels []string
 		msgs   []string
 		head   string
 		status int
+		detect bool
+		checks []map[string]any
 		want   string
 	}{
 		{name: "hive label overrides signed commits", labels: []string{"no-dco", "dco-signoff: yes"}, msgs: []string{signed}, want: "contributor-lane:no_dco"},
+		{name: "unsigned head on a repo with a DCO check", msgs: []string{"Unsigned fix"}, detect: true, checks: dcoCheck, want: "contributor-lane:no_dco"},
+		{name: "unsigned head on a repo without DCO", msgs: []string{"Unsigned fix"}, detect: true},
+		{name: "no-dco label on a repo without DCO", labels: []string{"no-dco"}, msgs: []string{"Unsigned fix"}, detect: true},
 		{name: "unsigned commit after signed commit", msgs: []string{signed, "Unsigned fix"}, want: "contributor-lane:no_dco"},
 		{name: "wrong signer", msgs: []string{"Fix\n\nSigned-off-by: Someone else <other@users.noreply.github.com>"}, want: "contributor-lane:no_dco"},
 		{name: "commit list cannot be read", status: http.StatusInternalServerError, want: "contributor-lane:dco-check"},
@@ -727,15 +736,22 @@ func TestContributorLaneRefusesNoDCO(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := validContributorFixture()
 			fx.labels, fx.commitMessages, fx.issueComments = tc.labels, tc.msgs, nil
-			fx.commitHead, fx.commitStatus = tc.head, tc.status
+			fx.commitHead, fx.commitStatus, fx.checkRuns = tc.head, tc.status, tc.checks
 			api := newContributorLaneAPI(t, &fx)
 			defer api.Close()
 			policy := defaultContributorLanePolicy()
 			policy.RegistryTiersSufficient = true
 			clock := &contributorLaneClock{at: time.Date(2026, 10, 15, 13, 0, 0, 0, time.UTC)}
+			// The repo is configured to require DCO unless the case relies
+			// on what the CI walk detects (hivecommons/hive#24229).
+			dcoRequired := func(string) (bool, bool) { return true, true }
+			if tc.detect {
+				dcoRequired = func(string) (bool, bool) { return false, false }
+			}
 			engine := newContributorLaneEngine(api.URL, policy, clock, Options{
 				ContributorRegistryTier: registryTiers(map[string]string{contributorLaneTestAuthor: "trusted"}),
 				ContributorSoak:         soakedTracker(clock),
+				StageLabelPolicy:        func() StageLabelPolicy { return StageLabelPolicy{DCORequired: dcoRequired} },
 			})
 			_, reason, err := engine.trySweepContributorLanePR(context.Background(), "widget", "acme", "widget", 7, policy)
 			wantMerges := 0

@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.228.1)
+
+### Fixed
+
+- Hive no longer sends contributor PRs back for a missing DCO sign-off, or holds their merge on the `no-dco` label, in repositories that do not require DCO. Sign-off is enforced where `governor.labels.stage.dco.required` says so or a `dco`/`DCO` check is required or reported on the head ([#24229](https://github.com/hivecommons/hive/issues/24229)).
+
+## 2026-12-15 (v6.228.0)
+
+### Added
+
+- Install KDE Plasma and GNOME widgets from several hives side by side. Each hive gets its own packages, and the desktop picker names include the hive label. Existing widgets keep working; see the [migration guide](src/docs/linux-desktop-widgets.md#replace-widgets-installed-before-multi-hive-support) ([#23886](https://github.com/hivecommons/hive/issues/23886)).
+
 ## 2026-12-15 (v6.227.1)
 
 ### Fixed

@@ -1367,17 +1367,7 @@ func (c *Engine) noteStageDCOGate(owner, repo string, number int, head string, r
 	if !c.stagePolicy().Enabled || number <= 0 {
 		return
 	}
-	gate, squashGate := false, false
-	for _, set := range []map[string]bool{required, observed} {
-		for name := range set {
-			if hgithub.IsDCOContext(name) {
-				gate = true
-			}
-			if isSquashSignoffCheck(name) {
-				squashGate = true
-			}
-		}
-	}
+	gate, squashGate := dcoGateContexts(required, observed)
 	c.stageTrackerOrShared().note(stageKey(owner, repo, number), func(d *stageDetail) {
 		d.DCOGate, d.DCOGateHead, d.SquashSignoffGate = gate, head, squashGate
 	})
