@@ -8122,6 +8122,18 @@ test('#24113: with AGENT_MODEL unset and no session record, auth_response and re
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
+test('#24113: a ready reuses the model already detected instead of re-detecting it', () => {
+  const fx = makeOmpFixture({ config: 'modelRoles: { default: anthropic/claude-opus-5-5 }\nsetupVersion: 3\n' });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    relay.__setDetectedModel('openai-codex/gpt-6.1-terra');
+    relay.sendTo(relay.getHubs()[0], { type: 'ready', seq: 1 });
+    const ready = relay.__sent.find(m => m.type === 'ready');
+    assert.strictEqual(ready.model, 'openai-codex/gpt-6.1-terra',
+      'an idle poll must not re-read config/session when a model is already known');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
 // ---------------------------------------------------------------------------
 // hivecommons/hive#22887: after a relay restart, the newest omp session file
 // by mtime alone is the PREVIOUS process's transcript until the relaunched

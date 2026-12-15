@@ -3773,11 +3773,12 @@ function sendTo(hub, msg) {
 // readyModelFields names the model in effect on a `ready`
 // (hivecommons/hive#24113): a hive that only accepts listed models admits a
 // relay that connected before it could name one as pending, and starts
-// handing it work once a `ready` names an accepted model. Re-detected here
-// because an idle relay reports nothing else that would carry it. Empty when
-// no model is known yet; an older hub ignores the fields.
+// handing it work once a `ready` names an accepted model. `ready` goes out on
+// every idle poll, so a model already known is reused; only an unknown one is
+// re-detected, since an idle relay reports nothing else that would carry it.
+// Empty when no model is known yet; an older hub ignores the fields.
 function readyModelFields() {
-  const model = refreshDetectedModel();
+  const model = effectiveModel() || refreshDetectedModel();
   return model ? { model, ...modelSourceFields() } : {};
 }
 
