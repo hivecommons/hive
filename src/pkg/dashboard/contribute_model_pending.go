@@ -64,8 +64,12 @@ func (c *ContributorConnection) modelPending() bool {
 }
 
 // modelPendingGate is the task_unavailable answer for a pending connection,
-// or nil when c may be handed work.
+// or for one held on a model the hive refuses (#24191), or nil when c may be
+// handed work.
 func (h *ContributeWSHub) modelPendingGate(c *ContributorConnection) *WSMessage {
+	if msg := h.modelHoldGate(c); msg != nil {
+		return msg
+	}
 	if !c.modelPending() {
 		return nil
 	}

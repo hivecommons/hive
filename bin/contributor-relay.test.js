@@ -23824,11 +23824,82 @@ test('AGENT_MODEL_ROTATION reports a concrete rotated model, advancing per headl
   try {
     const expectedFirst = createModelRotation(models, 'hive-omp-relay-3').current();
     assert.strictEqual(authModelFields(relay).model, expectedFirst);
-    relay.advanceModelRotationForTask();
-    assert.strictEqual(relay.progressModelFields().model, expectedFirst, 'first dispatch keeps the startup pick');
-    relay.advanceModelRotationForTask();
-    assert.strictEqual(relay.progressModelFields().model, models[(models.indexOf(expectedFirst) + 1) % models.length], 'next dispatch rotates');
+    // #24191: an unused entry is kept for the next ready; one that ran a task
+    // is moved past before the next ready.
+    assert.strictEqual(relay.selectRotationModelForReady(null), true);
+    assert.strictEqual(relay.progressModelFields().model, expectedFirst, 'first ready keeps the startup pick');
+    relay.markModelRotationDispatched();
+    assert.strictEqual(relay.progressModelFields().model, expectedFirst, 'dispatch itself does not change the model');
+    relay.selectRotationModelForReady(null);
+    assert.strictEqual(relay.progressModelFields().model, models[(models.indexOf(expectedFirst) + 1) % models.length], 'the ready after a task rotates');
   } finally { teardown(relay); }
+});
+
+// hivecommons/hive#24191: the hub filters the model named on each ready, so
+// the rotation must name the model the next task runs on, and skip entries
+// the hub refuses.
+function rotationRelay(models) {
+  const relay = loadRelay({
+    backend: 'copilot',
+    model: '',
+    env: { AGENT_MODEL_ROTATION: models.join(','), HIVE_CONTAINER_NAME: 'hive-rotation-24191' },
+  });
+  const hub = relay.getHubs()[0];
+  const sent = [];
+  hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+  relay.setCliReady(true);
+  relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor' }), hub);
+  const readies = () => sent.filter(m => m.type === 'ready');
+  const askAgain = () => { hub.readyOutstanding = false; relay.requestWork(hub, 'test'); };
+  return { relay, hub, readies, askAgain };
+}
+
+test('#24191 the model named on ready is the model the dispatched task runs on', () => {
+  const { relay, readies, askAgain } = rotationRelay(['model-a', 'model-b', 'model-c']);
+  try {
+    for (let i = 0; i < 4; i++) {
+      const named = readies().at(-1).model;
+      assert.ok(named, 'every ready names a model');
+      relay.markModelRotationDispatched();
+      assert.strictEqual(relay.progressModelFields().model, named, `task ${i} runs on the model its ready named`);
+      askAgain();
+      assert.notStrictEqual(readies().at(-1).model, named, `the ready after task ${i} names the next entry`);
+    }
+  } finally { teardown(relay); }
+});
+
+test('#24191 with one accepted and one refused model every task runs on the accepted one', () => {
+  const { relay, hub, readies, askAgain } = rotationRelay(['anthropic/opus', 'openai/gpt-4o']);
+  try {
+    const refuse = () => relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'model_not_accepted', accepted_models: ['anthropic/*'] }), hub);
+    if (readies().at(-1).model === 'openai/gpt-4o') refuse();
+    assert.strictEqual(readies().at(-1).model, 'anthropic/opus', 'a refused entry is replaced by the next one at once');
+    for (let i = 0; i < 3; i++) {
+      relay.markModelRotationDispatched();
+      assert.strictEqual(relay.progressModelFields().model, 'anthropic/opus');
+      askAgain();
+      const named = readies().at(-1).model;
+      if (named === 'openai/gpt-4o') refuse();
+      assert.strictEqual(readies().at(-1).model, 'anthropic/opus', `task ${i + 1} is asked for on the accepted model`);
+    }
+  } finally { teardown(relay); }
+});
+
+test('#24191 a relay whose rotation the hub refuses entirely stops asking for work', () => {
+  const { relay, hub, readies } = rotationRelay(['openai/gpt-4o', 'openai/o3']);
+  const errors = [];
+  const origError = console.error;
+  console.error = (...a) => errors.push(a.join(' '));
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'model_not_accepted', accepted_models: ['anthropic/*'] }), hub);
+    assert.strictEqual(readies().length, 2, 'the second entry is offered once');
+    relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'model_not_accepted', accepted_models: ['anthropic/*'] }), hub);
+    assert.strictEqual(readies().length, 2, 'no ready once every entry is refused');
+    assert.ok(errors.some(e => /accepts none of the AGENT_MODEL_ROTATION models/.test(e) && /anthropic\/\*/.test(e)), errors.join('\n'));
+  } finally {
+    console.error = origError;
+    teardown(relay);
+  }
 });
 
 test('#23358 a litellm route is router_alias and its recorded response model is resolved_model', () => {
