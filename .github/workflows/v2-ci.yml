@@ -320,6 +320,11 @@ jobs:
         working-directory: .
         run: python3 .github/scripts/test-docker-base-registry-retry.py
 
+      - name: Docker affected-image selector tests
+        if: steps.select.outputs.run == 'true'
+        working-directory: .
+        run: python3 .github/scripts/test-docker-affected-images.py
+
       # test-rest selector and non-code diff classification (#23910
       # follow-up): hermetic bash, exercises the shard skip logic and the
       # non-code allowlist against the real path shapes of #23896/#23898.
@@ -1623,6 +1628,9 @@ jobs:
     if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-ci == 'true') }}
     runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
     strategy:
       fail-fast: false
       matrix:
@@ -1670,6 +1678,29 @@ jobs:
       - name: Skip non-hive images on push
         if: "!inputs.integration_candidate && github.event_name != 'pull_request' && matrix.name != 'hive'"
         run: echo "skip=true" >> "$GITHUB_ENV"
+
+      # Go-only diffs: skip the legs whose Dockerfile build targets do not
+      # depend on a changed package (docker-affected-images.py). The leg still
+      # reports success, so every required `docker (...)` context is kept.
+      # Anything unprovable, any error and every non-pull-request run builds.
+      - name: Skip images this diff cannot change
+        if: steps.select.outputs.run == 'true' && !inputs.integration_candidate && github.event_name == 'pull_request' && vars.HIVE_AFFECTED_TEST_SELECTION != 'off'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          LEG: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename' > "$RUNNER_TEMP/changed-files.txt"
+          images=$(python3 .github/scripts/docker-affected-images.py < "$RUNNER_TEMP/changed-files.txt")
+          echo "Affected images: $images"
+          if [ "$images" != all ]; then
+            case " $images " in
+              *" $LEG "*) ;;
+              *) echo "skip=true" >> "$GITHUB_ENV"; echo "No dependency of the $LEG image changed; reporting success without building it." ;;
+            esac
+          fi
 
       - name: Set up Docker Buildx
         if: env.skip != 'true' && steps.select.outputs.run == 'true'
