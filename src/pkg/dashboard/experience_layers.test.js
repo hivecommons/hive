@@ -58,7 +58,18 @@ function harness() {
     'skin-coach-body': element('skin-coach-body'),
     'skin-coach-close': element('skin-coach-close'),
     'oc-xp-tier': element('oc-xp-tier'),
+    'xp-tier-beginner': element('xp-tier-beginner', { 'data-xp-tier-option': 'beginner' }),
+    'xp-tier-intermediate': element('xp-tier-intermediate', { 'data-xp-tier-option': 'intermediate' }),
+    'xp-tier-advanced': element('xp-tier-advanced', { 'data-xp-tier-option': 'advanced' }),
   };
+  const tierOptions = [
+    elements['xp-tier-beginner'],
+    elements['xp-tier-intermediate'],
+    elements['xp-tier-advanced'],
+  ];
+  // The shipped markup starts the group hidden until a status frame resolves
+  // a layer; mirror that so the reveal is exercised.
+  elements['oc-xp-tier'].hidden = true;
   const sectionOverview = element('overview-section', { 'data-dashboard-section': 'overview-section' });
   const sectionAgents = element('agents-section', { 'data-dashboard-section': 'agents-section' });
   const sectionRepos = element('repos-section', { 'data-dashboard-section': 'repos-section' });
@@ -105,6 +116,7 @@ function harness() {
     },
     querySelectorAll(selector) {
       if (selector === '[data-experience-control], [data-acmm-min], [data-ux-tier]') return controls;
+      if (selector === '[data-xp-tier-option]') return tierOptions;
       if (selector === '[data-dashboard-section]') return sections;
       if (selector === '.oc-nav-item[data-section]') return navItems;
       return [];
@@ -148,7 +160,8 @@ function harness() {
   vm.runInContext(source('experience'), ctx);
   vm.runInContext(source('onboarding-gate'), ctx);
   vm.runInContext(source('skin-coach'), ctx);
-  return { ctx, document, window, elements, sections, controls, autoMerge, debugControl, navItems, body, store, toasts };
+  const tierOption = tier => elements['xp-tier-' + tier];
+  return { ctx, document, window, elements, sections, controls, autoMerge, debugControl, navItems, body, store, toasts, tierOptions, tierOption };
 }
 
 function matrixFixture() {
@@ -258,6 +271,71 @@ test('the persisted tier round-trips per hive and applies the resolved sections'
   assert.equal(h.ctx.hiveExperiencePersistedTier('h2'), 'beginner');
   h.ctx.hiveExperienceSetTier('intermediate', h.window._lastStatus);
   assert.equal(h.ctx.hiveExperiencePersistedTier('h1'), 'intermediate');
+});
+
+test('the View control renders all three tiers and marks the persisted one', () => {
+  const h = harness();
+  h.store.set('hive.experience.tier.h1', 'intermediate');
+  h.window._lastStatus = { hiveId: 'h1', acmmLevel: 3 };
+  h.ctx.hiveApplyExperienceLayer(h.window._lastStatus);
+  assert.equal(h.elements['oc-xp-tier'].hidden, false);
+  assert.deepEqual(h.tierOptions.map(o => o.textContent), ['Beginner', 'Intermediate', 'Advanced']);
+  assert.equal(h.tierOption('intermediate').getAttribute('aria-checked'), 'true');
+  assert.equal(h.tierOption('intermediate').getAttribute('tabindex'), '0');
+  assert.equal(h.tierOption('beginner').getAttribute('aria-checked'), 'false');
+  assert.equal(h.tierOption('advanced').getAttribute('aria-checked'), 'false');
+  assert.equal(h.tierOption('advanced').getAttribute('tabindex'), '-1');
+});
+
+test('picking a View option sets that tier directly, never the next one', () => {
+  const h = harness();
+  h.window._lastStatus = { hiveId: 'h1', acmmLevel: 2 };
+  h.store.set('hive.experience.tier.h1', 'beginner');
+  // The markup wires each option to setExperienceTier with its own tier, so a
+  // click on Advanced cannot land on the tier after Beginner by cycling.
+  const topbar = fs.readFileSync(path.join(__dirname, 'static-src', 'html', 'topbar.html'), 'utf8');
+  for (const tier of ['beginner', 'intermediate', 'advanced']) {
+    assert.match(topbar, new RegExp('data-xp-tier-option="' + tier + '"[^>]*data-action="setExperienceTier" data-arg0="' + tier + '"'));
+  }
+  h.ctx.setExperienceTier('advanced');
+  assert.equal(h.store.get('hive.experience.tier.h1'), 'advanced');
+  assert.equal(h.tierOption('advanced').getAttribute('aria-checked'), 'true');
+  assert.equal(h.tierOption('intermediate').getAttribute('aria-checked'), 'false');
+  // The toast keeps the same wording the cycling action used.
+  assert.deepEqual(h.toasts[h.toasts.length - 1], ['info', 'View: Advanced']);
+});
+
+test('the View control shows Full console for advanced only at ACMM L6', () => {
+  const h = harness();
+  h.store.set('hive.experience.tier.h1', 'advanced');
+  h.ctx.hiveApplyExperienceLayer({ hiveId: 'h1', acmmLevel: 5 });
+  assert.equal(h.tierOption('advanced').textContent, 'Advanced');
+  h.ctx.hiveApplyExperienceLayer({ hiveId: 'h1', acmmLevel: 6 });
+  assert.equal(h.tierOption('advanced').textContent, 'Full console');
+  // The other two options keep their plain names at L6.
+  assert.equal(h.tierOption('beginner').textContent, 'Beginner');
+  assert.equal(h.tierOption('intermediate').textContent, 'Intermediate');
+});
+
+test('the View control stays hidden until a status frame resolves a layer', () => {
+  const h = harness();
+  assert.equal(h.elements['oc-xp-tier'].hidden, true);
+  h.ctx.hiveApplyExperienceLayer({ hiveId: 'h1', acmmLevel: 1 });
+  assert.equal(h.elements['oc-xp-tier'].hidden, false);
+});
+
+test('arrow keys move the View selection along the radio group', () => {
+  const h = harness();
+  h.window._lastStatus = { hiveId: 'h1', acmmLevel: 2 };
+  h.store.set('hive.experience.tier.h1', 'beginner');
+  h.ctx.hiveApplyExperienceLayer(h.window._lastStatus);
+  const key = (target, keyName) => ({ target, key: keyName, preventDefault() {} });
+  h.ctx.hiveExperienceTierKeydown(key(h.tierOption('beginner'), 'ArrowRight'));
+  assert.equal(h.store.get('hive.experience.tier.h1'), 'intermediate');
+  h.ctx.hiveExperienceTierKeydown(key(h.tierOption('intermediate'), 'End'));
+  assert.equal(h.store.get('hive.experience.tier.h1'), 'advanced');
+  h.ctx.hiveExperienceTierKeydown(key(h.tierOption('advanced'), 'ArrowRight'));
+  assert.equal(h.store.get('hive.experience.tier.h1'), 'beginner');
 });
 
 test('coach suggestion is propose-only until the person confirms', () => {

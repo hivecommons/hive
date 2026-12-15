@@ -53,7 +53,21 @@
           </button>
           <div class="avatar-menu-divider"></div>
           <div class="avatar-menu-label">View and look</div>
-          <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="oc-xp-tier" data-action="cycleExperienceTier" hidden title="Experience layer for this hive. Layers change what you see, never what you may do."><span class="nav-chip__label">View: Beginner</span></button>
+          <!-- View (experience) tier: all three levels stay visible at once
+               so the control reads as a choice rather than a current value.
+               The container keeps the #oc-xp-tier id (hidden until a status
+               frame resolves a layer, and hidden by the getting-started gate)
+               so the existing hide rules keep working. Each option is a
+               role="radio" button; experience.js renders the selected state
+               and the "Full console" advanced label at ACMM L6. -->
+          <div class="avatar-menu-xp" id="oc-xp-tier" hidden>
+            <div class="xp-tier-segmented" role="radiogroup" aria-label="View level" aria-describedby="oc-xp-tier-caption" title="Experience layer for this hive. Layers change what you see, never what you may do.">
+              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="beginner" data-action="setExperienceTier" data-arg0="beginner">Beginner</button>
+              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="intermediate" data-action="setExperienceTier" data-arg0="intermediate">Intermediate</button>
+              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="advanced" data-action="setExperienceTier" data-arg0="advanced">Advanced</button>
+            </div>
+            <p class="avatar-menu-xp-caption" id="oc-xp-tier-caption">View level changes what you see, never what you may do.</p>
+          </div>
           <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="skin-coach-btn" data-action="openSkinCoach" title="Skin Coach: answer four questions and get a proposed look and layer. Nothing applies until you confirm."><span class="nav-chip__icon" aria-hidden="true">✨</span> Coach</button>
           <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="oc-skin-btn" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Skins"><span class="nav-chip__icon" aria-hidden="true">🎨</span><span id="oc-skin-btn-label">Skins</span></button>
         </div>

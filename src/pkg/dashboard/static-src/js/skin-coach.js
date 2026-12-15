@@ -510,7 +510,7 @@
     function skinCoachDismiss() { hiveSkinCoachDismiss(); }
     function skinCoachNever() { hiveSkinCoachNever(); }
     function skinCoachRefreshProposal() { hiveSkinCoachRefreshProposal(); }
-    function cycleExperienceTier() { return hiveExperienceCycleTier(); }
+    function setExperienceTier(tier) { return hiveExperienceSetTierFromControl(tier); }
     document.addEventListener('DOMContentLoaded', function () {
       if (window.HIVE_KIOSK || window.HIVE_POPOUT || window.HIVE_DISPLAY || window.HIVE_READER) return;
       hiveSkinCoachRecordDevice();
