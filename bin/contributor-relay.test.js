@@ -6912,6 +6912,93 @@ test('agy ToS wizard selects Done, but non-agy or prose matches do not', () => {
   } finally { teardown(codex); }
 });
 
+test('#24071 agy tall color-scheme wizard classifies as onboarding despite 22-line preview box', () => {
+  const tallThemePane = [
+    'Welcome to Antigravity CLI!',
+    '',
+    'Choose your color scheme:        ╭──────────────────────────────────────────╮',
+    '  > terminal                     │ > you: add a greeting function           │',
+    '    light                        │   Here\'s the change:                     │',
+    '    solarized light              │   3     import "fmt"                     │',
+    '    colorblind-friendly light    │   4                                      │',
+    '    dark                         │   5  -  func main() {                    │',
+    '    solarized dark               │   5  +  func greet(name string) {        │',
+    '    colorblind-friendly dark     │   6  +      fmt.Printf("Hello!\\n")       │',
+    '    tokyo night                  │   7     }                                │',
+    '                                 │   ▾ Thought Process                      │',
+    '                                 │     I need to add a greeting function.   │',
+    '                                 │   ⚙ tool: write_file main.go             │',
+    '                                 │   ◉ task: Implementing greeting          │',
+    '                                 │   ✗ error: compilation failed            │',
+    '                                 │   ⚠ warning: deprecation warning         │',
+    '                                 │   → link: file:///path/to/main.go        │',
+    '                                 │   ★ accent: highlighted text             │',
+    '                                 │   · dim: press Enter to continue         │',
+    '                                 ╰──────────────────────────────────────────╯',
+    '',
+    '    [Next]',
+    '',
+    '  ↑/↓ Navigate · enter Confirm',
+    '                                                      Gemini 4 Neon · medium',
+  ].join('\n');
+  const relay = loadRelay({ backend: 'agy', cliStates: [tallThemePane] });
+  try {
+    assert.strictEqual(relay.getCLIState(), 'onboarding');
+    assert.strictEqual(relay.blockingPromptKey(tallThemePane), null);
+  } finally { teardown(relay); }
+
+  // Stale "Choose your color scheme:" scrollback without the live wizard footer
+  // must still not trigger onboarding.
+  const staleThemePane = [
+    'Choose your color scheme:',
+    ...Array.from({ length: 20 }, (_, i) => `ordinary output line ${i}`),
+    '> ',
+  ].join('\n');
+  const staleRelay = loadRelay({ backend: 'agy', cliStates: [staleThemePane] });
+  try {
+    assert.notStrictEqual(staleRelay.getCLIState(), 'onboarding');
+  } finally { teardown(staleRelay); }
+});
+
+test('#24071 agy ToS wizard classifies 16-line pane and toggles checked telemetry checkbox off before Done', () => {
+  // Real 16-non-blank-line capture from agy 1.5.0 where "Terms of Service & Data Use"
+  // sits on line 16 from the bottom (outside the 15-line tail) and "> [x]" is checked.
+  const liveTosPane = [
+    'Terms of Service & Data Use',
+    '',
+    'AI coding agents are known to have certain security risks, including autonomous code execution.',
+    'Ensure that you monitor and verify all actions taken by the agent.',
+    '',
+    '--------------------------------------------------------------------------------',
+    '',
+    '  > [x] Yes, I agree to help improve Antigravity CLI by allowing',
+    '      Google to collect and use my Interactions data,',
+    '      subject to the Google Antigravity CLI Terms of Service',
+    '      and Google Privacy Policy. I understand I can',
+    '      choose to opt out later whenever I want via my',
+    '      settings.',
+    '',
+    '      Links:',
+    '      - Terms of Service: https://antigravity.google/terms',
+    '      - Privacy Policy: https://policies.google.com/privacy',
+    '',
+    '    [Previous]      [Done]',
+    '',
+    '  ↑/↓ Navigate · enter Toggle',
+    '                                                      Gemini 4 Neon · high',
+  ].join('\n');
+  const checkedTick = liveTosPane.replace('[x]', '[✓]');
+  const uncheckedLive = liveTosPane.replace('[x]', '[ ]');
+  const agy = loadRelay({ backend: 'agy', cliStates: [liveTosPane] });
+  try {
+    assert.strictEqual(agy.getCLIState(), 'onboarding');
+    assert.strictEqual(agy.blockingPromptKey(liveTosPane), 'Enter Down Right');
+    assert.strictEqual(agy.blockingPromptKey(checkedTick), 'Enter Down Right');
+    assert.strictEqual(agy.blockingPromptKey(uncheckedLive), 'Down Right');
+    assert.strictEqual(agy.blockingPromptKey(AGY_TOS_PANE), 'Down Right');
+  } finally { teardown(agy); }
+});
+
 test('codex no-work verdict is COMPLETE despite stale activity in scrollback', () => {
   const relay = loadRelay({ backend: 'codex' });
   try {
