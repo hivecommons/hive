@@ -130,6 +130,11 @@ func TestModelPendingRelayRefusedOnUnlistedModel(t *testing.T) {
 	if len(got.AcceptedModels) != 1 || got.AcceptedModels[0] != "anthropic/*" {
 		t.Errorf("refusal should list accepted models, got %v", got.AcceptedModels)
 	}
+	// #24110: the refusal after pending admission carries the same notice as
+	// one at connect, including that the list is patterns, not display names.
+	if !got.AcceptedModelsArePatterns {
+		t.Error("refusal should mark the accepted models as patterns")
+	}
 	p.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	for {
 		_, _, err := p.conn.ReadMessage()
