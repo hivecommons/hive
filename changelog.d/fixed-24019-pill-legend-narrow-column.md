@@ -1,0 +1,1 @@
+- The Projects pill legend no longer draws its pills over the next group's captions when a skin places Projects in a narrow column, such as Calm Hive's aside on a wide desktop: the legend's groups now stack or wrap to fit the legend's own width.

@@ -354,7 +354,14 @@
     .repo-legend-band-name { margin-right:var(--sp-2); }
     .repo-legend .repo-pr-band-title { margin:var(--sp-0) var(--sp-2) var(--sp-0) var(--sp-0); }
     .repo-legend .repo-issue-pill, .repo-legend .repo-pr-pill, .repo-legend .repo-issue-plan { display:inline-flex; align-items:center; gap:var(--sp-1); max-width:none; }
+    /* The groups stack on the legend's own width, not the window's (#24019):
+       a skin can put Projects in a ~30rem aside on a wide desktop, where
+       three columns let each group's max-content pills spill over the next
+       group's captions. A group needs ~18rem for its widest pill plus a
+       caption, so three columns need 3 x 18rem plus the two gaps. */
+    .repo-legend-v2 { container: repo-legend / inline-size; }
     .repo-legend-v2 .repo-legend-body { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:var(--sp-3) var(--sp-6); }
+    @container repo-legend (max-width: 56rem) { .repo-legend-v2 .repo-legend-body { grid-template-columns:minmax(0, 1fr); } }
     .repo-legend-colors { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:var(--sp-4); color:var(--muted); font-size:var(--fs-xs); padding-bottom:var(--sp-2); border-bottom:1px solid var(--border); }
     .repo-legend-color { display:inline-flex; align-items:center; gap:var(--sp-2); }
     .repo-legend-swatch { width:10px; height:10px; border-radius:var(--r-pill); background:color-mix(in srgb, var(--legend-c) 35%, transparent); border:1px solid var(--legend-c); }
@@ -382,7 +389,6 @@
     .repo-filtered-chip[hidden] { display:none; }
     .repo-filtered-chip button { border:0; background:transparent; color:inherit; font:inherit; line-height:1; padding:0 var(--sp-1); cursor:pointer; }
     .repos-toolbar { display:flex; align-items:center; gap:var(--sp-3); flex-wrap:wrap; margin:var(--sp-0) var(--sp-0) var(--sp-4); }
-    @media (max-width:640px) { .repo-legend-v2 .repo-legend-body { grid-template-columns:1fr; } }
     .repo-issue-band, .repo-pr-band { min-width:0; margin-bottom:var(--sp-2); }
     .repo-issue-band-title, .repo-pr-band-title { color:var(--muted); font-size:var(--fs-2xs); font-weight:800; letter-spacing:0.08em; text-transform:uppercase; margin:var(--sp-2) var(--sp-0) var(--sp-1); }
     .repo-issue-band-items, .repo-pr-band-items { display:flex; flex-direction:column; min-width:0; gap:var(--sp-2); }
