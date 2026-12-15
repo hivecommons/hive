@@ -607,15 +607,19 @@ governor:
           acme/playground: false
 ```
 
-The automatic merge lanes separately require sign-off on non-Hive PRs even
-on repos without a required DCO check. A `no-dco` label or a non-merge
-commit without a `Signed-off-by:` matching its own author refuses the PR
-with `contributor-lane:no_dco`. The author gets the corresponding 071 or 072
-stage; at 072 the nudge asks for sign-off. A `dco` label or approval does
-not override this guard. A `[bot]` author (Renovate, Dependabot, a trusted
-bot) is exempt, matching the squash attribution policy: a bot cannot sign a
-DCO trailer and its squash stays bot-authored, so the stage reconciler's own
-`no-dco` label does not stop it.
+The automatic merge lanes apply the same per-repo rule before merging a
+non-Hive PR: on a repo that requires DCO (the `dco.required` override above,
+else a `dco` / `DCO` context seen by the head's CI walk), a `no-dco` label
+or a non-merge commit without a `Signed-off-by:` matching its own author
+refuses the PR with `contributor-lane:no_dco`. A head the lane has not
+walked CI for is treated as required. The author gets the corresponding 071
+or 072 stage; at 072 the nudge asks for sign-off. A `dco` label or approval
+does not override this guard. On a repo without a DCO requirement the
+`no-dco` label is informational and does not hold the merge
+([#24229](https://github.com/hivecommons/hive/issues/24229)). A `[bot]`
+author (Renovate, Dependabot, a trusted bot) is exempt, matching the squash
+attribution policy: a bot cannot sign a DCO trailer and its squash stays
+bot-authored, so the stage reconciler's own `no-dco` label does not stop it.
 
 A PR that references or closes an open, same-repo issue labeled `blocked`
 or held also stays out of automatic merge. The reason names the issue and

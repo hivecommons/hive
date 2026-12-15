@@ -15,8 +15,8 @@ func withAssets(t *testing.T, fsys fstest.MapFS) {
 
 func TestRenderRefusesBrokenAssetTrees(t *testing.T) {
 	core := []byte("var HiveWidgetCore = {};\n")
-	kdeMeta := []byte(`{"KPlugin":{"Id":"org.hive.cost"}}`)
-	gnomeMeta := []byte(`{"uuid":"hive-cost@hive","settings-schema":"org.hive.cost"}`)
+	kdeMeta := []byte(`{"KPlugin":{"Id":"org.hivecommons.hive.cost"}}`)
+	gnomeMeta := []byte(`{"uuid":"hive-cost@hivecommons.org","settings-schema":"org.gnome.shell.extensions.hive-cost"}`)
 	for name, tc := range map[string]struct {
 		target string
 		fsys   fstest.MapFS
@@ -59,13 +59,13 @@ func TestRenderRefusesBrokenAssetTrees(t *testing.T) {
 			"shared/hive-widget-core.js":                      {Data: core},
 			"gnome/common/extension.js":                       {Data: []byte("//")},
 			"gnome/common/schemas/hive-widget.gschema.xml.in": {Data: []byte("<schemalist/>")},
-			"gnome/cost/metadata.json":                        {Data: []byte(`{"uuid":"hive-cost@hive"}`)},
+			"gnome/cost/metadata.json":                        {Data: []byte(`{"uuid":"hive-cost@hivecommons.org"}`)},
 		}},
 		"gnome settings-schema escapes the schemas dir": {TargetGNOME, fstest.MapFS{
 			"shared/hive-widget-core.js":                      {Data: core},
 			"gnome/common/extension.js":                       {Data: []byte("//")},
 			"gnome/common/schemas/hive-widget.gschema.xml.in": {Data: []byte("<schemalist/>")},
-			"gnome/cost/metadata.json":                        {Data: []byte(`{"uuid":"hive-cost@hive","settings-schema":"../../etc/x"}`)},
+			"gnome/cost/metadata.json":                        {Data: []byte(`{"uuid":"hive-cost@hivecommons.org","settings-schema":"../../etc/x"}`)},
 		}},
 		"gnome no schema template": {TargetGNOME, fstest.MapFS{
 			"shared/hive-widget-core.js": {Data: core},

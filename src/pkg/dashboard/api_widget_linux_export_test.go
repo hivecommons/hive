@@ -202,12 +202,35 @@ func TestLinuxWidgetExportDefaultsToAllWidgetsAndFollow(t *testing.T) {
 		if w.KeyName != "GNOME · "+w.Widget {
 			t.Errorf("default key name = %q", w.KeyName)
 		}
-		if w.PackageID != "hive-"+w.Widget+"@hivecommons.org" {
+		if w.PackageID != "hive-ha8ac8057f5fd7280-"+w.Widget+"@hivecommons.org" {
 			t.Errorf("package id = %q", w.PackageID)
 		}
 		if !strings.Contains(w.InstallCommand, "gnome-extensions enable "+w.PackageID) {
 			t.Errorf("GNOME install command does not enable %s", w.PackageID)
 		}
+	}
+}
+
+func TestLinuxWidgetExportUsesCanonicalOriginForPackageID(t *testing.T) {
+	s := serverWithWidgetKeys(t)
+	exportID := func(label string) string {
+		t.Helper()
+		rec, body := linuxExport(t, s, "?target=gnome&widget=cost&label="+label, true)
+		if rec.Code != http.StatusOK || len(body.Widgets) != 1 {
+			t.Fatalf("export = %d: %s", rec.Code, rec.Body.String())
+		}
+		return body.Widgets[0].PackageID
+	}
+
+	s.deps.Config.Hub.DashboardURL = "https://first.example.test"
+	first := exportID("Team")
+	s.deps.Config.Dashboard.PublicURL = "https://second.example.test"
+	second := exportID("Team")
+	if first != "hive-h55ef20f6d7a9983b-cost@hivecommons.org" || second != "hive-h8bb66d4528abfcea-cost@hivecommons.org" {
+		t.Fatalf("expected IDs from hub.dashboard_url and dashboard.public_url, got %q and %q", first, second)
+	}
+	if renamed := exportID("Renamed"); renamed != second {
+		t.Fatalf("renaming the label changed package ID %q to %q", second, renamed)
 	}
 }
 

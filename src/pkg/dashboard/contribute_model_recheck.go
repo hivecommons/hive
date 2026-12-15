@@ -1,0 +1,137 @@
+package dashboard
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/hivecommons/hive/pkg/agentaudit"
+)
+
+// Model Filter re-check on a connected relay (hivecommons/hive#24191).
+//
+// The Model Filter used to run once, at connect. A relay that connected on an
+// accepted model and then changed model on the same connection (an
+// AGENT_MODEL_ROTATION entry, a /model inside the CLI) was handed work on a
+// model the hive does not accept. Every ready and standby_declare that names
+// a model now goes through the same check as auth, contributor exception
+// (#24114) included:
+//
+//   - a refused model sets a hold: no work of any kind is handed out while it
+//     is set, and each ready is answered task_unavailable with reason
+//     model_not_accepted, the models the hive accepts and a plain-language
+//     message. The socket stays open, so a relay can move to another model
+//     instead of reconnecting into a refusal loop (#24183);
+//   - a later report the hive accepts clears the hold, without reconnecting;
+//   - a frame that names no model keeps the hold, but the held model is
+//     checked again, so a filter the owner has since widened or turned off
+//     lets the relay back in;
+//   - an effort sent on the same frame is checked against the effort floor
+//     the same way.
+//
+// With Reject Unknown Models off the filter accepts every model, so nothing
+// changes.
+
+// taskUnavailableModelNotAccepted answers a ready from a relay whose reported
+// model the hive does not accept.
+const taskUnavailableModelNotAccepted = "model_not_accepted"
+
+// taskUnavailableEffortBelowFloor answers a ready whose reported reasoning
+// effort is below the hive's floor.
+const taskUnavailableEffortBelowFloor = "effort_below_floor"
+
+// modelHold records why a connected relay is withheld work.
+type modelHold struct {
+	Model          string
+	Effort         string
+	Reason         string
+	AcceptedModels []string
+	Floor          string
+}
+
+// modelHeldLocked reports whether c may not be handed work because of its
+// model: still pending one (#24113) or held on a refused one (#24191). The
+// caller holds c.mu.
+func (c *ContributorConnection) modelHeldLocked() bool {
+	return c.modelPendingLocked() || c.modelHold != nil
+}
+
+// modelHoldGate is the task_unavailable answer for a connection held on a
+// model or effort the hive refuses, or nil when there is no hold.
+func (h *ContributeWSHub) modelHoldGate(c *ContributorConnection) *WSMessage {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	hold := c.modelHold
+	c.mu.Unlock()
+	if hold == nil {
+		return nil
+	}
+	msg := h.taskUnavailable(hold.Reason)
+	msg.Message = hold.message()
+	msg.AcceptedModels = hold.AcceptedModels
+	msg.MinReasoningEffort = hold.Floor
+	return msg
+}
+
+func (m *modelHold) message() string {
+	if m.Reason == taskUnavailableEffortBelowFloor {
+		return fmt.Sprintf("Reasoning effort %q is below this hive's floor (%s); no work is assigned until your relay reports an accepted effort.", m.Effort, m.Floor)
+	}
+	accepted := "none listed"
+	if len(m.AcceptedModels) > 0 {
+		accepted = strings.Join(m.AcceptedModels, ", ")
+	}
+	return fmt.Sprintf("Model %q is not accepted by this hive (accepted: %s); no work is assigned until your relay reports an accepted model.", m.Model, accepted)
+}
+
+// recheckReportedModel applies the Model Filter and effort floor to the model
+// and effort a connected relay names on a ready or standby_declare, setting
+// or clearing the connection's hold. A relay still pending its model is left
+// to settleModelPending.
+func (s *wsSession) recheckReportedModel(msg WSMessage) {
+	c := s.contributor
+	if c == nil {
+		return
+	}
+	h := s.h
+	c.mu.Lock()
+	pending, profile, backend, prev := c.modelPendingLocked(), c.profile, c.cliBackend, c.modelHold
+	c.mu.Unlock()
+	if pending {
+		return
+	}
+	model, effort := msg.Model, msg.ReasoningEffort
+	if model == "" && effort == "" {
+		if prev == nil {
+			return
+		}
+		// No new report: check what the hold was set on against the filter
+		// as it stands now.
+		model, effort = prev.Model, prev.Effort
+	}
+	var hold *modelHold
+	if model != "" {
+		if ok, accepted := h.checkModelAllowedFor(profile, model); !ok {
+			hold = &modelHold{Model: model, Effort: effort, Reason: taskUnavailableModelNotAccepted, AcceptedModels: accepted}
+		}
+	}
+	if hold == nil && effort != "" {
+		if ok, floor := h.checkEffortAllowedFor(profile, backend, effort); !ok {
+			hold = &modelHold{Model: model, Effort: effort, Reason: taskUnavailableEffortBelowFloor, Floor: floor}
+		}
+	}
+	c.mu.Lock()
+	c.modelHold = hold
+	c.mu.Unlock()
+	user := contributorUsername(c)
+	switch {
+	case hold != nil && (prev == nil || prev.Model != hold.Model || prev.Reason != hold.Reason):
+		h.logger.Info("[contribute-ws] connected relay reported a model the hive refuses; withholding work",
+			"username", user, "model", hold.Model, "effort", hold.Effort, "reason", hold.Reason)
+		h.auditRelay(c, agentaudit.AuditRelayRejected, nil, "reason", hold.Reason, "model", auditRelayText(hold.Model))
+	case hold == nil && prev != nil:
+		h.logger.Info("[contribute-ws] held relay reported an accepted model; work resumes",
+			"username", user, "model", msg.Model)
+	}
+}

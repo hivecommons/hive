@@ -411,8 +411,15 @@ func (c *Client) closeDecomposedParent(ctx context.Context, in IssueStageInput, 
 	}
 	// A consolidated root (hive:bundle consolidate) is its own work package:
 	// its children were folded into it, so their closes say nothing about
-	// delivery. It closes only through its own PR or by a person.
-	if ParseBundleDirective(in.Body) == BundleDirectiveConsolidate {
+	// delivery. It closes only through its own PR or by a person. Like
+	// SpekUmbrella, the directive is carried on the input because a
+	// work-detail row has no body (hivecommons/hive#24210); the body is the
+	// fallback for an input built without it.
+	directive := in.BundleDirective
+	if directive == "" {
+		directive = ParseBundleDirective(in.Body)
+	}
+	if directive == BundleDirectiveConsolidate {
 		if logger != nil {
 			logger.Debug("issue stage labels: decomposed parent not auto-closed, consolidated bundle root", "repo", in.Repo, "issue", in.Number)
 		}
