@@ -87,7 +87,9 @@ func TestContributeRunStatsByModelCanonicalField(t *testing.T) {
 	// The two Ornith cases were already one row (case-insensitive key); the
 	// first spelling seen is displayed, as before.
 	orn := byModel["lemonade/Ornith-1.5-35B-A3B-GGUF-Q6_K"]
-	if orn == nil || orn["runs"].(float64) != 2 || orn["canonical_model"] != "ornith-1.5-35b-a3b-gguf-q6-k" {
+	// The quantization suffix is a deployment spelling, not a model: the
+	// canonical id folds it away (hivecommons/hive#24041).
+	if orn == nil || orn["runs"].(float64) != 2 || orn["canonical_model"] != "ornith-1.5-35b-a3b" {
 		t.Fatalf("ornith row: %#v", orn)
 	}
 }
@@ -134,7 +136,7 @@ func TestContributeRunStatsByModelGroupCanonical(t *testing.T) {
 	if first["model"] != "claude-opus-5-5" || first["runs"].(float64) != 3 || second["model"] != "anthropic/claude-opus-5-5" || second["runs"].(float64) != 1 {
 		t.Fatalf("raw_models order/counts = %#v", raws)
 	}
-	orn := byModel["ornith-1.5-35b-a3b-gguf-q6-k"]
+	orn := byModel["ornith-1.5-35b-a3b"]
 	if orn == nil || orn["runs"].(float64) != 2 || orn["failure_rate"].(float64) != 0.5 {
 		t.Fatalf("ornith grouped: %#v", orn)
 	}

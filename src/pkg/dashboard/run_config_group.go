@@ -32,10 +32,14 @@ func backendReportsRoles(backend string) bool {
 }
 
 // foldModelSpelling folds the spelling differences that split one model into
-// look-alike configurations: letter case, and a dash between two all-digit
-// version segments ("claude-sonnet-5-5" → "claude-sonnet-5.5"). It
-// deliberately keeps a provider-routing prefix and a ":tag" suffix, because
-// those are part of the configuration identity (runConfigID's contract).
+// look-alike configurations: letter case, a dash between two all-digit
+// version segments ("claude-sonnet-5-5" → "claude-sonnet-5.5"), a trailing
+// full stop ("gpt-6.2-sol." → "gpt-6.2-sol") and a trailing quantization or
+// file-format suffix ("ornith-1.5-35b-a3b-gguf-q6-k" →
+// "ornith-1.5-35b-a3b"), mirroring modelfamily.Canonical's folds
+// (hivecommons/hive#24041). It deliberately keeps a provider-routing prefix
+// and a ":tag" suffix, because those are part of the configuration identity
+// (runConfigID's contract).
 func foldModelSpelling(model string) string {
 	m := strings.ToLower(strings.TrimSpace(model))
 	if m == "" {
@@ -45,16 +49,23 @@ func foldModelSpelling(model string) string {
 	if i := strings.Index(m, ":"); i >= 0 {
 		base, tag = m[:i], m[i:]
 	}
+	base = strings.TrimRight(base, ".")
+	// Spaces and underscores segment like dashes, as in canonicalID, so a
+	// "q4_k_m" quant suffix folds with the "-q4-k-m" spelling.
+	base = strings.NewReplacer(" ", "-", "_", "-").Replace(base)
 	parts := strings.Split(base, "-")
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
+		if p == "" {
+			continue
+		}
 		if n := len(out); n > 0 && allASCIIDigits(p) && allASCIIDigits(lastDotSegment(out[n-1])) {
 			out[n-1] += "." + p
 			continue
 		}
 		out = append(out, p)
 	}
-	return strings.Join(out, "-") + tag
+	return modelfamily.StripQuantSuffix(strings.Join(out, "-")) + tag
 }
 
 func allASCIIDigits(s string) bool {

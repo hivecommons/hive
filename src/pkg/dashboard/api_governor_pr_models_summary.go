@@ -133,14 +133,18 @@ type governorPRModelSummaryRow struct {
 	EffortLabel    string   `json:"effort_label"`
 	InferredRuns   int      `json:"inferred_runs,omitempty"`
 	UnknownRuns    int      `json:"unknown_runs,omitempty"`
-	Setup          string   `json:"setup"`
-	ConfigID       string   `json:"config_id"`
-	Configuration  string   `json:"configuration"`
-	Legacy         bool     `json:"legacy,omitempty"`
-	Verdict        string   `json:"verdict"`
-	Reason         string   `json:"reason"`
-	PRs            int      `json:"prs"`
-	MergedPRs      int      `json:"merged_prs"`
+	// ProbableDuplicateOf names the stronger model this row's model reads
+	// as a dropped-segment spelling of (#24041); such rows are judged
+	// "Not enough data", never Good/Mixed/Poor on their own.
+	ProbableDuplicateOf string `json:"probable_duplicate_of,omitempty"`
+	Setup               string `json:"setup"`
+	ConfigID            string `json:"config_id"`
+	Configuration       string `json:"configuration"`
+	Legacy              bool   `json:"legacy,omitempty"`
+	Verdict             string `json:"verdict"`
+	Reason              string `json:"reason"`
+	PRs                 int    `json:"prs"`
+	MergedPRs           int    `json:"merged_prs"`
 	// DecidedPRs is merged + closed unmerged, the denominator of MergeRate
 	// and MergeRate's reason. It is rendered beside the rate because the
 	// detail bar divides by PRs (which also counts open PRs), so an operator
@@ -345,6 +349,22 @@ func buildGovernorPRModelsSummaryFacts(resp governorPRModelsResponse, facts *prM
 			rows = append(rows, p)
 		}
 	}
+	// A model that reads as a dropped-segment spelling of a stronger one
+	// (#24041) is shown as its probable duplicate, not judged separately:
+	// its counts stay its own, so nothing is merged on a guess.
+	evidence := map[string]probableDuplicateEvidence{}
+	for _, p := range rows {
+		ev := evidence[p.row.Model]
+		ev.merged += p.counts.merged
+		ev.runs += p.counts.runs
+		evidence[p.row.Model] = ev
+	}
+	for i := range rows {
+		if parent := probableDuplicateParentOf(rows[i].row.Model, evidence); parent != "" {
+			rows[i].row.ProbableDuplicateOf = parent
+			rows[i].ok = false
+		}
+	}
 	// The verdict compares like with like: a row's 95% low bound against the
 	// baseline's own 95% low bound, not its point estimate. A row can be
 	// better on every component and still have a low bound below the pooled
@@ -494,6 +514,9 @@ func prModelSummaryReason(r governorPRModelSummaryRow, c prModelSummaryCounts, s
 		return "No model recorded on these PRs, so they cannot be judged"
 	}
 	if r.Verdict == prModelVerdictInsufficient {
+		if r.ProbableDuplicateOf != "" {
+			return fmt.Sprintf("Probable duplicate of %s: this spelling dropped a segment of that model, so it is not judged separately", r.ProbableDuplicateOf)
+		}
 		if r.MergedPRs < sample.MinMergedPRs || r.MergedPRs == 0 {
 			return fmt.Sprintf("Only %s so far; needs %d to be judged", prModelSummaryPlural(r.MergedPRs, "merged PR", "merged PRs"), sample.MinMergedPRs)
 		}

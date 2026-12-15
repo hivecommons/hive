@@ -28,6 +28,14 @@ func TestFoldModelSpellingFoldsOnlyDigitDashesAndCase(t *testing.T) {
 		// segment: qwen4-35b keeps its dash.
 		{"qwen4-35b-a3b", "qwen4-35b-a3b"},
 		{"gpt-5.1-codex-max", "gpt-5.1-codex-max"},
+		// Trailing punctuation and quantization suffixes (#24041).
+		{"gpt-6.2-sol.", "gpt-6.2-sol"},
+		{"ornith-1.5-35b-a3b-gguf-q6-k", "ornith-1.5-35b-a3b"},
+		{"ornith-1.5-35b-a3b-gguf", "ornith-1.5-35b-a3b"},
+		{"ornith-1.5-35b-a3b-g6-k", "ornith-1.5-35b-a3b"},
+		{"ornith-1.5-35b-a3b-gguf-q4_k_m", "ornith-1.5-35b-a3b"},
+		{"ornith-1.5-35b-gguf-q6-k", "ornith-1.5-35b"},
+		{"some-model-m", "some-model-m"},
 	} {
 		if got := foldModelSpelling(tc.in); got != tc.want {
 			t.Errorf("foldModelSpelling(%q) = %q, want %q", tc.in, got, tc.want)
@@ -43,6 +51,26 @@ func TestGroupedRunConfigMergesSpellingVariantsOnly(t *testing.T) {
 	}
 	if dash, dot := groupedRunConfig(legacyDash), groupedRunConfig(legacyDot); dash.ID != dot.ID {
 		t.Errorf("spelling variants stayed split: %s vs %s", dash.ID, dot.ID)
+	}
+
+	// Quantization and trailing-dot spellings of one local model share a
+	// grouped row (#24041); the spelling missing its a3b segment does not,
+	// because no rule may invent the dropped segment.
+	quant := groupedRunConfig(legacyRunConfig(TaskRunRecord{Backend: "omp", Model: "ornith-1.5-35b-a3b-gguf-q6-k"}))
+	for _, spelling := range []string{
+		"ornith-1.5-35b-a3b-gguf",
+		"ornith-1.5-35b-a3b-g6-k",
+		"ornith-1.5-35b-a3b",
+	} {
+		if got := groupedRunConfig(legacyRunConfig(TaskRunRecord{Backend: "omp", Model: spelling})); got.ID != quant.ID {
+			t.Errorf("quant spelling %q stayed split from %q", spelling, quant.ExecutorModel)
+		}
+	}
+	if missing := groupedRunConfig(legacyRunConfig(TaskRunRecord{Backend: "omp", Model: "ornith-1.5-35b-gguf-q6-k"})); missing.ID == quant.ID {
+		t.Errorf("spelling missing a3b folded into the a3b row")
+	}
+	if dot := groupedRunConfig(legacyRunConfig(TaskRunRecord{Backend: "omp", Model: "gpt-6.2-sol."})); dot.ExecutorModel != "gpt-6.2-sol" {
+		t.Errorf("trailing-dot executor = %q, want gpt-6.2-sol", dot.ExecutorModel)
 	}
 
 	base := groupedRunConfig(legacyRunConfig(TaskRunRecord{Backend: "claude", Model: "claude-sonnet-5.5"}))

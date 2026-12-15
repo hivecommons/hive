@@ -31,6 +31,9 @@ func Normalize(value string) string {
 		v = strings.TrimSpace(v[:i])
 	}
 	v = strings.Trim(v, "`'\"“”‘’")
+	// A trailing full stop is hand-typed punctuation, not part of the id
+	// ("gpt-6.2-sol." is "gpt-6.2-sol", hivecommons/hive#24041).
+	v = strings.TrimRight(v, ".")
 	switch v {
 	case "", "auto", "<agent>", "<backend>", "<model>", "...", "…", "placeholder":
 		return Unknown
@@ -42,15 +45,19 @@ func Normalize(value string) string {
 // per-model statistics aggregate: Normalize, then drop a provider prefix
 // ("openai-codex/gpt-6.1-sol" → "gpt-6.1-sol", "anthropic/claude-opus-5" →
 // "claude-opus-5"), a ":variant" suffix ("gpt-5.6-sol:high" → "gpt-5.6-sol"),
-// a dash between two digits ("claude-opus-5-5" → "claude-opus-5.5") and an
+// a dash between two digits ("claude-opus-5-5" → "claude-opus-5.5"), an
 // effort tier a CLI bakes into the id ("gemini-4-neon-medium" →
-// "gemini-4-neon", see tierSuffixes). Unknown stays Unknown.
+// "gemini-4-neon", see tierSuffixes) and a trailing quantization or file
+// format suffix ("ornith-1.5-35b-a3b-gguf-q6-k" → "ornith-1.5-35b-a3b", see
+// StripQuantSuffix). Unknown stays Unknown.
 func Canonical(model string) string {
 	m := Normalize(model)
 	if m == Unknown {
 		return Unknown
 	}
-	m = stripTierSuffix(canonicalID(m))
+	// canonicalID already strips a trailing quant run, but an effort tier
+	// may sit after it ("…-gguf-q6-k-low"); strip again after the tier.
+	m = StripQuantSuffix(stripTierSuffix(canonicalID(m)))
 	if m == "" {
 		return Unknown
 	}
@@ -62,6 +69,106 @@ func Canonical(model string) string {
 // deliberately absent: it names distinct models ("qwen4-max",
 // "gpt-5.1-codex-max"), not an effort tier of the base model.
 var tierSuffixes = map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true}
+
+// quantFormatSegments are file-format names a local deployment appends to a
+// model id ("-gguf", "-gptq"); they name how the weights are stored, not
+// which model they are, so Canonical folds them away (see
+// StripQuantSuffix).
+var quantFormatSegments = map[string]bool{"gguf": true, "gptq": true, "awq": true, "exl2": true, "marlin": true}
+
+// quantPrecisionSegments are bit-width spellings appended after a format
+// segment ("-f16", "-bf16"); same deployment-only status as the formats.
+var quantPrecisionSegments = map[string]bool{"f16": true, "f32": true, "bf16": true, "fp16": true, "fp8": true, "int4": true, "int8": true}
+
+// isQuantSegment reports whether one dash segment is a quantization or
+// format token: a format or precision name above, a "q<digit>…" level
+// ("q4", "q6", "q4km"), or a truncated format/level fusion a contributor
+// typed by hand ("g6" for "gguf-q6", hivecommons/hive#24041).
+func isQuantSegment(p string) bool {
+	if quantFormatSegments[p] || quantPrecisionSegments[p] {
+		return true
+	}
+	if len(p) >= 2 && (p[0] == 'q' || p[0] == 'g') && isDigit(p[1]) {
+		for i := 2; i < len(p); i++ {
+			if p[i] < 'a' || p[i] > 'z' {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// isQuantTailLetter reports whether p is the single-letter level tail of a
+// quantization suffix once underscores became dashes ("q4_k_m" segments to
+// q4, k, m).
+func isQuantTailLetter(p string) bool {
+	switch p {
+	case "k", "m", "s", "xs":
+		return true
+	}
+	return false
+}
+
+// StripQuantSuffix drops a trailing quantization/format suffix from an id:
+// a run of quant segments, optionally closed by single-letter tails, at the
+// end of the dash segments ("ornith-1.5-35b-a3b-gguf-q6-k" →
+// "ornith-1.5-35b-a3b", "…-a3b-g6-k" likewise). The run must contain a real
+// quant segment, so a model merely ending in "-k" or "-m" keeps its name,
+// and at least two segments must remain, mirroring stripTierSuffix. It is
+// only the trailing run: a format name in the middle of an id is left
+// alone.
+func StripQuantSuffix(id string) string {
+	parts := strings.Split(id, "-")
+	i := len(parts)
+	hasQuant := false
+	for i > 0 {
+		p := parts[i-1]
+		if isQuantSegment(p) {
+			hasQuant = true
+			i--
+			continue
+		}
+		if isQuantTailLetter(p) || allDigits(p) {
+			// allDigits covers the "0" a hand-typed "q8_0" segments to.
+			i--
+			continue
+		}
+		break
+	}
+	if !hasQuant || i == len(parts) || i < 2 {
+		return id
+	}
+	return strings.Join(parts[:i], "-")
+}
+
+// ProbableDuplicateOf reports whether child reads as parent with one or two
+// segments dropped: the same family and second segment, and child's
+// segments a proper subsequence of parent's ("ornith-1.5-35b" for
+// "ornith-1.5-35b-a3b", hivecommons/hive#24041). The dropped segment may be
+// architecture (a3b is active-parameter count), so this never folds the two
+// ids together — it only names the suspicion, for callers to show instead
+// of ranking the shorter spelling as its own model.
+func ProbableDuplicateOf(child, parent string) bool {
+	c, p := Canonical(child), Canonical(parent)
+	if c == Unknown || p == Unknown || c == p {
+		return false
+	}
+	cs, ps := strings.Split(c, "-"), strings.Split(p, "-")
+	if len(cs) < 3 || len(ps) <= len(cs) || len(ps)-len(cs) > 2 {
+		return false
+	}
+	if cs[0] != ps[0] || cs[1] != ps[1] {
+		return false
+	}
+	j := 0
+	for _, seg := range ps {
+		if j < len(cs) && seg == cs[j] {
+			j++
+		}
+	}
+	return j == len(cs)
+}
 
 // stripTierSuffix drops a trailing tierSuffixes segment from a canonical id
 // when at least two segments remain, so a bare vendor-tier name such as
@@ -190,6 +297,7 @@ func Resolve(model, reportedProvider string) Resolved {
 		}
 		id = strings.Join(parts[:len(parts)-1], "-")
 	}
+	id = StripQuantSuffix(id)
 	if o, ok := canonicalOverrides[id]; ok {
 		id = o
 	}
@@ -246,7 +354,7 @@ func canonicalID(m string) string {
 		}
 		out = append(out, p)
 	}
-	return strings.Join(out, "-")
+	return StripQuantSuffix(strings.Join(out, "-"))
 }
 
 // lastSegment is the text after the final dot, so "5.5" reads as digits.

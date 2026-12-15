@@ -438,7 +438,14 @@ func applyGovernorPRModelConfigurations(resp *governorPRModelsResponse, prs []gh
 			sl = &slice{rc: rc, st: &governorPRModelSliceState{}, spellings: map[string]bool{}}
 			m[rc.ID] = sl
 		}
-		addModelSpelling(sl.spellings, raw.ExecutorModel)
+		// The producing run can name a different executor than the trailer
+		// this bucket is keyed by (an older trailer without the prewalk
+		// executor key): a spelling that canonicalizes to another model
+		// would mislabel this row, as a "claude-sonnet-5.5" row once listed
+		// only "gpt-5.6-luna" (#24041).
+		if modelfamily.Canonical(raw.ExecutorModel) == model {
+			addModelSpelling(sl.spellings, raw.ExecutorModel)
+		}
 		sl.st.add(governorPRModelOutcome(pr), pr.Rework)
 	}
 	runStats := aggregateEffectiveRunStatsByConfig(runs, effectiveModelsFilterAll)
