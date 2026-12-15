@@ -174,6 +174,13 @@ const (
 	// only the contributor reading turns it into an admitted, windowless
 	// reading marked auth_mode "api_key".
 	ProbeCauseAPIKeyLogin ProbeErrorCause = "api_key_login" // #nosec G101 -- a probe-cause label, not a credential
+	// ProbeCauseUsageUnavailable: the provider answered with its known usage
+	// envelope, but every window in it was empty or null, so there is no
+	// figure to read (hivecommons/hive#23923: Claude's `/api/oauth/usage`
+	// answering `limits: []`, `five_hour: null`, `seven_day: null` for a
+	// signed-in account). It is not a schema drift, so it must not read as
+	// "changed its usage format". Like every cause it is still a hold.
+	ProbeCauseUsageUnavailable ProbeErrorCause = "usage_unavailable"
 )
 
 // causedError couples a probe error with its ProbeErrorCause so failOpen can
@@ -847,6 +854,11 @@ func claudeHeadroom(provider string, thresholdPct int, body []byte) (Headroom, e
 		return Headroom{}, withCause(ProbeCauseUnrecognizedSchema, fmt.Errorf("claude usage: %d usage window(s) had an unreadable kind, percent or utilization, so the binding limit is unknown (%s)", len(unreadable), strings.Join(unreadable, "; ")))
 	}
 	if len(limits) == 0 {
+		if claudeUsageWindowsAllEmpty(body) {
+			// The known envelope with nothing in it: the account has no
+			// usage figures to report, which is not a schema change.
+			return Headroom{}, withCause(ProbeCauseUsageUnavailable, fmt.Errorf("claude usage: the response carried no usage figures (empty limits, null five_hour and seven_day); response shape %s", claudeUsageShape(body)))
+		}
 		return Headroom{}, withCause(ProbeCauseUnrecognizedSchema, fmt.Errorf("claude usage: no window carried a percent or utilization (unrecognized schema); response shape %s", claudeUsageShape(body)))
 	}
 	used, resetAt := claudeBindingWindow(limits)

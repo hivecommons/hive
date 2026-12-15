@@ -110,21 +110,22 @@ func TestClaudeHeadroomUnreadableTopLevelUtilizationIsUnknown(t *testing.T) {
 	}
 }
 
-// TestClaudeHeadroomUnrecognizedSchemaReportsShapeNotValues pins that when
-// neither `limits` nor the top-level windows carry a reading, the error says
-// what came back — key names and JSON types — without any value or a key that
-// is itself account data, so the next report is diagnosable (#23923).
-func TestClaudeHeadroomUnrecognizedSchemaReportsShapeNotValues(t *testing.T) {
+// TestClaudeHeadroomNoReadingReportsShapeNotValues pins that when neither
+// `limits` nor the top-level windows carry a reading, the error says what came
+// back (key names and JSON types) without any value or a key that is itself
+// account data, so the next report is diagnosable (#23923). The windows here
+// are all empty, so the cause is usage_unavailable, not a schema change.
+func TestClaudeHeadroomNoReadingReportsShapeNotValues(t *testing.T) {
 	h := probeClaudeUsage(t, `{"limits":[],
 		"five_hour":{"utilization":null,"resets_at":null},
 		"seven_day":null,
 		"account_email":"someone@example.com",
 		"org-3f2a9c":{"utilization":12}}`)
 	if h.ProbeErr == nil {
-		t.Fatalf("ProbeErr = nil, want unrecognized schema; got %+v", h)
+		t.Fatalf("ProbeErr = nil, want no reading; got %+v", h)
 	}
-	if h.ProbeErrCause != ProbeCauseUnrecognizedSchema {
-		t.Errorf("ProbeErrCause = %q, want %q", h.ProbeErrCause, ProbeCauseUnrecognizedSchema)
+	if h.ProbeErrCause != ProbeCauseUsageUnavailable {
+		t.Errorf("ProbeErrCause = %q, want %q", h.ProbeErrCause, ProbeCauseUsageUnavailable)
 	}
 	msg := h.ProbeError()
 	for _, want := range []string{"five_hour:{resets_at:null,utilization:null}", "limits:array(0)[]", "seven_day:null", "account_email:string", "?:{utilization:number}"} {
@@ -148,5 +149,44 @@ func TestClaudeUsageShapeListsReadKeysFirstAndDedupesWindows(t *testing.T) {
 	want := `{limits:array(2)[{kind:string,percent:null}],account_note:string}`
 	if got != want {
 		t.Errorf("claudeUsageShape = %s, want %s", got, want)
+	}
+}
+
+// TestClaudeHeadroomEmptyWindowsAreUsageUnavailable pins the response Knuckle
+// logged after #24013 (hivecommons/hive#23923): `limits: []` with null
+// `five_hour` and `seven_day` is the known envelope with no figures in it. It
+// stays a hold with no windows, but its cause is usage_unavailable so the
+// gauge does not claim Claude changed its usage format.
+func TestClaudeHeadroomEmptyWindowsAreUsageUnavailable(t *testing.T) {
+	h := probeClaudeUsage(t, `{"five_hour":null,"limits":[],"seven_day":null}`)
+	if h.ProbeErr == nil {
+		t.Fatalf("ProbeErr = nil, want no reading; got %+v", h)
+	}
+	if h.ProbeErrCause != ProbeCauseUsageUnavailable {
+		t.Errorf("ProbeErrCause = %q, want %q", h.ProbeErrCause, ProbeCauseUsageUnavailable)
+	}
+	if !h.Available || len(h.Limits) != 0 {
+		t.Errorf("no reading must fail open with no windows, got %+v", h)
+	}
+	if msg := h.ProbeError(); !strings.Contains(msg, "limits:array(0)[]") {
+		t.Errorf("published error %q lacks the response shape", msg)
+	}
+}
+
+// TestClaudeHeadroomWindowlessOtherShapesStayUnrecognized pins that only the
+// complete empty envelope is usage_unavailable: a missing key, or limits
+// windows without a percent, still reads as an unrecognized schema.
+func TestClaudeHeadroomWindowlessOtherShapesStayUnrecognized(t *testing.T) {
+	for _, body := range []string{
+		`{"limits":[]}`,
+		`{"limits":[],"five_hour":null}`,
+		`{"five_hour":null,"seven_day":null}`,
+		`{"limits":[{"kind":"session"}],"five_hour":null,"seven_day":null}`,
+		`{"limits":null,"five_hour":null,"seven_day":null}`,
+	} {
+		h := probeClaudeUsage(t, body)
+		if h.ProbeErrCause != ProbeCauseUnrecognizedSchema {
+			t.Errorf("body %s: ProbeErrCause = %q, want %q", body, h.ProbeErrCause, ProbeCauseUnrecognizedSchema)
+		}
 	}
 }

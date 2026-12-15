@@ -2831,7 +2831,11 @@ not "fix" an adapter back to a source that was deliberately rejected:
   payload (no percent in `limits` and no top-level utilization) is reported as
   an explicit error and enters the unknown-data behaviour rather than a
   permissive full-headroom reading; the error names the response's shape (key
-  names and JSON types, never values).
+  names and JSON types, never values). The known envelope with nothing in it
+  (`limits: []` and null `five_hour` / `seven_day`, as a signed-in account can
+  return) is the same hold, but its cause is `usage_unavailable` rather than
+  `unrecognized_schema`, so the Overview gauge does not claim Claude changed
+  its usage format.
 
 - **Agy** — the `/usage` command's structured print-mode envelope, rather than
   the decorative text the earlier prober scraped, and windows carry their reset
