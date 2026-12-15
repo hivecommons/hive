@@ -50,28 +50,9 @@ func prIssueQualityBucket(pr ghpkg.PullRequest) string {
 // effectiveModelsIssueQualityBaseline pools every row's merged PRs of known
 // issue-specification grade to compute per-grade and overall first-pass rates.
 func effectiveModelsIssueQualityBaseline(evidence map[string]*effectiveModelEvidence) effectiveModelsBaseline {
-	merged, first := map[string]int{}, map[string]int{}
-	totalMerged, totalFirst := 0, 0
-	for _, ev := range evidence {
-		for _, b := range effectiveIssueQualityBuckets {
-			merged[b] += ev.issueMerged[b]
-			first[b] += ev.issueFirstPass[b]
-			totalMerged += ev.issueMerged[b]
-			totalFirst += ev.issueFirstPass[b]
-		}
-	}
-	base := effectiveModelsBaseline{rate: map[string]float64{}}
-	if totalMerged == 0 {
-		return base
-	}
-	for _, b := range effectiveIssueQualityBuckets {
-		if merged[b] > 0 {
-			base.rate[b] = float64(first[b]) / float64(merged[b])
-		}
-	}
-	base.overall = float64(totalFirst) / float64(totalMerged)
-	base.ok = true
-	return base
+	return effectiveModelsBucketBaseline(evidence, effectiveIssueQualityBuckets, func(ev *effectiveModelEvidence) (map[string]int, map[string]int) {
+		return ev.issueMerged, ev.issueFirstPass
+	})
 }
 
 // issueQualityFactor is the indirect-standardization factor for one row's

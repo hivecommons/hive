@@ -276,7 +276,7 @@ func BuildPRReworkStatsWithComments(pr PullRequest, reviews []prReviewEvent, com
 			switch {
 			case login != "" && login != prAuthor && !isBot && !hasTrailer:
 				fixCommitAuthors[FixCommitAuthorMaintainer] = true
-			case login != "" && login == prAuthor && !hasTrailer:
+			case login != "" && login == prAuthor && !isBot:
 				fixCommitAuthors[FixCommitAuthorContributor] = true
 			}
 		}
@@ -325,7 +325,11 @@ func BuildPRReworkStatsWithComments(pr PullRequest, reviews []prReviewEvent, com
 func isHiveFixerCommit(pr PullRequest, prAuthor, login string, isBot bool, meta InvocationMeta, hasTrailer bool, attempt int, afterReview bool) bool {
 	if hasTrailer {
 		otherAuthor := login != "" && prAuthor != "" && login != prAuthor
-		otherAgent := meta.Agent != "" && (pr.HiveAgent == "" || strings.EqualFold(pr.HiveAgent, "contributor") || !strings.EqualFold(meta.Agent, pr.HiveAgent))
+		agent := strings.TrimSpace(meta.Agent)
+		prAgent := strings.TrimSpace(pr.HiveAgent)
+		isContributorAgent := strings.EqualFold(agent, "contributor")
+		isFixerAgent := strings.EqualFold(agent, "fixer")
+		otherAgent := agent != "" && !isContributorAgent && (isFixerAgent || (prAgent != "" && !strings.EqualFold(agent, prAgent)))
 		if otherAuthor || attempt > 0 || (afterReview && otherAgent) {
 			return true
 		}

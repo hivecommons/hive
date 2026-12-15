@@ -1,6 +1,7 @@
 package github
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -47,5 +48,29 @@ func TestRecordReviewerAvailabilityAndPRDelay(t *testing.T) {
 	after := PullRequest{CreatedAt: t0.Add(5 * time.Hour), MergedAt: t0.Add(6 * time.Hour)}
 	if PRDelayedByReviewerPause(after, pauses, t0.Add(7*time.Hour)) {
 		t.Fatal("PR opened after pause ended must not be marked delayed")
+	}
+}
+
+func TestRecordReviewerAvailabilityHandlesCorruptVsReadError(t *testing.T) {
+	t0 := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+
+	// Corrupt JSON resets cleanly and records the new pause window.
+	corruptPath := filepath.Join(t.TempDir(), ReviewerPauseLogFile)
+	if err := os.WriteFile(corruptPath, []byte("{not-json"), 0o644); err != nil {
+		t.Fatalf("write corrupt file: %v", err)
+	}
+	if err := RecordReviewerAvailability(corruptPath, false, "paused", t0); err != nil {
+		t.Fatalf("corrupt file should recover, got err: %v", err)
+	}
+	pauses, err := LoadReviewerPauses(corruptPath)
+	if err != nil || len(pauses) != 1 {
+		t.Fatalf("after corrupt recovery: pauses=%+v err=%v, want 1 window", pauses, err)
+	}
+
+	// Non-corrupt read error (e.g. path is a directory) returns an error instead
+	// of resetting the ledger.
+	dirPath := t.TempDir()
+	if err := RecordReviewerAvailability(dirPath, false, "paused", t0); err == nil {
+		t.Fatal("expected read error when ledger path is a directory, got nil")
 	}
 }

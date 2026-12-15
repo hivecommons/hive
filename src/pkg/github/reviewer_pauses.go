@@ -26,6 +26,8 @@ var ReviewerPauseLogPath = filepath.Join(ReviewLinksDir, ReviewerPauseLogFile)
 
 var reviewerPausesMu sync.Mutex
 
+var errCorruptReviewerPauseLedger = errors.New("corrupt reviewer pause ledger")
+
 // ReviewerPauseWindow is one interval during which no configured reviewer
 // agent was available. End is zero while the pause is still active.
 type ReviewerPauseWindow struct {
@@ -60,7 +62,7 @@ func loadReviewerPausesLocked(path string) ([]ReviewerPauseWindow, error) {
 	}
 	var ledger reviewerPauseLedger
 	if err := json.Unmarshal(data, &ledger); err != nil {
-		return nil, fmt.Errorf("parsing %s: %w", path, err)
+		return nil, fmt.Errorf("%w: parsing %s: %w", errCorruptReviewerPauseLedger, path, err)
 	}
 	return ledger.Windows, nil
 }
@@ -80,8 +82,12 @@ func RecordReviewerAvailability(path string, available bool, reason string, at t
 	reviewerPausesMu.Lock()
 	defer reviewerPausesMu.Unlock()
 	windows, err := loadReviewerPausesLocked(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		// Start fresh on a corrupt file rather than dropping new pause state.
+	if err != nil {
+		if !errors.Is(err, errCorruptReviewerPauseLedger) {
+			return err
+		}
+		// Start fresh only on a corrupt JSON file rather than overwriting
+		// pause history after a transient read/permission error.
 		windows = nil
 	}
 	changed := false

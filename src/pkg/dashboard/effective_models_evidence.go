@@ -238,22 +238,27 @@ type effectiveModelsBaseline struct {
 	ok      bool
 }
 
-func effectiveModelsDifficultyBaseline(evidence map[string]*effectiveModelEvidence) effectiveModelsBaseline {
+func effectiveModelsBucketBaseline(
+	evidence map[string]*effectiveModelEvidence,
+	buckets []string,
+	counts func(*effectiveModelEvidence) (merged, first map[string]int),
+) effectiveModelsBaseline {
 	merged, first := map[string]int{}, map[string]int{}
 	totalMerged, totalFirst := 0, 0
 	for _, ev := range evidence {
-		for _, b := range effectiveDifficultyBuckets {
-			merged[b] += ev.merged[b]
-			first[b] += ev.firstPass[b]
-			totalMerged += ev.merged[b]
-			totalFirst += ev.firstPass[b]
+		m, f := counts(ev)
+		for _, b := range buckets {
+			merged[b] += m[b]
+			first[b] += f[b]
+			totalMerged += m[b]
+			totalFirst += f[b]
 		}
 	}
 	base := effectiveModelsBaseline{rate: map[string]float64{}}
 	if totalMerged == 0 {
 		return base
 	}
-	for _, b := range effectiveDifficultyBuckets {
+	for _, b := range buckets {
 		if merged[b] > 0 {
 			base.rate[b] = float64(first[b]) / float64(merged[b])
 		}
@@ -261,6 +266,12 @@ func effectiveModelsDifficultyBaseline(evidence map[string]*effectiveModelEviden
 	base.overall = float64(totalFirst) / float64(totalMerged)
 	base.ok = true
 	return base
+}
+
+func effectiveModelsDifficultyBaseline(evidence map[string]*effectiveModelEvidence) effectiveModelsBaseline {
+	return effectiveModelsBucketBaseline(evidence, effectiveDifficultyBuckets, func(ev *effectiveModelEvidence) (map[string]int, map[string]int) {
+		return ev.merged, ev.firstPass
+	})
 }
 
 // difficultyFactor is the indirect-standardization factor for one row: the
