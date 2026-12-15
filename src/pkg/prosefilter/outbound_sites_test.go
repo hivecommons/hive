@@ -129,6 +129,7 @@ var outboundSites = map[string]outboundSite{
 	"askai.(*RelayAsker).ask":                            machine(reasonSpokeToHub),
 	"auth.(*Provider).fetchIDToken":                      machine(reasonAuth),
 	"betty.DocsRetriever.ask":                            machine(reasonModelPrompt),
+	"rossoctl.(*mocaClient).request":                     machine(reasonModelPrompt),
 	"callback.(*Client).do":                              machine(reasonInternalAPI),
 	"client.(*Client).doJSON":                            machine(reasonInternalAPI),
 	"connector.(*HTTPClient).once":                       machine(reasonInternalAPI),
