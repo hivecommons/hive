@@ -985,22 +985,45 @@ function hiveWidgetActionLetter(action) {
   return null;
 }
 
+// ── The CI gate on the letters ──
+// A row whose head's CI is red or inconclusive offers no approval and no
+// merge: `a` and `m` are not drawn, and `l` posts one instruction to the
+// author instead of deciding the merge. The row
+// carries the state as `ci` (green | red | inconclusive | running), the same
+// one the Activity Monitor reads from human_gate.ci; the server also narrows
+// the decisions list itself, and this keeps the letters honest on an older
+// payload or a hand-built row.
+const CI_NUDGE_NAME = "Ask author to fix CI";
+const CI_BLOCKED_LETTERS = ["a", "m"];
+function hiveWidgetCIBlocks(it) {
+  const ci = String((it && it.ci) || "");
+  return ci === "red" || ci === "inconclusive";
+}
+
 // Pure: the letter affordances one row shows, in the payload's order. One
 // chip per letter: merge-now and queue-merge are the same verb to the
 // operator, so an enabled twin replaces a disabled one rather than drawing two
 // `m`s. `enabled` keeps the server's answer; a disabled letter renders muted
-// with the server's reason and links nowhere.
+// with the server's reason and links nowhere. On a CI-blocked head the
+// approval and the merge are gone and the decision letter is the nudge.
 function hiveWidgetRowActions(it) {
   const list = Array.isArray(it && it.decisions) ? it.decisions : [];
+  const blocked = hiveWidgetCIBlocks(it);
   const byLetter = {};
   const out = [];
   for (let i = 0; i < list.length; i++) {
     const dec = list[i] || {};
     const spec = hiveWidgetActionLetter(dec.action);
     if (!spec) continue;
+    if (blocked && CI_BLOCKED_LETTERS.indexOf(spec.letter) >= 0) continue;
+    const nudge = blocked && String(dec.action || "") === "decide:delegate";
     const entry = {
       letter: spec.letter,
-      name: spec.name,
+      // The nudge's own name, never the generic "Let hive decide": on this
+      // head the verb is not a merge decision (the server drops the
+      // approval and the merges itself; this keeps the letters honest on an
+      // older payload too).
+      name: nudge ? CI_NUDGE_NAME : spec.name,
       action: String(dec.action || ""),
       enabled: dec.enabled !== false,
       reason: String(dec.reason || ""),

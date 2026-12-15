@@ -114,6 +114,48 @@ const (
 // decisionWhyPersonOnly is why "Let hive decide" is off on an owner-only ask.
 const decisionWhyPersonOnly = "Only a person can decide this; the hive would hand it to an agent that cannot act on it"
 
+// A head whose CI is red or inconclusive offers no approval and no merge,
+// and its delegate verb is not a merge decision: it asks the author to fix
+// CI. Offer "Approve as-is" beside "CI 73/77 · 4
+// failing" and the two read as contradictory.
+const (
+	decisionNudgeFixCILabel       = "Ask author to fix CI"
+	decisionNudgeFixCIConsequence = "Posts one instruction to the author: make the failing checks pass. Nothing is approved, merged, or re-authored."
+	// decisionCINudgeWhyRed / decisionCINudgeWhyInconclusive say why the
+	// row offers no approval or merge, in front of what the nudge does.
+	decisionCINudgeWhyRed          = "CI is red on this head, so nothing is approved or merged. "
+	decisionCINudgeWhyInconclusive = "CI has not reported a verdict on this head, so nothing is approved or merged. "
+)
+
+// decisionApplyCIGate narrows a PR row's options for its head's CI state:
+// red or inconclusive removes the approval and the merges, and the delegate
+// verb reads as the author nudge. Any other state leaves them unchanged.
+func decisionApplyCIGate(opts []StageTrackerDecisionOption, state string) []StageTrackerDecisionOption {
+	if state != gateCIRed && state != gateCIInconclusive {
+		return opts
+	}
+	why := decisionCINudgeWhyInconclusive
+	if state == gateCIRed {
+		why = decisionCINudgeWhyRed
+	}
+	out := make([]StageTrackerDecisionOption, 0, len(opts))
+	for _, o := range opts {
+		switch o.Action {
+		case decisionActionApprove, decisionActionMergeNow, decisionActionQueueMerge:
+			// Not offered at all: a greyed merge beside a red head still
+			// reads as a merge decision.
+			continue
+		case decisionActionDelegate:
+			// Not a merge decision on this head: name the one thing it
+			// does, and why approve and merge are gone.
+			o.Label = decisionNudgeFixCILabel
+			o.Consequence = why + decisionNudgeFixCIConsequence
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
 // Blocker reason tokens the tracker coins when the lane left none. The
 // token is for machines (filters, tests); the popover prints Blocker.
 const (
@@ -206,6 +248,20 @@ func stageTrackerDecisionNeededAt(it StageTrackerItem, verdict *review.Aggregate
 // stageTrackerDecisionNeededWith is stageTrackerDecisionNeededAt with the
 // server context a blocked row's options need (the App settings link).
 func stageTrackerDecisionNeededWith(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel string, now time.Time, bctx blockerOptionsContext) *StageTrackerDecision {
+	d := stageTrackerDecisionForRow(it, verdict, sentinelLabel, now, bctx)
+	// A PR whose head's CI is red or produced no verdict cannot be approved
+	// or merged, whatever parked it: the options for the row's state are
+	// narrowed here, once, so every ask (a reviewer's question, a human
+	// merge, a needs-human label) reads the same.
+	if d != nil && it.Kind == "pr" {
+		d.Options = decisionApplyCIGate(d.Options, stageTrackerHumanGateCIState(it))
+	}
+	return d
+}
+
+// stageTrackerDecisionForRow is the decision a row's own state asks before
+// the CI gate narrows it.
+func stageTrackerDecisionForRow(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel string, now time.Time, bctx blockerOptionsContext) *StageTrackerDecision {
 	held := slices.Contains(it.Modifiers, modHold)
 	switch {
 	case it.Kind == "pr" && it.MergeTrain != nil && it.MergeTrain.State == MergeGateStateRebaseExhausted:

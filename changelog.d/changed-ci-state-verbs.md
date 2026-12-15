@@ -1,0 +1,1 @@
+- The Activity Monitor and the activity-detail widget no longer offer "Approve as-is" or a merge on a row whose CI is red or inconclusive; the one decision verb there reads "Ask author to fix CI" and posts a single instruction to make the checks pass.
