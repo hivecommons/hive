@@ -11,6 +11,26 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.216.0)
+
+### Added
+
+- The clanker-requested policy's action, approved tiers, approved accounts and editable close and park notices are now editable in the dashboard, hive-wide under **Settings → Labels** and per repository on the Repos tab, with a login-to-account-ID lookup so an approved account survives a rename and a notice preview that posts nothing; every save is owner-only and audited ([#23935](https://github.com/hivecommons/hive/issues/23935)).
+- The Activity Monitor now shows the middle stages of a Spek pipeline, read from the claim ledger's per-item actor trail: a consolidation PR row says "consolidated 6 child issues filed by decomposer scanner", and a child issue row names its root RFC and the PR that consolidated it. A consolidation PR body also gains a visible Pipeline section naming the decomposer, the consolidator and the child issues. The trail is display-only: it never changes a claim, a label, a check or a merge decision, and an ordinary PR renders exactly as before.
+
+### Changed
+
+- The theme menu's View (experience) control now shows all three levels, Beginner, Intermediate and Advanced, as a segmented selector with the current level filled, instead of a one-row `View: ...` button that only advanced on each click, so the choice and the fact that three levels exist are discoverable at a glance; the advanced option still reads `Full console` at ACMM L6 and a caption says the view level changes what you see, never what you may do. Picking a level sets that level directly through the existing per-hive storage path (no cycling), keeps the confirmation toast, and arrow keys move along the group.
+
+### Fixed
+
+- fix(dashboard): keep the Activity Monitor scroll anchored on a keyed row (#24050)
+
+### Security
+
+- Security: agent configuration files (`AGENTS.md`, `CLAUDE.md`, `.claude/`, `.mcp.json`, `.github/copilot-instructions.md`, `.codex/`, `skills/`) are now treated as sensitive paths by the sentinel and as protected paths by the push broker, so a PR that adds hooks, an MCP server or instructions to them is flagged for a human and an agent cannot push them into a repository (GHSA-5vwv-36q6-63ww).
+- Security: configuration text that reaches an agent as instructions now carries a content hash, and a remote AGENTS.md change no longer becomes the next kick's instructions without review (GHSA-5vwv-36q6-63ww residual). The bytes a kick or launch consumes are hashed (`sha256:`) for AGENTS.md, the injected skills, and the MCP tool list; the first baseline and any change are written to the existing audit trail as `config_artifact_hash`, and the AGENTS.md hash also appears on the dashboard's existing injection-status surface as `sourceSha256`. A hosted spoke's 15-minute remote AGENTS.md refresh is pinned: setting `agents_md_pin` (hive-wide, or per repo as `repos.<repo>.agents_md_pin`) accepts only a matching digest. With no pin the first copy is accepted (trust on first use) and its hash stored beside the cached file, so a later change - including one made while the hive was down - is held rather than adopted: the last accepted copy keeps serving kicks and the change is logged and audited as `agentsmd_remote_change_held` for an operator to review and pin. A hive with no pin therefore keeps working but never silently follows a remote edit.
+
 ## 2026-12-15 (v6.215.1)
 
 ### Fixed
