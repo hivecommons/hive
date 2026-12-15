@@ -1,0 +1,1 @@
+- The admin MCP's `project.issue_filter` operation now reads and changes every hive-wide clanker-requested PR setting (switch, label, addendum, action, approved tiers, approved accounts and both notices); an added account login is looked up for its GitHub ID and an unknown one is refused, and the preview flags any change that lets more pull requests through.
