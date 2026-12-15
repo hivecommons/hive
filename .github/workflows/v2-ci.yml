@@ -1293,6 +1293,20 @@ jobs:
           HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
         run: bash src/deploy/test_changelog_reminder.sh
 
+      # #24037: the crux port reminder is built on the changelog reminder's
+      # #4440 lesson and promises the same two things — always succeeds, never
+      # blocks a merge — plus one of its own: a PR touching src/crux must be
+      # detected (a missed file is a false all-clear, the one failure mode a
+      # reminder cannot have). This runs the real step scripts against a stub
+      # gh, detection included. Registered individually, like every deploy
+      # test above: an unregistered test silently never runs.
+      - name: Crux port reminder never blocks a merge (#24037)
+        working-directory: .
+        env:
+          # Same #5388 guarantee as the changelog reminder suite above.
+          HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
+        run: bash src/deploy/test_crux_port_reminder.sh
+
       # #4408: `just contribute-move` relocates an already-registered
       # contributor identity to a new machine. The properties that matter are
       # not visible in the Justfile text — that the positional HIVE_HUB /
