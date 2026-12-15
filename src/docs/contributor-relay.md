@@ -2815,10 +2815,14 @@ not "fix" an adapter back to a source that was deliberately rejected:
   contributor's own status line. The endpoint returns the same two windows the
   status line would (`session`≈`five_hour`, `weekly_all`≈`seven_day`); each is
   tagged with its documented duration so the shared window banding applies. The
-  request sends no model prompt, so it consumes no model turn. An unrecognized
-  payload (empty or percent-less `limits`) is reported as an explicit error and
-  enters the unknown-data behaviour rather than a permissive full-headroom
-  reading.
+  request sends no model prompt, so it consumes no model turn. When no `limits`
+  window carries a percent, the response's top-level `five_hour` / `seven_day`
+  `utilization` objects are read instead
+  ([#23923](https://github.com/hivecommons/hive/issues/23923)). An unrecognized
+  payload (no percent in `limits` and no top-level utilization) is reported as
+  an explicit error and enters the unknown-data behaviour rather than a
+  permissive full-headroom reading; the error names the response's shape (key
+  names and JSON types, never values).
 
 - **Agy** — the `/usage` command's structured print-mode envelope, rather than
   the decorative text the earlier prober scraped, and windows carry their reset
