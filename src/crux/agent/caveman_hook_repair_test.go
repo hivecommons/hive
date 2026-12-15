@@ -149,3 +149,94 @@ func TestCavemanHookSettingsPreservesAdvisor(t *testing.T) {
 		t.Fatalf("advisor hooks lost: %s", settings)
 	}
 }
+
+// TestDropBrokenCavemanRegistrationLeavesSharedSettings is the per-UID layout
+// from #24169: ~/.claude/settings.json is a symlink to a read-only shared
+// settings file with caveman enabled. The repair must clear the broken
+// registration without writing that file, where `claude plugin uninstall`
+// failed with EPERM and left the plugin broken on every launch.
+func TestDropBrokenCavemanRegistrationLeavesSharedSettings(t *testing.T) {
+	root := t.TempDir()
+	sharedDir := filepath.Join(root, "shared", ".claude")
+	if err := os.MkdirAll(sharedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shared := filepath.Join(sharedDir, "settings.json")
+	sharedData := []byte(`{"enabledPlugins":{"caveman@caveman":true}}`)
+	if err := os.WriteFile(shared, sharedData, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sharedDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(sharedDir, 0o755) })
+
+	home := filepath.Join(root, "agent")
+	workdir := filepath.Join(root, "work")
+	plugins := filepath.Join(home, ".claude", "plugins")
+	broken := filepath.Join(plugins, "cache", "caveman", "caveman", "4.1.0")
+	if err := os.MkdirAll(filepath.Join(broken, "src"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(workdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(shared, filepath.Join(home, ".claude", "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	registry := filepath.Join(plugins, "installed_plugins.json")
+	data, err := json.Marshal(map[string]any{"version": 2, "plugins": map[string]any{
+		"caveman@caveman": []any{map[string]any{"installPath": broken, "scope": "user"}},
+		"other@market":    []any{map[string]any{"installPath": "/missing/other", "scope": "user"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(registry, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := inspectCavemanHooks(home, workdir, ""); err != nil || len(result.Missing) != 1 {
+		t.Fatalf("setup probe = %+v, %v", result, err)
+	}
+
+	if err := dropBrokenCavemanRegistration(home, workdir, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	if result, err := inspectCavemanHooks(home, workdir, ""); err != nil || len(result.Missing) != 0 {
+		t.Fatalf("probe after repair = %+v, %v", result, err)
+	}
+	var after struct {
+		Plugins map[string]any `json:"plugins"`
+	}
+	raw, err := os.ReadFile(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &after); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := after.Plugins["caveman@caveman"]; ok {
+		t.Fatalf("broken caveman registration kept: %s", raw)
+	}
+	if _, ok := after.Plugins["other@market"]; !ok {
+		t.Fatalf("unrelated registration dropped: %s", raw)
+	}
+	if _, err := os.Stat(broken); !os.IsNotExist(err) {
+		t.Fatalf("broken install dir still present: %v", err)
+	}
+	got, err := os.ReadFile(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(sharedData) {
+		t.Fatalf("shared settings changed: %s", got)
+	}
+	info, err := os.Lstat(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o444 {
+		t.Fatalf("shared settings mode = %v", info.Mode())
+	}
+}

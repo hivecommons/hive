@@ -4188,6 +4188,8 @@
     .toast.sticky { cursor: pointer; padding-right: 30px; position: relative; }
     .toast-close { position: absolute; top: 4px; right: 8px; font-size: 0.9rem; line-height: 1; color: var(--muted); background: none; border: none; padding: var(--sp-1) var(--sp-2); cursor: pointer; }
     .toast-close:hover { color: var(--text); }
+    .toast.closable { padding-right: 44px; }
+    .toast.closable .toast-close { position: absolute; top: 0; right: 0; min-width: var(--tap-target-touch, 44px); min-height: var(--tap-target-touch, 44px); width: var(--tap-target-touch, 44px); height: var(--tap-target-touch, 44px); padding: 0; display: inline-flex; align-items: center; justify-content: center; }
     .toast-action { margin-left: 10px; vertical-align: middle; }
     .ham-result-toast { display: grid; gap: var(--sp-2); }
     .ham-result-head { font-weight: var(--fw-medium); }
@@ -38155,6 +38157,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // One toast per ten minutes at most, only when the count rose since the
     // previous payload, never in kiosk mode (a wall display cannot act).
+    // The item set the operator last dismissed with the ×; the same set
+    // never toasts again until it changes.
+    let _stageTrackerWaitingDismissedSig = '';
+    function stageTrackerWaitingSig(w) {
+      return w.items.map(it => (it.repo || '') + '#' + it.number).sort().join(',');
+    }
+
     function stageTrackerWaitingToast(w, nowMs) {
       const prev = _stageTrackerWaitingPrevCount;
       _stageTrackerWaitingPrevCount = w.count;
@@ -38163,9 +38172,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       let last = 0;
       try { last = Number(localStorage.getItem(STAGE_TRACKER_WAITING_TOAST_KEY)) || 0; } catch {}
       if (nowMs - last < STAGE_TRACKER_WAITING_TOAST_GAP_MS) return;
+      const sig = stageTrackerWaitingSig(w);
+      if (sig === _stageTrackerWaitingDismissedSig) return;
       try { localStorage.setItem(STAGE_TRACKER_WAITING_TOAST_KEY, String(nowMs)); } catch {}
       if (typeof showToast !== 'function') return;
-      showToast(stageTrackerWaitingToastText(w), 'warning', { actionLabel: 'Show', onAction: showWaitingOnYou, autoDismissMs: stageTrackerToastMs('info') });
+      showToast(stageTrackerWaitingToastText(w), 'warning', { actionLabel: 'Show', onAction: showWaitingOnYou, autoDismissMs: stageTrackerToastMs('info'), dismissible: true, onDismiss: () => { _stageTrackerWaitingDismissedSig = sig; } });
     }
 
     function stageTrackerWaitingToastText(w) {
@@ -75919,6 +75930,23 @@ function burnAreaChart() {
         action.textContent = opts.actionLabel;
         action.addEventListener('click', (e) => { e.stopPropagation(); opts.onAction(); dismissToast(el, null, null, true); });
         el.appendChild(action);
+      }
+      if (opts.dismissible) {
+        // × on a timed toast: dismisses early without making it sticky, so
+        // the countdown bar and hover-pause stay as on every other toast.
+        el.classList.add('closable');
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'toast-close';
+        close.textContent = '×';
+        close.setAttribute('aria-label', 'Dismiss');
+        close.setAttribute('data-ux-tier', 'beginner');
+        close.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (typeof opts.onDismiss === 'function') opts.onDismiss();
+          dismissToast(el, null, null, true);
+        });
+        el.appendChild(close);
       }
       container.appendChild(el);
       if (persistent) {

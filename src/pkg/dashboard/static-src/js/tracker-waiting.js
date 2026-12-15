@@ -91,6 +91,13 @@
 
     // One toast per ten minutes at most, only when the count rose since the
     // previous payload, never in kiosk mode (a wall display cannot act).
+    // The item set the operator last dismissed with the ×; the same set
+    // never toasts again until it changes.
+    let _stageTrackerWaitingDismissedSig = '';
+    function stageTrackerWaitingSig(w) {
+      return w.items.map(it => (it.repo || '') + '#' + it.number).sort().join(',');
+    }
+
     function stageTrackerWaitingToast(w, nowMs) {
       const prev = _stageTrackerWaitingPrevCount;
       _stageTrackerWaitingPrevCount = w.count;
@@ -99,9 +106,11 @@
       let last = 0;
       try { last = Number(localStorage.getItem(STAGE_TRACKER_WAITING_TOAST_KEY)) || 0; } catch {}
       if (nowMs - last < STAGE_TRACKER_WAITING_TOAST_GAP_MS) return;
+      const sig = stageTrackerWaitingSig(w);
+      if (sig === _stageTrackerWaitingDismissedSig) return;
       try { localStorage.setItem(STAGE_TRACKER_WAITING_TOAST_KEY, String(nowMs)); } catch {}
       if (typeof showToast !== 'function') return;
-      showToast(stageTrackerWaitingToastText(w), 'warning', { actionLabel: 'Show', onAction: showWaitingOnYou, autoDismissMs: stageTrackerToastMs('info') });
+      showToast(stageTrackerWaitingToastText(w), 'warning', { actionLabel: 'Show', onAction: showWaitingOnYou, autoDismissMs: stageTrackerToastMs('info'), dismissible: true, onDismiss: () => { _stageTrackerWaitingDismissedSig = sig; } });
     }
 
     function stageTrackerWaitingToastText(w) {
