@@ -1,0 +1,1 @@
+- Install KDE Plasma and GNOME widgets from several hives side by side. Each hive gets its own packages, and the desktop picker names include the hive label. Existing widgets keep working; see the [migration guide](src/docs/linux-desktop-widgets.md#replace-widgets-installed-before-multi-hive-support) ([#23886](https://github.com/hivecommons/hive/issues/23886)).
