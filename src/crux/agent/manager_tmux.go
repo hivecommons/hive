@@ -722,6 +722,10 @@ func (t tmuxTerminal) SleepDuringPromptDismiss(d time.Duration) {
 // so a query against the default socket answers "no server running" even when
 // every session is alive — the exact false reading that has sent live
 // diagnosis down the wrong path.
+//
+// The probe is bounded by sessionMissingProbeTimeout. A probe the deadline
+// ended proves nothing about the session, and the hub turns true into an
+// operator alert, so an unanswered probe reads as not missing.
 func (m *Manager) SessionMissing(name string) bool {
 	m.mu.RLock()
 	agent, ok := m.agents[name]
@@ -733,8 +737,25 @@ func (m *Manager) SessionMissing(name string) bool {
 	// The exec runs outside the lock: it shells out to tmux, and holding a
 	// manager lock across a subprocess is how the startup path has deadlocked
 	// before.
-	return !m.tmuxSessionExistsForAgent(agent)
+	ctx, cancel := context.WithTimeout(context.Background(), sessionMissingProbeTimeout)
+	defer cancel()
+	exists, err := tmuxSessionProbe(ctx, m, agent)
+	if err != nil {
+		if m.logger != nil {
+			m.logger.Debug("tmux has-session did not answer in time; not reporting the session missing",
+				"name", name, "timeout", sessionMissingProbeTimeout.String(), "error", err)
+		}
+		return false
+	}
+	return !exists
 }
+
+// sessionMissingProbeTimeout bounds SessionMissing's tmux has-session probe.
+// The hub heartbeat asks it for every agent inside one 10 s collect budget,
+// and a wedged tmux server (socket accepted, never answering — #16097) held
+// that collect for as long as tmux stayed silent (#23939). A healthy tmux
+// answers in milliseconds. A variable solely so tests can shrink it.
+var sessionMissingProbeTimeout = 2 * time.Second
 
 func (m *Manager) TmuxSession(name string) string {
 	m.mu.RLock()
