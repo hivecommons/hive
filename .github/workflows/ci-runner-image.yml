@@ -76,7 +76,7 @@ on:
           (<runner version>-<suffix>). Bump it for every rebuild on the same
           base; an existing tag is never overwritten.
         required: true
-        default: toolchain-bake-1
+        default: toolchain-bake-3
         type: string
   pull_request:
     paths:

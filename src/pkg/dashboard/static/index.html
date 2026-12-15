@@ -6325,7 +6325,8 @@
     .audit-sensitive-chip[role="button"]:hover, .audit-sensitive-chip[role="button"]:focus-visible { border-color: var(--yellow); background: color-mix(in srgb, var(--yellow) 22%, transparent); color: var(--yellow); outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--yellow) 24%, transparent); }
     .audit-sensitive-chip.warning { border-color: color-mix(in srgb, var(--yellow) 55%, transparent); background: color-mix(in srgb, var(--yellow) 16%, transparent); color: var(--yellow); }
     .audit-sensitive-chip.muted { color: var(--muted); }
-    .agents-collapsed-tiles, .repos-collapsed-tiles { display: flex; align-items: stretch; gap: var(--sp-2); width: min(820px, 56vw); max-width: 820px; height: 26px; overflow-x: auto; overflow-y: hidden; color: var(--muted); scrollbar-width: thin; }
+    .agents-collapsed-tiles, .repos-collapsed-tiles { display: flex; align-items: stretch; gap: var(--sp-2); width: min(820px, 56vw); max-width: 820px; height: 26px; overflow-x: auto; overflow-y: hidden; color: var(--muted); scrollbar-width: none; }
+    .agents-collapsed-tiles::-webkit-scrollbar { display: none; height: 0; }
     .repos-collapsed-tiles { overflow: hidden; }
     .agent-collapsed-tile, .repo-collapsed-tile { flex: 0 0 136px; min-width: 118px; max-width: 154px; border: 1px solid var(--line-subtle); border-radius: var(--r); background: color-mix(in srgb, var(--surface-2) 64%, transparent); color: var(--text); cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: 1fr 1fr; gap: 0 var(--sp-2); align-items: center; padding: var(--sp-1) var(--sp-2); font: inherit; font-size: var(--fs-2xs); line-height: 1.1; text-align: left; }
     .agent-collapsed-tile:hover, .agent-collapsed-tile:focus-visible, .repo-collapsed-tile:hover, .repo-collapsed-tile:focus-visible { border-color: var(--border); background: var(--surface-2); outline: none; }
@@ -6363,8 +6364,9 @@
     .dash-card-summary .repos-collapsed-tiles {
       width: auto; max-width: 100%; min-width: 0; flex: 1 1 auto;
       height: auto; padding-block: var(--sp-1); align-items: stretch;
-      overflow-x: auto; overflow-y: hidden; scrollbar-width: thin;
+      overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
     }
+    .dash-card-summary .agents-collapsed-tiles::-webkit-scrollbar { display: none; height: 0; }
     #agents-section {
       --control-panel-tile-min-w: 9.375rem;
       --control-panel-tile-w: 11rem;
@@ -11579,9 +11581,10 @@ html[data-ff="phone"] .hive-row-menu {
           <button type="button" class="ham-chip" data-action="hamFilter" data-arg0="kind" data-arg1="issue" aria-pressed="false">Issues</button>
         </span>
         <label class="ham-repo-filter"><span>Repo</span><select id="activity-monitor-repo" class="ham-select" data-change-action="hamFilter" data-arg0="repo" data-arg-types="s,v"><option value="">All repos</option></select></label>
-        <input id="activity-monitor-q" class="ham-input" type="search" placeholder="Search # or title…" autocomplete="off" spellcheck="false" aria-label="Search by number or title" data-input-action="hamFilter" data-arg0="q" data-arg-types="s,w">
+        <input id="activity-monitor-q" class="ham-input" type="search" placeholder="Search #, title, or author:login…" autocomplete="off" spellcheck="false" aria-label="Search by number, title, or author:login" data-input-action="hamFilter" data-arg0="q" data-arg-types="s,w">
         <label class="ham-repo-filter"><span>Since</span><select id="activity-monitor-age" class="ham-select" data-change-action="hamFilter" data-arg0="age" data-arg-types="s,v" title="Time on the current step (or open, when no step is known)"><option value="any">Any age</option><option value="1h">Over 1 hour</option><option value="1d">Over 1 day</option><option value="1w">Over 1 week</option><option value="stale">Past the stage dwell</option></select></label>
         <label class="ham-repo-filter"><span>Author</span><select id="activity-monitor-author" class="ham-select" data-change-action="hamFilter" data-arg0="author" data-arg-types="s,v"><option value="any">Any author</option><option value="human">Human</option><option value="clanker">Clanker</option><option value="hive">Hive</option></select></label>
+        <label class="ham-repo-filter"><span>Filed by</span><select id="activity-monitor-filed-by" class="ham-select" data-ux-tier="beginner" data-change-action="hamFilter" data-arg0="filedBy" data-arg-types="s,v"><option value="">Anyone</option></select></label>
         <button type="button" class="ham-chip" id="activity-monitor-attention" data-action="hamFilter" data-arg0="attention" data-arg1="toggle" aria-pressed="false" title="Stalled, held, hive bot lacks permission, needs-human, needs-decision, needs-rebase, blocked, on 045 / 071 / 072 / 085 / 090, or regressed while parked on a person. Merge-gate pills (sentinel, needs-human, needs-decision) count only once the PR reaches the merge gate">Needs attention</button>
         <button type="button" class="ham-chip ham-chip--waiting" id="activity-monitor-waiting" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="false" title="Only items parked on you: a decision asked at 045 / 085, a PR ready for a human merge at 090, an approval the hive cannot give, or a contributor offline past their grace so you are the fallback. Same rows as the sidebar's orange badge and the topbar's Waiting on you pill">Waiting on you</button>
         <label class="ham-repo-filter"><span>Decisions</span><select id="activity-monitor-acted" class="ham-select" data-change-action="hamFilter" data-arg0="acted" data-arg-types="s,v" aria-label="Filter by whether you acted on the row" title="Awaiting my decision: parked on a person, no action recorded yet. I acted: an action was recorded from this dashboard (history badge). Acted, still stuck: acted, but the item has not moved past that stage (amber history badge)"><option value="any">Any</option><option value="awaiting">Awaiting my decision</option><option value="acted">I acted</option><option value="stuck">Acted, still stuck</option></select></label>
@@ -24075,7 +24078,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_SHARED_COLLAPSED_KEY = 'hive.tracker.shared.collapsed';
     var _stageTrackerSharedCollapsed = {};
     function stageTrackerDefaultFilter() {
-      return { kind: 'all', repo: '', q: '', labels: [], needsHuman: false, onHold: false, waitingOnYou: false, attentionFirst: true, age: 'any', author: 'any', attention: false, acted: 'any', sort: 'furthest', col: '', dir: 'desc', size: STAGE_TRACKER_DEFAULT_PAGE_SIZE, page: 1 };
+      return { kind: 'all', repo: '', q: '', labels: [], needsHuman: false, onHold: false, waitingOnYou: false, attentionFirst: true, age: 'any', author: 'any', filedBy: '', attention: false, acted: 'any', sort: 'furthest', col: '', dir: 'desc', size: STAGE_TRACKER_DEFAULT_PAGE_SIZE, page: 1 };
     }
     var _stageTrackerFilter = stageTrackerDefaultFilter();
     // Type-to-filter text of the "all labels" dialog (not persisted).
@@ -29864,6 +29867,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       f.attentionFirst = f.attentionFirst !== false;
       if (!(f.age in STAGE_TRACKER_AGE_MS) && f.age !== 'stale') f.age = 'any';
       if (['human', 'clanker', 'hive'].indexOf(f.author) < 0) f.author = 'any';
+      f.filedBy = typeof f.filedBy === 'string' ? f.filedBy.trim().toLowerCase() : '';
       f.attention = !!f.attention;
       if (STAGE_TRACKER_ACTED_FILTERS.indexOf(f.acted) < 0) f.acted = 'any';
       if (STAGE_TRACKER_SORTS.indexOf(f.sort) < 0) f.sort = 'furthest';
@@ -29878,7 +29882,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // True when any narrowing filter (not sort / paging) is set.
     function stageTrackerFilterActive(f) {
-      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.needsHuman || f.onHold || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || f.attention || f.acted !== 'any';
+      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.needsHuman || f.onHold || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || !!f.filedBy || f.attention || f.acted !== 'any';
     }
 
     // How many narrowing filters the phone Filters sheet holds are set:
@@ -29886,7 +29890,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // attention / waiting-on-you chips, which sit on the compact bar.
     function stageTrackerSheetFilterCount(f) {
       f = stageTrackerNormalizeFilter(f);
-      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + (f.needsHuman ? 1 : 0) + (f.onHold ? 1 : 0);
+      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.filedBy ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + (f.needsHuman ? 1 : 0) + (f.onHold ? 1 : 0);
     }
 
     // Does one item pass the narrowing filters? ctx.nowMs anchors the age
@@ -29896,8 +29900,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (f.kind !== 'all' && item.kind !== f.kind) return false;
       if (f.waitingOnYou && !item.waiting_on_you) return false;
       if (f.repo && item.repo !== f.repo) return false;
-      if (f.q) {
-        const q = f.q.trim().toLowerCase();
+      const q = f.q.trim().toLowerCase();
+      const authorQuery = q.startsWith('author:') && /^author:(@?[\w-]+(?:\[bot\])?)$/.exec(q);
+      if (f.filedBy || authorQuery) {
+        const filer = String(item.author || '').toLowerCase();
+        const viewer = String(ctx.viewerLogin || '').toLowerCase();
+        if (!filer) return false;
+        if (f.filedBy && filer !== (f.filedBy === '@me' ? viewer : f.filedBy)) return false;
+        if (authorQuery && filer !== (authorQuery[1] === '@me' ? viewer : authorQuery[1].replace(/^@/, ''))) return false;
+      }
+      if (f.q && !authorQuery) {
         const num = q.replace(/^#/, '');
         const byNumber = /^\d+$/.test(num) && String(item.number) === num;
         const byTitle = String(item.title || '').toLowerCase().indexOf(q) >= 0;
@@ -30419,7 +30431,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // `?filter=waiting-on-you`; it is never an `am.*` key.
     // tracker url view helpers begin
     const STAGE_TRACKER_URL_PREFIX = 'am.';
-    const STAGE_TRACKER_URL_KEYS = ['kind', 'repo', 'q', 'age', 'author', 'acted', 'sort', 'col', 'dir', 'labels', 'needsHuman', 'onHold', 'attention'];
+    const STAGE_TRACKER_URL_KEYS = ['kind', 'repo', 'q', 'age', 'author', 'filedBy', 'acted', 'sort', 'col', 'dir', 'labels', 'needsHuman', 'onHold', 'attention'];
     const STAGE_TRACKER_URL_BOOLS = ['needsHuman', 'onHold', 'attention'];
     const STAGE_TRACKER_URL_CREDENTIAL_PARAMS = ['token', 'access_token'];
     // Pure: the { filter, group } an `am.*` URL describes, or null when it
@@ -30641,6 +30653,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         case 'q': f.q = value || ''; break;
         case 'age': f.age = value || 'any'; break;
         case 'author': f.author = value || 'any'; break;
+        case 'filedBy': f.filedBy = value || ''; break;
         case 'attention': f.attention = value === 'toggle' ? !f.attention : !!value; break;
         case 'acted': f.acted = value || 'any'; break;
         case 'sort': {
@@ -30672,6 +30685,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
       stageTrackerSaveFilter();
       renderStageTracker();
+    }
+
+    function stageTrackerFiledByOptions(items, selected, viewerLogin) {
+      const logins = new Map();
+      for (const item of items) {
+        if (!item.author || stageTrackerIsStandingMeta(item)) continue;
+        const key = item.author.toLowerCase();
+        if (!logins.has(key)) logins.set(key, item.author);
+      }
+      // Keep an explicit selection visible if its last row leaves the tracker.
+      if (selected && selected !== '@me' && !logins.has(selected)) logins.set(selected, selected);
+      const option = (value, label) => `<option value="${esc(value)}"${selected === value ? ' selected' : ''}>${esc(label)}</option>`;
+      return option('', 'Anyone') + (viewerLogin ? option('@me', 'Me') : '')
+        + Array.from(logins.keys()).sort().map(key => option(key, logins.get(key))).join('');
     }
 
     // Push the filter state into the toolbar controls (they may have been
@@ -31672,13 +31699,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const want = '<option value="">All repos</option>' + repos.map(r => `<option value="${esc(r)}"${r === f.repo ? ' selected' : ''}>${esc(r)}</option>`).join('');
         if (sel.innerHTML !== want) sel.innerHTML = want;
       }
+      const viewerLogin = window._hiveGitHubLogin || '';
+      const filer = document.getElementById('activity-monitor-filed-by');
+      if (filer) {
+        const want = stageTrackerFiledByOptions(d.items, f.filedBy, viewerLogin);
+        if (filer.innerHTML !== want) filer.innerHTML = want;
+        if (f.filedBy === '@me' && !viewerLogin) filer.selectedIndex = -1;
+      }
       const sortCols = document.getElementById('activity-monitor-sort-columns');
       if (sortCols && typeof stageTrackerSortColumnOptions === 'function') {
         const want = stageTrackerSortColumnOptions(stages, d.workflows).map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('');
         if (sortCols.innerHTML !== want) sortCols.innerHTML = want;
       }
       stageTrackerSyncToolbar(f);
-      const ctx = { nowMs, stages, moves: _stageTrackerMoves };
+      const ctx = { nowMs, stages, moves: _stageTrackerMoves, viewerLogin };
       // Workflow-model columns for bound repositories (hivecommons/hive#17620).
       ctx.workflows = d.workflows || null;
       ctx.workers = stageTrackerWorkers(window._lastStatus);
@@ -86506,6 +86540,12 @@ function burnAreaChart() {
       const allowModels = (hub.contribute_allow_models || []);
       const frameAncestors = (hub.snapshot_frame_ancestors || []);
       const rejectUnknownModels = hub.contribute_reject_unknown_models || false;
+      // #24110: readable names shown to contributors, the request link, and
+      // where the names and patterns have drifted apart (server-computed).
+      const acceptedModelNamesText = (hub.contribute_accepted_model_names || []).join('\n');
+      const modelRequestURL = hub.contribute_model_request_url || '';
+      const modelNamesUnmatched = hub.contribute_accepted_model_names_unmatched || [];
+      const modelPatternsUncovered = hub.contribute_allow_models_without_display_name || [];
       const minEffort = hub.contribute_min_reasoning_effort || '';
       const rejectUnknownEffort = hub.contribute_reject_unknown_effort || false;
       const effortLadder = hub.contribute_reasoning_effort_ladder || ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
@@ -86673,6 +86713,17 @@ function burnAreaChart() {
             <button class="hv-btn btn-secondary btn-sm" data-action="addModelPreset" data-arg0="deepseek*" title="Add deepseek*">+ deepseek</button>
           </div>
           <div style="display:flex;gap:var(--sp-2)"><input type="text" id="hub-allow-model-input" placeholder="e.g. claude-opus*, /gemini-\\d/" style="flex:1" data-keydown-action="addHubFilter" data-arg0="contribute_allow_models" data-arg1="hub-allow-model-input" data-prevent="1" data-keys="Enter"><button class="hv-btn btn-primary btn-sm" data-action="addHubFilter" data-arg0="contribute_allow_models" data-arg1="hub-allow-model-input">Add</button></div>
+        </div>
+
+        <div class="config-field">
+          <label for="hub-accepted-model-names">Accepted models shown to contributors ${yamlHint('hub.contribute_accepted_model_names[]')} ${settingHelpMark('contributor-relay', '', 'Accepted models shown to contributors', `Readable model names, one per line (for example Claude Opus 5), shown on the contributor page and in the relay's rejection message while the allowlist is enforced. Display only: admission still follows the patterns above. Empty = show the patterns.`)}</label>
+          <textarea id="hub-accepted-model-names" data-ux-tier="advanced" rows="3" placeholder="Claude Opus 5\nClaude Sonnet 5" data-change-action="setContributeAcceptedModelNamesFromText" data-arg-types="v">${esc(acceptedModelNamesText)}</textarea>
+          ${(modelNamesUnmatched.length || modelPatternsUncovered.length) ? '<div class="config-hint" role="alert" style="color:var(--yellow);font-size:var(--fs-sm);margin-top:var(--sp-2)">The names and the patterns have drifted apart' + (modelNamesUnmatched.length ? '; no pattern admits: ' + modelNamesUnmatched.map(esc).join(', ') : '') + (modelPatternsUncovered.length ? '; no name shown for: ' + modelPatternsUncovered.map(esc).join(', ') : '') + '. Contributors see the names, but admission follows the patterns.</div>' : ''}
+        </div>
+
+        <div class="config-field">
+          <label for="hub-model-request-url">Model request link ${settingHelpMark('contributor-relay', '', 'Model request link', `Where the "Want to use a different model? Put in a request with a maintainer." line points. Empty = a new issue on the hive's primary repository.`)}</label>
+          <input type="text" id="hub-model-request-url" data-ux-tier="advanced" value="${esc(modelRequestURL)}" placeholder="https://github.com/owner/repo/issues/new" data-change-action="markDirty" data-arg0="hub" data-arg1="contribute_model_request_url" data-arg-types="s,s,v">
         </div>
 
         <div class="config-field">
@@ -87113,6 +87164,13 @@ function burnAreaChart() {
       _configState.data.hub.snapshot_frame_ancestors = origins;
       markDirty('hub', 'snapshot_frame_ancestors', origins);
       renderConfigTab('Hub');
+    }
+
+    function setContributeAcceptedModelNamesFromText(value) {
+      const names = (value || '').split(/\r?\n/).map(function(v) { return v.trim(); }).filter(Boolean);
+      if (!_configState.data.hub) _configState.data.hub = {};
+      _configState.data.hub.contribute_accepted_model_names = names;
+      markDirty('hub', 'contribute_accepted_model_names', names);
     }
 
     function setContributeHelpLinksFromText(value) {
@@ -98049,7 +98107,6 @@ function burnAreaChart() {
       const agentList = '<datalist id="security-agent-options">' + agentNames.map(n => '<option value="' + esc(n) + '"></option>').join('') + '</datalist>';
       const classifierAdvanced = Object.prototype.hasOwnProperty.call(sec, 'ioscanClassifier')
         ? `<div class="config-field-row">
-            <div class="config-field" data-setting-key="ioscan.classifier.model"><label>Classifier model</label>${securityModelInput('ioscanClassifierModel', (sec.ioscanClassifier || {}).model || '', 'e.g. gpt-4o-mini')}</div>
             <div class="config-field" data-setting-key="ioscan.classifier.warn_threshold"><label>Warn threshold</label><input type="number" min="0" max="1" step="0.01" value="${(sec.ioscanClassifier || {}).warnThreshold ?? ''}" data-change-action="gh53"></div>
             <div class="config-field" data-setting-key="ioscan.classifier.block_threshold"><label>Block threshold</label><input type="number" min="0" max="1" step="0.01" value="${(sec.ioscanClassifier || {}).blockThreshold ?? ''}" data-change-action="gh54"></div>
           </div>`
@@ -98089,6 +98146,10 @@ function burnAreaChart() {
             <option value="omp" ${classifierBackend === 'omp' ? 'selected' : ''}>omp — tool-less CLI</option>
             ${classifierBackend !== '' && classifierBackend !== 'claude' && classifierBackend !== 'copilot' && classifierBackend !== 'omp' ? `<option value="${esc(classifierBackend)}" selected>${esc(classifierBackend)} — refused at boot</option>` : ''}
           </select>
+        </div>
+        <div class="config-field" data-setting-key="ioscan.classifier.model">
+          <label>Classifier model ${settingHelpMark('ioscan', '', 'Classifier model', `The model the classifier asks for, on the model endpoint or the CLI backend. Empty uses the default model of the model endpoint (governor.trajectory, governor.litellm or the model gateway); for a CLI backend, the CLI default or the model the hive's agents on it run. A small, fast model that is not a reasoning model fits best: the verdict has a 180-token cap, and a reasoning model can spend it thinking and return no JSON. Saving here applies immediately.`)}</label>
+          ${securityModelInput('ioscanClassifierModel', sec.ioscanClassifierModel || '', 'endpoint default model')}
         </div>
         <div class="config-field" data-setting-key="ioscan.classifier.reasoning_effort">
           <label>Endpoint reasoning effort ${settingHelpMark('ioscan', '', 'Endpoint reasoning effort', `Model endpoint only (no CLI backend). Sent as reasoning_effort on every classifier request while keeping the 180-token output cap. Set to none for a reasoning model that would otherwise spend those tokens thinking and return an incomplete reply. Empty omits it so the endpoint default applies.`)}</label>
@@ -100153,6 +100214,18 @@ function burnAreaChart() {
           <div class="config-toggle">
             <div class="config-toggle-switch ${f.askSendSectionLabel ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="askSendSectionLabel"></div>
             <span class="config-toggle-label">Send the section label with questions ${yamlHint('ask.send_section_label')} ${settingHelpMark('settings', 'features', 'Ask section label', `ON by default. Adds the name of the dashboard section the person is in, taken from a fixed list of section names, so "where is this button" finds the right page. Off sends the question alone. HIVE_ASK_SEND_SECTION_LABEL overrides it.`)}</span>
+          </div>
+        </div>
+        <div class="settings-subsection">
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${f.rossoctlEnabled ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-section="features" data-key="rossoctlEnabled"></div>
+            <span class="config-toggle-label">Rossoctl runtime backend (experimental) ${yamlHint('rossoctl.enabled')} ${settingHelpMark('settings', 'features', 'Rossoctl runtime backend', `OFF by default: the hive runs the Crux runtime. ON runs agents through the Rossoctl (moca) backend, a spike that implements only the kick path. Needs both endpoints below and the API token in the environment variable named below; a missing value stops the hive at boot instead of falling back to Crux. Restart required: the runtime is built at boot, so a saved change applies after the hive restarts. CRUX_BACKEND must be unset or rossoctl while this is on. Optional egress through cortex is separate: network.upstream_proxy.ca_file (see docs/design/rossoctl-backends.md).`)}</span>
+          </div>
+          <p class="config-help"><b>Restart required.</b> Saved to hive.yaml now; takes effect the next time the hive starts.</p>
+          <div class="config-field-row">
+            <div class="config-field"><label>Control URL ${yamlHint('rossoctl.control_url')} ${settingHelpMark('settings', 'features', 'Control URL', `The moca control endpoint, an http or https URL without credentials. Required while the backend is on.`)}</label><input type="text" value="${esc(f.rossoctlControlUrl || '')}" placeholder="https://moca-control.example" data-ux-tier="advanced" data-change-action="markDirty" data-arg0="features" data-arg1="rossoctlControlUrl" data-arg-types="s,s,w"></div>
+            <div class="config-field"><label>Harness URL ${yamlHint('rossoctl.harness_url')} ${settingHelpMark('settings', 'features', 'Harness URL', `The moca harness endpoint that runs each turn, an http or https URL without credentials. Required while the backend is on.`)}</label><input type="text" value="${esc(f.rossoctlHarnessUrl || '')}" placeholder="https://moca-harness.example" data-ux-tier="advanced" data-change-action="markDirty" data-arg0="features" data-arg1="rossoctlHarnessUrl" data-arg-types="s,s,w"></div>
+            <div class="config-field"><label>API token variable ${yamlHint('rossoctl.token_env')} ${settingHelpMark('settings', 'features', 'API token variable', `The NAME of the environment variable that holds the moca API token (default HIVE_MOCA_API_TOKEN). The token itself is never stored in hive.yaml or shown here. Restart required.`)}</label><input type="text" value="${esc(f.rossoctlTokenEnv || '')}" placeholder="${esc(f.rossoctlTokenEnvDefault || 'HIVE_MOCA_API_TOKEN')}" data-ux-tier="advanced" data-change-action="markDirty" data-arg0="features" data-arg1="rossoctlTokenEnv" data-arg-types="s,s,w"></div>
           </div>
         </div>
         <div class="settings-subsection">
@@ -106889,18 +106962,20 @@ function burnAreaChart() {
        hard reload does not flash the decision pills disabled; when the
        answer lands, repaint the tracker once — only if something changed. */
     function hiveAuthResolved() {
-      const before = (window._hiveAuthKnown ? 'k' : '') + '|' + String(window._hiveUser || '') + '|' + String(window._hiveRole || '');
+      const signature = () => [window._hiveAuthKnown, window._hiveUser, window._hiveRole, window._hiveGitHubLogin].join('|');
+      const before = signature();
       window._hiveAuthKnown = true;
       return function() {
-        const after = 'k|' + String(window._hiveUser || '') + '|' + String(window._hiveRole || '');
-        if (after === before) return;
+        if (signature() === before) return;
         if (typeof renderStageTracker === 'function' && typeof _stageTracker !== 'undefined' && _stageTracker) renderStageTracker();
       };
     }
 
-    function showGHAuthState(loggedIn, username, avatarURL, role, displayName) {
+    function showGHAuthState(loggedIn, username, avatarURL, role, displayName, linkedLogin) {
       const repaintTracker = hiveAuthResolved();
       if (username) window._hiveUser = username;
+      const login = String(username || '').replace(/^github:/i, '');
+      window._hiveGitHubLogin = loggedIn ? linkedLogin || (/^[\w-]+$/.test(login) ? login : '') : '';
       if (role) window._hiveRole = role;
       if (typeof subscriptionGaugeRefresh === 'function') subscriptionGaugeRefresh();
       if (typeof accountIdentityRefresh === 'function') accountIdentityRefresh();
@@ -107252,7 +107327,7 @@ function burnAreaChart() {
       var ghAvatar = roleData.user.indexOf(':') === -1
         ? ghAvatarURL(roleData.user)
         : '';
-      showGHAuthState(true, roleData.user, ghAvatar, roleData.role, roleData.display_name);
+      showGHAuthState(true, roleData.user, ghAvatar, roleData.role, roleData.display_name, roleData.github_login);
       return true;
     }
 

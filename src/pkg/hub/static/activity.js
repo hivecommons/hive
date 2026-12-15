@@ -106,14 +106,18 @@ function activityViewHref(href, filter, group) {
   return stageTrackerViewUrl(href, filter, group);
 }
 
-// The am.* keys a filter sets that this board cannot apply: the digest
-// carries no labels, needs-human/on-hold/attention verdicts, acted state or
-// creation time. They stay in the URL (so a spoke link keeps working there)
-// and are listed on the board instead of silently ignored.
+// Recognize the spoke's author search syntax. The digest has author kinds,
+// not GitHub logins, so the board cannot apply these searches.
+const ACTIVITY_AUTHOR_QUERY = /^author:@?[\w-]+(?:\[bot\])?$/i;
+
+// Keep unsupported am.* filters in the URL for the spoke and list them on
+// the board instead of silently ignoring them.
 function activityUnappliedKeys(filter) {
   const f = stageTrackerNormalizeFilter(filter);
   const out = [];
   if (f.labels.length) out.push('am.labels');
+  if (f.filedBy) out.push('am.filedBy');
+  if (ACTIVITY_AUTHOR_QUERY.test(f.q.trim())) out.push('am.q');
   if (f.needsHuman) out.push('am.needsHuman');
   if (f.onHold) out.push('am.onHold');
   if (f.attention) out.push('am.attention');
@@ -177,6 +181,7 @@ function activitySortItems(items, f) {
 // itself is never changed, so a rotation re-renders without a refetch.
 function activityVisibleView(view, filter) {
   const f = stageTrackerNormalizeFilter(filter);
+  if (ACTIVITY_AUTHOR_QUERY.test(f.q.trim())) f.q = '';
   const items = (view.items || []).filter(function (it) { return activityItemMatches(it, f); });
   return Object.assign({}, view, { items: activitySortItems(items, f) });
 }

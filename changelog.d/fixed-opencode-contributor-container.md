@@ -1,0 +1,1 @@
+- Fixed containerized `opencode` contributor startup failing with `mkdir: cannot create directory '/home/dev/.local/state': Permission denied` by pre-creating `/home/dev/.local/{share,state}` owned by `dev:dev` in `src/Dockerfile.contributor`, bumped pinned `opencode` to `v2.5.1` in both Dockerfiles, and forwarded `OLLAMA_API_KEY` into the contributor container in `Justfile`.

@@ -13,7 +13,7 @@ inputs:
     required: false
     default: read
   flavor:
-    description: Cache namespace, race or plain (build and lint use plain). Keeps -race objects apart from plain ones.
+    description: Cache namespace, race or plain. Keeps -race objects apart from plain ones.
     required: false
     default: race
   enabled:

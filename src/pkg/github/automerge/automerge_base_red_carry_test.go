@@ -297,10 +297,9 @@ func TestForcedAdoptionNotHeldBeforeTheBaseRedMemoryIsPublished(t *testing.T) {
 	}
 }
 
-// common#1689's own route: the E2E check was optional, so the stage read it
-// from the detail (optional-check-failing). Before the memory is published
-// the base tip answers; a tip that cannot be read leaves the head
-// author-facing.
+// common#1689's own route: the E2E check was optional, so it is recorded in
+// the head's check detail. Before the memory is published, a red base tip
+// defers the head; an unreadable tip leaves it in soak.
 func TestFoldBaseRedOptionalFromTheBaseTipBeforeTheMemoryIsPublished(t *testing.T) {
 	api, closeAPI := seededStageAPI(t)
 	defer closeAPI()
@@ -341,8 +340,8 @@ func TestFoldBaseRedOptionalFromTheBaseTipBeforeTheMemoryIsPublished(t *testing.
 	if len(list[0].BaseRedChecks) != 0 {
 		t.Fatalf("unreadable base tip: BaseRedChecks = %v, want none", list[0].BaseRedChecks)
 	}
-	if v := classifyStage(list[0]); v.Reason != stageReasonOptionalCheckFailing+e2e {
-		t.Fatalf("unreadable base tip: classifyStage = %+v, want %q", v, stageReasonOptionalCheckFailing+e2e)
+	if v := classifyStage(list[0]); v.Stage != stagelabels.PreMergeSoak || v.Reason != "" {
+		t.Fatalf("unreadable base tip: classifyStage = %+v, want 095 with no reason override", v)
 	}
 
 	// A failed read is reused for a minute, not the full humanChecksTTL.

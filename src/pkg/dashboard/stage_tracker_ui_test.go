@@ -149,6 +149,7 @@ func TestStageTrackerFilterSortPage(t *testing.T) {
 		stageTrackerActedJS(t, html),
 		jsFunc(t, html, "stageTrackerNormalizeFilter"),
 		jsFunc(t, html, "stageTrackerFilterActive"),
+		jsFunc(t, html, "stageTrackerSheetFilterCount"),
 		jsFunc(t, html, "stageTrackerMatches"),
 		jsFunc(t, html, "stageTrackerVisible"),
 		jsConstLine(t, html, "STAGE_TRACKER_FINISHER_RANK"),
@@ -220,6 +221,27 @@ assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ author: 'human' }), c
 assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ attention: true }), ctx)), [3, 5]);
 assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ repo: 'a/c', kind: 'pr' }), ctx)), [4]);
 assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ attention: true, author: 'human' }), ctx)), [], 'filters compose');
+
+// Filed by uses the item's login, never its claimant or a linked PR's author.
+const filedItems = [
+  { ...items[0], author: 'Alice', linked_prs: [{ number: 88, author: 'Bob' }] },
+  { ...items[1], author: 'Bob', claimant: { login: 'Alice' }, modifiers: ['stalled'] },
+  { ...items[2], author: 'ALICE' },
+  { ...items[3] },
+  { ...items[4], author: 'alice' },
+];
+const alice = { ...ctx, viewerLogin: 'aLiCe' };
+const filed = (over, view = alice) => nums(stageTrackerVisible(filedItems, F(over), view));
+assert.deepStrictEqual(filed({ filedBy: '@me' }), [1, 3, 5]);
+assert.deepStrictEqual(filed({ filedBy: '@me' }, ctx), [], 'signed-out Me never matches an unknown filer');
+assert.deepStrictEqual(filed({ filedBy: 'BoB' }), [2]);
+assert.deepStrictEqual(filed({ q: 'author:BOB' }), [2]);
+assert.deepStrictEqual(filed({ q: ' AUTHOR:@ME ' }), [1, 3, 5]);
+assert.deepStrictEqual(filed({ q: 'author:@me' }, ctx), []);
+assert.deepStrictEqual(filed({ filedBy: '@me', kind: 'issue', attention: true }), [5]);
+assert.deepStrictEqual(filed({ filedBy: 'bob', q: 'author:@me' }), []);
+assert.strictEqual(stageTrackerFilterActive(F({ filedBy: '@me' })), true);
+assert.strictEqual(stageTrackerSheetFilterCount(F({ filedBy: '@me' })), 1);
 
 // A PR nested under a listed issue shares that issue's row; when a filter
 // (label chips, the Pull requests tab, …) drops the issue the PR must still

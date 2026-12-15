@@ -118,7 +118,7 @@ func (s *wsSession) settleModelPending(msg WSMessage, now time.Time) (stop bool)
 	if msg.Model == "" {
 		reason = "model_not_reported"
 	}
-	_ = c.send(WSMessage{Type: "auth_failed", Reason: modelRefusalReason(msg.Model), AcceptedModels: accepted})
+	_ = c.send(h.modelRejection(msg.Model, accepted))
 	h.logger.Info("[contribute-ws] model rejected after pending admission",
 		"username", contributorUsername(c), "model", msg.Model, "waited", now.Sub(since).Round(time.Second))
 	if profile != nil {

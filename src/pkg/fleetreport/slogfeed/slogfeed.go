@@ -115,6 +115,9 @@ func Key(msg string) string {
 }
 
 func (h *Handler) feed(r slog.Record) {
+	if classifierBudgetExhausted(r) {
+		return
+	}
 	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || claudeFirstRunSeedUnreadable(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceRefusalNotReportable(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) {
 		return
 	}
@@ -425,6 +428,26 @@ func unidentifiedWriterDeploymentShape(r slog.Record) bool {
 		return false
 	})
 	return shape
+}
+
+// classifierBudgetExhaustedMessage is the scheduler's once-per-pass WARN when
+// the ioscan classifier per-pass call limit is spent and untrusted text is
+// withheld for the rest of that pass (src/pkg/scheduler/ioscan_enforce.go).
+// Keep the string in sync.
+const classifierBudgetExhaustedMessage = "ioscan classifier per-pass call limit reached; untrusted text withheld for the rest of this pass"
+
+// classifierBudgetExhausted reports whether r is the per-pass call-limit
+// WARN. A spent limit is the configured defense working as designed: every
+// string past the limit already gets a budget_exhausted audit skip and the
+// first one in a pass warns so operators can raise
+// ioscan.classifier.endpoint_calls_per_eval or
+// ioscan.classifier.cli_budget_per_eval. A hive running several passes in ten
+// minutes crossed the repeat threshold with that one-per-pass line and filed
+// unclassified_error_repeated for the cap (hivecommons/hive#24236). The WARN
+// stays in local logs; an ERROR with the same text and classifier failures
+// stay reportable.
+func classifierBudgetExhausted(r slog.Record) bool {
+	return r.Level == slog.LevelWarn && strings.TrimSpace(r.Message) == classifierBudgetExhaustedMessage
 }
 
 // taskMCPLeaseScopeRefusalMessage is the WARN the dashboard's task MCP

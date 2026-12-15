@@ -133,6 +133,8 @@ Phase 6 adds `tools_repo_ops.go`, registering repository, spend, contributor and
 - `contributor.trust`, `contributor.agent_role`, `contributor.agent_role_grants`, `contributor.revoke`, `contributor.requeue`, and `contributor.delete` use the existing contributor administration endpoints and disclose whether they widen, narrow, or move contributor authority/work.
 - `backup.create` uses `POST /api/backup`, but the admin MCP result reports only metadata (content type, byte count and backup summary headers where available) and never exposes the encrypted archive bytes to the model.
 - `circuit_breaker.engage` and `circuit_breaker.release` use the existing fleet breaker endpoints; release discloses that it can resume multiple agents.
+- `repository.clanker_requested` (added later, in `tools_clanker_repo_ops.go`) sets or clears one repository's clanker-requested overrides through `PUT /api/config/governor/repos` (`repoClankerRequested`, the whole entry per repository, `null` clears). It merges the named field changes onto the values read at preview, resolves added logins through `POST /api/clanker-requested/accounts/resolve` (a lookup that writes nothing), fingerprints the repository's overrides with the hive-wide values for `ConfirmGuard`, and discloses widening when the effective action moves down `close`, `park`, `report`/`off`, a tier or account is added, or a removed override lets a looser hive-wide value apply.
+- `repository.clanker_requested_backlog` (added later, in `tools_clanker_backlog_ops.go`) wraps the backlog close. The preview lists the backlog through `POST /api/clanker-requested/backlog/preview`, which changes nothing; `ConfirmGuard` lists it again and refuses a changed list; the confirm posts the list's fingerprint to `POST /api/clanker-requested/backlog/confirm`, which refuses a changed list as well. Both POST lookups go through the caller's write transport, the only one that can POST.
 
 ## What it inherits for free, and what it does not
 
@@ -875,10 +877,17 @@ change. The start-up script's process launch, PIDs, signals and exit codes are u
 
 - **Start records (`pkg/startrec`).** `cmd/hive` calls `startrec.Begin` right after it takes
   the singleton lock (`boot.beginStartRecord`). A duplicate process refused by the lock has
-  therefore written nothing. `Begin` reads the previous run's `start-current.json`. That run
-  is `clean` or `self-upgrade-failed` if it closed its record, `not-closed` if it did not, and
-  `unknown` if there is no record. `Begin` then appends one slog-shaped line to `starts.log`
-  (kept to the newest 200) and writes the new run's `start-current.json`. A heartbeat refreshes
+  therefore written nothing. Each start keeps its own record, `start-<id>.json`, so two
+  processes that share the directory during a rolling upgrade never overwrite each other's
+  record (#24215). `Begin` judges the newest other start's record. That run is `clean` or
+  `self-upgrade-failed` if it closed its record. It is `overlapping` if it did not close and its
+  `last_seen_alive` is within `StaleAfter` (two heartbeats plus 10 seconds) and it left no crash
+  trace. Otherwise it is `not-closed`, and `unknown` if there is no record. An `overlapping` run
+  is settled by the new start's heartbeat or close, which appends a second line once that run
+  closes or goes stale. `Begin` removes records of other runs that have closed or gone stale,
+  and the pre-#24215 shared `start-current.json` after reading it. `Begin` then appends one
+  slog-shaped line to `starts.log` (kept to the newest 200 lines) and writes the new run's
+  record. A heartbeat refreshes
   `last_seen_alive` and the memory reading every 30 seconds. The record is closed `clean` from
   the cleanup stack, pushed just after the lock. Because the stack runs last in, first out, the
   close runs after `runLoop` has persisted state and the later cleanups have run. The

@@ -923,6 +923,12 @@ type WSMessage struct {
 	Summary        string   `json:"summary,omitempty"`
 	TmuxOutput     []string `json:"tmux_output,omitempty"`
 	AcceptedModels []string `json:"accepted_models,omitempty"`
+	// AcceptedModelsArePatterns reports that AcceptedModels are the raw
+	// allowlist patterns rather than the owner's readable model names, and
+	// ModelRequestURL is where to ask a maintainer for another model
+	// (hivecommons/hive#24110). Both ride an auth_failed model rejection.
+	AcceptedModelsArePatterns bool   `json:"accepted_models_are_patterns,omitempty"`
+	ModelRequestURL           string `json:"model_request_url,omitempty"`
 	// MinReasoningEffort is the hive's contributor reasoning-effort floor,
 	// echoed on an auth_failed effort rejection so the relay knows what to
 	// raise its effort to.
@@ -1911,6 +1917,12 @@ type ContributeWSHub struct {
 	// so a later save always writes a snapshot at least as new as an earlier
 	// one. Taken before completedMu, never while holding it.
 	standbyOutcomesSaveMu sync.Mutex
+	// Each task ledger's save lock spans snapshot through rename and is
+	// acquired before completedMu.
+	completedTasksSaveMu sync.Mutex
+	failedTasksSaveMu    sync.Mutex
+	noPRStreaksSaveMu    sync.Mutex
+	noWorkVerdictsSaveMu sync.Mutex
 	// standbyDispatches records manual donated dispatches inside the rolling
 	// standby daily-cap window. The cap decrements at dispatch, not completion,
 	// so abandoned donated work still consumes a slot.
@@ -3912,7 +3924,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	if allowed, acceptedModels := h.checkModelAllowedFor(profile, msg.Model); !allowed && msg.Model == "" {
 		modelPending = true
 	} else if !allowed {
-		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: modelRefusalReason(msg.Model), AcceptedModels: acceptedModels})
+		_ = sendJSON(s.conn, h.modelRejection(msg.Model, acceptedModels))
 		h.logger.Info("[contribute-ws] model rejected", "username", profile.GitHubUsername, "model", msg.Model, "backend", msg.CLIBackend, "session", sanitizeSessionLabel(msg.Session))
 		h.recordRelayRejected(relayRejection{user: profile.GitHubUsername, session: msg.Session, reason: "model_not_accepted", model: msg.Model, backend: msg.CLIBackend})
 		closeWithReason(s.conn, websocket.ClosePolicyViolation, "model not accepted by this hive")
@@ -7360,7 +7372,8 @@ func (h *ContributeWSHub) DrainForShutdown() int {
 	}
 	// Set BEFORE the snapshot below takes h.mu: registration checks the flag
 	// under h.mu, so a relay registering concurrently either lands in the
-	// snapshot and is drained, or sees the flag and is refused.
+	// snapshot and is drained, or sees the flag and is refused. The flag also
+	// stops the outgoing hub from starting task ledger writes during teardown.
 	h.draining.Store(true)
 
 	var conns []*websocket.Conn

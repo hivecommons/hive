@@ -683,6 +683,8 @@
     ],
     "ContributeAllowModels": null,
     "ContributeRejectUnknownModels": false,
+    "ContributeAcceptedModelNames": null,
+    "ContributeModelRequestURL": "",
     "ContributeMinReasoningEffort": "",
     "ContributeRejectUnknownEffort": false,
     "contribute_umbrella": {},
@@ -769,6 +771,7 @@
     "upstream_proxy": {},
     "tunnel_egress": {}
   },
+  "rossoctl": {},
   "Mint": {
     "Enabled": false,
     "KeyPath": "",

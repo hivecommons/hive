@@ -4,13 +4,17 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -507,6 +511,51 @@ func TestProxyForTreatsLoopbackFormsAsDirect(t *testing.T) {
 	} {
 		if got := sel.ProxyFor(host) != nil; got != want {
 			t.Errorf("ProxyFor(%q) via proxy = %v, want %v", host, got, want)
+		}
+	}
+}
+
+func TestResolveCAFile(t *testing.T) {
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	defer srv.Close()
+	pemPath := filepath.Join(t.TempDir(), "ca.pem")
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	if err := os.WriteFile(pemPath, pemBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	sel, err := Resolve(Config{URL: "http://cortex.local:47600", CAFile: pemPath}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sel.RootCAs() == nil {
+		t.Fatal("RootCAs is nil with a CA file")
+	}
+	if _, err := srv.Certificate().Verify(x509.VerifyOptions{Roots: sel.RootCAs()}); err != nil {
+		t.Fatalf("configured CA not trusted: %v", err)
+	}
+
+	envSel, err := Resolve(Config{URL: "http://cortex.local:47600"}, mapEnv(map[string]string{CAFileEnv: pemPath}))
+	if err != nil || envSel.RootCAs() == nil {
+		t.Fatalf("env CA file not applied: %v", err)
+	}
+
+	var none *Selector
+	if none.RootCAs() != nil {
+		t.Fatal("nil selector must have no roots")
+	}
+	plain, _ := Resolve(Config{URL: "http://cortex.local:47600"}, nil)
+	if plain.RootCAs() != nil {
+		t.Fatal("no CA file must keep the system roots")
+	}
+
+	bad := filepath.Join(t.TempDir(), "bad.pem")
+	if err := os.WriteFile(bad, []byte("not pem"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{bad, filepath.Join(t.TempDir(), "missing.pem")} {
+		if _, err := Resolve(Config{URL: "http://cortex.local:47600", CAFile: path}, nil); err == nil {
+			t.Fatalf("CA file %s accepted", path)
 		}
 	}
 }

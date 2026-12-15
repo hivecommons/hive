@@ -110,7 +110,13 @@ RUN set -eux; \
       curl \
       gcc \
       libc6-dev \
-      tmux; \
+      make \
+      python3-pip \
+      python3-venv \
+      rsync \
+      shellcheck \
+      tmux \
+      zstd; \
     rm -rf /var/lib/apt/lists/*; \
     ARCH="$(dpkg --print-architecture)"; \
     case "$ARCH" in \
@@ -129,6 +135,11 @@ RUN set -eux; \
     gh --version; \
     command -v gcc; \
     command -v tmux; \
+    command -v make; \
+    command -v shellcheck; \
+    command -v zstd; \
+    command -v rsync; \
+    python3 -m ensurepip --version; \
     command -v gh
 
 # Hot-CI phase 1: bake the per-shard setup into the image so jobs stop
@@ -176,6 +187,18 @@ RUN set -eux; \
     npm --version; \
     gotestsum --version
 ENV PATH=/usr/local/go/bin:${PATH}
+# semgrep and zizmor, pinned to the versions static-security.yml installs, in
+# venvs the workflow reuses when the version matches (it falls back to a
+# per-job pip install otherwise). Saves the ~1 min/PR pip install on the pool.
+ARG SEMGREP_VERSION=1.183.0
+ARG ZIZMOR_VERSION=1.31.1
+RUN set -eux; \
+    python3 -m venv /opt/semgrep; \
+    /opt/semgrep/bin/pip install --quiet --no-cache-dir --disable-pip-version-check "semgrep==${SEMGREP_VERSION}"; \
+    python3 -m venv /opt/zizmor; \
+    /opt/zizmor/bin/pip install --quiet --no-cache-dir --disable-pip-version-check "zizmor==${ZIZMOR_VERSION}"; \
+    /opt/semgrep/bin/semgrep --version --disable-version-check; \
+    /opt/zizmor/bin/zizmor --version
 
 # CA trust bundle refresh: distrust two Mozilla roots the root programs
 # withdrew on 2026-10-17..20. Older Ubuntu 24.04 ca-certificates builds still
