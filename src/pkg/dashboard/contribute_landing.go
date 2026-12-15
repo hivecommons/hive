@@ -469,21 +469,21 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
    font at body size; setup, relay details and old problems sit below it in
    quieter type. Separators live inside the element they precede (.cc-dots),
    so a wrap never strands a lone middot. */
-.clanker-now{margin-top:var(--sp-2);font-size:.8rem;color:var(--text);line-height:1.4;overflow-wrap:anywhere}
+.clanker-now{margin-top:var(--sp-2);font-size:var(--fs-base);color:var(--text);line-height:1.4;overflow-wrap:anywhere}
 .clanker-work+.clanker-work{margin-top:var(--sp-3)}
 .clanker-work .work-head .work-kind{margin-right:var(--sp-2)}
 .clanker-work .work-title{color:var(--text);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
-.clanker-work .work-meta,.clanker-idle,.clanker-alert-why{font-size:.74rem;color:var(--text-muted)}
+.clanker-work .work-meta,.clanker-idle,.clanker-alert-why{font-size:var(--fs-sm);color:var(--text-muted)}
 .cc-dots>*+*:not(.clanker-alert-more)::before{content:" \00B7\00A0";color:var(--text-faint)}
 .clanker-setup{margin-top:var(--sp-2)}
-.clanker-alert{margin-top:var(--sp-2);font-size:.76rem;color:var(--status-attention);overflow-wrap:anywhere}
+.clanker-alert{margin-top:var(--sp-2);font-size:var(--fs-sm);color:var(--status-attention);overflow-wrap:anywhere}
 .clanker-alert>summary{cursor:pointer;list-style:none}
 .clanker-alert>summary::-webkit-details-marker{display:none}
-.clanker-alert .clanker-fail-why{margin-top:var(--sp-1);color:var(--text-muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.72rem}
+.clanker-alert .clanker-fail-why{margin-top:var(--sp-1);color:var(--text-muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:var(--fs-xs)}
 .clanker-alert-more{color:var(--text-faint);text-decoration:underline;text-underline-offset:2px}
 .clanker-alert[open] .clanker-alert-more{display:none}
 .clanker-more{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:var(--sp-5);row-gap:var(--sp-2);margin-top:var(--sp-3)}
-.clanker-relay{font-size:.72rem}
+.clanker-relay{font-size:var(--fs-xs)}
 .clanker-relay[open]{flex-basis:100%%;order:2}
 .clanker-relay>summary{cursor:pointer;color:var(--text-faint);user-select:none;list-style:none}
 .clanker-relay>summary::before{content:"\25B8";display:inline-block;width:1em;color:var(--text-muted)}
@@ -493,7 +493,7 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .clanker-menu{position:relative;display:inline-block}
 .clanker-menu>summary{list-style:none;cursor:pointer}
 .clanker-menu>summary::-webkit-details-marker{display:none}
-.clanker-menu-items{position:absolute;right:0;z-index:5;margin-top:var(--sp-1);display:flex;flex-direction:column;gap:var(--sp-2);padding:var(--sp-3);background:var(--surface-1,var(--surface-0));border:1px solid var(--line-strong);border-radius:var(--r);box-shadow:0 4px 12px rgba(0,0,0,.25)}
+.clanker-menu-items{position:absolute;right:0;z-index:5;margin-top:var(--sp-1);display:flex;flex-direction:column;gap:var(--sp-2);padding:var(--sp-3);background:var(--surface-1,var(--surface-0));border:1px solid var(--line-strong);border-radius:var(--r);box-shadow:var(--shadow-popover)}
 .work-kind{font-size:var(--fs-xs);font-weight:700;letter-spacing:.04em;padding:var(--sp-0) var(--sp-3);border-radius:var(--r-pill);border:1px solid transparent;font-family:inherit}
 .work-kind.new{background:color-mix(in srgb,var(--status-info) var(--component-tint),transparent);color:var(--status-info);border-color:color-mix(in srgb,var(--status-info) var(--component-border),transparent)}
 .work-kind.rework{background:color-mix(in srgb,var(--status-attention) var(--component-tint),transparent);color:var(--status-attention);border-color:color-mix(in srgb,var(--status-attention) var(--component-border),transparent)}
