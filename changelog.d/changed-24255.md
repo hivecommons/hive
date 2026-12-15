@@ -1,0 +1,1 @@
+- test(dashboard): match CSS rules by selector list, not by prefix (#24255)
