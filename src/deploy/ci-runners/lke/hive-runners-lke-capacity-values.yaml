@@ -1,0 +1,21 @@
+# Hot-CI phase 2: capacity overlay for hive-runners-lke. NOT applied by CI.
+#
+# Use only before enabling vars.HIVE_HOSTED_TO_POOL (see ../README.md, "Hot CI
+# phase 2"). Layer it on the live release's values so nothing else changes:
+#
+#   helm --kube-context hive-ci get values hive-runners-lke -n arc-hive -o yaml > current-values.yaml
+#   helm --kube-context hive-ci upgrade hive-runners-lke -n arc-hive \
+#     oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set --version 0.14.2 \
+#     -f current-values.yaml -f src/deploy/ci-runners/lke/hive-runners-lke-capacity-values.yaml
+#
+# Rollback: the same command with only `-f current-values.yaml`.
+#
+# Why these numbers (measured read-only on 2026-12-15): the pool was at
+# 133 of maxRunners 140 on 11 runner nodes (CPU requests 66% to 89%, memory
+# requests up to 97%), ~16 runners per node. The moved jobs add ~14 runner
+# minutes and ~7 jobs per PR head, about +30% of today's pool minutes. The pool
+# node autoscaler ceiling (terraform runner_pool_max, 12) must be raised to
+# match BEFORE maxRunners, or the extra runners sit Pending on a full pool:
+# 200 runners / 16 per node = 13 nodes, so use 16 for headroom.
+minRunners: 8
+maxRunners: 200
