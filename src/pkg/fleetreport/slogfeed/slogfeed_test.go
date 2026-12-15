@@ -1832,6 +1832,33 @@ func TestInferenceProxyUIDClaimRefusalNotReported(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#24122: a translator refusal because no UID map was loaded is
+// a deployment shape (as for the GitHub write path, #20496) and must not file a
+// gateway issue, while per-request reasons keep reporting.
+func TestInferenceNoUIDMapRefusalNotReported(t *testing.T) {
+	now := time.Date(2026, 12, 15, 15, 12, 0, 0, time.UTC)
+	tr := fleetreport.NewRuntimeTracker(func() time.Time { return now })
+	var out bytes.Buffer
+	logger := slog.New(NewWithObserver(slog.NewJSONHandler(&out, nil), tr.Observe))
+	const msg = "inference request from unidentified caller refused"
+	for i := 0; i < 10; i++ {
+		logger.Warn(msg, "remote", "127.0.0.1:53712", "method", "POST", "path", "/v1/messages", "reason", "no_uid_map", "has_api_key", true)
+		now = now.Add(time.Second)
+	}
+	if ev := tr.Evidence(); len(ev) != 0 {
+		t.Fatalf("no_uid_map refusal produced evidence: %+v", ev)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 10 {
+		t.Fatalf("wrapped handler saw %d records, want 10", n)
+	}
+	for i := 0; i < 5; i++ {
+		logger.Warn(msg, "remote", "127.0.0.1:53712", "method", "POST", "path", "/v1/messages", "reason", "socket_owner_unresolved", "error", "port not found", "has_api_key", true)
+	}
+	if ev := tr.Evidence(); len(ev) != 1 || ev[0].Class != fleetreport.ClassInferenceCallerUnknown || ev[0].Count != 5 {
+		t.Fatalf("socket_owner_unresolved refusals = %+v", ev)
+	}
+}
+
 // hivecommons/hive#21308: the destination guard refusing a tunnel to a private
 // address is designed policy and must not file a fleet issue, while refusals of
 // other address classes keep reporting.
