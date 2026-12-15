@@ -227,6 +227,107 @@ func TestStageTrackerAdoptionStaleAndAdopted(t *testing.T) {
 	}
 }
 
+// Non-decision adoption blocks (an operator already admitted the head, a
+// person claims the issue, another open PR covers it) must not synthesize a
+// decision: the tracker asks the operator nothing and the Rework queue keeps
+// the row under Waiting on author. Only blocks that still need a person's
+// call (author-is-person, maintainer ask, fork-rehome-refused) carry a
+// decision_needed.
+func TestStageTrackerAdoptionNonDecisionBlocksAskNobody(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		reason   string
+		admitted bool
+	}{
+		{name: "operator admission", reason: stagelabels.AdoptBlockedOperatorAdmission, admitted: true},
+		{name: "human claim", reason: stagelabels.AdoptBlockedHumanClaim},
+		{name: "covered by an open PR", reason: stagelabels.AdoptBlockedCoveredByOpenPR},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Date(2026, 10, 28, 16, 0, 0, 0, time.UTC)
+			s, store, status := adoptionFixture(t, now, config.AdoptionMaintainerPolicyNever, offlinePresence(now.Add(-26*time.Hour)))
+			key := stagelabels.Key("hivecommons/hive", 14524)
+			if tc.admitted {
+				store.NoteAdmission(key, "feed", stagelabels.OperatorApprovalAdmission("andan02"), now.Add(-10*time.Minute))
+			}
+			store.NoteAdoptionBlocked(key, "feed", tc.reason, now.Add(-9*time.Minute))
+			it := trackerItem(t, s.buildStageTracker(status, store, now), "pr", 14524)
+			if it.Adoption == nil || it.Adoption.BlockedBy != tc.reason {
+				t.Fatalf("adoption = %+v, want blocked by %q", it.Adoption, tc.reason)
+			}
+			if it.DecisionNeeded != nil {
+				t.Fatalf("%s still asks a person: %+v", tc.reason, it.DecisionNeeded)
+			}
+			if it.Takeover == nil || !it.Takeover.GraceElapsed {
+				t.Fatalf("takeover = %+v, want the elapsed grace fact", it.Takeover)
+			}
+			row := contributeReworkRows([]StageTrackerItem{it}, FleetSnapshot{}, nil, nil)[0]
+			if row.Group != reworkGroupWaiting {
+				t.Fatalf("rework group = %q, want %q", row.Group, reworkGroupWaiting)
+			}
+			if row.TakeoverDue || row.TakeoverAt != nil {
+				t.Fatalf("rework takeover_due=%v takeover_at=%v, want false/nil", row.TakeoverDue, row.TakeoverAt)
+			}
+		})
+	}
+}
+
+// The tracker's own head fallback: a payload with no head still reads the
+// block recorded on the nudged head, matching stageTrackerAdoption.
+func TestStageTrackerTakeoverUsesNudgeHeadForBlockedAdoption(t *testing.T) {
+	now := time.Date(2026, 10, 28, 16, 0, 0, 0, time.UTC)
+	clock := stageTrackerAdoptionClock{Enabled: true}
+	it := StageTrackerItem{
+		Repo: "acme/widget", Number: 7, Kind: "pr", Author: "hanthor", AuthorKind: authorKindClanker,
+		Stage: trackerNumberReturned, Head: "",
+	}
+	rec := stagelabels.Record{
+		Stage: stagelabels.ReturnedToContributor, NudgeHead: "feed", NudgeCount: 2,
+		FirstNudgeAt: now.Add(-26 * time.Hour), LastNudgeAt: now.Add(-20 * time.Hour),
+		AdoptBlockedHead: "feed", AdoptBlockedBy: stagelabels.AdoptBlockedAuthorMaintainer,
+	}
+	tk := stageTrackerTakeover(it, rec, true, nil, nil, clock, now)
+	if tk == nil || tk.AutoAdoptAt != nil || !tk.GraceElapsed {
+		t.Fatalf("takeover = %+v, want the nudge head's block to clear auto_adopt_at", tk)
+	}
+}
+
+// The blocked-adoption wording and the decision predicate have one home so
+// the tracker, the Activity monitor and the Rework queue cannot drift.
+func TestStageTrackerAdoptionBlockHelpers(t *testing.T) {
+	if got := stageTrackerAdoptionBlockedText("", ""); got != "" {
+		t.Fatalf("empty block = %q", got)
+	}
+	if got := stageTrackerAdoptionBlockedText("a-new-reason", ""); got != "adoption blocked: a-new-reason" {
+		t.Fatalf("unknown block = %q", got)
+	}
+	if got := stageTrackerAdoptionBlockedText(stagelabels.AdoptBlockedAuthorMaintainer, config.AdoptionMaintainerPolicyAsk); got != "author maintains this repository" {
+		t.Fatalf("ask block = %q", got)
+	}
+	if got := stageTrackerAdoptionBlockedText(stagelabels.AdoptBlockedAuthorMaintainer, config.AdoptionMaintainerPolicyNever); !strings.Contains(got, "maintainer_policy=never") {
+		t.Fatalf("never block = %q", got)
+	}
+	for _, tc := range []struct {
+		reason, policy string
+		want           bool
+	}{
+		{stagelabels.AdoptBlockedAuthorPerson, config.AdoptionMaintainerPolicyAdopt, true},
+		{stagelabels.AdoptBlockedForkRehomeRefused, config.AdoptionMaintainerPolicyAdopt, true},
+		{stagelabels.AdoptBlockedAuthorMaintainer, config.AdoptionMaintainerPolicyAsk, true},
+		{stagelabels.AdoptBlockedAuthorMaintainer, config.AdoptionMaintainerPolicyNever, false},
+		{stagelabels.AdoptBlockedOperatorAdmission, config.AdoptionMaintainerPolicyAdopt, false},
+		{stagelabels.AdoptBlockedHumanClaim, config.AdoptionMaintainerPolicyAdopt, false},
+		{stagelabels.AdoptBlockedCoveredByOpenPR, config.AdoptionMaintainerPolicyAdopt, false},
+		{stagelabels.AdoptBlockedSelfAuthored, config.AdoptionMaintainerPolicyAdopt, false},
+		{stagelabels.AdoptBlockedSupersedeConflict, config.AdoptionMaintainerPolicyAdopt, false},
+		{"", "", false},
+	} {
+		if got := stageTrackerAdoptionNeedsDecision(tc.reason, tc.policy); got != tc.want {
+			t.Errorf("stageTrackerAdoptionNeedsDecision(%q, %q) = %v, want %v", tc.reason, tc.policy, got, tc.want)
+		}
+	}
+}
+
 // onlinePresence is a registered, connected author.
 func onlinePresence(string) (automerge.ContributorPresence, bool) {
 	return automerge.ContributorPresence{Registered: true, Online: true}, true
