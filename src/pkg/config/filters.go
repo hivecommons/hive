@@ -12,6 +12,20 @@ func MatchesAny(text string, patterns []string) bool {
 	return false
 }
 
+// ModelMatchesAny reports whether a contributor model name matches any
+// hub.contribute_allow_models pattern. Relays may report a provider-prefixed
+// name (anthropic/claude-opus-5-5, opencode-go/deepseek-v4.1-flash), so the
+// name after the last "/" is tried too: a pattern like claude-opus* admits it.
+// The relay connect check and the admin MCP admission preview both use this,
+// so the preview never disagrees with who the relay admits.
+func ModelMatchesAny(model string, patterns []string) bool {
+	if MatchesAny(model, patterns) {
+		return true
+	}
+	i := strings.LastIndexByte(model, '/')
+	return i >= 0 && MatchesAny(model[i+1:], patterns)
+}
+
 // RepoMatchesAny reports whether a repository, given as its full owner/name
 // and its bare name, matches any hub.disabled_repos style pattern. Unlike
 // MatchesAny, a plain entry (no "*", not wrapped in /…/) must equal one of

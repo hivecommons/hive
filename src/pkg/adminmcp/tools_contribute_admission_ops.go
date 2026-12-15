@@ -168,7 +168,7 @@ func (s contributeAdmissionState) admits(model string) bool {
 	if !s.filtering() {
 		return true
 	}
-	return model != "" && config.MatchesAny(model, s.AllowModels)
+	return model != "" && config.ModelMatchesAny(model, s.AllowModels)
 }
 
 func contributeAdmissionRead(ctx context.Context, provider Provider) (contributeAdmissionState, error) {
