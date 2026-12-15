@@ -47,7 +47,7 @@
          creating a scroller, so the bar sticks to the viewport instead. */
       #activity-monitor-section .dash-card-body { overflow: clip; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
-      .ham-sticky .ham-merged-sub { display: none; }
+      .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel { display: none; }
       .ham-sticky .ham-merged-count, .ham-sticky .ham-queue-chip { flex: 0 0 auto; min-height: var(--tap-target); }
       .ham-compact { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); }
       .ham-compact-scroll { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
@@ -868,7 +868,7 @@
       #activity-monitor-section .dash-card-body { overflow: clip; }
       #activity-monitor-panel .ham-cols { display: none; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
-      .ham-sticky .ham-merged-sub { display: none; }
+      .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel { display: none; }
       .ham-sticky .ham-merged-count, .ham-sticky .ham-queue-chip { flex: 0 0 auto; min-height: var(--tap-target); }
       .ham-compact { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); }
       .ham-compact-scroll { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }

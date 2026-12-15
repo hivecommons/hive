@@ -55,6 +55,14 @@ const (
 	// mergedLedgerRecentMax is how many entries the API's recent list carries.
 	mergedLedgerRecentMax = 20
 	mergedLedgerVersion   = 1
+	// mergedLedgerVelocityWindow is the rolling window the merge velocity
+	// (StageTrackerMergedSummary.VelocityPerHour) is measured over: the
+	// trailing 60 minutes. One hour keeps the number honest at low volume —
+	// it is simply "merges in the last hour" — instead of smoothing a
+	// quiet hive's single merge into a misleading all-time average. The
+	// window is published with the value (VelocityWindowMinutes) so every
+	// surface's tooltip names it rather than assuming.
+	mergedLedgerVelocityWindow = 60 * time.Minute
 	// MergedByHive is the merged_by value for a merge the hive performed
 	// itself (sweep, queue, relay or forge path). Any other value is the
 	// merger's GitHub login; "" means not known.
@@ -141,9 +149,45 @@ type StageTrackerMergedSummary struct {
 	AllTime  int `json:"all_time"`
 	// Recent lists the newest mergedLedgerRecentMax entries, newest first.
 	Recent []MergedLedgerEntry `json:"recent"`
+	// VelocityPerHour is the merge rate over the trailing
+	// VelocityWindowMinutes (mergedLedgerVelocityWindow): merges whose
+	// MergedAt falls inside the window, divided by the window in hours.
+	// With the one-hour window it is the count of merges in the last 60
+	// minutes, so a quiet hive reads an honest 0 rather than an all-time
+	// average. It is always emitted (never omitted when zero): the
+	// dashboard's Merged chip and the activity-detail widget both render
+	// this one helper's answer and therefore agree by construction.
+	VelocityPerHour float64 `json:"velocity_per_hour"`
+	// VelocityWindowMinutes is the width of that rolling window (60), so
+	// a reader's tooltip can say "trailing 60 min" without hard-coding it.
+	VelocityWindowMinutes int `json:"velocity_window_minutes"`
 	// TZ names the zone "today" is computed in; DayStart is that midnight.
 	TZ       string    `json:"tz"`
 	DayStart time.Time `json:"day_start"`
+}
+
+// mergedLedgerVelocity is the single velocity definition every projection
+// uses: entries merged within the trailing window ending at now, divided by
+// that window in hours. The window is closed at both ends — a merge exactly
+// window old is counted, one a minute older is not — and the same one-minute
+// future skew Summary tolerates is ignored.
+// Entries outside the window (much of the retention history) are skipped,
+// so the answer never depends on how long the ledger has been running.
+func mergedLedgerVelocity(entries []MergedLedgerEntry, now time.Time, window time.Duration) float64 {
+	if window <= 0 {
+		return 0
+	}
+	since := now.Add(-window)
+	latest := now.Add(time.Minute)
+	merges := 0
+	for i := range entries {
+		at := entries[i].MergedAt
+		if at.Before(since) || at.After(latest) {
+			continue
+		}
+		merges++
+	}
+	return float64(merges) / window.Hours()
 }
 
 type mergedLedgerFile struct {
@@ -388,7 +432,12 @@ func (l *MergedLedger) Summary(now time.Time, loc *time.Location) StageTrackerMe
 	if tz == "Local" {
 		tz = local.Format("MST")
 	}
-	out := StageTrackerMergedSummary{Recent: []MergedLedgerEntry{}, TZ: tz, DayStart: dayStart}
+	out := StageTrackerMergedSummary{
+		Recent:                []MergedLedgerEntry{},
+		TZ:                    tz,
+		DayStart:              dayStart,
+		VelocityWindowMinutes: int(mergedLedgerVelocityWindow / time.Minute),
+	}
 	if l == nil {
 		return out
 	}
@@ -397,6 +446,7 @@ func (l *MergedLedger) Summary(now time.Time, loc *time.Location) StageTrackerMe
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	out.AllTime = l.allTime
+	out.VelocityPerHour = mergedLedgerVelocity(l.entries, now, mergedLedgerVelocityWindow)
 	for i := len(l.entries) - 1; i >= 0; i-- {
 		e := l.entries[i]
 		if e.MergedAt.After(now.Add(time.Minute)) {
