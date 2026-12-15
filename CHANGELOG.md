@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.228.2)
+
+### Fixed
+
+- An agent start mark skipped because the issue already has its daily quota of hive comments is now logged at debug instead of warning, so it no longer files repeated `in-progress: posting start mark failed` self-reports (#24171).
+
 ## 2026-12-15 (v6.228.1)
 
 ### Fixed
