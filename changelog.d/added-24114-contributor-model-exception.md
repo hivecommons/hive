@@ -1,1 +1,0 @@
-- Owners can grant one contributor a time-limited exception to the Model Filter and effort floor (`PUT/DELETE /api/contributors/{id}/model-exception`), so a model can be tested without opening it to everyone (#24114).

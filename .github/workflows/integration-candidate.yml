@@ -409,6 +409,8 @@ jobs:
       run: bash scripts/test-issue-confirm-fixed.sh
     - name: Release push retry/deferral state machine (#5142)
       run: bash scripts/test-release-push-retry.sh
+    - name: Release merge commit carries a sign-off (#24045)
+      run: bash scripts/test-tagged-release-signoff.sh
     - name: release_sha ancestry guard (#6419)
       run: bash scripts/test-check-release-sha-ancestry.sh
     - name: Changelog fragment compiler properties (#5675)

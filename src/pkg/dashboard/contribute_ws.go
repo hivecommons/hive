@@ -1689,7 +1689,10 @@ type ContributeWSHub struct {
 	forgejoVerified   map[string]time.Time
 	forgejoVerifiedMu sync.Mutex
 	logger            *slog.Logger
-	seq               int
+	// authFails folds missing/invalid token failures into a rate-limited
+	// summary log (hivecommons/hive#24132).
+	authFails authFailTracker
+	seq       int
 	// admissionSkipLogged maps an item key to the last admission refusal
 	// selectTask logged for it, so an unchanged refusal is logged once rather
 	// than on every pass. Its own mutex for the same reason as unmintableMu.
@@ -3867,6 +3870,7 @@ func relayTierPermissions(tier string) []string {
 func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	h := s.h
 	if msg.RegistrationToken == "" {
+		h.recordAuthFailure(s.conn.RemoteAddr(), "", "missing registration token", msg)
 		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: "Missing registration token"})
 		closeWithReason(s.conn, websocket.ClosePolicyViolation, "missing registration token")
 		return true
@@ -3875,6 +3879,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	profile, tokenFailure := authenticateContributorToken(msg.RegistrationToken, h.server.contributorTokenPolicy())
 
 	if profile == nil {
+		h.recordAuthFailure(s.conn.RemoteAddr(), msg.RegistrationToken, tokenFailure, msg)
 		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: tokenFailure})
 		closeWithReason(s.conn, websocket.ClosePolicyViolation, "invalid registration token")
 		return true
@@ -4612,23 +4617,21 @@ func (s *wsSession) handleKnowledgeState(msg WSMessage) {
 	}
 }
 
+// saveContributorKnowledgeState records the latest knowledge state reported by
+// the contributor. The two fields are overwritten from the newest frame, so the
+// update runs under the profile save lock instead of a load-then-CAS loop: a
+// contributor with busy sessions kept losing that race and logged a version
+// conflict on every frame (hivecommons/hive#24150). An unchanged state skips
+// the write, so repeated frames no longer bump the profile version either.
 func saveContributorKnowledgeState(username string, loaded bool, errText string) (*ContributorProfile, error) {
-	for attempt := 0; attempt < 2; attempt++ {
-		profile, err := loadContributorProfile(username)
-		if err != nil || profile == nil {
-			return profile, err
+	return updateContributorProfile(username, func(p *ContributorProfile) bool {
+		if p.KnowledgeLoaded != nil && *p.KnowledgeLoaded == loaded && p.KnowledgeError == errText {
+			return false
 		}
-		profile.KnowledgeLoaded = boolPtr(loaded)
-		profile.KnowledgeError = errText
-		if err := saveContributorProfile(profile); err != nil {
-			if errors.Is(err, errProfileConflict) {
-				continue
-			}
-			return nil, err
-		}
-		return profile, nil
-	}
-	return nil, errProfileConflict
+		p.KnowledgeLoaded = boolPtr(loaded)
+		p.KnowledgeError = errText
+		return true
+	})
 }
 
 func cloneContributorProfileForSave(p *ContributorProfile) *ContributorProfile {
