@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.230.2)
+
+### Fixed
+
+- Concurrent contributor updates no longer overwrite newer cooldown, streak, or verdict snapshots within a hub, and the outgoing hub stops starting ledger writes when a rollout drain begins ([#24234](https://github.com/hivecommons/hive/issues/24234)).
+- fix: pin the half-width strip test to the strip rule, not its scrollbar pseudo-rule (#24254)
+
 ## 2026-12-15 (v6.230.1)
 
 ### Changed
