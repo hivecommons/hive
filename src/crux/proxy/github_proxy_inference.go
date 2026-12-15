@@ -407,7 +407,7 @@ func (p *GitHubProxy) inferenceTranslatorHandlerFor(identify func(*http.Request)
 		if err != nil {
 			p.logTranslateFailure(agentName, err)
 			p.recordAgentInferenceError(agentName, "translation error: "+err.Error(), 0)
-			http.Error(w, fmt.Sprintf(`{"type":"error","error":{"type":"api_error","message":"translation error: %s"}}`, jsonEscape(err.Error())), http.StatusBadGateway)
+			http.Error(w, string(inferenceErrorJSON("api_error", "translation error: "+err.Error())), http.StatusBadGateway)
 			return
 		}
 
@@ -431,7 +431,7 @@ func (p *GitHubProxy) inferenceTranslatorHandlerFor(identify func(*http.Request)
 		client, err := inferenceHTTPClient(route)
 		if err != nil {
 			p.logger.Error("inference client setup failed", "agent", agentName, "error", err)
-			http.Error(w, fmt.Sprintf(`{"type":"error","error":{"type":"api_error","message":"inference client setup failed: %s"}}`, err.Error()), http.StatusBadGateway)
+			http.Error(w, string(inferenceErrorJSON("api_error", "inference client setup failed: "+err.Error())), http.StatusBadGateway)
 			return
 		}
 		// A streaming request gets its 200 and message_start now, and a ping
@@ -472,7 +472,7 @@ func (p *GitHubProxy) inferenceTranslatorHandlerFor(identify func(*http.Request)
 			unreachableMsg := inferenceBackendUnreachableMessage(err, upstreamURL)
 			p.recordAgentInferenceError(agentName, unreachableMsg, 0)
 			if !failStream(http.StatusBadGateway, unreachableMsg) {
-				http.Error(w, fmt.Sprintf(`{"type":"error","error":{"type":"api_error","message":"%s"}}`, jsonEscape(unreachableMsg)), http.StatusBadGateway)
+				http.Error(w, string(inferenceErrorJSON("api_error", unreachableMsg)), http.StatusBadGateway)
 			}
 			return
 		}
@@ -495,7 +495,7 @@ func (p *GitHubProxy) inferenceTranslatorHandlerFor(identify func(*http.Request)
 			if failStream(status, backendMsg) {
 				return
 			}
-			anthropicErr := fmt.Sprintf(`{"type":"error","error":{"type":"%s","message":"%s"}}`, errorType, jsonEscape(backendMsg))
+			anthropicErr := string(inferenceErrorJSON(errorType, backendMsg))
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(status)
 			_, _ = w.Write([]byte(anthropicErr))

@@ -115,16 +115,14 @@ func (p *GitHubProxy) localInferenceResponse(kind inferencePathKind, method, pat
 		if _, seen := p.localInferencePaths.LoadOrStore(path, struct{}{}); !seen {
 			p.logger.Debug("inference reroute: non-Anthropic path not forwarded", "agent", agentName, "method", method, "path", path)
 		}
-		return http.StatusNotFound, fmt.Sprintf(
-			`{"type":"error","error":{"type":"not_found_error","message":"%s"}}`,
-			jsonEscape(fmt.Sprintf("hive inference reroute: %s %s is not an inference endpoint and was not forwarded", method, path)))
+		return http.StatusNotFound, string(inferenceErrorJSON("not_found_error",
+			fmt.Sprintf("hive inference reroute: %s %s is not an inference endpoint and was not forwarded", method, path)))
 	default:
 		// A new CLI endpoint should surface here, in the hive log, rather
 		// than as an opaque 400 from the inference gateway.
 		p.logger.Warn("inference reroute: unknown Anthropic API path not forwarded", "agent", agentName, "method", method, "path", path)
-		return http.StatusNotFound, fmt.Sprintf(
-			`{"type":"error","error":{"type":"not_found_error","message":"%s"}}`,
-			jsonEscape(fmt.Sprintf("hive inference reroute: %s %s is not an inference endpoint and was not forwarded", method, path)))
+		return http.StatusNotFound, string(inferenceErrorJSON("not_found_error",
+			fmt.Sprintf("hive inference reroute: %s %s is not an inference endpoint and was not forwarded", method, path)))
 	}
 }
 
