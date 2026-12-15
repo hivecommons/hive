@@ -236,11 +236,36 @@
       }
       return affected;
     }
+    function ocExplainRevealedSection(section, bySkin) {
+      const navText = document.querySelector(`.oc-nav-item[data-section="${section}"] .oc-nav-text`);
+      const label = (navText && navText.textContent.trim()) || section;
+      let source = '';
+      if (bySkin) {
+        const eff = (window.hiveSkinState && window.hiveSkinState.payload && window.hiveSkinState.payload.effective) || {};
+        source = eff.name || eff.id || 'This skin';
+      } else {
+        source = 'Your current view';
+      }
+      if (typeof showToast !== 'function') return;
+      const opts = typeof openSkinCoach === 'function'
+        ? { actionLabel: 'Change skin', onAction: openSkinCoach }
+        : undefined;
+      showToast(`${source} hides ${label}. Showing it for this session.`, 'info', opts);
+    }
     function ocNavigate(section, skipScroll) {
       section = dashboardAliasSectionId(section);
       if (typeof hiveSkinCoachRecordSection === 'function') hiveSkinCoachRecordSection(section);
       if (dashboardFeatureSectionHidden(section)) return;
       if (dashboardSectionHidden(section)) dashboardSetSectionHidden(section,false);
+      // A skin (basic-view's only-view) or the experience layer may hide this
+      // destination. The sidebar entry is still shown, so a click is an explicit
+      // request: reveal the section for the session and say why it was hidden.
+      // Without this the click scrolled to a display:none card and looked broken.
+      const hiddenBySkin = typeof hiveSkinSectionHidden === 'function' && hiveSkinSectionHidden(section);
+      const hiddenByLayer = typeof hiveExperienceSectionHidden === 'function' && hiveExperienceSectionHidden(section);
+      if (hiddenBySkin && typeof hiveSkinRevealSection === 'function') hiveSkinRevealSection(section);
+      if (hiddenByLayer && typeof hiveExperienceRevealSection === 'function') hiveExperienceRevealSection(section);
+      if (hiddenBySkin || hiddenByLayer) ocExplainRevealedSection(section, hiddenBySkin);
       _ocSelectedAgent = null;
       history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#section-' + section) : '#section-' + section);
       ocStopPanePoll();

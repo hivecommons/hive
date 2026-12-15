@@ -31,6 +31,15 @@
     sessionExpired: false
   };
 
+  // Sections the viewer asked for by clicking their sidebar entry, even though
+  // the current skin hides them (basic-view and the other only-view skins
+  // deliberately hide maintainer machinery). A click is an explicit request for
+  // that destination, so the section stays visible for the session and every
+  // later applySkinLayout keeps it visible. Nothing is persisted: a reload goes
+  // back to the skin's intended default. Without this, ocNavigate scrolled to a
+  // display:none card and the click looked like it did nothing.
+  var revealedSections = Object.create(null);
+
   function safeMode() {
     try { return new URL(window.location.href).searchParams.get('skin') === 'off'; } catch (e) { return false; }
   }
@@ -144,11 +153,11 @@
     // even if a hand-edited document slipped past validation.
     var neverHide = { 'overview-section': true, 'dash-notices': true, 'system-alerts-banner': true, 'gh-auth-banner': true, 'gh-app-install-banner': true, 'writeback-banners': true, 'repos-needs-human': true, 'spoke-upgrade-btn': true, 'oc-navbar-upgrade': true, 'oc-help-menu': true };
     hide.forEach(function (id) {
-      if (byId[id] && !neverHide[id]) byId[id].classList.add('hive-skin-hidden');
+      if (byId[id] && !neverHide[id] && !revealedSections[id]) byId[id].classList.add('hive-skin-hidden');
     });
     if (only) {
       rest.forEach(function (s) {
-        if (!neverHide[s.id]) s.classList.add('hive-skin-hidden');
+        if (!neverHide[s.id] && !revealedSections[s.id]) s.classList.add('hive-skin-hidden');
       });
     }
     if (typeof toggleSection === 'function') {
@@ -173,8 +182,8 @@
       widgets: layout.widgets && typeof layout.widgets === 'object' ? layout.widgets : {}
     };
     collapse.forEach(function (id) { if (!neverHide[id]) snap.collapsed[id] = true; });
-    hide.forEach(function (id) { if (!neverHide[id]) snap.hidden[id] = true; });
-    if (only) rest.forEach(function (s) { if (!neverHide[s.id]) snap.hidden[s.id] = true; });
+    hide.forEach(function (id) { if (!neverHide[id] && !revealedSections[id]) snap.hidden[id] = true; });
+    if (only) rest.forEach(function (s) { if (!neverHide[s.id] && !revealedSections[s.id]) snap.hidden[s.id] = true; });
     if (typeof dashboardApplySpansRegions === 'function') dashboardApplySpansRegions(snap);
     if (typeof hiveSkinWidgetPrefs === 'function') hiveSkinWidgetPrefs(snap.widgets || {});
     if (typeof dashboardMarkAppliedLayout === 'function') {
@@ -205,6 +214,26 @@
   function updateThemeSkinRow(payload) {
     var label = document.getElementById('oc-skin-btn-label');
     if (label) label.textContent = skinRowLabel(payload);
+  }
+
+  // skinSectionHidden reports whether the current skin is hiding a section
+  // right now (the class applySkinLayout sets for an only-view or hide list).
+  function skinSectionHidden(id) {
+    var el = document.getElementById(id);
+    return !!(el && el.classList && el.classList.contains('hive-skin-hidden'));
+  }
+
+  // revealSection honours an explicit click on a destination the skin hides.
+  // It records the id for the rest of the session so a later applySkinLayout
+  // (a skin refresh, a device change, the level-up repaint) does not hide the
+  // section again, and clears the class immediately. Returns true only when it
+  // actually un-hid something, so the caller can explain what happened.
+  function revealSection(id) {
+    var el = document.getElementById(id);
+    if (!el || !el.classList || !el.classList.contains('hive-skin-hidden')) return false;
+    revealedSections[id] = true;
+    el.classList.remove('hive-skin-hidden');
+    return true;
   }
 
   // ── Applying a server payload ─────────────────────────────────────────
@@ -701,6 +730,8 @@
   window.hiveSkinRefresh = refresh;
   window.hiveSkinRenderMenu = renderMenu;
   window.hiveSkinApplyLayout = applySkinLayout;
+  window.hiveSkinSectionHidden = skinSectionHidden;
+  window.hiveSkinRevealSection = revealSection;
   window.hiveSkinEsc = skinEsc;
   window.hiveSkinRowLabel = skinRowLabel;
   window.hiveSkinPaintSwatches = paintSwatches;
