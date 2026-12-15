@@ -875,10 +875,17 @@ change. The start-up script's process launch, PIDs, signals and exit codes are u
 
 - **Start records (`pkg/startrec`).** `cmd/hive` calls `startrec.Begin` right after it takes
   the singleton lock (`boot.beginStartRecord`). A duplicate process refused by the lock has
-  therefore written nothing. `Begin` reads the previous run's `start-current.json`. That run
-  is `clean` or `self-upgrade-failed` if it closed its record, `not-closed` if it did not, and
-  `unknown` if there is no record. `Begin` then appends one slog-shaped line to `starts.log`
-  (kept to the newest 200) and writes the new run's `start-current.json`. A heartbeat refreshes
+  therefore written nothing. Each start keeps its own record, `start-<id>.json`, so two
+  processes that share the directory during a rolling upgrade never overwrite each other's
+  record (#24215). `Begin` judges the newest other start's record. That run is `clean` or
+  `self-upgrade-failed` if it closed its record. It is `overlapping` if it did not close and its
+  `last_seen_alive` is within `StaleAfter` (two heartbeats plus 10 seconds) and it left no crash
+  trace. Otherwise it is `not-closed`, and `unknown` if there is no record. An `overlapping` run
+  is settled by the new start's heartbeat or close, which appends a second line once that run
+  closes or goes stale. `Begin` removes records of other runs that have closed or gone stale,
+  and the pre-#24215 shared `start-current.json` after reading it. `Begin` then appends one
+  slog-shaped line to `starts.log` (kept to the newest 200 lines) and writes the new run's
+  record. A heartbeat refreshes
   `last_seen_alive` and the memory reading every 30 seconds. The record is closed `clean` from
   the cleanup stack, pushed just after the lock. Because the stack runs last in, first out, the
   close runs after `runLoop` has persisted state and the later cleanups have run. The

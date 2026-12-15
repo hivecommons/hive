@@ -1116,6 +1116,7 @@ its start time, and how the previous run ended in `previous.verdict`:
 | `not-closed`          | It stopped without finishing shutdown, for any reason: for example SIGKILL, the out-of-memory killer, a crash or a fatal start-up error. |
 | `self-upgrade-failed` | It exited after a failed self-upgrade.                                                                                                   |
 | `unknown`             | There is no record of a previous run.                                                                                                    |
+| `overlapping`         | It was still running when this start began (its heartbeat was fresh and it had not closed), as during a rolling upgrade (#24215).        |
 
 The line also gives:
 
@@ -1124,9 +1125,15 @@ The line also gives:
   run ended, so the count survives a container restart that resets it;
 - `previous.crash_trace`, set when that run left a crash trace.
 
+An `overlapping` line is `INFO`. The same start writes a second line once that
+run closes (`clean`) or its heartbeat goes stale without a close (`not-closed`);
+that line has `previous.overlapped` set. A rolling upgrade therefore reads
+`overlapping` and then `clean`, and a run killed during the overlap still
+reads `not-closed`.
+
 Lines for `not-closed` and `self-upgrade-failed` are `WARN`, so
 `min_level: warn` lists only the bad ends. A second hive process refused at
-start-up records nothing. The newest 200 starts are kept.
+start-up records nothing. The newest 200 lines are kept.
 
 **Start identifier in the hive log.** Every line of the `hive` source carries
 `"start":"<identifier>"`. Use `include` with the identifier to read one run.
