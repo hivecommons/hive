@@ -1613,6 +1613,15 @@ type ContributeWSHub struct {
 	fixSched      *fixqueue.Scheduler
 	fixOwners     map[string]map[string]bool
 	fixDispatched func(*ContributorConnection, WSMessage)
+	// fixSending holds the IDs of fix-pr dispatches popped from fixSched
+	// whose sendFixTask has not returned: it may read the PR from GitHub
+	// before the connection records the dispatch. releaseOrphanedFixes
+	// never releases one (hivecommons/hive#24085). fixSendMu guards it and
+	// is held across the pop that books a dispatch (bookFixDispatch), so no
+	// reader sees a dispatch booked but not yet marked. Lock order:
+	// fixSendMu, then the scheduler; nothing else is taken under it.
+	fixSendMu  sync.Mutex
+	fixSending map[string]bool
 	// fixRecovery is the per-(contributor, PR) budget for requeueing
 	// stage-072 rework that lost its fix-queue delivery
 	// (contribute_fix_recover.go); guarded by fixQueueMu.

@@ -11985,6 +11985,20 @@ html[data-ff="phone"] .hive-row-menu {
       let _sessionExpired = false;
       const SESSION_EXPIRED_EVENT = 'hive:session-expired';
       const SESSION_RECOVERY_PATH_PREFIX = '/api/gh-user-auth/';
+      /* /api/terminal/assertion/renew is an auth PROBE, not a liveness signal
+         for the page. A visitor who is signed in only through hub SSO has no
+         spoke-local hive_session, so the spoke answers renewal 401 BY DESIGN
+         (see terminal_assertion_renew.go); on a hive whose /api Ingress still
+         carries auth-signin (provisioned before hive-api-xhr) nginx turns that
+         401 into the hub login 302, which under redirect:'manual' is observable
+         as an opaqueredirect. Latching the page-wide expiry on THAT made a
+         signed-in owner look signed out: the renewal was reported as a session
+         expiry and every later guarded call — including the handoff POST that
+         actually opens the terminal — was answered locally as a synthetic 401.
+         Hand the redirect to the caller as a readable 401 WITHOUT latching;
+         the handoff, which authenticates with hub identity rather than a
+         spoke session, is the real authority on whether the session works. */
+      const SESSION_EXPIRED_PROBE_PATHS = ['/api/terminal/assertion/renew'];
       function _sessionExpiredResponse() {
         return new Response(SESSION_EXPIRED_BODY, {
           status: 401,
@@ -12020,6 +12034,16 @@ html[data-ff="phone"] .hive-row-menu {
         if (u.pathname !== '/api' && u.pathname.indexOf('/api/') !== 0) return false;
         return SESSION_REDIRECT_EXEMPT_PATHS.indexOf(u.pathname) === -1;
       }
+      function _isSessionProbeRequest(url) {
+        let href = '';
+        if (typeof url === 'string') href = url;
+        else if (url && typeof url.href === 'string') href = url.href;
+        else if (url && typeof url.url === 'string') href = url.url;
+        else return false;
+        let u;
+        try { u = new URL(href, window.location.href); } catch (e) { return false; }
+        return SESSION_EXPIRED_PROBE_PATHS.indexOf(u.pathname) !== -1;
+      }
       async function _fetchWithSessionGuard(url, opts) {
         if (!_isGuardedApiRequest(url)) return _origFetch(url, opts);
         // Known-expired session: answer locally instead of re-asking the
@@ -12027,6 +12051,11 @@ html[data-ff="phone"] .hive-row-menu {
         if (_sessionExpired && !_isSessionRecoveryRequest(url)) return _sessionExpiredResponse();
         const res = await _origFetch(url, Object.assign({}, opts || {}, { redirect: 'manual' }));
         if (res.type !== 'opaqueredirect') return res;
+        // A probe's redirect is only that path's own "not signed in here"
+        // answer. Surface it as a 401 the caller already handles, but do not
+        // latch the whole page to expired: a probe failing says nothing about
+        // the handoff that follows it.
+        if (_isSessionProbeRequest(url)) return _sessionExpiredResponse();
         _markSessionExpired();
         return _sessionExpiredResponse();
       }
@@ -12174,17 +12203,14 @@ html[data-ff="phone"] .hive-row-menu {
     // navigation can, and both recovery paths carry the current page as the
     // return target - the hosted gate as its redirect parameter, the spoke's
     // own sign-in page as its post-login return path (data-next, #21120).
-    // The hop is rate-limited here (sessionStorage) and counted server-side
-    // (sso_hop / maxSSOHops in api_auth.go), so a failed hop cannot loop.
+    // The hop is recorded here and counted server-side (sso_hop / maxSSOHops in
+    // api_auth.go), so a failed hop cannot loop; the client never blocks a
+    // deliberate click.
     (function () {
       const SESSION_EXPIRED_EVENT = 'hive:session-expired';
       const BANNER_ID = 'hive-session-expired-banner';
       const SIGN_IN_BUTTON_ID = 'hive-session-expired-sign-in';
       const HOP_ATTEMPT_STORAGE_KEY = 'hive.session.hop.at';
-      // A failed hop can bounce the browser straight back onto this page;
-      // one attempt per window is enough. The affordance stays clickable
-      // afterwards, and the SSO handoff's own hop counter is the backstop.
-      const HOP_RATE_LIMIT_MS = 15000;
       const SESSION_EXPIRED_MESSAGE = 'Your session expired - sign in again';
 
       // stopDashboardPollers clears the shared interval registry
@@ -12203,26 +12229,26 @@ html[data-ff="phone"] .hive-row-menu {
         return keys.length;
       }
 
-      // hopAllowed records and rate-limits sign-in navigations. The timestamp
-      // lives in sessionStorage so a bounce-back within the window (a failed
-      // SSO handoff that returns to the dashboard) cannot immediately hop
-      // again; the affordance remains for a deliberate retry after it.
-      function hopAllowed() {
-        let last = 0;
-        try { last = Number(localStorage.getItem(HOP_ATTEMPT_STORAGE_KEY) || 0) || 0; } catch (e) {}
-        const now = Date.now();
-        if (now - last < HOP_RATE_LIMIT_MS) return false;
-        try { localStorage.setItem(HOP_ATTEMPT_STORAGE_KEY, String(now)); } catch (e) {}
-        return true;
+      // hopAllowed records the last sign-in navigation. It is diagnostic only:
+      // an EXPLICIT click is never silently dropped. A user who sees the toast
+      // clicked "Sign in" and nothing happening is the bug this replaced; the
+      // server-side SSP hop counter (sso_hop / maxSSOHops) is the loop backstop,
+      // not a client timer that swallows the operator's click.
+      function recordHop() {
+        try { localStorage.setItem(HOP_ATTEMPT_STORAGE_KEY, String(Date.now())); } catch (e) {}
       }
 
       // Full navigation, not fetch: the browser follows the gate's 302 to the
       // login host with the current page as the redirect target, or the spoke
-      // answers with its own sign-in page carrying the current path back.
+      // answers with its own sign-in page carrying the current path back. A
+      // signed-in owner who landed here from the terminal-prep probe (a false
+      // expiry) navigates back to the same page and the dashboard reloads
+      // normally; a genuinely expired session gets the hub login.
       function signIn() {
-        if (!hopAllowed()) return false;
-        if (typeof window.location.reload === 'function') window.location.reload();
-        else window.location.href = window.location.href;
+        recordHop();
+        const target = window.location.href;
+        if (typeof window.location.assign === 'function') window.location.assign(target);
+        else window.location.href = target;
         return true;
       }
 
@@ -18553,7 +18579,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         </div>
         ${agentNowHtml(a)}
         <div class="oc-detail-blockers">${agentBlockerLineHtml(a)}${neverScheduledChipHtml(a, a.name)}${repeatFailureLineHtml(a)}</div>
-        ${credentialBridgeHintHtml(a)}${terminalCopyHintHtml(needsLoginDown, agentSessionUnavailable(a), a.name, a.loginURL, a.backendAuthStatus, a.backendAuthLastError, a.statusEvidence, a.inferenceLastError)}
+        ${credentialBridgeHintHtml(a)}${terminalCopyHintHtml(needsLoginDown, agentSessionUnavailable(a), a.name, a.loginURL, a.backendAuthStatus, a.backendAuthLastError, a.statusEvidence, a.inferenceLastError, agentProviderFleetLoggedIn(a, (window._lastStatus && Array.isArray(window._lastStatus.ownerProviderLogins)) ? window._lastStatus.ownerProviderLogins : []))}
         ${ocDetailFieldsHtml(a, isPaused, isOff, isOnDemand)}
         ${subAgentModelsHtml(a)}
         <div class="oc-detail-indicators">${agentIndicators(a.name)}</div>
@@ -39183,7 +39209,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const detailHtml = detail ? ` <span class="agent-quota-note-detail">${esc(detail)}</span>` : '';
       return `<div class="agent-quota-note" role="note">Out of provider quota: this agent cannot run until the quota resets or it is moved to another provider.${detailHtml}</div>`;
     }
-    function terminalCopyHintHtml(needsLogin, sessionUnavailable, agentName, loginURL, backendAuthStatus, backendAuthLastError, statusEvidence, inferenceLastError) {
+    function terminalCopyHintHtml(needsLogin, sessionUnavailable, agentName, loginURL, backendAuthStatus, backendAuthLastError, statusEvidence, inferenceLastError, providerFleetAuthed) {
       if (sessionUnavailable) return '';
       /* #11761: inferenceLastError is the FULL error hive's inference proxy
          returned to this agent. Claude Code clips the same text to one pane
@@ -39216,6 +39242,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       const hasLoginURL = typeof loginURL === 'string' && loginURL.trim() !== '';
       if (!hasLoginURL) {
+        /* The pane poller's login prompt can outlive the login itself: a
+           fleet-wide sign-in (dashboard OAuth into /data/claude-user-token)
+           makes ownerProviderLogins name the provider while this agent's pane
+           still shows the stale prompt until it repaints. Telling the operator
+           to "run the login command" then is wrong — they just did. When the
+           provider is positively signed in fleet-wide, say so and point at the
+           restart that makes the agent pick it up, instead of the dead-end
+           "waiting on a login" copy. */
+        if (providerFleetAuthed) {
+          return `<div class="terminal-copy-hint login-satisfied" role="note">This agent's provider is signed in fleet-wide, so no login is needed. Its terminal still shows an older login prompt — restart the agent to pick up the shared sign-in.</div>`;
+        }
         return `<div class="terminal-copy-hint needs-login no-login-url" role="note">This agent is waiting on a login, but no login URL is visible on its terminal right now. Open the terminal and run the login command; do not use a copy-URL button until a URL appears.</div>`;
       }
       const copyBtn = terminalCopyUrlButtonHtml(agentName, hasLoginURL);
@@ -39605,6 +39642,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const down = (isDown === undefined) ? (a.state !== 'running') : isDown;
       return down && a.authKnown === true && a.authAvailable !== true;
     }
+    /* agentProviderFleetLoggedIn mirrors the server's
+       agentProviderOwnerLoggedIn (onboarding_status.go): an agent whose CLI is
+       among the owner's established provider logins (status.ownerProviderLogins)
+       has a working credential even if its own pane still shows a login prompt.
+       The card uses it to keep the "run the login command" copy from outliving
+       the sign-in the operator just completed. */
+    function agentProviderFleetLoggedIn(a, ownerLogins) {
+      if (!a || !Array.isArray(ownerLogins)) return false;
+      const backend = String(a.cli || a.govBackend || '').trim().toLowerCase();
+      if (!backend) return false;
+      return ownerLogins.some(p => String(p || '').trim().toLowerCase() === backend);
+    }
     /* agentOutOfQuota (#18111): the provider refused this agent for quota.
        quotaExhausted is the pane-poll flag that covers every backend (e.g.
        Copilot's "exceeded your monthly quota"); backendAuthStatus 'quota' is
@@ -39880,6 +39929,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       })() : (Array.isArray(agents) ? agents : []);
       refreshSectionCardShell('agents-section');
       setSectionSummary('agents-section', agentsSectionSummary(agents));
+      const ownerProviderLogins = (window._lastStatus && Array.isArray(window._lastStatus.ownerProviderLogins))
+        ? window._lastStatus.ownerProviderLogins : [];
       renderAgentActivity(agents);
       renderAgentNavbarUpNext(agents, Date.now());
       const el = document.getElementById('agents');
@@ -40029,7 +40080,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           ${agentRunLineHtml(a)}
           ${agentBlockerLineHtml(a)}
           ${repeatFailureLineHtml(a)}
-          ${credentialBridgeHintHtml(a)}${terminalCopyHintHtml(needsLogin, agentSessionUnavailable(a), a.name, a.loginURL, a.backendAuthStatus, a.backendAuthLastError, a.statusEvidence, a.inferenceLastError)}
+          ${credentialBridgeHintHtml(a)}${terminalCopyHintHtml(needsLogin, agentSessionUnavailable(a), a.name, a.loginURL, a.backendAuthStatus, a.backendAuthLastError, a.statusEvidence, a.inferenceLastError, agentProviderFleetLoggedIn(a, ownerProviderLogins))}
           ${(() => {
             // Last upstream/launch error stays on its own line below the state
             // badge, never behind the working-indicator dot — previously the
@@ -71344,6 +71395,7 @@ function burnAreaChart() {
         rate_limited: name + ' rate-limited the usage check; hive will try again.',
         timeout: 'The usage check timed out; hive will try again.',
         unrecognized_schema: name + ' changed its usage format, so hive could not read it.',
+        usage_unavailable: name + ' reported no usage figures for this account yet; hive will try again.',
         probe_failed: 'The usage check failed; hive will try again.',
       })[cause];
       const NOT_USED = ['not_installed', 'no_credentials'];

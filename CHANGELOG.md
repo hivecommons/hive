@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.222.1)
+
+### Fixed
+
+- Retiring legacy decision labels now stands down quietly when GitHub pacing refuses the carrier list (the API critical reserve, a pacing shed, or a rate-limit response), the same as a deadline: the repository stays unmarked and is retried next cycle, instead of logging a warning every cycle and self-reporting it as `unclassified_error_repeated` ([#24079](https://github.com/hivecommons/hive/issues/24079)).
+- **Slack and Discord webhook alerts now back off on HTTP 429 instead of warning per alert.** A rate-limited webhook starts a per-provider cooldown (honoring `Retry-After`, including Discord's fractional seconds, else a 1m→1h exponential fallback, as ntfy already did); alerts sent during it are dropped and counted, and the 429 is warned once per minute with an INFO summary of what was suppressed. Previously each alert in a burst logged its own `discord webhook send returned status` WARN, which tripped an `unclassified_error_repeated` selfreport (#24081).
+- Reopening an issue after a merged PR now clears the contributor hub's persisted completion cooldown (and any plain pre-reopen `no_work_needed` verdict) on both the webhook and polling reopen paths, and self-heals across restarts from the voided claim ledger entry, without clearing failure quarantine, human holds, or post-reopen completions ([#24084](https://github.com/hivecommons/hive/issues/24084)).
+- Hosted-spoke rolling updates no longer break the audit log hash chain ([#24087](https://github.com/hivecommons/hive/issues/24087)). Pods without the audit writer lease now spill unchained rows (and omit `audit_chain_seq` from heartbeats), reload the canonical chain head from disk when acquiring the lease, and seal spilled rows onto the chain during spill merge; chain verification and head recovery also ignore unmerged spill files.
+- A hive that is shutting down no longer takes contributor relays back after its shutdown drain ([#24088](https://github.com/hivecommons/hive/issues/24088)). Previously the terminating pod kept upgrading and authenticating relay reconnects until the process exited, so a relay that reconnected quickly could land on it again and be dropped a second time with no close frame and no `relay_disconnected` row, and every upgrade bounced relays twice. Once the drain starts, the hive refuses new relay connections with `503` and `Retry-After: 5`, closes a handshake already in flight with the drain's own `1012` close, and fails `/api/readyz` with the reason `shutting down; this hive process is exiting`, so the relay retries into the replacement pod.
+
 ## 2026-12-15 (v6.222.0)
 
 ### Added
