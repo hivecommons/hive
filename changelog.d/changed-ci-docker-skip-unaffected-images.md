@@ -1,1 +1,0 @@
-- Skip the per-image Docker build legs on pull requests whose Go changes cannot reach that image (dependency closure of each Dockerfile build target, test files ignored); the required docker contexts still report success, and any non-Go or unprovable change builds every image. Revert the PR to restore the old behaviour.
