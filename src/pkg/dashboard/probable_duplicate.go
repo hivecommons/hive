@@ -50,18 +50,36 @@ func probableDuplicateParentOf(model string, evidence map[string]probableDuplica
 	return best
 }
 
+// probableDuplicateWeight is one spelling's contribution to the evidence
+// comparison: merged PRs and runs.
+type probableDuplicateWeight struct {
+	model        string
+	merged, runs int
+}
+
+// probableDuplicateEvidenceOf totals each spelling's weight into the
+// evidence map. Counts stay per spelling, never merged, so siblings of one
+// model add to its weight without touching any other row.
+func probableDuplicateEvidenceOf[T any](items []T, weight func(T) probableDuplicateWeight) map[string]probableDuplicateEvidence {
+	evidence := make(map[string]probableDuplicateEvidence, len(items))
+	for _, item := range items {
+		w := weight(item)
+		ev := evidence[w.model]
+		ev.merged += w.merged
+		ev.runs += w.runs
+		evidence[w.model] = ev
+	}
+	return evidence
+}
+
 // annotateProbableDuplicates flags every row that is probably a
 // dropped-segment spelling of a stronger row in the same result, setting
 // its ProbableDuplicateOf field. It returns the flagged rows so ranking
 // callers can keep them out of the ranked list.
 func annotateProbableDuplicates(rows []*contributeEffectiveModelRow) map[*contributeEffectiveModelRow]bool {
-	evidence := make(map[string]probableDuplicateEvidence, len(rows))
-	for _, row := range rows {
-		ev := evidence[row.Model]
-		ev.merged += row.MergedPRs
-		ev.runs += row.RunCount
-		evidence[row.Model] = ev
-	}
+	evidence := probableDuplicateEvidenceOf(rows, func(row *contributeEffectiveModelRow) probableDuplicateWeight {
+		return probableDuplicateWeight{row.Model, row.MergedPRs, row.RunCount}
+	})
 	flagged := map[*contributeEffectiveModelRow]bool{}
 	for _, row := range rows {
 		if parent := probableDuplicateParentOf(row.Model, evidence); parent != "" {
@@ -70,4 +88,14 @@ func annotateProbableDuplicates(rows []*contributeEffectiveModelRow) map[*contri
 		}
 	}
 	return flagged
+}
+
+// annotateProbableDuplicatesByModel annotates a model-keyed result without
+// making the caller build its pointer slice.
+func annotateProbableDuplicatesByModel(rows map[string]*contributeEffectiveModelRow) map[*contributeEffectiveModelRow]bool {
+	ptrs := make([]*contributeEffectiveModelRow, 0, len(rows))
+	for _, row := range rows {
+		ptrs = append(ptrs, row)
+	}
+	return annotateProbableDuplicates(ptrs)
 }

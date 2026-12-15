@@ -821,11 +821,7 @@ func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsRespo
 	}
 
 	resp := contributeEffectiveModelsResponse{Window: prAgg.Window, Filter: filter, MinMergedPRs: sample.MinMergedPRs, MinRuns: sample.MinRuns, FailureAttribution: attribution}
-	rowPtrs := make([]*contributeEffectiveModelRow, 0, len(rows))
-	for _, row := range rows {
-		rowPtrs = append(rowPtrs, row)
-	}
-	probableDuplicates := annotateProbableDuplicates(rowPtrs)
+	probableDuplicates := annotateProbableDuplicatesByModel(rows)
 	hidden := 0
 	for _, row := range rows {
 		row.Runtime = effectiveModelRuntimeForSources(row.Model, row.Backend, row.Sources)

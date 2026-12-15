@@ -55,9 +55,13 @@ func Canonical(model string) string {
 	if m == Unknown {
 		return Unknown
 	}
-	// canonicalID already strips a trailing quant run, but an effort tier
-	// may sit after it ("…-gguf-q6-k-low"); strip again after the tier.
-	m = StripQuantSuffix(stripTierSuffix(canonicalID(m)))
+	// A quant run may follow an effort tier ("…-low-gguf") or sit before
+	// one ("…-gguf-q6-k-low"): fold a trailing quant run, then the tier,
+	// then any quant run the tier uncovered.
+	m = StripQuantSuffix(canonicalID(m))
+	if tiered := stripTierSuffix(m); tiered != m {
+		m = StripQuantSuffix(tiered)
+	}
 	if m == "" {
 		return Unknown
 	}
@@ -309,14 +313,16 @@ func Resolve(model, reportedProvider string) Resolved {
 			effort = m[i+1:]
 		}
 	}
-	id := canonicalID(m)
+	// A quant run may sit before the effort tier ("…-low-gguf") or after
+	// it ("…-gguf-q6-k-low"): strip it before reading the tier and again
+	// when dropping the tier uncovers another.
+	id := StripQuantSuffix(canonicalID(m))
 	if parts := strings.Split(id, "-"); len(parts) > 1 && effortLabels[parts[len(parts)-1]] {
 		if effort == "" {
 			effort = parts[len(parts)-1]
 		}
-		id = strings.Join(parts[:len(parts)-1], "-")
+		id = StripQuantSuffix(strings.Join(parts[:len(parts)-1], "-"))
 	}
-	id = StripQuantSuffix(id)
 	if o, ok := canonicalOverrides[id]; ok {
 		id = o
 	}
@@ -373,7 +379,7 @@ func canonicalID(m string) string {
 		}
 		out = append(out, p)
 	}
-	return StripQuantSuffix(strings.Join(out, "-"))
+	return strings.Join(out, "-")
 }
 
 // lastSegment is the text after the final dot, so "5.5" reads as digits.

@@ -352,13 +352,9 @@ func buildGovernorPRModelsSummaryFacts(resp governorPRModelsResponse, facts *prM
 	// A model that reads as a dropped-segment spelling of a stronger one
 	// (#24041) is shown as its probable duplicate, not judged separately:
 	// its counts stay its own, so nothing is merged on a guess.
-	evidence := map[string]probableDuplicateEvidence{}
-	for _, p := range rows {
-		ev := evidence[p.row.Model]
-		ev.merged += p.counts.merged
-		ev.runs += p.counts.runs
-		evidence[p.row.Model] = ev
-	}
+	evidence := probableDuplicateEvidenceOf(rows, func(p pending) probableDuplicateWeight {
+		return probableDuplicateWeight{p.row.Model, p.counts.merged, p.counts.runs}
+	})
 	for i := range rows {
 		if parent := probableDuplicateParentOf(rows[i].row.Model, evidence); parent != "" {
 			rows[i].row.ProbableDuplicateOf = parent
