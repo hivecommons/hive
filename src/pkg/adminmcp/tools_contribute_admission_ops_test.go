@@ -123,21 +123,6 @@ func TestContributeAdmissionPreviewAndConfirmSendsOnlyNamedFields(t *testing.T) 
 	}
 }
 
-// A provider-prefixed model the relay admits by its bare name must not be
-// listed as rejected (#24108).
-func TestContributeAdmissionMatchesProviderPrefixedModels(t *testing.T) {
-	p := newAdmissionProvider()
-	p.models = []string{"anthropic/claude-opus-4-6", "openrouter/qwen3-coder"}
-	preview, _ := admissionPreview(t, admissionHandler(p), map[string]any{
-		"allow_models":          []any{"claude-*"},
-		"reject_unknown_models": true,
-	})
-	effects := strings.Join(preview.Effects, "\n")
-	if !strings.Contains(effects, "rejected [openrouter/qwen3-coder]") {
-		t.Fatalf("effects = %s", effects)
-	}
-}
-
 func TestContributeAdmissionSaysAllowlistWithoutRejectHasNoEffect(t *testing.T) {
 	p := newAdmissionProvider()
 	preview, _ := admissionPreview(t, admissionHandler(p), map[string]any{"allow_models": []any{"claude-*"}})

@@ -164,11 +164,14 @@ func (s contributeAdmissionState) filtering() bool {
 	return len(s.AllowModels) > 0 && s.RejectUnknownModels
 }
 
+// admits uses the same matcher as checkModelAllowed (config.MatchesAny on
+// the full reported name). If the relay's matching rule changes, change it
+// here too so the preview keeps listing exactly who the relay admits.
 func (s contributeAdmissionState) admits(model string) bool {
 	if !s.filtering() {
 		return true
 	}
-	return model != "" && config.ModelMatchesAny(model, s.AllowModels)
+	return model != "" && config.MatchesAny(model, s.AllowModels)
 }
 
 func contributeAdmissionRead(ctx context.Context, provider Provider) (contributeAdmissionState, error) {

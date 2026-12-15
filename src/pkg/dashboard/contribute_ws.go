@@ -6875,7 +6875,7 @@ func (h *ContributeWSHub) checkModelAllowed(model string) (bool, []string) {
 	if model == "" {
 		return !cfg.ContributeRejectUnknownModels, cfg.ContributeAllowModels
 	}
-	if config.ModelMatchesAny(model, cfg.ContributeAllowModels) {
+	if config.MatchesAny(model, cfg.ContributeAllowModels) {
 		return true, nil
 	}
 	if cfg.ContributeRejectUnknownModels {
