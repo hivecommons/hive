@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.219.0)
+
+### Added
+
+- For a repository whose clanker-requested action is `park` or `close`, an operator can now close the parked backlog after confirming the eligible list; released, relay, automation and now-approved PRs are excluded, each PR is re-checked as it closes, the work runs in batches of ten behind new PRs, and the run is recorded as the operator's action without counting against the hourly close limit ([#23935](https://github.com/hivecommons/hive/issues/23935)).
+
+### Changed
+
+- The dashboard top bar no longer carries the always-present background Spek "idle" chip: the owner does not need to know whether a Spek session is active up there, and an "idle" label that never changes is noise, so the chip and the updater that drove it are gone while the Runs counters it sat beside are unchanged. The left menu's Inception (spek) entry now shows a small pulsing dot and the word "live" while a jam session is running, with an accessible label saying a jam session is running, and looks exactly as it did before when none is active. The live state comes from the session list the section already polls, so there is no extra request.
+
 ## 2026-12-15 (v6.218.0)
 
 ### Added
