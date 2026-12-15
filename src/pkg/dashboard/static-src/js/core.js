@@ -119,6 +119,20 @@
       let _sessionExpired = false;
       const SESSION_EXPIRED_EVENT = 'hive:session-expired';
       const SESSION_RECOVERY_PATH_PREFIX = '/api/gh-user-auth/';
+      /* /api/terminal/assertion/renew is an auth PROBE, not a liveness signal
+         for the page. A visitor who is signed in only through hub SSO has no
+         spoke-local hive_session, so the spoke answers renewal 401 BY DESIGN
+         (see terminal_assertion_renew.go); on a hive whose /api Ingress still
+         carries auth-signin (provisioned before hive-api-xhr) nginx turns that
+         401 into the hub login 302, which under redirect:'manual' is observable
+         as an opaqueredirect. Latching the page-wide expiry on THAT made a
+         signed-in owner look signed out: the renewal was reported as a session
+         expiry and every later guarded call — including the handoff POST that
+         actually opens the terminal — was answered locally as a synthetic 401.
+         Hand the redirect to the caller as a readable 401 WITHOUT latching;
+         the handoff, which authenticates with hub identity rather than a
+         spoke session, is the real authority on whether the session works. */
+      const SESSION_EXPIRED_PROBE_PATHS = ['/api/terminal/assertion/renew'];
       function _sessionExpiredResponse() {
         return new Response(SESSION_EXPIRED_BODY, {
           status: 401,
@@ -154,6 +168,16 @@
         if (u.pathname !== '/api' && u.pathname.indexOf('/api/') !== 0) return false;
         return SESSION_REDIRECT_EXEMPT_PATHS.indexOf(u.pathname) === -1;
       }
+      function _isSessionProbeRequest(url) {
+        let href = '';
+        if (typeof url === 'string') href = url;
+        else if (url && typeof url.href === 'string') href = url.href;
+        else if (url && typeof url.url === 'string') href = url.url;
+        else return false;
+        let u;
+        try { u = new URL(href, window.location.href); } catch (e) { return false; }
+        return SESSION_EXPIRED_PROBE_PATHS.indexOf(u.pathname) !== -1;
+      }
       async function _fetchWithSessionGuard(url, opts) {
         if (!_isGuardedApiRequest(url)) return _origFetch(url, opts);
         // Known-expired session: answer locally instead of re-asking the
@@ -161,6 +185,11 @@
         if (_sessionExpired && !_isSessionRecoveryRequest(url)) return _sessionExpiredResponse();
         const res = await _origFetch(url, Object.assign({}, opts || {}, { redirect: 'manual' }));
         if (res.type !== 'opaqueredirect') return res;
+        // A probe's redirect is only that path's own "not signed in here"
+        // answer. Surface it as a 401 the caller already handles, but do not
+        // latch the whole page to expired: a probe failing says nothing about
+        // the handoff that follows it.
+        if (_isSessionProbeRequest(url)) return _sessionExpiredResponse();
         _markSessionExpired();
         return _sessionExpiredResponse();
       }

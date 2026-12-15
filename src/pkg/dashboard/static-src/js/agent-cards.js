@@ -350,7 +350,7 @@
       const detailHtml = detail ? ` <span class="agent-quota-note-detail">${esc(detail)}</span>` : '';
       return `<div class="agent-quota-note" role="note">Out of provider quota: this agent cannot run until the quota resets or it is moved to another provider.${detailHtml}</div>`;
     }
-    function terminalCopyHintHtml(needsLogin, sessionUnavailable, agentName, loginURL, backendAuthStatus, backendAuthLastError, statusEvidence, inferenceLastError) {
+    function terminalCopyHintHtml(needsLogin, sessionUnavailable, agentName, loginURL, backendAuthStatus, backendAuthLastError, statusEvidence, inferenceLastError, providerFleetAuthed) {
       if (sessionUnavailable) return '';
       /* #11761: inferenceLastError is the FULL error hive's inference proxy
          returned to this agent. Claude Code clips the same text to one pane
@@ -383,6 +383,17 @@
       }
       const hasLoginURL = typeof loginURL === 'string' && loginURL.trim() !== '';
       if (!hasLoginURL) {
+        /* The pane poller's login prompt can outlive the login itself: a
+           fleet-wide sign-in (dashboard OAuth into /data/claude-user-token)
+           makes ownerProviderLogins name the provider while this agent's pane
+           still shows the stale prompt until it repaints. Telling the operator
+           to "run the login command" then is wrong — they just did. When the
+           provider is positively signed in fleet-wide, say so and point at the
+           restart that makes the agent pick it up, instead of the dead-end
+           "waiting on a login" copy. */
+        if (providerFleetAuthed) {
+          return `<div class="terminal-copy-hint login-satisfied" role="note">This agent's provider is signed in fleet-wide, so no login is needed. Its terminal still shows an older login prompt — restart the agent to pick up the shared sign-in.</div>`;
+        }
         return `<div class="terminal-copy-hint needs-login no-login-url" role="note">This agent is waiting on a login, but no login URL is visible on its terminal right now. Open the terminal and run the login command; do not use a copy-URL button until a URL appears.</div>`;
       }
       const copyBtn = terminalCopyUrlButtonHtml(agentName, hasLoginURL);
@@ -772,6 +783,18 @@
       const down = (isDown === undefined) ? (a.state !== 'running') : isDown;
       return down && a.authKnown === true && a.authAvailable !== true;
     }
+    /* agentProviderFleetLoggedIn mirrors the server's
+       agentProviderOwnerLoggedIn (onboarding_status.go): an agent whose CLI is
+       among the owner's established provider logins (status.ownerProviderLogins)
+       has a working credential even if its own pane still shows a login prompt.
+       The card uses it to keep the "run the login command" copy from outliving
+       the sign-in the operator just completed. */
+    function agentProviderFleetLoggedIn(a, ownerLogins) {
+      if (!a || !Array.isArray(ownerLogins)) return false;
+      const backend = String(a.cli || a.govBackend || '').trim().toLowerCase();
+      if (!backend) return false;
+      return ownerLogins.some(p => String(p || '').trim().toLowerCase() === backend);
+    }
     /* agentOutOfQuota (#18111): the provider refused this agent for quota.
        quotaExhausted is the pane-poll flag that covers every backend (e.g.
        Copilot's "exceeded your monthly quota"); backendAuthStatus 'quota' is
@@ -1047,6 +1070,8 @@
       })() : (Array.isArray(agents) ? agents : []);
       refreshSectionCardShell('agents-section');
       setSectionSummary('agents-section', agentsSectionSummary(agents));
+      const ownerProviderLogins = (window._lastStatus && Array.isArray(window._lastStatus.ownerProviderLogins))
+        ? window._lastStatus.ownerProviderLogins : [];
       renderAgentActivity(agents);
       renderAgentNavbarUpNext(agents, Date.now());
       const el = document.getElementById('agents');
@@ -1196,7 +1221,7 @@
           ${agentRunLineHtml(a)}
           ${agentBlockerLineHtml(a)}
           ${repeatFailureLineHtml(a)}
-          ${credentialBridgeHintHtml(a)}${terminalCopyHintHtml(needsLogin, agentSessionUnavailable(a), a.name, a.loginURL, a.backendAuthStatus, a.backendAuthLastError, a.statusEvidence, a.inferenceLastError)}
+          ${credentialBridgeHintHtml(a)}${terminalCopyHintHtml(needsLogin, agentSessionUnavailable(a), a.name, a.loginURL, a.backendAuthStatus, a.backendAuthLastError, a.statusEvidence, a.inferenceLastError, agentProviderFleetLoggedIn(a, ownerProviderLogins))}
           ${(() => {
             // Last upstream/launch error stays on its own line below the state
             // badge, never behind the working-indicator dot — previously the
