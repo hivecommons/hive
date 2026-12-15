@@ -221,6 +221,15 @@ function hiveWidgetReducedMotion() {
   try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (e) { return false; }
 }
 
+// Pure: local midnight (ms) for an instant — the fallback boundary when a
+// payload from an older hive carries no dayStart, so the card still rolls
+// "today" at a defined midnight rather than never.
+function hiveWidgetLocalMidnight(nowMs) {
+  const d = new Date(Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now());
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
 // A row's stable identity between polls: the same repo#number the payload and
 // the monitor use. An item without both is not tracked (and never animated).
 function hiveWidgetMergeKey(it) {
@@ -251,6 +260,11 @@ function hiveWidgetInMergedLane(it, lanes) {
 function hiveWidgetMergePlan(prev, items, lanes, opts) {
   const reduced = !!(opts && opts.reducedMotion);
   const truncated = !!(opts && opts.truncated);
+  // When the merge was witnessed. The "today" counter adds a pending merge
+  // only when it is at or after the ledger's day boundary — the same rule the
+  // dashboard's Merged chip applies to the merges that tab watched — so a
+  // merge seen before midnight stops counting toward today at the roll.
+  const at = (opts && Number.isFinite(Number(opts.now))) ? Number(opts.now) : Date.now();
   const list = Array.isArray(items) ? items : [];
   const laneCount = Array.isArray(lanes) ? lanes.length : 0;
   const next = {};
@@ -266,9 +280,9 @@ function hiveWidgetMergePlan(prev, items, lanes, opts) {
     if (!(key in prev)) continue; // first seen already merged: nothing moved
     if (prev[key] === lane) continue; // unchanged poll
     if (hiveWidgetInMergedLane(it, lanes)) {
-      merges.push({ key, vanished: false });
+      merges.push({ key, vanished: false, at });
       mergeKeys[key] = true;
-      if (!reduced) fresh.push({ key, vanished: false });
+      if (!reduced) fresh.push({ key, vanished: false, at });
     }
   }
   // The durable ledger's recent list is the authoritative "this merged"
@@ -290,18 +304,18 @@ function hiveWidgetMergePlan(prev, items, lanes, opts) {
       // unexplained disappearance is only trusted on a complete list; ledger
       // membership explains it on any list.
       if (!settled && truncated) continue;
-      merges.push({ key, vanished: true });
+      merges.push({ key, vanished: true, at });
       mergeKeys[key] = true;
-      if (!reduced) fresh.push({ key, vanished: true });
+      if (!reduced) fresh.push({ key, vanished: true, at });
     }
   }
   if (prev && Array.isArray(opts && opts.prevRecentKeys)) {
     const seenRecent = new Set(opts.prevRecentKeys);
     for (const key of recentKeys) {
       if (seenRecent.has(key) || mergeKeys[key]) continue;
-      merges.push({ key, vanished: true });
+      merges.push({ key, vanished: true, at });
       mergeKeys[key] = true;
-      if (!reduced) fresh.push({ key, vanished: true });
+      if (!reduced) fresh.push({ key, vanished: true, at });
     }
   }
   return { next, fresh, merges, nextRecentKeys: Array.from(recentKeys) };
@@ -361,16 +375,30 @@ function hiveWidgetMergedRoll(reduced, prevShown, nextShown) {
 // watched that the ledger's recent list has not recorded yet (the same
 // settlement rule the all-time counter uses); a period the payload does not
 // carry is null, so the card hides that counter rather than drawing a zero.
-// Today is the ledger's midnight-in-TZ count; week is its rolling 7-day window.
+//
+// "today" is the dashboard's own definition, so the card and the Activity
+// Monitor's Merged chip cannot disagree: merges at or after midnight in the
+// ledger's zone (dayStart, RFC3339) plus the witnessed merges at or after
+// that same instant that the ledger has not listed yet. A merge witnessed
+// before midnight is not counted toward today after the roll — the dashboard
+// chip excludes it, and this card must too. "week" is
+// the ledger's rolling 168-hour total_7d, so every witnessed merge (today's
+// or last night's) stays inside it.
 function hiveWidgetMergedPeriods(merged, merges) {
   if (!merged) return null;
   const recent = new Set((Array.isArray(merged.recent) ? merged.recent : []).map(hiveWidgetMergedIdent));
-  const pending = (Array.isArray(merges) ? merges : []).filter((m) => m && m.key && !recent.has(m.key)).length;
-  const pick = (v) => {
+  const pendingMerges = (Array.isArray(merges) ? merges : []).filter((m) => m && m.key && !recent.has(m.key));
+  const parsedDayStart = Date.parse(merged.dayStart || "");
+  const dayStart = Number.isFinite(parsedDayStart) ? parsedDayStart : hiveWidgetLocalMidnight(Date.now());
+  // A witnessed merge without a timestamp (an older caller) predates the
+  // boundary field; count it as today, the pre-fix behaviour, rather than
+  // silently dropping it. Every merge the planner reports now carries `at`.
+  const pendingToday = pendingMerges.filter((m) => !Number.isFinite(Number(m.at)) || Number(m.at) >= dayStart).length;
+  const pick = (v, add) => {
     if (v === null || v === undefined || v === "" || !Number.isFinite(Number(v))) return null;
-    return Math.max(0, Math.floor(Number(v))) + pending;
+    return Math.max(0, Math.floor(Number(v))) + add;
   };
-  return { today: pick(merged.today), week: pick(merged.week) };
+  return { today: pick(merged.today, pendingToday), week: pick(merged.week, pendingMerges.length) };
 }
 
 // Pure: one counter's per-digit odometer plan. Each digit is a wheel over a
@@ -853,6 +881,10 @@ export const render = ({ output }) => {
       truncated: hidden > 0,
       mergedRecent: merged ? merged.recent : null,
       prevRecentKeys: mergeRecentKeys,
+      // Stamp the poll instant so a merge witnessed before midnight stops
+      // counting toward "today" at the ledger's roll, exactly like the
+      // dashboard chip's day_start filter.
+      now: Date.now(),
     });
     mergePrev = mergePlan.next;
     mergeRecentKeys = mergePlan.nextRecentKeys;
