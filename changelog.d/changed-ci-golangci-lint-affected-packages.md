@@ -1,1 +1,0 @@
-- Lint only the Go packages a pull request can affect (changed packages plus reverse dependencies, same selection as the test shards) in the golangci-lint job; go.mod, workflows, scripts, internal/ and non-Go src files still run the whole-program lint, as do push and scheduled runs. Revert the PR to restore the old behaviour.
