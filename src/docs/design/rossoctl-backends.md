@@ -65,6 +65,15 @@ claims about a backend are exactly what this table shows. The first targets are 
 where Rossoctl differs most: R1 to R4 (clear context on every run), R10 to R14 (exclusive
 delivery, CLI agents), R16 to R18 (containment) and R43 to R52 (traffic policy).
 
+### What the first backend can claim
+
+moca Harness runs a model turn over HTTP, not a real coding-agent CLI, so it cannot meet R10 (real
+CLIs are driven). The adapter in this tree is therefore a pilot, and the first backend candidate
+is moca Sandbox running under Crux, which keeps Crux's CLI supervision and replaces only the
+container. Separately, moca resumes sessions by default, which puts R1 (clear on every run) at
+risk; the adapter opens a fresh session per kick, and that is proven only against a fake moca
+server, not yet live. The backend stays off by default, and rossoctl is not part of v7.
+
 ## Phases
 
 1. **Chain Crux through cortex (implemented).** `network.upstream_proxy.ca_file` (env
