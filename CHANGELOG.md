@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.222.2)
+
+### Fixed
+
+- The issue stage sweep's merged-full-fix-PR close now logs at DEBUG, instead of WARN, when the freshness guard defers the close because the repo's share of the snapshot is last-good data served after a GitHub refusal: that deferral is the guard working as designed (the stale repo is already logged at WARN once where it is produced), and repeating it here at WARN on every pass filed it as an `unclassified_error_repeated` fleet self-report ([#24062](https://github.com/hivecommons/hive/issues/24062)). The sweep still retries the close on its next pass once the snapshot is fresh.
+- A fix-pr dispatch still being sent is no longer released as orphaned, so one PR no longer runs on several relay lanes at once ([#24085](https://github.com/hivecommons/hive/issues/24085)). The hub booked the dispatch in the fix queue, then read the PR from GitHub (title, URL, head, base) before recording it on the relay's connection. A `ready` from another lane of the same contributor in that gap, about a second after a hub restart, saw a dispatch no connection held, put the PR back in the queue and handed it out again, while the first send still went out. After a restart one PR ran four times in parallel and Operations showed four "finished fix attempt" rows for it. A dispatch is now marked as being sent in the same step that books it, and the orphan release skips it until its connection holds it; a dispatch whose connection has dropped is still released at the next `ready`.
+- A terminal proxy that cannot reach ttyd at all (a refused loopback port, or a missing Unix socket in socket mode) now logs the classified `terminal proxy: ttyd unreachable` warning instead of a bare `terminal proxy error` ERROR, and a browser that goes away mid-request logs at DEBUG: the proxy still answers 502 "Terminal unavailable" and the entrypoint respawns ttyd, so a user retrying a dead terminal no longer files an `unclassified_error_repeated` fleet self-report ([#24093](https://github.com/hivecommons/hive/issues/24093)). The named `terminal_proxy_unreachable` class carries the spoke-owner remedy and only a fault while talking to a listening ttyd keeps the generic ERROR.
+
 ## 2026-12-15 (v6.222.1)
 
 ### Fixed

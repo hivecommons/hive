@@ -30,6 +30,9 @@ func (c *Client) tryNotParkedIssueCommand(ctx context.Context, displayRepo, owne
 	if acted, err := c.tryWaitForRunCommand(ctx, displayRepo, owner, repo, issue, cutoff, result); acted || err != nil {
 		return acted, err
 	}
+	if acted, err := c.tryRFCApproval(ctx, displayRepo, owner, repo, issue, cutoff, result, audit); acted || err != nil {
+		return acted, err
+	}
 	if labelDriven {
 		return false, nil
 	}
