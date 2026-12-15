@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.225.0)
+
+### Added
+
+- Settings → Repos now offers owners a **Close parked backlog…** action on each repository whose clanker-requested action is `park` or `close` (not `report` or `off`). It lists the eligible parked PRs before anything happens; the confirmation carries that list's fingerprint, and when the list changed in the meantime nothing is closed and the new list is shown for another decision. Confirmed PRs close at most 10 per poll behind new PRs, each re-checked and given the close notice, and the run is recorded as the operator's action ([#24140](https://github.com/hivecommons/hive/issues/24140)).
+
+### Fixed
+
+- Test inventory: classify the rossoctl MOCA client request as a machine model-prompt send site, unblocking the outbound-sites inventory test after the MOCA client landed.
+
 ## 2026-12-15 (v6.224.0)
 
 ### Added
