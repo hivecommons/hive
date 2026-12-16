@@ -96,6 +96,10 @@ func primaryTaskRuns(runs []TaskRunRecord) []TaskRunRecord {
 // (prAttributionEvidence). With no such URL, a relay that said how it decided
 // the task was over (verdict or idle chrome) also looked for one and found
 // none, so nothing was pushed. Otherwise the frame says nothing: unknown.
+//
+// The push state is self-reported: the hub does not check the PR head here,
+// so a relay could claim a push it did not make. That only moves an advisory
+// ranking factor (#24302); merge and review gates never read it.
 func fixRunPushState(prs []WSFixPR, prURL, signal string) string {
 	if repo, num := parsePRURL(prURL); repo != "" {
 		for _, pr := range prs {

@@ -182,7 +182,7 @@ func TestGovernorPRModelsSummaryReasonListsRunSplit(t *testing.T) {
 	resp := governorPRModelsResponse{Window: "30d", Buckets: []governorPRModelBucket{{Model: "m", Configurations: []governorPRModelConfiguration{c}}}}
 	got := buildGovernorPRModelsSummary(resp, effectiveModelsSample{MinMergedPRs: 5})
 	r := got.Rows[0]
-	want := "Of 40 runs: 25 opened a PR, 5 found nothing to do, 3 asked a person, 7 gave up; 6 rework runs pushed nothing"
+	want := "of 40 runs: 25 opened a PR, 5 found nothing to do, 3 asked a person, 7 gave up; 6 rework runs pushed nothing"
 	if !strings.Contains(r.Reason, want) || strings.Contains(r.Reason, "shipped nothing") {
 		t.Fatalf("reason = %q, want it to contain %q", r.Reason, want)
 	}
