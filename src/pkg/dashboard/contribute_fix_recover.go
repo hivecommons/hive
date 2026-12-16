@@ -156,6 +156,12 @@ func (h *ContributeWSHub) requeueLostRework(user string, sched *fixqueue.Schedul
 			}
 			continue
 		}
+		if h.repoArchived(repo) {
+			// An archived repository is read-only: no relay can push the
+			// rework (hivecommons/hive#24291).
+			h.logArchivedSkipOnce(repo, "username", user, "pr", ai.Key)
+			continue
+		}
 		if _, held := h.contributorRepoPushHeldLogin(user, h.canonicalRepoKey(repo), now); held {
 			// The contributor cannot push there (hivecommons/hive#23927):
 			// the stage engine adopts the PR or hands it to a person.
