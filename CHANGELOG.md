@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.238.2)
+
+### Fixed
+
+- activity monitor: drop the unconsumed session_kind wire field (#24340)
+
 ## 2026-12-16 (v6.238.1)
 
 ### Fixed
