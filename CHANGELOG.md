@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.237.1)
+
+### Fixed
+
+- Activity monitor: every item now carries a producer indicator read from recorded evidence instead of the shared contributor login - a relay session's claim draws the clanker mark with its session id, a dashboard action draws the person mark, and an item with neither records a visibly distinct unknown; relays declare `session_kind` (relay/clanker) alongside the existing `session` id on the wire, and legacy payloads render unknown rather than a guessed actor.
+- Activity monitor: an "ask the author to fix CI" decision now enters a visible deferred state that names the author lane and when it was asked ("Asked @author's clanker at 00:29 UTC · waiting 12 min"), turns into "Author silent 6 h · adopt due to no response" past the new `decisions.delegate.author_silence_timeout` window (default 6h), and the stalled follow-up names the lane, its last status and whether a new commit landed instead of restating that CI is red. A parked contributor PR (071, 072, 074 or 085) now offers the same forced adopt action as stage 074 when adoption can take its head over; choosing it records the takeover and drives the existing supersession, closing the original with `hive/superseded` and a note naming the hive's copy, and an adoption queued or recorded leaves the waiting-on-you count at once; and `governor.labels.stage.adoption.person_after` now defaults to 7d (an explicit `0` still turns it off) so an unresponsive person-authored PR becomes adoptable instead of parking forever.
+
 ## 2026-12-16 (v6.237.0)
 
 ### Added
