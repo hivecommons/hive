@@ -53,6 +53,10 @@ func TestContributorNudgeChangesRequestedFlapDoesNotRequeue(t *testing.T) {
 		api.reset()
 		e.recordStage(stageLaneContributor, "acme/widget", "acme", "widget", nudgePR(7, "29da37fe", labels...), reason, false, nil)
 		e.noteStageRole("acme", "widget", 7, stagelabels.RoleContributor)
+		// Both passes resolved the reviewer's changes_requested verdict on
+		// this head; without it the stage pass does not stage the
+		// reviewer-verdict spelling at all.
+		e.noteStageVerdict("acme", "widget", 7, ContributorLaneVerdict{Configured: true, Verdict: "changes_requested"})
 		if _, err := e.ApplyStageLabels(context.Background()); err != nil {
 			t.Fatal(err)
 		}
