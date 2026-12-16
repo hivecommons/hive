@@ -59,6 +59,11 @@ func TestContributeContributorMatchesMe(t *testing.T) {
 	if _, ok := other["announcement_dismissed_id"]; ok {
 		t.Error("announcement_dismissed_id leaked on the per-login endpoint")
 	}
+	// eligible_for_trusted is likewise withheld from the public endpoint.
+	delete(me, "eligible_for_trusted")
+	if _, ok := other["eligible_for_trusted"]; ok {
+		t.Error("eligible_for_trusted leaked on the per-login endpoint")
+	}
 	if !reflect.DeepEqual(me, other) {
 		t.Errorf("per-login summary differs from /me:\n me=%v\n other=%v", me, other)
 	}
