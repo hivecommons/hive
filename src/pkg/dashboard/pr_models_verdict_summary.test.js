@@ -123,3 +123,22 @@ test('contributor comparison lists each contributor\'s models side by side (#240
   lifted.set(summary);
   assert.ok(!lifted.html().includes('Same contributor'), 'comparison rendered without data');
 });
+
+// #24297: one row per model; its harnesses, efforts and setups are listed
+// under the row, unranked, and a single-setup row shows no breakdown.
+test('a model row lists its setups unranked under it', () => {
+  lifted.set({ ...summary, rows: [
+    { ...summary.rows[0], model: 'claude-opus-5.5', heading: 'claude-opus-5.5', setup: '3 setups', breakdown: [
+      { heading: 'claude-opus-5.5 (unknown) · claude', setup: 'unknown', prs: 196, merged_prs: 150, decided_prs: 180, merge_rate: 150 / 180 },
+      { heading: 'claude-opus-5.5 (medium) · omp', setup: 'roles not reported', prs: 31, merged_prs: 20, decided_prs: 25, merge_rate: 0.8 },
+      { heading: '<b>x</b>', setup: 'solo', prs: 1, merged_prs: 0, decided_prs: 0 },
+    ] },
+    { ...summary.rows[1], breakdown: [{ heading: 'luna · copilot', setup: 'solo', prs: 9 }] },
+  ] });
+  const out = lifted.html();
+  assert.match(out, /Setups · 3/);
+  assert.match(out, /claude-opus-5\.5 \(unknown\) · claude · unknown — 196 PRs, merged 150 of 180 \(83%\)/);
+  assert.match(out, /&lt;b&gt;x&lt;\/b&gt; · solo — 1 PRs, merged 0 of 0 \(—\)/);
+  assert.ok(!out.includes('luna · copilot'), 'single-setup row rendered a breakdown');
+  assert.strictEqual((out.match(/<details class="gov-pr-verdict-breakdown">/g) || []).length, 1);
+});

@@ -1173,18 +1173,21 @@ func TestBinaryExec_Deadline(t *testing.T) {
 		name                       string
 		parentTimeout, execTimeout time.Duration
 	}{
-		{"per invocation", time.Hour, 50 * time.Millisecond},
-		{"earlier caller", 50 * time.Millisecond, time.Hour},
+		// The deadline must leave sh time to start and print before it is
+		// killed: 50ms flaked on loaded race runners with empty stdout
+		// (#24351).
+		{"per invocation", time.Hour, time.Second},
+		{"earlier caller", time.Second, time.Hour},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), tc.parentTimeout)
 			defer cancel()
 			start := time.Now()
-			out, err := binaryExec("sh", tc.execTimeout, 20*time.Millisecond)(ctx, "", []string{"-c", "printf partial; exec sleep 5"})
+			out, err := binaryExec("sh", tc.execTimeout, 20*time.Millisecond)(ctx, "", []string{"-c", "printf partial; exec sleep 30"})
 			if !errors.Is(err, context.DeadlineExceeded) || string(out) != "partial" {
 				t.Fatalf("got %q, %v; want partial stdout and deadline exceeded", out, err)
 			}
-			if time.Since(start) > 2*time.Second {
+			if time.Since(start) > 10*time.Second {
 				t.Fatal("invocation did not return promptly")
 			}
 		})
