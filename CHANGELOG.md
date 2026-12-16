@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.231.3)
+
+### Changed
+
+- Do not start the advisory mutation job for pull requests that only change Go test files, since mutation-report.sh already skips them after paying for checkout, setup-go and the gremlins install.
+
 ## 2026-12-16 (v6.231.2)
 
 ### Fixed
