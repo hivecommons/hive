@@ -94,8 +94,9 @@ type StageTrackerResponse struct {
 	// YourTurn is the same set under the one name every surface now uses
 	// (hivecommons/hive#24141 P0-3): the Overview tile, the topbar pill, the
 	// sidebar badge and the activity monitor chip all read this block and
-	// open the same list. It is a pointer to WaitingOnHuman, never a second
-	// computation, so the two cannot diverge.
+	// open the same list. It points at a copy of WaitingOnHuman that shares
+	// the same Items slice, never a second computation, so the two cannot
+	// diverge.
 	YourTurn *StageTrackerWaitingOnHuman `json:"your_turn,omitempty"`
 	// Engine is the ADR-0025 central stage engine's mode and counters for
 	// the tracker's status strip; absent when the hive has no engine.

@@ -225,9 +225,11 @@
     function overviewProjectFilterSpec(key) {
       const spec = OVERVIEW_PROJECT_FILTERS[String(key || '')] || null;
       // With the card the actionable tile is "Hive has it" and the your-turn
-      // tile "Your turn" (hivecommons/hive#24141); their filter chips say so.
+      // group "Needs a person"; their filter chips say so. The group is the
+      // card's equation term, a different set from the tracker's your_turn
+      // block the Your turn tile counts (hivecommons/hive#24141).
       if (spec && spec.term === 'actionable' && overviewCardMode()) return Object.assign({}, spec, { label: 'Hive has it' });
-      if (spec && spec.term === 'your_turn') return Object.assign({}, spec, { label: 'Your turn' });
+      if (spec && spec.term === 'your_turn' && overviewCardMode()) return Object.assign({}, spec, { label: 'Needs a person' });
       return spec;
     }
 
@@ -941,9 +943,9 @@
     }
 
     // The card legend in plot order, except the unexplained row, which
-    // follows the Your turn total. It has two sections. The first is the Your
+    // follows the Needs a person total. It has two sections. The first is the Your
     // turn group (card_group your-turn), headed and totalled with the group's
-    // label, "Your turn": that heading, its bands as plain rows, then a
+    // label, "Needs a person": that heading, its bands as plain rows, then a
     // bold subtotal in the group's colour, which takes the place of the
     // group row. The unexplained band (No rule matched) is a hive bug, not a
     // to-do: it still counts in that subtotal, but its row comes after it
@@ -964,7 +966,7 @@
       const sum = list => list.reduce((n, p) => n + Number(p.count || 0), 0);
       const todo = (slices || []).filter(s => s.group === todoGroup);
       const status = (slices || []).filter(s => s.group !== todoGroup);
-      const todoLabel = (groups.get(todoGroup) || {}).label || 'Your turn';
+      const todoLabel = (groups.get(todoGroup) || {}).label || 'Needs a person';
       const bugBand = 'unexplained';
       const rows = [{ type: 'section', label: todoLabel }];
       todo.filter(s => s.key !== bugBand).forEach(s => rows.push({ type: 'plain', slice: s }));
@@ -994,7 +996,7 @@
     // stay at full strength, and Held, which is hidden at zero; a group or
     // subtotal row never dims.
     // Section headings are role=heading level 4 under the chart title (level
-    // 3). The Your turn subtotal opens and exports the Your turn group,
+    // 3). The Needs a person subtotal opens and exports the Your turn group,
     // as its group row did; the Status subtotal exports card_group=<every
     // other group> (the export reads a comma list) and opens nothing, since
     // no tile counts exactly those rows. Clicks go through data-action (the
@@ -1659,7 +1661,10 @@
     // The six term tiles in tile order: the key (also the card group and the
     // Projects filter), the equation term, the label and the sparkline
     // field. Card samples use their own history fields, so a sample of
-    // today's equation never draws into a card tile's sparkline.
+    // today's equation never draws into a card tile's sparkline. The
+    // your-turn tile wears the one name "Your turn" and counts the
+    // tracker's your_turn set (hivecommons/hive#24141); its group keeps
+    // "Needs a person" everywhere else (legend, equation, Projects filter).
     function overviewCardTileDefs() {
       return [
         { key: 'your-turn', term: 'your_turn', label: 'Your turn', field: 'overviewCardYourTurn' },
@@ -1798,6 +1803,20 @@
         const tile = byKey.get(card.key);
         if (!tile) return;
         card.field = tile.field;
+        if (card.key === 'your-turn') {
+          // The Your turn tile is the fourth surface of the tracker's
+          // your_turn set (hivecommons/hive#24141 P0-3), not this group:
+          // keep the card's history field (sampling stays on the group
+          // term the server records) and the group's own partition info
+          // (its title names "Needs a person", so the breakdown never
+          // reads as this tile's count), but not the group's count or
+          // tip; renderOverviewKPIs states those from the tracker block,
+          // and the group keeps its own name on the legend and the
+          // equation.
+          card.label = 'Your turn';
+          card.infoHTML = overviewPartitionInfo(overviewCardTermInfo(tile, kpi), 'overview-kpi-' + card.key);
+          return;
+        }
         card.label = tile.label;
         // Hive has it is the mock-up's blue in both themes (--accent turns
         // red in light mode).
@@ -1850,7 +1869,7 @@
         { key: 'open-issues', field: 'overviewOpenIssues', label: 'Total open issues', value: openIssues, rawValue: openIssues, color: 'var(--orange)', tip: 'All open GitHub issues (pull requests excluded) across the selected configured repos. Each one counts in exactly one term: your turn, waiting on someone else, held, outside, or actionable. Click to filter Projects to matching issues.', subline: renderOverviewTotalPartitionSubline(issueEq) },
         { key: 'open-prs', field: 'overviewOpenPrs', label: 'Total open PRs', value: openPRs, rawValue: openPRs, color: 'var(--green)', tip: 'All open GitHub pull requests across the selected configured repos, including drafts. Each one counts in exactly one term: your turn, waiting on someone else, held, blocked, outside (drafts are outside until ready), or actionable. Click to filter Projects to matching PRs.', subline: renderOverviewTotalPartitionSubline(prEq) },
         { key: 'actionable-now', field: 'overviewActionable', label: 'Actionable now', value: actionableNow, rawValue: actionableNow, color: 'var(--accent)', tip: equationTitle + ' Click to filter Projects to this term.', subline: renderOverviewSplitSubline(actionableNow, actionableIssueSplit, actionablePRSplit, 'actionable') },
-        { key: 'your-turn', field: 'overviewYourTurn', label: 'Your turn', value: yourTurn, rawValue: yourTurn, color: 'var(--red)', tip: `${yourTurn} your turn = ${yourTurnIssues} issues + ${yourTurnPRs} PRs. Items Hive is stuck on a person for, including the ones to close. Click to filter Projects.`, subline: renderOverviewSplitSubline(yourTurn, yourTurnIssues, yourTurnPRs, 'your turn'), infoHTML: termInfo('your_turn', 'overview-kpi-your-turn') },
+        { key: 'your-turn', field: 'overviewYourTurn', label: 'Your turn', value: yourTurn, rawValue: yourTurn, color: 'var(--red)', tip: `${yourTurn} your turn = ${yourTurnIssues} issues + ${yourTurnPRs} PRs. Items Hive is stuck on a person for, including the ones to close. Click to open the Your turn list in the activity monitor.`, subline: renderOverviewSplitSubline(yourTurn, yourTurnIssues, yourTurnPRs, 'your turn'), infoHTML: termInfo('your_turn', 'overview-kpi-your-turn') },
         { key: 'waiting-elsewhere', field: 'overviewWaiting', label: 'Waiting on someone else', value: waiting, rawValue: waiting, color: 'var(--muted)', tip: `${waiting} waiting on someone else = ${waitingIssues} issues + ${waitingPRs} PRs. Gated on a person's hold or a pause, the adjudicator, a reporter, or an open PR. Click to filter Projects.`, subline: renderOverviewSplitSubline(waiting, waitingIssues, waitingPRs, 'waiting'), infoHTML: termInfo('waiting_elsewhere', 'overview-kpi-waiting') },
         { key: 'held', field: 'overviewHeld', label: 'Held', value: held, rawValue: held, color: 'color-mix(in srgb, var(--orange) 65%, var(--muted))', tip: `${held} held = ${heldIssues} issues + ${heldPRs} PRs. Issues and PRs paused by a hold that no earlier term claimed. Click to filter Projects.`, subline: renderOverviewSplitSubline(held, heldIssues, heldPRs, 'held') },
         { key: 'blocked', field: 'overviewBlocked', label: 'Blocked', value: blocked, rawValue: blocked, color: 'var(--red)', tip: `${blocked} blocked PRs. Pull requests with a blocked verdict, merge conflicts or failing CI. Click to filter Projects.`, subline: renderOverviewSplitSubline(blocked, 0, blockedPRs, 'blocked') },
@@ -1881,6 +1900,27 @@
       }
       if (!state.showKPIs) return '';
       if (snapshotComplete) overviewKPIRecordLocal(overviewKPICurrentSample(coverageCard ? cards.concat([coverageCard]) : cards));
+      // One count everywhere (hivecommons/hive#24141 P0-3): once the stage
+      // tracker payload is in hand, the Your turn tile shows the tracker's
+      // your_turn count — the same set as the topbar pill, the sidebar badge
+      // and the activity monitor chip — never the card group's (the
+      // "Needs a person" equation term, a different rule the legend and the
+      // equation still total). The card count stood in only before the
+      // first tracker payload; stageTrackerRenderWaiting keeps this render,
+      // the tile text and its data attributes in agreement between renders.
+      const yourTurnTile = cards.find(c => c.key === 'your-turn');
+      const yourTurnSet = (typeof _stageTracker !== 'undefined' && _stageTracker && typeof stageTrackerYourTurn === 'function') ? stageTrackerYourTurn(_stageTracker) : null;
+      if (yourTurnTile && yourTurnSet && Number.isFinite(yourTurnSet.count)) {
+        const n = yourTurnSet.count;
+        const prs = yourTurnSet.items.filter(it => it && it.type === 'pr').length;
+        yourTurnTile.value = n;
+        yourTurnTile.rawValue = n;
+        yourTurnTile.subline = renderOverviewSplitSubline(n, n - prs, prs, 'your turn');
+        yourTurnTile.tip = `${n} in your turn = ${n - prs} issues + ${prs} PRs. Items the hive is waiting on you for — the same set as the topbar pill, the sidebar badge and the activity monitor chip. Click to open the list.`;
+        // The sparkline charts the card group's history, not this set, so
+        // the tile does not wear it.
+        yourTurnTile.spark = false;
+      }
       const staleBadge = staleText ? `<span class="overview-kpi-stale" role="status" title="${esc(staleText.title)}">${esc(staleText.icon)} ${esc(staleText.text)}</span>` : '';
       const unlistedBadge = unlisted.issues + unlisted.prs > 0 ? `<span class="overview-kpi-stale" role="status" title="${esc(overviewUnlistedNote(unlisted))}">+${unlisted.issues + unlisted.prs} not yet listed</span>` : '';
       // A repo listing open PRs but no issues while its issue side is
@@ -1901,7 +1941,7 @@
         const valueId = yourTurn ? ' id="overview-tile-your-turn-count"' : '';
         const action = yourTurn ? 'showYourTurn' : 'overviewApplyKPIProjectFilter';
         const arg0 = yourTurn ? 'all' : card.key;
-        const tile = `<div class="overview-kpi" role="button" tabindex="0" data-action="${action}" data-keydown-action="${action}" data-keys="Enter, " data-prevent="1" data-arg0="${esc(arg0)}" data-arg1="${Number.isFinite(n) ? n : 0}" data-arg-types="s,j" data-stop="1" aria-label="${esc(card.tip)}"><span class="overview-kpi-value"${valueId}${attrs}>${esc(String(value ?? '—'))}</span>${label}${subline}${overviewKPISpark(card, useServerHistory)}</div>`;
+        const tile = `<div class="overview-kpi" role="button" tabindex="0" data-action="${action}" data-keydown-action="${action}" data-keys="Enter, " data-prevent="1" data-arg0="${esc(arg0)}" data-arg1="${Number.isFinite(n) ? n : 0}" data-arg-types="s,j" data-stop="1" aria-label="${esc(card.tip)}"><span class="overview-kpi-value"${valueId}${attrs}>${esc(String(value ?? '—'))}</span>${label}${subline}${card.spark === false ? '' : overviewKPISpark(card, useServerHistory)}</div>`;
         return tile + (ops[i] ? `<span class="overview-kpi-operator" aria-hidden="true">${ops[i]}</span>` : '');
       }).join('')}${coverageCard ? `<span class="overview-kpi-coverage-spacer" aria-hidden="true"></span>${renderOverviewCoverageKPI(coverageCard, useServerHistory)}` : ''}</div></div>`;
     }

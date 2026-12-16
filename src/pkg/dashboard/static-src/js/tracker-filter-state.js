@@ -272,10 +272,16 @@
         case 'dir': f.dir = value === 'toggle' ? (f.dir === 'asc' ? 'desc' : 'asc') : value; break;
         case 'size': f.size = Number(value) || STAGE_TRACKER_DEFAULT_PAGE_SIZE; break;
         case 'label': { const l = String(value || '').toLowerCase(); const i = f.labels.indexOf(l); if (i >= 0) f.labels.splice(i, 1); else if (l) f.labels.push(l); break; }
+        // Legacy 🙋 needs-human callers: the value set here never survives
+        // stageTrackerNormalizeFilter, which migrates it to the Your turn
+        // filter (the chip is retired, hivecommons/hive#24141 P0-3).
         case 'needsHuman': f.needsHuman = value === 'toggle' ? !f.needsHuman : !!value; break;
         case 'onHold': f.onHold = value === 'toggle' ? !f.onHold : !!value; break;
         case 'waitingOnYou': f.waitingOnYou = value === 'toggle' ? !f.waitingOnYou : !!value; if (!f.waitingOnYou) f.yourTurnKind = 'all'; break;
-        case 'labelsClear': f.labels = []; f.needsHuman = false; f.onHold = false; break;
+        // The dialog's Clear button counts the Your turn and On hold chips
+        // in what it clears (stageTrackerLabelDialogData selected), so the
+        // reset covers both, not just the labels.
+        case 'labelsClear': f.labels = []; f.onHold = false; f.waitingOnYou = false; f.yourTurnKind = 'all'; break;
         case 'page': f.page = value === 'prev' ? f.page - 1 : value === 'next' ? f.page + 1 : Number(value) || 1; break;
         case 'reset': { const keep = { sort: f.sort, col: f.col, dir: f.dir, size: f.size }; _stageTrackerFilter = Object.assign(stageTrackerDefaultFilter(), keep); break; }
       }
@@ -450,6 +456,10 @@
       return `<button type="button" class="ham-chip ham-on-hold-chip" data-action="hamFilter" data-arg0="onHold" data-arg1="toggle" aria-pressed="${oh.on ? 'true' : 'false'}" title="${esc(tip)}">⏸ On hold<span class="ham-chip-n">${oh.count}</span></button>`;
     }
     function stageTrackerLabelsHtml(facets) {
+      // The Your turn and On hold facets are standing controls (objects
+      // even at zero, like the needsHuman facet before them), so this row
+      // always renders — the chips exist at zero by design; only a payload
+      // with no facet objects at all could hide it.
       if (!facets.chips.length && !facets.yourTurn && !facets.onHold) return '';
       return stageTrackerYourTurnChipHtml(facets.yourTurn)
         + stageTrackerYourTurnFiltersHtml(facets.filter)
@@ -463,7 +473,7 @@
     // In-app modal (config-overlay recipe), never a native prompt.
     function stageTrackerLabelDialogHtml(data) {
       return `<div class="ham-label-dialog-tools"><input type="search" class="ham-input" id="activity-monitor-labels-q" placeholder="Type to filter labels…" autocomplete="off" spellcheck="false" aria-label="Filter the label list" value="${esc(data.query)}" data-input-action="stageTrackerLabelDialogQuery" data-arg-types="w"><span class="ham-count">${esc(stageTrackerLabelDialogCountText(data))}</span><button type="button" class="hv-btn btn-secondary btn-sm" data-action="hamFilter" data-arg0="labelsClear"${data.selected ? '' : ' disabled'} title="Clear every label filter">Clear</button></div>`
-        + (data.yourTurn || data.onHold ? `<div class="ham-labels ham-label-dialog-needs-human">${stageTrackerYourTurnChipHtml(data.yourTurn)}${stageTrackerOnHoldChipHtml(data.onHold)}</div>` : '')
+        + (data.yourTurn || data.onHold ? `<div class="ham-labels ham-label-dialog-facets">${stageTrackerYourTurnChipHtml(data.yourTurn)}${stageTrackerOnHoldChipHtml(data.onHold)}</div>` : '')
         + `<div class="ham-labels ham-label-dialog-list" role="group" aria-label="All labels">${stageTrackerLabelDialogListHtml(data)}</div>`;
     }
     function stageTrackerLabelDialogListHtml(data) {
@@ -473,8 +483,8 @@
       return (data.rows.length === data.total ? data.total + ' labels' : data.rows.length + ' of ' + data.total + ' labels') + ' · ' + data.selected + ' selected';
     }
     // Redraw the open dialog. While the filter box has focus only the list,
-    // the count, the Clear button and the Needs human chip are patched so a
-    // poll-driven render never steals the caret.
+    // the count, the Clear button and the Your turn / On hold chips are
+    // patched so a poll-driven render never steals the caret.
     function stageTrackerRenderLabelDialog() {
       const body = document.getElementById('activity-monitor-labels-body');
       if (!body || !_stageTracker || !Array.isArray(_stageTracker.items)) return;
@@ -488,7 +498,7 @@
       if (count && count.textContent !== stageTrackerLabelDialogCountText(data)) count.textContent = stageTrackerLabelDialogCountText(data);
       const clear = body.querySelector('.ham-label-dialog-tools .hv-btn');
       if (clear) clear.disabled = !data.selected;
-      const nh = body.querySelector('.ham-label-dialog-needs-human');
+      const nh = body.querySelector('.ham-label-dialog-facets');
       if (nh) setIfChanged(nh, stageTrackerYourTurnChipHtml(data.yourTurn) + stageTrackerOnHoldChipHtml(data.onHold));
     }
     var _stageTrackerLabelDialogReturnFocus = null;

@@ -171,6 +171,11 @@
       f.needsHuman = !!f.needsHuman;
       f.onHold = !!f.onHold;
       f.waitingOnYou = !!f.waitingOnYou;
+      // The 🙋 needs-human chip is retired (hivecommons/hive#24141 P0-3):
+      // its filter folds into Your turn, so a stored filter or an old
+      // am.needsHuman=1 link migrates here instead of surviving as an
+      // invisible narrowing no chip can clear.
+      if (f.needsHuman) { f.waitingOnYou = true; f.needsHuman = false; }
       f.yourTurn = f.waitingOnYou;
       if (typeof STAGE_TRACKER_YOUR_TURN_FILTERS === 'undefined' || !STAGE_TRACKER_YOUR_TURN_FILTERS.some(x => x.id === f.yourTurnKind)) f.yourTurnKind = 'all';
       f.attentionFirst = f.attentionFirst !== false;
@@ -191,15 +196,17 @@
 
     // True when any narrowing filter (not sort / paging) is set.
     function stageTrackerFilterActive(f) {
-      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.needsHuman || f.onHold || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || !!f.filedBy || f.attention || f.acted !== 'any' || f.yourTurnKind !== 'all';
+      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.onHold || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || !!f.filedBy || f.attention || f.acted !== 'any' || f.yourTurnKind !== 'all';
     }
 
     // How many narrowing filters the phone Filters sheet holds are set:
     // everything stageTrackerFilterActive counts except the kind /
     // attention / waiting-on-you chips, which sit on the compact bar.
+    // needsHuman is not counted: stageTrackerNormalizeFilter migrates it to
+    // waitingOnYou, which lives on the compact bar, not in the sheet.
     function stageTrackerSheetFilterCount(f) {
       f = stageTrackerNormalizeFilter(f);
-      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.filedBy ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + (f.needsHuman ? 1 : 0) + (f.onHold ? 1 : 0) + (f.yourTurnKind !== 'all' ? 1 : 0);
+      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.filedBy ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + (f.onHold ? 1 : 0) + (f.yourTurnKind !== 'all' ? 1 : 0);
     }
 
     // Does one item pass the narrowing filters? ctx.nowMs anchors the age
@@ -233,7 +240,8 @@
         f.labels.forEach(l => { const fam = stageTrackerLabelFamily(l) || l; (byFamily[fam] = byFamily[fam] || []).push(l); });
         for (const fam in byFamily) if (!byFamily[fam].some(l => have.has(l))) return false;
       }
-      if (f.needsHuman && !stageTrackerItemNeedsHuman(item)) return false;
+      // needsHuman needs no branch here: stageTrackerNormalizeFilter
+      // migrates it to waitingOnYou, which the line above already applies.
       if (f.onHold && !stageTrackerItemOnHold(item)) return false;
       if (f.author !== 'any' && (item.author_kind || '') !== f.author) return false;
       if (f.attention && !stageTrackerNeedsAttention(item)) return false;
@@ -632,8 +640,11 @@
     // number then the rest alphabetically (stageTrackerLabelCompare). The
     // row shows the first STAGE_TRACKER_LABEL_CHIP_LIMIT plus every selected
     // label; `all` is the complete list the "+N more" dialog offers, so no
-    // label is ever out of reach. `needsHuman` and `onHold` are the
-    // synthetic facets: count with the same predicates that select rows.
+    // label is ever out of reach. `yourTurn` and `onHold` are the
+    // synthetic facets. The former 🙋 needsHuman facet is retired with its
+    // chip (hivecommons/hive#24141 P0-3): the filter migrates to Your turn
+    // in stageTrackerNormalizeFilter, and stageTrackerItemNeedsHuman stays
+    // only as the row predicate (the strip's blocker note).
     function stageTrackerLabelFacets(items, f, opts) {
       f = stageTrackerNormalizeFilter(f);
       items = (items || []).filter(it => !stageTrackerIsStandingMeta(it));
@@ -644,12 +655,11 @@
       f.labels.forEach(l => { if (counts[l] && shown.indexOf(l) < 0) shown.push(l); });
       shown.sort(stageTrackerLabelCompare);
       const chip = l => ({ label: l, count: counts[l], on: f.labels.indexOf(l) >= 0 });
-      const needsHuman = { count: items.filter(stageTrackerItemNeedsHuman).length, on: f.needsHuman };
       // The Your turn facet is the server's own set (waiting_on_you), the
       // same rows the badge/pill/tile count (hivecommons/hive#24141 P0-3).
       const yourTurn = { count: items.filter(it => it && it.waiting_on_you && !it.nested_under).length, on: f.waitingOnYou, kind: f.yourTurnKind };
       const onHold = { count: items.filter(stageTrackerItemOnHold).length, on: f.onHold };
-      return { chips: shown.map(chip), all: all.map(chip), hidden: Math.max(0, all.length - shown.length), needsHuman, yourTurn, onHold, filter: f };
+      return { chips: shown.map(chip), all: all.map(chip), hidden: Math.max(0, all.length - shown.length), yourTurn, onHold, filter: f };
     }
 
     // Rows of the "all labels" dialog: `facets.all` narrowed by a

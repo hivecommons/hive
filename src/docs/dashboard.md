@@ -799,8 +799,12 @@ the KPI strip is off.
 The equation is an exact partition: every open issue and pull request counts in
 the first term it matches, so the issue equation and the PR equation each sum to
 their open counts. With the Overview card the term tiles count the card's
-groups instead, and the Your turn tile is named **Your turn** (key
-`your-turn`); see [Overview](dashboard-sections/overview-and-metrics.md#overview).
+groups instead. The Your turn tile (key `your-turn`) is the exception: it
+counts the stage tracker's `your_turn` set — the same number as the topbar
+pill, the sidebar badge and the activity monitor chip — while the card group
+behind the equation term keeps its own name, **Needs a person**, on the
+legend and the Projects filter; see
+[Overview](dashboard-sections/overview-and-metrics.md#overview).
 The terms, in the order they are tried:
 
 1. **Your turn** — every item the server decided is waiting on a person (the
@@ -842,10 +846,11 @@ hold-adjacent/other remainder rows. See [Outside buckets](#outside-buckets)
 for the bucket-by-bucket rules and [labels-and-control-signals.md](labels-and-control-signals.md)
 for the label semantics behind hold, exempt, and hard-suppress signals. Its
 `actionableNow.issues` and `actionableNow.prs` splits always sum to
-`actionableNow.total`. Clicking the **Your turn** tile (with the Overview card it
-opens the same Your turn list as the topbar, sidebar and activity monitor)
-filters Projects to the items it counts; no tile or filter on the Overview is labelled
-blocked/needs-human any more.
+`actionableNow.total`. Clicking the **Your turn** tile opens the same
+Your turn list in the activity monitor as the topbar pill, the sidebar badge
+and the monitor chip; every other tile filters Projects to the items it
+counts. No tile or filter on the Overview is labelled blocked/needs-human
+any more.
 
 Operators can view each Issues or PRs panel as a donut, pie, horizontal bar,
 single 100% stacked bar, line/spark trend, or age histogram. Every shape plots
@@ -916,8 +921,8 @@ and on the issue export `card_churn_prs`, the pull requests behind an issue
 churn row (empty on every other row; in the CSV, `owner/repo#N state link`
 entries separated by `;`).
 The `card_band` and `card_group` query filters (repeatable) keep only the rows
-in those card bands or groups (`card_group=your-turn` is the **Your turn**
-tile), and the `.json` exports add `card_bands[]`,
+in those card bands or groups (`card_group=your-turn` is the **Needs a
+person** group), and the `.json` exports add `card_bands[]`,
 `card_groups[]` and `card_remainder`, counted over the rows returned (an item
 listed twice counts once; `card_remainder` is 0 when the export filters rows).
 Cookie sessions work directly; token-authenticated

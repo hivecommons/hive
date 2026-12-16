@@ -51,8 +51,6 @@
         .map(it => ({ repo: it.repo, number: it.number, type: it.kind, kind: it.wait_kind || 'other-human-wait', since: it.stage_since, who: 'operator' }));
       return { count: items.length, items };
     }
-    // Kept for callers that predate the rename; it is the same function.
-    function stageTrackerWaitingOnYou(d) { return stageTrackerYourTurn(d); }
 
     function stageTrackerWaitKindWords(kind) { return STAGE_TRACKER_WAIT_KIND_WORDS[kind] || STAGE_TRACKER_WAIT_KIND_WORDS['other-human-wait']; }
 
@@ -101,9 +99,18 @@
       const chip = document.getElementById('activity-monitor-waiting');
       if (chip) chip.textContent = w.count ? STAGE_TRACKER_YOUR_TURN_WORD + ' (' + w.count + ')' : STAGE_TRACKER_YOUR_TURN_WORD;
       // The Overview tile is the fourth surface: patch its number from the
-      // same block when the tracker payload lands after the tile drew.
+      // same block when the tracker payload lands after the tile drew. The
+      // data attributes go with the text so the KPI machinery (the count-up
+      // animation and its delta) reads the same number the tile shows, not
+      // the card value it was rendered with; renderOverviewKPIs draws this
+      // count directly once _stageTracker is in hand, so a re-render cannot
+      // revert the tile in between.
       const tile = document.getElementById('overview-tile-your-turn-count');
-      if (tile) tile.textContent = String(w.count);
+      if (tile) {
+        tile.textContent = String(w.count);
+        tile.setAttribute('data-overview-kpi-value', String(w.count));
+        tile.setAttribute('data-overview-kpi-display', String(w.count));
+      }
       const compact = document.getElementById('activity-monitor-compact-waiting');
       const compactN = compact && compact.querySelector('.ham-chip-n');
       if (compactN) { compactN.textContent = String(w.count); compactN.hidden = !w.count; }
@@ -131,7 +138,7 @@
       if (sig === _stageTrackerWaitingDismissedSig) return;
       try { localStorage.setItem(STAGE_TRACKER_WAITING_TOAST_KEY, String(nowMs)); } catch {}
       if (typeof showToast !== 'function') return;
-      showToast(stageTrackerWaitingToastText(w), 'warning', { actionLabel: 'Show', onAction: showWaitingOnYou, autoDismissMs: stageTrackerToastMs('info'), dismissible: true, onDismiss: () => { _stageTrackerWaitingDismissedSig = sig; } });
+      showToast(stageTrackerWaitingToastText(w), 'warning', { actionLabel: 'Show', onAction: () => showYourTurn('all'), autoDismissMs: stageTrackerToastMs('info'), dismissible: true, onDismiss: () => { _stageTrackerWaitingDismissedSig = sig; } });
     }
 
     function stageTrackerWaitingToastText(w) {
@@ -142,24 +149,18 @@
 
     // Land on the Activity Monitor with only the Your turn rows, narrowed to
     // one sub-filter. Every surface calls this, so every click resolves to
-    // the same list with the same vocabulary.
+    // the same list with the same vocabulary. hamYourTurnFilter implies the
+    // Your turn filter (it sets waitingOnYou itself), so there is one call,
+    // one save and one render.
     function showYourTurn(which) {
       if (typeof ocNavigate === 'function') ocNavigate('activity-monitor-section');
-      if (typeof hamFilter === 'function') hamFilter('waitingOnYou', true);
       if (typeof hamYourTurnFilter === 'function') hamYourTurnFilter(which || 'all');
     }
-    // The pre-rename name; the topbar pill and old links still call it.
-    function showWaitingOnYou() { showYourTurn('all'); }
-    // The sidebar's activity monitor item: navigate, and when there is
-    // something in your turn, show that list rather than every row.
-    function showYourTurnSection() {
-      const w = typeof _stageTracker !== 'undefined' && _stageTracker ? stageTrackerYourTurn(_stageTracker) : { count: 0 };
-      if (typeof ocNavigate === 'function') ocNavigate('activity-monitor-section');
-      if (w.count) {
-        if (typeof hamFilter === 'function') hamFilter('waitingOnYou', true);
-        if (typeof hamYourTurnFilter === 'function') hamYourTurnFilter('all');
-      }
-    }
+    // The sidebar's activity monitor item is the same click as the pill and
+    // the tile: it always opens the Your turn list — at zero included — so
+    // a stored sub-filter or a stale waitingOnYou state cannot leave a
+    // different list behind.
+    function showYourTurnSection() { showYourTurn('all'); }
 
     // ?filter=waiting-on-you (from a notification link or the pill's URL)
     // applies the filter once, then drops the parameter so a reload does

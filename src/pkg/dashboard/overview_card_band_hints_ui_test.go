@@ -85,9 +85,9 @@ assert.deepEqual(hintOf(rows, 'Review'), [
 ]);
 // A zero band keeps its rule alone.
 assert.deepEqual(hintOf(rows, 'No rule matched (hive bug)'), ['No rule matched (hive bug): no rule matched (hive bug) rule.']);
-// The Your turn subtotal reads every band's items in its section.
-assert.deepEqual(hintOf(rows, 'Your turn'), [
-  'Your turn: no agent will move these until a person acts.',
+// The Needs a person subtotal reads every band's items in its section.
+assert.deepEqual(hintOf(rows, 'Needs a person'), [
+  'Needs a person: no agent will move these until a person acts.',
   'Where: api 8, core 8, cli 3, server 3, docs 2, lib 1, web 1',
   '5 fail the same check: smoke',
   '6 have 1 approval; GitHub still requires a review',
@@ -99,7 +99,7 @@ assert.equal(hintOf(rows, 'Status').length, 1);
 const repoA = cardRepoA();
 window._lastStatus = { hiveId: 'h', overview_card: cardFixture() };
 const issueRows = hintRows(overviewLegendHTML(overviewIssueBandSlices([repoA]), 'issues', {}));
-assert.deepEqual(hintOf(issueRows, 'Your turn'), ['Your turn: no agent will move these until a person acts.', 'Where: a 3']);
+assert.deepEqual(hintOf(issueRows, 'Needs a person'), ['Needs a person: no agent will move these until a person acts.', 'Where: a 3']);
 assert.deepEqual(hintOf(issueRows, 'Waiting on someone else'), ['Waiting on someone else: someone other than you has the next move. Nothing to do until they act.', 'Where: a 2']);
 for (const r of rows.concat(issueRows)) {
   assert.ok(r.lines.every(Boolean), r.label + ': no empty line');
@@ -113,7 +113,7 @@ const mixed = [hintRepo('api', [hintPR(1, 'decide')]), Object.assign(hintRepo('w
 const mixedRows = hintRows(overviewLegendHTML(overviewPRBandSlices(mixed), 'prs', {}));
 assert.equal(hintOf(mixedRows, 'Decide')[1], 'Where: o/api 1');
 assert.equal(hintOf(mixedRows, 'Review')[1], 'Where: p/web 1');
-assert.equal(hintOf(mixedRows, 'Your turn')[1], 'Where: o/api 1, p/web 1');
+assert.equal(hintOf(mixedRows, 'Needs a person')[1], 'Where: o/api 1, p/web 1');
 `
 	runOverviewCardNode(t, script)
 }

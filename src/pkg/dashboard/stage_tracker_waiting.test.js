@@ -25,6 +25,7 @@ function load(env) {
     'function showToast(msg, type, opts) { toasts.push({ msg, type, opts }); }',
     'function ocNavigate(s) { navigated.push(s); }',
     'function hamFilter(k, v) { filtered.push([k, v]); }',
+    "function hamYourTurnFilter(w) { filtered.push(['yourTurn', w]); }",
     'function stageTrackerActedAgo(ms) { return Math.round(ms / 3600000) + "h"; }',
     'function stageTrackerLoadFilter() {}',
     'function stageTrackerSaveFilter() {}',
@@ -42,16 +43,14 @@ function load(env) {
     'var _stageTrackerWaitingDismissedSig = "";',
     pick(/function stageTrackerWaitingSig\(w\) \{[\s\S]*?\n    \}\n/, 'stageTrackerWaitingSig'),
     pick(/function stageTrackerYourTurn\(d\) \{[\s\S]*?\n    \}\n/, 'stageTrackerYourTurn'),
-    pick(/function stageTrackerWaitingOnYou\(d\) \{[^\n]*\n/, 'stageTrackerWaitingOnYou'),
     pick(/function stageTrackerWaitKindWords\(kind\) \{[^\n]*\n/, 'stageTrackerWaitKindWords'),
     pick(/function stageTrackerWaitingTitle\(w, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerWaitingTitle'),
     pick(/function stageTrackerRenderWaiting\(d, nowMs, live = true\) \{[\s\S]*?\n    \}\n/, 'stageTrackerRenderWaiting'),
     pick(/function stageTrackerWaitingToast\(w, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerWaitingToast'),
     pick(/function stageTrackerWaitingToastText\(w\) \{[\s\S]*?\n    \}\n/, 'stageTrackerWaitingToastText'),
     pick(/function showYourTurn\(which\) \{[\s\S]*?\n    \}\n/, 'showYourTurn'),
-    pick(/function showWaitingOnYou\(\) \{[^\n]*\n/, 'showWaitingOnYou'),
     pick(/function stageTrackerApplyUrlFilter\(\) \{[\s\S]*?\n    \}\n/, 'stageTrackerApplyUrlFilter'),
-    'return { stageTrackerWaitingOnYou, stageTrackerWaitingTitle, stageTrackerRenderWaiting, stageTrackerWaitingToast, stageTrackerWaitingToastText, showWaitingOnYou, stageTrackerApplyUrlFilter, toasts, navigated, filtered, filter: () => _stageTrackerFilter };',
+    'return { stageTrackerYourTurn, stageTrackerWaitingTitle, stageTrackerRenderWaiting, stageTrackerWaitingToast, stageTrackerWaitingToastText, showYourTurn, stageTrackerApplyUrlFilter, toasts, navigated, filtered, filter: () => _stageTrackerFilter };',
   ].join('\n');
   const store = {};
   const els = {};
@@ -62,7 +61,7 @@ function load(env) {
       setAttribute(k, v) { attrs[k] = v; }, removeAttribute(k) { delete attrs[k]; }, hasAttribute(k) { return k in attrs; },
       querySelector() { return label; }, label };
   }
-  ['activity-monitor-waiting-badge', 'oc-waiting-on-you', 'activity-monitor-waiting'].forEach(el);
+  ['activity-monitor-waiting-badge', 'oc-waiting-on-you', 'activity-monitor-waiting', 'overview-tile-your-turn-count'].forEach(el);
   els['activity-monitor-waiting-badge'].attrs['data-zero'] = '';
   els['oc-waiting-on-you'].hidden = true;
   const window = Object.assign({ hiveKioskMode: () => false, location: { href: 'http://h/' } }, env || {});
@@ -94,6 +93,12 @@ test('badge, pill and chip read the block; pill hides at zero', () => {
   assert.match(pill.title, /r#15312 — needs your decision · 6h/);
   assert.match(pill.title, /r#41 — contributor offline — adopt or reroute \(@karibhou\)/);
   assert.strictEqual(api.els['activity-monitor-waiting'].textContent, 'Your turn (3)');
+  // The Overview tile patch carries its data attributes with the text, so
+  // the KPI animation and delta read the same number the tile shows.
+  const tile = api.els['overview-tile-your-turn-count'];
+  assert.strictEqual(tile.textContent, '3');
+  assert.strictEqual(tile.attrs['data-overview-kpi-value'], '3');
+  assert.strictEqual(tile.attrs['data-overview-kpi-display'], '3');
   api.stageTrackerRenderWaiting(payload([]), T0);
   assert.strictEqual(badge.textContent, '0');
   assert.ok(badge.hasAttribute('data-zero'));
@@ -111,7 +116,7 @@ test('tooltip lists at most five items and says how many more', () => {
 
 test('older payloads without the block fall back to per-item flags', () => {
   const api = load();
-  const w = api.stageTrackerWaitingOnYou({ items: [
+  const w = api.stageTrackerYourTurn({ items: [
     { repo: 'o/r', number: 1, kind: 'pr', waiting_on_you: true, wait_kind: 'needs-decision' },
     { repo: 'o/r', number: 2, kind: 'pr', waiting_on_you: true, nested_under: 9 },
     { repo: 'o/r', number: 3, kind: 'pr' },
@@ -132,7 +137,7 @@ test('toast fires once when the count rises, debounced ten minutes, with a Show 
   assert.ok(api.toasts[0].opts.autoDismissMs > 0);
   api.toasts[0].opts.onAction();
   assert.deepStrictEqual(api.navigated, ['activity-monitor-section']);
-  assert.deepStrictEqual(api.filtered, [['waitingOnYou', true]]);
+  assert.deepStrictEqual(api.filtered, [['yourTurn', 'all']], 'the toast opens the same list as every other surface');
   // Within the gap: a further rise stays quiet; a drop never toasts.
   api.stageTrackerRenderWaiting(payload(items3.concat([{ repo: 'o/r', number: 5, kind: 'needs-decision', who: 'operator' }])), T0 + 60 * 1000);
   api.stageTrackerRenderWaiting(payload(items3), T0 + 61 * 1000);

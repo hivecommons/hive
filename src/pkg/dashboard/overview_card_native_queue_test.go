@@ -9,7 +9,7 @@ import (
 
 // A PR at 100 whose stage record says it sits in GitHub's merge queue (the
 // hive queued it, or a person did and the lane read the entry) is Will merge
-// on its own with its own reason code and words, outside Your turn.
+// on its own with its own reason code and words, outside Needs a person.
 // Any other 100 keeps the merge-lane wording.
 func TestDecidePRCardNativeQueued(t *testing.T) {
 	for _, reason := range []string{
