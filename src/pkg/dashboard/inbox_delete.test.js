@@ -66,6 +66,11 @@ const harness = ({ role = 'owner', user = 'ana@example.com', items = [], selecte
     const refreshSectionCardShell = noop, setSectionSummary = noop, inboxApplyFocus = noop;
     const viewerIsOwner = () => window._hiveRole === 'owner';
     const inboxSourcesHtml = () => '', inboxCanAdd = () => false;
+    // Folders (inbox-folders.js) are not under test here: this payload has
+    // none, so the rail never renders and the list is the plain one.
+    let _inboxFolderSel = '', _inboxFolderDrawerOpen = false;
+    const inboxFoldersEnabled = () => false;
+    const inboxListHtml = items => '<div class="kb-fact-list inbox-list">' + items.map(inboxItemHtml).join('') + '</div>';
     const inboxRouteBusy = () => false, inboxTxAnyBusy = () => false;
     const inboxPreserveAudio = (_, paint) => paint();
     const inboxItemHtml = it => escapeHtml(it.title || it.id);

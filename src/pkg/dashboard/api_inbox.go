@@ -18,6 +18,15 @@ import (
 // inboxListTimeout bounds one Inbox listing (reads connector facts).
 const inboxListTimeout = 20 * time.Second
 
+// Inbox list orders (GET /api/inbox?sort=). newest is the default total
+// order (pkg/inbox/ordering.go); oldest is its exact reverse, so both date
+// orders are decided server-side and paging stays correct. Title and source
+// are purely presentational orders the client applies on its own.
+const (
+	inboxSortNewest = "newest"
+	inboxSortOldest = "oldest"
+)
+
 // Inbox (#voice-sources): source-agnostic triage of voice-recorder items
 // that knowledge connectors ingest, with routes to spek RFCs and dibs.
 func (s *Server) registerInboxRoutes() {
@@ -37,6 +46,7 @@ func (s *Server) registerInboxRoutes() {
 	s.registerInboxSpekRunner()
 	s.registerInboxEmailRoutes()
 	s.registerInboxDeleteRoutes()
+	s.registerInboxFolderRoutes()
 }
 
 // inboxSourceReadTimeout bounds one read that may spawn the source's MCP
@@ -322,6 +332,13 @@ type InboxListResponse struct {
 	Repos    []string       `json:"repos"`
 	Settings inbox.Settings `json:"settings"`
 	Error    string         `json:"error,omitempty"`
+	// Folders are the requesting identity's user-created folders
+	// (api_inbox_folders.go); nil on a hive without the folder store, which
+	// the client renders as the single implicit Inbox with no folder UI.
+	Folders []inbox.Folder `json:"folders,omitempty"`
+	// Sort is the order the items are returned in: newest (the default
+	// total order) or oldest (its reverse).
+	Sort string `json:"sort"`
 	// EmailIn is this hive's email-in address, for owner and read-write
 	// callers (api_email_in.go).
 	EmailIn *EmailInView `json:"email_in,omitempty"`
@@ -346,7 +363,7 @@ func (s *Server) handleInboxList(w http.ResponseWriter, r *http.Request) {
 	if s == nil || s.deps == nil || s.deps.Inbox == nil {
 		// No service (older boot path / tests): still a valid, empty inbox —
 		// the panel must render its empty state, not spin on a 404.
-		resp := InboxListResponse{Items: []inbox.Item{}, Sources: []InboxSourceStatus{}, Repos: s.inboxRepos(), Settings: inbox.Settings{Rules: []config.InboxRule{}}, InputMethods: inbox.InputMethods()}
+		resp := InboxListResponse{Items: []inbox.Item{}, Sources: []InboxSourceStatus{}, Repos: s.inboxRepos(), Settings: inbox.Settings{Rules: []config.InboxRule{}}, Sort: inboxSortNewest, InputMethods: inbox.InputMethods()}
 		if s != nil && s.deps != nil && s.deps.Config != nil {
 			resp.Sources = s.inboxSources(ctx, s.deps.Config.Inbox.EffectiveSources())
 		}
@@ -363,15 +380,30 @@ func (s *Server) handleInboxList(w http.ResponseWriter, r *http.Request) {
 			items[i].FactSourceLayer = string(api.VaultSourceLayerForFile(items[i].FactPath))
 		}
 	}
+	order := inboxSortNewest
+	if strings.TrimSpace(r.URL.Query().Get("sort")) == inboxSortOldest {
+		order = inboxSortOldest
+		for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
+			items[i], items[j] = items[j], items[i]
+		}
+	}
 	resp := InboxListResponse{
 		Items:       items,
 		Unprocessed: inbox.Unprocessed(items),
 		Sources:     s.inboxSources(ctx, svc.Config().EffectiveSources()),
 		Repos:       s.inboxRepos(),
 		Settings:    svc.Settings(),
+		Sort:        order,
 		EmailIn:     s.emailInView(r),
 
 		InputMethods: inbox.InputMethods(),
+	}
+	// Folders are per-identity view state: the requesting user's folders
+	// and memberships, layered onto the items for this response only.
+	if fs := svc.Folders(); fs != nil {
+		user := requestUser(r)
+		resp.Folders = fs.Folders(user)
+		fs.ApplyTo(items, user)
 	}
 	if resp.Items == nil {
 		resp.Items = []inbox.Item{}

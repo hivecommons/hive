@@ -108,6 +108,11 @@ type Item struct {
 	AwaitingApproval bool `json:"awaiting_approval,omitempty"`
 	// Sender is the From address of an emailed item.
 	Sender string `json:"sender,omitempty"`
+	// FolderID is the user-created folder holding the item for the viewer
+	// whose request built this list (folders.go); empty is the Inbox. It is
+	// per-identity view state layered on by the dashboard, never part of
+	// the persisted fact or item state, and older hives never send it.
+	FolderID string `json:"folder_id,omitempty"`
 }
 
 // Key returns the stable "source/id" key used by the state store.
