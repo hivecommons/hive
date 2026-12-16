@@ -49,8 +49,10 @@ row = stageTrackerRowHtml({ repo: 'acme/console', number: 8, kind: 'issue', titl
   linked_prs: [{ number: 9, url: 'https://x/9', title: 'fix', author: 'clubanderson', author_kind: 'clanker', actor_kind: 'clanker', actor_session: 'codex' }] }, stages, ctx);
 assert.ok(row.includes('ham-producer-clanker') && row.includes('ham-producer-session">codex<'), 'the nested PR sub-row carries its relay session: ' + row);
 `
-	out, err := exec.Command(node, "-e", script).CombinedOutput()
-	if err != nil {
+	// Over stdin: the lifted fixture exceeds Linux's per-argument limit.
+	cmd := exec.Command(node, "-")
+	cmd.Stdin = strings.NewReader(script)
+	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("producer indicator harness failed: %v\n%s", err, strings.TrimSpace(string(out)))
 	}
 }
