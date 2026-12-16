@@ -203,6 +203,43 @@ func stageTrackerForkRehomeRefused(it StageTrackerItem, rec stagelabels.Record) 
 	return rec.ForkRehomeRefused(head)
 }
 
+// stageTrackerAdoptParkStages are the parked PR stages where an adoptable
+// item must offer Adopt, not only stage 074. The predicate is computed once
+// (stageTrackerAdoptable) and every park's decision vocabulary offers the same
+// adopt action (hivecommons/hive#24247).
+var stageTrackerAdoptParkStages = []int{
+	stagelabels.NeedsAuthor.Number(),
+	stagelabels.ReturnedToContributor.Number(),
+	stagelabels.AdoptedByHive.Number(),
+	stagelabels.NeedsDecision.Number(),
+}
+
+func stageTrackerAdoptParkStage(stage int) bool {
+	return slices.Contains(stageTrackerAdoptParkStages, stage)
+}
+
+// stageTrackerAdoptable reports whether a parked PR can be adopted by the
+// stage-074 machinery: adoption is on, the maintainer policy is adopt, the
+// head is one the hive can push (same-repo, or a fork whose author allowed
+// maintainer edits) and the engine has not declined it. The option is the
+// operator's forced Adopt, which the engine honours even for a person's PR.
+// Held rows are excluded by the caller's option gate.
+func stageTrackerAdoptable(it StageTrackerItem, rec stagelabels.Record, hasRec bool, clock stageTrackerAdoptionClock, policy string) bool {
+	if it.Kind != "pr" || !clock.Enabled || policy != config.AdoptionMaintainerPolicyAdopt {
+		return false
+	}
+	if it.FromFork && !it.MaintainerCanModify {
+		return false
+	}
+	if hasRec && stageTrackerForkRehomeRefused(it, rec) {
+		return false
+	}
+	if hasRec && rec.AdoptedHead != "" && (it.Head == "" || rec.Adopted(it.Head) || rec.AdoptedInPlace()) {
+		return false
+	}
+	return true
+}
+
 // stageTrackerAdoptionText is the plain-words pill/tooltip for a 072 row:
 //
 //	waiting on @hanthor (maintainer, offline 26h) — adopt?

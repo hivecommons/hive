@@ -1552,6 +1552,12 @@
     .ham-author-ico.ham-author-hive { color: var(--blue); }
     .ham-author-ico.ham-author-clanker { color: var(--purple); }
     .ham-author-ico.ham-author-human { color: var(--cyan); }
+    .ham-producer { display: inline-flex; align-items: center; gap: var(--sp-1); flex: 0 0 auto; }
+    .ham-producer-ico { width: 12px; height: 12px; flex: 0 0 auto; color: var(--text-faint); }
+    .ham-producer-human .ham-producer-ico { color: var(--cyan); }
+    .ham-producer-clanker .ham-producer-ico { color: var(--purple); }
+    .ham-producer-unknown { opacity: 0.55; }
+    .ham-producer-session { font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
     .ham-strip-row { display: flex; align-items: center; gap: var(--sp-3); }
     .ham-since { flex: 0 0 auto; width: 4em; text-align: right; font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
     .ham-since.ham-stalled { color: var(--red); }
@@ -25639,6 +25645,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // A non-hive automation account (github-actions[bot], renovate): a cog,
       // distinct from the clanker's robot head.
       bot: '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/>',
+      // No producer was recorded for this item: a question mark, deliberately
+      // unlike the person, robot, hive or cog, so "unknown" never reads as a
+      // confident actor (tracker-row-producer.js).
+      unknown: '<circle cx="8" cy="8" r="6"/><path d="M6.1 6.2a2 2 0 1 1 2.7 1.9c-.5.2-.8.6-.8 1.2v.4"/><circle cx="8" cy="11.6" r="0.7"/>',
       pr: '<circle cx="4" cy="3" r="1.5"/><circle cx="4" cy="13" r="1.5"/><circle cx="12" cy="13" r="1.5"/><path d="M4 4.5v7M12 11.5V7a2 2 0 0 0-2-2H8"/>',
       // Merge-gate cues (#15073): sweep = two arrows chasing (spins while
       // hive's sweep is on the PR); wait = a clock (waiting for the next pass).
@@ -27669,6 +27679,35 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       return true;
     }
+    // Who produced this activity item - a person acting in the dashboard, or a
+    // relay session (the clanker) running under the same contributor id. The
+    // server records which one (actor_kind / actor_session, actor_kind.go);
+    // the row draws that and never re-derives it from the contributor login,
+    // because one registration serves both. Three states always draw, so
+    // "nothing recorded who produced it" (an old payload, an old relay) is
+    // visibly distinct from both a person and a clanker: absent is unknown,
+    // never a confident guess.
+    const STAGE_TRACKER_PRODUCER_KINDS = ['human', 'clanker', 'unknown'];
+    const STAGE_TRACKER_PRODUCER_WORDS = { human: 'a person', clanker: 'a clanker session', unknown: 'unknown' };
+    function stageTrackerProducerKind(item) {
+      const raw = String((item && item.actor_kind) || '');
+      return STAGE_TRACKER_PRODUCER_KINDS.indexOf(raw) >= 0 ? raw : 'unknown';
+    }
+    function stageTrackerProducerTip(item) {
+      const kind = stageTrackerProducerKind(item);
+      const session = kind === 'clanker' ? String((item && item.actor_session) || '') : '';
+      if (kind === 'clanker') return 'Produced by a clanker session' + (session ? ' (' + session + ')' : '') + ' under this contributor id';
+      if (kind === 'human') return 'Produced by a person acting in the dashboard under this contributor id';
+      return 'Producer unknown - no relay session or dashboard action is recorded for this item';
+    }
+    function stageTrackerProducerBadgeHtml(item) {
+      const kind = stageTrackerProducerKind(item);
+      const session = kind === 'clanker' ? String((item && item.actor_session) || '') : '';
+      const label = 'Producer: ' + STAGE_TRACKER_PRODUCER_WORDS[kind];
+      const ico = typeof stageTrackerIcon === 'function' ? stageTrackerIcon(kind, 'ham-producer-ico', label) : '';
+      const sess = session ? `<span class="ham-producer-session">${esc(session)}</span>` : '';
+      return `<span class="ham-producer ham-producer-${kind}" role="img" aria-label="${esc(label)}" title="${esc(stageTrackerProducerTip(item))}">${ico}${sess}</span>`;
+    }
     // A requirement is not an available action or the kind of a claim holder.
     // Only the finished server snapshot supplies human_attention; its identity
     // must still match the PR this row actually represents.
@@ -28217,7 +28256,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<div class="ham-sub${typeof stageTrackerCueClasses === 'function' ? stageTrackerCueClasses(pr, ctx) : ''}${typeof stageTrackerPreparationRowClass === 'function' ? stageTrackerPreparationRowClass(pr, stages, ctx) : ''}" data-ham-kind="pr" data-ham-stage="${pr.stage}" data-ham-sub-key="${esc(stageTrackerItemKey(pr))}">
           ${typeof stageTrackerRowToolsHtml === 'function' ? stageTrackerRowToolsHtml(pr) : ''}
           <div class="ham-row-head">
-            ${stageTrackerHeadColsHtml([ref], '', stageTrackerActedBadgeHtml(pr, nowMs) + stageTrackerChipsHtml(pr, { gate: !!prGate }) + (prGate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(pr, nowMs) : '')) + (!prGate && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(pr) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(pr, hamNotesCtx(pr)) : ''))}
+            ${stageTrackerHeadColsHtml([ref], '', stageTrackerActedBadgeHtml(pr, nowMs) + (typeof stageTrackerProducerBadgeHtml === 'function' ? stageTrackerProducerBadgeHtml(pr) : '') + stageTrackerChipsHtml(pr, { gate: !!prGate }) + (prGate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(pr, nowMs) : '')) + (!prGate && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(pr) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(pr, hamNotesCtx(pr)) : ''))}
           </div>
           <div class="ham-strip-row">
             ${typeof stageTrackerPreparationNodeHtml === 'function' ? stageTrackerPreparationNodeHtml(pr, stages, ctx) : ''}
@@ -28668,7 +28707,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<div class="ham-row${typeof stageTrackerCueClasses === 'function' ? stageTrackerCueClasses(shown, ctx) : ''}${trainClass}${prepClass}${sharedCls}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prs ? ` data-ham-prs="${esc(prs)}"` : ''}${sharedUnder ? ` data-ham-shared-under="${sharedUnder}"` : ''}${trainKey ? ` data-ham-train="${esc(trainKey)}"` : ''}>
         ${stageTrackerRowToolsHtml(item)}
         <div class="ham-row-head">
-          ${stageTrackerHeadColsHtml(prRefs, leadHtml, stageTrackerActedBadgeHtml(item, nowMs) + (typeof stageTrackerWorkflowGapHtml === 'function' ? stageTrackerWorkflowGapHtml(item, ctx.workflows) : '') + stageTrackerChipsHtml(shown, { gate: !!gate }) + (gate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(item, nowMs, subRows) : '')) + (!gate && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(shown) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(item, hamNotesCtx(item)) : ''), prTargetKey, titleLine)}
+          ${stageTrackerHeadColsHtml(prRefs, leadHtml, stageTrackerActedBadgeHtml(item, nowMs) + (typeof stageTrackerProducerBadgeHtml === 'function' ? stageTrackerProducerBadgeHtml(item) : '') + (typeof stageTrackerWorkflowGapHtml === 'function' ? stageTrackerWorkflowGapHtml(item, ctx.workflows) : '') + stageTrackerChipsHtml(shown, { gate: !!gate }) + (gate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(item, nowMs, subRows) : '')) + (!gate && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(shown) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(item, hamNotesCtx(item)) : ''), prTargetKey, titleLine)}
         </div>
         <div class="ham-strip-row">
           ${typeof stageTrackerPreparationNodeHtml === 'function' ? stageTrackerPreparationNodeHtml(item, stages, ctx) : ''}
@@ -32208,6 +32247,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       "needs-human": {"kind": "reason", "plain": "marked needs-human; a person must remove the label", "detail": "The item is marked needs-human: automated fixes ran out or a person flagged it. The hive waits until the label is removed."},
       "no-effect": {"kind": "reason", "plain": "the decision hasn't taken effect", "detail": "The hive recorded this decision, but what it was supposed to cause has not happened within the expected time."},
       "no-new-commit": {"kind": "reason", "plain": "no new commit has been pushed", "detail": "The hive gave direction, but no new commit has been pushed yet."},
+      "author-lane-waiting": {"kind": "reason", "plain": "the author lane was told and has not pushed a new commit", "detail": "The hive told the author lane what to change, and that lane has not pushed a new commit on this branch since. It is still the lane's to fix, so nothing is being taken over yet."},
+      "author-lane-failed": {"kind": "reason", "plain": "the author lane was told but its run failed", "detail": "The hive told the author lane what to change, and that lane's last run reported an error instead of a new commit. The branch is unchanged; re-run the decision or act on GitHub."},
+      "author-lane-missing": {"kind": "reason", "plain": "no author lane carries a direction on this PR", "detail": "The hive recorded a direction, but this PR has no author agent, clanker or fixer to carry it: a person pushed this branch, so the direction has nowhere to go. Leave a changes-requested review on GitHub or fix it by hand."},
+      "author-lane-new-commit": {"kind": "reason", "plain": "a new commit landed since the ask", "detail": "The author lane pushed a new commit after the direction was recorded, so the ask was carried out. Any stall is now about CI on the new head, not about the author being silent."},
       "not-closed-yet": {"kind": "reason", "plain": "the close didn't land", "detail": "The hive decided to close it, but it is still open; the close call did not land."},
       "not-merged-yet": {"kind": "reason", "plain": "the merge queue hasn't merged it", "detail": "The hive approved it but the merge queue has not merged it; its lane reason says what still blocks it."},
       "not-now": {"kind": "action", "plain": "declined for now; closed as not planned", "detail": "The hive declined the proposal for now and closed it as not planned, with the reason and what evidence would reopen it."},
