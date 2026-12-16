@@ -879,7 +879,9 @@
   },
   "decisions": {
     "delegate": {},
-    "gate_proposal": {}
+    "gate_proposal": {},
+    "filed_for_help": {},
+    "infra_retest": {}
   },
   "writeback": {
     "unsolicited": {}

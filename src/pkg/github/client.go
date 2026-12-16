@@ -389,6 +389,9 @@ type Client struct {
 	// limit (clanker_safety_limit.go). Guarded by reporterTrustMu; the limit
 	// itself has its own mutex.
 	clankerSafety *clankerSafetyLimit
+	// clankerHealth holds the policy's cannot-act streaks and the PRs
+	// delivered as webhook events (clanker_health.go). It has its own mutex.
+	clankerHealth clankerHealthTracker
 	// clankerReviewHold marks PRs in a close repository whose decision is
 	// not final (unapproved author, evaluation queued or deferred), so
 	// review dispatch and verdict refresh skip them until the policy closes

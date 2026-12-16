@@ -11,6 +11,42 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.236.0)
+
+### Added
+
+- Added two opt-in releases for decisions a closed issue or a recorded diagnosis had already made ([#24307](https://github.com/hivecommons/hive/issues/24307)). A `hive:filed-for-help` marker outlives its reason: after the issue closes it still parks PRs at stage/085 and refuses the filer's own PR-open, so a maintainer had to release merges nothing blocked (kubestellar/docs#8018). With `decisions.filed_for_help.release_on_close` set (default off), a sweep strips the marker from every closed issue that still carries one and posts one audited note (`filed_for_help_close_released`); the parked PRs un-park on their own next pass because the gates read the issue body live. And with `decisions.infra_retest.enabled` set (default off), a head whose every failing check an agent triaged as infrastructure but whose reds are external CI (no failed GitHub Actions run to re-run, the prow minio outage class) gets one `/retest` comment per head through the `ci_rerun` write-back gate and the same once-per-head ledger as the Actions re-run, recorded in the audit log. The issue's proposed self-release for completed work by the filer is left as follow-up: what counts as verified at PR-open time and how a one-time self-release is scoped need product decisions this change does not make.
+
+## 2026-12-16 (v6.235.0)
+
+### Added
+
+- The dashboard and the admin MCP status now show each repository's clanker-requested activity (closed, re-closed, parked, would close, maintainer reopens, skipped, last close) over 24 hours, 7 days and 30 days, with warnings naming why the policy cannot act and a backstop-only note on hives without webhooks.
+
+### Fixed
+
+- The contributor hub's budget for requeueing stage-072 rework that lost its fix-pr delivery is now kept on the PR's stage record, so a hub restart continues the count for an unchanged head instead of re-dispatching a PR no fix run moves another three times after every restart; a new head still starts a fresh budget ([#24092](https://github.com/hivecommons/hive/issues/24092)).
+- A filed-for-help marker on a closed issue no longer parks or refuses the filing agent's pull request ([#24307](https://github.com/hivecommons/hive/issues/24307)). The marker asks outside help to take the work; once the issue is closed, for any reason, nobody is taking it, yet a green, mergeable PR that fixed it still parked at `stage/085-needs-decision` until a person posted `/hive decision approve` (kubestellar/docs#8018), and the PR-open relay refused the same PR on the same marker. Both now read the issue's state: a closed issue releases the PR on the next sweep with no change to the issue body, and reopening the issue brings the marker back into force.
+- fix: `rossoctl` config validation now reports missing endpoints in a fixed order (`control_url` before `harness_url`) instead of map-iteration order, so the boot error is stable and `TestDecideRossoctl` no longer flakes on `v6` (#24314)
+- The Skins quick-switcher now opens as a submenu of the avatar/theme menu: the list sits to the left of the menu, level with the Skins row, instead of landing in the viewport's top-left corner. Opening it keeps the theme menu open; choosing a skin closes both, and Escape unwinds the list first.
+
+## 2026-12-16 (v6.234.0)
+
+### Added
+
+- `hivectl decide owner/repo#N` gives "Let hive decide" a scriptable front door outside the browser: it calls the dashboard's own decide-delegated route with the client's existing authentication lanes (`hivectl login` session or the shared dashboard token), so the identity, role, `decisions.delegate.enabled` gate, audit trail and operator-action ledger records are exactly the dashboard's, and a wedged browser tab can no longer freeze delegated decisions (#24268). `--wait` polls the background job to its outcome, `--status` reads the latest one, and `--no-merge`/`--force`/`--prs` pass the same request options the dashboard sends.
+
+### Fixed
+
+- fix: do not strand the skins list when its trigger's menu closes (#24286)
+
+## 2026-12-16 (v6.233.1)
+
+### Fixed
+
+- Repository pauses and resumes saved from the dashboard survive Kubernetes config reloads, including reloads from a read-only ConfigMap seed ([#24284](https://github.com/hivecommons/hive/issues/24284)).
+- fix: usable phone activity monitor - two-line rows, wrapping filter bar (#24289)
+
 ## 2026-12-16 (v6.233.0)
 
 ### Added

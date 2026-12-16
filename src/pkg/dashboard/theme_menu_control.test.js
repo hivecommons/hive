@@ -46,7 +46,10 @@ function makeEl(id) {
     querySelectorAll(sel) {
       return this._items.filter((it) => sel.indexOf('[role="menuitem"]') >= 0 ? it._roles.indexOf('menuitem') >= 0 || it._roles.indexOf('menuitemcheckbox') >= 0 : false);
     },
-    contains(other) { return !!other && other._inWrap === true; },
+    // Each container tests a distinct membership flag, so a click can be "in
+    // the skin list" without also being "inside the dropdown wrapper".
+    _containsProp: '_inWrap',
+    contains(other) { return !!other && other[this._containsProp] === true; },
     closest() { return null; },
   };
   return el;
@@ -84,6 +87,10 @@ function loadLayoutTheme() {
   const modeLabel = makeEl('oc-theme-mode-label');
   const coach = makeEl('skin-coach-btn');
   const skin = makeEl('oc-skin-btn');
+  const skinMenu = makeEl('oc-skin-menu');
+  skinMenu.hidden = true;
+  skinMenu.setAttribute('hidden', '');
+  skinMenu._containsProp = '_inSkinMenu';
   const modeItem = makeEl('oc-theme-mode');
   modeItem._roles = ['menuitemcheckbox'];
   const coachItem = makeEl('skin-coach-btn');
@@ -100,6 +107,7 @@ function loadLayoutTheme() {
     'oc-theme-mode-label': modeLabel,
     'skin-coach-btn': coach,
     'oc-skin-btn': skin,
+    'oc-skin-menu': skinMenu,
   };
 
   const window = {
@@ -118,14 +126,21 @@ function loadLayoutTheme() {
   });
   vm.runInContext(block, ctx);
 
-  const click = (node, external) => {
+  const click = (node, opts = {}) => {
+    const inWrap = opts.inWrap !== undefined ? opts.inWrap : true;
     const target = {
-      _inWrap: !external,
+      _inWrap: inWrap,
+      _inSkinMenu: opts.inSkinMenu === true,
       closest(sel) {
         if (sel === '#oc-theme-menu-btn' && node === chevron) return chevron;
         if (sel === '#oc-theme-btn' && node === glyph) return glyph;
-        if (sel.indexOf('#oc-theme-menu [role="menuitem"]') === 0 && node === modeItem) return null;
-        if (sel.indexOf('#oc-theme-menu [role="menuitem"]') === 0 && node === coachItem) return coachItem;
+        if (sel === '[data-action]') return opts.action ? node : null;
+        if (sel.indexOf('#oc-theme-menu [role="menuitem"]') === 0) {
+          if (node === modeItem) return null;
+          if (node === coachItem) return coachItem;
+          if (node === skin) return skin;
+          return null;
+        }
         return null;
       },
     };
@@ -133,7 +148,7 @@ function loadLayoutTheme() {
     (listeners.click || []).forEach((fn) => fn(ev));
   };
 
-  return { ctx, wrap, menu, glyph, glyphSpan, chevron, modeRow, modeLabel, modeItem, store, click, listeners };
+  return { ctx, window, wrap, menu, glyph, glyphSpan, chevron, modeRow, modeLabel, modeItem, skin, skinMenu, store, click, listeners };
 }
 
 test('the chevron opens the menu without changing the theme', () => {
@@ -189,6 +204,52 @@ test('openThemeMenu refreshes the switch from the live mode', () => {
   assert.equal(h.menu.hidden, false);
   assert.equal(h.modeRow.getAttribute('aria-checked'), 'false');
   assert.equal(h.modeLabel.textContent, 'Dark mode');
+});
+
+// ── Skins row as a submenu trigger ──────────────────────────────────────
+test('clicking the Skins row opens the list but keeps the theme menu open', () => {
+  const h = loadLayoutTheme();
+  h.click(h.chevron);
+  assert.equal(h.menu.hidden, false, 'theme menu opened');
+  // The skins row is a role="menuitem" inside the dropdown, but it is the
+  // submenu trigger: it must not trip the one-shot menuitem close.
+  h.click(h.skin);
+  assert.equal(h.menu.hidden, false, 'the theme menu stays open under the submenu');
+});
+
+test('a plain click inside the skins list keeps the theme menu open', () => {
+  const h = loadLayoutTheme();
+  h.click(h.chevron);
+  h.skinMenu.removeAttribute('hidden'); // the submenu is open
+  h.click(h.skin, { inWrap: false, inSkinMenu: true });
+  assert.equal(h.menu.hidden, false, 'a click in the list counts as inside the dropdown');
+});
+
+test('a skin-action click in the list closes the theme menu too', () => {
+  const h = loadLayoutTheme();
+  h.click(h.chevron);
+  h.skinMenu.removeAttribute('hidden');
+  h.click(h.skin, { inWrap: false, inSkinMenu: true, action: true });
+  assert.equal(h.menu.hidden, true, 'choosing a skin leaves both menus');
+});
+
+test('a click truly outside both menus closes the theme menu', () => {
+  const h = loadLayoutTheme();
+  h.click(h.chevron);
+  h.skinMenu.removeAttribute('hidden');
+  h.click(makeEl('elsewhere'), { inWrap: false, inSkinMenu: false });
+  assert.equal(h.menu.hidden, true, 'outside clicks still dismiss the menu');
+});
+
+test('closing the theme menu dismisses the skin submenu with it', () => {
+  const h = loadLayoutTheme();
+  let closed = 0;
+  h.window.hiveSkinCloseMenu = () => { closed++; };
+  h.click(h.chevron); // open
+  h.skinMenu.removeAttribute('hidden');
+  h.click(h.chevron); // close via the chevron
+  assert.equal(h.menu.hidden, true, 'the chevron closed the theme menu');
+  assert.equal(closed, 1, 'the submenu is closed with its parent, not stranded');
 });
 
 // ── Skins row label ─────────────────────────────────────────────────────

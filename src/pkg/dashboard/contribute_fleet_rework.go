@@ -475,7 +475,7 @@ func (h *ContributeWSHub) fleetReworkBlockReason(c *ContributorConnection, stale
 	}
 	queued := sched.Queued(user)
 	if len(queued) == 0 {
-		return reason(h.fleetReworkNotQueuedReason(user, pending))
+		return reason(h.fleetReworkNotQueuedReason(pending))
 	}
 	inflight := sched.InFlight(user)
 	for _, d := range inflight {
