@@ -773,6 +773,13 @@ func newContributorLaneEngine(apiURL string, policy ContributorLanePolicy, clock
 // newContributorLaneEngineRepos is newContributorLaneEngine for a hive that
 // manages repos (acme/<name>…); the PR under test still lives in acme/widget.
 func newContributorLaneEngineRepos(apiURL string, repos []string, policy ContributorLanePolicy, clock *contributorLaneClock, opts Options) *Engine {
+	// Every client here shares one token, and the process-wide REST 404
+	// negative cache keys entries by token and host:port: the kernel hands a
+	// closed test server's port to a later one, so an earlier test's 404
+	// (e.g. the "pr gone" case) would answer the new server's requests and
+	// report "gone" spuriously (hivecommons/hive#23712). Empty it like
+	// NewClientForTest does.
+	hgithub.ResetREST404NegativeCacheForTest()
 	client := hgithub.NewClient("token", "acme", repos, nil, apiURL)
 	client.SetAppBotLogin(testHiveAppBotLogin)
 	opts.ContributorLanePolicy = func() ContributorLanePolicy { return policy }
@@ -1103,15 +1110,15 @@ func TestTrySweepContributorLanePRMergeCommentText(t *testing.T) {
 	if fx.comments != 1 || fx.lastComment != want {
 		t.Fatalf("comment = %q (n=%d), want %q", fx.lastComment, fx.comments, want)
 	}
-	noReviewer := contributorLaneMergeComment("@bob", contributorClaimMatch{Issue: 5}, 30*time.Minute, ContributorLaneVerdict{})
+	noReviewer := contributorLaneMergeComment("@bob", contributorClaimMatch{Issue: 5}, contributorLaneSoak{Soak: 30 * time.Minute}, ContributorLaneVerdict{})
 	if !strings.Contains(noReviewer, "≥30m, no reviewer agent configured, claim by @bob on #5") {
 		t.Fatalf("no-reviewer comment = %q", noReviewer)
 	}
-	notRequired := contributorLaneMergeComment("bob", contributorClaimMatch{Issue: 5}, 30*time.Minute, ContributorLaneVerdict{Configured: true})
+	notRequired := contributorLaneMergeComment("bob", contributorClaimMatch{Issue: 5}, contributorLaneSoak{Soak: 30 * time.Minute}, ContributorLaneVerdict{Configured: true})
 	if !strings.Contains(notRequired, "≥30m, reviewer verdict not required, claim by @bob on #5") {
 		t.Fatalf("verdict-not-required comment = %q", notRequired)
 	}
-	registry := contributorLaneMergeComment("@bob", contributorClaimMatch{RegistryTier: "trusted"}, 30*time.Minute, ContributorLaneVerdict{Configured: true, Approved: true})
+	registry := contributorLaneMergeComment("@bob", contributorClaimMatch{RegistryTier: "trusted"}, contributorLaneSoak{Soak: 30 * time.Minute}, ContributorLaneVerdict{Configured: true, Approved: true})
 	if !strings.Contains(registry, "≥30m, reviewer verdict approve, @bob holds the trusted tier in this hive's contributor registry.") {
 		t.Fatalf("registry comment = %q", registry)
 	}
@@ -1889,7 +1896,7 @@ func TestContributorLaneAdmitPathAndRegistryTierHelpers(t *testing.T) {
 	if got := contributorLaneAdmitPath(operator); got != contributorLaneReasonOperatorApproval || contributorLaneReasonOperatorApproval != "contributor-lane:operator-approval" {
 		t.Fatalf("operator admit path = %q", got)
 	}
-	if c := contributorLaneMergeComment("mallory", operator, 30*time.Minute, ContributorLaneVerdict{}); !strings.Contains(c, "@octo") || !strings.Contains(c, "operator-approval:octo") {
+	if c := contributorLaneMergeComment("mallory", operator, contributorLaneSoak{Soak: 30 * time.Minute}, ContributorLaneVerdict{}); !strings.Contains(c, "@octo") || !strings.Contains(c, "operator-approval:octo") {
 		t.Fatalf("operator merge comment = %q", c)
 	}
 	if contributorLaneReasonRegistryTrusted != "contributor-lane:registry-trusted" {

@@ -83,13 +83,21 @@ func (c *Engine) RelayMergeRefusal(ctx context.Context, displayRepo string, numb
 		}
 	}
 	author := hgithub.SafeGetLogin(pr.GetUser())
+	// CI awareness (auto_merge.ci_awareness) applies to every author: a
+	// relay merge of the hive's own or a trusted author's PR must not land
+	// while a workflow run on the head is running or failed either.
+	if reason, err := c.ciAwarenessMergeGate(ctx, owner, repo, pr, pr.GetHead().GetSHA()); err != nil {
+		return "", fmt.Errorf("%s#%d workflow runs could not be read (%s; fail closed): %w", displayRepo, number, reason, err)
+	} else if reason != "" {
+		return relayMergeRefusal(author, "", c.currentContributorLanePolicy(), reason, 0, ""), nil
+	}
 	if _, hiveAuthored := c.sweepLaneForAuthor(author); hiveAuthored {
 		return "", nil
 	}
 	if c.promotionLaneOwns(ctx, owner, repo, pr) {
 		// The promotion lane merges it, through its own checks; the relay
 		// does not, and the refusal says the hive will (not a hand merge).
-		return relayMergeRefusal(author, "", c.currentContributorLanePolicy(), promotionLaneSkipReason, 0), nil
+		return relayMergeRefusal(author, "", c.currentContributorLanePolicy(), promotionLaneSkipReason, 0, ""), nil
 	}
 	trusted := c.currentTrustedAuthorPolicy()
 	if decision := c.trustedAuthorDecision(author, trusted.RequireRole); decision.Allowed {
@@ -99,9 +107,9 @@ func (c *Engine) RelayMergeRefusal(ctx context.Context, displayRepo string, numb
 	policy := c.currentContributorLanePolicy()
 	switch {
 	case !policy.Enabled:
-		return relayMergeRefusal(author, "", policy, relayLaneReasonDisabled, 0), nil
+		return relayMergeRefusal(author, "", policy, relayLaneReasonDisabled, 0, ""), nil
 	case !policy.repoAllowed(displayRepo):
-		return relayMergeRefusal(author, "", policy, relayLaneReasonRepo, 0), nil
+		return relayMergeRefusal(author, "", policy, relayLaneReasonRepo, 0, ""), nil
 	}
 	ctx = contextWithExpectedCheckCache(ctx, newExpectedCheckCache())
 	eval, reason, err := c.evaluateContributorLanePR(ctx, displayRepo, owner, repo, number, policy, true)
@@ -115,7 +123,10 @@ func (c *Engine) RelayMergeRefusal(ctx context.Context, displayRepo string, numb
 		c.info("merge relay lane gate: contributor lane admits PR", "repo", displayRepo, "pr", number, "author", author, "admitted_by", contributorLaneAdmitPath(eval.claim))
 		return "", nil
 	}
-	return relayMergeRefusal(author, eval.claim.ObservedTier, policy, reason, eval.soakRemaining), nil
+	if eval.soak > policy.Soak {
+		policy.Soak = eval.soak
+	}
+	return relayMergeRefusal(author, eval.claim.ObservedTier, policy, reason, eval.soakRemaining, eval.soakNote), nil
 }
 
 // relayMergeRefusal renders the refusal the relay records: the lane's own
@@ -125,7 +136,7 @@ func (c *Engine) RelayMergeRefusal(ctx context.Context, displayRepo string, numb
 // every gate passes, so nobody re-requests it. soakLeft is the soak time
 // left when reason is the soaking skip (the reason itself carries no
 // countdown), 0 otherwise.
-func relayMergeRefusal(author, observedTier string, policy ContributorLanePolicy, reason string, soakLeft time.Duration) string {
+func relayMergeRefusal(author, observedTier string, policy ContributorLanePolicy, reason string, soakLeft time.Duration, soakNote string) string {
 	var b strings.Builder
 	b.WriteString(RelayMergeRefusalPrefix)
 	if author != "" {
@@ -139,6 +150,10 @@ func relayMergeRefusal(author, observedTier string, policy ContributorLanePolicy
 		b.WriteString(" (this repo is outside auto_merge.contributor_lane.repos)")
 	case strings.HasPrefix(reason, contributorLaneReasonSoaking):
 		fmt.Fprintf(&b, " (auto_merge.contributor_lane soak is %s", policy.Soak)
+		if soakNote != "" {
+			// The adaptive soak (auto_merge.ci_awareness) set it.
+			b.WriteString(", waiting: " + soakNote)
+		}
 		if soakLeft > 0 {
 			fmt.Fprintf(&b, ", %s remaining", soakLeft.Round(time.Minute))
 		}
@@ -147,6 +162,8 @@ func relayMergeRefusal(author, observedTier string, policy ContributorLanePolicy
 		b.WriteString(" (a branch-promotion pull request whose head tree is the protected source branch's; the self-authored sweep's promotion lane merges it itself)")
 	case strings.HasPrefix(reason, "pending: head pushed "):
 		b.WriteString(" (auto_merge.min_head_age; the lane merges it itself once the head is old enough)")
+	case ciAwarenessRefusalDetail(reason) != "":
+		b.WriteString(ciAwarenessRefusalDetail(reason))
 	default:
 		tier := strings.TrimSpace(observedTier)
 		if tier == "" {

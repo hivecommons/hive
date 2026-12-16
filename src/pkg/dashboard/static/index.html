@@ -32383,12 +32383,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!stageTrackerActionOpensGitHub(a) || text.endsWith(STAGE_TRACKER_GITHUB_MARK)) return text;
       return text + ' ' + STAGE_TRACKER_GITHUB_MARK;
     }
-    // Pure: what a verb is called on this row. On a head whose CI is red or
-    // inconclusive "Let hive decide" is not a merge decision: it posts one
+    // Pure: what a verb is called on this row. On a head with a failing
+    // blocking check "Let hive decide" is not a merge decision: it posts one
     // instruction to make CI green, and it reads "Ask author to fix CI"
-    // everywhere the row names it. '' for every other verb and row.
+    // everywhere the row names it. A head with no verdict keeps the plain
+    // label. '' for every other verb and row.
     function stageTrackerCIVerbLabel(id, item) {
-      if (id !== 'decide:delegate' || typeof stageTrackerCIBlocksHead !== 'function' || !stageTrackerCIBlocksHead(item)) return '';
+      if (id !== 'decide:delegate' || typeof stageTrackerCIFixWarranted !== 'function' || !stageTrackerCIFixWarranted(item)) return '';
       return typeof STAGE_TRACKER_CI_NUDGE_LABEL === 'string' ? STAGE_TRACKER_CI_NUDGE_LABEL : 'Ask author to fix CI';
     }
     // Actions that end with a commit on the base branch — the lead
@@ -35756,18 +35757,22 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const onPR = item == null || stageTrackerGateIsPR(item);
       (reasons || []).forEach(r => (STAGE_TRACKER_GATE_VERBS[r.key] || []).forEach(id => { if (ids.indexOf(id) < 0 && (onPR || STAGE_TRACKER_GATE_PR_ONLY.indexOf(id) < 0)) ids.push(id); }));
       const onlyDecision = (reasons || []).length && reasons.every(r => r.key === 'decision');
-      // A red or inconclusive head offers no approval or merge; its delegate
-      // verb is the author nudge, never a merge decision
-      //.
+      // A red or inconclusive head offers no approval or merge. Only a
+      // failing blocking check turns the delegate verb into the author
+      // nudge; a head with no verdict keeps it as a plain decision.
       const ciBlocked = typeof stageTrackerCIBlocksHead === 'function' && stageTrackerCIBlocksHead(item);
-      const ciReason = ciBlocked && typeof stageTrackerCIBlockReason === 'function' ? stageTrackerCIBlockReason(item) : '';
+      // Only a failing blocking check warrants the author nudge; a head with
+      // no verdict keeps its plain delegate label (the CI reason still says
+      // why approve and merge are gone).
+      const ciNudge = ciBlocked && typeof stageTrackerCIFixWarranted === 'function' && stageTrackerCIFixWarranted(item);
+      const ciReason = ciNudge && typeof stageTrackerCIBlockReason === 'function' ? stageTrackerCIBlockReason(item) : '';
       // A harness that lifts this module alone may not carry the CI tables;
       // no table, no narrowing (the shipped bundle always has them).
       const ciBlockedVerbs = typeof STAGE_TRACKER_CI_BLOCKED_VERBS !== 'undefined' ? STAGE_TRACKER_CI_BLOCKED_VERBS : [];
       const ciNudgeLabel = typeof STAGE_TRACKER_CI_NUDGE_LABEL === 'string' ? STAGE_TRACKER_CI_NUDGE_LABEL : 'Ask author to fix CI';
       const out = ids.map(id => ({ id, label: id === 'decide:approve' && onlyDecision ? STAGE_TRACKER_GATE_APPROVE_AS_IS : STAGE_TRACKER_GATE_LABELS[id] || id, posts: STAGE_TRACKER_GATE_POSTS[id] || '' }))
         .filter(v => !(ciBlocked && ciBlockedVerbs.indexOf(v.id) >= 0))
-        .map(v => (ciBlocked && v.id === 'decide:delegate' ? Object.assign({}, v, { label: ciNudgeLabel, posts: ciReason || v.posts }) : v));
+        .map(v => (ciNudge && v.id === 'decide:delegate' ? Object.assign({}, v, { label: ciNudgeLabel, posts: ciReason || v.posts }) : v));
       const taken = out.map(v => String(v.label).replace(/…$/, '').toLowerCase());
       (Array.isArray(modelVerbs) ? modelVerbs : []).forEach(verb => {
         const v = String(verb || '').trim();
@@ -36073,7 +36078,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
                        decision it always was
          red           no approve, no merge; delegate reads "Ask author to
                        fix CI" (one instruction, nothing else)
-         inconclusive  the checks reported no verdict: the same nudge
+         inconclusive  no approve, no merge; there is no failing blocking
+                       check, so delegate keeps its plain label and the row
+                       says CI has no verdict
          running       in flight: the mid-flight rule already disables the
                        decision verbs; nothing extra here
          ''            no evidence: nothing is hidden
@@ -36111,6 +36118,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const s = stageTrackerCIGateState(item);
       return s === 'red' || s === 'inconclusive';
     }
+    // Pure: whether the head carries a failing blocking check, so its author
+    // may be asked to fix CI. A head with no verdict (every observed check
+    // passed but the required set is unknown, or nothing reported) is not
+    // failing and never wears the nudge: the server classifies it
+    // "inconclusive", and its reason line says CI has no verdict.
+    function stageTrackerCIFixWarranted(item) {
+      return stageTrackerCIGateState(item) === 'red';
+    }
     // Pure: why approve and merge are not offered, in the option's hover.
     function stageTrackerCIBlockReason(item) {
       return (stageTrackerCIGateState(item) === 'red'
@@ -36127,12 +36142,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     // Pure: a decline/merge option list narrowed by the head's CI state, the
     // same rule the server applies to decision_needed.options: the approval
-    // and the merges go, and delegate reads as the author nudge.
+    // and the merges go on a red or inconclusive head, and only a head with a
+    // failing blocking check reads delegate as the author nudge.
     function stageTrackerCIGateOptions(options, item) {
       const blocked = stageTrackerCIBlocksHead(item);
-      const reason = blocked ? stageTrackerCIBlockReason(item) : '';
+      const nudge = blocked && stageTrackerCIFixWarranted(item);
+      const reason = nudge ? stageTrackerCIBlockReason(item) : '';
       return (options || []).filter(o => !(blocked && o && STAGE_TRACKER_CI_BLOCKED_VERBS.indexOf(o.id) >= 0)).map(o => {
-        if (!blocked || !o || o.id !== 'decide:delegate') return o;
+        if (!nudge || !o || o.id !== 'decide:delegate') return o;
         return Object.assign({}, o, { label: STAGE_TRACKER_CI_NUDGE_LABEL, consequence: reason });
       });
     }
@@ -44449,8 +44466,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const resp = await fetch('/api/prs/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo) + '/' + number + '/queue-automerge', { method: 'POST' });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
-        showToast('Queued #' + number + ' for auto-merge when checks pass', 'success');
-        if (btn) { btn.textContent = '🔀'; btn.disabled = true; btn.title = 'Queued for Hive auto-merge'; btn.setAttribute('aria-label', 'Queued for Hive auto-merge'); }
+        // A queue that Prow cannot see must not read as a clean queue: when the
+        // `prow/lgtm` binding failed the response carries prow_reporting_error
+        // and a warning naming the step a person still owes, and the operator
+        // has to see it, not just the backend (hivecommons/hive#24356).
+        const warn = data && (data.warning || data.prow_reporting_error)
+          ? String(data.warning || data.prow_reporting_error) : '';
+        if (warn) {
+          showToast('Queued #' + number + ', but the Prow binding failed: ' + warn, 'warning', { persistent: true, dismissible: true });
+          if (btn) { btn.textContent = '🔀'; btn.disabled = true; btn.title = warn; btn.setAttribute('aria-label', warn); }
+        } else {
+          showToast('Queued #' + number + ' for auto-merge when checks pass', 'success');
+          if (btn) { btn.textContent = '🔀'; btn.disabled = true; btn.title = 'Queued for Hive auto-merge'; btn.setAttribute('aria-label', 'Queued for Hive auto-merge'); }
+        }
         fetch('/api/status').then(r => r.json()).then(render).catch(() => {});
       } catch (e) {
         showToast('Queue failed: ' + (e && e.message ? e.message : 'network error'), 'error');

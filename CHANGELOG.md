@@ -11,6 +11,70 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.243.1)
+
+### Fixed
+
+- Input Defense: a kick withheld because the classifier call limit or daily quota is spent now logs `ioscan fail-closed withheld kick on a spent classifier call limit` (still naming the limit setting to raise) and stays in local logs instead of being fleet-reported as `ioscan_classifier_unavailable`; real classifier outages keep the `ioscan fail-closed blocked kick` report ([#24410](https://github.com/hivecommons/hive/issues/24410)).
+- A name-bot contributor that GitHub confirmed as a User account (for example `alice-bot`) is no longer quarantined at the next hive restart when it has not yet completed its first task. Registration now records the confirmed account type on the profile; unused profiles that predate the check are still quarantined ([#24401](https://github.com/hivecommons/hive/issues/24401)).
+
+## 2026-12-16 (v6.243.0)
+
+### Added
+
+- Every auto-merge lane now waits for **every** GitHub Actions workflow run on a pull request's head, not only the required checks (`auto_merge.ci_awareness`, default on). Required checks say whether branch protection is satisfied, not whether the proof is in: on tuna-os/escape-hatch#261 the contributor lane merged after 30 minutes of green required checks while four `workflow_dispatch` runs of a 60–100 minute Windows end-to-end suite were still running on the PR's head, and all four failed after the merge (also tuna-os/escape-hatch#234 and tuna-os/escape-hatch#248). The contributor lane, the self-authored and trusted-bot sweep, the queued sweep, the trusted-author tier, the serialized lane's final authorize, the native merge queue enqueue, the merge-request relay (for every author) and the Prow self-satisfy pass now hold the merge while any run on the head SHA, or on the head branch since the push, is queued or in progress, whatever its event (`ci-in-flight:<workflows>`), and while the latest run of any workflow on the head failed, was cancelled or timed out (`ci-failed-run:<workflow>=<conclusion>`, `block_on_failed_runs`). A `needs-e2e` label or a "do not merge" title marker holds every lane at the merge step (`hold_labels`, `hold_title_markers`), and `needs-e2e` joins the default contributor-lane and trusted-author exclude labels. The contributor lane's soak also learns how long the repository's CI takes: it becomes `max(soak_minutes, p90 of the slowest relevant workflow + margin_minutes)`, capped at `max_soak_minutes` (6h), and the merge comment and relay refusal say why ("windows-e2e-nightly typically takes 94m (p90 of 12 runs) + 10m margin"). Run listings are cached per head for a minute and run-time statistics per repository for six hours; an unreadable listing fails closed. Set `auto_merge.ci_awareness.enabled: false` to restore required-checks-only gating. See `src/docs/hive-merge.md#ci-aware-merge-gate`.
+
+## 2026-12-16 (v6.242.1)
+
+### Fixed
+
+- After a dashboard Claude sign-in with a different account, agent cards, the Overview usage rows and the usage gauge tooltip now name the new account at once. The sign-in records the account's email from the Claude profile next to the token, and the dashboard no longer shows a `.claude.json` `oauthAccount` that names a different account than the signed-in token ([#24383](https://github.com/hivecommons/hive/issues/24383)).
+- The contributor your-turn inbox now flags checks GitHub leaves unfinished after their Actions jobs end, even when the base has no known required checks. The hive still blocks the merge and does not rerun CI automatically ([#24396](https://github.com/hivecommons/hive/issues/24396)).
+
+## 2026-12-16 (v6.242.0)
+
+### Added
+
+- Live Activity: a `completed` row now names the pull request the run opened, as an `opened PR owner/repo#N` link, using only the PR the hub verified ([#24397](https://github.com/hivecommons/hive/issues/24397)).
+
+## 2026-12-16 (v6.241.4)
+
+### Fixed
+
+- agents: the caveman repair now force-reinstalls the Claude Code plugin (with `--minimal`, so the force does not reach the installer's rule-file init), and a wanted plugin left unregistered after install is repaired and kept raised instead of counted healthy, so a repaired caveman hook stays in place at the next launch; the plugin registry is logged before the install and after a repair (#24347)
+- **Contributors whose agent runs under its own GitHub user (`name-bot`) are no longer locked out** (#24354). The contributor bot-login guard from #23992 matched any login with a whole `bot` segment by name alone, so a real, verified contributor such as `alice-bot` was refused at registration and, at boot, moved to `contributors/quarantine/` with their tier, history and token. Registration now asks GitHub and accepts such a login when it is a `User` account (an App `[bot]` identity, a login GitHub does not know, and synthetic test logins are still refused; if GitHub cannot be reached it answers 503 so the person can retry). The boot pass never quarantines a profile with `github_verified_at` set or completed tasks, and it first restores, bytes unchanged, any quarantined profile that has that standing or whose login is now in `HIVE_CONTRIBUTOR_LOGIN_ALLOWLIST`, unless a live profile for the login exists. Quarantine no longer overwrites a record already quarantined under the same login, and restore and quarantine are logged at WARN.
+- **The dashboard's queue action now says when Prow did not get its binding.** On a Prow repository the queue action applies the auto-merge label, records the App's approval review, and writes the `prow/lgtm` commit status beside them; when that status write fails (an App installation without Commit statuses write, or any other refusal) the operator used to see a bare "queued" while Tide kept answering *Not mergeable* and never took the pull request (hivecommons/hive#24356). The response now carries `prow_reporting_error` and a warning naming the step a person still owes, the audit line records `prow_lgtm=unbound`, and the queue still reports `queued` only because the label and the approval do stand: the change is what the operator is told, not whether the approval is recorded. The dashboard renders that warning — a warning toast that stays until dismissed and a button tooltip that keeps it — instead of the bare "Queued" success note.
+
+## 2026-12-16 (v6.241.3)
+
+### Fixed
+
+- A pull request with requested changes is no longer nudged again and again when the reviewer's verdict alternates between its two lane spellings on an unchanged head. Both count as one nudge, followed by the normal repeat interval, so a relay that gave up on the fix is not sent it again in a loop. ([#24357](https://github.com/hivecommons/hive/issues/24357))
+
+## 2026-12-16 (v6.241.2)
+
+### Fixed
+
+- The activity monitor's decision offers now match the row's real state: a head with no CI verdict (every check green but the required set unknown) no longer offers "Ask author to fix CI" and says CI has no verdict instead, and a PR that conflicts with its base no longer leads with a merge the queue cannot take, offering the rebase-then-merge path instead ([#24344](https://github.com/hivecommons/hive/issues/24344)).
+- **A stalled plan no longer burns its whole replan budget on identical kicks** (Refs [#24287](https://github.com/hivecommons/hive/issues/24287)): the stall-replan lane used to re-kick the architect every scan and count the attempt, even when the architect handed back the same plan and no child moved, so an operator first saw the "hit the replan cap - needs human review" banner hours after the loop had already proved it could not make progress. Each replan now records a fingerprint of the plan (unfinished children and their states); when the next scan finds the same fingerprint the lane raises a `replan-no-progress` escalation immediately, naming the unchanged task count and the stall duration, and leaves the plan's bead state untouched so any real progress or a human re-plan resumes the loop. The cap stays as the backstop for a plan that keeps changing without converging, and the out-of-band notification is now sent once per action change instead of once per scan.
+
+## 2026-12-16 (v6.241.1)
+
+### Fixed
+
+- relay: review follow-ups for concurrent isolated relays (#24343)
+- Activity monitor: an item parked at a repair stage (070 fixing, 071 needs-author, 072 returned-to-contributor), 074 or 085 now offers Adopt when adoption is enabled, the maintainer policy is adopt, the head is same-repo or a fork that allows maintainer edits, and the author's clanker lane is not live, so a maintainer can take over an item whose lane went offline and can no longer progress it ([#24311](https://github.com/hivecommons/hive/pull/24311)). The row's Adopt now supersedes an editable fork into a hive copy instead of being hidden by an earlier in-place `fork-rehome-refused`; a fork without maintainer edits and the automatic adoption clock still refuse to re-home a fork.
+
+## 2026-12-16 (v6.241.0)
+
+### Added
+
+- The activity monitor now says, on every "Needs human" row, why Hive is waiting, what you can do, and whether the step happens in Hive or on GitHub ([#24141](https://github.com/hivecommons/hive/issues/24141)). One popover with a fixed layout opens from any needs-human indicator: "Why Hive is waiting" (one plain sentence from the server's `needs_human_why`), "What you can do" (the main action first), and a collapsed "Details" with the stage, labels, markers and policy text. "More ⋯" always sits last, so every action stays reachable on the stacked head where the gate pill folds to one verb. Actions that open GitHub now wear `↗`, including a new "Review on GitHub" entry on 090 merge rows and the row's `#N` links, while `…` marks a dialog and no suffix acts now in Hive.
+
+### Fixed
+
+- The hub top navbar's right side is one compact build control instead of a jumbled row of badges. The branch badge, commit, Auto toggle and the hub and spoke upgrade kill switches used to sit loose in the bar, with the two kill switches squeezed into a narrow column. They now live behind a single labelled button that shows the version and short commit at rest, with the green check only when the build is healthy, and opens to rows for the full commit, the Auto toggle with its state, and the hub and spoke upgrade selectors. The bar's vertical padding also moves to a named token on the 8px grid, so the header is slimmer and Logout matches the control's height ([#24378](https://github.com/hivecommons/hive/issues/24378)).
+
 ## 2026-12-16 (v6.240.2)
 
 ### Fixed

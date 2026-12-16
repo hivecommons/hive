@@ -74,12 +74,13 @@
       if (!stageTrackerActionOpensGitHub(a) || text.endsWith(STAGE_TRACKER_GITHUB_MARK)) return text;
       return text + ' ' + STAGE_TRACKER_GITHUB_MARK;
     }
-    // Pure: what a verb is called on this row. On a head whose CI is red or
-    // inconclusive "Let hive decide" is not a merge decision: it posts one
+    // Pure: what a verb is called on this row. On a head with a failing
+    // blocking check "Let hive decide" is not a merge decision: it posts one
     // instruction to make CI green, and it reads "Ask author to fix CI"
-    // everywhere the row names it. '' for every other verb and row.
+    // everywhere the row names it. A head with no verdict keeps the plain
+    // label. '' for every other verb and row.
     function stageTrackerCIVerbLabel(id, item) {
-      if (id !== 'decide:delegate' || typeof stageTrackerCIBlocksHead !== 'function' || !stageTrackerCIBlocksHead(item)) return '';
+      if (id !== 'decide:delegate' || typeof stageTrackerCIFixWarranted !== 'function' || !stageTrackerCIFixWarranted(item)) return '';
       return typeof STAGE_TRACKER_CI_NUDGE_LABEL === 'string' ? STAGE_TRACKER_CI_NUDGE_LABEL : 'Ask author to fix CI';
     }
     // Actions that end with a commit on the base branch — the lead

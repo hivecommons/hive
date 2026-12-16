@@ -1512,7 +1512,7 @@ jobs:
         LANE: ${{ matrix.lane }}
         PKG: ${{ matrix.pkg }}
         HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
-      run: "set -o pipefail\nROOT=\"$PWD\"\nexport LC_ALL=C # Regex length guards below must count bytes.\nexport TEST_PACKAGE=\"github.com/hivecommons/hive/$PKG\"\nexport TEST_DIR=\"$ROOT/$PKG\"\nexport TEST_BINARY=\"$ROOT/$LANE.test\"\ngo test -c -race -cover -o \"$TEST_BINARY\" \"./$PKG\"\n(cd \"$TEST_DIR\" && \"$TEST_BINARY\" -test.short -test.list '.*') | grep -E '^(Test|Example|Fuzz)' | LC_ALL=C sort > all-tests.txt\nif [ ! -s all-tests.txt ]; then\n  echo \"::error::go test -list produced no test functions for $PKG \u2014 refusing to run an empty slice (fail closed)\"\n  exit 1\nfi\nawk -v n=\"$TOTAL\" -v i=\"$IDX\" 'NR % n == i - 1' all-tests.txt > slice.txt\necho \"slice $IDX/$TOTAL: $(wc -l < slice.txt) of $(wc -l < all-tests.txt) test functions\"\nif [ ! -s slice.txt ]; then\n  echo \"::error::empty $LANE slice \u2014 failing closed\"\n  exit 1\nfi\nexport CHUNK_DIR TEST_SHUFFLE=off\nCHUNK_DIR=$(mktemp -d \"$ROOT/test-chunks.XXXXXX\")\nsplit -l 1000 slice.txt \"$CHUNK_DIR/chunk-\"\nif [ \"$GITHUB_EVENT_NAME\" != \"pull_request\" ]; then TEST_SHUFFLE=on; fi\n# raw-command preserves one JUnit/flake report across all chunks.\n# gotestsum appends -test.run and package arguments on reruns.\ncat > \"$CHUNK_DIR/run.sh\" <<'RUNNER'\n#!/usr/bin/env bash\nset -uo pipefail\ncd \"$TEST_DIR\" || exit 1\nrun_chunk() {\n  local RUN=\"$1\" PROFILE=\"$2\"\n  # MAX_ARG_STRLEN is 131072 bytes; never approach it, even if a\n  # future test has an exceptionally long name. Guard before exec.\n  if [ \"${#RUN}\" -gt 120000 ]; then\n    echo \"::error::chunk regex exceeds 120000 bytes; reduce chunk size\" >&2\n    return 1\n  fi\n  go tool test2json -t -p \"$TEST_PACKAGE\" \"$TEST_BINARY\" \\\n    -test.short -test.count=1 -test.v=test2json -test.timeout=10m \\\n    -test.shuffle=\"$TEST_SHUFFLE\" \"$RUN\" -test.coverprofile=\"$PROFILE\"\n}\nif [ \"$#\" -gt 0 ]; then\n  # Reruns must not overwrite the first-pass coverage.\n  run_chunk \"$1\" \"$CHUNK_DIR/rerun.out\"\n  exit $?\nfi\nstatus=0\nfor chunk in \"$CHUNK_DIR\"/chunk-*; do\n  RUN=\"-test.run=^($(paste -sd'|' \"$chunk\"))$\"\n  run_chunk \"$RUN\" \"$chunk.out\" || status=1\ndone\nexit \"$status\"\nRUNNER\nstatus=0\nif gotestsum --format=standard-verbose --rerun-fails=2 --rerun-fails-max-failures=5 \\\n  --rerun-fails-report=flaky-tests-\"$LANE\"-\"$IDX\".txt \\\n  --junitfile junit-\"$LANE\"-\"$IDX\".xml --raw-command -- bash \"$CHUNK_DIR/run.sh\" \\\n  2>&1 | grep --line-buffered -vE '^=== (RUN|PAUSE|CONT) ' | tee test-\"$LANE\"-\"$IDX\".log; then\n  :\nelse\n  status=1\nfi\n# The test binary runs under test2json, not the `go test` driver, so\n# nothing prints the `ok <pkg>` / `FAIL <pkg>` summary line the\n# coverage scorer classifies packages by (#14135). Append it.\nif [ \"$status\" -eq 0 ]; then\n  printf 'ok  \\t%s\\t(slice %s/%s)\\n' \"$TEST_PACKAGE\" \"$IDX\" \"$TOTAL\" >> test-\"$LANE\"-\"$IDX\".log\nelse\n  printf 'FAIL\\t%s\\t(slice %s/%s)\\n' \"$TEST_PACKAGE\" \"$IDX\" \"$TOTAL\" >> test-\"$LANE\"-\"$IDX\".log\nfi\n# Sum first-pass counters for identical blocks; never count reruns.\n# Do this even after test failure so the coverage gate has evidence.\nawk 'FNR == 1 { next } { key=$1 \" \" $2; hits[key]+=$3 }\n  END { print \"mode: atomic\"; for (key in hits) print key, hits[key] }' \\\n  \"$CHUNK_DIR\"/chunk-*.out > coverage-\"$LANE\"-\"$IDX\".out\nexit \"$status\"\n"
+      run: "set -o pipefail\nROOT=\"$PWD\"\nexport LC_ALL=C # Regex length guards below must count bytes.\nexport TEST_PACKAGE=\"github.com/hivecommons/hive/$PKG\"\nexport TEST_DIR=\"$ROOT/$PKG\"\nexport TEST_BINARY=\"$ROOT/$LANE.test\"\ngo test -c -race -cover -o \"$TEST_BINARY\" \"./$PKG\"\n(cd \"$TEST_DIR\" && \"$TEST_BINARY\" -test.short -test.list '.*') | grep -E '^(Test|Example|Fuzz)' | LC_ALL=C sort > all-tests.txt\nif [ ! -s all-tests.txt ]; then\n  echo \"::error::go test -list produced no test functions for $PKG \u2014 refusing to run an empty slice (fail closed)\"\n  exit 1\nfi\nbash \"$GITHUB_WORKSPACE/.github/scripts/slice-tests.sh\" all-tests.txt \"$TOTAL\" \"$IDX\" \"$GITHUB_WORKSPACE/.github/scripts/slice-weights/$LANE.txt\" > slice.txt\necho \"slice $IDX/$TOTAL: $(wc -l < slice.txt) of $(wc -l < all-tests.txt) test functions\"\nif [ ! -s slice.txt ]; then\n  echo \"::error::empty $LANE slice \u2014 failing closed\"\n  exit 1\nfi\nexport CHUNK_DIR TEST_SHUFFLE=off\nCHUNK_DIR=$(mktemp -d \"$ROOT/test-chunks.XXXXXX\")\nsplit -l 1000 slice.txt \"$CHUNK_DIR/chunk-\"\nif [ \"$GITHUB_EVENT_NAME\" != \"pull_request\" ]; then TEST_SHUFFLE=on; fi\n# raw-command preserves one JUnit/flake report across all chunks.\n# gotestsum appends -test.run and package arguments on reruns.\ncat > \"$CHUNK_DIR/run.sh\" <<'RUNNER'\n#!/usr/bin/env bash\nset -uo pipefail\ncd \"$TEST_DIR\" || exit 1\nrun_chunk() {\n  local RUN=\"$1\" PROFILE=\"$2\"\n  # MAX_ARG_STRLEN is 131072 bytes; never approach it, even if a\n  # future test has an exceptionally long name. Guard before exec.\n  if [ \"${#RUN}\" -gt 120000 ]; then\n    echo \"::error::chunk regex exceeds 120000 bytes; reduce chunk size\" >&2\n    return 1\n  fi\n  go tool test2json -t -p \"$TEST_PACKAGE\" \"$TEST_BINARY\" \\\n    -test.short -test.count=1 -test.v=test2json -test.timeout=10m \\\n    -test.shuffle=\"$TEST_SHUFFLE\" \"$RUN\" -test.coverprofile=\"$PROFILE\"\n}\nif [ \"$#\" -gt 0 ]; then\n  # Reruns must not overwrite the first-pass coverage.\n  run_chunk \"$1\" \"$CHUNK_DIR/rerun.out\"\n  exit $?\nfi\nstatus=0\nfor chunk in \"$CHUNK_DIR\"/chunk-*; do\n  RUN=\"-test.run=^($(paste -sd'|' \"$chunk\"))$\"\n  run_chunk \"$RUN\" \"$chunk.out\" || status=1\ndone\nexit \"$status\"\nRUNNER\nstatus=0\nif gotestsum --format=standard-verbose --rerun-fails=2 --rerun-fails-max-failures=5 \\\n  --rerun-fails-report=flaky-tests-\"$LANE\"-\"$IDX\".txt \\\n  --junitfile junit-\"$LANE\"-\"$IDX\".xml --raw-command -- bash \"$CHUNK_DIR/run.sh\" \\\n  2>&1 | grep --line-buffered -vE '^=== (RUN|PAUSE|CONT) ' | tee test-\"$LANE\"-\"$IDX\".log; then\n  :\nelse\n  status=1\nfi\n# The test binary runs under test2json, not the `go test` driver, so\n# nothing prints the `ok <pkg>` / `FAIL <pkg>` summary line the\n# coverage scorer classifies packages by (#14135). Append it.\nif [ \"$status\" -eq 0 ]; then\n  printf 'ok  \\t%s\\t(slice %s/%s)\\n' \"$TEST_PACKAGE\" \"$IDX\" \"$TOTAL\" >> test-\"$LANE\"-\"$IDX\".log\nelse\n  printf 'FAIL\\t%s\\t(slice %s/%s)\\n' \"$TEST_PACKAGE\" \"$IDX\" \"$TOTAL\" >> test-\"$LANE\"-\"$IDX\".log\nfi\n# Sum first-pass counters for identical blocks; never count reruns.\n# Do this even after test failure so the coverage gate has evidence.\nawk 'FNR == 1 { next } { key=$1 \" \" $2; hits[key]+=$3 }\n  END { print \"mode: atomic\"; for (key in hits) print key, hits[key] }' \\\n  \"$CHUNK_DIR\"/chunk-*.out > coverage-\"$LANE\"-\"$IDX\".out\nexit \"$status\"\n"
     - name: Surface flaky reruns
       id: flaky-reruns
       if: ${{ steps.select.outputs.run == 'true' && (always()) }}
@@ -2190,7 +2190,7 @@ jobs:
       env:
         IDX: ${{ matrix.idx }}
         TOTAL: ${{ strategy.job-total }}
-      run: "set -o pipefail\n# Sliced like test-hub (NR mod N \u2014 pairwise disjoint, jointly\n# exhaustive) so no single job carries the whole ~6-minute lane;\n# -shuffle still varies order within each slice every run.\nROOT=\"$PWD\"\nexport TEST_PACKAGE=github.com/hivecommons/hive/pkg/dashboard\nexport TEST_DIR=\"$ROOT/pkg/dashboard\"\nexport TEST_BINARY=\"$ROOT/dashboard.test\"\ngo test -c -race -o \"$TEST_BINARY\" ./pkg/dashboard\n(cd \"$TEST_DIR\" && \"$TEST_BINARY\" -test.short -test.list '.*') | grep -E '^(Test|Example|Fuzz)' | LC_ALL=C sort > all-tests.txt\nif [ ! -s all-tests.txt ]; then\n  echo \"::error::go test -list produced no test functions for pkg/dashboard \u2014 refusing to run an empty slice (fail closed)\"\n  exit 1\nfi\nawk -v n=\"$TOTAL\" -v i=\"$IDX\" 'NR % n == i - 1' all-tests.txt > slice.txt\necho \"slice $IDX/$TOTAL: $(wc -l < slice.txt) of $(wc -l < all-tests.txt) test functions\"\nif [ ! -s slice.txt ]; then\n  echo \"::error::empty dashboard slice \u2014 failing closed\"\n  exit 1\nfi\nexport CHUNK_DIR\nCHUNK_DIR=$(mktemp -d \"$ROOT/test-chunks.XXXXXX\")\nsplit -l 1000 slice.txt \"$CHUNK_DIR/chunk-\"\n# raw-command preserves one JUnit/flake report across all chunks.\n# gotestsum appends -test.run and package arguments on reruns.\ncat > \"$CHUNK_DIR/run.sh\" <<'RUNNER'\n#!/usr/bin/env bash\nset -uo pipefail\nexport LC_ALL=C # ${#RUN} must count bytes, not Unicode characters.\ncd \"$TEST_DIR\" || exit 1\nrun_chunk() {\n  local RUN=\"$1\"\n  # MAX_ARG_STRLEN is 131072 bytes; fail clearly before execve.\n  if [ \"${#RUN}\" -gt 120000 ]; then\n    echo \"::error::chunk regex exceeds 120000 bytes; reduce chunk size\" >&2\n    return 1\n  fi\n  # Bound t.Parallel to avoid exhausting httptest ephemeral ports.\n  go tool test2json -t -p \"$TEST_PACKAGE\" \"$TEST_BINARY\" \\\n    -test.short -test.count=1 -test.v=test2json -test.timeout=10m \\\n    -test.shuffle=on -test.parallel=4 \"$RUN\"\n}\nif [ \"$#\" -gt 0 ]; then\n  run_chunk \"$1\"\n  exit $?\nfi\nstatus=0\nfor chunk in \"$CHUNK_DIR\"/chunk-*; do\n  RUN=\"-test.run=^($(paste -sd'|' \"$chunk\"))$\"\n  run_chunk \"$RUN\" || status=1\ndone\nexit \"$status\"\nRUNNER\nif gotestsum --format=standard-verbose --rerun-fails=2 --rerun-fails-max-failures=5 \\\n  --rerun-fails-report=flaky-tests-dashboard-shuffle-\"$IDX\".txt \\\n  --junitfile junit-dashboard-shuffle-\"$IDX\".xml --raw-command -- bash \"$CHUNK_DIR/run.sh\" \\\n  2>&1 | grep --line-buffered -vE '^=== (RUN|PAUSE|CONT) ' | tee test-dashboard-shuffle-\"$IDX\".log; then\n  exit 0\nfi\n# Each chunk prints its own -test.shuffle seed immediately before\n# its tests; do not report the first chunk's seed for a later failure.\necho \"::error::pkg/dashboard failed (slice $IDX/$TOTAL); see the failing chunk's -test.shuffle seed in test-dashboard-shuffle-$IDX.log. Reproduce the failing test with: go test ./pkg/dashboard -short -race -count=1 -p 1 -parallel 4 -run '^TestName$' -shuffle=<seed>\"\nexit 1\n"
+      run: "set -o pipefail\n# Sliced like test-hub (NR mod N \u2014 pairwise disjoint, jointly\n# exhaustive) so no single job carries the whole ~6-minute lane;\n# -shuffle still varies order within each slice every run.\nROOT=\"$PWD\"\nexport TEST_PACKAGE=github.com/hivecommons/hive/pkg/dashboard\nexport TEST_DIR=\"$ROOT/pkg/dashboard\"\nexport TEST_BINARY=\"$ROOT/dashboard.test\"\ngo test -c -race -o \"$TEST_BINARY\" ./pkg/dashboard\n(cd \"$TEST_DIR\" && \"$TEST_BINARY\" -test.short -test.list '.*') | grep -E '^(Test|Example|Fuzz)' | LC_ALL=C sort > all-tests.txt\nif [ ! -s all-tests.txt ]; then\n  echo \"::error::go test -list produced no test functions for pkg/dashboard \u2014 refusing to run an empty slice (fail closed)\"\n  exit 1\nfi\nbash \"$GITHUB_WORKSPACE/.github/scripts/slice-tests.sh\" all-tests.txt \"$TOTAL\" \"$IDX\" \"$GITHUB_WORKSPACE/.github/scripts/slice-weights/dashboard.txt\" > slice.txt\necho \"slice $IDX/$TOTAL: $(wc -l < slice.txt) of $(wc -l < all-tests.txt) test functions\"\nif [ ! -s slice.txt ]; then\n  echo \"::error::empty dashboard slice \u2014 failing closed\"\n  exit 1\nfi\nexport CHUNK_DIR\nCHUNK_DIR=$(mktemp -d \"$ROOT/test-chunks.XXXXXX\")\nsplit -l 1000 slice.txt \"$CHUNK_DIR/chunk-\"\n# raw-command preserves one JUnit/flake report across all chunks.\n# gotestsum appends -test.run and package arguments on reruns.\ncat > \"$CHUNK_DIR/run.sh\" <<'RUNNER'\n#!/usr/bin/env bash\nset -uo pipefail\nexport LC_ALL=C # ${#RUN} must count bytes, not Unicode characters.\ncd \"$TEST_DIR\" || exit 1\nrun_chunk() {\n  local RUN=\"$1\"\n  # MAX_ARG_STRLEN is 131072 bytes; fail clearly before execve.\n  if [ \"${#RUN}\" -gt 120000 ]; then\n    echo \"::error::chunk regex exceeds 120000 bytes; reduce chunk size\" >&2\n    return 1\n  fi\n  # Bound t.Parallel to avoid exhausting httptest ephemeral ports.\n  go tool test2json -t -p \"$TEST_PACKAGE\" \"$TEST_BINARY\" \\\n    -test.short -test.count=1 -test.v=test2json -test.timeout=10m \\\n    -test.shuffle=on -test.parallel=4 \"$RUN\"\n}\nif [ \"$#\" -gt 0 ]; then\n  run_chunk \"$1\"\n  exit $?\nfi\nstatus=0\nfor chunk in \"$CHUNK_DIR\"/chunk-*; do\n  RUN=\"-test.run=^($(paste -sd'|' \"$chunk\"))$\"\n  run_chunk \"$RUN\" || status=1\ndone\nexit \"$status\"\nRUNNER\nif gotestsum --format=standard-verbose --rerun-fails=2 --rerun-fails-max-failures=5 \\\n  --rerun-fails-report=flaky-tests-dashboard-shuffle-\"$IDX\".txt \\\n  --junitfile junit-dashboard-shuffle-\"$IDX\".xml --raw-command -- bash \"$CHUNK_DIR/run.sh\" \\\n  2>&1 | grep --line-buffered -vE '^=== (RUN|PAUSE|CONT) ' | tee test-dashboard-shuffle-\"$IDX\".log; then\n  exit 0\nfi\n# Each chunk prints its own -test.shuffle seed immediately before\n# its tests; do not report the first chunk's seed for a later failure.\necho \"::error::pkg/dashboard failed (slice $IDX/$TOTAL); see the failing chunk's -test.shuffle seed in test-dashboard-shuffle-$IDX.log. Reproduce the failing test with: go test ./pkg/dashboard -short -race -count=1 -p 1 -parallel 4 -run '^TestName$' -shuffle=<seed>\"\nexit 1\n"
     - name: Surface flaky reruns
       id: flaky-reruns
       if: ${{ steps.select.outputs.run == 'true' && (always()) }}
@@ -2372,6 +2372,11 @@ jobs:
     outputs:
       run-go-security: ${{ steps.scope.outputs.run-go-security }}
       non-code-diff: ${{ steps.scope.outputs.non-code-diff }}
+      scope-govulncheck: ${{ steps.scope.outputs.scope-govulncheck }}
+      scope-gosec: ${{ steps.scope.outputs.scope-gosec }}
+      scope-golangci-lint: ${{ steps.scope.outputs.scope-golangci-lint }}
+      scope-notice-drift: ${{ steps.scope.outputs.scope-notice-drift }}
+      scope-action-pins: ${{ steps.scope.outputs.scope-action-pins }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       if: github.event_name == 'pull_request'
@@ -2379,6 +2384,7 @@ jobs:
         persist-credentials: false
         sparse-checkout: |
           .github/scripts/non-code-diff.sh
+          .github/scripts/go-security-scope.py
         fetch-depth: 1
     - name: Decide whether Go security checks need real scans
       id: scope
@@ -2386,6 +2392,7 @@ jobs:
         GITHUB_TOKEN: ${{ github.token }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
         SELECTION_SWITCH: ${{ 'false' }}
+        PER_JOB_SCOPE: ${{ '' }}
       run: |
         set -euo pipefail
         if [ "${{ true }}" = true ] &&
@@ -2399,6 +2406,7 @@ jobs:
           exit 0
         fi
         : > changed-files.txt
+        : > changed-files-status.txt
         page=1
         api_root="${GITHUB_API_URL:-https://api.github.com}"
         while :; do
@@ -2408,6 +2416,8 @@ jobs:
         with open('changed-files-page.json', encoding='utf-8') as f:
             for item in json.load(f):
                 print(item['filename'])
+                with open('changed-files-status.txt', 'a', encoding='utf-8') as g:
+                    g.write(item['status'] + '\t' + item['filename'] + '\n')
         PYFILES
           count=$(python3 - <<'PYCOUNT'
         import json
@@ -2437,6 +2447,15 @@ jobs:
           non_code=true
         fi
         echo "non-code-diff=${non_code}" >> "$GITHUB_OUTPUT"
+        # Per-job scope: same kill switch, fail closed (any error leaves the
+        # outputs empty, which runs every job).
+        if [ "$non_code" != true ] && [ "${SELECTION_SWITCH:-}" != off ] && [ "${PER_JOB_SCOPE:-}" != off ] &&
+           verdicts=$(python3 "$GITHUB_WORKSPACE/.github/scripts/go-security-scope.py" < changed-files-status.txt); then
+          while IFS== read -r job verdict; do
+            echo "scope-${job}=${verdict}" >> "$GITHUB_OUTPUT"
+            echo "scope ${job}: ${verdict}"
+          done <<< "$verdicts"
+        fi
         if [ "$non_code" = true ]; then
           echo "Diff touches only non-code paths; the Go scan jobs will be skipped/success. Push and scheduled runs scan it in full."
         elif [ "$run" = true ]; then
@@ -2453,7 +2472,7 @@ jobs:
     needs:
     - subject
     - security-required-context-scope
-    if: ${{ always() && needs.subject.result == 'success' && (always() && (needs.security-required-context-scope.result != 'success' || needs.security-required-context-scope.outputs.run-go-security == 'true') && needs.security-required-context-scope.outputs.non-code-diff != 'true' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/'))) }}
+    if: ${{ always() && needs.subject.result == 'success' && (always() && (needs.security-required-context-scope.result != 'success' || needs.security-required-context-scope.outputs.run-go-security == 'true') && needs.security-required-context-scope.outputs.non-code-diff != 'true' && needs.security-required-context-scope.outputs.scope-govulncheck != 'skip' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/'))) }}
     name: govulncheck (known vulnerabilities)
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -2482,7 +2501,7 @@ jobs:
     needs:
     - subject
     - security-required-context-scope
-    if: ${{ always() && needs.subject.result == 'success' && (always() && (needs.security-required-context-scope.result != 'success' || needs.security-required-context-scope.outputs.run-go-security == 'true') && needs.security-required-context-scope.outputs.non-code-diff != 'true' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/'))) }}
+    if: ${{ always() && needs.subject.result == 'success' && (always() && (needs.security-required-context-scope.result != 'success' || needs.security-required-context-scope.outputs.run-go-security == 'true') && needs.security-required-context-scope.outputs.non-code-diff != 'true' && needs.security-required-context-scope.outputs.scope-gosec != 'skip' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/'))) }}
     name: gosec (insecure patterns)
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -2547,7 +2566,7 @@ jobs:
     needs:
     - subject
     - security-required-context-scope
-    if: ${{ always() && needs.subject.result == 'success' && (always() && (needs.security-required-context-scope.result != 'success' || needs.security-required-context-scope.outputs.run-go-security == 'true') && needs.security-required-context-scope.outputs.non-code-diff != 'true' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/'))) }}
+    if: ${{ always() && needs.subject.result == 'success' && (always() && (needs.security-required-context-scope.result != 'success' || needs.security-required-context-scope.outputs.run-go-security == 'true') && needs.security-required-context-scope.outputs.non-code-diff != 'true' && needs.security-required-context-scope.outputs.scope-golangci-lint != 'skip' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/'))) }}
     name: golangci-lint
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -2611,7 +2630,7 @@ jobs:
     needs:
     - subject
     - security-required-context-scope
-    if: ${{ always() && needs.subject.result == 'success' && (always() && (needs.security-required-context-scope.result != 'success' || needs.security-required-context-scope.outputs.run-go-security == 'true') && needs.security-required-context-scope.outputs.non-code-diff != 'true') }}
+    if: ${{ always() && needs.subject.result == 'success' && (always() && (needs.security-required-context-scope.result != 'success' || needs.security-required-context-scope.outputs.run-go-security == 'true') && needs.security-required-context-scope.outputs.non-code-diff != 'true' && needs.security-required-context-scope.outputs.scope-action-pins != 'skip') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -2620,6 +2639,8 @@ jobs:
         persist-credentials: false
     - name: Action-pins gate self-test
       run: bash src/scripts/test-check-action-pins.sh
+    - name: Per-job scope selector tests
+      run: python3 .github/scripts/test-go-security-scope.py
     - name: Check every pinned action SHA exists
       env:
         GH_TOKEN: ${{ github.token }}
@@ -2631,7 +2652,7 @@ jobs:
     needs:
     - subject
     - security-required-context-scope
-    if: ${{ always() && needs.subject.result == 'success' && (always() && (needs.security-required-context-scope.result != 'success' || needs.security-required-context-scope.outputs.run-go-security == 'true') && needs.security-required-context-scope.outputs.non-code-diff != 'true') }}
+    if: ${{ always() && needs.subject.result == 'success' && (always() && (needs.security-required-context-scope.result != 'success' || needs.security-required-context-scope.outputs.run-go-security == 'true') && needs.security-required-context-scope.outputs.non-code-diff != 'true' && needs.security-required-context-scope.outputs.scope-notice-drift != 'skip') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

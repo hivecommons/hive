@@ -611,6 +611,8 @@ const (
 	blockedHeldPRKickMsg           = "ioscan fail-closed blocked held-PR coordination kick"
 	injectionWithheldKickMsg       = "ioscan fail-closed withheld kick on an injection finding"
 	injectionWithheldHeldPRKickMsg = "ioscan fail-closed withheld held-PR coordination kick on an injection finding"
+	limitWithheldKickMsg           = "ioscan fail-closed withheld kick on a spent classifier call limit"
+	limitWithheldHeldPRKickMsg     = "ioscan fail-closed withheld held-PR coordination kick on a spent classifier call limit"
 )
 
 // warnBlockedKick logs that fail-closed withheld a kick (heldPR: its held-PR
@@ -625,14 +627,19 @@ const (
 // as designed on content, not a hive defect (#18459), so it logs a distinct
 // message that stays in local logs. Each warns once per agent.
 func (s *Scheduler) warnBlockedKick(agentName string, heldPR bool) {
-	key, outageMsg, injectionMsg := "blocked-kick:", blockedKickMsg, injectionWithheldKickMsg
+	key, outageMsg, injectionMsg, limitMsg := "blocked-kick:", blockedKickMsg, injectionWithheldKickMsg, limitWithheldKickMsg
 	if heldPR {
-		key, outageMsg, injectionMsg = "blocked-held-pr-kick:", blockedHeldPRKickMsg, injectionWithheldHeldPRKickMsg
+		key, outageMsg, injectionMsg, limitMsg = "blocked-held-pr-kick:", blockedHeldPRKickMsg, injectionWithheldHeldPRKickMsg, limitWithheldHeldPRKickMsg
 	}
 	if st, _ := s.lastClassifierErr.Load().(classifierErrState); st.msg != "" {
-		if !st.limit {
-			s.classifierBlockedKick(agentName)
+		if st.limit {
+			// A spent call limit or quota is the configured cap working as
+			// designed and the classifier is healthy: the WARN names the
+			// setting to raise but stays in local logs (#24410).
+			s.warnOnce("limit-"+key+agentName, limitMsg, "agent", agentName, "classifier_error", st.msg, "fix", st.fix)
+			return
 		}
+		s.classifierBlockedKick(agentName)
 		s.warnOnce(key+agentName, outageMsg, "agent", agentName, "classifier_error", st.msg, "fix", st.fix)
 		return
 	}

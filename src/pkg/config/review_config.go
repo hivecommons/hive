@@ -752,6 +752,12 @@ type AutoMergeConfig struct {
 	// ContributorTier controls automatic contributor trust ratchets used by
 	// the contributor lane.
 	ContributorTier ContributorTierAutoMergeConfig `yaml:"contributor_tier,omitempty" json:"contributor_tier,omitempty"`
+	// CIAwareness holds every automerge lane's merge while any GitHub
+	// Actions workflow run on the PR head is in flight or ended failed, not
+	// only the required checks, and stretches the contributor-lane soak to
+	// the repository's typical CI duration. Default ON; see
+	// CIAwarenessConfig.
+	CIAwareness CIAwarenessConfig `yaml:"ci_awareness,omitempty" json:"ci_awareness,omitempty"`
 	// ForkPRs governs the two automatic actions Hive takes on a pull request
 	// whose head lives in a fork: releasing Prow's presubmits with the
 	// `ok-to-test` label, and re-homing a PR whose only failure is the
@@ -1480,7 +1486,7 @@ const DefaultContributorLaneSoakMinutes = 30
 
 // DefaultContributorLaneExcludeLabels is the contributor-lane exclude set when
 // auto_merge.contributor_lane.exclude_labels is unset.
-var DefaultContributorLaneExcludeLabels = []string{"hold", "do-not-merge", "needs-human", "blocked", "needs-rebase"}
+var DefaultContributorLaneExcludeLabels = []string{"hold", "do-not-merge", "needs-human", "blocked", "needs-rebase", "needs-e2e"}
 
 func (c ContributorLaneAutoMergeConfig) IsEnabled() bool {
 	return c.Enabled == nil || *c.Enabled
@@ -1621,7 +1627,7 @@ var KnownBotAuthors = []string{
 	"github-actions[bot]",
 }
 
-var DefaultTrustedAuthorExcludeLabels = []string{"hold", "do-not-merge", "needs-human"}
+var DefaultTrustedAuthorExcludeLabels = []string{"hold", "do-not-merge", "needs-human", "needs-e2e"}
 
 // TrustedBotAuthorSet returns the lower-cased membership set of bot logins the
 // self-authored sweep may merge. nil TrustedBotAuthors → DefaultTrustedBotAuthors;

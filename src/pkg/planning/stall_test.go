@@ -244,3 +244,74 @@ func TestParseReplanCount(t *testing.T) {
 		}
 	}
 }
+
+// TestPlanFingerprint_StableAndStateSensitive pins what counts as "the same
+// plan": order and timestamps do not, but a child appearing, changing state or
+// changing title does.
+func TestPlanFingerprint_StableAndStateSensitive(t *testing.T) {
+	a := SnapBead{ID: "c1", PlanRef: "T1", Title: "design", Status: beads.StatusOpen, UpdatedAt: baseTime}
+	b := SnapBead{ID: "c2", PlanRef: "T2", Title: "build", Status: beads.StatusOpen, UpdatedAt: baseTime}
+	base := planFingerprint([]SnapBead{a, b})
+
+	if got := planFingerprint([]SnapBead{b, a}); got != base {
+		t.Errorf("fingerprint should be order-independent: %q != %q", got, base)
+	}
+	touched := a
+	touched.UpdatedAt = baseTime.Add(72 * time.Hour)
+	if got := planFingerprint([]SnapBead{touched, b}); got != base {
+		t.Error("a timestamp-only touch must not read as a new plan")
+	}
+	moved := a
+	moved.Status = beads.StatusInProgress
+	if got := planFingerprint([]SnapBead{moved, b}); got == base {
+		t.Error("a child state change must change the fingerprint")
+	}
+	renamed := a
+	renamed.Title = "design v2"
+	if got := planFingerprint([]SnapBead{renamed, b}); got == base {
+		t.Error("a re-titled child must change the fingerprint")
+	}
+	added := SnapBead{ID: "c3", PlanRef: "T3", Title: "ship", Status: beads.StatusOpen}
+	if got := planFingerprint([]SnapBead{a, b, added}); got == base {
+		t.Error("a new child must change the fingerprint")
+	}
+}
+
+// TestDetectStalledPlans_NoNewStateOnlyWithMatchingFingerprint is the pure half
+// of the invariant: NoNewState is true exactly when a recorded fingerprint from
+// a previous replan still matches the current plan.
+func TestDetectStalledPlans_NoNewStateOnlyWithMatchingFingerprint(t *testing.T) {
+	cfg := StallConfig{StallThreshold: 6 * time.Hour, MaxReplans: 5}
+	child := childSnap("c1", "e1", beads.StatusOpen, baseTime.Add(-48*time.Hour), time.Time{})
+	fp := planFingerprint([]SnapBead{child})
+
+	cases := []struct {
+		name          string
+		recorded      string
+		wantNoNew     bool
+		wantDifferent string
+	}{
+		{"no previous replan", "", false, "first replan must still be allowed"},
+		{"previous replan recorded this plan", fp, true, "an identical plan must escalate"},
+		{"previous replan recorded another plan", "deadbeef", false, "a changed plan must replan again"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			epic := epicSnap("e1", "epic", PlanStatusApproved, 1)
+			epic.ReplanFingerprint = tc.recorded
+			got := DetectStalledPlans([]SnapBead{epic, child}, baseTime, cfg)
+			if len(got) != 1 {
+				t.Fatalf("expected 1 stalled plan, got %d", len(got))
+			}
+			if got[0].NoNewState != tc.wantNoNew {
+				t.Errorf("NoNewState = %v, want %v (%s)", got[0].NoNewState, tc.wantNoNew, tc.wantDifferent)
+			}
+			if got[0].Fingerprint != fp {
+				t.Errorf("Fingerprint = %q, want %q", got[0].Fingerprint, fp)
+			}
+			if got[0].CapReached {
+				t.Error("NoNewState must never be confused with CapReached")
+			}
+		})
+	}
+}

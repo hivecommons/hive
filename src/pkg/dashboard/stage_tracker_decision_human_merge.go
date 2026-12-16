@@ -84,6 +84,13 @@ func decisionForHumanMerge(it StageTrackerItem, held bool) *StageTrackerDecision
 			queue.ReasonIfDisabled = "Hive never merges a PR with the needs-owner-merge label; merge it now as maintainer"
 		}
 	}
+	if stageTrackerNeedsRebase(it) && queue.Enabled {
+		// A branch that conflicts with its base cannot enter the merge queue
+		// until it is rebased (hivecommons/hive#24311): the merge-now click
+		// folds the rebase in and leads, so the row never offers a merge Tide
+		// cannot take (decisionOfferRefusal enforces the same rule).
+		queue.Enabled, queue.ReasonIfDisabled = false, decisionWhyConflictingQueue
+	}
 	if it.DCOUnsigned > 0 {
 		mergeNow.Consequence += "; " + decisionDCOConsequence(it)
 		queue.Consequence += "; " + decisionDCOConsequence(it)
