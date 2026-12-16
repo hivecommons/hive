@@ -1978,6 +1978,42 @@ hivectl hives hub remove commons       # stop tracking; Hive profiles are kept
 
 See the [adoption and refresh reference](#hub-adoption-and-refresh-reference) for repository snapshots, partial failures and how previously reviewed Hives are retained.
 
+### relay — status and stop without a checkout
+
+`hivectl relay` reads and controls the relay of a saved hive profile or named relay ([#24535](https://github.com/hivecommons/hive/issues/24535)) with only the installed `hivectl`: no hive checkout and no `just`. A name resolves to its instance directory, `~/.config/hive/instances/<name>` — the one `just contribute-hive-instance <name>` runs in — and every verb reads the PID record and `relay-status.json` there, asking docker or podman only for the container that record names.
+
+```bash
+hivectl relay status acme-opus              # one line: state, task, isolation, hive
+hivectl relay status acme-opus -o json      # the versioned status object
+hivectl relay status acme-opus -o json --watch   # one JSON object per line, on every change
+hivectl relay stop acme-opus                # returns once the relay and its container have exited
+```
+
+`relay stop` stops a container relay with its recorded runtime (a krun container is removed, since the stop signal never reaches the guest) and sends a native relay SIGTERM, then SIGKILL after 10 seconds, ending its tmux session. A native PID that no longer runs `contributor-relay` is never signaled. The relay's own shutdown drops its hub connection, which releases a task it held. Stopping a relay that is not running succeeds and reports `stopped`. Neither verb prints or takes a token.
+
+`-o json` (and `yaml`) prints this object. Readers must ignore fields they do not know; fields are only ever added within a `schema` major version.
+
+```json
+{
+  "schema": "hive.relay.status/v1",
+  "name": "acme-opus",
+  "hive": "https://acme.example",
+  "state": "working",
+  "isolation": { "runtime": "podman", "mode": "krun" },
+  "task": { "id": "ct-1", "repo": "owner/repo", "number": 123, "started_at": "2026-12-16T10:05:00Z" },
+  "updated_at": "2026-12-16T10:05:01Z"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `state` | `working` (holds a task), `draining` (holds a task its saved scope no longer covers, and takes no new one), `held` (the quota guard or provider quota is holding new work), `idle`, `stopped` (no live relay), or `error` (a live relay whose status cannot be read). |
+| `reason` | Why, when the state has one: `no_work`, `quota_held`, `cli_not_ready`, `all_subscriptions_disabled`, `no_repositories_selected`; for `error`, `pid_record_unreadable`, `status_unavailable` (not written yet, or written to a rootless-Docker staging copy), `status_unreadable` or `status_stale` (left by an earlier run). |
+| `isolation` | `runtime` is `docker`, `podman` or `native`; `mode` is the launcher's recorded mode (`krun`, `headless`, …) when it recorded one. |
+| `task` | The current task, or `null`: `id`, `repo` (`owner/repo` on GitHub, else the relay's canonical repository ID), `number` and `started_at`, each omitted when the relay did not report it. |
+
+`relay start`, `drain`, `pause`, `resume` and `hand-back` are not available yet; start a relay with `just contribute-hive-instance <name>` until they land.
+
 ### Contributor storage and adapter reference
 
 These are serialized formats and implementation contracts, not setup steps. Use the contributor tasks above to change consent; do not edit the generated environment file behind the profile store.

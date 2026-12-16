@@ -1,0 +1,277 @@
+package hivectl
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// Relay lifecycle without a hive checkout (#24535).
+//
+// `hivectl relay status` and `hivectl relay stop` read and end a saved relay
+// through the files it already keeps in its instance directory — the PID
+// record and relay-status.json — and the container runtime that record names.
+// Nothing here needs the Justfile or a source checkout.
+
+// RelayStatusSchemaV1 names the versioned status object. Readers must ignore
+// fields they do not know; fields are only ever added within a major version.
+const RelayStatusSchemaV1 = "hive.relay.status/v1"
+
+// Relay states. The issue's full set also names "paused"; that state needs the
+// relay-owned control channel and is not reported yet.
+const (
+	RelayStateWorking  = "working"
+	RelayStateIdle     = "idle"
+	RelayStateDraining = "draining"
+	RelayStateHeld     = "held"
+	RelayStateStopped  = "stopped"
+	RelayStateError    = "error"
+)
+
+// RelayStatusV1 is the machine-readable, credential-free status of one relay.
+type RelayStatusV1 struct {
+	Schema    string            `json:"schema" yaml:"schema"`
+	Name      string            `json:"name" yaml:"name"`
+	Hive      string            `json:"hive,omitempty" yaml:"hive,omitempty"`
+	State     string            `json:"state" yaml:"state"`
+	Reason    string            `json:"reason,omitempty" yaml:"reason,omitempty"`
+	Isolation *RelayIsolationV1 `json:"isolation,omitempty" yaml:"isolation,omitempty"`
+	Task      *RelayTaskV1      `json:"task" yaml:"task"`
+	// UpdatedAt is when the relay last wrote its status file, when known.
+	UpdatedAt string `json:"updated_at,omitempty" yaml:"updated_at,omitempty"`
+}
+
+// RelayIsolationV1 says how the relay runs: "docker", "podman" or "native",
+// and the launcher's mode ("krun", "headless", ...) when it recorded one.
+type RelayIsolationV1 struct {
+	Runtime string `json:"runtime" yaml:"runtime"`
+	Mode    string `json:"mode,omitempty" yaml:"mode,omitempty"`
+}
+
+// RelayTaskV1 is the task the relay currently holds.
+type RelayTaskV1 struct {
+	ID        string `json:"id,omitempty" yaml:"id,omitempty"`
+	Repo      string `json:"repo,omitempty" yaml:"repo,omitempty"`
+	Number    *int   `json:"number,omitempty" yaml:"number,omitempty"`
+	StartedAt string `json:"started_at,omitempty" yaml:"started_at,omitempty"`
+}
+
+// relayStatusSnapshot is the subset of relay-status.json the v1 projection
+// reads. Unlike LoadRelayStatus it is lenient: a relay newer than this hivectl
+// may add readiness values or fields, and status must still answer.
+type relayStatusSnapshot struct {
+	PID           int    `json:"pid"`
+	StartedAt     string `json:"started_at"`
+	Subscriptions []struct {
+		Readiness string `json:"readiness"`
+	} `json:"subscriptions"`
+	CurrentTask *struct {
+		Repository *string `json:"repository"`
+		TaskID     *string `json:"task_id"`
+		Issue      *int    `json:"issue"`
+		StartedAt  string  `json:"started_at"`
+		Draining   bool    `json:"draining"`
+	} `json:"current_task"`
+	IdleReason *string `json:"idle_reason"`
+	CLIReason  *string `json:"cli_reason"`
+}
+
+// InstanceRelayStatus reports the v1 status of the relay whose instance
+// directory is instance. hive is the saved hive it serves (any spelling
+// NormalizeHiveID accepts; empty omits it). It never starts or signals
+// anything: liveness is read the way RunningContributor reads it.
+func InstanceRelayStatus(ctx context.Context, name, hive string, instance *ProfileStore) RelayStatusV1 {
+	status := RelayStatusV1{Schema: RelayStatusSchemaV1, Name: name}
+	if hive != "" {
+		if id, err := NormalizeHiveID(hive); err == nil {
+			status.Hive = id
+		}
+	}
+	live, err := RunningContributor(ctx, instance)
+	if err != nil {
+		status.State, status.Reason = RelayStateError, "pid_record_unreadable"
+		return status
+	}
+	if live == nil {
+		status.State = RelayStateStopped
+		return status
+	}
+	status.Isolation = relayIsolation(live)
+	path := filepath.Join(instance.dir, "relay-status.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		status.State, status.Reason = RelayStateError, "status_unavailable"
+		return status
+	}
+	var snap relayStatusSnapshot
+	if err := json.Unmarshal(data, &snap); err != nil {
+		status.State, status.Reason = RelayStateError, "status_unreadable"
+		return status
+	}
+	// The snapshot must belong to the live relay: a status file left by an
+	// earlier run would otherwise describe work this relay is not doing.
+	if snap.PID != live.PID || (live.StartedAt != "" && snap.StartedAt != live.StartedAt) {
+		status.State, status.Reason = RelayStateError, "status_stale"
+		return status
+	}
+	if info, err := os.Stat(path); err == nil {
+		status.UpdatedAt = info.ModTime().UTC().Format(time.RFC3339)
+	}
+	if task := snap.CurrentTask; task != nil {
+		status.Task = &RelayTaskV1{Number: task.Issue, StartedAt: task.StartedAt}
+		if task.TaskID != nil {
+			status.Task.ID = *task.TaskID
+		}
+		if task.Repository != nil {
+			status.Task.Repo = shortRepository(*task.Repository)
+		}
+		status.State = RelayStateWorking
+		if task.Draining {
+			status.State = RelayStateDraining
+		}
+		return status
+	}
+	for _, sub := range snap.Subscriptions {
+		if sub.Readiness == "quota-held" {
+			status.State, status.Reason = RelayStateHeld, "quota_held"
+			return status
+		}
+	}
+	status.State, status.Reason = RelayStateIdle, "no_work"
+	switch {
+	case snap.IdleReason != nil && *snap.IdleReason != "":
+		status.Reason = strings.ReplaceAll(*snap.IdleReason, "-", "_")
+	case snap.CLIReason != nil && *snap.CLIReason != "":
+		status.Reason = "cli_not_ready"
+	}
+	return status
+}
+
+func relayIsolation(r *ContributorRelay) *RelayIsolationV1 {
+	iso := &RelayIsolationV1{Runtime: "native", Mode: r.Mode}
+	if r.ContainerName != "" {
+		iso.Runtime = r.ContainerRuntime
+	}
+	if r.IsolationClass == "microvm-krun" && iso.Mode == "" {
+		iso.Mode = "krun"
+	}
+	return iso
+}
+
+// shortRepository turns the relay's canonical "github/github.com/owner/repo"
+// into "owner/repo"; any other shape is returned unchanged.
+func shortRepository(id string) string {
+	parts := strings.Split(id, "/")
+	if len(parts) == 4 && parts[0] != "" && parts[1] != "" {
+		return parts[2] + "/" + parts[3]
+	}
+	return id
+}
+
+var (
+	// relayStopGrace is how long a native relay has to exit after SIGTERM
+	// before it is killed — the same 10 s `just contribute-stop` allows.
+	relayStopGrace = 10 * time.Second
+	relayStopPoll  = 200 * time.Millisecond
+	// relayProcessArgs reads a process's command line, so a recycled PID that
+	// no longer runs the relay is never signaled.
+	relayProcessArgs = func(ctx context.Context, pid int) (string, error) {
+		if data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline")); err == nil {
+			return strings.ReplaceAll(string(data), "\x00", " "), nil
+		}
+		out, err := runRelayCommand(ctx, "ps", "-o", "args=", "-p", strconv.Itoa(pid))
+		return string(out), err
+	}
+)
+
+// StopRelayInstance ends every live relay recorded in an instance directory,
+// as `just contribute-stop <name>` does, and reports how many it stopped. It
+// returns when each has exited: a container relay through its recorded
+// runtime (a krun one is removed, since the stop signal never reaches the
+// guest), a native relay by SIGTERM, then SIGKILL after relayStopGrace. In
+// both cases the relay's own shutdown drops its hub connection, which releases
+// any task it held. Stopping a relay that is not running succeeds with 0.
+func StopRelayInstance(ctx context.Context, instance *ProfileStore) (int, error) {
+	stopped := 0
+	for _, path := range instance.RelayPIDPaths() {
+		r, err := runningContributorAt(ctx, path)
+		if err != nil {
+			return stopped, err
+		}
+		if r == nil {
+			continue
+		}
+		if r.ContainerName != "" {
+			if err := StopContributor(ctx, instance, *r); err != nil {
+				return stopped, err
+			}
+			stopped++
+			continue
+		}
+		ok, err := stopNativeRelay(ctx, path, r)
+		if err != nil {
+			return stopped, err
+		}
+		if ok {
+			stopped++
+		}
+	}
+	return stopped, nil
+}
+
+// stopNativeRelay signals the relay process named by a live record. A PID now
+// running something other than the relay is left alone and reported as not
+// stopped.
+func stopNativeRelay(ctx context.Context, path string, r *ContributorRelay) (bool, error) {
+	args, err := relayProcessArgs(ctx, r.PID)
+	if err != nil || !strings.Contains(args, "contributor-relay") {
+		return false, nil
+	}
+	if err := signalRelayPID(r.PID, syscall.SIGTERM); err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			return false, nil
+		}
+		return false, fmt.Errorf("stop relay pid %d: %w", r.PID, err)
+	}
+	if !waitRelayExit(ctx, r.PID, relayStopGrace) {
+		if err := signalRelayPID(r.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return false, fmt.Errorf("kill relay pid %d: %w", r.PID, err)
+		}
+		if !waitRelayExit(ctx, r.PID, relayStopGrace) {
+			return false, fmt.Errorf("relay pid %d did not exit", r.PID)
+		}
+	}
+	if r.AgentSession != "" {
+		// "=" matches the tmux session name exactly, never a prefix.
+		_, _ = runRelayCommand(ctx, "tmux", "kill-session", "-t", "="+r.AgentSession)
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return true, fmt.Errorf("remove relay PID record: %w", err)
+	}
+	return true, nil
+}
+
+// waitRelayExit polls until pid is gone, the grace runs out, or ctx ends.
+func waitRelayExit(ctx context.Context, pid int, grace time.Duration) bool {
+	deadline := time.Now().Add(grace)
+	for {
+		if signalRelayPID(pid, 0) != nil {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(relayStopPoll):
+		}
+	}
+}
