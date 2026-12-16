@@ -342,6 +342,7 @@ type Server struct {
 	agentConfigMu sync.Mutex
 
 	acmmEvalMu       sync.RWMutex
+	acmmIssueMu      sync.Mutex
 	acmmEvalCache    *ACMMEvaluation
 	acmmEvalCachedAt time.Time
 
