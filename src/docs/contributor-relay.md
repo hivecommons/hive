@@ -2971,6 +2971,74 @@ Every other hub that advertises `busy_elsewhere_v1` in
 
 The local PR-review cycle belongs to no hive and is not reported.
 
+### Pausing a task and handing it back (`task_pause_v1`, `task_release_v1`)
+
+A contributor who steps away can freeze their agent without losing the task,
+and one who stops can give the task back at once instead of stranding the issue
+until the lease runs out
+([#24537](https://github.com/hivecommons/hive/issues/24537)). Both are
+negotiated: a relay or a hub without them behaves exactly as before.
+
+`auth_ok` advertises the tokens and the hive's maximum hold:
+
+```jsonc
+{ "server_capabilities": [..., "task_release_v1", "task_pause_v1"], "task_pause_max_hold_s": 3600 }
+```
+
+**Pause.** The relay reports a frozen task, and that it is running again:
+
+```jsonc
+{ "type": "task_paused",  "task_id": "ct-...", "task_gen": 7 }
+{ "type": "task_resumed", "task_id": "ct-...", "task_gen": 7 }
+```
+
+- While paused the hub keeps the lease, the issue claim and the issue hold,
+  and the wedged-task backstop leaves the task alone. The lease runs to
+  `paused_at + task_pause_max_hold_s` instead of the progress-renewed 30
+  minutes, and the hub renews the issue claim itself every ten minutes in place
+  of the `task_progress` renewals a frozen agent no longer sends.
+- `task_resumed` puts the task back on the ordinary progress lease, renewed
+  from that moment.
+- When the hold passes the hub releases the task as a hand-back (below, no
+  failure booked) and sends `task_revoke` with reason `pause_hold_expired`.
+- `paused_at` is stored on the lease, so a pause survives a reconnect and a hub
+  restart without its clock restarting: the relay re-states `task_paused`
+  after it re-adopts the task, and the hold still ends at the first pause's
+  deadline.
+- A frame for a task the connection does not hold, or under a stale
+  `task_gen`, is ignored, as is any pause on a hive that refuses them.
+- The maximum is `contribute.pause_max_hold_s` (seconds; default 3600, capped
+  at 86400). `0` refuses pauses: the hub then omits `task_pause_v1` and
+  `task_pause_max_hold_s`.
+- The relay is expected to stop its own progress watchdog while paused and
+  restart it on resume, send no `ready`, and decline pushed assignments.
+
+**Hand-back.** The relay gives a running task back on purpose:
+
+```jsonc
+// relay -> hub
+{ "type": "task_release", "task_id": "ct-...", "task_gen": 7,
+  "reason": "contributor_paused_too_long | contributor_quit | contributor_hand_back" }
+// hub -> relay
+{ "type": "task_released", "task_id": "ct-..." }
+```
+
+- The hub revokes the lease, releases the issue claim (with the forge release
+  marker, as for every other release; a claim kept for a covering PR stays) and
+  the issue hold, bumps the generation, and books no failure, no quarantine
+  step and no reclaim cooldown. The issue can go to another contributor on the
+  next selection.
+- Any other `reason` reads as `contributor_hand_back`.
+- The hub always answers `task_released`, also for a task it no longer holds
+  against that connection, so a stopping relay is never left waiting.
+- The run log records the task as `abandoned` with scenario
+  `abandoned_release`, and the Operations tab's decisions as `handed_back`;
+  neither counts as a failure.
+
+Compare an unsolicited `ready` while holding a task, which the hub still books
+as `abandoned_handback` with a failure cooldown, and `task_failed`, which counts
+toward the issue's quarantine.
+
 ### Provider adapter sources
 
 The `src/pkg/rotation` probers normalize each provider's usage into the reading
