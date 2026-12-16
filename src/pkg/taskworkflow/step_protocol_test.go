@@ -158,3 +158,151 @@ func TestStepProgressRefusals(t *testing.T) {
 		t.Fatalf("progress after the attempt finished must be refused, got %v", err)
 	}
 }
+
+func TestCheckSchemaRefusals(t *testing.T) {
+	bad := []map[string]any{
+		{"pattern": "x"},
+		{"type": "thing"},
+		{"type": 5},
+		{"properties": "x"},
+		{"properties": map[string]any{"a": "x"}},
+		{"properties": map[string]any{"a": map[string]any{"type": "nope"}}},
+		{"required": "a"},
+		{"required": []any{1}},
+		{"items": "x"},
+		{"items": map[string]any{"type": "nope"}},
+		{"enum": []any{}},
+		{"minimum": "1"},
+		{"maximum": "1"},
+		{"additionalProperties": "no"},
+	}
+	for i, s := range bad {
+		if checkSchema(s, 0) == "" {
+			t.Errorf("case %d accepted: %v", i, s)
+		}
+	}
+	deep := map[string]any{"type": "object"}
+	for i := 0; i < MaxSchemaDepth+2; i++ {
+		deep = map[string]any{"items": deep}
+	}
+	if checkSchema(deep, 0) == "" {
+		t.Error("a schema nested past MaxSchemaDepth was accepted")
+	}
+	ok := map[string]any{"type": "object", "required": []any{"a"}, "additionalProperties": false,
+		"properties": map[string]any{"a": map[string]any{"type": "array", "items": map[string]any{"type": "number", "minimum": 0.0, "maximum": 9.0}}}}
+	if why := checkSchema(ok, 0); why != "" {
+		t.Errorf("good schema refused: %s", why)
+	}
+}
+
+func TestValidateResultKeywords(t *testing.T) {
+	schema := map[string]any{
+		"type": "object", "required": []any{"n"}, "additionalProperties": false,
+		"properties": map[string]any{
+			"n":    map[string]any{"type": "number", "minimum": 1.0, "maximum": 5.0},
+			"kind": map[string]any{"enum": []any{"a", "b"}},
+			"list": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+			"flag": map[string]any{"type": "boolean"},
+			"none": map[string]any{"type": "null"},
+		},
+	}
+	good := []string{`{"n":2.5}`, `{"n":1,"kind":"a","list":[1,2],"flag":true,"none":null}`}
+	for _, r := range good {
+		if err := ValidateResult(schema, r); err != nil {
+			t.Errorf("%s refused: %v", r, err)
+		}
+	}
+	bad := []string{`{"n":0}`, `{"n":6}`, `{"n":2,"kind":"c"}`, `{"n":2,"list":[1.5]}`, `{"n":2,"list":["x"]}`,
+		`{"n":2,"extra":1}`, `{"n":2,"flag":"yes"}`, `{"n":2,"none":1}`, `[1]`, `{"n":2} trailing`, ``}
+	for _, r := range bad {
+		if err := ValidateResult(schema, r); err == nil {
+			t.Errorf("%q accepted", r)
+		}
+	}
+	if err := ValidateResult(schema, strings.Repeat("x", MaxResultBytes+1)); err == nil {
+		t.Error("an oversized result was accepted")
+	}
+	if err := ValidateResult(nil, "anything"); err != nil {
+		t.Errorf("no schema must accept any string: %v", err)
+	}
+	if err := ValidateResult(map[string]any{"type": "number"}, "3.0"); err != nil {
+		t.Errorf("3.0 is a number: %v", err)
+	}
+	if err := ValidateResult(map[string]any{"type": "integer"}, "3.0"); err != nil {
+		t.Errorf("3.0 is an integer value: %v", err)
+	}
+	if err := ValidateResult(map[string]any{"type": "integer"}, "3.5"); err == nil {
+		t.Error("3.5 is not an integer")
+	}
+	if err := ValidateResult(map[string]any{"type": "string"}, "5"); err == nil {
+		t.Error("a number is not a string")
+	}
+}
+
+func TestResultFieldAccess(t *testing.T) {
+	res := `{"s":"text","n":12,"b":true,"z":null,"o":{"k":1},"a":[10,{"x":"y"}]}`
+	want := map[string]string{"s": "text", "n": "12", "b": "true", "o": `{"k":1}`, "a.0": "10", "a.1.x": "y", "a.1": `{"x":"y"}`}
+	for path, w := range want {
+		got, err := resultField(res, strings.Split(path, "."))
+		if err != nil || got != w {
+			t.Errorf("%s = %q, %v; want %q", path, got, err, w)
+		}
+	}
+	for _, path := range []string{"z", "missing", "a.9", "a.x", "s.deeper", "o.k.deeper"} {
+		if _, err := resultField(res, strings.Split(path, ".")); err == nil {
+			t.Errorf("%s accepted", path)
+		}
+	}
+	if _, err := resultField(`{"a":1} {"b":2}`, []string{"a"}); err == nil {
+		t.Error("two JSON values accepted")
+	}
+}
+
+func TestCompleteWaitHonorsResultSchema(t *testing.T) {
+	doc := `apiVersion: workflow.hivecommons.dev/v1alpha1
+kind: TaskWorkflow
+metadata:
+  name: cb
+spec:
+  steps:
+    - id: wait
+      wait: callback
+      timeout: 10m
+      result_schema: { type: object, required: [url] }
+`
+	h := newHarness(t, doc)
+	r := h.start("cb", nil)
+	h.tickN(2)
+	if _, err := h.eng.CompleteWait("cb", r.ID, "wait", true, "not json", "token:t"); !errors.Is(err, ErrResultInvalid) {
+		t.Fatalf("err = %v, want ErrResultInvalid", err)
+	}
+	h.wantStep(r, "wait", StepRunning)
+	if _, err := h.eng.CompleteWait("cb", r.ID, "wait", true, `{"url":"https://x"}`, "token:t"); err != nil {
+		t.Fatal(err)
+	}
+	h.wantStep(r, "wait", StepSucceeded)
+}
+
+func TestParamConstraintLimits(t *testing.T) {
+	enum := make([]string, MaxParamEnum+1)
+	for i := range enum {
+		enum[i] = strings.Repeat("v", i+1)
+	}
+	for _, p := range []Param{
+		{Name: "a", Enum: enum},
+		{Name: "b", Enum: []string{"x", "x"}},
+		{Name: "c", Pattern: strings.Repeat("a", MaxParamPatternLen+1)},
+		{Name: "d", Pattern: "("},
+	} {
+		w := mustParse(t, protocolYAML)
+		w.Spec.Params = []Param{p}
+		w.Spec.Steps[0].Prompt = "x"
+		w.Spec.Steps[1].Prompt = "x"
+		if !HasErrors(Validate(w, Env{AgentExists: func(string) bool { return true }})) {
+			t.Errorf("param %s accepted", p.Name)
+		}
+	}
+	if err := (Param{Name: "d", Pattern: "("}).checkConstraints("x"); err == nil {
+		t.Error("an invalid pattern must refuse the value")
+	}
+}
