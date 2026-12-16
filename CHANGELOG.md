@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.231.1)
+
+### Fixed
+
+- fix: anchor the skins list to its trigger and even out the view-level cells (#24256)
+
 ## 2026-12-16 (v6.231.0)
 
 ### Added
