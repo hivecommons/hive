@@ -154,6 +154,10 @@
       // A non-hive automation account (github-actions[bot], renovate): a cog,
       // distinct from the clanker's robot head.
       bot: '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/>',
+      // No producer was recorded for this item: a question mark, deliberately
+      // unlike the person, robot, hive or cog, so "unknown" never reads as a
+      // confident actor (tracker-row-producer.js).
+      unknown: '<circle cx="8" cy="8" r="6"/><path d="M6.1 6.2a2 2 0 1 1 2.7 1.9c-.5.2-.8.6-.8 1.2v.4"/><circle cx="8" cy="11.6" r="0.7"/>',
       pr: '<circle cx="4" cy="3" r="1.5"/><circle cx="4" cy="13" r="1.5"/><circle cx="12" cy="13" r="1.5"/><path d="M4 4.5v7M12 11.5V7a2 2 0 0 0-2-2H8"/>',
       // Merge-gate cues (#15073): sweep = two arrows chasing (spins while
       // hive's sweep is on the PR); wait = a clock (waiting for the next pass).

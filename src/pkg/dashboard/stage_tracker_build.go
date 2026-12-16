@@ -748,6 +748,10 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerApplyTriagePR(resp.Items)
 	stageTrackerMarkClosedBy(resp.Items, s.mergedLedger().ClosedBy)
 	stageTrackerResolveActors(resp.Items)
+	// Producer labels come from recorded evidence (a relay session's claim, a
+	// dashboard action), never from the shared contributor login; see
+	// actor_kind.go. Runs after the claimants and operator actions are stamped.
+	stageTrackerResolveActivityActors(resp.Items)
 	stageTrackerResolveHumanAttention(resp.Items)
 	stageTrackerResolveHumanGates(resp.Items, now)
 	resp.People = stageTrackerPeople(resp.Items, s.mergedLedger().Since(now.Add(-mergedLedgerRetention), now), isClankerOwner, now)
