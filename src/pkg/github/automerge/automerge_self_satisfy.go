@@ -28,7 +28,12 @@ package automerge
 //   - the PR's stage is 080 awaiting-merge-admission, 095 pre-merge-soak or
 //     100 merge-queue — the hive reviewed the current head, approved it and
 //     found nothing left. 050/060 (review pending or gated), 070–074 (sent
-//     back) and 090 (a person's merge) are never labelled;
+//     back) and 090 (a person's merge) are never labelled. The one opt-in
+//     exception is 050 review-pending: with
+//     governor.merge_gate_self_satisfy_stage_050 on (default off) a trusted,
+//     green, mergeable PR parked there is labelled under every other gate
+//     here, so it no longer waits for a person's label round
+//     (hivecommons/hive#24363);
 //   - the repository's auto-merge is on and the PR carries no
 //     needs-owner-merge label: a person's merge keeps a person's labels;
 //   - the PR carries no size/xl or size/xxl label: an oversize change stays
@@ -91,6 +96,10 @@ type SelfSatisfyPolicy struct {
 	Enabled    bool
 	Soak       time.Duration
 	MaxPerPass int
+	// Stage050 is governor.merge_gate_self_satisfy_stage_050 (default off):
+	// a PR at stage/050-review-pending is eligible too, under every other
+	// gate the pass applies (hivecommons/hive#24363).
+	Stage050 bool
 }
 
 func (p SelfSatisfyPolicy) effectiveMaxPerPass() int {
@@ -108,6 +117,9 @@ type SelfSatisfyEvent struct {
 	Author  string
 	Labels  []string
 	Soak    time.Duration
+	// Stage is the PR's stage label when it was labelled, so the audit
+	// trail tells an opt-in stage/050 write from an 080/095/100 one.
+	Stage string
 }
 
 // SelfSatisfyResult summarises one pass.
@@ -143,6 +155,9 @@ type selfSatisfyFacts struct {
 	// computed mergeability: the boolean must be true and the state must be
 	// one of clean/unstable/blocked.
 	RequireMergeable bool
+	// AllowReviewPending admits stage/050-review-pending alongside
+	// 080/095/100 (governor.merge_gate_self_satisfy_stage_050).
+	AllowReviewPending bool
 }
 
 // selfSatisfyAuthorEligible reports whether the PR is the hive's own or a
@@ -179,12 +194,19 @@ func selfSatisfyExcludedLabel(labels []string) string {
 // selfSatisfyStageSkipReason returns "" when the PR's stage means the hive
 // reviewed and approved its current head and nothing but the merge is left:
 // 080 awaiting-merge-admission, 095 pre-merge-soak or 100 merge-queue. Any
-// other stage — none yet, review pending or gated (050/060), sent back
-// (070–074), parked (085) or a person's merge (090) — is a skip.
-func selfSatisfyStageSkipReason(labels []string) string {
+// other stage (none yet, review pending or gated 050/060, sent back 070 to
+// 074, parked 085 or a person's merge 090) is a skip, except 050
+// when allowReviewPending is set (governor.merge_gate_self_satisfy_stage_050,
+// hivecommons/hive#24363).
+func selfSatisfyStageSkipReason(labels []string, allowReviewPending bool) string {
 	switch stage := stagelabels.Current(labels); stage {
 	case stagelabels.AwaitingMergeAdmission, stagelabels.PreMergeSoak, stagelabels.MergeQueue:
 		return ""
+	case stagelabels.ReviewPending:
+		if allowReviewPending {
+			return ""
+		}
+		return "stage:" + stage.Label()
 	case stagelabels.None:
 		return "stage:none"
 	default:
@@ -217,7 +239,7 @@ func selfSatisfySkipReason(f selfSatisfyFacts) string {
 	if label := selfSatisfyExcludedLabel(f.Labels); label != "" {
 		return "label:" + strings.ToLower(label)
 	}
-	if reason := selfSatisfyStageSkipReason(f.Labels); reason != "" {
+	if reason := selfSatisfyStageSkipReason(f.Labels, f.AllowReviewPending); reason != "" {
 		return reason
 	}
 	if hasLabel(f.Labels, selfSatisfyLGTMLabel) && hasLabel(f.Labels, selfSatisfyApprovedLabel) {
@@ -460,16 +482,17 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			// Cheap pre-filter on the list payload; a fresh read follows for
 			// every candidate that survives it.
 			pre := selfSatisfyFacts{
-				State:           listed.GetState(),
-				Draft:           listed.GetDraft(),
-				BaseRef:         listed.GetBase().GetRef(),
-				Labels:          labelNames(listed.Labels),
-				CreatedAt:       listed.GetCreatedAt().Time,
-				HeadPushedAt:    listed.GetUpdatedAt().Time,
-				Now:             c.now(),
-				Soak:            policy.Soak,
-				HeadSHA:         listed.GetHead().GetSHA(),
-				LastAppliedHead: c.selfSatisfyLastApplied(owner, repo, number),
+				State:              listed.GetState(),
+				Draft:              listed.GetDraft(),
+				BaseRef:            listed.GetBase().GetRef(),
+				Labels:             labelNames(listed.Labels),
+				CreatedAt:          listed.GetCreatedAt().Time,
+				HeadPushedAt:       listed.GetUpdatedAt().Time,
+				Now:                c.now(),
+				Soak:               policy.Soak,
+				HeadSHA:            listed.GetHead().GetSHA(),
+				LastAppliedHead:    c.selfSatisfyLastApplied(owner, repo, number),
+				AllowReviewPending: policy.Stage050,
 			}
 			if d := listed.GetBase().GetRepo().GetDefaultBranch(); d != "" {
 				pre.DefaultBranch = d
@@ -492,20 +515,21 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				continue
 			}
 			facts := selfSatisfyFacts{
-				State:            pr.GetState(),
-				Draft:            pr.GetDraft(),
-				BaseRef:          pr.GetBase().GetRef(),
-				DefaultBranch:    pr.GetBase().GetRepo().GetDefaultBranch(),
-				Labels:           labelNames(pr.Labels),
-				CreatedAt:        pr.GetCreatedAt().Time,
-				HeadPushedAt:     c.headPushedAt(ctx, owner, repo, number, head, pr),
-				Now:              c.now(),
-				Soak:             policy.Soak,
-				HeadSHA:          head,
-				LastAppliedHead:  c.selfSatisfyLastApplied(owner, repo, number),
-				MergeableState:   pr.GetMergeableState(),
-				Mergeable:        pr.Mergeable,
-				RequireMergeable: true,
+				State:              pr.GetState(),
+				Draft:              pr.GetDraft(),
+				BaseRef:            pr.GetBase().GetRef(),
+				DefaultBranch:      pr.GetBase().GetRepo().GetDefaultBranch(),
+				Labels:             labelNames(pr.Labels),
+				CreatedAt:          pr.GetCreatedAt().Time,
+				HeadPushedAt:       c.headPushedAt(ctx, owner, repo, number, head, pr),
+				Now:                c.now(),
+				Soak:               policy.Soak,
+				HeadSHA:            head,
+				LastAppliedHead:    c.selfSatisfyLastApplied(owner, repo, number),
+				MergeableState:     pr.GetMergeableState(),
+				Mergeable:          pr.Mergeable,
+				RequireMergeable:   true,
+				AllowReviewPending: policy.Stage050,
 			}
 			if facts.DefaultBranch == "" {
 				result.Skipped++
@@ -583,10 +607,10 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				continue
 			}
 			c.recordSelfSatisfyApplied(owner, repo, number, head)
-			event := SelfSatisfyEvent{Repo: displayRepo, Number: number, HeadSHA: head, Author: item.Author, Labels: append([]string(nil), labels...), Soak: policy.Soak}
+			event := SelfSatisfyEvent{Repo: displayRepo, Number: number, HeadSHA: head, Author: item.Author, Labels: append([]string(nil), labels...), Soak: policy.Soak, Stage: stagelabels.Current(facts.Labels).Label()}
 			result.Applied++
 			result.AppliedPRs = append(result.AppliedPRs, event)
-			c.info("self-satisfy merge gate applied", "repo", displayRepo, "pr", number, "head", head, "author", item.Author, "labels", labels, "soak", policy.Soak)
+			c.info("self-satisfy merge gate applied", "repo", displayRepo, "pr", number, "head", head, "author", item.Author, "labels", labels, "soak", policy.Soak, "stage", event.Stage)
 			if c.selfSatisfyAudit != nil {
 				c.selfSatisfyAudit(event)
 			}

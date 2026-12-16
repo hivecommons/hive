@@ -57,3 +57,31 @@ func TestMergeGateSelfSatisfyRejectsNegativeValues(t *testing.T) {
 		}
 	}
 }
+
+// governor.merge_gate_self_satisfy_stage_050 is an opt-in: absent or false
+// keeps the pass at 080/095/100 (hivecommons/hive#24363).
+func TestMergeGateSelfSatisfyStage050DefaultsOff(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		yaml string
+		want bool
+	}{
+		{name: "absent is off", yaml: "governor: {}", want: false},
+		{name: "explicit false", yaml: "governor: {merge_gate_self_satisfy_stage_050: false}", want: false},
+		{name: "explicit true", yaml: "governor: {merge_gate_self_satisfy_stage_050: true}", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cfg Config
+			if err := yaml.Unmarshal([]byte(tc.yaml), &cfg); err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.MergeGateSelfSatisfyStage050(); got != tc.want {
+				t.Fatalf("MergeGateSelfSatisfyStage050() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	var nilCfg *Config
+	if nilCfg.MergeGateSelfSatisfyStage050() {
+		t.Fatal("a nil config must not enable the stage 050 opt-in")
+	}
+}
