@@ -134,6 +134,9 @@ type repoItemDecisionRequest struct {
 	To string `json:"to,omitempty"`
 	// Reply with decision "model-reply" is the workflow model's verb.
 	Reply string `json:"reply,omitempty"`
+	// Issue with decision "release-filed-for-help" on a PR is the issue the
+	// PR's filed-for-help park names (api_repo_item_release_filed_for_help.go).
+	Issue int `json:"issue,omitempty"`
 	// OverrideReason lets an approve / merge-now / queue-merge decision
 	// proceed past a writer's open change request (hivecommons/hive#20067).
 	// It is honoured only after the dashboard has shown the open change
@@ -590,6 +593,8 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 		s.audit.LogRecord(user, auditRepoItemDecisionModelReply, auditDetail("repo", repoFull, "number", numStr, "workflow", profile.Name+"@"+profile.Version, "reply", verb, "decision", event.Decision), "", repoFull, number)
 		jsonResponse(w, repoItemDecisionResponse{OK: true, Repo: repoFull, Number: number, Decision: decision, Status: "unparked", Label: ghpkg.HumanAckLabel,
 			Result: repoItemDecisionResult(repoFull, number, itemType, decision, event.Decision, "", ghpkg.HumanAckLabel, nil)})
+	case repoItemDecisionReleaseFiledForHelp:
+		s.handleRepoItemReleaseFiledForHelp(ctx, w, repoFull, number, itemType, user, comment, body.Issue)
 	case repoItemDecisionReroute:
 		if itemType != "pr" {
 			jsonError(w, "reroute applies to pull requests", http.StatusBadRequest)
@@ -654,7 +659,7 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 		}
 		s.handlePullRequestMergeDecision(ctx, w, repoFull, number, user, s.dashboardActorFromRequest(r), decision, comment)
 	default:
-		jsonError(w, "unknown decision; want approve, direction, model-reply, close-superseded, close-wontfix, close-read, close-issue, adopt, reroute, re-author, merge-now or queue-merge", http.StatusBadRequest)
+		jsonError(w, "unknown decision; want approve, direction, model-reply, close-superseded, close-wontfix, close-read, close-issue, release-filed-for-help, adopt, reroute, re-author, merge-now or queue-merge", http.StatusBadRequest)
 	}
 }
 

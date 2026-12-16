@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.237.0)
+
+### Added
+
+- Activity monitor rows stuck on a filed-for-help marker (an issue nobody else in the hive claims, or a PR its filer opened against it) now open the decision popover and lead with **Let \<agent\> work on this**, which posts a note naming you and removes the marker instead of a hand edit of hidden HTML on GitHub; the row's tooltip says when a configured release wait hands the issue back ([#24141](https://github.com/hivecommons/hive/issues/24141)).
+
+## 2026-12-16 (v6.236.4)
+
+### Fixed
+
+- The advisory mutation job now ends gremlins and every process it started when its time budget runs out, limits gremlins to two workers (and one times the coverage time per mutant on `pkg/dashboard`), keeps the surviving mutants it had already found in the report, and reports a failed coverage run as "coverage failed / not tested" instead of passing silently (#24259).
+
 ## 2026-12-16 (v6.236.3)
 
 ### Fixed

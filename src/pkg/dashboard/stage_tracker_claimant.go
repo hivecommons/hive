@@ -21,11 +21,17 @@ import (
 // (Login is the GitHub login). Since is when they took it when known;
 // Source says where the identity was read from.
 type StageTrackerClaimant struct {
-	Kind  string     `json:"kind"`
-	Login string     `json:"login,omitempty"`
-	Agent string     `json:"agent,omitempty"`
-	Hive  string     `json:"hive,omitempty"`
-	Since *time.Time `json:"since,omitempty"`
+	Kind  string `json:"kind"`
+	Login string `json:"login,omitempty"`
+	Agent string `json:"agent,omitempty"`
+	Hive  string `json:"hive,omitempty"`
+	// Session is the relay session that took a contributor claim
+	// (claims.Claim.Session), when the ledger recorded one. The holder's login
+	// is the shared contributor registration, so this is what tells two relay
+	// sessions under one id apart, and what the row's actor label carries when
+	// the holder is a clanker (actor_kind.go).
+	Session string     `json:"session,omitempty"`
+	Since   *time.Time `json:"since,omitempty"`
 	// ExpiresAt is when the holder's claim lapses unless renewed. It is
 	// carried only for ledger claims (the claim itself knows its lease);
 	// marker, assignee and author derivations leave it empty, and the phone
@@ -92,6 +98,7 @@ func stageTrackerIssueClaimant(in stageTrackerClaimInputs) *StageTrackerClaimant
 			out.Kind, out.Agent = claimantKindHiveAgent, c.Holder
 		case claims.KindContributor, claims.KindExternal:
 			out.Kind, out.Login = claimantKindClanker, c.Holder
+			out.Session = c.Session
 		default:
 			out.Kind, out.Login = claimantKindPerson, c.Holder
 		}

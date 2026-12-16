@@ -179,7 +179,7 @@ func TestStageTrackerDecidedProjection(t *testing.T) {
 			DecisionNeeded: &StageTrackerDecision{Question: "@hanthor requested changes on this head", AskedBy: decisionAskedByReviewer}}}
 		s.applyDecidedProjection(items, now)
 		pr := items[0]
-		if pr.Decided == nil || pr.Decided.Effect != decidedEffectPending {
+		if pr.Decided == nil || pr.Decided.Effect != decidedEffectDeferred {
 			t.Fatalf("decided = %+v", pr.Decided)
 		}
 		if pr.Stage != stagelabels.Fixing.Number() || pr.Decided.StageBefore != stagelabels.NeedsDecision.Number() || pr.Decided.Stage != stagelabels.Fixing.Number() {
@@ -188,8 +188,8 @@ func TestStageTrackerDecidedProjection(t *testing.T) {
 		if pr.DecisionNeeded != nil || contains(pr.Modifiers, modNeedsHuman) || pr.MergeGate != nil {
 			t.Fatalf("stale 085 ask survived the decision: %+v", pr)
 		}
-		if pr.Caption != "Waiting for fixer · no code work observed" || pr.CodeActivity == nil || pr.CodeActivity.Active || pr.DisplayColumn != trackerNumberReviewPending {
-			t.Fatalf("caption %q", pr.Caption)
+		if pr.Decided.Asked != "the author agent" || pr.Decided.AskedAt == nil || !strings.Contains(pr.Caption, "Asked the author agent at 17:51 UTC · waiting") {
+			t.Fatalf("deferred state did not name the ask: decided %+v caption %q", pr.Decided, pr.Caption)
 		}
 		if !strings.HasPrefix(pr.Decided.Title, "You chose Let hive decide · hive decided: direction given (") {
 			t.Fatalf("title %q must lead with the choice, not the stale ask", pr.Decided.Title)

@@ -4,21 +4,59 @@
 # exercised by tests (src/pkg/dashboard/contribute_local_relay_preflight_test.go)
 # instead of living only inside recipe bodies.
 #
-#   hive_relay_pid_file             path of the relay's pid record
+#   hive_relay_instance_key         key of THIS relay instance's pid record
+#   hive_relay_pid_file [key]       path of the instance's pid record
+#   hive_local_relay_pid_files [dir] every pid record in dir (all instances)
 #   hive_instance_name NAME         validated, lowercased instance identity
 #   hive_instance_tmux_session NAME tmux session name for an instance
 #   hive_live_local_relay [file]    "PID SESSION" of a live local relay, or rc 1
 #   hive_refuse_if_local_relay_running [file]
 #                                   rc 1 + message when a local relay is live
 #   hive_stop_local_relay [file]    stop the live local relay; rc 1 if none
+#   hive_stop_local_relays [dir]    stop every recorded local relay in dir
 #   hive_local_sandbox_probe        run `true` through a bubblewrap sandbox
 #   hive_local_sandbox_preflight BACKEND
 #                                   rc 1 + remediation when the probe fails
 
-# The same path bin/contributor-relay.js writes (RELAY_PID_FILE) and hivectl
-# reads (relayPIDFileName in src/pkg/hivectl/profiles.go).
+# Instance record key (concurrent isolated relays, #24315): the sanitized
+# HIVE_CONTRIBUTOR_INSTANCE, else "default". It matches relayInstanceKey() in
+# bin/contributor-relay.js, so the shell guard and the relay name the SAME
+# per-instance record. Distinct keys are distinct instances and may run side by
+# side; one key is one record, and two processes must never share it (#14833).
+hive_relay_instance_key() {
+  local raw="${HIVE_CONTRIBUTOR_INSTANCE:-}"
+  raw="$(printf '%s' "$raw" | LC_ALL=C tr -cd 'A-Za-z0-9._-' | cut -c1-64)"
+  printf '%s\n' "${raw:-default}"
+}
+
+# The same path bin/contributor-relay.js writes (RELAY_PID_FILE): the explicit
+# HIVE_RELAY_PID_FILE, else the per-instance record. The default instance keeps
+# the legacy contributor-relay.pid name; a named instance gets
+# contributor-relay.<instance>.pid. hivectl reads the default name plus every
+# per-instance record (RelayPIDPaths in src/pkg/hivectl/profiles.go).
 hive_relay_pid_file() {
-  printf '%s\n' "${HIVE_RELAY_PID_FILE:-${HIVE_CONTRIBUTOR_CONFIG_DIR:-${HOME}/.config/hive}/contributor-relay.pid}"
+  local key="${1:-}"
+  [[ -n "$key" ]] || key="$(hive_relay_instance_key)"
+  local dir="${HIVE_CONTRIBUTOR_CONFIG_DIR:-${HOME}/.config/hive}"
+  if [[ "$key" == "default" ]]; then
+    printf '%s\n' "${HIVE_RELAY_PID_FILE:-${dir}/contributor-relay.pid}"
+  else
+    printf '%s\n' "${HIVE_RELAY_PID_FILE:-${dir}/contributor-relay.${key}.pid}"
+  fi
+}
+
+# hive_local_relay_pid_files [dir] lists every pid record in dir: the default
+# contributor-relay.pid plus every per-instance contributor-relay.<key>.pid.
+# One config dir can hold several isolated relays (#24315), so stop/report paths
+# walk the whole set instead of assuming one record.
+hive_local_relay_pid_files() {
+  local dir="${1:-${HIVE_CONTRIBUTOR_CONFIG_DIR:-${HOME}/.config/hive}}"
+  local f
+  [[ -f "${dir}/contributor-relay.pid" ]] && printf '%s\n' "${dir}/contributor-relay.pid"
+  for f in "${dir}"/contributor-relay.*.pid; do
+    [[ -f "$f" ]] && printf '%s\n' "$f"
+  done
+  return 0
 }
 
 # Profile names are unique case-insensitively and hivectl resolves them that
@@ -81,16 +119,63 @@ hive_live_local_relay() {
 }
 
 # hive_refuse_if_local_relay_running returns 1, with the message an operator
-# needs, when a local relay is already running. Starting a second one would
-# connect a second relay under the same contributor ID and overwrite the only
-# record of the first (hivecommons/hive#14833).
+# needs, when a local relay is already running ON THIS INSTANCE RECORD. It is a
+# per-INSTANCE guard, not a per-contributor one: a distinct instance
+# (HIVE_CONTRIBUTOR_INSTANCE, as the named-instance recipes set) has its own
+# record and starts freely, while two processes that would share one record do
+# not, or the second would overwrite the only record of the first (#14833). The
+# relay repeats the check atomically at startup.
+#
+# Capacity stays bounded and explicit (#24315): one config dir runs at most
+# HIVE_LOCAL_RELAY_MAX_INSTANCES live isolated relays (default below). Past it
+# the guard refuses loudly and names the knob.
+HIVE_LOCAL_RELAY_MAX_INSTANCES_DEFAULT=32
+hive_local_relay_max_instances() {
+  local value="${HIVE_LOCAL_RELAY_MAX_INSTANCES:-}"
+  if [[ "$value" =~ ^[1-9][0-9]*$ ]]; then
+    printf '%s\n' "$value"
+  else
+    printf '%s\n' "$HIVE_LOCAL_RELAY_MAX_INSTANCES_DEFAULT"
+  fi
+}
+
 hive_refuse_if_local_relay_running() {
-  local info pid session
-  info="$(hive_live_local_relay "${1:-}")" || return 0
-  pid="${info%% *}"
-  session="${info#* }"
-  echo "A local relay is already running (PID ${pid}, tmux session ${session:-unknown}). Run \`just contribute-stop\` first."
-  return 1
+  local file info pid session dir live f limit
+  file="${1:-}"
+  [[ -n "$file" ]] || file="$(hive_relay_pid_file)"
+  if info="$(hive_live_local_relay "$file")"; then
+    pid="${info%% *}"
+    session="${info#* }"
+    echo "A local relay is already running on this instance record (PID ${pid}, tmux session ${session:-unknown}). Run \`just contribute-stop\` first, or start this relay as a different instance (HIVE_CONTRIBUTOR_INSTANCE)."
+    return 1
+  fi
+  dir="$(dirname -- "$file")"
+  live=0
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    hive_live_local_relay "$f" >/dev/null && live=$((live + 1))
+  done < <(hive_local_relay_pid_files "$dir")
+  limit="$(hive_local_relay_max_instances)"
+  if (( live >= limit )); then
+    echo "Already running ${live} isolated local relays in ${dir}, the maximum (${limit}). Stop one (\`just contribute-stop\`), or raise HIVE_LOCAL_RELAY_MAX_INSTANCES."
+    return 1
+  fi
+  return 0
+}
+
+# hive_stop_local_relays [dir] stops EVERY live local relay recorded in dir (the
+# default record and every per-instance record), returning 0 when at least one
+# was stopped. `just contribute-stop` with no instance uses it: one config dir
+# can hold several isolated relays (#24315), and stopping only the first would
+# leave the rest running with no UI telling the operator.
+hive_stop_local_relays() {
+  local dir="${1:-${HIVE_CONTRIBUTOR_CONFIG_DIR:-${HOME}/.config/hive}}"
+  local file stopped=1
+  while IFS= read -r file; do
+    [[ -n "$file" ]] || continue
+    if hive_stop_local_relay "$file"; then stopped=0; fi
+  done < <(hive_local_relay_pid_files "$dir")
+  return "$stopped"
 }
 
 # hive_stop_local_relay stops the live local relay named by the pid record:
