@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.248.0)
+
+### Added
+
+- Added a permanent LKE/OKE split for self-hosted CI: an OKE runner scale set `hive-runners-oke` mirrors `hive-runners-lke`, and the `v2-tests.yml` jobs now pick a pool per run from `vars.HIVE_RUNNER_OKE_SHARE` (percent of runs on OKE, default 0). Deploy files and operator scripts live in `src/deploy/ci-runners/oke/`.
+
+### Changed
+
+- 🔧 **CI pulls buildkit from the mirror, not Docker Hub**: every `docker/setup-buildx-action` step now starts its builder from `mirror.gcr.io/moby/buildkit:buildx-stable-1`, the same pull-through mirror the base-image resolver already uses. The anonymous `docker.io` pull began answering 401 and escalated to Docker Hub's failed-login throttle (`toomanyrequests`) for the shared GitHub ARM runner pool, which failed the arm64 build leg at "Set up Docker Buildx" on every pull request and, because that context is required, blocked merges repo-wide. No credential is involved and the byte-identical image is served by the mirror (index, both platform manifests and all 16 layer blobs verified).
+
+### Fixed
+
+- The contributor page, the Operations tab and relay refusals list the models a regular-expression allowlist accepts, instead of only saying to ask a maintainer. Owners and read-write users can again open the stored patterns on the Operations tab. ([#24561](https://github.com/hivecommons/hive/issues/24561))
+
 ## 2026-12-16 (v6.247.0)
 
 ### Added

@@ -1,1 +1,0 @@
-- The contributor page, the Operations tab and relay refusals list the models a regular-expression allowlist accepts, instead of only saying to ask a maintainer. Owners and read-write users can again open the stored patterns on the Operations tab. ([#24561](https://github.com/hivecommons/hive/issues/24561))
