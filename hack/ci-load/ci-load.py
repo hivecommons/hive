@@ -95,6 +95,7 @@ def stats(out, since=None, only_load=True):
         if len(d["workflow_runs"]) < 100:
             break
     q, wall, fails, jobs_n, mins = [], [], 0, 0, 0.0
+    pq = {}
     heads = {}
     for r in runs:
         mine = any(p["number"] in load for p in r.get("pull_requests") or [])
@@ -108,7 +109,10 @@ def stats(out, since=None, only_load=True):
                 if j["name"] in SYNTHETIC_FAILS:  # fail by design on a synthetic do-not-merge PR without a changelog fragment
                     continue
                 a, b = ts(j["started_at"]), ts(j["completed_at"])
-                q.append(max(0, a - ts(j["created_at"])))
+                qv = max(0, a - ts(j["created_at"]))
+                q.append(qv)
+                pool = "oke" if any("oke" in l for l in j.get("labels") or []) else "lke" if any("lke" in l for l in j.get("labels") or []) else "other"
+                pq.setdefault(pool, []).append((qv, j["conclusion"] == "failure"))
                 jobs_n += 1
                 m = (b - a) / 60
                 mins += m
@@ -118,7 +122,8 @@ def stats(out, since=None, only_load=True):
             if len(d["jobs"]) < 100:
                 break
     w = [(b - a) / 60 for a, b in heads.values()]
-    return dict(heads=len(heads), jobs=jobs_n, q_p50=pct(q, .5), q_p90=pct(q, .9), q_max=max(q, default=0),
+    pools = {k: dict(jobs=len(v), q_p50=pct([x for x, _ in v], .5), q_p90=pct([x for x, _ in v], .9), fail_rate=sum(f for _, f in v) / len(v)) for k, v in pq.items()}
+    return dict(pools=pools, heads=len(heads), jobs=jobs_n, q_p50=pct(q, .5), q_p90=pct(q, .9), q_max=max(q, default=0),
                 wall_p50=pct(w, .5), wall_p90=pct(w, .9), min_per_head=mins / len(heads) if heads else 0,
                 fail_rate=fails / jobs_n if jobs_n else 0)
 

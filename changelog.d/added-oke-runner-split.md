@@ -1,0 +1,1 @@
+- Added a permanent LKE/OKE split for self-hosted CI: an OKE runner scale set `hive-runners-oke` mirrors `hive-runners-lke`, and the `v2-tests.yml` jobs now pick a pool per run from `vars.HIVE_RUNNER_OKE_SHARE` (percent of runs on OKE, default 0). Deploy files and operator scripts live in `src/deploy/ci-runners/oke/`.
