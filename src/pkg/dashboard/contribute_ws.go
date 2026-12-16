@@ -5775,7 +5775,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 	// held fix task, and before settlement records its activity snapshot.
 	if s.contributor != nil && msg.TaskID != "" && h.fixTaskHeldForComplete(s.contributor, msg.TaskID) {
 		s.applyTerminalModelSource(msg)
-		if h.completeFixTask(s.contributor, msg.TaskID, msg.VerdictReason) {
+		if h.completeFixTaskFrame(s.contributor, msg) {
 			h.logger.Info("[contribute-ws] fix-pr task done", "username", identityOf(s.contributor), "task", msg.TaskID)
 			return
 		}
