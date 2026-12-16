@@ -57,3 +57,25 @@ func TestInstallWritesSettings(t *testing.T) {
 		t.Fatalf("install without --dir exit %d, want 1", got)
 	}
 }
+
+func TestRunRejectsBadInvocations(t *testing.T) {
+	cases := map[string][]string{
+		"no args":              {},
+		"unknown command":      {"frobnicate"},
+		"check bad flag":       {"check", "--nope"},
+		"install bad flag":     {"install", "--nope"},
+		"install without dir":  {"install"},
+		"install default exec": {"install", "--dir", t.TempDir()},
+	}
+	for name, args := range cases {
+		var out, errb bytes.Buffer
+		if code := run(args, strings.NewReader(""), &out, &errb); code == 0 {
+			t.Errorf("%s: exit 0, want non-zero", name)
+		}
+	}
+	var rules ruleList
+	_ = rules.Set("a")
+	if rules.String() != "[a]" {
+		t.Errorf("ruleList.String() = %q", rules.String())
+	}
+}
