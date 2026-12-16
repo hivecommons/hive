@@ -258,9 +258,15 @@ func supersessionSweepServer(t *testing.T, org, repo string, prs []supersessionP
 		if len(parts) == 1 && r.Method == "GET" {
 			pr := prByNumber[n]
 			wire := map[string]any{"number": n, "state": "open", "additions": pr.Additions, "deletions": 0}
-			// Merged fixtures answer the merge fields the merged-supersession
-			// detector reads (hivecommons/hive#24338); the sweep's own tests
-			// read none of them, so state stays "open" for every fixture.
+			// The merged-supersession detector parses the fetched PR's title
+			// and body for its issue claims and reads the closer's merge
+			// fields (hivecommons/hive#24338), so both are served here; the
+			// sweep's own tests read none of these fields, and state stays
+			// "open" for every fixture.
+			wire["title"] = pr.Title
+			wire["body"] = pr.Body
+			wire["user"] = map[string]any{"login": pr.Author, "type": "Bot"}
+			wire["html_url"] = fmt.Sprintf("https://github.com/%s/%s/pull/%d", org, repo, n)
 			if pr.Merged {
 				wire["merged"] = true
 				wire["merged_at"] = "2026-10-10T11:40:00Z"
