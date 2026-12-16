@@ -73,12 +73,11 @@ hides the rest instead of showing a dash on every row.
 ## Runs that opened no PR, and rework runs (#24302)
 
 A completed run with no verified pull request is classified by its verdict.
-A run that gave up (`idle`, no verdict, or a PR that did not verify) or named
-another branch (`wrong_base`) counts against the model, in
-`nothing_to_ship_runs`. A run that found nothing to do, asked a person or was
-blocked is reported on its own count (`no_work_needed_runs`,
-`needs_decision_runs`, `blocked_runs`) and not charged; `wrong_base_runs`
-reports the wrong-branch runs apart as well. Rework (fix-pr) runs are counted
+A run that gave up (`idle`, no verdict, or a PR that did not verify) counts
+against the model, in `nothing_to_ship_runs`. A run that found nothing to do,
+asked a person, was blocked or flagged a wrong base is reported on its own
+count (`no_work_needed_runs`, `needs_decision_runs`, `blocked_runs`,
+`wrong_base_runs`) and not charged. Rework (fix-pr) runs are counted
 too (`rework_runs`, `rework_pushed_runs`, `rework_no_push_runs`), and one that
 pushed nothing is charged by its own factor. The full rule, including how the
 relay reports a push, is in the repository's `docs/model-rankings.md`.

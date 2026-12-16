@@ -213,7 +213,7 @@ type prModelSummaryCounts struct {
 	closed              int
 	runs, failed, empty int
 	// The run split (#24302): verified PR runs and the no-PR runs that
-	// concluded something (only a wrong-base run is charged), and the rework runs whose push is
+	// concluded something (none is charged), and the rework runs whose push is
 	// known with those that pushed nothing (charged by their own factor).
 	verified, noWork, decision, blocked, wrongBase int
 	reworkKnown, reworkNoPush                      int

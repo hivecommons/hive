@@ -12,14 +12,14 @@ import (
 // thing: found the issue already done, handed it to a person, or stopped on
 // something outside the repository. Only a run that reached no conclusion
 // (verdict idle, none, or a PR that did not verify) gave up, and only that
-// one is charged, and so is a run that named another branch: targeting the
-// wrong branch is the model's own miss. Rework (fix-pr) runs, which used to be left out
-// altogether, are counted too, and one that pushed nothing is charged like a
-// run that gave up.
+// one is charged. A wrong_base run is not: the prompt asks for that verdict
+// when the dispatched base is wrong, so it is reported on its own label.
+// Rework (fix-pr) runs, which used to be left out altogether, are counted
+// too, and one that pushed nothing is charged like a run that gave up.
 
 // effectiveRunOutcomeSplit is the per-row count of completed no-PR runs by
 // what they concluded, and of rework runs by whether they pushed.
-// NothingToShipRuns (the runs that gave up) sits beside it on the row.
+// NothingToShipRuns (the only charged runs: those that gave up) sits beside it on the row.
 type effectiveRunOutcomeSplit struct {
 	// NoWorkNeededRuns found nothing to do (verdict no_work_needed).
 	NoWorkNeededRuns int `json:"no_work_needed_runs"`
@@ -31,8 +31,8 @@ type effectiveRunOutcomeSplit struct {
 	// token scope, credentials; contribute_blocked_tooling.go).
 	BlockedRuns int `json:"blocked_runs"`
 	// WrongBaseRuns named another branch than the one dispatched (verdict
-	// wrong_base). The model's own miss, so each one is also counted in
-	// NothingToShipRuns and charged; the split keeps it as its own label.
+	// wrong_base). The prompt asks for this verdict when the dispatched base is
+	// wrong, so it is not charged and is not counted in NothingToShipRuns.
 	WrongBaseRuns int `json:"wrong_base_runs"`
 	// ReworkRuns are the rework (fix-pr) runs, environment failures left
 	// out; ReworkPushedRuns pushed a fix, ReworkNoPushRuns pushed nothing.
@@ -53,7 +53,7 @@ const (
 )
 
 // effectiveNoPRRunClass classifies a completed run with no verified PR by its
-// verdict. noPRRunGaveUp and noPRRunWrongBase count against the model (see
+// verdict. noPRRunGaveUp counts against the model (see
 // effectiveNoPRRunCharged); the rest are not the model's fault.
 func effectiveNoPRRunClass(rec TaskRunRecord) string {
 	switch strings.TrimSpace(rec.Verdict) {
@@ -79,7 +79,7 @@ func effectiveNoPRRunClass(rec TaskRunRecord) string {
 // effectiveNoPRRunCharged reports whether a no-PR run class counts against the
 // model, in NothingToShipRuns and its rate, score and verdict factor.
 func effectiveNoPRRunCharged(class string) bool {
-	return class == noPRRunGaveUp || class == noPRRunWrongBase
+	return class == noPRRunGaveUp
 }
 
 // addRework counts one rework record (not an environment failure).
@@ -116,8 +116,7 @@ func prModelSummaryRunSplit(c prModelSummaryCounts) string {
 	add(c.decision, "asked a person")
 	add(c.wrongBase, "named another branch")
 	add(c.blocked, "were blocked")
-	// empty is the charged count and holds the wrong-base runs, listed above.
-	add(max(0, c.empty-c.wrongBase), "gave up")
+	add(c.empty, "gave up")
 	add(c.failed, "failed")
 	out := ""
 	if c.runs > 0 && len(parts) > 0 {

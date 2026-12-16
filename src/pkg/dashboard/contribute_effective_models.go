@@ -803,10 +803,8 @@ func aggregateEffectiveRunStatsKeyed(runs []TaskRunRecord, filter string, key fu
 			case noPRRunBlocked:
 				st.BlockedRuns++
 			case noPRRunWrongBase:
-				// Reported on its own label and charged like a run that
-				// gave up: the wrong branch is the model's own miss.
+				// Its own label, not charged: the prompt asks for it.
 				st.WrongBaseRuns++
-				st.NothingToShipRuns++
 			default:
 				st.NothingToShipRuns++
 			}
