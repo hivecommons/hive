@@ -133,7 +133,7 @@ func TestClassifierBudgetExhaustedWarningStaysInLogs(t *testing.T) {
 // logs; other pr-request watcher failures remain reportable.
 func TestPRRequestOverlappingFilesRefusalStaysInLogs(t *testing.T) {
 	logger, seen, out := newFeed(t)
-	const msg = "pr-request watcher: no PR opened — another hive agent's open PR edits an overlapping set of files; the branch stays on the remote"
+	const msg = "pr-request watcher: no PR opened - another hive agent's open PR edits an overlapping set of files; the branch stays on the remote"
 	for i := range 5 {
 		logger.Warn(msg, "repo", "o/r", "head", fmt.Sprintf("ci-gate%d/verify-action-suite", i), "agent", "ci-maintainer", "blocking_pr", 1443, "issues", []int{})
 	}

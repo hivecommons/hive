@@ -1142,7 +1142,7 @@ func IsBenignMessage(msg string) bool {
 	// PR, so five refusals in ten minutes are coordination, not a defect
 	// (hivecommons/hive#24331). Match only the complete notice; other
 	// pr-request watcher failures stay reportable.
-	if strings.TrimSpace(m) == "pr-request watcher: no pr opened — another hive agent's open pr edits an overlapping set of files; the branch stays on the remote" {
+	if strings.TrimSpace(m) == "pr-request watcher: no pr opened - another hive agent's open pr edits an overlapping set of files; the branch stays on the remote" {
 		return true
 	}
 	// The governor's resume-kick gate refusing a crash-restarted agent
