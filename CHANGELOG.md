@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.238.1)
+
+### Fixed
+
+- The pr-request watcher's "no PR opened — another hive agent's open PR edits an overlapping set of files" warning is no longer filed as an unclassified_error_repeated fleet self-report: the refusal is the duplicate guard coordinating agents (the blocking PR, the blocked issues and the requesting agent are all told), so the warning now stays in local logs while other pr-request watcher failures remain reportable (#24331).
+
 ## 2026-12-16 (v6.238.0)
 
 ### Added
