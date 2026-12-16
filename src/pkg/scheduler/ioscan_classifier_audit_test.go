@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/fleetreport"
 	"github.com/hivecommons/hive/pkg/ioscan"
 )
 
@@ -556,8 +557,14 @@ func TestClassifierUnavailableCallback_NotForQuota(t *testing.T) {
 	if len(blocked) != 0 {
 		t.Fatalf("quota-blocked kick reported to the outage alert: %v", blocked)
 	}
-	if !strings.Contains(logs.String(), blockedKickMsg) || !strings.Contains(logs.String(), "cli_daily_quota") {
-		t.Fatalf("blocked-kick WARN missing or without the quota fix:\n%s", logs.String())
+	if !strings.Contains(logs.String(), limitWithheldKickMsg) || !strings.Contains(logs.String(), "cli_daily_quota") {
+		t.Fatalf("limit-withheld WARN missing or without the quota fix:\n%s", logs.String())
+	}
+	// A spent limit is the cap working as designed: it must not be
+	// fleet-reported as a classifier outage (#24410).
+	if strings.Contains(logs.String(), blockedKickMsg) || fleetreport.LogFedClass(limitWithheldKickMsg) != "" || fleetreport.LogFedClass(limitWithheldHeldPRKickMsg) != "" ||
+		!fleetreport.IsBenignMessage(limitWithheldKickMsg) || !fleetreport.IsBenignMessage(limitWithheldHeldPRKickMsg) {
+		t.Fatalf("limit-withheld kick must stay local:\n%s", logs.String())
 	}
 }
 

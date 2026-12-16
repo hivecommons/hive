@@ -86,6 +86,10 @@ func nudgePR(number int, head string, labels ...string) *gh.PullRequest {
 
 func newNudgeEngine(t *testing.T, apiURL string, clock *contributorLaneClock, sink ContributorNudgeSink, policy StageLabelPolicy) *Engine {
 	t.Helper()
+	// Same 404-cache reset as NewClientForTest: the shared "token" and a
+	// recycled test-server port would otherwise let an earlier test's 404
+	// mask this server (hivecommons/hive#23712).
+	hgithub.ResetREST404NegativeCacheForTest()
 	client := hgithub.NewClient("token", "acme", []string{"widget"}, nil, apiURL)
 	client.SetAppBotLogin(testHiveAppBotLogin)
 	store := stagelabels.NewStore(filepath.Join(t.TempDir(), "stage.json"), clock.now)

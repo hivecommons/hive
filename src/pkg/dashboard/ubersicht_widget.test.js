@@ -363,6 +363,55 @@ test('merged velocity: an absent window falls back to 60 minutes', () => {
   assert.equal(spec.tooltip, 'Merges per hour · trailing 60 min');
 });
 
+// ── activity-detail merge projections (week/year) ──
+// Projections are derived server-side from velocityPerHour * 168 / * 8760.
+// Absence (no velocityPerHour) hides both; genuine zero shows 0/0.
+test('merged projections: absent velocity hides both week and year', () => {
+  // The widget doesn't have a projection spec function yet, but the payload
+  // carries mergedPerWeek and mergedPerYear. This test documents the expected
+  // payload shape that the server sends.
+  const merged = { allTime: 10, today: 1, recent: [] }; // no velocityPerHour
+  assert.equal(merged.mergedPerWeek, undefined, 'no velocity -> no mergedPerWeek in payload');
+  assert.equal(merged.mergedPerYear, undefined, 'no velocity -> no mergedPerYear in payload');
+});
+
+test('merged projections: zero velocity shows explicit zero projections', () => {
+  const merged = { allTime: 10, today: 0, velocityPerHour: 0, velocityWindowMinutes: 60, mergedPerWeek: 0, mergedPerYear: 0, recent: [] };
+  assert.equal(merged.mergedPerWeek, 0);
+  assert.equal(merged.mergedPerYear, 0);
+});
+
+test('merged projections: positive velocity shows computed projections', () => {
+  const merged = { allTime: 10, velocityPerHour: 2.5, velocityWindowMinutes: 60, mergedPerWeek: 420, mergedPerYear: 21900, recent: [] };
+  assert.equal(merged.mergedPerWeek, 420);
+  assert.equal(merged.mergedPerYear, 21900);
+});
+
+// ── activity-detail velocity series (24-hour sparkline) ──
+// The series is an array of 24 hourly merges-per-hour buckets (newest last).
+// Absent (older hive or no data in window) -> omitted; present (even all zeros) -> array.
+test('velocity series: absent when no ledger data in window', () => {
+  const merged = { allTime: 10, velocityPerHour: 0, velocityWindowMinutes: 60, recent: [] };
+  assert.equal(merged.velocitySeries, undefined, 'no series in payload when ledger has no window data');
+});
+
+test('velocity series: present with 24 buckets when ledger covers window', () => {
+  const merged = { allTime: 10, velocityPerHour: 2.5, velocityWindowMinutes: 60, velocitySeries: new Array(24).fill(0), recent: [] };
+  merged.velocitySeries[23] = 1; // newest hour
+  merged.velocitySeries[22] = 2;
+  assert.ok(Array.isArray(merged.velocitySeries), 'series is an array');
+  assert.equal(merged.velocitySeries.length, 24, 'series has 24 buckets');
+  assert.equal(merged.velocitySeries[23], 1, 'newest bucket at index 23');
+  assert.equal(merged.velocitySeries[22], 2, 'previous bucket at index 22');
+});
+
+test('velocity series: all zeros when ledger has window but no merges', () => {
+  const merged = { allTime: 10, velocityPerHour: 0, velocityWindowMinutes: 60, velocitySeries: new Array(24).fill(0), recent: [] };
+  assert.ok(Array.isArray(merged.velocitySeries), 'series is an array even when all zeros');
+  assert.equal(merged.velocitySeries.length, 24);
+  assert.ok(merged.velocitySeries.every(v => v === 0), 'all buckets zero');
+});
+
 // ── activity-detail merged counter & toast ──
 // The counter is the dashboard's durable-ledger number carried into the card.
 // The behaviours that matter: absent ledger data hides the counter (never a

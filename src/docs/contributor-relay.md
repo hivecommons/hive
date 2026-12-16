@@ -1182,6 +1182,16 @@ over the first:
 - Capacity stays explicit: one config dir runs at most
   `HIVE_LOCAL_RELAY_MAX_INSTANCES` live isolated relays (default 32), and the
   guard refuses loudly past it.
+- Only the PID record is keyed per instance. The remaining local state —
+  `relay-status.json`, `hubs-seen.json`, the relay activity history and the
+  GitHub token cache — stays per config dir, so two instances started inside
+  ONE config dir (setting `HIVE_CONTRIBUTOR_INSTANCE` by hand rather than
+  through `just contribute-hive-instance`) overwrite each other's status
+  snapshot: the last writer's `relay-status.json` wins, and `hivectl` pairs it
+  with whichever PID record matches its PID, so the other instance's
+  acknowledgement reads as `unknown`. Run each instance from its own config
+  dir — which the named-instance recipes above already do — when per-instance
+  status matters.
 
 #### Prepare your checkout and profiles
 
@@ -2476,6 +2486,8 @@ The hub records the mode it used in the nudge comment's marker (`mode=spawn|pree
 **Only open PRs are dispatched.** Right before a queued fix is handed out, the hub checks that its PR is still open: from the state cache when it holds the repo (free while the cached copy is inside its freshness bound, otherwise one re-read), else with one PR read tagged `hive:contribute_fix_dispatch`. A PR that has merged or closed leaves the queue with a `fix queue: dropped a PR that is no longer open` log line, and no relay is sent to rework it. When the state cannot be read, the fix is not dispatched that tick: it stays queued and the next one asks again, and a relay asking for its next task gets ordinary work meanwhile instead of waiting idle. Queued fixes carry the repo as `owner/name` even on a hive that lists its repos without the org, so the fix task's `repo` and the PR leaving stage 072 both match the queued entry.
 
 For a CI failure pinned to a head, the hub uses a live PR read rather than the cached open state. If the head no longer matches, the hub drops that nudge, including when it was recovered from stage 072 after a restart.
+
+**A direction recorded while the relay was away.** When a person's or owner's PR is parked at `stage/085-needs-decision` and a delegated decision (`/hive decision <text>`) records a direction for it, or a changes-requested review is recorded in the review store, that direction is keyed by head. That is not a fix-queue stage, so before `hivecommons/hive#24343` a relay that was offline when the direction was recorded came back to an empty queue and the row stayed parked with nobody assigned. A person's or owner's PR has no contributor hive to carry the direction to (the hive does not adopt it, `hivecommons/hive#15202`), so the delegated decision now keeps the direction on the stage record (only once the stage pass has recorded the row). On the author's relay's `ready`, the hub reads the author's open `085` PRs, and when the current head carries a non-approval direction it puts that PR back in the author's fix queue as a `fix-pr` carrying the direction text. A park with no recorded direction or review is not offered. One head gets at most three deliveries, spaced 15 minutes apart, and a direction older than 24 hours is left to the human path; the budget lives on the stage record, so it survives a hub restart. The direction is re-read from its source right before the fix-pr is sent: a queued item whose row left `085`, or whose direction was cleared, replaced or expired, is dropped or refreshed there instead of the relay being sent a fix for a direction that was already settled, and when the head moves the queued item is dropped like any other stale head.
 
 **When the relay fails the task.** `task_failed` for a fix's `task_id` does not settle it as done: its PRs go back in the hub's queue (same place by age) and are not interrupted back in for 5 minutes, though the relay's next `ready` serves them at once. After three failed dispatches a PR leaves the fix queue and the stage engine's re-nudge / adoption path takes over. A dispatch the relay fails within one second of the nudge is not reported as delivered: the nudge comment reads `mode=queued`, says the relay could not take the task (quoting the relay's `message`/`reason`), and the stage log carries `relay_failed=true` (hivecommons/hive#14668).
 

@@ -87,6 +87,7 @@ const (
 	TriggerSchedule = "schedule"
 	TriggerToken    = "token"
 	TriggerRerun    = "rerun"
+	TriggerResume   = "resume"
 )
 
 // Trigger records what started a run.
@@ -95,6 +96,8 @@ type Trigger struct {
 	By      string `json:"by,omitempty"`
 	TokenID string `json:"token_id,omitempty"`
 	RerunOf string `json:"rerun_of,omitempty"`
+	// ResumedFrom is the failed or cancelled run a resume continues.
+	ResumedFrom string `json:"resumed_from,omitempty"`
 }
 
 // Definition is one saved TaskWorkflow and its catalogue fields.
@@ -138,6 +141,8 @@ type Run struct {
 	StartedAt  *time.Time `json:"started_at,omitempty"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	Steps      []StepRun  `json:"steps"`
+	// ResumedFrom is the run this one continues (see Engine.Resume).
+	ResumedFrom string `json:"resumed_from,omitempty"`
 	// Notifications are the outbound notification outcomes for this run
 	// (notify.go), newest last, at most maxNotifyRecords. A failed
 	// delivery never changes the run's status.
@@ -158,6 +163,9 @@ type StepRun struct {
 	Result           string    `json:"result,omitempty"`
 	ResultTruncated  bool      `json:"result_truncated,omitempty"`
 	Attempts         []Attempt `json:"attempts,omitempty"`
+	// Reused marks a step carried over from the run this one resumed: it
+	// did not run again and Result is the original's.
+	Reused bool `json:"reused,omitempty"`
 }
 
 // Attempt is one try of a step on one agent.
@@ -172,6 +180,17 @@ type Attempt struct {
 	KickedAt        *time.Time    `json:"kicked_at,omitempty"`
 	TurnEndedAt     *time.Time    `json:"turn_ended_at,omitempty"`
 	FinishedAt      *time.Time    `json:"finished_at,omitempty"`
+	// Progress is the latest hive-step-progress report of a running attempt.
+	Progress *Progress `json:"progress,omitempty"`
+}
+
+// Progress is what a running step last published.
+type Progress struct {
+	Message string `json:"message,omitempty"`
+	// Percent is 0 to 100, or nil when the step gave none.
+	Percent *int      `json:"percent,omitempty"`
+	LogURL  string    `json:"log_url,omitempty"`
+	At      time.Time `json:"at"`
 }
 
 // Step returns the run's state for step id, or nil.

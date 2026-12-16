@@ -390,7 +390,7 @@ func (c *Engine) currentContributorLanePolicy() ContributorLanePolicy {
 	}
 	p := c.contributorLanePolicy()
 	if p.ExcludeLabels == nil {
-		p.ExcludeLabels = map[string]bool{"hold": true, "do-not-merge": true, "needs-human": true, "blocked": true, "needs-rebase": true}
+		p.ExcludeLabels = map[string]bool{"hold": true, "do-not-merge": true, "needs-human": true, "blocked": true, "needs-rebase": true, "needs-e2e": true}
 	}
 	return p
 }
@@ -1540,6 +1540,13 @@ type contributorLaneEval struct {
 	// read each pass as a fresh hive note); the record keeps the deadline.
 	soakStartedAt time.Time
 	soakRemaining time.Duration
+	// soak is the effective soak the lane held headSHA for: the configured
+	// soak, or the adaptive soak (auto_merge.ci_awareness) when longer, in
+	// which case soakNote says which workflow set it.
+	soak     time.Duration
+	soakNote string
+	// ciChecked is set when the CI-awareness gate ran and passed.
+	ciChecked bool
 }
 
 // evaluateContributorLanePR runs every contributor-lane gate except the
@@ -1805,10 +1812,28 @@ func (c *Engine) evaluateContributorLanePR(ctx context.Context, displayRepo, own
 		}
 		c.info("contributor-lane reviewer verdict cleared by trusted human approval", "repo", displayRepo, "pr", number, "head", headSHA, "approver", approver)
 	}
+	// CI awareness (auto_merge.ci_awareness): the required checks are
+	// green, but a workflow run on the head may still be running or may
+	// have failed — a dispatched end-to-end suite is often the PR's real
+	// proof (tuna-os/escape-hatch#261). The soak also stretches to how long
+	// the repository's CI usually takes.
+	// The soak clock starts when the required checks are green, as
+	// before: a run still in flight holds the merge, not the clock, so the
+	// two waits overlap instead of adding up.
 	now := c.now()
 	firstGreen := c.soakFirstGreen(ctx, owner, repo, number, headSHA, now)
-	if soaked := now.Sub(firstGreen); soaked < policy.Soak {
-		eval.soakStartedAt, eval.soakRemaining = firstGreen, policy.Soak-soaked
+	if reason, err := c.ciAwarenessMergeGate(ctx, owner, repo, pr, headSHA); reason != "" || err != nil {
+		return eval, reason, err
+	}
+	adaptive := c.ciAdaptiveSoakFor(ctx, owner, repo, pr, headSHA)
+	c.noteContributorSoak(owner, repo, number, headSHA, adaptive)
+	eval.soak, eval.soakNote = effectiveContributorSoak(policy.Soak, adaptive)
+	eval.ciChecked = c.currentCIAwarenessPolicy().Enabled
+	if soaked := now.Sub(firstGreen); soaked < eval.soak {
+		eval.soakStartedAt, eval.soakRemaining = firstGreen, eval.soak-soaked
+		if eval.soakNote != "" {
+			c.debug("contributor-lane soak stretched to the repository's CI duration", "repo", displayRepo, "pr", number, "head", headSHA, "soak", eval.soak, "configured", policy.Soak, "why", eval.soakNote)
+		}
 		return eval, contributorLaneReasonSoaking, nil
 	}
 	if humanReason, err := c.humanMergePathGate(ctx, displayRepo, owner, repo, pr); err != nil || humanReason != "" {
@@ -1914,7 +1939,7 @@ func (c *Engine) trySweepContributorLanePR(ctx context.Context, displayRepo, own
 				return nil
 			})
 		if err == nil && event.Number != 0 {
-			if err := c.commentContributorLaneMerge(ctx, owner, repo, number, eval.author, eval.claim, policy.Soak, eval.verdict); err != nil {
+			if err := c.commentContributorLaneMerge(ctx, owner, repo, number, eval.author, eval.claim, eval.mergeSoak(policy), eval.verdict); err != nil {
 				c.warn("contributor-lane automerge audit comment failed", "repo", displayRepo, "pr", number, "error", err)
 			}
 		}
@@ -1973,7 +1998,7 @@ func (c *Engine) trySweepContributorLanePR(ctx context.Context, displayRepo, own
 		return AutoMergeSweepEvent{}, "merge-not-applied", nil
 	}
 	c.transport.RecordPRMergedAudit(fullRepo, number, method, mergeResult.GetSHA(), hgithub.PRAuditPathSweep)
-	if err := c.commentContributorLaneMerge(ctx, owner, repo, number, author, claim, policy.Soak, verdict); err != nil {
+	if err := c.commentContributorLaneMerge(ctx, owner, repo, number, author, claim, eval.mergeSoak(policy), verdict); err != nil {
 		c.warn("contributor-lane automerge audit comment failed", "repo", displayRepo, "pr", number, "error", err)
 	}
 	event := AutoMergeSweepEvent{
@@ -1984,7 +2009,7 @@ func (c *Engine) trySweepContributorLanePR(ctx context.Context, displayRepo, own
 		MergeSHA: mergeResult.GetSHA(),
 		Tier:     contributorLaneTier,
 	}
-	c.info("automerge merged", "tier", contributorLaneTier, "repo", displayRepo, "pr", number, "author", author, "issue", claim.Issue, "admitted_by", contributorLaneAdmitPath(claim), "soak", policy.Soak, "merge_sha", event.MergeSHA)
+	c.info("automerge merged", "tier", contributorLaneTier, "repo", displayRepo, "pr", number, "author", author, "issue", claim.Issue, "admitted_by", contributorLaneAdmitPath(claim), "soak", eval.mergeSoak(policy).Soak, "soak_why", eval.soakNote, "merge_sha", event.MergeSHA)
 	return event, "", nil
 }
 
@@ -2027,7 +2052,7 @@ func contributorLaneAdmitPath(claim contributorClaimMatch) string {
 // contributorLaneMergeComment is the one-line audit comment the tier leaves
 // on the PR it merged. It names the admission path so a reader can tell a
 // registry-tier merge from a claim-marker merge.
-func contributorLaneMergeComment(author string, claim contributorClaimMatch, soak time.Duration, verdict ContributorLaneVerdict) string {
+func contributorLaneMergeComment(author string, claim contributorClaimMatch, soak contributorLaneSoak, verdict ContributorLaneVerdict) string {
 	verdictText := "reviewer verdict approve"
 	switch {
 	case !verdict.Configured:
@@ -2042,26 +2067,26 @@ func contributorLaneMergeComment(author string, claim contributorClaimMatch, soa
 	}
 	login := strings.TrimPrefix(author, "@")
 	if claim.admittedByAdoption() {
-		return fmt.Sprintf("Merged by hive contributor-lane auto-merge: CI green for ≥%dm, %s, head `%s` adopted by the hive (`%s`) with @%s's commits — merged under the hive's own authority.",
-			int(soak.Minutes()), verdictText, shortSHA(claim.AdoptedHead), stagelabels.AdoptedByHive.Label(), login)
+		return fmt.Sprintf("Merged by hive contributor-lane auto-merge: CI green for ≥%dm%s, %s, head `%s` adopted by the hive (`%s`) with @%s's commits — merged under the hive's own authority.",
+			int(soak.Soak.Minutes()), soak.clause(), verdictText, shortSHA(claim.AdoptedHead), stagelabels.AdoptedByHive.Label(), login)
 	}
 	if claim.admittedByOperator() {
-		return fmt.Sprintf("Merged by hive contributor-lane auto-merge: CI green for ≥%dm, %s, @%s approved this head as the owner decision (`admitted_by: %s`) — merged as-is on that approval.",
-			int(soak.Minutes()), verdictText, claim.OperatorLogin, stagelabels.OperatorApprovalAdmission(claim.OperatorLogin))
+		return fmt.Sprintf("Merged by hive contributor-lane auto-merge: CI green for ≥%dm%s, %s, @%s approved this head as the owner decision (`admitted_by: %s`) — merged as-is on that approval.",
+			int(soak.Soak.Minutes()), soak.clause(), verdictText, claim.OperatorLogin, stagelabels.OperatorApprovalAdmission(claim.OperatorLogin))
 	}
 	if claim.admittedByRegistry() {
-		return fmt.Sprintf("Merged by hive contributor-lane auto-merge: CI green for ≥%dm, %s, @%s holds the %s tier in this hive's contributor registry.",
-			int(soak.Minutes()), verdictText, login, claim.RegistryTier)
+		return fmt.Sprintf("Merged by hive contributor-lane auto-merge: CI green for ≥%dm%s, %s, @%s holds the %s tier in this hive's contributor registry.",
+			int(soak.Soak.Minutes()), soak.clause(), verdictText, login, claim.RegistryTier)
 	}
 	if claim.admittedByAutoPromotion() {
-		return fmt.Sprintf("Merged by hive contributor-lane auto-merge: CI green for ≥%dm, %s, @%s was auto-promoted after %d clean merged PRs %s.",
-			int(soak.Minutes()), verdictText, login, claim.AutoPromoted, contributorAutoPromotionWhere(claim.AutoPromotedHiveWide))
+		return fmt.Sprintf("Merged by hive contributor-lane auto-merge: CI green for ≥%dm%s, %s, @%s was auto-promoted after %d clean merged PRs %s.",
+			int(soak.Soak.Minutes()), soak.clause(), verdictText, login, claim.AutoPromoted, contributorAutoPromotionWhere(claim.AutoPromotedHiveWide))
 	}
-	return fmt.Sprintf("Merged by hive contributor-lane auto-merge: CI green for ≥%dm, %s, claim by @%s on #%d verified.",
-		int(soak.Minutes()), verdictText, login, claim.Issue)
+	return fmt.Sprintf("Merged by hive contributor-lane auto-merge: CI green for ≥%dm%s, %s, claim by @%s on #%d verified.",
+		int(soak.Soak.Minutes()), soak.clause(), verdictText, login, claim.Issue)
 }
 
-func (c *Engine) commentContributorLaneMerge(ctx context.Context, owner, repo string, number int, author string, claim contributorClaimMatch, soak time.Duration, verdict ContributorLaneVerdict) error {
+func (c *Engine) commentContributorLaneMerge(ctx context.Context, owner, repo string, number int, author string, claim contributorClaimMatch, soak contributorLaneSoak, verdict ContributorLaneVerdict) error {
 	body := contributorLaneMergeComment(author, claim, soak, verdict)
 	_, _, err := c.gh.Issues.CreateComment(ctx, owner, repo, number, &gh.IssueComment{Body: gh.Ptr(body)})
 	return err

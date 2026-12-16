@@ -874,6 +874,8 @@ type Manager struct {
 	sandboxAuditCallback atomic.Pointer[func(agent, action, detail string)]
 	sandboxReadRelay     sandboxReadRelayState
 
+	caveman cavemanLaunchState // installer exec seam (#24347)
+
 	// terminal is the nil-safe pane/tmux boundary. Nil means use the real tmux
 	// implementation, preserving zero-value Manager behavior in tests.
 	terminal             TerminalSession

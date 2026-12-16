@@ -12,7 +12,7 @@ import (
 //
 // A sandboxed kick runs in the project's own image, which knows nothing about
 // hive. The relays an agent needs to hand work back to hive (hive-review,
-// hive-open-issue, hive-topic and hive-step-done, each of which writes a
+// hive-open-issue, hive-topic, hive-step-done and hive-step-progress, each of which writes a
 // signed request into the kick's request spool) are supplied by hive itself
 // on every launch rather than
 // baked into the project image: the launcher puts hive's own copy in a
@@ -43,7 +43,7 @@ const (
 )
 
 // RelayNames are the sandbox-safe relays hive supplies to every sandbox.
-var RelayNames = []string{"hive-review", "hive-open-issue", "hive-topic", "hive-step-done"}
+var RelayNames = []string{"hive-review", "hive-open-issue", "hive-topic", "hive-step-done", "hive-step-progress"}
 
 // RelayRequirements are the interpreters the relays need inside the image.
 var RelayRequirements = []string{"bash", "python3"}

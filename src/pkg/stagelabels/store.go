@@ -655,6 +655,13 @@ type Record struct {
 	// hivecommons/hive#24092). omitzero, so a PR never requeued persists
 	// exactly the bytes it did before.
 	ReworkRequeue ReworkRequeue `json:"rework_requeue,omitzero"`
+	// AuthorDirection is the hub's budget for handing a recorded author
+	// direction to the author's relay while the PR is parked at
+	// 085-needs-decision (SetAuthorDirection, hivecommons/hive#24343). It is
+	// what stops a healthy relay from being handed the same direction twice
+	// and what bounds a relay that keeps coming back. omitzero, so a PR with
+	// no direction persists exactly the bytes it did before.
+	AuthorDirection AuthorDirection `json:"author_direction,omitzero"`
 }
 
 // Activity is what the reconciler observed this cycle that a person (or
@@ -1869,7 +1876,16 @@ func (s *Store) MarkNudgedReason(key, reason string, n int, now time.Time) {
 // the base's required-check set unknown the gate says `check-failure`
 // where the lane says `check-failing:<name>`, and every flip between the
 // two on one unchanged head was a fresh nudge and a fresh fix-pr dispatch.
+// The reviewer's changes-requested verdict is one NudgeReasonChangesRequested
+// class whichever stage pass names it (hivecommons/hive#24357): the
+// trusted-author pass says `reviewer-verdict:changes_requested` and the
+// contributor-lane pass `contributor-lane:changes-requested`, and every
+// alternation between the two on one unchanged head was a fresh nudge that
+// queued the fix again for a relay that had already given up on it.
 func NudgeReasonSlug(reason string) string {
+	if IsReviewerChangesRequestedReason(reason) {
+		return NudgeReasonChangesRequested
+	}
 	class := strings.ToLower(MentionCauseClass(reason))
 	if class == "optional-check-failing" || BareCIToken(class) {
 		class = NudgeReasonCIFailure
@@ -1892,6 +1908,25 @@ func NudgeReasonSlug(reason string) string {
 
 // NudgeReasonCIFailure is the NudgeReasonSlug of every CI-failure reason.
 const NudgeReasonCIFailure = "check-failing"
+
+// NudgeReasonChangesRequested is the NudgeReasonSlug of the reviewer's
+// changes-requested verdict, whichever lane reports it.
+const NudgeReasonChangesRequested = "reviewer-changes-requested"
+
+// contributorLaneReasonChangesRequested mirrors
+// prstage.ContributorLaneReasonChangesRequested (stagelabels cannot import
+// prstage).
+const contributorLaneReasonChangesRequested = "contributor-lane:changes-requested"
+
+// IsReviewerChangesRequestedReason reports a lane reason that is the
+// reviewer's changes-requested verdict: LaneReasonChangesRequested or the
+// contributor lane's spelling of the same verdict. A person's Request
+// changes review (`changes-requested`, `human-changes-requested`) is a
+// different ask and stays its own class.
+func IsReviewerChangesRequestedReason(reason string) bool {
+	r := strings.ToLower(ReasonClass(reason))
+	return r == LaneReasonChangesRequested || r == contributorLaneReasonChangesRequested
+}
 
 // BareCIToken reports a reason (or failing-check entry) that is the CI
 // gate's own token for a red check or status ("check-failure",

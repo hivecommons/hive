@@ -30,6 +30,7 @@ PROFILE_VARIABLES = {
     "vars.HIVE_GO_BUILD_CACHE": "'job'",
     "vars.HIVE_RUNNER_LABELS": "'[\"ubuntu-latest\"]'",
     "vars.HIVE_AFFECTED_TEST_SELECTION": "'false'",
+    "vars.HIVE_GO_SECURITY_PER_JOB_SCOPE": "''",
     "vars.HIVE_GOCACHEPROG": "''",
     "vars.HIVE_GOCACHEPROG_ENDPOINT": "''",
 }

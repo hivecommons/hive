@@ -25,8 +25,8 @@ func writeRelaySource(t *testing.T) string {
 func TestRelayNamesAreSandboxSafeOnly(t *testing.T) {
 	// Only relays that write the sandbox spool; a relay that needs the
 	// pod-local drop boxes must not be added here.
-	if strings.Join(RelayNames, ",") != "hive-review,hive-open-issue,hive-topic,hive-step-done" {
-		t.Errorf("RelayNames = %v, want hive-review, hive-open-issue, hive-topic and hive-step-done", RelayNames)
+	if strings.Join(RelayNames, ",") != "hive-review,hive-open-issue,hive-topic,hive-step-done,hive-step-progress" {
+		t.Errorf("RelayNames = %v, want hive-review, hive-open-issue, hive-topic, hive-step-done and hive-step-progress", RelayNames)
 	}
 }
 

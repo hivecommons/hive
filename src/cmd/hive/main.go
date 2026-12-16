@@ -3700,6 +3700,8 @@ func (b *boot) bootKnowledgeWith(deps bootKnowledgeDeps) {
 	b.startAgentStatusRequests()
 	// Task workflows (#20642): off unless workflow.tasks.enabled.
 	b.taskEngine.Store(b.startTaskWorkflows())
+	// Skill bundle sources (#24446): off unless skills.sources is set.
+	b.startSkillSources()
 
 	// Generated repository code maps (#11106); opt-in, connects its vault
 	// before stores are registered with the primer below.

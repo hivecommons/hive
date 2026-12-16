@@ -619,6 +619,36 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 			dropped = true
 			continue
 		}
+		if it.Cause.Signature == authorDirectionReason {
+			// The direction the item was queued on is re-read from its source
+			// here rather than trusted from the queue copy taken at the ready
+			// that enqueued it: between then and this dispatch the row can
+			// leave 085-needs-decision (a human merges, approves or re-decides
+			// it on the same head) or the direction can be cleared, replaced
+			// or expire past its TTL, and none of those moves the PR's head,
+			// so the head-moved check below alone would keep the item
+			// (hivecommons/hive#24372).
+			ask, owed := h.authorDirectionOwed(it, time.Now())
+			if !owed {
+				sched.RemoveFor(user, it.Repo, it.Number, fixRemoveReasonCleared)
+				h.forgetFixOwner(user, it.Key())
+				h.logger.Info("[contribute-ws] fix queue: dropped a direction whose row left 085 or whose direction no longer holds", "username", user, "pr", it.Key(), "head", shortSHA(it.HeadSHA))
+				dropped = true
+				continue
+			}
+			if ask != it.Summary {
+				// The direction was replaced after the item was queued: the
+				// relay gets the text the source holds now, not the copy it
+				// replaced. Enqueue updates the queued item in place; the
+				// preview is taken again so the dispatch carries the fresh
+				// text.
+				fresh := it
+				fresh.Summary = ask
+				sched.Enqueue(user, fresh)
+				dropped = true
+				continue
+			}
+		}
 		state, reason, err := h.fixPRStateOf(context.Background(), it)
 		if err != nil {
 			h.logger.Warn("[contribute-ws] fix queue: could not read the PR's state; holding the dispatch", "username", user, "pr", it.Key(), "error", err)
@@ -702,7 +732,7 @@ func (h *ContributeWSHub) fixPRStateOf(ctx context.Context, it fixqueue.Item) (f
 	client := h.server.deps.GHClient
 	ctx, cancel := context.WithTimeout(github.WithRESTCaller(ctx, fixPRStateRESTCaller), fixPRStateTimeout)
 	defer cancel()
-	verifyHead := it.HeadSHA != "" && (it.Cause.Check != "" || stagelabels.NudgeReasonSlug(it.Cause.Signature) == stagelabels.NudgeReasonCIFailure)
+	verifyHead := it.HeadSHA != "" && (it.Cause.Check != "" || stagelabels.NudgeReasonSlug(it.Cause.Signature) == stagelabels.NudgeReasonCIFailure || it.Cause.Signature == authorDirectionReason)
 	if view := client.ForgeStateView(); !verifyHead && view != nil {
 		if _, held := view.Snapshot(repo); held {
 			_, open, err := view.ReadThrough(ctx, repo, forgestate.KindPR, number, 0)
@@ -879,6 +909,12 @@ func (h *ContributeWSHub) selectFixTask(c *ContributorConnection) *WSMessage {
 	// within its requeue budget, instead of waiting for the stage engine's
 	// re-nudge (hivecommons/hive#21890).
 	h.requeueLostRework(user, sched)
+	// A PR parked at 085-needs-decision whose head carries a recorded
+	// direction is the author's work too, but 085 is not a fix-queue stage:
+	// before this, a relay that was offline when the direction was recorded
+	// came back to an empty queue and the row stayed parked
+	// (hivecommons/hive#24343).
+	h.requeueDirectedWork(user, sched)
 	if !sched.Pending(user) {
 		return nil
 	}
@@ -1035,6 +1071,7 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 		for _, pr := range prs {
 			h.forgetFixOwner(user, fixqueue.Key(pr.Repo, pr.Number))
 			h.holdFixRecovery(fixqueue.Key(pr.Repo, pr.Number), now)
+			h.holdAuthorDirection(fixqueue.Key(pr.Repo, pr.Number), now)
 		}
 		// Refill the freed slot with the next queued fix.
 		if conns, online := h.liveConnectionsFor(user, time.Now()); online {
@@ -1279,6 +1316,7 @@ func (h *ContributeWSHub) declineFixTask(c *ContributorConnection, msg WSMessage
 			// A ready may arrive before the stage pass sees the fix. Do not
 			// immediately rebuild the assignment the relay just handed back.
 			h.holdFixRecovery(it.Key(), time.Now())
+			h.holdAuthorDirection(it.Key(), time.Now())
 		}
 	}
 	h.logger.Info("[contribute-ws] fix-pr task declined by relay",
@@ -1425,6 +1463,7 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 			sched.RemoveFor(user, it.Repo, it.Number, fixRemoveRelayGaveUp)
 			h.forgetFixOwner(user, it.Key())
 			h.exhaustFixRecovery(it.Key(), it.HeadSHA, time.Now())
+			h.holdAuthorDirection(it.Key(), time.Now())
 			h.logger.Log(context.Background(), giveUpLevel, "[contribute-ws] fix-pr task failed; giving up on relay delivery", "username", user, "task", msg.TaskID, "pr", it.Key(), "attempts", it.Attempts, "reason", reason)
 			continue
 		}

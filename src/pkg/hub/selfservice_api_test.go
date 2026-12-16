@@ -789,17 +789,29 @@ func TestSelfServiceStoredTokenRefusal(t *testing.T) {
 		name       string
 		res        selfServiceRepoAdminResult
 		wantReason string
-		wantInMsg  string
+		wantInMsg  []string
+		notInMsg   []string
 	}{
-		{"verdict", selfServiceRepoAdminResult{status: http.StatusOK, permissionsReported: true}, selfServiceReasonNotAdmin, "is not an admin of o/r"},
-		{"role hidden", selfServiceRepoAdminResult{status: http.StatusOK}, selfServiceReasonUnverifiable, "did not report your permissions"},
-		{"private repo 404", selfServiceRepoAdminResult{status: http.StatusNotFound}, selfServiceReasonUnverifiable, "HTTP 404"},
-		{"sso", selfServiceRepoAdminResult{status: http.StatusForbidden, ssoRequired: true}, selfServiceReasonUnverifiable, "single sign-on"},
+		{"verdict", selfServiceRepoAdminResult{status: http.StatusOK, permissionsReported: true}, selfServiceReasonNotAdmin, []string{"is not an admin of o/r"}, nil},
+		{"role hidden", selfServiceRepoAdminResult{status: http.StatusOK}, selfServiceReasonUnverifiable, []string{"did not report your permissions"}, nil},
+		{"rejected sign-in", selfServiceRepoAdminResult{status: http.StatusUnauthorized}, "github_sign_in_rejected", []string{"Sign out and sign in again"}, []string{"private repo", "Hive GitHub App"}},
+		{"private repo 404", selfServiceRepoAdminResult{status: http.StatusNotFound}, selfServiceReasonUnverifiable, []string{"HTTP 404", "private repo", "install the Hive GitHub App"}, nil},
+		{"sso", selfServiceRepoAdminResult{status: http.StatusForbidden, ssoRequired: true}, selfServiceReasonUnverifiable, []string{"SAML single sign-on", "Authorize it for the org"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reason, msg := selfServiceStoredTokenRefusal("o/r", tc.res)
-			if reason != tc.wantReason || !strings.Contains(msg, tc.wantInMsg) {
-				t.Fatalf("reason=%q msg=%q", reason, msg)
+			reason, msg := selfServiceStoredTokenRefusalFor("o/r", tc.res, "https://github.com/apps/hivecommons-hive/installations/new", true)
+			if reason != tc.wantReason {
+				t.Errorf("reason=%q, want %q", reason, tc.wantReason)
+			}
+			for _, text := range tc.wantInMsg {
+				if !strings.Contains(msg, text) {
+					t.Errorf("message %q is missing %q", msg, text)
+				}
+			}
+			for _, text := range tc.notInMsg {
+				if strings.Contains(msg, text) {
+					t.Errorf("message %q unexpectedly contains %q", msg, text)
+				}
 			}
 		})
 	}

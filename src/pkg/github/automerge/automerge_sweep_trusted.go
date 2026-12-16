@@ -415,6 +415,11 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 	if integrationReason != "" || integrationErr != nil {
 		return AutoMergeSweepEvent{}, integrationReason, integrationErr
 	}
+	// commitGreen read the required checks; every other workflow run on the
+	// head must have finished, and not failed (auto_merge.ci_awareness).
+	if reason, err := c.ciAwarenessMergeGate(ctx, owner, repo, current, evaluatedHeadSHA); reason != "" || err != nil {
+		return AutoMergeSweepEvent{}, reason, err
+	}
 	if serialized {
 		if requiredNative {
 			return AutoMergeSweepEvent{}, "integration native authority cannot use serialized REST lane; no direct fallback", nil
@@ -1017,6 +1022,11 @@ func (c *Engine) trySweepTrustedAuthorPRAdmitting(ctx context.Context, displayRe
 	}
 	if hold := mergeTrainCandidateHold(ctx); hold != "" {
 		return AutoMergeSweepEvent{}, hold, nil
+	}
+	// A trusted author's role vouches for who they are, not for a head
+	// whose workflow runs are still going or failed (auto_merge.ci_awareness).
+	if reason, err := c.ciAwarenessMergeGate(ctx, owner, repo, current, headSHA); reason != "" || err != nil {
+		return AutoMergeSweepEvent{}, reason, err
 	}
 	if reason, err := c.tryNativeQueue(ctx, current, mergeClaim); reason != "" || err != nil {
 		return AutoMergeSweepEvent{}, reason, err
