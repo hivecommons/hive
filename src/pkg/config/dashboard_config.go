@@ -763,6 +763,15 @@ func (c *Config) MergeGateSelfSatisfy() (enabled bool, soak time.Duration, maxPe
 	return enabled, soak, maxPerPass
 }
 
+// MergeGateSelfSatisfyStage050 reports whether the self-satisfaction pass
+// also labels PRs at stage/050-review-pending
+// (governor.merge_gate_self_satisfy_stage_050, default OFF;
+// hivecommons/hive#24363). It only widens the stages the pass accepts; the
+// pass itself must still be enabled.
+func (c *Config) MergeGateSelfSatisfyStage050() bool {
+	return c != nil && c.Governor.MergeGateSelfSatisfyStage050 != nil && *c.Governor.MergeGateSelfSatisfyStage050
+}
+
 // OwnerLogins returns the AuthorizedUsers entries that hold the owner role
 // (the first entry without an explicit role, plus any ":owner" entry), in
 // their raw identity form ("alice", "github:alice"); non-GitHub identities

@@ -1,1 +1,0 @@
-- The advisory `mutation` check runs on GitHub-hosted runners again, even when `HIVE_HOSTED_TO_POOL` lists `mutation-advisory` or `all`: on the self-hosted pool, runs that mutated pkg/dashboard lost their runner 22-26 minutes in and failed the check on the PR head ([#24333](https://github.com/hivecommons/hive/issues/24333)).

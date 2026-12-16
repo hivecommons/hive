@@ -113,7 +113,7 @@ func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, 
 	}
 	opts.SelfSatisfyPolicy = func() automerge.SelfSatisfyPolicy {
 		enabled, soak, maxPerPass := cfg.MergeGateSelfSatisfy()
-		return automerge.SelfSatisfyPolicy{Enabled: enabled, Soak: soak, MaxPerPass: maxPerPass}
+		return automerge.SelfSatisfyPolicy{Enabled: enabled, Soak: soak, MaxPerPass: maxPerPass, Stage050: cfg.MergeGateSelfSatisfyStage050()}
 	}
 	opts.SentinelLabel = func() string { return cfg.Sentinel.LabelOrDefault() }
 	opts.HiveSupersedingAutoMerge = func() bool { return cfg.AutoMerge.HiveSuperseding.AutoMergeEnabled() }
@@ -226,6 +226,9 @@ func selfSatisfyAuditFunc(server func() *dashboard.Server) func(automerge.SelfSa
 		}
 		detail := fmt.Sprintf("repo=%s, pr=%d, head_sha=%s, author=%s, applied=%s, soak=%s",
 			e.Repo, e.Number, e.HeadSHA, e.Author, strings.Join(e.Labels, ","), e.Soak)
+		if e.Stage != "" {
+			detail += ", stage=" + e.Stage
+		}
 		srv.AuditLogRecord("system", "merge-gate-self-satisfied", detail, "", e.Repo, e.Number)
 	}
 }
