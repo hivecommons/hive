@@ -52,24 +52,10 @@
        multiple accounts in one browser don't leak preferences. The viewer
        login is learned from the "Viewing as <login>" banner (loadUser payload),
        but that runs later; here we use a best-effort prefix match. The main
-       script block will re-apply with the correct login once loadUser runs. */
-    (function () {
-      var HUB_EXPERIENCE_TIER_RANK = { beginner: 0, intermediate: 1, advanced: 2 };
-      var HUB_EXPERIENCE_TIERS = ['beginner', 'intermediate', 'advanced'];
-      var HUB_EXPERIENCE_DEFAULT_TIER = 'beginner';
-      var HUB_EXPERIENCE_STORAGE_PREFIX = 'hive.hub.experience.tier.';
-      try {
-        var keys = Object.keys(localStorage);
-        var tier = HUB_EXPERIENCE_DEFAULT_TIER;
-        for (var i = 0; i < keys.length; i++) {
-          if (keys[i].indexOf(HUB_EXPERIENCE_STORAGE_PREFIX) === 0) {
-            var v = localStorage.getItem(keys[i]);
-            if (v && HUB_EXPERIENCE_TIER_RANK.hasOwnProperty(v)) { tier = v; break; }
-          }
-        }
-        document.body.classList.add('xp-tier-' + tier);
-      } catch (e) { document.body.classList.add('xp-tier-' + HUB_EXPERIENCE_DEFAULT_TIER); }
-    })();
+       script block will re-apply with the correct login once loadUser runs.
+       NOTE: the apply itself lives in the early-apply <script> just after
+       <body> opens — document.body is null while <head> parses, so touching
+       it here threw and the "pre-paint" class never landed. */
   </script>
   <style>
     :root {
@@ -277,30 +263,78 @@
     .benchmarks-pointer { margin-top: var(--sp-3); padding: var(--sp-3) var(--sp-5); border: 1px solid var(--line); border-radius: var(--r-sm); font-size: var(--fs-sm); color: var(--muted); }
     .benchmarks-pointer a { color: var(--amber); font-weight: 700; }
 
-    /* ── Hub skin control (RFC #22969 S-45) ──
-       Lives in the navbar chip group (.header-right), next to the experience
-       tier control, mirroring how the spoke groups its light/dark, skin and
-       view-level chips. Colored through the --hub-dashboard-* aliases so a
-       skin restyles its own switcher along with the page. */
-    .hub-skin-card { position: relative; display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-4); border: 1px solid var(--hub-dashboard-line); border-radius: var(--r-pill); font-size: var(--fs-sm); color: var(--hub-dashboard-muted); background: color-mix(in srgb, var(--hub-dashboard-surface) 55%, transparent); }
+    /* ── Hub settings popover (spoke's single-settings-button pattern) ──
+       One gear button in the navbar opens ONE popover holding everything the
+       spoke's theme menu holds minus Coach: THEME (dark-mode toggle), VIEW
+       AND LOOK (the Beginner / Intermediate / Full segmented control plus its
+       helper line) and a collapsible Skins section with the existing picker
+       and a Gallery link. This replaces the old navbar chips (skin card,
+       Change, Gallery, segmented control) so there is exactly one entry
+       point. Colored through the --hub-dashboard-* aliases so a skin restyles
+       its own switcher along with the page. */
+    .hub-settings { position: relative; display: inline-flex; }
+    .hub-settings-btn { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--hub-header-control-h); padding: var(--sp-2) var(--sp-4); border: 1px solid var(--hub-dashboard-line); border-radius: var(--r); background: var(--surface); color: var(--hub-dashboard-text); font: inherit; font-size: var(--fs-2xs); font-weight: 700; cursor: pointer; }
+    .hub-settings-btn:hover, .hub-settings-btn:focus-visible { border-color: var(--hub-dashboard-accent); color: var(--hub-dashboard-accent); }
+    .hub-settings-btn[aria-expanded="true"] { border-color: var(--hub-dashboard-accent); }
+    /* Right-anchored so the popover grows leftward from the bar's right edge;
+       width clamped to the viewport so a 360px phone never scrolls sideways. */
+    .hub-settings-popover { position: absolute; top: 100%; right: 0; z-index: 70; margin-top: var(--sp-2); padding: var(--sp-4); border: 1px solid var(--hub-dashboard-line); border-radius: var(--r); background: var(--hub-dashboard-surface); box-shadow: var(--shadow-raised); display: flex; flex-direction: column; gap: var(--sp-2); width: min(320px, calc(100vw - var(--sp-8))); max-height: 70vh; overflow-y: auto; }
+    .hub-settings-popover[hidden] { display: none; }
+    .hub-settings-section-label { font-size: var(--fs-2xs); font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: var(--hub-dashboard-muted); }
+    .hub-settings-divider { border: 0; border-top: 1px solid var(--hub-dashboard-line); margin: var(--sp-2) 0; }
+    .hub-settings-item { display: flex; align-items: center; gap: var(--sp-3); width: 100%; background: none; border: 0; border-radius: var(--r-sm); color: var(--hub-dashboard-text); padding: var(--sp-2) var(--sp-3); font: inherit; font-size: var(--fs-sm); cursor: pointer; text-align: left; min-height: 44px; }
+    .hub-settings-item:hover, .hub-settings-item:focus-visible { background: color-mix(in srgb, var(--hub-dashboard-accent) 12%, transparent); }
+    .hub-settings-switch { justify-content: space-between; }
+    .hub-settings-switch-knob { flex: none; width: 34px; height: 18px; border-radius: var(--r-pill); border: 1px solid var(--hub-dashboard-line); background: var(--surface); position: relative; transition: background .15s; }
+    .hub-settings-switch-knob::after { content: ''; position: absolute; top: 1px; left: 1px; width: 14px; height: 14px; border-radius: var(--r-pill); background: var(--hub-dashboard-muted); transition: transform .15s; }
+    .hub-settings-switch[aria-checked="true"] .hub-settings-switch-knob { background: color-mix(in srgb, var(--hub-dashboard-accent) 40%, transparent); border-color: var(--hub-dashboard-accent); }
+    .hub-settings-switch[aria-checked="true"] .hub-settings-switch-knob::after { transform: translateX(15px); background: var(--surface-0); }
+    .hub-settings-caption { margin: var(--sp-1) 0 0; font-size: var(--fs-2xs); color: var(--hub-dashboard-muted); line-height: 1.4; }
+    .xp-tier-segmented { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-1); background: var(--surface); border: 1px solid var(--hub-dashboard-line); border-radius: var(--r); padding: var(--sp-1); }
+    .xp-tier-option { min-width: 0; min-height: 44px; padding: var(--sp-2) var(--sp-2); border: 0; background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-xs); font-weight: 700; border-radius: var(--r-sm); cursor: pointer; transition: all .15s; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hub-skins-caret { margin-left: auto; color: var(--hub-dashboard-muted); transition: transform .15s; }
+    #hub-skin-change[aria-expanded="true"] .hub-skins-caret { transform: rotate(180deg); }
+    .hub-skins-section[hidden] { display: none; }
     .hub-skin-name { color: var(--hub-dashboard-text); font-weight: 700; }
     .hub-skin-dots { display: inline-flex; gap: 3px; align-items: center; }
     .hub-skin-dot { width: 10px; height: 10px; border-radius: var(--r-pill); border: 1px solid var(--hub-dashboard-line); display: inline-block; }
-    .hub-skin-change { background: none; border: 1px solid var(--hub-dashboard-line); color: var(--hub-dashboard-accent); border-radius: var(--r-pill); padding: var(--sp-1) var(--sp-4); font-size: var(--fs-xs); font-weight: 700; cursor: pointer; font-family: inherit; min-height: 44px; }
-    .hub-skin-change:hover, .hub-skin-change:focus-visible { border-color: var(--hub-dashboard-accent); }
-    .hub-skin-gallery { color: var(--hub-dashboard-muted); }
+    .hub-skin-change .hub-skin-dots { margin-left: 0; }
+    .hub-skin-gallery { color: var(--hub-dashboard-muted); font-size: var(--fs-xs); padding: var(--sp-2) var(--sp-3); }
     .hub-skin-gallery:hover, .hub-skin-gallery:focus-visible { color: var(--hub-dashboard-text); }
-    .hub-skin-picker { position: absolute; top: 100%; left: 0; z-index: 60; margin-top: var(--sp-2); padding: var(--sp-3); border: 1px solid var(--hub-dashboard-line); border-radius: var(--r); background: var(--hub-dashboard-surface); box-shadow: var(--shadow-raised); display: flex; flex-direction: column; gap: var(--sp-1); max-height: 45vh; overflow-y: auto; min-width: 230px; }
-    /* The card sits at the right edge of the bar, so the popover anchors to
-       that edge and grows leftward: a left-anchored 230px popover would push
-       past the viewport on a 360px phone. */
-    .header-right .hub-skin-picker { left: auto; right: 0; }
-    .hub-skin-card[hidden], .hub-skin-picker[hidden], .hub-skin-jam[hidden], .hub-skin-week[hidden] { display: none; }
+    .hub-skin-picker { margin-top: var(--sp-1); padding: var(--sp-2); border: 1px solid var(--hub-dashboard-line); border-radius: var(--r-sm); background: var(--surface); display: flex; flex-direction: column; gap: var(--sp-1); max-height: 40vh; overflow-y: auto; }
+    .hub-skin-picker[hidden], .hub-skin-jam[hidden], .hub-skin-week[hidden] { display: none; }
     .hub-skin-option { display: flex; align-items: center; gap: var(--sp-3); background: none; border: 0; border-radius: var(--r-sm); color: var(--hub-dashboard-text); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-sm); font-family: inherit; cursor: pointer; text-align: left; }
     .hub-skin-option:hover, .hub-skin-option:focus-visible { background: color-mix(in srgb, var(--hub-dashboard-accent) 12%, transparent); }
     .hub-skin-option[aria-pressed="true"] { background: color-mix(in srgb, var(--hub-dashboard-accent) 18%, transparent); font-weight: 700; }
     .hub-skin-more { color: var(--hub-dashboard-muted); font-size: var(--fs-xs); padding: var(--sp-2) var(--sp-3); }
     .hub-skin-more:hover, .hub-skin-more:focus-visible { color: var(--hub-dashboard-text); }
+
+    /* ── Beginner cards (hub My Hives, beginner tier) ──
+       The beginner tier replaces the fleet table with one compact card per
+       assigned hive: name, a plain state word and exactly one primary action.
+       Written for someone who has never seen a hive - no hashes, versions,
+       token counts or operator vocabulary. */
+    .hub-beginner-cards { display: grid; gap: var(--sp-5); margin-bottom: var(--sp-8); }
+    .hub-beginner-card { border: 1px solid var(--hub-dashboard-line); border-radius: var(--r-lg); background: var(--hub-dashboard-surface); padding: var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-4); max-width: 560px; }
+    .hub-beginner-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-4); flex-wrap: wrap; }
+    .hub-beginner-name { font-size: var(--fs-lg); font-weight: 800; color: var(--hub-dashboard-text); word-break: break-word; }
+    .hub-beginner-state { font-size: var(--fs-sm); font-weight: 700; white-space: nowrap; }
+    .hub-beginner-state--ready { color: var(--green); }
+    .hub-beginner-state--attention { color: var(--amber); }
+    .hub-beginner-fix { font-size: var(--fs-sm); color: var(--hub-dashboard-accent); }
+    .hub-beginner-open { align-self: flex-start; }
+    .hub-beginner-quiet { margin-top: var(--sp-3); font-size: var(--fs-sm); color: var(--muted); }
+
+    /* ── Light mode (settings popover dark-mode toggle) ──
+       tokens.css carries the light palette under body.light-mode; this page
+       adds a handful of hardcoded darks of its own (the body gradient and the
+       frosted header) that the token flip cannot reach, so they are
+       overridden here. Everything else follows the tokens. */
+    body.light-mode { background:
+        radial-gradient(circle at 18% 8%, #80bfff2e, transparent 24rem),
+        radial-gradient(circle at 86% 4%, #f4c75f29, transparent 20rem),
+        linear-gradient(180deg, #f7f8fa 0%, var(--bg) 48%, #eef1f5 100%); }
+    body.light-mode .site-header { background: #f7f8fad9; border-bottom-color: #11242e14; }
 
     /* ── Skin Jam banner and Skin of the Week (RFC #22969 S-50) ──
        Spotlight surfaces over the marketplace catalogue, both filled by
@@ -327,10 +361,17 @@
     .xp-tier-option:focus-visible { outline: 2px solid var(--hub-dashboard-accent); outline-offset: 2px; }
     .xp-tier-option--selected { background: var(--hub-dashboard-accent); color: var(--surface-0); }
     .xp-tier-hidden { display: none !important; }
-    /* Body classes for CSS fallbacks when JS hasn't run yet */
+    /* Body classes for CSS fallbacks when JS hasn't run yet. The first three
+       rules hide operator detail below the viewer's tier; the last two hide
+       beginner-only scaffolding (the plain-words intro, the card list, the
+       quiet welcome line) above it, so data-ux-tier="beginner" reads as
+       "beginner only" the way "intermediate"/"advanced" read as "that tier
+       and up". */
     body.xp-tier-beginner [data-ux-tier="intermediate"],
     body.xp-tier-beginner [data-ux-tier="advanced"],
-    body.xp-tier-intermediate [data-ux-tier="advanced"] { display: none !important; }
+    body.xp-tier-intermediate [data-ux-tier="advanced"],
+    body.xp-tier-intermediate [data-ux-tier="beginner"],
+    body.xp-tier-advanced [data-ux-tier="beginner"] { display: none !important; }
 
     /* ── Hub getting-started gate (hub half of the spoke gate, #23061) ──
        While the viewer's only hive is still being set up, the gate owns the
@@ -999,14 +1040,12 @@
       .empty-state { padding: var(--sp-8); }
       .hive-confirm-btns { flex-direction: column; }
       .hive-confirm-btns button { width: 100%; }
-      /* Skin control collapses into the existing header-right chip group
-         instead of adding a second row: only the Change chip survives, the
-         card chrome around it goes away, so a 360px phone keeps one row. */
-      .header-right .hub-skin-card { padding: var(--sp-0); border: 0; background: none; gap: var(--sp-2); }
-      .header-right .hub-skin-dots, .header-right .hub-skin-name, .header-right .hub-skin-gallery { display: none; }
-      /* The chip group itself (tier control + skin Change + version +
-         Logout) is wider than a 360px column, so it wraps inside the group
-         rather than pushing the page past the viewport. */
+      /* The settings gear drops its word on a narrow phone (the gear glyph
+         carries the meaning), and the chip group (settings + version +
+         Logout) wraps inside the group rather than pushing the page past
+         the viewport. The popover itself is width-clamped to
+         calc(100vw - padding) so it never overflows a 360px phone. */
+      .hub-settings-btn span:last-child { display: none; }
       .header-right { flex-wrap: wrap; justify-content: flex-end; row-gap: var(--sp-2); }
     }
     @media (max-width: 400px) {
@@ -1079,6 +1118,48 @@
   </style>
 </head>
 <body>
+  <!-- Early apply, before first paint: experience tier + theme mode. This
+       script sits immediately after <body> opens because document.body is
+       NULL while <head> parses — the previous copy lived in <head>, touched
+       document.body there, threw, and the pre-paint class never landed. -->
+  <script>
+    /* Experience tier early apply (hub My Hives): read persisted tier and
+       apply body classes before first paint to avoid flash of full layout.
+       Mirrors spoke's approach: localStorage key includes viewer login so
+       multiple accounts in one browser don't leak preferences. The viewer
+       login is learned from the "Viewing as <login>" banner (loadUser payload),
+       but that runs later; here we use a best-effort prefix match. The main
+       script block will re-apply with the correct login once loadUser runs. */
+    (function () {
+      var HUB_EXPERIENCE_TIER_RANK = { beginner: 0, intermediate: 1, advanced: 2 };
+      var HUB_EXPERIENCE_TIERS = ['beginner', 'intermediate', 'advanced'];
+      var HUB_EXPERIENCE_DEFAULT_TIER = 'beginner';
+      var HUB_EXPERIENCE_STORAGE_PREFIX = 'hive.hub.experience.tier.';
+      try {
+        var keys = Object.keys(localStorage);
+        var tier = HUB_EXPERIENCE_DEFAULT_TIER;
+        for (var i = 0; i < keys.length; i++) {
+          if (keys[i].indexOf(HUB_EXPERIENCE_STORAGE_PREFIX) === 0) {
+            var v = localStorage.getItem(keys[i]);
+            if (v && HUB_EXPERIENCE_TIER_RANK.hasOwnProperty(v)) { tier = v; break; }
+          }
+        }
+        document.body.classList.add('xp-tier-' + tier);
+      } catch (e) { document.body.classList.add('xp-tier-' + HUB_EXPERIENCE_DEFAULT_TIER); }
+    })();
+    /* Theme mode early apply: the settings popover's dark-mode toggle
+       persists at hive.hub.theme.mode; applying the body class here, before
+       first paint, avoids a flash of the dark page when light was chosen.
+       tokens.css carries the light palette under body.light-mode; the few
+       hardcoded darks this page adds are overridden in its own <style>. */
+    (function () {
+      try {
+        if (localStorage.getItem('hive.hub.theme.mode') === 'light') {
+          document.body.classList.add('light-mode');
+        }
+      } catch (e) {}
+    })();
+  </script>
   <!-- Admin "View as user" banner. Hidden until loadUser() detects an active
        impersonation session, then fixed to the very top of every hub page so it
        is unmissable. The Exit button POSTs the exit endpoint and reloads. -->
@@ -1110,50 +1191,69 @@
       <!-- Ask AI help opener (#19181): stays empty unless the hub serves the
            panel script below, which it does only when Ask is on. -->
       <span id="hive-ask-slot"></span>
-      <!-- Hub skin control (RFC #22969 S-45): the look this dashboard wears,
-           swappable in one click. Lives in the navbar chip group (mirroring
-           how the spoke groups light/dark, skin and view-level chips in its
-           topbar) rather than the My Hives body, so it reads as page chrome,
-           not page content. The built-ins come from the public /api/skins;
-           the Gallery link opens the marketplace storefront (the hub's
-           /skins redirects there too). The control stays hidden when the
-           skin engine does not answer, so a hub build without skins keeps
-           today's page exactly. -->
-      <div id="hub-skin-card" class="hub-skin-card" hidden>
-        <span class="hub-skin-dots" id="hub-skin-dots" aria-hidden="true"></span>
-        <span class="hub-skin-name" id="hub-skin-name">Skin</span>
-        <button type="button" class="hub-skin-change" id="hub-skin-change" aria-expanded="false" aria-controls="hub-skin-picker">Change</button>
-        <a class="hub-skin-gallery" href="/skins" target="_blank" rel="noopener" title="Browse the skin marketplace">Gallery ↗</a>
-        <div id="hub-skin-picker" class="hub-skin-picker" hidden>
-          <button type="button" class="hub-skin-option" data-hub-skin="">
-            <span class="hub-skin-dots" aria-hidden="true"></span>
-            <span>Default (safe mode)</span>
+      <!-- Hub settings popover (RFC #22969 S-45 follow-up): ONE control in
+           the navbar, mirroring the spoke's single theme-menu button (minus
+           its Coach entry, which the hub does not have). Opens a popover
+           holding, in order: THEME with a dark-mode toggle; VIEW AND LOOK
+           with the segmented Beginner / Intermediate / Full control plus its
+           helper line; and a collapsible "Skins - <current>" section with the
+           existing one-click picker and a Gallery link. Replaces the old
+           navbar chips (skin card, Change, Gallery, standalone segmented
+           control) so there is exactly one entry point. Keyboard: Enter/Space
+           opens, Escape closes and returns focus to the button, click-outside
+           closes. The skins section stays hidden when the skin engine does
+           not answer; theme and view level always work. -->
+      <div id="hub-settings" class="hub-settings">
+        <button type="button" id="hub-settings-btn" class="hub-settings-btn"
+                aria-haspopup="dialog" aria-expanded="false" aria-controls="hub-settings-popover"
+                title="Theme, view level and skins">
+          <span aria-hidden="true">&#9881;</span><span>Settings</span>
+        </button>
+        <div id="hub-settings-popover" class="hub-settings-popover" role="dialog" aria-label="Settings" hidden>
+          <div class="hub-settings-section-label" id="hub-settings-theme-label">Theme</div>
+          <button type="button" id="hub-theme-mode" class="hub-settings-item hub-settings-switch" role="switch" aria-checked="false" aria-labelledby="hub-settings-theme-label">
+            <span id="hub-theme-mode-label">Dark mode</span>
+            <span class="hub-settings-switch-knob" aria-hidden="true"></span>
           </button>
-          <a class="hub-skin-more" href="/skins" target="_blank" rel="noopener">More skins in the gallery ↗</a>
+          <div class="hub-settings-divider"></div>
+          <div class="hub-settings-section-label">View and look</div>
+          <!-- Experience tier control (hub My Hives): segmented three-button
+               group for Beginner / Intermediate / Full. Mirrors spoke's
+               oc-xp-tier. role="group" with aria-label, each button
+               aria-pressed, keyboard reachable (arrows / Home / End), min
+               44x44 CSS px on touch. Persists in localStorage per viewer. -->
+          <div id="hub-experience-tier" class="xp-tier-segmented" role="group" aria-label="Experience level" aria-describedby="hub-xp-tier-caption">
+            <button type="button" data-xp-tier-option="beginner"
+                    class="xp-tier-option"
+                    aria-pressed="false" tabindex="-1"
+                    title="Beginner — the simplest view, for someone new to Hive">Beginner</button>
+            <button type="button" data-xp-tier-option="intermediate"
+                    class="xp-tier-option"
+                    aria-pressed="false" tabindex="-1"
+                    title="Intermediate — more detail, still approachable">Intermediate</button>
+            <button type="button" data-xp-tier-option="advanced"
+                    class="xp-tier-option"
+                    aria-pressed="false" tabindex="-1"
+                    title="Full — complete view with all details">Full</button>
+          </div>
+          <p class="hub-settings-caption" id="hub-xp-tier-caption">View level changes what you see, never what you may do.</p>
+          <div class="hub-settings-divider"></div>
+          <div id="hub-skins-section" class="hub-skins-section" hidden>
+            <button type="button" class="hub-settings-item hub-skin-change" id="hub-skin-change" aria-expanded="false" aria-controls="hub-skin-picker">
+              <span class="hub-skin-dots" id="hub-skin-dots" aria-hidden="true"></span>
+              <span>Skins - <span class="hub-skin-name" id="hub-skin-name">Default</span></span>
+              <span class="hub-skins-caret" aria-hidden="true">&#9662;</span>
+            </button>
+            <div id="hub-skin-picker" class="hub-skin-picker" hidden>
+              <button type="button" class="hub-skin-option" data-hub-skin="">
+                <span class="hub-skin-dots" aria-hidden="true"></span>
+                <span>Default (safe mode)</span>
+              </button>
+              <a class="hub-skin-more" href="/skins" target="_blank" rel="noopener">More skins in the gallery ↗</a>
+            </div>
+            <a class="hub-skin-gallery" href="/skins" target="_blank" rel="noopener" title="Browse the skin marketplace">Gallery ↗</a>
+          </div>
         </div>
-      </div>
-      <!-- Experience tier control (hub My Hives): segmented three-button group
-           for Beginner / Intermediate / Full. Mirrors spoke's oc-xp-tier.
-           role="group" with aria-label, each button aria-pressed, keyboard
-           reachable, min 44x44 CSS px on touch. Persists in localStorage. -->
-      <div id="hub-experience-tier" role="group" aria-label="Experience level"
-           style="display:inline-flex;align-items:center;gap:var(--sp-1);background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:var(--sp-1);margin-right:var(--sp-3)"
-           hidden>
-        <button type="button" data-xp-tier-option="beginner"
-                class="xp-tier-option"
-                style="min-width:44px;min-height:44px;padding:var(--sp-2) var(--sp-4);border:0;background:transparent;color:var(--muted);font:inherit;font-size:var(--fs-xs);font-weight:700;border-radius:var(--r-sm);cursor:pointer;transition:all .15s"
-                aria-pressed="false" tabindex="-1"
-                title="Beginner — simplified view for new users">Beginner</button>
-        <button type="button" data-xp-tier-option="intermediate"
-                class="xp-tier-option"
-                style="min-width:44px;min-height:44px;padding:var(--sp-2) var(--sp-4);border:0;background:transparent;color:var(--muted);font:inherit;font-size:var(--fs-xs);font-weight:700;border-radius:var(--r-sm);cursor:pointer;transition:all .15s"
-                aria-pressed="false" tabindex="-1"
-                title="Intermediate — more detail, still approachable">Intermediate</button>
-        <button type="button" data-xp-tier-option="advanced"
-                class="xp-tier-option"
-                style="min-width:44px;min-height:44px;padding:var(--sp-2) var(--sp-4);border:0;background:transparent;color:var(--muted);font:inherit;font-size:var(--fs-xs);font-weight:700;border-radius:var(--r-sm);cursor:pointer;transition:all .15s"
-                aria-pressed="false" tabindex="-1"
-                title="Full — complete view with all details">Full</button>
       </div>
       <div id="hub-version"></div>
       <a href="#" class="header-link" onclick="fetch('/api/auth/logout',{method:'POST'}).then(function(){location.href='/'});return false;">Logout</a>
@@ -1185,18 +1285,26 @@
       <div>
         <p class="section-label">Dashboard</p>
         <h1>My Hives</h1>
-        <p class="subtitle">Hive instances you own or have access to</p>
+        <!-- Experience-gated: the operator subtitle assumes the word "hive"
+             already landed. Beginner instead gets the plain-words intro below
+             (data-ux-tier="beginner" = beginner only). -->
+        <p class="subtitle" data-experience-control="page-subtitle" data-ux-tier="intermediate">Hive instances you own or have access to</p>
+        <p class="subtitle" data-experience-control="beginner-intro" data-ux-tier="beginner">A hive is an AI team that works on your open-source project: it picks up issues, writes code, and opens pull requests for you to review. These are the hives you can open.</p>
         <p id="profile-share-link" hidden><a href="/profile-share">Profile sharing</a></p>
         <!-- GitHub login link (#19992, UI #20467): shown only to a non-GitHub
              sign-in on a hub with GitHub OAuth configured. loadGitHubLink()
              fills it from GET /api/auth/github-link. -->
         <div id="github-link-panel" class="github-link-panel" hidden></div>
-        <p style="margin-top:var(--sp-4);padding:8px 14px;border:1px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--hub-dashboard-accent) 8%,transparent);font-size:var(--fs-base)">👋 New to Hive? Read the <a href="https://docs.hivecommons.dev/docs/hive/getting-started" target="_blank" rel="noopener" style="color:var(--amber);font-weight:700">Getting Started Guide</a> before diving in.</p>
-        <p id="benchmarks-pointer" class="benchmarks-pointer">📊 See how models perform across the fleet &mdash; merge rate, CI first-try and estimated cost per PR, from real hive output. <a href="https://hivecommons.dev/benchmarks/" target="_blank" rel="noopener">Open the benchmarks ↗</a></p>
+        <!-- Experience-gated welcome banners: beginner folds both rows into
+             ONE quiet line (below); intermediate and Full keep the two
+             banners they have today. -->
+        <p data-experience-control="welcome-banners" data-ux-tier="intermediate" style="margin-top:var(--sp-4);padding:8px 14px;border:1px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--hub-dashboard-accent) 8%,transparent);font-size:var(--fs-base)">👋 New to Hive? Read the <a href="https://docs.hivecommons.dev/docs/hive/getting-started" target="_blank" rel="noopener" style="color:var(--amber);font-weight:700">Getting Started Guide</a> before diving in.</p>
+        <p id="benchmarks-pointer" data-experience-control="welcome-banners" data-ux-tier="intermediate" class="benchmarks-pointer">📊 See how models perform across the fleet &mdash; merge rate, CI first-try and estimated cost per PR, from real hive output. <a href="https://hivecommons.dev/benchmarks/" target="_blank" rel="noopener">Open the benchmarks ↗</a></p>
+        <p data-experience-control="welcome-line" data-ux-tier="beginner" class="hub-beginner-quiet">New to Hive? Read the <a href="https://docs.hivecommons.dev/docs/hive/getting-started" target="_blank" rel="noopener">Getting Started Guide</a>, or see <a href="https://hivecommons.dev/benchmarks/" target="_blank" rel="noopener">how models perform</a> on real work.</p>
         <!-- Skin Jam banner (RFC #22969 S-50): the two-week launch jam,
              admin-set on the hub (skin-jam.json in the catalogue root) and
              shown only while its window is open. Presentation only. -->
-        <div id="hub-skin-jam" class="hub-skin-jam" hidden>
+        <div id="hub-skin-jam" class="hub-skin-jam" data-experience-control="skin-spotlight" data-ux-tier="intermediate" hidden>
           <span class="hub-skin-jam-title" id="hub-skin-jam-title">Skin Jam</span>
           <span class="hub-skin-jam-text" id="hub-skin-jam-text"></span>
           <a class="hub-skin-jam-link" id="hub-skin-jam-link" href="/skins" target="_blank" rel="noopener">Enter ↗</a>
@@ -1204,7 +1312,7 @@
         <!-- Skin of the Week (RFC #22969 S-50): the catalogue's spotlight
              pick — admin-pinned or top-rated — with a live preview link.
              Presentation only; hidden when the catalogue is empty. -->
-        <div id="hub-skin-week" class="hub-skin-week" hidden>
+        <div id="hub-skin-week" class="hub-skin-week" data-experience-control="skin-spotlight" data-ux-tier="intermediate" hidden>
           <span class="hub-skin-dots" id="hub-skin-week-dots" aria-hidden="true"></span>
           <span class="hub-skin-week-label">Skin of the Week</span>
           <span class="hub-skin-week-name" id="hub-skin-week-name">Skin</span>
@@ -1284,7 +1392,7 @@
     <!-- Spoke pointer: "Your hive X is ready → Open your hive". Sits ABOVE
          usage/attention/the list so it is the first thing a new owner reads,
          and tells them the hub is not their hive. See renderSpokePointer(). -->
-    <div id="spoke-pointer" hidden aria-live="polite"></div>
+    <div id="spoke-pointer" data-experience-control="spoke-pointer" data-ux-tier="intermediate" hidden aria-live="polite"></div>
     <!-- Usage renders ABOVE the attention strip on purpose: the strip's drift
          pills filter the hive list, so the strip and the list it narrows must
          sit directly adjacent with no unrelated card between them. -->
@@ -1292,15 +1400,18 @@
          #22969 S-32): a skin's layout rules (order, collapse, spans) and its
          CSS target hub panels by these names, the same way spoke sections
          are registered. -->
-    <div id="usage-panel" data-hive-section="usage-panel" style="display:none;margin-bottom:var(--sp-8)"></div>
-    <div id="hive-drift-summary" style="display:none"></div>
-    <div id="fleet-summary-tiles" style="display:none"></div>
-    <div id="fleet-alerts-panel" data-experience-control="alerts-detail" data-ux-tier="intermediate" style="display:none"></div>
-    <div id="hive-view-bar" style="display:none"></div>
-    <div id="hive-filter-bar" style="display:none"></div>
-    <div id="bulk-action-bar" style="display:none"></div>
+    <div id="usage-panel" data-hive-section="usage-panel" data-experience-control="usage-panel" data-ux-tier="intermediate" style="display:none;margin-bottom:var(--sp-8)"></div>
+    <div id="hive-drift-summary" data-experience-control="drift-summary" data-ux-tier="intermediate" style="display:none"></div>
+    <div id="fleet-summary-tiles" data-experience-control="fleet-summary-tiles" data-ux-tier="intermediate" style="display:none"></div>
+    <!-- The panel container itself is NOT tier-gated: beginner needs the
+         "N hive(s) need attention" line inside it. renderAlertsPanel gates
+         the summary line (beginner only) and the detail block separately. -->
+    <div id="fleet-alerts-panel" style="display:none"></div>
+    <div id="hive-view-bar" data-experience-control="view-bar" data-ux-tier="advanced" style="display:none"></div>
+    <div id="hive-filter-bar" data-experience-control="filter-bar" data-ux-tier="intermediate" style="display:none"></div>
+    <div id="bulk-action-bar" data-experience-control="bulk-bar" data-ux-tier="advanced" style="display:none"></div>
     <div class="hive-layout">
-      <div class="facet-shell" id="hive-facet-shell">
+      <div class="facet-shell" id="hive-facet-shell" data-experience-control="facet-rail" data-ux-tier="intermediate">
         <button type="button" class="facet-rail-tab" id="hive-facet-toggle"
                 aria-expanded="false" aria-controls="hive-facet-tray"
                 title="Show filters">
@@ -1318,17 +1429,17 @@
         </div>
       </div>
       <div>
-        <div id="hive-search-row" style="display:none">
+        <div id="hive-search-row" data-experience-control="search-row" data-ux-tier="intermediate" style="display:none">
           <input type="text" id="hive-search" placeholder="Search hives — org, repo, cluster, branch, user… (space = OR)" oninput="onHiveSearchInput()" autocomplete="off">
           <button type="button" id="hive-search-clear" class="filter-chip filter-chip-clear" onclick="clearHiveSearch()">Clear</button>
         </div>
-        <div id="hive-contains-row" hidden>
+        <div id="hive-contains-row" data-experience-control="contains-probe" data-ux-tier="advanced" hidden>
           <label class="hive-contains-label" for="hive-contains-q">Contains</label>
           <input type="text" id="hive-contains-q" placeholder="Does each running build contain PR # or commit SHA?" onkeydown="if(event.key==='Enter'){event.preventDefault();runBuildContains()}" autocomplete="off">
           <button type="button" id="hive-contains-go" class="filter-chip" onclick="runBuildContains()">Check</button>
           <button type="button" id="hive-contains-clear" class="filter-chip filter-chip-clear" hidden onclick="clearBuildContains()">Clear</button>
         </div>
-        <div id="hive-contains-result" class="hive-contains-result" role="status" aria-live="polite" hidden></div>
+        <div id="hive-contains-result" class="hive-contains-result" data-experience-control="contains-probe" data-ux-tier="advanced" role="status" aria-live="polite" hidden></div>
         <div id="hives-container"><div class="loading">Loading your hives...</div></div>
       </div>
     </div>
@@ -1337,7 +1448,7 @@
          self-service form (#18145): online badge, last accepted heartbeat,
          Rotate key and Remove. Hidden unless /api/hub/selfservice/status says
          the feature is on; filled by renderSelfServiceList(). -->
-    <div id="selfservice-section" class="ss-section">
+    <div id="selfservice-section" class="ss-section" data-experience-control="selfservice-list" data-ux-tier="intermediate">
       <div class="ss-section-head">
         <h2 class="ss-section-title">Self-hosted hives</h2>
         <span id="selfservice-cap" class="ss-note"></span>
@@ -1573,12 +1684,17 @@
        Mirrors the spoke's experience.js (RFC #22969, ADR-0102 section 6).
        A tier is a presentation preference only: it NEVER changes permissions
        or what data the server returns. The control is a segmented three-button
-       group in the header; the choice persists in localStorage per viewer.
-       Tiers: beginner (default) < intermediate < advanced.
-       The user-facing label for advanced is "Full" (spoke shows "Full console"
-       at L6). Do NOT rename the tier ids.
-       Control IDs (data-experience-control) mirror the spoke's experienceControls
-       shape and are gated by data-ux-tier="intermediate|advanced". */
+       group inside the hub settings popover; the choice persists in
+       localStorage per viewer. Tiers: beginner (default) < intermediate <
+       advanced. The user-facing label for advanced is "Full" (spoke shows
+       "Full console" at L6). Do NOT rename the tier ids.
+       Control IDs (data-experience-control) mirror the spoke's
+       experienceControls shape. Each gated block carries
+       data-experience-control="<id>" + data-ux-tier, where the tier reads:
+         - "beginner": beginner ONLY (the plain-words scaffolding a first-time
+           visitor needs and nothing else);
+         - "intermediate": intermediate and up;
+         - "advanced": Full only. */
     var HUB_EXPERIENCE_TIER_RANK = { beginner: 0, intermediate: 1, advanced: 2 };
     var HUB_EXPERIENCE_TIERS = ['beginner', 'intermediate', 'advanced'];
     var HUB_EXPERIENCE_TIER_LABELS = { beginner: 'Beginner', intermediate: 'Intermediate', advanced: 'Full' };
@@ -1588,23 +1704,53 @@
     // is learned from the "Viewing as <login>" banner state (loadUser payload).
     var HUB_EXPERIENCE_STORAGE_PREFIX = 'hive.hub.experience.tier.';
     var _hubExperienceViewerLogin = '';
-    // Control IDs and their minimum tier. Mirrors experienceControls in
-    // src/pkg/dashboard/experience.go. Each gated block carries
-    // data-experience-control="<id>" + data-ux-tier="intermediate|advanced".
+    // Control IDs and their tier. Mirrors experienceControls in
+    // src/pkg/dashboard/experience.go. Beginner hides everything operator:
+    // the whole fleet table (replaced by one compact card per hive), usage
+    // panel, attention chips, GROUP BY and saved views, both search inputs,
+    // version SHA badges, per-row toggles and the two welcome banners.
+    // Intermediate keeps the table's core columns (hive, version number,
+    // repos, agents, activity), the attention detail, one search box and the
+    // usage summary as a single line. Full is today's page unchanged.
     var HUB_EXPERIENCE_CONTROLS = {
       "release-channels":        { tier: 'intermediate' }, // Stable channel row (intermediate+)
-      'latest-images':        { tier: 'advanced' },     // Latest available images hash list (advanced only)
-      'pulls-sparkline':        { tier: 'advanced' },     // Pulls per release sparkline (advanced only)
+      'latest-images':        { tier: 'advanced' },     // Latest available images hash list (Full only)
+      'pulls-sparkline':        { tier: 'advanced' },     // Pulls per release sparkline (Full only)
       'fleet-quadrant':        { tier: 'intermediate' }, // Fleet quadrant card + prose (intermediate+)
-      'usage-by-org':        { tier: 'intermediate' }, // By org/repo table (intermediate+)
-      'usage-by-owner':        { tier: 'intermediate' }, // By owner table (intermediate+)
-      'usage-by-cluster':        { tier: 'intermediate' }, // By cluster table (intermediate+)
-      'zero-consumption':        { tier: 'intermediate' }, // Zero consumption chip block (intermediate+)
-      'fleet-table-advanced':        { tier: 'advanced' },     // Wide fleet table advanced columns (advanced only)
+      'usage-panel':        { tier: 'intermediate' }, // Usage panel; beginner hides it entirely (intermediate+)
+      'usage-trend':        { tier: 'advanced' },     // Usage scope chip + trend sparkline (Full only)
+      'usage-by-org':        { tier: 'advanced' },     // By org/repo table (Full only; intermediate keeps the single summary line)
+      'usage-by-owner':        { tier: 'advanced' },     // By owner table (Full only)
+      'usage-by-cluster':        { tier: 'advanced' },     // By cluster table (Full only)
+      'zero-consumption':        { tier: 'advanced' },     // Zero consumption chip block (Full only)
+      'usage-note':        { tier: 'advanced' },     // The "Tokens only -" currency note paragraph (Full only)
+      'drift-summary':        { tier: 'intermediate' }, // Attention/drift chips row above the list (intermediate+)
+      'fleet-summary-tiles':        { tier: 'intermediate' }, // Fleet summary tiles (intermediate+)
+      'view-bar':        { tier: 'advanced' },     // GROUP BY + saved-view management row (Full only)
+      'search-row':        { tier: 'intermediate' }, // Free-text hive search (intermediate+)
+      'contains-probe':        { tier: 'advanced' },     // "Contains PR # or commit SHA?" probe (Full only)
+      'facet-rail':        { tier: 'intermediate' }, // Filters tray (intermediate+)
+      'filter-bar':        { tier: 'intermediate' }, // Status filter chips row (intermediate+)
+      'bulk-bar':        { tier: 'advanced' },     // Bulk action bar (Full only)
+      'fleet-table':        { tier: 'intermediate' }, // The fleet table itself; beginner gets cards instead (intermediate+)
+      'beginner-cards':        { tier: 'beginner' },     // Beginner's compact per-hive card list (beginner only)
+      'beginner-intro':        { tier: 'beginner' },     // Plain-words "what is a hive" intro (beginner only)
+      'beginner-empty':        { tier: 'beginner' },     // Teaching empty state (beginner only)
+      'operator-empty':        { tier: 'intermediate' }, // The operator "No hives yet" empty state (intermediate+)
+      'welcome-line':        { tier: 'beginner' },     // The one quiet welcome line folding both banners (beginner only)
+      'welcome-banners':        { tier: 'intermediate' }, // The two welcome banner rows (intermediate+)
+      'page-subtitle':        { tier: 'intermediate' }, // Operator subtitle under the h1 (intermediate+)
+      'skin-spotlight':        { tier: 'intermediate' }, // Skin Jam + Skin of the Week banners (intermediate+)
+      'spoke-pointer':        { tier: 'intermediate' }, // "Your hive is ready" callout; beginner cards replace it (intermediate+)
+      'selfservice-list':        { tier: 'intermediate' }, // Self-hosted hives section (intermediate+)
+      'bulk-column':        { tier: 'advanced' },     // Per-row select toggles / select-all column (Full only)
+      'version-detail':        { tier: 'advanced' },     // Version SHA badge, behind count, next check, Upgrade now, auto-upgrade select (Full only)
+      'fleet-table-advanced':        { tier: 'advanced' },     // Wide fleet table advanced columns (Full only)
       'public-hives-expanded':        { tier: 'intermediate' }, // Public Hives list expanded by default (intermediate+)
-      'alerts-detail':        { tier: 'intermediate' }, // Attention needed detail (vs summary) (intermediate+)
-      'usage-split':        { tier: 'advanced' },     // Per-owner/per-cluster split (vs totals) (advanced only)
-      'channel-detail':        { tier: 'advanced' },     // Candidate/edge SHA lines (advanced only)
+      'alerts-detail':        { tier: 'intermediate' }, // Attention needed detail (vs beginner's one-line summary) (intermediate+)
+      'beginner-alert-line':        { tier: 'beginner' },     // Beginner's one-line "N hive(s) need attention" summary (beginner only)
+      'usage-split':        { tier: 'advanced' },     // Per-owner/per-cluster split (vs totals) (Full only)
+      'channel-detail':        { tier: 'advanced' },     // Candidate/edge SHA lines (Full only)
     };
     function hubExperienceStorageKey() {
       return HUB_EXPERIENCE_STORAGE_PREFIX + (_hubExperienceViewerLogin || 'anonymous');
@@ -1621,9 +1767,15 @@
     function hubExperienceTierLabel(tier) {
       return HUB_EXPERIENCE_TIER_LABELS[tier] || HUB_EXPERIENCE_TIER_LABELS[HUB_EXPERIENCE_DEFAULT_TIER];
     }
+    /* hubExperienceShows: whether a block gated at requiredTier is visible at
+       normalized. "beginner" reads as beginner-ONLY (the inverse direction of
+       the other two, which mean "that tier and up"). */
+    function hubExperienceShows(normalized, requiredTier) {
+      if (requiredTier === 'beginner') return normalized === 'beginner';
+      return hubExperienceTierRank(normalized) >= hubExperienceTierRank(requiredTier);
+    }
     function hubExperienceApplyTier(tier) {
       var normalized = HUB_EXPERIENCE_TIERS.indexOf(tier) >= 0 ? tier : HUB_EXPERIENCE_DEFAULT_TIER;
-      var rank = hubExperienceTierRank(normalized);
       // Toggle visibility of gated blocks via data-experience-control + data-ux-tier
       var nodes = document.querySelectorAll('[data-experience-control][data-ux-tier]');
       for (var i = 0; i < nodes.length; i++) {
@@ -1632,9 +1784,9 @@
         var requiredTier = el.getAttribute('data-ux-tier');
         var show = true;
         if (controlId && HUB_EXPERIENCE_CONTROLS[controlId]) {
-          show = rank >= hubExperienceTierRank(HUB_EXPERIENCE_CONTROLS[controlId].tier);
+          show = hubExperienceShows(normalized, HUB_EXPERIENCE_CONTROLS[controlId].tier);
         } else if (requiredTier) {
-          show = rank >= hubExperienceTierRank(requiredTier);
+          show = hubExperienceShows(normalized, requiredTier);
         }
         el.classList.toggle('xp-tier-hidden', !show);
       }
@@ -1657,10 +1809,22 @@
       document.body.classList.remove('xp-tier-beginner', 'xp-tier-intermediate', 'xp-tier-advanced');
       document.body.classList.add('xp-tier-' + normalized);
     }
+    /* hubExperienceRepaint re-renders the blocks whose CONTENT depends on the
+       tier (not just their visibility): the beginner card list vs the fleet
+       table, the beginner alerts line vs the detail, and the usage summary
+       line. Guarded so it is a no-op before the first data lands. */
+    function hubExperienceRepaint() {
+      try {
+        if (typeof renderAlertsPanel === 'function') renderAlertsPanel();
+        if (typeof renderUsagePanel === 'function' && typeof _usageData !== 'undefined' && _usageData) renderUsagePanel();
+        if (typeof renderHives === 'function' && typeof _allDashHives !== 'undefined' && _allDashHives.length) renderHives(_allDashHives, true);
+      } catch (e) { /* a repaint failure must never break the tier switch */ }
+    }
     function hubExperienceSetTier(tier) {
       hubExperienceApplyTier(tier);
       var label = hubExperienceTierLabel(tier);
       if (typeof hiveToast === 'function') hiveToast('View: ' + label, 'info');
+      hubExperienceRepaint();
     }
     function hubExperienceKeydown(event) {
       if (!event || !event.target || typeof event.target.getAttribute !== 'function') return;
@@ -1687,6 +1851,110 @@
        node (no DOM) stay side-effect free; in the browser document always
        exists and the listener wires exactly as before. */
     if (typeof document !== 'undefined') document.addEventListener('keydown', hubExperienceKeydown);
+    /* THE CLICK PATH. The segmented control's buttons carry no inline
+       onclick, so a delegated document listener is what actually switches
+       the tier when a viewer CLICKS Beginner / Intermediate / Full. This was
+       the view-level bug: the buttons rendered and the arrow-key roving
+       worked, but no click handler existed anywhere, so clicking did
+       nothing at all - no localStorage write, no body class, no gating. */
+    if (typeof document !== 'undefined') document.addEventListener('click', function (event) {
+      var btn = event.target && event.target.closest ? event.target.closest('[data-xp-tier-option]') : null;
+      if (!btn) return;
+      var tier = btn.getAttribute('data-xp-tier-option');
+      if (tier) hubExperienceSetTier(tier);
+    });
+
+    /* ---- Hub settings popover --------------------------------------------
+       ONE navbar control (a gear button) opening ONE popover, mirroring the
+       spoke's theme menu MINUS its Coach entry (the hub has no coach).
+       Inside, in order: THEME with a dark-mode toggle; VIEW AND LOOK with
+       the experience tier segmented control plus its helper line; and a
+       collapsible "Skins - <current>" section holding the existing one-click
+       picker and a Gallery link. Enter/Space open (native button), Escape
+       closes and returns focus to the button, click-outside closes, and the
+       skins sub-picker closes on a first Escape before the popover does.
+       The popover is width-clamped to the viewport so a 360px phone never
+       scrolls sideways. */
+    var HUB_THEME_MODE_KEY = 'hive.hub.theme.mode';
+    function hubThemeMode() {
+      try { return localStorage.getItem(HUB_THEME_MODE_KEY) === 'light' ? 'light' : 'dark'; } catch (e) { return 'dark'; }
+    }
+    function hubApplyThemeMode(mode) {
+      var light = mode === 'light';
+      document.body.classList.toggle('light-mode', light);
+      var row = document.getElementById('hub-theme-mode');
+      var label = document.getElementById('hub-theme-mode-label');
+      if (row) row.setAttribute('aria-checked', light ? 'true' : 'false');
+      if (label) label.textContent = light ? 'Light mode' : 'Dark mode';
+    }
+    function hubToggleThemeMode() {
+      var next = hubThemeMode() === 'light' ? 'dark' : 'light';
+      try { localStorage.setItem(HUB_THEME_MODE_KEY, next); } catch (e) {}
+      hubApplyThemeMode(next);
+    }
+    function hubSettingsPopover() { return document.getElementById('hub-settings-popover'); }
+    function hubSettingsButton() { return document.getElementById('hub-settings-btn'); }
+    function hubSettingsFocusables() {
+      var pop = hubSettingsPopover();
+      if (!pop || !pop.querySelectorAll) return [];
+      return pop.querySelectorAll('button, [href], input, select');
+    }
+    function hubSettingsOpen(focusFirst) {
+      var pop = hubSettingsPopover();
+      if (!pop) return;
+      pop.hidden = false;
+      /* Reflect the persisted theme in the switch every time the popover
+         opens, so the toggle can never drift from the actual body class. */
+      hubApplyThemeMode(hubThemeMode());
+      var btn = hubSettingsButton();
+      if (btn) btn.setAttribute('aria-expanded', 'true');
+      if (focusFirst) {
+        var f = hubSettingsFocusables();
+        if (f.length && typeof f[0].focus === 'function') f[0].focus();
+      }
+    }
+    function hubSettingsClose(returnFocus) {
+      var pop = hubSettingsPopover();
+      if (!pop || pop.hidden) return;
+      pop.hidden = true;
+      /* The skins sub-picker is this popover's child: any path that closes
+         the parent must take it with it, like the spoke's theme menu does. */
+      if (typeof hubSkinTogglePicker === 'function') hubSkinTogglePicker(false);
+      var btn = hubSettingsButton();
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+      if (returnFocus && btn && typeof btn.focus === 'function') btn.focus();
+    }
+    function hubSettingsToggle() {
+      var pop = hubSettingsPopover();
+      if (!pop) return;
+      if (pop.hidden) hubSettingsOpen(true); else hubSettingsClose(false);
+    }
+    if (typeof document !== 'undefined') (function () {
+      document.addEventListener('click', function (ev) {
+        var t = ev.target;
+        if (!t || !t.closest) return;
+        if (t.closest('#hub-settings-btn')) { hubSettingsToggle(); return; }
+        var pop = hubSettingsPopover();
+        if (pop && !pop.hidden && !pop.contains(t)) hubSettingsClose(false);
+      });
+      document.addEventListener('keydown', function (ev) {
+        if (ev.key !== 'Escape') return;
+        var pop = hubSettingsPopover();
+        if (!pop || pop.hidden) return;
+        /* Unwind the skins sub-picker first: one Escape closes it, a second
+         closes the popover. Both handlers are idempotent so registration
+         order cannot double-close. */
+        var picker = document.getElementById('hub-skin-picker');
+        if (picker && !picker.hidden) {
+          if (typeof hubSkinTogglePicker === 'function') hubSkinTogglePicker(false);
+          return;
+        }
+        hubSettingsClose(true);
+      });
+      var themeBtn = document.getElementById('hub-theme-mode');
+      if (themeBtn) themeBtn.addEventListener('click', hubToggleThemeMode);
+      hubApplyThemeMode(hubThemeMode());
+    })();
 
     /* ---- Quadrant kite -------------------------------------------------
        Trust / Productivity / Satisfaction / Efficiency, drawn as a four-axis
@@ -6882,6 +7150,21 @@
        entirely, so the operator can trust that the check actually ran.
        Experience tier gating: beginner sees a summary line that expands on click;
        intermediate+ sees full detail. */
+    /* Beginner expansion state for the alerts panel: once a beginner clicks
+       the "N hive(s) need attention" line, the detail stays open across the
+       30s poll re-renders until the tier changes. */
+    var _alertDetailExpanded = false;
+    /* hubBeginnerShowAttention is the one link a beginner gets for problems:
+       it opens the attention detail and scrolls it into view. Plain words,
+       no severity pills, no type chips. */
+    function hubBeginnerShowAttention() {
+      _alertDetailExpanded = true;
+      if (typeof renderAlertsPanel === 'function') renderAlertsPanel();
+      var panel = document.getElementById('fleet-alerts-panel');
+      if (panel && typeof panel.scrollIntoView === 'function') {
+        panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
     function renderAlertsPanel() {
       var panel = document.getElementById('fleet-alerts-panel');
       if (!panel) return;
@@ -6899,9 +7182,6 @@
       }
       panel.style.display = '';
 
-      // Check experience tier for gating detail level
-      var isBeginner = (typeof hubExperiencePersistedTier === 'function' && hubExperiencePersistedTier() === 'beginner');
-
       if (!total) {
         var cleanNote = ackedTotal
           ? ' <button type="button" class="alert-panel-more" onclick="toggleAlertAcked()">' +
@@ -6915,28 +7195,8 @@
         return;
       }
 
-      // Beginner tier: show only summary line with expand toggle
-      if (isBeginner) {
-        var summaryText = total + ' item' + (total === 1 ? '' : 's') + ' need attention';
-        if (ackedTotal) summaryText += ' · ' + ackedTotal + ' acknowledged';
-        panel.innerHTML = '<div class="alert-panel">' +
-          '<div class="alert-panel-clean alert-panel-summary" onclick="this.closest(\'[data-experience-control]\').classList.toggle(\'xp-tier-hidden\'); this.querySelector(\'.alert-expand-icon\').classList.toggle(\'rotated\')">' +
-            '<span style="display:flex;align-items:center;gap:var(--sp-3)"><span class="alert-ok">&#9888;</span><span>' + summaryText + '</span></span>' +
-            '<span class="alert-expand-icon">&#9656;</span>' +
-          '</div>' +
-          '<div class="alert-panel-detail">' +
-            '<div class="alert-panel-head">' +
-              '<div class="alert-panel-title"><span>&#9888;</span><span>Attention needed</span></div>' +
-              '<div style="display:flex;gap:var(--sp-3);flex-wrap:wrap">' + pills + '</div>' +
-            '</div>' +
-            '<div class="alert-type-chips">' + chips + clearChip + '</div>' +
-            renderAlertRows(all, false) +
-            (_alertShowAcked ? renderAlertRows(all, true) : '') +
-            ackNote +
-          '</div>' +
-        '</div>';
-        return;
-      }
+      // Check experience tier for gating detail level
+      var isBeginner = (typeof hubExperiencePersistedTier === 'function' && hubExperiencePersistedTier() === 'beginner');
 
       var cls = 'alert-panel';
       if (counts.critical) cls += ' has-critical';
@@ -6976,7 +7236,21 @@
           (_alertShowAcked ? 'Hide' : 'Show') + ' ' + ackedTotal + ' acknowledged</button>'
         : '';
 
-      panel.innerHTML = '<div class="' + cls + '">' +
+      /* ONE markup for every tier: the beginner summary line is gated
+         data-ux-tier="beginner" (beginner only, via CSS), and the detail
+         block carries data-experience-control="alerts-detail" with the
+         xp-tier-hidden class applied at render time while the viewer is a
+         beginner who has not clicked the line yet. hubBeginnerShowAttention
+         clears that state; intermediate and Full always see the detail. */
+      var detailHidden = isBeginner && !_alertDetailExpanded;
+      var beginnerLine = '<div class="alert-panel-clean alert-panel-summary" data-experience-control="beginner-alert-line" data-ux-tier="beginner">' +
+        '<a href="#" onclick="hubBeginnerShowAttention();return false" style="display:flex;align-items:center;gap:var(--sp-3);color:inherit;text-decoration:none">' +
+          '<span class="alert-ok">&#9888;</span>' +
+          '<span><b>' + total + (total === 1 ? ' hive needs' : ' hives need') + ' attention.</b> See what needs fixing.</span>' +
+        '</a>' +
+        '<span class="alert-expand-icon"' + (detailHidden ? '' : ' rotated') + '>&#9656;</span>' +
+      '</div>';
+      var detail = '<div id="fleet-alerts-detail" data-experience-control="alerts-detail" class="alert-panel-detail' + (detailHidden ? ' xp-tier-hidden' : '') + '">' +
         '<div class="alert-panel-head">' +
           '<div class="alert-panel-title"><span>&#9888;</span><span>Attention needed</span></div>' +
           '<div style="display:flex;gap:var(--sp-3);flex-wrap:wrap">' + pills + '</div>' +
@@ -6986,6 +7260,8 @@
         (_alertShowAcked ? renderAlertRows(all, true) : '') +
         ackNote +
       '</div>';
+
+      panel.innerHTML = '<div class="' + cls + '">' + beginnerLine + detail + '</div>';
     }
 
     /* ALERT_SEVERITY_COLORS maps a severity to its chip colour, derived from
@@ -8673,34 +8949,39 @@
           'Zero consumption (' + zero.length + ')</div>' + chips + zMore + '</div>';
       }
 
+      /* Experience gating: intermediate sees the usage summary as a SINGLE
+         line (the "Usage" heading plus the total); the scope chip, trend
+         sparkline, the by-org/owner/cluster rollups, the zero-consumption
+         chips and the currency note are Full only. Beginner hides the whole
+         panel (the container carries data-ux-tier="intermediate"). */
       el.innerHTML =
         '<div style="background:var(--card,var(--surface));border:1px solid var(--border);border-radius:8px;padding:14px 16px">' +
           '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:var(--sp-5)">' +
             '<h3 style="font-size:0.95rem;color:var(--hub-dashboard-accent);margin:var(--sp-0)">Usage</h3>' +
-            '<span style="font-size:0.7rem;color:var(--muted);border:1px solid var(--border);border-radius:10px;padding:1px 7px">' + esc(scopeLabel) + '</span>' +
+            '<span data-experience-control="usage-trend" data-ux-tier="advanced" style="font-size:0.7rem;color:var(--muted);border:1px solid var(--border);border-radius:10px;padding:1px 7px">' + esc(scopeLabel) + '</span>' +
             '<span style="flex:1"></span>' +
-            trend +
+            '<span data-experience-control="usage-trend" data-ux-tier="advanced">' + trend + '</span>' +
             '<span style="font-size:0.8rem;color:var(--text)"><strong>' + fmtTokens(d.totalTokens) + '</strong> tokens' +
             ' <span style="color:var(--muted);font-size:0.72rem">across ' + (Number(d.hiveCount) || 0) + ' hive' + ((Number(d.hiveCount) || 0) === 1 ? '' : 's') + '</span></span>' +
           '</div>' +
           '<div style="display:flex;gap:var(--sp-7);flex-wrap:wrap">' +
             /* byOrg buckets on org/repo (usageOrgRepoKey in usage.go), so the
                label says so; the JSON field keeps its original name. */
-            '<div data-experience-control="usage-by-org" data-ux-tier="intermediate">' +
+            '<div data-experience-control="usage-by-org" data-ux-tier="advanced">' +
               renderUsageSection('By org / repo', d.byOrg, 'org') +
             '</div>' +
-            '<div data-experience-control="usage-by-owner" data-ux-tier="intermediate">' +
+            '<div data-experience-control="usage-by-owner" data-ux-tier="advanced">' +
               renderUsageSection('By owner', d.byOwner, 'owner') +
             '</div>' +
             /* A self-hosted hub runs no clusters of its own (#20199). */
-            '<div data-experience-control="usage-by-cluster" data-ux-tier="intermediate">' +
+            '<div data-experience-control="usage-by-cluster" data-ux-tier="advanced">' +
               (_hubSelfHosted ? '' : renderUsageSection('By cluster', d.byCluster, 'cluster')) +
             '</div>' +
           '</div>' +
-          '<div data-experience-control="zero-consumption" data-ux-tier="intermediate">' +
+          '<div data-experience-control="zero-consumption" data-ux-tier="advanced">' +
             zeroHtml +
           '</div>' +
-          '<div style="margin-top:10px;font-size:0.66rem;color:var(--muted);line-height:1.4">' + esc(d.currencyNote || '') + '</div>' +
+          '<div data-experience-control="usage-note" data-ux-tier="advanced" style="margin-top:10px;font-size:0.66rem;color:var(--muted);line-height:1.4">' + esc(d.currencyNote || '') + '</div>' +
         '</div>';
     }
 
@@ -9469,11 +9750,13 @@
 
     /* Row checkbox markup. section scopes it to a select-all group. */
     function bulkCheckboxCell(h, section) {
+      /* The whole column carries bulk-column/advanced: intermediate has no
+         per-row toggles either, matching the header cell above. */
       if (!isBulkEligible(h)) {
-        return '<td style="width:26px;text-align:center"></td>';
+        return '<td data-experience-control="bulk-column" data-ux-tier="advanced" style="width:26px;text-align:center"></td>';
       }
       var checked = _bulkSelected[h.id] ? ' checked' : '';
-      return '<td style="width:26px;text-align:center">' +
+      return '<td data-experience-control="bulk-column" data-ux-tier="advanced" style="width:26px;text-align:center">' +
         '<input type="checkbox" data-bulk-id="' + esc(h.id) + '" data-bulk-section="' + esc(section) + '"' + checked +
         ' onclick="event.stopPropagation()" onchange="toggleBulkHive(\'' + esc(h.id) + '\',this.checked)"' +
         ' title="Select for bulk actions" style="cursor:pointer"></td>';
@@ -9877,6 +10160,44 @@
       }, 0);
     }
 
+    /* ---- Beginner cards --------------------------------------------------
+       The beginner tier replaces the fleet table with ONE compact card per
+       assigned hive, written for someone who has never seen a hive: the
+       project name, a plain state word (Ready / Needs attention) and exactly
+       one primary action ("Open your hive"). A hive that has drift signals,
+       unacknowledged fleet alerts or no heartbeat says "Needs attention" and
+       carries one plain-words link into the attention detail - no severity
+       pills, no type chips, no hashes, no "behind by 24". Placeholders
+       (unassigned pool slots) are operator inventory and never render here. */
+    function hiveBeginnerNeedsAttention(h) {
+      if (!h) return false;
+      if (!h.online) return true;
+      return spokeAttentionKinds(h).length > 0;
+    }
+    function renderBeginnerHives(assignedHives) {
+      var out = '';
+      (assignedHives || []).forEach(function (h) {
+        if (!h || isPlaceholderHive(h)) return;
+        var label = hiveLabel(h);
+        var open = spokeOpenLink(h, 'Open your hive', 'hv-btn btn-primary hub-beginner-open');
+        if (!open) return; /* no usable link: nothing to open, nothing to say */
+        var attention = hiveBeginnerNeedsAttention(h);
+        out += '<div class="hub-beginner-card">' +
+          '<div class="hub-beginner-card-head">' +
+            '<span class="hub-beginner-name">' + esc(label.line1) + '</span>' +
+            (attention
+              ? '<span class="hub-beginner-state hub-beginner-state--attention">Needs attention</span>'
+              : '<span class="hub-beginner-state hub-beginner-state--ready">Ready</span>') +
+          '</div>' +
+          (attention
+            ? '<a href="#" class="hub-beginner-fix" onclick="hubBeginnerShowAttention();return false">Something needs fixing in your hive - see what</a>'
+            : '') +
+          open +
+        '</div>';
+      });
+      return out ? '<div class="hub-beginner-cards">' + out + '</div>' : '';
+    }
+
     function renderHives(allHives, force) {
       allHives = allHives || [];
       /* Defer the whole render while a branch/channel menu is open. Skipping
@@ -9966,6 +10287,18 @@
         if (driftEl0) driftEl0.style.display = 'none';
         document.getElementById('hives-container').innerHTML =
           '<div class="empty-state">' +
+          /* Beginner's empty state TEACHES: it says what a hive is and what
+             requesting one means, instead of reporting emptiness. The
+             operator variant below is unchanged for intermediate and Full. */
+          '<div data-experience-control="beginner-empty" data-ux-tier="beginner">' +
+            '<p style="font-size:var(--fs-xl);margin-bottom:var(--sp-4)">You do not have a hive yet</p>' +
+            '<p class="mb-6">A hive is an AI team that works on your open-source project: it picks up issues, writes code, and opens pull requests for you to review.</p>' +
+            '<p class="mb-6">Request one and an admin will set it up for you.</p>' +
+            '<div style="display:flex;gap:var(--sp-5);justify-content:center;flex-wrap:wrap;margin-bottom:var(--sp-5)">' +
+            '<a class="hv-btn btn-primary btn-primary hosted-fleet-only" href="/get-started" style="text-decoration:none" title="We host the hive for you">Request a hive</a>' +
+            '</div>' +
+          '</div>' +
+          '<div data-experience-control="operator-empty" data-ux-tier="intermediate">' +
           '<p style="font-size:var(--fs-xl);margin-bottom:var(--sp-4)">No hives yet</p>' +
           '<p class="mb-6">' + (_hubSelfHosted ? 'Register a hive you run to attach it to this hub:' : 'Get started in one of two ways:') + '</p>' +
           '<div style="display:flex;gap:var(--sp-5);justify-content:center;flex-wrap:wrap;margin-bottom:var(--sp-5)">' +
@@ -9981,6 +10314,7 @@
           '<a class="hv-btn btn-primary btn-primary" href="/get-started#self-host" onclick="return selfServiceCtaClick(event)" style="background:var(--surface);color:var(--text);border:1px solid var(--border);text-decoration:none" title="You self-host the hive and attach it to this hub">Register your own hive</a>' +
           '</div>' +
           '<p style="color:var(--muted);font-size:var(--fs-base)">…or contribute to a public hive below.</p>' +
+          '</div>' +
           '</div>';
         return;
       }
@@ -10521,8 +10855,12 @@
              an action nor a select, so a read-only row stays one line tall. */
           var statusLine = (upgradeIcon || '') + (autoUpgradeCheck ? ' ' + autoUpgradeCheck : '');
           versionCell = '<div class="version-stack">' +
-            '<div class="version-line version-line-id">' + branch + ' ' + shaLine + '</div>' +
-            (statusLine ? '<div class="version-line version-line-status">' + statusLine + '</div>' : '') +
+            /* version-detail is Full-only: intermediate keeps the version
+               pill (the number the row is about) but not the SHA hash, the
+               "N behind" badge, "next check", "Upgrade now" or the
+               auto-upgrade select. */
+            '<div class="version-line version-line-id">' + branch + ' <span data-experience-control="version-detail" data-ux-tier="advanced">' + shaLine + '</span></div>' +
+            (statusLine ? '<div class="version-line version-line-status" data-experience-control="version-detail" data-ux-tier="advanced">' + statusLine + '</div>' : '') +
             '</div>';
         /* No version reported, but drift can still exist (e.g. heartbeat-stale on a
            spoke too old to report a SHA) — surface the dot beside the dash so
@@ -10748,7 +11086,7 @@
           'style="padding:14px 12px 6px;color:var(--muted);font-weight:600;font-size:var(--fs-sm);' +
           'text-transform:uppercase;letter-spacing:0.5px;text-align:left">' +
           '<span class="hive-section-caret" aria-hidden="true">' + (collapsed ? '▸' : '▾') + '</span>' +
-          (sectionKey && selectable !== false ? bulkSectionCheckbox(sectionKey) : '') +
+          (sectionKey && selectable !== false ? '<span data-experience-control="bulk-column" data-ux-tier="advanced">' + bulkSectionCheckbox(sectionKey) + '</span>' : '') +
           esc(label) + ' (' + count + ')</td></tr>';
       };
       /* Group-header row: nested one indent step inside a section header, with
@@ -10863,10 +11201,19 @@
         '<div data-experience-control="fleet-quadrant" data-ux-tier="intermediate">' +
         fleetQuadrantHeaderHTML() + fleetQuadrantFallbackHTML() +
         '</div>' +
-        '<div class="table-wrap"><table class="hive-table"><thead><tr>' +
+        /* Beginner's card list: one compact card per assigned hive (name,
+           plain state word, ONE primary action), rendered from the same
+           data the table below uses. Gated data-ux-tier="beginner" so it
+           exists in every tier's DOM (nothing becomes unreachable) and CSS
+           swaps it against the table when the tier changes. */
+        '<div id="hub-beginner-hives" data-experience-control="beginner-cards" data-ux-tier="beginner">' +
+        renderBeginnerHives(assignedAll) +
+        '</div>' +
+        '<div class="table-wrap" data-experience-control="fleet-table" data-ux-tier="intermediate"><table class="hive-table"><thead><tr>' +
         /* Non-admin lists have no section headers, so the flat list's
-           select-all lives in the table head instead. */
-        '<th style="width:26px;text-align:center">' + (_isAdmin ? '' : bulkSectionCheckbox('all')) + '</th>' +
+           select-all lives in the table head instead. The whole column is
+           Full-only: intermediate has no per-row toggles either. */
+        '<th data-experience-control="bulk-column" data-ux-tier="advanced" style="width:26px;text-align:center">' + (_isAdmin ? '' : bulkSectionCheckbox('all')) + '</th>' +
         /* A combined-column header carries ONE sort control per folded field: the
            header cell can no longer own a single onclick once it hosts two or three
            sort keys, so each key gets its own inline clickable span. subSort() is
@@ -13624,12 +13971,12 @@
     }
 
     async function loadHubSkinCard() {
-      var card = document.getElementById('hub-skin-card');
-      if (!card) return;
+      var section = document.getElementById('hub-skins-section');
+      if (!section) return;
       var skins;
       try {
         var resp = await fetch('/api/skins?surface=hub');
-        if (!resp.ok) return; /* hub build without the skin engine: keep the card hidden */
+        if (!resp.ok) return; /* hub build without the skin engine: keep the skins section hidden */
         var data = await resp.json();
         skins = data.skins || [];
       } catch (e) { return; }
@@ -13653,17 +14000,15 @@
         ev.stopPropagation();
         hubSkinTogglePicker();
       });
-      /* Clicking anywhere else closes the picker, like the other popovers. */
+      /* Clicking anywhere outside the picker (but inside the settings
+         popover) collapses the skins section, like the other popovers. */
       document.addEventListener('click', function (ev) {
         var pickerEl = document.getElementById('hub-skin-picker');
         if (pickerEl && !pickerEl.hidden && !pickerEl.contains(ev.target)) hubSkinTogglePicker(false);
       });
-      document.addEventListener('keydown', function (ev) {
-        if (ev.key === 'Escape') hubSkinTogglePicker(false);
-      });
       picker.querySelector('.hub-skin-option[data-hub-skin=""]').addEventListener('click', function () { hubSkinChoose(''); });
       hubSkinRenderCard();
-      card.hidden = false;
+      section.hidden = false;
     }
 
     /* ── Skin Jam banner and Skin of the Week (RFC #22969 S-50) ──
