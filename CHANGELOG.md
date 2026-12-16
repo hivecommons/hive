@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.244.0)
+
+### Added
+
+- Bob agents now get their `type: mcp` connections as a workspace `.bob/mcp.json` (secrets stay `${env:VAR}` references, never written to disk), and `tools` deny rules become Bob `deniedCommands`, `disabledTools` and `alwaysAllow` through a per-agent settings copy, with the host-state commands always denied (opt out with `HIVE_BOB_DANGEROUSLY_ALLOW_HOST_STATE=1`). A new guide covers namespace-scoped Job service accounts and an egress allowlist. Bob stays T3 on the contributor local path ([#24450](https://github.com/hivecommons/hive/issues/24450), [#24456](https://github.com/hivecommons/hive/issues/24456), [#24445](https://github.com/hivecommons/hive/issues/24445)).
+- Task workflows gain four engine features for long, multi-stage pipelines ([#24438](https://github.com/hivecommons/hive/issues/24438)). `POST /api/task-workflows/{name}/runs/{run}/resume` continues a failed or cancelled run as a linked run (`resumed_from`) and reuses the steps that already succeeded with their original results, so a 20 minute install is not repeated ([#24439](https://github.com/hivecommons/hive/issues/24439)). A step with `run: always` runs once its dependencies are terminal, after success, failure or skip, and can read `{{steps.X.status}}` and `{{steps.X.reason}}` to write a final report ([#24441](https://github.com/hivecommons/hive/issues/24441)). `spec.max_active_runs` lets one workflow have several runs active at once, for example one per connector, still bounded by the hive-wide cap; the default stays one ([#24442](https://github.com/hivecommons/hive/issues/24442)). A step with `wait: callback` has no agent and is completed by a run-trigger token on `POST /api/task-workflows/hooks/{name}/runs/{run}/steps/{step}/complete`, so Jenkins or Tekton can release it instead of being polled, with a timeout and replay-safe repeats ([#24444](https://github.com/hivecommons/hive/issues/24444)).
+
+### Changed
+
+- Added the App Connect pilot docs: a task workflows on OpenShift guide with Bob (SCC, overlay, per-agent UID and sandbox Job choices, each claim marked verified in code or not verified on a cluster), a secrets guide for the Bob key, Jenkins and OpenShift tokens with Kubernetes Secrets, ESO and Vault, and a pilot pack with the `{{run.id}}` idempotency pattern, ACMM permissions and the zero-GitHub check. Docs only; closes #24443, #24448 and #24457.
+
+## 2026-12-16 (v6.243.2)
+
+### Fixed
+
+- When GitHub rejects a hub sign-in during self-hosted hive registration, the hub asks you to sign out and sign in again instead of telling you to install the Hive GitHub App ([#24405](https://github.com/hivecommons/hive/issues/24405)).
+- Red PR repair kicks skip agents no longer registered in the runtime and use an available fixer instead. If no fixer is available, Hive skips the kick without spending the PR’s retry budget or filing a false pane-timeout report ([#24430](https://github.com/hivecommons/hive/issues/24430)).
+
 ## 2026-12-16 (v6.243.1)
 
 ### Fixed

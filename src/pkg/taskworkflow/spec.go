@@ -37,6 +37,13 @@ const (
 	OnFailureContinue = "continue"
 )
 
+// RunAlways makes a step run after every dependency is terminal (the
+// "finally" step): success, failure or skip.
+const RunAlways = "always"
+
+// WaitCallback makes a step wait for an external completion call.
+const WaitCallback = "callback"
+
 // ApprovalRequired holds a step for an owner before it is kicked.
 const ApprovalRequired = "required"
 
@@ -71,10 +78,14 @@ type Spec struct {
 	// DefaultConcurrency.
 	Concurrency int `json:"concurrency,omitempty"`
 	// Timeout bounds a whole run, wall clock. Empty means no run timeout.
-	Timeout  string    `json:"timeout,omitempty"`
-	Schedule *Schedule `json:"schedule,omitempty"`
-	Notify   *Notify   `json:"notify,omitempty"`
-	Steps    []Step    `json:"steps"`
+	Timeout string `json:"timeout,omitempty"`
+	// MaxActiveRuns caps this workflow's runs active at once. Zero means
+	// one: a second start is refused with ErrRunActive. The hive-wide cap
+	// (workflow.tasks.max_active_runs) still applies.
+	MaxActiveRuns int       `json:"max_active_runs,omitempty"`
+	Schedule      *Schedule `json:"schedule,omitempty"`
+	Notify        *Notify   `json:"notify,omitempty"`
+	Steps         []Step    `json:"steps"`
 }
 
 // Param is one run input.
@@ -110,6 +121,13 @@ type Step struct {
 	Timeout   string   `json:"timeout,omitempty"`
 	OnFailure string   `json:"on_failure,omitempty"`
 	Approval  string   `json:"approval,omitempty"`
+	// Run is "" (start once every dependency succeeded) or RunAlways
+	// (start once every dependency is terminal, whatever its outcome).
+	Run string `json:"run,omitempty"`
+	// Wait is "" (an agent step) or WaitCallback: the step has no agent and
+	// completes when an authenticated callback reports it, or fails at its
+	// timeout.
+	Wait string `json:"wait,omitempty"`
 }
 
 // Retry is a step's retry policy.
@@ -220,6 +238,22 @@ func (s Step) EffectiveOnFailure() string {
 		return OnFailureStop
 	}
 	return s.OnFailure
+}
+
+// RunsAlways reports whether the step runs after its dependencies end,
+// whatever their outcome.
+func (s Step) RunsAlways() bool { return s.Run == RunAlways }
+
+// IsWait reports whether the step waits for a callback instead of running
+// on an agent.
+func (s Step) IsWait() bool { return s.Wait == WaitCallback }
+
+// EffectiveMaxActiveRuns is spec.max_active_runs, one when unset.
+func (s Spec) EffectiveMaxActiveRuns() int {
+	if s.MaxActiveRuns > 0 {
+		return s.MaxActiveRuns
+	}
+	return 1
 }
 
 // NeedsApproval reports whether the step is held for an owner.

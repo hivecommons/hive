@@ -26,8 +26,13 @@
 # their reverse dependencies, and rule 3 below still selects any test that
 # names the file. The static tree is go:embed'ed into that package only.
 #
+# A change under .github/workflows/ (other than the v2/go-security/integration
+# harness workflows) or bin/ selects only the packages whose tests read those
+# trees (GITHUB_READERS / BIN_READERS below, measured by hiding the trees on a
+# CI runner), plus the literal rule and the always-on packages.
+#
 # Anything else this script cannot reason about falls back to `all`: a change
-# outside src/ (workflows, CI scripts, bin/, config/, Justfile, Makefile,
+# outside src/ (harness workflows, CI scripts, bin/ via crux-scope, config/, Justfile, Makefile,
 # dashboard/openapi.json — all read or executed by tests or shards), go.mod,
 # go.sum, go.work or the nested Crux module's crux/go.mod and crux/go.sum,
 # src/scripts/, the shared test harness under src/internal/, any
@@ -88,6 +93,24 @@ dir_map=$(go list -f '{{.Dir}}|{{.ImportPath}}' ./... ./crux/... 2>/dev/null) ||
 seeds=""
 rdep_seeds=""
 literals=""
+
+# Packages whose tests read files under .github/workflows (or bin/), found by
+# hiding those trees on a CI runner and running the whole module; every package
+# that changed result is listed. KEEP IN SYNC when a test starts reading them
+# (push and schedule runs are always full and catch a stale entry).
+GITHUB_READERS=(pkg/dashboard pkg/github pkg/firsttimer pkg/prgate pkg/oktotest pkg/config internal/testutil)
+BIN_READERS=(pkg/dashboard pkg/github pkg/nousdeps pkg/stageengine pkg/config crux/agent crux/logscrub)
+
+add_reader_pkgs() {
+  local f=$1 rel pkg
+  shift
+  for rel in "$@"; do
+    pkg=$(awk -F'|' -v d="$repo_root/src/$rel" '$1 == d { print $2; exit }' <<<"$dir_map")
+    [ -n "$pkg" ] || full "$f: reader package src/$rel not found"
+    seeds="$seeds$pkg"$'\n'
+  done
+  literals="$literals$(basename "$f")\""$'\n'
+}
 while IFS= read -r f; do
   [ -n "$f" ] || continue
   case "$f" in
@@ -95,6 +118,13 @@ while IFS= read -r f; do
     src/*) ;;
     dashboard/openapi.json) full "$f is read by tests across packages" ;;
     dashboard/*) ;;
+    # Measured readers (full-suite run with .github and bin hidden, CI run
+    # 49866219719): only these packages' tests read workflow or bin/ files.
+    # Harness workflows stay on the full suite: they define the lanes and the
+    # generated integration entrypoints.
+    .github/workflows/v2-tests.yml|.github/workflows/v2-ci.yml|.github/workflows/go-security-analysis.yml|.github/workflows/integration-*) full "$f is CI harness" ;;
+    .github/workflows/*) add_reader_pkgs "$f" "${GITHUB_READERS[@]}"; continue ;;
+    bin/*) add_reader_pkgs "$f" "${BIN_READERS[@]}"; continue ;;
     *) full "$f is outside src/" ;;
   esac
   case "$f" in
