@@ -12,8 +12,8 @@ import (
 // WebhookItemBucket is where a re-read item belongs in the actionable
 // snapshot, decided from the same label gates the full enumeration applies
 // (fetchIssues / fetchPRsWithDetails). The list-wide passes that need the
-// whole repository in view (split-parent inheritance, "blocked by" edges,
-// reporter-trust parking, clanker parking, claim annotation) are not
+// whole repository in view (split-parent inheritance, mutual "blocked by"
+// cycles, reporter-trust parking, clanker parking, claim annotation) are not
 // repeated here: the next reconcile pass is authoritative for those.
 type WebhookItemBucket string
 

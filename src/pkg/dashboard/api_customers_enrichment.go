@@ -42,6 +42,11 @@ func customersEnrichmentSettings(ctx context.Context, c config.CustomersEnrichme
 }
 
 func (s *Server) handleCustomersEnrichmentSettingsGet(w http.ResponseWriter, r *http.Request) {
+	// The shared customers gate first (every /api/customers route passes it),
+	// then the stricter owner-only rule these settings keep.
+	if !requireCustomersAccess(w, r) {
+		return
+	}
 	if !requireOwnerRole(w, r) {
 		return
 	}
@@ -56,6 +61,9 @@ func (s *Server) handleCustomersEnrichmentSettingsGet(w http.ResponseWriter, r *
 // into its keystore file, or removes it for "". The audit line records only
 // that the token changed, never its value.
 func (s *Server) handleCustomersEnrichmentSettingsPost(w http.ResponseWriter, r *http.Request) {
+	if !requireCustomersAccess(w, r) {
+		return
+	}
 	if !requireOwnerRole(w, r) {
 		return
 	}

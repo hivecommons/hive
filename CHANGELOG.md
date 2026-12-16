@@ -11,6 +11,54 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.245.0)
+
+### Added
+
+- Issue folds are now auditable ([#24287](https://github.com/hivecommons/hive/issues/24287)). When the issue-request watcher folds an agent finding into an open twin instead of filing it, it records one `agent_issue_folded` audit row naming the twin, the folded title, the reason (`subject`, `file_set` or `component:<path>`) and the agent, so `/api/audit?action=agent_issue_folded` answers how many findings were folded, into which issue and why without reading comments. `/api/status` adds `requestWatcher.consolidated`, the number of folds since the process started. A re-file that a human-filed twin absorbs silently (the `<!-- hive-finding-folded -->` marker is already there) records nothing; the marker comment is unchanged.
+
+### Security
+
+- 🔒 **Customers is owner, merger and read-write only** ([#24470](https://github.com/hivecommons/hive/issues/24470)): customer information - the list, names, counts, avatars, hint answers, graph nodes and the widget panel's aggregates - is no longer served to read-only or view-only roles. One shared gate now sits in front of every `/api/customers` route, the enrichment endpoints, `POST /api/graph` and `GET /api/widget/customers`, and it fails closed: a client-supplied `X-Hive-Role` of `owner` counts only when the server verified it, and every 403 answers the same bare message, so a refused role learns nothing about who is stored. The read-only "me" profile and its one self-edit route are gone (a read-only viewer now sees the section hidden, and a deep link answers an explicit "not available for your role" panel), and the desktop widget's customers panel serves its empty fallback to the read-only widget token, since customer counts are customer information too.
+
+## 2026-12-16 (v6.244.0)
+
+### Added
+
+- Bob agents now get their `type: mcp` connections as a workspace `.bob/mcp.json` (secrets stay `${env:VAR}` references, never written to disk), and `tools` deny rules become Bob `deniedCommands`, `disabledTools` and `alwaysAllow` through a per-agent settings copy, with the host-state commands always denied (opt out with `HIVE_BOB_DANGEROUSLY_ALLOW_HOST_STATE=1`). A new guide covers namespace-scoped Job service accounts and an egress allowlist. Bob stays T3 on the contributor local path ([#24450](https://github.com/hivecommons/hive/issues/24450), [#24456](https://github.com/hivecommons/hive/issues/24456), [#24445](https://github.com/hivecommons/hive/issues/24445)).
+- Task workflows gain four engine features for long, multi-stage pipelines ([#24438](https://github.com/hivecommons/hive/issues/24438)). `POST /api/task-workflows/{name}/runs/{run}/resume` continues a failed or cancelled run as a linked run (`resumed_from`) and reuses the steps that already succeeded with their original results, so a 20 minute install is not repeated ([#24439](https://github.com/hivecommons/hive/issues/24439)). A step with `run: always` runs once its dependencies are terminal, after success, failure or skip, and can read `{{steps.X.status}}` and `{{steps.X.reason}}` to write a final report ([#24441](https://github.com/hivecommons/hive/issues/24441)). `spec.max_active_runs` lets one workflow have several runs active at once, for example one per connector, still bounded by the hive-wide cap; the default stays one ([#24442](https://github.com/hivecommons/hive/issues/24442)). A step with `wait: callback` has no agent and is completed by a run-trigger token on `POST /api/task-workflows/hooks/{name}/runs/{run}/steps/{step}/complete`, so Jenkins or Tekton can release it instead of being polled, with a timeout and replay-safe repeats ([#24444](https://github.com/hivecommons/hive/issues/24444)).
+
+### Changed
+
+- Added the App Connect pilot docs: a task workflows on OpenShift guide with Bob (SCC, overlay, per-agent UID and sandbox Job choices, each claim marked verified in code or not verified on a cluster), a secrets guide for the Bob key, Jenkins and OpenShift tokens with Kubernetes Secrets, ESO and Vault, and a pilot pack with the `{{run.id}}` idempotency pattern, ACMM permissions and the zero-GitHub check. Docs only; closes #24443, #24448 and #24457.
+
+## 2026-12-16 (v6.243.2)
+
+### Fixed
+
+- When GitHub rejects a hub sign-in during self-hosted hive registration, the hub asks you to sign out and sign in again instead of telling you to install the Hive GitHub App ([#24405](https://github.com/hivecommons/hive/issues/24405)).
+- Red PR repair kicks skip agents no longer registered in the runtime and use an available fixer instead. If no fixer is available, Hive skips the kick without spending the PR’s retry budget or filing a false pane-timeout report ([#24430](https://github.com/hivecommons/hive/issues/24430)).
+
+## 2026-12-16 (v6.243.1)
+
+### Fixed
+
+- Input Defense: a kick withheld because the classifier call limit or daily quota is spent now logs `ioscan fail-closed withheld kick on a spent classifier call limit` (still naming the limit setting to raise) and stays in local logs instead of being fleet-reported as `ioscan_classifier_unavailable`; real classifier outages keep the `ioscan fail-closed blocked kick` report ([#24410](https://github.com/hivecommons/hive/issues/24410)).
+- A name-bot contributor that GitHub confirmed as a User account (for example `alice-bot`) is no longer quarantined at the next hive restart when it has not yet completed its first task. Registration now records the confirmed account type on the profile; unused profiles that predate the check are still quarantined ([#24401](https://github.com/hivecommons/hive/issues/24401)).
+
+## 2026-12-16 (v6.243.0)
+
+### Added
+
+- Every auto-merge lane now waits for **every** GitHub Actions workflow run on a pull request's head, not only the required checks (`auto_merge.ci_awareness`, default on). Required checks say whether branch protection is satisfied, not whether the proof is in: on tuna-os/escape-hatch#261 the contributor lane merged after 30 minutes of green required checks while four `workflow_dispatch` runs of a 60–100 minute Windows end-to-end suite were still running on the PR's head, and all four failed after the merge (also tuna-os/escape-hatch#234 and tuna-os/escape-hatch#248). The contributor lane, the self-authored and trusted-bot sweep, the queued sweep, the trusted-author tier, the serialized lane's final authorize, the native merge queue enqueue, the merge-request relay (for every author) and the Prow self-satisfy pass now hold the merge while any run on the head SHA, or on the head branch since the push, is queued or in progress, whatever its event (`ci-in-flight:<workflows>`), and while the latest run of any workflow on the head failed, was cancelled or timed out (`ci-failed-run:<workflow>=<conclusion>`, `block_on_failed_runs`). A `needs-e2e` label or a "do not merge" title marker holds every lane at the merge step (`hold_labels`, `hold_title_markers`), and `needs-e2e` joins the default contributor-lane and trusted-author exclude labels. The contributor lane's soak also learns how long the repository's CI takes: it becomes `max(soak_minutes, p90 of the slowest relevant workflow + margin_minutes)`, capped at `max_soak_minutes` (6h), and the merge comment and relay refusal say why ("windows-e2e-nightly typically takes 94m (p90 of 12 runs) + 10m margin"). Run listings are cached per head for a minute and run-time statistics per repository for six hours; an unreadable listing fails closed. Set `auto_merge.ci_awareness.enabled: false` to restore required-checks-only gating. See `src/docs/hive-merge.md#ci-aware-merge-gate`.
+
+## 2026-12-16 (v6.242.1)
+
+### Fixed
+
+- After a dashboard Claude sign-in with a different account, agent cards, the Overview usage rows and the usage gauge tooltip now name the new account at once. The sign-in records the account's email from the Claude profile next to the token, and the dashboard no longer shows a `.claude.json` `oauthAccount` that names a different account than the signed-in token ([#24383](https://github.com/hivecommons/hive/issues/24383)).
+- The contributor your-turn inbox now flags checks GitHub leaves unfinished after their Actions jobs end, even when the base has no known required checks. The hive still blocks the merge and does not rerun CI automatically ([#24396](https://github.com/hivecommons/hive/issues/24396)).
+
 ## 2026-12-16 (v6.242.0)
 
 ### Added
