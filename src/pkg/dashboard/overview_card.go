@@ -477,7 +477,9 @@ type cardPRRow struct {
 	held            bool
 	sidelinedDraft  bool
 	suppressedStage string
-	ownership       *Ownership
+	// suppressedReason is the gate's refusal for suppressedStage.
+	suppressedReason string
+	ownership        *Ownership
 	// carried is the work row of a PR an open stack PR carries (bucket
 	// "carried", hivecommons/hive#22615); nil otherwise.
 	carried *github.RepoWorkPR
@@ -1289,12 +1291,21 @@ func cardPRStageBand(row cardPRRow, stage int, facts cardStageFacts, hasFacts bo
 	// retries the write on every sweep; fixing the policy unblocks it.
 	// Use the record's stage for classification when the label is suppressed,
 	// even if GitHub shows a different stage label.
-	if hasFacts && facts.LabelsSuppressed && facts.Stage.Applies(stagelabels.PRItem) {
-		reason := "Stage label suppressed by write-back gate"
-		if facts.LabelsSuppressedReason != "" {
-			reason = "Stage label suppressed by write-back gate: " + facts.LabelsSuppressedReason
+	factsSuppressed := hasFacts && facts.LabelsSuppressed && facts.Stage.Applies(stagelabels.PRItem)
+	if factsSuppressed || row.suppressedStage != "" {
+		why := row.suppressedReason
+		suppressedNumber := stage
+		if factsSuppressed {
+			suppressedNumber = facts.Stage.Number()
+			if facts.LabelsSuppressedReason != "" {
+				why = facts.LabelsSuppressedReason
+			}
 		}
-		return cardBand(cardBandWritebackSuppressed, cardStageCode(facts.Stage.Number(), "writeback_suppressed"), reason)
+		reason := "Stage label suppressed by write-back gate"
+		if why != "" {
+			reason += ": " + why
+		}
+		return cardBand(cardBandWritebackSuppressed, cardStageCode(suppressedNumber, "writeback_suppressed"), reason)
 	}
 
 	switch stage {
@@ -1498,34 +1509,6 @@ func cardRepoFull(rowRepo, repoName string) string {
 	return repoName
 }
 
-// cardHeldBackStage is the stage label the hive holds row's PR at but the
-// write-back gate kept off GitHub: the snapshot's stamp, or else the stage
-// facts the card stashed with the snapshot, when they hold this stage with
-// the gate's refusal and the PR carries no stage label of its own.
-func cardHeldBackStage(row cardPRRow, stage int, facts cardStageFacts, hasFacts bool) string {
-	if row.suppressedStage != "" {
-		return row.suppressedStage
-	}
-	if !hasFacts || !facts.LabelsSuppressed || !facts.Stage.Applies(stagelabels.PRItem) || facts.Stage.Number() != stage {
-		return ""
-	}
-	if cardPRStageNumber(row.pr.Labels) != 0 {
-		return ""
-	}
-	return facts.Stage.Label()
-}
-
-// cardHeldBackDecisionReason is the Decide reason of a PR parked at 085
-// whose label the gate held back: the question the Activity monitor asks
-// (stage_tracker_decision_pr.go), and where the label went.
-func cardHeldBackDecisionReason(facts cardStageFacts, hasFacts bool, held string) string {
-	clause := "the hive parked it"
-	if hasFacts && strings.TrimSpace(facts.Reason) != "" {
-		clause = decisionPlainReason(facts.Reason)
-	}
-	return "A person must decide (" + clause + "). Approve, give direction, or close? The hive holds it at " + held + "; the write-back gate kept the label off GitHub."
-}
-
 // overviewCardResult is one classification of a snapshot: each row's band
 // and the card block counted from them.
 type overviewCardResult struct {
@@ -1696,7 +1679,7 @@ func overviewCardClassify(status *StatusPayload, in cardInputs) overviewCardResu
 					continue
 				}
 				row := cardPRRow{repoFull: cardRepoFull(entry.pr.Repo, repoName), pr: entry.pr, verdict: entry.verdict, held: held,
-					suppressedStage: entry.wire.SuppressedStage, ownership: ownershipFor(repo.Ownership, ownershipKindPR, entry.pr.Number)}
+					suppressedStage: entry.wire.SuppressedStage, suppressedReason: entry.wire.SuppressedStageReason, ownership: ownershipFor(repo.Ownership, ownershipKindPR, entry.pr.Number)}
 				band := decidePRCard(row, in)
 				record(ownershipKindPR, row.repoFull, entry.pr.Number, band, row.ownership)
 				if band.Key == cardBandWorking {
