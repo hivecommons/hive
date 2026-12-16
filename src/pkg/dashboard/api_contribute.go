@@ -1152,7 +1152,10 @@ type ContributeAdmissionPolicy struct {
 	ModelNotice config.ContributeModelNotice `json:"model_notice"`
 	// ModelNamesWarning and the /regex/ entries of AllowModels are sent only to a
 	// viewer who can edit the hub settings (revealModelAllowlist).
-	ModelNamesWarning    string   `json:"model_names_warning,omitempty"`
+	ModelNamesWarning string `json:"model_names_warning,omitempty"`
+	// AllowModelNames is the readable form of the allowlist while it is stored
+	// but not enforced, sent only with the full AllowModels (#24637).
+	AllowModelNames      []string `json:"allow_model_names,omitempty"`
 	SkipAssignedToOthers bool     `json:"skip_assigned_to_others"`
 	DisabledTiers        []string `json:"disabled_tiers,omitempty"`
 	DisabledRepos        []string `json:"disabled_repos,omitempty"`
@@ -1205,6 +1208,9 @@ func (s *Server) revealModelAllowlist(p *ContributeAdmissionPolicy) {
 	}
 	p.AllowModels = s.deps.Config.Hub.ContributeAllowModels
 	p.ModelNamesWarning = s.deps.Config.Hub.ContributeModelNamesWarning()
+	if !s.deps.Config.Hub.ContributeModelsEnforced() {
+		p.AllowModelNames = s.deps.Config.Hub.ContributeAllowlistNames()
+	}
 }
 
 func contributorAgentRoleAssignableRoles(cfg *config.Config) []string {
