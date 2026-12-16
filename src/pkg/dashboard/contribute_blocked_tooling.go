@@ -59,7 +59,7 @@ var blockedVerdictToolingFailurePattern = regexp.MustCompile(`(?i)(?:` +
 // A bare "token" or GITHUB_TOKEN is left out on purpose: those are as often a
 // repository secret or the Actions token, whose fix is an owner's
 // (hivecommons/hive#24385).
-const contributorCredentialNoun = `(?:\bGH_TOKEN\b|\bPATs?\b|\bpersonal access tokens?\b|\bfine[\s-]grained (?:personal access )?tokens?\b|\b(?:my|the contributor'?s?|the task) (?:GitHub |gh |own )?(?:token|credentials?)\b)`
+const contributorCredentialNoun = `(?:\bGH_TOKEN\b|\bPATs?\b|\bpersonal access tokens?\b|\bfine[\s-]grained (?:personal access )?tokens?\b|\b(?:my|the contributor'?s?|the task) (?:GitHub |gh |own )?(?:token|credentials?)\b)` // #nosec G101 -- a regex fragment that matches the words "token"/"credential" in text, not a credential value
 
 // toolingBlockedReleaseTimeout bounds the detached GitHub work the release
 // does: one label removal, one comment search, at most one comment.
