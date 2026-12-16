@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.238.3)
+
+### Fixed
+
+- The contributor fix queue and issue selection now skip a repository the hive knows is archived and read-only: stage-072 rework there is no longer requeued, a queued fix is dropped at dispatch instead of being sent as fix-pr, no issue task is assigned (`task_unavailable` names the `archived_repo` filter), and the skip is logged once per repository until restart. A PR read that finds its base repository archived records it as well ([#24291](https://github.com/hivecommons/hive/issues/24291)).
+
+## 2026-12-16 (v6.238.2)
+
+### Fixed
+
+- activity monitor: drop the unconsumed session_kind wire field (#24340)
+
 ## 2026-12-16 (v6.238.1)
 
 ### Fixed
