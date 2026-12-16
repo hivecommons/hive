@@ -25,6 +25,9 @@ SECS_PER_HR = 3600
 # Abort thresholds from the test plan.
 ABORT_QUEUE_P90_S = 300
 ABORT_FAIL_RATE = 0.10
+RETRIES = 6
+RATE_BACKOFF_S = 60
+SYNTHETIC_FAILS = {"native-queue-policy", "changelog-fragment-guard"}
 ENV = {k: v for k, v in os.environ.items() if k != "GITHUB_TOKEN"}
 
 
@@ -33,7 +36,11 @@ def sh(args, inp=None):
 
 
 def gh(*args, inp=None):
-    p = sh(["gh", "api", *args], inp)
+    for _ in range(RETRIES):
+        p = sh(["gh", "api", *args], inp)
+        if p.returncode == 0 or "rate limit" not in p.stderr:
+            break
+        time.sleep(RATE_BACKOFF_S)
     if p.returncode:
         raise RuntimeError(p.stderr.strip()[:300])
     return json.loads(p.stdout) if p.stdout.strip() else None
@@ -98,7 +105,7 @@ def stats(out, since=None, only_load=True):
             for j in d["jobs"]:
                 if j["conclusion"] == "skipped" or not j["started_at"] or not j["completed_at"]:
                     continue
-                if j["name"] == "native-queue-policy":  # fails closed by design on do-not-merge
+                if j["name"] in SYNTHETIC_FAILS:  # fail by design on a synthetic do-not-merge PR without a changelog fragment
                     continue
                 a, b = ts(j["started_at"]), ts(j["completed_at"])
                 q.append(max(0, a - ts(j["created_at"])))
