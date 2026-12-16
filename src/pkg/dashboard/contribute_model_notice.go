@@ -24,11 +24,12 @@ func (s *Server) contributeModelNotice() config.ContributeModelNotice {
 // /contribute does (the owner's readable names when set) and where to request
 // another. The connect-time check and a pending relay's later report both send
 // it, so a refused relay reads the same notice either way.
-func (h *ContributeWSHub) modelRejection(model string, accepted []string) WSMessage {
-	msg := WSMessage{Type: "auth_failed", Reason: modelRefusalReason(model), AcceptedModels: accepted, AcceptedModelsArePatterns: len(accepted) > 0}
+func (h *ContributeWSHub) modelRejection(model string) WSMessage {
+	msg := WSMessage{Type: "auth_failed", Reason: modelRefusalReason(model)}
 	if notice := h.server.contributeModelNotice(); notice.ModelsEnforced {
 		msg.AcceptedModels = notice.Models
 		msg.AcceptedModelsArePatterns = notice.ModelsArePatterns
+		msg.ModelGuidance = notice.ModelGuidance
 		msg.ModelRequestURL = notice.RequestURL
 		msg.MinReasoningEffort = notice.MinReasoningEffort
 	}
@@ -45,18 +46,28 @@ func contributeModelNoticeHTML(n config.ContributeModelNotice, id string) string
 	var b strings.Builder
 	b.WriteString(`<div id="` + html.EscapeString(id) + `" class="cc-audit-share cc-model-notice" role="note">`)
 	if n.ModelsEnforced {
-		b.WriteString(`<p><strong>Models this hive accepts:</strong> `)
-		for i, m := range n.Models {
-			if i > 0 {
-				b.WriteString(", ")
-			}
-			if n.ModelsArePatterns {
-				b.WriteString(`<code>` + html.EscapeString(m) + `</code>`)
-			} else {
-				b.WriteString(html.EscapeString(m))
-			}
+		b.WriteString(`<p>`)
+		if n.ModelGuidance != "" {
+			b.WriteString(html.EscapeString(n.ModelGuidance))
 		}
-		b.WriteString(".")
+		if len(n.Models) > 0 {
+			if n.ModelGuidance == "" {
+				b.WriteString(`<strong>Models this hive accepts:</strong> `)
+			} else {
+				b.WriteString(` <strong>Examples of accepted model patterns:</strong> `)
+			}
+			for i, m := range n.Models {
+				if i > 0 {
+					b.WriteString(", ")
+				}
+				if n.ModelsArePatterns {
+					b.WriteString(`<code>` + html.EscapeString(m) + `</code>`)
+				} else {
+					b.WriteString(html.EscapeString(m))
+				}
+			}
+			b.WriteString(".")
+		}
 		if n.MinReasoningEffort != "" {
 			b.WriteString(` Minimum reasoning effort: <strong>` + html.EscapeString(n.MinReasoningEffort) + `</strong>.`)
 		}
