@@ -1959,6 +1959,9 @@ A PR is labelled only when all of these hold:
 - it wears no `do-not-merge/*`, `hold`, `needs-human`, `needs-owner-merge`,
   `stage/045-needs-decision`, `stage/085-needs-decision`,
   `conflicts-with-open-pr` or WIP label;
+- it wears no `size/xl` or `size/xxl` label: an oversize change stays a
+  person's call even from a trusted lane
+  ([#24266](https://github.com/hivecommons/hive/issues/24266));
 - its author is the hive's own (`author/hive`) or a trusted author
   (`role/trusted`) — newcomer and contributor PRs keep waiting for a human;
 - the hive approved its current head and only the merge is left: its stage is

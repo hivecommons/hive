@@ -225,6 +225,7 @@ auto_merge.human_merge_labels[] # needs-owner-merge PRs wait for a human; yaml-o
 auto_merge.decision_gate.enabled # credential-path PRs wait for a person's decision; yaml-only
 auto_merge.decision_gate.paths[] # credential-path PRs wait for a person's decision; yaml-only
 auto_merge.decision_gate.sentinel # sentinel-flagged PRs wait for a person's decision; yaml-only
+auto_merge.fork_prs.ok_to_test.app_own # the App's own fork PRs get ok-to-test too (#24266); yaml-only
 auto_merge.merge_forward_trusted_human[] # TODO #11854
 auto_merge.native_merge_queue.enabled # native merge queue hand-off opt-in (#15198); yaml-only
 auto_merge.native_merge_queue.probe_ttl # merge-queue probe cache TTL (#15198); yaml-only
