@@ -1,1 +1,0 @@
-- A timed-out GitHub read while the advisory digest checks a cited issue's state or a cited path is now reported as a transient GitHub fetch instead of filing an unclassified error report. ([#24560](https://github.com/hivecommons/hive/issues/24560))
