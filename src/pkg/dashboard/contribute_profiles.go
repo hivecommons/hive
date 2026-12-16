@@ -7,8 +7,11 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -176,8 +179,13 @@ func contributorLoginAllowedByOverride(login string) bool {
 }
 
 // isBotOrTestLogin reports whether login is a GitHub App/bot identity or an
-// obviously synthetic test/probe account — either of which must never become a
-// newcomer contributor record. An empty login is treated as excluded.
+// obviously synthetic test/probe account by NAME alone. An empty login is
+// treated as excluded. A login whose only match is a bare "bot" segment
+// (loginHasBareBotSegment) is a name heuristic, not proof: a real person may
+// run their agent under a dedicated GitHub user such as "alice-bot"
+// (hivecommons/hive#24354). Registration therefore asks GitHub before
+// refusing such a login (contributorLoginRefused), and the boot pass never
+// quarantines a profile that has verified ownership or completed work.
 func isBotOrTestLogin(login string) bool {
 	l := strings.ToLower(strings.TrimSpace(login))
 	if l == "" {
@@ -186,17 +194,135 @@ func isBotOrTestLogin(login string) bool {
 	if contributorLoginAllowedByOverride(l) {
 		return false
 	}
-	if strings.HasSuffix(l, "[bot]") {
+	return isAppOrTestLogin(l) || loginHasBareBotSegment(l)
+}
+
+// loginSegments splits a lower-cased login into its whole segments.
+func loginSegments(l string) []string {
+	return strings.FieldsFunc(l, func(r rune) bool {
+		return strings.ContainsRune(loginSegmentSeparators, r)
+	})
+}
+
+// isAppOrTestLogin is the part of the heuristic that no GitHub account type
+// can clear: a GitHub App identity ("[bot]" suffix) or a synthetic test/probe
+// token. l must already be lower-cased and trimmed.
+func isAppOrTestLogin(l string) bool {
+	if l == "" || strings.HasSuffix(l, "[bot]") {
 		return true
 	}
-	for _, seg := range strings.FieldsFunc(l, func(r rune) bool {
-		return strings.ContainsRune(loginSegmentSeparators, r)
-	}) {
-		if seg == botLoginSegment || testLoginSegments[seg] {
+	for _, seg := range loginSegments(l) {
+		if testLoginSegments[seg] {
 			return true
 		}
 	}
 	return false
+}
+
+// loginHasBareBotSegment reports whether l carries a whole "bot" segment
+// (e.g. "renovate-bot", "alice_bot"). l must already be lower-cased and trimmed.
+func loginHasBareBotSegment(l string) bool {
+	for _, seg := range loginSegments(l) {
+		if seg == botLoginSegment {
+			return true
+		}
+	}
+	return false
+}
+
+// githubAccountTypeUser is the "type" GitHub reports for a person's (or a
+// machine user's) account, as opposed to "Bot" or "Organization".
+const githubAccountTypeUser = "User"
+
+// errGitHubAccountNotFound means GitHub has no account with that login.
+var errGitHubAccountNotFound = errors.New("github account not found")
+
+const githubAccountTypeFetchTimeout = 5 * time.Second
+
+// lookupGitHubAccountType returns the account "type" GitHub reports for a
+// login (GET /users/{login}). It is a var so tests stub it.
+var lookupGitHubAccountType = fetchGitHubAccountType
+
+func fetchGitHubAccountType(login string) (string, error) {
+	req, err := http.NewRequest(http.MethodGet, githubUserAPIBase+"/users/"+url.PathEscape(login), nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "hive-dashboard-contribute")
+	req.Header.Set("Accept", "application/vnd.github+json")
+	client := &http.Client{Timeout: githubAccountTypeFetchTimeout}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer closeHTTPBody(resp.Body)
+	if resp.StatusCode == http.StatusNotFound {
+		return "", errGitHubAccountNotFound
+	}
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("github returned %d", resp.StatusCode)
+	}
+	var payload struct {
+		Login string `json:"login"`
+		Type  string `json:"type"`
+	}
+	const maxUserPayloadBytes = 1 << 20
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxUserPayloadBytes)).Decode(&payload); err != nil {
+		return "", err
+	}
+	if !strings.EqualFold(payload.Login, login) {
+		return "", errGitHubAccountNotFound
+	}
+	return payload.Type, nil
+}
+
+// contributorLoginRefused is the registration guard. It refuses an App
+// identity or a synthetic test login outright. A login whose only match is a
+// bare "bot" segment is refused only when GitHub does not confirm a "User"
+// account: an agent run under its own GitHub user ("alice-bot") is a real
+// contributor setup (hivecommons/hive#24354). lookupErr is non-nil when the
+// account type could not be checked at all (not a 404), so the caller can
+// tell the person to retry instead of calling them a bot.
+func contributorLoginRefused(login string) (refused bool, lookupErr error) {
+	l := strings.ToLower(strings.TrimSpace(login))
+	if !isBotOrTestLogin(l) {
+		return false, nil
+	}
+	if l == "" || isAppOrTestLogin(l) {
+		return true, nil
+	}
+	accountType, err := lookupGitHubAccountType(strings.TrimSpace(login))
+	if err != nil {
+		if errors.Is(err, errGitHubAccountNotFound) {
+			return true, nil
+		}
+		return true, err
+	}
+	return accountType != githubAccountTypeUser, nil
+}
+
+// contributorProfileHasStanding reports whether a profile proves a real,
+// working contributor: verified ownership of the login, or completed work. A
+// profile with standing is never quarantined for its name alone, and one
+// already quarantined is restored (hivecommons/hive#24354).
+func contributorProfileHasStanding(p *ContributorProfile) bool {
+	if p == nil {
+		return false
+	}
+	return strings.TrimSpace(p.GitHubVerifiedAt) != "" || p.TasksCompleted > 0 || p.TasksWithPR > 0
+}
+
+// readContributorProfileFile parses one profile file; nil when unreadable.
+func readContributorProfileFile(path string) *ContributorProfile {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var p ContributorProfile
+	if json.Unmarshal(data, &p) != nil {
+		return nil
+	}
+	return &p
 }
 
 // contributorQuarantineDir is where bot/test profiles already on disk are
@@ -208,8 +334,11 @@ const contributorQuarantineDir = "quarantine"
 // quarantineBotContributorProfiles moves every existing contributor profile
 // whose login is a bot/app/test identity out of the live store and into
 // <contributors>/quarantine/, preserving the original bytes for an operator to
-// inspect or reinstate. It RENAMES, never deletes, and is idempotent: a second
-// run finds nothing left to move. Returns the logins moved this run.
+// inspect or reinstate (a second record for a login already quarantined is
+// kept beside it with a ".dup-<nanos>" suffix). A profile with standing (verified ownership or
+// completed work) is never moved on its name alone. It RENAMES, never
+// deletes, and is idempotent: a second run finds nothing left to move.
+// Returns the logins moved this run.
 func quarantineBotContributorProfiles() ([]string, error) {
 	dir := getContributorsDir()
 	ensureDir(dir)
@@ -227,6 +356,9 @@ func quarantineBotContributorProfiles() ([]string, error) {
 		if !isBotOrTestLogin(login) {
 			continue
 		}
+		if contributorProfileHasStanding(readContributorProfileFile(filepath.Join(dir, e.Name()))) {
+			continue
+		}
 		qdir := filepath.Join(dir, contributorQuarantineDir)
 		if err := os.MkdirAll(qdir, 0o700); err != nil {
 			if firstErr == nil {
@@ -234,7 +366,15 @@ func quarantineBotContributorProfiles() ([]string, error) {
 			}
 			continue
 		}
-		if err := os.Rename(filepath.Join(dir, e.Name()), filepath.Join(qdir, e.Name())); err != nil {
+		// Never overwrite a record already quarantined under this login (it
+		// may be an older profile with standing awaiting restore); a
+		// duplicate gets a suffix restoreQuarantinedContributorProfiles
+		// ignores, kept for the operator.
+		dest := filepath.Join(qdir, e.Name())
+		if _, statErr := os.Stat(dest); statErr == nil {
+			dest += fmt.Sprintf(".dup-%d", time.Now().UTC().UnixNano())
+		}
+		if err := os.Rename(filepath.Join(dir, e.Name()), dest); err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -243,6 +383,56 @@ func quarantineBotContributorProfiles() ([]string, error) {
 		moved = append(moved, login)
 	}
 	return moved, firstErr
+}
+
+// restoreQuarantinedContributorProfiles moves a quarantined profile back into
+// the live store, bytes unchanged (tier, history and token hash included),
+// when it should never have been quarantined: its login no longer matches the
+// guard (for example the operator allowlisted it via
+// HIVE_CONTRIBUTOR_LOGIN_ALLOWLIST), or the profile has standing (verified
+// ownership or completed work). A login that already has a live profile is
+// left in quarantine and reported in skipped, so a restore never overwrites
+// a newer registration (hivecommons/hive#24354).
+func restoreQuarantinedContributorProfiles() (restored, skipped []string, err error) {
+	dir := getContributorsDir()
+	qdir := filepath.Join(dir, contributorQuarantineDir)
+	entries, readErr := os.ReadDir(qdir)
+	if readErr != nil {
+		if os.IsNotExist(readErr) {
+			return nil, nil, nil
+		}
+		return nil, nil, readErr
+	}
+	live := map[string]bool{}
+	if liveEntries, listErr := os.ReadDir(dir); listErr == nil {
+		for _, e := range liveEntries {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+				live[strings.ToLower(strings.TrimSuffix(e.Name(), ".json"))] = true
+			}
+		}
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		login := strings.TrimSuffix(e.Name(), ".json")
+		if isBotOrTestLogin(login) && !contributorProfileHasStanding(readContributorProfileFile(filepath.Join(qdir, e.Name()))) {
+			continue
+		}
+		if live[strings.ToLower(login)] {
+			skipped = append(skipped, login)
+			continue
+		}
+		if renameErr := os.Rename(filepath.Join(qdir, e.Name()), filepath.Join(dir, e.Name())); renameErr != nil {
+			if err == nil {
+				err = renameErr
+			}
+			continue
+		}
+		live[strings.ToLower(login)] = true
+		restored = append(restored, login)
+	}
+	return restored, skipped, err
 }
 
 type ContributorOperatorMessage struct {
