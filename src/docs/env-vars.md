@@ -960,6 +960,8 @@ The same client id and secret also serve GitHub sign-in to the hub, if that is e
 
 | Variable | Required | Default | Purpose |
 |---|---:|---|---|
+| `HIVE_CLIENT_NAME` | No | `hivectl` | Name reported when `hivectl hives add` or `hivectl hives preset` registers a contributor. A non-empty `--client-name` takes precedence. |
+| `HIVE_CLIENT_VERSION` | No | none (omitted) | Version reported with the client name on contributor registration. A non-empty `--client-version` takes precedence. |
 | `HIVE_HUB` | Required after registration for contributor relay; `just` can discover/set it | `wss://hive.hivecommons.dev/contribute` (the `Justfile` default; the legacy `wss://hive.kubestellar.io/contribute` value is treated as unset and triggers the hive lookup) | Contributor WebSocket hub URL. Comma-separated values are supported with matching `HIVE_REGISTRATION_TOKEN` entries. |
 | `HIVE_REGISTRATION_TOKEN` | Yes for contributor relay | none | Contributor registration token. Comma-separated values match `HIVE_HUB` by position. |
 | `HIVE_REPO_SCOPE` | No | none (written by `hivectl`) | Per-hub repository scope projected into `contributor.env` by `hivectl` profiles, aligned with `HIVE_HUB` by position and separated by `,`; each entry is `*` (legacy profile, unrestricted), empty (no repositories), or that hub's canonical repository IDs joined by `;`. The value is single-quoted in the file; the relay's env-file parser strips the quotes. Split on `,` first, then `;`. See [hivectl](hivectl.md#hives--named-profiles-for-the-hives-you-contribute-to). |
