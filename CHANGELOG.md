@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.243.1)
+
+### Fixed
+
+- Input Defense: a kick withheld because the classifier call limit or daily quota is spent now logs `ioscan fail-closed withheld kick on a spent classifier call limit` (still naming the limit setting to raise) and stays in local logs instead of being fleet-reported as `ioscan_classifier_unavailable`; real classifier outages keep the `ioscan fail-closed blocked kick` report ([#24410](https://github.com/hivecommons/hive/issues/24410)).
+- A name-bot contributor that GitHub confirmed as a User account (for example `alice-bot`) is no longer quarantined at the next hive restart when it has not yet completed its first task. Registration now records the confirmed account type on the profile; unused profiles that predate the check are still quarantined ([#24401](https://github.com/hivecommons/hive/issues/24401)).
+
 ## 2026-12-16 (v6.243.0)
 
 ### Added
