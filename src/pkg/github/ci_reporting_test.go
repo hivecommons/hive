@@ -130,6 +130,8 @@ func newCIReportingFixture(t *testing.T) *ciReportingFixture {
 				job["check_run_url"] = server.URL + "/repos/acme/widget/check-runs/99"
 			case "job-provider":
 				job["check_run_url"] = "https://other.example/repos/acme/widget/check-runs/51"
+			case "success":
+				job["status"], job["conclusion"] = "completed", "success"
 			case "failed-job":
 				job["status"], job["conclusion"] = "completed", "failure"
 			case "unknown-job-status":
@@ -295,6 +297,55 @@ func TestCIReportingGateNeverFabricatesGreenAndCommitOnlyUnchanged(t *testing.T)
 	got, err = EvaluateCommitCI(context.Background(), f.client, "acme", "widget", "sha", opts)
 	if err != nil || !got.Green || len(got.Reporting) != 0 {
 		t.Fatalf("old observation overrode actual newer success: %+v %v", got, err)
+	}
+}
+
+func TestCIReportingStallWithoutKnownRequiredChecks(t *testing.T) {
+	t.Setenv("HIVE_CI_REPORTING_RECHECK", "5m")
+	t.Setenv("HIVE_CI_REPORTING_GRACE", "5m")
+	for _, tc := range []struct {
+		name       string
+		knownEmpty bool
+	}{
+		{name: "unknown"},
+		{name: "no branch protection", knownEmpty: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCIReportingFixture(t)
+			f.mode = "success"
+			f.check.Status, f.check.Conclusion = gh.Ptr("in_progress"), gh.Ptr("success")
+			now := time.Date(2026, 10, 31, 2, 0, 0, 0, time.UTC)
+			opts := CommitCIOptions{PRNumber: 7, RequiredKnownEmpty: tc.knownEmpty, Now: func() time.Time { return now }}
+			evaluate := func() CommitCIState {
+				t.Helper()
+				got, err := EvaluateCommitCI(context.Background(), f.client, "acme", "widget", "sha", opts)
+				if err != nil || got.Green || got.InFlight != 1 {
+					t.Fatalf("reporting replaced pending CI: %+v %v", got, err)
+				}
+				return got
+			}
+
+			if got := evaluate(); got.Reason != "check-pending" {
+				t.Fatalf("first observation: reason = %q, want check-pending", got.Reason)
+			}
+			now = now.Add(5 * time.Minute)
+			if got := evaluate(); !strings.HasPrefix(got.Reason, CIReportingStalledPrefix) {
+				t.Fatalf("second observation: reason = %q, want a confirmed stall", got.Reason)
+			}
+			stall, ok := CIReportingStallFor("acme/widget", 7, "sha")
+			if !ok || stall.CheckRunID != 51 || stall.RunID != 21 || stall.JobID != 41 || stall.JobConclusion != "success" {
+				t.Fatalf("missing workflow provenance for the dashboard: %+v (found = %v)", stall, ok)
+			}
+
+			f.check.Status = gh.Ptr("completed")
+			got, err := EvaluateCommitCI(context.Background(), f.client, "acme", "widget", "sha", opts)
+			if err != nil || !got.Green {
+				t.Fatalf("finished check did not clear the blocker: %+v %v", got, err)
+			}
+			if _, ok := CIReportingStallFor("acme/widget", 7, "sha"); ok {
+				t.Fatal("finished check left a stale dashboard action")
+			}
+		})
 	}
 }
 

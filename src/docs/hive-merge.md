@@ -1760,9 +1760,10 @@ full week back under every threshold).
 
 ### CI reporting reconciliation
 
-An unfinished required check is not green merely because its Actions workflow
-ended. PR CI evaluation now reports `ci-reporting-stalled` only after two fresh,
-consistent observations separated by a propagation grace. It verifies the exact
+An unfinished check that blocks CI is not green merely because its Actions
+workflow ended. PR CI evaluation reports `ci-reporting-stalled` for blocking
+check runs, including when there is no known required-check list, only after two
+fresh, consistent observations separated by a propagation grace. It verifies the exact
 current PR head, Actions App/check/suite provenance, owning workflow execution,
 latest attempt's job-to-check URL, and a final head/base/attempt consistency read.
 A newer execution, changed head, unsupported provider or unavailable API cannot
