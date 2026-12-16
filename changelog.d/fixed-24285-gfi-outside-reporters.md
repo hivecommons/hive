@@ -1,1 +1,0 @@
-- The good-first-issue sweep no longer labels or comments on an issue filed by a person outside the project (a human author the reporter-trust predicate does not trust), and its welcome comment is now a few lines instead of a full page, with the agent prompt folded away ([#24285](https://github.com/hivecommons/hive/issues/24285)).
