@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.240.2)
+
+### Fixed
+
+- Approved plan children are now claimable by the whole fleet: `bd ready` on any agent also lists the architect store's open `agent_suitable` children of approved epics (the `--actor` filter does not hide them), `bd show` reads them by id, and `bd update --claim` takes one only while it is still open and ready, so two agents cannot claim the same child; `bd update` and `bd close` reach only approved `agent_suitable` children, never `human_required` or draft-plan ones.
+
 ## 2026-12-16 (v6.240.1)
 
 ### Fixed
