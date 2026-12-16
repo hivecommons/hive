@@ -985,6 +985,8 @@
       .upgrade-progress-pill.is-done { color: var(--green); }
       .upgrade-progress-history { margin-left: var(--sp-2); cursor: help; }
       .upgrade-progress-interrupt { cursor: pointer; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; color: var(--red); margin-left: var(--sp-2); font-size: var(--fs-2xs); }
+      .upgrade-schedule-action { cursor: pointer; white-space: nowrap; color: var(--fg); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 1px var(--sp-2); font: inherit; font-size: var(--fs-2xs); }
+      .upgrade-schedule-action:disabled { cursor: wait; opacity: 0.6; }
       .upgrade-progress-mono { font-family: monospace; font-size: var(--fs-base); color: var(--muted); }
       .upgrade-progress-mono.is-target { color: var(--green); }
       .upgrade-progress-warn { color: var(--red); }
@@ -10222,6 +10224,7 @@
              now: the hub enforces owner/admin on the POST, the card only
              hides it from readers who could not click it anyway. */
           var upgradeProgressLine = renderUpgradeProgress(h, isHosted && h.role === 'owner' && !h.upgradeInterruptPending);
+          if (isHosted && h.role === 'owner') upgradeProgressLine += renderUpgradeScheduleActions(h);
           if (h.upgradeInterruptPending) upgradeProgressLine += '<span class="upgrade-progress-pill upgrade-progress-history" title="The owner asked this upgrade to interrupt in-flight agent turns; the spoke picks it up on its next heartbeat.">interrupt requested</span>';
           /* The progress pill and its interrupt action share the status line
              with the queued badge and Upgrade now. */
@@ -10721,6 +10724,75 @@
       }
     }
 
+    var ET_UPGRADE_TIME = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+    });
+    var ET_UPGRADE_DATE = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit'
+    });
+
+    function renderUpgradeScheduleActions(h) {
+      var html = '';
+      function action(label, title, fn) {
+        return ' <button type="button" class="upgrade-schedule-action" title="' + escAttr(title) +
+          '" onclick="' + fn + '(' + jsArg(h.id) + ',this)">' + esc(label) + '</button>';
+      }
+      if (h.canStartScheduledUpgrade) {
+        html += action('Start now', 'Start the scheduled upgrade without waiting for its staggered slot', 'startScheduledUpgrade');
+      }
+      if (h.canRescheduleUpgrade) {
+        html += action('Move today’s upgrade', 'Pick another Eastern time today without changing the recurring schedule', 'moveScheduledUpgrade');
+      }
+      if (h.upgradeRescheduledAt) {
+        html += action('Cancel move', 'Restore the normal slot for today', 'cancelScheduledUpgrade');
+      }
+      return html;
+    }
+
+    async function changeUpgradeSchedule(id, button, method, at) {
+      var url = '/api/saas/hives/' + encodeURIComponent(id) + '/upgrade-schedule';
+      if (method === 'POST') url += '/start';
+      var opts = {method: method};
+      if (at) {
+        opts.headers = {'Content-Type': 'application/json'};
+        opts.body = JSON.stringify({at: at});
+      }
+      button.disabled = true;
+      try {
+        var res = await fetch(url, opts);
+        var data = await res.json();
+        hiveToast(data.message || data.error || 'Could not change the scheduled upgrade', res.ok ? 'success' : 'error');
+        loadHives();
+      } catch (e) {
+        hiveToast('Could not change the scheduled upgrade: ' + e.message, 'error');
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    function startScheduledUpgrade(id, button) {
+      return changeUpgradeSchedule(id, button, 'POST');
+    }
+
+    async function moveScheduledUpgrade(id, button) {
+      var parts = ET_UPGRADE_DATE.formatToParts(new Date());
+      var date = ['year', 'month', 'day'].map(function(key) {
+        return parts.find(function(part) { return part.type === key; }).value;
+      }).join('-');
+      var at = await hivePrompt({
+        title: 'Move today’s scheduled upgrade',
+        label: 'Enter a later time today in Eastern time (24-hour HH:MM). The recurring schedule stays the same.',
+        placeholder: '17:00',
+        confirmLabel: 'Move upgrade',
+        validate: function(value) { return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value) || 'Enter a time in HH:MM format, for example 17:00.'; }
+      });
+      if (at !== null) return changeUpgradeSchedule(id, button, 'PUT', date + 'T' + at);
+    }
+
+    function cancelScheduledUpgrade(id, button) {
+      return changeUpgradeSchedule(id, button, 'DELETE');
+    }
+
     async function toggleAutoUpgrade(id, enabled) {
       try {
         var resp = await fetch('/api/saas/hives/' + encodeURIComponent(id) + '/auto-upgrade', {
@@ -11207,7 +11279,7 @@
         return a.outcome === 'missed' && a.trigger !== 'window' &&
           (Date.parse(a.endedAt || a.startedAt) || 0) > succeededAt;
       }).length;
-      if (!missed) return '';
+      if (!missed && !rows.some(function(a) { return a.startedBy; })) return '';
       var lines = rows.slice(0, UPGRADE_HISTORY_MAX_ROWS).map(function(a) {
         var when = a.endedAt && a.endedAt !== '0001-01-01T00:00:00Z' ? a.endedAt : a.startedAt;
         var d = when ? new Date(when) : null;
@@ -11215,7 +11287,8 @@
         var what = a.outcome ? upgradeProgressLabel(a.outcome) : 'In progress';
         var to = a.target ? ' → ' + String(a.target).substring(0, 7) : '';
         var why = a.reason ? ' — ' + a.reason : '';
-        return ts + ': ' + what + to + (a.trigger ? ' (' + a.trigger + ')' : '') + why;
+        var early = a.startedBy ? ' · started early by ' + a.startedBy : '';
+        return ts + ': ' + what + to + (a.trigger ? ' (' + a.trigger + ')' : '') + early + why;
       });
       var tip = 'Upgrade history (last ' + lines.length + ')\n' + lines.join('\n');
       return '<span class="upgrade-progress-pill upgrade-progress-history' + (missed ? ' has-missed' : '') + '" title="' + escAttr(tip) + '">history' + (missed ? ' · ' + missed + ' missed' : '') + '</span>';
@@ -11242,6 +11315,9 @@
         if (agents) tipExtra = '\n' + agents;
       } else if ((st.state === 'missed' || st.state === 'delayed') && st.reason) {
         tipExtra = '\n' + st.reason;
+        if (st.state === 'delayed' && h.upgradeRescheduledAt && Date.parse(h.upgradeRescheduledAt) > Date.now()) {
+          extra = ' · ' + ET_UPGRADE_TIME.format(new Date(h.upgradeRescheduledAt)) + ' ET';
+        }
       }
       var tip = (st.detail || label) + tipExtra;
       var pill = '<span class="upgrade-progress-pill is-' + escAttr(st.state) + '" title="' + escAttr(tip) + '">' + esc(label + extra) + '</span>';

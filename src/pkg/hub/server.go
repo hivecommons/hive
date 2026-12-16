@@ -1482,6 +1482,10 @@ type HubServer struct {
 	// windows with their outcomes (#14856). Leaf mutex; see upgrade_history.go.
 	upgradeHistory *upgradeHistoryStore
 
+	// Serializes upgrade reconciliation, manual starts and schedule changes
+	// so a fire date is read and consumed only once. Acquired before mu.
+	upgradeScheduleMu sync.Mutex
+
 	// upgradeInterrupts holds "Upgrade now (interrupt turns)" requests until
 	// the spoke collects them on its heartbeat (#14950). Leaf mutex.
 	upgradeInterrupts *upgradeInterrupts

@@ -392,8 +392,13 @@ func (s *HubServer) bulkRestartOrUpgrade(h *SaaSHive, id, username, action strin
 // preference reaches the spoke on its next heartbeat. No kubectl is involved,
 // so this works identically for firewalled clusters.
 func (s *HubServer) bulkSetAutoUpgrade(h *SaaSHive, id, username string, enabled bool, mode string) BulkHiveResult {
+	s.upgradeScheduleMu.Lock()
+	defer s.upgradeScheduleMu.Unlock()
+	if stored := loadSaaSHive(id); stored != nil {
+		h = stored
+	}
 	// Saving the same setting must preserve the current schedule's fire date.
-	if h.AutoUpgrade == enabled && h.AutoUpgradeMode == mode {
+	if h.AutoUpgrade == enabled && normalizeAutoUpgradeMode(h.AutoUpgradeMode) == normalizeAutoUpgradeMode(mode) {
 		return BulkHiveResult{HiveID: id, Ok: true, Via: bulkViaStore}
 	}
 	h.AutoUpgrade = enabled
@@ -401,9 +406,8 @@ func (s *HubServer) bulkSetAutoUpgrade(h *SaaSHive, id, username string, enabled
 	// Mode changes clear the day's fire record for the same reason the
 	// single-hive handler does — see handleToggleAutoUpgrade.
 	h.AutoUpgradeLastFired = ""
-	// A hold recorded under the old setting no longer explains anything.
-	h.AutoUpgradeHoldReason = ""
-	h.AutoUpgradeHoldAt = time.Time{}
+	h.AutoUpgradeReschedule = nil
+	h.clearUpgradeHold()
 	if err := saveSaaSHive(h); err != nil {
 		return BulkHiveResult{HiveID: id, Ok: false, Error: "failed to save"}
 	}
