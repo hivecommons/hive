@@ -263,45 +263,39 @@ type fixKicker interface {
 	Kick(agent, message string) error
 }
 
-// agentAvailability reports, per agent, whether a kick sent right now could
-// reach it: the agent must not be paused by the manager, and at least one
-// governor mode must schedule it with a non-paused cadence. An agent paused in
-// every mode (the v5 L6 pack pauses `strategist` everywhere) can never answer a
-// FIX-BEFORE-NEW kick, so charging its red PRs' re-engagement budget only
-// escalates them to a human having asked nobody (hivecommons/hive#9472).
+// agentAvailability reports whether a kick could reach an agent: it must be
+// present and unpaused in the runtime, and not paused in every governor mode.
+// Busy-agent fallback remains opt-in.
 func agentAvailability(cfg *config.Config, mgr crux.Runtime) func(string) bool {
 	return func(name string) bool {
-		if name == "" {
+		if name == "" || (cfg != nil && !cadenceReachable(cfg, name)) {
 			return false
 		}
-		if mgr != nil && mgr.IsPaused(name) {
-			return false
-		}
-		if cfg != nil && !cadenceReachable(cfg, name) {
-			return false
-		}
-		// Keep the old reachability contract unless fallback routing is opted
-		// into. In particular, a busy primary still receives kick attempts when
-		// the list is unset, even if a threshold was configured on its own.
-		if cfg == nil || cfg.Review.EffectiveFixerFallbackAfterUndeliverable() == 0 {
-			return true
-		}
-		ac, ok := cfg.Agents[name]
-		if !ok || !ac.Enabled || ac.Paused || ac.OnDemand || !ac.UsesGovernorKick() {
+		useFallbacks := cfg != nil && cfg.Review.EffectiveFixerFallbackAfterUndeliverable() != 0
+		if useFallbacks && !configuredFixerAgent(cfg, name) {
 			return false
 		}
 		if mgr == nil {
 			return true
 		}
+		// An audit owner can outlive its runtime entry, e.g. after scale-down.
+		// IsPaused alone returns false for both an unpaused agent and a missing one.
 		st, err := mgr.GetStatusFast(name)
-		if err != nil || st == nil || st.ProviderErrorBackoffUntil.After(time.Now()) {
+		if err != nil || st == nil || st.Paused || st.State == crux.StatePaused {
+			return false
+		}
+		if !useFallbacks {
+			return true
+		}
+		now := time.Now()
+		if st.ProviderErrorBackoffUntil.After(now) {
 			return false
 		}
 		// A fallback already refusing input cannot pick up another repair.
 		if name != redPRFixOwner(cfg.Review.FixerAgent) && slices.Contains(cfg.Review.EffectiveFixerFallbackAgents(), name) && st.KicksUndeliverable > 0 {
 			return false
 		}
-		return !fixerUndeliverable(cfg.Review, st, time.Now())
+		return !fixerUndeliverable(cfg.Review, st, now)
 	}
 }
 
