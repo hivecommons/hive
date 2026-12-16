@@ -1039,6 +1039,7 @@ meetings.persona.weather_slot_s # config/env-only: how long a weather question w
 meetings.persona.design_context_turns # config/env-only: how many recent turns a design conversation sees (HIVE_MEETINGS_PERSONA_DESIGN_CONTEXT_TURNS); edited in hive.yaml, not a Settings control yet
 meetings.persona.design_thread_idle_s # config/env-only: how long after a design turn the thread still counts as active (HIVE_MEETINGS_PERSONA_DESIGN_THREAD_IDLE_S); edited in hive.yaml, not a Settings control yet
 decisions.owner_action_nudge_interval # yaml-only nudge cadence for one-shot owner writes (#21368)
+decisions.gate_proposal.stale_after # yaml-only age gate for the stale gate-proposal sweep (#24267); default off
 evidence.complexity.refactor_beads # TODO #11854
 evidence.complexity.refactor_beads_weekly_cap # TODO #11854
 agent_sandbox.max_concurrent # TODO #21499 (sandbox workspace backpressure; edited in hive.yaml, Settings control pending)

@@ -266,7 +266,7 @@ func gateProposalStaleNote(label string, age time.Duration) string {
 	var b strings.Builder
 	b.WriteString(gateProposalStaleMarker)
 	fmt.Fprintf(&b, "\n**This gate proposal has been parked for a maintainer (`%s`) for %s with no owner-only rationale and no implementing pull request.**\n\n", label, sat)
-	b.WriteString("A gate proposal must implement-or-decide, not park: either dispatch a fix lane to implement it — a maintainer can reply `/hive decision <instructions>` to un-park it as ordinary actionable work — or record what specifically requires a human (credential, governance, irreversible action) by adding `Risk: owner-only` to this issue.\n\n")
+	b.WriteString("A gate proposal must implement-or-decide, not park: either dispatch a fix lane to implement it (a maintainer can reply `/hive decision <instructions>` to un-park it as ordinary actionable work), or record what specifically requires a human (credential, governance, irreversible action) by adding `Risk: owner-only` to this issue.\n\n")
 	b.WriteString("This note does not un-park the issue: the choice stays with a maintainer. Hive refreshes this note only while the proposal is parked with neither an owner-only rationale nor an implementing pull request.")
 	return b.String()
 }
