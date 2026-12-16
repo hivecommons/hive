@@ -395,6 +395,13 @@
     .alert-panel.has-critical { border-color: var(--hub-danger-line); background: color-mix(in srgb, var(--red) 6%, transparent); }
     .alert-panel.has-warning { border-color: var(--hub-warning-line); background: color-mix(in srgb, var(--amber) 5%, transparent); }
     .alert-panel-clean { display: flex; align-items: center; gap: var(--sp-4); font-size: var(--fs-sm); color: var(--muted); }
+    .alert-panel-summary { cursor: pointer; justify-content: space-between; }
+    .alert-ok { color: var(--green); }
+    .alert-expand-icon { transition: transform .2s; color: var(--muted); }
+    .alert-panel-detail { display: none; margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--border); }
+    .access-note { border-radius: var(--r); padding: var(--sp-5) var(--sp-6); margin-bottom: var(--sp-4); display: flex; align-items: center; gap: 10px; }
+    .access-note--warning { background: var(--hub-warning-bg); border: 1px solid var(--hub-warning-line); }
+    .access-note--success { background: var(--hub-success-bg); border: 1px solid var(--hub-success-line); }
     .alert-panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-5); flex-wrap: wrap; }
     .alert-panel-title { display: flex; align-items: center; gap: var(--sp-4); font-size: var(--fs-base); font-weight: 700; color: var(--text); }
     .alert-sev-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: var(--r-pill); font-size: var(--fs-xs); font-weight: 700; background: color-mix(in srgb, var(--text) 5%, transparent); color: var(--alert-color); border: 1px solid var(--alert-color); font-variant-numeric: tabular-nums; }
@@ -528,6 +535,7 @@
     .hive-menu-cell:hover .hive-menu-dropdown,
     .hive-menu-cell:focus-within .hive-menu-dropdown { display: block !important; }
     .hive-menu-item { display: block; padding: var(--sp-3) var(--sp-5); color: var(--text); text-decoration: none; font-size: var(--fs-sm); cursor: pointer; }
+    .hive-menu-sep { border-top: 1px solid var(--hub-dashboard-line); margin: var(--sp-2) var(--sp-0); }
     .hive-menu-dropdown a:hover, .hive-menu-dropdown div[onclick]:hover { background: color-mix(in srgb,var(--hub-dashboard-accent) 8%,transparent); border-radius: var(--r-sm); }
     .table-wrap::-webkit-scrollbar { height: 10px; display: block; }
     .table-wrap::-webkit-scrollbar-track { background: var(--bg-soft); border-radius: var(--r-sm); }
@@ -1584,19 +1592,19 @@
     // src/pkg/dashboard/experience.go. Each gated block carries
     // data-experience-control="<id>" + data-ux-tier="intermediate|advanced".
     var HUB_EXPERIENCE_CONTROLS = {
-      'release-channels':        { tier: 'intermediate' }, // Stable channel row (intermediate+)
-      'latest-images':           { tier: 'advanced' },     // Latest available images hash list (advanced only)
-      'pulls-sparkline':         { tier: 'advanced' },     // Pulls per release sparkline (advanced only)
-      'fleet-quadrant':          { tier: 'intermediate' }, // Fleet quadrant card + prose (intermediate+)
-      'usage-by-org':            { tier: 'intermediate' }, // By org/repo table (intermediate+)
-      'usage-by-owner':          { tier: 'intermediate' }, // By owner table (intermediate+)
+      "release-channels":        { tier: 'intermediate' }, // Stable channel row (intermediate+)
+      'latest-images':        { tier: 'advanced' },     // Latest available images hash list (advanced only)
+      'pulls-sparkline':        { tier: 'advanced' },     // Pulls per release sparkline (advanced only)
+      'fleet-quadrant':        { tier: 'intermediate' }, // Fleet quadrant card + prose (intermediate+)
+      'usage-by-org':        { tier: 'intermediate' }, // By org/repo table (intermediate+)
+      'usage-by-owner':        { tier: 'intermediate' }, // By owner table (intermediate+)
       'usage-by-cluster':        { tier: 'intermediate' }, // By cluster table (intermediate+)
       'zero-consumption':        { tier: 'intermediate' }, // Zero consumption chip block (intermediate+)
-      'fleet-table-advanced':    { tier: 'advanced' },     // Wide fleet table advanced columns (advanced only)
-      'public-hives-expanded':   { tier: 'intermediate' }, // Public Hives list expanded by default (intermediate+)
-      'alerts-detail':           { tier: 'intermediate' }, // Attention needed detail (vs summary) (intermediate+)
-      'usage-split':             { tier: 'advanced' },     // Per-owner/per-cluster split (vs totals) (advanced only)
-      'channel-detail':          { tier: 'advanced' },     // Candidate/edge SHA lines (advanced only)
+      'fleet-table-advanced':        { tier: 'advanced' },     // Wide fleet table advanced columns (advanced only)
+      'public-hives-expanded':        { tier: 'intermediate' }, // Public Hives list expanded by default (intermediate+)
+      'alerts-detail':        { tier: 'intermediate' }, // Attention needed detail (vs summary) (intermediate+)
+      'usage-split':        { tier: 'advanced' },     // Per-owner/per-cluster split (vs totals) (advanced only)
+      'channel-detail':        { tier: 'advanced' },     // Candidate/edge SHA lines (advanced only)
     };
     function hubExperienceStorageKey() {
       return HUB_EXPERIENCE_STORAGE_PREFIX + (_hubExperienceViewerLogin || 'anonymous');
@@ -1675,7 +1683,10 @@
       if (tier) hubExperienceSetTier(tier);
       if (typeof buttons[next].focus === 'function') buttons[next].focus();
     }
-    document.addEventListener('keydown', hubExperienceKeydown);
+    /* Guarded so extracted-script harnesses that eval page fragments under
+       node (no DOM) stay side-effect free; in the browser document always
+       exists and the listener wires exactly as before. */
+    if (typeof document !== 'undefined') document.addEventListener('keydown', hubExperienceKeydown);
 
     /* ---- Quadrant kite -------------------------------------------------
        Trust / Productivity / Satisfaction / Efficiency, drawn as a four-axis
@@ -6898,7 +6909,7 @@
           : '';
         var ackedRows = (_alertShowAcked && ackedTotal) ? renderAlertRows(all, true) : '';
         panel.innerHTML = '<div class="alert-panel">' +
-          '<div class="alert-panel-clean"><span style="color:var(--green)">&#10003;</span>' +
+          '<div class="alert-panel-clean"><span class="alert-ok">&#10003;</span>' +
           '<span>Nothing needs your attention.</span>' + cleanNote + '</div>' +
           ackedRows + '</div>';
         return;
@@ -6909,11 +6920,11 @@
         var summaryText = total + ' item' + (total === 1 ? '' : 's') + ' need attention';
         if (ackedTotal) summaryText += ' · ' + ackedTotal + ' acknowledged';
         panel.innerHTML = '<div class="alert-panel">' +
-          '<div class="alert-panel-clean" style="cursor:pointer;justify-content:space-between" onclick="this.closest(\'[data-experience-control]\').classList.toggle(\'xp-tier-hidden\'); this.querySelector(\'.alert-expand-icon\').classList.toggle(\'rotated\')">' +
-            '<span style="display:flex;align-items:center;gap:var(--sp-3)"><span style="color:var(--green)">&#9888;</span><span>' + summaryText + '</span></span>' +
-            '<span class="alert-expand-icon" style="transition:transform .2s;color:var(--muted)">&#9656;</span>' +
+          '<div class="alert-panel-clean alert-panel-summary" onclick="this.closest(\'[data-experience-control]\').classList.toggle(\'xp-tier-hidden\'); this.querySelector(\'.alert-expand-icon\').classList.toggle(\'rotated\')">' +
+            '<span style="display:flex;align-items:center;gap:var(--sp-3)"><span class="alert-ok">&#9888;</span><span>' + summaryText + '</span></span>' +
+            '<span class="alert-expand-icon">&#9656;</span>' +
           '</div>' +
-          '<div class="alert-panel-detail" style="display:none;margin-top:var(--sp-3);padding-top:var(--sp-3);border-top:1px solid var(--border)">' +
+          '<div class="alert-panel-detail">' +
             '<div class="alert-panel-head">' +
               '<div class="alert-panel-title"><span>&#9888;</span><span>Attention needed</span></div>' +
               '<div style="display:flex;gap:var(--sp-3);flex-wrap:wrap">' + pills + '</div>' +
@@ -8682,9 +8693,9 @@
               renderUsageSection('By owner', d.byOwner, 'owner') +
             '</div>' +
             /* A self-hosted hub runs no clusters of its own (#20199). */
-            (_hubSelfHosted ? '' : '<div data-experience-control="usage-by-cluster" data-ux-tier="intermediate">' +
-              renderUsageSection('By cluster', d.byCluster, 'cluster') +
-            '</div>') +
+            '<div data-experience-control="usage-by-cluster" data-ux-tier="intermediate">' +
+              (_hubSelfHosted ? '' : renderUsageSection('By cluster', d.byCluster, 'cluster')) +
+            '</div>' +
           '</div>' +
           '<div data-experience-control="zero-consumption" data-ux-tier="intermediate">' +
             zeroHtml +
@@ -8910,15 +8921,10 @@
           /* Tracking off (#20188): the channel and branch rows could only
              ever read "unknown" and the empty state would spin forever, so
              one line says why instead. */
-          if (_releaseTrackingDisabled) {
-            shaEl.innerHTML = '<div>' + RELEASE_TRACKING_OFF_HTML + '</div>';
-            var lic = document.getElementById('latest-images-content');
-            if (lic) lic.innerHTML = '';
-          } else {
-            shaEl.innerHTML = chLines ? chLines : '<div style="display:flex;align-items:center;gap:var(--sp-3);font-size:var(--fs-xs);color:var(--muted)"><span style="display:inline-block;width:12px;height:12px;border:2px solid rgba(255,255,255,0.2);border-top-color:var(--hub-dashboard-accent);border-radius:50%;animation:spin 1s linear infinite"></span>Resolving release channels…</div>';
-            var lic = document.getElementById('latest-images-content');
-            if (lic) lic.innerHTML = branchLines ? branchLines : '<div style="display:flex;align-items:center;gap:var(--sp-3);font-size:var(--fs-xs);color:var(--muted)"><span style="display:inline-block;width:12px;height:12px;border:2px solid rgba(255,255,255,0.2);border-top-color:var(--hub-dashboard-accent);border-radius:50%;animation:spin 1s linear infinite"></span>Resolving latest available images…</div>';
-          }
+          if (_releaseTrackingDisabled) shaEl.innerHTML = '<div>' + RELEASE_TRACKING_OFF_HTML + '</div>';
+          else shaEl.innerHTML = chLines ? chLines : '<div style="display:flex;align-items:center;gap:var(--sp-3);font-size:var(--fs-xs);color:var(--muted)"><span style="display:inline-block;width:12px;height:12px;border:2px solid rgba(255,255,255,0.2);border-top-color:var(--hub-dashboard-accent);border-radius:50%;animation:spin 1s linear infinite"></span>Resolving release channels…</div>';
+          var lic = document.getElementById('latest-images-content');
+          if (lic) lic.innerHTML = _releaseTrackingDisabled ? '' : (branchLines ? branchLines : '<div style="display:flex;align-items:center;gap:var(--sp-3);font-size:var(--fs-xs);color:var(--muted)"><span style="display:inline-block;width:12px;height:12px;border:2px solid rgba(255,255,255,0.2);border-top-color:var(--hub-dashboard-accent);border-radius:50%;animation:spin 1s linear infinite"></span>Resolving latest available images…</div>');
         }
         var hubHash = data.hub_git_hash || '';
         var hubBranch = data.hub_git_branch || STABLE_BRANCH_LABEL;
@@ -10073,19 +10079,19 @@
         var apiUrl = apiLink(h);
         var menuItems = [];
         if (_profileShareHiveIDs.has(h.id)) menuItems.push('<a href="/profile-share?hive=' + encodeURIComponent(h.id) + '" class="hive-menu-item">Profile sharing</a>');
-        if (_isAdmin && h.provStatus === 'available' && !h.assigning) menuItems.push('<div onclick="openAssignModal(\'' + esc(h.id) + '\')" class="hive-menu-item" style="color:var(--green);font-weight:600">Assign / Claim</div><div style="border-top:1px solid var(--hub-dashboard-line);margin:var(--sp-2) var(--sp-0)"></div>');
+        if (_isAdmin && h.provStatus === 'available' && !h.assigning) menuItems.push('<div onclick="openAssignModal(\'' + esc(h.id) + '\')" class="hive-menu-item" style="color:var(--green);font-weight:600">Assign / Claim</div><div class="hive-menu-sep"></div>');
         /* Reset assignment: escape hatch for a placeholder wedged at
            assigned && !claim_delivered (assignedUnclaimed) — its spoke never
            reported the project back, so it can be neither re-approved (needs a
            pending request) nor re-assigned (needs an available slot). This
            returns the slot to the pool so it can be re-armed. Admin-only,
            mirroring the endpoint's own guard. */
-        if (_isAdmin && h.assignedUnclaimed) menuItems.push('<div onclick="resetAssignment(\'' + esc(h.id) + '\',\'' + esc(h.name || h.id) + '\')" class="hive-menu-item" style="color:#d29922;font-weight:600">Reset assignment</div><div style="border-top:1px solid var(--hub-dashboard-line);margin:var(--sp-2) var(--sp-0)"></div>');
+        if (_isAdmin && h.assignedUnclaimed) menuItems.push('<div onclick="resetAssignment(\'' + esc(h.id) + '\',\'' + esc(h.name || h.id) + '\')" class="hive-menu-item" style="color:#d29922;font-weight:600">Reset assignment</div><div class="hive-menu-sep"></div>');
         if (contributeUrl) menuItems.push('<a href="' + contributeUrl + '" target="_blank" class="hive-menu-item">Contribute</a>');
         if (h.snapshotUrl) menuItems.push('<a href="' + esc(h.snapshotUrl) + '" target="_blank" class="hive-menu-item">Preview</a>');
         var apiBase = rb ? esc(rb) : '';
         if (apiBase) menuItems.push('<a href="' + apiBase + '/api/docs" target="_blank" class="hive-menu-item">API Docs</a>');
-        if (menuItems.length > 0 && (canConvert || isHosted || isLocal)) menuItems.push('<div style="border-top:1px solid var(--hub-dashboard-line);margin:var(--sp-2) var(--sp-0)"></div>');
+        if (menuItems.length > 0 && (canConvert || isHosted || isLocal)) menuItems.push('<div class="hive-menu-sep"></div>');
         if (canConvert) menuItems.push('<div onclick="openConvert(this)" data-hive-id="' + esc(h.id) + '" data-dash-url="' + esc(h.dashboardUrl||'') + '" data-org="' + esc(h.org) + '" data-repos="' + esc((h.repos||[]).join(', ')) + '" data-primary="' + esc(h.primaryRepo) + '" data-level="' + (h.acmmLevel||1) + '" data-name="' + esc(h.name||'') + '" class="hive-menu-item">Convert to Hosted</div>');
         if (canManageAccess(h)) menuItems.push('<div onclick="openAccessModal(\'' + esc(h.id) + '\',\'' + esc(h.dashboardUrl || '') + '\')" class="hive-menu-item">Permissions</div>');
         /* Timeline is owner-or-admin, matching the API's authorization. */
@@ -10112,7 +10118,7 @@
            instance while costing the healthy one a single rolling restart. */
         if (_isAdmin && isHosted) menuItems.push('<div onclick="restartHiveSpoke(\'' + esc(h.id) + '\',\'' + esc(h.name || h.id) + '\')" class="hive-menu-item">Restart Spoke</div>');
         if (isLocal && h.role === 'owner') menuItems.push('<div onclick="removeLocalHive(\'' + esc(h.id) + '\')" class="hive-menu-item">Remove</div>');
-        if (isHosted && h.role === 'owner') menuItems.push('<div style="border-top:1px solid var(--hub-dashboard-line);margin:var(--sp-2) var(--sp-0)"></div><div onclick="deleteHive(\'' + esc(h.id) + '\')" class="hive-menu-item" style="color:#f85149">Delete</div>');
+        if (isHosted && h.role === 'owner') menuItems.push('<div class="hive-menu-sep"></div><div onclick="deleteHive(\'' + esc(h.id) + '\')" class="hive-menu-item" style="color:#f85149">Delete</div>');
         var sha = h.gitHash || '';
         /* Drift folded ONTO Version: config drift is overwhelmingly "this hive's
            version/branch differs from the fleet", so the drift indicator reads as
@@ -10195,7 +10201,7 @@
               chOpts += '<div onclick="event.stopPropagation();switchBranch(\'' + esc(h.id) + '\',\'' + esc(cb) + '\',this)" title="' + escAttr(cbTitle) + '" style="padding:4px 10px;cursor:pointer;font-size:var(--fs-xs);white-space:nowrap;color:var(--green);border-radius:var(--r-sm)" onmouseover="this.style.background=\'color-mix(in srgb, var(--green) 20%, transparent)\'" onmouseout="this.style.background=\'transparent\'">' + esc(versionLabel(cb)) + '</div>';
             }
             if (chOpts) {
-              branchOptions += '<div style="border-top:1px solid var(--hub-dashboard-line);margin:var(--sp-2) var(--sp-0)"></div>' +
+              branchOptions += '<div class="hive-menu-sep"></div>' +
                 '<div style="padding:2px 10px;font-size:var(--fs-2xs);color:var(--muted);text-transform:uppercase;letter-spacing:0.05em">Channels</div>' + chOpts;
             }
           }
@@ -12118,7 +12124,7 @@
         if (pendingIds.length) {
           var pKey = 'pending:' + pendingIds.sort().join(',');
           if (!dismissed[pKey]) {
-            html += '<div style="background:var(--hub-warning-bg);border:1px solid var(--hub-warning-line);border-radius:8px;padding:var(--sp-5) var(--sp-6);margin-bottom:var(--sp-4);display:flex;align-items:center;gap:10px">' +
+            html += '<div class="access-note access-note--warning">' +
               '<span style="font-size:var(--fs-lg)">&#x1F514;</span><span style="flex:1;font-size:var(--fs-base);color:var(--text)">Access pending: <strong>' + pendingIds.map(esc).join(', ') + '</strong></span>' +
               '<button class="hv-btn btn-icon btn-sm" onclick="dismissBanner(\'' + pKey.replace(/'/g,'') + '\',this)" title="Dismiss">&times;</button></div>';
           }
@@ -12126,7 +12132,7 @@
         if (acceptedIds.length) {
           var aKey = 'accepted:' + acceptedIds.sort().join(',');
           if (!dismissed[aKey]) {
-            html += '<div style="background:var(--hub-success-bg);border:1px solid var(--hub-success-line);border-radius:8px;padding:var(--sp-5) var(--sp-6);margin-bottom:var(--sp-4);display:flex;align-items:center;gap:10px">' +
+            html += '<div class="access-note access-note--success">' +
               '<span style="font-size:var(--fs-lg)">&#x2705;</span><span style="flex:1;font-size:var(--fs-base);color:var(--text)">Access granted: <strong>' + acceptedIds.map(esc).join(', ') + '</strong> — Start contributing!</span>' +
               '<button class="hv-btn btn-icon btn-sm" onclick="dismissBanner(\'' + aKey.replace(/'/g,'') + '\',this)" title="Dismiss">&times;</button></div>';
           }

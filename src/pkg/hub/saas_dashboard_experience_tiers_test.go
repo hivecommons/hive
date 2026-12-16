@@ -75,7 +75,7 @@ func TestHubExperienceTierGatedBlocks(t *testing.T) {
 
 	// Each gated block carries data-experience-control + data-ux-tier
 	controls := []struct {
-		id  string
+		id   string
 		tier string
 	}{
 		{"release-channels", "intermediate"},
@@ -122,15 +122,26 @@ func TestHubExperienceTierFleetTableAdvancedColumns(t *testing.T) {
 	for _, col := range advancedColumns {
 		// Each advanced column header should have the gating attributes
 		want := `data-experience-control="fleet-table-advanced" data-ux-tier="advanced"`
-		// Find the column header and verify it has the gating
-		idx := strings.Index(html, col)
-		if idx < 0 {
-			t.Errorf("column %q not found in table headers", col)
-			continue
+		// The column labels also turn up in CSS and code comments far from
+		// the table, so the gate is asserted on the occurrence that sits in
+		// the header markup: at least one occurrence of the label must have
+		// both the gating attributes and its <th> within the surrounding
+		// window. Requiring the <th> keeps a comment that happens to follow
+		// a gated cell from satisfying the check.
+		found := false
+		for start := 0; !found; {
+			rel := strings.Index(html[start:], col)
+			if rel < 0 {
+				break
+			}
+			idx := start + rel
+			block := html[max(0, idx-500) : idx+200]
+			if strings.Contains(block, want) && strings.Contains(block, "<th") {
+				found = true
+			}
+			start = idx + len(col)
 		}
-		// Look backwards from the column to find the <th> with gating
-		block := html[max(0, idx-500):idx+200]
-		if !strings.Contains(block, want) {
+		if !found {
 			t.Errorf("advanced column %q missing gating attributes: %s", col, want)
 		}
 	}
@@ -145,14 +156,17 @@ func TestHubExperienceTierReadOnlyBannerNotGated(t *testing.T) {
 	if bannerIdx < 0 {
 		t.Fatal("impersonation banner not found")
 	}
-	// Check that the banner is not wrapped in a data-experience-control element
-	// by looking for the banner and ensuring no data-experience-control ancestor
-	// This is a structural assertion: the banner is at the top level of body,
-	// before the header, not inside any gated container.
-	beforeBanner := html[:bannerIdx]
-	// The banner should appear before the main content and header
-	if !strings.Contains(beforeBanner, `impersonation-banner`) {
-		t.Error("impersonation banner structure unexpected")
+	// The invariant: the banner element is a direct child of <body>, emitted
+	// before the site header, and not enclosed in any tier-gated container.
+	// Enclosure is checked structurally: nothing in the ~400 characters
+	// preceding the banner's id may carry a data-experience-control (that
+	// window spans the banner's own open tag and the markup above it).
+	if window := html[max(0, bannerIdx-400):bannerIdx]; strings.Contains(window, `data-experience-control`) {
+		t.Error("impersonation banner is enclosed in a tier-gated block")
+	}
+	headerIdx := strings.Index(html, `<header class="site-header">`)
+	if headerIdx < 0 || headerIdx < bannerIdx {
+		t.Error("impersonation banner must be emitted before the site header")
 	}
 	// The banner is positioned fixed at top:0, outside the normal flow
 	if !strings.Contains(html, `position:fixed`) || !strings.Contains(html, `top:0`) {
