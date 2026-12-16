@@ -127,7 +127,11 @@ func justCommand(ctx context.Context, args ...string) *exec.Cmd {
 	if justfile := os.Getenv("HIVE_JUSTFILE"); justfile != "" {
 		args = append([]string{"--justfile", justfile, "--working-directory", filepath.Dir(justfile)}, args...)
 	}
-	return exec.CommandContext(ctx, "just", args...)
+	// Fixed binary "just" run without a shell, argv only: HIVE_JUSTFILE comes
+	// from the operator's own environment (set by `just contribute-tui`) and
+	// relay names pass ValidateRelayName, so no input from another principal
+	// reaches the command line.
+	return exec.CommandContext(ctx, "just", args...) // #nosec G702 -- operator-local env and validated relay names only, no shell
 }
 
 // startRelayLauncher runs `just contribute-hive-instance <name>` detached,
