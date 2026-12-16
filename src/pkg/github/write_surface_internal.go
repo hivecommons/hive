@@ -143,5 +143,6 @@ func InternalWriteAuditActions() []string {
 		AuditActionClankerRequestedSafetyDeferred,
 		AuditActionClankerRequestedBacklogRun,
 		AuditActionGateProposalStaleNoted,
+		AuditActionFiledForHelpCloseReleased,
 	}
 }

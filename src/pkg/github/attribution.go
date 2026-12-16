@@ -145,6 +145,14 @@ const (
 	// is recorded when the note was skipped, unchanged or held by the
 	// write-back gate.
 	AuditActionGateProposalStaleNoted = "gate_proposal_stale_noted"
+	// AuditActionFiledForHelpCloseReleased is recorded when the
+	// filed-for-help close-release sweep strips a `hive:filed-for-help`
+	// marker from an issue that has closed (hivecommons/hive#24307), so the
+	// gates that read the marker live stop parking the PRs it held at
+	// stage/085. The detail carries the filer the marker named; nothing is
+	// recorded when the marker was absent, the issue was open again, or the
+	// write-back gate held the release.
+	AuditActionFiledForHelpCloseReleased = "filed_for_help_close_released"
 	// AuditActionAgentReviewRequested is recorded when the issue-request
 	// watcher asks users and/or teams to review a PR on an agent's behalf
 	// (kind "request_review", #9587). The detail carries who was asked.
