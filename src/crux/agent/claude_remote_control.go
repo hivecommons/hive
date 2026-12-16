@@ -116,6 +116,10 @@ func (m *Manager) ensureClaudeRemoteControlDefault(agent *AgentProcess) {
 	}
 }
 
+// remoteControlEvidenceKeyPrefix namespaces this file's warn-once keys inside
+// Manager.firstRunNoticeLogged, apart from the first-run notice's bare agent-name keys.
+const remoteControlEvidenceKeyPrefix = "rc-evidence:"
+
 // logRemoteControlBridgeEvidence records that the agent's session file carries
 // the hasUsedRemoteControl marker. The CLI never clears that marker, so once
 // it is set every later launch of the agent sees it again: a WARN per launch
@@ -124,9 +128,12 @@ func (m *Manager) ensureClaudeRemoteControlDefault(agent *AgentProcess) {
 // marker is therefore logged at WARN once per agent per hive process, and
 // relaunches after that log at DEBUG. When the operator explicitly opted in
 // the bridge is expected to have run, so the evidence is INFO, not a warning.
+//
+// The once-per-agent state shares firstRunNoticeLogged under a key prefix so
+// manager.go does not grow past its file-size ratchet.
 func (m *Manager) logRemoteControlBridgeEvidence(agentName, sessionFile string, optedIn bool) {
 	attrs := []any{"agent", agentName, "session_file", sessionFile, "marker", remoteControlUsedKey}
-	if _, seen := m.remoteControlEvidenceLogged.LoadOrStore(agentName, struct{}{}); seen {
+	if _, seen := m.firstRunNoticeLogged.LoadOrStore(remoteControlEvidenceKeyPrefix+agentName, struct{}{}); seen {
 		m.logger.Debug("claude remote control bridge marker still present for this agent", attrs...)
 		return
 	}

@@ -595,9 +595,6 @@ type Manager struct {
 	strayGitIdentity      strayGitIdentityWarned // warn-once state, see git_identity_warn_dedupe.go
 	claudeFirstRunSkip    claudeFirstRunSkipLog  // warn-once state, see claude_first_run_seed.go
 	firstRunNoticeLogged  sync.Map               // agents whose first-run notice was logged; never under m.mu (claude_first_run.go)
-	// remoteControlEvidenceLogged: agents whose hasUsedRemoteControl marker
-	// was already logged at WARN/INFO; never under m.mu (claude_remote_control.go).
-	remoteControlEvidenceLogged sync.Map
 
 	// thrashMu guards thrash — its own mutex, NEVER m.mu: the breaker runs on
 	// the output-capture goroutines, and taking m.mu there risks startup
