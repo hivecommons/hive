@@ -2526,7 +2526,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			// author/clanker only: there is a hive on the other end to
 			// interrupt or stand in for. A human-authored PR simply waits
 			// at 071 (docs: "Stage 07x by author kind").
-			presence, hasPresence := c.contributorPresence(ctx, obs.Author, obs.Owner+"/"+obs.Repo)
+			presence, hasPresence := c.contributorPresenceFor(ctx, obs.Author, obs.Owner+"/"+obs.Repo, obs.Number)
 			kind := obs.AuthorKind
 			if kind != authorkind.Clanker && hasPresence && presence.Registered {
 				// Live presence is registry evidence the label pass did

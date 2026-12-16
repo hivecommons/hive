@@ -160,6 +160,9 @@ type Dispatch struct {
 	// overflow): a RemoveFor caller's cause, or the scheduler's own. Empty
 	// on a dispatch handed out to a relay.
 	Reason string
+	// Lease is who holds an in-flight dispatch and until when
+	// (hivecommons/hive#24607); zero outside the in-flight set.
+	Lease Lease
 }
 
 // Scheduler-side reasons on the log lines of events that move items out of
@@ -212,6 +215,10 @@ type Options struct {
 	// reads as the rest tier. The scheduler never reports the facts itself,
 	// so it stays free of I/O.
 	Closeness func(repo string, number int) cipressure.Closeness
+	// LeaseTTL is how long a dispatched fix stays booked to its relay
+	// without a renewal (hivecommons/hive#24607); clamped by
+	// ClampDispatchLeaseTTL, zero means DefaultDispatchLeaseTTL.
+	LeaseTTL time.Duration
 }
 
 // DefaultMinFocusWindow is contribute.min_focus_window's default.
@@ -222,6 +229,7 @@ type dispatch struct {
 	mode  Mode
 	items map[string]Item
 	at    time.Time
+	lease Lease
 }
 
 type contributor struct {
@@ -243,6 +251,9 @@ type Scheduler struct {
 	opts  Options
 	by    map[string]*contributor
 	onLog LogFunc
+	// releases are the hive-lane releases of expired leases, by item key
+	// (ReleaseToHive).
+	releases map[string]Release
 }
 
 // New returns an empty scheduler.
@@ -259,6 +270,7 @@ func New(opts Options) *Scheduler {
 	if opts.Pressure == nil {
 		opts.Pressure = cipressure.Default
 	}
+	opts.LeaseTTL = ClampDispatchLeaseTTL(opts.LeaseTTL)
 	return &Scheduler{opts: opts, by: map[string]*contributor{}}
 }
 
@@ -317,6 +329,7 @@ func (s *Scheduler) Enqueue(user string, it Item) bool {
 	if s.opts.Closeness != nil {
 		it.Closeness = s.opts.Closeness(it.Repo, it.Number)
 	}
+	s.clearReleaseLocked(it, false)
 	key := it.Key()
 	for _, d := range c.inflight {
 		if old, ok := d.items[key]; ok {
@@ -713,9 +726,11 @@ func (s *Scheduler) BackingOff(user string) bool {
 // pop takes the dispatch head (see headLocked) plus every queued item
 // sharing its cause that is not parked.
 func (s *Scheduler) pop(user string, c *contributor, mode Mode, next []Item) *Dispatch {
-	d := &dispatch{mode: mode, items: make(map[string]Item, len(next)), at: s.opts.Now()}
+	d := &dispatch{mode: mode, items: make(map[string]Item, len(next)), at: s.opts.Now(),
+		lease: Lease{Owner: norm(user), Expires: s.opts.Now().Add(s.leaseTTL())}}
 	for _, q := range next {
 		d.items[q.Key()] = q
+		s.clearReleaseLocked(q, true)
 	}
 	c.queue = slices.DeleteFunc(c.queue, func(q Item) bool {
 		_, taken := d.items[q.Key()]
@@ -738,7 +753,7 @@ func (d *dispatch) public() Dispatch {
 		items = append(items, it)
 	}
 	sortQueue(items)
-	return Dispatch{ID: d.id, Mode: d.mode, Items: items, At: d.at}
+	return Dispatch{ID: d.id, Mode: d.mode, Items: items, At: d.at, Lease: d.lease}
 }
 
 // Overflow removes and returns user's queued items that have waited longer

@@ -144,6 +144,10 @@ func AutoAdoption(rec stagelabels.Record, head string, clock AdoptionClock, now 
 		v = AdoptionVerdict{Running: true, Reason: AdoptReasonGrace, At: start.Add(grace)}
 	case presence.PushHeld:
 		v = AdoptionVerdict{Running: true, Reason: AdoptReasonPushHeld, At: start}
+	case presence.LeaseReleased:
+		// hivecommons/hive#24607: the hub already waited out the fix's
+		// lease and found no live relay of the author's to take it.
+		v = AdoptionVerdict{Running: true, Reason: AdoptReasonLeaseExpired, At: start}
 	case presence.Registered && presence.Online:
 		v = AdoptionVerdict{Running: true, Reason: AdoptReasonGrace, At: start.Add(clock.graceOnline())}
 	case presence.Registered:

@@ -239,6 +239,9 @@ func (h *ContributeWSHub) fixQueue() *fixqueue.Scheduler {
 			if d.Reason != "" {
 				args = append(args, "reason", d.Reason)
 			}
+			if d.Lease.Relay != "" {
+				args = append(args, "relay", d.Lease.Relay)
+			}
 			h.logger.Info("[contribute-ws] fix queue "+event, args...)
 		})
 	}
@@ -447,6 +450,7 @@ func (h *ContributeWSHub) Resolve(_ context.Context, owner, repo string, number 
 	if sched == nil {
 		return
 	}
+	sched.ForgetRelease(full, number)
 	for user := range owners {
 		freed := sched.RemoveFor(user, full, number, fixRemoveLeftStage072)
 		h.forgetFixOwner(user, fixqueue.Key(full, number))
@@ -850,6 +854,8 @@ func (h *ContributeWSHub) sendFixTask(c *ContributorConnection, user string, d *
 		c.unseenPrimaryFix = d.ID
 	}
 	c.mu.Unlock()
+	// hivecommons/hive#24607: the dispatch is now this relay's to renew.
+	h.bindFixLease(c, user, d.ID)
 	msg := WSMessage{
 		Type: "task_assign", Seq: h.nextSeq(), TaskID: d.ID, TaskGen: gen,
 		Kind: taskKindFixPR, Priority: priority, Mode: string(d.Mode),
@@ -1217,6 +1223,7 @@ func (h *ContributeWSHub) adoptInFlightFixTask(c *ContributorConnection, taskID 
 		delete(c.fixTaskGens, d.ID)
 		h.noteConsoleTask(c, d.ID, 0)
 		c.mu.Unlock()
+		h.bindFixLease(c, c.profile.GitHubUsername, d.ID)
 		h.logger.Info("[contribute-ws] fix-pr task resumed on a new connection", "username", c.profile.GitHubUsername, "task", d.ID)
 		return true
 	}

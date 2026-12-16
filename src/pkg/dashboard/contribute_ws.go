@@ -7141,6 +7141,10 @@ func (h *ContributeWSHub) tickLeaseLifecycle(now time.Time) {
 	// otherwise keep its issue out of the assignment pool until the process
 	// ended.
 	h.pruneExpiredLeases(now)
+
+	// #24607: a fix-pr dispatch whose relay stopped renewing its lease goes
+	// to another live relay of the same identity, or to the hive lane.
+	h.sweepFixLeases(now)
 }
 
 // Close terminates the hub's background cleanup loop and blocks until it

@@ -97,6 +97,11 @@ type ContributorPresence struct {
 	Online     bool
 	LastSeen   time.Time
 	PushHeld   bool
+	// LeaseReleased says the hub's lease on this PR's dispatched fix ran
+	// out with no live relay of the author's identity to take it, and the
+	// hub released it to the hive lane (ContributorLeaseReleaseSource,
+	// hivecommons/hive#24607). Such an author is not Online for that PR.
+	LeaseReleased bool
 }
 
 // ContributorPresenceSource is the optional second face of the nudge sink:
@@ -117,6 +122,16 @@ type ContributorPushHoldSource interface {
 	PushHeld(ctx context.Context, login, repo string) bool
 }
 
+// ContributorLeaseReleaseSource is the optional fourth face: whether the
+// hub released login's dispatched fix for repo#number ("owner/name") to the
+// hive lane because its lease expired with no live relay of that identity
+// to take it (hivecommons/hive#24607). The PR is then adopted at once
+// (AdoptReasonLeaseExpired) instead of waiting out a grace that assumes the
+// author's relay still holds the work.
+type ContributorLeaseReleaseSource interface {
+	LeaseReleased(ctx context.Context, login, repo string, number int) bool
+}
+
 // Adoption reasons recorded on the store and in the adoption marker.
 const (
 	AdoptReasonOffline      = "contributor-offline"
@@ -125,6 +140,10 @@ const (
 	// AdoptReasonPushHeld: the author's relay is push-held from the
 	// repository (ContributorPushHoldSource), so it cannot land a fix.
 	AdoptReasonPushHeld = "contributor-push-held"
+	// AdoptReasonLeaseExpired: the hub's lease on the author's dispatched
+	// fix expired with no live relay of theirs to take it, and the hub
+	// released it to the hive lane (ContributorLeaseReleaseSource).
+	AdoptReasonLeaseExpired = "contributor-lease-expired"
 	// AdoptReasonOperator is an owner-delegate's `adoption/supersede`
 	// request: no nudge or grace, the operator asked (hivecommons/hive#15135).
 	AdoptReasonOperator = "operator-asked"
@@ -210,6 +229,20 @@ func (c *Engine) contributorPresence(ctx context.Context, login, repo string) (C
 	return p, true
 }
 
+// contributorPresenceFor is contributorPresence for one PR: a relay lease
+// the hub released to the hive lane for repo#number (ContributorLeaseReleaseSource)
+// marks the presence LeaseReleased and not Online.
+func (c *Engine) contributorPresenceFor(ctx context.Context, login, repo string, number int) (ContributorPresence, bool) {
+	p, ok := c.contributorPresence(ctx, login, repo)
+	if !ok {
+		return p, false
+	}
+	if src, has := c.contributorNudge.(ContributorLeaseReleaseSource); has && src != nil && number > 0 && strings.TrimSpace(repo) != "" && src.LeaseReleased(ctx, login, repo, number) {
+		p.LeaseReleased, p.Online = true, false
+	}
+	return p, true
+}
+
 // adoptionDue reports whether the PR at head is due for automatic
 // adoption and which rule fired. It is AutoAdoption — the one predicate
 // the tracker's Adopt offer and adopt-at projection also read
@@ -261,6 +294,8 @@ func adoptionRetryReason(presence ContributorPresence, hasPresence bool) string 
 		return AdoptReasonGrace
 	case presence.PushHeld:
 		return AdoptReasonPushHeld
+	case presence.LeaseReleased:
+		return AdoptReasonLeaseExpired
 	case presence.Registered:
 		return AdoptReasonOffline
 	}
@@ -274,6 +309,8 @@ func adoptReasonText(reason string, grace time.Duration, online bool, wait adopt
 		return "your hive has been offline since the nudge"
 	case AdoptReasonPushHeld:
 		return "GitHub refused your hive's push to this repository, so it cannot land the fix on this branch"
+	case AdoptReasonLeaseExpired:
+		return "the fix dispatched to your hive went unrenewed past its lease and no other relay of yours was live to take it"
 	case AdoptReasonUnregistered:
 		return "no hive of yours is registered here and nothing moved after the nudge"
 	case AdoptReasonOperator:
@@ -602,6 +639,8 @@ func adoptionBodyCause(reason, forcedBy string, wait adoptionWait) string {
 		return "adopted after its author stayed idle past the repository's takeover timer and its notice"
 	case AdoptReasonPushHeld:
 		return "adopted because GitHub refused the contributor's push to this repository"
+	case AdoptReasonLeaseExpired:
+		return "adopted because the fix dispatched to the contributor's relay outlived its lease with no other relay of theirs live"
 	}
 	switch {
 	case wait.red && len(wait.asks) > 0:
@@ -3550,7 +3589,7 @@ func (c *Engine) escalateUnadoptableFork(ctx context.Context, store *stagelabels
 // queued fix (hivecommons/hive#15018), and without a presence source the
 // hive cannot tell, so the dwell alone decides.
 func (c *Engine) forkAuthorAway(ctx context.Context, rec stagelabels.Record, obs stageObservation, policy StageLabelPolicy, now time.Time) bool {
-	presence, ok := c.contributorPresence(ctx, obs.Author, obs.Owner+"/"+obs.Repo)
+	presence, ok := c.contributorPresenceFor(ctx, obs.Author, obs.Owner+"/"+obs.Repo, obs.Number)
 	return forkAuthorAwayWith(rec, obs.HeadSHA, policy, now, presence, ok)
 }
 
