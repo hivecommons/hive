@@ -55,20 +55,15 @@ name: v7 Sync
 #
 # A build that fails on undefined Crux symbols is the stale-pin class: v6
 # added Crux API nobody has ported to hivecommons/crux yet (the mirror
-# retired in #23890). v7-sync-stale-pin.sh --apply runs the mechanical cycle
-# in one pass: it ports the v6 src/crux delta to a hivecommons/crux branch,
-# opens the port PR, bumps the v7 pin to that commit, and regenerates NOTICE,
-# so the sync PR proceeds without a hand-run port + pin + NOTICE cycle
-# (#24038). If any step fails the run still stops, names the failed step, and
-# writes the recipe to the job summary and the open sync PR body. Anything
-# that is not the stale-pin class still fails with the raw build output.
+# retired in #23890). v7-sync-stale-pin.sh recognizes that class and replaces
+# the bare compile error with the port / pin / NOTICE recipe, written to the
+# job summary and the open sync PR body (#24038); anything else still fails
+# with the raw build output.
 #
 # CREDENTIALS. Identical to v6-topup.yml: TOPUP_PUSH_TOKEN when set, otherwise
 # github.token. Pushing a commit that touches .github/workflows/** needs the
 # workflows-write PAT (#7959); when it is absent this workflow refuses a
 # workflow-file delta with an actionable error instead of failing at the push.
-# The auto-port additionally needs CRUX_SYNC_TOKEN (fallback: TOPUP_PUSH_TOKEN)
-# to write hivecommons/crux; without it that step fails loud and the run stops.
 
 on:
   push:
@@ -405,20 +400,15 @@ jobs:
         if: steps.merge.outputs.resolved == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # A credential that can write hivecommons/crux: the same secret the
-          # retired crux-sync.yml used, falling back to the top-up PAT.
-          CRUX_TOKEN: ${{ secrets.CRUX_SYNC_TOKEN != '' && secrets.CRUX_SYNC_TOKEN || secrets.TOPUP_PUSH_TOKEN }}
         run: |
           set -euo pipefail
           # The tree builds against whatever hivecommons/crux main carries.
           # A v6 Crux delta nobody has ported there yet (the mirror retired
           # in #23890) fails the build here and nothing is pushed. That
           # stale-pin class is the common one (#23980, #24024, #24032), so a
-          # failed build goes to v7-sync-stale-pin.sh in --apply mode: it
-          # ports the delta to a hivecommons/crux branch, opens the port PR,
-          # bumps the v7 pin, and regenerates NOTICE (#24038). Status 3 means
-          # the tree is ready to commit; status 0 or 4 keeps the old stop with
-          # the port / pin / NOTICE report instead of a bare compile error.
+          # failed build goes to v7-sync-stale-pin.sh first: when the
+          # undefined symbols resolve to the Crux module it writes the port /
+          # pin / NOTICE recipe instead of a bare compile error (#24038).
           build_log="$RUNNER_TEMP/v7-build.log"
           : >"${build_log}"
           if ( cd src
@@ -432,34 +422,18 @@ jobs:
               go vet ./...
             )
           else
-            apply_rc=0
-            bash .github/scripts/v7-sync-stale-pin.sh "${build_log}" --apply \
-              > /tmp/conflict-report.md 2>"${RUNNER_TEMP}/stale-pin-apply.log" || apply_rc=$?
-            if [ "${apply_rc}" -ne 3 ]; then
+            if bash .github/scripts/v7-sync-stale-pin.sh "${build_log}" > /tmp/conflict-report.md; then
               cat /tmp/conflict-report.md >> "$GITHUB_STEP_SUMMARY"
               cat /tmp/conflict-report.md
-              cat "${RUNNER_TEMP}/stale-pin-apply.log" >&2 || true
-              if [ "${apply_rc}" -eq 0 ] || [ "${apply_rc}" -eq 4 ]; then
-                # Same as a resolver refusal: nothing is pushed, the merge
-                # goes away, and the report step below annotates the open
-                # sync PR.
-                git merge --abort 2>/dev/null || git reset --hard ORIG_HEAD
-                echo "stale_pin=true" >> "$GITHUB_OUTPUT"
-              else
-                echo "::error::post-resolve build failed (not the stale Crux pin class); go build output follows."
-                cat "${build_log}" || true
-              fi
-              exit 1
+              # Same as a resolver refusal: nothing is pushed, the merge goes
+              # away, and the report step below annotates the open sync PR.
+              git merge --abort 2>/dev/null || git reset --hard ORIG_HEAD
+              echo "stale_pin=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "::error::post-resolve build failed (not the stale Crux pin class); go build output follows."
+              cat "${build_log}" || true
             fi
-            # Status 3: the port PR is open and the pin points at the ported
-            # commit. Build and vet the result like the clean path does.
-            cat /tmp/conflict-report.md >> "$GITHUB_STEP_SUMMARY"
-            cat /tmp/conflict-report.md
-            ( cd src
-              export GOWORK=off GOFLAGS=-mod=mod
-              go vet ./...
-            )
-            echo "crux_port_applied=true" >> "$GITHUB_OUTPUT"
+            exit 1
           fi
           # integration-candidate.yml and integration-technical-*.yml are
           # generated from their source workflows; v2-tests.yml changed.
@@ -490,7 +464,7 @@ jobs:
               {
                 echo "## ⚠️ v6 -> v7 sync is blocked on a stale Crux pin"
                 echo ""
-                echo "The latest \`.github/workflows/v7-sync.yml\` run resolved the Crux conflicts but the resolved tree did not build: v6 added Crux API that the pinned external \`github.com/hivecommons/crux\` module lacks (\`go get crux@main\` already ran, so the delta is not ported yet). The auto-port could not complete either (the failed step is named in the run log), so nothing further was committed and this PR still points at the last clean merge."
+                echo "The latest \`.github/workflows/v7-sync.yml\` run resolved the Crux conflicts but the resolved tree did not build: v6 added Crux API that the pinned external \`github.com/hivecommons/crux\` module lacks (\`go get crux@main\` already ran, so the delta is not ported yet). Nothing was pushed, so this PR still points at the last clean merge."
                 echo ""
                 cat /tmp/conflict-report.md
                 echo ""

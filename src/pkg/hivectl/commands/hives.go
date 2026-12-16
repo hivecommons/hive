@@ -60,6 +60,12 @@ type hivesDeps struct {
 	githubToken func(ctx context.Context) (string, error)
 	signalRelay func(ctx context.Context, store *hivectl.ProfileStore) (hivectl.RelaySwitchResult, error)
 	now         func() time.Time
+	// admission previews a hive's model rules for `hives add --relay`; nil
+	// skips the preview (the relay still checks at launch).
+	admission func(ctx context.Context, hub, token, backend, model, effort string) (hivectl.AdmissionCheck, error)
+	// relayRunning reports whether a relay's instance is running; nil means
+	// "not running" (tests without a relay).
+	relayRunning func(ctx context.Context, instance *hivectl.ProfileStore) (bool, error)
 }
 
 func newHivesCommand(env *commandEnv) *cobra.Command {
@@ -130,7 +136,18 @@ func defaultHivesDeps(timeout time.Duration) (*hivesDeps, error) {
 		githubToken: hivectl.GitHubToken,
 		signalRelay: hivectl.SignalRunningRelay,
 		now:         time.Now,
+		admission: func(ctx context.Context, hub, token, backend, model, effort string) (hivectl.AdmissionCheck, error) {
+			return hivectl.CheckAdmission(ctx, hub, token, backend, model, effort, timeout)
+		},
+		relayRunning: relayInstanceRunning,
 	}, nil
+}
+
+// relayInstanceRunning reads a relay's PID record, as contribute-status and
+// the watch view do.
+func relayInstanceRunning(ctx context.Context, instance *hivectl.ProfileStore) (bool, error) {
+	r, err := hivectl.RunningContributor(ctx, instance)
+	return r != nil, err
 }
 
 // hivesDepsFor lets tests substitute the whole dependency set for one command
@@ -263,8 +280,23 @@ func (e *commandEnv) runHivesList(cmd *cobra.Command, check bool) error {
 		return e.print(cmd, rows)
 	}
 	printHivesTable(cmd.OutOrStdout(), rows, check)
+	printHivesRelays(cmd.OutOrStdout(), set)
 	printCommonsStrategy(cmd.OutOrStdout(), set)
 	return nil
+}
+
+// printHivesRelays lists each hive's extra relays (#24315), only when any exist.
+func printHivesRelays(out io.Writer, set *hivectl.ProfileSet) {
+	listed := false
+	for _, p := range set.Ordered() {
+		for _, r := range p.Relays {
+			if !listed {
+				_, _ = fmt.Fprintln(out, "\nRelays (start one with: just contribute-hive-instance <relay>):")
+				listed = true
+			}
+			_, _ = fmt.Fprintf(out, "  %s on %s: %s, %s, effort %s\n", r.Name, p.Name, r.Backend, r.Model, dashIfEmpty(r.Effort))
+		}
+	}
 }
 
 func printHivesTable(out io.Writer, rows []hivesListRow, check bool) {
@@ -338,6 +370,8 @@ type hivesAddOptions struct {
 	contributorID string
 	tokenStdin    bool
 	activate      bool
+	relay         string
+	effort        string
 }
 
 func newHivesAddCommand(env *commandEnv) *cobra.Command {
@@ -356,7 +390,8 @@ func newHivesAddCommand(env *commandEnv) *cobra.Command {
 			"Pass --token-stdin --contributor-id <id> only when you already have the credential in hand.",
 		Example: `  hivectl hives add acme --hub wss://acme.hive.hivecommons.dev/contribute
   hivectl hives add acme-2 --hub wss://acme.hive.hivecommons.dev/contribute --session review
-  printf '%s' "$TOKEN" | hivectl hives add acme --hub wss://acme.example/contribute --token-stdin --contributor-id contrib_123`,
+  printf '%s' "$TOKEN" | hivectl hives add acme --hub wss://acme.example/contribute --token-stdin --contributor-id contrib_123
+  hivectl hives add acme --relay acme-opus --backend claude --model claude-opus-4-6 --effort high`,
 		Args: argsExact(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return env.runHivesAdd(cmd, args[0], opts)
@@ -370,10 +405,18 @@ func newHivesAddCommand(env *commandEnv) *cobra.Command {
 	cmd.Flags().StringVar(&opts.contributorID, "contributor-id", "", "existing contributor id, with --token-stdin")
 	cmd.Flags().BoolVar(&opts.tokenStdin, "token-stdin", false, "read an existing registration token from stdin instead of registering")
 	cmd.Flags().BoolVar(&opts.activate, "activate", false, "make the new hive the active one")
+	cmd.Flags().StringVar(&opts.relay, "relay", "", "add a named relay to the existing hive <name> instead of a new hive (needs --backend and --model)")
+	cmd.Flags().StringVar(&opts.effort, "effort", "", "reasoning effort of the --relay (default: the backend's own)")
 	return cmd
 }
 
 func (e *commandEnv) runHivesAdd(cmd *cobra.Command, name string, opts *hivesAddOptions) error {
+	if opts.relay != "" {
+		return e.runHivesAddRelay(cmd, name, opts)
+	}
+	if opts.effort != "" {
+		return &usageError{message: "--effort applies only with --relay"}
+	}
 	if err := validateHiveRegistration(name, opts); err != nil {
 		return &usageError{message: err.Error()}
 	}
@@ -770,6 +813,69 @@ func (e *commandEnv) runHivesUse(cmd *cobra.Command, name string) error {
 	return nil
 }
 
+// runHivesAddRelay adds a relay to an already registered hive (#24315). It
+// reuses the hive's registration, so it never calls the hub's register.
+func (e *commandEnv) runHivesAddRelay(cmd *cobra.Command, hive string, opts *hivesAddOptions) error {
+	if opts.hub != "" || opts.tokenStdin || opts.contributorID != "" || opts.session != "" || opts.githubUser != "" || opts.activate {
+		return &usageError{message: "--relay adds a relay to an existing hive: --hub, --token-stdin, --contributor-id, --session, --github-user and --activate do not apply"}
+	}
+	relay := hivectl.Relay{Name: opts.relay, Backend: strings.TrimSpace(opts.backend), Model: strings.TrimSpace(opts.model), Effort: strings.TrimSpace(opts.effort)}
+	if err := hivectl.ValidateRelay(relay); err != nil {
+		return &usageError{message: err.Error()}
+	}
+	deps, err := e.hivesDeps()
+	if err != nil {
+		return err
+	}
+	if err := requireCheckedBackend(deps.store, relay.Backend); err != nil {
+		return err
+	}
+	set, err := loadProfiles(cmd, deps, false)
+	if err != nil {
+		return err
+	}
+	profile, _ := set.Find(hive)
+	if profile == nil {
+		return unknownHiveError(hive, set)
+	}
+	if deps.admission != nil {
+		check, err := deps.admission(cmd.Context(), profile.Hub, profile.RegistrationToken, relay.Backend, relay.Model, relay.Effort)
+		switch {
+		case err != nil:
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Note: could not check %s's model rules (%v); the relay checks again at launch.\n", profile.Name, err)
+		case !check.Allowed:
+			return fmt.Errorf("hive %q would refuse relay %q: %s", profile.Name, relay.Name, check.Refusal())
+		}
+	}
+	if err := set.AddRelay(profile.Name, relay); err != nil {
+		return &usageError{message: err.Error()}
+	}
+	if err := commit(deps, set); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "✓ Added relay %q to hive %q (%s, %s, effort %s)\n  start it: just contribute-hive-instance %s\n",
+		relay.Name, profile.Name, relay.Backend, relay.Model, dashIfEmpty(relay.Effort), relay.Name)
+	return nil
+}
+
+// requireCheckedBackend refuses a backend this machine never passed
+// `just contribute-check` for.
+func requireCheckedBackend(store *hivectl.ProfileStore, backend string) error {
+	checked, err := store.CheckedBackends()
+	if err != nil {
+		return err
+	}
+	for _, b := range checked {
+		if b == backend {
+			return nil
+		}
+	}
+	if len(checked) == 0 {
+		return fmt.Errorf("backend %q has not passed the preflight on this machine; run 'just contribute-check %s' first", backend, backend)
+	}
+	return fmt.Errorf("backend %q has not passed the preflight on this machine (checked: %s); run 'just contribute-check %s' first", backend, strings.Join(checked, ", "), backend)
+}
+
 // ── instance ────────────────────────────────────────────────────────────────
 
 func newHivesInstanceCommand(env *commandEnv) *cobra.Command {
@@ -975,6 +1081,7 @@ func (e *commandEnv) runHivesSession(cmd *cobra.Command, sourceName string, opts
 		return &usageError{message: fmt.Sprintf("a hive profile named %q already exists (%s)", existing.Name, existing.Hub)}
 	}
 	copy := *source
+	copy.Relays = nil
 	copy.Name = name
 	copy.Session = label
 	copy.AddedAt = deps.now().UTC().Truncate(time.Second)
@@ -1209,6 +1316,9 @@ func (e *commandEnv) runHivesRemove(cmd *cobra.Command, name string, yes bool) e
 	}
 	target, _ := set.Find(name)
 	if target == nil {
+		if _, relay := set.FindRelay(name); relay != nil {
+			return e.runHivesRemoveRelay(cmd, deps, set, relay.Name, yes)
+		}
 		return unknownHiveError(name, set)
 	}
 	resolved := target.Name
@@ -1242,6 +1352,43 @@ func (e *commandEnv) runHivesRemove(cmd *cobra.Command, name string, yes bool) e
 		_, _ = fmt.Fprintf(out, "  active hive is now %q\n", set.Active)
 	}
 	return reloadHivesAfterEdit(cmd, deps)
+}
+
+// runHivesRemoveRelay forgets a stopped relay and the credential copies in
+// its instance directory. Its hive and registration are untouched.
+func (e *commandEnv) runHivesRemoveRelay(cmd *cobra.Command, deps *hivesDeps, set *hivectl.ProfileSet, name string, yes bool) error {
+	if deps.relayRunning != nil {
+		running, err := deps.relayRunning(cmd.Context(), deps.store.InstanceStore(name))
+		if err != nil {
+			return err
+		}
+		if running {
+			return fmt.Errorf("relay %q is running; stop it first with 'just contribute-stop %s'", name, name)
+		}
+	}
+	if !yes {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Remove relay %q?\nType the relay name to confirm: ", name)
+		line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return fmt.Errorf("read confirmation: %w", err)
+		}
+		if !strings.EqualFold(strings.TrimSpace(line), name) {
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Left %q in place.\n", name)
+			return nil
+		}
+	}
+	removed, hive, err := set.RemoveRelay(name)
+	if err != nil {
+		return err
+	}
+	if err := commit(deps, set); err != nil {
+		return err
+	}
+	if err := deps.store.ForgetInstanceCredentials(removed.Name); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "✓ Removed relay %q from hive %q; logs stay in %s\n", removed.Name, hive, deps.store.InstanceDir(removed.Name))
+	return nil
 }
 
 func confirmRemoval(cmd *cobra.Command, name, hub string) (bool, error) {

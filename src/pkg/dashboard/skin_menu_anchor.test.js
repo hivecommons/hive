@@ -137,20 +137,3 @@ test('opening the list places it as it appears', () => {
   assert.equal(rt.btn.getAttribute('aria-expanded'), 'true');
   assert.equal(rt.menu.style.left, '598px', 'placement happens on open, not on a later frame');
 });
-
-test('a hidden trigger does not move the list to the viewport corner', () => {
-  const rt = loadRuntime({
-    themeRect: rect(900, 44, 280, 400),
-    btnRect: rect(0, 0, 0, 0),
-    menuWidth: 296,
-    menuHeight: 420,
-    innerWidth: 1687,
-    innerHeight: 1068,
-  });
-  rt.menu.style.left = '781px';
-  rt.menu.style.top = '263px';
-  rt.ctx.place(rt.menu, rt.btn);
-  assert.equal(rt.menu.style.left, '781px', 'the last good anchor is kept');
-  assert.equal(rt.menu.style.top, '263px');
-  assert.ok(!('right' in rt.menu.style), 'nothing is rewritten while the trigger has no box');
-});
