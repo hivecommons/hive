@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.246.0)
+
+### Added
+
+- Task workflow steps get a richer protocol ([#24438](https://github.com/hivecommons/hive/issues/24438)). A step can declare `result_schema` (a JSON Schema subset) so `hive-step-done` is refused, and the step stays running, when a succeeded result is not matching JSON, and later prompts read fields with `{{steps.X.result.field}}`; results without a schema are unchanged, and the docs describe a URL plus checksum artifact convention ([#24451](https://github.com/hivecommons/hive/issues/24451)). A running step can publish a message, percent and log link with the new `hive-step-progress` command, which is rate limited, size capped, works over the sandbox spool, and is returned in each attempt's `progress` by the run status API and shown on the run page ([#24452](https://github.com/hivecommons/hive/issues/24452)). Params accept `enum` and `pattern`, validated on every start path with errors that name the param, and Run now renders a select for enum params ([#24453](https://github.com/hivecommons/hive/issues/24453)).
+
+### Fixed
+
+- Contributor run history now includes PR rework alongside issue runs, with a count by run type, links to the PRs, and the reported push status ([#24413](https://github.com/hivecommons/hive/issues/24413)).
+
 ## 2026-12-16 (v6.245.0)
 
 ### Added

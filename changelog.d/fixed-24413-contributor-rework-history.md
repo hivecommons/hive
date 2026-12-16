@@ -1,1 +1,0 @@
-- Contributor run history now includes PR rework alongside issue runs, with a count by run type, links to the PRs, and the reported push status ([#24413](https://github.com/hivecommons/hive/issues/24413)).
