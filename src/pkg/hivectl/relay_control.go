@@ -156,9 +156,15 @@ func StopContributor(ctx context.Context, store *ProfileStore, r ContributorRela
 // docker/podman using the recorded container name. Missing or stale pid files
 // are skipped without error, and so is a record that cannot be read or parsed:
 // one bad record must not stop the reload signal reaching the other live
-// instances, so it is skipped and reported in the returned error instead (the
-// same tolerance recordPathFor already applies). Running reports whether at
-// least one relay was signaled.
+// instances (the same tolerance recordPathFor already applies). Running reports
+// whether at least one relay was signaled.
+//
+// A skipped record is a WARNING, not a failure, whenever at least one live
+// relay was signaled: the profile change committed and those instances did
+// reload, so callers must not report the action as failed — the skip is
+// appended to Target instead, where every caller that names the signaled
+// relays shows it. The skip is returned as an error only when nothing was
+// signaled, because then it is the reason nothing reloaded.
 func SignalRunningRelay(ctx context.Context, store *ProfileStore) (RelaySwitchResult, error) {
 	var targets []string
 	var skipped []string
@@ -177,6 +183,10 @@ func SignalRunningRelay(ctx context.Context, store *ProfileStore) (RelaySwitchRe
 		result = RelaySwitchResult{Running: true, Target: strings.Join(targets, ", ")}
 	}
 	if len(skipped) == 0 {
+		return result, nil
+	}
+	if result.Running {
+		result.Target = fmt.Sprintf("%s; skipped %d unreadable relay pid record(s): %s", result.Target, len(skipped), strings.Join(skipped, "; "))
 		return result, nil
 	}
 	return result, fmt.Errorf("skipped %d unreadable relay pid record(s): %s", len(skipped), strings.Join(skipped, "; "))

@@ -269,11 +269,8 @@ func TestSignalRunningRelaySkipsBadRecord(t *testing.T) {
 		return nil
 	}
 	got, err := SignalRunningRelay(context.Background(), store)
-	if err == nil {
-		t.Fatal("error = nil with one unreadable record, want it reported")
-	}
-	if !strings.Contains(err.Error(), "contributor-relay.acme.pid") {
-		t.Errorf("error %q does not name the skipped record", err)
+	if err != nil {
+		t.Fatalf("error = %v with two live records, want the skip reported as a warning: callers treat err as a failed action and would hide that both relays reloaded", err)
 	}
 	if !got.Running {
 		t.Fatal("Running = false with two live records")
@@ -286,7 +283,30 @@ func TestSignalRunningRelaySkipsBadRecord(t *testing.T) {
 			t.Errorf("Target %q does not name %q", got.Target, target)
 		}
 	}
-	if strings.Contains(got.Target, "4202") {
-		t.Errorf("Target %q names the skipped record's pid", got.Target)
+	if !strings.Contains(got.Target, "skipped 1 unreadable relay pid record") || !strings.Contains(got.Target, "contributor-relay.acme.pid") {
+		t.Errorf("Target %q does not report the skipped record", got.Target)
+	}
+}
+
+// A skipped record is an error only when nothing was signaled: then it is the
+// reason nothing reloaded and the operator must see the action as failed.
+func TestSignalRunningRelayBadRecordAloneFails(t *testing.T) {
+	dir := t.TempDir()
+	store := NewProfileStore(dir)
+	if err := os.WriteFile(filepath.Join(dir, "contributor-relay.acme.pid"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	origRead, origSignal := readRelayPIDFile, signalRelayPID
+	t.Cleanup(func() { readRelayPIDFile, signalRelayPID = origRead, origSignal })
+	readRelayPIDFile = os.ReadFile
+	got, err := SignalRunningRelay(context.Background(), store)
+	if err == nil {
+		t.Fatal("error = nil with only an unreadable record, want the failure surfaced")
+	}
+	if !strings.Contains(err.Error(), "contributor-relay.acme.pid") {
+		t.Errorf("error %q does not name the skipped record", err)
+	}
+	if got.Running {
+		t.Fatalf("Running = true with no live record, got Target %q", got.Target)
 	}
 }
