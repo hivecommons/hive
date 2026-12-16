@@ -713,3 +713,87 @@ func TestLegacySharedRecordIsRead(t *testing.T) {
 		t.Fatalf("legacy record kept: %v", err)
 	}
 }
+
+// writeRecord writes a start record as another process would have left it.
+func writeRecord(t *testing.T, dir string, st state) {
+	t.Helper()
+	if err := writeState(dir, st); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// hivecommons/hive#24355: a short-lived second start that began after the
+// serving run and died must not hide that run. The next start judges the
+// newest live run (overlapping, then settled), and reports the dead stray on
+// a line of its own.
+func TestLiveRunPreferredOverNewerDeadStray(t *testing.T) {
+	dir := t.TempDir()
+	t0 := time.Date(2026, 12, 16, 0, 18, 54, 0, time.UTC)
+	clock := &fakeClock{now: t0.Add(11 * time.Hour), step: time.Second}
+	a := state{Start: "aaaa0a04", PID: 1, StartedAt: stamp(t0), LastSeenAlive: stamp(clock.now)}
+	writeRecord(t, dir, a)
+	writeRecord(t, dir, state{Start: "bbbb0b04", PID: 2, StartedAt: stamp(t0.Add(time.Minute)), LastSeenAlive: stamp(t0.Add(90 * time.Second))})
+
+	c := begin(t, dir, "cccc0c04", clock, nil)
+	if got := c.Previous(); got.Verdict != VerdictOverlapping || got.Start != "aaaa0a04" || !got.Overlapped {
+		t.Fatalf("C's previous = %+v, want overlapping aaaa0a04", got)
+	}
+	if _, ok := readState(dir, "aaaa0a04"); !ok {
+		t.Fatal("the live previous run's record was pruned")
+	}
+	if _, ok := readState(dir, "bbbb0b04"); ok {
+		t.Fatal("the judged stray's record was kept")
+	}
+	starts := readStarts(t, dir)
+	if len(starts) != 2 {
+		t.Fatalf("starts.log = %+v, want 2 lines", starts)
+	}
+	if s := starts[0]; s.Start != "cccc0c04" || s.Level != "INFO" || s.Previous.Verdict != VerdictOverlapping || s.Previous.Start != "aaaa0a04" {
+		t.Fatalf("start line = %+v", s)
+	}
+	if s := starts[1]; s.Start != "cccc0c04" || s.Level != "WARN" || s.Previous.Verdict != VerdictNotClosed || s.Previous.Start != "bbbb0b04" || !strings.Contains(s.Msg, "bbbb0b04") {
+		t.Fatalf("stray line = %+v", s)
+	}
+
+	// A drains and closes clean: C's heartbeat settles it.
+	a.LastSeenAlive = stamp(clock.Now())
+	a.Ended, a.EndedAt = VerdictClean, a.LastSeenAlive
+	writeRecord(t, dir, a)
+	if err := c.Heartbeat(); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Previous(); got.Verdict != VerdictClean || got.Start != "aaaa0a04" || !got.Overlapped {
+		t.Fatalf("C's previous after A closed = %+v, want clean aaaa0a04", got)
+	}
+	starts = readStarts(t, dir)
+	if last := starts[len(starts)-1]; len(starts) != 3 || last.Previous.Verdict != VerdictClean || last.Previous.Start != "aaaa0a04" {
+		t.Fatalf("starts.log after settling = %+v", starts)
+	}
+	if _, ok := readState(dir, "aaaa0a04"); ok {
+		t.Fatal("A's settled record was kept")
+	}
+}
+
+// With no live run, the newest record is still the previous run, as before
+// hivecommons/hive#24355.
+func TestNewestStaleRunIsPreviousWhenNoneLive(t *testing.T) {
+	dir := t.TempDir()
+	t0 := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	clock := &fakeClock{now: t0.Add(time.Hour), step: time.Second}
+	writeRecord(t, dir, state{Start: "aaaa0a05", PID: 1, StartedAt: stamp(t0), LastSeenAlive: stamp(t0.Add(time.Minute))})
+	writeRecord(t, dir, state{Start: "bbbb0b05", PID: 2, StartedAt: stamp(t0.Add(time.Minute)), LastSeenAlive: stamp(t0.Add(2 * time.Minute))})
+
+	c := begin(t, dir, "cccc0c05", clock, nil)
+	if got := c.Previous(); got.Verdict != VerdictNotClosed || got.Start != "bbbb0b05" || got.Overlapped {
+		t.Fatalf("C's previous = %+v, want not-closed bbbb0b05", got)
+	}
+	starts := readStarts(t, dir)
+	if len(starts) != 2 || starts[0].Previous.Start != "bbbb0b05" || starts[1].Previous.Start != "aaaa0a05" || starts[1].Previous.Verdict != VerdictNotClosed {
+		t.Fatalf("starts.log = %+v", starts)
+	}
+	for _, id := range []string{"aaaa0a05", "bbbb0b05"} {
+		if _, ok := readState(dir, id); ok {
+			t.Fatalf("judged record %s was kept", id)
+		}
+	}
+}
