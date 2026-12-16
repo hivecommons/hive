@@ -42,7 +42,7 @@ const (
 
 	// BobHostStateBypassEnv is the opt-out for the host-state command denials
 	// hive applies to every bob agent, named like hostStateBypassEnv.
-	BobHostStateBypassEnv = "HIVE_BOB_DANGEROUSLY_ALLOW_HOST_STATE"
+	BobHostStateBypassEnv = "HIVE_BOB_DANGEROUSLY_ALLOW_HOST_STATE" // #nosec G101 -- env var name, not a secret value
 
 	bobMCPPatternPrefix = "mcp__"
 )
