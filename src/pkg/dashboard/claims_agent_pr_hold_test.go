@@ -24,6 +24,13 @@ func TestClaims_AgentClaimHeldByCrossRepoPR(t *testing.T) {
 		}
 		return ghpkg.IssueClaim{}, false
 	}
+	issueOpen := true
+	s.deps.IssueStateLabels = func(repo string, number int) ([]string, bool, bool) {
+		if repo == "myorg/repo1" && number == 1 {
+			return []string{"stage/020-claimed"}, issueOpen, true
+		}
+		return nil, false, false
+	}
 	res, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: 1, Holder: "scanner", HolderID: "scanner", Kind: claims.KindAgent})
 	if err != nil || !res.Outcome.Changed() {
 		t.Fatalf("claim: %+v %v", res, err)
@@ -52,11 +59,26 @@ func TestClaims_AgentClaimHeldByCrossRepoPR(t *testing.T) {
 	}
 
 	open = false
+	// #24247: a PR that closed unmerged does not end the work.
+	if n := hub.sweepPRHeldClaims(); n != 0 {
+		t.Fatalf("sweep released %d claims on a closed-unmerged PR, want 0", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 1); !ok {
+		t.Fatal("PR-held agent claim dropped by a PR that closed unmerged")
+	}
+	merged := covering
+	merged.MergedPR, merged.PRState, merged.Reference = true, ghpkg.PRStateMerged, false
+	s.deps.IssueClaimed = func(repo string, number int) (ghpkg.IssueClaim, bool) {
+		if repo == "repo1" && number == 1 {
+			return merged, true
+		}
+		return ghpkg.IssueClaim{}, false
+	}
 	if n := hub.sweepPRHeldClaims(); n != 1 {
-		t.Fatalf("sweep released %d claims once the PR closed, want 1", n)
+		t.Fatalf("sweep released %d claims once every covering PR merged, want 1", n)
 	}
 	if _, ok := l.Lookup("myorg/repo1", 1); ok {
-		t.Fatal("PR-held agent claim survived its PR closing")
+		t.Fatal("PR-held agent claim survived every covering PR merging")
 	}
 }
 

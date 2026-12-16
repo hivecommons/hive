@@ -993,6 +993,16 @@ func completionReleaseReason(verdict string) string {
 	return "task completed: " + verdict
 }
 
+// completionKeepsClaim reports whether a completion reason must leave the claim
+// standing instead of releasing it. A no_work_needed verdict is the relay's
+// GUESS that nothing remains; releasing on it dropped a live claim four
+// minutes into the work (hivecommons/hive#24200, reason=
+// task_completed:_no_work_needed), so the claim now runs to an explicit
+// /unclaim, the issue closing, or its TTL (hivecommons/hive#24247).
+func completionKeepsClaim(reason string) bool {
+	return strings.TrimSpace(reason) == completionReleaseReason(completionVerdictNoWorkNeeded)
+}
+
 // revokeLeaseWithReason is revokeLease with the release reason the integration
 // store and the claim ledger record. An empty reason means leaseRevokedReason.
 func (h *ContributeWSHub) revokeLeaseWithReason(identity, taskID, reason string) {

@@ -363,6 +363,15 @@ type Dependencies struct {
 	// repo is tried in the same spelling the ledger keys on (the config repo
 	// form); a nil func means "no claim data" and disables the check.
 	IssueClaimed func(repo string, number int) (ghpkg.IssueClaim, bool)
+	// IssueStateLabels reads one issue's CURRENT labels and whether it is
+	// still open, for the release rule that must not act on a stale
+	// enumeration (hivecommons/hive#24247). A PR-held claim is released only
+	// when the issue closed or every covering PR merged and the issue is not
+	// hive/partially-addressed, so the sweep needs the labels as they are
+	// now. ok=false means the read failed or no client is wired: unknown is
+	// not a verdict, and the claim is kept. Nil disables the release sweep
+	// (claims then run to their own TTL).
+	IssueStateLabels func(repo string, number int) (labels []string, open, ok bool)
 	// IssueReopenedAt reports the post-merge reopen instant that voided the
 	// merged PR claim on (repo, number), if any (hivecommons/hive#24084).
 	// Used as a restart/crash-window backstop so a persisted completion

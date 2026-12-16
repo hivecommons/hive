@@ -416,6 +416,14 @@ func (h *ContributeWSHub) releaseClaimForLease(identity, key, reason string) {
 			}
 		}
 	}
+	// A no_work_needed completion is a guess, not the end of the work: the
+	// claim stays (hivecommons/hive#24247, #24200).
+	if completionKeepsClaim(reason) {
+		if c, ok := l.LookupKey(key); ok && c.HolderID == identity {
+			h.logger.Info("[claims] claim kept on a no_work_needed completion", "issue", c.Key(), "holder", c.Holder, "lease_reason", reason)
+		}
+		return
+	}
 	for _, c := range l.ReleaseByHolderID(identity, reason, key) {
 		h.logger.Info("[claims] contributor claim released with lease", "issue", c.Key(), "holder", c.Holder, "reason", reason)
 	}
@@ -508,6 +516,10 @@ func (h *ContributeWSHub) sweepPRHeldClaims() int {
 			l.HoldForPR(c.HolderID, c.Key(), coveringPRRepo(pr), pr.PRNumber)
 			continue
 		}
+		if release, held := h.claimReleaseVerdictFor(c); !release {
+			h.logger.Info("[claims] PR-held contributor claim kept", "issue", c.Key(), "holder", c.Holder, "reason", string(held))
+			continue
+		}
 		for _, r := range l.ReleaseByHolderID(c.HolderID, claims.ReasonCoveringPRDone, c.Key()) {
 			released++
 			h.logger.Info("[claims] PR-held contributor claim released", "issue", r.Key(), "holder", r.Holder, "pr", r.PRNumber)
@@ -531,6 +543,10 @@ func (h *ContributeWSHub) sweepAgentPRHeldClaim(l *claims.Ledger, c claims.Claim
 		return 0
 	}
 	if c.PRNumber <= 0 {
+		return 0
+	}
+	if release, held := h.claimReleaseVerdictFor(c); !release {
+		h.logger.Info("[claims] PR-held agent claim kept", "issue", c.Key(), "holder", c.Holder, "reason", string(held))
 		return 0
 	}
 	released := 0

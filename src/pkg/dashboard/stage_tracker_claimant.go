@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/claims"
+	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // StageTrackerClaimant names who holds a tracker row right now — the
@@ -245,4 +247,76 @@ func (s *Server) stageTrackerLedgerClaim(repo string, number int) *claims.Claim 
 		return nil
 	}
 	return &c
+}
+
+// stageTrackerLiveIssueClaim is the live claim Activity Detail renders for an
+// issue, read from the claim record rather than from the stage labels
+// (hivecommons/hive#24247). The worker ledger is authoritative - it carries
+// who holds it, since when and the kind the row names - and the claim the
+// enumerator read off the issue's `hive:issue-claim-ledger` comment (or an
+// assignee) is the fallback for a claim another hive wrote. nil when neither
+// holds a live claim.
+func (s *Server) stageTrackerLiveIssueClaim(repo string, number int, issue github.Issue, now time.Time) *claims.Claim {
+	if c := s.stageTrackerLedgerClaim(repo, number); c != nil && c.Holder != "" {
+		return c
+	}
+	holder := strings.TrimSpace(issue.ClaimedBy)
+	if holder == "" {
+		return nil
+	}
+	// ClaimAdvisory means the live-claim filter deliberately did NOT honour
+	// this claim (contributor cool-off, starvation guard): the issue stays
+	// actionable, so it must not render as claimed (hivecommons/hive#13579).
+	if strings.TrimSpace(issue.ClaimAdvisory) != "" {
+		return nil
+	}
+	// ClaimedBy is only ever set for a live claim, and its expiry is the
+	// marker's until=. A marker past it is not live whatever the label says.
+	if issue.ClaimExpiresAt != nil && !now.Before(*issue.ClaimExpiresAt) {
+		return nil
+	}
+	kind, _ := claims.ParseKind(issue.ClaimKind)
+	c := &claims.Claim{Holder: holder, Kind: kind, Hive: issue.ClaimHive}
+	if issue.ClaimStartedAt != nil {
+		c.ClaimedAt = *issue.ClaimStartedAt
+	}
+	if issue.ClaimExpiresAt != nil {
+		c.ExpiresAt = *issue.ClaimExpiresAt
+	}
+	return c
+}
+
+// stageTrackerLiveClaimReason is the row reason a claim read from the claim
+// record carries instead of the stale stage labels' own.
+const stageTrackerLiveClaimReason = "live claim (claim record; labels lag)"
+
+// stageTrackerPromoteLiveClaim renders a live claim at the claimed stage when
+// the labels left the row at 010-actionable - the shape a failed or rolled-back
+// claim label write produces. Activity Detail must never show a held issue as
+// unclaimed, so the claim record wins and the labels are secondary
+// (hivecommons/hive#24247).
+func stageTrackerPromoteLiveClaim(it *StageTrackerItem, c *claims.Claim) bool {
+	if it == nil || c == nil || c.Holder == "" || it.Stage != trackerNumberActionable {
+		return false
+	}
+	// A parked or held row is waiting on a person, not being worked: the
+	// park/hold reads first and a stale claim record does not repaint it.
+	if it.Hold != nil {
+		return false
+	}
+	for _, mod := range it.Modifiers {
+		if mod == modNeedsHuman {
+			return false
+		}
+	}
+	stage := stagelabels.Claimed
+	it.Stage = stage.Number()
+	it.StageSlug = stage.Slug()
+	it.StageLabel = stage.Label()
+	it.Reason = stageTrackerLiveClaimReason
+	if !c.ClaimedAt.IsZero() {
+		since := c.ClaimedAt
+		it.StageSince = &since
+	}
+	return true
 }

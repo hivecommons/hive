@@ -389,6 +389,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			stage, rec, ok = stagelabels.None, stagelabels.Record{}, false
 		}
 		finish(&it, issue.Labels, stage, rec, ok, false)
+		// The claim record outranks a missing stage label: a claim whose
+		// label write failed still reads as claimed (hivecommons/hive#24247).
+		stageTrackerPromoteLiveClaim(&it, s.stageTrackerLiveIssueClaim(repoName, issue.Number, issue, now))
 		stageTrackerSetFinisher(&it, decisions, false)
 		it.FiledForHelp = github.ParseFiledForHelpMarker(issue.Body)
 		it.Credits = github.ParseCreditMarker(issue.Body)

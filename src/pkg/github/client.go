@@ -1316,14 +1316,19 @@ type Issue struct {
 	// it has and how many are closed (hivecommons/hive#12857). Nil when the
 	// issue has no children.
 	Children *IssueChildren `json:"children,omitempty"`
-	// ClaimedBy / ClaimExpiresAt / ClaimSource carry a LIVE issue claim
-	// (hivecommons/hive#8380) read at enumeration time: a `hive:claim` marker
-	// comment, or an assignee. All three are set together and only while
-	// governor.claims.enabled is on, so a hive with claims off emits an
-	// envelope byte-for-byte identical to before. ClaimSource is
+	// ClaimedBy / ClaimExpiresAt / ClaimStartedAt / ClaimSource carry a LIVE
+	// issue claim (hivecommons/hive#8380) read at enumeration time: a
+	// `hive:claim` marker comment, or an assignee. They are set together and
+	// only while governor.claims.enabled is on, so a hive with claims off
+	// emits an envelope byte-for-byte identical to before. ClaimSource is
 	// issueclaim.SourceMarker or issueclaim.SourceAssignee.
+	//
+	// ClaimStartedAt is the marker's at= (the ledger record's "since when"),
+	// which lets Activity Detail render a live claim from the claim record
+	// even when its stage label is missing (hivecommons/hive#24247).
 	ClaimedBy      string     `json:"claimed_by,omitempty"`
 	ClaimExpiresAt *time.Time `json:"claim_expires_at,omitempty"`
+	ClaimStartedAt *time.Time `json:"claim_started_at,omitempty"`
 	ClaimSource    string     `json:"claim_source,omitempty"`
 	// ReporterConfirmationGate records, from the list payload at enumeration,
 	// that the human-filed-bug reporter-confirmation gate applies to this issue
