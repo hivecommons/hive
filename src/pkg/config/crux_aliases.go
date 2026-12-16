@@ -8,6 +8,7 @@ type (
 	AgentRuntimeConfig           = cruxconfig.AgentRuntimeConfig
 	SessionRecycleConfig         = cruxconfig.SessionRecycleConfig
 	SkillsConfig                 = cruxconfig.SkillsConfig
+	SkillSource                  = cruxconfig.SkillSource
 	CLIMemoryConfig              = cruxconfig.CLIMemoryConfig
 	AgentRuntimeGovernorConfig   = cruxconfig.AgentRuntimeGovernorConfig
 	AgentSandboxConfig           = cruxconfig.AgentSandboxConfig

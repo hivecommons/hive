@@ -73,8 +73,27 @@ type widgetActivityRun struct {
 }
 
 // widgetActivityResponse is the activity panel: recent runs, the PRs and
-// issues the hive opened, and the merges it landed, over the window, with a
-// compact per-bucket merge sparkline.
+// issues the hive opened, and every merge observed in the watched repos, over
+// the window, with a compact per-bucket merge sparkline.
+//
+// What each count measures (all over the same trailing WindowHours window,
+// UTC, half-open [Since, now); the sources are the audit actions named):
+//   - Merged: pr_merged entries, one per PR (terminal picks dedupe a merge
+//     the hive made and then observed): every merge the hive performed
+//     (sweep/queue/relay/forge/dashboard) plus every merge the PR poller
+//     observed in a watched repo, whoever merged it (hive, human or other
+//     automation). A PR opened before the window, by anyone, still counts
+//     when it merges inside the window, so Merged can legitimately exceed
+//     PRsOpened by an order of magnitude: they measure different populations
+//     (any-author terminal events vs hive-filed creations).
+//   - PRsOpened: agent_pr_created entries only: PRs the hive's agents opened.
+//   - IssuesCreated: agent_issue_created + hive_issue_created entries only:
+//     issues the hive filed.
+//   - Closed: pr_closed entries: PRs closed without merging (hive-closed or
+//     observed); a merged PR is never also counted here.
+//
+// The sparkline is the per-bucket Merged count (BucketSeconds per bucket)
+// over the same window, with the still-filling trailing bucket trimmed.
 type widgetActivityResponse struct {
 	Available     bool   `json:"available"`
 	WindowHours   int    `json:"windowHours"`
@@ -88,8 +107,16 @@ type widgetActivityResponse struct {
 	// SparklinePartialOmitted is true when the trailing, still-filling bucket
 	// was dropped: a per-interval series drawn with a partial sample reads as
 	// a false collapse to zero at the right edge.
-	SparklinePartialOmitted bool                `json:"sparklinePartialOmitted"`
-	RecentRuns              []widgetActivityRun `json:"recentRuns"`
+	SparklinePartialOmitted bool `json:"sparklinePartialOmitted"`
+	// RunsKnown reports whether the run-history source could project runs at
+	// all. False means the status snapshot carries no RunHistory block, which
+	// RunHistory's own contract says must render "runs unknown", never zero:
+	// an empty RecentRuns is then a missing source, not missing activity.
+	// True with an empty RecentRuns means the history exists and genuinely
+	// has no finished runs. RecentRuns itself is NOT window-filtered: it is
+	// the most recent finished runs whenever they completed.
+	RunsKnown  bool                `json:"runsKnown"`
+	RecentRuns []widgetActivityRun `json:"recentRuns"`
 }
 
 func (s *Server) handleWidgetActivity(w http.ResponseWriter, r *http.Request) {
@@ -126,6 +153,9 @@ func (s *Server) handleWidgetActivity(w http.ResponseWriter, r *http.Request) {
 	resp.IssuesCreated = widgetIssueCreatedCount(prThroughputEntries(audit), now, hours)
 
 	if status != nil && status.RunHistory != nil {
+		// The run history could be projected: an empty Recent below is a real
+		// "no finished runs", never a missing source rendered as none.
+		resp.RunsKnown = true
 		for i := len(status.RunHistory.Recent) - 1; i >= 0 && len(resp.RecentRuns) < widgetActivityRecentRuns; i-- {
 			run := status.RunHistory.Recent[i]
 			resp.RecentRuns = append(resp.RecentRuns, widgetActivityRun{
@@ -670,8 +700,21 @@ type widgetActivityDetailMerged struct {
 	VelocityPerHour *float64 `json:"velocityPerHour,omitempty"`
 	// VelocityWindowMinutes names the rolling window the rate is measured
 	// over (60), so the card's tooltip can say "trailing 60 min".
-	VelocityWindowMinutes int                               `json:"velocityWindowMinutes,omitempty"`
-	Recent                []widgetActivityDetailMergedEntry `json:"recent,omitempty"`
+	VelocityWindowMinutes int `json:"velocityWindowMinutes,omitempty"`
+	// MergedPerWeek is the projected merges per week, derived from
+	// VelocityPerHour * 168. Nil when velocity is absent (older hive);
+	// 0.0 when velocity is a genuine zero. Omitted when nil.
+	MergedPerWeek *float64 `json:"mergedPerWeek,omitempty"`
+	// MergedPerYear is the projected merges per year, derived from
+	// VelocityPerHour * 8760. Nil when velocity is absent; 0.0 when zero.
+	MergedPerYear *float64 `json:"mergedPerYear,omitempty"`
+	// VelocitySeries is an hourly merges-per-hour series over the trailing
+	// 24 hours (24 buckets, newest last), built from the ledger entries.
+	// Nil when the ledger has no data for the window (older hive or no
+	// merges in 24h); present (possibly all zeros) when the ledger covers
+	// the window. Omitted when nil.
+	VelocitySeries []float64                         `json:"velocitySeries,omitempty"`
+	Recent         []widgetActivityDetailMergedEntry `json:"recent,omitempty"`
 }
 
 // widgetActivityDetailMergedEntry is one recent merge ident: the same
@@ -690,9 +733,17 @@ func widgetActivityDetailMergedFrom(sum *StageTrackerMergedSummary, week *int, v
 	if sum == nil {
 		return nil
 	}
-	out := &widgetActivityDetailMerged{AllTime: sum.AllTime, Today: sum.Today, DayStart: sum.DayStart, Week: week, TZ: sum.TZ, VelocityPerHour: velocity}
-	if velocityWindow != nil {
-		out.VelocityWindowMinutes = *velocityWindow
+	out := &widgetActivityDetailMerged{
+		AllTime:               sum.AllTime,
+		Today:                 sum.Today,
+		DayStart:              sum.DayStart,
+		Week:                  week,
+		TZ:                    sum.TZ,
+		VelocityPerHour:       sum.VelocityPerHour,
+		MergedPerWeek:         sum.MergedPerWeek,
+		MergedPerYear:         sum.MergedPerYear,
+		VelocitySeries:        sum.VelocitySeries,
+		VelocityWindowMinutes: sum.VelocityWindowMinutes,
 	}
 	seen := make(map[string]bool)
 	add := func(repo string, number int) {
@@ -793,12 +844,37 @@ func (s *Server) handleWidgetActivityDetail(w http.ResponseWriter, r *http.Reque
 						DayStart              time.Time           `json:"day_start"`
 						VelocityPerHour       *float64            `json:"velocity_per_hour"`
 						VelocityWindowMinutes *int                `json:"velocity_window_minutes"`
+						MergedPerWeek         *float64            `json:"merged_per_week"`
+						MergedPerYear         *float64            `json:"merged_per_year"`
+						VelocitySeries        []float64           `json:"velocity_series"`
 						Recent                []MergedLedgerEntry `json:"recent"`
 					} `json:"merged"`
 				}
 				if err := json.Unmarshal(body, &mergedProbe); err == nil && mergedProbe.Merged != nil {
 					m := mergedProbe.Merged
-					sum := &StageTrackerMergedSummary{AllTime: m.AllTime, Today: m.Today, TZ: m.TZ, DayStart: m.DayStart, Recent: m.Recent}
+					sum := &StageTrackerMergedSummary{
+						AllTime:         m.AllTime,
+						Today:           m.Today,
+						TZ:              m.TZ,
+						DayStart:        m.DayStart,
+						Recent:          m.Recent,
+						VelocityPerHour: m.VelocityPerHour,
+						MergedPerWeek:   m.MergedPerWeek,
+						MergedPerYear:   m.MergedPerYear,
+						VelocitySeries:  m.VelocitySeries,
+						VelocityWindowMinutes: func() int {
+							// The window is only published when the velocity it
+							// measures is: an older hive (nil velocity) must omit
+							// both, never default to a live hive's 60 minutes.
+							if m.VelocityPerHour == nil {
+								return 0
+							}
+							if m.VelocityWindowMinutes != nil {
+								return *m.VelocityWindowMinutes
+							}
+							return int(mergedLedgerVelocityWindow / time.Minute)
+						}(),
+					}
 					resp.Merged = widgetActivityDetailMergedFrom(sum, m.Total7d, m.VelocityPerHour, m.VelocityWindowMinutes, &tr)
 				}
 				rows := widgetActivityDetailRows(&tr, now)

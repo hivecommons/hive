@@ -1930,6 +1930,11 @@
     .ham-merged-count .ham-merged-n { font-variant-numeric: tabular-nums; font-weight: var(--fw-semibold); font-size: var(--ham-odo-digit); color: var(--text); }
     .ham-merged-count .ham-merged-sub { color: var(--text-muted); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); }
     .ham-merged-count .ham-merged-vel { color: var(--text-faint); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); white-space: nowrap; }
+
+    .ham-merged-count .ham-merged-proj { color: var(--text-faint); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); white-space: nowrap; }
+
+    .ham-merged-count .ham-merged-spark { display: inline-flex; align-items: center; padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); vertical-align: middle; }
+    .ham-merged-count .ham-merged-spark svg { height: 14px; width: 60px; }
     .ham-merged-count.cue-tick { animation: cue-count-pop 320ms ease-out; }
     .ham-merged-count .ham-merged-n, .ham-merged-count .ham-merged-sub { position: relative; display: inline-flex; align-items: center; }
     .ham-odo { display: inline-flex; align-items: stretch; white-space: pre; pointer-events: none; }
@@ -3032,6 +3037,29 @@
     .lc-detail-note { margin-top: var(--sp-3); font-size: var(--fs-xs); overflow-wrap: anywhere; }
     .lc-empty { color: var(--muted); font-size: 0.85rem; padding: var(--sp-3) var(--sp-0); }
 
+    .bz-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2); margin-bottom: var(--sp-2); font-size: var(--fs-xs); }
+    .bz-sub { margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-xs); color: var(--muted); font-weight: 600; }
+    .bz-empty { padding: var(--sp-3); border: 1px dashed var(--border); border-radius: var(--r-sm); color: var(--muted); font-size: var(--fs-xs); }
+    .bz-stale { margin-bottom: var(--sp-2); border-color: var(--yellow); }
+    .bz-pace { margin: var(--sp-2) 0 var(--sp-3); }
+    .bz-pace-bar { position: relative; height: 10px; border-radius: var(--r-sm); background: var(--border); overflow: hidden; }
+    .bz-pace-fill { position: absolute; inset: 0 auto 0 0; background: var(--accent); }
+    .bz-pace-avg { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text); }
+    .bz-pace-legend { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-top: var(--sp-1); font-size: var(--fs-2xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+    .bz-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--sp-2); }
+    .bz-tile { min-width: 0; }
+    .bz-sinks { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); }
+    .bz-sinks li { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); }
+    .bz-sink-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .bz-sink-bar { height: 6px; border-radius: var(--r-sm); background: var(--border); overflow: hidden; }
+    .bz-sink-bar span { display: block; height: 100%; background: var(--orange); }
+    .bz-sink-val { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .bz-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--sp-2); }
+    .bz-card { min-width: 0; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--card-bg); font-size: var(--fs-xs); }
+    .bz-card h4 { margin: 0 0 var(--sp-1); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+    .bz-card p { margin: var(--sp-2) 0; overflow-wrap: anywhere; }
+    .bz-card-meta { display: flex; flex-wrap: wrap; gap: var(--sp-2); color: var(--muted); font-size: var(--fs-2xs); }
+    .bz-no-issue { color: var(--muted); }
     .repos { margin-bottom: var(--sp-8); }
     .repos h2 { font-size: var(--fs-xs); font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: var(--amber); margin-bottom: var(--sp-4); }
     .repo-grid { --repo-cols: 4; --repo-gap: var(--sp-4); display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--repo-gap); }
@@ -5170,6 +5198,19 @@
     .twf-node-failed { border-color: var(--status-error); }
     .twf-node-retry-wait, .twf-node-awaiting-approval { border-color: var(--status-warn); }
     .twf-node-skipped, .twf-node-cancelled { opacity: .6; }
+    .twf-graph { display: flex; align-items: flex-start; gap: var(--sp-2); overflow-x: auto; padding: var(--sp-2) var(--sp-0); }
+    .twf-gcol { list-style: none; margin: var(--sp-0); padding: var(--sp-0); display: flex; flex-direction: column; gap: var(--sp-2); }
+    .twf-garrow { color: var(--muted); align-self: center; }
+    .twf-gnode { display: flex; flex-direction: column; background: var(--panel-strong); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); min-width: 8rem; }
+    .twf-gid { font-weight: 700; overflow-wrap: anywhere; }
+    .twf-gst, .twf-gdeps { color: var(--muted); }
+    .twf-gnode-running { border-color: var(--status-info); }
+    .twf-gnode-succeeded { border-color: var(--status-ok); }
+    .twf-gnode-failed { border-color: var(--status-error); }
+    .twf-gnode-retry-wait, .twf-gnode-awaiting-approval { border-color: var(--status-warn); }
+    .twf-gnode-skipped, .twf-gnode-cancelled { opacity: .6; }
+    .twf-failure { color: var(--status-error); font-size: var(--fs-sm); margin: var(--sp-2) var(--sp-0); }
+    .twf-prompt pre, .twf-result pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; }
     .twf-node-head { display: flex; justify-content: space-between; gap: var(--sp-2); align-items: center; }
     .twf-attempts { list-style: none; padding: var(--sp-0); margin: var(--sp-2) var(--sp-0); font-size: var(--fs-xs); }
     .twf-result pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; font-size: var(--fs-xs); }
@@ -6801,7 +6842,7 @@
       #activity-monitor-meta > :not(.ham-count) { display: none; }
       #activity-monitor-section .dash-card-body { overflow: clip; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
-      .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel { display: none; }
+      .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel, .ham-sticky .ham-merged-proj, .ham-sticky .ham-merged-spark { display: none; }
       .ham-sticky .ham-merged-count, .ham-sticky .ham-queue-chip { flex: 0 0 auto; min-height: var(--tap-target); }
       .ham-compact { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); }
       .ham-compact-scroll { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
@@ -7550,7 +7591,7 @@
       #activity-monitor-section .dash-card-body { overflow: clip; }
       #activity-monitor-panel .ham-cols { display: none; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
-      .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel { display: none; }
+      .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel, .ham-sticky .ham-merged-proj, .ham-sticky .ham-merged-spark { display: none; }
       .ham-sticky .ham-merged-count, .ham-sticky .ham-queue-chip { flex: 0 0 auto; min-height: var(--tap-target); }
       .ham-compact { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); }
       .ham-compact-scroll { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
@@ -11290,6 +11331,7 @@ html[data-ff="phone"] .hive-row-menu {
     <div class="section-body">
       <div id="pr-throughput-card" class="prt-card advisory-subsection-card"></div>
       <div id="evidence-card" class="prt-card advisory-subsection-card evidence-card" aria-live="polite" aria-busy="true"><div class="ev-status ev-status-loading" role="status"><span class="ev-spinner" aria-hidden="true"></span>Loading evidence…</div></div>
+      <div id="buzzsaw-card" class="prt-card advisory-subsection-card" aria-live="polite"></div>
     </div>
   </div>
 
@@ -11686,7 +11728,7 @@ html[data-ff="phone"] .hive-row-menu {
           <button type="button" class="ham-chip ham-compact-more" id="activity-monitor-filters" data-action="openStageTrackerFilterSheet" aria-haspopup="dialog" aria-expanded="false" title="Repo, search, since, author, decisions, sort, group, per page and labels">⋯ Filters<span class="ham-chip-n" hidden>0</span></button>
         </div>
         <span class="ham-sticky-live" id="activity-monitor-merged-live" role="status" aria-live="polite"></span>
-        <button type="button" class="ham-chip ham-merged-count" id="activity-monitor-merged" data-action="hamMergedToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-merged-pop" title="Merged: 0 all time"><svg class="ham-merged-ico" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg><span class="ham-merged-word">Merged </span><span class="ham-merged-n">0</span><span class="ham-merged-sub">0 today · 0 this week</span><span class="ham-merged-vel" hidden></span></button>
+        <button type="button" class="ham-chip ham-merged-count" id="activity-monitor-merged" data-action="hamMergedToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-merged-pop" title="Merged: 0 all time"><svg class="ham-merged-ico" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg><span class="ham-merged-word">Merged </span><span class="ham-merged-n">0</span><span class="ham-merged-sub">0 today · 0 this week</span><span class="ham-merged-vel" hidden></span><span class="ham-merged-proj" hidden></span><span class="ham-merged-spark" hidden></span></button>
         <div class="ham-merged-pop" id="activity-monitor-merged-pop" role="dialog" aria-label="Recent merges" hidden></div>
         <button type="button" class="ham-chip ham-queue-chip" id="activity-monitor-queue" data-action="hamQueueToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-queue-pop" title="Merge queue: empty" hidden>⛓ Merge queue <span class="ham-queue-n">0</span></button>
         <div class="ham-merged-pop ham-queue-pop" id="activity-monitor-queue-pop" role="dialog" aria-label="Merge queue" hidden></div>
@@ -36686,6 +36728,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // drawing a fake zero; a genuine 0 renders "0.0/hr".
         velocity_per_hour: m.velocity_per_hour == null || !Number.isFinite(Number(m.velocity_per_hour)) ? null : Number(m.velocity_per_hour),
         velocity_window_minutes: Number(m.velocity_window_minutes) || 0,
+        // Sparkline series: the server's 24 hourly buckets. null (not [])
+        // when the payload predates the field, so the chip hides the
+        // sparkline rather than drawing a fake empty one; a live hive's
+        // quiet day carries 24 real zeros.
+        velocity_series: Array.isArray(m.velocity_series) ? m.velocity_series.map(Number) : null,
       } : (prev.server || null);
       const known = {};
       for (const e of (server ? server.recent : [])) known[stageTrackerMergedIdent(e.repo, e.number)] = true;
@@ -36740,10 +36787,25 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const velocityWindow = Math.max(1, Math.floor(Number(server.velocity_window_minutes) || 60));
       const velocityText = velocity == null ? '' : velocity.toFixed(1) + '/hr';
       const velocityTip = 'Merges per hour · trailing ' + velocityWindow + ' min';
+      // Projections: week = velocity * 168, year = velocity * 8760.
+      // Format: a measured zero is the integer "0" (0/wk, 0/yr) the way the
+      // velocity keeps its "0.0/hr"; one decimal under 10, rounded integers
+      // to 999, and formatNumber's thousands separators from 1000 up.
+      const fmtProj = v => {
+        if (v === 0) return '0';
+        if (v < 10) return v.toFixed(1);
+        if (v < 1000) return Math.round(v).toString();
+        return formatNumber(Math.round(v));
+      };
+      const projectionWeekText = velocity == null ? '' : fmtProj(velocity * 168) + '/wk';
+      const projectionYearText = velocity == null ? '' : fmtProj(velocity * 8760) + '/yr';
+      const projectionTip = 'Projected from the trailing ' + velocityWindow + ' min merge rate';
+      const projectionWeekTip = projectionWeekText ? projectionWeekText + ' · ' + projectionTip : '';
+      const projectionYearTip = projectionYearText ? projectionYearText + ' · ' + projectionTip : '';
       const velocityHead = velocity == null ? '' : `\n${velocityText} · ${velocityTip}`;
       const head = `Merged: ${count} all time\n${sub}${server.tz ? ' (' + server.tz + ')' : ''}${velocityHead}`;
       const title = (lines.length ? head + '\n' + lines.join('\n') : head) + '\nClick for the recent list';
-      return { count, today, week, sub, title, recent, allTime: server.all_time, total30d: server.total_30d + local.length, tz: server.tz, velocity, velocityText, velocityTip };
+      return { count, today, week, sub, title, recent, allTime: server.all_time, total30d: server.total_30d + local.length, tz: server.tz, velocity, velocityText, velocityTip, velocityWindow, projectionWeekText, projectionYearText, projectionWeekTip, projectionYearTip, velocitySeries: server.velocity_series || null };
     }
     // Pure: who merged, for a list line — the hive, a login, or nothing known.
     function stageTrackerMergedByText(by) {
@@ -37103,6 +37165,54 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (vel.title !== txt.velocityTip) vel.title = txt.velocityTip;
         const velLabel = txt.velocity == null ? '' : txt.velocityText + ' · ' + txt.velocityTip;
         if (vel.getAttribute('aria-label') !== velLabel) vel.setAttribute('aria-label', velLabel);
+      }
+      // Projections: week/year extrapolations from the hourly velocity.
+      // Hidden when velocity is null (older hive), shown (including 0) when velocity is present.
+      const proj = chip.querySelector('.ham-merged-proj');
+      if (proj) {
+        const pw = txt.projectionWeekText || '';
+        const py = txt.projectionYearText || '';
+        const combined = pw && py ? pw + ' · ' + py : (pw || py);
+        if (proj.textContent !== combined) proj.textContent = combined;
+        const hasProj = !!combined;
+        if (proj.hidden !== !hasProj) proj.hidden = !hasProj;
+        // Tooltip and aria-label name the projection basis: the trailing
+        // window the rate was measured over (velocityWindowMinutes, never
+        // a hardcoded 60). The aria-label also says the word "projected"
+        // up front, so a screen reader hears what the numbers are before
+        // the basis that produced them.
+        const projBasis = 'Projected from the trailing ' + (txt.velocityWindow || 60) + ' min merge rate';
+        const projTip = hasProj ? combined + ' · ' + projBasis : '';
+        if (proj.title !== projTip) proj.title = projTip;
+        const projLabel = hasProj ? 'Projected merges ' + combined.replace(' · ', ' and ') + ', ' + projBasis : '';
+        if (proj.getAttribute('aria-label') !== projLabel) proj.setAttribute('aria-label', projLabel);
+      }
+      // Sparkline: hourly merges-per-hour series over trailing 24h.
+      // Only rendered when a series exists (non-null). A genuine zero velocity with
+      // a series shows an empty-but-present sparkline; null velocity hides it.
+      const spark = chip.querySelector('.ham-merged-spark');
+      if (spark && typeof renderSparkline === 'function' && Array.isArray(txt.velocitySeries) && txt.velocitySeries.length) {
+        // Use the existing sparkline vocabulary: .spark inline span, currentColor stroke.
+        // The series is merges-per-hour per bucket; we render it as-is.
+        // We use a minimal inline sparkline (no wrapper) to fit in the chip.
+        const series = txt.velocitySeries;
+        const hasData = series.some(v => v > 0);
+        const color = hasData ? 'var(--accent)' : 'var(--muted)';
+        const ariaDetail = hasData ? 'latest ' + (series[series.length - 1] || 0).toFixed(1) + '/hr, 24-hour trend' : 'no merges in trailing 24 hours';
+        const aria = 'Merge velocity sparkline: ' + ariaDetail + ' · projected from trailing ' + (txt.velocityWindow || 60) + ' min rate';
+        renderSparkline(spark, series, {
+          width: 60, height: 14,
+          color: color,
+          wrapper: false,
+          ariaLabel: aria,
+          svgTitle: '24-hour merge velocity trend · ' + ariaDetail,
+          strokeWidth: 1.2,
+          dot: false,
+        });
+        if (spark.hidden !== !hasData) spark.hidden = !hasData;
+      } else if (spark) {
+        // No series available (older hive or no data in window): hide the sparkline.
+        if (!spark.hidden) spark.hidden = true;
       }
       if (tick && !hold) {
         chip.classList.remove('cue-tick'); void chip.offsetWidth; stageTrackerTransient(chip, 'cue-tick', 320);
@@ -54638,6 +54748,7 @@ function burnAreaChart() {
 
     async function fetchPRThroughput() {
       fetchEvidenceSummary();
+      fetchBuzzsawPanel();
       const hours = prtHours;
       const repo = prtRepo;
       const role = prtRole;
@@ -54687,6 +54798,117 @@ function burnAreaChart() {
     window.setPRThroughputTrendView = setPRThroughputTrendView;
     window.exportPRThroughputCSV = exportPRThroughputCSV;
 
+    // ── Buzzsaw CI panel (Throughput section, #24523) ────────────────────────
+    // Reads /api/buzzsaw/panel, which proxies Buzzsaw's read-only serve API and
+    // caches it server-side. Opt-in: the server answers state "disabled" until
+    // HIVE_BUZZSAW_URL is set. No toasts: every state renders inline.
+    const BZ_DEFAULT_REFRESH_MS = 10 * 60 * 1000;
+    const BZ_LOADING_RETRY_MS = 30 * 1000;
+    const BZ_MIN_REFRESH_MS = 60 * 1000;
+    const BZ_SINK_BAR_MAX_PCT = 100;
+    let bzLast = null;
+    let bzInflight = false;
+    let bzNextAt = 0;
+
+    function bzEsc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+    function bzNum(v, digits) {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return 'n/a';
+      return n.toFixed(digits == null ? 1 : digits).replace(/\.0+$/, '');
+    }
+    function bzSafeURL(u) {
+      return /^https?:\/\//i.test(String(u || '')) ? String(u) : '';
+    }
+
+    function bzTile(label, value, sub, tip) {
+      return `<div class="prt-metric bz-tile"${tip ? ` title="${bzEsc(tip)}"` : ''}><div class="mval">${bzEsc(value)}</div><div class="mlbl">${bzEsc(label)}</div>${sub ? `<div class="overview-kpi-subline">${bzEsc(sub)}</div>` : ''}</div>`;
+    }
+
+    function bzPace(p) {
+      const pace = p.pace || {};
+      const peak = Number(pace.peak_per_hr) || 1;
+      const rate = Number(p.merges_per_hr) || 0;
+      const fill = Math.min(BZ_SINK_BAR_MAX_PCT, (rate / peak) * 100);
+      const avgAt = Math.min(BZ_SINK_BAR_MAX_PCT, ((Number(pace.avg_per_hr) || 0) / peak) * 100);
+      const label = `Merges per hour ${bzNum(rate, 2)}; ${pace.profile || '250k'} pace line ${bzNum(pace.avg_per_hr)} average, ${bzNum(pace.peak_per_hr)} peak`;
+      return `<div class="bz-pace" role="img" aria-label="${bzEsc(label)}"><div class="bz-pace-bar"><span class="bz-pace-fill" data-bz-w="${fill.toFixed(1)}"></span><span class="bz-pace-avg" data-bz-l="${avgAt.toFixed(1)}"></span></div><div class="bz-pace-legend"><span>${bzNum(rate, 2)} merges/hr</span><span>average line ${bzNum(pace.avg_per_hr)}</span><span>peak line ${bzNum(pace.peak_per_hr)}</span></div></div>`;
+    }
+
+    function bzSinks(p) {
+      const sinks = p.sinks || [];
+      if (!sinks.length) return '<div class="overview-empty">No minute sinks in this window.</div>';
+      const top = Math.max.apply(null, sinks.map(s => Number(s.minutes_per_head) || 0)) || 1;
+      return `<ul class="bz-sinks" aria-label="Top minute sinks per head">${sinks.map(s => {
+        const v = Number(s.minutes_per_head) || 0;
+        return `<li><span class="bz-sink-name" title="${bzEsc(s.kind)}">${bzEsc(s.name)}</span><span class="bz-sink-bar"><span data-bz-w="${((v / top) * 100).toFixed(1)}"></span></span><span class="bz-sink-val">${bzNum(v)} min/head</span></li>`;
+      }).join('')}</ul>`;
+    }
+
+    function bzCards(p) {
+      const recs = p.recommendations || [];
+      if (!recs.length) return '<div class="overview-empty">No recommendations for this window.</div>';
+      return `<div class="bz-cards">${recs.map(r => {
+        const saving = r.est_minutes_saved_per_head || {};
+        const url = bzSafeURL(r.issue_url);
+        return `<article class="bz-card" data-bz-id="${bzEsc(r.id)}"><h4>${bzEsc(r.title)}</h4><div class="bz-card-meta"><code>${bzEsc(r.id)}</code><span>size ${bzEsc(r.size)}</span><span>saves ${bzNum(saving.value, 2)} min/head (${bzEsc(saving.label || 'estimate')})</span><span>replay ${bzEsc(r.replay_status || 'n/a')}</span></div><p>${bzEsc(r.evidence_summary)}</p>${url ? `<a href="${bzEsc(url)}" target="_blank" rel="noopener noreferrer">Open the issue</a>` : '<span class="bz-no-issue">No issue filed yet</span>'}</article>`;
+      }).join('')}</div>`;
+    }
+
+    function renderBuzzsawPanel(dto) {
+      const el = document.getElementById('buzzsaw-card');
+      if (!el) return;
+      const head = '<div class="bz-head"><strong>Buzzsaw CI</strong><span class="dash-card-subtitle">read-only, from buzzsaw serve</span></div>';
+      if (!dto || !dto.enabled || !dto.panel) {
+        const state = dto && dto.state ? dto.state : 'disabled';
+        const msg = (dto && dto.message) || 'Buzzsaw is not configured.';
+        el.innerHTML = `${head}<div class="bz-empty" data-bz-state="${bzEsc(state)}" role="status">${bzEsc(msg)}</div>`;
+        return;
+      }
+      const p = dto.panel;
+      const note = dto.message ? `<div class="bz-empty bz-stale" data-bz-state="stale" role="status">${bzEsc(dto.message)}</div>` : '';
+      const when = dto.fetched_at ? `<span class="dash-card-subtitle">${bzEsc(p.repo)}${p.branch ? ' @ ' + bzEsc(p.branch) : ''} · ${bzNum(p.window_hours)}h window · read ${bzEsc(dto.fetched_at)}</span>` : '';
+      const q = p.queue_seconds || {};
+      const mpp = p.minutes_per_merged_pr || {};
+      el.innerHTML = `<div class="bz-head"><strong>Buzzsaw CI</strong>${when}</div>${note}
+        ${bzPace(p)}
+        <div class="bz-tiles">
+          ${bzTile('Minutes per merged PR', bzNum(mpp.p50, 0), `p50 · p90 ${bzNum(mpp.p90, 0)} · mean ${bzNum(p.minutes_per_merged_pr_mean, 0)}`, 'Runner minutes spent per PR that merged, all heads included')}
+          ${bzTile('Heads per merged PR', bzNum(p.heads_per_merged_pr, 2), `${bzNum(p.merged_prs, 0)} merged, ${bzNum(p.heads, 0)} heads`, 'Pushes tested per merged PR; above 1 means stale reruns')}
+          ${bzTile('Queue time', `${bzNum(q.p50, 0)} s`, `p50 · p90 ${bzNum(q.p90, 0)} s`, 'Seconds a job waits for a runner')}
+        </div>
+        <h4 class="bz-sub">Top minute sinks per head</h4>${bzSinks(p)}
+        <h4 class="bz-sub">Recommendations</h4>${bzCards(p)}`;
+      el.querySelectorAll('[data-bz-w]').forEach((n) => { n.style.width = n.getAttribute('data-bz-w') + '%'; });
+      el.querySelectorAll('[data-bz-l]').forEach((n) => { n.style.left = n.getAttribute('data-bz-l') + '%'; });
+    }
+
+    function bzNextDelay(dto) {
+      if (dto && dto.state === 'loading') return BZ_LOADING_RETRY_MS;
+      const s = Number(dto && dto.refresh_seconds) * 1000;
+      return Number.isFinite(s) && s >= BZ_MIN_REFRESH_MS ? s : BZ_DEFAULT_REFRESH_MS;
+    }
+
+    // fetchBuzzsawPanel is called on every Throughput poll but only hits the
+    // server once per refresh interval, never concurrently.
+    async function fetchBuzzsawPanel() {
+      if (bzInflight || Date.now() < bzNextAt) return;
+      bzInflight = true;
+      try {
+        const r = await fetch('/api/buzzsaw/panel');
+        if (!r.ok) throw new Error('status ' + r.status);
+        bzLast = await r.json();
+        bzNextAt = Date.now() + bzNextDelay(bzLast);
+        renderBuzzsawPanel(bzLast);
+      } catch (e) {
+        bzNextAt = Date.now() + BZ_DEFAULT_REFRESH_MS;
+        if (!bzLast) renderBuzzsawPanel({ enabled: false, state: 'unreachable', message: 'The dashboard could not read the Buzzsaw panel. It will try again later.' });
+      } finally {
+        bzInflight = false;
+      }
+    }
+    window.fetchBuzzsawPanel = fetchBuzzsawPanel;
     // Evidence sub-panel (#12064, RFC #12062): read-only reporting from
     // /api/evidence/summary for the Throughput window and repo selector.
     // Panels 1 (outcome by author kind), 2 (reviewer calibration), 3 (reviewer
@@ -83263,6 +83485,12 @@ function burnAreaChart() {
           '<textarea id="skills-default" rows="4" placeholder="company-context">' + esc((data.default || []).join('\n')) + '</textarea>' +
           '<div class="config-help">Defaults apply first, so an agent gets them even when added later by a level pack. Names may refer to a repo-local skill.</div>' +
         '</div>' +
+        '<div class="config-subgroup">Skill bundle sources ' + yamlHint('skills.sources[]') + '</div>' +
+        '<div class="config-field"><label>One source per line: name url [ref] [path]</label>' +
+          '<textarea id="skills-sources" rows="3" placeholder="ace-skills https://github.com/org/skills main skills">' + esc((data.sources || []).map(x => [x.name, x.url, x.ref || '', x.path || ''].join(' ').trim()).join('\n')) + '</textarea>' +
+          '<div class="config-help">Each subdirectory holding a <code>SKILL.md</code> is imported unmodified (scripts and references included) into the registry directory, re-synced periodically. Name it in a skill list above like any other skill.</div>' +
+          '<div class="config-help">Fields: <code>skills.sources[].name</code>, <code>skills.sources[].url</code>, <code>skills.sources[].ref</code>, <code>skills.sources[].path</code>. Re-sync cadence is <code>skills.sync_interval</code> in hive.yaml (default 30m).</div>' +
+        '</div>' +
         '<div class="config-subgroup">Per-agent skills ' + yamlHint('agents.<key>.skills[]') + '</div>' +
         (agentRows || '<p class="text-muted fs-sm">No agents configured.</p>') +
         '<div class="mt-3"><button class="hv-btn btn-primary btn-sm" data-action="skillsSaveDeclarations">Save assignments</button></div>';
@@ -83386,7 +83614,14 @@ function burnAreaChart() {
     }
 
     async function skillsSaveDeclarations() {
-      const payload = { default: splitConfigLines(document.getElementById('skills-default').value || ''), agents: {} };
+      const payload = {
+        default: splitConfigLines(document.getElementById('skills-default').value || ''),
+        sources: splitConfigLines(document.getElementById('skills-sources').value || '').map(line => {
+          const [name, url, ref, path] = line.split(/\s+/);
+          return { name: name, url: url || '', ref: ref || '', path: path || '' };
+        }),
+        agents: {},
+      };
       document.querySelectorAll('[data-skills-agent]').forEach(el => {
         payload.agents[el.dataset.skillsAgent] = splitConfigLines(el.value || '');
       });
@@ -87417,7 +87652,7 @@ function burnAreaChart() {
         </div>
 
         <div class="config-field">
-          <label for="hub-accepted-model-names">Accepted models shown to contributors ${yamlHint('hub.contribute_accepted_model_names[]')} ${settingHelpMark('contributor-relay', '', 'Accepted models shown to contributors', `Readable model names, one per line (for example Claude Opus 5), shown on the contributor page and in the relay's rejection message while the allowlist is enforced. Display only: admission still follows the patterns above. If empty, simple patterns can be shown; regular expressions are hidden.`)}</label>
+          <label for="hub-accepted-model-names">Accepted models shown to contributors ${yamlHint('hub.contribute_accepted_model_names[]')} ${settingHelpMark('contributor-relay', '', 'Accepted models shown to contributors', `Readable model names, one per line (for example Claude Opus 5), shown on the contributor page and in the relay's rejection message while the allowlist is enforced. Display only: admission still follows the patterns above. If empty, the patterns are listed, with regular expressions spelled out as names where possible and never shown as written.`)}</label>
           <textarea id="hub-accepted-model-names" data-ux-tier="advanced" rows="3" placeholder="Claude Opus 5\nClaude Sonnet 5" data-change-action="setContributeAcceptedModelNamesFromText" data-arg-types="v">${esc(acceptedModelNamesText)}</textarea>
           ${modelNamesWarning ? '<div class="config-hint config-hint-warn" role="alert">' + esc(modelNamesWarning) + '</div>' : ''}
           ${(modelNamesUnmatched.length || modelPatternsUncovered.length) ? '<div class="config-hint" role="alert" style="color:var(--yellow);font-size:var(--fs-sm);margin-top:var(--sp-2)">The names and the patterns have drifted apart' + (modelNamesUnmatched.length ? '; no pattern admits: ' + modelNamesUnmatched.map(esc).join(', ') : '') + (modelPatternsUncovered.length ? '; no name shown for: ' + modelPatternsUncovered.map(esc).join(', ') : '') + '. Contributors see the names, but admission follows the patterns.</div>' : ''}
@@ -97863,7 +98098,14 @@ function burnAreaChart() {
     function twfRenderRuns(owner) {
       const d = _twf.def;
       const params = (d && d.workflow && d.workflow.spec && d.workflow.spec.params) || [];
-      const paramInputs = params.map(p => `<label class="config-field">${esc(p.name)}${p.required ? ' *' : ''}<input type="text" class="twf-param" data-param="${esc(p.name)}" placeholder="${esc(p.default || '')}" title="${esc(p.description || '')}"></label>`).join('');
+      const paramInputs = params.map(p => {
+        const label = esc(p.name) + (p.required ? ' *' : '');
+        if (Array.isArray(p.enum) && p.enum.length) {
+          const opts = p.enum.map(v => `<option value="${esc(v)}"${v === p.default ? ' selected' : ''}>${esc(v)}</option>`).join('');
+          return `<label class="config-field">${label}<select class="twf-param" data-param="${esc(p.name)}" title="${esc(p.description || '')}">${p.default ? '' : '<option value="">(default)</option>'}${opts}</select></label>`;
+        }
+        return `<label class="config-field">${label}<input type="text" class="twf-param" data-param="${esc(p.name)}" placeholder="${esc(p.default || '')}"${p.pattern ? ` pattern="${esc(p.pattern)}"` : ''} title="${esc(p.description || '')}"></label>`;
+      }).join('');
       const rows = (_twf.runs || []).map(r => `<tr><td><a href="#" class="wf-key" data-action="twfOpenRun" data-arg0="${esc(r.id)}" data-prevent="1">${esc(r.id)}</a></td><td>${twfState(r.status)}</td><td>${esc(r.trigger && r.trigger.kind || '')}${r.trigger && r.trigger.by ? ' <span class="text-muted">' + esc(r.trigger.by) + '</span>' : ''}</td><td>${esc(formatDashboardDateTime(r.created_at))}</td><td class="wf-num">${esc(twfDuration(r.created_at, r.finished_at))}</td></tr>`).join('');
       return '<div class="config-section" data-section="task-workflow-runs">' +
         `<div class="wf-detail-head"><h3>${esc(_twf.name)}: runs</h3><button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfShow" data-arg0="list">← Task workflows</button></div>` +
@@ -98016,8 +98258,59 @@ function burnAreaChart() {
       if (!a || !a.kicked_at) return '';
       const key = runId + '/' + stepId + '/' + a.n;
       const log = _twf.logs[key];
-      return ` <button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfLoadKickLog" data-arg0="${esc(key)}" data-arg1="${esc(a.agent)}" data-arg2="${esc(a.kicked_at)}">${log === undefined ? 'Kick log' : 'Reload kick log'}</button>` +
+      return ` <button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfLoadKickLog" data-arg0="${esc(key)}" data-arg1="${esc(a.agent)}" data-arg2="${esc(a.kicked_at)}">${log === undefined ? 'Kick log (input)' : 'Reload kick log'}</button>` +
         (log !== undefined ? `<div class="twf-kick-log">${log}</div>` : '');
+    }
+
+    // Pure: a step's structured result as pretty JSON, from a server-parsed
+    // result_json when present, else a result that itself parses to an object.
+    function twfResultJson(s) {
+      let v = s && s.result_json;
+      if (v === undefined || v === null) {
+        const t = s && typeof s.result === 'string' ? s.result.trim() : '';
+        if (t.charAt(0) !== '{' && t.charAt(0) !== '[') return '';
+        try { v = JSON.parse(t); } catch (e) { return ''; }
+      }
+      try { return JSON.stringify(v, null, 2); } catch (e) { return ''; }
+    }
+
+    // Pure: why a step failed, from the step reason and its last attempt.
+    function twfFailureText(s) {
+      const att = (s && s.attempts) || [];
+      const last = att.length ? att[att.length - 1] : null;
+      const parts = [];
+      if (s && s.reason) parts.push(s.reason);
+      if (last && last.reason && last.reason !== (s && s.reason)) parts.push('attempt #' + last.n + ': ' + last.reason);
+      return parts.join('; ');
+    }
+
+    // Pure: a compact map of the DAG: one chip per step coloured by status,
+    // stages left to right, each chip listing the steps it waits for.
+    function twfGraphHtml(specSteps, state) {
+      const cols = twfLevels(specSteps);
+      if (!cols.length) return '';
+      const body = cols.map(col => '<ol class="twf-gcol">' + col.map(sp => {
+        const st = (state[sp.id] || { status: 'pending' }).status;
+        const deps = sp.depends_on && sp.depends_on.length ? `<span class="twf-gdeps">after ${esc(sp.depends_on.join(', '))}</span>` : '';
+        return `<li class="twf-gnode twf-gnode-${esc(st)}"><span class="twf-gid">${esc(sp.id)}</span><span class="twf-gst">${esc(st)}</span>${deps}</li>`;
+      }).join('') + '</ol>').join('<span class="twf-garrow" aria-hidden="true">→</span>');
+      return `<div class="twf-graph" role="group" aria-label="Step graph, stages left to right">${body}</div>`;
+    }
+
+    async function twfResume(id) {
+      const ok = await hiveConfirm({ title: 'Resume run ' + id + '?', message: 'Starts a linked run that reuses the steps that already succeeded and runs the rest again, on the saved spec.', confirmLabel: 'Resume' });
+      if (!ok) return;
+      const d = await twfRunAction('/api/task-workflows/' + encodeURIComponent(_twf.name) + '/runs/' + encodeURIComponent(id) + '/resume', 'Resumed as a new run; finished steps are reused.');
+      if (d && d.run_id) await twfOpenRun(d.run_id);
+    }
+
+    // The latest hive-step-progress of a running attempt.
+    function twfProgressHtml(a) {
+      const p = a.progress;
+      if (!p || (a.status !== 'running' && a.status !== 'dispatching')) return '';
+      const pct = typeof p.percent === 'number' ? `<progress max="100" value="${esc(String(p.percent))}"></progress> ${esc(String(p.percent))}% ` : '';
+      const link = p.log_url && /^https?:\/\//.test(p.log_url) ? ` <a href="${esc(p.log_url)}" target="_blank" rel="noopener noreferrer">log</a>` : '';
+      return `<div class="twf-progress fs-xs">${pct}${esc(p.message || '')}${link}</div>`;
     }
 
     function twfRenderRun(owner) {
@@ -98028,24 +98321,32 @@ function burnAreaChart() {
       (r.steps || []).forEach(s => { state[s.id] = s; });
       const active = TWF_ACTIVE_RUN.indexOf(r.status) >= 0;
       const canRun = twfCanRun();
+      const resumable = r.status === 'failed' || r.status === 'cancelled';
       const cols = twfLevels(specSteps).map((col, i) => '<div class="twf-col"><div class="twf-col-head">stage ' + (i + 1) + '</div>' + col.map(sp => {
         const s = state[sp.id] || { status: 'pending', attempts: [] };
-        const attempts = (s.attempts || []).map(a => `<li><span class="text-muted">#${esc(String(a.n))}</span> <a href="${esc(kickHistoryUrl(a.agent))}" target="_blank" rel="noopener" data-action="openAuthenticatedLink" title="Past kicks of ${esc(a.agent)}">${esc(a.agent)}</a> ${twfState(a.status)} <span class="text-muted">${esc(twfDuration(a.kicked_at || a.dispatched_at, a.finished_at))}</span>${a.reason ? ` <span class="text-muted">${esc(a.reason)}</span>` : ''}${twfKickLogHtml(r.id, sp.id, a)}</li>`).join('');
+        const attempts = (s.attempts || []).map(a => `<li><span class="text-muted">#${esc(String(a.n))}</span> <a href="${esc(kickHistoryUrl(a.agent))}" target="_blank" rel="noopener" data-action="openAuthenticatedLink" title="Past kicks of ${esc(a.agent)}">${esc(a.agent)}</a> ${twfState(a.status)} <span class="text-muted">${esc(twfDuration(a.kicked_at || a.dispatched_at, a.finished_at))}</span>${a.reason ? ` <span class="text-muted">${esc(a.reason)}</span>` : ''}${a.result ? `<details class="twf-result"><summary>attempt result</summary><pre>${esc(a.result)}</pre></details>` : ''}${twfProgressHtml(a)}${twfKickLogHtml(r.id, sp.id, a)}</li>`).join('');
         const deps = sp.depends_on && sp.depends_on.length ? `<div class="text-muted fs-xs">after ${esc(sp.depends_on.join(', '))}</div>` : '';
         const approve = owner && s.status === 'awaiting-approval' && active ? `<button type="button" class="hv-btn btn-primary btn-sm" data-action="twfApprove" data-arg0="${esc(sp.id)}">Approve</button>` : '';
-        const result = s.result ? `<details class="twf-result" data-step="${esc(sp.id)}"><summary>result${s.result_truncated ? ' (truncated)' : ''}</summary><pre>${esc(s.result)}</pre></details>` : '';
-        return `<div class="twf-node twf-node-${esc(s.status)}"><div class="twf-node-head"><strong>${esc(sp.id)}</strong> ${twfState(s.status)}</div>${deps}${s.reason ? `<div class="text-muted fs-xs">${esc(s.reason)}</div>` : ''}${attempts ? `<ul class="twf-attempts">${attempts}</ul>` : ''}${result}${approve}</div>`;
+        const resultJson = twfResultJson(s);
+        const result = s.result ? `<details class="twf-result" data-step="${esc(sp.id)}"><summary>result${s.result_truncated ? ' (truncated)' : ''}</summary>${resultJson ? `<pre>${esc(resultJson)}</pre>` : `<pre>${esc(s.result)}</pre>`}</details>` : '';
+        const prompt = sp.prompt ? `<details class="twf-prompt"><summary>prompt template</summary><pre>${esc(sp.prompt)}</pre><p class="text-muted fs-xs">The rendered, redacted input of each attempt is under its Kick log.</p></details>` : '';
+        const failed = s.status === 'failed' ? twfFailureText(s) : '';
+        const failure = s.status === 'failed' ? `<div class="twf-failure" role="alert"><strong>Failed</strong>${failed ? ': ' + esc(failed) : ''}${canRun && !active && resumable ? ` <button type="button" class="hv-btn btn-primary btn-sm" data-action="twfResume" data-ux-tier="intermediate" data-arg0="${esc(r.id)}">Resume</button>` : ''}</div>` : '';
+        const badges = (s.reused ? ' <span class="text-muted fs-xs">reused</span>' : '') + (sp.run === 'always' ? ' <span class="text-muted fs-xs">always runs</span>' : '') + (sp.wait === 'callback' ? ' <span class="text-muted fs-xs">waits for callback</span>' : '');
+        return `<div class="twf-node twf-node-${esc(s.status)}" id="twf-step-${esc(sp.id)}"><div class="twf-node-head"><strong>${esc(sp.id)}</strong>${badges} ${twfState(s.status)}</div>${deps}${s.reason && s.status !== 'failed' ? `<div class="text-muted fs-xs">${esc(s.reason)}</div>` : ''}${failure}${attempts ? `<ul class="twf-attempts">${attempts}</ul>` : ''}${prompt}${result}${approve}</div>`;
       }).join('') + '</div>').join('');
+      const resumedFrom = r.resumed_from || (r.trigger && r.trigger.resumed_from) || '';
       const params = Object.keys(r.params || {}).map(k => `<code>${esc(k)}=${esc(r.params[k])}</code>`).join(' ');
       return '<div class="config-section" data-section="task-workflow-run">' +
         `<div class="wf-detail-head"><h3>${esc(r.workflow)} · ${esc(r.id)}</h3><button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfOpenRuns" data-arg0="${esc(r.workflow)}">← Runs</button></div>` +
         `<dl class="wf-facts"><dt>Status</dt><dd>${twfState(r.status)}${r.paused_reason ? ' <span class="text-muted">' + esc(r.paused_reason) + '</span>' : ''}${r.reason ? ' <span class="text-muted">' + esc(r.reason) + '</span>' : ''}</dd>` +
         `<dt>Trigger</dt><dd>${esc(r.trigger && r.trigger.kind || '')} ${esc(r.trigger && r.trigger.by || '')}</dd><dt>Params</dt><dd>${params || '<span class="text-muted">none</span>'}</dd>` +
-        `<dt>Duration</dt><dd>${esc(twfDuration(r.started_at || r.created_at, r.finished_at))}</dd><dt>Spec revision</dt><dd>${esc(String(r.revision))}</dd></dl>` +
+        `<dt>Duration</dt><dd>${esc(twfDuration(r.started_at || r.created_at, r.finished_at))}</dd><dt>Spec revision</dt><dd>${esc(String(r.revision))}</dd>${resumedFrom ? `<dt>Resumed from</dt><dd><a href="#" data-action="twfOpenRun" data-arg0="${esc(resumedFrom)}" data-prevent="1">${esc(resumedFrom)}</a></dd>` : ''}</dl>` +
         `<div class="kc-actions"><button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfOpenRun" data-arg0="${esc(r.id)}">Refresh</button>` +
         (canRun && active ? `<button type="button" class="hv-btn btn-danger btn-sm" data-action="twfCancel" data-arg0="${esc(r.id)}">Cancel run</button>` : '') +
-        (canRun && !active ? `<button type="button" class="hv-btn btn-primary btn-sm" data-action="twfRerun" data-arg0="${esc(r.id)}">Re-run</button>` : '') + '</div>' +
-        `<div class="twf-dag">${cols}</div></div>`;
+        (canRun && resumable ? `<button type="button" class="hv-btn btn-primary btn-sm" data-action="twfResume" data-ux-tier="intermediate" data-arg0="${esc(r.id)}" title="Reuse finished steps and run the rest">Resume</button>` : '') +
+        (canRun && !active ? `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfRerun" data-arg0="${esc(r.id)}">Re-run</button>` : '') + '</div>' +
+        twfGraphHtml(specSteps, state) + `<div class="twf-dag">${cols}</div></div>`;
     }
 
     async function twfRunAction(path, done) {

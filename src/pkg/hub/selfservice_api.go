@@ -143,7 +143,14 @@ func selfServiceMaxRepos() int {
 // selfServiceRequestBodyLimit bounds a registration body so the largest legal
 // body at the configured repo cap still fits.
 func selfServiceRequestBodyLimit() int64 {
-	return max(int64(selfServiceMaxRequestBody), int64(selfServiceMaxRepos())*selfServiceRequestBodyPerRepo+selfServiceMaxRequestBody)
+	floor := int64(selfServiceMaxRequestBody)
+	perRepo := int64(selfServiceRequestBodyPerRepo)
+	maxRepos := int64(selfServiceMaxRepos())
+	limit := maxRepos*perRepo + floor
+	if limit < floor {
+		limit = floor
+	}
+	return limit
 }
 
 // selfServiceOwnershipChecker asks GitHub whether a token's user administers

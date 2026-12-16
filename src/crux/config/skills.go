@@ -8,6 +8,20 @@ type SkillsConfig struct {
 	// own skills (agent spec or agents.<name>.skills). It is hive-wide, so an
 	// agent added later, for example by a level pack, gets them too.
 	Default []string `yaml:"default,omitempty" json:"default,omitempty"`
+	// Sources are git locations whose skill directories (SKILL.md plus
+	// scripts and references) are imported unmodified into the registry
+	// directory (#24446).
+	Sources []SkillSource `yaml:"sources,omitempty" json:"sources,omitempty"`
+	// SyncInterval is how often sources are re-imported; blank means 30m.
+	SyncInterval string `yaml:"sync_interval,omitempty" json:"sync_interval,omitempty"`
+}
+
+// SkillSource is one skills.sources entry.
+type SkillSource struct {
+	Name string `yaml:"name" json:"name"`
+	URL  string `yaml:"url" json:"url"`
+	Ref  string `yaml:"ref,omitempty" json:"ref,omitempty"`
+	Path string `yaml:"path,omitempty" json:"path,omitempty"`
 }
 
 // EffectiveSkills returns the default skills followed by the agent's own

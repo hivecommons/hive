@@ -149,7 +149,12 @@ hive-step-done --run <run-id> --step <step-id> --attempt <attempt> --status fail
 ```
 
 Use the IDs from the kick, not these placeholders. `--result-file <path>` can
-replace `--result`; results are capped at 16 KiB. A failed report, timeout or
+replace `--result`; results are capped at 16 KiB. A step with a `result_schema`
+reports JSON that hive checks, and later steps read fields with
+`{{steps.<id>.result.<field>}}`; long steps can publish progress with
+`hive-step-progress`. See
+[Structured results and artifacts](workflows/dag-workflows.md#structured-results-and-artifacts)
+and [Step progress](workflows/dag-workflows.md#step-progress). A failed report, timeout or
 turn ending without a report can fail an attempt and trigger its retry policy.
 A late or duplicate report, or one from a different agent, is refused. When a
 run stalls, check that the agents are running and idle, the budget gate is
@@ -217,7 +222,8 @@ active runs across the hive (`429` past it). A failed or cancelled run can be
 continued with `POST .../runs/<run-id>/resume`, which reuses the steps that
 succeeded; see [Resume a failed run](workflows/dag-workflows.md#resume-a-failed-run). Each param value is at
 most 4 KiB and may not contain invalid UTF-8 or control or format characters other than
-newline and tab; unknown params and a missing required param are refused.
+newline and tab; unknown params, a missing required param and a value outside a
+param's `enum` or `pattern` are refused, naming the param.
 
 Cancelling starts no new step and marks unfinished steps cancelled; an agent
 already working is not interrupted, and its late report is refused.

@@ -114,6 +114,10 @@ type Skill struct {
 	Source SkillSource
 	// Tags are free-form labels kept for metadata and future displays.
 	Tags []string
+	// Dir is the absolute directory of a bundle skill (a "<name>/SKILL.md"
+	// directory with scripts and references beside it, #24446). Empty for a
+	// flat "<name>.md" skill.
+	Dir string
 }
 
 // skillFrontMatter is the subset of a skill file's front-matter the loader reads.
@@ -192,7 +196,17 @@ func (r *Registry) Load(dir string, lg *slog.Logger) (int, error) {
 	}
 	loaded := 0
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), SkillFileExt) {
+		if e.IsDir() {
+			if skill, ok := loadBundle(dir, e.Name(), lg); ok {
+				if aErr := r.Add(skill); aErr != nil {
+					lg.Warn("skillreg: cannot add skill bundle, skipping", "dir", e.Name(), "error", aErr)
+					continue
+				}
+				loaded++
+			}
+			continue
+		}
+		if !strings.HasSuffix(e.Name(), SkillFileExt) {
 			continue
 		}
 		path := filepath.Join(dir, e.Name())
@@ -447,6 +461,11 @@ func InjectionText(skills []Skill) string {
 		}
 		b.WriteString("\n\n")
 		b.WriteString(strings.TrimSpace(s.Body))
+		if s.Dir != "" {
+			b.WriteString("\n\nBundle directory: ")
+			b.WriteString(s.Dir)
+			b.WriteString(" (scripts and references the skill mentions are in this directory)")
+		}
 	}
 	b.WriteString("\n")
 	return b.String()

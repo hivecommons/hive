@@ -278,7 +278,7 @@
           "Task workflows"
         ],
         "summary": "Start a run",
-        "description": "Starts a run with {params}; answers 202 with run_id, 409 while the workflow already has an active run, 429 past workflow.tasks.max_active_runs. Owner; a merger may start a run with no params (the workflow's defaults). Audited.",
+        "description": "Starts a run with {params}; a param outside its enum or pattern is refused with 400 naming the param. Answers 202 with run_id, 409 while the workflow already has an active run, 429 past workflow.tasks.max_active_runs. Owner; a merger may start a run with no params (the workflow's defaults). Audited.",
         "responses": {
           "200": {
             "description": "OK"
@@ -301,7 +301,7 @@
           "Task workflows"
         ],
         "summary": "Get a run",
-        "description": "The run with its spec snapshot, params, steps and attempts.",
+        "description": "The run with its spec snapshot, params, steps and attempts. A running attempt carries its latest hive-step-progress report as progress (message, percent, log_url, at).",
         "responses": {
           "200": {
             "description": "OK"
@@ -38077,6 +38077,62 @@
         }
       }
     },
+    "/api/buzzsaw/panel": {
+      "get": {
+        "tags": [
+          "History"
+        ],
+        "summary": "Get the Buzzsaw CI panel",
+        "description": "Opt-in, read-only proxy over Buzzsaw's serve API (GET /v1/panel). With HIVE_BUZZSAW_URL unset it answers state disabled and makes no outbound call. Otherwise it returns the cached Buzzsaw panel document (merges per hour against the 250k pace line, minutes and heads per merged PR, queue p50 and p90, top minute sinks, recommendation cards) and starts at most one background refresh per refresh interval (HIVE_BUZZSAW_REFRESH, default 10 minutes). state is disabled, loading, ready or unreachable; stale is true when the last refresh failed and the last good reading is shown. Always HTTP 200: a missing or unreachable Buzzsaw is a state, not an error.",
+        "responses": {
+          "200": {
+            "description": "Buzzsaw panel state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "disabled",
+                        "loading",
+                        "ready",
+                        "unreachable"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "stale": {
+                      "type": "boolean"
+                    },
+                    "fetched_at": {
+                      "type": "string"
+                    },
+                    "refresh_seconds": {
+                      "type": "integer"
+                    },
+                    "panel": {
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "enabled",
+                    "state",
+                    "message",
+                    "stale"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/ci-cost": {
       "get": {
         "tags": [
@@ -60290,6 +60346,233 @@
           },
           "500": {
             "description": "Config save failed; no change applied"
+          }
+        }
+      }
+    },
+    "/api/knowledge/resolutions": {
+      "get": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "List failure-resolution records",
+        "description": "Every recorded failure fix with its status (pending or approved). Requires owner role.",
+        "responses": {
+          "200": {
+            "description": "Resolution records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "resolutions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "signature": {
+                            "type": "string"
+                          },
+                          "fix": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "approved"
+                            ]
+                          },
+                          "recorder": {
+                            "type": "string"
+                          },
+                          "approver": {
+                            "type": "string"
+                          },
+                          "recordedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "approvedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "workflow": {
+                            "type": "string"
+                          },
+                          "step": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Record a fix for a failure",
+        "description": "Stores a pending fix keyed by the normalized failure text. It is never surfaced to a prompt until a human approves it. Recording the same failure again replaces the fix and returns it to pending. Requires owner role.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "failure",
+                  "fix"
+                ],
+                "properties": {
+                  "failure": {
+                    "type": "string"
+                  },
+                  "fix": {
+                    "type": "string"
+                  },
+                  "workflow": {
+                    "type": "string"
+                  },
+                  "step": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The pending record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "signature": {
+                      "type": "string"
+                    },
+                    "fix": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "approved"
+                      ]
+                    },
+                    "recorder": {
+                      "type": "string"
+                    },
+                    "approver": {
+                      "type": "string"
+                    },
+                    "recordedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "approvedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "workflow": {
+                      "type": "string"
+                    },
+                    "step": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Failure text too short, or fix empty or too long"
+          }
+        }
+      }
+    },
+    "/api/knowledge/resolutions/{id}/approve": {
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Approve a recorded fix",
+        "description": "Marks the record approved by the calling user, after which a prompt carrying the same failure signature receives the fix. Requires owner role.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The approved record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "signature": {
+                      "type": "string"
+                    },
+                    "fix": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "approved"
+                      ]
+                    },
+                    "recorder": {
+                      "type": "string"
+                    },
+                    "approver": {
+                      "type": "string"
+                    },
+                    "recordedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "approvedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "workflow": {
+                      "type": "string"
+                    },
+                    "step": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such record"
           }
         }
       }
