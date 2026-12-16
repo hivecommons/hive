@@ -230,35 +230,35 @@ type contributeEffectiveModelRow struct {
 	// as a dropped-segment spelling of ("ornith-1.5-35b" for
 	// "ornith-1.5-35b-a3b", #24041). Set rows are never ranked separately;
 	// their counts are not merged into the parent's on a guess.
-	ProbableDuplicateOf string                  `json:"probable_duplicate_of,omitempty"`
-	Backend             string                  `json:"backend"`
-	Backends            []string                `json:"backends,omitempty"`
-	Sources             []governorPRModelSource `json:"sources,omitempty"`
-	Runtime             string                  `json:"runtime"`
-	EffectivenessRank   int                     `json:"effectiveness_rank,omitempty"`
-	Unattributed        bool                    `json:"unattributed,omitempty"`
-	Score               float64                 `json:"score"`
-	PRs                 int                     `json:"prs"`
-	MergedPRs           int                     `json:"merged_prs"`
-	OutsideQueuePRs     int                     `json:"outside_queue_prs"`
-	OutsideQueueShare   float64                 `json:"outside_queue_share"`
-	FirstPassMerged     int                     `json:"first_pass_merged"`
-	FirstPassMergeRate  float64                 `json:"first_pass_merge_rate"`
-	AvgReviewRounds     float64                 `json:"avg_review_rounds"`
-	AvgFixAttempts      float64                 `json:"avg_fix_attempts"`
-	RunCount            int                     `json:"runs"`
-	VerifiedPRRuns      int                     `json:"verified_pr_runs"`
-	VerifiedPRRunRate   float64                 `json:"verified_pr_run_rate"`
-	FailedRuns          int                     `json:"failed_runs"`
-	FailureRate         float64                 `json:"failure_rate"`
-	// NothingToShipRuns are the completed runs that ended with no verified PR
-	// and no conclusion: the agent gave up (verdict idle, none, or a PR that
-	// did not verify). Since #24302 a run that found the issue already done,
-	// asked a person or was blocked is no longer one: those are counted in
-	// effectiveRunOutcomeSplit and never charged.
-	NothingToShipRuns int                          `json:"nothing_to_ship_runs"`
-	NothingToShipRate float64                      `json:"nothing_to_ship_rate"`
-	MostReworked      []governorPRMostReworkedItem `json:"most_reworked,omitempty"`
+	ProbableDuplicateOf string                       `json:"probable_duplicate_of,omitempty"`
+	Backend             string                       `json:"backend"`
+	Backends            []string                     `json:"backends,omitempty"`
+	Sources             []governorPRModelSource      `json:"sources,omitempty"`
+	Runtime             string                       `json:"runtime"`
+	EffectivenessRank   int                          `json:"effectiveness_rank,omitempty"`
+	Unattributed        bool                         `json:"unattributed,omitempty"`
+	Score               float64                      `json:"score"`
+	PRs                 int                          `json:"prs"`
+	MergedPRs           int                          `json:"merged_prs"`
+	OutsideQueuePRs     int                          `json:"outside_queue_prs"`
+	OutsideQueueShare   float64                      `json:"outside_queue_share"`
+	FirstPassMerged     int                          `json:"first_pass_merged"`
+	FirstPassMergeRate  float64                      `json:"first_pass_merge_rate"`
+	AvgReviewRounds     float64                      `json:"avg_review_rounds"`
+	AvgFixAttempts      float64                      `json:"avg_fix_attempts"`
+	RunCount            int                          `json:"runs"`
+	VerifiedPRRuns      int                          `json:"verified_pr_runs"`
+	VerifiedPRRunRate   float64                      `json:"verified_pr_run_rate"`
+	FailedRuns          int                          `json:"failed_runs"`
+	FailureRate         float64                      `json:"failure_rate"`
+	NothingToShipRuns   int                          `json:"nothing_to_ship_runs"`
+	NothingToShipRate   float64                      `json:"nothing_to_ship_rate"`
+	MostReworked        []governorPRMostReworkedItem `json:"most_reworked,omitempty"`
+	// NothingToShipRuns above are the completed runs that ended with no
+	// verified PR and no conclusion: the agent gave up (verdict idle, none,
+	// or a PR that did not verify). Since #24302 a run that found the issue
+	// already done, asked a person or was blocked is no longer one: those
+	// are counted in effectiveRunOutcomeSplit and never charged.
 	effectiveRunOutcomeSplit
 	// EnvironmentFailedRuns are runs the contributor's own runtime or AI
 	// account refused (quota, login). They are kept out of RunCount, the
@@ -369,9 +369,8 @@ type contributeEffectiveModelRow struct {
 	// wUnspecifiedFailedRuns / wNothingToShipRuns (and wReworkRuns, the rework
 	// runs whose push is known, and wReworkNoPushRuns, #24302) are the
 	// half-life weighted counts behind the score (#22346): each PR and run
-	// contributes
-	// 0.5^(age/half_life), and the Wilson bounds read the weighted sums, so
-	// weighting cannot inflate confidence.
+	// contributes 0.5^(age/half_life), and the Wilson bounds read the
+	// weighted sums, so weighting cannot inflate confidence.
 	wMergedPRs             float64
 	wFirstPassMerged       float64
 	wRuns                  float64
@@ -1054,7 +1053,7 @@ func wilsonCI(successes, n int) []float64 {
 // environment failures were already excluded (#21751) and unspecified ones
 // are left out the same way rather than charged, because the relay cannot
 // prove they are the model's fault. Nothing-to-ship stays charged: the agent
-// ran, reached no conclusion and shipped nothing. "all" restores the previous
+// ran, reached no conclusion and gave up. "all" restores the previous
 // behavior. A run that found the issue already done, asked a person or was
 // blocked is not nothing-to-ship (#24302); a rework run that pushed nothing
 // is charged by its own factor over the rework runs whose push is known.
