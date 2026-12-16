@@ -26,7 +26,10 @@ import (
 //     checked again, so a filter the owner has since widened or turned off
 //     lets the relay back in;
 //   - an effort sent on the same frame is checked against the effort floor
-//     the same way.
+//     the same way;
+//   - a frame that names no model on a connection with no hold checks the
+//     model and effort the connection has on record, so a filter tightened
+//     while the relay is connected holds it too (#24278).
 //
 // With Reject Unknown Models off the filter accepts every model, so nothing
 // changes.
@@ -97,18 +100,28 @@ func (s *wsSession) recheckReportedModel(msg WSMessage) {
 	h := s.h
 	c.mu.Lock()
 	pending, profile, backend, prev := c.modelPendingLocked(), c.profile, c.cliBackend, c.modelHold
+	recordedModel, recordedEffort := c.model, c.reasoningEffort
 	c.mu.Unlock()
 	if pending {
 		return
 	}
 	model, effort := msg.Model, msg.ReasoningEffort
 	if model == "" && effort == "" {
-		if prev == nil {
-			return
+		if prev != nil {
+			// No new report: check what the hold was set on against the
+			// filter as it stands now.
+			model, effort = prev.Model, prev.Effort
+		} else {
+			// #24278: no new report and no hold: check the model and effort
+			// on record for this connection, so a filter the owner has since
+			// tightened (Reject Unknown Models turned on, an allowlist
+			// narrowed, an effort floor raised, a model exception removed)
+			// holds a relay that never names its model on ready.
+			model, effort = recordedModel, recordedEffort
+			if model == "" && effort == "" {
+				return
+			}
 		}
-		// No new report: check what the hold was set on against the filter
-		// as it stands now.
-		model, effort = prev.Model, prev.Effort
 	}
 	var hold *modelHold
 	if model != "" {
