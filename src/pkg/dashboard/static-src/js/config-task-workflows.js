@@ -441,32 +441,17 @@
       return parts.join('; ');
     }
 
-    // Pure: an SVG of the DAG, one box per step coloured by status, one arrow
-    // per dependency. Every box carries a text title; the step cards below are
-    // the accessible equivalent.
+    // Pure: a compact map of the DAG: one chip per step coloured by status,
+    // stages left to right, each chip listing the steps it waits for.
     function twfGraphHtml(specSteps, state) {
       const cols = twfLevels(specSteps);
       if (!cols.length) return '';
-      const W = 150, H = 34, GX = 46, GY = 14;
-      const pos = {};
-      cols.forEach((col, i) => col.forEach((sp, j) => { pos[sp.id] = { x: i * (W + GX), y: j * (H + GY) }; }));
-      const width = cols.length * (W + GX) - GX;
-      const height = Math.max.apply(null, cols.map(c => c.length)) * (H + GY) - GY;
-      let edges = '', nodes = '';
-      specSteps.forEach(sp => (sp.depends_on || []).forEach(d => {
-        const a = pos[d], b = pos[sp.id];
-        if (!a || !b) return;
-        const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2, mx = (x1 + x2) / 2;
-        edges += `<path class="twf-edge" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}" fill="none"/>`;
-      }));
-      specSteps.forEach(sp => {
-        const p = pos[sp.id];
+      const body = cols.map(col => '<ol class="twf-gcol">' + col.map(sp => {
         const st = (state[sp.id] || { status: 'pending' }).status;
-        const label = sp.id.length > 20 ? sp.id.slice(0, 19) + '…' : sp.id;
-        nodes += `<g class="twf-gnode twf-gnode-${esc(st)}" transform="translate(${p.x},${p.y})"><title>${esc(sp.id)}: ${esc(st)}</title><rect width="${W}" height="${H}" rx="6"/><text x="8" y="14" class="twf-gid">${esc(label)}</text><text x="8" y="28" class="twf-gst">${esc(st)}</text></g>`;
-      });
-      const summary = specSteps.map(sp => sp.id + ' ' + ((state[sp.id] || {}).status || 'pending')).join(', ');
-      return `<div class="twf-graph"><svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${esc('Step graph: ' + summary)}">${edges}${nodes}</svg></div>`;
+        const deps = sp.depends_on && sp.depends_on.length ? `<span class="twf-gdeps">after ${esc(sp.depends_on.join(', '))}</span>` : '';
+        return `<li class="twf-gnode twf-gnode-${esc(st)}"><span class="twf-gid">${esc(sp.id)}</span><span class="twf-gst">${esc(st)}</span>${deps}</li>`;
+      }).join('') + '</ol>').join('<span class="twf-garrow" aria-hidden="true">→</span>');
+      return `<div class="twf-graph" role="group" aria-label="Step graph, stages left to right">${body}</div>`;
     }
 
     async function twfResume(id) {

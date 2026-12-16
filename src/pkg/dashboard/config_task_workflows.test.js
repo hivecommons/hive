@@ -115,7 +115,7 @@ test('run page: graph, failure details, structured result, progress and Resume o
   });
   api._twf.run = failedRun; api._twf.name = 'regression';
   const html = api.twfRenderRun(false);
-  assert.ok(html.includes('<svg') && html.includes('role="img"') && html.includes('twf-edge'), 'graph with an edge');
+  assert.ok(html.includes('twf-graph') && html.includes('twf-gnode-failed') && html.includes('after deploy'), 'graph with status and edges');
   assert.ok(html.includes('data-action="twfResume" data-ux-tier="intermediate" data-arg0="r-1"'), 'resume offered');
   assert.ok(html.includes('reported-failed; attempt #1: no-report'), 'failure details');
   assert.ok(html.includes('40% halfway'), 'progress');
