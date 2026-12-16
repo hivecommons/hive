@@ -665,6 +665,16 @@ const (
 	// children through Ready(). Any other value (e.g. "draft"), or the parent
 	// being missing, keeps the children hidden.
 	planStatusApproved = "approved"
+	// metaPlanRoute on a bead COPIES an approved plan child into another
+	// agent's store (the plan-child governor sweep, hivecommons/hive#24362).
+	// A routed copy lives beside its claimant, so `bd ready` in that agent's
+	// own store can see it; its parent epic is deliberately NOT copied (that
+	// would create a phantom plan in the target store). The marker is what
+	// replaces the same-store parent lookup below. It is only ever written by
+	// pkg/planning for children of an epic whose plan_status is approved, and
+	// the sweep revokes it when the origin plan leaves "approved", so a draft
+	// or rejected plan still never releases work.
+	metaPlanRoute = "plan_route"
 )
 
 // Ready returns the open beads a claimant may work on now, honoring the
@@ -706,9 +716,24 @@ func (s *Store) Ready(actor string) []*Bead {
 // never gated. A child whose parent cannot be found is gated (fail-closed): the
 // plan record is incomplete, so the child is not yet safe to claim.
 //
+// A ROUTED plan child (hivecommons/hive#24362) is a copy of an approved child
+// in another agent's store. It carries metaPlanRoute=approved instead of a
+// local copy of its epic, so it is released here without the parent lookup. The
+// marker is only written for approved plans, and the governor sweep clears it
+// whenever the origin plan stops being approved; once cleared, the copy falls
+// back to the fail-closed parent lookup above and is withheld again.
+//
 // Caller must hold s.mu (at least RLock).
 func (s *Store) planGated(b *Bead) bool {
 	parentID := metaString(b, metaParentEpic)
+	if metaString(b, metaPlanRoute) == planStatusApproved {
+		// Defense in depth: only a bead that also declares a plan parent is
+		// treated as a routed child. A parentless bead was never gated anyway,
+		// so this changes nothing for ordinary beads.
+		if parentID != "" {
+			return false
+		}
+	}
 	if parentID == "" {
 		return false // normal bead, not a decomposed child
 	}

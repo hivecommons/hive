@@ -1539,6 +1539,13 @@ func runEvalCycle(
 		planFromLabeledIssues(actionable, beadStores, agentMgr, gov, dashSrv, logger, cfg, acmmLvl)
 	}
 
+	// Plan-child governor sweep (hivecommons/hive#24362): route approved,
+	// agent-suitable plan children out of the architect's store into an eligible
+	// worker's store so that worker's `bd ready` can claim them, and re-gate
+	// copies whose origin plan left "approved". Runs after the label trigger so
+	// a plan auto-approved this cycle can route in the same tick.
+	runPlanChildRoutingSweep(cfg, beadStores, agentMgr, dashSrv, logger, time.Now().UTC())
+
 	// Advisory digest: build from beads (the source of truth) before status broadcast.
 	primaryRepo := primaryAdvisoryRepo(cfg)
 	issueNum, hasPinnedAdvisoryIssue := advisoryIssueNumber(advisoryIssues, primaryRepo)

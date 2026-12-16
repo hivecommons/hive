@@ -155,3 +155,55 @@ func inReady(beads []*Bead, id string) bool {
 	}
 	return false
 }
+
+// TestReady_PlanGate_RoutedCopyReleased verifies a routed plan child — a copy
+// living in the claimant's store, without its epic — is released when it
+// carries plan_route=approved (hivecommons/hive#24362). Without this the copy
+// would be fail-closed because its parent epic is not in this store.
+func TestReady_PlanGate_RoutedCopyReleased(t *testing.T) {
+	s, _ := NewStore(t.TempDir())
+
+	copyBead, _ := s.Create("routed child", TypeTask, PriorityLow, "worker", "")
+	// The epic lives in another store; only the ID is recorded here.
+	setPlanMeta(t, s, copyBead.ID, metaParentEpic, "epic-in-another-store")
+	setPlanMeta(t, s, copyBead.ID, metaPlanRoute, planStatusApproved)
+
+	if !inReady(s.Ready(""), copyBead.ID) {
+		t.Fatal("routed copy with plan_route=approved must be ready")
+	}
+}
+
+// TestReady_PlanGate_RevokedRouteRegated verifies clearing plan_route re-gates
+// a routed copy: with no local epic, planGated fails closed. This is what makes
+// rejecting an already-routed plan stop releasing work.
+func TestReady_PlanGate_RevokedRouteRegated(t *testing.T) {
+	s, _ := NewStore(t.TempDir())
+
+	copyBead, _ := s.Create("routed child", TypeTask, PriorityLow, "worker", "")
+	setPlanMeta(t, s, copyBead.ID, metaParentEpic, "epic-in-another-store")
+	setPlanMeta(t, s, copyBead.ID, metaPlanRoute, planStatusApproved)
+	if !inReady(s.Ready(""), copyBead.ID) {
+		t.Fatal("precondition: routed copy should be ready")
+	}
+
+	if err := s.UnsetMetadata(copyBead.ID, metaPlanRoute); err != nil {
+		t.Fatalf("UnsetMetadata: %v", err)
+	}
+	if inReady(s.Ready(""), copyBead.ID) {
+		t.Fatal("revoked routed copy must be withheld (fail-closed)")
+	}
+}
+
+// TestReady_PlanGate_DraftEpicCopyStaysGated verifies plan_route only releases
+// a copy that declares a plan parent; an ordinary bead can never turn itself
+// into a released plan child by adding the marker alone. (Draft plans cannot
+// produce a routed copy at all — planning.RoutePlanChild refuses — but the gate
+// must not depend on that.)
+func TestReady_PlanGate_RouteMarkerWithoutParentIsOrdinary(t *testing.T) {
+	s, _ := NewStore(t.TempDir())
+	b, _ := s.Create("normal bead", TypeTask, PriorityLow, "worker", "")
+	setPlanMeta(t, s, b.ID, metaPlanRoute, planStatusApproved)
+	if !inReady(s.Ready(""), b.ID) {
+		t.Fatal("a parentless bead is ordinary and remains ready regardless of plan_route")
+	}
+}

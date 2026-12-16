@@ -74,6 +74,14 @@ type PlanningConfig struct {
 	// yet approved) at once so labeling a backlog does not starve the
 	// architect's other work. 0 = DefaultMaxConcurrentDesigns.
 	MaxConcurrentDesigns int `yaml:"max_concurrent_designs,omitempty" json:"max_concurrent_designs,omitempty"`
+	// ChildRouting enables the governor sweep that copies approved,
+	// agent-suitable plan children from the architect's bead store into an
+	// eligible worker's store, so that worker's own `bd ready` can claim them
+	// (hivecommons/hive#24362). Omitted means ON at ACMM L5+ (the levels that
+	// plan at all); set `child_routing: false` to kill it. The sweep only ever
+	// routes children of an epic whose plan_status is approved, so the
+	// plan-review gate is unchanged: a draft plan still releases nothing.
+	ChildRouting *bool `yaml:"child_routing,omitempty" json:"child_routing,omitempty"`
 }
 
 // Defaults for the planning label trigger (RFC hivecommons/hive#7993). The
@@ -224,6 +232,18 @@ func (a AutonomyConfig) EffectiveMaxLevel(hiveCeiling int) int {
 		maxLevel = MinACMMLevel
 	}
 	return maxLevel
+}
+
+// ChildRoutingEnabled reports whether the plan-child governor sweep should run
+// at the hive's ACMM level. Omitted is ON at the levels that plan at all
+// (L5+, see planFromLabelMinACMM): a decomposed plan is otherwise unclaimable
+// by the fleet, which is the bug this sweep fixes (hivecommons/hive#24362). An
+// explicit `child_routing: false` is the kill switch and wins at every level.
+func (p PlanningConfig) ChildRoutingEnabled(acmmLevel int) bool {
+	if p.ChildRouting != nil {
+		return *p.ChildRouting
+	}
+	return acmmLevel >= planFromLabelMinACMM
 }
 
 // planFromLabelMinACMM is the lowest ACMM level at which the label trigger fires
