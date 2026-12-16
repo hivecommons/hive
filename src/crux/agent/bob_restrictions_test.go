@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/hivecommons/hive/crux/config"
@@ -158,6 +159,45 @@ func TestApplyBobCommandDenialsReplacesAndRetiresBridge(t *testing.T) {
 	if dest, err := os.Readlink(link); err != nil || dest != sharedSettings {
 		t.Fatalf("bridge not restored: dest=%q err=%v", dest, err)
 	}
+}
+
+// TestApplyBobCommandDenialsSettingsAgentWritable pins #24563. The hive runs
+// as dev and cannot chown the per-agent settings.json to the agent UID on an
+// unprivileged deployment, and Bob rewrites that file at startup as the agent
+// UID. Under the usual 022 umask it came out 0644, so every Bob agent exited
+// with EACCES and never became ready. A file already written that way by an
+// earlier launch must be repaired too.
+func TestApplyBobCommandDenialsSettingsAgentWritable(t *testing.T) {
+	old := syscall.Umask(0o022)
+	t.Cleanup(func() { syscall.Umask(old) })
+	root := t.TempDir()
+	orig := sharedAgentHome
+	sharedAgentHome = filepath.Join(root, "shared")
+	t.Cleanup(func() { sharedAgentHome = orig })
+	home := filepath.Join(root, "agent")
+	path := filepath.Join(home, ".bob", "settings", "settings.json")
+	m := testManager(1)
+	deny := bobRestrictions{DeniedCommands: []string{"sudo"}}
+
+	assertMode := func(stage string) {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("%s: stat settings: %v", stage, err)
+		}
+		if got := info.Mode().Perm(); got != config.BobSettingsFileMode {
+			t.Errorf("%s: settings mode = %o, want %o", stage, got, config.BobSettingsFileMode)
+		}
+	}
+
+	m.applyBobCommandDenials("ace", home, 0, deny)
+	assertMode("fresh write")
+
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.applyBobCommandDenials("ace", home, 0, deny)
+	assertMode("relaunch over a 0644 file")
 }
 
 func bobListHas(list []string, v string) bool {

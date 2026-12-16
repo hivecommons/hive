@@ -72,6 +72,9 @@ normally shares through the `~/.bob/settings` bridge. An agent with deny rules
 therefore gets a private copy of that directory (shared settings plus its deny
 list, marked with `.hive-restricted`). Removing the rules restores the shared
 bridge at the next launch. The shared settings file is never edited for this.
+The private copy is written with the shared file's group-writable mode (`0664`)
+on every launch, because Bob rewrites it at startup as the agent's UID and a
+hive that runs unprivileged cannot hand the file to that UID.
 
 Limits to know about: deny rules are a command-name and tool-name floor, not a
 filesystem boundary. A command not on the list, or reached through another
