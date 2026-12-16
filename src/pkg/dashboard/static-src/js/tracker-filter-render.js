@@ -3,7 +3,7 @@
     // The freshness line below it is driven by the payload's generated_at and
     // re-stamped by the tracker clock, not a fake timer.
     function stageTrackerAttentionLineHtml(waiting, attention, on, fresh) {
-      const banner = (!waiting && !attention) ? '' : `<button type="button" class="ham-attn-line" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="${on ? 'true' : 'false'}" title="${on ? 'Show every row again' : 'Show only the rows waiting on you'}"><span aria-hidden="true">⚠</span> ${waiting} waiting on you · ${attention} need${attention === 1 ? 's' : ''} attention</button>`;
+      const banner = (!waiting && !attention) ? '' : `<button type="button" class="ham-attn-line" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="${on ? 'true' : 'false'}" title="${on ? 'Show every row again' : 'Show only the rows in your turn'}"><span aria-hidden="true">⚠</span> ${waiting} in your turn · ${attention} need${attention === 1 ? 's' : ''} attention</button>`;
       return banner + (fresh || '');
     }
     // "updated 12s ago" for the phone freshness line. Seconds under a minute,

@@ -76,6 +76,12 @@
     /* Synthetic "Needs human" facet: first in the row, attention-coloured so it reads as a verdict, not a label. */
     .ham-needs-human-chip { color: var(--status-attention); border-color: var(--status-attention); font-weight: 600; }
     .ham-needs-human-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
+    /* Your turn: one chip and one vocabulary of sub-filters on every
+       surface (hivecommons/hive#24141 P0-3). */
+    .ham-your-turn-chip { color: var(--status-attention); border-color: var(--status-attention); font-weight: 600; }
+    .ham-your-turn-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
+    .ham-yourturn-filters { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
+    .ham-yourturn-filters .ham-yourturn-filter[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
     .ham-on-hold-chip { color: var(--text-muted); font-weight: 600; }
     .ham-on-hold-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--text-muted) 16%, transparent); color: var(--text); }
     .ham-label-dialog-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); }

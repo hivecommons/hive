@@ -259,8 +259,9 @@ func TestOverviewKPIProjectFiltersShareClassificationFunction(t *testing.T) {
 	apply := jsFunc(t, html, "overviewApplyKPIProjectFilter")
 	setHash := jsFunc(t, html, "overviewSetProjectFilterHash")
 	for _, want := range []string{
-		`data-action="overviewApplyKPIProjectFilter"`,
-		`data-arg0="${esc(card.key)}"`,
+		`const action = yourTurn ? 'showYourTurn' : 'overviewApplyKPIProjectFilter';`,
+		`data-action="${action}"`,
+		`data-arg0="${esc(arg0)}"`,
 	} {
 		if !strings.Contains(render, want) {
 			t.Fatalf("renderOverviewKPIs no longer wires KPI tile counts/clicks through %q", want)

@@ -225,9 +225,9 @@
     function overviewProjectFilterSpec(key) {
       const spec = OVERVIEW_PROJECT_FILTERS[String(key || '')] || null;
       // With the card the actionable tile is "Hive has it" and the your-turn
-      // tile "Needs a person"; their filter chips say so.
+      // tile "Your turn" (hivecommons/hive#24141); their filter chips say so.
       if (spec && spec.term === 'actionable' && overviewCardMode()) return Object.assign({}, spec, { label: 'Hive has it' });
-      if (spec && spec.term === 'your_turn' && overviewCardMode()) return Object.assign({}, spec, { label: 'Needs a person' });
+      if (spec && spec.term === 'your_turn') return Object.assign({}, spec, { label: 'Your turn' });
       return spec;
     }
 
@@ -941,9 +941,9 @@
     }
 
     // The card legend in plot order, except the unexplained row, which
-    // follows the Needs a person total. It has two sections. The first is the Your
+    // follows the Your turn total. It has two sections. The first is the Your
     // turn group (card_group your-turn), headed and totalled with the group's
-    // label, "Needs a person": that heading, its bands as plain rows, then a
+    // label, "Your turn": that heading, its bands as plain rows, then a
     // bold subtotal in the group's colour, which takes the place of the
     // group row. The unexplained band (No rule matched) is a hive bug, not a
     // to-do: it still counts in that subtotal, but its row comes after it
@@ -964,7 +964,7 @@
       const sum = list => list.reduce((n, p) => n + Number(p.count || 0), 0);
       const todo = (slices || []).filter(s => s.group === todoGroup);
       const status = (slices || []).filter(s => s.group !== todoGroup);
-      const todoLabel = (groups.get(todoGroup) || {}).label || 'Needs a person';
+      const todoLabel = (groups.get(todoGroup) || {}).label || 'Your turn';
       const bugBand = 'unexplained';
       const rows = [{ type: 'section', label: todoLabel }];
       todo.filter(s => s.key !== bugBand).forEach(s => rows.push({ type: 'plain', slice: s }));
@@ -994,7 +994,7 @@
     // stay at full strength, and Held, which is hidden at zero; a group or
     // subtotal row never dims.
     // Section headings are role=heading level 4 under the chart title (level
-    // 3). The Needs a person subtotal opens and exports the Your turn group,
+    // 3). The Your turn subtotal opens and exports the Your turn group,
     // as its group row did; the Status subtotal exports card_group=<every
     // other group> (the export reads a comma list) and opens nothing, since
     // no tile counts exactly those rows. Clicks go through data-action (the
@@ -1662,7 +1662,7 @@
     // today's equation never draws into a card tile's sparkline.
     function overviewCardTileDefs() {
       return [
-        { key: 'your-turn', term: 'your_turn', label: 'Needs a person', field: 'overviewCardYourTurn' },
+        { key: 'your-turn', term: 'your_turn', label: 'Your turn', field: 'overviewCardYourTurn' },
         { key: 'waiting-elsewhere', term: 'waiting_elsewhere', label: 'Waiting on someone else', field: 'overviewCardWaiting' },
         { key: 'held', term: 'held', label: 'Held', field: 'overviewCardHeld' },
         { key: 'blocked', term: 'blocked', label: 'Blocked', field: 'overviewCardBlocked' },
@@ -1894,7 +1894,14 @@
         const attrs = Number.isFinite(n) ? ` data-overview-kpi-key="${esc(card.key)}" data-overview-kpi-value="${n}" data-overview-kpi-display="${esc(String(value ?? '—'))}"` : '';
         const subline = card.subline ? `<span class="overview-kpi-subline">${card.subline}</span>` : '';
         const label = `<span class="overview-kpi-label">${esc(card.label)}${card.infoHTML || ''}</span>`;
-        const tile = `<div class="overview-kpi" role="button" tabindex="0" data-action="overviewApplyKPIProjectFilter" data-keydown-action="overviewApplyKPIProjectFilter" data-keys="Enter, " data-prevent="1" data-arg0="${esc(card.key)}" data-arg1="${Number.isFinite(n) ? n : 0}" data-arg-types="s,j" data-stop="1" aria-label="${esc(card.tip)}"><span class="overview-kpi-value"${attrs}>${esc(String(value ?? '—'))}</span>${label}${subline}${overviewKPISpark(card, useServerHistory)}</div>`;
+        // Your turn is one concept everywhere (hivecommons/hive#24141): its
+        // tile carries the id the tracker patches and opens the same list as
+        // the topbar pill, the sidebar badge and the activity monitor chip.
+        const yourTurn = card.key === 'your-turn';
+        const valueId = yourTurn ? ' id="overview-tile-your-turn-count"' : '';
+        const action = yourTurn ? 'showYourTurn' : 'overviewApplyKPIProjectFilter';
+        const arg0 = yourTurn ? 'all' : card.key;
+        const tile = `<div class="overview-kpi" role="button" tabindex="0" data-action="${action}" data-keydown-action="${action}" data-keys="Enter, " data-prevent="1" data-arg0="${esc(arg0)}" data-arg1="${Number.isFinite(n) ? n : 0}" data-arg-types="s,j" data-stop="1" aria-label="${esc(card.tip)}"><span class="overview-kpi-value"${valueId}${attrs}>${esc(String(value ?? '—'))}</span>${label}${subline}${overviewKPISpark(card, useServerHistory)}</div>`;
         return tile + (ops[i] ? `<span class="overview-kpi-operator" aria-hidden="true">${ops[i]}</span>` : '');
       }).join('')}${coverageCard ? `<span class="overview-kpi-coverage-spacer" aria-hidden="true"></span>${renderOverviewCoverageKPI(coverageCard, useServerHistory)}` : ''}</div></div>`;
     }

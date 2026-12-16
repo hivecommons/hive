@@ -274,7 +274,7 @@
         case 'label': { const l = String(value || '').toLowerCase(); const i = f.labels.indexOf(l); if (i >= 0) f.labels.splice(i, 1); else if (l) f.labels.push(l); break; }
         case 'needsHuman': f.needsHuman = value === 'toggle' ? !f.needsHuman : !!value; break;
         case 'onHold': f.onHold = value === 'toggle' ? !f.onHold : !!value; break;
-        case 'waitingOnYou': f.waitingOnYou = value === 'toggle' ? !f.waitingOnYou : !!value; break;
+        case 'waitingOnYou': f.waitingOnYou = value === 'toggle' ? !f.waitingOnYou : !!value; if (!f.waitingOnYou) f.yourTurnKind = 'all'; break;
         case 'labelsClear': f.labels = []; f.needsHuman = false; f.onHold = false; break;
         case 'page': f.page = value === 'prev' ? f.page - 1 : value === 'next' ? f.page + 1 : Number(value) || 1; break;
         case 'reset': { const keep = { sort: f.sort, col: f.col, dir: f.dir, size: f.size }; _stageTrackerFilter = Object.assign(stageTrackerDefaultFilter(), keep); break; }
@@ -284,6 +284,20 @@
       stageTrackerSaveFilter();
       renderStageTracker();
       if (pagerAnchor) stageTrackerPagerRestore(pagerAnchor);
+    }
+
+    // One sub-filter of the Your turn list (All, Decisions, Triage,
+    // Review & merge, Release to agent). It implies the Your turn filter,
+    // so a click from any surface lands on the same list.
+    function hamYourTurnFilter(which) {
+      const valid = typeof STAGE_TRACKER_YOUR_TURN_FILTERS !== 'undefined' && STAGE_TRACKER_YOUR_TURN_FILTERS.some(f => f.id === which);
+      _stageTrackerFilter.waitingOnYou = true;
+      _stageTrackerFilter.yourTurn = true;
+      _stageTrackerFilter.yourTurnKind = valid ? which : 'all';
+      _stageTrackerFilter.page = 1;
+      _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
+      stageTrackerSaveFilter();
+      renderStageTracker();
     }
 
     function stageTrackerFiledByOptions(items, selected, viewerLogin) {
@@ -417,10 +431,18 @@
     function stageTrackerLabelChipHtml(c) {
       return `<button type="button" class="ham-chip ham-label-chip" data-action="hamFilter" data-arg0="label" data-arg1="${esc(c.label)}" aria-pressed="${c.on ? 'true' : 'false'}" title="${esc((c.on ? 'Remove label filter ' : 'Filter by label ') + c.label)}">${esc(c.label)}<span class="ham-chip-n">${c.count}</span></button>`;
     }
-    function stageTrackerNeedsHumanChipHtml(nh) {
-      if (!nh) return '';
-      const tip = (nh.on ? 'Remove the Needs human filter. ' : '') + STAGE_TRACKER_NEEDS_HUMAN_TIP;
-      return `<button type="button" class="ham-chip ham-needs-human-chip" data-action="hamFilter" data-arg0="needsHuman" data-arg1="toggle" aria-pressed="${nh.on ? 'true' : 'false'}" title="${esc(tip)}">🙋 Needs human<span class="ham-chip-n">${nh.count}</span></button>`;
+    function stageTrackerYourTurnChipHtml(y) {
+      if (!y) return '';
+      const tip = (y.on ? 'Remove the Your turn filter. ' : '') + 'Only items the hive is waiting on you for: the same set as the topbar pill, the sidebar badge and the Overview tile.';
+      return `<button type="button" class="ham-chip ham-your-turn-chip" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="${y.on ? 'true' : 'false'}" title="${esc(tip)}">${typeof STAGE_TRACKER_YOUR_TURN_WORD === 'string' ? STAGE_TRACKER_YOUR_TURN_WORD : 'Your turn'}<span class="ham-chip-n">${y.count}</span></button>`;
+    }
+    // The sub-filters under the Your turn chip, the same vocabulary on every
+    // surface that opens the set (hivecommons/hive#24141 P0-3).
+    function stageTrackerYourTurnFiltersHtml(f) {
+      if (!f || !f.waitingOnYou) return '';
+      const kind = f.yourTurnKind || 'all';
+      if (typeof STAGE_TRACKER_YOUR_TURN_FILTERS === 'undefined') return '';
+      return `<div class="ham-yourturn-filters" role="group" aria-label="Your turn by kind">${STAGE_TRACKER_YOUR_TURN_FILTERS.map(x => `<button type="button" class="ham-chip ham-yourturn-filter" data-action="hamYourTurnFilter" data-arg0="${esc(x.id)}" aria-pressed="${kind === x.id ? 'true' : 'false'}">${esc(x.label)}</button>`).join('')}</div>`;
     }
     function stageTrackerOnHoldChipHtml(oh) {
       if (!oh) return '';
@@ -428,8 +450,9 @@
       return `<button type="button" class="ham-chip ham-on-hold-chip" data-action="hamFilter" data-arg0="onHold" data-arg1="toggle" aria-pressed="${oh.on ? 'true' : 'false'}" title="${esc(tip)}">⏸ On hold<span class="ham-chip-n">${oh.count}</span></button>`;
     }
     function stageTrackerLabelsHtml(facets) {
-      if (!facets.chips.length && !facets.needsHuman && !facets.onHold) return '';
-      return stageTrackerNeedsHumanChipHtml(facets.needsHuman)
+      if (!facets.chips.length && !facets.yourTurn && !facets.onHold) return '';
+      return stageTrackerYourTurnChipHtml(facets.yourTurn)
+        + stageTrackerYourTurnFiltersHtml(facets.filter)
         + stageTrackerOnHoldChipHtml(facets.onHold)
         + facets.chips.map(stageTrackerLabelChipHtml).join('')
         + (facets.hidden ? `<button type="button" class="ham-chip ham-labels-more" data-action="openStageTrackerLabelDialog" aria-haspopup="dialog" title="Show all ${facets.all.length} labels with counts; pick any to filter">+${facets.hidden} more</button>` : '');
@@ -440,7 +463,7 @@
     // In-app modal (config-overlay recipe), never a native prompt.
     function stageTrackerLabelDialogHtml(data) {
       return `<div class="ham-label-dialog-tools"><input type="search" class="ham-input" id="activity-monitor-labels-q" placeholder="Type to filter labels…" autocomplete="off" spellcheck="false" aria-label="Filter the label list" value="${esc(data.query)}" data-input-action="stageTrackerLabelDialogQuery" data-arg-types="w"><span class="ham-count">${esc(stageTrackerLabelDialogCountText(data))}</span><button type="button" class="hv-btn btn-secondary btn-sm" data-action="hamFilter" data-arg0="labelsClear"${data.selected ? '' : ' disabled'} title="Clear every label filter">Clear</button></div>`
-        + (data.needsHuman || data.onHold ? `<div class="ham-labels ham-label-dialog-needs-human">${stageTrackerNeedsHumanChipHtml(data.needsHuman)}${stageTrackerOnHoldChipHtml(data.onHold)}</div>` : '')
+        + (data.yourTurn || data.onHold ? `<div class="ham-labels ham-label-dialog-needs-human">${stageTrackerYourTurnChipHtml(data.yourTurn)}${stageTrackerOnHoldChipHtml(data.onHold)}</div>` : '')
         + `<div class="ham-labels ham-label-dialog-list" role="group" aria-label="All labels">${stageTrackerLabelDialogListHtml(data)}</div>`;
     }
     function stageTrackerLabelDialogListHtml(data) {
@@ -466,7 +489,7 @@
       const clear = body.querySelector('.ham-label-dialog-tools .hv-btn');
       if (clear) clear.disabled = !data.selected;
       const nh = body.querySelector('.ham-label-dialog-needs-human');
-      if (nh) setIfChanged(nh, stageTrackerNeedsHumanChipHtml(data.needsHuman) + stageTrackerOnHoldChipHtml(data.onHold));
+      if (nh) setIfChanged(nh, stageTrackerYourTurnChipHtml(data.yourTurn) + stageTrackerOnHoldChipHtml(data.onHold));
     }
     var _stageTrackerLabelDialogReturnFocus = null;
     function openStageTrackerLabelDialog() {

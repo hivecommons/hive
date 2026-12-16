@@ -171,6 +171,8 @@
       f.needsHuman = !!f.needsHuman;
       f.onHold = !!f.onHold;
       f.waitingOnYou = !!f.waitingOnYou;
+      f.yourTurn = f.waitingOnYou;
+      if (typeof STAGE_TRACKER_YOUR_TURN_FILTERS === 'undefined' || !STAGE_TRACKER_YOUR_TURN_FILTERS.some(x => x.id === f.yourTurnKind)) f.yourTurnKind = 'all';
       f.attentionFirst = f.attentionFirst !== false;
       if (!(f.age in STAGE_TRACKER_AGE_MS) && f.age !== 'stale') f.age = 'any';
       if (['human', 'clanker', 'hive'].indexOf(f.author) < 0) f.author = 'any';
@@ -189,7 +191,7 @@
 
     // True when any narrowing filter (not sort / paging) is set.
     function stageTrackerFilterActive(f) {
-      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.needsHuman || f.onHold || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || !!f.filedBy || f.attention || f.acted !== 'any';
+      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.needsHuman || f.onHold || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || !!f.filedBy || f.attention || f.acted !== 'any' || f.yourTurnKind !== 'all';
     }
 
     // How many narrowing filters the phone Filters sheet holds are set:
@@ -197,7 +199,7 @@
     // attention / waiting-on-you chips, which sit on the compact bar.
     function stageTrackerSheetFilterCount(f) {
       f = stageTrackerNormalizeFilter(f);
-      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.filedBy ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + (f.needsHuman ? 1 : 0) + (f.onHold ? 1 : 0);
+      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.filedBy ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + (f.needsHuman ? 1 : 0) + (f.onHold ? 1 : 0) + (f.yourTurnKind !== 'all' ? 1 : 0);
     }
 
     // Does one item pass the narrowing filters? ctx.nowMs anchors the age
@@ -206,6 +208,7 @@
       ctx = ctx || {};
       if (f.kind !== 'all' && item.kind !== f.kind) return false;
       if (f.waitingOnYou && !item.waiting_on_you) return false;
+      if (f.waitingOnYou && f.yourTurnKind !== 'all' && typeof stageTrackerYourTurnMatch === 'function' && !stageTrackerYourTurnMatch(item, f.yourTurnKind)) return false;
       if (f.repo && item.repo !== f.repo) return false;
       const q = f.q.trim().toLowerCase();
       const authorQuery = q.startsWith('author:') && /^author:(@?[\w-]+(?:\[bot\])?)$/.exec(q);
@@ -642,8 +645,11 @@
       shown.sort(stageTrackerLabelCompare);
       const chip = l => ({ label: l, count: counts[l], on: f.labels.indexOf(l) >= 0 });
       const needsHuman = { count: items.filter(stageTrackerItemNeedsHuman).length, on: f.needsHuman };
+      // The Your turn facet is the server's own set (waiting_on_you), the
+      // same rows the badge/pill/tile count (hivecommons/hive#24141 P0-3).
+      const yourTurn = { count: items.filter(it => it && it.waiting_on_you && !it.nested_under).length, on: f.waitingOnYou, kind: f.yourTurnKind };
       const onHold = { count: items.filter(stageTrackerItemOnHold).length, on: f.onHold };
-      return { chips: shown.map(chip), all: all.map(chip), hidden: Math.max(0, all.length - shown.length), needsHuman, onHold };
+      return { chips: shown.map(chip), all: all.map(chip), hidden: Math.max(0, all.length - shown.length), needsHuman, yourTurn, onHold, filter: f };
     }
 
     // Rows of the "all labels" dialog: `facets.all` narrowed by a
@@ -653,8 +659,8 @@
       const q = String(query || '').trim().toLowerCase();
       const all = facets && Array.isArray(facets.all) ? facets.all : [];
       const rows = q ? all.filter(c => c.on || c.label.indexOf(q) >= 0) : all;
-      const selected = all.filter(c => c.on).length + (facets && facets.needsHuman && facets.needsHuman.on ? 1 : 0) + (facets && facets.onHold && facets.onHold.on ? 1 : 0);
-      return { rows, total: all.length, selected, query: q, needsHuman: facets ? facets.needsHuman : null, onHold: facets ? facets.onHold : null };
+      const selected = all.filter(c => c.on).length + (facets && facets.yourTurn && facets.yourTurn.on ? 1 : 0) + (facets && facets.onHold && facets.onHold.on ? 1 : 0);
+      return { rows, total: all.length, selected, query: q, yourTurn: facets ? facets.yourTurn : null, onHold: facets ? facets.onHold : null };
     }
     // label facet model end
 

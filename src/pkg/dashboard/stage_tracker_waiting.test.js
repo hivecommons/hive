@@ -85,17 +85,17 @@ test('badge, pill and chip read the block; pill hides at zero', () => {
   assert.strictEqual(badge.textContent, '3');
   assert.ok(!badge.hasAttribute('data-zero'));
   assert.strictEqual(pill.hidden, false);
-  assert.strictEqual(pill.label.textContent, 'Waiting on you · 3');
+  assert.strictEqual(pill.label.textContent, 'Your turn · 3');
   assert.strictEqual(pill.attrs['data-count'], '3', 'phones show the count from data-count');
-  assert.match(pill.title, /^3 waiting on you/);
+  assert.match(pill.title, /^3 in your turn/);
   assert.match(pill.title, /r#15312 — needs your decision · 6h/);
   assert.match(pill.title, /r#41 — contributor offline — adopt or reroute \(@karibhou\)/);
-  assert.strictEqual(api.els['activity-monitor-waiting'].textContent, 'Waiting on you (3)');
+  assert.strictEqual(api.els['activity-monitor-waiting'].textContent, 'Your turn (3)');
   api.stageTrackerRenderWaiting(payload([]), T0);
   assert.strictEqual(badge.textContent, '0');
   assert.ok(badge.hasAttribute('data-zero'));
   assert.strictEqual(pill.hidden, true);
-  assert.strictEqual(pill.title, 'Nothing is waiting on you');
+  assert.strictEqual(pill.title, 'Nothing is in your turn');
 });
 
 test('tooltip lists at most five items and says how many more', () => {

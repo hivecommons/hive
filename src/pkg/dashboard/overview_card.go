@@ -172,12 +172,11 @@ type cardGroupDef struct {
 	headed            bool
 }
 
-// The your-turn group reads "Needs a person": the card is the same for every
-// owner, so "your" would be wrong for most of what it counts. Only the words
-// changed; its key (your-turn, the card_group value and the card_band alias)
-// did not, and code and comments still call it the Your turn group.
+// The your-turn group reads "Your turn", the one name every surface uses
+// (hivecommons/hive#24141 P0-3). Its key (your-turn, the card_group value
+// and the card_band alias) is unchanged.
 var cardGroupDefs = map[string]cardGroupDef{
-	cardGroupYourTurn:   {label: "Needs a person", term: overviewTermYourTurn, headed: true, rule: cardYourTurnRule},
+	cardGroupYourTurn:   {label: "Your turn", term: overviewTermYourTurn, headed: true, rule: cardYourTurnRule},
 	cardGroupWaiting:    {label: "Waiting on someone else", term: overviewTermWaiting, headed: true, rule: "Someone other than you has the next move. Nothing to do until they act."},
 	cardGroupBlocked:    {label: "Blocked", term: overviewTermBlocked, headed: true, rule: "Someone else must push a fix: the author or a dependency bot."},
 	cardGroupActionable: {label: "Hive has it", term: overviewTermActionable, headed: true, rule: "The hive moves these on its own. Nothing for you to do."},

@@ -390,7 +390,7 @@ assert.strictEqual(stageTrackerFilterActive(F({ needsHuman: true })), true);
 assert.strictEqual(stageTrackerFilterActive(F({ onHold: true })), true);
 assert.strictEqual(stageTrackerNormalizeFilter({ needsHuman: 'yes' }).needsHuman, true);
 assert.strictEqual(stageTrackerNormalizeFilter({ onHold: 1 }).onHold, true);
-assert.strictEqual(stageTrackerLabelDialogData(stageTrackerLabelFacets(parked, F({ needsHuman: true, onHold: true }))).selected, 2);
+assert.strictEqual(stageTrackerLabelDialogData(stageTrackerLabelFacets(parked, F({ waitingOnYou: true, onHold: true }))).selected, 2);
 
 const owned = [
   { kind: 'issue', repo: 'a/b', number: 40, stage: 40, ownership: { your_turn: true } },

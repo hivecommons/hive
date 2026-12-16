@@ -82,7 +82,7 @@ func TestHandMergeRowReadsGitHubBlock21668(t *testing.T) {
 				t.Fatalf("card group = %q, want %q", band.Group, wantGroup)
 			}
 			if tc.yourTurn && band.Group != cardGroupYourTurn {
-				t.Fatalf("card group = %q, want Needs a person", band.Group)
+				t.Fatalf("card group = %q, want the Your turn group", band.Group)
 			}
 		})
 	}

@@ -328,7 +328,7 @@ computing mergeability while a PR is queued, so the contributor lane sees
 PR is still at the head the lane read, it reports `native-merge-queued: already queued (position N, STATE)` and
 the PR moves to `stage/100-merge-queue`. The Overview card shows it under
 Will merge on its own ("In GitHub's merge queue; it merges when its checks
-pass."), not in Needs a person, and the Activity Monitor names GitHub's
+pass."), not in Your turn, and the Activity Monitor names GitHub's
 merge queue as what moves it next, not tide. The read never queues,
 withdraws or updates anything. It is skipped for a base the cached probe
 says has no queue, and on the observe-only pass of a repository whose

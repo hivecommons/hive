@@ -1,23 +1,33 @@
-    /* ---- Waiting on you ---------------------------------------------------
-       The stage tracker payload carries waiting_on_human (stage_tracker_waiting.go):
-       every open item parked on the signed-in operator / maintainers, with a
-       kind (needs-decision, ready-for-human-merge, approve-needed,
+    /* ---- Your turn -------------------------------------------------------
+       One concept, one name, one set (hivecommons/hive#24141 P0-3). The
+       stage tracker payload carries your_turn (the same block as
+       waiting_on_human, stage_tracker_waiting.go): every open item parked on
+       the signed-in operator / maintainers, with a kind (needs-decision,
+       triage, ready-for-human-merge, approve-needed, re-review-requested,
        returned-to-contributor, returned-to-contributor-offline,
-       re-review-requested,
-       other-human-wait) and who the wait
-       is attributed to. Three surfaces read it so a human wait is never
-       silent (hivecommons/hive#15638): a second, attention-coloured badge on
-       the "Hive activity monitor" sidebar item, a "Waiting on you · N" pill
-       in the topbar (hidden at 0) and a debounced toast when the count
-       rises. All three land on the Activity Monitor with the Waiting on you
-       filter (?filter=waiting-on-you deep-links to the same view). */
+       other-human-wait) and who the wait is attributed to. The Overview
+       tile, the topbar pill, the sidebar badge and the activity monitor
+       chip all read this one count and open the same list, filtered by the
+       same vocabulary (?filter=waiting-on-you deep-links to it). */
+    const STAGE_TRACKER_YOUR_TURN_WORD = 'Your turn';
     const STAGE_TRACKER_WAITING_TOAST_GAP_MS = 10 * 60 * 1000;
     const STAGE_TRACKER_WAITING_TOOLTIP_MAX = 5;
     const STAGE_TRACKER_WAITING_TOAST_NUMBERS = 3;
     const STAGE_TRACKER_WAITING_TOAST_KEY = 'hive-waiting-on-you-toast-at';
     const STAGE_TRACKER_WAITING_FILTER_PARAM = 'waiting-on-you';
+    // The Your turn list's sub-filters, in order. Each names the server's
+    // wait kinds it keeps; All keeps every item in the set. The same list
+    // is drawn on every surface that opens the set.
+    const STAGE_TRACKER_YOUR_TURN_FILTERS = [
+      { id: 'all', label: 'All', kinds: [] },
+      { id: 'decisions', label: 'Decisions', kinds: ['needs-decision'] },
+      { id: 'triage', label: 'Triage', kinds: ['triage'] },
+      { id: 'review-merge', label: 'Review & merge', kinds: ['ready-for-human-merge', 're-review-requested', 'approve-needed'] },
+      { id: 'release', label: 'Release to agent', kinds: ['returned-to-contributor', 'returned-to-contributor-offline', 'other-human-wait'] },
+    ];
     const STAGE_TRACKER_WAIT_KIND_WORDS = {
       'needs-decision': 'needs your decision',
+      'triage': 'needs your triage',
       'ready-for-human-merge': 'ready for you to merge',
       'approve-needed': 'needs your approval',
       'returned-to-contributor': 'contributor online, grace elapsed — adopt or wait',
@@ -27,22 +37,32 @@
     };
     var _stageTrackerWaitingPrevCount = null;
 
-    // The waiting_on_human block, rebuilt from the per-item flags when an
-    // older spoke sends items without the header block.
-    function stageTrackerWaitingOnYou(d) {
-      const w = d && d.waiting_on_human;
+    // Pure: does item belong in the Your turn sub-filter `id`? An unknown id
+    // is All, so a stale stored value never hides the set.
+    function stageTrackerYourTurnMatch(item, id) {
+      const spec = STAGE_TRACKER_YOUR_TURN_FILTERS.find(f => f.id === id) || STAGE_TRACKER_YOUR_TURN_FILTERS[0];
+      return !spec.kinds.length || spec.kinds.indexOf(String((item && item.wait_kind) || '')) >= 0;
+    }
+
+    // The your_turn block (waiting_on_human on an older spoke), rebuilt from
+    // the per-item flags when the header block is absent. One function for
+    // every surface, so they cannot compute different numbers.
+    function stageTrackerYourTurn(d) {
+      const w = d && (d.your_turn || d.waiting_on_human);
       if (w) return { count: Array.isArray(w.items) && Number.isSafeInteger(w.count) && w.count >= 0 ? w.count : null, items: Array.isArray(w.items) ? w.items : [] };
       if (!Array.isArray(d?.items)) return { count: null, items: [] };
       const items = d.items.filter(it => it && it.waiting_on_you && !it.nested_under)
         .map(it => ({ repo: it.repo, number: it.number, type: it.kind, kind: it.wait_kind || 'other-human-wait', since: it.stage_since, who: 'operator' }));
       return { count: items.length, items };
     }
+    // Kept for callers that predate the rename; it is the same function.
+    function stageTrackerWaitingOnYou(d) { return stageTrackerYourTurn(d); }
 
     function stageTrackerWaitKindWords(kind) { return STAGE_TRACKER_WAIT_KIND_WORDS[kind] || STAGE_TRACKER_WAIT_KIND_WORDS['other-human-wait']; }
 
-    // Tooltip: "N waiting on you" then the five longest waits, one per line.
+    // Tooltip: "N in your turn" then the five longest waits, one per line.
     function stageTrackerWaitingTitle(w, nowMs) {
-      if (!w.count) return 'Nothing is waiting on you';
+      if (!w.count) return 'Nothing is in your turn';
       const lines = w.items.slice(0, STAGE_TRACKER_WAITING_TOOLTIP_MAX).map(it => {
         const since = it.since ? Date.parse(it.since) : NaN;
         const ago = Number.isFinite(since) && nowMs ? ' · ' + stageTrackerActedAgo(nowMs - since) : '';
@@ -50,13 +70,14 @@
         return it.repo.split('/').pop() + '#' + it.number + ' — ' + stageTrackerWaitKindWords(it.kind) + who + ago;
       });
       const more = w.count > lines.length ? '\n… and ' + (w.count - lines.length) + ' more' : '';
-      return w.count + ' waiting on you — click to show\n' + lines.join('\n') + more;
+      return w.count + ' in your turn — click to show\n' + lines.join('\n') + more;
     }
 
-    // Sidebar badge + topbar pill. Called from renderStageTracker on every
-    // payload; the pill hides at zero, the badge keeps data-zero.
+    // Sidebar badge, topbar pill, activity monitor chip and the Overview
+    // tile. Called from renderStageTracker on every payload; every one of
+    // them reads the same count and opens the same list.
     function stageTrackerRenderWaiting(d, nowMs, live = true) {
-      const w = stageTrackerWaitingOnYou(d);
+      const w = stageTrackerYourTurn(d);
       const badge = document.getElementById('activity-monitor-waiting-badge');
       if (w.count === null) {
         navCountDelta(badge, null);
@@ -67,22 +88,26 @@
       if (badge) {
         badge.textContent = String(w.count);
         badge.title = title;
-        badge.setAttribute('aria-label', w.count + ' waiting on you');
+        badge.setAttribute('aria-label', w.count + ' in your turn');
         if (w.count) badge.removeAttribute('data-zero'); else badge.setAttribute('data-zero', '');
-        navCountDelta(badge, w.count, w.count + ' waiting on you', live);
+        navCountDelta(badge, w.count, w.count + ' in your turn', live);
       }
       const pill = document.getElementById('oc-waiting-on-you');
       if (pill) {
         pill.hidden = !w.count;
         pill.title = title;
-        pill.setAttribute('aria-label', w.count + ' waiting on you — show in the activity monitor');
+        pill.setAttribute('aria-label', w.count + ' in your turn — show in the activity monitor');
         // Phones show only the dot and this count (responsive.css).
         pill.setAttribute('data-count', String(w.count));
         const label = pill.querySelector('.nav-chip__label');
-        if (label) label.textContent = 'Waiting on you · ' + w.count;
+        if (label) label.textContent = STAGE_TRACKER_YOUR_TURN_WORD + ' · ' + w.count;
       }
       const chip = document.getElementById('activity-monitor-waiting');
-      if (chip) chip.textContent = w.count ? 'Waiting on you (' + w.count + ')' : 'Waiting on you';
+      if (chip) chip.textContent = w.count ? STAGE_TRACKER_YOUR_TURN_WORD + ' (' + w.count + ')' : STAGE_TRACKER_YOUR_TURN_WORD;
+      // The Overview tile is the fourth surface: patch its number from the
+      // same block when the tracker payload lands after the tile drew.
+      const tile = document.getElementById('overview-tile-your-turn-count');
+      if (tile) tile.textContent = String(w.count);
       const compact = document.getElementById('activity-monitor-compact-waiting');
       const compactN = compact && compact.querySelector('.ham-chip-n');
       if (compactN) { compactN.textContent = String(w.count); compactN.hidden = !w.count; }
@@ -116,13 +141,28 @@
     function stageTrackerWaitingToastText(w) {
       const nums = w.items.slice(0, STAGE_TRACKER_WAITING_TOAST_NUMBERS).map(it => '#' + it.number).join(', ');
       const tail = w.count > STAGE_TRACKER_WAITING_TOAST_NUMBERS ? ' …' : '';
-      return w.count + (w.count === 1 ? ' item needs' : ' items need') + ' your decision — ' + nums + tail;
+      return w.count + (w.count === 1 ? ' item is' : ' items are') + ' in your turn — ' + nums + tail;
     }
 
-    // Land on the Activity Monitor with only the waiting-on-you rows.
-    function showWaitingOnYou() {
+    // Land on the Activity Monitor with only the Your turn rows, narrowed to
+    // one sub-filter. Every surface calls this, so every click resolves to
+    // the same list with the same vocabulary.
+    function showYourTurn(which) {
       if (typeof ocNavigate === 'function') ocNavigate('activity-monitor-section');
-      hamFilter('waitingOnYou', true);
+      if (typeof hamFilter === 'function') hamFilter('waitingOnYou', true);
+      if (typeof hamYourTurnFilter === 'function') hamYourTurnFilter(which || 'all');
+    }
+    // The pre-rename name; the topbar pill and old links still call it.
+    function showWaitingOnYou() { showYourTurn('all'); }
+    // The sidebar's activity monitor item: navigate, and when there is
+    // something in your turn, show that list rather than every row.
+    function showYourTurnSection() {
+      const w = typeof _stageTracker !== 'undefined' && _stageTracker ? stageTrackerYourTurn(_stageTracker) : { count: 0 };
+      if (typeof ocNavigate === 'function') ocNavigate('activity-monitor-section');
+      if (w.count) {
+        if (typeof hamFilter === 'function') hamFilter('waitingOnYou', true);
+        if (typeof hamYourTurnFilter === 'function') hamYourTurnFilter('all');
+      }
     }
 
     // ?filter=waiting-on-you (from a notification link or the pill's URL)

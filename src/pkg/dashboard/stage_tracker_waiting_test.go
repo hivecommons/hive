@@ -53,7 +53,7 @@ func TestStageTrackerWaitingOnHuman_KindsAndAttribution(t *testing.T) {
 		15433: {waitKindReadyForHumanMerge, waitWhoOperator},
 		30:    {waitKindApproveNeeded, waitWhoOperator},
 		41:    {waitKindReturnedOffline, "karibhou"},
-		50:    {waitKindOther, waitWhoOperator},
+		50:    {waitKindTriage, waitWhoOperator},
 	}
 	for _, w := range got.Items {
 		exp, ok := want[w.Number]
