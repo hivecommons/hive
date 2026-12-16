@@ -139,8 +139,11 @@ func TestAuthorDirectionCompletionHoldsTheNextDelivery(t *testing.T) {
 	// The relay finishes the task; the hub restarts the interval before the
 	// next ready arrives.
 	hub.holdAuthorDirection(key, time.Now())
-	if !hub.fixQueue().RemoveFor("clubanderson", "org/r", 1, "test completion") {
-		t.Fatal("the queued direction was not removed for the test")
+	// RemoveFor reports a settled in-flight dispatch, not a queued removal:
+	// assert the queue is empty instead of its return value.
+	hub.fixQueue().RemoveFor("clubanderson", "org/r", 1, "test completion")
+	if queued := hub.fixQueue().Queued("clubanderson"); len(queued) != 0 {
+		t.Fatalf("the queued direction was not removed for the test: %+v", queued)
 	}
 	if n := hub.requeueDirectedWork("clubanderson", hub.fixQueue()); n != 0 {
 		t.Fatalf("requeueDirectedWork right after completion = %d, want 0", n)
