@@ -74,10 +74,11 @@ func readNoPRVerdictSplit(path, username string) (NoPRVerdictSplit, bool) {
 // handleContributeContributor serves GET /api/contribute/contributor?username=:
 // the figures "Your contribution" shows, for any one login, for the person
 // panel (#24414). Same builder as /me, so the numbers match what that person
-// sees. Exposure is unchanged: /api/contribute/runs and /contributor-outcomes
-// already serve per-login data publicly; the one viewer-private field of /me
-// (the dismissed announcement id) is dropped, and pane output stays gated on
-// the runs endpoint.
+// sees. This route is public (/api/contribute* is a public prefix), so the
+// viewer-private fields of /me are dropped: the dismissed announcement id and
+// eligible_for_trusted, which the panel never shows. The remaining counters
+// are per-login figures this endpoint now serves anonymously; pane output
+// stays gated on the runs endpoint.
 func (s *Server) handleContributeContributor(w http.ResponseWriter, r *http.Request) {
 	username := strings.TrimPrefix(strings.TrimSpace(r.URL.Query().Get("username")), "@")
 	if username == "" {
@@ -96,5 +97,6 @@ func (s *Server) handleContributeContributor(w http.ResponseWriter, r *http.Requ
 	}
 	resp := s.contributorSummary(profile, username)
 	delete(resp, "announcement_dismissed_id")
+	delete(resp, "eligible_for_trusted")
 	jsonResponse(w, resp)
 }
