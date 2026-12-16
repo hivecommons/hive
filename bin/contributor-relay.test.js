@@ -6302,6 +6302,28 @@ test('currentTask stays JSON-serializable after task_assign attaches its owning 
   } finally { teardown(relay); }
 });
 
+test('no_work task_unavailable schedules a retry and keeps the relay alive', () => {
+  const relay = loadRelay({ env: { HIVE_HUB: 'wss://hub.example/contribute', HIVE_REGISTRATION_TOKEN: 'tok' } });
+  try {
+    const hubs = relay.getHubs();
+    const sent = [];
+    hubs[0].ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor' }), hubs[0]);
+    assert.deepStrictEqual(sent.map(m => m.type), ['ready']);
+
+    // First no_matching_work response - should schedule a retry with backoff
+    withImmediateTimers(() => {
+      relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'no_matching_work' }), hubs[0]);
+    });
+    // Verify the retry timer was set (it fires immediately with immediate timers)
+    // A new ready should have been sent (seq > 1)
+    const readyFrames = sent.filter(m => m.type === 'ready');
+    assert.ok(readyFrames.length >= 2, 'retry sends a new ready');
+    assert.ok(readyFrames[1].seq > readyFrames[0].seq, 'retry ready has incremented seq');
+  } finally { teardown(relay); }
+});
+
 test('a currentTask with no recorded hub still reaches the hub', () => {
   const relay = loadRelay({ env: MULTI_HUB_ENV });
   try {
