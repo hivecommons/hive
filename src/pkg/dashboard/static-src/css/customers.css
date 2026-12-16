@@ -1,4 +1,10 @@
     /* Customers: a profile per person (hivecommons/hive issue 18742). Same rhythm as the Inbox and Calendar: a card per row, a title, a muted line, grouped actions that wrap under the content on narrow screens. */
+    /* Role gate: below read-write the section is hidden by this class. It is
+       deliberately NOT the dashboard hide-preference class
+       (dashboard-section-hidden), so the sidebar's hide/unhide toggle can
+       never reveal customer data. Only the deep-link reveal class lifts it,
+       and then just to show the "not available for your role" panel. */
+    #customers-section.customers-role-denied:not(.customers-role-denied-open) { display: none; }
     .customers-panel { display: flex; flex-direction: column; gap: var(--sp-5); min-width: 0; max-width: 100%; --customers-actions-w: 17rem; font-size: var(--fs-xs); }
     /* Type scale for the panel: content sits at the section heading size, never above it. The page body had no size of its own, so anything a rule here did not size (a badge, an evidence line, a goal) fell back to the 16px browser default and out-grew the small uppercase headings. Names stay one step up as row titles. */
     .customers-panel .muted-xs, .customers-panel .empty-dashed, .customers-panel .kb-search-box, .customers-panel .hv-btn, .customers-panel .badge, .customers-panel label { font-size: var(--fs-xs); }

@@ -7,15 +7,13 @@ import (
 )
 
 // POST /api/graph: the customer graph over GraphQL (hivecommons/hive#18742).
-// It is read-only: the schema has no mutations, so although the route is a
-// POST it changes nothing, which is why a read-only user may call it. Who
-// may see what is decided by the customers service on the viewer of the
-// request: a read-only user reaches only their own profile by any path.
+// It is read-only (the schema has no mutations), but the answers name
+// people, so the route takes the customers role gate: a role below
+// read-write is refused before the query is parsed, and what an allowed
+// viewer reaches is decided by the customers service on the viewer of the
+// request.
 
 const (
-	// customersGraphPath is the endpoint. roleEnforcement lets a read-only
-	// user post to exactly this path.
-	customersGraphPath = "/api/graph"
 	// customersGraphOperationMax bounds the operation name kept for the
 	// audit line.
 	customersGraphOperationMax = 64
