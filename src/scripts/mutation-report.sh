@@ -232,18 +232,12 @@ while IFS= read -r pkg; do
 done <<< "$pkgs"
 pkgs="${roots%$'\n'}"
 
-# gremlins --diff reads `git diff --merge-base <ref>` from its own working
-# directory and matches those paths against files relative to the package it
-# mutates. Run it from inside the package with diff.relative so both sides use
-# package-relative paths; otherwise every mutant would be skipped, or (with no
-# --diff) the whole package is mutated and the job times out (#17463). Coverage
-# chdirs to the module root, so the output path must be absolute.
 # Run a command in its own session so the budget can end all of it. `timeout`
 # only signals the child and its own group; a gremlins that ignores SIGTERM, or
 # leaves a test binary in another process group holding the step's stdout, would
 # keep the job alive until the job limit cancels it and loses the report
 # (#24259). Output goes to a file, never the step's pipe, so a straggler cannot
-# hold the step open. Returns 124 when the budget ended it.
+# hold the step open.
 descendants() {  # descendants <pid>: every transitive child pid
   local c
   for c in $(pgrep -P "$1" 2>/dev/null); do
@@ -266,7 +260,7 @@ kill_tree() {  # kill_tree <pid> <grace-seconds>
   kill -KILL -- "-$pid" 2>/dev/null || true
   for p in $pids; do kill -KILL "$p" 2>/dev/null || true; done
 }
-run_budgeted() {  # run_budgeted <seconds> <log> <cmd...>
+run_budgeted() {  # run_budgeted <seconds> <log> <cmd...>; returns 124 when the budget ended it
   local secs="$1" log="$2" pid start=$SECONDS grace="${MUTATION_KILL_GRACE_SECONDS:-5}"
   shift 2
   case "$grace" in ''|*[!0-9]*) grace=5 ;; esac
@@ -283,6 +277,13 @@ run_budgeted() {  # run_budgeted <seconds> <log> <cmd...>
   wait "$pid"
 }
 
+
+# gremlins --diff reads `git diff --merge-base <ref>` from its own working
+# directory and matches those paths against files relative to the package it
+# mutates. Run it from inside the package with diff.relative so both sides use
+# package-relative paths; otherwise every mutant would be skipped, or (with no
+# --diff) the whole package is mutated and the job times out (#17463). Coverage
+# chdirs to the module root, so the output path must be absolute.
 errors="$out_dir/errors.tsv"
 budgeted="$out_dir/budget.tsv"
 : > "$errors"
@@ -306,7 +307,12 @@ while IFS= read -r pkg; do
   # run alone takes ~10 minutes, a per-mutant timeout of 1x coverage time.
   pkg_coefficient="$coefficient"
   case "$pkg" in pkg/dashboard|pkg/dashboard/*) pkg_coefficient="${MUTATION_DASHBOARD_TIMEOUT_COEFFICIENT:-1}" ;; esac
-  pushd "src/$pkg" > /dev/null || exit 0
+  if ! pushd "src/$pkg" > /dev/null; then
+    echo "::error::package directory src/$pkg is missing"
+    printf '%s\tpackage dir missing (not tested)\n' "$pkg" >> "$errors"
+    echo "::endgroup::"
+    continue
+  fi
   GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.relative GIT_CONFIG_VALUE_0=true \
     run_budgeted "$remaining" "$log" \
     gremlins unleash --workers "${MUTATION_WORKERS:-2}" --timeout-coefficient "$pkg_coefficient" \
@@ -328,7 +334,7 @@ while IFS= read -r pkg; do
       > "$out_abs/pkg-$i.json" 2>/dev/null || rm -f "$out_abs/pkg-$i.json"
   elif [ "$rc" -ne 0 ]; then
     echo "::error::gremlins exited $rc for $pkg"
-    if grep -qiE 'coverage.*(fail|error)|(fail|error).*coverage' "$log" 2>/dev/null; then
+    if grep -qiE 'failed to gather coverage|coverage (run )?(failed|error)|error gathering coverage' "$log" 2>/dev/null; then
       # Nothing was mutated: the package's tests failed while coverage was
       # gathered. Say so rather than let it read as a pass (#24259).
       printf '%s\texited %d (coverage failed / not tested)\n' "$pkg" "$rc" >> "$errors"
