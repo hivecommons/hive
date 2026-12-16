@@ -20,10 +20,27 @@ const path = require('node:path');
 const CSS = path.join(__dirname, 'static-src/css/sections-collapse.css');
 const css = fs.readFileSync(CSS, 'utf8');
 
+// lastRuleIndex finds the last rule whose selector list contains `selector`
+// exactly. A later pseudo-element rule (…-tiles::-webkit-scrollbar) repeats the
+// class name as a substring, so a bare lastIndexOf lands inside that rule and
+// asserts on its declarations instead of the strip's.
+function isSelectorEnd(i, selector) {
+  const ch = css[i + selector.length] || '';
+  return ch === '' || ch === '{' || ch === ',' || /\s/.test(ch);
+}
+
+function lastRuleIndex(selector) {
+  let found = -1;
+  for (let i = css.indexOf(selector); i >= 0; i = css.indexOf(selector, i + 1)) {
+    if (isSelectorEnd(i, selector)) found = i;
+  }
+  return found;
+}
+
 function block(selector) {
   // Later rules override earlier ones; the tightened rules are appended after
   // the original declarations, so inspect the last matching rule.
-  const i = css.lastIndexOf(selector);
+  const i = lastRuleIndex(selector);
   assert.ok(i >= 0, 'selector not found: ' + selector);
   const open = css.indexOf('{', i);
   const close = css.indexOf('}', open);
@@ -32,7 +49,7 @@ function block(selector) {
 }
 
 function selectorList(selector) {
-  const i = css.lastIndexOf(selector);
+  const i = lastRuleIndex(selector);
   assert.ok(i >= 0, 'selector not found: ' + selector);
   const open = css.indexOf('{', i);
   return css.slice(css.lastIndexOf('\n', i) + 1, open);
@@ -68,6 +85,12 @@ test('collapsed tile strips do not grow their card height', () => {
   assert.match(strips, /height:\s*auto/, 'fixed 26px strip height changes with wrap; use auto');
   assert.match(strips, /overflow-x:\s*auto/);
   assert.match(strips, /overflow-y:\s*hidden/, 'tiles must not spill vertically out of the header');
+  // The strip scrolls by trackpad/wheel but paints no bar: hidden, not thin,
+  // and the WebKit pseudo-element is hidden too (hivecommons/hive#24197).
+  assert.match(strips, /scrollbar-width:\s*none/, 'the strip hides its scrollbar');
+  assert.doesNotMatch(strips, /scrollbar-width:\s*thin/, 'a thin bar still paints over the tiles');
+  const bar = block('.dash-card-summary .agents-collapsed-tiles::-webkit-scrollbar');
+  assert.match(bar, /display:\s*none/, 'the WebKit scrollbar is hidden');
 });
 
 test('agent and repo tiles size their two rows instead of collapsing to zero', () => {

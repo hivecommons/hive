@@ -166,9 +166,68 @@ func (c *Engine) stageDCO(ctx context.Context, store *stagelabels.Store, key str
 	return dcoCommitStatsForHive(all, appLogin, obs.Author, selfSquash, policy.HiveAuthor), nil
 }
 
+// dcoGateSeen is what the last CI walk of a PR's head saw: whether a DCO
+// context was required on the base branch or reported on the head.
+type dcoGateSeen struct {
+	head string
+	gate bool
+}
+
+// dcoGateContexts reports whether the required or observed check sets carry
+// a DCO context, and whether they carry the squash sign-off check.
+func dcoGateContexts(required, observed map[string]bool) (gate, squashGate bool) {
+	for _, set := range []map[string]bool{required, observed} {
+		for name := range set {
+			if hgithub.IsDCOContext(name) {
+				gate = true
+			}
+			if isSquashSignoffCheck(name) {
+				squashGate = true
+			}
+		}
+	}
+	return gate, squashGate
+}
+
+func (c *Engine) rememberDCOGate(owner, repo string, number int, head string, required, observed map[string]bool) {
+	if c == nil || number <= 0 || strings.TrimSpace(head) == "" {
+		return
+	}
+	gate, _ := dcoGateContexts(required, observed)
+	c.dcoGateHeadsMu.Lock()
+	defer c.dcoGateHeadsMu.Unlock()
+	if c.dcoGateHeads == nil {
+		c.dcoGateHeads = make(map[string]dcoGateSeen)
+	}
+	c.dcoGateHeads[c.evaluatedHeadKey(owner, repo, number)] = dcoGateSeen{head: head, gate: gate}
+}
+
+// contributorDCORequired reports whether the repo requires DCO for this head,
+// by the same rule the stage pass routes on (dcoRequired): the per-repo
+// governor.labels.stage.dco.required override when set, else a DCO context
+// seen by this head's CI walk. A head with no CI walk on record is treated
+// as required, so missing evidence never lets an unsigned head merge.
+func (c *Engine) contributorDCORequired(owner, repo string, pr *gh.PullRequest) bool {
+	if policy := c.stagePolicy(); policy.DCORequired != nil {
+		if required, ok := policy.DCORequired(owner + "/" + repo); ok {
+			return required
+		}
+	}
+	head := strings.TrimSpace(pr.GetHead().GetSHA())
+	c.dcoGateHeadsMu.Lock()
+	seen, ok := c.dcoGateHeads[c.evaluatedHeadKey(owner, repo, pr.GetNumber())]
+	c.dcoGateHeadsMu.Unlock()
+	if !ok || head == "" || seen.head != head {
+		return true
+	}
+	return seen.gate
+}
+
 // contributorDCOGate requires author-matching sign-off before any Hive merge
-// of a non-Hive PR, independent of branch protection. A green label cannot
-// authorize the head and the live no-dco label can refuse it.
+// of a non-Hive PR on a repo that requires DCO (contributorDCORequired). A
+// green label cannot authorize the head and the live no-dco label can
+// refuse it. On a repo without a DCO requirement the no-dco label is
+// informational and the gate passes (hivecommons/hive#24229).
 //
 // Bot authors are exempt for the same reason the squash attribution check
 // skips them: a bot's commits cannot carry a DCO trailer (Renovate and
@@ -179,6 +238,9 @@ func (c *Engine) stageDCO(ctx context.Context, store *stagelabels.Store, key str
 func (c *Engine) contributorDCOGate(ctx context.Context, owner, repo string, pr *gh.PullRequest) (string, error) {
 	author := hgithub.SafeGetLogin(pr.GetUser())
 	if botSquashAuthor(author) || hiveAuthoredPR(stageObservation{Author: author}, c.stagePolicy(), c.transport.AppBotLogin()) {
+		return "", nil
+	}
+	if !c.contributorDCORequired(owner, repo, pr) {
 		return "", nil
 	}
 	for _, label := range pr.Labels {

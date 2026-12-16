@@ -146,6 +146,17 @@ jobs:
     - name: Guard shared Go cache (fall back when the runner volume is full)
       if: steps.select.outputs.run == 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+    - name: Remote Go build cache (read-only, flag-gated)
+      if: steps.select.outputs.run == 'true'
+      uses: ./.github/actions/gocacheprog
+      with:
+        mode: read
+        flavor: plain
+        enabled: ${{ '' }}
+        endpoint: ${{ '' }}
+        access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+        access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+        head-repo: ${{ github.event.pull_request.head.repo.full_name }}
     - name: Download Go modules (retry transient proxy resets)
       if: steps.select.outputs.run == 'true'
       uses: ./.github/actions/go-mod-download-retry
@@ -496,6 +507,9 @@ jobs:
         tar -xzf /tmp/just.tgz -C /tmp just
         sudo install -m 0755 /tmp/just /usr/local/bin/just
         just --version
+    - name: Contributor launch admission
+      working-directory: .
+      run: node --test bin/contributor-admission.test.js
     - name: Contributor K8s Workload Generation
       working-directory: .
       env:
@@ -762,24 +776,41 @@ jobs:
       if: steps.select.outputs.run == 'true'
       with:
         persist-credentials: false
+    - name: Skip when the hive image cannot change
+      if: steps.select.outputs.run == 'true' && !true && github.event_name == 'pull_request' && 'false' != 'off'
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        set -euo pipefail
+        gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename' > "$RUNNER_TEMP/changed-files.txt"
+        images=$(python3 .github/scripts/docker-affected-images.py < "$RUNNER_TEMP/changed-files.txt")
+        echo "Affected images: $images"
+        if [ "$images" != all ]; then
+          case " $images " in
+            *" hive "*) ;;
+            *) echo "skip=true" >> "$GITHUB_ENV"; echo "No dependency of the hive image changed; reporting success without rebuilding it." ;;
+          esac
+        fi
     - name: Set up Docker Buildx
-      if: steps.select.outputs.run == 'true'
+      if: env.skip != 'true' && steps.select.outputs.run == 'true'
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       with:
         cleanup: false
     - name: Resolve runner ref name
       id: ref_name
-      if: steps.select.outputs.run == 'true'
+      if: env.skip != 'true' && steps.select.outputs.run == 'true'
       run: |
         set -euo pipefail
         : "${GITHUB_REF_NAME:?GITHUB_REF_NAME is required}"
         echo "value=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
     - name: Resolve base image registry (mirror.gcr.io with docker.io fallback)
-      if: steps.select.outputs.run == 'true'
+      if: env.skip != 'true' && steps.select.outputs.run == 'true'
       uses: ./.github/actions/docker-base-registry
     - name: Build image via buildx (OCI archive, no attestations)
       id: build
-      if: steps.select.outputs.run == 'true'
+      if: env.skip != 'true' && steps.select.outputs.run == 'true'
       continue-on-error: true
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
       with:
@@ -819,6 +850,6 @@ jobs:
           GIT_HASH=${{ github.sha }}
           GIT_BRANCH=${{ steps.ref_name.outputs.value }}
     - name: Run under containerd/overlayfs and assert in-place exec
-      if: steps.select.outputs.run == 'true'
+      if: env.skip != 'true' && steps.select.outputs.run == 'true'
       shell: bash
       run: "set -euo pipefail\n# containerd ships on GitHub ubuntu runners; ensure it is up and using\n# the overlayfs snapshotter (its default) \u2014 that is what makes the\n# metacopy redirect observable.\nsudo systemctl start containerd 2>/dev/null || sudo containerd >/tmp/containerd.log 2>&1 &\nfor i in $(seq 1 30); do\n  if sudo ctr version >/dev/null 2>&1; then break; fi\n  sleep 1\ndone\nsudo ctr version\n# Confirm the overlayfs snapshotter is present (the failing runtime).\nsudo ctr plugins ls | grep -i overlayfs || {\n  echo \"overlayfs snapshotter not available on this runner\" >&2; exit 1; }\n\nIMG=\"hive-3760-guard:test\"\n# Import the OCI archive BuildKit produced into containerd. Resolve\n# the linux/amd64 platform (the archive is single-arch, but pin it so\n# the run below has a concrete manifest to unpack).\nsudo ctr images import --platform linux/amd64 --index-name \"$IMG\" /tmp/hive-oci.tar \\\n  || sudo ctr images import --index-name \"$IMG\" /tmp/hive-oci.tar\nsudo ctr images ls | grep \"$IMG\"\n\n# The assertion: exec /usr/local/bin/hive AT ITS IMAGE PATH, no copy,\n# under containerd's overlayfs snapshotter. --net-host keeps the run\n# simple; we deliberately do NOT add NET_ADMIN \u2014 a self-hosted spoke\n# has the docker/containerd default bounding set. Override the\n# entrypoint so we test the raw binary exec (the #3760 symptom is a\n# bare EPERM at execve of the binary, not an entrypoint failure).\nset +e\nout=$(sudo timeout 90s ctr run --rm --snapshotter overlayfs \\\n        --net-host \\\n        \"$IMG\" hive-3760-inplace \\\n        /usr/local/bin/hive --version 2>&1)\nrc=$?\nset -e\necho \"----- hive --version (in-place, containerd/overlayfs) -----\"\necho \"$out\"\necho \"exit=$rc\"\nif [ $rc -ne 0 ]; then\n  echo \"::error::#3760 regression: /usr/local/bin/hive failed to exec IN PLACE under containerd/overlayfs (rc=$rc). This is the BuildKit metacopy-redirect crash-loop \u2014 a plain build-side attestation/OCI-index change or a removed in-stage binary rewrite has reintroduced it.\" >&2\n  exit 1\nfi\ncase \"$out\" in\n  *\"Operation not permitted\"*|*EPERM*)\n    echo \"::error::#3760 regression: hive execve returned Operation not permitted at its image path under containerd/overlayfs.\" >&2\n    exit 1 ;;\nesac\n\n# STALE-BINARY GUARD. The exec check above passes even for an OLD hive\n# binary \u2014 a stale binary works fine, it just reports the WRONG commit.\n# A branch-persistent GHA cache once let BuildKit serve a cached\n# final-stage `COPY --from=builder /hive` layer, so the manifest digest\n# advanced but /usr/local/bin/hive was an old build (reported commit\n# 4d9c11c while HEAD had the #3760 fix). Assert the built binary's\n# embedded commit matches THIS build's commit so a stale-layer cache hit\n# is caught directly, not just an exec failure. `hive --version` prints\n# `hive 3.0.0 (commit <short7>, branch <branch>)`; main.gitShort is the\n# 7-char short SHA stamped from GIT_HASH=${{ github.sha }} at build.\nEXPECTED_SHORT=\"${GITHUB_SHA::7}\"\nREPORTED_COMMIT=$(printf '%s\\n' \"$out\" | sed -n 's/.*commit \\([0-9a-f][0-9a-f]*\\).*/\\1/p' | head -n1)\necho \"expected commit=$EXPECTED_SHORT reported commit=$REPORTED_COMMIT\"\nif [ -z \"$REPORTED_COMMIT\" ]; then\n  echo \"::error::stale-binary guard: could not parse commit from 'hive --version' output \u2014 version stamping is broken or the output format changed.\" >&2\n  exit 1\nfi\nif [ \"$REPORTED_COMMIT\" != \"$EXPECTED_SHORT\" ]; then\n  echo \"::error::stale-binary guard: shipped hive reports commit '$REPORTED_COMMIT' but this build is '$EXPECTED_SHORT'. The binary is STALE \u2014 a cached final-stage COPY --from=builder layer shipped an old /usr/local/bin/hive (the bug that let #3760's fix miss the published image). Check no-cache-filters covers the runtime stage in docker.yml.\" >&2\n  exit 1\nfi\necho \"OK: hive execs in-place under containerd/overlayfs (no copy, no NET_ADMIN) AND reports the current commit ($REPORTED_COMMIT).\"\n"

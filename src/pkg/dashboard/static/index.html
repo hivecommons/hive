@@ -733,6 +733,13 @@
       white-space: nowrap;
     }
     .avatar-menu-item:hover { background: var(--surface-2); }
+    .avatar-menu-item--submenu { display: flex; align-items: center; }
+    .avatar-menu-item--submenu .avatar-menu-item__text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .avatar-menu-item--submenu .avatar-menu-item__caret { flex: 0 0 auto; margin-left: var(--sp-3); color: var(--muted); font-size: var(--fs-2xs); line-height: 1; transition: color var(--duration-fast) ease, transform var(--duration-fast) ease; }
+    .avatar-menu-item--submenu:hover .avatar-menu-item__caret,
+    .avatar-menu-item--submenu[aria-expanded="true"] .avatar-menu-item__caret { color: var(--text); }
+    .avatar-menu-item--submenu[aria-expanded="true"] { background: var(--surface-2); }
+    .avatar-menu-item--submenu:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
     .avatar-menu-item.theme-mode-toggle { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); }
     #oc-theme-mode-label { flex: 1 1 auto; }
     .theme-mode-switch {
@@ -769,11 +776,20 @@
     .avatar-menu-layout-action { padding: var(--sp-1) var(--sp-2); border: var(--line-width) solid var(--border); border-radius: var(--r-sm); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
     .avatar-menu-layout-action:hover { color: var(--text); background: var(--surface-2); }
     .avatar-menu-caption { display: block; margin-top: var(--sp-1); color: var(--muted); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; }
-    .avatar-menu-xp { padding: var(--sp-1) var(--sp-4) var(--sp-3); }
-    .xp-tier-segmented { display: flex; gap: var(--sp-1); padding: var(--sp-1); border: var(--line-width) solid var(--line); border-radius: var(--r); background: var(--surface-2); }
-    .xp-tier-option { flex: 1 1 0; min-width: 0; padding: var(--sp-3) var(--sp-1); border: var(--line-width) solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-sm); line-height: 1.2; white-space: nowrap; text-align: center; cursor: pointer; }
+    .theme-menu { min-width: min(280px, calc(100vw - 24px)); }
+    .avatar-menu-xp { padding: var(--sp-1) var(--sp-2) var(--sp-3); }
+    .xp-tier-segmented { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-1); padding: var(--sp-1); border: var(--line-width) solid var(--line); border-radius: var(--r); background: var(--surface-2); }
+    .xp-tier-option {
+      display: block; width: 100%; min-width: 0; box-sizing: border-box;
+      padding: var(--sp-3) var(--sp-1);
+      border: var(--line-width) solid transparent; border-radius: var(--r-sm);
+      background: transparent; color: var(--muted);
+      font: inherit; font-size: var(--fs-xs); line-height: 1.2; letter-spacing: 0;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center;
+      cursor: pointer;
+    }
     .xp-tier-option:hover { color: var(--text); }
-    .xp-tier-option[aria-checked="true"] { background: color-mix(in srgb, var(--brand) 22%, transparent); border-color: var(--brand); color: var(--text); font-weight: 700; }
+    .xp-tier-option[aria-checked="true"] { background: color-mix(in srgb, var(--brand) 26%, var(--surface-1)); border-color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand); color: var(--text); font-weight: 700; }
     .xp-tier-option:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
     .avatar-menu-xp-caption { margin: var(--sp-2) var(--sp-0) var(--sp-0); color: var(--muted); font-size: var(--fs-xs); line-height: 1.3; white-space: normal; }
     .avatar-menu-signout { color: var(--red); }
@@ -1907,6 +1923,7 @@
     .ham-merged-count .ham-merged-ico .oc-version-bee-head { fill: var(--text-muted); }
     .ham-merged-count .ham-merged-n { font-variant-numeric: tabular-nums; font-weight: var(--fw-semibold); font-size: var(--ham-odo-digit); color: var(--text); }
     .ham-merged-count .ham-merged-sub { color: var(--text-muted); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); }
+    .ham-merged-count .ham-merged-vel { color: var(--text-faint); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); white-space: nowrap; }
     .ham-merged-count.cue-tick { animation: cue-count-pop 320ms ease-out; }
     .ham-merged-count .ham-merged-n, .ham-merged-count .ham-merged-sub { position: relative; display: inline-flex; align-items: center; }
     .ham-odo { display: inline-flex; align-items: stretch; white-space: pre; pointer-events: none; }
@@ -4172,6 +4189,8 @@
     .toast.sticky { cursor: pointer; padding-right: 30px; position: relative; }
     .toast-close { position: absolute; top: 4px; right: 8px; font-size: 0.9rem; line-height: 1; color: var(--muted); background: none; border: none; padding: var(--sp-1) var(--sp-2); cursor: pointer; }
     .toast-close:hover { color: var(--text); }
+    .toast.closable { padding-right: 44px; }
+    .toast.closable .toast-close { position: absolute; top: 0; right: 0; min-width: var(--tap-target-touch, 44px); min-height: var(--tap-target-touch, 44px); width: var(--tap-target-touch, 44px); height: var(--tap-target-touch, 44px); padding: 0; display: inline-flex; align-items: center; justify-content: center; }
     .toast-action { margin-left: 10px; vertical-align: middle; }
     .ham-result-toast { display: grid; gap: var(--sp-2); }
     .ham-result-head { font-weight: var(--fw-medium); }
@@ -4928,6 +4947,18 @@
     .model-combo-current:empty { display: none; }
     .model-combo-custom { color: var(--cyan); }
     .model-combo-empty { padding: var(--sp-2) var(--sp-4); font-size: var(--fs-sm); color: var(--muted); }
+    .hub-exc-label-badge { font-weight: 400; color: var(--yellow); margin-left: var(--sp-4); }
+    .hub-exc-list { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-4); }
+    .hub-exc-empty { margin-bottom: var(--sp-3); }
+    .hub-exc-row { border: 1px solid var(--border); border-radius: var(--r-sm); padding: var(--sp-3); }
+    .hub-exc-head { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+    .hub-exc-badge { padding: var(--sp-1) var(--sp-4); border-radius: var(--r-pill); font-size: var(--fs-xs); background: var(--bg); color: var(--muted); border: 1px solid var(--border); }
+    .hub-exc-badge-active { background: color-mix(in srgb, var(--yellow) 15%, transparent); color: var(--yellow); border-color: color-mix(in srgb, var(--yellow) 35%, transparent); }
+    .hub-exc-remove { margin-left: auto; }
+    .hub-exc-line { margin-top: var(--sp-1); }
+    .hub-exc-intro { margin-bottom: var(--sp-2); }
+    .hub-exc-check { display: flex; align-items: center; gap: var(--sp-2); font-weight: 400; margin-top: var(--sp-2); }
+    .hub-exc-error { color: var(--red); }
     .gov-bulk-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); margin-bottom: var(--sp-5); }
     .gov-bulk-all { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
     .gov-bulk-filter { padding: var(--sp-2) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); color: var(--text); font-size: var(--fs-sm); }
@@ -6307,7 +6338,8 @@
     .audit-sensitive-chip[role="button"]:hover, .audit-sensitive-chip[role="button"]:focus-visible { border-color: var(--yellow); background: color-mix(in srgb, var(--yellow) 22%, transparent); color: var(--yellow); outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--yellow) 24%, transparent); }
     .audit-sensitive-chip.warning { border-color: color-mix(in srgb, var(--yellow) 55%, transparent); background: color-mix(in srgb, var(--yellow) 16%, transparent); color: var(--yellow); }
     .audit-sensitive-chip.muted { color: var(--muted); }
-    .agents-collapsed-tiles, .repos-collapsed-tiles { display: flex; align-items: stretch; gap: var(--sp-2); width: min(820px, 56vw); max-width: 820px; height: 26px; overflow-x: auto; overflow-y: hidden; color: var(--muted); scrollbar-width: thin; }
+    .agents-collapsed-tiles, .repos-collapsed-tiles { display: flex; align-items: stretch; gap: var(--sp-2); width: min(820px, 56vw); max-width: 820px; height: 26px; overflow-x: auto; overflow-y: hidden; color: var(--muted); scrollbar-width: none; }
+    .agents-collapsed-tiles::-webkit-scrollbar { display: none; height: 0; }
     .repos-collapsed-tiles { overflow: hidden; }
     .agent-collapsed-tile, .repo-collapsed-tile { flex: 0 0 136px; min-width: 118px; max-width: 154px; border: 1px solid var(--line-subtle); border-radius: var(--r); background: color-mix(in srgb, var(--surface-2) 64%, transparent); color: var(--text); cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: 1fr 1fr; gap: 0 var(--sp-2); align-items: center; padding: var(--sp-1) var(--sp-2); font: inherit; font-size: var(--fs-2xs); line-height: 1.1; text-align: left; }
     .agent-collapsed-tile:hover, .agent-collapsed-tile:focus-visible, .repo-collapsed-tile:hover, .repo-collapsed-tile:focus-visible { border-color: var(--border); background: var(--surface-2); outline: none; }
@@ -6345,8 +6377,9 @@
     .dash-card-summary .repos-collapsed-tiles {
       width: auto; max-width: 100%; min-width: 0; flex: 1 1 auto;
       height: auto; padding-block: var(--sp-1); align-items: stretch;
-      overflow-x: auto; overflow-y: hidden; scrollbar-width: thin;
+      overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
     }
+    .dash-card-summary .agents-collapsed-tiles::-webkit-scrollbar { display: none; height: 0; }
     #agents-section {
       --control-panel-tile-min-w: 9.375rem;
       --control-panel-tile-w: 11rem;
@@ -6731,7 +6764,7 @@
       #activity-monitor-meta > :not(.ham-count) { display: none; }
       #activity-monitor-section .dash-card-body { overflow: clip; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
-      .ham-sticky .ham-merged-sub { display: none; }
+      .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel { display: none; }
       .ham-sticky .ham-merged-count, .ham-sticky .ham-queue-chip { flex: 0 0 auto; min-height: var(--tap-target); }
       .ham-compact { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); }
       .ham-compact-scroll { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
@@ -7472,7 +7505,7 @@
       #activity-monitor-section .dash-card-body { overflow: clip; }
       #activity-monitor-panel .ham-cols { display: none; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
-      .ham-sticky .ham-merged-sub { display: none; }
+      .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel { display: none; }
       .ham-sticky .ham-merged-count, .ham-sticky .ham-queue-chip { flex: 0 0 auto; min-height: var(--tap-target); }
       .ham-compact { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); }
       .ham-compact-scroll { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
@@ -8792,7 +8825,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
   width: var(--hive-skin-menu-w);
   max-height: var(--hive-skin-menu-max-h);
   overflow: auto;
-  z-index: var(--z-sticky);
+  z-index: 10000;
   padding: var(--sp-3);
   border: var(--line-width) solid var(--line);
   border-radius: var(--r-lg);
@@ -11026,18 +11059,22 @@ html[data-ff="phone"] .hive-row-menu {
                The container keeps the #oc-xp-tier id (hidden until a status
                frame resolves a layer, and hidden by the getting-started gate)
                so the existing hide rules keep working. Each option is a
-               role="radio" button; experience.js renders the selected state
-               and the "Full console" advanced label at ACMM L6. -->
+               role="radio" button in a three-cell segmented grid; a cell never
+               grows past its third of the menu width, so a long label (the
+               "Full console" advanced name at ACMM L6) ellipsizes inside its
+               own cell instead of inking over its neighbour. The titles repeat
+               the full label for the ellipsized cases. experience.js renders
+               the selected state and the "Full console" advanced label. -->
           <div class="avatar-menu-xp" id="oc-xp-tier" hidden>
             <div class="xp-tier-segmented" role="radiogroup" aria-label="View level" aria-describedby="oc-xp-tier-caption" title="Experience layer for this hive. Layers change what you see, never what you may do.">
-              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="beginner" data-action="setExperienceTier" data-arg0="beginner">Beginner</button>
-              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="intermediate" data-action="setExperienceTier" data-arg0="intermediate">Intermediate</button>
-              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="advanced" data-action="setExperienceTier" data-arg0="advanced">Advanced</button>
+              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="beginner" data-action="setExperienceTier" data-arg0="beginner" title="Beginner">Beginner</button>
+              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="intermediate" data-action="setExperienceTier" data-arg0="intermediate" title="Intermediate">Intermediate</button>
+              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="advanced" data-action="setExperienceTier" data-arg0="advanced" title="Advanced">Advanced</button>
             </div>
             <p class="avatar-menu-xp-caption" id="oc-xp-tier-caption">View level changes what you see, never what you may do.</p>
           </div>
           <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="skin-coach-btn" data-action="openSkinCoach" title="Skin Coach: answer four questions and get a proposed look and layer. Nothing applies until you confirm."><span class="nav-chip__icon" aria-hidden="true">✨</span> Coach</button>
-          <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="oc-skin-btn" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Skins"><span class="nav-chip__icon" aria-hidden="true">🎨</span><span id="oc-skin-btn-label">Skins</span></button>
+          <button type="button" data-ux-tier="beginner" class="avatar-menu-item avatar-menu-item--submenu" role="menuitem" id="oc-skin-btn" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Skins"><span class="nav-chip__icon" aria-hidden="true">🎨</span><span class="avatar-menu-item__text" id="oc-skin-btn-label">Skins</span><span class="avatar-menu-item__caret" aria-hidden="true">▾</span></button>
         </div>
       </div>
       <button type="button" class="nav-chip nav-chip--action" id="oc-settings-btn" data-action="openConfigDialog" data-arg0="governor" title="Settings — governor, agents, thresholds, and all hive settings" aria-label="Settings"><span class="nav-chip__icon" aria-hidden="true">⚙</span><span class="nav-chip__label">Settings</span><span class="settings-skills-warn" id="oc-settings-skills-warn" hidden></span></button>
@@ -11557,9 +11594,10 @@ html[data-ff="phone"] .hive-row-menu {
           <button type="button" class="ham-chip" data-action="hamFilter" data-arg0="kind" data-arg1="issue" aria-pressed="false">Issues</button>
         </span>
         <label class="ham-repo-filter"><span>Repo</span><select id="activity-monitor-repo" class="ham-select" data-change-action="hamFilter" data-arg0="repo" data-arg-types="s,v"><option value="">All repos</option></select></label>
-        <input id="activity-monitor-q" class="ham-input" type="search" placeholder="Search # or title…" autocomplete="off" spellcheck="false" aria-label="Search by number or title" data-input-action="hamFilter" data-arg0="q" data-arg-types="s,w">
+        <input id="activity-monitor-q" class="ham-input" type="search" placeholder="Search #, title, or author:login…" autocomplete="off" spellcheck="false" aria-label="Search by number, title, or author:login" data-input-action="hamFilter" data-arg0="q" data-arg-types="s,w">
         <label class="ham-repo-filter"><span>Since</span><select id="activity-monitor-age" class="ham-select" data-change-action="hamFilter" data-arg0="age" data-arg-types="s,v" title="Time on the current step (or open, when no step is known)"><option value="any">Any age</option><option value="1h">Over 1 hour</option><option value="1d">Over 1 day</option><option value="1w">Over 1 week</option><option value="stale">Past the stage dwell</option></select></label>
         <label class="ham-repo-filter"><span>Author</span><select id="activity-monitor-author" class="ham-select" data-change-action="hamFilter" data-arg0="author" data-arg-types="s,v"><option value="any">Any author</option><option value="human">Human</option><option value="clanker">Clanker</option><option value="hive">Hive</option></select></label>
+        <label class="ham-repo-filter"><span>Filed by</span><select id="activity-monitor-filed-by" class="ham-select" data-ux-tier="beginner" data-change-action="hamFilter" data-arg0="filedBy" data-arg-types="s,v"><option value="">Anyone</option></select></label>
         <button type="button" class="ham-chip" id="activity-monitor-attention" data-action="hamFilter" data-arg0="attention" data-arg1="toggle" aria-pressed="false" title="Stalled, held, hive bot lacks permission, needs-human, needs-decision, needs-rebase, blocked, on 045 / 071 / 072 / 085 / 090, or regressed while parked on a person. Merge-gate pills (sentinel, needs-human, needs-decision) count only once the PR reaches the merge gate">Needs attention</button>
         <button type="button" class="ham-chip ham-chip--waiting" id="activity-monitor-waiting" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="false" title="Only items parked on you: a decision asked at 045 / 085, a PR ready for a human merge at 090, an approval the hive cannot give, or a contributor offline past their grace so you are the fallback. Same rows as the sidebar's orange badge and the topbar's Waiting on you pill">Waiting on you</button>
         <label class="ham-repo-filter"><span>Decisions</span><select id="activity-monitor-acted" class="ham-select" data-change-action="hamFilter" data-arg0="acted" data-arg-types="s,v" aria-label="Filter by whether you acted on the row" title="Awaiting my decision: parked on a person, no action recorded yet. I acted: an action was recorded from this dashboard (history badge). Acted, still stuck: acted, but the item has not moved past that stage (amber history badge)"><option value="any">Any</option><option value="awaiting">Awaiting my decision</option><option value="acted">I acted</option><option value="stuck">Acted, still stuck</option></select></label>
@@ -11590,7 +11628,7 @@ html[data-ff="phone"] .hive-row-menu {
           <button type="button" class="ham-chip ham-compact-more" id="activity-monitor-filters" data-action="openStageTrackerFilterSheet" aria-haspopup="dialog" aria-expanded="false" title="Repo, search, since, author, decisions, sort, group, per page and labels">⋯ Filters<span class="ham-chip-n" hidden>0</span></button>
         </div>
         <span class="ham-sticky-live" id="activity-monitor-merged-live" role="status" aria-live="polite"></span>
-        <button type="button" class="ham-chip ham-merged-count" id="activity-monitor-merged" data-action="hamMergedToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-merged-pop" title="Merged: 0 all time"><svg class="ham-merged-ico" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg><span class="ham-merged-word">Merged </span><span class="ham-merged-n">0</span><span class="ham-merged-sub">0 today · 0 this week</span></button>
+        <button type="button" class="ham-chip ham-merged-count" id="activity-monitor-merged" data-action="hamMergedToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-merged-pop" title="Merged: 0 all time"><svg class="ham-merged-ico" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg><span class="ham-merged-word">Merged </span><span class="ham-merged-n">0</span><span class="ham-merged-sub">0 today · 0 this week</span><span class="ham-merged-vel" hidden></span></button>
         <div class="ham-merged-pop" id="activity-monitor-merged-pop" role="dialog" aria-label="Recent merges" hidden></div>
         <button type="button" class="ham-chip ham-queue-chip" id="activity-monitor-queue" data-action="hamQueueToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-queue-pop" title="Merge queue: empty" hidden>⛓ Merge queue <span class="ham-queue-n">0</span></button>
         <div class="ham-merged-pop ham-queue-pop" id="activity-monitor-queue-pop" role="dialog" aria-label="Merge queue" hidden></div>
@@ -16113,6 +16151,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
   var TRYON_BAR_ID = 'skin-tryon-bar';
   var TRYON_SAFE_MODE = 'off';
   var RESIZE_DEBOUNCE_MS = 300;
+  // Gap between the skins list and the menu/trigger that opened it, and the
+  // minimum distance it keeps from the viewport edge.
+  var SKIN_MENU_GAP = 6;
+  var SKIN_MENU_MARGIN = 8;
   // The session funnel (js/tooltips-dialogs.js) names the recovery for an
   // expired session; these are the codes the /api auth gate and the dashboard
   // fetch guard use for "you are signed out", never a skin validation error.
@@ -16716,6 +16758,46 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     paintSwatches(menu);
   }
 
+  // placeMenu anchors the open list to the control that opened it. The list
+  // used to be pinned to the viewport's top-right corner, which was right when
+  // the trigger was a topbar chip; now that the trigger sits inside the avatar
+  // menu (a centered dropdown), the pinned corner put the list across the page
+  // and under the mini gauges. It opens as a flyout on the dropdown's left, or
+  // below the trigger when there is no room, always inside the viewport. The
+  // <=768px layout is left to CSS, which makes the list full-width.
+  function placeMenu(menu, btn) {
+    if (!menu || !btn) return;
+    if (typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 768px)').matches) {
+      menu.style.left = '';
+      menu.style.top = '';
+      menu.style.right = '';
+      return;
+    }
+    var anchor = document.getElementById('oc-theme-menu');
+    var anchorRect = (anchor && !anchor.hasAttribute('hidden')) ? anchor.getBoundingClientRect() : null;
+    var btnRect = btn.getBoundingClientRect();
+    // Measure at the origin so the offsets used below are the list's own size.
+    menu.style.right = 'auto';
+    menu.style.left = '0px';
+    menu.style.top = '0px';
+    var width = menu.offsetWidth;
+    var height = menu.offsetHeight;
+    var left;
+    var top;
+    if (anchorRect && anchorRect.left - width - SKIN_MENU_GAP >= SKIN_MENU_MARGIN) {
+      left = anchorRect.left - width - SKIN_MENU_GAP;
+      top = btnRect.top;
+    } else {
+      left = btnRect.right - width;
+      top = btnRect.bottom + SKIN_MENU_GAP;
+    }
+    left = Math.max(SKIN_MENU_MARGIN, Math.min(left, window.innerWidth - width - SKIN_MENU_MARGIN));
+    var maxTop = window.innerHeight - height - SKIN_MENU_MARGIN;
+    if (top > maxTop) top = Math.max(SKIN_MENU_MARGIN, maxTop);
+    menu.style.left = Math.round(left) + 'px';
+    menu.style.top = Math.round(top) + 'px';
+  }
+
   function toggleMenu() {
     var menu = document.getElementById('oc-skin-menu');
     var btn = document.getElementById('oc-skin-btn');
@@ -16724,6 +16806,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     if (open) {
       renderMenu();
       menu.removeAttribute('hidden');
+      placeMenu(menu, btn);
     } else {
       menu.setAttribute('hidden', '');
     }
@@ -16811,6 +16894,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       refresh();
     }
     window.addEventListener('resize', onResize);
+    function repositionMenu() {
+      var menu = document.getElementById('oc-skin-menu');
+      var btn = document.getElementById('oc-skin-btn');
+      if (!menu || menu.hasAttribute('hidden')) return;
+      placeMenu(menu, btn);
+    }
+    window.addEventListener('resize', repositionMenu);
+    window.addEventListener('scroll', repositionMenu, { passive: true });
     document.addEventListener('click', function (e) {
       var menu = document.getElementById('oc-skin-menu');
       var btn = document.getElementById('oc-skin-btn');
@@ -16835,6 +16926,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
   window.hiveSkinEsc = skinEsc;
   window.hiveSkinRowLabel = skinRowLabel;
   window.hiveSkinPaintSwatches = paintSwatches;
+  window.hiveSkinPlaceMenu = placeMenu;
   window.hiveSkinTryOnParamFor = tryOnParamFor;
   window.hiveSkinTryOnRefFor = tryOnRefFor;
   window.hiveSkinTryOnBarHTML = tryOnBarHTML;
@@ -24053,7 +24145,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_SHARED_COLLAPSED_KEY = 'hive.tracker.shared.collapsed';
     var _stageTrackerSharedCollapsed = {};
     function stageTrackerDefaultFilter() {
-      return { kind: 'all', repo: '', q: '', labels: [], needsHuman: false, onHold: false, waitingOnYou: false, attentionFirst: true, age: 'any', author: 'any', attention: false, acted: 'any', sort: 'furthest', col: '', dir: 'desc', size: STAGE_TRACKER_DEFAULT_PAGE_SIZE, page: 1 };
+      return { kind: 'all', repo: '', q: '', labels: [], needsHuman: false, onHold: false, waitingOnYou: false, attentionFirst: true, age: 'any', author: 'any', filedBy: '', attention: false, acted: 'any', sort: 'furthest', col: '', dir: 'desc', size: STAGE_TRACKER_DEFAULT_PAGE_SIZE, page: 1 };
     }
     var _stageTrackerFilter = stageTrackerDefaultFilter();
     // Type-to-filter text of the "all labels" dialog (not persisted).
@@ -29842,6 +29934,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       f.attentionFirst = f.attentionFirst !== false;
       if (!(f.age in STAGE_TRACKER_AGE_MS) && f.age !== 'stale') f.age = 'any';
       if (['human', 'clanker', 'hive'].indexOf(f.author) < 0) f.author = 'any';
+      f.filedBy = typeof f.filedBy === 'string' ? f.filedBy.trim().toLowerCase() : '';
       f.attention = !!f.attention;
       if (STAGE_TRACKER_ACTED_FILTERS.indexOf(f.acted) < 0) f.acted = 'any';
       if (STAGE_TRACKER_SORTS.indexOf(f.sort) < 0) f.sort = 'furthest';
@@ -29856,7 +29949,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // True when any narrowing filter (not sort / paging) is set.
     function stageTrackerFilterActive(f) {
-      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.needsHuman || f.onHold || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || f.attention || f.acted !== 'any';
+      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.needsHuman || f.onHold || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || !!f.filedBy || f.attention || f.acted !== 'any';
     }
 
     // How many narrowing filters the phone Filters sheet holds are set:
@@ -29864,7 +29957,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // attention / waiting-on-you chips, which sit on the compact bar.
     function stageTrackerSheetFilterCount(f) {
       f = stageTrackerNormalizeFilter(f);
-      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + (f.needsHuman ? 1 : 0) + (f.onHold ? 1 : 0);
+      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.filedBy ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + (f.needsHuman ? 1 : 0) + (f.onHold ? 1 : 0);
     }
 
     // Does one item pass the narrowing filters? ctx.nowMs anchors the age
@@ -29874,8 +29967,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (f.kind !== 'all' && item.kind !== f.kind) return false;
       if (f.waitingOnYou && !item.waiting_on_you) return false;
       if (f.repo && item.repo !== f.repo) return false;
-      if (f.q) {
-        const q = f.q.trim().toLowerCase();
+      const q = f.q.trim().toLowerCase();
+      const authorQuery = q.startsWith('author:') && /^author:(@?[\w-]+(?:\[bot\])?)$/.exec(q);
+      if (f.filedBy || authorQuery) {
+        const filer = String(item.author || '').toLowerCase();
+        const viewer = String(ctx.viewerLogin || '').toLowerCase();
+        if (!filer) return false;
+        if (f.filedBy && filer !== (f.filedBy === '@me' ? viewer : f.filedBy)) return false;
+        if (authorQuery && filer !== (authorQuery[1] === '@me' ? viewer : authorQuery[1].replace(/^@/, ''))) return false;
+      }
+      if (f.q && !authorQuery) {
         const num = q.replace(/^#/, '');
         const byNumber = /^\d+$/.test(num) && String(item.number) === num;
         const byTitle = String(item.title || '').toLowerCase().indexOf(q) >= 0;
@@ -30397,7 +30498,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // `?filter=waiting-on-you`; it is never an `am.*` key.
     // tracker url view helpers begin
     const STAGE_TRACKER_URL_PREFIX = 'am.';
-    const STAGE_TRACKER_URL_KEYS = ['kind', 'repo', 'q', 'age', 'author', 'acted', 'sort', 'col', 'dir', 'labels', 'needsHuman', 'onHold', 'attention'];
+    const STAGE_TRACKER_URL_KEYS = ['kind', 'repo', 'q', 'age', 'author', 'filedBy', 'acted', 'sort', 'col', 'dir', 'labels', 'needsHuman', 'onHold', 'attention'];
     const STAGE_TRACKER_URL_BOOLS = ['needsHuman', 'onHold', 'attention'];
     const STAGE_TRACKER_URL_CREDENTIAL_PARAMS = ['token', 'access_token'];
     // Pure: the { filter, group } an `am.*` URL describes, or null when it
@@ -30619,6 +30720,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         case 'q': f.q = value || ''; break;
         case 'age': f.age = value || 'any'; break;
         case 'author': f.author = value || 'any'; break;
+        case 'filedBy': f.filedBy = value || ''; break;
         case 'attention': f.attention = value === 'toggle' ? !f.attention : !!value; break;
         case 'acted': f.acted = value || 'any'; break;
         case 'sort': {
@@ -30650,6 +30752,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
       stageTrackerSaveFilter();
       renderStageTracker();
+    }
+
+    function stageTrackerFiledByOptions(items, selected, viewerLogin) {
+      const logins = new Map();
+      for (const item of items) {
+        if (!item.author || stageTrackerIsStandingMeta(item)) continue;
+        const key = item.author.toLowerCase();
+        if (!logins.has(key)) logins.set(key, item.author);
+      }
+      // Keep an explicit selection visible if its last row leaves the tracker.
+      if (selected && selected !== '@me' && !logins.has(selected)) logins.set(selected, selected);
+      const option = (value, label) => `<option value="${esc(value)}"${selected === value ? ' selected' : ''}>${esc(label)}</option>`;
+      return option('', 'Anyone') + (viewerLogin ? option('@me', 'Me') : '')
+        + Array.from(logins.keys()).sort().map(key => option(key, logins.get(key))).join('');
     }
 
     // Push the filter state into the toolbar controls (they may have been
@@ -31650,13 +31766,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const want = '<option value="">All repos</option>' + repos.map(r => `<option value="${esc(r)}"${r === f.repo ? ' selected' : ''}>${esc(r)}</option>`).join('');
         if (sel.innerHTML !== want) sel.innerHTML = want;
       }
+      const viewerLogin = window._hiveGitHubLogin || '';
+      const filer = document.getElementById('activity-monitor-filed-by');
+      if (filer) {
+        const want = stageTrackerFiledByOptions(d.items, f.filedBy, viewerLogin);
+        if (filer.innerHTML !== want) filer.innerHTML = want;
+        if (f.filedBy === '@me' && !viewerLogin) filer.selectedIndex = -1;
+      }
       const sortCols = document.getElementById('activity-monitor-sort-columns');
       if (sortCols && typeof stageTrackerSortColumnOptions === 'function') {
         const want = stageTrackerSortColumnOptions(stages, d.workflows).map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('');
         if (sortCols.innerHTML !== want) sortCols.innerHTML = want;
       }
       stageTrackerSyncToolbar(f);
-      const ctx = { nowMs, stages, moves: _stageTrackerMoves };
+      const ctx = { nowMs, stages, moves: _stageTrackerMoves, viewerLogin };
       // Workflow-model columns for bound repositories (hivecommons/hive#17620).
       ctx.workflows = d.workflows || null;
       ctx.workers = stageTrackerWorkers(window._lastStatus);
@@ -32064,6 +32187,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // The human-gate pill's reason-bound verbs (hivecommons/hive#17470).
       'gate:decide': 'Decide', 'gate:request-changes': 'Request changes', 'gate:confirm-sentinel': 'Confirm safe',
     };
+    // Pure: what a verb is called on this row. On a head whose CI is red or
+    // inconclusive "Let hive decide" is not a merge decision: it posts one
+    // instruction to make CI green, and it reads "Ask author to fix CI"
+    // everywhere the row names it. '' for every other verb and row.
+    function stageTrackerCIVerbLabel(id, item) {
+      if (id !== 'decide:delegate' || typeof stageTrackerCIBlocksHead !== 'function' || !stageTrackerCIBlocksHead(item)) return '';
+      return typeof STAGE_TRACKER_CI_NUDGE_LABEL === 'string' ? STAGE_TRACKER_CI_NUDGE_LABEL : 'Ask author to fix CI';
+    }
     // Actions that end with a commit on the base branch — the lead
     // "Approve and let hive merge" (the hive's sweep merges on its next
     // tick once CI is green) and the secondary "Merge now as maintainer":
@@ -32303,14 +32434,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // no decision closes — hivecommons/docs#612); its reason wins.
       const served = stageTrackerServerDelegate(item);
       const delegateOff = !!served && served.enabled === false;
-      out.push({ id: 'decide:delegate', label: 'Let hive decide', hint: 'delegate', enabled: enabled && !delegateOff, why: delegateOff ? (served.reason_if_disabled || 'The hive cannot decide this one') : why });
+      out.push({ id: 'decide:delegate', label: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', item) : '') || 'Let hive decide', hint: 'delegate', enabled: enabled && !delegateOff, why: delegateOff ? (served.reason_if_disabled || 'The hive cannot decide this one') : why });
       if (item.kind === 'pr') {
         out.push({ id: 'decide:approve', label: 'Approve (/lgtm + /approve)', enabled, why });
         out.push({ id: 'decide:close-superseded', label: 'Close as superseded by…', enabled, why, danger: true });
         out.push({ id: 'decide:close-wontfix', label: "Won't fix…", enabled, why, danger: true });
         out.push({ id: 'decide:direction', label: 'Give direction…', enabled, why });
+        // A red or inconclusive head drops the approval and the merges, and
+        // says so on the remaining delegate verb.
+        const gated = typeof stageTrackerCIGateOptions === 'function' ? stageTrackerCIGateOptions(out, item) : out;
         // A head whose CI or review is still running is not decided on yet.
-        return typeof stageTrackerMidFlightApply === 'function' ? stageTrackerMidFlightApply(out, item) : out;
+        return typeof stageTrackerMidFlightApply === 'function' ? stageTrackerMidFlightApply(gated, item) : gated;
       }
       out.push({ id: 'decide:approve', label: 'Approve direction', enabled, why });
       out.push({ id: 'decide:direction', label: 'Send back to the hive…', enabled, why });
@@ -33159,12 +33293,24 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // An issue row's popover may name its nested PR's takeover options.
       const tkTarget = typeof stageTrackerTakeoverTarget === 'function' ? stageTrackerTakeoverTarget(item) : null;
       if (tkTarget && tkTarget !== item) for (const a of stageTrackerTakeoverActions(tkTarget, ctx || { user: false, canHold: false, canHuman: false })) if (!flat[a.id]) flat[a.id] = a;
-      const out = server.map(o => {
-        const c = flat[o.action];
-        const enabled = !!o.enabled && !!(c && c.enabled);
-        const why = enabled ? '' : (o.reason_if_disabled || (c ? c.why : 'Not available on this row') || '');
-        return { id: o.action, label: o.label || STAGE_TRACKER_ACTION_LABELS[o.action] || o.action, enabled, why, consequence: o.consequence || '', danger: !!(c && c.danger) || /^decide:close-/.test(o.action), url: o.url || (c && c.url) || '' };
-      });
+      // The head's CI state narrows the server's list the same way it
+      // narrows the row's own: no approval, no merge, and the delegate
+      // verb reads as the author nudge.
+      const blockedCi = typeof stageTrackerCIBlocksHead === 'function' && stageTrackerCIBlocksHead(item);
+      const allowed = o => {
+        if (!blockedCi) return true;
+        if (typeof stageTrackerCIAllowsAction === 'function') return stageTrackerCIAllowsAction(o.action, item);
+        return typeof STAGE_TRACKER_CI_BLOCKED_VERBS === 'undefined' || STAGE_TRACKER_CI_BLOCKED_VERBS.indexOf(o.action) < 0;
+      };
+      const out = server
+        .filter(allowed)
+        .map(o => {
+          const c = flat[o.action];
+          const enabled = !!o.enabled && !!(c && c.enabled);
+          const why = enabled ? '' : (o.reason_if_disabled || (c ? c.why : 'Not available on this row') || '');
+          const nudge = typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel(o.action, item) : '';
+          return { id: o.action, label: nudge || o.label || STAGE_TRACKER_ACTION_LABELS[o.action] || o.action, enabled, why, consequence: o.consequence || '', danger: !!(c && c.danger) || /^decide:close-/.test(o.action), url: o.url || (c && c.url) || '' };
+        });
       // "Let hive decide" leads — except where the server's first option
       // is the merge the pill asks for (090: hivecommons/hive#15078).
       const lead = out.findIndex(o => o.id === 'decide:delegate');
@@ -33650,7 +33796,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Run one action over the items in order, one request each (a hive-wide
     // one once), reporting progress and the per-row outcome.
     async function stageTrackerRunActions(items, id, payload, rows) {
-      const label = stageTrackerActionLabel(id);
+      // A CI-blocked delegate is the author nudge, and every toast and
+      // summary line reads that name.
+      const nudge = items && items.length && typeof stageTrackerCIBlocksHead === 'function' && items.every(stageTrackerCIBlocksHead) ? ((typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel(id, items[0]) : '')) : '';
+      const label = nudge || stageTrackerActionLabel(id);
       const prog = stageTrackerProgressToast(label, items.length);
       const results = [];
       const once = {};
@@ -33844,6 +33993,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerDelegateConfirm(items) {
       const refs = (items || []).map(stageTrackerRefOf).join(', ');
       const sentinel = stageTrackerSentinelPreface(items);
+      // A head whose CI is red or inconclusive is not decided: the one
+      // action is the nudge to its author, and the dialog says that, not
+      // "Let hive decide".
+      const list = (items || []).filter(Boolean);
+      if (list.length && typeof stageTrackerCIBlocksHead === 'function' && list.every(stageTrackerCIBlocksHead)) {
+        return {
+          title: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', list[0]) : '') || 'Ask author to fix CI',
+          message: (sentinel ? sentinel + '\n\n' : '') + 'Ask the author of ' + refs + ' to make CI green? The hive posts one instruction on the PR — make the failing checks pass — and nothing else: nothing is approved, merged, or re-authored. Merge stays with you once the checks pass.',
+          confirmLabel: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', list[0]) : '') || 'Ask author to fix CI',
+          danger: !!sentinel,
+        };
+      }
       return { title: 'Let hive decide', message: (sentinel ? sentinel + '\n\n' : '') + 'Let the hive decide ' + refs + ' as the owner\'s delegate, under the owner-delegate policy? ' + STAGE_TRACKER_DELEGATE_EXPLANATION, confirmLabel: 'Let hive decide', danger: !!sentinel };
     }
     // The "Let hive decide" preview (hivecommons/hive#15126), redesigned on
@@ -33888,8 +34049,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // The finding is the row's sentinel preface, or, when the row predates
     // the alert, the plan's own sentinel_finding: the chip and the danger
     // primary follow the server's sentinel label either way.
-    function stageTrackerDelegatePlanView(plans, sentinel) {
+    function stageTrackerDelegatePlanView(plans, sentinel, copy) {
       plans = plans || [];
+      copy = copy || {};
       const finding = sentinel || plans.filter(pl => pl && pl.sentinel_alert).map(pl => '⚠ ' + (pl.ref || ('#' + pl.number)) + ' — ' + String(pl.sentinel_finding || STAGE_TRACKER_SENTINEL_TIP)).join('\n');
       // One item: "repo#N · title"; a batch names each item on its own
       // block instead, so no reference is printed twice.
@@ -33916,7 +34078,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         : ((pl.ladder && pl.ladder.ruled_out) || [])));
       const mergeable = stageTrackerDelegatePlanMergeable(plans);
       return {
-        title: STAGE_TRACKER_PLAN_TITLE,
+        title: copy.title || STAGE_TRACKER_PLAN_TITLE,
+        primary: copy.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE,
+        // The nudge is never a merge: no merge button rides beside it.
+        nudge: !!copy.nudge,
         subject,
         finding,
         decisions,
@@ -33924,7 +34089,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         rails: STAGE_TRACKER_PLAN_RAILS,
         mergeable,
         mergeWhy: mergeable ? '' : (stageTrackerDelegatePlanMergeReason(plans) || STAGE_TRACKER_PLAN_MERGE_WHY),
-        showMerge: stageTrackerDelegatePlanOffersMerge(plans),
+        showMerge: !copy.nudge && stageTrackerDelegatePlanOffersMerge(plans),
         mergeAction: stageTrackerDelegatePlanMergeAction(plans),
         mergeLabel: stageTrackerDelegatePlanMergeLabel(plans),
         danger: !!finding,
@@ -33972,7 +34137,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         + '<div class="hive-dialog-buttons">'
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>'
         + (view.showMerge ? '<button type="button" class="hv-btn btn-secondary hive-dialog-btn ham-plan-merge"' + (view.mergeable ? '' : ' aria-disabled="true" disabled title="' + esc(view.mergeWhy) + '"') + '>' + esc(view.mergeLabel || STAGE_TRACKER_PLAN_BUTTON_MERGE) + '</button>' : '')
-        + '<button type="button" class="hv-btn ' + (view.danger ? 'btn-danger' : 'btn-primary') + ' hive-dialog-btn primary" data-initial-focus>' + esc(STAGE_TRACKER_PLAN_BUTTON_DELEGATE) + '</button>'
+        + '<button type="button" class="hv-btn ' + (view.danger ? 'btn-danger' : 'btn-primary') + ' hive-dialog-btn primary" data-initial-focus>' + esc(view.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE) + '</button>'
         + '</div>';
     }
     // Pure: the preview's visible words — everything outside Details and
@@ -34115,10 +34280,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_PLAN_RETRY = 'Retry';
     const STAGE_TRACKER_PLAN_BUTTONS_OPEN = '<div class="hive-dialog-buttons">';
     // Pure: the title + subject + "Asking the hive…" skeleton body.
-    function stageTrackerDelegatePlanSkeletonContent(subject, sentinel, caption) {
+    function stageTrackerDelegatePlanSkeletonContent(subject, sentinel, caption, copy) {
+      copy = copy || {};
       const esc = hiveDialogEscape;
       const lines = Array.from({ length: STAGE_TRACKER_PLAN_SKELETON_LINES }, () => '<span class="ham-plan-skeleton-line" aria-hidden="true"></span>').join('');
-      return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(STAGE_TRACKER_PLAN_TITLE) + '</div>'
+      return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(copy.title || STAGE_TRACKER_PLAN_TITLE) + '</div>'
         + '<div class="ham-plan-subject">' + esc(subject) + (sentinel ? ' ' + stageTrackerSentinelAlertChipHtml(sentinel) : '') + '</div>'
         + '<div class="hive-dialog-body ham-plan-body ham-plan-skeleton" role="status" aria-live="polite">'
         + '<div class="ham-plan-eyebrow">' + esc(STAGE_TRACKER_PLAN_EYEBROW) + '</div>'
@@ -34132,13 +34298,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // dialog's .modal-scroll body, so hiveWireDialog turns the preview into
     // the dashboard's full-screen sheet: ✕, the body the only scroller, the
     // buttons pinned to the bottom. Desktop keeps the centred dialog.
-    function stageTrackerDelegatePlanSkeletonHtml(subject, sentinel, caption, sheet) {
+    function stageTrackerDelegatePlanSkeletonHtml(subject, sentinel, caption, sheet, copy) {
       const esc = hiveDialogEscape;
-      return '<div class="ham-plan-content' + (sheet ? ' modal-scroll' : '') + '">' + stageTrackerDelegatePlanSkeletonContent(subject, sentinel, caption) + '</div>'
+      copy = copy || {};
+      return '<div class="ham-plan-content' + (sheet ? ' modal-scroll' : '') + '">' + stageTrackerDelegatePlanSkeletonContent(subject, sentinel, caption, copy) + '</div>'
         + STAGE_TRACKER_PLAN_BUTTONS_OPEN
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn cancel" data-initial-focus>Cancel</button>'
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn ham-plan-merge" hidden>' + esc(STAGE_TRACKER_PLAN_BUTTON_MERGE) + '</button>'
-        + '<button type="button" class="hv-btn ' + (sentinel ? 'btn-danger' : 'btn-primary') + ' hive-dialog-btn primary" disabled aria-disabled="true">' + esc(STAGE_TRACKER_PLAN_BUTTON_DELEGATE) + '</button>'
+        + '<button type="button" class="hv-btn ' + (sentinel ? 'btn-danger' : 'btn-primary') + ' hive-dialog-btn primary" disabled aria-disabled="true">' + esc(copy.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE) + '</button>'
         + '</div>';
     }
     // Pure: the inline error that replaces the skeleton, with Retry. The
@@ -34182,7 +34349,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerDelegatePlanRetryable(failed) {
       return (failed || []).some(pl => !pl || (pl.retryable !== false && pl.reason !== 'not-open' && pl.reason !== 'config'));
     }
-    function stageTrackerDelegatePlanErrorContent(subject, failed, host) {
+    function stageTrackerDelegatePlanErrorContent(subject, failed, host, copy) {
+      copy = copy || {};
       const esc = hiveDialogEscape;
       failed = (failed || []).map(pl => pl || { error: 'no plan' });
       const hive = stageTrackerDelegatePlanHiveLabel(failed, host);
@@ -34191,7 +34359,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return '<p class="ham-plan-error" role="alert">' + esc(lines[0]) + '</p>' + (lines[1] ? '<p class="ham-plan-error-why">' + esc(lines[1]) + '</p>' : '');
       }).join('');
       const retry = stageTrackerDelegatePlanRetryable(failed);
-      return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(STAGE_TRACKER_PLAN_TITLE) + '</div>'
+      return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(copy.title || STAGE_TRACKER_PLAN_TITLE) + '</div>'
         + '<div class="ham-plan-subject">' + esc(subject) + '</div>'
         + '<div class="hive-dialog-body ham-plan-body">'
         + blocks
@@ -34210,18 +34378,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // plan to act on. Never throws: a failed or missing plan, or a reply
     // the preview cannot draw, reads as the inline error with Retry, never
     // a blank panel or a spinner that never ends.
-    function stageTrackerDelegatePlanResult(subject, sentinel, plans) {
+    function stageTrackerDelegatePlanResult(subject, sentinel, plans, copy) {
       const list = Array.isArray(plans) ? plans : [];
       const failed = list.filter(pl => !pl || pl.error);
-      if (failed.length || !list.length) return { html: stageTrackerDelegatePlanErrorContent(subject, failed.length ? failed : [{ ref: subject, error: 'no plan' }]) };
+      if (failed.length || !list.length) return { html: stageTrackerDelegatePlanErrorContent(subject, failed.length ? failed : [{ ref: subject, error: 'no plan' }], '', copy) };
       try {
-        const view = stageTrackerDelegatePlanView(list, sentinel);
+        const view = stageTrackerDelegatePlanView(list, sentinel, copy);
         const html = stageTrackerDelegatePlanHtml(view);
         const cut = html.indexOf(STAGE_TRACKER_PLAN_BUTTONS_OPEN);
         const would = list.map(pl => pl.would || '?').filter((v, i, a) => a.indexOf(v) === i).join('/');
         return { html: cut >= 0 ? html.slice(0, cut) : html, view, would };
       } catch (e) {
-        return { html: stageTrackerDelegatePlanErrorContent(subject, [{ ref: subject, error: 'the preview could not be drawn (' + String(e && e.message || e) + ')' }]) };
+        return { html: stageTrackerDelegatePlanErrorContent(subject, [{ ref: subject, error: 'the preview could not be drawn (' + String(e && e.message || e) + ')' }], '', copy) };
       }
     }
     // The preview: resolves { chosen } for Let hive do that, { chosen,
@@ -34235,7 +34403,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         overlay.className = 'hive-dialog-overlay';
         hiveRememberModalOpen(overlay);
         const sheet = typeof stageTrackerIsPhoneSheet === 'function' && stageTrackerIsPhoneSheet();
-        overlay.innerHTML = '<div class="hive-dialog ham-plan-dialog" role="dialog" aria-modal="true" aria-labelledby="hive-dialog-title" aria-busy="true">' + stageTrackerDelegatePlanSkeletonHtml(opts.subject || '', sentinel, opts.caption, sheet) + '</div>';
+        overlay.innerHTML = '<div class="hive-dialog ham-plan-dialog" role="dialog" aria-modal="true" aria-labelledby="hive-dialog-title" aria-busy="true">' + stageTrackerDelegatePlanSkeletonHtml(opts.subject || '', sentinel, opts.caption, sheet, opts.copy) + '</div>';
         document.body.appendChild(overlay);
         const dlg = overlay.querySelector('.ham-plan-dialog');
         const content = overlay.querySelector('.ham-plan-content');
@@ -34247,7 +34415,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const at = document.activeElement;
           if (at && at.classList && at.classList.contains('ham-plan-retry')) { run(); return; }
           if (at && at.classList && at.classList.contains('cancel')) { done(null); return; }
-          if (view) done({ chosen: STAGE_TRACKER_PLAN_BUTTON_DELEGATE + ' · previewed ' + would });
+          if (view) done({ chosen: (view.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE) + ' · previewed ' + would });
         });
         if (merge) merge.addEventListener('click', () => { if (view && view.mergeable) close({ chosen: view.mergeLabel + ' · previewed ' + would, merge: view.mergeAction }); });
         content.addEventListener('click', e => { if (e.target.closest && e.target.closest('.ham-plan-retry')) { e.preventDefault(); run(); } });
@@ -34255,14 +34423,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           if (loading || view) return;
           loading = true;
           dlg.setAttribute('aria-busy', 'true');
-          content.innerHTML = stageTrackerDelegatePlanSkeletonContent(opts.subject || '', sentinel, opts.caption);
+          content.innerHTML = stageTrackerDelegatePlanSkeletonContent(opts.subject || '', sentinel, opts.caption, opts.copy);
           let plans;
           try { plans = await load(); } catch (e) { plans = [{ ref: opts.subject || '', error: String(e && e.message || e) }]; }
           loading = false;
           try { if (typeof opts.onSettled === 'function') opts.onSettled(); } catch (e) { /* the row caption only; the preview still fills */ }
           if (!overlay.parentNode) return;
           dlg.removeAttribute('aria-busy');
-          const result = stageTrackerDelegatePlanResult(opts.subject || '', sentinel, plans);
+          const result = stageTrackerDelegatePlanResult(opts.subject || '', sentinel, plans, opts.copy);
           content.innerHTML = result.html;
           if (!result.view) {
             // Retry takes focus when it is offered; else Cancel, the one
@@ -34309,7 +34477,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const pend = stageTrackerSetPending([].concat(...items.map(it => stageTrackerPendingKeys(it, rows))).filter((k, i, a) => a.indexOf(k) === i), caption, undefined, 'decide:delegate');
       let picked;
       try {
-        picked = await stageTrackerDelegatePlanDialog(() => Promise.all(items.map(stageTrackerFetchDelegatePlan)), stageTrackerSentinelPreface(items), { subject: stageTrackerDelegatePlanSubject(items), caption, onSettled: () => stageTrackerClearPending(pend) });
+        // A batch where every head's CI is red or inconclusive is the nudge,
+        // not a merge decision: the dialog says so and offers no merge
+        //.
+        const nudge = items.length > 0 && typeof stageTrackerCIBlocksHead === 'function' && items.every(stageTrackerCIBlocksHead);
+        const nudgeLabel = nudge ? ((typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', items[0]) : '')) : '';
+        picked = await stageTrackerDelegatePlanDialog(() => Promise.all(items.map(stageTrackerFetchDelegatePlan)), stageTrackerSentinelPreface(items), { subject: stageTrackerDelegatePlanSubject(items), caption, copy: nudge ? { nudge: true, title: nudgeLabel, primary: nudgeLabel } : null, onSettled: () => stageTrackerClearPending(pend) });
       } finally {
         stageTrackerClearPending(pend);
         keys.forEach(k => _stageTrackerDelegatePreviewing.delete(k));
@@ -34846,7 +35019,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // returning silently (hivecommons/hive#15436).
     function stageTrackerNothingToActOn(id, rows) {
       const refs = (rows || []).map(stageTrackerRefOf).filter(Boolean).join(', ');
-      if (typeof showToast === 'function') showToast(stageTrackerActionLabel(id) + ': nothing to act on' + (typeof stageTrackerGateStaleNote === 'function' ? stageTrackerGateStaleNote(rows) : (refs ? ' — ' + refs + ' is not waiting on that decision' : '')), 'warning'); if (typeof stageTrackerGateRefresh === 'function') stageTrackerGateRefresh();
+      if (typeof showToast === 'function') showToast(((typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel(id, (rows || [])[0]) : '') || stageTrackerActionLabel(id)) + ': nothing to act on' + (typeof stageTrackerGateStaleNote === 'function' ? stageTrackerGateStaleNote(rows) : (refs ? ' — ' + refs + ' is not waiting on that decision' : '')), 'warning'); if (typeof stageTrackerGateRefresh === 'function') stageTrackerGateRefresh();
     }
     // A copy must identify the selected item, not its parent issue or a
     // decision target. Keep the canonical URL (including its forge host).
@@ -34981,7 +35154,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const ready = items.filter(t => !stageTrackerMidFlightOf(t));
           if (ready.length < items.length) {
             const held = items.filter(t => stageTrackerMidFlightOf(t));
-            showToast(stageTrackerActionLabel(id) + ': not yet — ' + held.map(t => stageTrackerRefOf(t) + ' ' + stageTrackerMidFlightWhy(t)).join('; '), 'info');
+            showToast(((typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel(id, held[0]) : '') || stageTrackerActionLabel(id)) + ': not yet — ' + held.map(t => stageTrackerRefOf(t) + ' ' + stageTrackerMidFlightWhy(t)).join('; '), 'info');
             if (!ready.length) return { toasts: [], pending: [] };
             items = ready;
           }
@@ -35267,7 +35440,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const onPR = item == null || stageTrackerGateIsPR(item);
       (reasons || []).forEach(r => (STAGE_TRACKER_GATE_VERBS[r.key] || []).forEach(id => { if (ids.indexOf(id) < 0 && (onPR || STAGE_TRACKER_GATE_PR_ONLY.indexOf(id) < 0)) ids.push(id); }));
       const onlyDecision = (reasons || []).length && reasons.every(r => r.key === 'decision');
-      const out = ids.map(id => ({ id, label: id === 'decide:approve' && onlyDecision ? STAGE_TRACKER_GATE_APPROVE_AS_IS : STAGE_TRACKER_GATE_LABELS[id] || id, posts: STAGE_TRACKER_GATE_POSTS[id] || '' }));
+      // A red or inconclusive head offers no approval or merge; its delegate
+      // verb is the author nudge, never a merge decision
+      //.
+      const ciBlocked = typeof stageTrackerCIBlocksHead === 'function' && stageTrackerCIBlocksHead(item);
+      const ciReason = ciBlocked && typeof stageTrackerCIBlockReason === 'function' ? stageTrackerCIBlockReason(item) : '';
+      // A harness that lifts this module alone may not carry the CI tables;
+      // no table, no narrowing (the shipped bundle always has them).
+      const ciBlockedVerbs = typeof STAGE_TRACKER_CI_BLOCKED_VERBS !== 'undefined' ? STAGE_TRACKER_CI_BLOCKED_VERBS : [];
+      const ciNudgeLabel = typeof STAGE_TRACKER_CI_NUDGE_LABEL === 'string' ? STAGE_TRACKER_CI_NUDGE_LABEL : 'Ask author to fix CI';
+      const out = ids.map(id => ({ id, label: id === 'decide:approve' && onlyDecision ? STAGE_TRACKER_GATE_APPROVE_AS_IS : STAGE_TRACKER_GATE_LABELS[id] || id, posts: STAGE_TRACKER_GATE_POSTS[id] || '' }))
+        .filter(v => !(ciBlocked && ciBlockedVerbs.indexOf(v.id) >= 0))
+        .map(v => (ciBlocked && v.id === 'decide:delegate' ? Object.assign({}, v, { label: ciNudgeLabel, posts: ciReason || v.posts }) : v));
       const taken = out.map(v => String(v.label).replace(/…$/, '').toLowerCase());
       (Array.isArray(modelVerbs) ? modelVerbs : []).forEach(verb => {
         const v = String(verb || '').trim();
@@ -35558,6 +35742,78 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerServerGate(item) {
       const g = item && item.human_gate;
       return g && typeof g === 'object' && Array.isArray(g.reasons) ? g : null;
+    }
+    /* ---- The CI gate on a decision ---------------------------------------
+       A row reading "CI 73/77 · 4 failing" still offered "Approve as-is"
+       and a vague "Let hive decide" — two answers that contradict the row
+       and each other. The head's CI state now decides which answers a
+       person is offered:
+         green         approve and merge are offered; delegate is the merge
+                       decision it always was
+         red           no approve, no merge; delegate reads "Ask author to
+                       fix CI" (one instruction, nothing else)
+         inconclusive  the checks reported no verdict: the same nudge
+         running       in flight: the mid-flight rule already disables the
+                       decision verbs; nothing extra here
+         ''            no evidence: nothing is hidden
+       The server states the state per row as `human_gate.ci`; the client
+       derives it from the CI track when an older payload omits it. */
+    const STAGE_TRACKER_CI_NUDGE_LABEL = 'Ask author to fix CI';
+    const STAGE_TRACKER_CI_NUDGE_POSTS = 'Posts one instruction to the author: make the failing checks pass. Nothing is approved, merged, or re-authored.';
+    const STAGE_TRACKER_CI_BLOCKED_VERBS = ['decide:approve', 'decide:merge-now', 'decide:queue-merge'];
+    // Pure: the CI state of the item whose decision is asked — its own PR,
+    // or the one parked nested PR an issue row decides.
+    function stageTrackerCICIActivityOf(item) {
+      if (!item) return null;
+      if ((item.via_pr ? 'pr' : item.kind) === 'pr') return item.ci_activity || null;
+      const target = typeof stageTrackerDecisionTarget === 'function' ? stageTrackerDecisionTarget(item) : null;
+      return target && target.ci_activity ? target.ci_activity : null;
+    }
+    // Pure: "green" | "red" | "inconclusive" | "running" | ''. The server's
+    // human_gate.ci wins when it is there; else the CI track's own state.
+    function stageTrackerCIGateState(item) {
+      const g = typeof stageTrackerServerGate === 'function' ? stageTrackerServerGate(item) : null;
+      if (g && typeof g.ci === 'string' && g.ci) return g.ci;
+      const ci = stageTrackerCICIActivityOf(item);
+      if (!ci) return '';
+      if (ci.head && item.head && String(ci.head) !== String(item.head)) return '';
+      switch (ci.state) {
+        case 'passing': return 'green';
+        case 'failing': return 'red';
+        case 'missing': case 'unknown': return 'inconclusive';
+        case 'running': case 'queued': return 'running';
+      }
+      return '';
+    }
+    // Pure: whether the head's CI forbids an approval or a merge.
+    function stageTrackerCIBlocksHead(item) {
+      const s = stageTrackerCIGateState(item);
+      return s === 'red' || s === 'inconclusive';
+    }
+    // Pure: why approve and merge are not offered, in the option's hover.
+    function stageTrackerCIBlockReason(item) {
+      return (stageTrackerCIGateState(item) === 'red'
+        ? 'CI is red on this head, so nothing is approved or merged. '
+        : 'CI has not reported a verdict on this head, so nothing is approved or merged. ') + STAGE_TRACKER_CI_NUDGE_POSTS;
+    }
+    // Pure: the options a CI-blocked head must not offer.
+    function stageTrackerCIVerbBlocked(id, item) {
+      return STAGE_TRACKER_CI_BLOCKED_VERBS.indexOf(id) >= 0 && stageTrackerCIBlocksHead(item);
+    }
+    // Pure: whether a server or client action id may stand on this row.
+    function stageTrackerCIAllowsAction(action, item) {
+      return !stageTrackerCIVerbBlocked(String(action || ''), item);
+    }
+    // Pure: a decline/merge option list narrowed by the head's CI state, the
+    // same rule the server applies to decision_needed.options: the approval
+    // and the merges go, and delegate reads as the author nudge.
+    function stageTrackerCIGateOptions(options, item) {
+      const blocked = stageTrackerCIBlocksHead(item);
+      const reason = blocked ? stageTrackerCIBlockReason(item) : '';
+      return (options || []).filter(o => !(blocked && o && STAGE_TRACKER_CI_BLOCKED_VERBS.indexOf(o.id) >= 0)).map(o => {
+        if (!blocked || !o || o.id !== 'decide:delegate') return o;
+        return Object.assign({}, o, { label: STAGE_TRACKER_CI_NUDGE_LABEL, consequence: reason });
+      });
     }
     // Pure: whether the hive parks the row on a person. A PR (or an issue
     // drawn through its one covering PR) by its own stage and pills; a
@@ -36085,6 +36341,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         today: Number(m.today) || 0, total_7d: Number(m.total_7d) || 0, total_30d: Number(m.total_30d) || 0, all_time: Number(m.all_time) || 0,
         recent: (Array.isArray(m.recent) ? m.recent : []).filter(e => e && e.repo && Number(e.number) > 0).map(e => ({ repo: String(e.repo), number: Number(e.number), title: String(e.title || ''), url: String(e.url || ''), merged_by: String(e.merged_by || ''), lane: String(e.lane || ''), issue: Number(e.issue) || 0, at: Date.parse(e.merged_at || '') || 0 })),
         tz: String(m.tz || ''), day_start: Date.parse(m.day_start || '') || 0,
+        // Merge velocity: the server's one helper answer (merges per hour
+        // over the trailing velocity_window_minutes). null (not 0) when the
+        // payload predates the field, so the chip hides it rather than
+        // drawing a fake zero; a genuine 0 renders "0.0/hr".
+        velocity_per_hour: m.velocity_per_hour == null || !Number.isFinite(Number(m.velocity_per_hour)) ? null : Number(m.velocity_per_hour),
+        velocity_window_minutes: Number(m.velocity_window_minutes) || 0,
       } : (prev.server || null);
       const known = {};
       for (const e of (server ? server.recent : [])) known[stageTrackerMergedIdent(e.repo, e.number)] = true;
@@ -36131,9 +36393,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         .concat(server.recent.map(e => Object.assign({}, e, { live: false }))).slice(0, STAGE_TRACKER_MERGED_LIST_MAX);
       const fmt = at => { const d = new Date(at); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
       const lines = recent.slice(0, STAGE_TRACKER_MERGED_TIP_MAX).map(e => `${e.repo}#${e.number}${e.title ? ' ' + e.title : ''} · ${e.at ? fmt(e.at) : ''}`.trim());
-      const head = `Merged: ${count} all time\n${sub}${server.tz ? ' (' + server.tz + ')' : ''}`;
+      // Velocity is the server's, never this tab's guesses: the ledger's
+      // trailing-window rate. null hides it (an older hive's payload);
+      // a genuine 0 shows "0.0/hr". One decimal keeps a quiet hive honest
+      // without implying more precision than a 60-minute window has.
+      const velocity = server.velocity_per_hour == null || !Number.isFinite(Number(server.velocity_per_hour)) ? null : Math.max(0, Number(server.velocity_per_hour));
+      const velocityWindow = Math.max(1, Math.floor(Number(server.velocity_window_minutes) || 60));
+      const velocityText = velocity == null ? '' : velocity.toFixed(1) + '/hr';
+      const velocityTip = 'Merges per hour · trailing ' + velocityWindow + ' min';
+      const velocityHead = velocity == null ? '' : `\n${velocityText} · ${velocityTip}`;
+      const head = `Merged: ${count} all time\n${sub}${server.tz ? ' (' + server.tz + ')' : ''}${velocityHead}`;
       const title = (lines.length ? head + '\n' + lines.join('\n') : head) + '\nClick for the recent list';
-      return { count, today, week, sub, title, recent, allTime: server.all_time, total30d: server.total_30d + local.length, tz: server.tz };
+      return { count, today, week, sub, title, recent, allTime: server.all_time, total30d: server.total_30d + local.length, tz: server.tz, velocity, velocityText, velocityTip };
     }
     // Pure: who merged, for a list line — the hive, a login, or nothing known.
     function stageTrackerMergedByText(by) {
@@ -36481,6 +36752,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       const title = txt.title.replace(/^Merged: \d+ all time/, `Merged: ${shown} all time`);
       if (chip.title !== title) chip.title = title;
+      // Velocity rides beside the odometers, not in them: it is a rate, not
+      // a count, so it never rolls and never blocks on a flight. An older
+      // hive's payload leaves velocity null and the span stays hidden; a
+      // genuine zero still draws "0.0/hr" rather than blank.
+      const vel = chip.querySelector('.ham-merged-vel');
+      if (vel) {
+        const velText = txt.velocityText || '';
+        if (vel.textContent !== velText) vel.textContent = velText;
+        if (vel.hidden !== !velText) vel.hidden = !velText;
+        if (vel.title !== txt.velocityTip) vel.title = txt.velocityTip;
+        const velLabel = txt.velocity == null ? '' : txt.velocityText + ' · ' + txt.velocityTip;
+        if (vel.getAttribute('aria-label') !== velLabel) vel.setAttribute('aria-label', velLabel);
+      }
       if (tick && !hold) {
         chip.classList.remove('cue-tick'); void chip.offsetWidth; stageTrackerTransient(chip, 'cue-tick', 320);
         const live = document.getElementById('activity-monitor-merged-live');
@@ -38135,6 +38419,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // One toast per ten minutes at most, only when the count rose since the
     // previous payload, never in kiosk mode (a wall display cannot act).
+    // The item set the operator last dismissed with the ×; the same set
+    // never toasts again until it changes.
+    let _stageTrackerWaitingDismissedSig = '';
+    function stageTrackerWaitingSig(w) {
+      return w.items.map(it => (it.repo || '') + '#' + it.number).sort().join(',');
+    }
+
     function stageTrackerWaitingToast(w, nowMs) {
       const prev = _stageTrackerWaitingPrevCount;
       _stageTrackerWaitingPrevCount = w.count;
@@ -38143,9 +38434,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       let last = 0;
       try { last = Number(localStorage.getItem(STAGE_TRACKER_WAITING_TOAST_KEY)) || 0; } catch {}
       if (nowMs - last < STAGE_TRACKER_WAITING_TOAST_GAP_MS) return;
+      const sig = stageTrackerWaitingSig(w);
+      if (sig === _stageTrackerWaitingDismissedSig) return;
       try { localStorage.setItem(STAGE_TRACKER_WAITING_TOAST_KEY, String(nowMs)); } catch {}
       if (typeof showToast !== 'function') return;
-      showToast(stageTrackerWaitingToastText(w), 'warning', { actionLabel: 'Show', onAction: showWaitingOnYou, autoDismissMs: stageTrackerToastMs('info') });
+      showToast(stageTrackerWaitingToastText(w), 'warning', { actionLabel: 'Show', onAction: showWaitingOnYou, autoDismissMs: stageTrackerToastMs('info'), dismissible: true, onDismiss: () => { _stageTrackerWaitingDismissedSig = sig; } });
     }
 
     function stageTrackerWaitingToastText(w) {
@@ -70110,7 +70403,11 @@ function burnAreaChart() {
         var button = buttons[i];
         var optionTier = hiveExperienceNormalizeTier(button.getAttribute('data-xp-tier-option'));
         var selected = optionTier === tier;
-        button.textContent = hiveExperienceTierLabel(optionTier, level);
+        var label = hiveExperienceTierLabel(optionTier, level);
+        button.textContent = label;
+        // The cell ellipsizes when the popover is narrow; keep the tooltip on
+        // the rendered label so "Full console" at L6 reads in full on hover.
+        button.setAttribute('title', label);
         button.setAttribute('aria-checked', selected ? 'true' : 'false');
         button.setAttribute('tabindex', selected ? '0' : '-1');
         button.classList.toggle('xp-tier-option--selected', selected);
@@ -75895,6 +76192,23 @@ function burnAreaChart() {
         action.textContent = opts.actionLabel;
         action.addEventListener('click', (e) => { e.stopPropagation(); opts.onAction(); dismissToast(el, null, null, true); });
         el.appendChild(action);
+      }
+      if (opts.dismissible) {
+        // × on a timed toast: dismisses early without making it sticky, so
+        // the countdown bar and hover-pause stay as on every other toast.
+        el.classList.add('closable');
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'toast-close';
+        close.textContent = '×';
+        close.setAttribute('aria-label', 'Dismiss');
+        close.setAttribute('data-ux-tier', 'beginner');
+        close.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (typeof opts.onDismiss === 'function') opts.onDismiss();
+          dismissToast(el, null, null, true);
+        });
+        el.appendChild(close);
       }
       container.appendChild(el);
       if (persistent) {
@@ -82041,7 +82355,7 @@ function burnAreaChart() {
       } else {
         body.innerHTML = renderGateRegressionBanner() + renderGovernorTab(tabId);
         settingsAnnotateRows(body);
-        if (tabId === 'Hub') { fetchQueueCount(); fetchAutoUpdateStatus(); }
+        if (tabId === 'Hub') { fetchQueueCount(); fetchAutoUpdateStatus(); loadModelExceptions(); }
         if (tabId === 'Agents') govBulkInit((_configState.data || {}).agents || []);
         // The escalation breaker lives at the top level of hive.yaml, so the
         // Health tab loads it from its own endpoint.
@@ -86454,6 +86768,12 @@ function burnAreaChart() {
       const allowModels = (hub.contribute_allow_models || []);
       const frameAncestors = (hub.snapshot_frame_ancestors || []);
       const rejectUnknownModels = hub.contribute_reject_unknown_models || false;
+      // #24110: readable names shown to contributors, the request link, and
+      // where the names and patterns have drifted apart (server-computed).
+      const acceptedModelNamesText = (hub.contribute_accepted_model_names || []).join('\n');
+      const modelRequestURL = hub.contribute_model_request_url || '';
+      const modelNamesUnmatched = hub.contribute_accepted_model_names_unmatched || [];
+      const modelPatternsUncovered = hub.contribute_allow_models_without_display_name || [];
       const minEffort = hub.contribute_min_reasoning_effort || '';
       const rejectUnknownEffort = hub.contribute_reject_unknown_effort || false;
       const effortLadder = hub.contribute_reasoning_effort_ladder || ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
@@ -86624,6 +86944,17 @@ function burnAreaChart() {
         </div>
 
         <div class="config-field">
+          <label for="hub-accepted-model-names">Accepted models shown to contributors ${yamlHint('hub.contribute_accepted_model_names[]')} ${settingHelpMark('contributor-relay', '', 'Accepted models shown to contributors', `Readable model names, one per line (for example Claude Opus 5), shown on the contributor page and in the relay's rejection message while the allowlist is enforced. Display only: admission still follows the patterns above. Empty = show the patterns.`)}</label>
+          <textarea id="hub-accepted-model-names" data-ux-tier="advanced" rows="3" placeholder="Claude Opus 5\nClaude Sonnet 5" data-change-action="setContributeAcceptedModelNamesFromText" data-arg-types="v">${esc(acceptedModelNamesText)}</textarea>
+          ${(modelNamesUnmatched.length || modelPatternsUncovered.length) ? '<div class="config-hint" role="alert" style="color:var(--yellow);font-size:var(--fs-sm);margin-top:var(--sp-2)">The names and the patterns have drifted apart' + (modelNamesUnmatched.length ? '; no pattern admits: ' + modelNamesUnmatched.map(esc).join(', ') : '') + (modelPatternsUncovered.length ? '; no name shown for: ' + modelPatternsUncovered.map(esc).join(', ') : '') + '. Contributors see the names, but admission follows the patterns.</div>' : ''}
+        </div>
+
+        <div class="config-field">
+          <label for="hub-model-request-url">Model request link ${settingHelpMark('contributor-relay', '', 'Model request link', `Where the "Want to use a different model? Put in a request with a maintainer." line points. Empty = a new issue on the hive's primary repository.`)}</label>
+          <input type="text" id="hub-model-request-url" data-ux-tier="advanced" value="${esc(modelRequestURL)}" placeholder="https://github.com/owner/repo/issues/new" data-change-action="markDirty" data-arg0="hub" data-arg1="contribute_model_request_url" data-arg-types="s,s,v">
+        </div>
+
+        <div class="config-field">
           <label for="hub-min-reasoning-effort">Effort floor ${settingHelpMark('contributor-relay', '', 'Effort floor', `Minimum reasoning effort a contributor relay must run at, compared per backend on minimal &lt; low &lt; medium &lt; high &lt; xhigh &lt; max. A floor above a backend's highest level is met by that backend's highest level. Relays below the floor are rejected at connect time. None = no floor.`)}</label>
           <select id="hub-min-reasoning-effort" data-change-action="markDirty" data-arg0="hub" data-arg1="contribute_min_reasoning_effort" data-arg-types="s,s,v">
             <option value=""${minEffort ? '' : ' selected'}>none</option>
@@ -86634,6 +86965,11 @@ function burnAreaChart() {
         <div class="config-toggle">
           <div class="config-toggle-switch ${rejectUnknownEffort ? 'on danger' : ''}" data-action="toggleConfigSwitch" data-section="hub" data-key="contribute_reject_unknown_effort"></div>
           <span class="config-toggle-label ${rejectUnknownEffort ? 'danger' : ''}">Reject Unknown Effort ${settingHelpMark('contributor-relay', '', 'Reject Unknown Effort', `When enabled and an effort floor is set, contributors whose reasoning effort is empty or not recognised for their backend are rejected at connect time. When off they are admitted.`)}</span>
+        </div>
+
+        <div class="config-field">
+          <label>Per-contributor exceptions <span class="hub-exc-label-badge">testing</span> ${settingHelpMark('contributor-relay', '', 'Per-contributor exceptions', `One contributor may run a model the Model Filter above refuses, or a lower effort floor, for a limited time while the hive collects results. The hive-wide filter runs first: an exception is checked only when that filter would refuse, admits only the models it lists, and is ignored once it expires or the contributor is revoked. It widens model and effort admission only; trust tier, rate limits, review and merge rules are unchanged. Exceptions are never part of the public fleet response.`)}</label>
+          <div id="hub-model-exceptions"><span class="fs-xs text-muted">Loading…</span></div>
         </div>
 
         <hr class="config-section-rule">
@@ -87063,6 +87399,13 @@ function burnAreaChart() {
       renderConfigTab('Hub');
     }
 
+    function setContributeAcceptedModelNamesFromText(value) {
+      const names = (value || '').split(/\r?\n/).map(function(v) { return v.trim(); }).filter(Boolean);
+      if (!_configState.data.hub) _configState.data.hub = {};
+      _configState.data.hub.contribute_accepted_model_names = names;
+      markDirty('hub', 'contribute_accepted_model_names', names);
+    }
+
     function setContributeHelpLinksFromText(value) {
       const links = (value || '').split(/\r?\n/).map(function(line) {
         line = line.trim();
@@ -87118,6 +87461,192 @@ function burnAreaChart() {
       markDirty('hub', 'disabled_tiers', disabled);
     }
 
+    // ---- Settings -> Hub -> per-contributor model exceptions (#24114) ----
+    // The exception fields live on each contributor profile, not in hive.yaml,
+    // so this panel reads them from the owner-authenticated contributor list
+    // and writes through the same PUT/DELETE /api/contributors/{id}/model-exception
+    // routes the API exposes. The list endpoint is not public, and the public
+    // /api/contribute/fleet response never carries an exception (the server
+    // pins that in contribute_model_exception_test.go).
+    const HUB_EXCEPTION_DEFAULT_DAYS = 14;
+    const HUB_EXCEPTION_EFFORT_LADDER = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+    function hubExceptionLadder() {
+      const hub = (_configState.data && _configState.data.hub) || {};
+      const ladder = hub.contribute_reasoning_effort_ladder;
+      return (Array.isArray(ladder) && ladder.length ? ladder : HUB_EXCEPTION_EFFORT_LADDER);
+    }
+
+    // Go's encoding/json emits a zero time.Time (the deliberate "no expiry"
+    // sentinel) as "0001-01-01T00:00:00Z" even with omitempty, so anything
+    // before 2000 is no expiry, matching ExpiresAt.IsZero on the server.
+    function hubExceptionExpiry(value) {
+      if (!value) return null;
+      const t = new Date(value).getTime();
+      if (isNaN(t) || t <= Date.UTC(2000, 0, 1)) return null;
+      return t;
+    }
+
+    function hubExceptionDate(value) {
+      if (hubExceptionExpiry(value) === null) return '';
+      return formatDashboardDate(value);
+    }
+
+    // hubExceptionState says whether an exception is in force. The server is
+    // authoritative; this only mirrors it for display so the owner sees an
+    // expired or revoked grant instead of a silently dead row.
+    function hubExceptionState(profile, now) {
+      const ex = profile.model_exception || {};
+      if (profile.trust_tier === 'revoked') return { active: false, why: 'contributor revoked' };
+      const at = hubExceptionExpiry(ex.expires_at);
+      if (at !== null && at <= now) return { active: false, why: 'expired ' + hubExceptionDate(ex.expires_at) };
+      return { active: true, why: at !== null ? 'until ' + hubExceptionDate(ex.expires_at) : 'no expiry' };
+    }
+
+    // hubExceptionResult is the short test reading the issue asks for: how the
+    // contributor's PRs since the grant ended. It uses the recent per-PR rows
+    // the contributors API already carries, so it never invents a run ledger.
+    function hubExceptionResult(profile, stats) {
+      const ex = profile.model_exception || {};
+      const entry = stats && stats[String(profile.github_username || '').toLowerCase()];
+      const rows = (entry && entry.prs) || [];
+      if (!rows.length || !ex.granted_at) return '';
+      const since = new Date(ex.granted_at).getTime();
+      if (isNaN(since)) return '';
+      let opened = 0, merged = 0, closed = 0, firstPass = 0;
+      rows.forEach(function(r) {
+        const at = new Date(r.grabbed_at || '').getTime();
+        if (isNaN(at) || at < since) return;
+        opened++;
+        if (r.state === 'merged') merged++;
+        else if (r.state === 'closed' || r.state === 'abandoned') closed++;
+        if (!r.rework_ci && !r.rework_review) firstPass++;
+      });
+      if (!opened) return '';
+      const rate = Math.round((firstPass / opened) * 100);
+      return opened + ' opened, ' + merged + ' merged, ' + closed + ' closed, ' + rate + '% first pass since the grant';
+    }
+
+    function renderModelExceptions(profiles, stats) {
+      const now = Date.now();
+      const rows = profiles.filter(function(p) { return p && p.model_exception; });
+      rows.sort(function(a, b) {
+        const sa = hubExceptionState(a, now).active ? 0 : 1;
+        const sb = hubExceptionState(b, now).active ? 0 : 1;
+        if (sa !== sb) return sa - sb;
+        const ea = hubExceptionExpiry(a.model_exception.expires_at) || 0;
+        const eb = hubExceptionExpiry(b.model_exception.expires_at) || 0;
+        return ea - eb || String(a.github_username || '').localeCompare(String(b.github_username || ''));
+      });
+
+      let list;
+      if (!rows.length) {
+        list = '<div class="fs-xs text-muted hub-exc-empty">No contributor has an exception. The Model Filter above applies to everyone.</div>';
+      } else {
+        list = '<div class="hub-exc-list">' + rows.map(function(p) {
+          const ex = p.model_exception || {};
+          const state = hubExceptionState(p, now);
+          const badge = state.active
+            ? '<span class="hub-exc-badge hub-exc-badge-active">testing</span>'
+            : '<span class="hub-exc-badge">inactive</span>';
+          const models = (ex.models || []).map(function(m) {
+            return '<code>' + esc(m) + '</code>';
+          }).join(', ') || '<span class="text-muted">no model widening</span>';
+          const effort = ex.min_reasoning_effort
+            ? '<code>' + esc(ex.min_reasoning_effort) + '</code>'
+            : '<span class="text-muted">hive floor</span>';
+          const result = hubExceptionResult(p, stats);
+          return '<div class="hub-exc-row" data-hub-exception="' + esc(p.github_username) + '">' +
+            '<div class="hub-exc-head">' +
+              '<strong>' + esc(p.github_username || p.contributor_id) + '</strong>' + badge +
+              '<span class="fs-xs text-muted">' + esc(state.why) + '</span>' +
+              '<button class="hv-btn btn-danger btn-sm hub-exc-remove" data-ux-tier="advanced" data-action="removeModelException" data-arg0="' + esc(p.github_username) + '" data-arg-types="s">Remove</button>' +
+            '</div>' +
+            '<div class="fs-xs hub-exc-line">Models: ' + models + ' &middot; Effort: ' + effort + '</div>' +
+            (ex.note ? '<div class="fs-xs text-muted hub-exc-line">' + esc(ex.note) + '</div>' : '') +
+            (result ? '<div class="fs-xs hub-exc-line">' + esc(result) + '</div>' : '') +
+            '<div class="fs-xs text-muted hub-exc-line">Granted ' + esc(hubExceptionDate(ex.granted_at) || 'unknown') + ' by ' + esc(ex.granted_by || 'owner') + '</div>' +
+          '</div>';
+        }).join('') + '</div>';
+      }
+
+      const effortOptions = ['<option value="">keep the hive floor</option>', '<option value="none">no floor</option>']
+        .concat(hubExceptionLadder().map(function(e) { return '<option value="' + esc(e) + '">' + esc(e) + '</option>'; }))
+        .join('');
+      const form = '<div class="fs-xs text-muted hub-exc-intro">Grant an exception. The default is ' + HUB_EXCEPTION_DEFAULT_DAYS + ' days; no expiry is a deliberate choice.</div>' +
+        '<div class="config-field-row">' +
+          '<div class="config-field"><label for="hub-exc-login">GitHub login</label><input type="text" id="hub-exc-login" data-ux-tier="advanced" placeholder="octocat"></div>' +
+          '<div class="config-field"><label for="hub-exc-models">Models</label><input type="text" id="hub-exc-models" data-ux-tier="advanced" placeholder="gpt-x*, /claude-opus-\\d/"></div>' +
+        '</div>' +
+        '<div class="config-field-row">' +
+          '<div class="config-field"><label for="hub-exc-effort">Effort floor</label><select id="hub-exc-effort" data-ux-tier="advanced">' + effortOptions + '</select></div>' +
+          '<div class="config-field"><label for="hub-exc-days">Days</label><input type="number" id="hub-exc-days" data-ux-tier="advanced" min="1" max="365" value="' + HUB_EXCEPTION_DEFAULT_DAYS + '">' +
+            '<label class="hub-exc-check"><input type="checkbox" id="hub-exc-noexpiry" data-ux-tier="advanced"> No expiry</label></div>' +
+        '</div>' +
+        '<div class="config-field"><label for="hub-exc-note">Why (optional)</label><input type="text" id="hub-exc-note" data-ux-tier="advanced" maxlength="500" placeholder="testing gpt-x for two weeks"></div>' +
+        '<button class="hv-btn btn-primary btn-sm" data-ux-tier="advanced" data-action="grantModelException">Grant exception</button>';
+
+      return list + form;
+    }
+
+    async function loadModelExceptions() {
+      const panel = document.getElementById('hub-model-exceptions');
+      if (!panel) return;
+      try {
+        const res = await fetch('/api/contributors', { headers: _inceptionAuthHeaders() });
+        const data = await res.json().catch(function() { return {}; });
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        // The tab can close or another load can land while this one is in
+        // flight; only paint the panel that is still on screen.
+        if (!document.getElementById('hub-model-exceptions')) return;
+        panel.innerHTML = renderModelExceptions(data.contributors || [], data.clanker_stats || {});
+      } catch (e) {
+        panel.innerHTML = '<div class="fs-xs hub-exc-error">Could not load exceptions: ' + esc(e.message || String(e)) + '</div>';
+      }
+    }
+
+    async function grantModelException() {
+      const login = ((document.getElementById('hub-exc-login') || {}).value || '').trim();
+      const modelsText = ((document.getElementById('hub-exc-models') || {}).value || '').trim();
+      const effort = ((document.getElementById('hub-exc-effort') || {}).value || '').trim();
+      const noExpiry = !!((document.getElementById('hub-exc-noexpiry') || {}).checked);
+      const days = parseInt(((document.getElementById('hub-exc-days') || {}).value || ''), 10);
+      const note = ((document.getElementById('hub-exc-note') || {}).value || '').trim();
+      if (!login) { showToast('Enter the contributor GitHub login', 'error'); return; }
+      const models = modelsText.split(',').map(function(m) { return m.trim(); }).filter(Boolean);
+      if (!models.length && !effort) { showToast('Name at least one model or choose an effort floor', 'error'); return; }
+      const body = { models: models, min_reasoning_effort: effort, no_expiry: noExpiry, note: note };
+      if (!noExpiry && days >= 1) body.expires_in_days = days;
+      try {
+        const res = await fetch('/api/contributors/' + encodeURIComponent(login) + '/model-exception', {
+          method: 'PUT',
+          headers: Object.assign({ 'Content-Type': 'application/json' }, _inceptionAuthHeaders()),
+          body: JSON.stringify(body),
+        });
+        const data = await res.json().catch(function() { return {}; });
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        showToast('Exception granted to ' + login, 'success');
+        loadModelExceptions();
+      } catch (e) {
+        showToast('Could not grant the exception: ' + (e.message || String(e)), 'error');
+      }
+    }
+
+    async function removeModelException(login) {
+      if (!login) return;
+      try {
+        const res = await fetch('/api/contributors/' + encodeURIComponent(login) + '/model-exception', {
+          method: 'DELETE',
+          headers: _inceptionAuthHeaders(),
+        });
+        const data = await res.json().catch(function() { return {}; });
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        showToast('Exception removed for ' + login, 'success');
+        loadModelExceptions();
+      } catch (e) {
+        showToast('Could not remove the exception: ' + (e.message || String(e)), 'error');
+      }
+    }
     // ── Agent Tab Renderers ──
     // Contributor-first lane keys (agents.<name>.contributor_first and
     // contributor_first_grace, #16518). The toggle can only be turned on for a
@@ -97997,7 +98526,6 @@ function burnAreaChart() {
       const agentList = '<datalist id="security-agent-options">' + agentNames.map(n => '<option value="' + esc(n) + '"></option>').join('') + '</datalist>';
       const classifierAdvanced = Object.prototype.hasOwnProperty.call(sec, 'ioscanClassifier')
         ? `<div class="config-field-row">
-            <div class="config-field" data-setting-key="ioscan.classifier.model"><label>Classifier model</label>${securityModelInput('ioscanClassifierModel', (sec.ioscanClassifier || {}).model || '', 'e.g. gpt-4o-mini')}</div>
             <div class="config-field" data-setting-key="ioscan.classifier.warn_threshold"><label>Warn threshold</label><input type="number" min="0" max="1" step="0.01" value="${(sec.ioscanClassifier || {}).warnThreshold ?? ''}" data-change-action="gh53"></div>
             <div class="config-field" data-setting-key="ioscan.classifier.block_threshold"><label>Block threshold</label><input type="number" min="0" max="1" step="0.01" value="${(sec.ioscanClassifier || {}).blockThreshold ?? ''}" data-change-action="gh54"></div>
           </div>`
@@ -98037,6 +98565,10 @@ function burnAreaChart() {
             <option value="omp" ${classifierBackend === 'omp' ? 'selected' : ''}>omp — tool-less CLI</option>
             ${classifierBackend !== '' && classifierBackend !== 'claude' && classifierBackend !== 'copilot' && classifierBackend !== 'omp' ? `<option value="${esc(classifierBackend)}" selected>${esc(classifierBackend)} — refused at boot</option>` : ''}
           </select>
+        </div>
+        <div class="config-field" data-setting-key="ioscan.classifier.model">
+          <label>Classifier model ${settingHelpMark('ioscan', '', 'Classifier model', `The model the classifier asks for, on the model endpoint or the CLI backend. Empty uses the default model of the model endpoint (governor.trajectory, governor.litellm or the model gateway); for a CLI backend, the CLI default or the model the hive's agents on it run. A small, fast model that is not a reasoning model fits best: the verdict has a 180-token cap, and a reasoning model can spend it thinking and return no JSON. Saving here applies immediately.`)}</label>
+          ${securityModelInput('ioscanClassifierModel', sec.ioscanClassifierModel || '', 'endpoint default model')}
         </div>
         <div class="config-field" data-setting-key="ioscan.classifier.reasoning_effort">
           <label>Endpoint reasoning effort ${settingHelpMark('ioscan', '', 'Endpoint reasoning effort', `Model endpoint only (no CLI backend). Sent as reasoning_effort on every classifier request while keeping the 180-token output cap. Set to none for a reasoning model that would otherwise spend those tokens thinking and return an incomplete reply. Empty omits it so the endpoint default applies.`)}</label>
@@ -100101,6 +100633,18 @@ function burnAreaChart() {
           <div class="config-toggle">
             <div class="config-toggle-switch ${f.askSendSectionLabel ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="askSendSectionLabel"></div>
             <span class="config-toggle-label">Send the section label with questions ${yamlHint('ask.send_section_label')} ${settingHelpMark('settings', 'features', 'Ask section label', `ON by default. Adds the name of the dashboard section the person is in, taken from a fixed list of section names, so "where is this button" finds the right page. Off sends the question alone. HIVE_ASK_SEND_SECTION_LABEL overrides it.`)}</span>
+          </div>
+        </div>
+        <div class="settings-subsection">
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${f.rossoctlEnabled ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-section="features" data-key="rossoctlEnabled"></div>
+            <span class="config-toggle-label">Rossoctl runtime backend (experimental) ${yamlHint('rossoctl.enabled')} ${settingHelpMark('settings', 'features', 'Rossoctl runtime backend', `OFF by default: the hive runs the Crux runtime. ON runs agents through the Rossoctl (moca) backend, a spike that implements only the kick path. Needs both endpoints below and the API token in the environment variable named below; a missing value stops the hive at boot instead of falling back to Crux. Restart required: the runtime is built at boot, so a saved change applies after the hive restarts. CRUX_BACKEND must be unset or rossoctl while this is on. Optional egress through cortex is separate: network.upstream_proxy.ca_file (see docs/design/rossoctl-backends.md).`)}</span>
+          </div>
+          <p class="config-help"><b>Restart required.</b> Saved to hive.yaml now; takes effect the next time the hive starts.</p>
+          <div class="config-field-row">
+            <div class="config-field"><label>Control URL ${yamlHint('rossoctl.control_url')} ${settingHelpMark('settings', 'features', 'Control URL', `The moca control endpoint, an http or https URL without credentials. Required while the backend is on.`)}</label><input type="text" value="${esc(f.rossoctlControlUrl || '')}" placeholder="https://moca-control.example" data-ux-tier="advanced" data-change-action="markDirty" data-arg0="features" data-arg1="rossoctlControlUrl" data-arg-types="s,s,w"></div>
+            <div class="config-field"><label>Harness URL ${yamlHint('rossoctl.harness_url')} ${settingHelpMark('settings', 'features', 'Harness URL', `The moca harness endpoint that runs each turn, an http or https URL without credentials. Required while the backend is on.`)}</label><input type="text" value="${esc(f.rossoctlHarnessUrl || '')}" placeholder="https://moca-harness.example" data-ux-tier="advanced" data-change-action="markDirty" data-arg0="features" data-arg1="rossoctlHarnessUrl" data-arg-types="s,s,w"></div>
+            <div class="config-field"><label>API token variable ${yamlHint('rossoctl.token_env')} ${settingHelpMark('settings', 'features', 'API token variable', `The NAME of the environment variable that holds the moca API token (default HIVE_MOCA_API_TOKEN). The token itself is never stored in hive.yaml or shown here. Restart required.`)}</label><input type="text" value="${esc(f.rossoctlTokenEnv || '')}" placeholder="${esc(f.rossoctlTokenEnvDefault || 'HIVE_MOCA_API_TOKEN')}" data-ux-tier="advanced" data-change-action="markDirty" data-arg0="features" data-arg1="rossoctlTokenEnv" data-arg-types="s,s,w"></div>
           </div>
         </div>
         <div class="settings-subsection">
@@ -106837,18 +107381,20 @@ function burnAreaChart() {
        hard reload does not flash the decision pills disabled; when the
        answer lands, repaint the tracker once — only if something changed. */
     function hiveAuthResolved() {
-      const before = (window._hiveAuthKnown ? 'k' : '') + '|' + String(window._hiveUser || '') + '|' + String(window._hiveRole || '');
+      const signature = () => [window._hiveAuthKnown, window._hiveUser, window._hiveRole, window._hiveGitHubLogin].join('|');
+      const before = signature();
       window._hiveAuthKnown = true;
       return function() {
-        const after = 'k|' + String(window._hiveUser || '') + '|' + String(window._hiveRole || '');
-        if (after === before) return;
+        if (signature() === before) return;
         if (typeof renderStageTracker === 'function' && typeof _stageTracker !== 'undefined' && _stageTracker) renderStageTracker();
       };
     }
 
-    function showGHAuthState(loggedIn, username, avatarURL, role, displayName) {
+    function showGHAuthState(loggedIn, username, avatarURL, role, displayName, linkedLogin) {
       const repaintTracker = hiveAuthResolved();
       if (username) window._hiveUser = username;
+      const login = String(username || '').replace(/^github:/i, '');
+      window._hiveGitHubLogin = loggedIn ? linkedLogin || (/^[\w-]+$/.test(login) ? login : '') : '';
       if (role) window._hiveRole = role;
       if (typeof subscriptionGaugeRefresh === 'function') subscriptionGaugeRefresh();
       if (typeof accountIdentityRefresh === 'function') accountIdentityRefresh();
@@ -107200,7 +107746,7 @@ function burnAreaChart() {
       var ghAvatar = roleData.user.indexOf(':') === -1
         ? ghAvatarURL(roleData.user)
         : '';
-      showGHAuthState(true, roleData.user, ghAvatar, roleData.role, roleData.display_name);
+      showGHAuthState(true, roleData.user, ghAvatar, roleData.role, roleData.display_name, roleData.github_login);
       return true;
     }
 

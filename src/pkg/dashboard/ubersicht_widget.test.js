@@ -110,6 +110,11 @@ this.hiveWidgetMergeToastText = hiveWidgetMergeToastText;
 this.hiveWidgetMergedPeriods = hiveWidgetMergedPeriods;
 this.hiveWidgetOdometerPlan = hiveWidgetOdometerPlan;
 this.hiveWidgetCounterSpecs = hiveWidgetCounterSpecs;
+this.hiveWidgetCelebrationPlan = hiveWidgetCelebrationPlan;
+this.hiveWidgetOriginOf = hiveWidgetOriginOf;
+this.hiveWidgetFlightDelta = hiveWidgetFlightDelta;
+this.hiveWidgetMergedVelocity = hiveWidgetMergedVelocity;
+this.hiveWidgetVelocitySpec = hiveWidgetVelocitySpec;
 this.MERGE_FLASH_MS = MERGE_FLASH_MS;
 this.MERGE_FLOURISH_MS = MERGE_FLOURISH_MS;
 this.MERGE_TOAST_MS = MERGE_TOAST_MS;
@@ -117,6 +122,9 @@ this.MERGE_TOAST_MAX = MERGE_TOAST_MAX;
 this.MERGE_COUNTER_ROLL_MS = MERGE_COUNTER_ROLL_MS;
 this.MERGE_ODOMETER_ROLL_MS = MERGE_ODOMETER_ROLL_MS;
 this.MERGE_ODOMETER_STAGGER_MS = MERGE_ODOMETER_STAGGER_MS;
+this.MERGE_FLIGHT_MS = MERGE_FLIGHT_MS;
+this.MERGE_FLIGHT_MAX = MERGE_FLIGHT_MAX;
+this.MERGE_FLIGHT_GLYPH_HALF = MERGE_FLIGHT_GLYPH_HALF;
 `, mergeCtx);
 const mergePlan = mergeCtx.hiveWidgetMergePlan;
 const mergedSummary = mergeCtx.hiveWidgetMergedSummary;
@@ -125,6 +133,11 @@ const mergedRoll = mergeCtx.hiveWidgetMergedRoll;
 const mergedPeriods = mergeCtx.hiveWidgetMergedPeriods;
 const odometerPlan = mergeCtx.hiveWidgetOdometerPlan;
 const counterSpecs = mergeCtx.hiveWidgetCounterSpecs;
+const celebrationPlan = mergeCtx.hiveWidgetCelebrationPlan;
+const originOf = mergeCtx.hiveWidgetOriginOf;
+const flightDelta = mergeCtx.hiveWidgetFlightDelta;
+const mergedVelocity = mergeCtx.hiveWidgetMergedVelocity;
+const velocitySpec = mergeCtx.hiveWidgetVelocitySpec;
 const mergeToastText = mergeCtx.hiveWidgetMergeToastText;
 
 const LANES = [0, 10, 20, 30, 50, 80, 100];
@@ -307,6 +320,49 @@ test('merged counters: a detected merge bumps today and 7d too', () => {
   assert.equal(settled.week, 6);
 });
 
+test('merged counters: today applies the ledger midnight to a witnessed merge', () => {
+  // The dashboard chip adds a witnessed merge to today only at/after
+  // day_start; the card must use the same boundary or it keeps a merge from
+  // before midnight in today after the roll.
+  const dayStart = '2026-12-15T00:00:00-05:00';
+  const midnight = Date.parse(dayStart);
+  const snap = { allTime: 10, today: 40, week: 100, tz: 'America/New_York', dayStart, recent: [] };
+  assert.equal(mergedPeriods(snap, [{ key: 'acme/console#7', at: midnight }]).today, 41, 'exactly at midnight is today');
+  assert.equal(mergedPeriods(snap, [{ key: 'acme/console#7', at: midnight + 1 }]).today, 41, 'just after is today');
+  assert.equal(mergedPeriods(snap, [{ key: 'acme/console#7', at: midnight - 1 }]).today, 40, 'just before is yesterday');
+  assert.equal(mergedPeriods(snap, [{ key: 'acme/console#7', at: midnight - 1 }]).week, 101, 'but it stays in the rolling 7d');
+});
+
+// ── activity-detail merge velocity ──
+// The rate is the server's own trailing-window number, carried beside the
+// M / today / 7d odometers. Absence (an older hive's payload) hides it; a
+// genuine zero still shows "0.0/hr" because zero is an honest rate.
+test('merged velocity: absent on an older payload hides the rate', () => {
+  assert.equal(mergedVelocity(null), null);
+  assert.equal(mergedVelocity({ allTime: 10, today: 1, recent: [] }), null, 'no velocityPerHour is absence, not zero');
+  assert.equal(velocitySpec({ allTime: 10, today: 1, recent: [] }), null);
+});
+
+test('merged velocity: a real zero renders 0.0/hr, never blank', () => {
+  const spec = velocitySpec({ allTime: 10, today: 0, velocityPerHour: 0, velocityWindowMinutes: 60, recent: [] });
+  assert.equal(spec.text, '0.0/hr');
+  assert.equal(spec.value, 0);
+  assert.equal(spec.tooltip, 'Merges per hour · trailing 60 min', 'the tooltip names the window');
+});
+
+test('merged velocity: a low-volume rate keeps one decimal and the window it came from', () => {
+  const spec = velocitySpec({ allTime: 10, velocityPerHour: 2.5, velocityWindowMinutes: 60, recent: [] });
+  assert.equal(spec.text, '2.5/hr');
+  assert.equal(spec.tooltip, 'Merges per hour · trailing 60 min');
+  const wider = mergedVelocity({ allTime: 1, velocityPerHour: 1, velocityWindowMinutes: 15, recent: [] });
+  assert.equal(wider.windowMinutes, 15, 'the window is the payload\'s, never assumed');
+});
+
+test('merged velocity: an absent window falls back to 60 minutes', () => {
+  const spec = velocitySpec({ allTime: 1, velocityPerHour: 1, recent: [] });
+  assert.equal(spec.tooltip, 'Merges per hour · trailing 60 min');
+});
+
 // ── activity-detail merged counter & toast ──
 // The counter is the dashboard's durable-ledger number carried into the card.
 // The behaviours that matter: absent ledger data hides the counter (never a
@@ -362,4 +418,70 @@ test('merged counter: reduced motion skips the roll but still updates the number
 test('merged toast: one line names what merged', () => {
   assert.equal(mergeToastText('hivecommons/hive#7'), '✓ merged · hivecommons/hive#7');
   assert.equal(mergeToastText(''), '');
+});
+
+// ── activity-detail bee flight (dashboard choreography) ──
+// The widget mirrors the dashboard's merge celebration: a bee rises from the
+// merged row (or the toast's ✓ when the row is gone) to the counter cluster,
+// and the digits roll and the cluster pops only on landing. Reduced motion
+// flies nothing and updates the value in place; several merges stagger and
+// cap at the flight limit; the drum holds its previous value until landing.
+test('bee flight: the digits roll only on landing', () => {
+  const plan = celebrationPlan(false, 1, 3);
+  assert.equal(plan.roll, 'landing', 'a fresh merge defers the roll to the landing');
+  assert.equal(plan.flights, 1);
+  assert.equal(plan.pop, true);
+  const none = celebrationPlan(false, 0, 3);
+  assert.equal(none.roll, 'immediate', 'a server-raised number with nothing in the air rolls at once');
+  assert.equal(none.flights, 0);
+});
+
+test('bee flight: several merges stagger and cap at the flight limit', () => {
+  const plan = celebrationPlan(false, 5, 3);
+  assert.equal(plan.flights, 3, 'at most three glyphs in the air');
+  assert.equal(plan.roll, 'landing');
+  assert.equal(celebrationPlan(false, 5, 0).flights, 0, 'a zero cap launches nothing');
+});
+
+test('bee flight: reduced motion is value-only', () => {
+  const plan = celebrationPlan(true, 2, 3);
+  assert.equal(plan.flights, 0, 'no glyph flies');
+  assert.equal(plan.roll, 'value-only', 'the value updates with no roll animation');
+  assert.equal(plan.pop, false, 'no pop');
+});
+
+test('bee flight: the origin falls back from the row to the toast to the header', () => {
+  const rect = (left, top, width, height) => ({ left, top, width, height });
+  const row = rect(10, 10, 100, 18);
+  const toast = rect(200, 400, 80, 16);
+  const header = rect(0, 0, 300, 20);
+  assert.equal(originOf(row, toast, header).source, 'row');
+  assert.equal(originOf(rect(0, 0, 0, 0), toast, header).source, 'toast', 'a vanished row takes off from the toast check');
+  assert.equal(originOf(null, null, header).source, 'header');
+  assert.equal(originOf(null, null, null), null, 'nothing with a box means no flight');
+});
+
+test('bee flight: the vector ends at the counter cluster centre', () => {
+  const delta = flightDelta({ cx: 100, cy: 100 }, { left: 200, top: 0, width: 60, height: 10 });
+  assert.equal(delta.dx, 130);
+  assert.equal(delta.dy, -95);
+  assert.equal(flightDelta({ cx: 100, cy: 100 }, { left: 0, top: 0, width: 0, height: 0 }), null);
+});
+
+test('bee flight: the drum holds its previous value until landing', () => {
+  const periods = mergedPeriods({ allTime: 11, today: 3, week: 6, tz: 'UTC', recent: [] }, []);
+  const held = counterSpecs(11, 10, periods, { today: 2, week: 5 }, { tz: 'UTC' }, true);
+  assert.equal(held[0].value, 11);
+  assert.equal(held[0].display, 10, 'the all-time drum shows the previous value during the flight');
+  assert.equal(held[1].display, 2);
+  assert.equal(held[2].display, 5);
+  const drawn = counterSpecs(11, 10, periods, { today: 2, week: 5 }, { tz: 'UTC' }, false);
+  assert.equal(drawn[0].display, 11, 'with no flight the new value is drawn at once');
+});
+
+test('bee flight: the flight constants are named', () => {
+  assert.ok(Number.isFinite(mergeCtx.MERGE_FLIGHT_MS) && mergeCtx.MERGE_FLIGHT_MS > 0, 'MERGE_FLIGHT_MS is positive');
+  assert.ok(mergeCtx.MERGE_FLIGHT_MAX > 0, 'MERGE_FLIGHT_MAX is positive');
+  assert.match(detailSource, /const MERGE_FLIGHT_MS = \d+;/, 'the flight duration is a named constant');
+  assert.match(detailSource, /const MERGE_FLIGHT_MAX = \d+;/, 'the flight cap is a named constant');
 });

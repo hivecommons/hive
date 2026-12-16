@@ -111,6 +111,9 @@
     .toast.sticky { cursor: pointer; padding-right: 30px; position: relative; }
     .toast-close { position: absolute; top: 4px; right: 8px; font-size: 0.9rem; line-height: 1; color: var(--muted); background: none; border: none; padding: var(--sp-1) var(--sp-2); cursor: pointer; }
     .toast-close:hover { color: var(--text); }
+    /* Timed toast with a × (showToast dismissible): keeps its countdown bar. */
+    .toast.closable { padding-right: 44px; }
+    .toast.closable .toast-close { position: absolute; top: 0; right: 0; min-width: var(--tap-target-touch, 44px); min-height: var(--tap-target-touch, 44px); width: var(--tap-target-touch, 44px); height: var(--tap-target-touch, 44px); padding: 0; display: inline-flex; align-items: center; justify-content: center; }
     /* An action inside a sticky toast (e.g. "Sign in" on the session-expired
        toast, #7405). It must stay clickable without the click-anywhere
        dismissal swallowing it — see showSessionExpiredToast. */

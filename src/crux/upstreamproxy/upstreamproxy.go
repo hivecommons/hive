@@ -21,6 +21,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -28,6 +29,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +43,7 @@ const (
 	URLEnv     = "HIVE_UPSTREAM_PROXY_URL"
 	HostsEnv   = "HIVE_UPSTREAM_PROXY_HOSTS"
 	NoProxyEnv = "HIVE_UPSTREAM_PROXY_NO_PROXY"
+	CAFileEnv  = "HIVE_UPSTREAM_PROXY_CA_FILE"
 )
 
 // Config is the operator-facing rule set (the `network.upstream_proxy` block).
@@ -58,6 +61,11 @@ type Config struct {
 	// same pattern grammar. Loopback is direct unless a Hosts rule names it
 	// explicitly (an IP literal or CIDR).
 	NoProxy []string
+	// CAFile is an optional PEM bundle trusted, in addition to the system
+	// roots, for the TLS leg of chained connections. Set it when the upstream
+	// proxy re-signs traffic with its own CA (a TLS-bridging proxy such as
+	// rossoctl's cortex); without it such a proxy fails certificate checks.
+	CAFile string
 }
 
 // Selector answers ProxyFor for one resolved rule set. A nil *Selector is
@@ -67,6 +75,7 @@ type Selector struct {
 	hosts    []hostRule
 	noProxy  []hostRule
 	source   string
+	roots    *x509.CertPool
 }
 
 // Resolve builds the selector from cfg overlaid with the process environment
@@ -114,7 +123,45 @@ func Resolve(cfg Config, getenv func(string) string) (*Selector, error) {
 			}
 		}
 	}
-	return New(rawURL, hosts, noProxy, source)
+	sel, err := New(rawURL, hosts, noProxy, source)
+	if err != nil {
+		return nil, err
+	}
+	caFile := strings.TrimSpace(cfg.CAFile)
+	if v := strings.TrimSpace(getenv(CAFileEnv)); v != "" {
+		caFile = v
+	}
+	if caFile != "" {
+		if sel.roots, err = loadRoots(caFile); err != nil {
+			return nil, err
+		}
+	}
+	return sel, nil
+}
+
+// loadRoots returns the system roots plus the PEM certificates in path.
+func loadRoots(path string) (*x509.CertPool, error) {
+	pem, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("upstream proxy ca_file: %w", err)
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("upstream proxy ca_file %s: no PEM certificates found", path)
+	}
+	return pool, nil
+}
+
+// RootCAs returns the trust pool for chained TLS legs, or nil (the system
+// roots) when no CA file is configured or the selector is nil.
+func (s *Selector) RootCAs() *x509.CertPool {
+	if s == nil {
+		return nil
+	}
+	return s.roots
 }
 
 // New builds a selector from already-resolved values. source labels where

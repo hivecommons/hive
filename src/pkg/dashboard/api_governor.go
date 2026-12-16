@@ -359,27 +359,33 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 			// show the auto-update policy the reporter went looking for (#6962).
 			// Empty means the spoke does not know its schedule; the UI renders
 			// that as an explicit "unknown", never a guess.
-			"auto_upgrade_mode":                  cfg.Hub.AutoUpgradeMode,
-			"snapshot_interval_min":              cfg.Hub.SnapshotIntervalMin,
-			"contribute_suspended":               cfg.Hub.ContributeSuspended,
-			"contribute_wall_enabled":            cfg.Hub.ContributeWallEnabled,
-			"contribute_wall_retention_days":     cfg.Hub.ContributeWallRetentionDays,
-			"contribute_titles_mode":             cfg.Hub.ContributeTitlesMode,
-			"contribute_authors_mode":            cfg.Hub.ContributeAuthorsMode,
-			"contribute_labels_mode":             cfg.Hub.ContributeLabelsMode,
-			"contribute_allow_labels":            cfg.Hub.ContributeAllowLabels,
-			"contribute_deny_labels":             cfg.Hub.ContributeDenyLabels,
-			"contribute_skip_labels":             cfg.Hub.ContributeSkipLabelPatterns(),
-			"contribute_needs_decision_label":    cfg.Hub.ContributeNeedsDecisionLabelOrDefault(),
-			"contribute_deny_titles":             cfg.Hub.ContributeDenyTitles,
-			"contribute_deny_authors":            cfg.Hub.ContributeDenyAuthors,
-			"contribute_allow_models":            cfg.Hub.ContributeAllowModels,
-			"contribute_reject_unknown_models":   cfg.Hub.ContributeRejectUnknownModels,
-			"contribute_min_reasoning_effort":    cfg.Hub.ContributeMinReasoningEffort,
-			"contribute_reject_unknown_effort":   cfg.Hub.ContributeRejectUnknownEffort,
-			"contribute_reasoning_effort_ladder": config.ReasoningEffortLadder,
-			"contribute_repo_filters":            cfg.Hub.ContributeRepoFilters,
-			"contribute_skip_assigned_to_others": cfg.Hub.ContributeSkipAssignedToOthers,
+			"auto_upgrade_mode":                cfg.Hub.AutoUpgradeMode,
+			"snapshot_interval_min":            cfg.Hub.SnapshotIntervalMin,
+			"contribute_suspended":             cfg.Hub.ContributeSuspended,
+			"contribute_wall_enabled":          cfg.Hub.ContributeWallEnabled,
+			"contribute_wall_retention_days":   cfg.Hub.ContributeWallRetentionDays,
+			"contribute_titles_mode":           cfg.Hub.ContributeTitlesMode,
+			"contribute_authors_mode":          cfg.Hub.ContributeAuthorsMode,
+			"contribute_labels_mode":           cfg.Hub.ContributeLabelsMode,
+			"contribute_allow_labels":          cfg.Hub.ContributeAllowLabels,
+			"contribute_deny_labels":           cfg.Hub.ContributeDenyLabels,
+			"contribute_skip_labels":           cfg.Hub.ContributeSkipLabelPatterns(),
+			"contribute_needs_decision_label":  cfg.Hub.ContributeNeedsDecisionLabelOrDefault(),
+			"contribute_deny_titles":           cfg.Hub.ContributeDenyTitles,
+			"contribute_deny_authors":          cfg.Hub.ContributeDenyAuthors,
+			"contribute_allow_models":          cfg.Hub.ContributeAllowModels,
+			"contribute_reject_unknown_models": cfg.Hub.ContributeRejectUnknownModels,
+			"contribute_accepted_model_names":  config.NormalizeContributeAcceptedModelNames(cfg.Hub.ContributeAcceptedModelNames),
+			"contribute_model_request_url":     cfg.Hub.ContributeModelRequestURL,
+			// #24110: where the readable names and the patterns disagree, so
+			// the Model Filter settings can warn the owner.
+			"contribute_accepted_model_names_unmatched":    contributeModelNamesUnmatched(cfg.Hub),
+			"contribute_allow_models_without_display_name": contributeModelPatternsUncovered(cfg.Hub),
+			"contribute_min_reasoning_effort":              cfg.Hub.ContributeMinReasoningEffort,
+			"contribute_reject_unknown_effort":             cfg.Hub.ContributeRejectUnknownEffort,
+			"contribute_reasoning_effort_ladder":           config.ReasoningEffortLadder,
+			"contribute_repo_filters":                      cfg.Hub.ContributeRepoFilters,
+			"contribute_skip_assigned_to_others":           cfg.Hub.ContributeSkipAssignedToOthers,
 			// Cooldown toggle + period. contribute_cooldown_enabled is the RESOLVED
 			// on/off (nil pointer -> true) so both UI surfaces render a concrete
 			// switch state; contribute_cooldown_hours is the EFFECTIVE period (the
@@ -1878,6 +1884,8 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 		ContributeDenyAuthors          []string                               `json:"contribute_deny_authors"`
 		ContributeAllowModels          []string                               `json:"contribute_allow_models"`
 		ContributeRejectUnknownModels  *bool                                  `json:"contribute_reject_unknown_models"`
+		ContributeAcceptedModelNames   []string                               `json:"contribute_accepted_model_names"`
+		ContributeModelRequestURL      *string                                `json:"contribute_model_request_url"`
 		ContributeMinReasoningEffort   *string                                `json:"contribute_min_reasoning_effort"`
 		ContributeRejectUnknownEffort  *bool                                  `json:"contribute_reject_unknown_effort"`
 		ContributeRepoFilters          map[string]config.ContributeRepoFilter `json:"contribute_repo_filters"`
@@ -2027,6 +2035,17 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.ContributeRejectUnknownModels != nil {
 		cfg.Hub.ContributeRejectUnknownModels = *body.ContributeRejectUnknownModels
+	}
+	if body.ContributeAcceptedModelNames != nil {
+		cfg.Hub.ContributeAcceptedModelNames = config.NormalizeContributeAcceptedModelNames(body.ContributeAcceptedModelNames)
+	}
+	if body.ContributeModelRequestURL != nil {
+		u, err := config.NormalizeContributeModelRequestURL(*body.ContributeModelRequestURL)
+		if err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		cfg.Hub.ContributeModelRequestURL = u
 	}
 	if body.ContributeMinReasoningEffort != nil {
 		floor, err := config.NormalizeContributeMinReasoningEffort(*body.ContributeMinReasoningEffort)

@@ -76,7 +76,7 @@ on:
           (<runner version>-<suffix>). Bump it for every rebuild on the same
           base; an existing tag is never overwritten.
         required: true
-        default: toolchain-gh-1
+        default: toolchain-bake-3
         type: string
   pull_request:
     paths:
@@ -207,7 +207,7 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.base.name=${{ steps.ref.outputs.base }}
-            org.opencontainers.image.description=hivecommons/hive self-hosted CI runner with gcc/libc6-dev/tmux and gh baked in (#7206)
+            org.opencontainers.image.description=hivecommons/hive self-hosted CI runner with gcc/libc6-dev/tmux, gh, Go, Node 22 and gotestsum baked in (#7206)
 
       # Hand the operator exactly what the README's "Apply" step needs: the
       # immutable reference (tag and digest) and the two commands. This is the

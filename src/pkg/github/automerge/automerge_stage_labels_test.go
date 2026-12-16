@@ -1840,14 +1840,9 @@ func TestApplyStageLabelsRecordsVerdictReason(t *testing.T) {
 	}
 }
 
-// hivecommons/hive#12538 (seen on #12457): the lane gates on required
-// checks only, so it soaks a PR whose rollup still shows a red optional
-// check and its reason reads as queued/pending. Any red check on the head
-// is red CI: 070/072, never 080 or 100 — except on the hive's own PR, whose
-// lane merges past a non-required check (hivecommons/hive#23223). A red required check is already the
-// lane's reason; a red optional one is named; a note left for an older head
-// does not bind the new one.
-func TestClassifyStageRedCheckIsRepairStageNever080Or100(t *testing.T) {
+// A head already soaking or queued stays with the merge lane when only
+// optional checks fail. Required failures still hand the head back.
+func TestClassifyStageRedCheckAndMergeLane(t *testing.T) {
 	approve := stageDetail{Verdict: ContributorLaneVerdict{Configured: true, Approved: true, Verdict: "approve"}, VerdictKnown: true}
 	red := approve
 	red.RedChecks, red.RedChecksHead = []string{"relative links and anchors resolve"}, "sha"
@@ -1858,10 +1853,9 @@ func TestClassifyStageRedCheckIsRepairStageNever080Or100(t *testing.T) {
 		want   stagelabels.Stage
 		reason string
 	}{
-		// would be 100
-		{name: "soaking with red optional", obs: stageObservation{AuthorKind: authorkind.Clanker, Lane: stageLaneContributor, HeadSHA: "sha", Reason: contributorLaneReasonSoaking + "(1h39m)", Detail: red}, want: stagelabels.ReturnedToContributor, reason: named},
-		{name: "merge-failed with red optional", obs: stageObservation{AuthorKind: authorkind.Clanker, Lane: stageLaneTrusted, HeadSHA: "sha", Reason: "merge-failed", Detail: red}, want: stagelabels.ReturnedToContributor, reason: named},
-		{name: "release-hold with red optional", obs: stageObservation{AuthorKind: authorkind.Clanker, Lane: stageLaneTrusted, HeadSHA: "sha", Reason: "release-hold", Detail: red}, want: stagelabels.ReturnedToContributor, reason: named},
+		{name: "soaking with red optional", obs: stageObservation{AuthorKind: authorkind.Clanker, Lane: stageLaneContributor, HeadSHA: "sha", Reason: contributorLaneReasonSoaking + "(1h39m)", Detail: red}, want: stagelabels.PreMergeSoak},
+		{name: "merge-failed with red optional", obs: stageObservation{AuthorKind: authorkind.Clanker, Lane: stageLaneTrusted, HeadSHA: "sha", Reason: "merge-failed", Detail: red}, want: stagelabels.MergeQueue},
+		{name: "release-hold with red optional", obs: stageObservation{AuthorKind: authorkind.Clanker, Lane: stageLaneTrusted, HeadSHA: "sha", Reason: "release-hold", Detail: red}, want: stagelabels.MergeQueue},
 		// The hive's own PR: its lane merges past a red optional check, so
 		// the check is no repair stage (hivecommons/hive#23223).
 		{name: "self-authored release-hold with red optional", obs: stageObservation{Lane: stageLaneSelf, HeadSHA: "sha", Reason: "release-hold", Detail: red}, want: stagelabels.MergeQueue},
@@ -1900,13 +1894,9 @@ func TestClassifyStageRedCheckIsRepairStageNever080Or100(t *testing.T) {
 	}
 }
 
-// hivecommons/hive#12538 end to end: a PR soaking behind a red optional
-// check moves 095 → 071 (regressed, check named in the comment and store
-// reason); a PR awaiting admission moves 080 → 071 the same way; once the
-// check is green the same soaking reason yields 095; and a head push drops
-// the old head's note. A pre-095 record still wearing 100 while soaking is
-// reclassified to 095 without a regression.
-func TestApplyStageLabelsRedCheckDisplacesMergeQueueAndAwaitingAdmission(t *testing.T) {
+// An optional red check cannot displace the soak stage. Before admission it
+// can still be named on a rework stage, and a head push drops the old check.
+func TestApplyStageLabelsOptionalRedKeepsSoak(t *testing.T) {
 	api := &stageAPI{}
 	srv := newStageAPI(t, api)
 	defer srv.Close()
@@ -1946,27 +1936,10 @@ func TestApplyStageLabelsRedCheckDisplacesMergeQueueAndAwaitingAdmission(t *test
 		t.Fatalf("green soak changed labels: added=%v removed=%v", api.added, api.removed)
 	}
 
-	// An optional check on the same head went red: 095 → 071 (human author), named.
 	cycle(stagePR(12457, "stage/095-pre-merge-soak", "role/trusted", "author/human"), soaking, []string{redName})
-	// Retired label: the backward hop is recorded as history + comment, never as stage/regressed.
-	if !reflect.DeepEqual(api.added, [][]string{{"stage/071-needs-author"}}) || !reflect.DeepEqual(api.removed, []string{"stage/095-pre-merge-soak"}) {
-		t.Fatalf("added=%v removed=%v", api.added, api.removed)
-	}
 	rec, _ := store.Get(key)
-	if n := len(rec.History); n == 0 || !rec.History[n-1].Regressed {
-		t.Fatalf("expected a regressed history hop, got %+v", rec.History)
-	}
-	if rec.Reason != "optional-check-failing:"+redName {
-		t.Fatalf("stored reason %q", rec.Reason)
-	}
-	if len(api.comments) != 1 || !strings.Contains(api.comments[0], "stage 095-pre-merge-soak → 071-needs-author: optional-check-failing:"+redName) {
-		t.Fatalf("comments=%v", api.comments)
-	}
-
-	// Same head, check re-run green: the lane's soaking reason is 095 again.
-	cycle(stagePR(12457, "stage/071-needs-author", "role/trusted", "author/human"), soaking, nil)
-	if !reflect.DeepEqual(api.added, [][]string{{"stage/095-pre-merge-soak"}}) {
-		t.Fatalf("added=%v removed=%v", api.added, api.removed)
+	if rec.Stage != stagelabels.PreMergeSoak || rec.Regressed() || len(api.added)+len(api.removed)+len(api.comments) != 0 {
+		t.Fatalf("optional red displaced soak: stage=%v added=%v removed=%v comments=%v", rec.Stage, api.added, api.removed, api.comments)
 	}
 
 	// Red again while the lane stops on a reason no stage claims (would be

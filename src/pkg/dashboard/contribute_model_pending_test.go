@@ -27,11 +27,18 @@ type pendingModelSession struct {
 // granted to the contributor before it connects.
 func dialPendingModel(t *testing.T, model string, ex ...*ContributorModelException) (pendingModelSession, WSMessage) {
 	t.Helper()
+	return dialModelFilter(t, model, true, ex...)
+}
+
+// dialModelFilter is dialPendingModel with Reject Unknown Models set by the
+// caller.
+func dialModelFilter(t *testing.T, model string, rejectUnknown bool, ex ...*ContributorModelException) (pendingModelSession, WSMessage) {
+	t.Helper()
 	s, ts := setupWSTest(t)
 	t.Cleanup(ts.Close)
 	s.deps = &Dependencies{Config: &config.Config{}}
 	s.deps.Config.Hub.ContributeAllowModels = []string{"anthropic/*"}
-	s.deps.Config.Hub.ContributeRejectUnknownModels = true
+	s.deps.Config.Hub.ContributeRejectUnknownModels = rejectUnknown
 	const user = "pending-model-user"
 	token, id := registerWSUser(t, s, user)
 	if len(ex) > 0 {
@@ -122,6 +129,11 @@ func TestModelPendingRelayRefusedOnUnlistedModel(t *testing.T) {
 	}
 	if len(got.AcceptedModels) != 1 || got.AcceptedModels[0] != "anthropic/*" {
 		t.Errorf("refusal should list accepted models, got %v", got.AcceptedModels)
+	}
+	// #24110: the refusal after pending admission carries the same notice as
+	// one at connect, including that the list is patterns, not display names.
+	if !got.AcceptedModelsArePatterns {
+		t.Error("refusal should mark the accepted models as patterns")
 	}
 	p.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	for {

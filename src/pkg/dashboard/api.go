@@ -1075,6 +1075,7 @@ func sanitizeFilenameComponent(s string) string {
 func (s *Server) handleRole(w http.ResponseWriter, r *http.Request) {
 	role := r.Header.Get("X-Hive-Role")
 	user := r.Header.Get("X-Hive-User")
+	var linkedLogin string
 	if sess := s.sessionFromRequest(r); sess != nil {
 		// Live allowlist role, never the role frozen into the session at login
 		// (session_live_role.go): this endpoint drives what the UI believes the
@@ -1084,6 +1085,7 @@ func (s *Server) handleRole(w http.ResponseWriter, r *http.Request) {
 		if live, ok := s.liveSessionRole(sess); ok {
 			user = sess.Username
 			role = live
+			linkedLogin = sess.activeGitHubLogin(time.Now())
 		}
 	}
 	if role == "" {
@@ -1098,6 +1100,11 @@ func (s *Server) handleRole(w http.ResponseWriter, r *http.Request) {
 		// The sentinel alert label is configurable (sentinel.label); every
 		// role needs it so Projects cards can draw flagged PRs red.
 		"sentinel_label": s.sentinelLabel(),
+	}
+	// Keep the viewer's GitHub identity off the shared Activity monitor payload.
+	if linkedLogin != "" {
+		w.Header().Set("Cache-Control", "private, no-store")
+		resp["github_login"] = linkedLogin
 	}
 	// display_name is the human name for an opaque OIDC identity key
 	// ("ibmid:5500…"), delivered by the hub heartbeat (AuthorizedUserNames).

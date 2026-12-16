@@ -1116,6 +1116,7 @@ its start time, and how the previous run ended in `previous.verdict`:
 | `not-closed`          | It stopped without finishing shutdown, for any reason: for example SIGKILL, the out-of-memory killer, a crash or a fatal start-up error. |
 | `self-upgrade-failed` | It exited after a failed self-upgrade.                                                                                                   |
 | `unknown`             | There is no record of a previous run.                                                                                                    |
+| `overlapping`         | It was still running when this start began (its heartbeat was fresh and it had not closed), as during a rolling upgrade (#24215).        |
 
 The line also gives:
 
@@ -1124,9 +1125,15 @@ The line also gives:
   run ended, so the count survives a container restart that resets it;
 - `previous.crash_trace`, set when that run left a crash trace.
 
+An `overlapping` line is `INFO`. The same start writes a second line once that
+run closes (`clean`) or its heartbeat goes stale without a close (`not-closed`);
+that line has `previous.overlapped` set. A rolling upgrade therefore reads
+`overlapping` and then `clean`, and a run killed during the overlap still
+reads `not-closed`.
+
 Lines for `not-closed` and `self-upgrade-failed` are `WARN`, so
 `min_level: warn` lists only the bad ends. A second hive process refused at
-start-up records nothing. The newest 200 starts are kept.
+start-up records nothing. The newest 200 lines are kept.
 
 **Start identifier in the hive log.** Every line of the `hive` source carries
 `"start":"<identifier>"`. Use `include` with the identifier to read one run.
@@ -1254,6 +1261,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Session publishing           | `sessions.publish` |
 | Advisor lane                 | `advisor.settings`, `advisor.agent`, `advisor.roles`                                                                                                                                                                                    |
 | Repositories                 | `repository.pause`, `repository.resume`, `repository.auto_merge`, `repository.item_hold`                                                                                                                                                |
+| Clanker-requested policy     | `repository.clanker_requested`, `repository.clanker_requested_backlog` (see [Clanker-requested policy](#clanker-requested-policy)) |
 | Activity monitor row actions | see below                                                                                                                                                                                                                               |
 | Budget                       | `budget.update`, `budget.reset`, `budget.ignore`                                                                                                                                                                                        |
 | Contributor queue            | `contributor_queue.order`, `contributor_queue.hold`, `contributor_queue.hold_clear`                                                                                                                                                     |
@@ -2076,12 +2084,80 @@ What the admin MCP can do with it today:
 - **Write the hive-wide settings.** `project.issue_filter` changes every
   hive-wide `clanker_requested*` key in its `reporter_trust` object; see
   [The clanker-requested PR policy](#the-clanker-requested-pr-policy).
-- **Not yet: per-repository overrides and the backlog.** There is no
-  per-repository or backlog operation (hivecommons/hive#24145). Change the
-  per-repository settings in the dashboard (**Settings → Repos**) or in
-  `hive.yaml`, and run the backlog close through
-  `POST /api/clanker-requested/backlog/preview` and `/confirm` (owner only);
-  see [Dashboard](dashboard.md#settings--labels--reporter-trust-clanker-requested).
+- **Write one repository's overrides.** `repository.clanker_requested`
+  (below).
+- **Close the parked backlog.** `repository.clanker_requested_backlog`
+  (below).
+
+`repository.clanker_requested` sets or clears one repository's overrides
+through `PUT /api/config/governor/repos`, the save the repository rows on
+**Settings → Repos** use (owner only). `repo` is `owner/repo`, or a bare name
+in this hive's org; a repository outside `project.repos` is refused. Name only
+the fields that change:
+
+- `action` (`clanker_requested_action`): `close`, `park`, `report` or `off`.
+- `approved_tiers` (`clanker_requested_approved_tiers`): the repository's
+  whole tier set, which replaces the hive-wide set there. `[]` approves no
+  tier in the repository, which differs from inheriting.
+- `approved_users` (`clanker_requested_approved_users`): `{add, remove,
+  clear}` of GitHub logins. These accounts add to the hive-wide list. The
+  preview resolves each added login to its account ID, the lookup the
+  dashboard's account editor uses, and refuses a login GitHub does not know.
+  `remove` names one of the repository's own accounts by login.
+- `close_message` and `park_message` (`clanker_requested_close_message`,
+  `clanker_requested_park_message`): the repository's own notice, at most
+  4000 bytes.
+- `null` on `action`, `approved_tiers`, `close_message` or `park_message`
+  removes that override so the hive-wide value applies, and `"clear": true`
+  removes every override of the repository.
+
+For example, to close unapproved PRs on one repository and approve one more
+account there:
+
+```json
+{"operation": "repository.clanker_requested",
+ "args": {"repo": "acme/widget", "action": "close", "approved_users": {"add": ["ext-maint"]}}}
+```
+
+The preview shows each override before and after and the policy in force
+afterwards: the action, the tier set and every approved account. It calls a
+change widening when any author is treated more leniently in the repository,
+and names each way:
+
+- the action moves down the order `close`, `park`, then `report` or `off`;
+- a tier joins the tier set;
+- an account joins the approved accounts;
+- an override is removed and the hive-wide value that then applies is looser.
+  While the hive-wide switch is off, removing the action override turns the
+  policy off in that repository.
+
+Removing a repository's own account, emptying its tier set or moving its
+action up the order only tightens, and the preview says there is no widening.
+If the repository's overrides or the hive-wide values change between the
+preview and the confirm, the confirm is refused and nothing is written. The
+save is audited as `config_governor_repos` with the clanker-requested values
+before and after. The write itself closes, parks and labels nothing, and a
+repository that moves to `close` or `report` acts only on PRs opened from then
+on.
+
+`repository.clanker_requested_backlog` closes the PRs the policy parked in one
+repository, the **Close parked backlog…** dialog on **Settings → Repos**
+(owner only). It takes only `repo`, and is offered only where the
+repository's effective action is `park` or `close`. The preview lists every PR
+it would close, with its author's login and account ID, through
+`POST /api/clanker-requested/backlog/preview`, which changes nothing. The list
+leaves out released PRs, relay and automation PRs, and PRs whose author is now
+approved. At confirm, the op lists the backlog again and refuses the confirm
+if the list changed. It then queues exactly the previewed PRs through
+`POST /api/clanker-requested/backlog/confirm` with the list's fingerprint,
+which the endpoint also refuses on a changed list. The hive closes them at most
+10 per poll after any new PRs, re-checks each PR first, posts the close notice
+on each, and records a `clanker_requested_backlog_run` audit entry that names
+you. Backlog closes do not count toward the hourly safety limit.
+
+```json
+{"operation": "repository.clanker_requested_backlog", "args": {"repo": "acme/widget"}}
+```
 
 On a hive managed by a hub, upgrade the hub first. The hub's configuration
 sync replaces the whole issue filter, and an older hub drops these settings on

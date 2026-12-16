@@ -1,1 +1,0 @@
-- Deduplicate the rossoctl inventory entry on main: three identical map keys landed from parallel merges and broke `go vet` for every branch.

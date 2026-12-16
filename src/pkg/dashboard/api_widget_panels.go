@@ -567,6 +567,12 @@ type widgetActivityDetailItem struct {
 	NeedsHuman       bool   `json:"needsHuman"`
 	OnHold           bool   `json:"onHold"`
 	NeedsHumanReason string `json:"needsHumanReason,omitempty"`
+	// CI is the row's head state the decision letters depend on:
+	// "green", "red", "inconclusive", "running", or "" when unknown. On a
+	// red or inconclusive head the widget hides the approve and merge
+	// letters and names the delegate letter "Ask author to fix CI", the
+	// same matrix as the Activity Monitor (human_gate.ci).
+	CI string `json:"ci,omitempty"`
 	// Decisions are the row's human-decision verbs as the Activity Monitor
 	// offers them, in the server's order: the parked row's own options
 	// (Let hive decide, Approve, Accept triage) followed by the hold control
@@ -610,7 +616,9 @@ type widgetActivityDetailResponse struct {
 	// carries no merged ledger (an older hive, or no tracker yet): the widget
 	// then hides its counter instead of drawing a fake zero. Reusing the
 	// tracker's own summary keeps the widget's number identical to the
-	// dashboard's by construction.
+	// dashboard's by construction; DayStart carries the same midnight so a
+	// merge the card watched land (but the ledger has not listed yet) is
+	// added to "today" only when the dashboard's chip would add it too.
 	Merged *widgetActivityDetailMerged `json:"merged,omitempty"`
 	// BacklogIssues and BacklogPRs split the whole backlog by kind, computed
 	// from the full tracker item set before the Items truncation.
@@ -631,19 +639,39 @@ type widgetActivityDetailResponse struct {
 // title, author or URL — because that is all the merge settlement the monitor
 // does with them, and it keeps the widget payload free of PR content. TZ
 // names the zone Today is computed in so the card's label can say which
-// midnight it means.
+// midnight it means, and DayStart is that midnight itself so the card can
+// apply the same boundary to a merge it watched land but the ledger has not
+// listed yet.
 type widgetActivityDetailMerged struct {
 	AllTime int `json:"allTime"`
 	// Today counts merges since midnight in TZ.
 	Today int `json:"today"`
+	// DayStart is that midnight (RFC3339, in TZ). The Activity Monitor's
+	// Merged chip adds a merge the tab watched land to its "today" only when
+	// the merge is at or after day_start; the card reuses this instant so its
+	// own "today" uses the identical boundary.
+	// omitzero keeps an older hive's payload (no boundary) from emitting a
+	// zero time the card would read as 1970.
+	DayStart time.Time `json:"dayStart,omitzero"`
 	// Week counts merges in the ledger's rolling 7-day window (the ledger's
 	// total_7d: the 168 hours before the payload was built, not a calendar
 	// week). It is a pointer so a payload from a hive that predates the window
 	// omits the key while a genuine zero still emits `"week":0` — the widget
 	// hides the 7d counter on absence, never on a real zero.
-	Week   *int                              `json:"week,omitempty"`
-	TZ     string                            `json:"tz,omitempty"`
-	Recent []widgetActivityDetailMergedEntry `json:"recent,omitempty"`
+	Week *int   `json:"week,omitempty"`
+	TZ   string `json:"tz,omitempty"`
+	// VelocityPerHour is the merge rate over the trailing
+	// VelocityWindowMinutes — the same mergedLedgerVelocity answer the
+	// Activity Monitor's Merged chip renders, so the two surfaces agree by
+	// construction. It is a pointer so a payload from an older hive (no
+	// velocity in its tracker) omits the key while a genuine 0 still emits
+	// `"velocityPerHour":0`: the card hides the rate on absence, never on a
+	// real zero.
+	VelocityPerHour *float64 `json:"velocityPerHour,omitempty"`
+	// VelocityWindowMinutes names the rolling window the rate is measured
+	// over (60), so the card's tooltip can say "trailing 60 min".
+	VelocityWindowMinutes int                               `json:"velocityWindowMinutes,omitempty"`
+	Recent                []widgetActivityDetailMergedEntry `json:"recent,omitempty"`
 }
 
 // widgetActivityDetailMergedEntry is one recent merge ident: the same
@@ -658,11 +686,14 @@ type widgetActivityDetailMergedEntry struct {
 // the monitor's union (ledger newest first, then the tracker window), deduped
 // by repo#number and bounded to mergedLedgerRecentMax, so the widget settles
 // a merge against exactly the idents the dashboard does.
-func widgetActivityDetailMergedFrom(sum *StageTrackerMergedSummary, week *int, tr *StageTrackerResponse) *widgetActivityDetailMerged {
+func widgetActivityDetailMergedFrom(sum *StageTrackerMergedSummary, week *int, velocity *float64, velocityWindow *int, tr *StageTrackerResponse) *widgetActivityDetailMerged {
 	if sum == nil {
 		return nil
 	}
-	out := &widgetActivityDetailMerged{AllTime: sum.AllTime, Today: sum.Today, Week: week, TZ: sum.TZ}
+	out := &widgetActivityDetailMerged{AllTime: sum.AllTime, Today: sum.Today, DayStart: sum.DayStart, Week: week, TZ: sum.TZ, VelocityPerHour: velocity}
+	if velocityWindow != nil {
+		out.VelocityWindowMinutes = *velocityWindow
+	}
 	seen := make(map[string]bool)
 	add := func(repo string, number int) {
 		if repo == "" || number <= 0 || len(out.Recent) >= mergedLedgerRecentMax {
@@ -755,17 +786,20 @@ func (s *Server) handleWidgetActivityDetail(w http.ResponseWriter, r *http.Reque
 				// fake zero week.
 				var mergedProbe struct {
 					Merged *struct {
-						Today   int                 `json:"today"`
-						Total7d *int                `json:"total_7d"`
-						AllTime int                 `json:"all_time"`
-						TZ      string              `json:"tz"`
-						Recent  []MergedLedgerEntry `json:"recent"`
+						Today                 int                 `json:"today"`
+						Total7d               *int                `json:"total_7d"`
+						AllTime               int                 `json:"all_time"`
+						TZ                    string              `json:"tz"`
+						DayStart              time.Time           `json:"day_start"`
+						VelocityPerHour       *float64            `json:"velocity_per_hour"`
+						VelocityWindowMinutes *int                `json:"velocity_window_minutes"`
+						Recent                []MergedLedgerEntry `json:"recent"`
 					} `json:"merged"`
 				}
 				if err := json.Unmarshal(body, &mergedProbe); err == nil && mergedProbe.Merged != nil {
 					m := mergedProbe.Merged
-					sum := &StageTrackerMergedSummary{AllTime: m.AllTime, Today: m.Today, TZ: m.TZ, Recent: m.Recent}
-					resp.Merged = widgetActivityDetailMergedFrom(sum, m.Total7d, &tr)
+					sum := &StageTrackerMergedSummary{AllTime: m.AllTime, Today: m.Today, TZ: m.TZ, DayStart: m.DayStart, Recent: m.Recent}
+					resp.Merged = widgetActivityDetailMergedFrom(sum, m.Total7d, m.VelocityPerHour, m.VelocityWindowMinutes, &tr)
 				}
 				rows := widgetActivityDetailRows(&tr, now)
 				resp.Total = len(rows)
@@ -911,6 +945,7 @@ func widgetActivityDetailRows(tr *StageTrackerResponse, now time.Time) []widgetA
 			LaneName:   widgetActivityDetailLaneName(column),
 			NeedsHuman: needsHuman,
 			OnHold:     it.OnHold,
+			CI:         stageTrackerHumanGateCIState(*lead),
 			Decisions:  widgetActivityDetailDecisions(it.OnHold, merged, decision),
 		}
 		if lead != it {

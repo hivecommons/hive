@@ -723,3 +723,16 @@
     .model-combo-current:empty { display: none; }
     .model-combo-custom { color: var(--cyan); }
     .model-combo-empty { padding: var(--sp-2) var(--sp-4); font-size: var(--fs-sm); color: var(--muted); }
+    /* Governor -> Hub per-contributor model exceptions (#24114). Tokens only. */
+    .hub-exc-label-badge { font-weight: 400; color: var(--yellow); margin-left: var(--sp-4); }
+    .hub-exc-list { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-4); }
+    .hub-exc-empty { margin-bottom: var(--sp-3); }
+    .hub-exc-row { border: 1px solid var(--border); border-radius: var(--r-sm); padding: var(--sp-3); }
+    .hub-exc-head { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+    .hub-exc-badge { padding: var(--sp-1) var(--sp-4); border-radius: var(--r-pill); font-size: var(--fs-xs); background: var(--bg); color: var(--muted); border: 1px solid var(--border); }
+    .hub-exc-badge-active { background: color-mix(in srgb, var(--yellow) 15%, transparent); color: var(--yellow); border-color: color-mix(in srgb, var(--yellow) 35%, transparent); }
+    .hub-exc-remove { margin-left: auto; }
+    .hub-exc-line { margin-top: var(--sp-1); }
+    .hub-exc-intro { margin-bottom: var(--sp-2); }
+    .hub-exc-check { display: flex; align-items: center; gap: var(--sp-2); font-weight: 400; margin-top: var(--sp-2); }
+    .hub-exc-error { color: var(--red); }

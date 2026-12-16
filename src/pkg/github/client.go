@@ -2480,9 +2480,8 @@ func (c *Client) EnumerateActionable(ctx context.Context) (*ActionableResult, er
 		return nil, fmt.Errorf("all %d repos failed to enumerate (last error: %w)", len(repos), lastFetchErr)
 	}
 
-	// Write this pass's attributed PR history and take one bounded step of
-	// its one-time backfill. Best-effort: neither can fail enumeration, and
-	// a finished backfill makes no calls (attributed_pr_history.go).
+	// Write this pass's attributed PR history and advance its bounded history
+	// and difficulty backfills. Neither can fail enumeration.
 	c.syncAttributedPRHistory(ctx, repos)
 
 	RankActionableIssues(allIssues)
@@ -3496,12 +3495,12 @@ func (c *Client) warnAttributedClosedPRScan(repo, owner, repoName string, err er
 }
 
 func pullRequestAttributionRecord(repo string, pr *gh.PullRequest, meta InvocationMeta) PullRequest {
-	return PullRequest{
+	record := PullRequest{
 		Repo:                           repo,
 		Number:                         pr.GetNumber(),
 		Title:                          pr.GetTitle(),
 		Author:                         safeGetLogin(pr.GetUser()),
-		Labels:                         extractPRLabels(pr.Labels),
+		Labels:                         attributedPRLabels(pr.Labels),
 		Draft:                          pr.GetDraft(),
 		CreatedAt:                      pr.GetCreatedAt().Time,
 		UpdatedAt:                      pr.GetUpdatedAt().Time,
@@ -3540,6 +3539,8 @@ func pullRequestAttributionRecord(repo string, pr *gh.PullRequest, meta Invocati
 		Supersedes: prSupersedesNumberOrZero(pr.GetBody()),
 		Reverts:    PRRevertsReference(pr.GetBody()),
 	}
+	stampPRDiffSize(&record, pr)
+	return record
 }
 
 // EnrichCIStatus fetches check-run results for each PR's HEAD commit
@@ -6517,6 +6518,12 @@ type RepoWorkIssue struct {
 	// sweep applies the Spek RFC auto-close rule to a work-detail row as it
 	// does to an actionable one (hivecommons/hive#23709).
 	SpekUmbrella bool `json:"spek_umbrella,omitempty"`
+	// BundleDirective is the root body's maintainer bundle directive
+	// (ParseBundleDirective: consolidate, separate or ""), read here for the
+	// same reason, so the decomposed-parent auto-close keeps a consolidated
+	// root open when the sweep sees it only as a work-detail row
+	// (hivecommons/hive#24210).
+	BundleDirective string `json:"bundle_directive,omitempty"`
 	// LatestPersonComment is the newest comment a person (not a bot, not
 	// this hive) left on the issue, set on reporter_triage rows only
 	// (issue_person_comment.go); nil when there is none or it was not read.
@@ -6556,6 +6563,7 @@ func repoWorkIssueFromIssue(issue Issue, bucket, reason string) RepoWorkIssue {
 		IsTracker:                RendersAsTracker(issue.IsTracker, issue.Labels, progress),
 		Advisory:                 IssueAdvisoryFromBody(issue.Body),
 		SpekUmbrella:             spekmarker.IsUmbrella(issue.Body),
+		BundleDirective:          ParseBundleDirective(issue.Body),
 	}
 }
 
@@ -6612,6 +6620,7 @@ func (c *Client) repoWorkIssue(repo string, issue *gh.Issue, labels []string, bu
 		Reason:          reason,
 		Advisory:        IssueAdvisoryFromBody(issue.GetBody()),
 		SpekUmbrella:    spekmarker.IsUmbrella(issue.GetBody()),
+		BundleDirective: ParseBundleDirective(issue.GetBody()),
 	}
 }
 

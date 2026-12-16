@@ -258,7 +258,15 @@ func (s *Server) handleContributeLanding(w http.ResponseWriter, r *http.Request)
 	if s.hubProxied() {
 		hubProxiedJS = "true"
 	}
-	fmt.Fprintf(&page, strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(`<!DOCTYPE html>
+	// {{ACCEPTED_MODELS_ONBOARDING}} / {{ACCEPTED_MODELS_OPERATIONS}}
+	// (hivecommons/hive#24110): the accepted-models notice, rendered from the
+	// live settings on each request. Its values are HTML-escaped by
+	// contributeModelNoticeHTML and %-escaped by fmtLiteral, since it lands in
+	// the format string.
+	modelNotice := s.contributeModelNotice()
+	onboardingModelNoticeHTML := fmtLiteral(contributeModelNoticeHTML(modelNotice, "onboarding-accepted-models"))
+	opsModelNoticeHTML := fmtLiteral(contributeModelNoticeHTML(modelNotice, "ops-accepted-models"))
+	fmt.Fprintf(&page, strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(`<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Contribute to %s</title>
 <!-- #4549 theme FOUC guard. Runs BEFORE the stylesheet below is parsed, so a
      visitor who pinned a theme never sees a frame of the other one. Kept to the
@@ -465,15 +473,39 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .clanker-fail b{color:var(--text);font-weight:600}
 /* #12502: capacity / in-flight / awaiting-rework lines on a clanker row. */
 .clanker-capacity{color:var(--text-muted)}
-.clanker-inflight{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2)}
-.clanker-inflight .work-title{color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:28ch}
-.clanker-inflight .work-stage{color:var(--status-attention)}
+/* #24203: the card leads with current work. The "Now" block is in the body
+   font at body size; setup, relay details and old problems sit below it in
+   quieter type. Separators live inside the element they precede (.cc-dots),
+   so a wrap never strands a lone middot. */
+.clanker-now{margin-top:var(--sp-2);font-size:var(--fs-base);color:var(--text);line-height:1.4;overflow-wrap:anywhere}
+.clanker-work+.clanker-work{margin-top:var(--sp-3)}
+.clanker-work .work-head .work-kind{margin-right:var(--sp-2)}
+.clanker-work .work-title{color:var(--text);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+.clanker-work .work-meta,.clanker-idle,.clanker-alert-why{font-size:var(--fs-sm);color:var(--text-muted)}
+.cc-dots>*+*:not(.clanker-alert-more)::before{content:" \00B7\00A0";color:var(--text-faint)}
+.clanker-setup{margin-top:var(--sp-2)}
+.clanker-alert{margin-top:var(--sp-2);font-size:var(--fs-sm);color:var(--status-attention);overflow-wrap:anywhere}
+.clanker-alert>summary{cursor:pointer;list-style:none}
+.clanker-alert>summary::-webkit-details-marker{display:none}
+.clanker-alert .clanker-fail-why{margin-top:var(--sp-1);color:var(--text-muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:var(--fs-xs)}
+.clanker-alert-more{color:var(--text-faint);text-decoration:underline;text-underline-offset:2px}
+.clanker-alert[open] .clanker-alert-more{display:none}
+.clanker-more{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:var(--sp-5);row-gap:var(--sp-2);margin-top:var(--sp-3)}
+.clanker-relay{font-size:var(--fs-xs)}
+.clanker-relay[open]{flex-basis:100%%;order:2}
+.clanker-relay>summary{cursor:pointer;color:var(--text-faint);user-select:none;list-style:none}
+.clanker-relay>summary::before{content:"\25B8";display:inline-block;width:1em;color:var(--text-muted)}
+.clanker-relay[open]>summary::before{content:"\25BE"}
+.clanker-relay>summary::-webkit-details-marker{display:none}
+.clanker-relay-body{margin-top:var(--sp-2);padding-left:1em;display:grid;row-gap:var(--sp-1)}
+.clanker-menu{position:relative;display:inline-block}
+.clanker-menu>summary{list-style:none;cursor:pointer}
+.clanker-menu>summary::-webkit-details-marker{display:none}
+.clanker-menu-items{position:absolute;right:0;z-index:5;margin-top:var(--sp-1);display:flex;flex-direction:column;gap:var(--sp-2);padding:var(--sp-3);background:var(--surface-1,var(--surface-0));border:1px solid var(--line-strong);border-radius:var(--r);box-shadow:var(--shadow-popover)}
 .work-kind{font-size:var(--fs-xs);font-weight:700;letter-spacing:.04em;padding:var(--sp-0) var(--sp-3);border-radius:var(--r-pill);border:1px solid transparent;font-family:inherit}
 .work-kind.new{background:color-mix(in srgb,var(--status-info) var(--component-tint),transparent);color:var(--status-info);border-color:color-mix(in srgb,var(--status-info) var(--component-border),transparent)}
 .work-kind.rework{background:color-mix(in srgb,var(--status-attention) var(--component-tint),transparent);color:var(--status-attention);border-color:color-mix(in srgb,var(--status-attention) var(--component-border),transparent)}
-.clanker-rework-pending{color:var(--status-error);font-weight:600}
-.clanker-rework-pending .cc-issue-link{color:var(--status-error)}
-.clanker-rework-pending .clanker-rework-why{font-weight:400;color:var(--text-muted)}
+.clanker-rework-pending{font-weight:500}
 .clanker-rework-more{display:inline;font-weight:400}
 .clanker-rework-more>summary{display:inline;cursor:pointer;color:var(--text-faint);user-select:none;list-style:none}
 .clanker-rework-more>summary::-webkit-details-marker{display:none}
@@ -1087,6 +1119,8 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-audit-share{margin-bottom:var(--sp-5);background:var(--surface-2);border:1px solid var(--line-strong);border-left:3px solid var(--cc-accent);border-radius:var(--r);padding:var(--sp-5) var(--sp-6);font-size:var(--fs-base);color:var(--text);line-height:1.5}
 .cc-audit-share strong{color:var(--text)}
 .cc-audit-share a{color:var(--cc-accent)}
+.cc-model-notice p{margin:0}
+.cc-model-notice p+p{margin-top:var(--sp-2)}
 /* Your assignments (#13454): the caller's own relay_* audit rows, read-only. */
 .cc-assign-card{margin-bottom:var(--sp-7)}
 .cc-assign-card[hidden]{display:none}
@@ -1659,6 +1693,7 @@ select.admin-act{min-width:0;max-width:100%%}
 <div class="stat"><div class="stat-num" style="color:var(--cc-accent)">%d</div><div class="stat-label">Total</div></div>
 %s
 </div>
+{{ACCEPTED_MODELS_ONBOARDING}}
 <div class="steps">
 <h3>How it works</h3>
 <!-- #2548 Branded client entry points: a find-by-SIGHT tile grid. Rendered by
@@ -2348,6 +2383,7 @@ update();  // initial paint: copy block + branded UI in sync from first load
 <span class="pipe-node">approved</span><span class="pipe-arrow">&rarr;</span>
 <span class="pipe-node">merged</span>
 </div>
+{{ACCEPTED_MODELS_OPERATIONS}}
 <div id="policy-body"><div class="ops-empty">Loading policy&hellip;</div></div>
 <!-- Owner-facing Label interests roster (#2637). The contributor editor (#cc-interests)
      and the per-clanker "prefers:" mirror only surface interests to the contributor
@@ -5892,6 +5928,9 @@ onEl('clanker-list','click',function(e){
   }
   if(role==='message'){ccToggleMessageForm(b.getAttribute('data-cid'),b.getAttribute('data-user')||'this contributor',b);return;}
   if(role!=='revoke'&&role!=='remove'&&role!=='requeue')return;
+  // #24203: these live in the card's "⋯" menu; close it once one is chosen.
+  var menu=b.closest?b.closest('details.clanker-menu'):null;
+  if(menu)menu.open=false;
   var cid=b.getAttribute('data-cid'),user=b.getAttribute('data-user')||'this contributor';
   if(role==='requeue'){
     // Reassign (kubestellar/hive#2568 + follow-up): take the clanker off its in-flight
@@ -6204,7 +6243,13 @@ function renderClankers(list){
     var pwLabel=ccPrewalkLabel(c);
     // #22390: the model line carries the effort WITH its provenance
     // ("high · observed", or default-legacy for a pre-provenance relay).
-    var modelBit=pwLabel?'':(c.model?(ccModelWithSource(c)+(ccEffortWithSource(c)?(' (<span title="'+'observed, explicit_override and inferred_default here describe where the reasoning effort came from, not the identity of the model'+'">'+ccEffortWithSource(c)+'</span>)'):'')):'');
+    // #24203: the card shows the effort value; its provenance label
+    // (observed, default-legacy, ...) moves into the tooltip.
+    var modelBit='';
+    if(!pwLabel&&c.model){
+      var efSrc=ccEffortWithSource(c),efVal=String(c.reasoning_effort||'').trim();
+      modelBit=ccModelWithSource(c)+(efSrc?(' (<span title="'+'reasoning effort: '+efSrc+'. observed, explicit_override and inferred_default describe where the reasoning effort came from, not the identity of the model'+'">'+(efVal?esc(efVal):efSrc)+'</span>)'):'');
+    }
     var sub=[c.cli_backend?esc(c.cli_backend):'',modelBit].filter(Boolean).concat(pwLabel?[ccPrewalkActiveLabel(c),pwLabel].filter(Boolean):[]).concat(ccAdvisorLabel(c)?[ccAdvisorLabel(c)]:[]).concat(c.role?[esc(c.role)]:[]).join(' &middot; ');
     // Small tier badge from this clanker's REAL trust_tier (defaults to newcomer).
     var tierPill=tierBadge(c.trust_tier,'tier-inline');
@@ -6214,7 +6259,12 @@ function renderClankers(list){
     // in-flight list supersedes the single "on repo#N" line; the idle line
     // is suppressed while rework is waiting (the pending-rework line right
     // after it carries the count); otherwise it reads "idle: ..." as before.
-    var task=clankerCapacityLine(c)+clankerInFlightLines(c)+clankerIdleLine(c)+clankerPendingReworkLine(c);
+    // #24203: these make up the card's "Now" block, in the body font; the
+    // capacity moves onto the one setup line below.
+    var task=clankerInFlightLines(c)+clankerIdleLine(c)+clankerPendingReworkLine(c);
+    var nowBlock=task?('<div class="clanker-now">'+task+'</div>'):'';
+    var capBit=clankerCapacityLine(c);
+    var setup=[sub,capBit].filter(Boolean).join(' &middot; ');
     // #2547 (DECLARE half): the client-declared runtime posture, surfaced READ-ONLY
     // exactly like cli_backend/model/role above. It is a self-report and is NEVER
     // used to route or gate work — see capabilityLine() for the "self-declared" note
@@ -6234,11 +6284,18 @@ function renderClankers(list){
     // this snapshot since #2547 and was never drawn. Plus a link that fills the
     // run-history lookup below with this login, which is where the record of
     // EVERY run (not just the last failure) lives.
-    var failLine=clankerFailureLine(c.last_failure);
-    var histLink=c.github_username?('<div class="clanker-sub"><button type="button" class="clanker-link" data-role="runs" data-user="'+esc(c.github_username)+'">run history &rarr;</button></div>'):'';
+    var failLine=clankerFailureLine(c.last_failure,key);
+    var histLink=c.github_username?('<button type="button" class="clanker-link" data-role="runs" data-ux-tier="beginner" data-user="'+esc(c.github_username)+'">run history &rarr;</button>'):'';
     // #22612: console history stays reachable after a handoff, revocation or
     // reconnect; the read itself is read-write/owner gated server-side.
     var consLink=(adminEnabled&&c.github_username)?('<div class="clanker-sub">'+ccConsoleLinks(c.github_username,'')+'</div>'):'';
+    // #24203: support details that are rarely needed sit in a collapsed
+    // "Relay details" disclosure, whose open state survives the fleet poll
+    // through ccOpenPanes like the agent pane. Run history stays visible.
+    var relayBody=capsLine+knowLine+interestsLine+consLink;
+    var relayKey=key+':relay';
+    var relayBlock=relayBody?('<details class="clanker-relay" data-pane="'+esc(relayKey)+'"'+(ccOpenPanes[relayKey]?' open':'')+'><summary data-ux-tier="advanced">Relay details</summary><div class="clanker-relay-body">'+relayBody+'</div></details>'):'';
+    var moreRow=(relayBlock||histLink)?('<div class="clanker-more">'+relayBlock+histLink+'</div>'):'';
     // The agent's terminal, as the relay last reported it, while a task is in
     // flight. Server-gated: the field is absent for a viewer the hub does not
     // admit, and then nothing renders — no "sign in" nag on every row.
@@ -6265,13 +6322,22 @@ function renderClankers(list){
         ?('<span class="info-affordance"><button type="button" class="hv-btn btn-secondary btn-sm admin-act" title="'+reassignInfo+'" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="requeue">Reassign</button>'+
           '<button type="button" class="hv-btn btn-icon btn-sm info-btn" tabindex="-1" aria-label="What does Reassign do?" title="'+reassignInfo+'">&#9432;</button></span>')
         :'';
+      // #24203: Message plus compact Tier / Acting as dropdowns; the rarer
+      // Reassign, Revoke and Remove sit behind a "⋯" menu (same buttons, same
+      // confirm dialogs), whose open state survives the poll.
+      var menuKey=key+':menu';
+      var menu='<details class="clanker-menu" data-pane="'+esc(menuKey)+'"'+(ccOpenPanes[menuKey]?' open':'')+'>'+
+        '<summary class="hv-btn btn-secondary btn-sm admin-act" data-ux-tier="advanced" aria-label="More actions for '+esc(user)+'" title="More actions">&#8943;</summary>'+
+        '<div class="clanker-menu-items">'+requeueBtn+
+        '<button type="button" class="hv-btn btn-danger btn-sm admin-act danger" data-ux-tier="advanced" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="revoke">Revoke</button>'+
+        '<button type="button" class="hv-btn btn-danger btn-sm admin-act danger" data-ux-tier="advanced" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="remove">Remove</button>'+
+        '</div></details>';
       actions='<div class="admin-actions" data-role-grants-cid="'+cid+'">'+
-        '<select class="hv-btn btn-secondary btn-sm admin-act" title="Set trust tier (maintainer voucher)" data-cid="'+cid+'" data-role="tier">'+opts+'</select>'+
-        '<label class="clanker-act-as">Acting as '+clankerActingAsControl(c,cid)+'</label>'+
-        requeueBtn+
         ccOperatorMessageStatus(c)+
-        '<button type="button" class="hv-btn btn-secondary btn-sm admin-act" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="message">Message</button>'+        '<button type="button" class="hv-btn btn-danger btn-sm admin-act danger" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="revoke">Revoke</button>'+
-        '<button type="button" class="hv-btn btn-danger btn-sm admin-act danger" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="remove">Remove</button>'+
+        '<button type="button" class="hv-btn btn-secondary btn-sm admin-act" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="message">Message</button>'+
+        '<label class="clanker-act-as">Tier <select class="hv-btn btn-secondary btn-sm admin-act" title="Set trust tier (maintainer voucher)" data-ux-tier="advanced" data-cid="'+cid+'" data-role="tier">'+opts+'</select></label>'+
+        '<label class="clanker-act-as">Acting as '+clankerActingAsControl(c,cid)+'</label>'+
+        menu+
         clankerAgentRoleGrantControl(c,cid)+
         '</div>';
     }
@@ -6291,7 +6357,7 @@ function renderClankers(list){
     var rowTitle=c.role_mismatch?(' title="'+esc(c.role_mismatch)+'"'):'';
     return '<div class="'+rowCls+'" data-clanker="'+esc(key)+'"'+rowTitle+'><span class="clanker-dot'+(c.stale?' stale':'')+'"></span>'+av+
       '<div class="clanker-main"><div class="clanker-user">'+esc(user)+statusPill+tierPill+trustedBadge+'</div>'+
-      '<div class="clanker-sub">'+(sub||'&mdash;')+'</div>'+task+knowLine+failLine+capsLine+protoLine+interestsLine+paneBlock+histLink+consLink+'</div>'+
+      nowBlock+'<div class="clanker-sub clanker-setup">'+(setup||'&mdash;')+'</div>'+failLine+protoLine+paneBlock+moreRow+'</div>'+
       (actions||('<span class="feed-time">'+esc(rel(c.connected_at))+'</span>'))+'</div>';
   }).join('');
   ccPaneScrollsRestore(el,paneScrolls);
@@ -6302,7 +6368,7 @@ function clankerCapacityLine(c){
   var n=c.parallel_capacity|0;
   var txt=n>0?('max parallel '+n+(c.fix_mode?(' &middot; '+esc(c.fix_mode)):'')):'max parallel: not advertised';
   var tip=n>0?('The contributor\'s relay advertised parallel_sessions: up to '+n+' sessions (primary + '+(n-1)+' fix sub-session'+(n===2?'':'s')+'), clamped by contribute.max_parallel_fixes.'):'The relay did not advertise parallel_sessions; a returned PR preempts its primary task (max parallel 1).';
-  return '<div class="clanker-sub clanker-capacity" title="'+tip+'">'+txt+'</div>';
+  return '<span class="clanker-capacity" title="'+tip+'">'+txt+'</span>';
 }
 function clankerWorkRef(it){
   return ccIssueLinkHTML(it,(it.repo||'')+'#'+(it.number||''),'work-ref');
@@ -6311,16 +6377,25 @@ function clankerInFlightLines(c){
   var items=c.in_flight||[];
   if(!items.length){
     // Older hubs: fall back to the single current_task line.
-    return c.current_task?('<div class="clanker-sub">on '+esc(c.current_task.repo)+'#'+esc(c.current_task.number)+'</div>'):'';
+    return c.current_task?('<div class="clanker-work">on '+esc(c.current_task.repo)+'#'+esc(c.current_task.number)+'</div>'):'';
   }
+  // #24203: one block per item. The head is the badge, the link and the full
+  // title (clamped to two lines, never cut at a fixed width); the meta line
+  // under it names the stage in words, the mode and the start time, each
+  // carrying its own separator (.cc-dots) so a wrap never strands a middot.
   return items.map(function(it){
     var rework=it.kind==='rework';
     var badge='<span class="work-kind '+(rework?'rework':'new')+'" title="'+(rework?'Repair of this contributor&rsquo;s own PR (fix-pr task or PR in a repair stage)':'Fresh work: a new issue claim or other non-repair task')+'">'+(rework?'REWORK':'NEW')+'</span>';
-    var stage=it.stage?(' &middot; <span class="work-stage">'+esc(it.stage)+'</span>'):'';
-    var mode=it.mode?(' &middot; '+esc(it.mode)):'';
     var title=it.title?(' <span class="work-title" title="'+esc(it.title)+'">'+esc(it.title)+'</span>'):'';
-    var since=it.started_at?(' &middot; '+esc(rel(it.started_at))):'';
-    return '<div class="clanker-sub clanker-inflight">'+badge+' '+clankerWorkRef(it)+title+stage+mode+since+'</div>';
+    var meta=[];
+    if(it.stage){
+      var words=String(it.stage).replace(/^stage\//,'').replace(/^\d+-/,'').replace(/-/g,' ');
+      meta.push('<span class="work-stage" title="'+esc(it.stage)+'">'+esc(words)+'</span>');
+    }
+    if(it.mode)meta.push('<span>'+esc(it.mode)+'</span>');
+    if(it.started_at)meta.push('<span>started '+esc(rel(it.started_at))+'</span>');
+    return '<div class="clanker-work"><div class="work-head">'+badge+clankerWorkRef(it)+title+'</div>'+
+      (meta.length?('<div class="work-meta cc-dots">'+meta.join('')+'</div>'):'')+'</div>';
   }).join('');
 }
 function clankerIdleLine(c){
@@ -6331,7 +6406,7 @@ function clankerIdleLine(c){
   // the count here put "N PRs awaiting rework" on the card twice; the
   // status pill already reads "idle", so this line adds nothing.
   if(pend>0)return '';
-  return c.idle_reason?('<div class="clanker-sub">idle: '+esc(idleReasonLabel(c.idle_reason))+'</div>'):'';
+  return c.idle_reason?('<div class="clanker-idle">idle: '+esc(idleReasonLabel(c.idle_reason))+'</div>'):'';
 }
 // At most this many pending PRs are linked inline; the rest sit behind a
 // "show N more" disclosure (the card is a status line, not a backlog).
@@ -6350,21 +6425,32 @@ function clankerPendingReworkLine(c){
     links+=', <details class="clanker-rework-more" data-pane="'+esc(key)+'"'+open+'><summary>show '+rest.length+' more</summary>'+rest.join(', ')+'</details>';
   }
   var depth=c.fix_queue_depth|0;
-  var q=depth>0?(' &middot; fix queue '+depth):'';
   // The server's own account of why the dispatcher is holding the fix
   // (offline, no fix-pr capability, orphaned dispatch, backoff, focus
   // window, waiting for the relay's next ready); older hubs send none.
-  var why=c.pending_rework_blocked?('not dispatched: <span class="clanker-rework-why">'+esc(c.pending_rework_blocked)+'</span>'):'not yet dispatched';
-  return '<div class="clanker-sub clanker-rework-pending" title="'+esc(prs)+'">'+pend+' PR'+(pend===1?'':'s')+' awaiting rework ('+why+')'+q+(links?(': '+links):'')+'</div>';
+  // #24203: a short headline, then the reason on one muted line.
+  var why=['<span class="clanker-rework-why">'+(c.pending_rework_blocked?('Not dispatched: '+esc(c.pending_rework_blocked)):'Not yet dispatched')+'</span>'];
+  if(depth>0)why.push('<span>fix queue '+depth+'</span>');
+  return '<div class="clanker-alert clanker-rework-pending" title="'+esc(prs)+'">&#9888; '+pend+' PR'+(pend===1?'':'s')+' waiting for rework'+(links?(': '+links):'')+
+    '<div class="clanker-alert-why cc-dots">'+why.join('')+'</div></div>';
 }
 // #7317 item 3 helpers. Both return '' when there is nothing to show so a
 // healthy row is byte-for-byte what it was before.
-function clankerFailureLine(f){
+// #24203: the last failure is a one-line headline ("Last failure ·
+// environment · #24147 · 1h ago"); the full reason sits behind a disclosure
+// keyed by clanker, whose open state survives the fleet poll.
+function clankerFailureLine(f,key){
   if(!f||!f.reason)return '';
   var where=f.repo?(esc(f.repo)+(f.number?'#'+esc(f.number):'')):'';
-  var kind=(f.kind&&f.kind!=='unspecified')?('<b>'+esc(f.kind)+'</b> '):'';
-  var when=f.at?(' &middot; '+esc(rel(f.at))):'';
-  return '<div class="clanker-sub clanker-fail" title="'+esc(f.reason)+'">last failure: '+kind+esc(f.reason)+(where?(' &middot; '+where):'')+when+(f.permanent?' &middot; permanent':'')+'</div>';
+  var bits=['<span>&#9888; Last failure</span>'];
+  if(f.kind&&f.kind!=='unspecified')bits.push('<span>'+esc(f.kind)+'</span>');
+  if(f.number)bits.push('<span title="'+where+'">#'+esc(f.number)+'</span>');
+  else if(where)bits.push('<span>'+where+'</span>');
+  if(f.at)bits.push('<span>'+esc(rel(f.at))+'</span>');
+  if(f.permanent)bits.push('<span>permanent</span>');
+  var k=(key||'')+':fail';
+  return '<details class="clanker-alert clanker-fail" data-pane="'+esc(k)+'"'+(key&&ccOpenPanes[k]?' open':'')+'><summary class="cc-dots" data-ux-tier="beginner" title="'+esc(f.reason)+'">'+bits.join('')+' <span class="clanker-alert-more">details</span></summary>'+
+    '<div class="clanker-fail-why">'+esc(f.reason)+'</div></details>';
 }
 // Open/closed state of each row's pane <details>, keyed by clanker, so the
 // 4-second fleet re-render does not slam a pane shut while the operator is
@@ -6376,7 +6462,7 @@ function clankerPaneBlock(lines,key){
   return '<details class="clanker-pane" data-pane="'+esc(key)+'"'+open+'><summary>agent pane &middot; '+lines.length+' line'+(lines.length===1?'':'s')+'</summary><pre>'+esc(lines.join('\n'))+'</pre></details>';
 }
 onEl('clanker-list','toggle',function(e){
-  var d=e.target;if(!d||!d.classList||!(d.classList.contains('clanker-pane')||d.classList.contains('clanker-rework-more')))return;
+  var d=e.target;if(!d||!d.classList||!['clanker-pane','clanker-rework-more','clanker-relay','clanker-fail','clanker-menu'].some(function(c){return d.classList.contains(c);}))return;
   var k=d.getAttribute('data-pane');if(!k)return;
   if(d.open)ccOpenPanes[k]=true;else delete ccOpenPanes[k];
 },true);
@@ -6656,7 +6742,12 @@ function renderPolicy(p){
        allow_labels in allow-mode showed an empty list even when a real allow-list
        was configured (the source of the "Allow: (nothing)" + empty-queue confusion). */
     ['Label filter',esc(p.labels_mode||'deny')+': '+list(p.deny_labels)],
-    ['Model allowlist',(p.reject_unknown_models?'strict &middot; ':'')+list(p.allow_models)],
+    ['Model allowlist',(p.reject_unknown_models?'strict &middot; ':'')+(function(n){
+      /* #24110: show the owner's readable names when they are set, keeping the
+         stored patterns visible for the operator. */
+      if(n&&n.models_enforced&&!n.models_are_patterns&&n.models&&n.models.length)return list(n.models)+' <span class="ops-note">(patterns: '+list(p.allow_models)+')</span>';
+      return list(p.allow_models);
+    })(p.model_notice)],
     ['Reasoning-effort floor',p.min_reasoning_effort?(p.reject_unknown_effort?'strict &middot; ':'')+'&ge; '+esc(p.min_reasoning_effort):'none'],
     ['Skip assigned-to-others',p.skip_assigned_to_others?'yes':'no'],
     ['Repo filter overrides',repoFilterList(p.repo_filters)],
@@ -9044,7 +9135,7 @@ function ccLoadVersion(){
 }
 ccLoadVersion();
 </script>
-</body></html>`, "{{HIVE_BRANCH}}", upstreamBranch()), "{{HIVE_HUB_PROXIED}}", hubProxiedJS), "{{KNOWLEDGE_STATE_PROTOCOL_VERSION}}", knowledgeStateProtocolVersionJS), "{{DASHBOARD_ASSET_LINKS}}", contributeDashboardAssetLinksHTML), "{{CONTRIBUTOR_THEME_LINK}}", themeHeadHTML), projectName, webstatic.MichromaFontFaceCSS, "", customStyleHeadHTML, projectName, len(profiles), tierBoxes.String(), hubURL, hubURLJS, projectNameJS, tierTableRows, customStyleNoticeHTML)
+</body></html>`, "{{HIVE_BRANCH}}", upstreamBranch()), "{{HIVE_HUB_PROXIED}}", hubProxiedJS), "{{KNOWLEDGE_STATE_PROTOCOL_VERSION}}", knowledgeStateProtocolVersionJS), "{{DASHBOARD_ASSET_LINKS}}", contributeDashboardAssetLinksHTML), "{{CONTRIBUTOR_THEME_LINK}}", themeHeadHTML), "{{ACCEPTED_MODELS_ONBOARDING}}", onboardingModelNoticeHTML), "{{ACCEPTED_MODELS_OPERATIONS}}", opsModelNoticeHTML), projectName, webstatic.MichromaFontFaceCSS, "", customStyleHeadHTML, projectName, len(profiles), tierBoxes.String(), hubURL, hubURLJS, projectNameJS, tierTableRows, customStyleNoticeHTML)
 	webstatic.ApplyDocumentScriptSrcElem(w, page.Bytes())
 	_, _ = w.Write(page.Bytes())
 }

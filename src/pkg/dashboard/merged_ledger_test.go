@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -459,5 +460,57 @@ func TestWriteFileAtomicUniqueConcurrent(t *testing.T) {
 	}
 	if len(entries) != 1 {
 		t.Fatalf("expected only the final file, got %d entries", len(entries))
+	}
+}
+
+// TestMergedLedgerTodayBoundaryAgreesWithWidget pins the one "merged today"
+// definition both surfaces share. The dashboard's Merged chip and the
+// activity-detail widget read the same ledger summary:
+// a merge exactly at midnight belongs to the new day, one nanosecond before
+// does not, and one nanosecond after does. The widget payload must carry that
+// same midnight (dayStart) so the card can apply it to a merge it watched
+// land, and its Today must equal the summary the chip shows for the snapshot.
+func TestMergedLedgerTodayBoundaryAgreesWithWidget(t *testing.T) {
+	loc := mustLoadLocation("America/New_York")
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, loc)
+	day := time.Date(2026, 12, 15, 0, 0, 0, 0, loc)
+	l := newMergedLedger("")
+	l.Record(mergedEntry("acme/console", 1, day.Add(-time.Nanosecond)), now) // yesterday
+	l.Record(mergedEntry("acme/console", 2, day), now)                       // exactly midnight: today
+	l.Record(mergedEntry("acme/console", 3, day.Add(time.Nanosecond)), now)  // just after: today
+
+	sum := l.Summary(now, loc)
+	if !sum.DayStart.Equal(day) {
+		t.Fatalf("day_start = %v, want %v", sum.DayStart, day)
+	}
+	if sum.Today != 2 {
+		t.Fatalf("today = %d, want 2 (#2 at midnight and #3 just after; #1 is yesterday)", sum.Today)
+	}
+
+	week := sum.Total7d
+	widget := widgetActivityDetailMergedFrom(&sum, &week, nil, nil, nil)
+	if widget == nil {
+		t.Fatal("widget merged block was dropped")
+	}
+	// The dashboard chip shows sum.Today; the widget payload must match it for
+	// the same snapshot, and carry the boundary so a client adds its own
+	// witnessed merges on the same rule.
+	if widget.Today != sum.Today {
+		t.Errorf("widget today = %d, dashboard chip today = %d; the two must agree", widget.Today, sum.Today)
+	}
+	if !widget.DayStart.Equal(sum.DayStart) {
+		t.Errorf("widget dayStart = %v, want the ledger midnight %v", widget.DayStart, sum.DayStart)
+	}
+	if widget.TZ != "America/New_York" {
+		t.Errorf("widget tz = %q, want America/New_York", widget.TZ)
+	}
+
+	// The JSON contract names the boundary so the card can read it.
+	b, err := json.Marshal(widget)
+	if err != nil {
+		t.Fatalf("marshal widget merged block: %v", err)
+	}
+	if !strings.Contains(string(b), `"dayStart":"2026-12-15T00:00:00-05:00"`) {
+		t.Errorf("widget payload lacks the ledger midnight: %s", b)
 	}
 }

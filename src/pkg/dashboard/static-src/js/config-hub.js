@@ -15,6 +15,12 @@
       const allowModels = (hub.contribute_allow_models || []);
       const frameAncestors = (hub.snapshot_frame_ancestors || []);
       const rejectUnknownModels = hub.contribute_reject_unknown_models || false;
+      // #24110: readable names shown to contributors, the request link, and
+      // where the names and patterns have drifted apart (server-computed).
+      const acceptedModelNamesText = (hub.contribute_accepted_model_names || []).join('\n');
+      const modelRequestURL = hub.contribute_model_request_url || '';
+      const modelNamesUnmatched = hub.contribute_accepted_model_names_unmatched || [];
+      const modelPatternsUncovered = hub.contribute_allow_models_without_display_name || [];
       const minEffort = hub.contribute_min_reasoning_effort || '';
       const rejectUnknownEffort = hub.contribute_reject_unknown_effort || false;
       const effortLadder = hub.contribute_reasoning_effort_ladder || ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
@@ -185,6 +191,17 @@
         </div>
 
         <div class="config-field">
+          <label for="hub-accepted-model-names">Accepted models shown to contributors ${yamlHint('hub.contribute_accepted_model_names[]')} ${settingHelpMark('contributor-relay', '', 'Accepted models shown to contributors', `Readable model names, one per line (for example Claude Opus 5), shown on the contributor page and in the relay's rejection message while the allowlist is enforced. Display only: admission still follows the patterns above. Empty = show the patterns.`)}</label>
+          <textarea id="hub-accepted-model-names" data-ux-tier="advanced" rows="3" placeholder="Claude Opus 5\nClaude Sonnet 5" data-change-action="setContributeAcceptedModelNamesFromText" data-arg-types="v">${esc(acceptedModelNamesText)}</textarea>
+          ${(modelNamesUnmatched.length || modelPatternsUncovered.length) ? '<div class="config-hint" role="alert" style="color:var(--yellow);font-size:var(--fs-sm);margin-top:var(--sp-2)">The names and the patterns have drifted apart' + (modelNamesUnmatched.length ? '; no pattern admits: ' + modelNamesUnmatched.map(esc).join(', ') : '') + (modelPatternsUncovered.length ? '; no name shown for: ' + modelPatternsUncovered.map(esc).join(', ') : '') + '. Contributors see the names, but admission follows the patterns.</div>' : ''}
+        </div>
+
+        <div class="config-field">
+          <label for="hub-model-request-url">Model request link ${settingHelpMark('contributor-relay', '', 'Model request link', `Where the "Want to use a different model? Put in a request with a maintainer." line points. Empty = a new issue on the hive's primary repository.`)}</label>
+          <input type="text" id="hub-model-request-url" data-ux-tier="advanced" value="${esc(modelRequestURL)}" placeholder="https://github.com/owner/repo/issues/new" data-change-action="markDirty" data-arg0="hub" data-arg1="contribute_model_request_url" data-arg-types="s,s,v">
+        </div>
+
+        <div class="config-field">
           <label for="hub-min-reasoning-effort">Effort floor ${settingHelpMark('contributor-relay', '', 'Effort floor', `Minimum reasoning effort a contributor relay must run at, compared per backend on minimal &lt; low &lt; medium &lt; high &lt; xhigh &lt; max. A floor above a backend's highest level is met by that backend's highest level. Relays below the floor are rejected at connect time. None = no floor.`)}</label>
           <select id="hub-min-reasoning-effort" data-change-action="markDirty" data-arg0="hub" data-arg1="contribute_min_reasoning_effort" data-arg-types="s,s,v">
             <option value=""${minEffort ? '' : ' selected'}>none</option>
@@ -195,6 +212,11 @@
         <div class="config-toggle">
           <div class="config-toggle-switch ${rejectUnknownEffort ? 'on danger' : ''}" data-action="toggleConfigSwitch" data-section="hub" data-key="contribute_reject_unknown_effort"></div>
           <span class="config-toggle-label ${rejectUnknownEffort ? 'danger' : ''}">Reject Unknown Effort ${settingHelpMark('contributor-relay', '', 'Reject Unknown Effort', `When enabled and an effort floor is set, contributors whose reasoning effort is empty or not recognised for their backend are rejected at connect time. When off they are admitted.`)}</span>
+        </div>
+
+        <div class="config-field">
+          <label>Per-contributor exceptions <span class="hub-exc-label-badge">testing</span> ${settingHelpMark('contributor-relay', '', 'Per-contributor exceptions', `One contributor may run a model the Model Filter above refuses, or a lower effort floor, for a limited time while the hive collects results. The hive-wide filter runs first: an exception is checked only when that filter would refuse, admits only the models it lists, and is ignored once it expires or the contributor is revoked. It widens model and effort admission only; trust tier, rate limits, review and merge rules are unchanged. Exceptions are never part of the public fleet response.`)}</label>
+          <div id="hub-model-exceptions"><span class="fs-xs text-muted">Loading…</span></div>
         </div>
 
         <hr class="config-section-rule">
@@ -624,6 +646,13 @@
       renderConfigTab('Hub');
     }
 
+    function setContributeAcceptedModelNamesFromText(value) {
+      const names = (value || '').split(/\r?\n/).map(function(v) { return v.trim(); }).filter(Boolean);
+      if (!_configState.data.hub) _configState.data.hub = {};
+      _configState.data.hub.contribute_accepted_model_names = names;
+      markDirty('hub', 'contribute_accepted_model_names', names);
+    }
+
     function setContributeHelpLinksFromText(value) {
       const links = (value || '').split(/\r?\n/).map(function(line) {
         line = line.trim();
@@ -679,3 +708,189 @@
       markDirty('hub', 'disabled_tiers', disabled);
     }
 
+    // ---- Settings -> Hub -> per-contributor model exceptions (#24114) ----
+    // The exception fields live on each contributor profile, not in hive.yaml,
+    // so this panel reads them from the owner-authenticated contributor list
+    // and writes through the same PUT/DELETE /api/contributors/{id}/model-exception
+    // routes the API exposes. The list endpoint is not public, and the public
+    // /api/contribute/fleet response never carries an exception (the server
+    // pins that in contribute_model_exception_test.go).
+    const HUB_EXCEPTION_DEFAULT_DAYS = 14;
+    const HUB_EXCEPTION_EFFORT_LADDER = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+    function hubExceptionLadder() {
+      const hub = (_configState.data && _configState.data.hub) || {};
+      const ladder = hub.contribute_reasoning_effort_ladder;
+      return (Array.isArray(ladder) && ladder.length ? ladder : HUB_EXCEPTION_EFFORT_LADDER);
+    }
+
+    // Go's encoding/json emits a zero time.Time (the deliberate "no expiry"
+    // sentinel) as "0001-01-01T00:00:00Z" even with omitempty, so anything
+    // before 2000 is no expiry, matching ExpiresAt.IsZero on the server.
+    function hubExceptionExpiry(value) {
+      if (!value) return null;
+      const t = new Date(value).getTime();
+      if (isNaN(t) || t <= Date.UTC(2000, 0, 1)) return null;
+      return t;
+    }
+
+    function hubExceptionDate(value) {
+      if (hubExceptionExpiry(value) === null) return '';
+      return formatDashboardDate(value);
+    }
+
+    // hubExceptionState says whether an exception is in force. The server is
+    // authoritative; this only mirrors it for display so the owner sees an
+    // expired or revoked grant instead of a silently dead row.
+    function hubExceptionState(profile, now) {
+      const ex = profile.model_exception || {};
+      if (profile.trust_tier === 'revoked') return { active: false, why: 'contributor revoked' };
+      const at = hubExceptionExpiry(ex.expires_at);
+      if (at !== null && at <= now) return { active: false, why: 'expired ' + hubExceptionDate(ex.expires_at) };
+      return { active: true, why: at !== null ? 'until ' + hubExceptionDate(ex.expires_at) : 'no expiry' };
+    }
+
+    // hubExceptionResult is the short test reading the issue asks for: how the
+    // contributor's PRs since the grant ended. It uses the recent per-PR rows
+    // the contributors API already carries, so it never invents a run ledger.
+    function hubExceptionResult(profile, stats) {
+      const ex = profile.model_exception || {};
+      const entry = stats && stats[String(profile.github_username || '').toLowerCase()];
+      const rows = (entry && entry.prs) || [];
+      if (!rows.length || !ex.granted_at) return '';
+      const since = new Date(ex.granted_at).getTime();
+      if (isNaN(since)) return '';
+      let opened = 0, merged = 0, closed = 0, firstPass = 0;
+      rows.forEach(function(r) {
+        const at = new Date(r.grabbed_at || '').getTime();
+        if (isNaN(at) || at < since) return;
+        opened++;
+        if (r.state === 'merged') merged++;
+        else if (r.state === 'closed' || r.state === 'abandoned') closed++;
+        if (!r.rework_ci && !r.rework_review) firstPass++;
+      });
+      if (!opened) return '';
+      const rate = Math.round((firstPass / opened) * 100);
+      return opened + ' opened, ' + merged + ' merged, ' + closed + ' closed, ' + rate + '% first pass since the grant';
+    }
+
+    function renderModelExceptions(profiles, stats) {
+      const now = Date.now();
+      const rows = profiles.filter(function(p) { return p && p.model_exception; });
+      rows.sort(function(a, b) {
+        const sa = hubExceptionState(a, now).active ? 0 : 1;
+        const sb = hubExceptionState(b, now).active ? 0 : 1;
+        if (sa !== sb) return sa - sb;
+        const ea = hubExceptionExpiry(a.model_exception.expires_at) || 0;
+        const eb = hubExceptionExpiry(b.model_exception.expires_at) || 0;
+        return ea - eb || String(a.github_username || '').localeCompare(String(b.github_username || ''));
+      });
+
+      let list;
+      if (!rows.length) {
+        list = '<div class="fs-xs text-muted hub-exc-empty">No contributor has an exception. The Model Filter above applies to everyone.</div>';
+      } else {
+        list = '<div class="hub-exc-list">' + rows.map(function(p) {
+          const ex = p.model_exception || {};
+          const state = hubExceptionState(p, now);
+          const badge = state.active
+            ? '<span class="hub-exc-badge hub-exc-badge-active">testing</span>'
+            : '<span class="hub-exc-badge">inactive</span>';
+          const models = (ex.models || []).map(function(m) {
+            return '<code>' + esc(m) + '</code>';
+          }).join(', ') || '<span class="text-muted">no model widening</span>';
+          const effort = ex.min_reasoning_effort
+            ? '<code>' + esc(ex.min_reasoning_effort) + '</code>'
+            : '<span class="text-muted">hive floor</span>';
+          const result = hubExceptionResult(p, stats);
+          return '<div class="hub-exc-row" data-hub-exception="' + esc(p.github_username) + '">' +
+            '<div class="hub-exc-head">' +
+              '<strong>' + esc(p.github_username || p.contributor_id) + '</strong>' + badge +
+              '<span class="fs-xs text-muted">' + esc(state.why) + '</span>' +
+              '<button class="hv-btn btn-danger btn-sm hub-exc-remove" data-ux-tier="advanced" data-action="removeModelException" data-arg0="' + esc(p.github_username) + '" data-arg-types="s">Remove</button>' +
+            '</div>' +
+            '<div class="fs-xs hub-exc-line">Models: ' + models + ' &middot; Effort: ' + effort + '</div>' +
+            (ex.note ? '<div class="fs-xs text-muted hub-exc-line">' + esc(ex.note) + '</div>' : '') +
+            (result ? '<div class="fs-xs hub-exc-line">' + esc(result) + '</div>' : '') +
+            '<div class="fs-xs text-muted hub-exc-line">Granted ' + esc(hubExceptionDate(ex.granted_at) || 'unknown') + ' by ' + esc(ex.granted_by || 'owner') + '</div>' +
+          '</div>';
+        }).join('') + '</div>';
+      }
+
+      const effortOptions = ['<option value="">keep the hive floor</option>', '<option value="none">no floor</option>']
+        .concat(hubExceptionLadder().map(function(e) { return '<option value="' + esc(e) + '">' + esc(e) + '</option>'; }))
+        .join('');
+      const form = '<div class="fs-xs text-muted hub-exc-intro">Grant an exception. The default is ' + HUB_EXCEPTION_DEFAULT_DAYS + ' days; no expiry is a deliberate choice.</div>' +
+        '<div class="config-field-row">' +
+          '<div class="config-field"><label for="hub-exc-login">GitHub login</label><input type="text" id="hub-exc-login" data-ux-tier="advanced" placeholder="octocat"></div>' +
+          '<div class="config-field"><label for="hub-exc-models">Models</label><input type="text" id="hub-exc-models" data-ux-tier="advanced" placeholder="gpt-x*, /claude-opus-\\d/"></div>' +
+        '</div>' +
+        '<div class="config-field-row">' +
+          '<div class="config-field"><label for="hub-exc-effort">Effort floor</label><select id="hub-exc-effort" data-ux-tier="advanced">' + effortOptions + '</select></div>' +
+          '<div class="config-field"><label for="hub-exc-days">Days</label><input type="number" id="hub-exc-days" data-ux-tier="advanced" min="1" max="365" value="' + HUB_EXCEPTION_DEFAULT_DAYS + '">' +
+            '<label class="hub-exc-check"><input type="checkbox" id="hub-exc-noexpiry" data-ux-tier="advanced"> No expiry</label></div>' +
+        '</div>' +
+        '<div class="config-field"><label for="hub-exc-note">Why (optional)</label><input type="text" id="hub-exc-note" data-ux-tier="advanced" maxlength="500" placeholder="testing gpt-x for two weeks"></div>' +
+        '<button class="hv-btn btn-primary btn-sm" data-ux-tier="advanced" data-action="grantModelException">Grant exception</button>';
+
+      return list + form;
+    }
+
+    async function loadModelExceptions() {
+      const panel = document.getElementById('hub-model-exceptions');
+      if (!panel) return;
+      try {
+        const res = await fetch('/api/contributors', { headers: _inceptionAuthHeaders() });
+        const data = await res.json().catch(function() { return {}; });
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        // The tab can close or another load can land while this one is in
+        // flight; only paint the panel that is still on screen.
+        if (!document.getElementById('hub-model-exceptions')) return;
+        panel.innerHTML = renderModelExceptions(data.contributors || [], data.clanker_stats || {});
+      } catch (e) {
+        panel.innerHTML = '<div class="fs-xs hub-exc-error">Could not load exceptions: ' + esc(e.message || String(e)) + '</div>';
+      }
+    }
+
+    async function grantModelException() {
+      const login = ((document.getElementById('hub-exc-login') || {}).value || '').trim();
+      const modelsText = ((document.getElementById('hub-exc-models') || {}).value || '').trim();
+      const effort = ((document.getElementById('hub-exc-effort') || {}).value || '').trim();
+      const noExpiry = !!((document.getElementById('hub-exc-noexpiry') || {}).checked);
+      const days = parseInt(((document.getElementById('hub-exc-days') || {}).value || ''), 10);
+      const note = ((document.getElementById('hub-exc-note') || {}).value || '').trim();
+      if (!login) { showToast('Enter the contributor GitHub login', 'error'); return; }
+      const models = modelsText.split(',').map(function(m) { return m.trim(); }).filter(Boolean);
+      if (!models.length && !effort) { showToast('Name at least one model or choose an effort floor', 'error'); return; }
+      const body = { models: models, min_reasoning_effort: effort, no_expiry: noExpiry, note: note };
+      if (!noExpiry && days >= 1) body.expires_in_days = days;
+      try {
+        const res = await fetch('/api/contributors/' + encodeURIComponent(login) + '/model-exception', {
+          method: 'PUT',
+          headers: Object.assign({ 'Content-Type': 'application/json' }, _inceptionAuthHeaders()),
+          body: JSON.stringify(body),
+        });
+        const data = await res.json().catch(function() { return {}; });
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        showToast('Exception granted to ' + login, 'success');
+        loadModelExceptions();
+      } catch (e) {
+        showToast('Could not grant the exception: ' + (e.message || String(e)), 'error');
+      }
+    }
+
+    async function removeModelException(login) {
+      if (!login) return;
+      try {
+        const res = await fetch('/api/contributors/' + encodeURIComponent(login) + '/model-exception', {
+          method: 'DELETE',
+          headers: _inceptionAuthHeaders(),
+        });
+        const data = await res.json().catch(function() { return {}; });
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        showToast('Exception removed for ' + login, 'success');
+        loadModelExceptions();
+      } catch (e) {
+        showToast('Could not remove the exception: ' + (e.message || String(e)), 'error');
+      }
+    }

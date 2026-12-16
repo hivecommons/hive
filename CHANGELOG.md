@@ -11,6 +11,142 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.231.0)
+
+### Added
+
+- Settings → Hub now manages per-contributor exceptions to the Model Filter and effort floor ([#24114](https://github.com/hivecommons/hive/issues/24114)). The panel lists each granted exception with its models, effort floor, expiry, note and grant provenance, a "testing" badge while it is in force, and a short result read from the contributor's PRs since the grant. An owner grants and removes exceptions there; the write uses the existing owner-only `PUT`/`DELETE /api/contributors/{id}/model-exception` routes, and the exception data stays out of the public `/api/contribute/fleet` response.
+- The Activity Monitor's Merged chip and the activity-detail widget now show merge velocity — merges per hour over the trailing 60 minutes — beside the merge counters.
+
+### Changed
+
+- The Activity Monitor and the activity-detail widget no longer offer "Approve as-is" or a merge on a row whose CI is red or inconclusive; the one decision verb there reads "Ask author to fix CI" and posts a single instruction to make the checks pass.
+
+### Fixed
+
+- Inception (spek) and other user sessions on GitHub Copilot CLI no longer try to self-update and print a misleading `EACCES` error: the session environment now sets `COPILOT_AUTO_UPDATE=false` beside `DISABLE_AUTOUPDATER=1`, so new and resumed sessions run the version the image pins (#24218).
+- Contributor launchers check the hive’s model and reasoning-effort policy before starting a session, and show accepted models and how to ask a maintainer when the hive refuses. A contributor with a model exception passes the check, and one with no model set yet is told how to set it and still starts ([#24112](https://github.com/hivecommons/hive/issues/24112)).
+
+## 2026-12-15 (v6.230.2)
+
+### Fixed
+
+- Concurrent contributor updates no longer overwrite newer cooldown, streak, or verdict snapshots within a hub, and the outgoing hub stops starting ledger writes when a rollout drain begins ([#24234](https://github.com/hivecommons/hive/issues/24234)).
+- fix: pin the half-width strip test to the strip rule, not its scrollbar pseudo-rule (#24254)
+
+## 2026-12-15 (v6.230.1)
+
+### Changed
+
+- CI runner image bakes semgrep, zizmor, shellcheck, zstd and rsync (tag `toolchain-bake-3`), so the static-security jobs can move to the self-hosted pool without a per-job pip install.
+- Collapsed agent and repo tile strips hide their horizontal scrollbar (the strip still scrolls); the Control Panel header no longer shows a scrollbar track over its tiles.
+
+### Fixed
+
+- The scheduler no longer files a fleet self-report when its once-per-pass ioscan classifier per-pass call-limit warning repeats across passes. The WARN stays in local logs and the `budget_exhausted` audit skip is unchanged; a classifier that cannot answer still reports ([#24236](https://github.com/hivecommons/hive/issues/24236)).
+- Fixed containerized `opencode` contributor startup failing with `mkdir: cannot create directory '/home/dev/.local/state': Permission denied` by pre-creating `/home/dev/.local/{share,state}` owned by `dev:dev` in `src/Dockerfile.contributor`, bumped pinned `opencode` to `v2.5.1` in both Dockerfiles, and forwarded `OLLAMA_API_KEY` into the contributor container in `Justfile`.
+
+## 2026-12-15 (v6.230.0)
+
+### Added
+
+- The admin MCP gains `repository.clanker_requested`, which sets or clears one repository's clanker-requested overrides (action, approved tiers, approved accounts, close and park notices) through the same save as the dashboard's repository rows, resolving added logins to account IDs and flagging widening when an author would be treated more leniently, including when removing an override lets a looser hive-wide value apply. `repository.clanker_requested_backlog` runs the backlog close: its preview lists the parked PRs it would close, and its confirmation closes exactly those or is refused if the list changed ([#24145](https://github.com/hivecommons/hive/issues/24145)).
+
+### Fixed
+
+- Bake python3-venv, python3-pip and make into the CI runner image so pool-routed semgrep and zizmor jobs (python3 -m venv) work like on hosted runners (#24160).
+
+## 2026-12-15 (v6.229.0)
+
+### Added
+
+- RFC: rossoctl components as opt-in runtime backends; upstream_proxy.ca_file (#24101)
+- The contributor page now tells people, before they set up a relay, which models this hive accepts, its minimum reasoning effort, and how to ask a maintainer for another model. The notice appears on the Onboarding and Operations tabs and follows the live Model Filter. It lists models only while the allowlist is actually enforced. Owners can enter readable names (`hub.contribute_accepted_model_names`, warned in Model Filter settings when they drift from the patterns) and a request link (`hub.contribute_model_request_url`, defaulting to a new issue on the primary repository). The relay's rejection message uses the same names and request line instead of printing raw patterns as `AGENT_MODEL` values ([#24110](https://github.com/hivecommons/hive/issues/24110)).
+- Filter the Activity monitor by who filed an issue or PR, using **Filed by → Me**, a GitHub login, or the `author:` search shortcut ([#24208](https://github.com/hivecommons/hive/issues/24208)).
+- Settings → Security → Input Defense can now show and change `ioscan.classifier.model`, so an operator can switch the input classifier to a small model on a running hive, including one that runs from its persisted runtime config. Before, the "Classifier model" field never rendered and the API ignored the key.
+- Add a per-hive `rossoctl:` block (`enabled`, `control_url`, `harness_url`, `token_env`) and a Settings, Features control to switch the opt-in Rossoctl runtime backend. Off by default; restart required; a misconfigured switch stops the hive at boot instead of falling back to Crux.
+- Wrapped the moca pilot (`crux/rossoctl`) as a selectable `crux.Runtime` backend that is registered only when `rossoctl.enabled` is true (off by default; `CRUX_BACKEND=rossoctl` alone fails at boot) and is scored by the conformance suite (#24101).
+- **`network.upstream_proxy.ca_file` trusts a TLS-bridging upstream proxy.** An optional PEM bundle (env `HIVE_UPSTREAM_PROXY_CA_FILE`) is added to the system roots for the chained TLS leg of the MITM proxy, so a proxy that re-signs traffic with its own CA, such as rossoctl's cortex, can sit behind Crux without certificate failures. Unset keeps today's behaviour; an unreadable or empty bundle is logged at boot and the upstream-proxy block is ignored, like a malformed URL. Design: `src/docs/design/rossoctl-backends.md`.
+- Added `CRUX_BACKEND` (`RuntimeConfig.Backend`) to select the runtime backend; the default stays crux, and an unregistered or undeclared backend refuses to start instead of falling back (#24098).
+
+### Changed
+
+- The contributor agent card on `/contribute` now leads with current work: a "Now" block in the body font shows each in-flight item's badge, link and full title (wrapping to two lines instead of a 28-character cut) over a muted line with the stage in words, the mode and when it started, with no stray `·` when it wraps. The CLI, model, effort and capacity share one setup line, with the effort's provenance in its tooltip. The last failure and pending rework are short `⚠` headlines, the failure reason behind a disclosure and the rework reason on one muted line. The declares, knowledge, interests and console-diagnostics lines sit in a collapsed **Relay details** that stays open across the poll, beside a visible **run history** link. The admin row is **Message**, **Tier** and **Acting as**, with **Reassign**, **Revoke** and **Remove** behind a `⋯` menu and the same confirmation dialogs.
+
+### Fixed
+
+- **A good-first-issue sweep refused by a repository the GitHub App cannot write no longer files a fleet self-report** ([#24213](https://github.com/hivecommons/hive/issues/24213)). `gfi_labelling_forbidden` (GitHub's 403 "Resource not accessible by integration" on a project repo, [#22598](https://github.com/hivecommons/hive/issues/22598)) is an owner action on that hive: install the hive App on the repository or drop it from the project's repos. It is now local-only, like `github_app_repo_not_covered`. The WARN that names the repository and the remedy stays in the spoke's logs, and a tracker an earlier release opened retires through the normal recovery path.
+- The `starts` log source no longer reports every rolling upgrade of a hosted spoke as `not-closed` at `WARN`, and no longer drops a start when two hive processes overlap ([#24215](https://github.com/hivecommons/hive/issues/24215)). Each start now keeps its own record file (`start-<id>.json`) in `HIVE_OUTPUT_LOG_DIR` instead of one shared `start-current.json`, so the old and new process can no longer overwrite each other's record. A previous run that was still alive when the new start began (fresh heartbeat, not closed) is recorded as `overlapping` at `INFO`. A second line follows once that run closes (`clean`) or its heartbeat goes stale (`not-closed`, `WARN`), so a real kill or out-of-memory kill still shows up. The first start after the upgrade reads and removes the old `start-current.json`.
+- The Quorum child supervisor now recreates its private runtime directory and rewrites the token and secret files before each start if something outside the hive (such as a `/tmp` cleaner) removed them. A missing directory used to leave `[meetings] quorum child stopped; restarting` retrying `chdir /tmp/hive-quorum-…: no such file or directory` forever and filing an `unclassified_error_repeated` fleet report ([#24216](https://github.com/hivecommons/hive/issues/24216)).
+- **Sessions: a queued Send now sees Copilot's and Claude's empty `❯` composer as idle** ([#24217](https://github.com/hivecommons/hive/issues/24217)). The idle heuristic listed only `>` and `›` for these vendors, so an Inception (spek) session on Copilot CLI never looked idle: once the terminal had any input the startup fallback was off too, and the hive's opening guidance was dropped ("no idle prompt before the deadline"), while ordinary Sends to Copilot waited the full `HIVE_SESSIONS_SEND_WAIT_SEC` and were then typed whatever was on screen. A pane showing Copilot's question form or Claude's permission dialog, which also draw a bare `❯`, is still never idle, so a Send is not typed in as the answer.
+- PRs already soaking or queued for merge no longer go back to their authors or trigger contributor fix tasks just because an optional check fails. The failure still appears in the PR's checks, and required checks and maintainer gates still apply ([#24214](https://github.com/hivecommons/hive/issues/24214)).
+- GitHub Actions lint keeps using the local Go build cache when the remote cache is enabled, so missing cache entries no longer fail the lint check ([#24223](https://github.com/hivecommons/hive/issues/24223)).
+
+## 2026-12-15 (v6.228.4)
+
+### Fixed
+
+- A contributor relay refused for an invalid, missing, expired or revoked registration token, or for a revoked account, now stays running and retries the refusing hive after 1 minute, doubling up to 30 minutes. It used to exit, and a supervisor restarted it every couple of seconds. The log keeps the reason and how to fix it on screen, and a reissued token reconnects at once ([#24233](https://github.com/hivecommons/hive/issues/24233)).
+
+## 2026-12-15 (v6.228.3)
+
+### Fixed
+
+- A relay that a hive refuses for its model or reasoning effort no longer exits into an immediate supervisor restart: it stays up, keeps the reason on screen and retries that hive after 1 minute, doubling up to 30 minutes. The hive now folds repeated refusals from one contributor, session, model and backend into one `relay_rejected` audit row per minute with a `count`, and the row names the refused model, backend and session, so a looping older relay can no longer flood the audit log ([#24183](https://github.com/hivecommons/hive/issues/24183)).
+- The contributor Model Filter now checks the model a connected relay names on each `ready`, not only at connect: a relay that moves to a model the hive refuses (through `AGENT_MODEL_ROTATION` or a model switch in its CLI) gets no work, and is told which models are accepted, until it reports an accepted one. With `AGENT_MODEL_ROTATION` the relay picks the next model before asking for work, so the checked model is the one the task runs on, and skips entries the hive refuses ([#24191](https://github.com/hivecommons/hive/issues/24191)).
+- Hive no longer auto-closes a consolidated bundle root (`<!-- hive:bundle consolidate -->`) when every sub-issue is closed and the root is listed only as a work-detail row, for example while someone has claimed it. The bundle directive is now carried on work-detail rows the way the Spek umbrella fact is, so the root still closes only through its own PR or by a person ([#24210](https://github.com/hivecommons/hive/issues/24210)).
+
+## 2026-12-15 (v6.228.2)
+
+### Fixed
+
+- An agent start mark skipped because the issue already has its daily quota of hive comments is now logged at debug instead of warning, so it no longer files repeated `in-progress: posting start mark failed` self-reports (#24171).
+
+## 2026-12-15 (v6.228.1)
+
+### Fixed
+
+- Hive no longer sends contributor PRs back for a missing DCO sign-off, or holds their merge on the `no-dco` label, in repositories that do not require DCO. Sign-off is enforced where `governor.labels.stage.dco.required` says so or a `dco`/`DCO` check is required or reported on the head ([#24229](https://github.com/hivecommons/hive/issues/24229)).
+
+## 2026-12-15 (v6.228.0)
+
+### Added
+
+- Install KDE Plasma and GNOME widgets from several hives side by side. Each hive gets its own packages, and the desktop picker names include the hive label. Existing widgets keep working; see the [migration guide](src/docs/linux-desktop-widgets.md#replace-widgets-installed-before-multi-hive-support) ([#23886](https://github.com/hivecommons/hive/issues/23886)).
+
+## 2026-12-15 (v6.227.1)
+
+### Fixed
+
+- The "items need your decision" dashboard toast now shows the same countdown bar and hover-pause as other toasts, has a 44px × to dismiss it (so it no longer blocks the header on phones), and does not return for the same item set after you dismiss it.
+
+## 2026-12-15 (v6.227.0)
+
+### Added
+
+- Bake Go, Node 22 and gotestsum into the CI runner image; v2 Tests shards use them when present and fall back to the existing steps otherwise (hot-CI phase 1)
+- activity-detail widget: bee flight to the counters (roll on landing) (#24188)
+
+### Changed
+
+- Add an opt-in remote Go build cache for CI (GOCACHEPROG with in-cluster MinIO), off unless the repo variable HIVE_GOCACHEPROG is set; falls back to the local cache when the backend is unreachable
+- The theme menu's View selector is now a full-width segmented control with three equal cells: a long label, including the "Full console" name at ACMM L6, ellipsizes inside its own cell and shows in full on hover instead of inking over the neighbouring option, and the selected cell fills its own box. The Skins row now reads as a menu row that opens a list, with a caret on the right, hover and focus states, and the current skin name ("Skins — Calm Hive", or "Skins: follow" when the viewer follows the hive default) on the left, so a long skin name ellipsizes before the caret instead of widening or overflowing the menu.
+
+### Fixed
+
+- fix(dashboard): stop agent navigation from reversing its own scroll, keep the Control panel full width, and render half/third spans full when a row cannot be filled (#24085)
+- The web terminal works again on hives that keep ttyd on its Unix socket. The entrypoint computed the transport into a local variable and then exported `HIVE_TTYD_TRANSPORT` without assigning it, so the Go dashboard and the Node proxy both read an empty value, dialed the historical TCP port 7681 where nothing listens, and every `/terminal/` request answered 502 "Terminal unavailable" even though ttyd was running and its socket answered a direct request. The decision is now exported with its value on both branches (socket, and the TCP fallbacks for `HIVE_TTYD_BIND` and an unusable socket directory), so all three processes always agree; a running hive picks this up when its container restarts on the new image. Introduced with the transport decision in [#23978](https://github.com/hivecommons/hive/pull/23978) ([#24146](https://github.com/hivecommons/hive/pull/24146)).
+- Repair a broken caveman plugin for per-UID claude agents by dropping the broken registration from the agent's own plugin registry, instead of running `claude plugin uninstall`, which failed with EPERM on the hive-owned shared settings.json and left caveman disabled on every launch (#24169)
+- Agents no longer paint red "stopped" on the Control panel tiles and navbar during a normal restart. Every hive restart relaunches the persistent fleet on a 15s stagger, and the dashboard status snapshot served at that point was the one built earlier in boot, before the stagger queue existed — so it reported every not-yet-launched agent as a stopped session until the first eval cycle finished, minutes into the stagger. Boot now rebuilds the published status the moment the stagger queue is marked, so a queued (or launching) agent carries `starting` for the whole window, and the collapsed tiles and navbar tiles render that starting state exactly as the agent cards already did instead of down-red `stopped`. A genuinely stopped session still reports stopped.
+- Model rankings now fill in missing PR labels and diff sizes in the background, so older merges can contribute to the difficulty adjustment ([#24040](https://github.com/hivecommons/hive/issues/24040)).
+- The activity-detail widget's "today" counter now rolls at the merge ledger's midnight, the same boundary the Activity Monitor's Merged chip uses, so a merge witnessed before midnight no longer leaves the two counters one apart while it stays in the rolling 7-day total.
+
+## 2026-12-15 (v6.226.1)
+
+### Fixed
+
+- Deduplicate the rossoctl inventory entry on main: three identical map keys landed from parallel merges and broke `go vet` for every branch.
+
 ## 2026-12-15 (v6.226.0)
 
 ### Added

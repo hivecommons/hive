@@ -58,18 +58,20 @@
        hard reload does not flash the decision pills disabled; when the
        answer lands, repaint the tracker once — only if something changed. */
     function hiveAuthResolved() {
-      const before = (window._hiveAuthKnown ? 'k' : '') + '|' + String(window._hiveUser || '') + '|' + String(window._hiveRole || '');
+      const signature = () => [window._hiveAuthKnown, window._hiveUser, window._hiveRole, window._hiveGitHubLogin].join('|');
+      const before = signature();
       window._hiveAuthKnown = true;
       return function() {
-        const after = 'k|' + String(window._hiveUser || '') + '|' + String(window._hiveRole || '');
-        if (after === before) return;
+        if (signature() === before) return;
         if (typeof renderStageTracker === 'function' && typeof _stageTracker !== 'undefined' && _stageTracker) renderStageTracker();
       };
     }
 
-    function showGHAuthState(loggedIn, username, avatarURL, role, displayName) {
+    function showGHAuthState(loggedIn, username, avatarURL, role, displayName, linkedLogin) {
       const repaintTracker = hiveAuthResolved();
       if (username) window._hiveUser = username;
+      const login = String(username || '').replace(/^github:/i, '');
+      window._hiveGitHubLogin = loggedIn ? linkedLogin || (/^[\w-]+$/.test(login) ? login : '') : '';
       if (role) window._hiveRole = role;
       if (typeof subscriptionGaugeRefresh === 'function') subscriptionGaugeRefresh();
       if (typeof accountIdentityRefresh === 'function') accountIdentityRefresh();
@@ -421,7 +423,7 @@
       var ghAvatar = roleData.user.indexOf(':') === -1
         ? ghAvatarURL(roleData.user)
         : '';
-      showGHAuthState(true, roleData.user, ghAvatar, roleData.role, roleData.display_name);
+      showGHAuthState(true, roleData.user, ghAvatar, roleData.role, roleData.display_name, roleData.github_login);
       return true;
     }
 

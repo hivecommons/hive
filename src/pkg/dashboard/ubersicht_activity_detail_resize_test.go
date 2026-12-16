@@ -478,6 +478,29 @@ func TestActivityDetailWidgetMergeToastAndCounter(t *testing.T) {
 		}
 	}
 
+	// Bee flight: the dashboard's choreography ported to the card — a glyph
+	// rises from the row (or the toast's check) along an arc to the counter
+	// cluster, and the roll is deferred to the landing. The ordering is a pure
+	// plan (celebration.roll == "landing"), the origin falls back, and reduced
+	// motion values-only.
+	for _, want := range []string{
+		"const MERGE_FLIGHT_MS = 2000;",
+		"const MERGE_FLIGHT_MAX = 3;",
+		"const MERGE_FLIGHT_GLYPH = \"🐝\";",
+		"hiveWidgetCelebrationPlan",
+		"hiveWidgetOriginOf",
+		"hiveWidgetFlightDelta",
+		"data-hive-merge-toast-check",
+		"launchMergeFlight",
+		"popMergedCounters",
+		"celebration.roll === \"landing\"",
+		"scheduleOdometerRoll(counterSpecs",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail bee flight is missing %q", want)
+		}
+	}
+
 	// Toast: a transient, absolutely-positioned node with its own marker, a
 	// named lifetime and the ✓ line. It is an overlay, so it cannot shift the
 	// rows; the Web Animations finish owns its removal (no lingering timer).
@@ -566,6 +589,40 @@ func TestActivityDetailWidgetMergeToastAndCounter(t *testing.T) {
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("activity-detail widget is missing the source contract %q", want)
+		}
+	}
+}
+
+// TestActivityDetailWidgetBodyScrollbarIsHidden pins the widget body's
+// scrollbar contract: it is hidden, not merely transparent. On macOS
+// Übersicht the native overlay scrollbar ignored the former
+// transparent-thin styling (and scrollbar-color appears to request that
+// native bar), painting an opaque white bar over the row text. The body
+// still scrolls by wheel, trackpad and keyboard; only the painted indicator
+// is gone.
+func TestActivityDetailWidgetBodyScrollbarIsHidden(t *testing.T) {
+	source := activityDetailWidgetSource(t)
+	for _, want := range []string{
+		"function hiveWidgetScrollbarCss",
+		"[data-hive-widget-body]{scrollbar-width:none;-ms-overflow-style:none;}",
+		"[data-hive-widget-body]::-webkit-scrollbar{display:none;width:0;height:0;}",
+		"dangerouslySetInnerHTML={{ __html: hiveWidgetScrollbarCss() }}",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail scrollbar styling is missing %q", want)
+		}
+	}
+	// No painted bar of any kind: scrollbar-color forces the native overlay
+	// bar on macOS, and a visible thumb/background repaints it.
+	for _, bad := range []string{
+		"scrollbar-color",
+		"::-webkit-scrollbar-thumb{background",
+		"::-webkit-scrollbar{background",
+		"scrollbar-width:thin",
+		"function hiveWidgetAlpha",
+	} {
+		if strings.Contains(source, bad) {
+			t.Errorf("activity-detail scrollbar must be hidden, not styled: found %q", bad)
 		}
 	}
 }

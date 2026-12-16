@@ -129,8 +129,13 @@ type ContributorConnection struct {
 	// accepted one, or when it was never pending. No work is assigned while
 	// it is set (contribute_model_pending.go).
 	modelPendingSince time.Time
-	knowledgeLoaded   *bool
-	knowledgeError    string
+	// modelHold is set when a relay admitted on an accepted model later names
+	// one on a ready or standby_declare that the hive refuses (#24191). Like
+	// modelPendingSince it withholds all work; a later report the hive
+	// accepts clears it (contribute_model_recheck.go).
+	modelHold       *modelHold
+	knowledgeLoaded *bool
+	knowledgeError  string
 	// advisorModel / advisorEffort name the SECOND model that reviewed this
 	// contributor's work and the effort it ran at (hivecommons/hive#7760) —
 	// omp's --advisor today; any backend that grows a reviewer role can fill
@@ -918,9 +923,15 @@ type WSMessage struct {
 	Summary        string   `json:"summary,omitempty"`
 	TmuxOutput     []string `json:"tmux_output,omitempty"`
 	AcceptedModels []string `json:"accepted_models,omitempty"`
+	// AcceptedModelsArePatterns reports that AcceptedModels are the raw
+	// allowlist patterns rather than the owner's readable model names, and
+	// ModelRequestURL is where to ask a maintainer for another model
+	// (hivecommons/hive#24110). Both ride an auth_failed model rejection.
+	AcceptedModelsArePatterns bool   `json:"accepted_models_are_patterns,omitempty"`
+	ModelRequestURL           string `json:"model_request_url,omitempty"`
 	// MinReasoningEffort is the hive's contributor reasoning-effort floor,
-	// echoed on an auth_failed effort rejection so the relay knows what to
-	// raise its effort to.
+	// echoed on an auth_failed rejection so the relay knows what to raise its
+	// effort to.
 	MinReasoningEffort string `json:"min_reasoning_effort,omitempty"`
 	// PRURL is the pull request the agent opened for this task, reported on
 	// task_complete. It is best-effort: the relay fills it when it can spot a
@@ -1697,7 +1708,10 @@ type ContributeWSHub struct {
 	// authFails folds missing/invalid token failures into a rate-limited
 	// summary log (hivecommons/hive#24132).
 	authFails authFailTracker
-	seq       int
+	// relayRejects folds repeated model and effort refusals into one
+	// relay_rejected audit row per window (hivecommons/hive#24183).
+	relayRejects relayRejectTracker
+	seq          int
 	// admissionSkipLogged maps an item key to the last admission refusal
 	// selectTask logged for it, so an unchanged refusal is logged once rather
 	// than on every pass. Its own mutex for the same reason as unmintableMu.
@@ -1903,6 +1917,12 @@ type ContributeWSHub struct {
 	// so a later save always writes a snapshot at least as new as an earlier
 	// one. Taken before completedMu, never while holding it.
 	standbyOutcomesSaveMu sync.Mutex
+	// Each task ledger's save lock spans snapshot through rename and is
+	// acquired before completedMu.
+	completedTasksSaveMu sync.Mutex
+	failedTasksSaveMu    sync.Mutex
+	noPRStreaksSaveMu    sync.Mutex
+	noWorkVerdictsSaveMu sync.Mutex
 	// standbyDispatches records manual donated dispatches inside the rolling
 	// standby daily-cap window. The cap decrements at dispatch, not completion,
 	// so abandoned donated work still consumes a slot.
@@ -3900,31 +3920,19 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	// #24113: a relay that has not worked out its model yet is admitted
 	// pending rather than refused; settleModelPending filters the name it
 	// reports later, and no work is assigned until then.
-	modelPending := false
-	if allowed, acceptedModels := h.checkModelAllowedFor(profile, msg.Model); !allowed && msg.Model == "" {
-		modelPending = true
-	} else if !allowed {
-		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: modelRefusalReason(msg.Model), AcceptedModels: acceptedModels})
-		h.logger.Info("[contribute-ws] model rejected", "username", profile.GitHubUsername, "model", msg.Model)
-		h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "model_not_accepted")
-		closeWithReason(s.conn, websocket.ClosePolicyViolation, "model not accepted by this hive")
-		return true
-	}
-
-	if allowed, floor := h.checkEffortAllowedFor(profile, msg.CLIBackend, msg.ReasoningEffort); !allowed {
-		reason := fmt.Sprintf("Reasoning effort %q is below this hive's floor (%s)", msg.ReasoningEffort, floor)
-		// "default" is the relay saying no effort was set and the backend
-		// runs at its own default (#21723): for the floor that is a missing
-		// effort, not an unrecognised level.
-		if msg.ReasoningEffort == "" || strings.EqualFold(strings.TrimSpace(msg.ReasoningEffort), "default") {
-			reason = fmt.Sprintf("No reasoning effort specified — this hive requires at least %q", floor)
-		} else if _, known := config.ReasoningEffortMeetsFloor(msg.CLIBackend, msg.ReasoningEffort, floor); !known {
-			reason = fmt.Sprintf("Reasoning effort %q is not recognised for backend %q — this hive requires at least %q", msg.ReasoningEffort, msg.CLIBackend, floor)
+	admission := h.checkAdmission(profile, msg.CLIBackend, msg.Model, msg.ReasoningEffort)
+	modelPending := admission.modelPending
+	if admission.refusal != nil {
+		_ = sendJSON(s.conn, *admission.refusal)
+		if admission.modelRefused {
+			h.logger.Info("[contribute-ws] model rejected", "username", profile.GitHubUsername, "model", msg.Model, "backend", msg.CLIBackend, "session", sanitizeSessionLabel(msg.Session))
+			h.recordRelayRejected(relayRejection{user: profile.GitHubUsername, session: msg.Session, reason: "model_not_accepted", model: msg.Model, backend: msg.CLIBackend})
+			closeWithReason(s.conn, websocket.ClosePolicyViolation, "model not accepted by this hive")
+		} else {
+			h.logger.Info("[contribute-ws] reasoning effort rejected", "username", profile.GitHubUsername, "backend", msg.CLIBackend, "effort", msg.ReasoningEffort, "floor", admission.refusal.MinReasoningEffort)
+			h.recordRelayRejected(relayRejection{user: profile.GitHubUsername, session: msg.Session, reason: "effort_below_floor", model: msg.Model, backend: msg.CLIBackend, effort: msg.ReasoningEffort})
+			closeWithReason(s.conn, websocket.ClosePolicyViolation, "reasoning effort below this hive's floor")
 		}
-		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: reason, MinReasoningEffort: floor})
-		h.logger.Info("[contribute-ws] reasoning effort rejected", "username", profile.GitHubUsername, "backend", msg.CLIBackend, "effort", msg.ReasoningEffort, "floor", floor)
-		h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "effort_below_floor")
-		closeWithReason(s.conn, websocket.ClosePolicyViolation, "reasoning effort below this hive's floor")
 		return true
 	}
 
@@ -4212,6 +4220,7 @@ func (s *wsSession) handleStandbyDeclare(msg WSMessage) {
 	if s.settleModelPending(msg, time.Now()) {
 		return
 	}
+	s.recheckReportedModel(msg)
 	standby := msg.Standby
 	if standby == nil {
 		standby = &WSStandby{}
@@ -4753,6 +4762,9 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 	if s.settleModelPending(msg, time.Now()) {
 		return true
 	}
+	// #24191: the model a relay names on this ready is the one the task it is
+	// handed will run on, so it goes through the filter again.
+	s.recheckReportedModel(msg)
 	s.contributor.mu.Lock()
 	// #12805: the scope version this ready was sent under; selection only
 	// proceeds when it matches the acknowledged scope (0 = not stated).
@@ -7102,6 +7114,7 @@ func (h *ContributeWSHub) Close() {
 	if h.standbyReconcileDone != nil {
 		<-h.standbyReconcileDone
 	}
+	h.flushRelayRejected()
 	if h.server != nil {
 		if stopper, ok := h.server.StageExecutor().(interface{ Stop() }); ok {
 			stopper.Stop()
@@ -7347,7 +7360,8 @@ func (h *ContributeWSHub) DrainForShutdown() int {
 	}
 	// Set BEFORE the snapshot below takes h.mu: registration checks the flag
 	// under h.mu, so a relay registering concurrently either lands in the
-	// snapshot and is drained, or sees the flag and is refused.
+	// snapshot and is drained, or sees the flag and is refused. The flag also
+	// stops the outgoing hub from starting task ledger writes during teardown.
 	h.draining.Store(true)
 
 	var conns []*websocket.Conn

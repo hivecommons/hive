@@ -1,0 +1,53 @@
+name: Remote Go build cache (GOCACHEPROG)
+description: >-
+  Opt-in remote Go build cache. A no-op unless the repo variable
+  HIVE_GOCACHEPROG is "1". Falls back to the job's local GOCACHE whenever the
+  backend, credentials or client are unavailable, and never fails the job.
+  Write access is honoured only on trusted default-branch push, schedule or
+  workflow_dispatch runs; everything else is read-only. See
+  .github/scripts/gocacheprog-setup.sh and
+  src/deploy/ci-runners/gocache-minio/README.md.
+inputs:
+  mode:
+    description: read (PR and push jobs) or write (the trusted warm job only).
+    required: false
+    default: read
+  flavor:
+    description: Cache namespace, race or plain. Keeps -race objects apart from plain ones.
+    required: false
+    default: race
+  enabled:
+    description: Pass vars.HIVE_GOCACHEPROG.
+    required: false
+    default: ''
+  endpoint:
+    description: Pass vars.HIVE_GOCACHEPROG_ENDPOINT.
+    required: false
+    default: ''
+  access-key-id:
+    description: Pass secrets.HIVE_GOCACHEPROG_RO_KEY (read) or HIVE_GOCACHEPROG_RW_KEY (write).
+    required: false
+    default: ''
+  access-key-secret:
+    description: Pass the matching secret.
+    required: false
+    default: ''
+  head-repo:
+    description: Pass github.event.pull_request.head.repo.full_name on pull_request events.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Remote Go build cache (flag-gated, local fallback)
+      shell: bash
+      env:
+        HIVE_GOCACHEPROG: ${{ inputs.enabled }}
+        GOCACHEPROG_ENDPOINT: ${{ inputs.endpoint }}
+        GOCACHEPROG_ACCESS_KEY_ID: ${{ inputs.access-key-id }}
+        GOCACHEPROG_ACCESS_KEY_SECRET: ${{ inputs.access-key-secret }}
+        GOCACHEPROG_MODE: ${{ inputs.mode }}
+        GOCACHEPROG_FLAVOR: ${{ inputs.flavor }}
+        GOCACHEPROG_HEAD_REPO: ${{ inputs.head-repo }}
+        GOCACHEPROG_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/gocacheprog-setup.sh"

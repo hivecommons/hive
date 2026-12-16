@@ -262,6 +262,9 @@ func userSessionEnvPairs(id, scrubScript string) [][2]string {
 		// The image pins the Claude CLI version and the global npm prefix is
 		// not writable by the session user, so the self-updater can only fail.
 		{"DISABLE_AUTOUPDATER", "1"},
+		// The same holds for Copilot CLI: the image pins its version in a
+		// root-owned directory, so turn its self-update off too (#24218).
+		{"COPILOT_AUTO_UPDATE", "false"},
 	}
 	if scrubScript != "" {
 		// Sourced by every non-interactive bash the CLI spawns; unsets any

@@ -37,7 +37,7 @@
       } else {
         body.innerHTML = renderGateRegressionBanner() + renderGovernorTab(tabId);
         settingsAnnotateRows(body);
-        if (tabId === 'Hub') { fetchQueueCount(); fetchAutoUpdateStatus(); }
+        if (tabId === 'Hub') { fetchQueueCount(); fetchAutoUpdateStatus(); loadModelExceptions(); }
         if (tabId === 'Agents') govBulkInit((_configState.data || {}).agents || []);
         // The escalation breaker lives at the top level of hive.yaml, so the
         // Health tab loads it from its own endpoint.
