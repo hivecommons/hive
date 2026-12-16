@@ -40,7 +40,7 @@ const CONST_LINES = [
 const FOLDER_FNS = ['inboxFoldersEnabled', 'inboxFoldersCanFile', 'inboxIdentity', 'inboxSortRead', 'inboxSortEffective', 'inboxSortPersist',
   'inboxSortServerValue', 'inboxListUrl', 'inboxSortChange', 'inboxSortedItems', 'inboxSortControlHtml', 'inboxFolderUIRead', 'inboxFolderUIWrite',
   'inboxFolderGroupOpen', 'inboxFolderToggleGroup', 'inboxFolderSelect', 'inboxFolderDrawerToggle', 'inboxFolderCounts', 'inboxFolderCountHtml',
-  'inboxFoldersRailHtml', 'inboxMailShellHtml', 'inboxReadingPaneHtml', 'inboxReadingActionsHtml', 'inboxOpenReading', 'inboxCloseReading',
+  'inboxFoldersRailHtml', 'inboxMailShellHtml', 'inboxReadingPaneHtml', 'inboxReadingActionsHtml', 'inboxOpenReading', 'inboxCloseReading', 'inboxThreadWrap',
   'inboxDateGroupLabel', 'inboxGroupedItemsHtml', 'inboxListHtml', 'inboxEmptyMessage',
   'inboxMoveButtonHtml', 'inboxMoveItems', 'inboxKeyRef', 'inboxItemKey'];
 
@@ -150,14 +150,18 @@ test('the group collapses and the state persists per identity', () => {
   assert.match(ana2.api.inboxFoldersRailHtml(), /aria-expanded="false"/);
 });
 
-test('a read-only viewer sees folders and counts but no write affordances', () => {
-  const { api } = folderHarness({ cache: cacheWithFolders(), role: 'read' });
+test('a read-write viewer gets the folder write affordances; a read-only viewer never reaches the rail at all', () => {
+  const { api } = folderHarness({ cache: cacheWithFolders(), role: 'read-write' });
   const rail = api.inboxFoldersRailHtml();
-  assert.match(rail, /Specs/);
-  assert.ok(!rail.includes('data-action="inboxFolderNew"'), 'no new-folder control for read-only');
-  assert.ok(!rail.includes('data-action="inboxFolderMenu"'), 'no folder actions for read-only');
-  assert.strictEqual(api.inboxMoveButtonHtml({ source: 'plaud', id: 'a' }), '', 'no Move to folder action for read-only');
-  assert.strictEqual(api.inboxFoldersCanFile(), false);
+  assert.match(rail, /data-action="inboxFolderNew"/);
+  assert.match(rail, /data-action="inboxFolderMenu"/);
+  assert.match(api.inboxMoveButtonHtml({ source: 'plaud', id: 'a' }), /data-action="inboxMoveMenu"/);
+  // Read-only no longer sees a reduced inbox: the section itself is role
+  // hidden and the listing is refused server-side (asserted in
+  // inbox_mail.test.js and api_inbox_access_test.go).
+  assert.strictEqual(folderHarness({ cache: cacheWithFolders(), role: 'read' }).api.inboxFoldersCanFile(), false);
+  const render = fnSrc('renderInbox');
+  assert.ok(render.includes('inboxRoleAllowed()'), 'renderInbox refuses roles below read-write');
 });
 
 // ── Drag attributes and the Move to folder action ──

@@ -94,10 +94,14 @@
     function inboxFolderSelect(id) {
       _inboxFolderSel = id || '';
       _inboxFolderDrawerOpen = false;
+      // Selecting a folder leaves the system views (archive, trash, drafts).
+      if (typeof inboxMailNoteFolderSelected === 'function') inboxMailNoteFolderSelected();
       renderInbox();
     }
 
-    // Per-folder counts: unfiled items belong to the Inbox row ('').
+    // Per-folder counts: unfiled items belong to the Inbox row (''). Unread
+    // is the viewer's read state when the payload carries it (inbox-mail.js),
+    // else the triaged state.
     function inboxFolderCounts() {
       const counts = { '': { unread: 0, total: 0 } };
       for (const f of (_inboxCache || {}).folders || []) counts[f.id] = { unread: 0, total: 0 };
@@ -105,7 +109,7 @@
         const id = it.folder_id || '';
         if (!counts[id]) counts[id] = { unread: 0, total: 0 };
         counts[id].total++;
-        if (!it.processed) counts[id].unread++;
+        if (typeof inboxMailIsUnread === 'function' ? inboxMailIsUnread(it) : !it.processed) counts[id].unread++;
       }
       return counts;
     }
@@ -138,7 +142,10 @@
         '<div class="inbox-folders-list"' + (open ? '' : ' hidden') + '>' +
         row('', '📥', 'Inbox') +
         folders.map(f => row(f.id, '📁', f.name, canFile ? editBtn(f) : '')).join('') +
-        '</div></nav>';
+        '</div>' +
+        // The system views (Archive, Trash, Drafts) sit in their own group.
+        (typeof inboxMailRailHtml === 'function' ? inboxMailRailHtml() : '') +
+        '</nav>';
     }
 
     // The mail layout, three panes: the rail (when the payload has
@@ -159,6 +166,8 @@
     function inboxOpenReading(src, id) {
       _inboxReadingKey = src + '/' + id;
       renderInbox();
+      // Opening an item reads it, like every mail client.
+      if (typeof inboxMailMarkRead === 'function') inboxMailMarkRead(src, id);
       const cached = _inboxContent[_inboxReadingKey];
       if (!cached || cached.error) inboxLoadContent(src, id);
     }
@@ -179,6 +188,11 @@
     function inboxReadingActionsHtml(it) {
       const src = escapeHtml(it.source), id = escapeHtml(it.id);
       let html = '';
+      if (typeof inboxMailCanWrite === 'function' && inboxMailCanWrite()) {
+        html += '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="inboxComposeReply" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" title="Reply (r)">↩ Reply</button>' +
+          '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="inboxComposeReplyAll" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" title="Reply all (a)">↩↩ Reply all</button>' +
+          '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="inboxComposeForward" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" title="Forward (f)">➦ Forward</button>';
+      }
       if (inboxViewerCanPlay() && inboxItemHasAudio(it) && !it.audio_expired) html += '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="inboxPlay" data-arg0="' + src + '" data-arg1="' + id + '" data-ux-tier="beginner" title="Play recording (streams through this hive)">▶ Play</button>';
       if (it.source === 'email' && inboxViewerCanPlay()) html += '<a class="hv-btn btn-secondary btn-sm" href="' + escapeHtml(inboxEmailFileUrl(it)) + '" target="_blank" rel="noopener noreferrer" data-ux-tier="beginner">Open file</a>';
       html += (typeof inboxMoveButtonHtml === 'function' ? inboxMoveButtonHtml(it) : '');
@@ -229,23 +243,49 @@
       if (diff === 1) return 'Yesterday';
       return formatDashboardDate(ts, { month: 'short', day: 'numeric', year: 'numeric' });
     }
+    // Conversation threading, only where the data supports it: consecutive
+    // items carrying the same real thread id collapse into one block. No
+    // source is forced to group; an item without a thread id stands alone.
+    function inboxThreadWrap(items) {
+      let html = '', run = [], runId = '';
+      const flush = () => {
+        if (!run.length) return;
+        if (runId) html += '<div class="inbox-thread" data-thread-id="' + escapeHtml(runId) + '"><div class="inbox-thread-head muted-xs">' + run.length + ' message' + (run.length === 1 ? '' : 's') + ' in this thread</div>' + run.map(inboxItemHtml).join('') + '</div>';
+        else html += run.map(inboxItemHtml).join('');
+        run = [];
+      };
+      for (const it of items || []) {
+        const tid = it.thread_id || '';
+        if (tid && tid === runId) run.push(it);
+        else { flush(); runId = tid; run = [it]; }
+      }
+      flush();
+      return html;
+    }
     function inboxGroupedItemsHtml(items) {
       const order = inboxSortEffective();
-      if (order !== INBOX_SORT_NEWEST && order !== INBOX_SORT_OLDEST) return (items || []).map(inboxItemHtml).join('');
-      let html = '', label = null;
-      for (const it of items || []) {
+      const list = items || [];
+      if (order !== INBOX_SORT_NEWEST && order !== INBOX_SORT_OLDEST) return inboxThreadWrap(list);
+      let html = '', label = null, group = [];
+      const flushGroup = () => { html += inboxThreadWrap(group); group = []; };
+      for (const it of list) {
         const l = inboxDateGroupLabel(it.recorded_at);
-        if (l !== label) { label = l; html += '<div class="inbox-date-group" role="heading" aria-level="3">' + escapeHtml(l) + '</div>'; }
-        html += inboxItemHtml(it);
+        if (l !== label) { flushGroup(); label = l; html += '<div class="inbox-date-group" role="heading" aria-level="3">' + escapeHtml(l) + '</div>'; }
+        group.push(it);
       }
+      flushGroup();
       return html;
     }
     // The message list for whichever folder is selected, in the chosen
-    // order, with date groups and the sort control on top.
+    // order, with date groups and the sort control (or the search results
+    // header, while a search is active) on top.
     function inboxListHtml(shown) {
-      if (!shown.length) return '';
-      return '<div class="inbox-list-head">' + inboxSortControlHtml() + '<span class="muted-xs inbox-list-count">' + shown.length + ' item' + (shown.length === 1 ? '' : 's') + '</span></div>' +
-        '<div class="kb-fact-list inbox-list">' + inboxGroupedItemsHtml(shown) + '</div>';
+      const searching = typeof inboxMailSearchActive === 'function' && inboxMailSearchActive();
+      if (!shown.length && !searching) return '';
+      const head = searching && typeof inboxMailSearchHeadHtml === 'function'
+        ? inboxMailSearchHeadHtml()
+        : '<div class="inbox-list-head">' + inboxSortControlHtml() + (typeof inboxMailSearchBoxHtml === 'function' ? inboxMailSearchBoxHtml() : '') + '<span class="muted-xs inbox-list-count">' + shown.length + ' item' + (shown.length === 1 ? '' : 's') + '</span></div>';
+      return head + '<div class="kb-fact-list inbox-list">' + (shown.length ? inboxGroupedItemsHtml(shown) : '<div class="muted-note">No results.</div>') + '</div>';
     }
     function inboxEmptyMessage(hasItems) {
       if (inboxFoldersEnabled() && _inboxFolderSel) return 'This folder is empty. Drag items onto it, or use Move to folder on an item, to file them here.';

@@ -47,6 +47,7 @@ func (s *Server) registerInboxRoutes() {
 	s.registerInboxEmailRoutes()
 	s.registerInboxDeleteRoutes()
 	s.registerInboxFolderRoutes()
+	s.registerInboxMailRoutes()
 }
 
 // inboxSourceReadTimeout bounds one read that may spawn the source's MCP
@@ -94,6 +95,9 @@ func (s *Server) inboxFindItem(w http.ResponseWriter, r *http.Request, svc *inbo
 // handleInboxContent returns the full summary/transcript/highlights of one
 // item (dashboard auth, like the listing).
 func (s *Server) handleInboxContent(w http.ResponseWriter, r *http.Request) {
+	if !requireInboxAccess(w, r) {
+		return
+	}
 	svc, ok := s.inboxService(w)
 	if !ok {
 		return
@@ -112,12 +116,19 @@ func (s *Server) handleInboxContent(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, InboxContentResponse{Source: it.Source, ItemID: it.ID, Content: c})
 }
 
-// requireInboxPlaybackRole admits owners (verified) and read-write sessions:
-// playing a recording is a read of private audio, not an operator mutation.
+// requireInboxAccess is the access-control floor for EVERY route that
+// returns or mutates inbox data: the list, item content, audio, folder and
+// mailbox state, search, transcriptions and settings reads. It admits
+// owners (verified), mergers and read-write sessions; read-only and
+// view-only roles get 403 and learn nothing - not counts, not item ids, not
+// titles, not source names - so the refusal body is one fixed sentence.
 //
-// Sharing an item (route, Knowledge-only) takes the same owner or read-write
-// admission (requireInboxShareRole); settings stay owner-only.
-func requireInboxPlaybackRole(w http.ResponseWriter, r *http.Request) bool {
+// The X-Hive-Role header alone is not trusted for owners: an owner claim
+// without the server-only ownerRoleVerifiedHeader (set by authenticate from
+// a trusted source, never by an inbound client) is rejected. Write paths
+// keep their stricter gates on top of this floor (settings mutations stay
+// owner-only); this helper is the minimum, never a weakening.
+func requireInboxAccess(w http.ResponseWriter, r *http.Request) bool {
 	role := r.Header.Get("X-Hive-Role")
 	if isOwnerRole(role) && r.Header.Get(ownerRoleVerifiedHeader) != "true" {
 		jsonError(w, "owner or read-write access required", http.StatusForbidden)
@@ -128,6 +139,15 @@ func requireInboxPlaybackRole(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	return true
+}
+
+// requireInboxPlaybackRole admits owners (verified) and read-write sessions:
+// playing a recording is a read of private audio, not an operator mutation.
+//
+// Sharing an item (route, Knowledge-only) takes the same owner or read-write
+// admission (requireInboxShareRole); settings stay owner-only.
+func requireInboxPlaybackRole(w http.ResponseWriter, r *http.Request) bool {
+	return requireInboxAccess(w, r)
 }
 
 // handleInboxAudio (owner or read-write) mints a fresh presigned audio link
@@ -303,7 +323,10 @@ type InboxTranscriptionsResponse struct {
 // live state of queued and running transcriptions only. It reads no source
 // and no connector fact, so the Inbox can poll it every few seconds while a
 // job runs; an item that leaves the list has finished.
-func (s *Server) handleInboxTranscriptions(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleInboxTranscriptions(w http.ResponseWriter, r *http.Request) {
+	if !requireInboxAccess(w, r) {
+		return
+	}
 	svc, ok := s.inboxService(w)
 	if !ok {
 		return
@@ -336,6 +359,9 @@ type InboxListResponse struct {
 	// (api_inbox_folders.go); nil on a hive without the folder store, which
 	// the client renders as the single implicit Inbox with no folder UI.
 	Folders []inbox.Folder `json:"folders,omitempty"`
+	// Drafts are the requesting identity's saved composer drafts
+	// (api_inbox_mail.go), newest first; nil without the folder store.
+	Drafts []inbox.Draft `json:"drafts,omitempty"`
 	// Sort is the order the items are returned in: newest (the default
 	// total order) or oldest (its reverse).
 	Sort string `json:"sort"`
@@ -358,6 +384,9 @@ func (s *Server) inboxService(w http.ResponseWriter) (*inbox.Service, bool) {
 }
 
 func (s *Server) handleInboxList(w http.ResponseWriter, r *http.Request) {
+	if !requireInboxAccess(w, r) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), inboxListTimeout)
 	defer cancel()
 	if s == nil || s.deps == nil || s.deps.Inbox == nil {
@@ -398,12 +427,15 @@ func (s *Server) handleInboxList(w http.ResponseWriter, r *http.Request) {
 
 		InputMethods: inbox.InputMethods(),
 	}
-	// Folders are per-identity view state: the requesting user's folders
-	// and memberships, layered onto the items for this response only.
+	// Folders and mailbox state are per-identity view state: the requesting
+	// user's folders, memberships, read/flag/mailbox state and drafts,
+	// layered onto the items for this response only.
 	if fs := svc.Folders(); fs != nil {
 		user := requestUser(r)
 		resp.Folders = fs.Folders(user)
+		resp.Drafts = fs.Drafts(user)
 		fs.ApplyTo(items, user)
+		fs.ApplyMailState(items, user)
 	}
 	if resp.Items == nil {
 		resp.Items = []inbox.Item{}
@@ -641,6 +673,9 @@ func (s *Server) handleInboxDismiss(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleInboxSettingsGet(w http.ResponseWriter, r *http.Request) {
+	if !requireInboxAccess(w, r) {
+		return
+	}
 	svc, ok := s.inboxService(w)
 	if !ok {
 		return

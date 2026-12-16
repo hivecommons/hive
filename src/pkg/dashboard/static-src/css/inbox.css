@@ -197,6 +197,33 @@
     body.inbox-pointer-dragging .inbox-item-draggable { cursor: grabbing; }
     .inbox-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .inbox-folder-pill { cursor: default; }
+    /* Access control: the Inbox section and its nav item are hidden for
+       roles below read-write through a role attribute - never the user's
+       hide preference (dashboard-section-hidden), so a viewer cannot
+       unhide it. A deep link still reveals the section, holding only the
+       explicit refusal panel. */
+    #inbox-section[data-role-hidden="true"] { display: none !important; }
+    .oc-nav-item[data-section="inbox-section"][data-role-hidden="true"] { display: none !important; }
+    .inbox-role-refused { padding: var(--sp-4) var(--sp-0); }
+    /* ── Mail actions (inbox-mail.js): unread, flags, archive/trash, the
+       composer, search and the keyboard cursor. */
+    .inbox-title.is-unread { font-weight: 700; }
+    .inbox-unread-dot { display: inline-block; width: 0.5em; height: 0.5em; margin-right: var(--sp-2); border-radius: var(--r-pill); background: var(--accent); vertical-align: middle; }
+    .inbox-item.is-cursor { outline: 1px solid var(--accent); outline-offset: -1px; }
+    .inbox-flag-mark { display: block; text-align: center; color: var(--amber); font-size: var(--fs-2xs, var(--fs-xs)); }
+    .inbox-thread { display: grid; gap: var(--sp-2); padding: var(--sp-2); border: 1px solid var(--line-subtle); border-radius: var(--r); }
+    .inbox-thread-head { font-size: var(--fs-xs); }
+    .inbox-search-box { flex: 1 1 12rem; min-width: 0; margin: var(--sp-0); min-height: var(--tap-target); }
+    .inbox-search-head { justify-content: space-between; }
+    .inbox-compose { display: flex; flex-direction: column; gap: var(--sp-2); }
+    .inbox-compose .kb-search-box { box-sizing: border-box; width: 100%; min-width: 0; margin: var(--sp-0); }
+    .inbox-compose textarea { min-height: 10em; resize: vertical; }
+    .inbox-shortcuts-table { width: 100%; border-collapse: collapse; }
+    .inbox-shortcuts-table td { padding: var(--sp-1) var(--sp-3) var(--sp-1) var(--sp-0); font-size: var(--fs-sm); }
+    .inbox-shortcuts-table kbd { font-family: var(--font-mono); font-size: var(--fs-xs); padding: var(--sp-0) var(--sp-2); border: 1px solid var(--border); border-radius: var(--r); background: var(--bg); }
+    .inbox-draft-open { cursor: pointer; text-align: left; background: none; border: 0; padding: var(--sp-0); color: inherit; font: inherit; }
+    .inbox-draft-open:hover, .inbox-draft-open:focus-visible { color: var(--accent); }
+    .inbox-folders-group-title { margin-top: var(--sp-4); padding-top: var(--sp-3); border-top: 1px solid var(--line-subtle); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
     /* Phone: the rail becomes a drawer behind the Folders toolbar button;
        the list stays single-pane, tap targets keep the 44px minimum and
        nothing overflows horizontally at 360px. */

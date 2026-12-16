@@ -98,6 +98,29 @@
     function inboxRoleKnown() { return window._hiveRoleSettled === true || window._hiveRole !== undefined; }
     function inboxOnRoleReady() { if (_inboxCache) renderInbox(); }
     (window._hiveRoleListeners = window._hiveRoleListeners || []).push(inboxOnRoleReady);
+    // Access control: the Inbox is owner, merger and read-write only. The
+    // server refuses every inbox route below read-write; the client hides
+    // the section and its nav item outright - through a role attribute,
+    // never the user's hide preference, so a viewer cannot unhide it - and
+    // a deep link shows an explicit refusal panel instead of a list.
+    function inboxRoleAllowed() { return typeof dashboardRoleAtLeast === 'function' ? dashboardRoleAtLeast(window._hiveRole || 'read', 'read-write') : false; }
+    function inboxDeepLinked() { return String(location.hash || '').indexOf('section-inbox-section') >= 0; }
+    function inboxApplyRoleVisibility() {
+      const allowed = inboxRoleAllowed();
+      const sec = document.getElementById('inbox-section');
+      if (sec) {
+        if (allowed || inboxDeepLinked()) sec.removeAttribute('data-role-hidden');
+        else sec.setAttribute('data-role-hidden', 'true');
+      }
+      const nav = document.querySelector('.oc-nav-item[data-section="inbox-section"]');
+      if (nav) {
+        if (allowed) nav.removeAttribute('data-role-hidden');
+        else nav.setAttribute('data-role-hidden', 'true');
+      }
+      if (!allowed) renderInbox();
+    }
+    (window._hiveRoleListeners = window._hiveRoleListeners || []).push(inboxApplyRoleVisibility);
+    window.addEventListener('hashchange', inboxApplyRoleVisibility);
     function inboxItemKey(it) { return it.source + '/' + it.id; }
     // Playback is a read of private audio: owners and read-write sessions.
     function inboxViewerCanPlay() { return window._hiveRole === 'owner' || window._hiveRole === 'read-write'; }
@@ -117,6 +140,9 @@
     function inboxTxAnyBusy(items) { return (items || []).some(it => inboxTxBusy(it.transcription)); }
 
     async function fetchInbox() {
+      // A viewer below read-write never asks: the server would refuse, and
+      // the section shows its refusal panel instead of a list.
+      if (inboxRoleKnown() && !inboxRoleAllowed()) return;
       try {
         // The date orders (Newest, Oldest) are decided server-side so paging
         // stays correct; Title and Source are presentational and sorted in
@@ -524,14 +550,22 @@
       // Move to folder: the keyboard-accessible filing path, so drag and
       // drop is never the only way (inbox-folders.js).
       if (typeof inboxMoveButtonHtml === 'function') actions += inboxMoveButtonHtml(it);
+      // Mail actions (inbox-mail.js): flag, archive, trash or restore.
+      if (typeof inboxMailRowButtonsHtml === 'function') actions += inboxMailRowButtonsHtml(it);
       // Delete for every item kind (#18694, inbox-delete.js) is the last
-      // control, set apart by a separator.
-      const del = typeof inboxDeleteButtonHtml === 'function' ? inboxDeleteButtonHtml(it) : '';
+      // control, set apart by a separator. With mail state it is the
+      // permanent delete and only shows in the Trash view; elsewhere 🗑
+      // moves the item to Trash instead.
+      const trashView = typeof inboxMailViewSel === 'function' && inboxMailViewSel() === 'trash';
+      const del = (!inboxFoldersEnabled() || trashView) && typeof inboxDeleteButtonHtml === 'function' ? inboxDeleteButtonHtml(it) : '';
       if (del) actions += '<span class="inbox-actions-sep" role="separator"></span>' + del;
-      return '<div class="kb-fact-item inbox-item' + (canFile ? ' inbox-item-draggable' : '') + (typeof _inboxReadingKey !== 'undefined' && _inboxReadingKey === key ? ' is-reading' : '') + '" data-inbox-key="' + escapeHtml(key) + '"' + (canFile ? ' draggable="true" data-inbox-drag="' + escapeHtml(key) + '"' : '') + '>' +
+      const unread = typeof inboxMailIsUnread === 'function' ? inboxMailIsUnread(it) : false;
+      const flagged = !!it.flagged;
+      const cursor = typeof _inboxMailCursor !== 'undefined' && _inboxMailCursor === key;
+      return '<div class="kb-fact-item inbox-item' + (canFile ? ' inbox-item-draggable' : '') + (typeof _inboxReadingKey !== 'undefined' && _inboxReadingKey === key ? ' is-reading' : '') + (unread ? ' is-unread' : '') + (cursor ? ' is-cursor' : '') + '" data-inbox-key="' + escapeHtml(key) + '"' + (canFile ? ' draggable="true" data-inbox-drag="' + escapeHtml(key) + '"' : '') + (it.thread_id ? ' data-thread-id="' + escapeHtml(it.thread_id) + '"' : '') + '>' +
         (inboxCanShare(window._hiveRole) ? '<label class="inbox-check"><input type="checkbox" data-change-action="inboxToggleSelect" data-arg0="' + src + '" data-arg1="' + id + '"' + checked + ' aria-label="Select ' + escapeHtml(tp.title) + '"></label>' : '') +
-        '<div class="inbox-icon" title="' + src + '">' + inboxSourceIcon(it.source) + '</div>' +
-        '<div class="kb-fact-body"><div class="kb-fact-title inbox-title"' + (tp.id ? ' title="' + escapeHtml(tp.full) + '"' : '') + ' data-action="inboxOpenReading" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" data-keydown-action="inboxOpenReading" data-keys="Enter" role="button" tabindex="0" aria-label="Read ' + escapeHtml(tp.title) + ' in the reading pane">' + escapeHtml(tp.title) + '</div>' +
+        '<div class="inbox-icon" title="' + src + '">' + inboxSourceIcon(it.source) + (flagged ? '<span class="inbox-flag-mark" title="Flagged" aria-hidden="true">★</span>' : '') + '</div>' +
+        '<div class="kb-fact-body"><div class="kb-fact-title inbox-title' + (unread ? ' is-unread' : '') + '"' + (tp.id ? ' title="' + escapeHtml(tp.full) + '"' : '') + ' data-action="inboxOpenReading" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" data-keydown-action="inboxOpenReading" data-keys="Enter" role="button" tabindex="0" aria-label="Read ' + escapeHtml(tp.title) + ' in the reading pane">' + (unread ? '<span class="inbox-unread-dot" title="Unread" aria-hidden="true"></span>' : '') + escapeHtml(tp.title) + '</div>' +
         '<div class="muted-xs inbox-meta">' + meta + '</div>' +
         inboxSummaryHtml(it, key) +
         '<div class="inbox-media" data-inbox-media="' + escapeHtml(key) + '"></div>' +
@@ -731,11 +765,13 @@
       const entry = (group === 'hive' ? inboxShareHiveActions : inboxShareLinkActions).find(a => a.id === act);
       if (it && entry) await entry.run(it);
     }
-    // Bulk Hive menu: entries with bulk(), owner or read-write.
+    // Bulk Hive menu: entries with bulk(), owner or read-write, plus the
+    // mail actions (inbox-mail.js) when the payload carries them.
     function inboxBulkMenuGroups() {
       if (!inboxCanShare(window._hiveRole)) return [];
       const items = inboxShareHiveActions.filter(a => typeof a.bulk === 'function').map(a => ({ id: a.id, label: a.bulkLabel || (typeof a.label === 'function' ? a.id : a.label), disabled: false, hint: '' }));
-      return items.length ? [{ id: 'hive', label: 'Hive', items }] : [];
+      const groups = items.length ? [{ id: 'hive', label: 'Hive', items }] : [];
+      return typeof inboxMailBulkGroups === 'function' ? groups.concat(inboxMailBulkGroups()) : groups;
     }
     function inboxBulkMenuRun(act) {
       const entry = inboxShareHiveActions.find(a => a.id === act);
@@ -803,7 +839,11 @@
     // inboxBulkMenu opens the Hive menu of the multi-select bar.
     function inboxBulkMenu(btn) {
       const manage = typeof inboxDeleteBulkGroups === 'function' ? inboxDeleteBulkGroups() : [];
-      inboxPopMenu(btn, inboxShareMenuHtml(inboxBulkMenuGroups().concat(manage), '', ''), d => d.inboxShareGroup === 'manage' ? inboxDeleteSelected() : inboxBulkMenuRun(d.inboxShareAct));
+      inboxPopMenu(btn, inboxShareMenuHtml(inboxBulkMenuGroups().concat(manage), '', ''), d => {
+        if (d.inboxShareGroup === 'manage') return inboxDeleteSelected();
+        if (d.inboxShareGroup === 'mail' && typeof inboxMailBulkRun === 'function') return inboxMailBulkRun(d.inboxShareAct);
+        inboxBulkMenuRun(d.inboxShareAct);
+      });
     }
     let _inboxFocusKey = inboxFocusKeyFromHash(location.hash);
     window.addEventListener('hashchange', (e) => {
@@ -841,6 +881,9 @@
       const data = _inboxCache;
       if (!panel) return;
       if (!data || !inboxRoleKnown()) { panel.innerHTML = '<div class="muted-note">Loading inbox…</div>'; return; }
+      // The explicit refusal: never an empty list, never a spinner, never a
+      // partially rendered panel.
+      if (!inboxRoleAllowed()) { panel.innerHTML = '<div class="muted-note inbox-role-refused" role="note">The Inbox is not available for your role. Ask this hive\'s owner for read-write access.</div>'; return; }
       const items = data.items || [];
       const unprocessed = Number(data.unprocessed) || 0;
       if (badge) setSidebarCountBadge(badge, unprocessed, unprocessed + ' unprocessed');
@@ -886,8 +929,15 @@
       if (window._hiveRoleFailed && !window._hiveRole) html += '<div class="muted-xs">Could not determine your role, so actions are read-only. It will retry automatically.</div>';
       if (inboxCanAdd()) html += inboxAddPanelHtml() + inboxUploadsHtml();
       if (!settings.spek_ready && owner) html += '<p class="muted-xs">RFC filing needs at least one enabled, unpaused agent to draft the spec with spektacular (<code>inbox.spek.agent</code> overrides the default; <code>inbox.spek.binary</code> names the CLI the agent runs).</p>';
-      if (!shown.length) html += '<div class="muted-note">' + (typeof inboxEmptyMessage === 'function' ? inboxEmptyMessage(items.length) : (items.length ? 'Everything is triaged. Toggle “show processed” to see filed and dismissed items.' : 'Nothing yet. Connect Plaud or another voice source under Knowledge → Integrations; new recordings land here after the next sync (a newly added connector starts on the next hive restart).')) + '</div>';
-      else html += (typeof inboxMailShellHtml === 'function' ? inboxMailShellHtml(inboxListHtml(shown)) : inboxListHtml(shown));
+      // The mail layer may own the main pane (search results, the Drafts
+      // view); null falls back to the plain message list and its empty
+      // state.
+      const mailMain = typeof inboxMailMainHtml === 'function' ? inboxMailMainHtml(shown) : null;
+      if (!shown.length && mailMain === null) html += '<div class="muted-note">' + (typeof inboxEmptyMessage === 'function' ? inboxEmptyMessage(items.length) : (items.length ? 'Everything is triaged. Toggle “show processed” to see filed and dismissed items.' : 'Nothing yet. Connect Plaud or another voice source under Knowledge → Integrations; new recordings land here after the next sync (a newly added connector starts on the next hive restart).')) + '</div>';
+      else {
+        const inner = mailMain !== null ? mailMain : inboxListHtml(shown);
+        html += typeof inboxMailShellHtml === 'function' ? inboxMailShellHtml(inner) : inner;
+      }
       const paint = () => { panel.innerHTML = html; };
       inboxPreserveAudio(panel, typeof inboxNoteKeepFocus === 'function' ? () => inboxNoteKeepFocus(paint) : paint);
       if (restoreBulkFocus) {
@@ -917,6 +967,12 @@
     function inboxToggleSources() { _inboxSourcesOpen = !_inboxSourcesOpen; renderInbox(); }
 
     function inboxShownItems() {
+      // Mail state (inbox-mail.js) decides first: search results, or the
+      // selected view's items; null falls through to the plain list.
+      if (typeof inboxMailListItems === 'function') {
+        const mail = inboxMailListItems();
+        if (mail !== null) return mail;
+      }
       // With folders, the list shows the selected folder's items only
       // ('' is the Inbox); without a folder payload every item shows.
       return ((_inboxCache || {}).items || []).filter(it => (_inboxShowProcessed || !it.processed) && (!inboxFoldersEnabled() || (it.folder_id || '') === (_inboxFolderSel || '')));

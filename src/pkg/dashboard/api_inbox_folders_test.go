@@ -48,6 +48,7 @@ func doFolderPost(s *Server, path, role, user string, body any) *httptest.Respon
 
 func doGetInboxAs(s *Server, user string) InboxListResponse {
 	req := httptest.NewRequest(http.MethodGet, "/api/inbox", nil)
+	req.Header.Set("X-Hive-Role", "read-write")
 	if user != "" {
 		req.Header.Set("X-Hive-User", user)
 	}
@@ -196,6 +197,7 @@ func TestInboxListSortOrders(t *testing.T) {
 		t.Fatalf("default sort = %q", newest.Sort)
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/inbox?sort=oldest", nil)
+	req.Header.Set("X-Hive-Role", "read-write")
 	rec := httptest.NewRecorder()
 	s.mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
