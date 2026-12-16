@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.245.0)
+
+### Added
+
+- Issue folds are now auditable ([#24287](https://github.com/hivecommons/hive/issues/24287)). When the issue-request watcher folds an agent finding into an open twin instead of filing it, it records one `agent_issue_folded` audit row naming the twin, the folded title, the reason (`subject`, `file_set` or `component:<path>`) and the agent, so `/api/audit?action=agent_issue_folded` answers how many findings were folded, into which issue and why without reading comments. `/api/status` adds `requestWatcher.consolidated`, the number of folds since the process started. A re-file that a human-filed twin absorbs silently (the `<!-- hive-finding-folded -->` marker is already there) records nothing; the marker comment is unchanged.
+
+### Security
+
+- 🔒 **Customers is owner, merger and read-write only** ([#24470](https://github.com/hivecommons/hive/issues/24470)): customer information - the list, names, counts, avatars, hint answers, graph nodes and the widget panel's aggregates - is no longer served to read-only or view-only roles. One shared gate now sits in front of every `/api/customers` route, the enrichment endpoints, `POST /api/graph` and `GET /api/widget/customers`, and it fails closed: a client-supplied `X-Hive-Role` of `owner` counts only when the server verified it, and every 403 answers the same bare message, so a refused role learns nothing about who is stored. The read-only "me" profile and its one self-edit route are gone (a read-only viewer now sees the section hidden, and a deep link answers an explicit "not available for your role" panel), and the desktop widget's customers panel serves its empty fallback to the read-only widget token, since customer counts are customer information too.
+
 ## 2026-12-16 (v6.244.0)
 
 ### Added
