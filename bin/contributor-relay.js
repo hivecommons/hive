@@ -4291,11 +4291,12 @@ function relayPidRecordLive(pid) {
 // claimRelayPidRecord claims THIS instance's pid record atomically. Two relays
 // with the same instance key would otherwise race to overwrite one record, and
 // the loser's relay becomes unkillable, the failure #14833 describes. The
-// record path is per instance and 'wx' makes the claim exclusive: a live record
-// refuses the start with the message an operator needs; a stale one is removed
-// and the exclusive claim retried, so two starters racing on the same stale
-// record cannot both pass — whoever re-claims first wins and the loser sees the
-// winner's live record and refuses. Returns false when the start must abort.
+// record path is per instance and 'wx' makes the claim itself exclusive: a
+// live record refuses the start with the message an operator needs; a stale
+// one is handed to replaceStaleRelayPidRecord and the exclusive claim retried,
+// so two starters racing on the same stale record cannot both pass — whoever
+// re-claims first wins and the loser sees the winner's live record and
+// refuses. Returns false when the start must abort.
 function claimRelayPidRecord() {
   const initial = {
     pid: process.pid, started_at: relayStartedAt, session: relaySession, instance: INSTANCE_KEY,
@@ -4323,24 +4324,74 @@ function claimRelayPidRecord() {
         `Run \`just contribute-stop\` first, or start this relay as a different instance (HIVE_CONTRIBUTOR_INSTANCE).`);
       return false;
     }
-    if (attempt >= 1) {
-      // Still stale or unreadable after one replace attempt. An unwritable
-      // record must not stop the relay, so fall back to the plain overwrite
-      // writeRelayPidFile performs next; the guard's start-time check and
-      // Stop remain the safety nets.
+    if (attempt >= 2) {
+      // Still stale or unreadable after repeated replace attempts. An
+      // unwritable record must not stop the relay, so fall back to the plain
+      // overwrite writeRelayPidFile performs next; the guard's start-time
+      // check and Stop remain the safety nets.
       return true;
     }
-    // Replace the stale record and retry the exclusive claim. Remove it only
-    // while it is still the record just read: a starter that claimed in
-    // between left its own fresh record there, which must not be clobbered —
-    // the retry's 'wx' then fails and that record is re-read and refused as
-    // live above, so two starters racing on one stale record cannot both
-    // pass.
-    try {
-      const current = fs.readFileSync(RELAY_PID_FILE, 'utf8');
-      if (current === raw) fs.unlinkSync(RELAY_PID_FILE);
-    } catch (_) {}
+    // Replace the stale record and retry the exclusive claim.
+    replaceStaleRelayPidRecord(raw);
   }
+}
+
+// replaceStaleRelayPidRecord clears the pid record at RELAY_PID_FILE for the
+// caller's next exclusive claim. raw is what that record read as when it was
+// judged stale. The shared path is NEVER unlinked on the strength of that
+// earlier read — read-then-unlink leaves a window in which a racing starter
+// replaces the stale record with its own live one, and the unlink then
+// destroys the winner's record. Instead the record is taken with a rename,
+// which the filesystem performs atomically, and only the file in the claimer's
+// private hands is inspected afterwards:
+//
+//   - the same bytes that were read (raw)? The record was still the stale one
+//     when taken: discard it, and the caller's 'wx' claim has the freed path.
+//   - different bytes (or no longer readable where raw was)? A starter
+//     claimed in between and its record may be live: put it back with a hard
+//     link, which refuses to clobber the path should yet another starter have
+//     claimed it in the meantime, and the caller's next pass re-reads it and
+//     refuses that relay as live.
+//
+// A displaced record that cannot be restored because the path was re-claimed
+// is kept beside the record under a .replaced- suffix rather than destroyed —
+// that suffix is outside the contributor-relay.*.pid pattern Stop scans — with
+// a warning naming it for the operator.
+function replaceStaleRelayPidRecord(raw) {
+  const taken = `${RELAY_PID_FILE}.replaced-${process.pid}`;
+  try {
+    fs.renameSync(RELAY_PID_FILE, taken);
+  } catch (_) {
+    // Already gone: another starter or Stop removed it. The caller's retry
+    // claims the freed path, or fails 'wx' against whoever claimed it first.
+    return;
+  }
+  let displaced;
+  try { displaced = fs.readFileSync(taken, 'utf8'); } catch (_) { displaced = undefined; }
+  // Unreadable-where-the-record-was-unreadable (raw === null) is the same
+  // corrupt record, not a fresh claim: discard it like the stale one it is.
+  if (displaced === raw || (displaced === undefined && raw === null)) {
+    try { fs.unlinkSync(taken); } catch (_) {}
+    return;
+  }
+  // A different record than the one judged stale — a racing starter's claim,
+  // possibly live. Restore it without clobbering whoever holds the path now.
+  try {
+    fs.linkSync(taken, RELAY_PID_FILE);
+    fs.unlinkSync(taken);
+    return;
+  } catch (e) {
+    if (e.code !== 'EEXIST') {
+      console.error(`WARNING: could not restore the relay pid record displaced while replacing ${RELAY_PID_FILE}: ${e.message}`);
+    }
+  }
+  let kept = '';
+  try {
+    const record = JSON.parse(fs.readFileSync(taken, 'utf8'));
+    if (record && Number.isInteger(record.pid)) kept = ` (PID ${record.pid})`;
+  } catch (_) {}
+  console.error(`WARNING: the relay pid record${kept} displaced while replacing ${RELAY_PID_FILE} could not be put back ` +
+    `because the record path was claimed again; it was kept at ${taken}.`);
 }
 
 function removeRelayPidFile() {
@@ -16560,6 +16611,7 @@ if (CHECK_ADMISSION) {
     RELAY_PID_FILE,
     writeRelayPidFile,
     claimRelayPidRecord,
+    replaceStaleRelayPidRecord,
     relayPidRecordLive,
     INSTANCE_KEY,
     relayInstanceKey,

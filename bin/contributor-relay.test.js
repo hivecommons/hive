@@ -17057,11 +17057,11 @@ test('concurrent instances: claiming a record held by a live relay is refused; a
   }
 });
 
-// The stale-record replace is guarded: the claimer removes the stale record
-// only while it is still the one it read, claims exclusively afterwards, and a
-// refusal never removes the live record it refused. Between them, two starters
-// racing on one stale record cannot both end up running with the other's
-// record gone.
+// The stale-record replace is guarded: the claimer takes the record with an
+// atomic rename and discards only what it can verify is the record it judged
+// stale, claims exclusively afterwards, and a refusal never removes the live
+// record it refused. Between them, two starters racing on one stale record
+// cannot both end up running with the other's record gone.
 test('concurrent instances: replacing a stale record claims exclusively and never removes a live one', () => {
   const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-instance-replace-'));
   const pidFile = path.join(dir, 'contributor-relay.acme.pid');
@@ -17093,6 +17093,59 @@ test('concurrent instances: replacing a stale record claims exclusively and neve
     teardown(second);
   } finally {
     if (child) child.kill('SIGKILL');
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The stale-record replace never unlinks the shared record path: it takes the
+// record with an atomic rename and inspects only the file in its own hands.
+// The record it read and judged stale is discarded; a record that changed
+// hands between the read and the take — a racing starter's fresh claim — is
+// restored to the path byte for byte; and when the freed path has been
+// claimed again, the displaced record is kept beside the record rather than
+// destroyed or restored over the newer claim.
+test('concurrent instances: the stale-record replace restores a record claimed in between', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-instance-take-'));
+  const pidFile = path.join(dir, 'contributor-relay.acme.pid');
+  try {
+    const stale = JSON.stringify({ pid: 999999, started_at: 'then', instance: 'acme' }) + '\n';
+    const fresh = JSON.stringify({ pid: 4242, started_at: 'now', instance: 'acme' }) + '\n';
+    const relay = loadRelay({ env: { HIVE_RELAY_PID_FILE: pidFile, HIVE_CONTRIBUTOR_INSTANCE: 'acme' } });
+    try {
+      // The record the claimer read and judged stale is the one discarded:
+      // the path is freed and nothing is left beside it.
+      fs.writeFileSync(pidFile, stale);
+      relay.replaceStaleRelayPidRecord(stale);
+      assert.strictEqual(fs.existsSync(pidFile), false, 'the stale record must be discarded');
+      assert.deepStrictEqual(fs.readdirSync(dir), [], 'replacing a stale record must leave no files behind');
+
+      // A record that changed hands between the read and the take was never
+      // judged stale: it goes back to the record path untouched.
+      fs.writeFileSync(pidFile, fresh);
+      relay.replaceStaleRelayPidRecord(stale);
+      assert.strictEqual(fs.readFileSync(pidFile, 'utf8'), fresh, 'the fresh record must be restored untouched');
+      assert.deepStrictEqual(fs.readdirSync(dir), [path.basename(pidFile)], 'restoring must leave no files behind');
+
+      // When the freed path was claimed again in the meantime, the newer
+      // claim stands and the displaced record is kept beside it, never
+      // destroyed or restored over it. The stub models that racing claim: it
+      // lands its own record on the path, so the restore's link finds the
+      // path taken and refuses to clobber it.
+      const newer = JSON.stringify({ pid: 4243, started_at: 'later', instance: 'acme' }) + '\n';
+      fs.writeFileSync(pidFile, fresh);
+      const link = fs.linkSync;
+      fs.linkSync = (src, dst) => {
+        fs.writeFileSync(dst, newer);
+        const e = new Error('file exists'); e.code = 'EEXIST'; throw e;
+      };
+      const err = console.error; console.error = () => {};
+      try { relay.replaceStaleRelayPidRecord(stale); } finally { fs.linkSync = link; console.error = err; }
+      assert.strictEqual(fs.readFileSync(pidFile, 'utf8'), newer, 'the newer claim on the record path must stand');
+      const kept = fs.readdirSync(dir).filter(f => f.startsWith(`${path.basename(pidFile)}.replaced-`));
+      assert.strictEqual(kept.length, 1, 'the displaced record must be kept beside the record');
+      assert.strictEqual(fs.readFileSync(path.join(dir, kept[0]), 'utf8'), fresh, 'the kept file is the displaced record');
+    } finally { teardown(relay); }
+  } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
