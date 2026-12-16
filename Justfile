@@ -497,9 +497,13 @@ contribute-check-backend backend="claude":
     esac
     echo "✓ {{backend}} preflight passed."
     # #24315: relays may only use a backend that passed here. A name only.
-    if mkdir -p -m 700 "{{config_dir}}" 2>/dev/null; then
-      _CHECKED="{{config_dir}}/checked-backends"
-      grep -qxF "{{backend}}" "$_CHECKED" 2>/dev/null || printf '%s\n' "{{backend}}" >> "$_CHECKED" || true
+    # Recording it is not part of the check: a failed write warns and the
+    # preflight still passes, but the failure is never silent.
+    _CHECKED="{{config_dir}}/checked-backends"
+    if ! grep -qxF "{{backend}}" "$_CHECKED" 2>/dev/null; then
+      if ! { mkdir -p -m 700 "{{config_dir}}" && printf '%s\n' "{{backend}}" >> "$_CHECKED"; } 2>/dev/null; then
+        echo "⚠ could not record {{backend}} in ${_CHECKED}; the Hives overlay will not offer it for relays." >&2
+      fi
     fi
 
 # Read-only preflight: check the backend CLI and the selected hive's admission
