@@ -31,6 +31,8 @@ package automerge
 //     back) and 090 (a person's merge) are never labelled;
 //   - the repository's auto-merge is on and the PR carries no
 //     needs-owner-merge label: a person's merge keeps a person's labels;
+//   - the PR carries no size/xl or size/xxl label: an oversize change stays
+//     a person's call even from a trusted lane (hivecommons/hive#24266);
 //   - Tide reports a `tide` status on the head: a repository that merges
 //     through GitHub's merge queue has no Tide waiting on the labels;
 //   - nobody but the App removed `lgtm`/`approved` after the App applied them
@@ -60,6 +62,18 @@ const (
 	selfSatisfyRoleTrusted    = "role/trusted"
 	selfSatisfyDoNotMergePref = "do-not-merge/"
 )
+
+// selfSatisfyOversizeLabel reports whether label is a size label at or above
+// XL, compared case-insensitively so a repo's `size/XL` spelling matches.
+// An XL/XXL change is a person's call even from a trusted lane
+// (hivecommons/hive#24266).
+func selfSatisfyOversizeLabel(label string) bool {
+	switch strings.ToLower(strings.TrimSpace(label)) {
+	case "size/xl", "size/xxl":
+		return true
+	}
+	return false
+}
 
 // Defaults for a wired policy. The pass itself is off when no policy is
 // installed (Options.SelfSatisfyPolicy nil), so existing engines and tests are
@@ -146,6 +160,8 @@ func selfSatisfyExcludedLabel(labels []string) string {
 		switch {
 		case name == "":
 			continue
+		case selfSatisfyOversizeLabel(label):
+			return label
 		case strings.HasPrefix(name, selfSatisfyDoNotMergePref):
 			return label
 		case name == "hold", name == "needs-human", name == "conflicts-with-open-pr",

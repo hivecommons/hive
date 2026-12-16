@@ -9,7 +9,10 @@ package automerge
 //     wearing `ok-to-test`. Sixteen fork PRs arrived in two weeks and eleven
 //     waited for someone to add the label by hand. Part A applies it
 //     automatically, once per head, after a short soak and only on a PR that
-//     is not a draft, not held and not authored by a bot.
+//     is not a draft, not held and not authored by a bot — except the hive
+//     App's own fork PRs, which the opt-in
+//     auto_merge.fork_prs.ok_to_test.app_own admits (hivecommons/hive#24266):
+//     the App cannot release its own PR's presubmits any other way.
 //
 // The structural `native-queue-policy` failure on a fork head is not
 // automated: re-homing would publish fork code into the base repository, which
@@ -43,6 +46,11 @@ type ForkPRAutomationPolicy struct {
 	OKToTestEnabled bool
 	OKToTestMinAge  time.Duration
 	OKToTestRepos   map[string]bool
+	// OKToTestAppOwn is auto_merge.fork_prs.ok_to_test.app_own (default
+	// off): the App's own fork PRs get the label too. The App cannot run
+	// its PR's presubmits without it, and Prow's trigger plugin holds them
+	// for a person's ok-to-test exactly as it does for anyone else's.
+	OKToTestAppOwn bool
 }
 
 // forkOKToTestRepoAllowed reports whether repo (owner/name) may be labelled.
@@ -154,6 +162,9 @@ type forkOKToTestInput struct {
 	AppliedHead string
 	Now         time.Time
 	MinAge      time.Duration
+	// AppOwnAllowed is the live auto_merge.fork_prs.ok_to_test.app_own
+	// switch: the App's own login is the one bot author it may label.
+	AppOwnAllowed bool
 }
 
 // forkOKToTestEligible reports whether the label may be applied and, when
@@ -172,7 +183,11 @@ func forkOKToTestEligible(in forkOKToTestInput) (bool, string) {
 		return false, "head-unknown"
 	}
 	if forkBotAuthor(in.Author, in.AuthorType, in.AppLogin) {
-		return false, "bot-author"
+		// The App's own fork PR is the one bot exception, and only when the
+		// operator opted in (#24266): every other bot keeps waiting.
+		if !in.AppOwnAllowed || !forkIsAppOwn(in.Author, in.AppLogin) {
+			return false, "bot-author"
+		}
 	}
 	if label := forkHoldLabel(in.Labels); label != "" {
 		return false, "held:" + label
@@ -206,6 +221,15 @@ func forkBotAuthor(login, userType, appLogin string) bool {
 		return true
 	}
 	return appLogin != "" && normalizeBotLogin(login) == normalizeBotLogin(appLogin)
+}
+
+// forkIsAppOwn reports whether login is this hive's App account (compared
+// the way forkBotAuthor compares, so `app/acme-hive[bot]` and the REST
+// suffix form both match). The App authoring a fork PR is the case
+// auto_merge.fork_prs.ok_to_test.app_own admits.
+func forkIsAppOwn(login, appLogin string) bool {
+	login, appLogin = strings.TrimSpace(login), strings.TrimSpace(appLogin)
+	return appLogin != "" && login != "" && normalizeBotLogin(login) == normalizeBotLogin(appLogin)
 }
 
 // forkHoldLabel returns the label that holds the PR, "" when none does.
@@ -247,6 +271,8 @@ func (c *Engine) reconcileForkOKToTest(ctx context.Context, displayRepo, owner, 
 		AppliedHead: c.forkOKToTestHead(owner, repo, number),
 		Now:         c.now(),
 		MinAge:      policy.OKToTestMinAge,
+
+		AppOwnAllowed: policy.OKToTestAppOwn,
 	}
 	eligible, reason := forkOKToTestEligible(in)
 	if !eligible {

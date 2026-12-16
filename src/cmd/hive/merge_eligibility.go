@@ -161,6 +161,7 @@ func forkPRAutomationPolicyFunc(cfg *config.Config) func() automerge.ForkPRAutom
 			OKToTestEnabled: p.OKToTest.IsEnabled(),
 			OKToTestMinAge:  p.OKToTest.EffectiveMinAge(),
 			OKToTestRepos:   p.OKToTest.RepoSet(),
+			OKToTestAppOwn:  p.OKToTest.AppOwnEnabled(),
 		}
 	}
 }
