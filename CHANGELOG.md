@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.235.0)
+
+### Added
+
+- The dashboard and the admin MCP status now show each repository's clanker-requested activity (closed, re-closed, parked, would close, maintainer reopens, skipped, last close) over 24 hours, 7 days and 30 days, with warnings naming why the policy cannot act and a backstop-only note on hives without webhooks.
+
+### Fixed
+
+- The contributor hub's budget for requeueing stage-072 rework that lost its fix-pr delivery is now kept on the PR's stage record, so a hub restart continues the count for an unchanged head instead of re-dispatching a PR no fix run moves another three times after every restart; a new head still starts a fresh budget ([#24092](https://github.com/hivecommons/hive/issues/24092)).
+- A filed-for-help marker on a closed issue no longer parks or refuses the filing agent's pull request ([#24307](https://github.com/hivecommons/hive/issues/24307)). The marker asks outside help to take the work; once the issue is closed, for any reason, nobody is taking it, yet a green, mergeable PR that fixed it still parked at `stage/085-needs-decision` until a person posted `/hive decision approve` (kubestellar/docs#8018), and the PR-open relay refused the same PR on the same marker. Both now read the issue's state: a closed issue releases the PR on the next sweep with no change to the issue body, and reopening the issue brings the marker back into force.
+- fix: `rossoctl` config validation now reports missing endpoints in a fixed order (`control_url` before `harness_url`) instead of map-iteration order, so the boot error is stable and `TestDecideRossoctl` no longer flakes on `v6` (#24314)
+- The Skins quick-switcher now opens as a submenu of the avatar/theme menu: the list sits to the left of the menu, level with the Skins row, instead of landing in the viewport's top-left corner. Opening it keeps the theme menu open; choosing a skin closes both, and Escape unwinds the list first.
+
 ## 2026-12-16 (v6.234.0)
 
 ### Added

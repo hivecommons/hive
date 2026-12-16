@@ -1,1 +1,0 @@
-- The contributor hub's budget for requeueing stage-072 rework that lost its fix-pr delivery is now kept on the PR's stage record, so a hub restart continues the count for an unchanged head instead of re-dispatching a PR no fix run moves another three times after every restart; a new head still starts a fresh budget ([#24092](https://github.com/hivecommons/hive/issues/24092)).
