@@ -129,6 +129,9 @@ const (
 	// decisionCINudgeWhyRed says why the row offers no approval or merge, in
 	// front of what the nudge does.
 	decisionCINudgeWhyRed = "CI is red on this head, so nothing is approved or merged. "
+	// decisionCINudgeWhyInconclusive says why the row offers no approval or
+	// merge when the head's checks reported no verdict.
+	decisionCINudgeWhyInconclusive = "CI has not reported a verdict on this head, so nothing is approved or merged. "
 	// decisionCINudgeChecksNamed bounds the failing check names the reason
 	// prints before "and N more". The SPA spells the same rule for its own
 	// surfaces (stageTrackerCIWhyRed in tracker-gate-truth.js, on
