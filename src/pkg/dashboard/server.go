@@ -1077,6 +1077,9 @@ type StatusPayload struct {
 	// (#6960). Always present: an unknown lag renders as "unknown", never a
 	// healthy zero.
 	ReleaseLineLag *FrontendReleaseLineLag `json:"releaseLineLag,omitempty"`
+	// RequestWatcher is the issue-request watcher's activity since process
+	// start (hivecommons/hive#24287); nil without a GitHub client.
+	RequestWatcher *FrontendRequestWatcher `json:"requestWatcher,omitempty"`
 	Inception      *FrontendInception      `json:"inception,omitempty"`
 	Spektacular    *FrontendSpektacular    `json:"spektacular,omitempty"`
 }
@@ -6320,6 +6323,14 @@ type FrontendReleaseLineLag struct {
 	Known        bool   `json:"known"`
 	Threshold    int    `json:"threshold"`
 	Exceeded     bool   `json:"exceeded"`
+}
+
+// FrontendRequestWatcher reports issue-request watcher activity since process
+// start (hivecommons/hive#24287).
+type FrontendRequestWatcher struct {
+	// Consolidated counts agent findings folded into an open twin instead of
+	// filed; each one is also an agent_issue_folded row in /api/audit.
+	Consolidated int64 `json:"consolidated"`
 }
 
 // RecordStdioBuild records the last-seen stdio client build and the time it was seen (#12318).
