@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 
+	"github.com/hivecommons/hive/crux/bobguard"
 	"github.com/hivecommons/hive/crux/config"
 )
 
@@ -42,19 +44,10 @@ const (
 
 	// BobHostStateBypassEnv is the opt-out for the host-state command denials
 	// hive applies to every bob agent, named like hostStateBypassEnv.
-	BobHostStateBypassEnv = "HIVE_BOB_DANGEROUSLY_ALLOW_HOST_STATE" // #nosec G101 -- env var name, not a secret value
+	BobHostStateBypassEnv = bobguard.HostStateBypassEnv
 
 	bobMCPPatternPrefix = "mcp__"
 )
-
-// bobDefaultApprovedCommands mirrors bobshell's built-in read-only
-// auto-approve list. It is written only when hive has to create the
-// execute_command entry itself, so adding a deny list does not change what is
-// auto-approved.
-var bobDefaultApprovedCommands = []string{
-	"cat", "git diff", "git log", "git rev-parse", "git show", "git status",
-	"grep", "head", "tail", "ls", "sort", "wc", "which", "du", "df",
-}
 
 var bobBashDenyRe = regexp.MustCompile(`^Bash\(([^()]+?)(?::\*|\s\*)?\)$`)
 
@@ -71,11 +64,7 @@ type bobRestrictions struct {
 }
 
 func bobHostStateBypassed() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(BobHostStateBypassEnv))) {
-	case "1", "true", "yes", "on":
-		return true
-	}
-	return false
+	return bobguard.HostStateBypassed()
 }
 
 // bobRestrictionsFor translates claude-style tool rules (`Bash(rm:*)`,
@@ -238,39 +227,20 @@ func (m *Manager) applyBobMCPConfig(agentName, agentDir string, conns []config.C
 // withBobDeniedCommands returns settings with deniedCommands merged into the
 // execute_command executor, preserving every other key and approved command.
 func withBobDeniedCommands(settings map[string]any, denied []string) map[string]any {
-	if settings == nil {
-		settings = map[string]any{}
+	return bobguard.MergeDeniedCommands(settings, denied)
+}
+
+// bobGuardBinary locates the hook helper. It is a variable so tests can point
+// it at a fake.
+var bobGuardBinary = func() string {
+	p, err := exec.LookPath(bobguard.GuardBinaryName)
+	if err != nil {
+		return ""
 	}
-	approval, ok := settings[bobApprovalKey].(map[string]any)
-	if !ok {
-		approval = map[string]any{}
-		settings[bobApprovalKey] = approval
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
 	}
-	executors, _ := approval[bobAllowedExecutorKey].([]any)
-	for _, e := range executors {
-		entry, ok := e.(map[string]any)
-		if !ok || entry["toolId"] != bobExecuteCommandTool {
-			continue
-		}
-		var merged []string
-		existing, _ := entry["deniedCommands"].([]any)
-		for _, d := range existing {
-			if s, ok := d.(string); ok {
-				merged = appendUnique(merged, s)
-			}
-		}
-		for _, d := range denied {
-			merged = appendUnique(merged, d)
-		}
-		entry["deniedCommands"] = merged
-		return settings
-	}
-	approval[bobAllowedExecutorKey] = append(executors, map[string]any{
-		"toolId":           bobExecuteCommandTool,
-		"approvedCommands": bobDefaultApprovedCommands,
-		"deniedCommands":   denied,
-	})
-	return settings
+	return ""
 }
 
 // applyBobCommandDenials gives a restricted agent its own settings dir, or
@@ -317,7 +287,17 @@ func (m *Manager) applyBobCommandDenials(agentName, home string, uid int, r bobR
 		m.logger.Warn("bob restrictions: mkdir failed", "agent", agentName, "dir", dir, "error", err)
 		return
 	}
-	out, err := json.MarshalIndent(withBobDeniedCommands(settings, r.DeniedCommands), "", "  ")
+	settings = withBobDeniedCommands(settings, r.DeniedCommands)
+	// Global hooks run in every folder, so the guard hook lives here for the
+	// hub path. Without the helper binary Bob's own prefix matching is all
+	// that applies, which the log says.
+	if bin := bobGuardBinary(); bin != "" {
+		settings = bobguard.WithGuardHook(settings, bobguard.HookCommand(bin, r.DeniedCommands))
+	} else {
+		m.logger.Warn("bob restrictions: hive-bob-guard not found; only Bob's prefix matching applies",
+			"agent", agentName)
+	}
+	out, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		m.logger.Warn("bob restrictions: marshal failed", "agent", agentName, "error", err)
 		return
@@ -349,4 +329,22 @@ func (m *Manager) applyBobAgentConfig(agent *AgentProcess, backend, agentDir str
 	r := bobRestrictionsFor(agent.Config.Tools)
 	m.applyBobMCPConfig(agent.Name, agentDir, agent.Config.Connections, r)
 	m.applyBobCommandDenials(agent.Name, bobStateHome(agent.Name, agent.UID, backend), agent.UID, r)
+	m.applyBobWorkspaceGuard(agent.Name, agentDir, r)
+}
+
+// applyBobWorkspaceGuard writes the same settings and hook the contributor
+// local path uses into the agent's work dir (#24445), through the code shared
+// in bobguard. Failure is logged loudly; the per-agent global settings above
+// remain the hub path's primary control.
+func (m *Manager) applyBobWorkspaceGuard(agentName, agentDir string, r bobRestrictions) {
+	if len(r.DeniedCommands) == 0 {
+		return
+	}
+	bin := bobGuardBinary()
+	if bin == "" {
+		return
+	}
+	if err := bobguard.InstallWorkspace(agentDir, bin, r.DeniedCommands); err != nil {
+		m.logger.Warn("bob restrictions: workspace guard NOT applied", "agent", agentName, "error", err)
+	}
 }

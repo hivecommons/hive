@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hivecommons/hive/crux/bobguard"
 	"github.com/hivecommons/hive/crux/config"
 )
 
@@ -167,4 +168,20 @@ func bobListHas(list []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// The local path (hive-bob-guard) and the hub path must deny the same
+// host-state commands; this keeps bobguard's list from drifting.
+func TestBobGuardHostStateCommandsMatchHubDenyList(t *testing.T) {
+	t.Setenv(BobHostStateBypassEnv, "")
+	var fromHub []string
+	for _, p := range strings.Split(claudeHostStateDenyTools, ",") {
+		if m := bobBashDenyRe.FindStringSubmatch(strings.TrimSpace(p)); m != nil {
+			fromHub = append(fromHub, strings.TrimSpace(m[1]))
+		}
+	}
+	got := strings.Join(bobguard.HostStateCommands, ",")
+	if want := strings.Join(fromHub, ","); got != want {
+		t.Errorf("bobguard.HostStateCommands = %s, hub list = %s", got, want)
+	}
 }

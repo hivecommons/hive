@@ -156,10 +156,34 @@ know the Bob API range. Kubernetes policies are additive, so no other policy may
 select these pods with a broader egress rule. OVN-Kubernetes and Cilium also
 offer FQDN-based egress policies if you need host names.
 
+## Command guard hook (local path and workspace)
+
+Bob's `deniedCommands` is documented only in the global `~/.bob/settings`, and
+third-party reports say prefix matching can be bypassed with `bash -c` or
+`xargs`. Hive therefore also writes a `PreToolUse` lifecycle hook into the
+workspace `.bob/settings.json`. The hook runs `hive-bob-guard check`, which
+parses the command (nested shells, `xargs`, `env`, `sudo`, `timeout`, `find
+-exec`, chains, pipes, `$(...)`, heredocs fed to a shell) and exits 2 to block.
+The same code serves the hub path (per-agent HOME settings plus the work dir)
+and the contributor local path and container (`hive-bob-guard install`).
+
+It fails closed: an unparseable, oversized or dynamic command word is denied, a
+missing or crashing guard binary blocks through `|| exit 2`, an unwritable
+settings file refuses the launch, and commands that edit `.bob/settings*` or
+`.bob/hooks` are denied so the agent cannot remove its own guard.
+
+Known limits: it inspects the command line only. `bash script.sh`, a shell fed
+over stdin from a file, interpreters (`python -c`) and long-option aliases such
+as `rm --recursive --force` are not parsed. Workspace hooks load only in
+trusted folders; with `security.folderTrust` on and the folder marked untrusted
+Bob silently skips them. It is a command-name floor, not a filesystem boundary.
+None of this has been run against a live Bob by Hive: see
+[Bob guard validation](bob-guard-validation.md).
+
 ## What is verified
 
 The `mcp.json` layout, `${env:VAR}` expansion and the `deniedCommands` and
 `disabledTools` keys match Bob Shell 2.0.5, the version the Hive image pins,
 and `bob mcp list` reads the generated file. Unit tests cover the translation
 and the settings handling. An end-to-end run of a denied command through a live
-Bob session needs a Bob API key and has not been run.
+Bob session needs a Bob API key and has not been run. The workspace guard hook is covered by unit tests of its decision logic and generated settings, and has the same gap: it needs the validation kit run against a real Bob.

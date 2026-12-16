@@ -89,7 +89,8 @@ RUN --mount=type=cache,id=hive-go-build,target=/tmp/gobuild \
     GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -ldflags "-X main.gitHash=${GIT_HASH} -X main.gitShort=${GIT_SHORT} -X main.gitBranch=${GIT_BRANCH} ${VERSION_LDFLAG}" -o /hive-admin-mcp ./cmd/hive-admin-mcp && \
     GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /crux ./cmd/crux && \
     GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /hive-whisper ./cmd/hive-whisper && \
-    GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /hive-pdftext ./cmd/hive-pdftext
+    GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /hive-pdftext ./cmd/hive-pdftext && \
+    GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /hive-bob-guard ./cmd/hive-bob-guard
 
 
 # --- Go security scanners for the sec-check lane (#18192) ---
@@ -865,6 +866,8 @@ COPY --from=builder /hive-whisper /usr/local/bin/hive-whisper
 # Inbox PDF uploads are parsed out of process by the hive-pdftext sandbox
 # (pure Go, github.com/ledongthuc/pdf), as the same hive-transcribe uid.
 COPY --from=builder /hive-pdftext /usr/local/bin/hive-pdftext
+# Bob PreToolUse hook that enforces per-agent command deny rules (#24445).
+COPY --from=builder /hive-bob-guard /usr/local/bin/hive-bob-guard
 COPY --from=whisper-builder /opt/hive-whisper /opt/hive-whisper
 
 # Go security scanners for the sec-check lane (#18192); built in the

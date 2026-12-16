@@ -1502,6 +1502,11 @@ contribute-hive backend="" mode="docker": check-version
             _LOCAL_POSTURE="denylisted"
           fi
           ;;
+        bob)
+          if ! _local_truthy "${HIVE_BOB_DANGEROUSLY_ALLOW_HOST_STATE:-}"; then
+            _LOCAL_POSTURE="denylisted"
+          fi
+          ;;
       esac
       case "$_LOCAL_POSTURE" in
         sandboxed)
@@ -1526,11 +1531,20 @@ contribute-hive backend="" mode="docker": check-version
           echo "🟡 LOCAL MODE — ${BACKEND} is NOT filesystem-confined, but named"
           echo "    host-state commands are denied."
           echo ""
-          echo "    opencode has no OS sandbox and no filesystem write-allowlist. The"
-          echo "    same command family the claude deny-list covers (sudo, pkexec,"
-          echo "    rpm-ostree, bootc, ...) is denied via opencode's own permission"
-          echo "    config, but this is a command-name floor, not a boundary: anything"
-          echo "    not on that list, and anything reached another way, is unconstrained."
+          if [[ "$BACKEND" == "bob" ]]; then
+            echo "    Bob has no OS sandbox and no filesystem write-allowlist. The same"
+            echo "    command family the claude deny-list covers (sudo, pkexec, ...) is"
+            echo "    denied via a Bob approval setting plus a PreToolUse hook, but this is"
+            echo "    a command-name floor, not a boundary, and it has NOT been verified"
+            echo "    against a live Bob yet (see src/docs/bob-guard-validation.md)."
+            echo "    Anything not on that list is unconstrained."
+          else
+            echo "    opencode has no OS sandbox and no filesystem write-allowlist. The"
+            echo "    same command family the claude deny-list covers (sudo, pkexec,"
+            echo "    rpm-ostree, bootc, ...) is denied via opencode's own permission"
+            echo "    config, but this is a command-name floor, not a boundary: anything"
+            echo "    not on that list, and anything reached another way, is unconstrained."
+          fi
           echo ""
           echo "    Container mode remains the stronger backend-independent boundary:"
           echo "      just contribute-hive ${BACKEND}"
@@ -1682,7 +1696,14 @@ contribute-hive backend="" mode="docker": check-version
           fi
           export CONTRIBUTOR_MODE=headless
           ;;
-        goose|agy|bob|pi|aider|kilo|omp|openhands|omnigent|cline)
+        bob)
+          # Deny-listed, not sandboxed (#24445): the host-state denials go into
+          # the workspace .bob/settings.json plus a PreToolUse guard hook. The
+          # install fails closed, so a launch without them is refused.
+          bob_local_guard_install "$HIVE_AGENT_CWD" "$HIVE_WORKSPACE_DIR" || exit 1
+          PERM_FLAG=$(backend_perm_flag_shell "$BACKEND" 2>/dev/null || echo "")
+          ;;
+        goose|agy|pi|aider|kilo|omp|openhands|omnigent|cline)
           # No sandbox, filesystem allowlist, or command deny-list exists for
           # any of these (see the "no confinement mechanism at all"
           # block in backends.conf) — refuse to launch unconfined by
