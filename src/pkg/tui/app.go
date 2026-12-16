@@ -901,6 +901,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleHivesTreeLoaded(msg)
 	case hivesTreeAppliedMsg:
 		return m.handleHivesTreeApplied(msg)
+	case hivesRelayMsg:
+		return m.handleHivesRelay(msg)
 	case reviewQueueMsg:
 		return m.handleReviewQueue(msg)
 	case sessionsListMsg:
@@ -1205,6 +1207,8 @@ func (m model) updateHivesOnly(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleHivesTreeLoaded(msg)
 	case hivesTreeAppliedMsg:
 		return m.handleHivesTreeApplied(msg)
+	case hivesRelayMsg:
+		return m.handleHivesRelay(msg)
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "ctrl+c":

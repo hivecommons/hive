@@ -982,6 +982,14 @@ func (h *ContributeWSHub) fixTaskHeldForComplete(c *ContributorConnection, taskI
 // books the push hold for the PRs' repository and withdraws the
 // contributor's other fixes there (recordFixPushHold).
 func (h *ContributeWSHub) completeFixTask(c *ContributorConnection, taskID, reason string) bool {
+	return h.completeFixTaskFrame(c, WSMessage{TaskID: taskID, VerdictReason: reason})
+}
+
+// completeFixTaskFrame is completeFixTask for the whole terminal frame: its
+// PR URL and completion signal say whether the fix was pushed, which the
+// rework run record keeps (#24302).
+func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSMessage) bool {
+	taskID, reason := msg.TaskID, msg.VerdictReason
 	c.mu.Lock()
 	assign, ok := c.fixTasks[taskID]
 	dispatchedAt := c.fixTasksAt[taskID]
@@ -1012,6 +1020,13 @@ func (h *ContributeWSHub) completeFixTask(c *ContributorConnection, taskID, reas
 		}
 	}
 	h.recordFixTaskFinished(c, taskID, prs, dispatchedAt)
+	h.recordFixTaskRun(c, taskID, prs, dispatchedAt, fixRunResult{
+		Outcome:          outcomeCompleted,
+		Push:             fixRunPushState(prs, msg.PRURL, msg.CompletionSignal),
+		CompletionSignal: msg.CompletionSignal,
+		Reason:           strings.TrimSpace(reason),
+		ModelVersion:     msg.ModelVersion,
+	})
 	for repo := range h.recordFixPushHold(c, taskID, prs, reason) {
 		h.withdrawPushHeldFixes(user, repo)
 	}
@@ -1088,20 +1103,20 @@ func (h *ContributeWSHub) withdrawPushHeldFixes(user, repo string) int {
 // connection or the scheduler. The feed action is deliberately not
 // "completed": that one reads as a merged PR on the battle log and feeds the
 // success streaks, while a finished fix attempt proves neither CI nor merge.
-// Nothing here touches currentTask, rewards or the run ledger.
+// Nothing here touches currentTask, rewards or the primary run ledger.
 //
-// Decision recorded for #23828: fix-pr settlements stay activity-only and
-// write no TaskRunRecord. A fix attempt is not a completed primary run —
+// Decision recorded for #23828: fix-pr settlements write no TaskRunRecord to
+// the primary task-run log. A fix attempt is not a completed primary run —
 // one dispatch can cover several PRs (a run record names one repo/number),
 // a finished attempt proves neither CI nor merge, and a failed attempt is
 // requeued for a retry rather than terminal. Booking it as a completed or
 // failed run would distort run history and model stats. The terminal
 // frame's model provenance (#23828) is still recorded: the caller applies
 // it before settlement, so the activity snapshot below and the live
-// contributor/profile carry it. Whether fix settlements should also write
-// a run-ledger entry is flagged for an explicit maintainer decision on
-// #23828; until then this activity-only shape is the documented behavior,
-// and the changelog says so.
+// contributor/profile carry it. #24302 then asked for
+// rework runs to count in the model rankings: the caller also writes a
+// rework record to the separate rework log (recordFixTaskRun), which only
+// the model rankings read.
 func (h *ContributeWSHub) recordFixTaskFinished(c *ContributorConnection, taskID string, prs []WSFixPR, dispatchedAt time.Time) {
 	if c == nil || c.profile == nil {
 		return
@@ -1333,6 +1348,7 @@ func (h *ContributeWSHub) releaseOrphanedFixes(user string, sched *fixqueue.Sche
 func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) bool {
 	c.mu.Lock()
 	assign, ok := c.fixTasks[msg.TaskID]
+	dispatchedAt := c.fixTasksAt[msg.TaskID]
 	if ok {
 		c.dropFixTaskLocked(msg.TaskID)
 	}
@@ -1363,6 +1379,21 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 		h.pulseFixFailed(msg.TaskID, reason)
 		return true
 	}
+	// #24302: the attempt the relay did take is a rework
+	// run for its model, whatever happens to the PRs next.
+	var failedPRs []WSFixPR
+	if assign != nil {
+		failedPRs = assign.FixPRs
+	}
+	failureKind := recordedTaskFailureKind(msg)
+	h.recordFixTaskRun(c, msg.TaskID, failedPRs, dispatchedAt, fixRunResult{
+		Outcome:       outcomeFailed,
+		Push:          fixFailedPushState(failureKind),
+		FailureKind:   failureKind,
+		FailureReason: msg.FailureReason,
+		Reason:        reason,
+		ModelVersion:  msg.ModelVersion,
+	})
 	requeued := sched.Requeue(user, msg.TaskID, fixTaskRetryBackoff)
 	if len(requeued) == 0 {
 		h.logger.Info("[contribute-ws] fix-pr task failed", "username", user, "task", msg.TaskID, "reason", reason)

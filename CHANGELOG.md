@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.238.7)
+
+### Fixed
+
+- Model rankings no longer charge a run that found the issue already done, asked a person or was blocked as "shipped nothing"; only a run that gave up, or named the wrong branch, counts. Rework (fix-pr) runs are now counted, and one that pushed nothing counts against the model. The verdict reason lists the split (for example "Of 40 runs: 25 opened a PR, 5 found nothing to do, 3 asked a person, 7 gave up; 6 rework runs pushed nothing") (#24302).
+
 ## 2026-12-16 (v6.238.6)
 
 ### Fixed

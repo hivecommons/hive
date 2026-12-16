@@ -3,6 +3,7 @@ package hivectl
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +29,7 @@ func TestProfileBundleRoundTripEncrypted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecryptProfileBundle: %v", err)
 	}
-	if got != profile {
+	if !reflect.DeepEqual(got, profile) {
 		t.Fatalf("round trip mismatch:\n%+v\n%+v", got, profile)
 	}
 	if _, err := DecryptProfileBundle(bundle, []byte("wrong")); err == nil {

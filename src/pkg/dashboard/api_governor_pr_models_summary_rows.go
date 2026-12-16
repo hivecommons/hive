@@ -86,6 +86,13 @@ func prModelSummaryModelRow(model string, buckets []governorPRModelBucket) prMod
 		res.counts.runs += bc.runs
 		res.counts.failed += bc.failed
 		res.counts.empty += bc.empty
+		res.counts.verified += bc.verified
+		res.counts.noWork += bc.noWork
+		res.counts.decision += bc.decision
+		res.counts.blocked += bc.blocked
+		res.counts.wrongBase += bc.wrongBase
+		res.counts.reworkKnown += bc.reworkKnown
+		res.counts.reworkNoPush += bc.reworkNoPush
 		res.runCount += eff.RunCount
 		for _, c := range prModelSummaryBucketConfigs(b) {
 			res.counts.merged += c.Merged

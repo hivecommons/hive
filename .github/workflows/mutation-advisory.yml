@@ -29,7 +29,17 @@ permissions:
 
 jobs:
   mutation:
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',mutation-advisory,') || contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',all,')) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    # Hosted only, whatever HIVE_HOSTED_TO_POOL says (#24333). On the pool,
+    # 19 runs between 02:24 and 05:06 UTC on 2026-12-16 lost their runner
+    # 22-26 minutes in ("The self-hosted runner lost communication with the
+    # server"), on different pods, while no hosted run failed. The failing
+    # PRs mutate pkg/dashboard: its coverage run alone takes ~10 minutes, then
+    # two workers run full test builds side by side for the rest of the
+    # 35-minute budget, far above the pod's 3Gi memory request on an
+    # overcommitted node. Being advisory, the job gains little from the pool's
+    # shorter queue, and a lost runner fails the check on the PR head.
+    # See src/deploy/ci-runners/README.md (Hot CI phase 2).
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     continue-on-error: true
     permissions:

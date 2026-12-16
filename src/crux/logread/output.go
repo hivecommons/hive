@@ -25,8 +25,9 @@ const (
 	SourceLiteLLM    = "litellm"
 	SourceRequests   = "requests"
 	// SourceStarts and SourceCrash are written by pkg/startrec
-	// (hivecommons/hive#11945): starts.log holds one line per hive start, and
-	// each start's crash trace is crash-<start time>.log.
+	// (hivecommons/hive#11945): starts.log holds one line per hive start, plus
+	// a line for each earlier run no start had judged, and each start's crash
+	// trace is crash-<start time>.log.
 	SourceStarts = "starts"
 	SourceCrash  = "crash"
 

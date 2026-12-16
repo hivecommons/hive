@@ -1295,6 +1295,46 @@ instance launch replaces it. Changes made through
 `contribute-hive-instance-command` affect the instance copy, not its source,
 and are likewise replaced on its next launch.
 
+#### Several relays on one Hive
+
+A profile can carry named **relays**, each with its own backend, model and
+reasoning effort, to run (or compare) several models against one Hive. A relay
+reuses its Hive's registration token and repository selection, so adding one
+never registers again. Its name is an instance name: unique across all profiles
+and relays, case-insensitively, using letters, digits, `-`, `_` and `.`.
+
+From the Hives overlay (`just contribute-tui`), select a Hive and press `n`.
+The form takes a name, a backend, a model and an optional effort
+(`none|minimal|low|medium|high|xhigh|max|ultra`). It accepts only backends
+this machine has passed `just contribute-check <backend>` for, including the
+one `contribute-setup` configured. Before saving, it asks the Hive's
+`/api/contribute/check` whether its model allow-list
+(`hub.contribute_allow_models`) and effort floor
+(`hub.contribute_min_reasoning_effort`) admit the choice, and shows the
+accepted models and floor when they do not. On a relay line, `o` starts a
+stopped relay (`just contribute-hive-instance <relay>` in the background, its
+output in the instance's `relay-launch.log`) or stops a running one
+(`just contribute-stop <relay>`), `w` opens its watch view, `m` edits its
+backend, model and effort, and `d` removes it after you type its name. Edit and
+remove are refused while the relay runs. Removing a relay deletes the
+credential copies in its instance directory and keeps its logs.
+
+From a shell:
+
+```bash
+hivectl hives add acme --relay acme-opus --backend claude --model claude-opus-4-6 --effort high
+just contribute-hive-instance acme-opus
+hivectl hives remove acme-opus
+```
+
+Each relay projects its own `AGENT_BACKEND`, `AGENT_MODEL` and
+`AGENT_REASONING_EFFORT` into `instances/<relay>/contributor.env`, and uses its
+name as `HIVE_SESSION`, so two relays under one account hold separate task
+slots on the Hive. `contribute-hive-instance` gives these projected values
+precedence over an `AGENT_MODEL` or `AGENT_REASONING_EFFORT` exported in your
+shell, for profiles and relays alike. Two relays on one Hive pull from the
+same queue; the Hive schedules them as it schedules any two relays.
+
 #### Files, limits, and troubleshooting
 
 The source profiles stay in `~/.config/hive/profiles.yml`. Each instance gets

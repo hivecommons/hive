@@ -69,6 +69,9 @@ func (set *ProfileSet) Add(profile Profile, activate bool) error {
 	if clash, _ := set.Find(profile.Name); clash != nil {
 		return fmt.Errorf("%w: %q (%s)", ErrProfileExists, clash.Name, clash.Hub)
 	}
+	if hive, relay := set.FindRelay(profile.Name); relay != nil {
+		return fmt.Errorf("%w: %q is a relay of hive %q", ErrProfileExists, relay.Name, hive.Name)
+	}
 	if set.Version == 0 {
 		set.Version = ProfilesVersion
 	}
@@ -94,6 +97,9 @@ func (set *ProfileSet) Rename(oldName, newName string) (Profile, error) {
 	}
 	if clash, _ := set.Find(newName); clash != nil && clash != target {
 		return Profile{}, fmt.Errorf("%w: %q (%s)", ErrProfileExists, clash.Name, clash.Hub)
+	}
+	if hive, relay := set.FindRelay(newName); relay != nil {
+		return Profile{}, fmt.Errorf("%w: %q is a relay of hive %q", ErrProfileExists, relay.Name, hive.Name)
 	}
 	wasActive := strings.EqualFold(set.Active, target.Name)
 	target.Name = newName
