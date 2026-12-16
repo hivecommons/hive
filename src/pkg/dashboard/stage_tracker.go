@@ -877,6 +877,15 @@ type StageTrackerItem struct {
 	// became of it, and OperatorActionCount how many were recorded; the
 	// row's ✓ badge and its hover read these (operator_actions.go).
 	LastOperatorAction *StageTrackerOperatorAction `json:"last_operator_action,omitempty"`
+	// ActorKind says who produced the item's most recent recorded activity,
+	// human (a dashboard action) or clanker (a relay session holding the
+	// work), recorded from evidence, never guessed from the shared
+	// contributor login (actor_kind.go). ActorSession is that relay session's
+	// id when ActorKind is clanker. Both omit when nothing recorded who
+	// produced it: absent means unknown, and the row renders the distinct
+	// unknown indicator, never a confident human or clanker.
+	ActorKind    string `json:"actor_kind,omitempty"`
+	ActorSession string `json:"actor_session,omitempty"`
 	// Decided is the post-decision state machine (hivecommons/hive#15126):
 	// set once the newest recorded operator action is a decision (let hive
 	// decide with a verdict, approve, queue-merge, merge-now). While its
@@ -1000,6 +1009,10 @@ type StageTrackerLinkedPR struct {
 	// row fields so its sub-row wears the ✓ badge too.
 	LastOperatorAction  *StageTrackerOperatorAction `json:"last_operator_action,omitempty"`
 	OperatorActionCount int                         `json:"operator_action_count,omitempty"`
+	// ActorKind / ActorSession mirror the nested PR's own row fields so its
+	// sub-row draws the same producer indicator (actor_kind.go).
+	ActorKind    string `json:"actor_kind,omitempty"`
+	ActorSession string `json:"actor_session,omitempty"`
 	// Decided / AdoptedBy / AdoptedByState / AdoptedFrom mirror the nested
 	// PR's own row fields (hivecommons/hive#15126): the sub-row reads the
 	// decided state and its adoption pairing.
