@@ -25,6 +25,7 @@ import (
 	"github.com/hivecommons/hive/pkg/consolediag"
 	"github.com/hivecommons/hive/pkg/fixqueue"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	standbypkg "github.com/hivecommons/hive/pkg/standby"
 	"github.com/hivecommons/hive/pkg/worksource"
@@ -1661,6 +1662,10 @@ type ContributeWSHub struct {
 	// fixSendMu, then the scheduler; nothing else is taken under it.
 	fixSendMu  sync.Mutex
 	fixSending map[string]bool
+	// directionRequests is the recorded author-direction store
+	// requeueDirectedWork reads. Nil means the process-wide
+	// review.DefaultHumanChangeRequests(); a test hook.
+	directionRequests func() review.HumanChangeRequestStore
 	// prOpenFn overrides the forge-cache lookup the fleet snapshot uses to
 	// drop merged/closed PRs from a contributor's rework; a test hook.
 	prOpenFn func(repo string, number int) (open, known bool)
