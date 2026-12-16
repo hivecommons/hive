@@ -17,11 +17,17 @@ effective models) and by MCP `pr_models_read` with `view=summary`, all from
 one server-side builder, so the three show the same verdicts, reasons and
 numbers for a window.
 
-Each row is one model in one setup (solo, prewalk, advisor, prewalk +
-advisor, roles not reported for runs whose relay does not report
-prewalk/advisor, or legacy / unknown for records without configuration
-metadata; neither is ever counted as solo),
-the same split as the detailed table's configurations. The verdict depends
+Each row is one canonical model (#24297), whatever harness, effort or setup
+produced its PRs: the same grain as the detailed table's model buckets
+(`model_rollup: "model_only"`). Each PR is counted once, under the model it
+recorded, and each run once, under the model that ran it. The row's
+`breakdown` lists every run configuration behind it (harness, effort label
+and setup: solo, prewalk, advisor, prewalk + advisor, roles not reported, or
+legacy / unknown) with its PRs and merge rate, unranked and without a
+verdict of its own, so a broken setup stays visible without splitting the
+ranking. Models that name no concrete model (`unknown`,
+`model-source-unknown`, `router-alias-unresolved`, `none`) are one
+**model not recorded** line, always Not enough data. The verdict depends
 on the window only: the summary ignores `sort`, `failures`, `rank_by`,
 `half_life` and the sample overrides, and uses the hive's saved minimum
 sample and model-attributable failures.
