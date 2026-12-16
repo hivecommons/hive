@@ -36690,6 +36690,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // drawing a fake zero; a genuine 0 renders "0.0/hr".
         velocity_per_hour: m.velocity_per_hour == null || !Number.isFinite(Number(m.velocity_per_hour)) ? null : Number(m.velocity_per_hour),
         velocity_window_minutes: Number(m.velocity_window_minutes) || 0,
+        // Sparkline series: the server's 24 hourly buckets. null (not [])
+        // when the payload predates the field, so the chip hides the
+        // sparkline rather than drawing a fake empty one; a live hive's
+        // quiet day carries 24 real zeros.
+        velocity_series: Array.isArray(m.velocity_series) ? m.velocity_series.map(Number) : null,
       } : (prev.server || null);
       const known = {};
       for (const e of (server ? server.recent : [])) known[stageTrackerMergedIdent(e.repo, e.number)] = true;
@@ -36745,11 +36750,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const velocityText = velocity == null ? '' : velocity.toFixed(1) + '/hr';
       const velocityTip = 'Merges per hour · trailing ' + velocityWindow + ' min';
       // Projections: week = velocity * 168, year = velocity * 8760.
-      // Format: toFixed(1) under 10, rounded integers above, thousands separators for year.
+      // Format: a measured zero is the integer "0" (0/wk, 0/yr) the way the
+      // velocity keeps its "0.0/hr"; one decimal under 10, rounded integers
+      // to 999, and formatNumber's thousands separators from 1000 up.
       const fmtProj = v => {
+        if (v === 0) return '0';
         if (v < 10) return v.toFixed(1);
         if (v < 1000) return Math.round(v).toString();
-        return Math.round(v).toLocaleString();
+        return formatNumber(Math.round(v));
       };
       const projectionWeekText = velocity == null ? '' : fmtProj(velocity * 168) + '/wk';
       const projectionYearText = velocity == null ? '' : fmtProj(velocity * 8760) + '/yr';

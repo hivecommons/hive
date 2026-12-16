@@ -107,10 +107,12 @@ func TestMergedVelocityDashboardAndWidgetAgree(t *testing.T) {
 // TestWidgetActivityDetailVelocityZeroIsPresent: a live hive with nothing
 // merged in the window reports an explicit zero (the card prints "0.0/hr"),
 // never a missing key; only an older hive's payload — one whose merged block
-// has no velocity at all — omits it.
+// has no velocity at all — omits it. The live seed must therefore carry a
+// measured zero (a pointer to 0, the way the ledger's Summary always
+// publishes it); a nil pointer would be the older hive's absence.
 func TestWidgetActivityDetailVelocityZeroIsPresent(t *testing.T) {
 	s := govServer(t)
-	seedWidgetTrackerCache(t, s, StageTrackerResponse{Merged: StageTrackerMergedSummary{VelocityWindowMinutes: 60}})
+	seedWidgetTrackerCache(t, s, StageTrackerResponse{Merged: StageTrackerMergedSummary{VelocityPerHour: ptrFloat(0), VelocityWindowMinutes: 60}})
 	body := callWidgetActivityDetail(t, s)
 	merged, ok := body["merged"].(map[string]any)
 	if !ok {
@@ -167,6 +169,9 @@ func TestTrackerMergedVelocityJS(t *testing.T) {
 		jsFunc(t, html, "stageTrackerPRTitles"),
 		jsFunc(t, html, "stageTrackerMergedNext"),
 		jsFunc(t, html, "stageTrackerMergedText"),
+		// fmtProj leans on the bundle's shared formatNumber for the
+		// thousands separators (toLocaleString is banned in index.html).
+		jsFunc(t, html, "formatNumber"),
 		`
 const now = Date.parse('2026-10-27T02:30:00Z');
 // Absent: an older hive's payload hides the rate.
@@ -270,10 +275,10 @@ func TestMergedLedgerVelocitySeries(t *testing.T) {
 
 	// entries in the last 24h -> 24 buckets
 	entries := []MergedLedgerEntry{
-		{Repo: "a/b", Number: 1, MergedAt: mergedTestNow.Add(-30 * time.Minute)},  // hour 0
-		{Repo: "a/b", Number: 2, MergedAt: mergedTestNow.Add(-90 * time.Minute)},  // hour 1
-		{Repo: "a/b", Number: 3, MergedAt: mergedTestNow.Add(-90 * time.Minute)},  // hour 1
-		{Repo: "a/b", Number: 4, MergedAt: mergedTestNow.Add(-25 * time.Hour)},    // outside window
+		{Repo: "a/b", Number: 1, MergedAt: mergedTestNow.Add(-30 * time.Minute)}, // hour 0
+		{Repo: "a/b", Number: 2, MergedAt: mergedTestNow.Add(-90 * time.Minute)}, // hour 1
+		{Repo: "a/b", Number: 3, MergedAt: mergedTestNow.Add(-90 * time.Minute)}, // hour 1
+		{Repo: "a/b", Number: 4, MergedAt: mergedTestNow.Add(-25 * time.Hour)},   // outside window
 	}
 	series = mergedLedgerVelocitySeries(entries, mergedTestNow)
 	if series == nil {
@@ -396,6 +401,9 @@ func TestTrackerMergedProjectionsJS(t *testing.T) {
 		jsFunc(t, html, "stageTrackerPRTitles"),
 		jsFunc(t, html, "stageTrackerMergedNext"),
 		jsFunc(t, html, "stageTrackerMergedText"),
+		// fmtProj leans on the bundle's shared formatNumber for the
+		// thousands separators (toLocaleString is banned in index.html).
+		jsFunc(t, html, "formatNumber"),
 		`
 const now = Date.parse('2026-10-27T02:30:00Z');
 // Absent velocity -> no projections
@@ -405,9 +413,9 @@ assert.equal(txt.projectionYearText, '', 'absence hides year projection');
 assert.equal(txt.projectionWeekTip, '', 'absence hides week tip');
 assert.equal(txt.projectionYearTip, '', 'absence hides year tip');
 
-// Zero velocity -> explicit 0.0/wk and 0/yr
+// Zero velocity -> the measured zero is an integer in both projections
 txt = stageTrackerMergedText(stageTrackerMergedNext({}, { merged: { all_time: 10, today: 0, velocity_per_hour: 0, velocity_window_minutes: 60 } }, [], now), now, 0);
-assert.equal(txt.projectionWeekText, '0.0/wk', 'zero velocity shows 0.0/wk');
+assert.equal(txt.projectionWeekText, '0/wk', 'zero velocity shows 0/wk');
 assert.equal(txt.projectionYearText, '0/yr', 'zero velocity shows 0/yr');
 assert(txt.projectionWeekTip.includes('projected from the trailing 60 min'), 'week tip names basis');
 assert(txt.projectionYearTip.includes('projected from the trailing 60 min'), 'year tip names basis');
@@ -460,6 +468,9 @@ func TestTrackerMergedSparklineJS(t *testing.T) {
 		jsFunc(t, html, "stageTrackerPRTitles"),
 		jsFunc(t, html, "stageTrackerMergedNext"),
 		jsFunc(t, html, "stageTrackerMergedText"),
+		// fmtProj leans on the bundle's shared formatNumber for the
+		// thousands separators (toLocaleString is banned in index.html).
+		jsFunc(t, html, "formatNumber"),
 		jsFunc(t, html, "stageTrackerMergedCountDraw"),
 		jsFunc(t, html, "stageTrackerOdometerSet"),
 		jsFunc(t, html, "stageTrackerOdometerDraw"),

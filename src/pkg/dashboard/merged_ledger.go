@@ -69,6 +69,9 @@ const (
 	// mergedLedgerProjectionHoursPerYear is the number of hours in a year
 	// used to project yearly merges from the hourly velocity.
 	mergedLedgerProjectionHoursPerYear = 8760
+	// mergedLedgerVelocitySeriesBuckets is the number of hourly buckets in
+	// the velocity series: one merge count per hour over the trailing day.
+	mergedLedgerVelocitySeriesBuckets = 24
 	// MergedByHive is the merged_by value for a merge the hive performed
 	// itself (sweep, queue, relay or forge path). Any other value is the
 	// merger's GitHub login; "" means not known.
@@ -176,9 +179,10 @@ type StageTrackerMergedSummary struct {
 	MergedPerYear *float64 `json:"merged_per_year,omitempty"`
 	// VelocitySeries is an hourly merges-per-hour series over the trailing
 	// 24 hours (24 buckets, newest last), built from the ledger entries.
-	// Nil when the ledger has no data for the window (older hive or no
-	// merges in 24h); present (possibly all zeros) when the ledger covers
-	// the window. Omitted when nil.
+	// A live ledger always publishes it (all zeros for a quiet day, so the
+	// chip's sparkline is empty-but-present next to a measured 0.0/hr);
+	// nil only for an older hive's payload, which never carries the field.
+	// Omitted when nil.
 	VelocitySeries []float64 `json:"velocity_series,omitempty"`
 	// TZ names the zone "today" is computed in; DayStart is that midnight.
 	TZ       string    `json:"tz"`
@@ -233,16 +237,16 @@ func mergedLedgerVelocitySeries(entries []MergedLedgerEntry, now time.Time) []fl
 	if len(entries) == 0 {
 		return nil
 	}
-	since := now.Add(-24 * time.Hour)
-	buckets := make([]float64, 24)
+	since := now.Add(-mergedLedgerVelocitySeriesBuckets * time.Hour)
+	buckets := make([]float64, mergedLedgerVelocitySeriesBuckets)
 	for i := range entries {
 		at := entries[i].MergedAt
 		if at.Before(since) || at.After(now.Add(time.Minute)) {
 			continue
 		}
 		hourIdx := int(now.Sub(at).Hours())
-		if hourIdx >= 0 && hourIdx < 24 {
-			buckets[23-hourIdx]++
+		if hourIdx >= 0 && hourIdx < mergedLedgerVelocitySeriesBuckets {
+			buckets[mergedLedgerVelocitySeriesBuckets-1-hourIdx]++
 		}
 	}
 	// Check if any bucket has data; if all zero and no entries in window, return nil
@@ -535,7 +539,14 @@ func (l *MergedLedger) Summary(now time.Time, loc *time.Location) StageTrackerMe
 	out.MergedPerWeek = week
 	out.MergedPerYear = year
 	// Velocity series: hourly buckets over trailing 24h from the ledger.
+	// The ledger is live and its velocity is published above, so a window
+	// with no merges is a measured zero: the series is present and empty,
+	// not absent. Nil (absence) is reserved for an older hive's payload,
+	// which only the widget's passthrough can produce.
 	out.VelocitySeries = mergedLedgerVelocitySeries(l.entries, now)
+	if out.VelocitySeries == nil {
+		out.VelocitySeries = make([]float64, mergedLedgerVelocitySeriesBuckets)
+	}
 	for i := len(l.entries) - 1; i >= 0; i-- {
 		e := l.entries[i]
 		if e.MergedAt.After(now.Add(time.Minute)) {
