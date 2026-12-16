@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -197,5 +198,46 @@ func TestSignalRunningRelay(t *testing.T) {
 				t.Fatalf("signals = %v, want %v", gotSignals, tt.wantSignals)
 			}
 		})
+	}
+}
+
+// Concurrent isolated relays (#24315): one config dir holds several per-instance
+// records, and a reload signal must reach every live relay, not just the first.
+func TestSignalRunningRelaySignalsEveryInstance(t *testing.T) {
+	dir := t.TempDir()
+	store := NewProfileStore(dir)
+	for name, body := range map[string]string{
+		"contributor-relay.pid":       `{"pid":4101,"started_at":"a","session":"s1"}`,
+		"contributor-relay.acme.pid":  `{"pid":4102,"started_at":"b","session":"s2"}`,
+		"contributor-relay.other.pid": `{"pid":4103,"started_at":"c","session":"s3"}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	origRead, origSignal := readRelayPIDFile, signalRelayPID
+	t.Cleanup(func() { readRelayPIDFile, signalRelayPID = origRead, origSignal })
+	readRelayPIDFile = os.ReadFile
+	var signaled []int
+	signalRelayPID = func(pid int, sig syscall.Signal) error {
+		if sig == syscall.SIGUSR1 {
+			signaled = append(signaled, pid)
+		}
+		return nil
+	}
+	got, err := SignalRunningRelay(context.Background(), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Running {
+		t.Fatal("Running = false with three live records")
+	}
+	if len(signaled) != 3 {
+		t.Fatalf("signaled pids = %v, want all three instances", signaled)
+	}
+	for _, target := range []string{"pid 4101", "pid 4102", "pid 4103"} {
+		if !strings.Contains(got.Target, target) {
+			t.Errorf("Target %q does not name %q", got.Target, target)
+		}
 	}
 }
