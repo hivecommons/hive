@@ -211,7 +211,7 @@ func decisionApplyCIGate(opts []StageTrackerDecisionOption, it StageTrackerItem)
 	if state != gateCIRed && state != gateCIInconclusive {
 		return opts
 	}
-// A sentinel hold is a maintainer confirmation, not a repair: its
+	// A sentinel hold is a maintainer confirmation, not a repair: its
 	// delegate verb stays "Let hive decide" even on a red head. But on a
 	// red head its consequence still carries the CI-red warning, so a
 	// delegate decision is never offered beside failing CI with no hint of it.
