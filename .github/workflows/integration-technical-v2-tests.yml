@@ -93,13 +93,15 @@ jobs:
         # change to pkg/dashboard (or the shared harness it runs on) can
         # introduce. A PR touching none of those paths cannot move it, and
         # every push, merge-queue and scheduled run still shuffles in full.
+        # Non-Go assets (html/js/css/json) cannot change test order; the
+        # normal dashboard shards still run them via affected selection.
         shuffle=false
         if [ "${SELECTION_SWITCH:-}" = off ]; then
           shuffle=true
         else
           while IFS= read -r path; do
             case "$path" in
-              src/pkg/dashboard/*|dashboard/*|src/internal/*|src/go.mod|src/go.sum|src/go.work|src/go.work.sum|src/crux/go.mod|src/crux/go.sum|.github/workflows/v2-tests.yml|.github/scripts/*)
+              src/pkg/dashboard/*.go|src/pkg/dashboard/*/*.go|src/pkg/dashboard/testdata/*|dashboard/*.go|dashboard/*/*.go|src/internal/*|src/go.mod|src/go.sum|src/go.work|src/go.work.sum|src/crux/go.mod|src/crux/go.sum|.github/workflows/v2-tests.yml|.github/scripts/*)
                 shuffle=true
                 ;;
             esac
