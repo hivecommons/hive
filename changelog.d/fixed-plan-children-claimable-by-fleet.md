@@ -1,0 +1,1 @@
+- Approved plan children are now claimable by the whole fleet: `bd ready` on any agent also lists the architect store's open `agent_suitable` children of approved epics, and `bd update`, `bd show` and `bd close` reach them by id, so an approved plan no longer sits in `executing` with nobody able to see its tasks.

@@ -110,6 +110,12 @@ agent/tmux dependency. Wiring the architect lane's live output in place of the
 file/stdin source is later-phase work — see `cmdDecompose` in
 `src/cmd/bd/decompose.go`.
 
+Decomposed children live in the architect's store (`/data/beads/architect`).
+Once the plan is approved, `bd ready` run by any other agent also lists that
+store's open, unblocked `agent_suitable` children, and `bd update`, `bd show`
+and `bd close` act on a plan child by id there, so the fleet can claim the
+work. `BD_PLAN_DIR` overrides which store is read this way.
+
 Without `--auto-approve` the children land behind a review gate, so use
 `--print-prompt` first when you want to see what an epic would expand into
 before committing anything to the ledger.
