@@ -1,0 +1,1 @@
+- Contributor model notices and relay refusals no longer show raw regular expressions. Contributors can still request a model, and Model Filter settings warn owners when an enforced regex has no readable model names. ([#24277](https://github.com/hivecommons/hive/issues/24277))

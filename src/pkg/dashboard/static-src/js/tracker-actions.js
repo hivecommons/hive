@@ -52,6 +52,25 @@
       // The human-gate pill's reason-bound verbs (hivecommons/hive#17470).
       'gate:decide': 'Decide', 'gate:request-changes': 'Request changes', 'gate:confirm-sentinel': 'Confirm safe',
     };
+    // One mark for where an action happens (hivecommons/hive#24141): `↗`
+    // opens a GitHub page in a new tab (you leave Hive), `…` opens a dialog
+    // or confirm in Hive first, no suffix acts now in Hive. These ids leave
+    // Hive; "Grant the App permission" among them, so it never wears the
+    // in-Hive lead glyph (tracker.css .ham-lead-act::after).
+    const STAGE_TRACKER_GITHUB_ACTIONS = ['open', 'open:github', 'open:app-settings', 'open:triage-pr'];
+    const STAGE_TRACKER_GITHUB_MARK = '↗';
+    // Pure: does this action (a row action `{id}` or a server option
+    // `{action}`) open a GitHub page?
+    function stageTrackerActionOpensGitHub(a) {
+      return !!a && STAGE_TRACKER_GITHUB_ACTIONS.indexOf(String(a.id || a.action || '')) >= 0;
+    }
+    // Pure: the text a button or menu item shows: its label, with ` ↗`
+    // when it opens GitHub (never twice).
+    function stageTrackerActionText(a, label) {
+      const text = String(label == null ? ((a && (a.label || a.id || a.action)) || '') : label).trim();
+      if (!stageTrackerActionOpensGitHub(a) || text.endsWith(STAGE_TRACKER_GITHUB_MARK)) return text;
+      return text + ' ' + STAGE_TRACKER_GITHUB_MARK;
+    }
     // Pure: what a verb is called on this row. On a head whose CI is red or
     // inconclusive "Let hive decide" is not a merge decision: it posts one
     // instruction to make CI green, and it reads "Ask author to fix CI"
@@ -768,7 +787,11 @@
       const ref = typeof stageTrackerRefOf === 'function' ? stageTrackerRefOf(item) : '';
       const state = a.enabled ? (tip ? ` title="${esc(tip)}"` : '') : ` aria-disabled="true" title="${esc(tip)}"`;
       const tone = a.danger ? ' ham-menu-danger' : (a.companion ? ' ham-act-secondary' : ' ham-act-primary');
-      return `<button type="button" class="ham-lead-act${tone}" data-ham-act="${esc(a.id)}"${state} aria-label="${esc(label + (ref ? ' — ' + ref : ''))}">${esc(label)}</button>`;
+      // A pill that opens GitHub carries ↗ in place of the in-Hive ▸.
+      const github = typeof stageTrackerActionOpensGitHub === 'function' && stageTrackerActionOpensGitHub(a);
+      const where = github ? ' ham-act-github' : '';
+      const aria = label + (github ? ' (opens GitHub in a new tab)' : '') + (ref ? ' — ' + ref : '');
+      return `<button type="button" class="ham-lead-act${tone}${where}" data-ham-act="${esc(a.id)}"${state} aria-label="${esc(aria)}">${esc(github ? stageTrackerActionText(a, label) : label)}</button>`;
     }
     // Pure: the actions for a row parked on a blocker (hivecommons/hive#15099):
     // the server lists them in decision_needed.options (a capability gap
@@ -874,8 +897,9 @@
     }
     // Pure: the label, with its consequence line under it when the action has one.
     function stageTrackerMenuTextHtml(a) {
-      if (!a.note) return esc(a.label);
-      return `<span class="ham-menu-text"><span>${esc(a.label)}</span><span class="ham-menu-note">${esc(a.note)}</span></span>`;
+      const label = typeof stageTrackerActionText === 'function' ? stageTrackerActionText(a) : a.label;
+      if (!a.note) return esc(label);
+      return `<span class="ham-menu-text"><span>${esc(label)}</span><span class="ham-menu-note">${esc(a.note)}</span></span>`;
     }
     // Pure: the menu markup (roles menu / menuitem, the Decide group as a
     // nested menu toggled by its item). A menu with hints is ham-menu-hinted
@@ -1226,7 +1250,8 @@
       // keeps the full labels.
       const shortLabel = { 'decide:queue-merge': 'Let hive merge', 'decide:merge-now': 'Merge now', 'decide:direction': 'Send back' };
       const primary = options.length ? (options.find(o => o.enabled) || options[0]) : null;
-      const lead = primary ? `<button type="button" class="ham-decision-act ham-decision-lead${primary.danger ? ' ham-menu-danger' : ''}" data-ham-act="${esc(primary.id)}"${primary.enabled ? (primary.consequence ? ` title="${esc(primary.consequence)}"` : '') : ` aria-disabled="true" title="${esc(primary.why)}"`}>${esc(shortLabel[primary.id] || primary.label)}</button>` : '';
+      const primaryText = primary ? (typeof stageTrackerActionText === 'function' ? stageTrackerActionText(primary, shortLabel[primary.id] || primary.label) : (shortLabel[primary.id] || primary.label)) : '';
+      const lead = primary ? `<button type="button" class="ham-decision-act ham-decision-lead${primary.danger ? ' ham-menu-danger' : ''}" data-ham-act="${esc(primary.id)}"${primary.enabled ? (primary.consequence ? ` title="${esc(primary.consequence)}"` : '') : ` aria-disabled="true" title="${esc(primary.why)}"`}>${esc(primaryText)}</button>` : '';
       const more = options.length > 1 ? `<button type="button" class="ham-decision-act ham-decision-more" data-ham-more="1" title="All actions for this row">More ⋯</button>` : '';
       const question = d.question || '';
       const said = typeof stageTrackerSayOnce === 'function' ? stageTrackerSayOnce([question, d.blocker, d.detail, tip]) : [question, d.blocker, d.detail, tip].filter(Boolean);
@@ -2729,7 +2754,7 @@
         const acts = document.createElement('div'); acts.className = 'ham-result-options';
         const target = { repo: (result.target || {}).repo || item.repo, kind: (result.target || {}).kind || item.kind, number: (result.target || {}).number || item.number, url: text.url, reason: item.reason || '', caption: item.caption || '', sentinel_reason: item.sentinel_reason || '' };
         for (const o of text.options) {
-          const b = document.createElement('button'); b.type = 'button'; b.className = 'ham-decision-act'; b.textContent = o.label;
+          const b = document.createElement('button'); b.type = 'button'; b.className = 'ham-decision-act'; b.textContent = typeof stageTrackerActionText === 'function' ? stageTrackerActionText(o) : o.label;
           if (o.enabled === false) { b.setAttribute('aria-disabled', 'true'); if (o.reason_if_disabled) b.title = o.reason_if_disabled; }
           b.addEventListener('click', e => {
             e.stopPropagation();

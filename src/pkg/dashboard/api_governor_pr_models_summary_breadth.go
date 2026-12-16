@@ -52,7 +52,8 @@ type prModelSummaryRowFacts struct {
 // prModelSummaryFacts is what the verdict summary reads from the PRs and runs
 // behind a PRs-by-model response.
 type prModelSummaryFacts struct {
-	// rows is keyed by prModelSummaryRowKey(model, config ID).
+	// rows is keyed by prModelSummaryRowKey(canonical model): one per
+	// model row of the summary (#24297).
 	rows map[string]*prModelSummaryRowFacts
 	// repos pools every attributed row's PR factors per repo.
 	repos map[string]*prModelSummaryCounts
@@ -62,8 +63,8 @@ type prModelSummaryFacts struct {
 	contributorPRs map[string]int
 }
 
-func prModelSummaryRowKey(model, configID string) string {
-	return model + "\x00" + configID
+func prModelSummaryRowKey(model string) string {
+	return model
 }
 
 // prModelSummaryContributorsByPR maps each PR a verified contributor run
@@ -91,9 +92,10 @@ func prModelSummaryContributorsByPR(runs []TaskRunRecord) map[string]string {
 }
 
 // collectPRModelSummaryFacts walks the PRs with the same window cutoff,
-// attribution filter and (model, configuration) key as
-// applyGovernorPRModelConfigurations, so every fact belongs to the row that
-// counted the PR. A PR's contributor is the username of the verified run
+// attribution filter and model key as
+// aggregateGovernorPRModels and the canonical model the summary rows are
+// keyed on (#24297), so every fact belongs to the row that counted the PR;
+// every placeholder model belongs to the one "model not recorded" line. A PR's contributor is the username of the verified run
 // that produced it, else the PR author.
 func collectPRModelSummaryFacts(prs []ghpkg.PullRequest, runs []TaskRunRecord, window string, now time.Time) *prModelSummaryFacts {
 	f := &prModelSummaryFacts{
@@ -103,7 +105,6 @@ func collectPRModelSummaryFacts(prs []ghpkg.PullRequest, runs []TaskRunRecord, w
 		contributorPRs: map[string]int{},
 	}
 	cutoff := governorPRModelsCutoff(window, now)
-	byPR := runConfigsByPR(runs)
 	users := prModelSummaryContributorsByPR(runs)
 	count := func(m map[string]*prModelSummaryCounts, key, outcome string, firstPass bool) {
 		c := m[key]
@@ -126,7 +127,7 @@ func collectPRModelSummaryFacts(prs []ghpkg.PullRequest, runs []TaskRunRecord, w
 			continue
 		}
 		model := modelfamily.Canonical(pr.HiveModel)
-		key := prModelSummaryRowKey(model, prRunConfig(pr, byPR).ID)
+		key := prModelSummaryRowKeyFor(model)
 		row := f.rows[key]
 		if row == nil {
 			row = &prModelSummaryRowFacts{repos: map[string]*prModelSummaryCounts{}, contributors: map[string]int{}}
@@ -136,7 +137,8 @@ func collectPRModelSummaryFacts(prs []ghpkg.PullRequest, runs []TaskRunRecord, w
 		outcome := governorPRModelOutcome(pr)
 		row.prs++
 		count(row.repos, repo, outcome, pr.Rework.FirstPass)
-		if model != modelfamily.Unknown {
+		placeholder := prModelSummaryPlaceholder(model)
+		if !placeholder {
 			count(f.repos, repo, outcome, pr.Rework.FirstPass)
 		}
 		user := users[effectivePRKey(effectivePRRepo(pr), pr.Number)]
@@ -147,7 +149,7 @@ func collectPRModelSummaryFacts(prs []ghpkg.PullRequest, runs []TaskRunRecord, w
 			continue
 		}
 		row.contributors[user]++
-		if model == modelfamily.Unknown {
+		if placeholder {
 			continue
 		}
 		f.contributorPRs[user]++

@@ -68,6 +68,58 @@ func TestContributeOnboardingShowsAcceptedModels(t *testing.T) {
 	}
 }
 
+func TestContributeNoticesHideRegexWithoutReadableNames(t *testing.T) {
+	const pattern = `/^claude-(opus|sonnet)-5$/`
+	page, onboarding := renderContributeLandingWithHub(t, func(h *config.HubConfig) {
+		h.ContributeAllowModels = []string{pattern}
+		h.ContributeRejectUnknownModels = true
+		h.ContributeMinReasoningEffort = "low"
+	})
+	opsStart := strings.Index(page, `id="ops-accepted-models"`)
+	if opsStart < 0 {
+		t.Fatal("Operations tab missing the accepted-models notice")
+	}
+	ops := strings.SplitN(page[opsStart:], "</div>", 2)[0]
+	for surface, content := range map[string]string{"Onboarding": onboarding, "Operations": ops} {
+		if !strings.Contains(content, "This hive accepts only certain models. Ask a maintainer which ones.") ||
+			!strings.Contains(content, `href="https://github.com/testorg/testrepo/issues/new?title=Contributor+model+request%3A+"`) ||
+			!strings.Contains(content, `Minimum reasoning effort: <strong>low</strong>.`) {
+			t.Errorf("%s should show the generic notice, request link, and effort floor", surface)
+		}
+	}
+	if strings.Contains(page, pattern) {
+		t.Error("the contributor page exposes the raw regex")
+	}
+}
+
+func TestModelFilterSettingsWarnAboutHiddenRegex(t *testing.T) {
+	srv := newFullServer(t)
+	hub := &srv.deps.Config.Hub
+	for _, tc := range []struct {
+		name, pattern string
+		reject        bool
+		names         []string
+		warn          bool
+	}{
+		{"enforced regex without names", ` /^claude-(opus|sonnet)-5$/ `, true, nil, true},
+		{"blank names", `/claude/`, true, []string{" \t"}, true},
+		{"rejection off", `/claude/`, false, nil, false},
+		{"simple pattern", "anthropic/claude-opus-5*", true, nil, false},
+		{"readable name", `/claude/`, true, []string{"Claude Opus 5"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub.ContributeAllowModels = []string{tc.pattern}
+			hub.ContributeRejectUnknownModels = tc.reject
+			hub.ContributeAcceptedModelNames = tc.names
+			data := decodeGovernorConfigGet(t, srv)["hub"].(map[string]any)
+			warning, _ := data["contribute_model_names_warning"].(string)
+			if tc.warn != (warning != "") || tc.warn && !strings.Contains(warning, "Accepted models shown to contributors") {
+				t.Errorf("model names warning = %q, want warning: %t", warning, tc.warn)
+			}
+		})
+	}
+}
+
 func TestContributeOnboardingAcceptedModelsFallsBackToPatterns(t *testing.T) {
 	_, onboarding := renderContributeLandingWithHub(t, func(h *config.HubConfig) {
 		h.ContributeAllowModels = []string{"claude-opus-5*"}
@@ -150,7 +202,12 @@ func TestContributeAdmissionPolicyCarriesModelNotice(t *testing.T) {
 	srv.deps.Config.Hub.ContributeAllowModels = []string{"claude-opus-5*"}
 	srv.deps.Config.Hub.ContributeRejectUnknownModels = true
 	srv.deps.Config.Hub.ContributeAcceptedModelNames = []string{"Claude Opus 5"}
-	n := srv.buildContributeAdmissionPolicy().ModelNotice
+	srv.deps.Config.Hub.ContributeAllowModels = append(srv.deps.Config.Hub.ContributeAllowModels, `/^claude-(opus|sonnet)-5$/`)
+	policy := srv.buildContributeAdmissionPolicy()
+	if len(policy.AllowModels) != 1 || policy.AllowModels[0] != "claude-opus-5*" {
+		t.Errorf("policy allow_models = %v, want only the simple pattern", policy.AllowModels)
+	}
+	n := policy.ModelNotice
 	if !n.ModelsEnforced || n.ModelsArePatterns || len(n.Models) != 1 || n.Models[0] != "Claude Opus 5" {
 		t.Errorf("policy model_notice = %+v, want the enforced display names", n)
 	}

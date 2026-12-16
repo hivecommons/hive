@@ -21,6 +21,7 @@
       const modelRequestURL = hub.contribute_model_request_url || '';
       const modelNamesUnmatched = hub.contribute_accepted_model_names_unmatched || [];
       const modelPatternsUncovered = hub.contribute_allow_models_without_display_name || [];
+      const modelNamesWarning = hub.contribute_model_names_warning || '';
       const minEffort = hub.contribute_min_reasoning_effort || '';
       const rejectUnknownEffort = hub.contribute_reject_unknown_effort || false;
       const effortLadder = hub.contribute_reasoning_effort_ladder || ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
@@ -191,8 +192,9 @@
         </div>
 
         <div class="config-field">
-          <label for="hub-accepted-model-names">Accepted models shown to contributors ${yamlHint('hub.contribute_accepted_model_names[]')} ${settingHelpMark('contributor-relay', '', 'Accepted models shown to contributors', `Readable model names, one per line (for example Claude Opus 5), shown on the contributor page and in the relay's rejection message while the allowlist is enforced. Display only: admission still follows the patterns above. Empty = show the patterns.`)}</label>
+          <label for="hub-accepted-model-names">Accepted models shown to contributors ${yamlHint('hub.contribute_accepted_model_names[]')} ${settingHelpMark('contributor-relay', '', 'Accepted models shown to contributors', `Readable model names, one per line (for example Claude Opus 5), shown on the contributor page and in the relay's rejection message while the allowlist is enforced. Display only: admission still follows the patterns above. If empty, simple patterns can be shown; regular expressions are hidden.`)}</label>
           <textarea id="hub-accepted-model-names" data-ux-tier="advanced" rows="3" placeholder="Claude Opus 5\nClaude Sonnet 5" data-change-action="setContributeAcceptedModelNamesFromText" data-arg-types="v">${esc(acceptedModelNamesText)}</textarea>
+          ${modelNamesWarning ? '<div class="config-hint config-hint-warn" role="alert">' + esc(modelNamesWarning) + '</div>' : ''}
           ${(modelNamesUnmatched.length || modelPatternsUncovered.length) ? '<div class="config-hint" role="alert" style="color:var(--yellow);font-size:var(--fs-sm);margin-top:var(--sp-2)">The names and the patterns have drifted apart' + (modelNamesUnmatched.length ? '; no pattern admits: ' + modelNamesUnmatched.map(esc).join(', ') : '') + (modelPatternsUncovered.length ? '; no name shown for: ' + modelPatternsUncovered.map(esc).join(', ') : '') + '. Contributors see the names, but admission follows the patterns.</div>' : ''}
         </div>
 

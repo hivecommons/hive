@@ -118,7 +118,8 @@ assert.deepStrictEqual(pills.map(a => a.id), ['open:app-settings', 'decide:deleg
 assert.strictEqual(pills[1].enabled, false);
 assert.ok(pills[1].why.includes('No decision grants the App the permission'), pills[1].why);
 const htmlOut = stageTrackerLeadActionHtml(issue612, ctx, []);
-assert.ok(/<button[^>]*class="ham-lead-act ham-act-primary"[^>]*data-ham-act="open:app-settings"[^>]*>Grant the App workflows: write<\/button>/.test(htmlOut), htmlOut);
+// It opens GitHub App settings in a new tab, so it wears ↗, not the in-Hive ▸ (hivecommons/hive#24141).
+assert.ok(/<button[^>]*class="ham-lead-act ham-act-primary ham-act-github"[^>]*data-ham-act="open:app-settings"[^>]*>Grant the App workflows: write ↗<\/button>/.test(htmlOut), htmlOut);
 assert.ok(/<button[^>]*class="ham-lead-act ham-act-secondary"[^>]*data-ham-act="decide:delegate"[^>]*aria-disabled="true"[^>]*title="No decision grants the App the permission[^"]*"[^>]*>Let hive decide<\/button>/.test(htmlOut), htmlOut);
 // The Decide… submenu honours the server's reason too.
 const del = stageTrackerDecideOptions(issue612, ctx).find(o => o.id === 'decide:delegate');

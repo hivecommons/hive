@@ -723,6 +723,7 @@
     .model-combo-current:empty { display: none; }
     .model-combo-custom { color: var(--cyan); }
     .model-combo-empty { padding: var(--sp-2) var(--sp-4); font-size: var(--fs-sm); color: var(--muted); }
+    .config-hint-warn { color: var(--yellow); font-size: var(--fs-sm); margin-top: var(--sp-2); }
     /* Governor -> Hub per-contributor model exceptions (#24114). Tokens only. */
     .hub-exc-label-badge { font-weight: 400; color: var(--yellow); margin-left: var(--sp-4); }
     .hub-exc-list { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-4); }

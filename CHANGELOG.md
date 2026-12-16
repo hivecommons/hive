@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.238.5)
+
+### Changed
+
+- Activity monitor: the row-menu "Open on GitHub", the merge banner link, the decision popover and result-toast buttons that open a GitHub page now carry a `↗`, and "Grant the App permission" as a row's lead button shows `↗` instead of the in-Hive `▸`, so it no longer looks like it acts inside Hive. Still unmarked, tracked in [#24141](https://github.com/hivecommons/hive/issues/24141): the `#N` links, the approve and give-direction actions that post to GitHub, and a "Review on GitHub ↗" link on 090 human-merge rows.
+
+## 2026-12-16 (v6.238.4)
+
+### Fixed
+
+- The model verdict summary (Governor → PRs by model, Operations → Most effective models, MCP `pr_models_read view=summary`) now shows one row per canonical model instead of one per model and run configuration, so a model no longer splits into many near-identical rows under the minimum sample. Each PR and run is counted once; the harness, effort and setup behind a model are listed unranked in the row's `breakdown`, and unknown or placeholder models are one "model not recorded" line that is never ranked ([#24297](https://github.com/hivecommons/hive/issues/24297)).
+
 ## 2026-12-16 (v6.238.3)
 
 ### Fixed

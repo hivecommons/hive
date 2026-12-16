@@ -3585,6 +3585,14 @@ function effectiveVerdictValue(r,c){
   if(c==='cost_per_merged_pr')return r.cost_per_merged_pr_usd==null?'—':'$'+Number(r.cost_per_merged_pr_usd).toFixed(2);
   return '—';
 }
+// One row per model (#24297): its harnesses, efforts and setups are listed
+// under it, unranked and without a verdict of their own.
+function effectiveVerdictBreakdown(r){
+  var parts=(r&&r.breakdown)||[];
+  if(parts.length<2)return '';
+  var pct=function(v){return v==null?'—':Math.round(Number(v)*100)+'%%';};
+  return '<details class="effective-sub"><summary>Setups &middot; '+parts.length+'</summary>'+parts.map(function(b){return '<div title="'+esc(b.configuration||'')+'">'+esc(b.heading||'unknown')+' &middot; '+esc(b.setup||'unknown')+' &mdash; '+Number(b.prs||0)+' PRs, merged '+Number(b.merged_prs||0)+' of '+Number(b.decided_prs||0)+' ('+pct(b.merge_rate)+')</div>';}).join('')+'</details>';
+}
 function renderEffectiveVerdicts(d){
   var mount=document.getElementById('effective-models-verdicts');if(!mount)return;
   var rows=(d&&d.rows)||[];
@@ -3601,10 +3609,10 @@ function renderEffectiveVerdicts(d){
       var heading=r.heading||((r.model||'unknown')+' ('+(r.effort_label||r.effort||'unknown')+')');
       var seen=(r.model_spellings&&r.model_spellings.length>1)?('seen as: '+r.model_spellings.join(', ')):'';
       var tip=(r.configuration||'configuration unknown')+(seen?'\n'+seen:'');
-      return '<div class="effective-verdict-row" title="'+esc(tip)+'"><div><b>'+esc(heading)+'</b> <span class="effective-sub">'+esc(r.setup||'unknown')+'</span><div class="effective-sub effective-verdict-config">'+esc(r.configuration||'configuration unknown')+'</div><div class="effective-sub">'+esc(r.reason||'')+'</div></div><div class="effective-verdict-nums">'+cols.map(function(c){return '<span>'+esc(effectiveVerdictValue(r,c))+' '+esc(effectiveVerdictColumns[c])+'</span>';}).join('')+'</div></div>';
+      return '<div class="effective-verdict-row" title="'+esc(tip)+'"><div><b>'+esc(heading)+'</b> <span class="effective-sub">'+esc(r.setup||'unknown')+'</span><div class="effective-sub effective-verdict-config">'+esc(r.configuration||'configuration unknown')+'</div><div class="effective-sub">'+esc(r.reason||'')+'</div>'+effectiveVerdictBreakdown(r)+'</div><div class="effective-verdict-nums">'+cols.map(function(c){return '<span>'+esc(effectiveVerdictValue(r,c))+' '+esc(effectiveVerdictColumns[c])+'</span>';}).join('')+'</div></div>';
     }).join('')+'</div>';
   });
-  mount.innerHTML='<p class="ops-note effective-verdicts-note">Verdicts against this hive&rsquo;s baseline, the same as Governor &rsaquo; PRs by model: <b>Good</b> and <b>Poor</b> are clearly above or below it, <b>Mixed</b> is not clearly different, and a setup under '+Number(d.min_merged_prs||5)+' merged PRs is <b>Not enough data</b>. The table below keeps every column and control.</p>'+html;
+  mount.innerHTML='<p class="ops-note effective-verdicts-note">Verdicts against this hive&rsquo;s baseline, the same as Governor &rsaquo; PRs by model: <b>Good</b> and <b>Poor</b> are clearly above or below it, <b>Mixed</b> is not clearly different, and a model under '+Number(d.min_merged_prs||5)+' merged PRs is <b>Not enough data</b>. The table below keeps every column and control.</p>'+html;
 }
 var effectiveVerdictSeq=0;
 function loadEffectiveVerdicts(){
@@ -6723,6 +6731,13 @@ function ccModelAllowlistCell(p,canEdit){
   function list(a){return (a&&a.length)?a.map(esc).join(', '):'&mdash;';}
   var strict=p.reject_unknown_models?'strict &middot; ':'';
   var n=p.model_notice;
+  if(n&&n.models_enforced&&n.model_guidance){
+    var examples=n.models&&n.models.length?' Examples of accepted model patterns: '+list(n.models):'';
+    var raw=(canEdit&&p.allow_models&&p.allow_models.length)
+      ?' <details class="ops-model-patterns"><summary class="ops-note">Show patterns</summary><span class="ops-note">'+list(p.allow_models)+'</span></details>'
+      :'';
+    return strict+esc(n.model_guidance)+examples+raw;
+  }
   if(n&&n.models_enforced&&!n.models_are_patterns&&n.models&&n.models.length){
     var patterns=(canEdit&&p.allow_models&&p.allow_models.length)
       ?' <details class="ops-model-patterns"><summary class="ops-note">Show patterns</summary><span class="ops-note">'+list(p.allow_models)+'</span></details>'

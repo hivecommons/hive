@@ -923,11 +923,10 @@ type WSMessage struct {
 	Summary        string   `json:"summary,omitempty"`
 	TmuxOutput     []string `json:"tmux_output,omitempty"`
 	AcceptedModels []string `json:"accepted_models,omitempty"`
-	// AcceptedModelsArePatterns reports that AcceptedModels are the raw
-	// allowlist patterns rather than the owner's readable model names, and
-	// ModelRequestURL is where to ask a maintainer for another model
-	// (hivecommons/hive#24110). Both ride an auth_failed model rejection.
+	// Model rejection guidance: simple patterns versus readable model names,
+	// an explanation when regexes are hidden, and where to ask for a model.
 	AcceptedModelsArePatterns bool   `json:"accepted_models_are_patterns,omitempty"`
+	ModelGuidance             string `json:"model_guidance,omitempty"`
 	ModelRequestURL           string `json:"model_request_url,omitempty"`
 	// MinReasoningEffort is the hive's contributor reasoning-effort floor,
 	// echoed on an auth_failed rejection so the relay knows what to raise its

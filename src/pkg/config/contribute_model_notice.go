@@ -18,12 +18,13 @@ type ContributeModelNotice struct {
 	// must not suggest otherwise.
 	ModelsEnforced bool `json:"models_enforced"`
 	// Models is what to show for the accepted models: the owner's display
-	// names (contribute_accepted_model_names) when set, else the raw
+	// names (contribute_accepted_model_names) when set, else the non-regex
 	// allowlist patterns. Empty unless ModelsEnforced.
 	Models []string `json:"models,omitempty"`
-	// ModelsArePatterns reports that Models fell back to the raw patterns
-	// because the owner set no display names.
+	// ModelsArePatterns distinguishes simple patterns from display names.
 	ModelsArePatterns bool `json:"models_are_patterns,omitempty"`
+	// ModelGuidance explains where to ask about models matched by hidden regexes.
+	ModelGuidance string `json:"model_guidance,omitempty"`
 	// MinReasoningEffort is the effort floor, enforced on its own and shown
 	// whenever it is set.
 	MinReasoningEffort string `json:"min_reasoning_effort,omitempty"`
@@ -110,8 +111,11 @@ func (h HubConfig) ContributeModelNotice(primaryRepo string) ContributeModelNoti
 		if names := NormalizeContributeAcceptedModelNames(h.ContributeAcceptedModelNames); len(names) > 0 {
 			n.Models = names
 		} else {
-			n.Models = append([]string(nil), h.ContributeAllowModels...)
-			n.ModelsArePatterns = true
+			n.Models = h.ContributeDisplayModelPatterns()
+			n.ModelsArePatterns = len(n.Models) > 0
+			if len(n.Models) < len(h.ContributeAllowModels) {
+				n.ModelGuidance = "This hive accepts only certain models. Ask a maintainer which ones."
+			}
 		}
 	}
 	if u, err := NormalizeContributeModelRequestURL(h.ContributeModelRequestURL); err == nil && u != "" {
@@ -120,6 +124,37 @@ func (h HubConfig) ContributeModelNotice(primaryRepo string) ContributeModelNoti
 		n.RequestURL = DefaultContributeModelRequestURL(primaryRepo)
 	}
 	return n
+}
+
+// ContributeDisplayModelPatterns returns the allowlist entries that can be
+// shown to contributors. Provider-prefixed model IDs are not regexes.
+func (h HubConfig) ContributeDisplayModelPatterns() []string {
+	var patterns []string
+	for _, pattern := range h.ContributeAllowModels {
+		if !isContributeModelRegex(pattern) {
+			patterns = append(patterns, pattern)
+		}
+	}
+	return patterns
+}
+
+// ContributeModelNamesWarning is shown to owners when contributors can't see
+// the models matched by an enforced regex because no display names are set.
+func (h HubConfig) ContributeModelNamesWarning() string {
+	if h.ContributeModelsEnforced() && len(NormalizeContributeAcceptedModelNames(h.ContributeAcceptedModelNames)) == 0 {
+		for _, pattern := range h.ContributeAllowModels {
+			if isContributeModelRegex(pattern) {
+				return "Contributors won’t see which models the hidden regular expressions accept. Fill in Accepted models shown to contributors to tell them."
+			}
+		}
+	}
+	return ""
+}
+
+// Match WildcardMatch's /regex/ syntax, including surrounding whitespace.
+func isContributeModelRegex(pattern string) bool {
+	pattern = strings.TrimSpace(pattern)
+	return strings.HasPrefix(pattern, "/") && strings.HasSuffix(pattern, "/")
 }
 
 // ContributeAcceptedModelNamesDrift compares the owner's display names with

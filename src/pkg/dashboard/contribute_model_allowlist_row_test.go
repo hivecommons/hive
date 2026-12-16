@@ -44,6 +44,18 @@ assert.ok(owner.includes('claude-opus|'), owner);
 const bare = {allow_models: [pattern], model_notice: {models_enforced: true, models_are_patterns: true, models: [pattern]}};
 assert.equal(ccModelAllowlistCell(bare, false), esc(pattern));
 assert.equal(ccModelAllowlistCell({allow_models: []}, true), '&mdash;');
+const guided = {
+  ...bare,
+  reject_unknown_models: true,
+  model_notice: {...bare.model_notice, model_guidance: 'Use an accepted family.', models: ['claude-*']},
+};
+const guidedReader = ccModelAllowlistCell(guided, false);
+assert.ok(guidedReader.includes('Use an accepted family.'), guidedReader);
+assert.ok(guidedReader.includes('claude-*'), guidedReader);
+assert.ok(!guidedReader.includes('claude-opus|'), guidedReader);
+const guidedOwner = ccModelAllowlistCell(guided, true);
+assert.ok(guidedOwner.includes('Show patterns'), guidedOwner);
+assert.ok(guidedOwner.includes('claude-opus|'), guidedOwner);
 `
 	if out, err := exec.Command("node", "-e", script).CombinedOutput(); err != nil {
 		t.Fatalf("ccModelAllowlistCell check failed: %v\n%s", err, strings.TrimSpace(string(out)))
