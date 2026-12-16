@@ -38077,6 +38077,62 @@
         }
       }
     },
+    "/api/buzzsaw/panel": {
+      "get": {
+        "tags": [
+          "History"
+        ],
+        "summary": "Get the Buzzsaw CI panel",
+        "description": "Opt-in, read-only proxy over Buzzsaw's serve API (GET /v1/panel). With HIVE_BUZZSAW_URL unset it answers state disabled and makes no outbound call. Otherwise it returns the cached Buzzsaw panel document (merges per hour against the 250k pace line, minutes and heads per merged PR, queue p50 and p90, top minute sinks, recommendation cards) and starts at most one background refresh per refresh interval (HIVE_BUZZSAW_REFRESH, default 10 minutes). state is disabled, loading, ready or unreachable; stale is true when the last refresh failed and the last good reading is shown. Always HTTP 200: a missing or unreachable Buzzsaw is a state, not an error.",
+        "responses": {
+          "200": {
+            "description": "Buzzsaw panel state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "disabled",
+                        "loading",
+                        "ready",
+                        "unreachable"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "stale": {
+                      "type": "boolean"
+                    },
+                    "fetched_at": {
+                      "type": "string"
+                    },
+                    "refresh_seconds": {
+                      "type": "integer"
+                    },
+                    "panel": {
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "enabled",
+                    "state",
+                    "message",
+                    "stale"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/ci-cost": {
       "get": {
         "tags": [

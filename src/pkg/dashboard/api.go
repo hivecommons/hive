@@ -730,6 +730,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// CI cost per repo (#22642, api_ci_cost.go). Registered last for the
 	// same reason.
 	s.mux.HandleFunc("GET /api/ci-cost", s.handleCICost)
+	s.mux.HandleFunc("GET /api/buzzsaw/panel", s.handleBuzzsawPanel)
 	// Settings → Skills: the server-side /data/skills registry browser and
 	// editor, because a hosted user has no PVC access to the directory
 	// (#22797, api_config_skills.go). Registered last so the api-reference
