@@ -528,7 +528,7 @@ func contributorRepoPushHoldNotice(hold contributorRepoPushHold, onSecondReport 
 	if onSecondReport {
 		why = ": twice within a day your agent reported that it could not push its branch to your fork of that repository, so no pull request was opened."
 	}
-	return contributorRepoPushHoldNoticeWith(hold, why)
+	return contributorRepoPushHoldNoticeWith(hold, why, onSecondReport)
 }
 
 // contributorRepoPushHoldFixNotice is that notice for a hold a fix-pr task
@@ -538,12 +538,17 @@ func contributorRepoPushHoldFixNotice(hold contributorRepoPushHold, onSecondRepo
 	if onSecondReport {
 		why = ": twice within a day your agent reported that it could not push its fix to your pull request's branch, so the hive stops sending you fixes for that repository's PRs and leaves them to its adoption or a maintainer."
 	}
-	return contributorRepoPushHoldNoticeWith(hold, why)
+	return contributorRepoPushHoldNoticeWith(hold, why, onSecondReport)
 }
 
-func contributorRepoPushHoldNoticeWith(hold contributorRepoPushHold, why string) string {
+func contributorRepoPushHoldNoticeWith(hold contributorRepoPushHold, why string, onSecondReport bool) string {
+	diagnosis, otherClientFix := "", ""
+	if !onSecondReport {
+		diagnosis = " GitHub requires the workflow scope for this push when using an OAuth token."
+		otherClientFix = " If you signed in through another client, authorize the workflow scope in that client, save the new sign-in, and restart the relay."
+	}
 	return "Tasks from " + hold.Repo + " are paused for you until " + hold.Until.UTC().Format(time.RFC3339) + why +
-		" To fix it, " + contributorRepoPushHoldFix + "." +
+		diagnosis + " To fix it, " + contributorRepoPushHoldFix + "." + otherClientFix +
 		" Tasks from other repositories keep arriving. This hive offers you " + hold.Repo +
 		" again when the pause ends; a pull request from you there ends the pauses, another failed push starts a longer one."
 }
