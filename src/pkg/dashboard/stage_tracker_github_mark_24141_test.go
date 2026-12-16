@@ -76,3 +76,14 @@ assert.ok(/data-ham-act="open:app-settings"[^>]*>Grant the App workflows permiss
 		t.Fatal("tracker.css must drop the ▸ glyph on .ham-lead-act.ham-act-github")
 	}
 }
+
+// The result toast's next-action buttons are server options keyed by
+// `action`; they take their text through stageTrackerActionText, so
+// open:github and open:app-settings wear ↗ there too (the helper reads
+// id or action, covered above).
+func TestStageTrackerResultToastOptionsWearArrow(t *testing.T) {
+	html := indexHTML(t)
+	if !strings.Contains(html, "b.className = 'ham-decision-act'; b.textContent = typeof stageTrackerActionText === 'function' ? stageTrackerActionText(o) : o.label;") {
+		t.Fatal("result toast option buttons must render their text through stageTrackerActionText")
+	}
+}
