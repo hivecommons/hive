@@ -1,1 +1,0 @@
-- A pull request with requested changes is no longer nudged again and again when the reviewer's verdict alternates between its two lane spellings on an unchanged head. Both count as one nudge, followed by the normal repeat interval, so a relay that gave up on the fix is not sent it again in a loop. ([#24357](https://github.com/hivecommons/hive/issues/24357))

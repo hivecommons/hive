@@ -10,7 +10,9 @@ cannot prove irrelevant: it is the fail-closed default for every error path.
 
 An image is unaffected only when EVERY changed path is one of
   * a path in the non-code allowlist (changelog.d, CHANGELOG.md, docs, root
-    markdown; same list as non-code-diff.sh), or
+    markdown; same list as non-code-diff.sh), or a path no image build reads:
+    src/docs/ (no Dockerfile copies it and no go:embed can reach it),
+    .claude/, and workflow files that do not build, call or publish images, or
   * a Go test file (`*_test.go`, never compiled into an image), or
   * a non-test .go file under src/ whose package is not in the dependency
     closure of the `go build` targets of that image's Dockerfile.
@@ -39,9 +41,18 @@ def fail_closed(msg):
     sys.exit(0)
 
 
+# Workflow files that can change what a CI image build does: the image
+# workflows themselves, the v2 CI wrapper that builds them, and anything that
+# calls or publishes them. Every other workflow file is read by no Dockerfile
+# and no image build step.
+IMAGE_WORKFLOW_MARKERS = ("docker", "v2-ci", "integration", "release", "publish")
+
+
 def non_code(path):
-    if path.startswith(("changelog.d/", "docs/", "src/deploy/ci-runners/lke/")) or path == "CHANGELOG.md":
+    if path.startswith(("changelog.d/", "docs/", "src/deploy/ci-runners/lke/", "src/docs/", ".claude/")) or path == "CHANGELOG.md":
         return True
+    if path.startswith(".github/workflows/") and path.endswith(".yml") and "/" not in path[len(".github/workflows/"):]:
+        return not any(m in path for m in IMAGE_WORKFLOW_MARKERS)
     return path.endswith(".md") and "/" not in path
 
 

@@ -13,11 +13,11 @@ import (
 //
 // A fix-pr task is not a primary issue run: one dispatch can cover several
 // PRs, a finished attempt proves neither CI nor merge, and a failed attempt is
-// requeued (#23828). So its record never enters the task-run log that the
-// scheduler, the Contributor History card, the wall and the done counts read.
-// It goes to a log of its own beside it, and only the model rankings read it:
-// each record is a rework run for its model, and a rework run that pushed
-// nothing counts against the model the way a primary run that gave up does.
+// requeued (#23828). So its record never enters the task-run log used by the
+// scheduler, the wall and the done counts. Contributor run history and model
+// rankings read the separate rework log alongside the primary one. In the
+// rankings, rework that pushed nothing counts against the model the way a
+// primary run that gave up does.
 
 const (
 	// fixTaskRunLogFileName is the rework run log, beside the task-run log.

@@ -904,7 +904,7 @@ jobs:
             echo "::error::go test -list produced no test functions for $PKG — refusing to run an empty slice (fail closed)"
             exit 1
           fi
-          awk -v n="$TOTAL" -v i="$IDX" 'NR % n == i - 1' all-tests.txt > slice.txt
+          bash "$GITHUB_WORKSPACE/.github/scripts/slice-tests.sh" all-tests.txt "$TOTAL" "$IDX" "$GITHUB_WORKSPACE/.github/scripts/slice-weights/$LANE.txt" > slice.txt
           echo "slice $IDX/$TOTAL: $(wc -l < slice.txt) of $(wc -l < all-tests.txt) test functions"
           if [ ! -s slice.txt ]; then
             echo "::error::empty $LANE slice — failing closed"
@@ -2153,7 +2153,7 @@ jobs:
             echo "::error::go test -list produced no test functions for pkg/dashboard — refusing to run an empty slice (fail closed)"
             exit 1
           fi
-          awk -v n="$TOTAL" -v i="$IDX" 'NR % n == i - 1' all-tests.txt > slice.txt
+          bash "$GITHUB_WORKSPACE/.github/scripts/slice-tests.sh" all-tests.txt "$TOTAL" "$IDX" "$GITHUB_WORKSPACE/.github/scripts/slice-weights/dashboard.txt" > slice.txt
           echo "slice $IDX/$TOTAL: $(wc -l < slice.txt) of $(wc -l < all-tests.txt) test functions"
           if [ ! -s slice.txt ]; then
             echo "::error::empty dashboard slice — failing closed"

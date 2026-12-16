@@ -1078,7 +1078,9 @@ func IsBenignMessage(msg string) bool {
 	// reportable. Strings from pkg/scheduler warnBlockedKick.
 	switch strings.TrimSpace(m) {
 	case "ioscan fail-closed withheld kick on an injection finding",
-		"ioscan fail-closed withheld held-pr coordination kick on an injection finding":
+		"ioscan fail-closed withheld held-pr coordination kick on an injection finding",
+		"ioscan fail-closed withheld kick on a spent classifier call limit",
+		"ioscan fail-closed withheld held-pr coordination kick on a spent classifier call limit":
 		return true
 	}
 	// A CI gate refusal is the merge safety policy working as designed, even

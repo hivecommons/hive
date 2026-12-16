@@ -110,8 +110,8 @@ review are settled.
 | `GET` | `/api/widget/skin` | Dashboard auth/session or widget token | Widget Skin: the resolved palette, fonts, feel metrics and panel list a desktop widget renders from (RFC #22969 S-51). With no `skin` parameter the response resolves the caller's effective selection in the dashboard's order (person, then `by_device.desktop`, then the hive selection, then the hive default), using the minting owner as the viewer for a widget token or Linux widget key; a pinned `<owner>/<slug>[@version]` freezes one. Every widget read response also carries the followed look's digest in `X-Hive-Skin-Digest`. `target` names the widget (`ubersicht`, `kde`, `gnome`); `panels` trims the panel list. Accepts the read-only widget token in `X-Hive-Widget-Token`, like `/api/widget/summary`. | `pkg/dashboard/api.go:740` |
 | `GET` | `/api/widget/source/{name}` | Dashboard auth/session or widget token | Widget Source: one shipped Übersicht widget's current source plus its release digest, for the widget's own in-place update. Read-only and GET/HEAD only; `name` is a closed allowlist (`hive-status`, `activity`, `activity-detail`, `contributors`, `cost`, `customers`, `governor`), so an unknown name is a 404. The digest travels in `X-Hive-Widget-Version` and as the body's `hive-widget-version` marker; the serving build's time (unix seconds, from Go's embedded `vcs.time`, omitted when unknown) travels in `X-Hive-Widget-Built-At` and as the body's `WIDGET_BUILT_AT` line. The widget replaces itself only when the served build time is strictly newer than its recorded one, so an older hive cannot downgrade a newer install; it then carries its configuration block into the new source and atomically replaces its file. Accepts the read-only widget token in `X-Hive-Widget-Token`. | `pkg/dashboard/api.go:744` |
 | `GET` | `/api/widget/export` | Owner only | Widget Export: a ready Übersicht widget source with this hive's origin, a freshly minted read-only widget token and the skin choice baked in (`skin=` pins, default follow; `panels=` trims; `per_panel=1` returns one widget per panel). Minting rotates the hive's single widget token. With `target=kde` or `target=gnome` it exports Linux desktop widgets instead: one named, individually revocable Linux widget key per selected widget (`widgets=`, `name=`; KDE also takes `opacity=` 40 to 100 in steps of 10, default 100, the card's default opacity; any other value is a 400), each with its package files and a single install command, or one widget's archive with `format=zip`; the macOS/iPhone token is not touched. | `pkg/dashboard/api.go:745` |
-| `GET` | `/api/widget/keys` | Owner only | Linux Widget Keys: every named Linux widget key with its name, target, widget, creation and last-use time; never a key value. | `pkg/dashboard/api.go:762` |
-| `DELETE` | `/api/widget/keys/{id}` | Owner only | Revoke one Linux widget key; every other Linux key and the macOS/iPhone widget token keep working. | `pkg/dashboard/api.go:763` |
+| `GET` | `/api/widget/keys` | Owner only | Linux Widget Keys: every named Linux widget key with its name, target, widget, creation and last-use time; never a key value. | `pkg/dashboard/api.go:764` |
+| `DELETE` | `/api/widget/keys/{id}` | Owner only | Revoke one Linux widget key; every other Linux key and the macOS/iPhone widget token keep working. | `pkg/dashboard/api.go:765` |
 | `GET` | `/api/pane/{agent}` | Dashboard auth/session | Pane | `pkg/dashboard/api.go:152` |
 | `GET` | `/api/role` | Dashboard auth/session | Role | `pkg/dashboard/api.go:166` |
 | `POST` | `/api/reset-restarts/{agent}` | Owner only | Reset Restarts | `pkg/dashboard/api.go:188` |
@@ -128,24 +128,24 @@ review are settled.
 | `POST` | `/api/chat` | Dashboard auth/session | Chat | `pkg/dashboard/api.go:542` |
 | `GET` | `/api/auth/token` | Public | Auth Token | `pkg/dashboard/api.go:580` |
 | `POST` | `/api/auth/github-link/revoke` | Owner | Revoke GitHub Login Link (owner revokes an identity's hub-proven link; a body naming a login is refused, #19992) | `pkg/dashboard/api.go:581` |
-| `GET` | `/api/v1/` | GitHub token | Contributor v1 API dispatcher | `pkg/dashboard/api_contribute.go:395` |
-| `POST` | `/api/v1/` | GitHub token | Contributor v1 API dispatcher | `pkg/dashboard/api_contribute.go:396` |
-| `GET` | `/api/docs` | Dashboard auth/session | APIDocs | `pkg/dashboard/api_contribute.go:397` |
-| `GET` | `/leaderboard` | Public | Leaderboard Page | `pkg/dashboard/api_contribute.go:399` |
-| `GET` | `/api/leaderboard` | Public | Leaderboard API | `pkg/dashboard/api_contribute.go:400` |
-| `GET` | `/api/leaderboard/teams` | Public | Team Leaderboards | `pkg/dashboard/api_contribute.go:401` |
-| `GET` | `/api/leaderboard/style` | Public | Leaderboard Style | `pkg/dashboard/api_contribute.go:402` |
+| `GET` | `/api/v1/` | GitHub token | Contributor v1 API dispatcher | `pkg/dashboard/api_contribute.go:407` |
+| `POST` | `/api/v1/` | GitHub token | Contributor v1 API dispatcher | `pkg/dashboard/api_contribute.go:408` |
+| `GET` | `/api/docs` | Dashboard auth/session | APIDocs | `pkg/dashboard/api_contribute.go:409` |
+| `GET` | `/leaderboard` | Public | Leaderboard Page | `pkg/dashboard/api_contribute.go:411` |
+| `GET` | `/api/leaderboard` | Public | Leaderboard API | `pkg/dashboard/api_contribute.go:412` |
+| `GET` | `/api/leaderboard/teams` | Public | Team Leaderboards | `pkg/dashboard/api_contribute.go:413` |
+| `GET` | `/api/leaderboard/style` | Public | Leaderboard Style | `pkg/dashboard/api_contribute.go:414` |
 | `GET` | `/api/leaderboard/battle-log` | Public | Scrubbed public Battle Log activity feed for leaderboard widgets. | `pkg/dashboard/battle_log.go:108` |
 | `GET` | `/api/leaderboard/hive-of-week` | Public | Featured weekly project metadata, configured render URLs (empty when none), gource source URL, and embed snippets. | `pkg/dashboard/battle_log.go:109` |
 | `GET` | `/api/leaderboard/gource-log` | Public | Gource custom log source for a project/week, derived from public hive event data. | `pkg/dashboard/battle_log.go:110` |
 | `POST` | `/api/leaderboard/hive-of-week/archive` | Owner only | Archive the selected project's weekly gource source log into knowledge; stores source only, never rendered video. | `pkg/dashboard/battle_log.go:111` |
-| `GET` | `/api/leaderboard/contributor/{username}` | Public | Contributor Profile | `pkg/dashboard/api_contribute.go:409` |
-| `GET` | `/api/hives` | Dashboard auth/session | Hives List | `pkg/dashboard/api_contribute.go:420` |
-| `POST` | `/api/hives/register` | Dashboard auth/session | Hives Register | `pkg/dashboard/api_contribute.go:421` |
-| `POST` | `/api/hives/{id}/heartbeat` | Dashboard auth/session | Hives Heartbeat | `pkg/dashboard/api_contribute.go:422` |
-| `DELETE` | `/api/hives/{id}` | Owner only | Hives Delete | `pkg/dashboard/api_contribute.go:423` |
-| `POST` | `/api/hives/onboard` | Dashboard auth/session | Hives Onboard | `pkg/dashboard/api_contribute.go:424` |
-| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2226` |
+| `GET` | `/api/leaderboard/contributor/{username}` | Public | Contributor Profile | `pkg/dashboard/api_contribute.go:421` |
+| `GET` | `/api/hives` | Dashboard auth/session | Hives List | `pkg/dashboard/api_contribute.go:432` |
+| `POST` | `/api/hives/register` | Dashboard auth/session | Hives Register | `pkg/dashboard/api_contribute.go:433` |
+| `POST` | `/api/hives/{id}/heartbeat` | Dashboard auth/session | Hives Heartbeat | `pkg/dashboard/api_contribute.go:434` |
+| `DELETE` | `/api/hives/{id}` | Owner only | Hives Delete | `pkg/dashboard/api_contribute.go:435` |
+| `POST` | `/api/hives/onboard` | Dashboard auth/session | Hives Onboard | `pkg/dashboard/api_contribute.go:436` |
+| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2229` |
 
 ### Activity observation provenance
 
