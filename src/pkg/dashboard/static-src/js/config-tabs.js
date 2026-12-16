@@ -477,6 +477,7 @@
         '<div class="config-field"><label>One source per line: name url [ref] [path]</label>' +
           '<textarea id="skills-sources" rows="3" placeholder="ace-skills https://github.com/org/skills main skills">' + esc((data.sources || []).map(x => [x.name, x.url, x.ref || '', x.path || ''].join(' ').trim()).join('\n')) + '</textarea>' +
           '<div class="config-help">Each subdirectory holding a <code>SKILL.md</code> is imported unmodified (scripts and references included) into the registry directory, re-synced periodically. Name it in a skill list above like any other skill.</div>' +
+          '<div class="config-help">Fields: <code>skills.sources[].name</code>, <code>skills.sources[].url</code>, <code>skills.sources[].ref</code>, <code>skills.sources[].path</code>. Re-sync cadence is <code>skills.sync_interval</code> in hive.yaml (default 30m).</div>' +
         '</div>' +
         '<div class="config-subgroup">Per-agent skills ' + yamlHint('agents.<key>.skills[]') + '</div>' +
         (agentRows || '<p class="text-muted fs-sm">No agents configured.</p>') +
