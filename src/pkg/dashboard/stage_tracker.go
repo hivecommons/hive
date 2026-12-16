@@ -529,6 +529,22 @@ type StageTrackerItem struct {
 	NeedsHumanWhy           *StageTrackerNeedsHumanWhy `json:"needs_human_why,omitempty"`
 	FiledForHelp            string                     `json:"filed_for_help,omitempty"`
 	filedForHelpStuckReason string
+	// FiledForHelpIssue is, on a PR parked at 085 because its agent filed
+	// the issue it works on for outside help, that issue's number (same
+	// repository); FiledForHelp then names the filer. The row's "Let <filer>
+	// work on this" releases that issue (hivecommons/hive#24141).
+	FiledForHelpIssue int `json:"filed_for_help_issue,omitempty"`
+	// filedForHelpFilerCanClaim: the filer's own lane could claim the stuck
+	// issue once the marker is gone. filedForHelpReleaseOff /
+	// filedForHelpReleaseAfter / filedForHelpReleaseAt read
+	// project.filed_for_help_release_after for the row's tooltip.
+	// filedForHelpReleased: a maintainer released the PR's issue from the
+	// dashboard since the park was read.
+	filedForHelpFilerCanClaim bool
+	filedForHelpReleaseOff    bool
+	filedForHelpReleaseAfter  string
+	filedForHelpReleaseAt     time.Time
+	filedForHelpReleased      bool
 	// OnHold is true when the item wears a hold pill: paused on purpose,
 	// waiting on nobody.
 	OnHold bool `json:"on_hold,omitempty"`
