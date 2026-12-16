@@ -44466,8 +44466,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const resp = await fetch('/api/prs/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo) + '/' + number + '/queue-automerge', { method: 'POST' });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
-        showToast('Queued #' + number + ' for auto-merge when checks pass', 'success');
-        if (btn) { btn.textContent = '🔀'; btn.disabled = true; btn.title = 'Queued for Hive auto-merge'; btn.setAttribute('aria-label', 'Queued for Hive auto-merge'); }
+        // A queue that Prow cannot see must not read as a clean queue: when the
+        // `prow/lgtm` binding failed the response carries prow_reporting_error
+        // and a warning naming the step a person still owes, and the operator
+        // has to see it, not just the backend (hivecommons/hive#24356).
+        const warn = data && (data.warning || data.prow_reporting_error)
+          ? String(data.warning || data.prow_reporting_error) : '';
+        if (warn) {
+          showToast('Queued #' + number + ', but the Prow binding failed: ' + warn, 'warning', { persistent: true, dismissible: true });
+          if (btn) { btn.textContent = '🔀'; btn.disabled = true; btn.title = warn; btn.setAttribute('aria-label', warn); }
+        } else {
+          showToast('Queued #' + number + ' for auto-merge when checks pass', 'success');
+          if (btn) { btn.textContent = '🔀'; btn.disabled = true; btn.title = 'Queued for Hive auto-merge'; btn.setAttribute('aria-label', 'Queued for Hive auto-merge'); }
+        }
         fetch('/api/status').then(r => r.json()).then(render).catch(() => {});
       } catch (e) {
         showToast('Queue failed: ' + (e && e.message ? e.message : 'network error'), 'error');
