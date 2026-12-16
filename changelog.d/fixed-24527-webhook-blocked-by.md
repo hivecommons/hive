@@ -1,0 +1,1 @@
+- An issue with open GitHub "blocked by" links no longer shows as ready work, or gets offered to contributors and agents, after a webhook re-reads it ([#24527](https://github.com/hivecommons/hive/issues/24527)).
