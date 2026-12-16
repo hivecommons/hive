@@ -263,8 +263,6 @@ func TestDecisionOfferRulesRejectImpossibleOffers(t *testing.T) {
 	green.CIActivity = offeringsCI(green.Head, "passing", 0)
 	conflicting := offeringsPR(stagelabels.ReadyForHumanMerge, modNeedsRebase)
 	conflicting.CIActivity = offeringsCI(conflicting.Head, "passing", 0)
-	adopted := offeringsPR(stagelabels.NeedsDecision, modNeedsDecision)
-	adopted.Adopted = true
 
 	enabled := func(action string) StageTrackerDecisionOption {
 		return decisionOption(action, action, true, "")
@@ -277,7 +275,6 @@ func TestDecisionOfferRulesRejectImpossibleOffers(t *testing.T) {
 		{"approve without a passing verdict", noVerdict, enabled(decisionActionApprove)},
 		{"merge without a passing verdict", noVerdict, enabled(decisionActionMergeNow)},
 		{"queue merge on a conflicting branch", conflicting, enabled(decisionActionQueueMerge)},
-		{"adopt after the hive adopted", adopted, enabled(decisionActionAdopt)},
 		{"fix-CI label on a green head", green, StageTrackerDecisionOption{Action: decisionActionDelegate, Label: decisionNudgeFixCILabel, Enabled: true}},
 	} {
 		if why := decisionOfferRefusal(tc.it, tc.o); why == "" {

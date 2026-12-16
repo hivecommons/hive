@@ -1,9 +1,6 @@
 package dashboard
 
-import (
-	"slices"
-	"strings"
-)
+import "strings"
 
 // The offerings invariant (owner request, hivecommons/hive#24344): every
 // action the activity monitor offers on a row must be one the row's real
@@ -54,20 +51,13 @@ func decisionOfferRefusal(it StageTrackerItem, o StageTrackerDecisionOption) str
 		if o.Action == decisionActionQueueMerge && stageTrackerNeedsRebase(it) {
 			return decisionWhyConflictingQueue
 		}
-	case decisionActionAdopt, decisionActionAdoptNow:
-		if it.Adopted || it.AdoptionQueued {
-			return "It is already adopted; the hive is working its copy"
-		}
-		if slices.Contains(it.Modifiers, modHold) {
-			return decisionWhyHeld
-		}
 	}
 	return ""
 }
 
 // decisionPruneUnsatisfiableOffers drops or repairs every offer the row's
-// state cannot honour. An approval, a merge or an adopt is removed (a greyed
-// one still reads as a decision); a conflicting merge-queue offer is disabled
+// state cannot honour. An approval or a merge is removed (a greyed one still
+// reads as a decision); a conflicting merge-queue offer is disabled
 // with its reason; the delegate stays but loses the CI-failure words when no
 // blocking check is failing.
 func decisionPruneUnsatisfiableOffers(it StageTrackerItem, d *StageTrackerDecision) *StageTrackerDecision {
