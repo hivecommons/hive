@@ -308,7 +308,35 @@ const FORGEJO_TOKEN_CACHE = GH_TOKEN_CACHE + '.forgejo';
 const TASK_FILE = process.env.HIVE_TASK_FILE || '/tmp/contributor-task.json';
 const CONTRIBUTOR_CONFIG_DIR = process.env.HIVE_CONTRIBUTOR_CONFIG_DIR || path.join(process.env.HOME || process.cwd(), '.config', 'hive');
 const CONTRIBUTOR_ENV_FILE = process.env.HIVE_CONTRIBUTOR_ENV || path.join(CONTRIBUTOR_CONFIG_DIR, 'contributor.env');
-const RELAY_PID_FILE = process.env.HIVE_RELAY_PID_FILE || path.join(CONTRIBUTOR_CONFIG_DIR, 'contributor-relay.pid');
+// Per-instance state record (concurrent isolated relays, #24315).
+//
+// One contributor identity may run several relays at once, each as an isolated
+// INSTANCE. The named-instance path (`just contribute-hive-instance <profile>`)
+// gives each instance its own config dir; a relay started with
+// HIVE_CONTRIBUTOR_INSTANCE set inside one config dir is also an instance. The
+// PID record is that instance's state record, so a second instance never
+// overwrites the first's only record (hivecommons/hive#14833):
+//
+//   default instance  -> contributor-relay.pid        (unchanged, legacy name)
+//   named instance X  -> contributor-relay.<X>.pid
+//
+// The key is the sanitized HIVE_CONTRIBUTOR_INSTANCE and matches
+// hive_relay_instance_key() in bin/contributor-local-relay.sh, so the shell
+// guard and the relay name the SAME record.
+const INSTANCE_KEY_MAX_BYTES = 64;
+function sanitizeInstanceKey(raw) {
+  const cleaned = String(raw == null ? '' : raw).replace(/[^A-Za-z0-9._-]/g, '');
+  return cleaned.slice(0, INSTANCE_KEY_MAX_BYTES);
+}
+function relayInstanceKey() {
+  return sanitizeInstanceKey(process.env.HIVE_CONTRIBUTOR_INSTANCE || '') || 'default';
+}
+function relayPidFileNameFor(key) {
+  return key === 'default' ? 'contributor-relay.pid' : `contributor-relay.${key}.pid`;
+}
+const INSTANCE_KEY = relayInstanceKey();
+const RELAY_PID_FILE = process.env.HIVE_RELAY_PID_FILE
+  || path.join(CONTRIBUTOR_CONFIG_DIR, relayPidFileNameFor(INSTANCE_KEY));
 const HUBS_SEEN_FILE = process.env.HIVE_HUBS_SEEN_FILE || path.join(CONTRIBUTOR_CONFIG_DIR, 'hubs-seen.json');
 const RELAY_STATUS_FILE = process.env.HIVE_RELAY_STATUS_FILE || path.join(CONTRIBUTOR_CONFIG_DIR, 'relay-status.json');
 const relaySession = randomUUID();
@@ -4209,6 +4237,9 @@ function writeRelayPidFile() {
       pid: process.pid,
       started_at: relayStartedAt,
       session: relaySession,
+      // Which isolated instance owns this record, so a reader can pair it with
+      // its config dir and the session label it declares (#24315).
+      instance: INSTANCE_KEY,
       // The tmux session the relay drives, so `just contribute-stop` can end
       // it with the relay it stops (hivecommons/hive#14833).
       agent_session: (process.env.HIVE_AGENT_SESSION || '').trim() || undefined,
@@ -4231,6 +4262,63 @@ function writeRelayPidFile() {
   } catch (e) {
     console.error(`WARNING: could not write relay pid file ${RELAY_PID_FILE}: ${e.message}`);
   }
+}
+
+// relayPidRecordLive reports whether the pid in an existing pid record is a
+// live contributor relay. The process-identity check matters: a recycled pid
+// must never be read as "the previous relay still runs".
+function relayPidRecordLive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+  } catch (e) {
+    // EPERM means it exists but belongs to someone else; treat it as live so a
+    // record we cannot prove stale is never overwritten.
+    if (e.code !== 'EPERM') return false;
+  }
+  try {
+    if (fs.existsSync(`/proc/${pid}/cmdline`)) {
+      return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('contributor-relay');
+    }
+  } catch (_) {}
+  try {
+    return execFileSync('ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8' }).includes('contributor-relay');
+  } catch (_) {
+    return false;
+  }
+}
+
+// claimRelayPidRecord claims THIS instance's pid record atomically. Two relays
+// with the same instance key would otherwise race to overwrite one record, and
+// the loser's relay becomes unkillable, the failure #14833 describes. The
+// record path is per instance and 'wx' makes the claim exclusive: a live record
+// refuses the start with the message an operator needs; a stale one is replaced.
+// Returns false when the start must abort.
+function claimRelayPidRecord() {
+  const initial = {
+    pid: process.pid, started_at: relayStartedAt, session: relaySession, instance: INSTANCE_KEY,
+  };
+  try {
+    fs.mkdirSync(path.dirname(RELAY_PID_FILE), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(RELAY_PID_FILE, JSON.stringify(initial, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+    return true;
+  } catch (e) {
+    if (e.code !== 'EEXIST') {
+      // An unwritable record must not stop the relay: writeRelayPidFile already
+      // degrades the same way, and Stop has the container path as a fallback.
+      console.error(`WARNING: could not claim relay pid file ${RELAY_PID_FILE}: ${e.message}`);
+      return true;
+    }
+  }
+  let existing = null;
+  try { existing = JSON.parse(fs.readFileSync(RELAY_PID_FILE, 'utf8')); } catch (_) {}
+  if (existing && existing.pid !== process.pid && relayPidRecordLive(existing.pid)) {
+    const session = existing.agent_session ? `, tmux session ${existing.agent_session}` : '';
+    console.error(`A local relay is already running on this instance record (PID ${existing.pid}${session}). ` +
+      `Run \`just contribute-stop\` first, or start this relay as a different instance (HIVE_CONTRIBUTOR_INSTANCE).`);
+    return false;
+  }
+  return true;
 }
 
 function removeRelayPidFile() {
@@ -16449,6 +16537,10 @@ if (CHECK_ADMISSION) {
     HUBS_SEEN_FILE,
     RELAY_PID_FILE,
     writeRelayPidFile,
+    claimRelayPidRecord,
+    relayPidRecordLive,
+    INSTANCE_KEY,
+    relayInstanceKey,
     RELAY_STATUS_FILE,
     writeRelayStatus,
     // Test hook: mark a task key given-up at a chosen timestamp so isGivenUp's
@@ -16500,6 +16592,10 @@ if (CHECK_ADMISSION) {
   checkPersonalTokenAtStart();
   detectCapabilities();
   logBatchConfig();
+  // Claim this instance's pid record before anything else writes it (or starts
+  // an agent): a second process on the same record is refused here, and only
+  // here, so two relays can never fight over one record (#14833).
+  if (!claimRelayPidRecord()) process.exit(1);
   writeRelayPidFile();
   writeRelayStatus();
   connect();

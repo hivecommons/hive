@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -82,17 +83,22 @@ var ErrHubNotFound = errors.New("no such tracked hub")
 type Profile struct {
 	// Disabled pauses new work without forgetting credentials. Omitted means enabled.
 	// AuditLevel is the relay's local audit level (#13456); empty means lifecycle.
-	Disabled          bool                 `yaml:"disabled,omitempty" json:"disabled"`
-	Name              string               `yaml:"name" json:"name"`
-	Hub               string               `yaml:"hub" json:"hub"`
-	ContributorID     string               `yaml:"contributor_id,omitempty" json:"contributor_id,omitempty"`
-	RegistrationToken string               `yaml:"registration_token" json:"-"`
-	Session           string               `yaml:"session,omitempty" json:"session,omitempty"`
-	Backend           string               `yaml:"backend,omitempty" json:"backend,omitempty"`
-	Model             string               `yaml:"model,omitempty" json:"model,omitempty"`
-	AuditLevel        string               `yaml:"audit_level,omitempty" json:"audit_level,omitempty"`
-	AddedAt           time.Time            `yaml:"added_at,omitempty" json:"added_at,omitempty"`
-	Selection         *RepositorySelection `yaml:"selection,omitempty" json:"-"`
+	Disabled          bool   `yaml:"disabled,omitempty" json:"disabled"`
+	Name              string `yaml:"name" json:"name"`
+	Hub               string `yaml:"hub" json:"hub"`
+	ContributorID     string `yaml:"contributor_id,omitempty" json:"contributor_id,omitempty"`
+	RegistrationToken string `yaml:"registration_token" json:"-"`
+	Session           string `yaml:"session,omitempty" json:"session,omitempty"`
+	Backend           string `yaml:"backend,omitempty" json:"backend,omitempty"`
+	Model             string `yaml:"model,omitempty" json:"model,omitempty"`
+	// Effort is the reasoning effort this profile's relay launches with
+	// (AGENT_REASONING_EFFORT). Two profiles may target the SAME hive as
+	// separate instances (different model or effort, same contributor), so this
+	// selection lives on the profile rather than in shared shell state.
+	Effort     string               `yaml:"effort,omitempty" json:"effort,omitempty"`
+	AuditLevel string               `yaml:"audit_level,omitempty" json:"audit_level,omitempty"`
+	AddedAt    time.Time            `yaml:"added_at,omitempty" json:"added_at,omitempty"`
+	Selection  *RepositorySelection `yaml:"selection,omitempty" json:"-"`
 }
 
 // ProfileSet is the whole file: every hive, plus which one is active.
@@ -327,6 +333,13 @@ func (s *ProfileStore) ProjectProfile(name string) (string, error) {
 	} else {
 		env.set("AGENT_MODEL", profile.Model)
 	}
+	// A per-hub instance may run the same model at a different effort; the
+	// isolated env carries its own value and drops the source profile's.
+	if profile.Effort == "" {
+		env.unset("AGENT_REASONING_EFFORT")
+	} else {
+		env.set("AGENT_REASONING_EFFORT", profile.Effort)
+	}
 	if err := instance.writeFile(instance.EnvPath(), "contributor-*.env.tmp", env.render()); err != nil {
 		return "", fmt.Errorf("write isolated backend selection: %w", err)
 	}
@@ -357,6 +370,26 @@ func (s *ProfileStore) EnvPath() string { return filepath.Join(s.dir, contributo
 // RelayPIDPath reports where a running contributor relay advertises its PID
 // (or container identity) so `hivectl hives use` can ask it to reload.
 func (s *ProfileStore) RelayPIDPath() string { return filepath.Join(s.dir, relayPIDFileName) }
+
+// RelayPIDPaths lists every pid record in this profile's config dir: the default
+// contributor-relay.pid first (the record a single unnamed relay has always
+// written), then every per-instance contributor-relay.<instance>.pid in name
+// order. One config dir can now hold several concurrent isolated relays
+// (hivecommons/hive#24315), so callers that used to read the one record walk
+// this whole set instead. The default path is listed even when it does not
+// exist; readers skip os.ErrNotExist, and listing it first keeps the
+// single-relay read path (and its stubs) unchanged.
+func (s *ProfileStore) RelayPIDPaths() []string {
+	paths := []string{s.RelayPIDPath()}
+	matches, _ := filepath.Glob(filepath.Join(s.dir, "contributor-relay.*.pid"))
+	sort.Strings(matches)
+	for _, match := range matches {
+		if match != s.RelayPIDPath() {
+			paths = append(paths, match)
+		}
+	}
+	return paths
+}
 
 // HubsSeenPath reports where the relay records the last time each hub
 // authenticated or heartbeated successfully.
@@ -502,7 +535,7 @@ func (set *ProfileSet) Validate() error {
 		if err := validateEnvValue("registration_token", p.RegistrationToken); err != nil {
 			return fmt.Errorf("profile %q: %w", p.Name, err)
 		}
-		for field, value := range map[string]string{"session": p.Session, "backend": p.Backend, "model": p.Model} {
+		for field, value := range map[string]string{"session": p.Session, "backend": p.Backend, "model": p.Model, "effort": p.Effort} {
 			if value == "" {
 				continue
 			}
