@@ -129,37 +129,48 @@ func TestCavemanNpmCachePathFallsBackWhenRemovalFails(t *testing.T) {
 }
 
 func TestProbeAndRepairCavemanOrdering(t *testing.T) {
+	const (
+		healthy      = cavemanVerdictHealthy
+		missing      = cavemanVerdictMissing
+		ambiguous    = cavemanVerdictAmbiguous
+		unregistered = cavemanVerdictUnregistered
+		unknown      = cavemanVerdictUnknown
+	)
 	cases := []struct {
 		name        string
-		probes      [][2]bool // successive (missing, healthy) results
+		probes      []cavemanVerdict // successive probe verdicts
 		allowRepair bool
 		wantCalls   string
-		wantMissing bool
-		wantHealthy bool
+		wantVerdict cavemanVerdict
 		wantRepair  bool
 	}{
-		{"healthy", [][2]bool{{false, true}}, true, "probe", false, true, false},
-		{"missing, repair disabled", [][2]bool{{true, false}}, false, "probe", true, false, false},
-		{"repair restores hook", [][2]bool{{true, false}, {false, true}}, true, "probe,repair,probe", false, true, true},
-		{"repair fails", [][2]bool{{true, false}, {true, false}}, true, "probe,repair,probe", true, false, true},
+		{"healthy", []cavemanVerdict{healthy}, true, "probe", healthy, false},
+		{"missing, repair disabled", []cavemanVerdict{missing}, false, "probe", missing, false},
+		{"repair restores hook", []cavemanVerdict{missing, healthy}, true, "probe,repair,probe", healthy, true},
+		{"repair fails", []cavemanVerdict{missing, missing}, true, "probe,repair,probe", missing, true},
+		{"repair leaves no registration", []cavemanVerdict{missing, unregistered}, true, "probe,repair,probe", unregistered, true},
+		// #24347: an install that skipped is repaired too, not left raised.
+		{"unregistered is repaired", []cavemanVerdict{unregistered, healthy}, true, "probe,repair,probe", healthy, true},
+		{"ambiguous is not repaired", []cavemanVerdict{ambiguous}, true, "probe", ambiguous, false},
+		{"probe failure is not repaired", []cavemanVerdict{unknown}, true, "probe", unknown, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls []string
 			n := 0
-			probe := func() (bool, bool) {
+			probe := func() cavemanVerdict {
 				calls = append(calls, "probe")
-				r := tc.probes[n]
+				v := tc.probes[n]
 				n++
-				return r[0], r[1]
+				return v
 			}
 			repair := func() { calls = append(calls, "repair") }
-			missing, healthy, repaired := probeAndRepairCaveman(probe, repair, tc.allowRepair)
+			verdict, repaired := probeAndRepairCaveman(probe, repair, tc.allowRepair)
 			if got := strings.Join(calls, ","); got != tc.wantCalls {
 				t.Errorf("calls = %q, want %q", got, tc.wantCalls)
 			}
-			if missing != tc.wantMissing || healthy != tc.wantHealthy || repaired != tc.wantRepair {
-				t.Errorf("got (%v,%v,%v), want (%v,%v,%v)", missing, healthy, repaired, tc.wantMissing, tc.wantHealthy, tc.wantRepair)
+			if verdict != tc.wantVerdict || repaired != tc.wantRepair {
+				t.Errorf("got (%v,%v), want (%v,%v)", verdict, repaired, tc.wantVerdict, tc.wantRepair)
 			}
 		})
 	}

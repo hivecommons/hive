@@ -140,14 +140,7 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 		m.ensureClaudeRemoteControlDefault(agent)
 	}
 
-	if agent.Config.CavemanMode != "" {
-		if backend == "claude" && !isInference {
-			// With the probe after the install, shows whether the install
-			// itself breaks a registration that was healthy (#24347).
-			m.logCavemanRegistry(agent, "before-install")
-		}
-		m.installCavemanForAgent(agent, backend)
-	}
+	m.installCavemanForLaunch(agent, backend, isInference)
 	m.installJevForAgent(agent, backend)
 
 	effort := configuredLaunchEffort(agent, backend)
@@ -181,21 +174,10 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	// Advisor lane (#9722): project the turn-end hook into the backend at
 	// launch — a settings argument for Claude Code — never a config-file edit.
 	advisorFlag := m.advisorLaunchFlag(agent, backend, isInference)
-	cavemanHealthy := false
-	cavemanMissing := false
+	cavemanState := cavemanVerdictUnknown
 	if backend == "claude" && !isInference {
 		var cavemanRepaired bool
-		// Repair is allowed even when CavemanMode is empty: repairCavemanForAgent
-		// uninstalls first and its reinstall early-returns on empty mode, so for
-		// agents that never asked for caveman this is an uninstall-only cleanup
-		// of a broken registration. Without it, a missing hook in a shared/manual
-		// install re-probes, re-disables and re-observes on every launch forever
-		// (#23846); with it, the second probe finds no registration and stops.
-		cavemanMissing, cavemanHealthy, cavemanRepaired = probeAndRepairCaveman(
-			func() (bool, bool) { return m.cavemanHooksMissing(agent) },
-			func() { m.repairCavemanForAgent(agent, backend) },
-			true,
-		)
+		cavemanState, cavemanRepaired = m.checkCavemanForLaunch(agent)
 		if cavemanRepaired {
 			// A surviving pane still runs the CLI that loaded the broken
 			// plugin, and the condition raised by the first probe is only
@@ -205,6 +187,8 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	} else {
 		m.clearCondition(crux.ClassCavemanPluginMissing, agent.Name)
 	}
+	cavemanMissing := cavemanState == cavemanVerdictMissing
+	cavemanHealthy := cavemanState == cavemanVerdictHealthy
 	if cavemanMissing {
 		settings, err := cavemanHookSettings(advisorFlag != "")
 		if err != nil {

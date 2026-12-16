@@ -8,18 +8,23 @@ import (
 	"syscall"
 )
 
+// cavemanInstallerRef is the caveman installer the npx backends run. Use a
+// commit archive so npm does not need git ls-remote or its SSH fallback to
+// fetch the installer on hosted agents. This is v1.9.1; bump deliberately
+// after checking --help (upstream removed --mode). Keep cavemanSkillsRef on
+// the matching tag: `skills add` uses `git clone --branch <ref>`, which
+// cannot clone a bare commit SHA. Bump both pins together so every backend
+// installs the same release.
+const cavemanInstallerRef = "https://codeload.github.com/JuliusBrussee/caveman/tar.gz/0d95a81d35a9f2d123a5e9430d1cfc43d55f1bb0"
+
+const cavemanSkillsRef = "JuliusBrussee/caveman#v1.9.1"
+
 // installCavemanForAgent runs the backend-specific caveman installer before
 // the agent CLI starts. Auto-activating backends (claude, copilot, gemini)
 // get caveman wired in so it's active from message one. Per-session backends
 // (goose, codex, aider) get the skill pre-installed; activation happens via
 // /caveman command sent after launch.
 func (m *Manager) installCavemanForAgent(agent *AgentProcess, backend string) {
-	m.runCavemanInstall(agent, backend, false)
-}
-
-// runCavemanInstall runs the installer; force makes it reinstall even when it
-// believes caveman is already installed (see repairCavemanForAgent).
-func (m *Manager) runCavemanInstall(agent *AgentProcess, backend string, force bool) {
 	mode := agent.Config.CavemanMode
 	if mode == "" {
 		return
@@ -35,7 +40,7 @@ func (m *Manager) runCavemanInstall(agent *AgentProcess, backend string, force b
 		}
 	}
 
-	m.logger.Info("installing caveman", "agent", agent.Name, "backend", backend, "mode", mode, "force", force)
+	m.logger.Info("installing caveman", "agent", agent.Name, "backend", backend, "mode", mode)
 
 	// The installer must run AS THE AGENT USER, not as the hive user. Caveman
 	// spawns the backend's own CLI (`claude plugin list` / `plugin install`,
@@ -52,12 +57,17 @@ func (m *Manager) runCavemanInstall(agent *AgentProcess, backend string, force b
 	if agent.UID > 0 {
 		userSpec = m.agentExecUserSpec(agent)
 	}
-	argv := cavemanInstallArgvForce(backend, mode, userSpec, force)
+	argv := cavemanInstallArgv(backend, mode, userSpec)
 	if argv == nil {
 		m.logger.Info("caveman not supported for backend", "backend", backend)
 		return
 	}
+	m.runCavemanInstaller(agent, home, userSpec, argv)
+}
 
+// runCavemanInstaller runs one caveman installer argv for the agent, with
+// the agent's HOME and a per-agent npm cache, and logs a failure.
+func (m *Manager) runCavemanInstaller(agent *AgentProcess, home, userSpec string, argv []string) {
 	agentDir := filepath.Join("/data/agents", agent.Name)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = agentDir
@@ -71,7 +81,11 @@ func (m *Manager) runCavemanInstall(agent *AgentProcess, backend string, force b
 	} else {
 		cmd.Env = append(os.Environ(), "HOME="+home, "npm_config_cache="+npmCache)
 	}
-	if out, err := cmd.CombinedOutput(); err != nil {
+	run := m.cavemanInstallExec
+	if run == nil {
+		run = (*exec.Cmd).CombinedOutput
+	}
+	if out, err := run(cmd); err != nil {
 		m.logger.Warn("caveman install failed", "agent", agent.Name, "error", err, "output", string(out))
 	}
 }
@@ -82,22 +96,6 @@ func (m *Manager) runCavemanInstall(agent *AgentProcess, backend string, force b
 // caveman spawns — runs as the agent user (see installCavemanForAgent for
 // why that is load-bearing).
 func cavemanInstallArgv(backend, mode, userSpec string) []string {
-	return cavemanInstallArgvForce(backend, mode, userSpec, false)
-}
-
-// cavemanInstallArgvForce is cavemanInstallArgv with the installer's --force
-// flag when force is set. Only the npx caveman installer (claude, copilot,
-// gemini) takes it; `skills add` backends ignore force.
-func cavemanInstallArgvForce(backend, mode, userSpec string, force bool) []string {
-	// Use a commit archive so npm does not need git ls-remote or its SSH
-	// fallback to fetch the installer on hosted agents. This is v1.9.1;
-	// bump deliberately after checking --help (upstream removed --mode).
-	// Keep the skills ref on the matching tag: `skills add` uses
-	// `git clone --branch <ref>`, which cannot clone a bare commit SHA.
-	// Bump both pins together so every backend installs the same release.
-
-	const cavemanRef = "https://codeload.github.com/JuliusBrussee/caveman/tar.gz/0d95a81d35a9f2d123a5e9430d1cfc43d55f1bb0"
-	const skillsRef = "JuliusBrussee/caveman#v1.9.1"
 	// Upstream replaced `--mode full|minimal` with `--all` / `--minimal`
 	// (--all = hooks + init).
 	modeFlag := "--all"
@@ -108,27 +106,44 @@ func cavemanInstallArgvForce(backend, mode, userSpec string, force bool) []strin
 	var argv []string
 	switch backend {
 	case "claude":
-		argv = []string{"npx", "-y", cavemanRef, "--", "--only", "claude", modeFlag}
+		argv = []string{"npx", "-y", cavemanInstallerRef, "--", "--only", "claude", modeFlag}
 	case "copilot":
-		argv = []string{"npx", "-y", cavemanRef, "--", "--only", "copilot", "--with-init", modeFlag}
+		argv = []string{"npx", "-y", cavemanInstallerRef, "--", "--only", "copilot", "--with-init", modeFlag}
 	case "gemini":
-		argv = []string{"npx", "-y", cavemanRef, "--", "--only", "gemini", modeFlag}
+		argv = []string{"npx", "-y", cavemanInstallerRef, "--", "--only", "gemini", modeFlag}
 	case "goose":
-		argv = []string{"npx", "-y", "skills", "add", skillsRef, "-a", "goose", "-y"}
+		argv = []string{"npx", "-y", "skills", "add", cavemanSkillsRef, "-a", "goose", "-y"}
 	case "codex":
-		argv = []string{"npx", "-y", "skills", "add", skillsRef, "-a", "codex", "-y"}
+		argv = []string{"npx", "-y", "skills", "add", cavemanSkillsRef, "-a", "codex", "-y"}
 	case "aider":
-		argv = []string{"npx", "-y", "skills", "add", skillsRef, "-a", "aider-desk", "-y"}
+		argv = []string{"npx", "-y", "skills", "add", cavemanSkillsRef, "-a", "aider-desk", "-y"}
 	default:
 		return nil
 	}
-	if force && argv[2] == cavemanRef {
-		argv = append(argv, "--force")
+	return withAgentUser(argv, userSpec)
+}
+
+// cavemanRepairArgv builds the argv for the repair reinstall of the Claude
+// Code plugin (the probe and repair are claude-only). It forces the plugin
+// install: unforced, the pinned installer skips `claude plugin install`
+// whenever `claude plugin list` output matches /caveman/i, which the shared
+// settings' enabledPlugins entry still produces after the drop (#24347).
+//
+// --force in that installer is global: it also makes the per-repo init
+// (`--all`) overwrite rule files it otherwise leaves alone. The repair passes
+// --minimal, which turns off init, standalone hooks and the MCP proxy, so the
+// force reaches only the plugin install. The launch's normal install has
+// already run with the agent's mode flag.
+func cavemanRepairArgv(userSpec string) []string {
+	return withAgentUser([]string{"npx", "-y", cavemanInstallerRef, "--", "--only", "claude", "--minimal", "--force"}, userSpec)
+}
+
+// withAgentUser prefixes argv with su-exec when userSpec names an agent user.
+func withAgentUser(argv []string, userSpec string) []string {
+	if userSpec == "" {
+		return argv
 	}
-	if userSpec != "" {
-		argv = append([]string{"su-exec", userSpec}, argv...)
-	}
-	return argv
+	return append([]string{"su-exec", userSpec}, argv...)
 }
 
 // cavemanNpmCachePath returns the npm cache dir for an agent's caveman
@@ -162,37 +177,71 @@ func cavemanNpmCachePath(agentDir string, uid int) string {
 }
 
 // repairCavemanForAgent drops a caveman plugin registration whose hook file
-// is missing and reinstalls it, so the launch self-heals instead of only
-// disabling the plugin. The drop edits only the agent's own plugin registry
-// and cache, never the hive-owned shared settings.json (#24169).
+// is missing and force-reinstalls the plugin, so the launch self-heals
+// instead of only disabling it. The drop edits only the agent's own plugin
+// registry and cache, never the hive-owned shared settings.json (#24169).
+// Claude-only, like the probe. An agent with no caveman mode gets the drop
+// only: that cleans up a broken shared or manual registration (#23846).
 //
-// The reinstall is forced. Without --force the installer decides "already
-// installed" from `claude plugin list` output matching /caveman/i, which the
-// shared settings' enabledPlugins entry still produces after the drop; it
-// then skipped `claude plugin install`, the second probe saw no registration
-// and counted it as clean, and the next launch found the hook missing again
+// The reinstall is forced (see cavemanRepairArgv). Unforced, it skipped the
+// plugin install after the drop, the second probe saw no registration and
+// counted it as clean, and the next launch found the hook missing again
 // (#24347).
-func (m *Manager) repairCavemanForAgent(agent *AgentProcess, backend string) {
+func (m *Manager) repairCavemanForAgent(agent *AgentProcess) {
 	home, workdir, userSpec := m.cavemanAgentPaths(agent)
 	if err := dropBrokenCavemanRegistration(home, workdir, userSpec); err != nil {
 		m.logger.Warn("caveman uninstall failed", "agent", agent.Name, "error", err)
 	}
-	m.runCavemanInstall(agent, backend, true)
-	if agent.Config.CavemanMode != "" {
-		m.logCavemanRegistry(agent, "after-repair")
+	if agent.Config.CavemanMode == "" {
+		return
 	}
+	m.logger.Info("reinstalling caveman plugin", "agent", agent.Name, "mode", agent.Config.CavemanMode, "force", true)
+	m.runCavemanInstaller(agent, home, userSpec, cavemanRepairArgv(userSpec))
+	m.logCavemanRegistry(agent, "after-repair")
 }
 
-// probeAndRepairCaveman inspects the caveman hooks and, when one is missing
-// and repair is allowed, repairs once and inspects again, so the plugin is
-// only disabled when the repair did not restore the hook. repaired reports
-// whether a repair ran.
-func probeAndRepairCaveman(probe func() (missing, healthy bool), repair func(), allowRepair bool) (missing, healthy, repaired bool) {
-	missing, healthy = probe()
-	if !missing || !allowRepair {
-		return missing, healthy, false
+// installCavemanForLaunch is the launch's pre-CLI caveman step: the normal
+// install, preceded for claude by a registry log that, with the probe after
+// the install, shows whether the install itself breaks a registration that
+// was healthy (#24347).
+func (m *Manager) installCavemanForLaunch(agent *AgentProcess, backend string, isInference bool) {
+	if agent.Config.CavemanMode == "" {
+		return
+	}
+	if backend == "claude" && !isInference {
+		m.logCavemanRegistry(agent, "before-install")
+	}
+	m.installCavemanForAgent(agent, backend)
+}
+
+// checkCavemanForLaunch probes a claude agent's caveman hooks after the
+// install and repairs once when the hook is missing or the wanted plugin is
+// unregistered. The caller disables the plugin on cavemanVerdictMissing and
+// clears caveman_plugin_missing on cavemanVerdictHealthy once a fresh CLI is
+// started.
+//
+// Repair is allowed even when CavemanMode is empty: the repair then only
+// drops the broken registration. Without it, a missing hook in a
+// shared/manual install re-probes, re-disables and re-observes on every
+// launch forever (#23846); with it, the second probe finds no registration
+// and stops.
+func (m *Manager) checkCavemanForLaunch(agent *AgentProcess) (verdict cavemanVerdict, repaired bool) {
+	return probeAndRepairCaveman(
+		func() cavemanVerdict { return m.probeCaveman(agent) },
+		func() { m.repairCavemanForAgent(agent) },
+		true,
+	)
+}
+
+// probeAndRepairCaveman inspects the caveman hooks and, when the hook is
+// missing or the wanted plugin is not registered and repair is allowed,
+// repairs once and inspects again, so the plugin is only disabled when the
+// repair did not restore the hook. repaired reports whether a repair ran.
+func probeAndRepairCaveman(probe func() cavemanVerdict, repair func(), allowRepair bool) (verdict cavemanVerdict, repaired bool) {
+	verdict = probe()
+	if !verdict.needsRepair() || !allowRepair {
+		return verdict, false
 	}
 	repair()
-	missing, healthy = probe()
-	return missing, healthy, true
+	return probe(), true
 }

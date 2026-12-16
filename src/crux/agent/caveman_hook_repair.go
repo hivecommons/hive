@@ -121,25 +121,63 @@ type cavemanRegistryEntry struct {
 	Exists      bool   `json:"exists"`
 }
 
+// cavemanVerdict is the launch decision drawn from one caveman probe.
+type cavemanVerdict int
+
+const (
+	// cavemanVerdictUnknown: the probe failed. Nothing is disabled, repaired
+	// or cleared.
+	cavemanVerdictUnknown cavemanVerdict = iota
+	// cavemanVerdictHealthy: the launch may clear a raised
+	// caveman_plugin_missing condition once a fresh CLI starts.
+	cavemanVerdictHealthy
+	// cavemanVerdictMissing: a registration points at a missing hook and no
+	// healthy one applies; the plugin must be repaired or disabled.
+	cavemanVerdictMissing
+	// cavemanVerdictAmbiguous: healthy and missing registrations both apply,
+	// so which copy is active is unknown. Reported, not repaired.
+	cavemanVerdictAmbiguous
+	// cavemanVerdictUnregistered: the agent's caveman mode asks for the
+	// plugin, settings do not disable it, and no registration applies. That
+	// is what an install that silently skipped leaves behind (#24347). It is
+	// repaired like a missing hook and never reported healthy.
+	cavemanVerdictUnregistered
+)
+
+func (v cavemanVerdict) String() string {
+	switch v {
+	case cavemanVerdictHealthy:
+		return "healthy"
+	case cavemanVerdictMissing:
+		return "missing"
+	case cavemanVerdictAmbiguous:
+		return "ambiguous"
+	case cavemanVerdictUnregistered:
+		return "unregistered"
+	default:
+		return "unknown"
+	}
+}
+
+// needsRepair reports whether a repair (drop and forced reinstall) can fix
+// the verdict.
+func (v cavemanVerdict) needsRepair() bool {
+	return v == cavemanVerdictMissing || v == cavemanVerdictUnregistered
+}
+
 // cavemanProbeVerdict turns a probe result into the launch decision.
 // wantInstalled is true when the agent's caveman mode asks for the plugin.
-// missing: a registration points at a missing hook and the plugin must be
-// disabled or repaired. healthy: the launch may clear a raised
-// caveman_plugin_missing condition. unregistered: the plugin was wanted but
-// no registration applies, which is what an install that silently skipped
-// leaves behind (#24347); it is never reported healthy, so the condition
-// raised before a repair is not cleared by a repair that installed nothing.
-func cavemanProbeVerdict(result cavemanHookProbeResult, wantInstalled bool) (missing, healthy, unregistered bool) {
-	if len(result.Missing) > 0 {
-		if result.Healthy {
-			return false, false, false
-		}
-		return true, false, false
+func cavemanProbeVerdict(result cavemanHookProbeResult, wantInstalled bool) cavemanVerdict {
+	switch {
+	case len(result.Missing) > 0 && result.Healthy:
+		return cavemanVerdictAmbiguous
+	case len(result.Missing) > 0:
+		return cavemanVerdictMissing
+	case wantInstalled && !result.Healthy && !result.Disabled:
+		return cavemanVerdictUnregistered
+	default:
+		return cavemanVerdictHealthy
 	}
-	if wantInstalled && !result.Healthy && !result.Disabled {
-		return false, false, true
-	}
-	return false, true, false
 }
 
 // cavemanEntriesLog formats registry entries for one log attribute.
@@ -303,30 +341,35 @@ func (m *Manager) logCavemanRegistry(agent *AgentProcess, stage string) {
 	m.logger.Info("caveman registry", "agent", agent.Name, "stage", stage, "disabled", result.Disabled, "entries", cavemanEntriesLog(result.Entries))
 }
 
-func (m *Manager) cavemanHooksMissing(agent *AgentProcess) (bool, bool) {
+// probeCaveman inspects the agent's caveman hooks, logs the verdict that is
+// not healthy and observes caveman_plugin_missing for it. It never clears the
+// condition: the launch does that once it actually starts a fresh CLI, since
+// a surviving pane may still have the plugin disabled.
+func (m *Manager) probeCaveman(agent *AgentProcess) cavemanVerdict {
 	home, workdir, userSpec := m.cavemanAgentPaths(agent)
+	registry := filepath.Join(home, ".claude", "plugins", "installed_plugins.json")
 	result, err := inspectCavemanHooks(home, workdir, userSpec)
 	if err != nil {
-		m.logger.Warn("failed to inspect caveman plugin hooks", "agent", agent.Name, "path", filepath.Join(home, ".claude", "plugins", "installed_plugins.json"), "error", err)
-		return false, false
+		m.logger.Warn("failed to inspect caveman plugin hooks", "agent", agent.Name, "path", registry, "error", err)
+		return cavemanVerdictUnknown
 	}
 	entries := cavemanEntriesLog(result.Entries)
-	missing, healthy, unregistered := cavemanProbeVerdict(result, agent.Config.CavemanMode != "")
-	switch {
-	case len(result.Missing) > 0 && result.Healthy:
+	verdict := cavemanProbeVerdict(result, agent.Config.CavemanMode != "")
+	switch verdict {
+	case cavemanVerdictAmbiguous:
 		m.logger.Warn("caveman has both healthy and missing installations; active plugin is ambiguous", "agent", agent.Name, "path", result.Missing[0], "entries", entries)
 		m.observeCondition(crux.ClassCavemanPluginMissing, agent.Name, "Caveman has both healthy and missing installations; inspect plugin scopes and reinstall the broken copy.", result.Missing[0])
-	case missing:
+	case cavemanVerdictMissing:
 		for _, path := range result.Missing {
 			m.logger.Warn("caveman hook missing; disabling plugin for this launch", "agent", agent.Name, "path", path, "entries", entries)
 		}
 		m.observeCondition(crux.ClassCavemanPluginMissing, agent.Name, "Caveman plugin hook is missing; plugin disabled for this launch. Reinstall the plugin for this agent.", result.Missing[0])
-	case unregistered:
-		// Not a broken hook, so nothing to disable; but not healthy either:
-		// the install ran and left no registration.
-		m.logger.Warn("caveman plugin is not registered after install", "agent", agent.Name, "mode", agent.Config.CavemanMode, "path", filepath.Join(home, ".claude", "plugins", "installed_plugins.json"))
+	case cavemanVerdictUnregistered:
+		// Not a broken hook, so nothing to disable; but not healthy either.
+		// The launch repairs it with a forced reinstall, and if that also
+		// leaves no registration the condition stays raised with this text.
+		m.logger.Warn("caveman plugin is not registered after install", "agent", agent.Name, "mode", agent.Config.CavemanMode, "path", registry)
+		m.observeCondition(crux.ClassCavemanPluginMissing, agent.Name, "Caveman plugin is not registered after install; each launch force-reinstalls it. If this stays raised, check the caveman installer output in the hive log for this agent.", registry)
 	}
-	// A surviving pane may still have the plugin disabled. The caller only
-	// clears the condition after it actually starts a fresh CLI.
-	return missing, healthy
+	return verdict
 }

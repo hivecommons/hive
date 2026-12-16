@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -873,6 +874,11 @@ type Manager struct {
 	sandboxMutation      effects.Boundary
 	sandboxAuditCallback atomic.Pointer[func(agent, action, detail string)]
 	sandboxReadRelay     sandboxReadRelayState
+
+	// cavemanInstallExec runs a caveman installer command; nil runs it with
+	// CombinedOutput. Tests stub it to drive the launch's install, probe and
+	// repair without npx (#24347).
+	cavemanInstallExec func(*exec.Cmd) ([]byte, error)
 
 	// terminal is the nil-safe pane/tmux boundary. Nil means use the real tmux
 	// implementation, preserving zero-value Manager behavior in tests.
