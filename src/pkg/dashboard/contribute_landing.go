@@ -6723,6 +6723,13 @@ function ccModelAllowlistCell(p,canEdit){
   function list(a){return (a&&a.length)?a.map(esc).join(', '):'&mdash;';}
   var strict=p.reject_unknown_models?'strict &middot; ':'';
   var n=p.model_notice;
+  if(n&&n.models_enforced&&n.model_guidance){
+    var examples=n.models&&n.models.length?' Examples of accepted model patterns: '+list(n.models):'';
+    var raw=(canEdit&&p.allow_models&&p.allow_models.length)
+      ?' <details class="ops-model-patterns"><summary class="ops-note">Show patterns</summary><span class="ops-note">'+list(p.allow_models)+'</span></details>'
+      :'';
+    return strict+esc(n.model_guidance)+examples+raw;
+  }
   if(n&&n.models_enforced&&!n.models_are_patterns&&n.models&&n.models.length){
     var patterns=(canEdit&&p.allow_models&&p.allow_models.length)
       ?' <details class="ops-model-patterns"><summary class="ops-note">Show patterns</summary><span class="ops-note">'+list(p.allow_models)+'</span></details>'

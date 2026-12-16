@@ -21140,9 +21140,27 @@ test('#24110 modelRejectionLines names accepted models, how to set one, and wher
     assert.match(named, /model ID of one of these: export AGENT_MODEL=<model-id>/);
     assert.match(named, /Want to use a different model\? Put in a request with a maintainer: https:\/\/github\.com\/hivecommons\/hive\/issues\/new/);
     assert.doesNotMatch(named, /export AGENT_MODEL=<model>$/m);
-    const patterns = relay.modelRejectionLines({ accepted_models: ['/claude-opus-5/'], accepted_models_are_patterns: true }).join('\n');
+    const patterns = relay.modelRejectionLines({ accepted_models: ['claude-opus-5*'], accepted_models_are_patterns: true }).join('\n');
     assert.match(patterns, /model ID matching one of these/);
     assert.match(patterns, /Put in a request with a maintainer\.$/);
+  } finally { teardown(relay); }
+});
+
+test('#24277 model rejection gives maintainer guidance and a request link without model names', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    const guidance = 'This hive accepts only certain models. Ask a maintainer which ones.';
+    const refusal = {
+      model_guidance: guidance,
+      model_request_url: 'https://example.com/request',
+      min_reasoning_effort: 'low',
+    };
+    assert.strictEqual(relay.permanentRefusalKind(refusal), 'model');
+    const result = relay.modelRejectionLines(refusal).join('\n');
+    assert.ok(result.includes(guidance));
+    assert.match(result, /Minimum reasoning effort: low\./);
+    assert.match(result, /Put in a request with a maintainer: https:\/\/example\.com\/request/);
+    assert.doesNotMatch(result, /export AGENT_MODEL/);
   } finally { teardown(relay); }
 });
 

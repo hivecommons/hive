@@ -5095,9 +5095,11 @@ const HUB_TEXT_MAX_LEN = 2000;
 function modelRejectionLines(msg) {
   const models = (msg && Array.isArray(msg.accepted_models)) ? msg.accepted_models.map(sanitizeHubText).filter(Boolean) : [];
   const floor = sanitizeHubText(msg && msg.min_reasoning_effort);
+  const guidance = sanitizeHubText(msg && msg.model_guidance);
   const lines = [];
+  if (guidance) lines.push('', guidance);
   if (models.length) {
-    lines.push('', 'Models this hive accepts:');
+    lines.push('', guidance ? 'Examples of accepted model patterns:' : 'Models this hive accepts:');
     models.forEach(m => lines.push('  - ' + m));
     lines.push('');
     if (msg.accepted_models_are_patterns) {
@@ -5109,7 +5111,7 @@ function modelRejectionLines(msg) {
   if (floor) {
     lines.push(`Minimum reasoning effort: ${floor}. To set it: export AGENT_REASONING_EFFORT=<level>`);
   }
-  if (models.length) {
+  if (models.length || guidance) {
     const link = sanitizeHubText(msg.model_request_url);
     lines.push('Want to use a different model? Put in a request with a maintainer' + (/^https?:\/\//i.test(link) ? ': ' + link : '.'));
   }
@@ -15472,7 +15474,11 @@ function handleMessage(data, hub) {
         if (!hub.refusedModels) hub.refusedModels = new Set();
         hub.refusedModels.add(MODEL);
         hub.acceptedModels = Array.isArray(msg.accepted_models) ? msg.accepted_models.map(m => sanitizeHubText(String(m))).filter(Boolean) : [];
-        console.log(`${hiveShortName(hub)} does not accept model ${MODEL}${hub.acceptedModels.length ? ` (accepted: ${hub.acceptedModels.join(', ')})` : ''}`);
+        const listed = !msg.model_guidance && hub.acceptedModels.length ? ` (accepted: ${hub.acceptedModels.join(', ')})` : '';
+        console.log(`${hiveShortName(hub)} does not accept model ${MODEL}${listed}`);
+        if (msg.model_guidance) {
+          for (const line of modelRejectionLines(msg)) console.log(line);
+        }
         requestWork(hub, 'model_not_accepted');
         break;
       }
@@ -15609,7 +15615,7 @@ function wsCloseCorrelation(hub, now = Date.now()) {
 // keeps the old exit behaviour.
 function permanentRefusalKind(msg) {
   if (!msg) return null;
-  if (Array.isArray(msg.accepted_models) && msg.accepted_models.length > 0) return 'model';
+  if (msg.model_guidance || (Array.isArray(msg.accepted_models) && msg.accepted_models.length > 0)) return 'model';
   if (msg.min_reasoning_effort) return 'effort';
   const reason = String(msg.reason || '');
   if (/not accepted by this hive|^No model reported/i.test(reason)) return 'model';
