@@ -1182,6 +1182,16 @@ over the first:
 - Capacity stays explicit: one config dir runs at most
   `HIVE_LOCAL_RELAY_MAX_INSTANCES` live isolated relays (default 32), and the
   guard refuses loudly past it.
+- Only the PID record is keyed per instance. The remaining local state —
+  `relay-status.json`, `hubs-seen.json`, the relay activity history and the
+  GitHub token cache — stays per config dir, so two instances started inside
+  ONE config dir (setting `HIVE_CONTRIBUTOR_INSTANCE` by hand rather than
+  through `just contribute-hive-instance`) overwrite each other's status
+  snapshot: the last writer's `relay-status.json` wins, and `hivectl` pairs it
+  with whichever PID record matches its PID, so the other instance's
+  acknowledgement reads as `unknown`. Run each instance from its own config
+  dir — which the named-instance recipes above already do — when per-instance
+  status matters.
 
 #### Prepare your checkout and profiles
 

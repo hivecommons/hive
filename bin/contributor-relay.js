@@ -4292,33 +4292,55 @@ function relayPidRecordLive(pid) {
 // with the same instance key would otherwise race to overwrite one record, and
 // the loser's relay becomes unkillable, the failure #14833 describes. The
 // record path is per instance and 'wx' makes the claim exclusive: a live record
-// refuses the start with the message an operator needs; a stale one is replaced.
-// Returns false when the start must abort.
+// refuses the start with the message an operator needs; a stale one is removed
+// and the exclusive claim retried, so two starters racing on the same stale
+// record cannot both pass — whoever re-claims first wins and the loser sees the
+// winner's live record and refuses. Returns false when the start must abort.
 function claimRelayPidRecord() {
   const initial = {
     pid: process.pid, started_at: relayStartedAt, session: relaySession, instance: INSTANCE_KEY,
   };
-  try {
-    fs.mkdirSync(path.dirname(RELAY_PID_FILE), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(RELAY_PID_FILE, JSON.stringify(initial, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
-    return true;
-  } catch (e) {
-    if (e.code !== 'EEXIST') {
-      // An unwritable record must not stop the relay: writeRelayPidFile already
-      // degrades the same way, and Stop has the container path as a fallback.
-      console.error(`WARNING: could not claim relay pid file ${RELAY_PID_FILE}: ${e.message}`);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.mkdirSync(path.dirname(RELAY_PID_FILE), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(RELAY_PID_FILE, JSON.stringify(initial, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+      return true;
+    } catch (e) {
+      if (e.code !== 'EEXIST') {
+        // An unwritable record must not stop the relay: writeRelayPidFile already
+        // degrades the same way, and Stop has the container path as a fallback.
+        console.error(`WARNING: could not claim relay pid file ${RELAY_PID_FILE}: ${e.message}`);
+        return true;
+      }
+    }
+    let raw = null;
+    try { raw = fs.readFileSync(RELAY_PID_FILE, 'utf8'); } catch (_) {}
+    let existing = null;
+    try { existing = JSON.parse(raw); } catch (_) {}
+    if (existing && existing.pid !== process.pid && relayPidRecordLive(existing.pid)) {
+      const session = existing.agent_session ? `, tmux session ${existing.agent_session}` : '';
+      console.error(`A local relay is already running on this instance record (PID ${existing.pid}${session}). ` +
+        `Run \`just contribute-stop\` first, or start this relay as a different instance (HIVE_CONTRIBUTOR_INSTANCE).`);
+      return false;
+    }
+    if (attempt >= 1) {
+      // Still stale or unreadable after one replace attempt. An unwritable
+      // record must not stop the relay, so fall back to the plain overwrite
+      // writeRelayPidFile performs next; the guard's start-time check and
+      // Stop remain the safety nets.
       return true;
     }
+    // Replace the stale record and retry the exclusive claim. Remove it only
+    // while it is still the record just read: a starter that claimed in
+    // between left its own fresh record there, which must not be clobbered —
+    // the retry's 'wx' then fails and that record is re-read and refused as
+    // live above, so two starters racing on one stale record cannot both
+    // pass.
+    try {
+      const current = fs.readFileSync(RELAY_PID_FILE, 'utf8');
+      if (current === raw) fs.unlinkSync(RELAY_PID_FILE);
+    } catch (_) {}
   }
-  let existing = null;
-  try { existing = JSON.parse(fs.readFileSync(RELAY_PID_FILE, 'utf8')); } catch (_) {}
-  if (existing && existing.pid !== process.pid && relayPidRecordLive(existing.pid)) {
-    const session = existing.agent_session ? `, tmux session ${existing.agent_session}` : '';
-    console.error(`A local relay is already running on this instance record (PID ${existing.pid}${session}). ` +
-      `Run \`just contribute-stop\` first, or start this relay as a different instance (HIVE_CONTRIBUTOR_INSTANCE).`);
-    return false;
-  }
-  return true;
 }
 
 function removeRelayPidFile() {

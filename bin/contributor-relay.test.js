@@ -17057,6 +17057,46 @@ test('concurrent instances: claiming a record held by a live relay is refused; a
   }
 });
 
+// The stale-record replace is guarded: the claimer removes the stale record
+// only while it is still the one it read, claims exclusively afterwards, and a
+// refusal never removes the live record it refused. Between them, two starters
+// racing on one stale record cannot both end up running with the other's
+// record gone.
+test('concurrent instances: replacing a stale record claims exclusively and never removes a live one', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-instance-replace-'));
+  const pidFile = path.join(dir, 'contributor-relay.acme.pid');
+  const { spawn } = require('child_process');
+  let child;
+  try {
+    // A stale record: a pid that no longer exists (nothing marks it live and
+    // process.kill cannot find it).
+    fs.writeFileSync(pidFile, JSON.stringify({ pid: 999999, started_at: 'then', instance: 'other' }) + '\n');
+    const relay = loadRelay({ env: { HIVE_RELAY_PID_FILE: pidFile, HIVE_CONTRIBUTOR_INSTANCE: 'acme' } });
+    try {
+      assert.strictEqual(relay.claimRelayPidRecord(), true, 'a stale record must be replaceable');
+      const record = JSON.parse(fs.readFileSync(pidFile, 'utf8'));
+      assert.strictEqual(record.pid, process.pid, 'the exclusive claim leaves the claimer\'s own record');
+      assert.strictEqual(record.instance, 'acme');
+    } finally { teardown(relay); }
+
+    // A live record from another process: refused, and left on disk.
+    child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'contributor-relay'], { stdio: 'ignore' });
+    const live = JSON.stringify({ pid: child.pid, started_at: 'now', instance: 'acme' }) + '\n';
+    fs.writeFileSync(pidFile, live);
+    const second = loadRelay({ env: { HIVE_RELAY_PID_FILE: pidFile, HIVE_CONTRIBUTOR_INSTANCE: 'acme' } });
+    second.__markLivePid(child.pid);
+    const err = console.error; console.error = () => {};
+    let claimed;
+    try { claimed = second.claimRelayPidRecord(); } finally { console.error = err; }
+    assert.strictEqual(claimed, false, 'a live record must refuse a second process');
+    assert.strictEqual(fs.readFileSync(pidFile, 'utf8'), live, 'the refused record must be left on disk');
+    teardown(second);
+  } finally {
+    if (child) child.kill('SIGKILL');
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 let failed = 0;
 // RELAY_TEST_ONLY=<substring> runs a single test, for debugging in isolation.
 
