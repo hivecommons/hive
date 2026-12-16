@@ -63,6 +63,15 @@ const (
 	// window is published with the value (VelocityWindowMinutes) so every
 	// surface's tooltip names it rather than assuming.
 	mergedLedgerVelocityWindow = 60 * time.Minute
+	// mergedLedgerProjectionHoursPerWeek is the number of hours in a week
+	// used to project weekly merges from the hourly velocity.
+	mergedLedgerProjectionHoursPerWeek = 168
+	// mergedLedgerProjectionHoursPerYear is the number of hours in a year
+	// used to project yearly merges from the hourly velocity.
+	mergedLedgerProjectionHoursPerYear = 8760
+	// mergedLedgerVelocitySeriesBuckets is the number of hourly buckets in
+	// the velocity series: one merge count per hour over the trailing day.
+	mergedLedgerVelocitySeriesBuckets = 24
 	// MergedByHive is the merged_by value for a merge the hive performed
 	// itself (sweep, queue, relay or forge path). Any other value is the
 	// merger's GitHub login; "" means not known.
@@ -154,13 +163,27 @@ type StageTrackerMergedSummary struct {
 	// MergedAt falls inside the window, divided by the window in hours.
 	// With the one-hour window it is the count of merges in the last 60
 	// minutes, so a quiet hive reads an honest 0 rather than an all-time
-	// average. It is always emitted (never omitted when zero): the
-	// dashboard's Merged chip and the activity-detail widget both render
-	// this one helper's answer and therefore agree by construction.
-	VelocityPerHour float64 `json:"velocity_per_hour"`
+	// average. A nil pointer means the payload predates the field (an older
+	// hive); a genuine 0.0 is emitted as 0 so the chip prints "0.0/hr".
+	// The pointer + omitempty lets every surface distinguish absence from zero.
+	VelocityPerHour *float64 `json:"velocity_per_hour,omitempty"`
 	// VelocityWindowMinutes is the width of that rolling window (60), so
 	// a reader's tooltip can say "trailing 60 min" without hard-coding it.
-	VelocityWindowMinutes int `json:"velocity_window_minutes"`
+	VelocityWindowMinutes int `json:"velocity_window_minutes,omitempty"`
+	// MergedPerWeek is the projected merges per week, derived from
+	// VelocityPerHour * 168. Nil when velocity is absent (older hive);
+	// 0.0 when velocity is a genuine zero. Omitted when nil.
+	MergedPerWeek *float64 `json:"merged_per_week,omitempty"`
+	// MergedPerYear is the projected merges per year, derived from
+	// VelocityPerHour * 8760. Nil when velocity is absent; 0.0 when zero.
+	MergedPerYear *float64 `json:"merged_per_year,omitempty"`
+	// VelocitySeries is an hourly merges-per-hour series over the trailing
+	// 24 hours (24 buckets, newest last), built from the ledger entries.
+	// A live ledger always publishes it (all zeros for a quiet day, so the
+	// chip's sparkline is empty-but-present next to a measured 0.0/hr);
+	// nil only for an older hive's payload, which never carries the field.
+	// Omitted when nil.
+	VelocitySeries []float64 `json:"velocity_series,omitempty"`
 	// TZ names the zone "today" is computed in; DayStart is that midnight.
 	TZ       string    `json:"tz"`
 	DayStart time.Time `json:"day_start"`
@@ -188,6 +211,67 @@ func mergedLedgerVelocity(entries []MergedLedgerEntry, now time.Time, window tim
 		merges++
 	}
 	return float64(merges) / window.Hours()
+}
+
+// mergedLedgerProjections computes the weekly and yearly merge projections
+// from the given hourly velocity. It returns (week, year) as floats, or
+// (nil, nil) when velocity is nil (absence), and (0.0, 0.0) when velocity
+// is a genuine zero. The projections are simple extrapolations:
+// week = velocity * hoursPerWeek, year = velocity * hoursPerYear.
+func mergedLedgerProjections(velocity *float64) (*float64, *float64) {
+	if velocity == nil {
+		return nil, nil
+	}
+	v := *velocity
+	week := v * mergedLedgerProjectionHoursPerWeek
+	year := v * mergedLedgerProjectionHoursPerYear
+	return &week, &year
+}
+
+// mergedLedgerVelocitySeries builds an hourly merge-count series over the
+// trailing 24 hours from the ledger entries. Each bucket is the number of
+// merges in that hour, so the series represents merges-per-hour for each of
+// the last 24 hours (newest last). If the ledger is nil or has no entries in
+// the window, it returns nil (absence) rather than a synthesized series.
+func mergedLedgerVelocitySeries(entries []MergedLedgerEntry, now time.Time) []float64 {
+	if len(entries) == 0 {
+		return nil
+	}
+	since := now.Add(-mergedLedgerVelocitySeriesBuckets * time.Hour)
+	buckets := make([]float64, mergedLedgerVelocitySeriesBuckets)
+	for i := range entries {
+		at := entries[i].MergedAt
+		if at.Before(since) || at.After(now.Add(time.Minute)) {
+			continue
+		}
+		hourIdx := int(now.Sub(at).Hours())
+		if hourIdx >= 0 && hourIdx < mergedLedgerVelocitySeriesBuckets {
+			buckets[mergedLedgerVelocitySeriesBuckets-1-hourIdx]++
+		}
+	}
+	// Check if any bucket has data; if all zero and no entries in window, return nil
+	hasData := false
+	for _, b := range buckets {
+		if b > 0 {
+			hasData = true
+			break
+		}
+	}
+	if !hasData {
+		// Check if there are any entries in the 24h window at all
+		found := false
+		for i := range entries {
+			at := entries[i].MergedAt
+			if !at.Before(since) && !at.After(now.Add(time.Minute)) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil
+		}
+	}
+	return buckets
 }
 
 type mergedLedgerFile struct {
@@ -446,7 +530,23 @@ func (l *MergedLedger) Summary(now time.Time, loc *time.Location) StageTrackerMe
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	out.AllTime = l.allTime
-	out.VelocityPerHour = mergedLedgerVelocity(l.entries, now, mergedLedgerVelocityWindow)
+	vel := mergedLedgerVelocity(l.entries, now, mergedLedgerVelocityWindow)
+	out.VelocityPerHour = &vel
+	// Projections from the same velocity helper — nil when velocity is absent
+	// (but here velocity is always a float64, so we always have projections;
+	// the nil case is handled by the widget when the field is omitted).
+	week, year := mergedLedgerProjections(out.VelocityPerHour)
+	out.MergedPerWeek = week
+	out.MergedPerYear = year
+	// Velocity series: hourly buckets over trailing 24h from the ledger.
+	// The ledger is live and its velocity is published above, so a window
+	// with no merges is a measured zero: the series is present and empty,
+	// not absent. Nil (absence) is reserved for an older hive's payload,
+	// which only the widget's passthrough can produce.
+	out.VelocitySeries = mergedLedgerVelocitySeries(l.entries, now)
+	if out.VelocitySeries == nil {
+		out.VelocitySeries = make([]float64, mergedLedgerVelocitySeriesBuckets)
+	}
 	for i := len(l.entries) - 1; i >= 0; i-- {
 		e := l.entries[i]
 		if e.MergedAt.After(now.Add(time.Minute)) {
