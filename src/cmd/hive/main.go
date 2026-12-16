@@ -891,6 +891,9 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 
 	b.ctx, cancel = context.WithCancel(context.Background())
 	b.cleanup.push(func() { cancel() })
+	var evalCancel context.CancelFunc
+	b.evalCtx, evalCancel = context.WithCancel(b.ctx)
+	b.cleanup.push(func() { evalCancel() })
 
 	// Runtime observability (#14681): GOMEMLIMIT from the cgroup limit, the
 	// loopback pprof listener and the 60 s `mem:` line. Before tracing so the
@@ -960,6 +963,10 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 	go func() {
 		sig := <-sigCh
 		b.logger.Info("received signal, shutting down", "signal", sig)
+		// Stop the eval cycle first: the hooks below can take most of the
+		// termination grace, and a cycle still evaluating PRs when the
+		// process is killed leaves no close record (hivecommons/hive#24638).
+		evalCancel()
 		b.preShutdownHooks.run()
 		cancel()
 	}()
@@ -1483,7 +1490,7 @@ func (b *boot) wireBootClosures() {
 				configureEscalationDispatcher(b.ctx, b.cfg, b.notifier, b.dashSrv.AgentAuditSink(), b.logger)
 			},
 			EnumerateFunc: func() {
-				runEvalCycle(b.ctx, b.cfg, b.ghClient, b.gov, b.sched, b.agentMgr, b.dashSrv, b.notifier, b.beadStores, b.tokenCollector, b.metricsCollector, b.nousState, &b.lastActionable, &b.lastMergeVerdicts, b.advisoryStore, b.advisoryIssues, nil, b.approvalDesk, evalSourceEnumerate, b.logger)
+				runEvalCycle(b.evalContext(), b.cfg, b.ghClient, b.gov, b.sched, b.agentMgr, b.dashSrv, b.notifier, b.beadStores, b.tokenCollector, b.metricsCollector, b.nousState, &b.lastActionable, &b.lastMergeVerdicts, b.advisoryStore, b.advisoryIssues, nil, b.approvalDesk, evalSourceEnumerate, b.logger)
 			},
 			// The REPOSITORIES "Rescan" button. Unlike EnumerateFunc above — which
 			// runs the WHOLE eval cycle, kicks included — this only refreshes what
