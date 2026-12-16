@@ -74,13 +74,14 @@
       if (!stageTrackerActionOpensGitHub(a) || text.endsWith(STAGE_TRACKER_GITHUB_MARK)) return text;
       return text + ' ' + STAGE_TRACKER_GITHUB_MARK;
     }
-    // Pure: what a verb is called on this row. On a head with a failing
+// Pure: what a verb is called on this row. On a head with a failing
     // blocking check "Let hive decide" is not a merge decision: it posts one
     // instruction to make CI green, and it reads "Ask author to fix CI"
     // everywhere the row names it. A head with no verdict keeps the plain
-    // label. '' for every other verb and row.
+    // label. A sentinel hold also keeps "Let hive decide" (hivecommons/hive#24344).
+    // '' for every other verb and row.
     function stageTrackerCIVerbLabel(id, item) {
-      if (id !== 'decide:delegate' || typeof stageTrackerCIFixWarranted !== 'function' || !stageTrackerCIFixWarranted(item)) return '';
+      if (id !== 'decide:delegate' || typeof stageTrackerCINudgeOffered !== 'function' || !stageTrackerCINudgeOffered(item)) return '';
       return typeof STAGE_TRACKER_CI_NUDGE_LABEL === 'string' ? STAGE_TRACKER_CI_NUDGE_LABEL : 'Ask author to fix CI';
     }
     // Actions that end with a commit on the base branch — the lead
@@ -1219,8 +1220,8 @@
       const tkTarget = typeof stageTrackerTakeoverTarget === 'function' ? stageTrackerTakeoverTarget(item) : null;
       if (tkTarget && tkTarget !== item) for (const a of stageTrackerTakeoverActions(tkTarget, ctx || { user: false, canHold: false, canHuman: false })) if (!flat[a.id]) flat[a.id] = a;
       // The head's CI state narrows the server's list the same way it
-      // narrows the row's own: no approval, no merge, and the delegate
-      // verb reads as the author nudge.
+      // narrows the row's own: no approval, no merge, and the delegate verb
+      // reads as the author nudge only where a check is actually failing.
       const blockedCi = typeof stageTrackerCIBlocksHead === 'function' && stageTrackerCIBlocksHead(item);
       const allowed = o => {
         if (!blockedCi) return true;
@@ -1792,9 +1793,9 @@
     // Run one action over the items in order, one request each (a hive-wide
     // one once), reporting progress and the per-row outcome.
     async function stageTrackerRunActions(items, id, payload, rows) {
-      // A CI-blocked delegate is the author nudge, and every toast and
-      // summary line reads that name.
-      const nudge = items && items.length && typeof stageTrackerCIBlocksHead === 'function' && items.every(stageTrackerCIBlocksHead) ? ((typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel(id, items[0]) : '')) : '';
+      // A delegate on a head with a failing check is the author nudge, and
+      // every toast and summary line reads that name.
+      const nudge = items && items.length && typeof stageTrackerCINudgeOffered === 'function' && items.every(stageTrackerCINudgeOffered) ? ((typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel(id, items[0]) : '')) : '';
       const label = nudge || stageTrackerActionLabel(id);
       const prog = stageTrackerProgressToast(label, items.length);
       const results = [];
@@ -1989,14 +1990,15 @@
     function stageTrackerDelegateConfirm(items) {
       const refs = (items || []).map(stageTrackerRefOf).join(', ');
       const sentinel = stageTrackerSentinelPreface(items);
-      // A head whose CI is red or inconclusive is not decided: the one
-      // action is the nudge to its author, and the dialog says that, not
-      // "Let hive decide".
+      // A head with a check actually failing is not decided: the one action
+      // is the nudge to its author, and the dialog says that, not "Let hive
+      // decide".
       const list = (items || []).filter(Boolean);
-      if (list.length && typeof stageTrackerCIBlocksHead === 'function' && list.every(stageTrackerCIBlocksHead)) {
+      if (list.length && typeof stageTrackerCINudgeOffered === 'function' && list.every(stageTrackerCINudgeOffered)) {
+        const failing = typeof stageTrackerCIFailingWord === 'function' ? stageTrackerCIFailingWord(list[0]) : '';
         return {
           title: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', list[0]) : '') || 'Ask author to fix CI',
-          message: (sentinel ? sentinel + '\n\n' : '') + 'Ask the author of ' + refs + ' to make CI green? The hive posts one instruction on the PR — make the failing checks pass — and nothing else: nothing is approved, merged, or re-authored. Merge stays with you once the checks pass.',
+          message: (sentinel ? sentinel + '\n\n' : '') + 'Ask the author of ' + refs + ' to make CI green? The hive posts one instruction on the PR — make the failing checks pass' + failing + ' — and nothing else: nothing is approved, merged, or re-authored. Merge stays with you once the checks pass.',
           confirmLabel: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', list[0]) : '') || 'Ask author to fix CI',
           danger: !!sentinel,
         };
@@ -2473,10 +2475,10 @@
       const pend = stageTrackerSetPending([].concat(...items.map(it => stageTrackerPendingKeys(it, rows))).filter((k, i, a) => a.indexOf(k) === i), caption, undefined, 'decide:delegate');
       let picked;
       try {
-        // A batch where every head's CI is red or inconclusive is the nudge,
-        // not a merge decision: the dialog says so and offers no merge
-        //.
-        const nudge = items.length > 0 && typeof stageTrackerCIBlocksHead === 'function' && items.every(stageTrackerCIBlocksHead);
+        // A batch where every head has a check actually failing is the
+        // nudge, not a merge decision: the dialog says so and offers no
+        // merge.
+        const nudge = items.length > 0 && typeof stageTrackerCINudgeOffered === 'function' && items.every(stageTrackerCINudgeOffered);
         const nudgeLabel = nudge ? ((typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', items[0]) : '')) : '';
         picked = await stageTrackerDelegatePlanDialog(() => Promise.all(items.map(stageTrackerFetchDelegatePlan)), stageTrackerSentinelPreface(items), { subject: stageTrackerDelegatePlanSubject(items), caption, copy: nudge ? { nudge: true, title: nudgeLabel, primary: nudgeLabel } : null, onSettled: () => stageTrackerClearPending(pend) });
       } finally {

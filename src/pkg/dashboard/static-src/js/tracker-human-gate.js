@@ -139,12 +139,14 @@
       const onlyDecision = (reasons || []).length && reasons.every(r => r.key === 'decision');
       // A red or inconclusive head offers no approval or merge. Only a
       // failing blocking check turns the delegate verb into the author
-      // nudge; a head with no verdict keeps it as a plain decision.
+      // nudge; a head with no verdict keeps it as a plain decision. A
+      // sentinel hold is a maintainer confirmation, not a repair, so it
+      // keeps "Let hive decide" even on a red head (hivecommons/hive#24344).
       const ciBlocked = typeof stageTrackerCIBlocksHead === 'function' && stageTrackerCIBlocksHead(item);
       // Only a failing blocking check warrants the author nudge; a head with
       // no verdict keeps its plain delegate label (the CI reason still says
-      // why approve and merge are gone).
-      const ciNudge = ciBlocked && typeof stageTrackerCIFixWarranted === 'function' && stageTrackerCIFixWarranted(item);
+      // why approve and merge are gone). A sentinel hold also keeps it.
+      const ciNudge = ciBlocked && typeof stageTrackerCINudgeOffered === 'function' && stageTrackerCINudgeOffered(item);
       const ciReason = ciNudge && typeof stageTrackerCIBlockReason === 'function' ? stageTrackerCIBlockReason(item) : '';
       // A harness that lifts this module alone may not carry the CI tables;
       // no table, no narrowing (the shipped bundle always has them).

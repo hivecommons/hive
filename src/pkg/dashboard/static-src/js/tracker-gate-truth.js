@@ -72,11 +72,20 @@
          running       in flight: the mid-flight rule already disables the
                        decision verbs; nothing extra here
          ''            no evidence: nothing is hidden
+       The nudge is the author's move and is offered only when a check is
+       actually failing: a head whose checks all passed but whose required
+       set the hive has not read reads "unknown" and must not ask its author
+       to repair green checks (the sentinel row the owner saw on a hive
+       PR, hivecommons/hive#24344). A sentinel hold never takes the nudge:
+       its delegate verb is "Let hive decide", the hive's own answer, and
+       "Confirm safe" is the person's.
        The server states the state per row as `human_gate.ci`; the client
        derives it from the CI track when an older payload omits it. */
     const STAGE_TRACKER_CI_NUDGE_LABEL = 'Ask author to fix CI';
     const STAGE_TRACKER_CI_NUDGE_POSTS = 'Posts one instruction to the author: make the failing checks pass. Nothing is approved, merged, or re-authored.';
     const STAGE_TRACKER_CI_BLOCKED_VERBS = ['decide:approve', 'decide:merge-now', 'decide:queue-merge'];
+    // How many failing checks the nudge's hover names before "and N more".
+    const STAGE_TRACKER_CI_FAILING_NAMED = 3;
     // Pure: the CI state of the item whose decision is asked — its own PR,
     // or the one parked nested PR an issue row decides.
     function stageTrackerCICIActivityOf(item) {
@@ -101,12 +110,14 @@
       }
       return '';
     }
-    // Pure: whether the head's CI forbids an approval or a merge.
+    // Pure: whether the head's CI forbids an approval or a merge. An
+    // inconclusive head is blocked too: the checks gave no verdict, so
+    // nothing is approved or merged on it.
     function stageTrackerCIBlocksHead(item) {
       const s = stageTrackerCIGateState(item);
       return s === 'red' || s === 'inconclusive';
     }
-    // Pure: whether the head carries a failing blocking check, so its author
+// Pure: whether the head carries a failing blocking check, so its author
     // may be asked to fix CI. A head with no verdict (every observed check
     // passed but the required set is unknown, or nothing reported) is not
     // failing and never wears the nudge: the server classifies it
@@ -114,11 +125,39 @@
     function stageTrackerCIFixWarranted(item) {
       return stageTrackerCIGateState(item) === 'red';
     }
+    // Pure: the head's failing checks, as the nudge names them.
+    function stageTrackerCIFailingChecks(item) {
+      const ci = typeof stageTrackerCICIActivityOf === 'function' ? stageTrackerCICIActivityOf(item) : null;
+      const list = ci && Array.isArray(ci.checks_failing) ? ci.checks_failing : [];
+      return list.map(n => String(n || '').trim()).filter(Boolean);
+    }
+    // Pure: whether the author nudge is the row's delegate verb. Only a head
+    // with a check actually failing asks its author to fix anything.
+    function stageTrackerCINudgesAuthor(item) {
+      return stageTrackerCIGateState(item) === 'red';
+    }
+    // Pure: whether the nudge is offered on this row. A sentinel hold is a
+    // maintainer confirmation, not a repair, so its delegate verb is "Let
+    // hive decide" even on a red head.
+    function stageTrackerCINudgeOffered(item) {
+      if (!stageTrackerCINudgesAuthor(item)) return false;
+      return !(item && item.sentinel_alert && !item.sentinel_notice);
+    }
+    // Pure: " (lint, build)", the failing checks named for the hover and the
+    // nudge dialog; '' when the row does not say which.
+    function stageTrackerCIFailingWord(item) {
+      const failing = stageTrackerCIFailingChecks(item);
+      if (!failing.length) return '';
+      const named = failing.slice(0, STAGE_TRACKER_CI_FAILING_NAMED);
+      const more = failing.length - named.length;
+      return ' (' + named.join(', ') + (more > 0 ? ' and ' + more + ' more' : '') + ')';
+    }
     // Pure: why approve and merge are not offered, in the option's hover.
     function stageTrackerCIBlockReason(item) {
-      return (stageTrackerCIGateState(item) === 'red'
-        ? 'CI is red on this head, so nothing is approved or merged. '
-        : 'CI has not reported a verdict on this head, so nothing is approved or merged. ') + STAGE_TRACKER_CI_NUDGE_POSTS;
+      if (stageTrackerCIGateState(item) !== 'red') {
+        return 'CI has not reported a verdict on this head, so nothing is approved or merged.';
+      }
+      return 'CI is red on this head' + stageTrackerCIFailingWord(item) + ', so nothing is approved or merged. ' + STAGE_TRACKER_CI_NUDGE_POSTS;
     }
     // Pure: the options a CI-blocked head must not offer.
     function stageTrackerCIVerbBlocked(id, item) {
@@ -130,11 +169,11 @@
     }
     // Pure: a decline/merge option list narrowed by the head's CI state, the
     // same rule the server applies to decision_needed.options: the approval
-    // and the merges go on a red or inconclusive head, and only a head with a
+// and the merges go on a red or inconclusive head, and only a head with a
     // failing blocking check reads delegate as the author nudge.
     function stageTrackerCIGateOptions(options, item) {
       const blocked = stageTrackerCIBlocksHead(item);
-      const nudge = blocked && stageTrackerCIFixWarranted(item);
+      const nudge = blocked && stageTrackerCINudgeOffered(item);
       const reason = nudge ? stageTrackerCIBlockReason(item) : '';
       return (options || []).filter(o => !(blocked && o && STAGE_TRACKER_CI_BLOCKED_VERBS.indexOf(o.id) >= 0)).map(o => {
         if (!nudge || !o || o.id !== 'decide:delegate') return o;

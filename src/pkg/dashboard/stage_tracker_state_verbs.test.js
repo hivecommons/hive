@@ -5,9 +5,12 @@
 // shipped row-menu builder over the four states the matrix names, on the
 // dashboard's two verb surfaces:
 //
-//   CI red / inconclusive   no Approve as-is, no Merge; "Ask author to fix CI"
+//   CI red                  no Approve as-is, no Merge; "Ask author to fix CI"
+//   CI inconclusive         no Approve as-is, no Merge; "Let hive decide"
+//                           (nothing is failing, so nothing to repair)
 //   CI green, asking        Approve and Merge offered; "Let hive decide"
 //   needs-human, other cause  the present decision set, unchanged
+//   sentinel hold           "Confirm safe" and "Let hive decide", red or green
 //   hold                    hold / release as today
 //
 // and pins the CI-red nudge copy (the confirm dialog and the plan preview).
@@ -133,6 +136,9 @@ test('CI red: no Approve as-is, no Merge, and the one verb is the author nudge',
   const delegate = opts.find(o => o.id === 'decide:delegate');
   assert.strictEqual(delegate.label, 'Ask author to fix CI');
   assert.match(delegate.consequence, /CI is red on this head/, 'the hover says why approve and merge are gone');
+  for (const check of ['lint', 'build']) {
+    assert.ok(delegate.consequence.includes(check), 'the nudge names the failing check ' + check + ': ' + delegate.consequence);
+  }
   // The other decision verbs that are neither approval nor merge stay.
   assert.ok(ids.indexOf('decide:direction') >= 0 && ids.indexOf('decide:close-superseded') >= 0);
 });
@@ -169,8 +175,26 @@ test('CI inconclusive (no verdict): no approve or merge, but no author nudge eit
     assert.deepStrictEqual(verbsOf(row), BLOCKED_VERBS, state + ' gate verbs: ' + row);
     assert.strictEqual(labelOf(row, 'decide:delegate'), 'Let hive decide', state);
     assert.ok(!/Ask author to fix CI/.test(row), state + ' must not ask for a fix that is not there: ' + row);
-    const ids = api.decideOptions(it, { canHold: true, user: 'maintainer' }).map(o => o.id);
+    const opts = api.decideOptions(it, { canHold: true, user: 'maintainer' });
+    const ids = opts.map(o => o.id);
     assert.ok(ids.indexOf('decide:approve') < 0, state + ' no approve: ' + ids.join(','));
+    assert.ok(!opts.some(o => o.label === 'Ask author to fix CI'), state + ' menu never nudges: ' + ids.join(','));
+  }
+});
+
+// ── 2b. Sentinel holds ──────────────────────────────────────────────────
+// A sentinel alert is a maintainer confirmation, not a repair: its verbs are
+// Confirm safe and Let hive decide, red or green (hivecommons/hive#24344).
+test('a sentinel hold offers Confirm safe and Let hive decide, never the CI nudge', () => {
+  for (const state of ['passing', 'unknown', 'failing']) {
+    const it = { repo: 'hivecommons/hive', number: 24344, kind: 'pr', stage: 90, head: 'abc1234', author_kind: 'clanker',
+      reason: 'sentinel-alert', human_merge_reason: 'sentinel-alert',
+      sentinel_alert: true, sentinel_reason: 'touch .github/workflows', ci_activity: { head: 'abc1234', state, checks_passed: 19, checks_total: 19 } };
+    const row = api.gateHtml(it, it, Date.now());
+    assert.deepStrictEqual(verbsOf(row), ['gate:confirm-sentinel', 'decide:delegate'], state + ' gate verbs: ' + row);
+    assert.strictEqual(labelOf(row, 'gate:confirm-sentinel'), 'Confirm safe', state);
+    assert.strictEqual(labelOf(row, 'decide:delegate'), 'Let hive decide', state);
+    assert.ok(!/Ask author to fix CI/.test(row), state + ' sentinel row never nudges: ' + row);
   }
 });
 
