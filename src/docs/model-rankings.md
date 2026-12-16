@@ -36,8 +36,9 @@ The rule:
 
 - **Baseline.** The hive's pooled effectiveness over every attributed row in
   the window: first-pass merges / merged PRs x (1 - task failures /
-  model-attributable runs) x (1 - nothing-to-ship runs / those runs). It is
-  served as `baseline`. A row with no recorded runs (hive-agent PRs) is
+  model-attributable runs) x (1 - nothing-to-ship runs / those runs) x
+  (1 - rework runs that pushed nothing / rework runs whose push is known,
+  #24302). It is served as `baseline`. A row with no recorded runs (hive-agent PRs) is
   compared with `baseline_first_pass`, the first-pass factor alone, because
   its own score has no run factors.
 - **Per-repo baseline and one contributor (#24043).** Each row is compared
@@ -48,8 +49,8 @@ The rule:
   by side. The full rule is in the repository's `docs/model-rankings.md`.
 - **Confidence.** The row's interval puts every rate at its 95% Wilson
   bound. The low end is the pessimistic score used for ranking (lower bound
-  of first pass, upper bounds of the failure and nothing-to-ship rates); the
-  high end swaps every bound. It is served as `score_interval`.
+  of first pass, upper bounds of the failure, nothing-to-ship and rework
+  no-push rates); the high end swaps every bound. It is served as `score_interval`.
 - **Good:** the whole interval is above the baseline. **Poor:** the whole
   interval is below it. **Mixed:** the interval includes the baseline (an
   end exactly on the baseline is Mixed).
@@ -129,7 +130,9 @@ A model row's score is the Wilson 95% lower bound of its first-pass merge
 rate (merged without a review-requested fix round), multiplied by one minus
 the upper Wilson bound of its failure rate and one minus the upper bound of
 its nothing-to-ship rate (completed runs that gave up: no pull request and no
-conclusion, see below). Wilson
+conclusion, see below), and by one minus the upper bound of its rework no-push
+rate (fix-pr runs that pushed nothing, over fix-pr runs whose push is known).
+Wilson
 bounds are pessimistic on purpose: a perfect record over a handful of PRs or
 runs scores below a near-perfect record over many, and the bounds use the
 same 95% confidence level everywhere.

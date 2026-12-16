@@ -987,7 +987,7 @@ func (h *ContributeWSHub) completeFixTask(c *ContributorConnection, taskID, reas
 
 // completeFixTaskFrame is completeFixTask for the whole terminal frame: its
 // PR URL and completion signal say whether the fix was pushed, which the
-// rework run record keeps (hivecommons/hive#24302).
+// rework run record keeps (#24302).
 func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSMessage) bool {
 	taskID, reason := msg.TaskID, msg.VerdictReason
 	c.mu.Lock()
@@ -1113,7 +1113,7 @@ func (h *ContributeWSHub) withdrawPushHeldFixes(user, repo string) int {
 // failed run would distort run history and model stats. The terminal
 // frame's model provenance (#23828) is still recorded: the caller applies
 // it before settlement, so the activity snapshot below and the live
-// contributor/profile carry it. hivecommons/hive#24302 then asked for
+// contributor/profile carry it. #24302 then asked for
 // rework runs to count in the model rankings: the caller also writes a
 // rework record to the separate rework log (recordFixTaskRun), which only
 // the model rankings read.
@@ -1379,7 +1379,7 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 		h.pulseFixFailed(msg.TaskID, reason)
 		return true
 	}
-	// hivecommons/hive#24302: the attempt the relay did take is a rework
+	// #24302: the attempt the relay did take is a rework
 	// run for its model, whatever happens to the PRs next.
 	var failedPRs []WSFixPR
 	if assign != nil {

@@ -55,7 +55,8 @@ The rule:
 - **Baseline.** The hive's pooled effectiveness over every attributed row in
   the window: first-pass merges / merged PRs x merged / decided PRs x
   (1 - task failures / model-attributable runs) x (1 - nothing-to-ship runs /
-  those runs). The merge rate is part of the baseline because a model that
+  those runs) x (1 - rework runs that pushed nothing / rework runs whose push
+  is known, #24302). The merge rate is part of the baseline because a model that
   rejects most of the PRs it decides cannot be doing good work on the few it
   merges. It is served as `baseline`. A row with no recorded runs (hive-agent
   PRs) is compared with `baseline_first_pass`, the first-pass and merge
@@ -83,8 +84,8 @@ The rule:
   author, so every PR the hive's own agents open counts as one contributor.
 - **Confidence.** The row's interval puts every rate at its 95% Wilson
   bound. The low end is the pessimistic score used for ranking (lower bounds
-  of first pass and merge rate, upper bounds of the failure and
-  nothing-to-ship rates); the high end swaps every bound. It is served as
+  of first pass and merge rate, upper bounds of the failure, nothing-to-ship
+  and rework no-push rates); the high end swaps every bound. It is served as
   `score_interval`. The baseline's own interval is built the same way from
   the pooled counts and served as `baseline_interval` (or
   `baseline_first_pass_interval` for rows without recorded runs).
