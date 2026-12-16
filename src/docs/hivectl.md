@@ -1152,9 +1152,19 @@ implementation of the profiles file here.
 | `s` | Cycle the relay routing strategy: `ranked` → `spread` → `neediest` |
 | `e` | Enable/disable new work for the selected hive, retaining its credentials |
 | `a` | Add a hive: a two-field form (name, hub URL), then the registration POST |
-| `d` | Remove the selected hive — asks you to type its name, as the CLI does |
+| `d` | Remove the selected hive or relay — asks you to type its name |
 | `r` | Rename the selected hive |
+| `n` | Add a named relay to the selected hive |
+| `m` | Edit a stopped relay's backend, model and reasoning effort |
+| `o` | Start or stop the selected relay |
+| `w` | Open the selected relay's watch view |
 | `esc` | Close the overlay, or back out of an open form |
+
+Named relays appear beneath their hive and reuse its registration and
+repository selection. `n` asks for a name, a locally checked backend, a model
+and optional effort. Stop a running relay before editing or removing it.
+Starts run in the background and write `relay-launch.log` to the relay's
+instance directory. See [Several relays on one Hive](contributor-relay.md#several-relays-on-one-hive).
 
 The **REACHABLE** column is the same probe `hivectl hives list --check` runs,
 issued per distinct hub once the list is on screen. Nothing waits on it: the
@@ -1304,7 +1314,8 @@ Use the exact saved name from `list` in place of `acme`. The active Hive is mark
 | Your task | Next step |
 | --- | --- |
 | Add one Hive | `hivectl hives add acme --hub URL`; for an identity already registered elsewhere, use the [recovery tasks](#contributor-tasks-and-recovery). |
-| Run two Hives concurrently with different models (v6) | [Isolated relay setup and controls](contributor-relay.md#concurrent-isolated-relays); use one saved profile per instance. |
+| Run two Hives concurrently with different models (v6) | [Isolated relay setup and controls](contributor-relay.md#concurrent-isolated-relays); launch an instance for each hive profile. |
+| Run several models on one Hive (v6) | Add named relays to one profile with `hivectl hives add acme --relay NAME --backend BACKEND --model MODEL`. Launch each by its relay name; no new registration. |
 | Pause new work without losing credentials | `hivectl hives disable acme`; later `enable acme`. Selecting a disabled profile does not re-enable it. |
 | Limit repositories | [Editing repository selections](#editing-repository-selections); saved consent is not proof of runtime enforcement on old relays. |
 | Review changes visually | `hivectl tui --hives` or `hivectl hives web`; stage changes, review the diff, then Apply. |
@@ -1324,6 +1335,13 @@ hivectl hives reissue acme                                    # rotate a contrib
 hivectl hives reissue acme --hub wss://acme.hive.hivecommons.dev/contribute
 hivectl hives use acme
 hivectl hives instance acme                                  # v6: refresh isolated config, do not launch
+just contribute-check claude                                 # preflight the backend if not already configured
+hivectl hives add acme --relay acme-opus --backend claude --model claude-opus-4-6 --effort high
+hivectl hives instance acme-opus                              # optional: project the named relay without launching
+just contribute-hive-instance acme-opus                      # project and launch the named relay
+just contribute-watch acme-opus
+just contribute-stop acme-opus
+hivectl hives remove acme-opus                                # stopped relay only; keep the hive profile
 hivectl hives export acme --out acme.hive-profile
 hivectl hives import acme.hive-profile --name acme-laptop
 hivectl hives session acme --label review
@@ -1348,12 +1366,14 @@ hivectl hives hub remove commons                              # keep enrolled Hi
 ```
 
 `hivectl hives instance <name>` is a v6 local projection command, not a relay
-launcher. It prints the directory it creates or refreshes under
-`~/.config/hive/instances/<name>` (lowercased, so every spelling of a profile
-shares one instance), with only that profile's Hive credentials,
-backend, and model, plus the base LiteLLM endpoint and optional
-`claude-config.json` saved by setup. Stop that instance before regenerating
-its configuration.
+launcher. It accepts either a hive profile name or a named relay and prints the
+directory it creates or refreshes under `~/.config/hive/instances/<name>`.
+Profile and relay names share one case-insensitive namespace; directory names
+are lowercased. A named relay uses its hive's credentials and repository
+selection, with the relay's own backend, model, effort and session name.
+Instances also inherit the base LiteLLM endpoint and optional
+`claude-config.json` saved by setup. Stop the instance before regenerating its
+configuration.
 `just contribute-hive-instance <name>` also copies the base GitHub auth file
 and launches the relay. Management commands honor `HIVE_CONTRIBUTOR_CONFIG_DIR`
 to select an instance store; `--server` does not select one. See the
