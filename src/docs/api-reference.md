@@ -469,7 +469,7 @@ Read the result from `GET /api/kick/{agent}/status`, which returns `status` of `
 | `DELETE` | `/api/contributors/{id}` | Owner only | Contributor Delete | `pkg/dashboard/api_contribute.go:405` |
 | `GET` | `/contribute/dossier/{username}` | Public | Contributor Dossier Page (HTML) | `pkg/dashboard/api_contribute.go:261` |
 | `GET` | `/api/contribute/run-stats` | Public | Contribute Run Stats. Each backend row carries `no_result`: the subset of `completed` runs that produced nothing (no verified PR, no no-work-family verdict) ([#24003](https://github.com/hivecommons/hive/issues/24003)) | `pkg/dashboard/api_contribute.go:337` |
-| `GET` | `/api/contribute/runs` | Public | Contribute Per-Run History. A `completed` run that produced nothing carries `no_result: true` and, for owner/read-write viewers, its `pane_tail`; `outcome` stays `completed` ([#24003](https://github.com/hivecommons/hive/issues/24003)) | `pkg/dashboard/api_contribute.go:446` |
+| `GET` | `/api/contribute/runs` | Public | Contributor run history: issue and rework runs share one `days` window and `limit`. Rework rows have `kind: "fix-pr"`. A `completed` issue run that produced nothing carries `no_result: true` and, for owner/read-write viewers, its `pane_tail`; `outcome` stays `completed` ([#24003](https://github.com/hivecommons/hive/issues/24003)). | `pkg/dashboard/api_contribute.go:446` |
 | `GET` | `/api/contribute/decisions` | Owner/read-write | Contribute Hub Decisions | `pkg/dashboard/api_contribute.go:456` |
 | `GET` | `/api/contribute/dossier` | Public | Contribute Dossier Get | `pkg/dashboard/api_contribute.go:391` |
 | `POST` | `/api/contribute/dossier` | Public | Contribute Dossier Update | `pkg/dashboard/api_contribute.go:392` |
