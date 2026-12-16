@@ -37138,10 +37138,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (proj.textContent !== combined) proj.textContent = combined;
         const hasProj = !!combined;
         if (proj.hidden !== !hasProj) proj.hidden = !hasProj;
-        // Tooltip and aria-label name the projection basis.
-        const projTip = hasProj ? (txt.projectionWeekTip || txt.projectionYearTip || 'Projected from the trailing ' + (txt.velocityWindow || 60) + ' min merge rate') : '';
+        // Tooltip and aria-label name the projection basis: the trailing
+        // window the rate was measured over (velocityWindowMinutes, never
+        // a hardcoded 60). The aria-label also says the word "projected"
+        // up front, so a screen reader hears what the numbers are before
+        // the basis that produced them.
+        const projBasis = 'Projected from the trailing ' + (txt.velocityWindow || 60) + ' min merge rate';
+        const projTip = hasProj ? combined + ' · ' + projBasis : '';
         if (proj.title !== projTip) proj.title = projTip;
-        const projLabel = hasProj ? combined + ' · ' + projTip : '';
+        const projLabel = hasProj ? 'Projected merges ' + combined.replace(' · ', ' and ') + ', ' + projBasis : '';
         if (proj.getAttribute('aria-label') !== projLabel) proj.setAttribute('aria-label', projLabel);
       }
       // Sparkline: hourly merges-per-hour series over trailing 24h.

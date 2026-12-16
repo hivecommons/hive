@@ -417,8 +417,8 @@ assert.equal(txt.projectionYearTip, '', 'absence hides year tip');
 txt = stageTrackerMergedText(stageTrackerMergedNext({}, { merged: { all_time: 10, today: 0, velocity_per_hour: 0, velocity_window_minutes: 60 } }, [], now), now, 0);
 assert.equal(txt.projectionWeekText, '0/wk', 'zero velocity shows 0/wk');
 assert.equal(txt.projectionYearText, '0/yr', 'zero velocity shows 0/yr');
-assert(txt.projectionWeekTip.includes('projected from the trailing 60 min'), 'week tip names basis');
-assert(txt.projectionYearTip.includes('projected from the trailing 60 min'), 'year tip names basis');
+assert(txt.projectionWeekTip.includes('Projected from the trailing 60 min'), 'week tip names basis');
+assert(txt.projectionYearTip.includes('Projected from the trailing 60 min'), 'year tip names basis');
 
 // Low rate (<10) -> one decimal for both
 txt = stageTrackerMergedText(stageTrackerMergedNext({}, { merged: { all_time: 10, velocity_per_hour: 2.5, velocity_window_minutes: 60 } }, [], now), now, 0);
