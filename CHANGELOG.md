@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.241.4)
+
+### Fixed
+
+- agents: the caveman repair now force-reinstalls the Claude Code plugin (with `--minimal`, so the force does not reach the installer's rule-file init), and a wanted plugin left unregistered after install is repaired and kept raised instead of counted healthy, so a repaired caveman hook stays in place at the next launch; the plugin registry is logged before the install and after a repair (#24347)
+- **Contributors whose agent runs under its own GitHub user (`name-bot`) are no longer locked out** (#24354). The contributor bot-login guard from #23992 matched any login with a whole `bot` segment by name alone, so a real, verified contributor such as `alice-bot` was refused at registration and, at boot, moved to `contributors/quarantine/` with their tier, history and token. Registration now asks GitHub and accepts such a login when it is a `User` account (an App `[bot]` identity, a login GitHub does not know, and synthetic test logins are still refused; if GitHub cannot be reached it answers 503 so the person can retry). The boot pass never quarantines a profile with `github_verified_at` set or completed tasks, and it first restores, bytes unchanged, any quarantined profile that has that standing or whose login is now in `HIVE_CONTRIBUTOR_LOGIN_ALLOWLIST`, unless a live profile for the login exists. Quarantine no longer overwrites a record already quarantined under the same login, and restore and quarantine are logged at WARN.
+- **The dashboard's queue action now says when Prow did not get its binding.** On a Prow repository the queue action applies the auto-merge label, records the App's approval review, and writes the `prow/lgtm` commit status beside them; when that status write fails (an App installation without Commit statuses write, or any other refusal) the operator used to see a bare "queued" while Tide kept answering *Not mergeable* and never took the pull request (hivecommons/hive#24356). The response now carries `prow_reporting_error` and a warning naming the step a person still owes, the audit line records `prow_lgtm=unbound`, and the queue still reports `queued` only because the label and the approval do stand: the change is what the operator is told, not whether the approval is recorded. The dashboard renders that warning — a warning toast that stays until dismissed and a button tooltip that keeps it — instead of the bare "Queued" success note.
+
 ## 2026-12-16 (v6.241.3)
 
 ### Fixed

@@ -1338,6 +1338,7 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-log-body .ref{color:var(--text-muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.78rem}
 .cc-log-body a.ref.cc-issue-link{color:var(--cc-accent)}
 .cc-log-body a.ref.cc-issue-link:hover,.cc-log-body a.ref.cc-issue-link:focus-visible{color:var(--cc-accent)}
+.cc-log-body .cc-log-pr{display:block}
 .cc-log-time{flex-shrink:0;color:var(--text-faint);font-size:.72rem;white-space:nowrap;padding-top:1px}
 /* Achievement pops — tasteful badge toast, top-right, debounced */
 .cc-ach-wrap{position:fixed;top:16px;right:16px;z-index:1150;display:flex;flex-direction:column;gap:var(--sp-4);pointer-events:none}
@@ -8347,6 +8348,17 @@ function ccFormatLoadout(e,cls){
 window.ccFormatLoadout=ccFormatLoadout;
 window.esc=esc;
 
+// ccPRLine renders the "opened PR owner/repo#N" line of a "completed" entry
+// (hivecommons/hive#24397). The hub sets pr_url/pr_ref only from the PR it
+// verified itself; an entry without them (no PR, or retained from an older
+// hub) renders no line, and a URL that is not an https pull-request link is
+// never turned into an href.
+function ccPRLine(e){
+  if(!e||!e.pr_url||!e.pr_ref)return '';
+  if(!/^https:\/\/[^\/\s"'<>]+\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(String(e.pr_url)))return '';
+  return '<span class="cc-log-pr">opened PR '+ccIssueLinkHTML({url:e.pr_url},e.pr_ref,'ref')+'</span>';
+}
+
 function ccNarrate(e){
   var icons={joined:'🟢',left:'⚪',"picked up":'🔧',completed:'✅',failed:'❌',promoted:'🎖️','switched model':'🔀'};
   var ic=icons[e.action]||'⚡';
@@ -8359,7 +8371,7 @@ function ccNarrate(e){
     case 'joined': body=who+' entered the hive'; break;
     case 'left': body=who+' left the hive'; break;
     case 'picked up': body=who+' grabbed'+pickedRef; break;
-    case 'completed': body=who+' completed'+(e.task?' '+ccTaskRefLink(e.task):''); break;
+    case 'completed': body=who+' completed'+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e); break;
     case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?' <span class="ref">('+esc(e.reason)+')</span>':''); break;
     case 'promoted': body=who+' was promoted to <b>'+esc(e.task||e.role||'contributor')+'</b>'; break;
     // #21253: a mid-session change of primary model names the new model.
