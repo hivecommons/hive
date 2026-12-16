@@ -165,7 +165,7 @@ func cmdReady(args []string) {
 	results := store.Ready(*actor)
 	// Approved plan children live in the architect's store; offer the
 	// agent_suitable ones here too so the fleet can claim them (#24362).
-	results = append(results, fleetReady(results, *actor)...)
+	results = append(results, fleetReady(results)...)
 	if *jsonOut {
 		printJSON(ensureSlice(results))
 	} else {
@@ -240,10 +240,11 @@ func cmdUpdate(args []string) {
 	unsetMeta := fs.String("unset-metadata", "", "Remove metadata key")
 	_ = fs.Parse(args[1:])
 
-	store := storeFor(openStore(), id)
+	own := openStore()
+	store := writeStoreFor(own, id)
 
 	if *claim {
-		if err := store.Claim(id); err != nil {
+		if err := claimBead(own, id); err != nil {
 			fmt.Fprintf(os.Stderr, "bd update: %v\n", err)
 			os.Exit(1)
 		}

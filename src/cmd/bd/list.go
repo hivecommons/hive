@@ -408,7 +408,7 @@ func closeIDs(ids []string) {
 			fmt.Fprintf(os.Stderr, "bd close: unexpected option %q after bead IDs\n", id)
 			os.Exit(1)
 		}
-		if err := storeFor(own, id).Close(id); err != nil {
+		if err := writeStoreFor(own, id).Close(id); err != nil {
 			fmt.Fprintf(os.Stderr, "bd close: %v\n", err)
 			os.Exit(1)
 		}

@@ -57,8 +57,10 @@ func openPlanStore() *beads.Store {
 }
 
 // fleetReady returns the approved agent_suitable plan children from the plan
-// store that are not already in own, so `bd ready` can offer them.
-func fleetReady(own []*beads.Bead, actor string) []*beads.Bead {
+// store that are not already in own, so `bd ready` can offer them. Plan
+// children carry the decomposing actor (architect), so the caller's --actor
+// filter is deliberately not applied to them: any agent may claim them.
+func fleetReady(own []*beads.Bead) []*beads.Bead {
 	plan := openPlanStore()
 	if plan == nil {
 		return nil
@@ -68,7 +70,7 @@ func fleetReady(own []*beads.Bead, actor string) []*beads.Bead {
 		seen[b.ID] = true
 	}
 	var out []*beads.Bead
-	for _, b := range planning.FleetReady(plan, actor) {
+	for _, b := range planning.FleetReady(plan, "") {
 		if !seen[b.ID] {
 			out = append(out, b)
 		}
@@ -76,9 +78,9 @@ func fleetReady(own []*beads.Bead, actor string) []*beads.Bead {
 	return out
 }
 
-// storeFor returns the store holding bead id: the caller's own store, else the
-// plan store when the id is a plan child there. It falls back to own so the
-// caller reports the usual "not found" error.
+// storeFor returns the store holding bead id for READS: the caller's own
+// store, else the plan store when the id is a plan child there. It falls back
+// to own so the caller reports the usual "not found" error.
 func storeFor(own *beads.Store, id string) *beads.Store {
 	if _, err := own.Get(id); err == nil {
 		return own
@@ -89,4 +91,33 @@ func storeFor(own *beads.Store, id string) *beads.Store {
 		}
 	}
 	return own
+}
+
+// writeStoreFor is storeFor for update/close: it routes to the plan store only
+// for children of an approved plan that are agent_suitable, so the fleet cannot
+// alter human_required or unapproved plan children by id. Otherwise it returns
+// own and the caller reports "not found".
+func writeStoreFor(own *beads.Store, id string) *beads.Store {
+	if _, err := own.Get(id); err == nil {
+		return own
+	}
+	if plan := openPlanStore(); plan != nil && planning.FleetWritable(plan, id) {
+		return plan
+	}
+	return own
+}
+
+// claimBead claims id in the store that holds it. A plan child is claimed only
+// while FleetReady still offers it (so dependency-blocked children are
+// refused) and atomically only if still open, so concurrent claimants cannot
+// both win.
+func claimBead(own *beads.Store, id string) error {
+	if _, err := own.Get(id); err == nil {
+		return own.Claim(id)
+	}
+	plan := openPlanStore()
+	if plan == nil || !planning.FleetClaimable(plan, id) {
+		return own.Claim(id) // reports the usual not-found error
+	}
+	return plan.ClaimOpen(id)
 }
