@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/crux"
@@ -56,7 +57,7 @@ for (const file of [
   if (typeof value === 'boolean') enabled = value;
 }
 if (enabled === false) {
-  console.log('{"missing":[],"healthy":false}');
+  console.log('{"missing":[],"healthy":false,"disabled":true,"entries":[]}');
   process.exit(0);
 }
 const data = readJSON(registry, true);
@@ -64,6 +65,7 @@ const plugins = (data && data.plugins) || {};
 const item = plugins['caveman@caveman'];
 const entries = item ? (Array.isArray(item) ? item : [item]) : [];
 const missing = [];
+const seen = [];
 let healthy = false;
 for (const entry of entries) {
   if (!entry || typeof entry.installPath !== 'string') continue;
@@ -73,10 +75,12 @@ for (const entry of entries) {
     continue;
   }
   const tracker = path.join(entry.installPath, 'src', 'hooks', 'caveman-mode-tracker.js');
-  try { fs.statSync(tracker); healthy = true; }
+  let exists = false;
+  try { fs.statSync(tracker); healthy = true; exists = true; }
   catch (err) { if (err.code === 'ENOENT') missing.push(tracker); else throw err; }
+  seen.push({ scope: entry.scope, version: typeof entry.version === 'string' ? entry.version : '', installPath: entry.installPath, exists });
 }
-console.log(JSON.stringify({ missing, healthy }));
+console.log(JSON.stringify({ missing, healthy, disabled: false, entries: seen }));
 `
 
 const cavemanProbeOutputLimit = 64 * 1024
@@ -100,6 +104,57 @@ func (out *cavemanProbeOutput) Write(p []byte) (int, error) {
 type cavemanHookProbeResult struct {
 	Missing []string `json:"missing"`
 	Healthy bool     `json:"healthy"`
+	// Disabled is true when settings turn caveman@caveman off, so no
+	// registration is expected.
+	Disabled bool `json:"disabled"`
+	// Entries are the registrations that apply to this agent, logged so the
+	// next recurrence shows what changed between launches (#24347).
+	Entries []cavemanRegistryEntry `json:"entries"`
+}
+
+// cavemanRegistryEntry is one applicable caveman@caveman registration and
+// whether its hook file exists.
+type cavemanRegistryEntry struct {
+	Scope       string `json:"scope"`
+	Version     string `json:"version"`
+	InstallPath string `json:"installPath"`
+	Exists      bool   `json:"exists"`
+}
+
+// cavemanProbeVerdict turns a probe result into the launch decision.
+// wantInstalled is true when the agent's caveman mode asks for the plugin.
+// missing: a registration points at a missing hook and the plugin must be
+// disabled or repaired. healthy: the launch may clear a raised
+// caveman_plugin_missing condition. unregistered: the plugin was wanted but
+// no registration applies, which is what an install that silently skipped
+// leaves behind (#24347); it is never reported healthy, so the condition
+// raised before a repair is not cleared by a repair that installed nothing.
+func cavemanProbeVerdict(result cavemanHookProbeResult, wantInstalled bool) (missing, healthy, unregistered bool) {
+	if len(result.Missing) > 0 {
+		if result.Healthy {
+			return false, false, false
+		}
+		return true, false, false
+	}
+	if wantInstalled && !result.Healthy && !result.Disabled {
+		return false, false, true
+	}
+	return false, true, false
+}
+
+// cavemanEntriesLog formats registry entries for one log attribute.
+func cavemanEntriesLog(entries []cavemanRegistryEntry) string {
+	if len(entries) == 0 {
+		return "none"
+	}
+	var b strings.Builder
+	for i, e := range entries {
+		if i > 0 {
+			b.WriteString("; ")
+		}
+		fmt.Fprintf(&b, "scope=%s version=%s installPath=%s exists=%t", e.Scope, e.Version, e.InstallPath, e.Exists)
+	}
+	return b.String()
 }
 
 // cavemanRegistrationDrop removes caveman registrations whose hook file is
@@ -221,9 +276,10 @@ func cavemanHookSettings(advisor bool) (string, error) {
 	return string(data), err
 }
 
-func (m *Manager) cavemanHooksMissing(agent *AgentProcess) (bool, bool) {
-	home := AgentHome(agent.Name, agent.UID, "claude")
-	userSpec := ""
+// cavemanAgentPaths returns the home, workdir and su-exec user spec the
+// caveman probe and repair run with for an agent.
+func (m *Manager) cavemanAgentPaths(agent *AgentProcess) (home, workdir, userSpec string) {
+	home = AgentHome(agent.Name, agent.UID, "claude")
 	if agent.UID == 0 {
 		home = os.Getenv("HOME")
 		if home == "" {
@@ -232,24 +288,45 @@ func (m *Manager) cavemanHooksMissing(agent *AgentProcess) (bool, bool) {
 	} else {
 		userSpec = m.agentExecUserSpec(agent)
 	}
-	result, err := inspectCavemanHooks(home, filepath.Join(m.workDir, agent.Name), userSpec)
+	return home, filepath.Join(m.workDir, agent.Name), userSpec
+}
+
+// logCavemanRegistry logs the agent's caveman registrations at one point of
+// the launch (#24347): before the install, after it, and after a repair.
+func (m *Manager) logCavemanRegistry(agent *AgentProcess, stage string) {
+	home, workdir, userSpec := m.cavemanAgentPaths(agent)
+	result, err := inspectCavemanHooks(home, workdir, userSpec)
+	if err != nil {
+		m.logger.Warn("failed to inspect caveman plugin hooks", "agent", agent.Name, "stage", stage, "error", err)
+		return
+	}
+	m.logger.Info("caveman registry", "agent", agent.Name, "stage", stage, "disabled", result.Disabled, "entries", cavemanEntriesLog(result.Entries))
+}
+
+func (m *Manager) cavemanHooksMissing(agent *AgentProcess) (bool, bool) {
+	home, workdir, userSpec := m.cavemanAgentPaths(agent)
+	result, err := inspectCavemanHooks(home, workdir, userSpec)
 	if err != nil {
 		m.logger.Warn("failed to inspect caveman plugin hooks", "agent", agent.Name, "path", filepath.Join(home, ".claude", "plugins", "installed_plugins.json"), "error", err)
 		return false, false
 	}
-	if len(result.Missing) > 0 {
-		if result.Healthy {
-			m.logger.Warn("caveman has both healthy and missing installations; active plugin is ambiguous", "agent", agent.Name, "path", result.Missing[0])
-			m.observeCondition(crux.ClassCavemanPluginMissing, agent.Name, "Caveman has both healthy and missing installations; inspect plugin scopes and reinstall the broken copy.", result.Missing[0])
-			return false, false
-		}
+	entries := cavemanEntriesLog(result.Entries)
+	missing, healthy, unregistered := cavemanProbeVerdict(result, agent.Config.CavemanMode != "")
+	switch {
+	case len(result.Missing) > 0 && result.Healthy:
+		m.logger.Warn("caveman has both healthy and missing installations; active plugin is ambiguous", "agent", agent.Name, "path", result.Missing[0], "entries", entries)
+		m.observeCondition(crux.ClassCavemanPluginMissing, agent.Name, "Caveman has both healthy and missing installations; inspect plugin scopes and reinstall the broken copy.", result.Missing[0])
+	case missing:
 		for _, path := range result.Missing {
-			m.logger.Warn("caveman hook missing; disabling plugin for this launch", "agent", agent.Name, "path", path)
+			m.logger.Warn("caveman hook missing; disabling plugin for this launch", "agent", agent.Name, "path", path, "entries", entries)
 		}
 		m.observeCondition(crux.ClassCavemanPluginMissing, agent.Name, "Caveman plugin hook is missing; plugin disabled for this launch. Reinstall the plugin for this agent.", result.Missing[0])
-		return true, false
+	case unregistered:
+		// Not a broken hook, so nothing to disable; but not healthy either:
+		// the install ran and left no registration.
+		m.logger.Warn("caveman plugin is not registered after install", "agent", agent.Name, "mode", agent.Config.CavemanMode, "path", filepath.Join(home, ".claude", "plugins", "installed_plugins.json"))
 	}
 	// A surviving pane may still have the plugin disabled. The caller only
 	// clears the condition after it actually starts a fresh CLI.
-	return false, true
+	return missing, healthy
 }

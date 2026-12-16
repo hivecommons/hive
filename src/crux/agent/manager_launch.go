@@ -141,6 +141,11 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	}
 
 	if agent.Config.CavemanMode != "" {
+		if backend == "claude" && !isInference {
+			// With the probe after the install, shows whether the install
+			// itself breaks a registration that was healthy (#24347).
+			m.logCavemanRegistry(agent, "before-install")
+		}
 		m.installCavemanForAgent(agent, backend)
 	}
 	m.installJevForAgent(agent, backend)
