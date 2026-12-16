@@ -46,6 +46,30 @@
         link.setAttribute('href', '/api/skin.css?surface=hub');
       });
     }
+    /* Experience tier early apply (hub My Hives): read persisted tier and
+       apply body classes before first paint to avoid flash of full layout.
+       Mirrors spoke's approach: localStorage key includes viewer login so
+       multiple accounts in one browser don't leak preferences. The viewer
+       login is learned from the "Viewing as <login>" banner (loadUser payload),
+       but that runs later; here we use a best-effort prefix match. The main
+       script block will re-apply with the correct login once loadUser runs. */
+    (function () {
+      var HUB_EXPERIENCE_TIER_RANK = { beginner: 0, intermediate: 1, advanced: 2 };
+      var HUB_EXPERIENCE_TIERS = ['beginner', 'intermediate', 'advanced'];
+      var HUB_EXPERIENCE_DEFAULT_TIER = 'beginner';
+      var HUB_EXPERIENCE_STORAGE_PREFIX = 'hive.hub.experience.tier.';
+      try {
+        var keys = Object.keys(localStorage);
+        var tier = HUB_EXPERIENCE_DEFAULT_TIER;
+        for (var i = 0; i < keys.length; i++) {
+          if (keys[i].indexOf(HUB_EXPERIENCE_STORAGE_PREFIX) === 0) {
+            var v = localStorage.getItem(keys[i]);
+            if (v && HUB_EXPERIENCE_TIER_RANK.hasOwnProperty(v)) { tier = v; break; }
+          }
+        }
+        document.body.classList.add('xp-tier-' + tier);
+      } catch (e) { document.body.classList.add('xp-tier-' + HUB_EXPERIENCE_DEFAULT_TIER); }
+    })();
   </script>
   <style>
     :root {
@@ -277,6 +301,18 @@
     .hub-skin-week-meta { color: var(--hub-dashboard-muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
     .hub-skin-week-link { color: var(--hub-dashboard-accent); font-weight: 700; white-space: nowrap; }
     .hub-skin-week-link:hover, .hub-skin-week-link:focus-visible { color: var(--hub-dashboard-text); }
+
+    /* ── Experience tier control (hub My Hives) ──
+       Mirrors spoke's xp-tier-option styles. The control lives in the header;
+       gated blocks use .xp-tier-hidden (toggled by hubExperienceApplyTier). */
+    .xp-tier-option:hover:not(.xp-tier-option--selected) { background: color-mix(in srgb, var(--hub-dashboard-accent) 12%, transparent); color: var(--hub-dashboard-text); }
+    .xp-tier-option:focus-visible { outline: 2px solid var(--hub-dashboard-accent); outline-offset: 2px; }
+    .xp-tier-option--selected { background: var(--hub-dashboard-accent); color: var(--surface-0); }
+    .xp-tier-hidden { display: none !important; }
+    /* Body classes for CSS fallbacks when JS hasn't run yet */
+    body.xp-tier-beginner [data-ux-tier="intermediate"],
+    body.xp-tier-beginner [data-ux-tier="advanced"],
+    body.xp-tier-intermediate [data-ux-tier="advanced"] { display: none !important; }
 
     /* ── Hub getting-started gate (hub half of the spoke gate, #23061) ──
        While the viewer's only hive is still being set up, the gate owns the
@@ -1039,6 +1075,29 @@
       <!-- Ask AI help opener (#19181): stays empty unless the hub serves the
            panel script below, which it does only when Ask is on. -->
       <span id="hive-ask-slot"></span>
+      <!-- Experience tier control (hub My Hives): segmented three-button group
+           for Beginner / Intermediate / Full. Mirrors spoke's oc-xp-tier.
+           role="group" with aria-label, each button aria-pressed, keyboard
+           reachable, min 44x44 CSS px on touch. Persists in localStorage. -->
+      <div id="hub-experience-tier" role="group" aria-label="Experience level"
+           style="display:inline-flex;align-items:center;gap:var(--sp-1);background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:var(--sp-1);margin-right:var(--sp-3)"
+           hidden>
+        <button type="button" data-xp-tier-option="beginner"
+                class="xp-tier-option"
+                style="min-width:44px;min-height:44px;padding:var(--sp-2) var(--sp-4);border:0;background:transparent;color:var(--muted);font:inherit;font-size:var(--fs-xs);font-weight:700;border-radius:var(--r-sm);cursor:pointer;transition:all .15s"
+                aria-pressed="false" tabindex="-1"
+                title="Beginner — simplified view for new users">Beginner</button>
+        <button type="button" data-xp-tier-option="intermediate"
+                class="xp-tier-option"
+                style="min-width:44px;min-height:44px;padding:var(--sp-2) var(--sp-4);border:0;background:transparent;color:var(--muted);font:inherit;font-size:var(--fs-xs);font-weight:700;border-radius:var(--r-sm);cursor:pointer;transition:all .15s"
+                aria-pressed="false" tabindex="-1"
+                title="Intermediate — more detail, still approachable">Intermediate</button>
+        <button type="button" data-xp-tier-option="advanced"
+                class="xp-tier-option"
+                style="min-width:44px;min-height:44px;padding:var(--sp-2) var(--sp-4);border:0;background:transparent;color:var(--muted);font:inherit;font-size:var(--fs-xs);font-weight:700;border-radius:var(--r-sm);cursor:pointer;transition:all .15s"
+                aria-pressed="false" tabindex="-1"
+                title="Full — complete view with all details">Full</button>
+      </div>
       <div id="hub-version"></div>
       <a href="#" class="header-link" onclick="fetch('/api/auth/logout',{method:'POST'}).then(function(){location.href='/'});return false;">Logout</a>
     </div>
@@ -1115,19 +1174,33 @@
           <a class="hub-skin-week-link" id="hub-skin-week-preview" href="/skins" target="_blank" rel="noopener">Preview ↗</a>
           <a class="hub-skin-week-link" id="hub-skin-week-detail" href="/skins" target="_blank" rel="noopener">Gallery ↗</a>
         </div>
-        <p id="latest-image-sha" style="font-size:0.7rem;color:var(--muted);margin-top:var(--sp-2)"></p>
-        <!-- Image-pulls bar chart: per-release container-image PULLS of the
-             public spoke image (ghcr.io/hivecommons/hive), bucketed by the
-             ACTIVE release line's release boundaries (the line the "stable"
-             channel currently resolves to — v4 today, v5 after the next
-             rollover, with no code change). Gauges external adoption beyond
-             the hosted fleet. Derived from GitHub's cumulative "Total
-             downloads" counter — it is pulls, NOT unique downloads
-             (uniqueness is not measurable). Populated by loadImagePulls(),
-             which also fills the per-line mini charts in the
-             "Latest available images" rows. Hidden until there is data. -->
-        <div id="image-pulls-spark" style="display:none;margin-top:var(--sp-4)"
-             title="Container-image pulls per release of the active release line: the pulls that landed while each of the last ~10 releases was the newest, of the public hive image (ghcr.io/hivecommons/hive). Derived from GitHub's cumulative download counter — pulls, not unique downloads."></div>
+        <!-- Experience-gated container: release channels (stable only for intermediate).
+             beginner: hidden; intermediate: stable channel only; advanced: all channels. -->
+        <div id="hub-release-channels" data-experience-control="release-channels" data-ux-tier="intermediate"
+             style="margin-top:var(--sp-4);padding:var(--sp-3);border:1px solid var(--border);border-radius:var(--r);background:var(--surface)">
+          <p id="latest-image-sha" style="font-size:0.7rem;color:var(--muted);margin-top:var(--sp-2)"></p>
+        </div>
+        <!-- Experience-gated container: latest available images hash list (advanced only). -->
+        <div id="hub-latest-images" data-experience-control="latest-images" data-ux-tier="advanced"
+             style="margin-top:var(--sp-4);padding:var(--sp-3);border:1px solid var(--border);border-radius:var(--r);background:var(--surface);display:none">
+          <div id="latest-images-content" style="font-size:0.7rem;color:var(--muted)"></div>
+        </div>
+        <!-- Experience-gated container: pulls-per-release sparkline (advanced only). -->
+        <div id="hub-pulls-sparkline" data-experience-control="pulls-sparkline" data-ux-tier="advanced"
+             style="margin-top:var(--sp-4);padding:var(--sp-3);border:1px solid var(--border);border-radius:var(--r);background:var(--surface);display:none">
+          <!-- Image-pulls bar chart: per-release container-image PULLS of the
+               public spoke image (ghcr.io/hivecommons/hive), bucketed by the
+               ACTIVE release line's release boundaries (the line the "stable"
+               channel currently resolves to — v4 today, v5 after the next
+               rollover, with no code change). Gauges external adoption beyond
+               the hosted fleet. Derived from GitHub's cumulative "Total
+               downloads" counter — it is pulls, NOT unique downloads
+               (uniqueness is not measurable). Populated by loadImagePulls(),
+               which also fills the per-line mini charts in the
+               "Latest available images" rows. Hidden until there is data. -->
+          <div id="image-pulls-spark" style="display:none;margin-top:var(--sp-4)"
+               title="Container-image pulls per release of the active release line: the pulls that landed while each of the last ~10 releases was the newest, of the public hive image (ghcr.io/hivecommons/hive). Derived from GitHub's cumulative download counter — pulls, not unique downloads."></div>
+        </div>
       </div>
       <div style="display:flex;gap:var(--sp-4);align-items:center">
         <button class="hv-btn btn-primary btn-primary" id="btn-send-banner-top" style="display:none" onclick="_bannerTargetHive=null;document.getElementById('banner-modal').style.display='flex';hiveHubRememberModalOpen(document.getElementById('banner-modal'));loadBannerHiveList()">Send Banner</button>
@@ -1184,7 +1257,7 @@
     <div id="usage-panel" data-hive-section="usage-panel" style="display:none;margin-bottom:var(--sp-8)"></div>
     <div id="hive-drift-summary" style="display:none"></div>
     <div id="fleet-summary-tiles" style="display:none"></div>
-    <div id="fleet-alerts-panel" style="display:none"></div>
+    <div id="fleet-alerts-panel" data-experience-control="alerts-detail" data-ux-tier="intermediate" style="display:none"></div>
     <div id="hive-view-bar" style="display:none"></div>
     <div id="hive-filter-bar" style="display:none"></div>
     <div id="bulk-action-bar" style="display:none"></div>
@@ -1234,7 +1307,7 @@
       <div id="selfservice-list"></div>
     </div>
 
-    <div id="public-hives-section" data-hive-section="public-hives-section" style="display:none;margin-top:48px">
+    <div id="public-hives-section" data-hive-section="public-hives-section" data-experience-control="public-hives-expanded" data-ux-tier="intermediate" style="display:none;margin-top:48px">
       <h2 style="font-size:1.3rem;color:var(--hub-dashboard-accent);margin-bottom:var(--sp-6)">Public Hives</h2>
       <div id="public-hives-container"></div>
     </div>
@@ -1457,6 +1530,122 @@
       var cls = /^[a-z_]+$/.test(ws) ? ws : 'unknown';
       return '<span class="ws-badge ws-badge--' + cls + '" title="Work source: ' + escAttr(ws) + '">' + esc(labels[ws] || ws) + '</span>';
     }
+
+    /* ---- Experience tiers (hub My Hives) -----------------------------------
+       Mirrors the spoke's experience.js (RFC #22969, ADR-0102 section 6).
+       A tier is a presentation preference only: it NEVER changes permissions
+       or what data the server returns. The control is a segmented three-button
+       group in the header; the choice persists in localStorage per viewer.
+       Tiers: beginner (default) < intermediate < advanced.
+       The user-facing label for advanced is "Full" (spoke shows "Full console"
+       at L6). Do NOT rename the tier ids.
+       Control IDs (data-experience-control) mirror the spoke's experienceControls
+       shape and are gated by data-ux-tier="intermediate|advanced". */
+    var HUB_EXPERIENCE_TIER_RANK = { beginner: 0, intermediate: 1, advanced: 2 };
+    var HUB_EXPERIENCE_TIERS = ['beginner', 'intermediate', 'advanced'];
+    var HUB_EXPERIENCE_TIER_LABELS = { beginner: 'Beginner', intermediate: 'Intermediate', advanced: 'Full' };
+    var HUB_EXPERIENCE_DEFAULT_TIER = 'beginner';
+    // localStorage key: hive.hub.experience.tier.<viewerLogin> so one browser with
+    // several logins does not leak preferences across accounts. The viewer login
+    // is learned from the "Viewing as <login>" banner state (loadUser payload).
+    var HUB_EXPERIENCE_STORAGE_PREFIX = 'hive.hub.experience.tier.';
+    var _hubExperienceViewerLogin = '';
+    // Control IDs and their minimum tier. Mirrors experienceControls in
+    // src/pkg/dashboard/experience.go. Each gated block carries
+    // data-experience-control="<id>" + data-ux-tier="intermediate|advanced".
+    var HUB_EXPERIENCE_CONTROLS = {
+      'release-channels':        { tier: 'intermediate' }, // Stable channel row (intermediate+)
+      'latest-images':           { tier: 'advanced' },     // Latest available images hash list (advanced only)
+      'pulls-sparkline':         { tier: 'advanced' },     // Pulls per release sparkline (advanced only)
+      'fleet-quadrant':          { tier: 'intermediate' }, // Fleet quadrant card + prose (intermediate+)
+      'usage-by-org':            { tier: 'intermediate' }, // By org/repo table (intermediate+)
+      'usage-by-owner':          { tier: 'intermediate' }, // By owner table (intermediate+)
+      'usage-by-cluster':        { tier: 'intermediate' }, // By cluster table (intermediate+)
+      'zero-consumption':        { tier: 'intermediate' }, // Zero consumption chip block (intermediate+)
+      'fleet-table-advanced':    { tier: 'advanced' },     // Wide fleet table advanced columns (advanced only)
+      'public-hives-expanded':   { tier: 'intermediate' }, // Public Hives list expanded by default (intermediate+)
+      'alerts-detail':           { tier: 'intermediate' }, // Attention needed detail (vs summary) (intermediate+)
+      'usage-split':             { tier: 'advanced' },     // Per-owner/per-cluster split (vs totals) (advanced only)
+      'channel-detail':          { tier: 'advanced' },     // Candidate/edge SHA lines (advanced only)
+    };
+    function hubExperienceStorageKey() {
+      return HUB_EXPERIENCE_STORAGE_PREFIX + (_hubExperienceViewerLogin || 'anonymous');
+    }
+    function hubExperiencePersistedTier() {
+      try {
+        var v = localStorage.getItem(hubExperienceStorageKey());
+        return v && HUB_EXPERIENCE_TIER_RANK.hasOwnProperty(v) ? v : HUB_EXPERIENCE_DEFAULT_TIER;
+      } catch (e) { return HUB_EXPERIENCE_DEFAULT_TIER; }
+    }
+    function hubExperienceTierRank(tier) {
+      return HUB_EXPERIENCE_TIER_RANK[HUB_EXPERIENCE_TIERS.indexOf(tier) >= 0 ? tier : HUB_EXPERIENCE_DEFAULT_TIER];
+    }
+    function hubExperienceTierLabel(tier) {
+      return HUB_EXPERIENCE_TIER_LABELS[tier] || HUB_EXPERIENCE_TIER_LABELS[HUB_EXPERIENCE_DEFAULT_TIER];
+    }
+    function hubExperienceApplyTier(tier) {
+      var normalized = HUB_EXPERIENCE_TIERS.indexOf(tier) >= 0 ? tier : HUB_EXPERIENCE_DEFAULT_TIER;
+      var rank = hubExperienceTierRank(normalized);
+      // Toggle visibility of gated blocks via data-experience-control + data-ux-tier
+      var nodes = document.querySelectorAll('[data-experience-control][data-ux-tier]');
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        var controlId = el.getAttribute('data-experience-control');
+        var requiredTier = el.getAttribute('data-ux-tier');
+        var show = true;
+        if (controlId && HUB_EXPERIENCE_CONTROLS[controlId]) {
+          show = rank >= hubExperienceTierRank(HUB_EXPERIENCE_CONTROLS[controlId].tier);
+        } else if (requiredTier) {
+          show = rank >= hubExperienceTierRank(requiredTier);
+        }
+        el.classList.toggle('xp-tier-hidden', !show);
+      }
+      // Update the segmented control buttons
+      var group = document.getElementById('hub-experience-tier');
+      if (group) {
+        var buttons = group.querySelectorAll('[data-xp-tier-option]');
+        for (var i = 0; i < buttons.length; i++) {
+          var btn = buttons[i];
+          var optionTier = btn.getAttribute('data-xp-tier-option');
+          var selected = optionTier === normalized;
+          btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
+          btn.setAttribute('tabindex', selected ? '0' : '-1');
+          btn.classList.toggle('xp-tier-option--selected', selected);
+        }
+      }
+      // Persist
+      try { localStorage.setItem(hubExperienceStorageKey(), normalized); } catch (e) {}
+      // Body classes for CSS fallbacks
+      document.body.classList.remove('xp-tier-beginner', 'xp-tier-intermediate', 'xp-tier-advanced');
+      document.body.classList.add('xp-tier-' + normalized);
+    }
+    function hubExperienceSetTier(tier) {
+      hubExperienceApplyTier(tier);
+      var label = hubExperienceTierLabel(tier);
+      if (typeof hiveToast === 'function') hiveToast('View: ' + label, 'info');
+    }
+    function hubExperienceKeydown(event) {
+      if (!event || !event.target || typeof event.target.getAttribute !== 'function') return;
+      if (!event.target.getAttribute('data-xp-tier-option')) return;
+      var buttons = document.querySelectorAll('[data-xp-tier-option]');
+      if (!buttons.length) return;
+      var current = -1;
+      for (var i = 0; i < buttons.length; i++) {
+        if (buttons[i] === event.target) { current = i; break; }
+      }
+      if (current < 0) return;
+      var next = current;
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (current + 1) % buttons.length;
+      else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (current - 1 + buttons.length) % buttons.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = buttons.length - 1;
+      else return;
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      var tier = buttons[next].getAttribute('data-xp-tier-option');
+      if (tier) hubExperienceSetTier(tier);
+      if (typeof buttons[next].focus === 'function') buttons[next].focus();
+    }
+    document.addEventListener('keydown', hubExperienceKeydown);
 
     /* ---- Quadrant kite -------------------------------------------------
        Trust / Productivity / Satisfaction / Efficiency, drawn as a four-axis
@@ -6649,7 +6838,9 @@
 
     /* renderAlertsPanel draws the "Attention needed" panel above the hive list.
        When the fleet is clean it renders one quiet line instead of hiding
-       entirely, so the operator can trust that the check actually ran. */
+       entirely, so the operator can trust that the check actually ran.
+       Experience tier gating: beginner sees a summary line that expands on click;
+       intermediate+ sees full detail. */
     function renderAlertsPanel() {
       var panel = document.getElementById('fleet-alerts-panel');
       if (!panel) return;
@@ -6667,6 +6858,9 @@
       }
       panel.style.display = '';
 
+      // Check experience tier for gating detail level
+      var isBeginner = (typeof hubExperiencePersistedTier === 'function' && hubExperiencePersistedTier() === 'beginner');
+
       if (!total) {
         var cleanNote = ackedTotal
           ? ' <button type="button" class="alert-panel-more" onclick="toggleAlertAcked()">' +
@@ -6677,6 +6871,29 @@
           '<div class="alert-panel-clean"><span style="color:#3fb950">&#10003;</span>' +
           '<span>Nothing needs your attention.</span>' + cleanNote + '</div>' +
           ackedRows + '</div>';
+        return;
+      }
+
+      // Beginner tier: show only summary line with expand toggle
+      if (isBeginner) {
+        var summaryText = total + ' item' + (total === 1 ? '' : 's') + ' need attention';
+        if (ackedTotal) summaryText += ' · ' + ackedTotal + ' acknowledged';
+        panel.innerHTML = '<div class="alert-panel">' +
+          '<div class="alert-panel-clean" style="cursor:pointer;justify-content:space-between" onclick="this.closest(\'[data-experience-control]\').classList.toggle(\'xp-tier-hidden\'); this.querySelector(\'.alert-expand-icon\').classList.toggle(\'rotated\')">' +
+            '<span style="display:flex;align-items:center;gap:var(--sp-3)"><span style="color:#3fb950">&#9888;</span><span>' + summaryText + '</span></span>' +
+            '<span class="alert-expand-icon" style="transition:transform .2s;color:var(--muted)">&#9656;</span>' +
+          '</div>' +
+          '<div class="alert-panel-detail" style="display:none;margin-top:var(--sp-3);padding-top:var(--sp-3);border-top:1px solid var(--border)">' +
+            '<div class="alert-panel-head">' +
+              '<div class="alert-panel-title"><span>&#9888;</span><span>Attention needed</span></div>' +
+              '<div style="display:flex;gap:var(--sp-3);flex-wrap:wrap">' + pills + '</div>' +
+            '</div>' +
+            '<div class="alert-type-chips">' + chips + clearChip + '</div>' +
+            renderAlertRows(all, false) +
+            (_alertShowAcked ? renderAlertRows(all, true) : '') +
+            ackNote +
+          '</div>' +
+        '</div>';
         return;
       }
 
@@ -8428,12 +8645,20 @@
           '<div style="display:flex;gap:var(--sp-7);flex-wrap:wrap">' +
             /* byOrg buckets on org/repo (usageOrgRepoKey in usage.go), so the
                label says so; the JSON field keeps its original name. */
-            renderUsageSection('By org / repo', d.byOrg, 'org') +
-            renderUsageSection('By owner', d.byOwner, 'owner') +
+            '<div data-experience-control="usage-by-org" data-ux-tier="intermediate">' +
+              renderUsageSection('By org / repo', d.byOrg, 'org') +
+            '</div>' +
+            '<div data-experience-control="usage-by-owner" data-ux-tier="intermediate">' +
+              renderUsageSection('By owner', d.byOwner, 'owner') +
+            '</div>' +
             /* A self-hosted hub runs no clusters of its own (#20199). */
-            (_hubSelfHosted ? '' : renderUsageSection('By cluster', d.byCluster, 'cluster')) +
+            (_hubSelfHosted ? '' : '<div data-experience-control="usage-by-cluster" data-ux-tier="intermediate">' +
+              renderUsageSection('By cluster', d.byCluster, 'cluster') +
+            '</div>') +
           '</div>' +
-          zeroHtml +
+          '<div data-experience-control="zero-consumption" data-ux-tier="intermediate">' +
+            zeroHtml +
+          '</div>' +
           '<div style="margin-top:10px;font-size:0.66rem;color:var(--muted);line-height:1.4">' + esc(d.currencyNote || '') + '</div>' +
         '</div>';
     }
@@ -8559,6 +8784,8 @@
             var sct = _channelTargets[si] || {};
             if (sct.channel && sct.committed_at) chStampByName[sct.channel] = sct.committed_at;
           }
+          var stableChLines = '';
+          var detailChLines = '';
           for (var ci = 0; ci < _channelTargets.length; ci++) {
             var ct = _channelTargets[ci] || {};
             if (ct.channel === 'stable' && ct.stable_promotion) _stablePromotion = ct.stable_promotion;
@@ -8631,21 +8858,37 @@
               ctTarget += '<span style="font-size:var(--fs-2xs);font-family:monospace;color:var(--muted);opacity:0.75;margin-left:var(--sp-3)" title="Committed ' + escAttr(ct.committed_at) + ' (UTC)">' + esc(ctStamp) + '</span>';
             }
             var stableCtl = (ct.channel === 'stable') ? stablePromotionControlHTML(ct) : '';
-            chLines += '<div style="display:flex;align-items:center;gap:var(--sp-3);margin-bottom:var(--sp-1);flex-wrap:wrap"><span style="display:inline-block;min-width:' + CHANNEL_NAME_MIN_W_PX + 'px;padding:1px 6px;border-radius:var(--r-pill);font-size:var(--fs-2xs);background:rgba(34,197,94,0.15);color:#4ade80;border:1px solid rgba(34,197,94,0.3);text-align:center" title="Release channel — a moving tag that follows whichever build is currently promoted to this track">' + esc(ct.channel) + '</span><span style="color:var(--muted);opacity:0.6;font-size:0.7rem">-&gt;</span>' + ctTarget + ctDist + stableCtl + '</div>';
+            var rowHTML = '<div style="display:flex;align-items:center;gap:var(--sp-3);margin-bottom:var(--sp-1);flex-wrap:wrap"><span style="display:inline-block;min-width:' + CHANNEL_NAME_MIN_W_PX + 'px;padding:1px 6px;border-radius:var(--r-pill);font-size:var(--fs-2xs);background:rgba(34,197,94,0.15);color:#4ade80;border:1px solid rgba(34,197,94,0.3);text-align:center" title="Release channel — a moving tag that follows whichever build is currently promoted to this track">' + esc(ct.channel) + '</span><span style="color:var(--muted);opacity:0.6;font-size:0.7rem">-&gt;</span>' + ctTarget + ctDist + stableCtl + '</div>';
+            if (ct.channel === 'stable') {
+              stableChLines += rowHTML;
+            } else {
+              detailChLines += rowHTML;
+            }
           }
-          if (chLines) {
-            chLines = '<div style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-1)">Release channels:</div>' + chLines +
+          if (stableChLines) {
+            stableChLines = '<div style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-1)">Release channels:</div>' + stableChLines +
               '<div style="height:6px"></div>';
           }
+          if (detailChLines) {
+            detailChLines = '<div data-experience-control="channel-detail" data-ux-tier="advanced">' + detailChLines + '</div>';
+          }
+          var chLines = stableChLines + detailChLines;
           /* The branch rows keep their original header; the channel block gets
              its own above it, so neither reads as a subheading of the other. */
-          if (lines) lines = '<div style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-1)">Latest available images:</div>' + lines;
-          lines = chLines + lines;
+          var branchLines = lines;
+          if (branchLines) branchLines = '<div data-experience-control="latest-images" data-ux-tier="advanced" style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-1)">Latest available images:</div>' + branchLines;
           /* Tracking off (#20188): the channel and branch rows could only
              ever read "unknown" and the empty state would spin forever, so
              one line says why instead. */
-          if (_releaseTrackingDisabled) shaEl.innerHTML = '<div>' + RELEASE_TRACKING_OFF_HTML + '</div>';
-          else shaEl.innerHTML = lines ? lines :'<div style="display:flex;align-items:center;gap:var(--sp-3);font-size:0.7rem;color:var(--muted)"><span style="display:inline-block;width:12px;height:12px;border:2px solid rgba(255,255,255,0.2);border-top-color:var(--hub-dashboard-accent);border-radius:50%;animation:spin 1s linear infinite"></span>Resolving latest available images…</div>';
+          if (_releaseTrackingDisabled) {
+            shaEl.innerHTML = '<div>' + RELEASE_TRACKING_OFF_HTML + '</div>';
+            var lic = document.getElementById('latest-images-content');
+            if (lic) lic.innerHTML = '';
+          } else {
+            shaEl.innerHTML = chLines ? chLines : '<div style="display:flex;align-items:center;gap:var(--sp-3);font-size:0.7rem;color:var(--muted)"><span style="display:inline-block;width:12px;height:12px;border:2px solid rgba(255,255,255,0.2);border-top-color:var(--hub-dashboard-accent);border-radius:50%;animation:spin 1s linear infinite"></span>Resolving release channels…</div>';
+            var lic = document.getElementById('latest-images-content');
+            if (lic) lic.innerHTML = branchLines ? branchLines : '<div style="display:flex;align-items:center;gap:var(--sp-3);font-size:0.7rem;color:var(--muted)"><span style="display:inline-block;width:12px;height:12px;border:2px solid rgba(255,255,255,0.2);border-top-color:var(--hub-dashboard-accent);border-radius:50%;animation:spin 1s linear infinite"></span>Resolving latest available images…</div>';
+          }
         }
         var hubHash = data.hub_git_hash || '';
         var hubBranch = data.hub_git_branch || STABLE_BRANCH_LABEL;
@@ -10579,7 +10822,9 @@
         rows = hives.map(function(h, i) { return buildRow(h, i, 'all'); }).join('');
       }
       document.getElementById('hives-container').innerHTML =
+        '<div data-experience-control="fleet-quadrant" data-ux-tier="intermediate">' +
         fleetQuadrantHeaderHTML() + fleetQuadrantFallbackHTML() +
+        '</div>' +
         '<div class="table-wrap"><table class="hive-table"><thead><tr>' +
         /* Non-admin lists have no section headers, so the flat list's
            select-all lives in the table head instead. */
@@ -10589,23 +10834,26 @@
            sort keys, so each key gets its own inline clickable span. subSort() is
            the shared helper; every folded sort therefore stays reachable directly
            from the header, exactly as the standalone columns were. */
-        '<th></th><th onclick="sortDashHives(\'name\')" style="cursor:pointer">Hive ⇅</th><th onclick="sortDashHives(\'clusterId\')" style="cursor:pointer;vertical-align:middle" title="Where this hive runs, and whether it is listed publicly">' + stackHeader('Location /', 'Public ⇅') + '</th>' +
+        '<th></th><th onclick="sortDashHives(\'name\')" style="cursor:pointer">Hive ⇅</th>' +
+        '<th data-experience-control="fleet-table-advanced" data-ux-tier="advanced" onclick="sortDashHives(\'clusterId\')" style="cursor:pointer;vertical-align:middle" title="Where this hive runs, and whether it is listed publicly">' + stackHeader('Location /', 'Public ⇅') + '</th>' +
         /* Uptime hosts BOTH temporal sorts: live uptime (startedAt) and the folded
            provision-date sort (registeredAt, the old "Prov ⇅"). The date itself now
            lives in the status hover; only its sort trigger rides here. */
-        '<th onclick="sortDashHives(\'startedAt\')" style="cursor:pointer;vertical-align:middle" title="Process uptime since the last restart — a short value that keeps resetting means the pod is restarting">' + stackHeader('Uptime ⇅', subSort('registeredAt', 'Prov ⇅', 'Sort by when this hive was first provisioned (the hub&apos;s first-seen time). The date itself now lives in the status hover.')) + '</th>' +
+        '<th data-experience-control="fleet-table-advanced" data-ux-tier="advanced" onclick="sortDashHives(\'startedAt\')" style="cursor:pointer;vertical-align:middle" title="Process uptime since the last restart — a short value that keeps resetting means the pod is restarting">' + stackHeader('Uptime ⇅', subSort('registeredAt', 'Prov ⇅', 'Sort by when this hive was first provisioned (the hub&apos;s first-seen time). The date itself now lives in the status hover.')) + '</th>' +
         '<th title="Version, branch and any configuration drift from the fleet norm — a coloured dot appears beside the commit when this hive drifts; hover it for the specific signals">Version</th><th>Repos</th>' +
         /* MATURITY folds ACMM (where it is) and Journey (what it owes next); both
            sorts survive as inline ⇅ controls. */
-        '<th style="vertical-align:middle" title="Adoption maturity: ACMM level and the next journey step">' + stackHeader('Maturity', subSort('acmmLevel', 'ACMM ⇅', 'Sort by ACMM level') + subSort('journey', 'Journey ⇅', 'Where this hive is on the adoption journey: install the GitHub App, assign a method/model (or run ClankeR, the contributor relay), then raise the ACMM level')) + '</th>' +
-        '<th onclick="sortDashHives(\'agentCount\')" style="cursor:pointer">Agents ⇅</th><th onclick="sortDashHives(\'totalTokens24h\')" style="cursor:pointer" title="Cumulative tokens consumed, as of the last heartbeat">Tokens ⇅</th><th onclick="sortDashHives(\'governorMode\')" style="cursor:pointer">Mode ⇅</th>' +
+        '<th data-experience-control="fleet-table-advanced" data-ux-tier="advanced" style="vertical-align:middle" title="Adoption maturity: ACMM level and the next journey step">' + stackHeader('Maturity', subSort('acmmLevel', 'ACMM ⇅', 'Sort by ACMM level') + subSort('journey', 'Journey ⇅', 'Where this hive is on the adoption journey: install the GitHub App, assign a method/model (or run ClankeR, the contributor relay), then raise the ACMM level')) + '</th>' +
+        '<th onclick="sortDashHives(\'agentCount\')" style="cursor:pointer">Agents ⇅</th>' +
+        '<th data-experience-control="fleet-table-advanced" data-ux-tier="advanced" onclick="sortDashHives(\'totalTokens24h\')" style="cursor:pointer" title="Cumulative tokens consumed, as of the last heartbeat">Tokens ⇅</th>' +
+        '<th data-experience-control="fleet-table-advanced" data-ux-tier="advanced" onclick="sortDashHives(\'governorMode\')" style="cursor:pointer">Mode ⇅</th>' +
         /* ACTIVITY folds Issues, PRs and Contrib; each keeps its own sort ⇅. */
         '<th style="vertical-align:middle" title="Actionable issues, actionable PRs and active contributors">' + stackHeader('Activity', subSort('actionableIssues', 'Iss ⇅', 'Sort by actionable issues') + subSort('actionablePRs', 'PRs ⇅', 'Sort by actionable PRs') + subSort('activeContributors', 'Ctr ⇅', 'Sort by active contributors')) + '</th>' +
         /* QUADRANT folds the four axis sorts plus the composite. Sorting by a
            single axis is the point of the column: "weakest efficiency" turns
            the table into a worklist rather than a picture. */
-        '<th style="vertical-align:middle" title="Trust, Efficiency, Satisfaction and Productivity, each scored 0–100 on fixed curves from the hive\'s own evidence; the fleet shape behind each kite is the median. Hover a kite for the numbers and ⓘ for what each axis covers.">' + stackHeader('Quadrant', subSort('quadrant', 'All ⇅', 'Sort by the composite of every scored axis') + subSort('quadrantTrust', 'T ⇅', 'Sort by Trust: revert rate, false-approve rate, autonomy level, delegation, merge acceptance, evidence coverage and boundary blocks') + subSort('quadrantEfficiency', 'E ⇅', 'Sort by Efficiency: tokens per merged PR, burn rate, rework, output per agent and agent idle time') + subSort('quadrantProductivity', 'P ⇅', 'Sort by Productivity: merge throughput per active repo, relay throughput, contributor engagement, work-source autonomy and work stalled on a human')) + '</th>' +
-        '<th class="th-mid" title="Compliance framework profiles and the pass rate of the latest posture-check run; click the pill to open the hive&#39;s Compliance settings">Compliance</th>' +
+        '<th data-experience-control="fleet-table-advanced" data-ux-tier="advanced" style="vertical-align:middle" title="Trust, Efficiency, Satisfaction and Productivity, each scored 0–100 on fixed curves from the hive\'s own evidence; the fleet shape behind each kite is the median. Hover a kite for the numbers and ⓘ for what each axis covers.">' + stackHeader('Quadrant', subSort('quadrant', 'All ⇅', 'Sort by the composite of every scored axis') + subSort('quadrantTrust', 'T ⇅', 'Sort by Trust: revert rate, false-approve rate, autonomy level, delegation, merge acceptance, evidence coverage and boundary blocks') + subSort('quadrantEfficiency', 'E ⇅', 'Sort by Efficiency: tokens per merged PR, burn rate, rework, output per agent and agent idle time') + subSort('quadrantProductivity', 'P ⇅', 'Sort by Productivity: merge throughput per active repo, relay throughput, contributor engagement, work-source autonomy and work stalled on a human')) + '</th>' +
+        '<th data-experience-control="fleet-table-advanced" data-ux-tier="advanced" class="th-mid" title="Compliance framework profiles and the pass rate of the latest posture-check run; click the pill to open the hive&#39;s Compliance settings">Compliance</th>' +
         '</tr></thead><tbody>' + rows + '</tbody></table></div>';
       /* Delegated, so binding once is enough no matter how often the table is
          re-rendered. The guard keeps repeated renders from stacking listeners. */
@@ -13863,6 +14111,12 @@
          scroll during a slow load is still captured. */
       window.addEventListener('scroll', persistHiveScroll, {passive: true});
       await loadUser();
+      /* Experience tier: now that _currentUser is known, set the viewer login
+         for localStorage key, show the control, and apply the persisted tier. */
+      _hubExperienceViewerLogin = _currentUser || '';
+      var xpGroup = document.getElementById('hub-experience-tier');
+      if (xpGroup) xpGroup.hidden = false;
+      hubExperienceApplyTier(hubExperiencePersistedTier());
       /* After loadUser so the byo-<login>- prefix is known; not awaited, the
          CTAs keep their link behaviour until the status answers. */
       loadSelfServiceStatus();
