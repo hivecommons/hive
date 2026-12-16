@@ -42,6 +42,7 @@ func TestDecideCommandPostsToDelegatedRoute(t *testing.T) {
 	var method, path string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		method, path = r.Method, r.URL.Path
+		got = nil // a body-less request must not inherit the previous request's fields
 		_ = json.NewDecoder(r.Body).Decode(&got)
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"id":"o/r#7@1","repo":"o/r","number":7,"type":"issue","status":"running","requester":"alice","started_at":"2026-12-15T00:00:00Z"}`)
