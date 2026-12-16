@@ -40,6 +40,8 @@ const (
 	// stepStatusSucceeded and stepStatusFailed are the reportable statuses.
 	stepStatusSucceeded = "succeeded"
 	stepStatusFailed    = "failed"
+	// stepOpProgress marks a hive-step-progress request.
+	stepOpProgress = "progress"
 )
 
 // taskWorkflowTickInterval is the runner's cadence, the same as the other
@@ -57,6 +59,12 @@ type stepDoneRequest struct {
 	Attempt int    `json:"attempt"`
 	Status  string `json:"status"`
 	Result  string `json:"result,omitempty"`
+	// Op is "" for a step report and stepOpProgress for hive-step-progress,
+	// which sends Message, Percent and LogURL instead of Status and Result.
+	Op      string `json:"op,omitempty"`
+	Message string `json:"message,omitempty"`
+	Percent *int   `json:"percent,omitempty"`
+	LogURL  string `json:"log_url,omitempty"`
 }
 
 // stepDoneResponse is written next to the request as .result.json.
@@ -350,6 +358,20 @@ func handleStepRequestAs(logger *slog.Logger, path string, eng *taskworkflow.Eng
 		_ = os.Rename(path, path+".denied")
 		return
 	}
+	if req.Op == stepOpProgress {
+		err = eng.ApplyProgress(taskworkflow.ProgressReport{
+			Agent: agent, RunID: req.Run, StepID: req.Step, Attempt: req.Attempt,
+			Message: req.Message, Percent: req.Percent, LogURL: req.LogURL,
+		})
+		if err != nil {
+			writeRelayResult(path, stepDoneResponse{SchemaVersion: stepResponseSchemaVersion, Error: err.Error(), At: stamp})
+			_ = os.Rename(path, path+".denied")
+			return
+		}
+		writeRelayResult(path, stepDoneResponse{OK: true, SchemaVersion: stepResponseSchemaVersion, At: stamp})
+		_ = os.Remove(path)
+		return
+	}
 	err = eng.ApplyReport(taskworkflow.Report{
 		Agent: agent, RunID: req.Run, StepID: req.Step, Attempt: req.Attempt,
 		Succeeded: req.Status == stepStatusSucceeded, Result: req.Result,
@@ -372,6 +394,10 @@ func stepRequestShape(req stepDoneRequest) string {
 		return "step is required"
 	case req.Attempt < 1:
 		return "attempt must be 1 or more"
+	case req.Op == stepOpProgress:
+		return ""
+	case req.Op != "":
+		return fmt.Sprintf("unknown op %q", req.Op)
 	case req.Status != stepStatusSucceeded && req.Status != stepStatusFailed:
 		return fmt.Sprintf("status must be %q or %q", stepStatusSucceeded, stepStatusFailed)
 	}

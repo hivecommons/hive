@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -94,6 +95,12 @@ type Param struct {
 	Description string `json:"description,omitempty"`
 	Required    bool   `json:"required,omitempty"`
 	Default     string `json:"default,omitempty"`
+	// Enum, when set, limits the value to one of these strings; the Run now
+	// form renders it as a select.
+	Enum []string `json:"enum,omitempty"`
+	// Pattern, when set, is an RE2 expression the value must match. It is
+	// not anchored: write ^...$ to constrain the whole value.
+	Pattern string `json:"pattern,omitempty"`
 }
 
 // Schedule is the optional cron trigger. TZ is required, as it is for
@@ -128,6 +135,10 @@ type Step struct {
 	// completes when an authenticated callback reports it, or fails at its
 	// timeout.
 	Wait string `json:"wait,omitempty"`
+	// ResultSchema, when set, is a JSON Schema subset (see resultschema.go)
+	// the step's succeeded result must satisfy. hive-step-done is refused
+	// when it does not, so the agent can correct and report again.
+	ResultSchema map[string]any `json:"result_schema,omitempty"`
 }
 
 // Retry is a step's retry policy.
@@ -333,6 +344,9 @@ func (s Spec) ResolveParams(given map[string]string) (map[string]string, error) 
 			if err := checkParamValue(p.Name, v); err != nil {
 				return nil, err
 			}
+			if err := p.checkConstraints(v); err != nil {
+				return nil, err
+			}
 			out[p.Name] = v
 		case p.Required && p.Default == "":
 			return nil, fmt.Errorf("param %q is required", p.Name)
@@ -363,6 +377,33 @@ func checkParamValue(name, v string) error {
 		}
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return fmt.Errorf("param %q contains a control or format character", name)
+		}
+	}
+	return nil
+}
+
+// checkConstraints refuses a value outside the param's enum or pattern. The
+// error names the param.
+func (p Param) checkConstraints(v string) error {
+	if len(p.Enum) > 0 {
+		found := false
+		for _, e := range p.Enum {
+			if e == v {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("param %q must be one of %s, got %q", p.Name, strings.Join(p.Enum, ", "), v)
+		}
+	}
+	if p.Pattern != "" {
+		re, err := regexp.Compile(p.Pattern)
+		if err != nil {
+			return fmt.Errorf("param %q has an invalid pattern: %v", p.Name, err)
+		}
+		if !re.MatchString(v) {
+			return fmt.Errorf("param %q must match pattern %s, got %q", p.Name, p.Pattern, v)
 		}
 	}
 	return nil
