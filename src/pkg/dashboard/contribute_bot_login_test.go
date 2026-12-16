@@ -413,3 +413,46 @@ func TestRestoreQuarantinedContributorProfiles(t *testing.T) {
 		t.Fatalf("third restore = %v (err=%v), want [erin-bot]", r3, err)
 	}
 }
+
+// TestQuarantineKeepsRegisteredBotNamedGitHubUser is the #24401 case: a
+// bot-named login that GitHub confirmed as a User at registration survives the
+// boot pass before its first completed task, while a legacy zero-activity
+// profile without the recorded account type is still quarantined.
+func TestQuarantineKeepsRegisteredBotNamedGitHubUser(t *testing.T) {
+	setupContributeEnv(t)
+	t.Setenv(contributorLoginAllowlistEnv, "")
+	stubGitHubAccountType(t, map[string]string{"alice-bot": githubAccountTypeUser})
+	s := NewServer(0, slog.Default())
+	s.registerContributeRoutes()
+
+	body, _ := json.Marshal(map[string]string{"github_username": "alice-bot"})
+	req := httptest.NewRequest(http.MethodPost, "/api/contribute/register", bytes.NewBuffer(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.mux.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("register alice-bot: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	legacy := &ContributorProfile{GitHubUsername: "legacy-bot", ContributorID: "c-legacy", TrustTier: contributorTierNewcomer}
+	if err := saveContributorProfile(legacy); err != nil {
+		t.Fatalf("save legacy: %v", err)
+	}
+
+	moved, err := quarantineBotContributorProfiles()
+	if err != nil {
+		t.Fatalf("quarantine: %v", err)
+	}
+	if len(moved) != 1 || moved[0] != "legacy-bot" {
+		t.Fatalf("moved = %v, want [legacy-bot]", moved)
+	}
+	p, err := loadContributorProfile("alice-bot")
+	if err != nil || p == nil {
+		t.Fatalf("alice-bot must stay live after the boot pass (err=%v)", err)
+	}
+	if p.GitHubAccountType != githubAccountTypeUser {
+		t.Errorf("GitHubAccountType = %q, want %q", p.GitHubAccountType, githubAccountTypeUser)
+	}
+	if p.GitHubVerifiedAt != "" {
+		t.Errorf("GitHubVerifiedAt = %q, must stay empty", p.GitHubVerifiedAt)
+	}
+}

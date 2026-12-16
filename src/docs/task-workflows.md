@@ -210,9 +210,12 @@ curl https://hive.example.com/api/task-workflows/regression/runs/<run-id> --head
 curl --request POST https://hive.example.com/api/task-workflows/regression/runs/<run-id>/cancel --header "Authorization: Bearer $HIVE_TOKEN"
 ```
 
-A workflow never has two active runs: a start while one is active is refused
-with `409`, whatever started it, and `workflow.tasks.max_active_runs` (default
-8) caps active runs across the hive (`429` past it). Each param value is at
+A workflow has one active run unless its spec sets `spec.max_active_runs`: a
+start past that is refused with `409`, whatever started it, so a workflow set to
+2 runs two connectors at once. `workflow.tasks.max_active_runs` (default 8) caps
+active runs across the hive (`429` past it). A failed or cancelled run can be
+continued with `POST .../runs/<run-id>/resume`, which reuses the steps that
+succeeded; see [Resume a failed run](workflows/dag-workflows.md#resume-a-failed-run). Each param value is at
 most 4 KiB and may not contain invalid UTF-8 or control or format characters other than
 newline and tab; unknown params and a missing required param are refused.
 
@@ -260,6 +263,11 @@ curl --fail-with-body https://hive.example.com/api/task-workflows/hooks/regressi
   --header "Authorization: Bearer $HIVE_RUN_TOKEN"
 # => {"run_id":"r-...","status":"succeeded","steps":[{"id":"deploy","status":"succeeded","attempts":2,...}],...}
 ```
+
+A step with `wait: callback` is completed by the same token on
+`POST /api/task-workflows/hooks/regression/runs/<run-id>/steps/<step-id>/complete`
+with `{"status":"succeeded","result":"..."}`; see
+[Callback steps](workflows/dag-workflows.md#callback-steps).
 
 The status call returns the run's status and each step's status, attempt
 count, result and reason, not the spec or params. Poll it until `status` is

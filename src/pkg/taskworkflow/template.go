@@ -7,7 +7,8 @@ import (
 )
 
 // Template references. A prompt may contain {{params.<name>}},
-// {{steps.<id>.result}}, {{run.id}}, {{step.id}}, {{step.attempt}} and
+// {{steps.<id>.result}}, {{steps.<id>.status}}, {{steps.<id>.reason}},
+// {{run.id}}, {{step.id}}, {{step.attempt}} and
 // {{workflow.name}}. Substitution is plain text: no conditionals, loops or
 // functions, and values are inserted verbatim.
 var templateRefRe = regexp.MustCompile(`\{\{\s*([^{}]*?)\s*\}\}`)
@@ -32,7 +33,12 @@ type templateRef struct {
 	raw  string // the whole {{...}} text
 	kind string // refParam, refStep or refBuiltin
 	name string // param name, step id, or builtin key
+	// field is the step field a refStep reads: result, status or reason.
+	field string
 }
+
+// stepFields are the step fields a template may read.
+var stepFields = []string{"result", "status", "reason"}
 
 // parseRef classifies the inside of a {{...}}. ok is false for a reference
 // that names nothing a template may use.
@@ -49,13 +55,19 @@ func parseRef(inner string) (templateRef, bool) {
 		}
 		r.kind, r.name = refParam, name
 		return r, true
-	case strings.HasPrefix(inner, "steps.") && strings.HasSuffix(inner, ".result"):
-		id := strings.TrimSuffix(strings.TrimPrefix(inner, "steps."), ".result")
-		if id == "" || strings.Contains(id, ".") {
-			return r, false
+	case strings.HasPrefix(inner, "steps."):
+		rest := strings.TrimPrefix(inner, "steps.")
+		for _, f := range stepFields {
+			id, found := strings.CutSuffix(rest, "."+f)
+			if !found {
+				continue
+			}
+			if id == "" || strings.Contains(id, ".") {
+				return r, false
+			}
+			r.kind, r.name, r.field = refStep, id, f
+			return r, true
 		}
-		r.kind, r.name = refStep, id
-		return r, true
 	}
 	return r, false
 }
@@ -83,6 +95,10 @@ type RenderContext struct {
 	Params   map[string]string
 	// Results are the results of finished steps, by step id.
 	Results map[string]string
+	// Statuses and Reasons are the status and reason of every terminal
+	// step, by step id.
+	Statuses map[string]string
+	Reasons  map[string]string
 }
 
 // Render substitutes every reference in a step prompt. A reference the
@@ -119,11 +135,18 @@ func Render(prompt string, ctx RenderContext) (string, error) {
 				firstErr = fmt.Errorf("param %q has no value", r.name)
 			}
 		case refStep:
-			if v, ok := ctx.Results[r.name]; ok {
+			src := ctx.Results
+			switch r.field {
+			case "status":
+				src = ctx.Statuses
+			case "reason":
+				src = ctx.Reasons
+			}
+			if v, ok := src[r.name]; ok {
 				return v
 			}
 			if firstErr == nil {
-				firstErr = fmt.Errorf("step %q has no result", r.name)
+				firstErr = fmt.Errorf("step %q has no %s", r.name, r.field)
 			}
 		}
 		return m

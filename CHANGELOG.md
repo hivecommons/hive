@@ -11,6 +11,26 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.243.1)
+
+### Fixed
+
+- Input Defense: a kick withheld because the classifier call limit or daily quota is spent now logs `ioscan fail-closed withheld kick on a spent classifier call limit` (still naming the limit setting to raise) and stays in local logs instead of being fleet-reported as `ioscan_classifier_unavailable`; real classifier outages keep the `ioscan fail-closed blocked kick` report ([#24410](https://github.com/hivecommons/hive/issues/24410)).
+- A name-bot contributor that GitHub confirmed as a User account (for example `alice-bot`) is no longer quarantined at the next hive restart when it has not yet completed its first task. Registration now records the confirmed account type on the profile; unused profiles that predate the check are still quarantined ([#24401](https://github.com/hivecommons/hive/issues/24401)).
+
+## 2026-12-16 (v6.243.0)
+
+### Added
+
+- Every auto-merge lane now waits for **every** GitHub Actions workflow run on a pull request's head, not only the required checks (`auto_merge.ci_awareness`, default on). Required checks say whether branch protection is satisfied, not whether the proof is in: on tuna-os/escape-hatch#261 the contributor lane merged after 30 minutes of green required checks while four `workflow_dispatch` runs of a 60–100 minute Windows end-to-end suite were still running on the PR's head, and all four failed after the merge (also tuna-os/escape-hatch#234 and tuna-os/escape-hatch#248). The contributor lane, the self-authored and trusted-bot sweep, the queued sweep, the trusted-author tier, the serialized lane's final authorize, the native merge queue enqueue, the merge-request relay (for every author) and the Prow self-satisfy pass now hold the merge while any run on the head SHA, or on the head branch since the push, is queued or in progress, whatever its event (`ci-in-flight:<workflows>`), and while the latest run of any workflow on the head failed, was cancelled or timed out (`ci-failed-run:<workflow>=<conclusion>`, `block_on_failed_runs`). A `needs-e2e` label or a "do not merge" title marker holds every lane at the merge step (`hold_labels`, `hold_title_markers`), and `needs-e2e` joins the default contributor-lane and trusted-author exclude labels. The contributor lane's soak also learns how long the repository's CI takes: it becomes `max(soak_minutes, p90 of the slowest relevant workflow + margin_minutes)`, capped at `max_soak_minutes` (6h), and the merge comment and relay refusal say why ("windows-e2e-nightly typically takes 94m (p90 of 12 runs) + 10m margin"). Run listings are cached per head for a minute and run-time statistics per repository for six hours; an unreadable listing fails closed. Set `auto_merge.ci_awareness.enabled: false` to restore required-checks-only gating. See `src/docs/hive-merge.md#ci-aware-merge-gate`.
+
+## 2026-12-16 (v6.242.1)
+
+### Fixed
+
+- After a dashboard Claude sign-in with a different account, agent cards, the Overview usage rows and the usage gauge tooltip now name the new account at once. The sign-in records the account's email from the Claude profile next to the token, and the dashboard no longer shows a `.claude.json` `oauthAccount` that names a different account than the signed-in token ([#24383](https://github.com/hivecommons/hive/issues/24383)).
+- The contributor your-turn inbox now flags checks GitHub leaves unfinished after their Actions jobs end, even when the base has no known required checks. The hive still blocks the merge and does not rerun CI automatically ([#24396](https://github.com/hivecommons/hive/issues/24396)).
+
 ## 2026-12-16 (v6.242.0)
 
 ### Added
