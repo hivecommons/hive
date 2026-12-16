@@ -90,6 +90,10 @@ const (
 	// SkipRelaySkip prefixes the Decision.Skip reason for an issue wearing a
 	// label the contributor relay refuses (Policy.RelaySkip).
 	SkipRelaySkip = "relay-skip"
+	// SkipOutsideReporter is the Decision.Skip reason for an issue a person
+	// outside the project filed (Candidate.OutsideReporter): the hive does
+	// not label it or post an invitation on it (hivecommons/hive#24285).
+	SkipOutsideReporter = "outside-reporter"
 )
 
 // AlwaysExcludeLabels disqualify an issue whatever Policy.ExcludeLabels or
@@ -204,6 +208,13 @@ type Candidate struct {
 	// the relay's skip set treats the reporter-trust awaiting label the
 	// same way the relay itself does.
 	AuthorTrusted bool
+	// OutsideReporter says a person the reporter-trust predicate does not
+	// trust filed the issue (a human author with AuthorTrusted false). The
+	// hive never advertises such an issue: the reporter asked the project
+	// for something and gets labels and a recruiting comment from a bot
+	// instead (hivecommons/hive#24285). Bots and the hive's own accounts are
+	// never outside reporters.
+	OutsideReporter bool
 	// Children is the number of sub-issues of a decomposed parent (0 when
 	// the issue has none or the count is unknown).
 	Children int
@@ -381,6 +392,12 @@ func Score(c Candidate, p Policy, now time.Time) Decision {
 		if l, ok := p.RelaySkip(c.Labels, c.AuthorTrusted); ok {
 			return skip(d, SkipRelaySkip+":"+l)
 		}
+	}
+	// After every withdrawable gate, and never withdrawable itself: an
+	// outside reporter's issue gets no hive write at all, so a skip here
+	// must not turn into a withdrawal comment either.
+	if c.OutsideReporter {
+		return skip(d, SkipOutsideReporter)
 	}
 	title := NormalizeTitle(c.Title)
 	for _, prefix := range epicTitlePrefixes {
