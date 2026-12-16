@@ -1,1 +1,0 @@
-- Model rankings no longer split one model into several rows over a trailing dot or a quantization suffix such as `-gguf-q6-k`, and a spelling that dropped a parameter-count segment of the model's name (such as `ornith-1.5-35b` for `ornith-1.5-35b-a3b`) is now shown as a probable duplicate of the stronger row instead of ranking separately.
