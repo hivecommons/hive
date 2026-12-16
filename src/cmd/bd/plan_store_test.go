@@ -188,6 +188,7 @@ func TestFleetCannotClaimGatedPlanChildren(t *testing.T) {
 // path; show (storeFor) stays readable.
 func TestWriteStoreForRefusesGatedPlanChildren(t *testing.T) {
 	f := newPlanFixture(t)
+	t.Setenv("BD_DIR", f.scannerDir)
 	own, err := beads.NewStore(f.scannerDir)
 	if err != nil {
 		t.Fatal(err)
