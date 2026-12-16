@@ -490,6 +490,24 @@ contribute-check-backend backend="claude":
           exit 1
         fi
         ;;
+      fakeclaude)
+        # The fake-hub fixture CLI (#24541): not a real vendor CLI and never
+        # installed system-wide. A checkout has it at bin/fakehub/fake-claude;
+        # the hive-fakehub image ships it at /usr/local/bin. The probe accepts
+        # either so `just contribute-check fakeclaude` works from both.
+        if command -v fake-claude &>/dev/null; then
+          echo "fake-claude fixture CLI detected ($(command -v fake-claude))."
+          echo "  No credential needed: it is the fake AI tool of the fake-hub fixture."
+          echo "  Point the relay at a fake hub (see src/docs/fakehub-fixture.md), never at a real hive."
+        elif [[ -x "{{justfile_directory()}}/bin/fakehub/fake-claude" ]]; then
+          echo "fake-claude fixture CLI found in this checkout (bin/fakehub/fake-claude)."
+          echo "  Put bin/fakehub on PATH to run the relay with AGENT_BACKEND=fakeclaude."
+          echo "  No credential needed: it is the fake AI tool of the fake-hub fixture."
+        else
+          echo "ERROR: fake-claude not found (expected bin/fakehub/fake-claude in a checkout, or /usr/local/bin/fake-claude in the hive-fakehub image)."
+          exit 1
+        fi
+        ;;
       *)
         echo "ERROR: Unknown backend '{{backend}}'. Supported: ${KNOWN_BACKENDS// /, }"
         exit 1
