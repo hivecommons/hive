@@ -123,7 +123,8 @@ check-version skip="false":
 # Read-only preflight: is this machine ready to contribute? Checks the
 # agent backend CLI (the thing most likely to fail) BEFORE any credential is
 # written to disk or a contributor slot is registered with the hub. Safe to
-# run as many times as you like — it writes nothing.
+# run as many times as you like — it writes no credential; a pass records the
+# backend's name in checked-backends so the Hives overlay offers it for relays.
 # Usage: just contribute-check claude
 [private]
 contribute-check-backend backend="claude":
@@ -495,6 +496,15 @@ contribute-check-backend backend="claude":
         ;;
     esac
     echo "✓ {{backend}} preflight passed."
+    # #24315: relays may only use a backend that passed here. A name only.
+    # Recording it is not part of the check: a failed write warns and the
+    # preflight still passes, but the failure is never silent.
+    _CHECKED="{{config_dir}}/checked-backends"
+    if ! grep -qxF "{{backend}}" "$_CHECKED" 2>/dev/null; then
+      if ! { mkdir -p -m 700 "{{config_dir}}" && printf '%s\n' "{{backend}}" >> "$_CHECKED"; } 2>/dev/null; then
+        echo "⚠ could not record {{backend}} in ${_CHECKED}; the Hives overlay will not offer it for relays." >&2
+      fi
+    fi
 
 # Read-only preflight: check the backend CLI and the selected hive's admission
 # policy without writing a credential or registering with the hub.
@@ -3257,9 +3267,10 @@ contribute-hive backend="" mode="docker": check-version
       fi
     fi
 
-# Start an isolated relay for one named hive profile. The profile's backend
-# and model are projected into a private config directory; the optional
-# arguments select a backend override and execution mode, not a model.
+# Start an isolated relay for one named hive profile or relay (#24315). Its
+# backend, model and effort are projected into a private config directory and
+# win over AGENT_MODEL / AGENT_REASONING_EFFORT exported in this shell; the
+# optional arguments select a backend override and execution mode, not a model.
 contribute-hive-instance profile backend="" mode="docker":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -3277,6 +3288,13 @@ contribute-hive-instance profile backend="" mode="docker":
     fi
     cp -- "${BASE_CONFIG_DIR}/gh-auth.env" "${INSTANCE_DIR}/gh-auth.env"
     chmod 600 "${INSTANCE_DIR}/gh-auth.env"
+    # contribute-hive lets the environment override contributor.env; a relay's
+    # own model and effort must not be replaced by whatever this shell exports.
+    while IFS='=' read -r _key _value; do
+      case "$_key" in
+        AGENT_MODEL|AGENT_REASONING_EFFORT) export "${_key}=${_value}" ;;
+      esac
+    done < "${INSTANCE_DIR}/contributor.env"
     HIVE_CONTRIBUTOR_CONFIG_DIR="${INSTANCE_DIR}" \
       HIVE_CONTRIBUTOR_INSTANCE="${PROFILE}" \
       just contribute-hive "{{backend}}" "{{mode}}"
@@ -3360,6 +3378,8 @@ contribute-hive-instance-command instance *ARGS:
 contribute-tui:
     #!/usr/bin/env bash
     set -euo pipefail
+    # The overlay starts and stops relays through this Justfile (#24315).
+    export HIVE_JUSTFILE="{{justfile()}}"
     exec ./bin/hivectl-bootstrap.sh tui --hives
 
 # Manage your named hive profiles: list (default), add, use, rename, remove

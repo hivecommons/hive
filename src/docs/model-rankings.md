@@ -36,10 +36,11 @@ The rule:
 
 - **Baseline.** The hive's pooled effectiveness over every attributed row in
   the window: first-pass merges / merged PRs x (1 - task failures /
-  model-attributable runs) x (1 - nothing-to-ship runs / those runs). It is
-  served as `baseline`. A row with no recorded runs (hive-agent PRs) is
-  compared with `baseline_first_pass`, the first-pass factor alone, because
-  its own score has no run factors.
+  model-attributable runs) x (1 - nothing-to-ship runs / those runs) x
+  (1 - rework runs that pushed nothing / rework runs whose push is known,
+  #24302). It is served as `baseline`. A row with no recorded runs
+  (hive-agent PRs) is compared with `baseline_first_pass`, the first-pass
+  factor alone, because its own score has no run factors.
 - **Per-repo baseline and one contributor (#24043).** Each row is compared
   with the pool of the repos it worked in, weighted by its own share of PRs
   in each (`baseline_scope: "repo"`, the row's `baseline_interval`). A row
@@ -48,8 +49,9 @@ The rule:
   by side. The full rule is in the repository's `docs/model-rankings.md`.
 - **Confidence.** The row's interval puts every rate at its 95% Wilson
   bound. The low end is the pessimistic score used for ranking (lower bound
-  of first pass, upper bounds of the failure and nothing-to-ship rates); the
-  high end swaps every bound. It is served as `score_interval`.
+  of first pass, upper bounds of the failure, nothing-to-ship and rework
+  no-push rates); the high end swaps every bound. It is served as
+  `score_interval`.
 - **Good:** the whole interval is above the baseline. **Poor:** the whole
   interval is below it. **Mixed:** the interval includes the baseline (an
   end exactly on the baseline is Mixed).
@@ -60,12 +62,25 @@ The rule:
 
 Rows are grouped Good, Mixed, Poor, Not enough data, and within a group by
 the low end of the interval. Each row carries a one-line `reason` in plain
-words (merge rate, first-pass rate, a run problem when at least a quarter of
-runs failed or shipped nothing, and the typical time to merge) and at most
-five numbers: merged PRs, merge rate (merged over merged + closed unmerged),
-first-pass rate, median time to merge and cost per merged PR. `columns`
+words (merge rate, first-pass rate, the split of its runs when at least a
+quarter of runs failed or gave up or a rework run pushed nothing (see
+below), and the typical time to merge) and at most five numbers: merged
+PRs, merge rate (merged over merged + closed unmerged), first-pass rate,
+median time to merge and cost per merged PR. `columns`
 lists only the numbers some row has data for in the window; the dashboard
 hides the rest instead of showing a dash on every row.
+
+## Runs that opened no PR, and rework runs (#24302)
+
+A completed run with no verified pull request is classified by its verdict.
+A run that gave up (`idle`, no verdict, or a PR that did not verify) counts
+against the model, in `nothing_to_ship_runs`. A run that found nothing to do,
+asked a person, was blocked or flagged a wrong base is reported on its own
+count (`no_work_needed_runs`, `needs_decision_runs`, `blocked_runs`,
+`wrong_base_runs`) and not charged. Rework (fix-pr) runs are counted
+too (`rework_runs`, `rework_pushed_runs`, `rework_no_push_runs`), and one that
+pushed nothing is charged by its own factor. The full rule, including how the
+relay reports a push, is in the repository's `docs/model-rankings.md`.
 
 ## Model spellings: one model, one row
 
@@ -87,10 +102,13 @@ counts stay its own, so nothing is merged on a guess. Only parameter counts
 A model row's score is the Wilson 95% lower bound of its first-pass merge
 rate (merged without a review-requested fix round), multiplied by one minus
 the upper Wilson bound of its failure rate and one minus the upper bound of
-its nothing-to-ship rate (completed runs that opened no pull request). Wilson
-bounds are pessimistic on purpose: a perfect record over a handful of PRs or
-runs scores below a near-perfect record over many, and the bounds use the
-same 95% confidence level everywhere.
+its nothing-to-ship rate (completed runs that gave up or named the wrong
+branch: no pull request and no conclusion, see below), and by one minus the
+upper bound of its rework no-push rate (fix-pr runs that pushed nothing, over
+fix-pr runs whose push is known). Wilson bounds are pessimistic on purpose: a
+perfect record over a handful of PRs or runs scores below a near-perfect
+record over many, and the bounds use the same 95% confidence level
+everywhere.
 
 Failure attribution changes which failures enter the failure factor. In the
 default `model` mode only task failures the model earned are charged;

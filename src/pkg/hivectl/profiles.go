@@ -99,6 +99,10 @@ type Profile struct {
 	AuditLevel string               `yaml:"audit_level,omitempty" json:"audit_level,omitempty"`
 	AddedAt    time.Time            `yaml:"added_at,omitempty" json:"added_at,omitempty"`
 	Selection  *RepositorySelection `yaml:"selection,omitempty" json:"-"`
+	// Relays are extra named relays on this hive (#24315), each with its own
+	// backend, model and effort. They share this profile's registration and
+	// repository selection; see relays.go.
+	Relays []Relay `yaml:"relays,omitempty" json:"relays,omitempty"`
 }
 
 // ProfileSet is the whole file: every hive, plus which one is active.
@@ -268,17 +272,35 @@ func DefaultProfileStore() (*ProfileStore, error) {
 // launcher's container and tmux names. It deliberately excludes every other
 // profile and projects the selected profile's backend/model so concurrent
 // relays cannot share Hive credentials or selection state.
+//
+// name may also be a relay (#24315). A relay projects its hive's profile with
+// the relay's own backend, model and effort, and its instance name as the
+// session label, so two relays on one hive hold separate task slots on the
+// hub.
 func (s *ProfileStore) ProjectProfile(name string) (string, error) {
 	set, _, err := s.LoadOrMigrate()
 	if err != nil {
 		return "", err
 	}
 	profile, _ := set.Find(name)
+	var relay *Relay
+	if profile == nil {
+		profile, relay = set.FindRelay(name)
+	}
 	if profile == nil {
 		return "", fmt.Errorf("%w: %q", ErrProfileNotFound, name)
 	}
 	if profile.Name == "." || profile.Name == ".." {
 		return "", fmt.Errorf("hive profile name %q cannot be used as an instance directory; rename the profile first", profile.Name)
+	}
+	instanceName := profile.Name
+	selected := *profile
+	selected.Relays = nil
+	effort := profile.Effort
+	if relay != nil {
+		instanceName = relay.Name
+		selected.Backend, selected.Model, effort = relay.Backend, relay.Model, relay.Effort
+		selected.Session = InstanceName(relay.Name)
 	}
 	sourceEnv, err := readEnvFile(s.EnvPath())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -289,9 +311,9 @@ func (s *ProfileStore) ProjectProfile(name string) (string, error) {
 		Active:           profile.Name,
 		CommonsStrategy:  set.CommonsStrategy,
 		RepoScopeVersion: set.RepoScopeVersion,
-		Profiles:         []Profile{*profile},
+		Profiles:         []Profile{selected},
 	}
-	dir := filepath.Join(s.dir, "instances", strings.ToLower(profile.Name))
+	dir := s.InstanceDir(instanceName)
 	instance := NewProfileStore(dir)
 	if err := os.MkdirAll(dir, profilesDirMode); err != nil {
 		return "", fmt.Errorf("create isolated hive config dir %s: %w", dir, err)
@@ -323,22 +345,18 @@ func (s *ProfileStore) ProjectProfile(name string) (string, error) {
 			env.set("HIVE_LITELLM_ENDPOINT", endpoint)
 		}
 	}
-	if profile.Backend == "" {
-		env.unset("AGENT_BACKEND")
-	} else {
-		env.set("AGENT_BACKEND", profile.Backend)
-	}
-	if profile.Model == "" {
-		env.unset("AGENT_MODEL")
-	} else {
-		env.set("AGENT_MODEL", profile.Model)
-	}
-	// A per-hub instance may run the same model at a different effort; the
-	// isolated env carries its own value and drops the source profile's.
-	if profile.Effort == "" {
-		env.unset("AGENT_REASONING_EFFORT")
-	} else {
-		env.set("AGENT_REASONING_EFFORT", profile.Effort)
+	// A per-hub instance or relay may run the same model at a different
+	// effort; the isolated env carries its own value and drops the source's.
+	for key, value := range map[string]string{
+		"AGENT_BACKEND":          selected.Backend,
+		"AGENT_MODEL":            selected.Model,
+		"AGENT_REASONING_EFFORT": effort,
+	} {
+		if value == "" {
+			env.unset(key)
+		} else {
+			env.set(key, value)
+		}
 	}
 	if err := instance.writeFile(instance.EnvPath(), "contributor-*.env.tmp", env.render()); err != nil {
 		return "", fmt.Errorf("write isolated backend selection: %w", err)
@@ -550,6 +568,20 @@ func (set *ProfileSet) Validate() error {
 			if err := ValidateAuditLevel(p.AuditLevel); err != nil {
 				return fmt.Errorf("profile %q: %w", p.Name, err)
 			}
+		}
+	}
+	// Relay names share the profiles' namespace: both name a directory under
+	// instances/, so a relay may not reuse a profile's or another relay's name.
+	for _, p := range set.Profiles {
+		for _, r := range p.Relays {
+			if err := ValidateRelay(r); err != nil {
+				return fmt.Errorf("profile %q: %w", p.Name, err)
+			}
+			key := strings.ToLower(r.Name)
+			if prev, dup := seen[key]; dup {
+				return fmt.Errorf("relay %q of profile %q reuses the instance name %q; relay and profile names must be unique, case-insensitively", r.Name, p.Name, prev)
+			}
+			seen[key] = r.Name
 		}
 	}
 	presetIDs := map[string]bool{}
