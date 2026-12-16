@@ -6712,6 +6712,25 @@ function renderWork(list){
       '<div class="work-meta">'+statusPill(w.status)+who+cli+rework+'</div>'+preview+'</div>';
   }).join('');
 }
+// ccModelAllowlistCell renders the "Model allowlist" row of the policy card.
+// #24110 added the owner's readable names; #24279: once those are set, a
+// contributor sees only the names (a raw /regex/ is unreadable and fills a
+// phone screen), and the stored patterns sit behind a collapsed "Show patterns"
+// for a viewer who can edit the hub settings (canEdit = adminEnabled, i.e.
+// /api/role reported owner or read-write). With no readable names the row keeps
+// the stored list, matching the "Models this hive accepts" box (#24277).
+function ccModelAllowlistCell(p,canEdit){
+  function list(a){return (a&&a.length)?a.map(esc).join(', '):'&mdash;';}
+  var strict=p.reject_unknown_models?'strict &middot; ':'';
+  var n=p.model_notice;
+  if(n&&n.models_enforced&&!n.models_are_patterns&&n.models&&n.models.length){
+    var patterns=(canEdit&&p.allow_models&&p.allow_models.length)
+      ?' <details class="ops-model-patterns"><summary class="ops-note">Show patterns</summary><span class="ops-note">'+list(p.allow_models)+'</span></details>'
+      :'';
+    return strict+list(n.models)+patterns;
+  }
+  return strict+list(p.allow_models);
+}
 function renderPolicy(p){
   var el=document.getElementById('policy-body');
   if(!p){el.innerHTML='<div class="ops-empty">Policy unavailable.</div>';return;}
@@ -6742,12 +6761,7 @@ function renderPolicy(p){
        allow_labels in allow-mode showed an empty list even when a real allow-list
        was configured (the source of the "Allow: (nothing)" + empty-queue confusion). */
     ['Label filter',esc(p.labels_mode||'deny')+': '+list(p.deny_labels)],
-    ['Model allowlist',(p.reject_unknown_models?'strict &middot; ':'')+(function(n){
-      /* #24110: show the owner's readable names when they are set, keeping the
-         stored patterns visible for the operator. */
-      if(n&&n.models_enforced&&!n.models_are_patterns&&n.models&&n.models.length)return list(n.models)+' <span class="ops-note">(patterns: '+list(p.allow_models)+')</span>';
-      return list(p.allow_models);
-    })(p.model_notice)],
+    ['Model allowlist',ccModelAllowlistCell(p,adminEnabled)],
     ['Reasoning-effort floor',p.min_reasoning_effort?(p.reject_unknown_effort?'strict &middot; ':'')+'&ge; '+esc(p.min_reasoning_effort):'none'],
     ['Skip assigned-to-others',p.skip_assigned_to_others?'yes':'no'],
     ['Repo filter overrides',repoFilterList(p.repo_filters)],
