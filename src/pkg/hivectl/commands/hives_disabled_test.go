@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -18,7 +19,7 @@ func TestHivesEnableDisablePersistAndSignal(t *testing.T) {
 			t.Fatalf("%s did not change disabled state", verb)
 		}
 		after.Disabled = before.Disabled
-		if after != before {
+		if !reflect.DeepEqual(after, before) {
 			t.Fatal("toggle changed profile credentials or metadata")
 		}
 	}

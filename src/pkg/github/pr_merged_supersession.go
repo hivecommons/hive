@@ -22,6 +22,12 @@ type MergedSupersession struct {
 	MergeSHA string
 	MergedAt time.Time
 	URL      string
+	// ReferenceOnly is true when the open PR only references the closed issue
+	// (`Part of #N`, `Refs #N`, a branch name) and never claimed to close it.
+	// Such a PR is not superseded: the sweep posts a notice and parks nothing,
+	// because a closed parent cannot stand in for work the PR did not say it
+	// delivers (hivecommons/hive#17134). Callers must not close on it.
+	ReferenceOnly bool
 }
 
 // DetectMergedSupersession reports whether pr (an open PR of repo,
@@ -30,6 +36,12 @@ type MergedSupersession struct {
 // declared `Supersedes #N` rule (hivecommons/hive#15208). The closer's merge
 // commit is read so callers can name it. A lookup failure is returned, not
 // read as "not superseded", because the caller's fallback is adoption.
+//
+// A PR whose only link to a closed issue is a reference comes back with
+// ReferenceOnly set rather than as "not detected": the link exists, but it is
+// not a claim to deliver, and a caller that closes on it would shut live work
+// (hivecommons/hive#24338 said `Part of #8419`, the tracker #8430 implemented,
+// and the ladder read the pin bump as already fixed).
 func (c *Client) DetectMergedSupersession(ctx context.Context, repo string, pr *gh.PullRequest) (MergedSupersession, bool, error) {
 	if c == nil || c.client == nil {
 		return MergedSupersession{}, false, ErrNoGitHubClient
@@ -47,10 +59,9 @@ func (c *Client) DetectMergedSupersession(ctx context.Context, repo string, pr *
 		return MergedSupersession{}, false, err
 	}
 	out := MergedSupersession{}
-	switch {
-	case detected:
-		out = MergedSupersession{Closer: closer.Number, Issue: candidate.Issue, MergedAt: closer.MergedAt, URL: closer.URL}
-	default:
+	if detected {
+		out = MergedSupersession{Closer: closer.Number, Issue: candidate.Issue, MergedAt: closer.MergedAt, URL: closer.URL, ReferenceOnly: !candidate.Closing}
+	} else {
 		declared, by, err := c.detectDeclaredSupersession(ctx, owner, name, pr)
 		if err != nil {
 			return MergedSupersession{}, false, fmt.Errorf("reading declared supersession for %s#%d: %w", repo, pr.GetNumber(), err)
