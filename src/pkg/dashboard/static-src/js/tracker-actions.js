@@ -47,6 +47,9 @@
       'decide:adopt-now': 'Adopt now — hive takes it over', 'decide:reroute': 'Reroute to another clanker',
       hold: 'Hold', release: 'Release hold', retry: 'Re-evaluate now', 'accept-triage': 'Accept triage', 'needs-human': 'Mark needs-human',
       open: 'Open on GitHub', copy: 'Copy link',
+      // A PR at 090 renders its diff for the person who merges it
+      // (hivecommons/hive#24141 P0-2): the row had only the generic item.
+      'open:review': 'Review on GitHub',
       'open:app-settings': 'Grant the App permission', 'blocker:recheck': 'Re-check permissions', 'blocker:patch': 'Prepare the patch for a person to push',
       'blocker:handoff': 'Hand to workflows lane', 'blocker:close-partial': 'Mark partially-addressed and close', 'blocker:wait': 'Keep waiting',
       // The human-gate pill's reason-bound verbs (hivecommons/hive#17470).
@@ -57,7 +60,7 @@
     // or confirm in Hive first, no suffix acts now in Hive. These ids leave
     // Hive; "Grant the App permission" among them, so it never wears the
     // in-Hive lead glyph (tracker.css .ham-lead-act::after).
-    const STAGE_TRACKER_GITHUB_ACTIONS = ['open', 'open:github', 'open:app-settings', 'open:triage-pr'];
+    const STAGE_TRACKER_GITHUB_ACTIONS = ['open', 'open:github', 'open:app-settings', 'open:triage-pr', 'open:review'];
     const STAGE_TRACKER_GITHUB_MARK = '↗';
     // Pure: does this action (a row action `{id}` or a server option
     // `{action}`) open a GitHub page?
@@ -101,6 +104,9 @@
     const STAGE_TRACKER_TRIAGE_STAGE = 15;
     const STAGE_TRACKER_OPEN_FOR_DISCUSSION_STAGE = 18;
     const STAGE_TRACKER_ACTIONABLE_STAGE = 10;
+    // The PR stage a person merges personally; its row offers the diff for
+    // review on GitHub (hivecommons/hive#24141).
+    const STAGE_TRACKER_HUMAN_MERGE_STAGE = 90;
     const STAGE_TRACKER_TRIAGE_LABEL = 'triage/accepted';
     const STAGE_TRACKER_NEW_MOVER_MAINTAINER = 'maintainer';
     const STAGE_TRACKER_NEW_MOVER_HIVE = 'hive';
@@ -522,6 +528,14 @@
       const after = pr ? ' The merge gate then stops holding ' + stageTrackerRefOf(it) + ' for it on its next pass.' : ' ' + filer + ' may claim it on its next pass.';
       return { title: 'Let ' + filer + ' work on this', message: 'Remove the filed-for-help marker from ' + issue + ' as ' + who + '? ' + filer + ' filed it without --claim, which kept ' + filer + ' off it. A note naming you is posted on the issue.' + after, confirmLabel: 'Let ' + filer + ' work on it' };
     }
+    // Pure: where a PR's diff is reviewed on GitHub — the pull page's Files
+    // tab when the row carries a pull URL, else the URL itself ('' when the
+    // row has none). The 090 row's "Review on GitHub" target.
+    function stageTrackerReviewUrl(item) {
+      const url = String(item && item.url || '');
+      if (!url) return '';
+      return /\/pull\/\d+\/?$/.test(url) ? url.replace(/\/$/, '') + '/files' : url;
+    }
     function stageTrackerRowActions(item, ctx) {
       ctx = ctx || {};
       if (typeof stageTrackerMergedPRKnown === 'function' && stageTrackerMergedPRKnown(item)) {
@@ -610,6 +624,13 @@
       // A row waiting on a filed-for-help marker links the hive-wide
       // alternative to releasing it by hand (hivecommons/hive#24141).
       if ((typeof stageTrackerServerOption === 'function' && stageTrackerServerOption(item, 'decide:release-filed-for-help')) || (item.needs_human_why && item.needs_human_why.source === 'filed-for-help')) out.push({ id: 'open:filed-for-help-setting', label: STAGE_TRACKER_ACTION_LABELS['open:filed-for-help-setting'], hint: 'Settings → Labels · every such issue', enabled: true, why: '' });
+      // A PR a person merges personally offers its diff for review first
+      // (hivecommons/hive#24141 P0-2): 090 had no such label, only the
+      // generic "Open on GitHub". It opens GitHub, so it wears ↗.
+      if (item.kind === 'pr' && typeof STAGE_TRACKER_HUMAN_MERGE_STAGE === 'number' && Number(item.stage) === STAGE_TRACKER_HUMAN_MERGE_STAGE) {
+        const reviewUrl = stageTrackerReviewUrl(item);
+        out.push({ id: 'open:review', label: STAGE_TRACKER_ACTION_LABELS['open:review'], hint: 'the diff on GitHub', enabled: !!reviewUrl, why: reviewUrl ? '' : 'No GitHub link', url: reviewUrl, sep: true });
+      }
       out.push({ id: 'open', label: 'Open on GitHub', enabled: !!item.url, why: item.url ? '' : 'No GitHub link', sep: true });
       out.push({ id: 'copy', label: 'Copy link', enabled: !!item.url, why: item.url ? '' : 'No GitHub link' });
       if (ctx.user && typeof stageTrackerNotesMenuItem === 'function') out.push(stageTrackerNotesMenuItem(item));
@@ -1237,38 +1258,91 @@
       }
       return out;
     }
-    // Pure: the popover markup — one sentence of state, one primary action,
-    // "More ⋯" for the rest, who asked and when, and everything technical
-    // behind one collapsed Details (hivecommons/hive#15394).
+    // Pure: the row's needs-human ask, whatever computes it. The server sets
+    // needs_human_why on every row a person must move (a decision, a filed
+    // -for-help marker, a 090 merge, a level gate, a hive hold); a row that
+    // predates the block still resolves through decision_needed. Returns
+    // {key, item, why}: `key` is the row the popover keys on, `item` the item
+    // its actions act on. null when no person is owed anything here.
+    // hivecommons/hive#24141 P1-1: this is what lets one popover serve every
+    // needs-human row, not only the ones with a decision question.
+    function stageTrackerHumanAskOf(item) {
+      if (!item || item.advisory || item.state === 'closed') return null;
+      if (item.needs_human_why && typeof item.needs_human_why === 'object') {
+        return { key: stageTrackerItemKey(item), item, why: item.needs_human_why };
+      }
+      const dec = typeof stageTrackerDecisionOf === 'function' ? stageTrackerDecisionOf(item) : null;
+      if (dec) return { key: dec.key, item: dec.item, why: (dec.item && dec.item.needs_human_why) || null };
+      if (item.kind === 'issue') {
+        const asking = (Array.isArray(item.linked_prs) ? item.linked_prs : []).filter(lp => lp && lp.needs_human_why && typeof lp.needs_human_why === 'object');
+        if (asking.length === 1 && typeof stageTrackerLinkedPRItem === 'function') {
+          const pr = stageTrackerLinkedPRItem(item, asking[0]);
+          return { key: stageTrackerItemKey(pr), item: pr, why: pr.needs_human_why };
+        }
+      }
+      return null;
+    }
+    // Pure: the first sentence of a reason, so the popover's first read is
+    // one plain sentence even when the server's line runs on.
+    function stageTrackerPopWhySentence(text) {
+      const s = String(text || '').trim();
+      if (!s) return '';
+      const m = s.match(/^[\s\S]*?[.!?](?=\s|$)/);
+      return (m ? m[0] : s).trim();
+    }
+    // Pure: the popover markup. One fixed layout for every needs-human row
+    // (hivecommons/hive#24141 P1-1): the ref and title, "Why Hive is
+    // waiting" (one plain sentence, the server's needs_human_why when it
+    // sent one), "What you can do" (the main action first, with the P0-2
+    // marks: ↗ leaves Hive), and a collapsed Details holding the stage,
+    // labels, markers and policy text. "More ⋯" always sits at the end: it
+    // opens the row's full menu, so every action stays reachable even when
+    // the gate folds to one verb on a narrow head.
     function stageTrackerDecisionPopHtml(item, options, nowMs, tip) {
       const d = item.decision_needed || {};
-      const ref = stageTrackerRefOf(item);
+      const why = (item.needs_human_why && item.needs_human_why.reason) || d.question || d.blocker || tip || '';
+      // The Details facts: stage, labels, markers, who asked and when, and
+      // the policy text behind the wait. Inline so the popover stays
+      // self-contained for every harness that lifts it by name.
+      const facts = [];
+      const stage = Number(item.stage) || 0;
+      const stageName = typeof stageTrackerStageName === 'function' ? stageTrackerStageName(stage) : '';
+      facts.push(['Stage', String(stage).padStart(3, '0') + (stageName ? ' · ' + stageName : '')]);
+      const factLabels = Array.isArray(item.labels) ? item.labels : [];
+      if (factLabels.length) facts.push(['Labels', factLabels.join(', ')]);
+      const factMods = Array.isArray(item.modifiers) ? item.modifiers : [];
+      if (factMods.length) facts.push(['Markers', factMods.join(', ')]);
       const sinceMs = Date.parse(d.since || item.stage_since || '');
-      const meta = ['Asked by ' + (d.asked_by || 'the hive'), sinceMs ? agentNowAgo(nowMs - sinceMs) : ''].filter(Boolean).join(' · ');
+      if (d.asked_by || !isNaN(sinceMs)) facts.push(['Asked by', (d.asked_by || 'the hive') + (!isNaN(sinceMs) ? ' · ' + agentNowAgo(nowMs - sinceMs) : '')]);
+      for (const x of [d.blocker, d.detail, tip]) if (x) facts.push(['Policy', x]);
+      const detailsHtml = `<details class="ham-decision-details"><summary>Details</summary><dl class="ham-decision-facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></details>`;
+      const whyOne = typeof stageTrackerPopWhySentence === 'function' ? stageTrackerPopWhySentence(why) : why;
+      const ref = stageTrackerRefOf(item);
       // The one recommended action: the first the viewer may take, else the
       // lead option greyed with its reason. Short verbs here; the ⋯ menu
       // keeps the full labels.
       const shortLabel = { 'decide:queue-merge': 'Let hive merge', 'decide:merge-now': 'Merge now', 'decide:direction': 'Send back' };
-      const primary = options.length ? (options.find(o => o.enabled) || options[0]) : null;
+      const primary = options && options.length ? (options.find(o => o.enabled) || options[0]) : null;
       const primaryText = primary ? (typeof stageTrackerActionText === 'function' ? stageTrackerActionText(primary, shortLabel[primary.id] || primary.label) : (shortLabel[primary.id] || primary.label)) : '';
       const lead = primary ? `<button type="button" class="ham-decision-act ham-decision-lead${primary.danger ? ' ham-menu-danger' : ''}" data-ham-act="${esc(primary.id)}"${primary.enabled ? (primary.consequence ? ` title="${esc(primary.consequence)}"` : '') : ` aria-disabled="true" title="${esc(primary.why)}"`}>${esc(primaryText)}</button>` : '';
-      const more = options.length > 1 ? `<button type="button" class="ham-decision-act ham-decision-more" data-ham-more="1" title="All actions for this row">More ⋯</button>` : '';
-      const question = d.question || '';
-      const said = typeof stageTrackerSayOnce === 'function' ? stageTrackerSayOnce([question, d.blocker, d.detail, tip]) : [question, d.blocker, d.detail, tip].filter(Boolean);
-      const details = question ? said.slice(1) : said;
-      const fold = details.length ? `<details class="ham-decision-details"><summary>Details</summary>${details.map(x => `<p class="ham-decision-blocker">${esc(x)}</p>`).join('')}</details>` : '';
-      // The PR the reviewer named as already carrying this change
-      // (hivecommons/hive#15499): a chip under the question so the person
-      // sees what "close as a no-op" is measured against.
+      // Where the person leaves Hive: a 090 PR reviews its diff, every other
+      // row opens on GitHub. Skipped when the primary already is that link.
+      const mergeStage = item.kind === 'pr' && typeof STAGE_TRACKER_HUMAN_MERGE_STAGE === 'number' && Number(item.stage) === STAGE_TRACKER_HUMAN_MERGE_STAGE;
+      const openId = mergeStage ? 'open:review' : 'open';
+      const openAction = item.url && (!primary || primary.id !== openId) ? { id: openId, label: STAGE_TRACKER_ACTION_LABELS[openId] } : null;
+      const openText = openAction ? (typeof stageTrackerActionText === 'function' ? stageTrackerActionText(openAction) : openAction.label) : '';
+      const github = openAction ? `<button type="button" class="ham-decision-act ham-decision-github" data-ham-act="${esc(openAction.id)}" title="${esc(mergeStage ? 'Opens the PR diff on GitHub in a new tab' : 'Opens this item on GitHub in a new tab')}">${esc(openText)}</button>` : '';
+      const more = `<button type="button" class="ham-decision-act ham-decision-more" data-ham-more="1" title="Every action for this row">More ⋯</button>`;
       const redundantOf = Number(d.redundant_of) || 0;
       const redundantChip = redundantOf ? `<p class="ham-decision-redundant"><span class="ham-chip" title="${esc('A reviewer found this change already on the base through #' + redundantOf)}">redundant of #${redundantOf}</span></p>` : '';
-      return `<div class="ham-decision-pop" role="dialog" aria-label="${esc('Decision needed on ' + ref)}" tabindex="-1">
+      return `<div class="ham-decision-pop" role="dialog" aria-label="${esc('Needs human on ' + ref)}" tabindex="-1">
         <div class="ham-decision-head">${esc(ref)}${item.title ? ' · ' + esc(item.title) : ''}</div>
-        <p class="ham-decision-q">${esc(question)}</p>${redundantChip}
+        <h4 class="ham-decision-h">Why Hive is waiting</h4>
+        <p class="ham-decision-q">${esc(whyOne)}</p>${redundantChip}
         ${typeof stageTrackerPresenceTip === 'function' && stageTrackerPresenceTip(item, nowMs) ? `<p class="ham-decision-presence">${stageTrackerPresenceDotHtml(item, nowMs)}${esc(stageTrackerPresenceTip(item, nowMs))}</p>` : ''}
-        ${lead || more ? `<div class="ham-decision-acts">${lead}${more}</div>` : ''}
-        <p class="ham-decision-meta">${esc(meta)}</p>
-        ${fold}
+        <h4 class="ham-decision-h">What you can do</h4>
+        <div class="ham-decision-acts">${lead}${github}${more}</div>
+        ${detailsHtml}
       </div>`;
     }
     // Run a popover action down the row context menu's path.
@@ -1335,8 +1409,17 @@
       stageTrackerCloseDecisionPop(false);
       stageTrackerCloseMenu(false);
       const item = stageTrackerItemByKey(_stageTracker, key);
-      if (!item || !item.decision_needed) return;
-      const options = stageTrackerDecisionOptions(item, stageTrackerActionCtx(item.repo));
+      // One popover for every needs-human row (hivecommons/hive#24141):
+      // the server's needs_human_why is enough, even with no decision
+      // question. A row that carries neither still opens nothing.
+      if (!item || (!item.decision_needed && !(item.needs_human_why && typeof item.needs_human_why === 'object'))) return;
+      const ctx = stageTrackerActionCtx(item.repo);
+      let options = item.decision_needed ? stageTrackerDecisionOptions(item, ctx) : [];
+      // With no decision question the row's lead action is the main move.
+      if (!options.length && typeof stageTrackerLeadAction === 'function') {
+        const only = stageTrackerLeadAction(item, ctx);
+        if (only) options = [only];
+      }
       if (options.some(o => o && o.id === 'decide:delegate' && o.enabled)) stageTrackerPrefetchDelegatePlan(item);
       const tpl = document.createElement('template');
       tpl.innerHTML = stageTrackerDecisionPopHtml(item, options, Date.now(), trigger.dataset.hamTip || '');
@@ -2973,6 +3056,11 @@
       if (id === 'open:triage-pr') {
         // The contributor PR on an untriaged issue (hivecommons/hive#19843).
         for (const it of items) { const a = stageTrackerTriagePRAction(it); if (a && a.url) window.open(a.url, '_blank', 'noopener'); }
+        return { toasts: [], pending: [] };
+      }
+      if (id === 'open:review') {
+        // The 090 row's diff on GitHub (hivecommons/hive#24141).
+        for (const it of items) { const u = stageTrackerReviewUrl(it); if (u) window.open(u, '_blank', 'noopener'); }
         return { toasts: [], pending: [] };
       }
       if (id === 'open:filed-for-help-setting') {

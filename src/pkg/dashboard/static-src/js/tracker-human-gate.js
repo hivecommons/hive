@@ -244,9 +244,14 @@
       const tip = stageTrackerHumanGateTip(reasons);
       const ico = typeof stageTrackerIcon === 'function' ? stageTrackerIcon('human', 'ham-ico ham-mod-ico') : '';
       const inner = `${ico}<span class="ham-mod-word">${esc(text)}</span>`;
-      const decision = typeof stageTrackerDecisionOf === 'function' ? stageTrackerDecisionOf(item) : null;
-      const status = decision && typeof stageTrackerDecisionTriggerHtml === 'function'
-        ? stageTrackerDecisionTriggerHtml(decision, inner, tip, 'ham-gate-status ham-mod-ask')
+      // Every needs-human row opens the one popover (hivecommons/hive#24141
+      // P1-1): the server's needs_human_why is enough, so a row with no
+      // decision question is not left with a hover-only explanation. On the
+      // stacked head (≤1100px) the status folds to its icon alone, so this
+      // trigger is also the way to every action when the pill shows one verb.
+      const ask = typeof stageTrackerHumanAskOf === 'function' ? stageTrackerHumanAskOf(shown) : null;
+      const status = ask && typeof stageTrackerDecisionTriggerHtml === 'function'
+        ? stageTrackerDecisionTriggerHtml(ask, inner, tip, 'ham-gate-status ham-mod-ask')
         : `<span class="ham-gate-status ham-mod-ask" title="${esc(tip)}" aria-label="${esc(text + ' — ' + tip)}">${inner}</span>`;
       const visibleCount = stageTrackerHumanGateVisible();
       const shownVerbs = offered.slice(0, visibleCount);
