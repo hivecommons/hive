@@ -391,7 +391,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         if: needs.gate.outputs.push == 'true'
@@ -575,7 +581,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       # Also logs in on same-repo PR builds so the whisper-builder warm step
       # can READ the GHCR registry cache below. Fork PRs never reach this job
@@ -902,7 +914,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -1061,7 +1079,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         if: needs.gate.outputs.push == 'true'
@@ -1175,7 +1199,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -1339,7 +1369,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         if: needs.gate.outputs.push == 'true'
@@ -1464,7 +1500,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -1633,7 +1675,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         if: needs.gate.outputs.push == 'true'
@@ -1755,7 +1803,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
