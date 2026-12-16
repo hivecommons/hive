@@ -106,6 +106,10 @@ var heartbeatResponseFieldFence = map[string]heartbeatFieldClass{
 	// Resolved from the spoke-reported App installation (#22483) and tells
 	// the spoke to act on the hub's view of its grant.
 	"PermissionRecheck": heartbeatFieldFenced,
+	// OwnerAction: an owner-requested management action for a self-service hive.
+	// It is allowed through the fence ONLY when requested_by matches the
+	// hive's registered owner; otherwise it is zeroed like any fenced field.
+	"OwnerAction": heartbeatFieldFenced,
 }
 
 // fenceSelfServiceHeartbeatResponse zeroes every fenced field of resp when
@@ -113,7 +117,10 @@ var heartbeatResponseFieldFence = map[string]heartbeatFieldClass{
 // value (never the values). Any field missing from heartbeatResponseFieldFence
 // is treated as fenced, so an unclassified field fails closed even in a build
 // that skipped the inventory test. For any other hive it does nothing.
-func fenceSelfServiceHeartbeatResponse(resp *HeartbeatResponse, hiveID string) []string {
+//
+// For OwnerAction, it is only allowed through when requested_by matches the
+// hive's registered owner in the self-service store.
+func fenceSelfServiceHeartbeatResponse(resp *HeartbeatResponse, hiveID string, store *selfServiceStore) []string {
 	if resp == nil || !IsSelfServiceHiveID(hiveID) {
 		return nil
 	}
@@ -128,6 +135,20 @@ func fenceSelfServiceHeartbeatResponse(resp *HeartbeatResponse, hiveID string) [
 		fv := v.Field(i)
 		if !fv.CanSet() || fv.IsZero() {
 			// Unexported fields are never marshalled to the wire.
+			continue
+		}
+		// Special handling for OwnerAction: only allow if requested_by matches
+		// the registered owner of this self-service hive.
+		if f.Name == "OwnerAction" {
+			if store != nil && resp.OwnerAction != nil {
+				if rec, ok := store.get(hiveID); ok && rec.Owner == resp.OwnerAction.RequestedBy {
+					// Owner matches, allow the action through.
+					continue
+				}
+			}
+			// Owner doesn't match (or no store/record), fence it.
+			fv.Set(reflect.Zero(f.Type))
+			withheld = append(withheld, f.Name)
 			continue
 		}
 		fv.Set(reflect.Zero(f.Type))
