@@ -60294,6 +60294,233 @@
         }
       }
     },
+    "/api/knowledge/resolutions": {
+      "get": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "List failure-resolution records",
+        "description": "Every recorded failure fix with its status (pending or approved). Requires owner role.",
+        "responses": {
+          "200": {
+            "description": "Resolution records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "resolutions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "signature": {
+                            "type": "string"
+                          },
+                          "fix": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "approved"
+                            ]
+                          },
+                          "recorder": {
+                            "type": "string"
+                          },
+                          "approver": {
+                            "type": "string"
+                          },
+                          "recordedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "approvedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "workflow": {
+                            "type": "string"
+                          },
+                          "step": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Record a fix for a failure",
+        "description": "Stores a pending fix keyed by the normalized failure text. It is never surfaced to a prompt until a human approves it. Recording the same failure again replaces the fix and returns it to pending. Requires owner role.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "failure",
+                  "fix"
+                ],
+                "properties": {
+                  "failure": {
+                    "type": "string"
+                  },
+                  "fix": {
+                    "type": "string"
+                  },
+                  "workflow": {
+                    "type": "string"
+                  },
+                  "step": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The pending record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "signature": {
+                      "type": "string"
+                    },
+                    "fix": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "approved"
+                      ]
+                    },
+                    "recorder": {
+                      "type": "string"
+                    },
+                    "approver": {
+                      "type": "string"
+                    },
+                    "recordedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "approvedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "workflow": {
+                      "type": "string"
+                    },
+                    "step": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Failure text too short, or fix empty or too long"
+          }
+        }
+      }
+    },
+    "/api/knowledge/resolutions/{id}/approve": {
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Approve a recorded fix",
+        "description": "Marks the record approved by the calling user, after which a prompt carrying the same failure signature receives the fix. Requires owner role.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The approved record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "signature": {
+                      "type": "string"
+                    },
+                    "fix": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "approved"
+                      ]
+                    },
+                    "recorder": {
+                      "type": "string"
+                    },
+                    "approver": {
+                      "type": "string"
+                    },
+                    "recordedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "approvedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "workflow": {
+                      "type": "string"
+                    },
+                    "step": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such record"
+          }
+        }
+      }
+    },
     "/api/config/skills/{name}": {
       "get": {
         "tags": [

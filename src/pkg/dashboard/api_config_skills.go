@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/hivecommons/hive/crux/skillreg"
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // Skills registry API (Settings → Skills).
@@ -26,6 +27,7 @@ func (s *Server) registerSkillsRoutes() {
 	s.mux.HandleFunc("PUT /api/config/skills", s.handleSkillsDeclarationsPut)
 	s.mux.HandleFunc("PUT /api/config/skills/{name}", s.handleSkillFilePut)
 	s.mux.HandleFunc("DELETE /api/config/skills/{name}", s.handleSkillFileDelete)
+	s.registerResolutionRoutes()
 }
 
 // agentSkillView is one agent's skills declaration in the Settings tab.
@@ -44,6 +46,8 @@ type skillsView struct {
 	SkippedCount int              `json:"skippedCount"`
 	Default      []string         `json:"default"`
 	Agents       []agentSkillView `json:"agents"`
+	// Sources are the skills.sources git locations imported as skill bundles.
+	Sources []config.SkillSource `json:"sources"`
 }
 
 // buildSkillsView assembles the list and the current declarations. It never
@@ -69,12 +73,14 @@ func (s *Server) buildSkillsView() (skillsView, error) {
 		SkippedCount: skipped,
 		Default:      []string{},
 		Agents:       []agentSkillView{},
+		Sources:      []config.SkillSource{},
 	}
 	if s.deps == nil || s.deps.Config == nil {
 		return view, nil
 	}
 	cfg := s.deps.Config
 	view.Default = append(view.Default, cfg.Skills.Default...)
+	view.Sources = append(view.Sources, cfg.Skills.Sources...)
 	names := make([]string, 0, len(cfg.Agents))
 	for name := range cfg.Agents {
 		names = append(names, name)
@@ -251,8 +257,9 @@ func (s *Server) skillReferences(name string) (agents []string, inDefault bool) 
 // skillsDeclarationsBody is the PUT /api/config/skills request. A nil field
 // means "leave unchanged"; an explicit empty list clears it.
 type skillsDeclarationsBody struct {
-	Default *[]string           `json:"default"`
-	Agents  map[string][]string `json:"agents"`
+	Default *[]string             `json:"default"`
+	Agents  map[string][]string   `json:"agents"`
+	Sources *[]config.SkillSource `json:"sources"`
 }
 
 // handleSkillsDeclarationsPut serves PUT /api/config/skills: it writes
@@ -280,12 +287,31 @@ func (s *Server) handleSkillsDeclarationsPut(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
+	if body.Sources != nil {
+		seen := map[string]bool{}
+		for _, src := range *body.Sources {
+			if err := (skillreg.Source{Name: src.Name, URL: src.URL, Ref: src.Ref, Path: src.Path}).Validate(); err != nil {
+				jsonError(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if seen[src.Name] {
+				jsonError(w, "duplicate skills source name: "+src.Name, http.StatusBadRequest)
+				return
+			}
+			seen[src.Name] = true
+		}
+	}
+
 	// Snapshot the declarations the body touches so a failed save restores the
 	// live config instead of holding a value hive.yaml does not contain.
 	oldDefault := append([]string(nil), cfg.Skills.Default...)
 	oldAgents := make(map[string][]string, len(body.Agents))
 	for name := range body.Agents {
 		oldAgents[name] = append([]string(nil), cfg.Agents[name].Skills...)
+	}
+	oldSources := append([]config.SkillSource(nil), cfg.Skills.Sources...)
+	if body.Sources != nil {
+		cfg.Skills.Sources = append([]config.SkillSource(nil), *body.Sources...)
 	}
 	if body.Default != nil {
 		cfg.Skills.Default = cleanSkillNames(*body.Default)
@@ -298,6 +324,7 @@ func (s *Server) handleSkillsDeclarationsPut(w http.ResponseWriter, r *http.Requ
 
 	if code, err := s.saveConfigStrict(); err != nil {
 		cfg.Skills.Default = oldDefault
+		cfg.Skills.Sources = oldSources
 		for name, skills := range oldAgents {
 			ac := cfg.Agents[name]
 			ac.Skills = skills
