@@ -26,7 +26,7 @@ func TestMergedLedgerVelocityWindowBoundary(t *testing.T) {
 	l.Record(mergedEntry("acme/console", 4, mergedTestNow.Add(-60*time.Minute)), mergedTestNow) // exactly at the edge: included
 
 	sum := l.Summary(mergedTestNow, time.UTC)
-	if sum.VelocityPerHour != 3 {
+	if sum.VelocityPerHour == nil || *sum.VelocityPerHour != 3 {
 		t.Fatalf("velocity_per_hour = %v, want 3 (the 61-minute-old merge excluded, the 59-, 60- and 30-minute ones counted)", sum.VelocityPerHour)
 	}
 	if sum.VelocityWindowMinutes != 60 {
@@ -37,23 +37,27 @@ func TestMergedLedgerVelocityWindowBoundary(t *testing.T) {
 	// Summary's other windows tolerate it, and does not inflate the rate.
 	future := newMergedLedger("")
 	future.Record(mergedEntry("acme/console", 5, mergedTestNow.Add(30*time.Second)), mergedTestNow)
-	if got := future.Summary(mergedTestNow, time.UTC).VelocityPerHour; got != 1 {
+	if got := future.Summary(mergedTestNow, time.UTC).VelocityPerHour; got == nil || *got != 1 {
 		t.Fatalf("near-future merge velocity = %v, want 1", got)
 	}
 }
 
 // TestMergedLedgerVelocityZeroIsZero: no merges in the window is an honest
 // 0, not a blank and not an all-time average over a quiet repository.
+// A nil ledger (older hive) has absent velocity, not zero.
 func TestMergedLedgerVelocityZeroIsZero(t *testing.T) {
 	empty := newMergedLedger("")
 	sum := empty.Summary(mergedTestNow, time.UTC)
-	if sum.VelocityPerHour != 0 || sum.VelocityWindowMinutes != 60 {
+	if sum.VelocityPerHour == nil || *sum.VelocityPerHour != 0 || sum.VelocityWindowMinutes != 60 {
 		t.Fatalf("empty ledger merged block = %+v, want velocity 0 over 60 minutes", sum)
 	}
 	var nilLedger *MergedLedger
 	sum = nilLedger.Summary(mergedTestNow, time.UTC)
-	if sum.VelocityPerHour != 0 || sum.VelocityWindowMinutes != 60 {
-		t.Fatalf("nil ledger merged block = %+v, want velocity 0 over 60 minutes", sum)
+	if sum.VelocityPerHour != nil {
+		t.Fatalf("nil ledger merged block = %+v, want absent velocity (older hive)", sum)
+	}
+	if sum.VelocityWindowMinutes != 60 {
+		t.Fatalf("nil ledger window minutes = %d, want 60", sum.VelocityWindowMinutes)
 	}
 
 	// A merge older than the window leaves the rate at zero while all-time
@@ -61,7 +65,7 @@ func TestMergedLedgerVelocityZeroIsZero(t *testing.T) {
 	old := newMergedLedger("")
 	old.Record(mergedEntry("acme/console", 9, mergedTestNow.Add(-2*time.Hour)), mergedTestNow)
 	sum = old.Summary(mergedTestNow, time.UTC)
-	if sum.VelocityPerHour != 0 || sum.AllTime != 1 {
+	if sum.VelocityPerHour == nil || *sum.VelocityPerHour != 0 || sum.AllTime != 1 {
 		t.Fatalf("old-only ledger: velocity = %v all_time = %d, want 0 and 1", sum.VelocityPerHour, sum.AllTime)
 	}
 }
@@ -82,7 +86,7 @@ func TestMergedVelocityDashboardAndWidgetAgree(t *testing.T) {
 	l.Record(mergedEntry("hivecommons/hive", 9, mergedTestNow.Add(-2*time.Hour)), mergedTestNow)
 
 	sum := s.mergedSummaryNow(mergedTestNow)
-	if sum.VelocityPerHour != 2 || sum.VelocityWindowMinutes != 60 {
+	if sum.VelocityPerHour == nil || *sum.VelocityPerHour != 2 || sum.VelocityWindowMinutes != 60 {
 		t.Fatalf("stage tracker velocity = %v/%d min, want 2/60", sum.VelocityPerHour, sum.VelocityWindowMinutes)
 	}
 
@@ -92,7 +96,7 @@ func TestMergedVelocityDashboardAndWidgetAgree(t *testing.T) {
 	if !ok {
 		t.Fatalf("merged = %v, want the ledger block", body["merged"])
 	}
-	if got, _ := merged["velocityPerHour"].(float64); got != sum.VelocityPerHour {
+	if got, _ := merged["velocityPerHour"].(float64); sum.VelocityPerHour == nil || got != *sum.VelocityPerHour {
 		t.Errorf("widget velocityPerHour = %v, want the dashboard's %v", merged["velocityPerHour"], sum.VelocityPerHour)
 	}
 	if got, _ := merged["velocityWindowMinutes"].(float64); got != float64(sum.VelocityWindowMinutes) {
