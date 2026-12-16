@@ -2246,6 +2246,27 @@ and reasoning effort floor (Governor → Hub) through the owner-only
 - `write_confirm` refuses if a named field changed after the preview, then
   reads the settings back.
 
+### Per-contributor model exceptions
+
+`contributor.model_exception` grants or replaces an exception for one
+contributor. Pass their GitHub login or profile ID as `contributor_id` and
+supply `models`, `min_reasoning_effort`, or both. Model patterns must name a
+model. An effort of `none` waives the hive floor for the contributor. Grants
+expire 14 days after confirmation by default. Set `expires_in_days` to a value
+from 1 to 365, or set `no_expiry: true`. Use `note` to record the reason.
+
+The preview shows the existing exception and the replacement, including its
+expiry. It discloses widening and checks up to 100 of the contributor's
+runs from the last 30 days for models the exception would admit past the
+hive-wide model filter. It explains when model rejection is off or when
+the filter already admits matching models.
+
+`contributor.model_exception_clear` takes only `contributor_id` and restores
+the hive-wide rules for that contributor's next connection. Both operations
+require the owner role and use the same endpoint as the Governor’s Hub
+panel. Confirmation refuses if the stored exception changed and reads back
+the saved state after a successful write.
+
 ### Activity monitor row actions
 
 The Activity monitor's row actions:

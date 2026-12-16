@@ -464,6 +464,7 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("GET /auth/return", s.handleAuthReturn)
 	// Register the admission preview at the tail to preserve API reference citations.
 	s.mux.HandleFunc("GET /api/contribute/check", s.handleContributeCheck)
+	s.mux.HandleFunc("GET /api/contributors/{id}/model-exception", s.handleContributorModelExceptionGet)
 }
 
 // handleAuthReturn bounces a freshly signed-in visitor back to the same-origin
