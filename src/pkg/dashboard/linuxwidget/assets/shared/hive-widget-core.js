@@ -371,7 +371,7 @@ var HiveWidgetCore = (function () {
   // ---- activity wording ----
   // The same words the macOS activity widget renders (its
   // hive-widget-activity block), so the two desktops cannot disagree about
-  // what a number measures. Every count shares the trailing window the
+  // what a number measures. Every count shares the trailing span the
   // payload's windowHours carries; the populations differ:
   //   merges - every merge observed in the repos the hive watches, by any
   //            author (a hive path, a person, or another bot);
@@ -379,7 +379,7 @@ var HiveWidgetCore = (function () {
   //   issues - issues the hive filed (agents or the hive itself).
   var ACTIVITY_LEGACY_RUNS_NOTE = "no recent runs";
 
-  // activityWindowSuffix renders the window a stat counts over, so a bare
+  // activityWindowSuffix renders the span a stat counts over, so a bare
   // number is never read as all time. windowHours <= 0 (a payload that
   // predates the field) renders no suffix rather than a wrong one.
   function activityWindowSuffix(windowHours) {
@@ -397,7 +397,7 @@ var HiveWidgetCore = (function () {
     };
   }
 
-  // activitySparkTitle names the sparkline's series and window.
+  // activitySparkTitle names the sparkline's series and counting span.
   function activitySparkTitle(windowHours) {
     return windowHours > 0
       ? "Merges per hour over the trailing " + windowHours + " hours"
