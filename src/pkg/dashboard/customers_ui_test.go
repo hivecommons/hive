@@ -38,8 +38,17 @@ func TestCustomersSectionWiring(t *testing.T) {
 		`dashboardSetInterval('customers', fetchCustomers, CUSTOMERS_POLL_MS)`,
 		`setSectionSummary('customers-section'`,
 		`refreshSectionCardShell('customers-section')`,
-		// A viewer's own profile is always written as "me": the one path
-		// a read-only user may post to.
+		// Role gate: below read-write the section is hidden by its own
+		// class (never the hide-preference's dashboard-section-hidden), a
+		// deep link gets the explicit panel, and no request is fired.
+		`const CUSTOMERS_ROLE_DENIED_CLASS = 'customers-role-denied';`,
+		`const CUSTOMERS_ROLE_DENIED_TEXT = 'Customers are not available for your role.';`,
+		`el.classList.toggle(CUSTOMERS_ROLE_DENIED_CLASS, denied);`,
+		`if (_customersPollStarted || !customersViewerAllowed()) return;`,
+		`if (customersRoleKnown() && !customersViewerAllowed()) { customersApplyVisibility(); return; }`,
+		`#customers-section.customers-role-denied:not(.customers-role-denied-open) { display: none; }`,
+		// A viewer's own profile is always written as "me", the id the
+		// edit route expects for it.
 		`const id = _customersOpen.me ? 'me' : _customersOpen.id;`,
 		`'/api/customers/' + encodeURIComponent(id) + '/edit'`,
 		`customersRequest('DELETE', '/api/customers/' + encodeURIComponent(p.id))`,
@@ -191,7 +200,9 @@ must(!prof.includes('customersForget') && !prof.includes('customersExport'), 're
 must(prof.includes('data-action="customersMerge"') && prof.includes('data-action="customersSplit"'), 'read-write profile lacks merge or split');
 must(prof.includes('data-action="customersSatisfactionSet"'), 'read-write profile lacks satisfaction');
 
-// Read-only: own profile only; no suggestions, add, satisfaction, notes, activity, forget or confirm.
+// Read-only render helpers: the server no longer serves a non-full payload
+// to anyone (the role gate refuses below read-write), but the helpers still
+// render one defensively, without the maintainers' working material.
 const mine = { id: 'p_me', name: 'Reed', me: true, origin: 'hive_user', identities: [{ kind: 'hive_user', value: 'reed' }, { kind: 'email', value: 'r@example.com', claimed: true }], tags: [], goals: [{ id: 'g_9', text: 'Wants an API', state: 'suggested', source: 'auto' }], satisfaction: {} };
 _customersData = { enabled: true, full: false, owner: false, me: mine, people: [], suggestions: [], default_tags: base.default_tags, levels: base.levels };
 list = customersListHtml(_customersData);
