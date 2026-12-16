@@ -5170,6 +5170,19 @@
     .twf-node-failed { border-color: var(--status-error); }
     .twf-node-retry-wait, .twf-node-awaiting-approval { border-color: var(--status-warn); }
     .twf-node-skipped, .twf-node-cancelled { opacity: .6; }
+    .twf-graph { overflow-x: auto; padding: var(--sp-2) var(--sp-0); }
+    .twf-graph svg { max-width: none; display: block; }
+    .twf-edge { stroke: var(--line-strong); stroke-width: 1.5; }
+    .twf-gnode rect { fill: var(--panel-strong); stroke: var(--line-strong); stroke-width: 1.5; }
+    .twf-gnode text { fill: var(--text); font-size: 11px; }
+    .twf-gnode .twf-gst { fill: var(--muted); }
+    .twf-gnode-running rect { stroke: var(--status-info); }
+    .twf-gnode-succeeded rect { stroke: var(--status-ok); }
+    .twf-gnode-failed rect { stroke: var(--status-error); }
+    .twf-gnode-retry-wait rect, .twf-gnode-awaiting-approval rect { stroke: var(--status-warn); }
+    .twf-gnode-skipped, .twf-gnode-cancelled { opacity: .6; }
+    .twf-failure { color: var(--status-error); font-size: var(--fs-sm); margin: var(--sp-2) var(--sp-0); }
+    .twf-prompt pre, .twf-result pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; }
     .twf-node-head { display: flex; justify-content: space-between; gap: var(--sp-2); align-items: center; }
     .twf-attempts { list-style: none; padding: var(--sp-0); margin: var(--sp-2) var(--sp-0); font-size: var(--fs-xs); }
     .twf-result pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; font-size: var(--fs-xs); }
@@ -97948,8 +97961,77 @@ function burnAreaChart() {
       if (!a || !a.kicked_at) return '';
       const key = runId + '/' + stepId + '/' + a.n;
       const log = _twf.logs[key];
-      return ` <button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfLoadKickLog" data-arg0="${esc(key)}" data-arg1="${esc(a.agent)}" data-arg2="${esc(a.kicked_at)}">${log === undefined ? 'Kick log' : 'Reload kick log'}</button>` +
+      return ` <button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfLoadKickLog" data-arg0="${esc(key)}" data-arg1="${esc(a.agent)}" data-arg2="${esc(a.kicked_at)}">${log === undefined ? 'Kick log (input)' : 'Reload kick log'}</button>` +
         (log !== undefined ? `<div class="twf-kick-log">${log}</div>` : '');
+    }
+
+    // Pure: a step's structured result as pretty JSON, from a server-parsed
+    // result_json when present, else a result that itself parses to an object.
+    function twfResultJson(s) {
+      let v = s && s.result_json;
+      if (v === undefined || v === null) {
+        const t = s && typeof s.result === 'string' ? s.result.trim() : '';
+        if (t.charAt(0) !== '{' && t.charAt(0) !== '[') return '';
+        try { v = JSON.parse(t); } catch (e) { return ''; }
+      }
+      try { return JSON.stringify(v, null, 2); } catch (e) { return ''; }
+    }
+
+    // Pure: progress text from a step's optional progress field, which may be a
+    // string or an object with percent and message.
+    function twfProgressText(s) {
+      const p = s && s.progress;
+      if (p === undefined || p === null || p === '') return '';
+      if (typeof p !== 'object') return String(p);
+      const parts = [];
+      if (typeof p.percent === 'number') parts.push(p.percent + '%');
+      if (p.message) parts.push(String(p.message));
+      return parts.join(' ');
+    }
+
+    // Pure: why a step failed, from the step reason and its last attempt.
+    function twfFailureText(s) {
+      const att = (s && s.attempts) || [];
+      const last = att.length ? att[att.length - 1] : null;
+      const parts = [];
+      if (s && s.reason) parts.push(s.reason);
+      if (last && last.reason && last.reason !== (s && s.reason)) parts.push('attempt #' + last.n + ': ' + last.reason);
+      return parts.join('; ');
+    }
+
+    // Pure: an SVG of the DAG, one box per step coloured by status, one arrow
+    // per dependency. Every box carries a text title; the step cards below are
+    // the accessible equivalent.
+    function twfGraphHtml(specSteps, state) {
+      const cols = twfLevels(specSteps);
+      if (!cols.length) return '';
+      const W = 150, H = 34, GX = 46, GY = 14;
+      const pos = {};
+      cols.forEach((col, i) => col.forEach((sp, j) => { pos[sp.id] = { x: i * (W + GX), y: j * (H + GY) }; }));
+      const width = cols.length * (W + GX) - GX;
+      const height = Math.max.apply(null, cols.map(c => c.length)) * (H + GY) - GY;
+      let edges = '', nodes = '';
+      specSteps.forEach(sp => (sp.depends_on || []).forEach(d => {
+        const a = pos[d], b = pos[sp.id];
+        if (!a || !b) return;
+        const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2, mx = (x1 + x2) / 2;
+        edges += `<path class="twf-edge" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}" fill="none"/>`;
+      }));
+      specSteps.forEach(sp => {
+        const p = pos[sp.id];
+        const st = (state[sp.id] || { status: 'pending' }).status;
+        const label = sp.id.length > 20 ? sp.id.slice(0, 19) + '…' : sp.id;
+        nodes += `<g class="twf-gnode twf-gnode-${esc(st)}" transform="translate(${p.x},${p.y})"><title>${esc(sp.id)}: ${esc(st)}</title><rect width="${W}" height="${H}" rx="6"/><text x="8" y="14" class="twf-gid">${esc(label)}</text><text x="8" y="28" class="twf-gst">${esc(st)}</text></g>`;
+      });
+      const summary = specSteps.map(sp => sp.id + ' ' + ((state[sp.id] || {}).status || 'pending')).join(', ');
+      return `<div class="twf-graph"><svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${esc('Step graph: ' + summary)}">${edges}${nodes}</svg></div>`;
+    }
+
+    async function twfResume(id) {
+      const ok = await hiveConfirm({ title: 'Resume run ' + id + '?', message: 'Starts a linked run that reuses the steps that already succeeded and runs the rest again, on the saved spec.', confirmLabel: 'Resume' });
+      if (!ok) return;
+      const d = await twfRunAction('/api/task-workflows/' + encodeURIComponent(_twf.name) + '/runs/' + encodeURIComponent(id) + '/resume', 'Resumed as a new run; finished steps are reused.');
+      if (d && d.run_id) await twfOpenRun(d.run_id);
     }
 
     function twfRenderRun(owner) {
@@ -97960,24 +98042,33 @@ function burnAreaChart() {
       (r.steps || []).forEach(s => { state[s.id] = s; });
       const active = TWF_ACTIVE_RUN.indexOf(r.status) >= 0;
       const canRun = twfCanRun();
+      const resumable = r.status === 'failed' || r.status === 'cancelled';
       const cols = twfLevels(specSteps).map((col, i) => '<div class="twf-col"><div class="twf-col-head">stage ' + (i + 1) + '</div>' + col.map(sp => {
         const s = state[sp.id] || { status: 'pending', attempts: [] };
-        const attempts = (s.attempts || []).map(a => `<li><span class="text-muted">#${esc(String(a.n))}</span> <a href="${esc(kickHistoryUrl(a.agent))}" target="_blank" rel="noopener" data-action="openAuthenticatedLink" title="Past kicks of ${esc(a.agent)}">${esc(a.agent)}</a> ${twfState(a.status)} <span class="text-muted">${esc(twfDuration(a.kicked_at || a.dispatched_at, a.finished_at))}</span>${a.reason ? ` <span class="text-muted">${esc(a.reason)}</span>` : ''}${twfKickLogHtml(r.id, sp.id, a)}</li>`).join('');
+        const attempts = (s.attempts || []).map(a => `<li><span class="text-muted">#${esc(String(a.n))}</span> <a href="${esc(kickHistoryUrl(a.agent))}" target="_blank" rel="noopener" data-action="openAuthenticatedLink" title="Past kicks of ${esc(a.agent)}">${esc(a.agent)}</a> ${twfState(a.status)} <span class="text-muted">${esc(twfDuration(a.kicked_at || a.dispatched_at, a.finished_at))}</span>${a.reason ? ` <span class="text-muted">${esc(a.reason)}</span>` : ''}${a.result ? `<details class="twf-result"><summary>attempt result</summary><pre>${esc(a.result)}</pre></details>` : ''}${twfKickLogHtml(r.id, sp.id, a)}</li>`).join('');
         const deps = sp.depends_on && sp.depends_on.length ? `<div class="text-muted fs-xs">after ${esc(sp.depends_on.join(', '))}</div>` : '';
         const approve = owner && s.status === 'awaiting-approval' && active ? `<button type="button" class="hv-btn btn-primary btn-sm" data-action="twfApprove" data-arg0="${esc(sp.id)}">Approve</button>` : '';
-        const result = s.result ? `<details class="twf-result" data-step="${esc(sp.id)}"><summary>result${s.result_truncated ? ' (truncated)' : ''}</summary><pre>${esc(s.result)}</pre></details>` : '';
-        return `<div class="twf-node twf-node-${esc(s.status)}"><div class="twf-node-head"><strong>${esc(sp.id)}</strong> ${twfState(s.status)}</div>${deps}${s.reason ? `<div class="text-muted fs-xs">${esc(s.reason)}</div>` : ''}${attempts ? `<ul class="twf-attempts">${attempts}</ul>` : ''}${result}${approve}</div>`;
+        const resultJson = twfResultJson(s);
+        const result = s.result ? `<details class="twf-result" data-step="${esc(sp.id)}"><summary>result${s.result_truncated ? ' (truncated)' : ''}</summary>${resultJson ? `<pre>${esc(resultJson)}</pre>` : `<pre>${esc(s.result)}</pre>`}</details>` : '';
+        const prompt = sp.prompt ? `<details class="twf-prompt"><summary>prompt template</summary><pre>${esc(sp.prompt)}</pre><p class="text-muted fs-xs">The rendered, redacted input of each attempt is under its Kick log.</p></details>` : '';
+        const failed = s.status === 'failed' ? twfFailureText(s) : '';
+        const failure = s.status === 'failed' ? `<div class="twf-failure" role="alert"><strong>Failed</strong>${failed ? ': ' + esc(failed) : ''}${canRun && !active && resumable ? ` <button type="button" class="hv-btn btn-primary btn-sm" data-action="twfResume" data-arg0="${esc(r.id)}">Resume</button>` : ''}</div>` : '';
+        const progress = twfProgressText(s);
+        const badges = (s.reused ? ' <span class="text-muted fs-xs">reused</span>' : '') + (sp.run === 'always' ? ' <span class="text-muted fs-xs">always runs</span>' : '') + (sp.wait === 'callback' ? ' <span class="text-muted fs-xs">waits for callback</span>' : '');
+        return `<div class="twf-node twf-node-${esc(s.status)}" id="twf-step-${esc(sp.id)}"><div class="twf-node-head"><strong>${esc(sp.id)}</strong>${badges} ${twfState(s.status)}</div>${deps}${s.reason && s.status !== 'failed' ? `<div class="text-muted fs-xs">${esc(s.reason)}</div>` : ''}${progress ? `<div class="twf-progress fs-xs">${esc(progress)}</div>` : ''}${failure}${attempts ? `<ul class="twf-attempts">${attempts}</ul>` : ''}${prompt}${result}${approve}</div>`;
       }).join('') + '</div>').join('');
+      const resumedFrom = r.resumed_from || (r.trigger && r.trigger.resumed_from) || '';
       const params = Object.keys(r.params || {}).map(k => `<code>${esc(k)}=${esc(r.params[k])}</code>`).join(' ');
       return '<div class="config-section" data-section="task-workflow-run">' +
         `<div class="wf-detail-head"><h3>${esc(r.workflow)} · ${esc(r.id)}</h3><button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfOpenRuns" data-arg0="${esc(r.workflow)}">← Runs</button></div>` +
         `<dl class="wf-facts"><dt>Status</dt><dd>${twfState(r.status)}${r.paused_reason ? ' <span class="text-muted">' + esc(r.paused_reason) + '</span>' : ''}${r.reason ? ' <span class="text-muted">' + esc(r.reason) + '</span>' : ''}</dd>` +
         `<dt>Trigger</dt><dd>${esc(r.trigger && r.trigger.kind || '')} ${esc(r.trigger && r.trigger.by || '')}</dd><dt>Params</dt><dd>${params || '<span class="text-muted">none</span>'}</dd>` +
-        `<dt>Duration</dt><dd>${esc(twfDuration(r.started_at || r.created_at, r.finished_at))}</dd><dt>Spec revision</dt><dd>${esc(String(r.revision))}</dd></dl>` +
+        `<dt>Duration</dt><dd>${esc(twfDuration(r.started_at || r.created_at, r.finished_at))}</dd><dt>Spec revision</dt><dd>${esc(String(r.revision))}</dd>${resumedFrom ? `<dt>Resumed from</dt><dd><a href="#" data-action="twfOpenRun" data-arg0="${esc(resumedFrom)}" data-prevent="1">${esc(resumedFrom)}</a></dd>` : ''}</dl>` +
         `<div class="kc-actions"><button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfOpenRun" data-arg0="${esc(r.id)}">Refresh</button>` +
         (canRun && active ? `<button type="button" class="hv-btn btn-danger btn-sm" data-action="twfCancel" data-arg0="${esc(r.id)}">Cancel run</button>` : '') +
-        (canRun && !active ? `<button type="button" class="hv-btn btn-primary btn-sm" data-action="twfRerun" data-arg0="${esc(r.id)}">Re-run</button>` : '') + '</div>' +
-        `<div class="twf-dag">${cols}</div></div>`;
+        (canRun && resumable ? `<button type="button" class="hv-btn btn-primary btn-sm" data-action="twfResume" data-arg0="${esc(r.id)}" title="Reuse finished steps and run the rest">Resume</button>` : '') +
+        (canRun && !active ? `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfRerun" data-arg0="${esc(r.id)}">Re-run</button>` : '') + '</div>' +
+        twfGraphHtml(specSteps, state) + `<div class="twf-dag">${cols}</div></div>`;
     }
 
     async function twfRunAction(path, done) {
