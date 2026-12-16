@@ -41,6 +41,16 @@ function makeContext(role) {
     _inboxContent: {},
     _inboxTranscribing: new Set(),
     INBOX_TX_STATUS_LABELS: { queued: 'Transcription queued', running: 'Transcribing', done: 'Machine transcript', failed: 'Transcription failed', skipped: 'Not transcribed' },
+    // The mail layer (inbox-folders.js / inbox-mail.js) is not under test
+    // here; the page's gates resolve to "no folders" in this sandbox.
+    inboxFoldersEnabled: () => false,
+    inboxFoldersCanFile: () => false,
+    inboxMailViewSel: () => '',
+    inboxMailIsUnread: () => false,
+    inboxMailRowButtonsHtml: () => '',
+    inboxMoveButtonHtml: () => '',
+    _inboxReadingKey: '',
+    _inboxMailCursor: '',
     formatDashboardDateTime: (s) => String(s),
     escapeHtml: (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
     viewerIsOwner: () => role === 'owner',
@@ -124,7 +134,9 @@ test('a trailing recording id leaves the title for the meta line, the full title
   assert.deepEqual(parts('Meeting notes: google meet meeting 2026-11-17 (mtg-078395cc1f76)'), { title: 'Meeting notes: google meet meeting 2026-11-17', id: 'mtg-078395cc1f76', full: 'Meeting notes: google meet meeting 2026-11-17 (mtg-078395cc1f76)' });
   assert.deepEqual(parts('Standup (notes)'), { title: 'Standup (notes)', id: '', full: 'Standup (notes)' });
   const html = vm.runInContext('inboxItemHtml(' + JSON.stringify(Object.assign({}, readyItem, { source: 'hive-recording', title: 'Meeting notes: teams meeting 2026-11-17 (mtg-814d078a559b)', recorded_at: '2026-11-17T08:00:00Z' })) + ')', ctx);
-  assert.match(html, /<div class="kb-fact-title inbox-title" title="Meeting notes: teams meeting 2026-11-17 \(mtg-814d078a559b\)">Meeting notes: teams meeting 2026-11-17<\/div>/);
+  // The title also opens the reading pane now, so it carries those
+  // attributes after the tooltip.
+  assert.match(html, /<div class="kb-fact-title inbox-title" title="Meeting notes: teams meeting 2026-11-17 \(mtg-814d078a559b\)"[^>]*>Meeting notes: teams meeting 2026-11-17<\/div>/);
   assert.match(html, /hive-recording · recorded 2h ago · 2m 5s · <span class="inbox-meta-id" title="Recording id">mtg-814d078a559b<\/span>/);
   assert.match(html, /aria-label="Select Meeting notes: teams meeting 2026-11-17"/);
 });

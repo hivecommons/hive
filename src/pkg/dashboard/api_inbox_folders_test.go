@@ -148,7 +148,8 @@ func TestInboxListFoldersPerIdentity(t *testing.T) {
 func TestInboxFolderDeleteReturnsItemsToInbox(t *testing.T) {
 	s, _ := newInboxFolderTestServer(t)
 	var created InboxFolderResponse
-	if rec := doFolderPost(s, "/api/inbox/folders", "read-write", "ana", map[string]string{"name": "Specs"}); rec.Code != http.StatusCreated {
+	rec := doFolderPost(s, "/api/inbox/folders", "read-write", "ana", map[string]string{"name": "Specs"})
+	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {

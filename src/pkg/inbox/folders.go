@@ -145,7 +145,7 @@ func (s *FolderStore) state(user string) *folderUserState {
 }
 
 // find locates a folder in st by id.
-func find(st *folderUserState, id string) (*Folder, bool) {
+func findFolder(st *folderUserState, id string) (*Folder, bool) {
 	for i := range st.Folders {
 		if st.Folders[i].ID == id {
 			return &st.Folders[i], true
@@ -198,7 +198,7 @@ func (s *FolderStore) Folder(user, id string) (Folder, bool) {
 	if st == nil {
 		return Folder{}, false
 	}
-	f, ok := find(st, id)
+	f, ok := findFolder(st, id)
 	if !ok {
 		return Folder{}, false
 	}
@@ -234,7 +234,7 @@ func (s *FolderStore) RenameFolder(user, id, name string) error {
 	defer s.mu.Unlock()
 	s.load()
 	st := s.user(user)
-	f, ok := find(st, id)
+	f, ok := findFolder(st, id)
 	if !ok {
 		return ErrFolderNotFound
 	}
@@ -279,7 +279,7 @@ func (s *FolderStore) MoveItem(user, key, folderID string) error {
 	s.load()
 	st := s.user(user)
 	if folderID != "" {
-		if _, ok := find(st, folderID); !ok {
+		if _, ok := findFolder(st, folderID); !ok {
 			return ErrFolderNotFound
 		}
 	}

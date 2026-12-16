@@ -6129,7 +6129,7 @@
     .inbox-date-group { padding: var(--sp-3) var(--sp-0) var(--sp-1); color: var(--text-muted); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; border-bottom: 1px solid var(--line-subtle); }
     .inbox-date-group + .kb-fact-item { border-top: 0; }
     .inbox-item-draggable { cursor: grab; }
-    .inbox-drag-ghost { position: fixed; z-index: 1000; max-width: 320px; padding: var(--sp-1) var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--surface); color: var(--text); font-size: var(--fs-sm); box-shadow: var(--shadow-sm, 0 1px 2px rgba(0,0,0,.15)); pointer-events: none; transform: translate(-50%, -150%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .inbox-drag-ghost { position: fixed; z-index: 1000; max-width: 320px; padding: var(--sp-1) var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--surface); color: var(--text); font-size: var(--fs-sm); box-shadow: var(--shadow-raised); pointer-events: none; transform: translate(-50%, -150%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     body.inbox-pointer-dragging { user-select: none; -webkit-user-select: none; }
     body.inbox-pointer-dragging .inbox-item-draggable { cursor: grabbing; }
     .inbox-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -6158,7 +6158,7 @@
     @media (max-width: 720px) {
       .inbox-mail { position: relative; display: block; }
       .inbox-folders-toggle { display: inline-flex; }
-      .inbox-folders-rail { position: absolute; top: var(--sp-0); left: var(--sp-0); z-index: 3; display: none; width: min(78vw, 280px); max-height: 70vh; overflow: auto; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow-md, 0 4px 12px rgba(0,0,0,.2)); }
+      .inbox-folders-rail { position: absolute; top: var(--sp-0); left: var(--sp-0); z-index: 3; display: none; width: min(78vw, 280px); max-height: 70vh; overflow: auto; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow-raised); }
       .inbox-mail.drawer-open .inbox-folders-rail { display: flex; }
       .inbox-folder-select, .inbox-folder-edit { min-height: var(--tap-target-touch); min-width: var(--tap-target-touch); }
       .inbox-mail-main { min-width: 0; }
@@ -62248,7 +62248,7 @@ function burnAreaChart() {
       const routes = it.routes || {};
       let pills = '';
       for (const d of Object.keys(routes)) pills += inboxStatePill(d, routes[d]) + ' ';
-      if (it.folder_id && inboxFoldersEnabled()) {
+      if (it.folder_id && typeof inboxFoldersEnabled === 'function' && inboxFoldersEnabled()) {
         const folder = ((_inboxCache || {}).folders || []).find(f => f.id === it.folder_id);
         if (folder) pills += '<span class="kc-pill inbox-folder-pill" title="Filed in this folder; deleting the folder returns it to the Inbox">📁 ' + escapeHtml(folder.name) + '</span> ';
       }
@@ -62614,6 +62614,8 @@ function burnAreaChart() {
       const data = _inboxCache;
       if (!panel) return;
       if (!data || !inboxRoleKnown()) { panel.innerHTML = '<div class="muted-note">Loading inbox…</div>'; return; }
+      // A role lookup that gave up: say so and retry, never guess read.
+      if (window._hiveRoleFailed && !window._hiveRole) { panel.innerHTML = '<div class="muted-note" role="note">Could not determine your role, so the Inbox is hidden for now. It will retry automatically.</div>'; return; }
       // The explicit refusal: never an empty list, never a spinner, never a
       // partially rendered panel.
       if (!inboxRoleAllowed()) { panel.innerHTML = '<div class="muted-note inbox-role-refused" role="note">The Inbox is not available for your role. Ask this hive\'s owner for read-write access.</div>'; return; }

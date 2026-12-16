@@ -34,13 +34,13 @@ func TestFolderCRUD(t *testing.T) {
 		t.Fatalf("after rename %+v ok=%v", got, ok)
 	}
 	// An empty name is refused, and so is an unknown folder.
-	if err := fs.CreateFolder("ana", "  "); !errors.Is(err, ErrFolderNameRequired) {
+	if _, err := fs.CreateFolder("ana", "  "); !errors.Is(err, ErrFolderNameRequired) {
 		t.Fatalf("empty name err = %v, want ErrFolderNameRequired", err)
 	}
 	if err := fs.RenameFolder("ana", "fld-nope", "x"); !errors.Is(err, ErrFolderNotFound) {
 		t.Fatalf("unknown rename err = %v, want ErrFolderNotFound", err)
 	}
-	if err := fs.DeleteFolder("ana", "fld-nope"); !errors.Is(err, ErrFolderNotFound) {
+	if _, err := fs.DeleteFolder("ana", "fld-nope"); !errors.Is(err, ErrFolderNotFound) {
 		t.Fatalf("unknown delete err = %v, want ErrFolderNotFound", err)
 	}
 	// Deleting the folder leaves the identity with none.

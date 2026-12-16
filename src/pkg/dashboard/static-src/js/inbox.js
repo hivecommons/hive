@@ -515,7 +515,7 @@
       const routes = it.routes || {};
       let pills = '';
       for (const d of Object.keys(routes)) pills += inboxStatePill(d, routes[d]) + ' ';
-      if (it.folder_id && inboxFoldersEnabled()) {
+      if (it.folder_id && typeof inboxFoldersEnabled === 'function' && inboxFoldersEnabled()) {
         const folder = ((_inboxCache || {}).folders || []).find(f => f.id === it.folder_id);
         if (folder) pills += '<span class="kc-pill inbox-folder-pill" title="Filed in this folder; deleting the folder returns it to the Inbox">📁 ' + escapeHtml(folder.name) + '</span> ';
       }
@@ -881,6 +881,8 @@
       const data = _inboxCache;
       if (!panel) return;
       if (!data || !inboxRoleKnown()) { panel.innerHTML = '<div class="muted-note">Loading inbox…</div>'; return; }
+      // A role lookup that gave up: say so and retry, never guess read.
+      if (window._hiveRoleFailed && !window._hiveRole) { panel.innerHTML = '<div class="muted-note" role="note">Could not determine your role, so the Inbox is hidden for now. It will retry automatically.</div>'; return; }
       // The explicit refusal: never an empty list, never a spinner, never a
       // partially rendered panel.
       if (!inboxRoleAllowed()) { panel.innerHTML = '<div class="muted-note inbox-role-refused" role="note">The Inbox is not available for your role. Ask this hive\'s owner for read-write access.</div>'; return; }
