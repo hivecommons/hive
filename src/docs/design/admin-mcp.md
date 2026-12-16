@@ -890,7 +890,8 @@ change. The start-up script's process launch, PIDs, signals and exit codes are u
   that would have judged it died first) gets a line of its own after the new start's line.
   `Begin` removes records of other runs that have closed or gone stale,
   and the pre-#24215 shared `start-current.json` after reading it. `Begin` then appends one
-  slog-shaped line to `starts.log` (kept to the newest 200 lines) and writes the new run's
+  slog-shaped line for itself, plus one per unjudged earlier run, to `starts.log` (kept to the
+  newest 200 lines) and writes the new run's
   record. A heartbeat refreshes
   `last_seen_alive` and the memory reading every 30 seconds. The record is closed `clean` from
   the cleanup stack, pushed just after the lock. Because the stack runs last in, first out, the
