@@ -995,6 +995,12 @@ func runEvalCycle(
 		// owner-only rationale and no implementing PR gets one note naming
 		// the implement-or-decide choice. Never un-parks, labels or closes.
 		runGateProposalStaleSweep(github.WithRESTCaller(ctx, "hive:gate_proposal_stale"), cfg, ghClient, logger)
+		// Filed-for-help close release (hivecommons/hive#24307, RFC #24265),
+		// opt-in via decisions.filed_for_help.release_on_close (default
+		// off): a closed issue's filed-for-help marker is moot, so the sweep
+		// strips it and posts one note; the PRs it held at stage/085 un-park
+		// on their own next pass. Never un-parks a PR, labels or closes.
+		runFiledForHelpCloseReleaseSweep(github.WithRESTCaller(ctx, "hive:filed_for_help_close_release"), cfg, ghClient, logger)
 	}
 
 	// Refresh budget spend from lifetime token totals before Evaluate so

@@ -744,8 +744,9 @@ type StageAdoptionConfig struct {
 	// Adopt now path. Only work the hive can do counts: a merge conflict,
 	// a failed check, or a change request from the review swarm or a
 	// review bot; a person's change request means a person is engaged.
-	// Unset or "0" is off (the default): the hive never takes over a
-	// person's PR on its own (hivecommons/hive#15202). ACMM L6 only.
+	// Unset reads as DefaultPersonTakeoverAfter (7d) in the repositories
+	// listed below, at ACMM L6; an explicit "0" turns the timer off
+	// (hivecommons/hive#15202, #24247). ACMM L6 only.
 	PersonAfter string `yaml:"person_after,omitempty"`
 	// PersonGrace is how long the hive waits after the takeover notice
 	// before it takes the PR over (default DefaultPersonTakeoverGrace,
@@ -847,10 +848,31 @@ const DefaultPersonTakeoverGrace = 24 * time.Hour
 // click.
 const PersonTakeoverACMMLevel = 6
 
-// EffectivePersonAfter parses PersonAfter; unset, "0", invalid or
-// non-positive returns 0 (the timer is off).
+// DefaultPersonTakeoverAfter is governor.labels.stage.adoption.person_after's
+// default: how long a person's sent-back PR may sit idle before the hive posts
+// one takeover notice. It is non-zero so an author who never responds becomes
+// adoptable instead of parking forever (hivecommons/hive#24247); the timer
+// still acts only in repositories the operator lists in person_repos or
+// person_human_repos, and at ACMM L6. An explicit "0" turns it off.
+const DefaultPersonTakeoverAfter = 7 * 24 * time.Hour
+
+// EffectivePersonAfter parses PersonAfter. Unset or invalid reads as
+// DefaultPersonTakeoverAfter; an explicit "0" turns the timer off; a positive
+// duration wins.
 func (c StageAdoptionConfig) EffectivePersonAfter() time.Duration {
-	return parseDurationOr(c.PersonAfter, 0)
+	raw := strings.TrimSpace(c.PersonAfter)
+	if raw == "" {
+		return DefaultPersonTakeoverAfter
+	}
+	if d, err := time.ParseDuration(raw); err == nil {
+		if d > 0 {
+			return d
+		}
+		if d == 0 {
+			return 0
+		}
+	}
+	return DefaultPersonTakeoverAfter
 }
 
 // EffectivePersonGrace parses PersonGrace; unset, "0", invalid or

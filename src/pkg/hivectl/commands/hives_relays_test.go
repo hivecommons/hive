@@ -115,7 +115,6 @@ func TestHivesAddRelayRefusals(t *testing.T) {
 		want     string
 	}{
 		{name: "hub flag", backends: []string{"claude"}, args: []string{"acme", "--relay", "r1", "--backend", "claude", "--model", "m", "--hub", "wss://x/contribute"}, want: "do not apply"},
-		{name: "effort without relay", args: []string{"acme", "--effort", "high"}, want: "--effort applies only with --relay"},
 		{name: "invalid name", backends: []string{"claude"}, args: []string{"acme", "--relay", "bad name", "--backend", "claude", "--model", "m"}, want: "bad name"},
 		{name: "nothing checked", args: []string{"acme", "--relay", "r1", "--backend", "claude", "--model", "m"}, want: "run 'just contribute-check claude' first"},
 		{name: "unchecked backend", backends: []string{"codex", "gemini"}, args: []string{"acme", "--relay", "r1", "--backend", "claude", "--model", "m"}, want: "(checked: codex, gemini)"},

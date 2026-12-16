@@ -122,7 +122,7 @@ func parseStageLabelsArgs(args map[string]any) (stageLabelsRequest, error) {
 	for _, f := range []struct {
 		key, zero string
 		dst       **string
-	}{{"abandon_after_trusted", "to never flag a trusted contributor's PR", &req.trustedAfter}, {"person_after", "for off", &req.personAfter}, {"person_grace", "for the 24h default", &req.personGrace}} {
+	}{{"abandon_after_trusted", "to never flag a trusted contributor's PR", &req.trustedAfter}, {"person_after", "to turn the timer off", &req.personAfter}, {"person_grace", "for the 24h default", &req.personGrace}} {
 		raw, present := args[f.key]
 		if !present || raw == nil {
 			continue
@@ -182,13 +182,23 @@ func normalizeAbandonAfterArg(s string) (string, error) {
 }
 
 // normalizeStageDurationArg mirrors the endpoint for abandon_after_trusted,
-// person_after and person_grace: "" or a zero duration is stored as ""
-// (abandon_after_trusted and person_after off, person_grace the 24h
+// person_after: "" is the non-zero default and an explicit "0" is stored as
+// "0" (off). person_grace: "" or a zero duration is stored as "" (the 24h
 // default), anything else must be a positive Go duration. zero says what
 // "0" means, for the error.
 func normalizeStageDurationArg(field, s, zero string) (string, error) {
 	s = strings.TrimSpace(s)
-	if s == "" || s == "0" {
+	if s == "" {
+		return "", nil
+	}
+	// person_after's explicit "0" is the off switch and must survive the
+	// admin MCP path so it is not read as the unset (7d) default; person_grace
+	// stores "0" as "" (the 24h default).
+	offStored := field == "person_after"
+	if s == "0" {
+		if offStored {
+			return "0", nil
+		}
 		return "", nil
 	}
 	d, err := time.ParseDuration(s)
@@ -196,6 +206,9 @@ func normalizeStageDurationArg(field, s, zero string) (string, error) {
 		return "", fmt.Errorf("%s.%s %q is not a Go duration such as \"24h\" (or \"0\" %s)", WriteOpGovernorStageLabels, field, s, zero)
 	}
 	if d == 0 {
+		if offStored {
+			return "0", nil
+		}
 		return "", nil
 	}
 	return s, nil
@@ -248,6 +261,26 @@ func abandonAfterLabel(v string) string {
 	return v
 }
 
+// personAfterLabel names person_after in a before/after effect: unset is the
+// non-zero default, "0"/"0s" is off.
+func personAfterLabel(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return fmt.Sprintf("%dd (default)", int(config.DefaultPersonTakeoverAfter/(24*time.Hour)))
+	}
+	if v == "0" || v == "0s" {
+		return "off"
+	}
+	return v
+}
+
+// personAfterOn reports whether person_after leaves the takeover timer on
+// (unset is the default, which is on).
+func personAfterOn(v string) bool {
+	v = strings.TrimSpace(v)
+	return v != "0" && v != "0s"
+}
+
 // trustedBelowAbandonAfter mirrors the endpoint's refusal: both set and
 // abandon_after_trusted shorter than abandon_after.
 func trustedBelowAbandonAfter(after, trusted string) bool {
@@ -275,7 +308,7 @@ func personGraceLabel(v string) string {
 
 func (stageLabelsOp) Name() string { return WriteOpGovernorStageLabels }
 func (stageLabelsOp) Description() string {
-	return "Change stage-label debounce (how long a new PR stage must hold before its stage label moves; at most 1h, \"0\" or \"\" is off), the stale contributor PR settings under governor.labels.stage — abandon_after (the idle clock: a contributor PR parked at 071 needs-author or at an adoption-stalled 085 with no outside activity this long is flagged abandoned; \"0\" is off), abandon_after_trusted (the same clock for a trusted contributor's PR, role/trusted with no maintainer signal; at least abandon_after, applies only while abandon_after is on; \"0\" never flags one; maintainers' PRs are never flagged) and abandon_close_repos (repositories that close abandoned PRs after a notice and a 24h grace, at ACMM L6 only) — and the person-PR takeover timer under governor.labels.stage.adoption — person_after (how long a person's PR sent back to its author at 071 / 072 for work the hive can do may sit idle before the hive posts a takeover notice; \"0\" is off), person_grace (the wait after that notice before the hive takes the PR over through the Adopt now path; \"0\" or \"\" is the 24h default), person_repos (repositories where it applies to the agent-written PRs of this hive's owners) and person_human_repos (repositories where it applies to author/human PRs), ACMM L6 only — through PUT /api/config/governor/labels, the endpoint Settings → Labels saves through. Each repository list takes {add, remove, clear}: the preview reads the current values, shows each before → after and sends the merged list, and write_confirm is refused if they changed since the preview. Owner only: the endpoint refuses any other role."
+	return "Change stage-label debounce (how long a new PR stage must hold before its stage label moves; at most 1h, \"0\" or \"\" is off), the stale contributor PR settings under governor.labels.stage — abandon_after (the idle clock: a contributor PR parked at 071 needs-author or at an adoption-stalled 085 with no outside activity this long is flagged abandoned; \"0\" is off), abandon_after_trusted (the same clock for a trusted contributor's PR, role/trusted with no maintainer signal; at least abandon_after, applies only while abandon_after is on; \"0\" never flags one; maintainers' PRs are never flagged) and abandon_close_repos (repositories that close abandoned PRs after a notice and a 24h grace, at ACMM L6 only) — and the person-PR takeover timer under governor.labels.stage.adoption — person_after (how long a person's PR sent back to its author at 071 / 072 for work the hive can do may sit idle before the hive posts a takeover notice; unset is the 7d default, \"0\" is off), person_grace (the wait after that notice before the hive takes the PR over through the Adopt now path; \"0\" or \"\" is the 24h default), person_repos (repositories where it applies to the agent-written PRs of this hive's owners) and person_human_repos (repositories where it applies to author/human PRs), ACMM L6 only — through PUT /api/config/governor/labels, the endpoint Settings → Labels saves through. Each repository list takes {add, remove, clear}: the preview reads the current values, shows each before → after and sends the merged list, and write_confirm is refused if they changed since the preview. Owner only: the endpoint refuses any other role."
 }
 func (stageLabelsOp) InputSchema() map[string]any {
 	return map[string]any{"type": "object", "properties": map[string]any{
@@ -283,7 +316,7 @@ func (stageLabelsOp) InputSchema() map[string]any {
 		"abandon_after":         map[string]any{"type": "string", "description": "Go duration such as 168h after which an idle parked contributor PR is flagged abandoned; \"0\" or \"\" turns the idle clock off."},
 		"abandon_after_trusted": map[string]any{"type": "string", "description": "Go duration, at least abandon_after, after which an idle parked trusted contributor's PR (role/trusted, not a maintainer) is flagged abandoned; \"0\" or \"\" never flags one (the default)."},
 		"abandon_close_repos":   listChangeSchema("Repositories (in project.repos, owner/repo or bare name) whose abandoned contributor PRs the hive closes after a notice and a 24h grace, at ACMM L6 only; an empty list closes nothing."),
-		"person_after":          map[string]any{"type": "string", "description": "Go duration such as 24h a person's PR sent back to its author may sit idle before the hive posts a takeover notice; \"0\" or \"\" turns the takeover timer off."},
+		"person_after":          map[string]any{"type": "string", "description": "Go duration such as 24h a person's PR sent back to its author may sit idle before the hive posts a takeover notice; unset uses the 7d default, and \"0\" turns the takeover timer off."},
 		"person_grace":          map[string]any{"type": "string", "description": "Go duration the hive waits after the takeover notice before it takes the PR over; \"0\" or \"\" is the 24h default."},
 		"person_repos":          listChangeSchema("Repositories (in project.repos, owner/repo or bare name) where the takeover timer applies to the agent-written PRs of this hive's owners, at ACMM L6 only; an empty list applies it nowhere."),
 		"person_human_repos":    listChangeSchema("Repositories (in project.repos, owner/repo or bare name) where the takeover timer applies to hand-written author/human PRs, at ACMM L6 only; an empty list applies it nowhere."),
@@ -373,8 +406,8 @@ func (stageLabelsOp) PreviewWithProvider(ctx context.Context, args map[string]an
 		after.PersonAfter = *req.personAfter
 		body["stage_adoption_person_after"] = after.PersonAfter
 		if after.PersonAfter != before.PersonAfter {
-			c := settingChange{Field: "person_after", Before: abandonAfterLabel(before.PersonAfter), After: abandonAfterLabel(after.PersonAfter)}
-			if after.PersonAfter == "" {
+			c := settingChange{Field: "person_after", Before: personAfterLabel(before.PersonAfter), After: personAfterLabel(after.PersonAfter)}
+			if after.PersonAfter == "" || after.PersonAfter == "0" || after.PersonAfter == "0s" {
 				c.Note = "the takeover timer is off: the hive takes over no person's PR on its own"
 			}
 			changes = append(changes, c)
@@ -482,17 +515,17 @@ func stageLabelsDisclosure(before, after stageLabelsState) string {
 	} {
 		if added, _ := listDiff(l.before, l.after, foldCase); len(added) > 0 {
 			line := "the hive may now take over " + l.what + " in " + listLabel(added) + " on its own (after the idle time, a notice and the grace, at ACMM L6 only)"
-			if after.PersonAfter == "" {
-				line += " once person_after is set"
+			if after.PersonAfter == "0" || after.PersonAfter == "0s" {
+				line += " once person_after is turned back on"
 			}
 			widen = append(widen, line)
 		}
 	}
 	personListed := append(append([]string(nil), after.PersonRepos...), after.PersonHumanRepos...)
-	if len(personListed) > 0 && after.PersonAfter != "" && abandonAfterShorter(before.PersonAfter, after.PersonAfter) {
-		widen = append(widen, "a person's idle PR in "+listLabel(personListed)+" gets the takeover notice after "+after.PersonAfter+" instead of "+abandonAfterLabel(before.PersonAfter))
+	if len(personListed) > 0 && personAfterOn(after.PersonAfter) && abandonAfterShorter(before.PersonAfter, after.PersonAfter) {
+		widen = append(widen, "a person's idle PR in "+listLabel(personListed)+" gets the takeover notice after "+after.PersonAfter+" instead of "+personAfterLabel(before.PersonAfter))
 	}
-	if len(personListed) > 0 && after.PersonAfter != "" && personGraceShorter(before.PersonGrace, after.PersonGrace) {
+	if len(personListed) > 0 && personAfterOn(after.PersonAfter) && personGraceShorter(before.PersonGrace, after.PersonGrace) {
 		widen = append(widen, "the takeover follows the notice after "+personGraceLabel(after.PersonGrace)+" instead of "+personGraceLabel(before.PersonGrace))
 	}
 	if len(widen) > 0 {

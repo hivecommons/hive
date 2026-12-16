@@ -89,8 +89,12 @@
 
     // Portrait phones wrap the compact filter bar into two rows; the Merged
     // odometer joins that wrap instead of holding the strip to ~100px
-    // (#22814). Above the phone row query the chip goes back beside the bar,
-    // so desktop and the 481-640 tier keep their one-line strip.
+    // (#22814). Runs at startup, on every render and on a breakpoint change,
+    // so a page that mounts its rows directly (the phone acceptance fixture)
+    // gets the two-row bar too. Above the phone row query the chip goes back
+    // beside the bar, so desktop and the 481-640 tier keep their one-line
+    // strip. .ham-compact must stay a rendered box: display: contents on it
+    // leaves no client rect, which the phone probes read as hidden.
     function stageTrackerPhoneBarSync() {
       const compact = document.getElementById('activity-monitor-compact');
       const merged = document.getElementById('activity-monitor-merged');
@@ -103,6 +107,10 @@
       }
       if (merged.parentElement === compact) sticky.insertBefore(merged, live && live.nextSibling ? live.nextSibling : null);
       return false;
+    }
+    if (typeof document !== 'undefined') {
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', stageTrackerPhoneBarSync);
+      else stageTrackerPhoneBarSync();
     }
 
     // Bulk selection left the row's permanent checkbox (phones only): the row
@@ -249,6 +257,6 @@
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
       const phoneRowQuery = window.matchMedia(STAGE_TRACKER_PHONE_ROW_QUERY);
       if (phoneRowQuery && typeof phoneRowQuery.addEventListener === 'function') {
-        phoneRowQuery.addEventListener('change', function () { if (typeof renderStageTracker === 'function') renderStageTracker(); });
+        phoneRowQuery.addEventListener('change', function () { stageTrackerPhoneBarSync(); if (typeof renderStageTracker === 'function') renderStageTracker(); });
       }
     }

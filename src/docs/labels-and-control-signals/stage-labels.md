@@ -1967,7 +1967,7 @@ settings sit under `governor.labels.stage.adoption`:
 
 | Setting              | Default     | What it does                                                                                                |
 | -------------------- | ----------- | ----------------------------------------------------------------------------------------------------------- |
-| `person_after`       | unset (off) | How long a person's sent-back PR may sit idle before the hive posts a takeover notice. `0` or empty is off. |
+| `person_after`       | `7d`        | How long a person's sent-back PR may sit idle before the hive posts a takeover notice, in a listed repository and at ACMM L6. An explicit `0` turns the timer off. |
 | `person_grace`       | `24h`       | How long the hive waits after the notice before it takes the PR over. `0`, empty or invalid means `24h`.    |
 | `person_repos`       | empty       | Repositories where the timer applies to owners' agent-written PRs (not labelled `author/human`).            |
 | `person_human_repos` | empty       | Repositories where the timer applies to hand-written `author/human` PRs, an owner's or anyone else's.       |
@@ -1977,7 +1977,7 @@ regard to case. The two lists are separate switches: an owner's offline agent
 is close to the contributor-offline case, a person's own PR is not. The timer
 works only at ACMM L6 (Autonomous), the level the abandoned-PR close needs,
 because it acts on a person's PR with no operator click. With
-`person_after` unset, nothing changes.
+`person_after: 0`, nothing changes; unset uses the `7d` default.
 
 The hive takes over a PR only when **all** of these hold:
 

@@ -367,11 +367,11 @@ type hivesAddOptions struct {
 	session       string
 	backend       string
 	model         string
+	effort        string
 	contributorID string
 	tokenStdin    bool
 	activate      bool
 	relay         string
-	effort        string
 }
 
 func newHivesAddCommand(env *commandEnv) *cobra.Command {
@@ -402,20 +402,17 @@ func newHivesAddCommand(env *commandEnv) *cobra.Command {
 	cmd.Flags().StringVar(&opts.session, "session", "", "session label, so two profiles for one hive run as two sessions")
 	cmd.Flags().StringVar(&opts.backend, "backend", "", "backend default recorded on the profile")
 	cmd.Flags().StringVar(&opts.model, "model", "", "model default recorded on the profile")
+	cmd.Flags().StringVar(&opts.effort, "effort", "", "reasoning-effort default recorded on the profile, or on the --relay (AGENT_REASONING_EFFORT; default: the backend's own)")
 	cmd.Flags().StringVar(&opts.contributorID, "contributor-id", "", "existing contributor id, with --token-stdin")
 	cmd.Flags().BoolVar(&opts.tokenStdin, "token-stdin", false, "read an existing registration token from stdin instead of registering")
 	cmd.Flags().BoolVar(&opts.activate, "activate", false, "make the new hive the active one")
 	cmd.Flags().StringVar(&opts.relay, "relay", "", "add a named relay to the existing hive <name> instead of a new hive (needs --backend and --model)")
-	cmd.Flags().StringVar(&opts.effort, "effort", "", "reasoning effort of the --relay (default: the backend's own)")
 	return cmd
 }
 
 func (e *commandEnv) runHivesAdd(cmd *cobra.Command, name string, opts *hivesAddOptions) error {
 	if opts.relay != "" {
 		return e.runHivesAddRelay(cmd, name, opts)
-	}
-	if opts.effort != "" {
-		return &usageError{message: "--effort applies only with --relay"}
 	}
 	if err := validateHiveRegistration(name, opts); err != nil {
 		return &usageError{message: err.Error()}
@@ -488,6 +485,7 @@ func (e *commandEnv) registerHive(cmd *cobra.Command, deps *hivesDeps, name stri
 		Session:       strings.TrimSpace(opts.session),
 		Backend:       strings.TrimSpace(opts.backend),
 		Model:         strings.TrimSpace(opts.model),
+		Effort:        strings.TrimSpace(opts.effort),
 		ContributorID: strings.TrimSpace(opts.contributorID),
 		AddedAt:       deps.now().UTC().Truncate(time.Second),
 	}
@@ -1032,6 +1030,9 @@ func (e *commandEnv) runHivesImport(cmd *cobra.Command, bundleFile string, opts 
 type hivesSessionOptions struct {
 	label    string
 	name     string
+	backend  string
+	model    string
+	effort   string
 	activate bool
 }
 
@@ -1049,6 +1050,9 @@ func newHivesSessionCommand(env *commandEnv) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&opts.label, "label", "", "session label to project as HIVE_SESSION (required)")
 	cmd.Flags().StringVar(&opts.name, "name", "", "name for the copied profile (default: <name>-<label>)")
+	cmd.Flags().StringVar(&opts.backend, "backend", "", "override the copied profile's backend (default: the source profile's)")
+	cmd.Flags().StringVar(&opts.model, "model", "", "override the copied profile's model (default: the source profile's)")
+	cmd.Flags().StringVar(&opts.effort, "effort", "", "override the copied profile's reasoning effort (default: the source profile's)")
 	cmd.Flags().BoolVar(&opts.activate, "activate", false, "make the session profile active")
 	return cmd
 }
@@ -1084,6 +1088,15 @@ func (e *commandEnv) runHivesSession(cmd *cobra.Command, sourceName string, opts
 	copy.Relays = nil
 	copy.Name = name
 	copy.Session = label
+	if v := strings.TrimSpace(opts.backend); v != "" {
+		copy.Backend = v
+	}
+	if v := strings.TrimSpace(opts.model); v != "" {
+		copy.Model = v
+	}
+	if v := strings.TrimSpace(opts.effort); v != "" {
+		copy.Effort = v
+	}
 	copy.AddedAt = deps.now().UTC().Truncate(time.Second)
 	if err := set.Add(copy, opts.activate); err != nil {
 		if errors.Is(err, hivectl.ErrProfileExists) {

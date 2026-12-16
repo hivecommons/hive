@@ -328,6 +328,20 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 		decisionOption(decisionActionCloseWontfix, "Close as won't fix", true, ""),
 		decisionHoldOption(held),
 	}
+	// A red contributor PR that lands in the decision park has no adopt path
+	// today: adoption is only a 074 action. When adoption is on, the
+	// maintainer policy is adopt and the engine can push this head
+	// (it.Adoptable), offer the adopt action the 074 rows use
+	// (hivecommons/hive#24247). It reuses the existing forced-adoption path
+	// (handleRepoItemAdoptNow): that is the one that ensures the adoption
+	// record and drives the supersession, so the original is labelled and
+	// closed through the existing close-first machinery rather than only
+	// queued by a label.
+	if it.Adoptable && !held && !slices.ContainsFunc(d.Options, func(o StageTrackerDecisionOption) bool { return o.Action == decisionActionAdoptNow }) {
+		adopt := decisionOption(decisionActionAdoptNow, "Adopt (hive takes over)", true, "")
+		adopt.Consequence = "the hive takes the PR over, records the adoption, and opens its own PR carrying the author's commits and sign-off; the original closes as superseded"
+		d.Options = slices.Insert(d.Options, 2, adopt)
+	}
 	// A PR parked here that also needs a rebase has no lane rebasing it
 	// until a person speaks (hivecommons/hive#14822): offer the maintainer
 	// merge with the rebase folded in, right after Approve.

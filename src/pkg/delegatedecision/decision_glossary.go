@@ -72,9 +72,15 @@ const (
 	GlossaryNotMergedYet   = "not-merged-yet"
 	GlossaryNotClosedYet   = "not-closed-yet"
 	GlossaryNoNewCommit    = "no-new-commit"
-	GlossarySelfDecision   = "self-decision-read-as-changes"
-	GlossaryEffectUnknown  = "effect-unknown"
-	GlossaryHumanMerge     = "human-merge" // 090: no lane vouches for the author (hivecommons/hive#15078)
+	// Author-lane reasons for a recorded direction: who was told, and what
+	// the lane last did (hivecommons/hive#24094 / #24152).
+	GlossaryAuthorLaneWaiting   = "author-lane-waiting"
+	GlossaryAuthorLaneFailed    = "author-lane-failed"
+	GlossaryAuthorLaneMissing   = "author-lane-missing"
+	GlossaryAuthorLaneNewCommit = "author-lane-new-commit"
+	GlossarySelfDecision        = "self-decision-read-as-changes"
+	GlossaryEffectUnknown       = "effect-unknown"
+	GlossaryHumanMerge          = "human-merge" // 090: no lane vouches for the author (hivecommons/hive#15078)
 	// Adoption-execution reasons (hivecommons/hive#15188): what the
 	// adoption engine did with a recorded adopt-supersede.
 	GlossaryWorkflowPath      = "workflow-path"
@@ -268,6 +274,14 @@ var glossary = []GlossaryEntry{
 		Detail: "The hive decided to close it, but it is still open; the close call did not land."},
 	{Slug: GlossaryNoNewCommit, Kind: GlossaryReason, Plain: "no new commit has been pushed",
 		Detail: "The hive gave direction, but no new commit has been pushed yet."},
+	{Slug: GlossaryAuthorLaneWaiting, Kind: GlossaryReason, Plain: "the author lane was told and has not pushed a new commit",
+		Detail: "The hive told the author lane what to change, and that lane has not pushed a new commit on this branch since. It is still the lane's to fix, so nothing is being taken over yet."},
+	{Slug: GlossaryAuthorLaneFailed, Kind: GlossaryReason, Plain: "the author lane was told but its run failed",
+		Detail: "The hive told the author lane what to change, and that lane's last run reported an error instead of a new commit. The branch is unchanged; re-run the decision or act on GitHub."},
+	{Slug: GlossaryAuthorLaneMissing, Kind: GlossaryReason, Plain: "no author lane carries a direction on this PR",
+		Detail: "The hive recorded a direction, but this PR has no author agent, clanker or fixer to carry it: a person pushed this branch, so the direction has nowhere to go. Leave a changes-requested review on GitHub or fix it by hand."},
+	{Slug: GlossaryAuthorLaneNewCommit, Kind: GlossaryReason, Plain: "a new commit landed since the ask",
+		Detail: "The author lane pushed a new commit after the direction was recorded, so the ask was carried out. Any stall is now about CI on the new head, not about the author being silent."},
 	{Slug: GlossaryHumanMerge, Kind: GlossaryReason, Plain: "no merge lane vouches for this PR's author; a maintainer merges",
 		Detail:  "The PR is ready, but its author is not a collaborator and holds no trusted or merger tier, so no merge lane vouches for them and the hive never merges it unattended. A maintainer approves it (Approve and let hive merge — hive merges on the next tick once CI is green — or Merge now as maintainer), or trusts the author under 👥 Contributors.",
 		Aliases: []string{"untrusted-author", "ready-for-human-merge", "contributor-lane:author-association", "author-association"}},

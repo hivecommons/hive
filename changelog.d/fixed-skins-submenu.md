@@ -1,1 +1,0 @@
-- The Skins quick-switcher now opens as a submenu of the avatar/theme menu: the list sits to the left of the menu, level with the Skins row, instead of landing in the viewport's top-left corner. Opening it keeps the theme menu open; choosing a skin closes both, and Escape unwinds the list first.

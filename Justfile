@@ -1168,7 +1168,10 @@ contribute-hive backend="" mode="docker": check-version
     if [[ -n "${HIVE_CONTRIBUTOR_INSTANCE:-}" ]]; then
       export HIVE_CONTRIBUTOR_CONFIG_DIR="{{config_dir}}"
       export HIVE_CONTRIBUTOR_ENV="{{config_dir}}/contributor.env"
-      export HIVE_RELAY_PID_FILE="{{config_dir}}/contributor-relay.pid"
+      # The pid record is per INSTANCE (contributor-relay.<instance>.pid),
+      # resolved by bin/contributor-local-relay.sh in the local branch and by
+      # the relay itself; pinning one filename here would make every instance
+      # share (and overwrite) one record.
       export HIVE_HUBS_SEEN_FILE="{{config_dir}}/hubs-seen.json"
       export HIVE_RELAY_STATUS_FILE="{{config_dir}}/relay-status.json"
       export HIVE_RELAY_ACTIVITY_FILE="{{config_dir}}/relay-activity.jsonl"
@@ -1426,14 +1429,21 @@ contribute-hive backend="" mode="docker": check-version
     if [[ "$_MODE" == "local" ]]; then
       # ── Local mode: tmux session + relay (same as container, but on host) ──
       #
-      # One local relay per contributor (#14833): contributor-relay.pid is the
-      # only record of a running local relay. Starting a second one would
-      # connect it under the same contributor ID and overwrite that record,
-      # leaving the first relay taking tasks with nothing able to stop it.
+      # One local relay per INSTANCE RECORD (#14833, concurrent isolated
+      # relays #24315): the default instance owns contributor-relay.pid and a
+      # named instance (HIVE_CONTRIBUTOR_INSTANCE, as the named-instance
+      # recipes set) owns contributor-relay.<instance>.pid, which is the only
+      # evidence that relay exists. Distinct instances run side by side; two
+      # processes that would share one record are refused here (and again
+      # atomically by the relay itself), so the second can never overwrite the
+      # only record of the first.
       source "{{justfile_directory()}}/bin/contributor-local-relay.sh"
       if ! hive_refuse_if_local_relay_running; then
         exit 1
       fi
+      # Hand the relay the exact record this guard just checked, so both halves
+      # agree on the path even if the key derivation ever changes.
+      export HIVE_RELAY_PID_FILE="$(hive_relay_pid_file)"
 
       # SAY WHAT THIS MODE COSTS (#4918). The backend CLI runs as THIS user on
       # THIS machine. Claude-family agents now get Claude Code's native OS
@@ -3442,7 +3452,7 @@ contribute-stop instance="":
           if [[ "$RT" == "podman" ]] \
             && [[ "$("$RT" inspect --format '{{ "{{" }}.OCIRuntime{{ "}}" }}' "$INSTANCE_CONTAINER" 2>/dev/null || true)" == "krun" ]]; then
             if "$RT" rm -f "$INSTANCE_CONTAINER" >/dev/null 2>&1; then
-              rm -f "${INSTANCE_CONFIG_DIR}/contributor-relay.pid" "${INSTANCE_CONFIG_DIR}/contributor-gh-token.cache"
+              rm -f "${INSTANCE_CONFIG_DIR}"/contributor-relay*.pid "${INSTANCE_CONFIG_DIR}/contributor-gh-token.cache"
               STOPPED=true
             fi
           else
@@ -3450,8 +3460,8 @@ contribute-stop instance="":
           fi
         fi
       done
-      INSTANCE_PID_FILE="${INSTANCE_CONFIG_DIR}/contributor-relay.pid"
-      if hive_stop_local_relay "$INSTANCE_PID_FILE"; then STOPPED=true; fi
+      # Every recorded instance has its own record; stop them all.
+      if hive_stop_local_relays "$INSTANCE_CONFIG_DIR"; then STOPPED=true; fi
       $STOPPED && echo "Stopped instance {{instance}}." || echo "Instance {{instance}} is not running."
       exit 0
     fi
@@ -3464,10 +3474,10 @@ contribute-stop instance="":
         echo "$NAMES" | xargs -r "$RT" stop 2>/dev/null && STOPPED=true
       fi
     done
-    # And a local-mode relay (#14833): it runs no container, and
-    # contributor-relay.pid is the only record that it exists.
+    # And local-mode relays (#14833): they run no container, and each instance's
+    # contributor-relay.<instance>.pid is the only record that it exists.
     source "{{justfile_directory()}}/bin/contributor-local-relay.sh"
-    if hive_stop_local_relay; then
+    if hive_stop_local_relays; then
       STOPPED=true
     fi
     $STOPPED && echo "Stopped." || echo "Not running."
@@ -3486,8 +3496,8 @@ contribute-stop instance="":
         fi
       done
       if $KRUN_REMOVED; then
-        rm -f "{{config_dir}}/contributor-relay.pid"
-        echo "Removed krun contributor containers and the relay PID record."
+        rm -f "{{config_dir}}"/contributor-relay*.pid
+        echo "Removed krun contributor containers and the relay PID records."
       fi
     fi
 

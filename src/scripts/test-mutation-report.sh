@@ -193,6 +193,46 @@ grep -qx $'pkg/x\tcut short (partial, no report)' "$MUTATION_OUT_DIR/budget.tsv"
 [ -s "$MUTATION_OUT_DIR/errors.tsv" ] && bad "cut-short recorded as error" || pass "cut-short is not an error"
 unset MUTATION_BUDGET_SECONDS GREMLINS_EXIT
 
+echo "hung gremlins: ignores SIGTERM, child in its own process group holds stdout (#24259)"
+# The stub prints one LIVED mutant, then hangs. Its child runs in a new session
+# (so neither `timeout` nor a group kill reaches it) and inherits stdout.
+cp "$TMP/bin/gremlins" "$TMP/bin/gremlins.ok"
+cat > "$TMP/bin/gremlins" <<'HANG'
+#!/usr/bin/env bash
+trap '' TERM
+echo "Gathering coverage... done"
+echo "       LIVED CONDITIONALS_NEGATION at x.go:12:5"
+setsid bash -c 'trap "" TERM; exec sleep 7311' &
+sleep 7312
+HANG
+export MUTATION_BUDGET_SECONDS=3 MUTATION_KILL_GRACE_SECONDS=1
+fixture unused '[]'
+start=$SECONDS
+run_case hung
+elapsed=$((SECONDS - start))
+unset MUTATION_BUDGET_SECONDS MUTATION_KILL_GRACE_SECONDS
+[ "$run_rc" -eq 0 ] && pass "hung run exits 0" || bad "hung run rc $run_rc"
+[ "$elapsed" -le 10 ] && pass "returned within budget plus a few seconds (${elapsed}s)" || bad "took ${elapsed}s"
+pgrep -f 'sleep 731[12]' >/dev/null && { bad "child process still running"; pkill -9 -f 'sleep 731[12]'; } || pass "no child left running"
+grep -qx $'pkg/x\tcut short (partial, no report)' "$MUTATION_OUT_DIR/budget.tsv" \
+  && pass "package recorded as cut short" || bad "budget.tsv: $(cat "$MUTATION_OUT_DIR/budget.tsv" 2>&1)"
+out_grep -q 'pkg/x`: cut short' && pass "report lists the package as cut short" || bad "cut-short package not in report"
+[ "$(cat "$MUTATION_OUT_DIR/verdict")" = lived ] && pass "LIVED mutant seen before the cut is kept" || bad "verdict $(cat "$MUTATION_OUT_DIR/verdict")"
+out_grep -q '| `src/pkg/x/x.go` | 12 | CONDITIONALS_NEGATION |' && pass "partial survivor row in the report" || bad "partial survivor missing"
+
+echo "failed coverage run is an explicit verdict (#24259)"
+cat > "$TMP/bin/gremlins" <<'COV'
+#!/usr/bin/env bash
+echo "Gathering coverage... FAILED"
+echo "Error: failed to gather coverage: tests failed"
+exit 1
+COV
+fixture unused '[]'
+run_case coverage-failed
+[ "$(cat "$MUTATION_OUT_DIR/verdict")" = error ] && pass "verdict error" || bad "verdict $(cat "$MUTATION_OUT_DIR/verdict")"
+out_grep -q 'coverage failed / not tested' && pass "report says coverage failed / not tested" || bad "coverage verdict missing"
+cp "$TMP/bin/gremlins.ok" "$TMP/bin/gremlins"
+
 echo "no changed Go files"
 git checkout -q -b docs-only refs/remotes/origin/main
 echo x > README.md && git add README.md && git commit -q -m docs
