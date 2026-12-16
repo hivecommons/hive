@@ -161,7 +161,7 @@ function ccTaskRefLink(t) { return '<TASK>'; }
 		jsFunc(t, body, "ccNarrate") + `
 const base = {action: 'completed', username: 'knuckle', task: 'issue acme/widgets#1: fix', cli: 'agy', model: 'm', timestamp: 'now'};
 const old = ccNarrate(base).body;
-assert.ok(old.startsWith('<span class="who">knuckle</span> completed <TASK>'), old);
+assert.ok(old.startsWith('<span class="who">' + ccPersonName('knuckle') + '</span> completed <TASK>'), old);
 assert.ok(!old.includes('opened PR'), 'no PR, no PR line\n' + old);
 
 const withPR = ccNarrate(Object.assign({}, base, {pr_url: 'https://github.com/acme/widgets/pull/42', pr_ref: 'acme/widgets#42'})).body;
