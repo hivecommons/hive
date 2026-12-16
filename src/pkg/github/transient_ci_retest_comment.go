@@ -12,14 +12,16 @@ package github
 //
 // PostTransientRetestComment is the /retest-equivalent for that case: ONE
 // comment per head, posted through the ci_rerun write-back gate (the kind
-// that already governs the hive's re-runs and its /ok-to-test label). The
-// once-per-head discipline is the caller's, the same escalation-ledger
-// record the Actions re-run uses (cmd/hive transient_ci_rerun.go), so a head
-// never gets both a re-run and a retest comment, and the audit trail names
-// the head and the triage that justified it. The comment only clears CI
-// where the external system trusts the hive's account; the knob that admits
-// it (decisions.infra_retest.enabled, default off) is the operator's
-// assertion that it does.
+// that already governs the hive's re-runs and its /ok-to-test label) and
+// carrying the transientRetestMarker every hive comment carries so the hive
+// can always find its own retest ask on the PR. The once-per-head discipline
+// is the caller's, the same escalation-ledger record the Actions re-run uses
+// (cmd/hive transient_ci_rerun.go), so a head never gets both a re-run and a
+// retest comment, and the audit trail names the head and the triage that
+// justified it. The comment only clears CI where the external system trusts
+// the hive's account; the knob that admits it
+// (decisions.infra_retest.enabled, default off) is the operator's assertion
+// that it does.
 
 import (
 	"context"
@@ -28,12 +30,15 @@ import (
 	"github.com/hivecommons/hive/pkg/writeback"
 )
 
-// TransientRetestComment is the comment body posted for a head whose every
-// red is external CI an agent triaged as infrastructure. The command is on
-// its own line, as external CI command parsers (Prow) expect; the prose
-// after it says what the hive did and why, for the person reading the PR.
-func transientRetestComment(pr PullRequest) string {
-	return fmt.Sprintf("/retest\n\nHive's CI triage diagnosed every failing check on head %s as infrastructure (no test step ran, the class of a runner or storage outage), and the hive cannot re-run external CI itself. This is the one retest it asks for on this head; it is recorded in the hive's audit log.", shortSHA(pr.HeadSHA))
+// transientRetestMarker opens the one /retest comment the hive posts for a
+// transient-triaged head, the idempotence marker every hive comment carries.
+const transientRetestMarker = "<!-- hive:transient-retest -->"
+
+// transientRetestProse is the explanation under the command and marker: it
+// says what the hive did and why, for the person reading the PR.
+func transientRetestProse(pr PullRequest) string {
+	return fmt.Sprintf("Hive's CI triage diagnosed every failing check on head %s as infrastructure (no test step ran, the class of a runner or storage outage), and the hive cannot re-run external CI itself. This is the one retest it asks for on this head; it is recorded in the hive's audit log.",
+		shortSHA(pr.HeadSHA))
 }
 
 // PostTransientRetestComment posts the one /retest comment on pr, for a head
@@ -48,7 +53,9 @@ func (c *Client) PostTransientRetestComment(ctx context.Context, pr PullRequest)
 	}
 	owner, name := c.splitRepo(pr.Repo)
 	repo := owner + "/" + name
-	body := transientRetestComment(pr)
+	// The command on its own line, as external CI command parsers (Prow)
+	// expect, under the marker every hive comment carries.
+	body := "/retest\n\n" + transientRetestMarker + "\n\n" + transientRetestProse(pr)
 	preview := fmt.Sprintf("post /retest on %s#%d at %s (transient CI triage, external CI)", repo, pr.Number, shortSHA(pr.HeadSHA))
 	if d := c.WritebackAllowed(repo, c.WritebackItemForPR(pr), writeback.KindCIRerun, preview); !d.Allowed {
 		return false, d.Reason, nil

@@ -227,8 +227,8 @@ func TestFiledForHelpCloseSweepHeldByGate(t *testing.T) {
 	if err != nil || res.Released != 0 || res.Held != 1 || res.Skipped != 0 || len(f.edits)+len(f.posts) != 0 {
 		t.Fatalf("result=%+v err=%v edits=%v posts=%v", res, err, f.edits, f.posts)
 	}
-	if strings.Contains(f.bodies[500], "hive:filed-for-help") {
-		t.Fatal("a held release must not strip the marker")
+	if !strings.Contains(f.bodies[500], "hive:filed-for-help") {
+		t.Fatal("a held release must leave the marker in place")
 	}
 	if suppressed := gate.Recent(); len(suppressed) != 1 || suppressed[0].Kind != writeback.KindGateComment || suppressed[0].Number != 500 {
 		t.Fatalf("suppressed=%+v", suppressed)

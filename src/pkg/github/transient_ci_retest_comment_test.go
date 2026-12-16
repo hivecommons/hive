@@ -61,6 +61,9 @@ func TestPostTransientRetestComment(t *testing.T) {
 	if !strings.HasPrefix(body, "/retest\n") {
 		t.Fatalf("comment must lead with the command on its own line:\n%s", body)
 	}
+	if !strings.Contains(body, transientRetestMarker) {
+		t.Fatalf("comment must carry the hive's retest marker:\n%s", body)
+	}
 	for _, want := range []string{"CI triage", "no test step ran", "one retest", "audit log"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("comment missing %q:\n%s", want, body)
