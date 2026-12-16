@@ -878,7 +878,8 @@
     "pr_gate": {}
   },
   "decisions": {
-    "delegate": {}
+    "delegate": {},
+    "gate_proposal": {}
   },
   "writeback": {
     "unsolicited": {}

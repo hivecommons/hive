@@ -61,6 +61,21 @@ first-pass rate, median time to merge and cost per merged PR. `columns`
 lists only the numbers some row has data for in the window; the dashboard
 hides the rest instead of showing a dash on every row.
 
+## Model spellings: one model, one row
+
+A model's evidence is counted under one canonical id. On top of case and
+provider prefixes, the folds also drop a trailing full stop (`gpt-6.2-sol.`
+is `gpt-6.2-sol`) and a trailing quantization or file-format suffix, so
+`ornith-1.5-35b-a3b-gguf-q6-k`, `ornith-1.5-35b-a3b-gguf` and a hand-truncated
+`ornith-1.5-35b-a3b-g6-k` are one model for ranking. A spelling that instead
+dropped a parameter-count segment of the id itself (`ornith-1.5-35b`, missing
+`a3b`) is not folded — the segment may be architecture — but when a stronger
+row already carries the fuller name, the weaker row shows
+`probable_duplicate_of` naming it and is not ranked or judged separately; its
+counts stay its own, so nothing is merged on a guess. Only parameter counts
+(`35b`, `1.5b`, `a3b`) count as a dropped segment: `gpt-6.2-sol` and
+`gpt-6.2-sol-pro` are different models and are ranked separately.
+
 ## The score
 
 A model row's score is the Wilson 95% lower bound of its first-pass merge

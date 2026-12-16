@@ -1353,10 +1353,21 @@ type ForkOKToTestConfig struct {
 	// Repos restricts the label to these repositories (bare name or
 	// owner/repo). Empty means every watched repository.
 	Repos []string `yaml:"repos,omitempty" json:"repos,omitempty"`
+	// AppOwn extends the label to the hive App's own fork pull requests
+	// (hivecommons/hive#24266): when the App opens a PR from its fork of a
+	// repository, Prow's trigger gate holds its presubmits for an
+	// `ok-to-test` nobody but a person could add. nil/false (the default)
+	// keeps those PRs with a person: the label stands for the hive
+	// releasing its own PR's tests, so an operator opts in.
+	AppOwn *bool `yaml:"app_own,omitempty" json:"app_own,omitempty"`
 }
 
 // IsEnabled reports whether ok-to-test labelling is on (default ON).
 func (c ForkOKToTestConfig) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
+
+// AppOwnEnabled reports whether the App's own fork PRs are labelled too
+// (auto_merge.fork_prs.ok_to_test.app_own, default OFF).
+func (c ForkOKToTestConfig) AppOwnEnabled() bool { return c.AppOwn != nil && *c.AppOwn }
 
 // EffectiveMinAge returns the configured soak, or DefaultForkOKToTestMinAge.
 func (c ForkOKToTestConfig) EffectiveMinAge() time.Duration {

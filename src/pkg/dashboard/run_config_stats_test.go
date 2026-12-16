@@ -64,8 +64,11 @@ func TestRunConfigStats_RunStatsSplitByConfigurationWithModelRollup(t *testing.T
 		if c.Runs != 2 || c.VerifiedPRShare != 0.5 {
 			t.Errorf("%s: runs/share = %d/%v, want 2/0.5", c.Configuration, c.Runs, c.VerifiedPRShare)
 		}
-		if c.Model != rcExecutor {
-			t.Errorf("%s: row model %q, want the executor", c.Configuration, c.Model)
+		// The row is named by its executor's folded spelling: a quant or
+		// format suffix is a deployment detail, not a configuration
+		// (hivecommons/hive#24041).
+		if want := foldModelSpelling(rcExecutor); c.Model != want {
+			t.Errorf("%s: row model %q, want the executor's folded spelling %q", c.Configuration, c.Model, want)
 		}
 		key := c.Mode
 		if c.Legacy {
@@ -84,11 +87,11 @@ func TestRunConfigStats_RunStatsSplitByConfigurationWithModelRollup(t *testing.T
 	if legacy := modes["legacy"]; legacy.Mode != runModeUnknown || !strings.Contains(legacy.Configuration, "prewalk: unknown | advisor: unknown") {
 		t.Errorf("legacy row classified as %q / %q, want unknown roles", legacy.Mode, legacy.Configuration)
 	}
-	want := "omp | executor: " + rcExecutor + " (high) | prewalk: " + rcPlanner + " (max) | advisor: off"
+	want := "omp | executor: " + foldModelSpelling(rcExecutor) + " (high) | prewalk: " + foldModelSpelling(rcPlanner) + " (max) | advisor: off"
 	if got := modes[runModePrewalk].Configuration; got != want {
 		t.Errorf("prewalk row label =\n %q\nwant\n %q", got, want)
 	}
-	if got := modes[runModeAdvisor].Configuration; !strings.Contains(got, "prewalk: off | advisor: "+rcPlanner+" (max)") {
+	if got := modes[runModeAdvisor].Configuration; !strings.Contains(got, "prewalk: off | advisor: "+foldModelSpelling(rcPlanner)+" (max)") {
 		t.Errorf("advisor row label does not name the advisor and its effort: %q", got)
 	}
 	if u := modes[runModeSolo].RoleUsage; u["executor"][runRoleUsed] != 2 || u["planner"][runRoleOff] != 2 {

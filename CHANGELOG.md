@@ -11,6 +11,34 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.232.1)
+
+### Changed
+
+- On the Operations page, the **Model allowlist** row shows only the readable model names once the owner sets them; the stored patterns are kept behind a collapsed "Show patterns" for viewers who can edit the hub settings (#24279).
+
+### Fixed
+
+- Close-on-merge no longer logs an unreadable merged PR (HTTP 404/403) at `WARN`, so a PR the GitHub App cannot read — for example one whose repository was deleted or is not visible to the installation — no longer files `unclassified_error_repeated` self-reports on every recheck. The skip is now `INFO`, the claim stays settled for the recheck window, and transient PR-read failures remain reportable ([#23931](https://github.com/hivecommons/hive/issues/23931)).
+- fix: stop the consent watcher treating a ready Claude prompt that quotes "Enter to confirm" as a consent screen, and WARN once per consent wedge instead of every re-run (#24258)
+- Turning on Reject Unknown Models, narrowing the allowlist, raising the effort floor or removing a model exception now holds an already connected relay that names no model on `ready`: the hive checks the model and effort it recorded for that connection, answers `task_unavailable` with `model_not_accepted` (or `effort_below_floor`) and writes one `relay_rejected` audit row, instead of leaving the relay eligible for work until it reconnects ([#24278](https://github.com/hivecommons/hive/issues/24278)).
+
+## 2026-12-16 (v6.232.0)
+
+### Added
+
+- Trusted-lane PRs self-issue their merge labels end to end: the Prow merge-gate self-satisfaction pass now refuses a PR wearing `size/xl` or `size/xxl` (an oversize change stays a person's call), and a new opt-in `auto_merge.fork_prs.ok_to_test.app_own` (default off) extends the fork-PR `ok-to-test` sweep to the hive App's own fork pull requests, whose presubmits Prow otherwise holds for a hand-added label ([#24266](https://github.com/hivecommons/hive/issues/24266)). Other bot authors are never labelled, and every existing gate — green required checks, conflict-free, stage 080/095/100, no holds, no ADOPTERS, Tide present, soak and per-pass cap — still applies.
+
+### Fixed
+
+- Model rankings no longer split one model into several rows over a trailing dot or a quantization suffix such as `-gguf-q6-k`, and a spelling that dropped a parameter-count segment of the model's name (such as `ornith-1.5-35b` for `ornith-1.5-35b-a3b`) is now shown as a probable duplicate of the stronger row instead of ranking separately.
+
+## 2026-12-16 (v6.231.3)
+
+### Changed
+
+- Do not start the advisory mutation job for pull requests that only change Go test files, since mutation-report.sh already skips them after paying for checkout, setup-go and the gremlins install.
+
 ## 2026-12-16 (v6.231.2)
 
 ### Fixed

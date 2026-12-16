@@ -223,32 +223,37 @@ type contributeEffectiveModelRow struct {
 	// rollup. CLI and ModelSpellings explain it: the backend that ran the
 	// configuration and the raw model spellings folded into one row
 	// (hivecommons/hive#23154).
-	Heading            string                       `json:"heading,omitempty"`
-	CLI                string                       `json:"cli,omitempty"`
-	ModelSpellings     []string                     `json:"model_spellings,omitempty"`
-	Backend            string                       `json:"backend"`
-	Backends           []string                     `json:"backends,omitempty"`
-	Sources            []governorPRModelSource      `json:"sources,omitempty"`
-	Runtime            string                       `json:"runtime"`
-	EffectivenessRank  int                          `json:"effectiveness_rank,omitempty"`
-	Unattributed       bool                         `json:"unattributed,omitempty"`
-	Score              float64                      `json:"score"`
-	PRs                int                          `json:"prs"`
-	MergedPRs          int                          `json:"merged_prs"`
-	OutsideQueuePRs    int                          `json:"outside_queue_prs"`
-	OutsideQueueShare  float64                      `json:"outside_queue_share"`
-	FirstPassMerged    int                          `json:"first_pass_merged"`
-	FirstPassMergeRate float64                      `json:"first_pass_merge_rate"`
-	AvgReviewRounds    float64                      `json:"avg_review_rounds"`
-	AvgFixAttempts     float64                      `json:"avg_fix_attempts"`
-	RunCount           int                          `json:"runs"`
-	VerifiedPRRuns     int                          `json:"verified_pr_runs"`
-	VerifiedPRRunRate  float64                      `json:"verified_pr_run_rate"`
-	FailedRuns         int                          `json:"failed_runs"`
-	FailureRate        float64                      `json:"failure_rate"`
-	NothingToShipRuns  int                          `json:"nothing_to_ship_runs"`
-	NothingToShipRate  float64                      `json:"nothing_to_ship_rate"`
-	MostReworked       []governorPRMostReworkedItem `json:"most_reworked,omitempty"`
+	Heading        string   `json:"heading,omitempty"`
+	CLI            string   `json:"cli,omitempty"`
+	ModelSpellings []string `json:"model_spellings,omitempty"`
+	// ProbableDuplicateOf names the stronger model row this row's id reads
+	// as a dropped-segment spelling of ("ornith-1.5-35b" for
+	// "ornith-1.5-35b-a3b", #24041). Set rows are never ranked separately;
+	// their counts are not merged into the parent's on a guess.
+	ProbableDuplicateOf string                       `json:"probable_duplicate_of,omitempty"`
+	Backend             string                       `json:"backend"`
+	Backends            []string                     `json:"backends,omitempty"`
+	Sources             []governorPRModelSource      `json:"sources,omitempty"`
+	Runtime             string                       `json:"runtime"`
+	EffectivenessRank   int                          `json:"effectiveness_rank,omitempty"`
+	Unattributed        bool                         `json:"unattributed,omitempty"`
+	Score               float64                      `json:"score"`
+	PRs                 int                          `json:"prs"`
+	MergedPRs           int                          `json:"merged_prs"`
+	OutsideQueuePRs     int                          `json:"outside_queue_prs"`
+	OutsideQueueShare   float64                      `json:"outside_queue_share"`
+	FirstPassMerged     int                          `json:"first_pass_merged"`
+	FirstPassMergeRate  float64                      `json:"first_pass_merge_rate"`
+	AvgReviewRounds     float64                      `json:"avg_review_rounds"`
+	AvgFixAttempts      float64                      `json:"avg_fix_attempts"`
+	RunCount            int                          `json:"runs"`
+	VerifiedPRRuns      int                          `json:"verified_pr_runs"`
+	VerifiedPRRunRate   float64                      `json:"verified_pr_run_rate"`
+	FailedRuns          int                          `json:"failed_runs"`
+	FailureRate         float64                      `json:"failure_rate"`
+	NothingToShipRuns   int                          `json:"nothing_to_ship_runs"`
+	NothingToShipRate   float64                      `json:"nothing_to_ship_rate"`
+	MostReworked        []governorPRMostReworkedItem `json:"most_reworked,omitempty"`
 	// EnvironmentFailedRuns are runs the contributor's own runtime or AI
 	// account refused (quota, login). They are kept out of RunCount, the
 	// rates and Score: the model never got to work (#21751).
@@ -816,6 +821,7 @@ func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsRespo
 	}
 
 	resp := contributeEffectiveModelsResponse{Window: prAgg.Window, Filter: filter, MinMergedPRs: sample.MinMergedPRs, MinRuns: sample.MinRuns, FailureAttribution: attribution}
+	probableDuplicates := annotateProbableDuplicatesByModel(rows)
 	hidden := 0
 	for _, row := range rows {
 		row.Runtime = effectiveModelRuntimeForSources(row.Model, row.Backend, row.Sources)
@@ -829,7 +835,7 @@ func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsRespo
 		// rank_by=cost ranks only rows with a known token cost (#22335):
 		// a row whose usage is unknown stays in the insufficient list for
 		// that mode rather than reading as free.
-		ranks := sample.ranks(*row)
+		ranks := sample.ranks(*row) && !probableDuplicates[row]
 		if opts.RankBy == effectiveModelsRankByCost && row.TokensPerMergedPR == nil {
 			ranks = false
 		}

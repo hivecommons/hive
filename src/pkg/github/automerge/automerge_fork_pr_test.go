@@ -65,6 +65,25 @@ func TestForkOKToTestEligible(t *testing.T) {
 		{name: "bot type", mutate: func(in *forkOKToTestInput) { in.AuthorType = "Bot" }, reason: "bot-author"},
 		{name: "bot login", mutate: func(in *forkOKToTestInput) { in.Author = "dependabot[bot]" }, reason: "bot-author"},
 		{name: "this hive's app", mutate: func(in *forkOKToTestInput) { in.Author = testHiveAppBotLogin; in.AppLogin = testHiveAppBotLogin }, reason: "bot-author"},
+		{name: "app own admitted when opted in", mutate: func(in *forkOKToTestInput) {
+			in.Author = testHiveAppBotLogin
+			in.AppLogin = testHiveAppBotLogin
+			in.AppOwnAllowed = true
+		}, want: true},
+		{name: "app own still held by default", mutate: func(in *forkOKToTestInput) {
+			in.Author = testHiveAppBotLogin
+			in.AppLogin = testHiveAppBotLogin
+		}, reason: "bot-author"},
+		{name: "app own opt-in does not admit other bots", mutate: func(in *forkOKToTestInput) {
+			in.Author = "dependabot[bot]"
+			in.AppLogin = testHiveAppBotLogin
+			in.AppOwnAllowed = true
+		}, reason: "bot-author"},
+		{name: "app own opt-in without a configured app login changes nothing", mutate: func(in *forkOKToTestInput) {
+			in.Author = testHiveAppBotLogin
+			in.AppLogin = ""
+			in.AppOwnAllowed = true
+		}, reason: "bot-author"},
 		{name: "hold label", mutate: func(in *forkOKToTestInput) { in.Labels = []string{"hold"} }, reason: "held:hold"},
 		{name: "do-not-merge", mutate: func(in *forkOKToTestInput) { in.Labels = []string{"do-not-merge/work-in-progress"} }, reason: "held:do-not-merge/work-in-progress"},
 		{name: "needs-human", mutate: func(in *forkOKToTestInput) { in.Labels = []string{"needs-human"} }, reason: "held:needs-human"},
@@ -150,6 +169,49 @@ func TestReconcileForkOKToTestSkipsDraftAndBot(t *testing.T) {
 			}
 			if len(fx.labelsAdded) != 0 {
 				t.Fatalf("labelsAdded = %v, want none", fx.labelsAdded)
+			}
+		})
+	}
+}
+
+func TestReconcileForkOKToTestAppOwn(t *testing.T) {
+	// The App's own fork PR is a bot author the default policy holds for a
+	// person; auto_merge.fork_prs.ok_to_test.app_own admits it, and only it
+	// (hivecommons/hive#24266).
+	for _, tc := range []struct {
+		name     string
+		appOwn   bool
+		author   string
+		authorTp string
+		want     bool
+	}{
+		{name: "app own off holds the app's PR", author: testHiveAppBotLogin, authorTp: "Bot", want: false},
+		{name: "app own on labels the app's PR", appOwn: true, author: testHiveAppBotLogin, authorTp: "Bot", want: true},
+		{name: "app own on still skips another bot", appOwn: true, author: "dependabot[bot]", authorTp: "Bot", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := validContributorFixture()
+			fx.headRepo = "karibhou/widget"
+			api := newContributorLaneAPI(t, &fx)
+			defer api.Close()
+			clock := &contributorLaneClock{at: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
+			engine := newContributorLaneEngine(api.URL, ContributorLanePolicy{}, clock, Options{})
+			pr := forkPRTestPull("sha7")
+			pr.User = &gh.User{Login: gh.Ptr(tc.author), Type: gh.Ptr(tc.authorTp)}
+			policy := ForkPRAutomationPolicy{OKToTestEnabled: true, OKToTestMinAge: time.Minute, OKToTestAppOwn: tc.appOwn}
+			applied, err := engine.reconcileForkOKToTest(context.Background(), "acme/widget", "acme", "widget", pr, policy)
+			if err != nil {
+				t.Fatalf("reconcile: %v", err)
+			}
+			if applied != tc.want {
+				t.Fatalf("applied = %v, want %v", applied, tc.want)
+			}
+			wantLabels := 0
+			if tc.want {
+				wantLabels = 1
+			}
+			if len(fx.labelsAdded) != wantLabels {
+				t.Fatalf("labelsAdded = %v, want %d", fx.labelsAdded, wantLabels)
 			}
 		})
 	}
