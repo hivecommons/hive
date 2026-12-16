@@ -650,6 +650,11 @@ type Record struct {
 	PersonNoticeResetAt time.Time `json:"person_notice_reset_at,omitzero"`
 	PersonTakeoverAt    time.Time `json:"person_takeover_at,omitzero"`
 	PersonCheckedAt     time.Time `json:"person_checked_at,omitzero"`
+	// ReworkRequeue is the hub's budget for requeueing this PR's stage-072
+	// rework after its fix-pr delivery was lost (SetReworkRequeue,
+	// hivecommons/hive#24092). omitzero, so a PR never requeued persists
+	// exactly the bytes it did before.
+	ReworkRequeue ReworkRequeue `json:"rework_requeue,omitzero"`
 }
 
 // Activity is what the reconciler observed this cycle that a person (or
