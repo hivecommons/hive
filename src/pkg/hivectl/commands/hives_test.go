@@ -23,10 +23,12 @@ type fakeRegistrar struct {
 	result       hubRegistration
 	err          error
 	errorsByBase map[string]error
+	clients      []hivectl.RegistrationClient
 }
 
-func (f *fakeRegistrar) Register(_ context.Context, base, user string) (hubRegistration, error) {
+func (f *fakeRegistrar) Register(_ context.Context, base, user string, client hivectl.RegistrationClient) (hubRegistration, error) {
 	f.calls = append(f.calls, base+" "+user)
+	f.clients = append(f.clients, client)
 	if err := f.errorsByBase[base]; err != nil {
 		return hubRegistration{}, err
 	}
@@ -530,6 +532,26 @@ func TestHivesAddRegistersAndAppends(t *testing.T) {
 		if !strings.Contains(env, want) {
 			t.Errorf("projection lost %q:\n%s", want, env)
 		}
+	}
+}
+
+// `hives add` names its client to the hub (#24544): hivectl by default, the
+// flags when an outside tool drives it.
+func TestHivesAddSendsRegistrationClient(t *testing.T) {
+	t.Setenv(hivectl.ClientNameEnv, "")
+	t.Setenv(hivectl.ClientVersionEnv, "")
+	h := newHivesHarness(t)
+	h.seed(t, twoHives())
+	if err := h.run(t, "", "hives", "add", "third", "--hub", "wss://third.example/contribute"); err != nil {
+		t.Fatalf("hives add: %v", err)
+	}
+	if err := h.run(t, "", "hives", "add", "fourth", "--hub", "wss://fourth.example/contribute",
+		"--client-name", "forager", "--client-version", "0.1.0"); err != nil {
+		t.Fatalf("hives add with client flags: %v", err)
+	}
+	want := []hivectl.RegistrationClient{{Name: "hivectl"}, {Name: "forager", Version: "0.1.0"}}
+	if len(h.reg.clients) != 2 || h.reg.clients[0] != want[0] || h.reg.clients[1] != want[1] {
+		t.Fatalf("clients = %+v, want %+v", h.reg.clients, want)
 	}
 }
 
@@ -1303,7 +1325,7 @@ func TestHTTPRegistrarSendsNoCredential(t *testing.T) {
 	}))
 	defer server.Close()
 
-	reg, err := httpRegistrar{timeout: 5 * time.Second}.Register(context.Background(), server.URL, "octocat")
+	reg, err := httpRegistrar{timeout: 5 * time.Second}.Register(context.Background(), server.URL, "octocat", hivectl.RegistrationClient{})
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -1325,7 +1347,7 @@ func TestHTTPRegistrarReportsHTTPErrors(t *testing.T) {
 	}))
 	defer server.Close()
 
-	_, err := httpRegistrar{timeout: 5 * time.Second}.Register(context.Background(), server.URL, "octocat")
+	_, err := httpRegistrar{timeout: 5 * time.Second}.Register(context.Background(), server.URL, "octocat", hivectl.RegistrationClient{})
 	if err == nil || !strings.Contains(err.Error(), "503") || !strings.Contains(err.Error(), "hub is down") {
 		t.Fatalf("error = %v, want one naming the status and body", err)
 	}
@@ -1337,7 +1359,7 @@ func TestHTTPRegistrarRejectsNonJSON(t *testing.T) {
 	}))
 	defer server.Close()
 
-	_, err := httpRegistrar{timeout: 5 * time.Second}.Register(context.Background(), server.URL, "octocat")
+	_, err := httpRegistrar{timeout: 5 * time.Second}.Register(context.Background(), server.URL, "octocat", hivectl.RegistrationClient{})
 	if err == nil || !strings.Contains(err.Error(), "non-JSON") {
 		t.Fatalf("error = %v, want a non-JSON complaint", err)
 	}

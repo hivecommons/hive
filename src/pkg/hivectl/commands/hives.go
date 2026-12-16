@@ -37,7 +37,7 @@ import (
 // POST <hub>/api/contribute/register with a GitHub username. Injected so tests
 // never reach the network.
 type hubRegistrar interface {
-	Register(ctx context.Context, hubHTTPBase, githubUser string) (hubRegistration, error)
+	Register(ctx context.Context, hubHTTPBase, githubUser string, client hivectl.RegistrationClient) (hubRegistration, error)
 }
 
 // hubReissuer performs the authenticated token rotation path:
@@ -373,6 +373,15 @@ type hivesAddOptions struct {
 	tokenStdin    bool
 	activate      bool
 	relay         string
+	clientName    string
+	clientVersion string
+}
+
+// addRegistrationClientFlags registers --client-name / --client-version on a
+// command that registers with a hub (hivecommons/hive#24544).
+func addRegistrationClientFlags(cmd *cobra.Command, name, version *string) {
+	cmd.Flags().StringVar(name, "client-name", "", "client this registration is made through, recorded by the hub (default: $"+hivectl.ClientNameEnv+", else hivectl)")
+	cmd.Flags().StringVar(version, "client-version", "", "version of that client (default: $"+hivectl.ClientVersionEnv+")")
 }
 
 func newHivesAddCommand(env *commandEnv) *cobra.Command {
@@ -411,6 +420,7 @@ func newHivesAddCommand(env *commandEnv) *cobra.Command {
 	cmd.Flags().BoolVar(&opts.tokenStdin, "token-stdin", false, "read an existing registration token from stdin instead of registering")
 	cmd.Flags().BoolVar(&opts.activate, "activate", false, "make the new hive the active one")
 	cmd.Flags().StringVar(&opts.relay, "relay", "", "add a named relay to the existing hive <name> instead of a new hive (needs --backend and --model)")
+	addRegistrationClientFlags(cmd, &opts.clientName, &opts.clientVersion)
 	return cmd
 }
 
@@ -519,7 +529,8 @@ func (e *commandEnv) registerHive(cmd *cobra.Command, deps *hivesDeps, name stri
 	if err != nil {
 		return hivectl.Profile{}, &usageError{message: err.Error()}
 	}
-	reg, err := deps.registrar.Register(cmd.Context(), base, user)
+	client := hivectl.ResolveRegistrationClient(opts.clientName, opts.clientVersion, hivectl.ClientHivectl)
+	reg, err := deps.registrar.Register(cmd.Context(), base, user, client)
 	if err != nil {
 		return hivectl.Profile{}, err
 	}
@@ -1428,8 +1439,8 @@ type httpRegistrar struct {
 	timeout time.Duration
 }
 
-func (r httpRegistrar) Register(ctx context.Context, base, githubUser string) (hubRegistration, error) {
-	return hivectl.Register(ctx, base, githubUser, r.timeout)
+func (r httpRegistrar) Register(ctx context.Context, base, githubUser string, client hivectl.RegistrationClient) (hubRegistration, error) {
+	return hivectl.Register(ctx, base, githubUser, client, r.timeout)
 }
 
 // httpReissuer is the production hubReissuer: the timeout this command run

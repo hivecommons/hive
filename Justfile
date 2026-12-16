@@ -708,7 +708,7 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
     # and ignores any Authorization header, so no bearer token is sent here.
     RESPONSE=$(curl -sf --max-time 15 -X POST "${HUB_HTTP}/api/contribute/register" \
       -H "Content-Type: application/json" \
-      -d "{\"github_username\": \"${GH_USER}\"}" 2>/dev/null) || {
+      -d "{\"github_username\": \"${GH_USER}\", \"client\": {\"name\": \"contribute-setup\"}}" 2>/dev/null) || {
         echo "ERROR: Registration failed. Is the hub running at ${HUB_HTTP}?"
         echo "  Check: curl -sf ${HUB_HTTP}/api/contribute/status"
         exit 1
