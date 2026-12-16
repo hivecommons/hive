@@ -60,6 +60,13 @@
       --hub-dashboard-muted: var(--text-muted);
       --facet-rail-w: 34px;
       --facet-tray-w: 240px;
+      /* Header chrome sizing, on the same 8px grid as --sp-4/--sp-9. The
+         vertical padding is what sets the bar's height, and the control height
+         keeps Logout and the build control on one line instead of letting the
+         Logout box drive the row taller (#nav-compact). */
+      --hub-header-pad-y: var(--sp-4);
+      --hub-header-control-h: var(--sp-9);
+      --hub-build-panel-min-w: calc(var(--sp-9) * 7);
     }
     * { margin: var(--sp-0); padding: var(--sp-0); box-sizing: border-box; }
     body { font-family: var(--font-ui);
@@ -86,7 +93,7 @@
       grid-template-columns: 1fr auto 1fr;
       align-items: center;
       gap: var(--sp-8);
-      padding: var(--sp-6) clamp(1rem, 4vw, 4.5rem);
+      padding: var(--hub-header-pad-y) clamp(1rem, 4vw, 4.5rem);
       position: sticky;
       top: 0;
     }
@@ -112,10 +119,91 @@
       color: var(--text);
       border-radius: var(--r);
       justify-self: end;
-      padding: .72rem 1rem;
+      display: inline-flex;
+      align-items: center;
+      min-height: var(--hub-header-control-h);
+      padding: var(--sp-2) var(--sp-5);
+      font-size: var(--fs-2xs);
       font-weight: 700;
     }
     .header-right { display: flex; align-items: center; gap: .8rem; justify-self: end; }
+    /* Compact build/upgrade control (#nav-compact). The branch badge, commit,
+       auto toggle and the two upgrade kill switches used to sit loose in the
+       bar, which made the right side jumbled and forced the row taller. They
+       now live behind one button: the bar shows only the version at rest and
+       the panel stacks each control on its own line. */
+    .hub-build { position: relative; display: inline-flex; }
+    .hub-build-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--sp-2);
+      min-height: var(--hub-header-control-h);
+      padding: var(--sp-2) var(--sp-4);
+      border: 1px solid var(--line);
+      border-radius: var(--r);
+      background: var(--surface);
+      color: var(--text);
+      font-size: var(--fs-2xs);
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .hub-build-btn:hover { border-color: var(--hub-dashboard-accent); }
+    .hub-build-branch { color: var(--hub-dashboard-accent); font-family: monospace; }
+    .hub-build-sha { color: var(--muted); font-family: monospace; }
+    .hub-build-health { color: var(--green); }
+    .hub-build-caret { color: var(--muted); }
+    .hub-build-panel {
+      position: absolute;
+      right: 0;
+      top: calc(100% + var(--sp-2));
+      z-index: 60;
+      display: flex;
+      flex-direction: column;
+      gap: var(--sp-4);
+      min-width: var(--hub-build-panel-min-w);
+      padding: var(--sp-4);
+      border: 1px solid var(--line);
+      border-radius: var(--r);
+      background: var(--surface);
+      text-align: left;
+    }
+    .hub-build-panel[hidden] { display: none; }
+    .hub-build-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--sp-5);
+      white-space: nowrap;
+      font-size: var(--fs-2xs);
+    }
+    .hub-build-row-label { color: var(--muted); }
+    .hub-build-row-value { display: inline-flex; align-items: center; gap: var(--sp-2); }
+    .hub-build-fullsha { font-family: monospace; color: var(--text); }
+    .hub-build-auto-label { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text); cursor: pointer; }
+    .hub-build-status { color: var(--muted); }
+    /* The commit row carries the full SHA plus status and actions; it may
+       wrap inside its own line rather than widen the panel past the viewport. */
+    .hub-build-row-commit { align-items: flex-start; flex-wrap: wrap; }
+    .hub-build-row-commit .hub-build-row-value { flex-wrap: wrap; }
+    .hub-build-pause { display: inline-flex; align-items: center; gap: var(--sp-2); }
+    .hub-build-pause-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: var(--sp-6);
+      height: var(--sp-6);
+      padding: var(--sp-0);
+      font-size: var(--fs-2xs);
+      line-height: 1;
+      border: 1px solid var(--border);
+      border-radius: var(--r-sm);
+      background: var(--surface);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .hub-build-pause.is-paused .hub-build-pause-btn { border-color: var(--red); color: var(--red); }
+    .hub-build-pause.is-paused .hub-build-pause-label { color: var(--red); font-weight: 700; }
+    .hub-build-pause-label { color: var(--muted); }
     .nav-user { display: inline-flex; align-items: center; gap: var(--sp-3); white-space: nowrap; color: var(--text); }
     .nav-avatar { width: 28px; height: 28px; border-radius: 50%; }
     /* The country flag beside an avatar. Sized just under the surrounding text
@@ -839,7 +927,7 @@
     }
     @media (max-width: 600px) {
       .content { padding: var(--sp-8) var(--sp-5) var(--sp-9); }
-      .site-header { padding: 10px 12px; }
+      .site-header { padding: var(--sp-4) var(--sp-5); }
       .brand { font-size: 0.95rem; }
       h1 { font-size: var(--fs-2xl); }
       .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
@@ -951,7 +1039,7 @@
       <!-- Ask AI help opener (#19181): stays empty unless the hub serves the
            panel script below, which it does only when Ask is on. -->
       <span id="hive-ask-slot"></span>
-      <span id="hub-version"></span>
+      <div id="hub-version"></div>
       <a href="#" class="header-link" onclick="fetch('/api/auth/logout',{method:'POST'}).then(function(){location.href='/'});return false;">Logout</a>
     </div>
   </header>
@@ -8608,24 +8696,31 @@
               hubUpgradeBtn = ' <button class="hv-btn btn-danger btn-sm" disabled title="Waiting for latest version…">Upgrade</button>';
             }
             if (isCurrent) { _hubUpgrading = false; }
-            var hubAutoCheck = '';
-            if (_isAdmin) {
-              /* Tracking off: hub auto-upgrade has no target to roll to, so
-                 the checkbox would control nothing. */
-              if (!_releaseTrackingDisabled) hubAutoCheck = ' <label style="margin-left:var(--sp-3);font-size:var(--fs-2xs);color:var(--muted);cursor:pointer;white-space:nowrap" title="Auto-upgrade hub when a new image is available"><input type="checkbox" ' + (_hubAutoUpgrade ? 'checked' : '') + ' onchange="toggleHubAutoUpgrade(this.checked)" style="vertical-align:middle;margin-right:var(--sp-1);cursor:pointer">auto</label>';
-              /* Upgrade kill switches (admin-only); see upgradePauseClusterHTML
-                 for when each one is shown. */
-              hubAutoCheck += upgradePauseClusterHTML();
-            }
             var hubStatusIcon = (_releaseTrackingDisabled && !hubBranchLatest)
               ? ' ' + RELEASE_TRACKING_OFF_HTML
               : hubLatestUnknown
               ? ' <span style="display:inline-block;width:10px;height:10px;border:2px solid rgba(255,255,255,0.2);border-top-color:var(--hub-dashboard-accent);border-radius:50%;animation:spin 1s linear infinite;vertical-align:middle;margin-left:3px" title="Resolving latest version…"></span>'
               : isCurrent ? '<span style="color:var(--green);margin-left:3px" title="hub is on latest">✓</span>' : '<span style="color:var(--red);margin-left:3px" title="hub is behind latest ' + esc(hubBranchLatest) + '">↑</span>';
-            var hubBranchPill = '<span style="display:inline-block;padding:1px 6px;border-radius:var(--r-pill);font-size:var(--fs-2xs);background:rgba(59,130,246,0.15);color:#60a5fa;border:1px solid rgba(59,130,246,0.3);margin-right:var(--sp-2)">' + esc(hubBranch) + '</span>';
             var hubMsg = _latestSHAMessages[hubBranch] || '';
-            el.innerHTML = hubBranchPill + '<span style="font-family:monospace;font-size:0.7rem;color:var(--muted)" title="' + esc(hubMsg) + '">' + esc(hubHash) + '</span>' +
-              hubStatusIcon + hubUpgradeBtn + hubAutoCheck;
+            /* At rest the bar shows only the version, the short commit and,
+               when the build is healthy, the green check. Everything else
+               waits in the dropdown (#nav-compact). */
+            var hubSummary = '<span class="hub-build-branch">' + esc(hubBranch) + '</span>' +
+              '<span class="hub-build-sha" title="' + escAttr(hubMsg) + '">' + esc((hubHash || '').substring(0, 7)) + '</span>' +
+              (isCurrent ? '<span class="hub-build-health" title="hub is on latest">✓</span>' : '');
+            renderHubBuildControl(hubSummary, hubBuildPanelHTML({
+              hash: hubHash,
+              branch: hubBranch,
+              msg: hubMsg,
+              latest: hubBranchLatest || '',
+              healthy: !!isCurrent,
+              latestUnknown: !!hubLatestUnknown,
+              statusIcon: hubStatusIcon,
+              upgradeBtn: hubUpgradeBtn,
+              isAdmin: !!_isAdmin,
+              showAuto: !!_isAdmin && !_releaseTrackingDisabled,
+              auto: !!_hubAutoUpgrade
+            }));
           }
         }
         var canCreate = _userQuota < 0 || _userQuota > _userUsed;
@@ -10793,21 +10888,23 @@
          monochrome instead of emoji. The bordered flex-column wrapper at the
          call site owns spacing/alignment for the pair. */
       var icon = sw.paused ? '\u25B6\uFE0E' : '\u23F8\uFE0E';
-      var btnStyle = 'width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;' +
-        'padding:var(--sp-0);font-size:var(--fs-2xs);line-height:1;border-radius:var(--r-sm);cursor:pointer;' +
-        (sw.paused
-          ? 'background:color-mix(in srgb, var(--red) 18%, transparent);border:1px solid var(--red);color:var(--red)'
-          : 'background:var(--surface);border:1px solid var(--border);color:var(--muted)');
-      return '<span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap" title="' + escAttr(t) + '">' +
-        '<button class="hv-btn btn-primary" onclick="toggleUpgradePause(\'' + target + '\', ' + (sw.paused ? 'false' : 'true') + ')" style="' + btnStyle + '" aria-label="' + escAttr((sw.paused ? 'Resume ' : 'Pause ') + label) + '">' + icon + '</button>' +
-        '<span style="font-size:var(--fs-2xs);color:' + (sw.paused ? 'var(--red)' : 'var(--muted)') + ';font-weight:' + (sw.paused ? '700' : '400') + '">' + esc(label) + '</span>' +
+      return '<span class="hub-build-pause' + (sw.paused ? ' is-paused' : '') + '" title="' + escAttr(t) + '">' +
+        '<button type="button" class="hv-btn btn-primary hub-build-pause-btn" onclick="toggleUpgradePause(\'' + target + '\', ' + (sw.paused ? 'false' : 'true') + ')" aria-label="' + escAttr((sw.paused ? 'Resume ' : 'Pause ') + label) + '">' + icon + '</button>' +
+        '<span class="hub-build-pause-label">' + esc(sw.paused ? 'Paused' : 'Running') + '</span>' +
         '</span>';
     }
-    /* upgradePauseClusterHTML renders the hub-header kill-switch pair:
+    /* hubBuildRowHTML is one labelled line of the build panel. Every row owns
+       a label column and a value column, so the controls never squeeze onto
+       one another the way the loose header badges did. */
+    function hubBuildRowHTML(rowClass, label, value) {
+      return '<div class="hub-build-row ' + rowClass + '">' +
+        '<span class="hub-build-row-label">' + esc(label) + '</span>' +
+        '<span class="hub-build-row-value">' + value + '</span>' +
+        '</div>';
+    }
+    /* upgradePauseRowsHTML renders the kill switches as their own panel rows:
        checked = paused, titles carry who/when, and the dashboard banner
-       repeats it prominently. ONE compact bordered column so the pair reads
-       as a control cluster, stays aligned with the header row, and wraps as a
-       unit instead of the second toggle dangling onto its own line.
+       repeats them prominently.
 
        A switch is only shown where it controls something (#20253):
        - hub upgrades: hidden with release tracking off. The hub has no
@@ -10818,23 +10915,113 @@
          tracking off on a hosted hub it stays: it still refuses branch
          switches and digest unpins on provisioned hives.
        A switch that is currently PAUSED is always shown, so an admin can
-       resume a pause set before the hub's configuration changed. With
-       neither switch shown the bordered cluster is dropped too. */
-    function upgradePauseClusterHTML() {
+       resume a pause set before the hub's configuration changed. */
+    function upgradePauseRowsHTML() {
       var hubPaused = !!(_upgradePause && _upgradePause.hub && _upgradePause.hub.paused);
       var spokesPaused = !!(_upgradePause && _upgradePause.spokes && _upgradePause.spokes.paused);
-      var inner = '';
+      var rows = '';
       if (!_releaseTrackingDisabled || hubPaused) {
-        inner += upgradePauseToggleHTML('hub', 'hub upgrades',
-          'Kill switch: freeze the hub on its current build — no self-upgrades (auto or manual) until resumed');
+        rows += hubBuildRowHTML('hub-build-row-hub-upgrades', 'hub upgrades',
+          upgradePauseToggleHTML('hub', 'hub upgrades',
+            'Kill switch: freeze the hub on its current build — no self-upgrades (auto or manual) until resumed'));
       }
       if (!_hubSelfHosted || spokesPaused) {
-        inner += upgradePauseToggleHTML('spokes', 'spoke upgrades',
-          'Kill switch: freeze ALL automatic image changes to spokes, fleet-wide, until resumed');
+        rows += hubBuildRowHTML('hub-build-row-spokes-upgrades', 'spoke upgrades',
+          upgradePauseToggleHTML('spokes', 'spoke upgrades',
+            'Kill switch: freeze ALL automatic image changes to spokes, fleet-wide, until resumed'));
       }
-      if (!inner) return '';
-      return ' <span style="display:inline-flex;flex-direction:column;align-items:flex-start;gap:var(--sp-1);margin-left:var(--sp-4);padding:3px 8px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface);vertical-align:middle;line-height:1.2">' +
-        inner + '</span>';
+      return rows;
+    }
+    /* hubBuildPanelHTML is the dropdown body: the full commit, the auto
+       toggle with its current state, and one row per upgrade kill switch.
+       ctx carries the values the render pass already computed so this stays
+       a pure string builder the node harness can execute. */
+    function hubBuildPanelHTML(ctx) {
+      var status = ctx.healthy ? 'on latest'
+        : ctx.latestUnknown ? 'latest unknown'
+        : ctx.latest ? 'behind latest ' + ctx.latest : '';
+      var rows = hubBuildRowHTML('hub-build-row-commit', 'Commit',
+        '<code class="hub-build-fullsha" title="' + escAttr(ctx.msg || '') + '">' + esc(ctx.hash) + '</code>' +
+        '<span class="hub-build-branch">' + esc(ctx.branch) + '</span>' +
+        (status ? '<span class="hub-build-status">' + esc(status) + '</span>' : '') +
+        (ctx.statusIcon || '') + (ctx.upgradeBtn || ''));
+      if (ctx.showAuto) {
+        rows += hubBuildRowHTML('hub-build-row-auto', 'Auto-upgrade',
+          '<label class="hub-build-auto-label" title="Auto-upgrade hub when a new image is available">' +
+          '<input type="checkbox" ' + (ctx.auto ? 'checked ' : '') +
+          'onchange="toggleHubAutoUpgrade(this.checked)" aria-label="Auto-upgrade hub when a new image is available">' +
+          '<span>' + (ctx.auto ? 'On' : 'Off') + '</span></label>');
+      }
+      if (ctx.isAdmin) rows += upgradePauseRowsHTML();
+      return rows;
+    }
+    /* setHubBuildOpen drives the dropdown's open state: aria-expanded always
+       mirrors visibility, opening moves focus to the first control, closing
+       returns it to the button. Escape and outside clicks call it too. */
+    function setHubBuildOpen(open) {
+      var btn = document.getElementById('hub-build-toggle');
+      var panel = document.getElementById('hub-build-panel');
+      if (!btn || !panel) return;
+      panel.hidden = !open;
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) {
+        var first = panel.querySelector('input, button');
+        if (first) first.focus();
+      } else {
+        btn.focus();
+      }
+    }
+    function toggleHubBuildPanel(ev) {
+      if (ev) ev.preventDefault();
+      var panel = document.getElementById('hub-build-panel');
+      if (panel) setHubBuildOpen(panel.hidden);
+    }
+    document.addEventListener('keydown', function(ev) {
+      if (ev.key !== 'Escape' && ev.key !== 'Esc') return;
+      var panel = document.getElementById('hub-build-panel');
+      if (panel && !panel.hidden) { ev.preventDefault(); setHubBuildOpen(false); }
+    });
+    document.addEventListener('click', function(ev) {
+      var root = document.getElementById('hub-build');
+      if (root && root.contains(ev.target)) return;
+      var panel = document.getElementById('hub-build-panel');
+      if (panel && !panel.hidden) setHubBuildOpen(false);
+    });
+    /* renderHubBuildControl paints the summary at rest and the panel body,
+       creating the button on first render. The signature guard means a poll
+       that reports nothing new does not blow away the open panel or the
+       focused row. */
+    var _hubBuildSig = '';
+    function renderHubBuildControl(summary, panel) {
+      var el = document.getElementById('hub-version');
+      if (!el) return;
+      var root = document.getElementById('hub-build');
+      if (!root) {
+        el.innerHTML = '<div class="hub-build" id="hub-build">' +
+          '<button type="button" class="hub-build-btn" id="hub-build-toggle" ' +
+          'aria-expanded="false" aria-controls="hub-build-panel" ' +
+          'aria-label="Build and upgrade controls" title="Build and upgrade controls">' +
+          '<span class="hub-build-caret" aria-hidden="true">▾</span></button>' +
+          '<div class="hub-build-panel" id="hub-build-panel" role="group" ' +
+          'aria-label="Build and upgrade controls" hidden></div></div>';
+        root = document.getElementById('hub-build');
+        document.getElementById('hub-build-toggle').addEventListener('click', toggleHubBuildPanel);
+      }
+      var sig = summary + '\u0000' + panel;
+      if (sig === _hubBuildSig) return;
+      _hubBuildSig = sig;
+      var btn = document.getElementById('hub-build-toggle');
+      var panelEl = document.getElementById('hub-build-panel');
+      var activeId = document.activeElement && document.activeElement.id;
+      var wasOpen = !panelEl.hidden;
+      btn.innerHTML = summary + '<span class="hub-build-caret" aria-hidden="true">▾</span>';
+      panelEl.innerHTML = panel;
+      panelEl.hidden = !wasOpen;
+      btn.setAttribute('aria-expanded', wasOpen ? 'true' : 'false');
+      if (wasOpen && activeId) {
+        var again = document.getElementById(activeId);
+        if (again) again.focus();
+      }
     }
     async function toggleUpgradePause(target, paused) {
       try {
