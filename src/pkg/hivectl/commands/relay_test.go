@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -133,5 +134,80 @@ func TestRelayStopStopsTheInstanceAndReportsStopped(t *testing.T) {
 	var got hivectl.RelayStatusV1
 	if err := json.Unmarshal(h.out.Bytes(), &got); err != nil || got.State != "stopped" || got.Schema != hivectl.RelayStatusSchemaV1 {
 		t.Fatalf("stop output = %s (%v)", h.out.String(), err)
+	}
+}
+
+func TestRelayStatusLineSummarisesTaskAndIsolation(t *testing.T) {
+	n := 42
+	got := relayStatusLine(hivectl.RelayStatusV1{
+		Name:      "acme-opus",
+		State:     "working",
+		Reason:    "draining",
+		Hive:      "https://acme.example",
+		Task:      &hivectl.RelayTaskV1{ID: "t-1", Repo: "acme/app", Number: &n},
+		Isolation: &hivectl.RelayIsolationV1{Runtime: "podman", Mode: "krun"},
+	})
+	want := "acme-opus: working (draining) · task acme/app#42 [t-1] · podman/krun · https://acme.example"
+	if got != want {
+		t.Fatalf("relayStatusLine = %q, want %q", got, want)
+	}
+	if got := relayStatusLine(hivectl.RelayStatusV1{Name: "x", State: "idle", Task: &hivectl.RelayTaskV1{}, Isolation: &hivectl.RelayIsolationV1{Runtime: "native"}}); got != "x: idle · task · native" {
+		t.Fatalf("bare relayStatusLine = %q", got)
+	}
+}
+
+func TestRelayStatusRejectsAnInvalidOutput(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	withRelaySeams(t)
+
+	err := h.run(t, "", "relay", "status", "acme-opus", "-o", "xml")
+	if err == nil || ExitCode(err) != ExitUsage {
+		t.Fatalf("err = %v (exit %d), want a usage error", err, ExitCode(err))
+	}
+}
+
+func TestRelayStatusWatchTablePrintsOneLinePerChange(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	withRelaySeams(t, "idle", "working")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	root := NewRootCommand(strings.NewReader(""), h.out, h.errs)
+	root.SetArgs([]string{"relay", "status", "acme-opus", "--watch"})
+	if err := root.ExecuteContext(ctx); err != nil {
+		t.Fatalf("relay status --watch: %v", err)
+	}
+	if out := h.out.String(); !strings.Contains(out, "acme-opus: idle") || !strings.Contains(out, "acme-opus: working") {
+		t.Fatalf("watch table output = %q", out)
+	}
+}
+
+func TestRelayStopReportsTheStopError(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	withRelaySeams(t)
+	relayInstanceStop = func(context.Context, *hivectl.ProfileStore) (int, error) {
+		return 0, errors.New("runtime gone")
+	}
+
+	err := h.run(t, "", "relay", "stop", "acme-opus")
+	if err == nil || !strings.Contains(err.Error(), "stop relay acme-opus: runtime gone") {
+		t.Fatalf("err = %v, want the wrapped stop error", err)
+	}
+}
+
+func TestRelayStopUnknownNameIsAUsageError(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	s := withRelaySeams(t)
+
+	err := h.run(t, "", "relay", "stop", "nope")
+	if err == nil || ExitCode(err) != ExitUsage {
+		t.Fatalf("err = %v (exit %d), want a usage error", err, ExitCode(err))
+	}
+	if len(s.stopDirs) != 0 {
+		t.Fatalf("stopped %v for an unknown name", s.stopDirs)
 	}
 }
