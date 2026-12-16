@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.238.6)
+
+### Fixed
+
+- Contributor model notices and relay refusals no longer show raw regular expressions. Contributors can still request a model, and Model Filter settings warn owners when an enforced regex has no readable model names. ([#24277](https://github.com/hivecommons/hive/issues/24277))
+
 ## 2026-12-16 (v6.238.5)
 
 ### Changed

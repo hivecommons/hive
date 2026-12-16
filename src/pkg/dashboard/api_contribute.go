@@ -1177,7 +1177,7 @@ func (s *Server) buildContributeAdmissionPolicy() ContributeAdmissionPolicy {
 	p.DenyAuthors = h.ContributeDenyAuthors
 	p.DenyLabels = h.ContributeDenyLabels
 	p.AllowLabels = h.ContributeAllowLabels
-	p.AllowModels = h.ContributeAllowModels
+	p.AllowModels = h.ContributeDisplayModelPatterns()
 	p.RepoFilters = h.ContributeRepoFilters
 	p.RejectUnknownModels = h.ContributeRejectUnknownModels
 	p.MinReasoningEffort = h.ContributeMinReasoningEffort

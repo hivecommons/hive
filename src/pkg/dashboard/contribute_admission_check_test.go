@@ -118,6 +118,21 @@ func TestContributeAdmissionCheckMatchesHandshake(t *testing.T) {
 	}
 }
 
+func TestContributeAdmissionRegexFallbackMatchesHandshake(t *testing.T) {
+	s, ts := admissionCheckServer(t)
+	s.deps.Config.Hub.ContributeAcceptedModelNames = nil
+	token, _ := registerWSUser(t, s, "regex-guidance-user")
+	got := admissionCheck(t, s, "codex", "gpt-6.1-terra", "low", "")
+	msg := admissionHandshake(t, ts, "codex", "gpt-6.1-terra", "low", token)
+	const guidance = "This hive accepts only certain models. Ask a maintainer which ones."
+	if got.Allowed || msg.Type != "auth_failed" || len(got.AcceptedModels) != 0 || len(msg.AcceptedModels) != 0 ||
+		got.ModelGuidance != guidance || msg.ModelGuidance != guidance ||
+		got.ModelRequestURL == "" || msg.ModelRequestURL != got.ModelRequestURL ||
+		got.MinReasoningEffort != "high" || msg.MinReasoningEffort != got.MinReasoningEffort {
+		t.Fatalf("want the same generic guidance, request link and floor without regex: preview %+v, handshake %+v", got, msg)
+	}
+}
+
 // TestContributeAdmissionCheckAdmitsMissingModel: the handshake admits a relay
 // that has no model yet as pending (#24113), so the preview must not stop it.
 // It says how to set one instead.

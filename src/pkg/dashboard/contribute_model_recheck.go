@@ -44,11 +44,10 @@ const taskUnavailableEffortBelowFloor = "effort_below_floor"
 
 // modelHold records why a connected relay is withheld work.
 type modelHold struct {
-	Model          string
-	Effort         string
-	Reason         string
-	AcceptedModels []string
-	Floor          string
+	Model  string
+	Effort string
+	Reason string
+	Floor  string
 }
 
 // modelHeldLocked reports whether c may not be handed work because of its
@@ -71,21 +70,32 @@ func (h *ContributeWSHub) modelHoldGate(c *ContributorConnection) *WSMessage {
 		return nil
 	}
 	msg := h.taskUnavailable(hold.Reason)
-	msg.Message = hold.message()
-	msg.AcceptedModels = hold.AcceptedModels
-	msg.MinReasoningEffort = hold.Floor
+	if hold.Reason == taskUnavailableEffortBelowFloor {
+		msg.MinReasoningEffort = hold.Floor
+		msg.Message = fmt.Sprintf("Reasoning effort %q is below this hive's floor (%s); no work is assigned until your relay reports an accepted effort.", hold.Effort, hold.Floor)
+		return msg
+	}
+	notice := h.server.contributeModelNotice()
+	msg.AcceptedModels = notice.Models
+	msg.AcceptedModelsArePatterns = notice.ModelsArePatterns
+	msg.ModelGuidance = notice.ModelGuidance
+	msg.ModelRequestURL = notice.RequestURL
+	msg.Message = modelRefusalReason(hold.Model)
+	if len(notice.Models) > 0 {
+		label := " (accepted: "
+		if notice.ModelGuidance != "" {
+			label = " (examples of accepted model patterns: "
+		}
+		msg.Message += label + strings.Join(notice.Models, ", ") + ")"
+	}
+	msg.Message += "; no work is assigned until your relay reports an accepted model."
+	if notice.ModelGuidance != "" {
+		msg.Message += " " + notice.ModelGuidance
+		if notice.RequestURL != "" {
+			msg.Message += " Model requests: " + notice.RequestURL
+		}
+	}
 	return msg
-}
-
-func (m *modelHold) message() string {
-	if m.Reason == taskUnavailableEffortBelowFloor {
-		return fmt.Sprintf("Reasoning effort %q is below this hive's floor (%s); no work is assigned until your relay reports an accepted effort.", m.Effort, m.Floor)
-	}
-	accepted := "none listed"
-	if len(m.AcceptedModels) > 0 {
-		accepted = strings.Join(m.AcceptedModels, ", ")
-	}
-	return fmt.Sprintf("Model %q is not accepted by this hive (accepted: %s); no work is assigned until your relay reports an accepted model.", m.Model, accepted)
 }
 
 // recheckReportedModel applies the Model Filter and effort floor to the model
@@ -125,8 +135,8 @@ func (s *wsSession) recheckReportedModel(msg WSMessage) {
 	}
 	var hold *modelHold
 	if model != "" {
-		if ok, accepted := h.checkModelAllowedFor(profile, model); !ok {
-			hold = &modelHold{Model: model, Effort: effort, Reason: taskUnavailableModelNotAccepted, AcceptedModels: accepted}
+		if ok, _ := h.checkModelAllowedFor(profile, model); !ok {
+			hold = &modelHold{Model: model, Effort: effort, Reason: taskUnavailableModelNotAccepted}
 		}
 	}
 	if hold == nil && effort != "" {
