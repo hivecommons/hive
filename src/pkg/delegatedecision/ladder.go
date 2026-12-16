@@ -66,6 +66,11 @@ type MergedCloser struct {
 	PR    int    `json:"pr"`
 	Issue int    `json:"issue,omitempty"`
 	SHA   string `json:"sha,omitempty"`
+	// ReferenceOnly marks a closer the open PR only references (`Part of #N`,
+	// `Refs #N`) without ever claiming to close the issue. The link is real
+	// but it is not a claim to deliver, so the work is not already fixed and
+	// the ladder must not close it (hivecommons/hive#24338).
+	ReferenceOnly bool `json:"reference_only,omitempty"`
 }
 
 // Ladder is the rung the decision landed on and why the rungs above it did
@@ -166,11 +171,18 @@ func decideLadder(in Input, ref string) (Decision, bool) {
 	skip := func(rung, why string) { ruledOut = append(ruledOut, rung+": "+why) }
 
 	// Rung 1 — already fixed. Cheap and decisive: nothing is left to
-	// deliver, so neither adoption nor a nudge makes sense.
+	// deliver, so neither adoption nor a nudge makes sense. The PR must claim
+	// to close the issue (or a merged PR must declare `Supersedes #this`); a
+	// PR that only references the closed issue keeps live work, and closing it
+	// as superseded would drop that work (hivecommons/hive#24338).
 	if c := in.SupersededBy; c != nil && c.PR > 0 {
-		return out(decideAlreadyFixed(in, ref, *c))
+		if !c.ReferenceOnly {
+			return out(decideAlreadyFixed(in, ref, *c))
+		}
+		skip(RuleAlreadyFixed, referenceOnlyWhy(*c))
+	} else {
+		skip(RuleAlreadyFixed, "no merged PR has closed this PR's issue")
 	}
-	skip(RuleAlreadyFixed, "no merged PR has closed this PR's issue")
 
 	// A person's PR never reaches the contributor rungs: decideReturnToAuthor
 	// and the adoption rail own it (hivecommons/hive#15202).
@@ -362,6 +374,17 @@ func (in Input) ContributorReachable() bool { return in.ContributorOnline || in.
 func AdoptsImmediately(in Input) bool {
 	d, ok := decideLadder(in, "this PR")
 	return ok && d.Verdict == VerdictAdoptSupersede
+}
+
+// referenceOnlyWhy is rung 1's skip reason when the open PR only references
+// the issue a merged PR closed. It is not "already fixed": a reference never
+// said the PR delivers that issue, so the merged closer cannot have superseded
+// it (the supersession sweep draws the same line, hivecommons/hive#17134).
+func referenceOnlyWhy(c MergedCloser) string {
+	if c.Issue > 0 {
+		return fmt.Sprintf("this PR only references #%d, which merged PR #%d closed; it never claimed to close it", c.Issue, c.PR)
+	}
+	return fmt.Sprintf("this PR only references merged PR #%d without claiming it supersedes this one", c.PR)
 }
 
 // decideAlreadyFixed is rung 1: close as superseded by the merged closer,

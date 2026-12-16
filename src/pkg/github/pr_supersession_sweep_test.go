@@ -257,7 +257,23 @@ func supersessionSweepServer(t *testing.T, org, repo string, prs []supersessionP
 		n, _ := strconv.Atoi(parts[0])
 		if len(parts) == 1 && r.Method == "GET" {
 			pr := prByNumber[n]
-			_ = json.NewEncoder(w).Encode(map[string]any{"number": n, "state": "open", "additions": pr.Additions, "deletions": 0})
+			wire := map[string]any{"number": n, "state": "open", "additions": pr.Additions, "deletions": 0}
+			// The merged-supersession detector parses the fetched PR's title
+			// and body for its issue claims and reads the closer's merge
+			// fields (hivecommons/hive#24338), so both are served here; the
+			// sweep's own tests read none of these fields, and state stays
+			// "open" for every fixture.
+			wire["title"] = pr.Title
+			wire["body"] = pr.Body
+			wire["user"] = map[string]any{"login": pr.Author, "type": "Bot"}
+			wire["html_url"] = fmt.Sprintf("https://github.com/%s/%s/pull/%d", org, repo, n)
+			if pr.Merged {
+				wire["merged"] = true
+				wire["merged_at"] = "2026-10-10T11:40:00Z"
+				wire["merge_commit_sha"] = pr.SHA
+				wire["html_url"] = fmt.Sprintf("https://github.com/%s/%s/pull/%d", org, repo, n)
+			}
+			_ = json.NewEncoder(w).Encode(wire)
 			return
 		}
 		if len(parts) == 1 && r.Method == "PATCH" {
