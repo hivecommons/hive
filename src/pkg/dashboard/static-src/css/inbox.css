@@ -133,6 +133,17 @@
       .inbox-tx-provider { grid-template-columns: minmax(0, 1fr) auto; }
       .inbox-tx-provider-desc, .inbox-tx-provider-detail { grid-column: 1 / -1; }
       .inbox-tx-provider-status { grid-row: 1; grid-column: 2; }
+      .inbox-mail { position: relative; display: block; }
+      .inbox-folders-toggle { display: inline-flex; }
+      .inbox-folders-rail { position: absolute; top: var(--sp-0); left: var(--sp-0); z-index: 3; display: none; width: min(78vw, 280px); max-height: 70vh; overflow: auto; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow-raised); }
+      .inbox-mail.drawer-open .inbox-folders-rail { display: flex; }
+      .inbox-folder-select, .inbox-folder-edit { min-height: var(--tap-target-touch); min-width: var(--tap-target-touch); }
+      .inbox-mail-main { min-width: 0; }
+      /* An open item takes over the single pane; Esc or ✕ returns to the
+         list. Every control in it keeps the 44px minimum. */
+      .inbox-mail.has-reading .inbox-mail-main { display: none; }
+      .inbox-reading-close { min-width: var(--tap-target-touch); min-height: var(--tap-target-touch); }
+      .inbox-reading { border-top: 3px solid var(--accent); }
     }
     /* Share history pills: status links, not buttons. */
     a.inbox-share-pill { text-decoration: none; color: inherit; cursor: pointer; }
@@ -228,16 +239,4 @@
        the list stays single-pane, tap targets keep the 44px minimum and
        nothing overflows horizontally at 360px. */
     .inbox-folders-toggle { display: none; }
-    @media (max-width: 720px) {
-      .inbox-mail { position: relative; display: block; }
-      .inbox-folders-toggle { display: inline-flex; }
-      .inbox-folders-rail { position: absolute; top: var(--sp-0); left: var(--sp-0); z-index: 3; display: none; width: min(78vw, 280px); max-height: 70vh; overflow: auto; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow-raised); }
-      .inbox-mail.drawer-open .inbox-folders-rail { display: flex; }
-      .inbox-folder-select, .inbox-folder-edit { min-height: var(--tap-target-touch); min-width: var(--tap-target-touch); }
-      .inbox-mail-main { min-width: 0; }
-      /* An open item takes over the single pane; Esc or ✕ returns to the
-         list. Every control in it keeps the 44px minimum. */
-      .inbox-mail.has-reading .inbox-mail-main { display: none; }
-      .inbox-reading-close { min-width: var(--tap-target-touch); min-height: var(--tap-target-touch); }
-      .inbox-reading { border-top: 3px solid var(--accent); }
-    }
+

@@ -149,7 +149,7 @@ func TestSearchQueryOperators(t *testing.T) {
 	items := []Item{
 		{Source: "email", ID: "m1", Title: "Invoice question", Sender: "bob@vendor.example", RecordedAt: parseTestTime("2026-12-14T09:00:00Z"), Read: true, FolderID: folder.ID},
 		{Source: "plaud", ID: "p1", Title: "Walk idea: ship the inbox", Excerpt: "notes about the inbox", RecordedAt: parseTestTime("2026-12-15T09:00:00Z")},
-		{Source: "upload", ID: "u1", Title: "Trashed note", RecordedAt: parseTestTime("2026-12-13T09:00:00Z"), Mailbox: MailboxTrash},
+		{Source: "upload", ID: "u1", Title: "Trashed note", RecordedAt: parseTestTime("2026-12-13T09:00:00Z"), Read: true, Mailbox: MailboxTrash},
 	}
 	match := func(q string, want []string) {
 		t.Helper()

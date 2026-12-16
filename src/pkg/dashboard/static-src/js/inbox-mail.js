@@ -314,7 +314,7 @@
         const r = await fetch('/api/inbox/drafts/' + encodeURIComponent(id) + '/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
         const data = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
-        // A transport appeared: close and confirm (not reachable today).
+        // A transport appeared: close the composer and report success (not reachable today).
         kbCloseModal();
         showToast('Message sent', 'success');
         fetchInbox();

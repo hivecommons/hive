@@ -363,7 +363,7 @@ func TestInboxAudioAndContentEndpoints(t *testing.T) {
 	}
 
 	// Content is readable with the listing's auth and carries every section.
-	rec := doGetRole(s, "/api/inbox/plaud/rec-1/content", "", false)
+	rec := doGetRole(s, "/api/inbox/plaud/rec-1/content", config.RoleReadWrite, false)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("content = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -374,7 +374,7 @@ func TestInboxAudioAndContentEndpoints(t *testing.T) {
 	if content.Summary != "the memo" || content.Transcript != "[00:01] A: words" || content.Highlights != "- 05:03" || content.ItemID != "rec-1" {
 		t.Fatalf("content = %+v", content)
 	}
-	if rec := doGetRole(s, "/api/inbox/plaud/nope/content", "", false); rec.Code != http.StatusNotFound {
+	if rec := doGetRole(s, "/api/inbox/plaud/nope/content", config.RoleReadWrite, false); rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown content = %d", rec.Code)
 	}
 }

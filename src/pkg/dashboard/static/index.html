@@ -6082,6 +6082,15 @@
       .inbox-tx-provider { grid-template-columns: minmax(0, 1fr) auto; }
       .inbox-tx-provider-desc, .inbox-tx-provider-detail { grid-column: 1 / -1; }
       .inbox-tx-provider-status { grid-row: 1; grid-column: 2; }
+      .inbox-mail { position: relative; display: block; }
+      .inbox-folders-toggle { display: inline-flex; }
+      .inbox-folders-rail { position: absolute; top: var(--sp-0); left: var(--sp-0); z-index: 3; display: none; width: min(78vw, 280px); max-height: 70vh; overflow: auto; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow-raised); }
+      .inbox-mail.drawer-open .inbox-folders-rail { display: flex; }
+      .inbox-folder-select, .inbox-folder-edit { min-height: var(--tap-target-touch); min-width: var(--tap-target-touch); }
+      .inbox-mail-main { min-width: 0; }
+      .inbox-mail.has-reading .inbox-mail-main { display: none; }
+      .inbox-reading-close { min-width: var(--tap-target-touch); min-height: var(--tap-target-touch); }
+      .inbox-reading { border-top: 3px solid var(--accent); }
     }
     a.inbox-share-pill { text-decoration: none; color: inherit; cursor: pointer; }
     a.inbox-share-pill:hover, a.inbox-share-pill:focus-visible { text-decoration: underline; }
@@ -6155,17 +6164,7 @@
     .inbox-draft-open:hover, .inbox-draft-open:focus-visible { color: var(--accent); }
     .inbox-folders-group-title { margin-top: var(--sp-4); padding-top: var(--sp-3); border-top: 1px solid var(--line-subtle); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
     .inbox-folders-toggle { display: none; }
-    @media (max-width: 720px) {
-      .inbox-mail { position: relative; display: block; }
-      .inbox-folders-toggle { display: inline-flex; }
-      .inbox-folders-rail { position: absolute; top: var(--sp-0); left: var(--sp-0); z-index: 3; display: none; width: min(78vw, 280px); max-height: 70vh; overflow: auto; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow-raised); }
-      .inbox-mail.drawer-open .inbox-folders-rail { display: flex; }
-      .inbox-folder-select, .inbox-folder-edit { min-height: var(--tap-target-touch); min-width: var(--tap-target-touch); }
-      .inbox-mail-main { min-width: 0; }
-      .inbox-mail.has-reading .inbox-mail-main { display: none; }
-      .inbox-reading-close { min-width: var(--tap-target-touch); min-height: var(--tap-target-touch); }
-      .inbox-reading { border-top: 3px solid var(--accent); }
-    }
+
     .inbox-inputs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); margin-bottom: var(--sp-3); }
     .inbox-input-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
     .kc-pill.inbox-input-chip { position: relative; border: var(--line-width) dashed var(--border); background: transparent; color: var(--muted); font-family: inherit; font-weight: 400; cursor: help; }
@@ -64393,7 +64392,7 @@ function burnAreaChart() {
         const r = await fetch('/api/inbox/drafts/' + encodeURIComponent(id) + '/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
         const data = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
-        // A transport appeared: close and confirm (not reachable today).
+        // A transport appeared: close the composer and report success (not reachable today).
         kbCloseModal();
         showToast('Message sent', 'success');
         fetchInbox();

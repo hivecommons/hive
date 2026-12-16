@@ -245,7 +245,7 @@ func TestInboxTranscriptionsLiveProgress(t *testing.T) {
 	}
 
 	empty, _ := apiServer(t)
-	if rec := doGet(empty, "/api/inbox/transcriptions"); rec.Code != http.StatusNotFound {
+	if rec := doGetRole(empty, "/api/inbox/transcriptions", config.RoleReadWrite, false); rec.Code != http.StatusNotFound {
 		t.Fatalf("no inbox = %d", rec.Code)
 	}
 }

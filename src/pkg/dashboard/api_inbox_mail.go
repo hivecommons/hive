@@ -87,16 +87,17 @@ func (s *Server) handleInboxMailState(w http.ResponseWriter, r *http.Request) {
 		}
 		keys = append(keys, inbox.Key(it.Source, it.ItemID))
 	}
-	for _, set := range []struct {
-		on   bool
-		err  error
-		what string
-	}{
-		{req.Read != nil, fs.SetRead(user, keys, *req.Read), "read"},
-		{req.Flagged != nil, fs.SetFlagged(user, keys, *req.Flagged), "flagged"},
-	} {
-		if set.on && set.err != nil {
-			jsonError(w, "mark "+set.what+" failed: "+set.err.Error(), http.StatusInternalServerError)
+	// Each optional field is applied only when present: dereferencing a
+	// nil *bool here would panic, so no eager struct literal.
+	if req.Read != nil {
+		if err := fs.SetRead(user, keys, *req.Read); err != nil {
+			jsonError(w, "mark read failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+	if req.Flagged != nil {
+		if err := fs.SetFlagged(user, keys, *req.Flagged); err != nil {
+			jsonError(w, "mark flagged failed: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 	}
