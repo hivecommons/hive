@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -29,14 +30,23 @@ const (
 	maxStreamBuffer = initialWindow
 )
 
-// Liveness timing; variables so tests can shorten them.
+// Liveness timing. Atomic so tests can shorten them while sessions from an
+// earlier test are still winding down, without a data race.
 var (
-	// pingInterval is how often each side pings the peer.
-	pingInterval = 15 * time.Second
-	// pongWait is how long the read side tolerates silence (no frame of any
+	// pingIntervalNS is how often each side pings the peer.
+	pingIntervalNS atomic.Int64
+	// pongWaitNS is how long the read side tolerates silence (no frame of any
 	// kind) before declaring the tunnel dead.
-	pongWait = 45 * time.Second
+	pongWaitNS atomic.Int64
 )
+
+func init() {
+	pingIntervalNS.Store(int64(15 * time.Second))
+	pongWaitNS.Store(int64(45 * time.Second))
+}
+
+func pingInterval() time.Duration { return time.Duration(pingIntervalNS.Load()) }
+func pongWait() time.Duration     { return time.Duration(pongWaitNS.Load()) }
 
 // ErrTunnelClosed is returned when the tunnel session has ended.
 var ErrTunnelClosed = errors.New("hubtunnel: tunnel closed")
@@ -78,7 +88,7 @@ func (s *session) send(op byte, id uint32, p []byte) error {
 // keepalive pings the peer until the session ends. Replies (and any other
 // frame) extend the read deadline in run.
 func (s *session) keepalive() {
-	t := time.NewTicker(pingInterval)
+	t := time.NewTicker(pingInterval())
 	defer t.Stop()
 	for {
 		select {
@@ -109,9 +119,9 @@ func (s *session) shutdown() {
 // run reads frames until the connection drops, then tears the session down.
 func (s *session) run() {
 	defer s.shutdown()
-	_ = s.ws.SetReadDeadline(time.Now().Add(pongWait))
+	_ = s.ws.SetReadDeadline(time.Now().Add(pongWait()))
 	s.ws.SetPongHandler(func(string) error {
-		return s.ws.SetReadDeadline(time.Now().Add(pongWait))
+		return s.ws.SetReadDeadline(time.Now().Add(pongWait()))
 	})
 	go s.keepalive()
 	for {
@@ -119,7 +129,7 @@ func (s *session) run() {
 		if err != nil {
 			return
 		}
-		_ = s.ws.SetReadDeadline(time.Now().Add(pongWait))
+		_ = s.ws.SetReadDeadline(time.Now().Add(pongWait()))
 		if len(msg) < 5 {
 			continue
 		}

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 const testKey = "k-secret"
@@ -63,13 +65,7 @@ func spokeHandler(hits *atomic.Int32) http.Handler {
 
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	for i := 0; i < 200; i++ {
-		if cond() {
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	t.Fatal("condition not met")
+	testutil.Eventually(t, 5*time.Second, cond, "condition not met")
 }
 
 func allow(*http.Request, string) int { return 0 }
@@ -216,9 +212,10 @@ func TestLargeBodyToSlowClientIsNotTruncated(t *testing.T) {
 }
 
 func TestSilentPeerIsDetected(t *testing.T) {
-	oldPing, oldWait := pingInterval, pongWait
-	pingInterval, pongWait = 20*time.Millisecond, 150*time.Millisecond
-	defer func() { pingInterval, pongWait = oldPing, oldWait }()
+	oldPing, oldWait := pingIntervalNS.Load(), pongWaitNS.Load()
+	pingIntervalNS.Store(int64(20 * time.Millisecond))
+	pongWaitNS.Store(int64(150 * time.Millisecond))
+	defer func() { pingIntervalNS.Store(oldPing); pongWaitNS.Store(oldWait) }()
 
 	// A peer that accepts the upgrade and then never reads, so it never
 	// answers pings: a half-open connection.
@@ -269,8 +266,9 @@ func TestRepeatedRedialsDoNotLeakGoroutines(t *testing.T) {
 			return s != nil && s != old
 		})
 	}
-	time.Sleep(200 * time.Millisecond)
-	if got := runtime.NumGoroutine(); got > base+8 {
-		t.Fatalf("goroutines grew from %d to %d across 20 redials", base, got)
-	}
+	got := runtime.NumGoroutine()
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		got = runtime.NumGoroutine()
+		return got <= base+8
+	}, "goroutines grew from %d to %d across 20 redials", base, got)
 }
