@@ -237,6 +237,11 @@ const batch = contributorBatch.createBatch(BATCH_CONFIG);
 // queued fix-pr rework or task_unavailable, never a new issue.
 const FIX_ONLY_READY_CAP = 'fix_only_ready_v1';
 const FIX_ONLY_NO_FIX_REASON = 'fix_only_no_fix';
+// Mid-task fix-only readiness bounds (hivecommons/hive#XXXXX): a busy relay
+// with deferred fixes may advertise fix-only readiness so rework reaches it
+// before the primary task ends. These bounds prevent livelock.
+const MID_TASK_FIX_READY_MIN_INTERVAL_MS = 30000; // 30 seconds between mid-task ready messages
+const MAX_MID_TASK_FIX_DISPATCHES = 3; // maximum fix-only dispatches per primary task
 const TEAM_METADATA_ENABLED = /^(1|true|yes|on)$/i.test((process.env.HIVE_CONTRIBUTOR_TEAM_METADATA || process.env.HIVE_TEAM_METADATA || '').trim());
 // HIVE_SESSION — optional session label (multi-session-per-account). One GitHub
 // account has one contributor identity per hub, and the hub keys task
@@ -2492,6 +2497,9 @@ let currentTask = null;
 let adoptedScopeVersion = initialScopeVersion;
 let adoptedAt = relayStartedAt;
 let currentTaskStartedAt = null;
+// Mid-task fix-only readiness tracking
+let lastMidTaskFixReadyTime = 0;
+let midTaskFixDispatchCount = 0;
 
 function canonicalHiveID(url) {
   const parsed = new URL(url);
@@ -3641,14 +3649,47 @@ function requestWork(hub, trigger, expectedConnectGeneration = null) {
     logSkippedWorkRequest(hub, trigger, `stale connection generation (expected ${expectedConnectGeneration}, current ${hub.connectGeneration})`);
     return false;
   }
-  if (currentTask) {
-    logSkippedWorkRequest(hub, trigger, `already working on ${currentTask.task_id || taskKey(currentTask)}`);
-    return false;
-  }
   // hivecommons/hive#12436: a fix accepted while the previous task ran is
   // served before asking for new work — "clean up your mess before taking on
   // new stuff" holds on the client as well as on the hub.
   if (startDeferredFix(hub, trigger)) return false;
+  // Mid-task fix-only readiness: if we have a current task AND deferred fixes,
+  // advertise fix-only readiness so the hub can hand us rework before the
+  // primary task ends. Bounded by interval and per-task cap to avoid livelock.
+  if (currentTask && deferredFixes.length > 0) {
+    if (!hubSupportsFixOnlyReady(hub)) {
+      logSkippedWorkRequest(hub, trigger, `deferred fixes waiting but ${hiveShortName(hub)} does not advertise ${FIX_ONLY_READY_CAP}`);
+      return false;
+    }
+    const now = Date.now();
+    if (now - lastMidTaskFixReadyTime < MID_TASK_FIX_READY_MIN_INTERVAL_MS) {
+      logSkippedWorkRequest(hub, trigger, `mid-task fix-only ready interval not elapsed (${Math.round((MID_TASK_FIX_READY_MIN_INTERVAL_MS - (now - lastMidTaskFixReadyTime)) / 1000)}s remaining)`);
+      return false;
+    }
+    if (midTaskFixDispatchCount >= MAX_MID_TASK_FIX_DISPATCHES) {
+      logSkippedWorkRequest(hub, trigger, `mid-task fix-only dispatch cap reached (${MAX_MID_TASK_FIX_DISPATCHES} per task)`);
+      return false;
+    }
+    if (hub.readyOutstanding) {
+      logSkippedWorkRequest(hub, trigger, 'ready already outstanding');
+      return false;
+    }
+    if (!hub.ws || hub.ws.readyState !== WebSocket.OPEN) {
+      logSkippedWorkRequest(hub, trigger, 'hub socket is not open');
+      return false;
+    }
+    invalidateReadyRetry(hub, `superseded by ${trigger}`);
+    const request = ++hub.readyRequestSeq;
+    (/_retry$/.test(trigger) ? debugLog : console.log)(`Requesting fix-only work from ${hiveShortName(hub)} (trigger=${trigger}, conn=${conn}, request=${request}, deferred=${deferredFixes.length})`);
+    sendTo(hub, { type: 'ready', seq: nextSeq(), fix_only: true });
+    lastMidTaskFixReadyTime = now;
+    midTaskFixDispatchCount++;
+    return hub.readyOutstanding;
+  }
+  if (currentTask) {
+    logSkippedWorkRequest(hub, trigger, `already working on ${currentTask.task_id || taskKey(currentTask)}`);
+    return false;
+  }
   // hivecommons/hive#22785: after the deferred fix above, so fix-pr rework
   // still runs; only the ask for NEW work stops. A hub that honours
   // fix_only is still asked (sendTo marks the ready), so rework queued
@@ -13870,6 +13911,8 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
     // bookkeeping — taskKey() and the log line — and the review itself is not
     // scoped to it.
     const reviewRepo = shippedRepos[shippedRepos.length - 1] || completedRepo;
+    // New primary task (review cycle) starts — reset mid-task fix-only readiness tracking
+    midTaskFixDispatchCount = 0;
     currentTask = { task_id: `${LOCAL_TASK_ID_PREFIX}${Date.now()}`, kind: 'review', repo: reviewRepo, number: 0, title: 'Review open PRs for comments', synthetic: true };
     writeRelayStatus();
     taskAssignedAt = Date.now();
@@ -15522,6 +15565,8 @@ function handleMessage(data, hub) {
       if (msg.forge === 'forgejo') {
         try { fs.unlinkSync(GH_TOKEN_CACHE); } catch (_) {}
       }
+      // New primary task starts — reset mid-task fix-only readiness tracking
+      midTaskFixDispatchCount = 0;
       currentTask = msg;
       if (CONTRIBUTOR_MODE !== MODE_HEADLESS && !writeTaskFooter(msg)) {
         failCurrentTask('Cannot update contributor footer setting', { kind: 'environment', failureReason: 'container_or_toolchain' });
@@ -16541,7 +16586,7 @@ if (CHECK_ADMISSION) {
     setLastResetAtCount: (v) => { lastResetAtCount = v; },
     getLastResetAtCount: () => lastResetAtCount,
     getCurrentTask: () => currentTask,
-    setCurrentTask: (v) => { currentTask = v; },
+    setCurrentTask: (v) => { if (v && !currentTask) midTaskFixDispatchCount = 0; currentTask = v; },
     // #22607: console diagnostics emit-time context, for routing tests.
     __consoleContext: () => consoleContext(),
     __inConsoleHub: (hub, fn) => inConsoleHub(hub, fn),
@@ -16560,6 +16605,9 @@ if (CHECK_ADMISSION) {
     FIX_PR_FAILED_MARKER,
     fixPRState,
     fixPRRunningWhere,
+    // Mid-task fix-only readiness bounds
+    MID_TASK_FIX_READY_MIN_INTERVAL_MS,
+    MAX_MID_TASK_FIX_DISPATCHES,
     scanPaneForFixMarkers,
     relaySupportsParallelFixes,
     fixPRIdentity,

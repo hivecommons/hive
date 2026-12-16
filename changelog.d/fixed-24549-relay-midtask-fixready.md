@@ -1,0 +1,1 @@
+- A busy contributor relay with deferred fix-PR rework now advertises fix-only readiness mid-task, so the hub can hand it rework before the primary task ends. Bounded by a 30-second minimum interval and a maximum of 3 dispatches per task to avoid livelock ([#24549](https://github.com/hivecommons/hive/issues/24549)).
