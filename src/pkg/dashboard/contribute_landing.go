@@ -9089,6 +9089,10 @@ function ccNoPRNote(split,remainder){
     if(n(split.no_work_needed))parts.push(n(split.no_work_needed)+' found nothing to do');
     if(n(split.asked_person))parts.push(n(split.asked_person)+' asked a person');
     if(n(split.gave_up))parts.push(n(split.gave_up)+' gave up');
+    // The split reads the retained run log; the remainder is a lifetime
+    // counter. Say so when older runs fall outside the split.
+    var rest=n(remainder)-n(split.no_work_needed)-n(split.asked_person)-n(split.gave_up);
+    if(rest>0)parts.push(rest+' earlier unclassified');
     if(parts.length)return parts.join(' \u00b7 ');
   }
   return remainder?(remainder+' shipped no PR'):'';
@@ -9116,6 +9120,10 @@ function ccMineTilesHTML(d){
   var num=function(x){return (typeof x==='number'&&isFinite(x))?x:0;};
   var winH=num(d.window_hours)||24;
   var recent=ccMineRecent(d.history_available,d.tasks_completed_24h,d.window_hours_covered,winH);
+  // The PR ring is younger than the completion ring (#7894), so it carries its
+  // own availability and coverage: a spoke upgraded an hour ago has a day of
+  // completions to sum and no PR hours at all, and the two tiles say so
+  // independently instead of one borrowing the other's confidence.
   var recentPR=ccMineRecent(d.pr_history_available,d.prs_produced_24h,d.pr_window_hours_covered,winH);
   var done=num(d.total_tasks_completed);
   var prs=num(d.total_tasks_completed_with_pr);
