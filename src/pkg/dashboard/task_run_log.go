@@ -697,9 +697,12 @@ func countPriorTaskRunsForIssue(path, repo string, number int) int {
 // handleContributeRuns serves GET /api/contribute/runs?username=<u>&days=N&limit=N:
 // the combined per-contributor history of issue and rework runs.
 //
-// Public read-only like the sibling /api/contribute* GETs. Both log writers
-// redact and bound reason and verdict_reason before storage (#7334). The
-// handler also strips pane_tail unless the viewer can read terminal output.
+// Public read-only like the sibling /api/contribute* GETs: contributor names
+// and live failure reasons are already public, and #7317 keeps that context
+// available after disconnect. Both log writers redact and bound reason and
+// verdict_reason before storage so durable history does not weaken that
+// boundary (#7334). The handler strips pane_tail unless the viewer can read
+// terminal output.
 func (s *Server) handleContributeRuns(w http.ResponseWriter, r *http.Request) {
 	username := strings.TrimSpace(r.URL.Query().Get("username"))
 	days := 7
