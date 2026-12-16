@@ -201,6 +201,9 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Importing GitHub Actions workflows](workflows/import-github-actions.md) - turn a repository's workflow files into a draft lifecycle model: dashboard and API, how jobs and `needs` map into the model, and a worked example.
 - [Importing Tekton pipelines](workflows/import-tekton.md) - the same for Tekton files and for a live cluster through `kubectl`: context, RBAC, `runAfter` mapping, Pipelines-as-Code triggers and a worked example.
 - [Task workflows](task-workflows.md) - configure and run a regression pipeline: agent pools, the spec, saving and enabling, runs, cron schedules, run-trigger tokens and settings.
+- [Task workflows on OpenShift with Bob](task-workflows-openshift.md) - SCC, overlay, per-agent UID and sandbox Job choices for step reports, with each claim marked verified or not.
+- [Secrets for task workflows](workflow-secrets.md) - Bob key, Jenkins and OpenShift tokens through Kubernetes Secrets, ESO and Vault, plus rotation.
+- [App Connect pilot pack](appconnect-pilot.md) - idempotent CI triggers with run.id, ACMM permissions for workflow agents, zero-GitHub check and walkthrough.
 - [Task workflow notifications](workflows/task-workflow-notifications.md) - optional, off-by-default signed run and step notifications: configuration, payload, how a receiver verifies the HMAC signature, delivery and target rules.
 - [Workflow models](design/workflow-models.md) - **developer/design:** the `workflow.hivecommons.dev/v1alpha1` format, compiler, editor, Simulate, agent dispatch and marketplace.
 - [CNCF TechDocs AI-assisted assessment](workflows/techdocs-assessment.md) - the first curated workflow model: intake, drafter and verifier dispatch, and human gates.
