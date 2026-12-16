@@ -148,12 +148,15 @@ func (c *Engine) mergeThroughLane(ctx context.Context, gate hgithub.SerializedLa
 		return AutoMergeSweepEvent{}, reason, nil
 	}
 	res, err := hgithub.RunSerializedLane(ctx, gate, hgithub.LaneMergeRequest{
-		Repo:      fullRepo,
-		Branch:    branch,
-		Number:    event.Number,
-		Path:      path,
-		Method:    method,
-		Authorize: authorize,
+		Repo:   fullRepo,
+		Branch: branch,
+		Number: event.Number,
+		Path:   path,
+		Method: method,
+		// The front may have waited in the lane since its path's gates
+		// ran: the final authorize re-reads the head's workflow runs
+		// (auto_merge.ci_awareness) for the exact head it merges.
+		Authorize: c.ciAwarenessAuthorize(owner, repo, authorize),
 	})
 	if err != nil {
 		return AutoMergeSweepEvent{}, res.Reason, err

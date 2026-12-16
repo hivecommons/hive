@@ -1,0 +1,1 @@
+- A name-bot contributor that GitHub confirmed as a User account (for example `alice-bot`) is no longer quarantined at the next hive restart when it has not yet completed its first task. Registration now records the confirmed account type on the profile; unused profiles that predate the check are still quarantined ([#24401](https://github.com/hivecommons/hive/issues/24401)).

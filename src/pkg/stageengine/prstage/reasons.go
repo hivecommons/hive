@@ -506,3 +506,38 @@ func ParseWorkflowRunsHeld(reason string) (ids []string, ok bool) {
 	}
 	return ids, true
 }
+
+// Merge-step CI-awareness reasons (auto_merge.ci_awareness). Every automerge
+// lane checks them at its merge step, so a pull request whose required checks
+// are green still waits for, or is held by, every other GitHub Actions run on
+// its head.
+const (
+	// CIAwarenessReasonInFlight is a workflow run on the head that is queued,
+	// waiting or in progress; the workflow names follow after a colon.
+	CIAwarenessReasonInFlight = "ci-in-flight"
+	// CIAwarenessReasonFailedRun is the latest run of a workflow on the head
+	// that ended failed, cancelled, timed out or never started; the workflow
+	// names and conclusions follow after a colon.
+	CIAwarenessReasonFailedRun = "ci-failed-run"
+	// CIAwarenessReasonUnreadable is a run listing GitHub did not answer:
+	// the gate fails closed.
+	CIAwarenessReasonUnreadable = "ci-runs-unreadable"
+	// CIAwarenessReasonDeferred is a gate that could not read the runs
+	// because GitHub is pacing the hive; it fails closed until it can.
+	CIAwarenessReasonDeferred = "ci-awareness-deferred"
+	// MergeHoldReasonPrefix starts a hold a maintainer put on the pull
+	// request itself: a hold label (merge-hold:label:needs-e2e) or a title
+	// marker (merge-hold:title:do not merge).
+	MergeHoldReasonPrefix = "merge-hold:"
+)
+
+// CIAwarenessReasonPending reports whether reason is a CI-awareness wait that
+// clears by itself once the runs on the head finish.
+func CIAwarenessReasonPending(reason string) bool {
+	for _, prefix := range []string{CIAwarenessReasonInFlight, CIAwarenessReasonUnreadable, CIAwarenessReasonDeferred} {
+		if reason == prefix || strings.HasPrefix(reason, prefix+":") {
+			return true
+		}
+	}
+	return false
+}

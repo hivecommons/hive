@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.242.1)
+
+### Fixed
+
+- After a dashboard Claude sign-in with a different account, agent cards, the Overview usage rows and the usage gauge tooltip now name the new account at once. The sign-in records the account's email from the Claude profile next to the token, and the dashboard no longer shows a `.claude.json` `oauthAccount` that names a different account than the signed-in token ([#24383](https://github.com/hivecommons/hive/issues/24383)).
+- The contributor your-turn inbox now flags checks GitHub leaves unfinished after their Actions jobs end, even when the base has no known required checks. The hive still blocks the merge and does not rerun CI automatically ([#24396](https://github.com/hivecommons/hive/issues/24396)).
+
+## 2026-12-16 (v6.242.0)
+
+### Added
+
+- Live Activity: a `completed` row now names the pull request the run opened, as an `opened PR owner/repo#N` link, using only the PR the hub verified ([#24397](https://github.com/hivecommons/hive/issues/24397)).
+
 ## 2026-12-16 (v6.241.4)
 
 ### Fixed

@@ -284,32 +284,44 @@ func fetchGitHubAccountType(login string) (string, error) {
 // account type could not be checked at all (not a 404), so the caller can
 // tell the person to retry instead of calling them a bot.
 func contributorLoginRefused(login string) (refused bool, lookupErr error) {
+	refused, _, lookupErr = contributorLoginCheck(login)
+	return refused, lookupErr
+}
+
+// contributorLoginCheck is contributorLoginRefused that also returns the
+// account type GitHub confirmed ("" when no lookup was needed or it failed),
+// so registration can record it on the profile (hivecommons/hive#24401).
+func contributorLoginCheck(login string) (refused bool, accountType string, lookupErr error) {
 	l := strings.ToLower(strings.TrimSpace(login))
 	if !isBotOrTestLogin(l) {
-		return false, nil
+		return false, "", nil
 	}
 	if l == "" || isAppOrTestLogin(l) {
-		return true, nil
+		return true, "", nil
 	}
 	accountType, err := lookupGitHubAccountType(strings.TrimSpace(login))
 	if err != nil {
 		if errors.Is(err, errGitHubAccountNotFound) {
-			return true, nil
+			return true, "", nil
 		}
-		return true, err
+		return true, "", err
 	}
-	return accountType != githubAccountTypeUser, nil
+	return accountType != githubAccountTypeUser, accountType, nil
 }
 
 // contributorProfileHasStanding reports whether a profile proves a real,
-// working contributor: verified ownership of the login, or completed work. A
+// working contributor: verified ownership of the login, a GitHub-confirmed
+// "User" account type recorded at registration (hivecommons/hive#24401), or
+// completed work. A
 // profile with standing is never quarantined for its name alone, and one
 // already quarantined is restored (hivecommons/hive#24354).
 func contributorProfileHasStanding(p *ContributorProfile) bool {
 	if p == nil {
 		return false
 	}
-	return strings.TrimSpace(p.GitHubVerifiedAt) != "" || p.TasksCompleted > 0 || p.TasksWithPR > 0
+	return strings.TrimSpace(p.GitHubVerifiedAt) != "" ||
+		p.GitHubAccountType == githubAccountTypeUser ||
+		p.TasksCompleted > 0 || p.TasksWithPR > 0
 }
 
 // readContributorProfileFile parses one profile file; nil when unreadable.
@@ -454,7 +466,12 @@ type ContributorProfile struct {
 	TokenLastUsedAt   time.Time `json:"token_last_used_at"`
 	TokenRotationDue  bool      `json:"token_rotation_due,omitempty"`
 	TokenPlain        string    `json:"registration_token_plain,omitempty"`
-	TrustTier         string    `json:"trust_tier"`
+	// GitHubAccountType is the account type GitHub confirmed at registration
+	// for a bot-named login (e.g. "User" for "alice-bot"). It is not proof of
+	// ownership, so it never sets GitHubVerifiedAt; it only keeps the boot
+	// quarantine from moving the profile before its first task (#24401).
+	GitHubAccountType string `json:"github_account_type,omitempty"`
+	TrustTier         string `json:"trust_tier"`
 	// TierHistory is the append-only provenance of TrustTier: one entry per
 	// real change (registration, operator set/revoke, auto-promotion) naming
 	// who moved the tier, when, from what and why. It is what answers "who

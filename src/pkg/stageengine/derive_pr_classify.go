@@ -115,7 +115,8 @@ func ClassifyCIReason(reason string) CIReasonKind {
 		// the check's name ends in ("e2e-pending" read as pending).
 		return CIReasonNone
 	case cistatus.ReasonIsPending(reason), reason == "ci-unverified", reason == "check-pending",
-		strings.HasPrefix(reason, "required-check-pending:"), CiReasonInconclusive(reason):
+		strings.HasPrefix(reason, "required-check-pending:"), CiReasonInconclusive(reason),
+		prstage.CIAwarenessReasonPending(reason):
 		return CIReasonPending
 	case strings.HasPrefix(reason, "required-check-failing:"), strings.HasPrefix(reason, "check-failing:"),
 		strings.HasPrefix(reason, "status-"), strings.HasPrefix(reason, "check-"), reason == "check-runs",
@@ -772,7 +773,7 @@ func ClassifyStage(o stageObservation) stageVerdict {
 	_, reReview := prstage.ParseReReviewRequested(reason)
 	_, checkRefused := prstage.ParseMergeRefusedRequiredCheck(reason)
 	if _, _, _, linked := prstage.ParseLinkedIssueReason(reason); linked || reReview || checkRefused ||
-		strings.HasPrefix(reason, "excluded-label:") || stageNeedsHumanReasons[reason] {
+		strings.HasPrefix(reason, "excluded-label:") || strings.HasPrefix(reason, prstage.MergeHoldReasonPrefix) || stageNeedsHumanReasons[reason] {
 		if HasLabelFold(o.Labels, "needs-rebase") {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned}
 		}

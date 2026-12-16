@@ -120,9 +120,16 @@ type OAuthTokens struct {
 }
 
 // SignInAccount identifies the account and organization behind a token.
+// EmailAddress and DisplayName are the account's own, from the profile read
+// at sign-in, and are set only when that profile names the same account: the
+// dashboard shows them as the signed-in Claude account (#24383), because the
+// oauthAccount Claude Code keeps in .claude.json still names whichever
+// account the CLI last signed in itself.
 type SignInAccount struct {
 	AccountUUID      string `json:"accountUuid"`
 	OrganizationUUID string `json:"organizationUuid,omitempty"`
+	EmailAddress     string `json:"emailAddress,omitempty"`
+	DisplayName      string `json:"displayName,omitempty"`
 }
 
 // sameAccount reports whether a and b positively name the same account and
@@ -350,13 +357,23 @@ var subscriptionTypes = map[string]string{
 	"claude_team":       "team",
 }
 
-// Profile is the plan behind an OAuth token, in the form Claude Code stores it.
+// Profile is the plan behind an OAuth token, in the form Claude Code stores it,
+// and the account the token belongs to (account.uuid, account.email and
+// account.display_name, the fields Claude Code copies into oauthAccount).
 type Profile struct {
 	SubscriptionType string
 	RateLimitTier    string
+	AccountUUID      string
+	EmailAddress     string
+	DisplayName      string
 }
 
 type profileResponse struct {
+	Account *struct {
+		UUID        string `json:"uuid"`
+		Email       string `json:"email"`
+		DisplayName string `json:"display_name"`
+	} `json:"account"`
 	Organization *struct {
 		OrganizationType string `json:"organization_type"`
 		RateLimitTier    string `json:"rate_limit_tier"`
@@ -402,10 +419,16 @@ func FetchProfile(ctx context.Context, accessToken string) (Profile, error) {
 	if pr.Organization == nil {
 		return Profile{}, fmt.Errorf("profile response has no organization")
 	}
-	return Profile{
+	prof := Profile{
 		SubscriptionType: subscriptionTypes[pr.Organization.OrganizationType],
 		RateLimitTier:    pr.Organization.RateLimitTier,
-	}, nil
+	}
+	if pr.Account != nil {
+		prof.AccountUUID = strings.TrimSpace(pr.Account.UUID)
+		prof.EmailAddress = strings.TrimSpace(pr.Account.Email)
+		prof.DisplayName = strings.TrimSpace(pr.Account.DisplayName)
+	}
+	return prof, nil
 }
 
 // ApplyProfile stamps the plan onto freshly exchanged tokens before they are
@@ -423,6 +446,7 @@ func ApplyProfile(tokens *OAuthTokens, prof Profile, fetchErr error, previous *O
 	if fetchErr == nil {
 		tokens.SubscriptionType = prof.SubscriptionType
 		tokens.RateLimitTier = prof.RateLimitTier
+		applyProfileAccount(tokens, prof)
 		return false
 	}
 	tokens.SubscriptionType, tokens.RateLimitTier = "", ""
@@ -432,6 +456,29 @@ func ApplyProfile(tokens *OAuthTokens, prof Profile, fetchErr error, previous *O
 	tokens.SubscriptionType = previous.SubscriptionType
 	tokens.RateLimitTier = previous.RateLimitTier
 	return tokens.SubscriptionType != "" || tokens.RateLimitTier != ""
+}
+
+// applyProfileAccount records the profile's account email and display name on
+// the token's sign-in record. The token endpoint's account is authoritative:
+// a profile naming a different account adds nothing, and a token whose
+// exchange named no account takes the profile's account id.
+func applyProfileAccount(tokens *OAuthTokens, prof Profile) {
+	if prof.EmailAddress == "" && prof.DisplayName == "" {
+		return
+	}
+	if tokens.SignInAccount == nil || tokens.SignInAccount.AccountUUID == "" {
+		if prof.AccountUUID == "" {
+			return
+		}
+		if tokens.SignInAccount == nil {
+			tokens.SignInAccount = &SignInAccount{}
+		}
+		tokens.SignInAccount.AccountUUID = prof.AccountUUID
+	} else if prof.AccountUUID != "" && prof.AccountUUID != tokens.SignInAccount.AccountUUID {
+		return
+	}
+	tokens.SignInAccount.EmailAddress = prof.EmailAddress
+	tokens.SignInAccount.DisplayName = prof.DisplayName
 }
 
 // ErrNoAccessToken is returned by WriteCredentials for a token set with no

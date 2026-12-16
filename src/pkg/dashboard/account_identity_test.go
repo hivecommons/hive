@@ -267,6 +267,8 @@ func TestViewerHasWriteAccessIsTheKickDetailCheck(t *testing.T) {
 
 // Claude Code keeps each per-UID agent's .claude.json in that agent's own
 // home, so an agent signed in to a different Claude account shows its own.
+// An agent without its own record falls back to the shared .claude.json (the
+// provider account), not to another agent's account.
 func TestClaudeIdentityPerAgentHome(t *testing.T) {
 	s := identityFixture(t)
 	writeIdentityFile(t, filepath.Join(claudeAgentHomes(s)["fixer"], ".claude.json"), map[string]any{"oauthAccount": map[string]any{
@@ -276,8 +278,9 @@ func TestClaudeIdentityPerAgentHome(t *testing.T) {
 	if a := got.Agents["fixer"].Account; a == nil || a.Login != "fixer@example.com" || a.ID != "uuid-fixer" {
 		t.Fatalf("fixer = %+v", a)
 	}
-	if a := got.Agents["second"].Account; a == nil || a.Login != "fixer@example.com" {
-		t.Fatalf("an agent without its own record falls back to the provider account: %+v", a)
+	// second has no .claude.json; it falls back to the shared account (the provider account).
+	if a := got.Agents["second"].Account; a == nil || a.Login != "owner@example.com" || a.ID != "8f3c-claude-uuid" {
+		t.Fatalf("second = %+v, want shared account", a)
 	}
 }
 

@@ -550,7 +550,8 @@ func (s *Server) handleContributeRegister(w http.ResponseWriter, r *http.Request
 	// boot-time quarantine cleans up any that predate this guard. A login
 	// with a bare "bot" segment is accepted when GitHub reports a User
 	// account: an agent run under its own GitHub user (#24354).
-	if refused, lookupErr := contributorLoginRefused(username); refused {
+	refused, confirmedAccountType, lookupErr := contributorLoginCheck(username)
+	if refused {
 		if lookupErr != nil {
 			s.logger.Warn("contributor registration: GitHub account type check failed", "username", username, "error", lookupErr)
 			jsonError(w, "could not confirm the GitHub account type for github_username — retry shortly", http.StatusServiceUnavailable)
@@ -587,6 +588,7 @@ func (s *Server) handleContributeRegister(w http.ResponseWriter, r *http.Request
 	}
 
 	profile, token := createContributorProfile(username, s.contributorTokenPolicy())
+	profile.GitHubAccountType = confirmedAccountType
 
 	// Attribution (issue #2598): if a valid trusted invite token accompanies the
 	// registration, record who invited them. This is attribution ONLY — the tier
