@@ -63,10 +63,10 @@ The rule:
 Rows are grouped Good, Mixed, Poor, Not enough data, and within a group by
 the low end of the interval. Each row carries a one-line `reason` in plain
 words (merge rate, first-pass rate, the split of its runs when at least a
-quarter of runs failed or gave up or a rework run pushed nothing (see below),
-and the typical time to merge) and at most
-five numbers: merged PRs, merge rate (merged over merged + closed unmerged),
-first-pass rate, median time to merge and cost per merged PR. `columns`
+quarter of runs failed or gave up or a rework run pushed nothing (see
+below), and the typical time to merge) and at most five numbers: merged
+PRs, merge rate (merged over merged + closed unmerged), first-pass rate,
+median time to merge and cost per merged PR. `columns`
 lists only the numbers some row has data for in the window; the dashboard
 hides the rest instead of showing a dash on every row.
 

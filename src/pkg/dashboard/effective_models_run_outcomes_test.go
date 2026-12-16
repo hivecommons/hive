@@ -172,7 +172,9 @@ func TestFixTaskWithNoPushWritesReworkRecord(t *testing.T) {
 // nothing" percentage.
 func TestGovernorPRModelsSummaryReasonListsRunSplit(t *testing.T) {
 	c := summaryConfig("solo", 10, 8, 0)
-	c.Effectiveness = &governorPRModelEffectiveness{
+	// The summary row reads the model bucket's effectiveness, which covers
+	// every configuration of the model, not a configuration's own.
+	eff := governorPRModelEffectiveness{
 		RunCount: 40, VerifiedPRRuns: 25, NothingToShipRuns: 7,
 		NothingToShipRate: 7.0 / 40.0, NothingToShipRateN: 40,
 		effectiveRunOutcomeSplit: effectiveRunOutcomeSplit{
@@ -180,7 +182,7 @@ func TestGovernorPRModelsSummaryReasonListsRunSplit(t *testing.T) {
 			ReworkRuns: 9, ReworkPushedRuns: 3, ReworkNoPushRuns: 6,
 		},
 	}
-	resp := governorPRModelsResponse{Window: "30d", Buckets: []governorPRModelBucket{{Model: "m", Configurations: []governorPRModelConfiguration{c}}}}
+	resp := governorPRModelsResponse{Window: "30d", Buckets: []governorPRModelBucket{{Model: "m", Effectiveness: eff, Configurations: []governorPRModelConfiguration{c}}}}
 	got := buildGovernorPRModelsSummary(resp, effectiveModelsSample{MinMergedPRs: 5})
 	r := got.Rows[0]
 	want := "of 40 runs: 25 opened a PR, 5 found nothing to do, 3 asked a person, 7 gave up; 6 rework runs pushed nothing"
