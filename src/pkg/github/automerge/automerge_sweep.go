@@ -249,6 +249,15 @@ type Options struct {
 	// ContributorLanePolicy returns the live contributor-lane tier policy
 	// (auto_merge.contributor_lane.*). nil means the tier is off.
 	ContributorLanePolicy func() ContributorLanePolicy
+	// CIAwareness returns the live auto_merge.ci_awareness policy
+	// (automerge_ci_awareness.go): every lane's merge step waits for, or is
+	// held by, every workflow run on the head, not only the required checks.
+	// nil means off; cmd/hive installs the config-derived policy, which is on
+	// by default.
+	CIAwareness func() CIAwarenessPolicy
+	// CIAwarenessCache overrides the process-wide cache of head run
+	// listings and CI run-time statistics. nil shares it (tests set one).
+	CIAwarenessCache *CIAwarenessCache
 	// ForkPRAutomation returns the live fork-PR automation policy
 	// (auto_merge.fork_prs.*). nil means both actions are off.
 	ForkPRAutomation func() ForkPRAutomationPolicy
@@ -525,6 +534,8 @@ type Engine struct {
 	trustedAuthorPolicy               func() TrustedAuthorPolicy
 	trustedAuthorizer                 TrustedAuthorizer
 	contributorLanePolicy             func() ContributorLanePolicy
+	ciAwarenessPolicy                 func() CIAwarenessPolicy
+	ciAwarenessCache                  *CIAwarenessCache
 	contributorRegistryTier           ContributorRegistryTierFunc
 	contributorLaneVerdict            ContributorLaneVerdictFunc
 	contributorSoak                   *ContributorSoakTracker
@@ -701,6 +712,8 @@ func New(transport Transport, opts Options) *Engine {
 		trustedAuthorPolicy:               opts.TrustedAuthorPolicy,
 		trustedAuthorizer:                 opts.TrustedAuthorizer,
 		contributorLanePolicy:             opts.ContributorLanePolicy,
+		ciAwarenessPolicy:                 opts.CIAwareness,
+		ciAwarenessCache:                  opts.CIAwarenessCache,
 		contributorLaneVerdict:            opts.ContributorLaneVerdict,
 		forkPRAutomation:                  opts.ForkPRAutomation,
 		forkOKToTestApplied:               make(map[string]string),
@@ -1288,7 +1301,7 @@ func (c *Engine) currentTrustedAuthorPolicy() TrustedAuthorPolicy {
 		p.RequireRole = "merger"
 	}
 	if p.ExcludeLabels == nil {
-		p.ExcludeLabels = map[string]bool{"hold": true, "do-not-merge": true, "needs-human": true}
+		p.ExcludeLabels = map[string]bool{"hold": true, "do-not-merge": true, "needs-human": true, "needs-e2e": true}
 	}
 	return p
 }

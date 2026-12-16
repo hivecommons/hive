@@ -577,6 +577,13 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				result.Skipped++
 				continue
 			}
+			// lgtm + approved hands the merge to Tide: the same CI-awareness
+			// gate every Hive lane applies at its merge step runs first.
+			if reason, err := c.ciAwarenessMergeGate(ctx, owner, repo, pr, head); reason != "" || err != nil {
+				c.debug("self-satisfy merge gate skipped PR", "repo", displayRepo, "pr", number, "head", head, "reason", reason, "error", err)
+				result.Skipped++
+				continue
+			}
 			removed, err := c.selfSatisfyLabelsRemovedSince(ctx, owner, repo, number, facts.HeadPushedAt)
 			if err != nil {
 				c.warn("self-satisfy merge gate could not read label events", "repo", displayRepo, "pr", number, "head", head, "error", err)

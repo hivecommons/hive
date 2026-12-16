@@ -1,1 +1,0 @@
-- Live Activity: a `completed` row now names the pull request the run opened, as an `opened PR owner/repo#N` link, using only the PR the hub verified ([#24397](https://github.com/hivecommons/hive/issues/24397)).
