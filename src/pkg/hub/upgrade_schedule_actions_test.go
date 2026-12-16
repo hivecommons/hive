@@ -20,6 +20,10 @@ const scheduleTargetB = "bbbbbbb"
 func scheduleActionFixture(t *testing.T, mode string, hour int) (*HubServer, *time.Time) {
 	t.Helper()
 	t.Cleanup(helperSetupTempDirs(t))
+	// Signed cookies authenticate only registered hub users. Register the
+	// non-owner too, so a forbidden response exercises the hive owner gate.
+	mkUser(t, "alice")
+	mkUser(t, "bob")
 	useTempUpgradeHistoryDir(t)
 	origScaleSettingsPath := scaleSettingsPath
 	scaleSettingsPath = t.TempDir() + "/scale-settings.json"
