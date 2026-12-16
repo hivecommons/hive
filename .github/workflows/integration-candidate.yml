@@ -2372,6 +2372,11 @@ jobs:
     outputs:
       run-go-security: ${{ steps.scope.outputs.run-go-security }}
       non-code-diff: ${{ steps.scope.outputs.non-code-diff }}
+      scope-govulncheck: ${{ steps.scope.outputs.scope-govulncheck }}
+      scope-gosec: ${{ steps.scope.outputs.scope-gosec }}
+      scope-golangci-lint: ${{ steps.scope.outputs.scope-golangci-lint }}
+      scope-notice-drift: ${{ steps.scope.outputs.scope-notice-drift }}
+      scope-action-pins: ${{ steps.scope.outputs.scope-action-pins }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       if: github.event_name == 'pull_request'
@@ -2379,6 +2384,7 @@ jobs:
         persist-credentials: false
         sparse-checkout: |
           .github/scripts/non-code-diff.sh
+          .github/scripts/go-security-scope.py
         fetch-depth: 1
     - name: Decide whether Go security checks need real scans
       id: scope
@@ -2386,6 +2392,7 @@ jobs:
         GITHUB_TOKEN: ${{ github.token }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
         SELECTION_SWITCH: ${{ 'false' }}
+        PER_JOB_SCOPE: ${{ '' }}
       run: |
         set -euo pipefail
         if [ "${{ true }}" = true ] &&
@@ -2399,6 +2406,7 @@ jobs:
           exit 0
         fi
         : > changed-files.txt
+        : > changed-files-status.txt
         page=1
         api_root="${GITHUB_API_URL:-https://api.github.com}"
         while :; do
@@ -2408,6 +2416,8 @@ jobs:
         with open('changed-files-page.json', encoding='utf-8') as f:
             for item in json.load(f):
                 print(item['filename'])
+                with open('changed-files-status.txt', 'a', encoding='utf-8') as g:
+                    g.write(item['status'] + '\t' + item['filename'] + '\n')
         PYFILES
           count=$(python3 - <<'PYCOUNT'
         import json
@@ -2437,6 +2447,15 @@ jobs:
           non_code=true
         fi
         echo "non-code-diff=${non_code}" >> "$GITHUB_OUTPUT"
+        # Per-job scope: same kill switch, fail closed (any error leaves the
+        # outputs empty, which runs every job).
+        if [ "$non_code" != true ] && [ "${SELECTION_SWITCH:-}" != off ] && [ "${PER_JOB_SCOPE:-}" != off ] &&
+           verdicts=$(python3 "$GITHUB_WORKSPACE/.github/scripts/go-security-scope.py" < changed-files-status.txt); then
+          while IFS== read -r job verdict; do
+            echo "scope-${job}=${verdict}" >> "$GITHUB_OUTPUT"
+            echo "scope ${job}: ${verdict}"
+          done <<< "$verdicts"
+        fi
         if [ "$non_code" = true ]; then
           echo "Diff touches only non-code paths; the Go scan jobs will be skipped/success. Push and scheduled runs scan it in full."
         elif [ "$run" = true ]; then
@@ -2453,7 +2472,7 @@ jobs:
     needs:
     - subject
     - security-required-context-scope
-    if: ${{ always() && needs.subject.result == 'success' && (always() && (needs.security-required-context-scope.result != 'success' || needs.security-required-context-scope.outputs.run-go-security == 'true') && needs.security-required-context-scope.outputs.non-code-diff != 'true' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/'))) }}
+    if: ${{ always() && needs.subject.result == 'success' && (always() && (needs.security-required-context-scope.result != 'success' || needs.security-required-context-scope.outputs.run-go-security == 'true') && needs.security-required-context-scope.outputs.non-code-diff != 'true' && needs.security-required-context-scope.outputs.scope-govulncheck != 'skip' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/'))) }}
     name: govulncheck (known vulnerabilities)
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -2482,7 +2501,7 @@ jobs:
     needs:
     - subject
     - security-required-context-scope
-    if: ${{ always() && needs.subject.result == 'success' && (always() && (needs.security-required-context-scope.result != 'success' || needs.security-required-context-scope.outputs.run-go-security == 'true') && needs.security-required-context-scope.outputs.non-code-diff != 'true' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/'))) }}
+    if: ${{ always() && needs.subject.result == 'success' && (always() && (needs.security-required-context-scope.result != 'success' || needs.security-required-context-scope.outputs.run-go-security == 'true') && needs.security-required-context-scope.outputs.non-code-diff != 'true' && needs.security-required-context-scope.outputs.scope-gosec != 'skip' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/'))) }}
     name: gosec (insecure patterns)
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -2547,7 +2566,7 @@ jobs:
     needs:
     - subject
     - security-required-context-scope
-    if: ${{ always() && needs.subject.result == 'success' && (always() && (needs.security-required-context-scope.result != 'success' || needs.security-required-context-scope.outputs.run-go-security == 'true') && needs.security-required-context-scope.outputs.non-code-diff != 'true' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/'))) }}
+    if: ${{ always() && needs.subject.result == 'success' && (always() && (needs.security-required-context-scope.result != 'success' || needs.security-required-context-scope.outputs.run-go-security == 'true') && needs.security-required-context-scope.outputs.non-code-diff != 'true' && needs.security-required-context-scope.outputs.scope-golangci-lint != 'skip' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/'))) }}
     name: golangci-lint
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -2611,7 +2630,7 @@ jobs:
     needs:
     - subject
     - security-required-context-scope
-    if: ${{ always() && needs.subject.result == 'success' && (always() && (needs.security-required-context-scope.result != 'success' || needs.security-required-context-scope.outputs.run-go-security == 'true') && needs.security-required-context-scope.outputs.non-code-diff != 'true') }}
+    if: ${{ always() && needs.subject.result == 'success' && (always() && (needs.security-required-context-scope.result != 'success' || needs.security-required-context-scope.outputs.run-go-security == 'true') && needs.security-required-context-scope.outputs.non-code-diff != 'true' && needs.security-required-context-scope.outputs.scope-action-pins != 'skip') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -2620,6 +2639,8 @@ jobs:
         persist-credentials: false
     - name: Action-pins gate self-test
       run: bash src/scripts/test-check-action-pins.sh
+    - name: Per-job scope selector tests
+      run: python3 .github/scripts/test-go-security-scope.py
     - name: Check every pinned action SHA exists
       env:
         GH_TOKEN: ${{ github.token }}
@@ -2631,7 +2652,7 @@ jobs:
     needs:
     - subject
     - security-required-context-scope
-    if: ${{ always() && needs.subject.result == 'success' && (always() && (needs.security-required-context-scope.result != 'success' || needs.security-required-context-scope.outputs.run-go-security == 'true') && needs.security-required-context-scope.outputs.non-code-diff != 'true') }}
+    if: ${{ always() && needs.subject.result == 'success' && (always() && (needs.security-required-context-scope.result != 'success' || needs.security-required-context-scope.outputs.run-go-security == 'true') && needs.security-required-context-scope.outputs.non-code-diff != 'true' && needs.security-required-context-scope.outputs.scope-notice-drift != 'skip') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
