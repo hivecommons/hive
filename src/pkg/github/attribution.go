@@ -137,6 +137,14 @@ const (
 	// downgrades a Hive-authored non-risk engineering decision request from
 	// stage/085 parking to the ordinary actionable path.
 	AuditActionAgentIssueDecisionResolved = "agent_issue_decision_resolved"
+	// AuditActionGateProposalStaleNoted is recorded when the stale
+	// gate-proposal sweep posts or refreshes its note on a gate proposal
+	// parked past decisions.gate_proposal.stale_after with no owner-only
+	// rationale and no implementing pull request (hivecommons/hive#24267).
+	// The detail carries outcome (created/updated) and parked_since; nothing
+	// is recorded when the note was skipped, unchanged or held by the
+	// write-back gate.
+	AuditActionGateProposalStaleNoted = "gate_proposal_stale_noted"
 	// AuditActionAgentReviewRequested is recorded when the issue-request
 	// watcher asks users and/or teams to review a PR on an agent's behalf
 	// (kind "request_review", #9587). The detail carries who was asked.
