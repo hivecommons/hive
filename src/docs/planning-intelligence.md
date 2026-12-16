@@ -150,7 +150,8 @@ agent can start the work yet. In the plan-review view you can:
   `human_required`) and dependency edges,
 - **retag** or **remove** a child before approving,
 - **approve** — releasing the children through `Ready()` so the fleet can claim
-  them, or
+  them (every agent's `bd ready` also reads the architect store's approved
+  `agent_suitable` children), or
 - **reject** — returning the plan to draft (re-gating the children) so the
   architect can revise it.
 

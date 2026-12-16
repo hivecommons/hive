@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.240.0)
+
+### Added
+
+- The Prow merge-gate self-satisfaction pass can now also label trusted, green, conflict-free PRs parked at `stage/050-review-pending` with `lgtm`+`approved`, behind the new opt-in `governor.merge_gate_self_satisfy_stage_050` (default off), so they no longer wait for a person's label round; every existing gate (trusted author, green CI, mergeable, non-draft, no `size/xl`/`size/xxl`, no `stage/085`, sentinel, `do-not-merge`, ADOPTERS, Tide, soak and per-pass cap) still applies and the audit record now names the PR's stage ([#24363](https://github.com/hivecommons/hive/issues/24363)).
+
+## 2026-12-16 (v6.239.0)
+
+### Added
+
+- **Several relays per hive, from the contributor TUI.** A hive profile can now carry named relays, each with its own backend, model and reasoning effort, including two or more relays on the same hive. They reuse the hive's registration, so adding one never registers again. In the Hives overlay (`just contribute-tui`), `n` adds a relay, `m` edits a stopped one, `o` starts or stops it, `w` opens its watch view and `d` removes it. The form offers only backends that passed `just contribute-check` on this machine, and checks the hive's model allow-list and effort floor before saving. From a shell, `hivectl hives add <hive> --relay <name> --backend … --model … [--effort …]` adds a relay, and `just contribute-hive-instance <relay>` starts it. Each relay uses its own name as its session label, and its projected model and effort take precedence over values exported in the shell (#24315).
+
+### Fixed
+
+- **A dead stray start no longer hides the run it should judge** (#24355): when a short-lived second hive process booted after the serving one and died, the next start judged that stray (`not-closed`, WARN) and the run it actually replaced got no verdict in the `starts` log. A start now judges the newest run still alive as its previous run (`overlapping`, then settled), and gives every other record that closed or went stale without a verdict a `starts.log` line of its own.
+- The advisory `mutation` check runs on GitHub-hosted runners again, even when `HIVE_HOSTED_TO_POOL` lists `mutation-advisory` or `all`: on the self-hosted pool, runs that mutated pkg/dashboard lost their runner 22-26 minutes in and failed the check on the PR head ([#24333](https://github.com/hivecommons/hive/issues/24333)).
+
 ## 2026-12-16 (v6.238.7)
 
 ### Fixed

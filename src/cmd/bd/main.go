@@ -106,6 +106,8 @@ Commands:
                                            --brief = --fields id,title)
   show   <id>                              Print one bead as JSON
   ready  [--json] [--actor=<a>]                List open/unblocked beads
+                                           (plus approved agent_suitable plan
+                                           children from the architect store)
   create --title "..." --type <type> --priority <0-4> --actor <name> [--external-ref <ref>]
   create --type knowledge --title "..." (--body "..." | --body-file <path|->)
          [--state draft|approved] [--tag <tag>]... [--layer <channel>] [--fact-type <type>]
@@ -135,7 +137,9 @@ Commands:
   init                                     No-op (store auto-creates)
 
 Environment:
-  BD_DIR   Override beads directory (default: cwd or agent convention)`)
+  BD_DIR       Override beads directory (default: cwd or agent convention)
+  BD_PLAN_DIR  Override the plan store bd ready/update/show/close also read
+               (default: the architect sibling of /data/beads/<agent>)`)
 }
 
 // openStore creates a Store rooted at the resolved directory.
@@ -159,6 +163,9 @@ func cmdReady(args []string) {
 
 	store := openStore()
 	results := store.Ready(*actor)
+	// Approved plan children live in the architect's store; offer the
+	// agent_suitable ones here too so the fleet can claim them (#24362).
+	results = append(results, fleetReady(results)...)
 	if *jsonOut {
 		printJSON(ensureSlice(results))
 	} else {
@@ -233,10 +240,11 @@ func cmdUpdate(args []string) {
 	unsetMeta := fs.String("unset-metadata", "", "Remove metadata key")
 	_ = fs.Parse(args[1:])
 
-	store := openStore()
+	own := openStore()
+	store := writeStoreFor(own, id)
 
 	if *claim {
-		if err := store.Claim(id); err != nil {
+		if err := claimBead(own, id); err != nil {
 			fmt.Fprintf(os.Stderr, "bd update: %v\n", err)
 			os.Exit(1)
 		}
