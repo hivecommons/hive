@@ -33,7 +33,22 @@ const (
 	// cliWorkingMarker is shown while Claude Code is actively processing a
 	// request; a pane in this state is never a consent screen.
 	cliWorkingMarker = panesignal.CLIWorkingMarker
+	// cliBypassReadyFooter is the status footer Claude Code shows under its
+	// main input prompt when launched with --dangerously-skip-permissions
+	// ("⏵⏵ bypass permissions on"). Its interactive menus replace that
+	// footer, so a pane showing it is at the ready prompt.
+	cliBypassReadyFooter = "bypass permissions on"
 )
+
+// paneShowsClaudeReadyPrompt reports whether the pane shows Claude Code's
+// main input prompt (or a running turn). dismissInferencePrompts stops on
+// this signal, so the consent watcher must not call such a pane a consent
+// screen: the two disagreeing left the watcher re-running a dismissal that
+// returned at once as "ready", logging "agent stuck on consent screen" every
+// cooldown for as long as the text stayed on screen (hivecommons/hive#24258).
+func paneShowsClaudeReadyPrompt(pane string) bool {
+	return strings.Contains(pane, cliBypassReadyFooter) || strings.Contains(pane, cliWorkingMarker)
+}
 
 // paneShowsConsentScreen reports whether the pane is showing an interactive
 // consent/selection screen rather than a ready CLI input prompt. Such screens
@@ -60,7 +75,10 @@ func paneShowsConsentScreen(pane string) bool {
 	if strings.Contains(pane, bypassConsentTitle) && strings.Contains(pane, bypassConsentDefaultOption) {
 		return true
 	}
-	if !strings.Contains(pane, consentConfirmFooter) {
+	// The generic match is text-only, so a ready Claude pane whose output
+	// merely quotes "Enter to confirm" (an agent reading this very file, a
+	// log, a doc) above its "❯" input line would otherwise read as a menu.
+	if !strings.Contains(pane, consentConfirmFooter) || paneShowsClaudeReadyPrompt(pane) {
 		return false
 	}
 	for _, line := range strings.Split(pane, "\n") {
@@ -159,7 +177,7 @@ func (m *Manager) dismissInferencePrompts(agent *AgentProcess) {
 		lastPane = pane
 
 		// Main prompt visible — agent is ready
-		if strings.Contains(pane, "bypass permissions on") || strings.Contains(pane, "esc to interrupt") {
+		if paneShowsClaudeReadyPrompt(pane) {
 			m.logger.Info("inference agent ready", "agent", agent.Name)
 			agent.promptDismissTimeoutWarned.Store(false)
 			return
@@ -314,6 +332,7 @@ func (m *Manager) clearConsentTracking(name string) {
 	defer m.mu.Unlock()
 	if agent, ok := m.agents[name]; ok {
 		agent.consentSeenAt = time.Time{}
+		agent.consentStuckWarned = false
 	}
 }
 
@@ -343,9 +362,19 @@ func (m *Manager) dismissConsentIfStuck(name string) {
 		return
 	}
 	agent.lastConsentDismiss = now
+	// WARN once per wedge: every later pass on the same screen repeats the
+	// same fact each cooldown, and those repeats were self-reported
+	// fleet-wide as unclassified_error_repeated (hivecommons/hive#24258).
+	firstPass := !agent.consentStuckWarned
+	agent.consentStuckWarned = true
 	m.mu.Unlock()
 
-	m.logger.Warn("agent stuck on consent screen, re-running prompt dismissal",
-		"name", name, "stuck_seconds", int(stuckFor.Seconds()))
+	if firstPass {
+		m.logger.Warn("agent stuck on consent screen, re-running prompt dismissal",
+			"name", name, "stuck_seconds", int(stuckFor.Seconds()))
+	} else {
+		m.logger.Info("agent still on consent screen, re-running prompt dismissal",
+			"name", name, "stuck_seconds", int(stuckFor.Seconds()))
+	}
 	go m.dismissInferencePrompts(agent)
 }
