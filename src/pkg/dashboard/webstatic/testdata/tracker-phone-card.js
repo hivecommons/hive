@@ -81,7 +81,7 @@
         assert(hitRect(badge).height >= HIT_MIN_PX - tolerance, 'row ' + index + ' stage badge hit area is at least ' + HIT_MIN_PX + 'px: ' + Math.round(hitRect(badge).height));
       }
       const claim = state.querySelector('.ham-phone-claim');
-      if (claim) {
+      if (visible(claim)) {
         const cb = rect(claim);
         assert(cb.left >= bounds.left - tolerance && cb.right <= bounds.right + tolerance, 'row ' + index + ' claim chip stays inside the row');
       }
@@ -91,7 +91,7 @@
       const tb = rect(title);
       assert(tb.left >= bounds.left - tolerance && tb.right <= bounds.right + tolerance, 'row ' + index + ' title stays inside its row');
       const style = getComputedStyle(title);
-      assert(String(style.webkitLineClamp || style.lineClamp) === '2', 'row ' + index + ' title clamps to two lines');
+      assert(String(style.webkitLineClamp || style.lineClamp) === '1', 'row ' + index + ' title clamps to one line');
       title.click();
       await frame();
       assert(title.classList.contains('ham-title-expanded'), 'row ' + index + ' title expands in place');

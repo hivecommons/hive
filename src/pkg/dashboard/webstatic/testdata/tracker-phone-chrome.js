@@ -12,7 +12,12 @@
 (async ({ dedicatedPreview = false } = {}) => {
   if (!dedicatedPreview) throw new Error('Use a dedicated published-preview tab, not the user’s live dashboard');
   const phoneMaxWidth = 640;
-  const maxChromePx = 160;
+  // 185, not 160: below 480px the compact bar carries two tap-height rows
+  // of filters (the second ends with the Merged odometer) instead of a
+  // one-line strip that hid two facets behind a sideways swipe (#22814).
+  // The outcome this budget protects is unchanged: rows are fully visible
+  // under the section header at the top of the viewport.
+  const maxChromePx = 185;
   const minRowPeekPx = 120;
   const minLandscapeRowShare = 50;
   const referenceLandscapeHeight = 390;
