@@ -88,9 +88,9 @@ type ContributeConfig struct {
 // DefaultPauseMaxHold is contribute.pause_max_hold_s's default.
 const DefaultPauseMaxHold = 60 * time.Minute
 
-// MaxPauseMaxHold bounds contribute.pause_max_hold_s so one paused relay can
-// never hold an issue away from every other contributor for days.
-const MaxPauseMaxHold = 24 * time.Hour
+// MaxPauseMaxHold bounds contribute.pause_max_hold_s (#24614): a paused relay
+// holds its issue no longer than a person's claim lasts by default (4h).
+const MaxPauseMaxHold = 4 * time.Hour
 
 // EffectivePauseMaxHold returns the longest hold a paused task keeps its
 // lease, or 0 when the hive refuses pauses.

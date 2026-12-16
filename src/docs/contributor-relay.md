@@ -3008,7 +3008,7 @@ negotiated: a relay or a hub without them behaves exactly as before.
 - A frame for a task the connection does not hold, or under a stale
   `task_gen`, is ignored, as is any pause on a hive that refuses them.
 - The maximum is `contribute.pause_max_hold_s` (seconds; default 3600, capped
-  at 86400). `0` refuses pauses: the hub then omits `task_pause_v1` and
+  at 14400, i.e. 4 hours). `0` refuses pauses: the hub then omits `task_pause_v1` and
   `task_pause_max_hold_s`.
 - The relay is expected to stop its own progress watchdog while paused and
   restart it on resume, send no `ready`, and decline pushed assignments.
