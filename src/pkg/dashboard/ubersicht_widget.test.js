@@ -113,6 +113,8 @@ this.hiveWidgetCounterSpecs = hiveWidgetCounterSpecs;
 this.hiveWidgetCelebrationPlan = hiveWidgetCelebrationPlan;
 this.hiveWidgetOriginOf = hiveWidgetOriginOf;
 this.hiveWidgetFlightDelta = hiveWidgetFlightDelta;
+this.hiveWidgetMergedVelocity = hiveWidgetMergedVelocity;
+this.hiveWidgetVelocitySpec = hiveWidgetVelocitySpec;
 this.MERGE_FLASH_MS = MERGE_FLASH_MS;
 this.MERGE_FLOURISH_MS = MERGE_FLOURISH_MS;
 this.MERGE_TOAST_MS = MERGE_TOAST_MS;
@@ -134,6 +136,8 @@ const counterSpecs = mergeCtx.hiveWidgetCounterSpecs;
 const celebrationPlan = mergeCtx.hiveWidgetCelebrationPlan;
 const originOf = mergeCtx.hiveWidgetOriginOf;
 const flightDelta = mergeCtx.hiveWidgetFlightDelta;
+const mergedVelocity = mergeCtx.hiveWidgetMergedVelocity;
+const velocitySpec = mergeCtx.hiveWidgetVelocitySpec;
 const mergeToastText = mergeCtx.hiveWidgetMergeToastText;
 
 const LANES = [0, 10, 20, 30, 50, 80, 100];
@@ -327,6 +331,36 @@ test('merged counters: today applies the ledger midnight to a witnessed merge', 
   assert.equal(mergedPeriods(snap, [{ key: 'acme/console#7', at: midnight + 1 }]).today, 41, 'just after is today');
   assert.equal(mergedPeriods(snap, [{ key: 'acme/console#7', at: midnight - 1 }]).today, 40, 'just before is yesterday');
   assert.equal(mergedPeriods(snap, [{ key: 'acme/console#7', at: midnight - 1 }]).week, 101, 'but it stays in the rolling 7d');
+});
+
+// ── activity-detail merge velocity ──
+// The rate is the server's own trailing-window number, carried beside the
+// M / today / 7d odometers. Absence (an older hive's payload) hides it; a
+// genuine zero still shows "0.0/hr" because zero is an honest rate.
+test('merged velocity: absent on an older payload hides the rate', () => {
+  assert.equal(mergedVelocity(null), null);
+  assert.equal(mergedVelocity({ allTime: 10, today: 1, recent: [] }), null, 'no velocityPerHour is absence, not zero');
+  assert.equal(velocitySpec({ allTime: 10, today: 1, recent: [] }), null);
+});
+
+test('merged velocity: a real zero renders 0.0/hr, never blank', () => {
+  const spec = velocitySpec({ allTime: 10, today: 0, velocityPerHour: 0, velocityWindowMinutes: 60, recent: [] });
+  assert.equal(spec.text, '0.0/hr');
+  assert.equal(spec.value, 0);
+  assert.equal(spec.tooltip, 'Merges per hour · trailing 60 min', 'the tooltip names the window');
+});
+
+test('merged velocity: a low-volume rate keeps one decimal and the window it came from', () => {
+  const spec = velocitySpec({ allTime: 10, velocityPerHour: 2.5, velocityWindowMinutes: 60, recent: [] });
+  assert.equal(spec.text, '2.5/hr');
+  assert.equal(spec.tooltip, 'Merges per hour · trailing 60 min');
+  const wider = mergedVelocity({ allTime: 1, velocityPerHour: 1, velocityWindowMinutes: 15, recent: [] });
+  assert.equal(wider.windowMinutes, 15, 'the window is the payload\'s, never assumed');
+});
+
+test('merged velocity: an absent window falls back to 60 minutes', () => {
+  const spec = velocitySpec({ allTime: 1, velocityPerHour: 1, recent: [] });
+  assert.equal(spec.tooltip, 'Merges per hour · trailing 60 min');
 });
 
 // ── activity-detail merged counter & toast ──

@@ -1,1 +1,0 @@
-- The scheduler no longer files a fleet self-report when its once-per-pass ioscan classifier per-pass call-limit warning repeats across passes. The WARN stays in local logs and the `budget_exhausted` audit skip is unchanged; a classifier that cannot answer still reports ([#24236](https://github.com/hivecommons/hive/issues/24236)).

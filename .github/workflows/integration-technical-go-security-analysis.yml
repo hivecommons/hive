@@ -125,6 +125,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         persist-credentials: false
+        fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
     - name: Warm shared Go tool cache (serialize the cold-cache population)
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -148,12 +149,31 @@ jobs:
       run: go install github.com/securego/gosec/v2/cmd/gosec@v2.29.0
     - name: Gosec HIGH gate self-test
       run: python3 .github/scripts/test-gosec-high-gate.py
+    - name: Select packages to scan
+      id: scope
+      env:
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        SELECTION_SWITCH: ${{ 'false' }}
+        INTEGRATION_CANDIDATE: ${{ true }}
+      run: |
+        bash "$GITHUB_WORKSPACE/.github/scripts/gosec-scope.sh" "$RUNNER_TEMP"
+        echo "src=$(cat "$RUNNER_TEMP/gosec-src.args")" >> "$GITHUB_OUTPUT"
+        echo "crux=$(cat "$RUNNER_TEMP/gosec-crux.args")" >> "$GITHUB_OUTPUT"
     - name: Scan
       working-directory: src
-      run: '"${{ runner.temp }}/hive-ci-tools/gosec" -concurrency 4 -exclude-generated -no-fail -fmt json -out "${{ runner.temp }}/gosec-src.json" -stdout -verbose text ./...'
+      run: '"${{ runner.temp }}/hive-ci-tools/gosec" -concurrency 4 -exclude-generated -no-fail -fmt json -out "${{ runner.temp }}/gosec-src.json" -stdout -verbose text ${{ steps.scope.outputs.src }}'
     - name: Scan crux module
       working-directory: src/crux
-      run: '"${{ runner.temp }}/hive-ci-tools/gosec" -concurrency 4 -exclude-generated -no-fail -fmt json -out "${{ runner.temp }}/gosec-crux.json" -stdout -verbose text ./...'
+      env:
+        CRUX_ARGS: ${{ steps.scope.outputs.crux }}
+      run: |
+        if [ "$CRUX_ARGS" = none ]; then
+          echo "No Crux package is affected by this diff; skipping the crux scan."
+          echo '{"Issues":[]}' > "${{ runner.temp }}/gosec-crux.json"
+        else
+          # shellcheck disable=SC2086 # CRUX_ARGS is a deliberate word-split package list
+          "${{ runner.temp }}/hive-ci-tools/gosec" -concurrency 4 -exclude-generated -no-fail -fmt json -out "${{ runner.temp }}/gosec-crux.json" -stdout -verbose text $CRUX_ARGS
+        fi
     - name: Fail on HIGH-severity findings
       run: python3 .github/scripts/gosec-high-gate.py "${{ runner.temp }}/gosec-src.json" "${{ runner.temp }}/gosec-crux.json"
   golangci-lint:

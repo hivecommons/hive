@@ -137,7 +137,18 @@
       const onPR = item == null || stageTrackerGateIsPR(item);
       (reasons || []).forEach(r => (STAGE_TRACKER_GATE_VERBS[r.key] || []).forEach(id => { if (ids.indexOf(id) < 0 && (onPR || STAGE_TRACKER_GATE_PR_ONLY.indexOf(id) < 0)) ids.push(id); }));
       const onlyDecision = (reasons || []).length && reasons.every(r => r.key === 'decision');
-      const out = ids.map(id => ({ id, label: id === 'decide:approve' && onlyDecision ? STAGE_TRACKER_GATE_APPROVE_AS_IS : STAGE_TRACKER_GATE_LABELS[id] || id, posts: STAGE_TRACKER_GATE_POSTS[id] || '' }));
+      // A red or inconclusive head offers no approval or merge; its delegate
+      // verb is the author nudge, never a merge decision
+      //.
+      const ciBlocked = typeof stageTrackerCIBlocksHead === 'function' && stageTrackerCIBlocksHead(item);
+      const ciReason = ciBlocked && typeof stageTrackerCIBlockReason === 'function' ? stageTrackerCIBlockReason(item) : '';
+      // A harness that lifts this module alone may not carry the CI tables;
+      // no table, no narrowing (the shipped bundle always has them).
+      const ciBlockedVerbs = typeof STAGE_TRACKER_CI_BLOCKED_VERBS !== 'undefined' ? STAGE_TRACKER_CI_BLOCKED_VERBS : [];
+      const ciNudgeLabel = typeof STAGE_TRACKER_CI_NUDGE_LABEL === 'string' ? STAGE_TRACKER_CI_NUDGE_LABEL : 'Ask author to fix CI';
+      const out = ids.map(id => ({ id, label: id === 'decide:approve' && onlyDecision ? STAGE_TRACKER_GATE_APPROVE_AS_IS : STAGE_TRACKER_GATE_LABELS[id] || id, posts: STAGE_TRACKER_GATE_POSTS[id] || '' }))
+        .filter(v => !(ciBlocked && ciBlockedVerbs.indexOf(v.id) >= 0))
+        .map(v => (ciBlocked && v.id === 'decide:delegate' ? Object.assign({}, v, { label: ciNudgeLabel, posts: ciReason || v.posts }) : v));
       const taken = out.map(v => String(v.label).replace(/…$/, '').toLowerCase());
       (Array.isArray(modelVerbs) ? modelVerbs : []).forEach(verb => {
         const v = String(verb || '').trim();

@@ -449,6 +449,8 @@ func (s *Server) registerContributeRoutes() {
 	// visitor is sent to the hub login first. Tail-registered for the same
 	// file:line reason.
 	s.mux.HandleFunc("GET /auth/return", s.handleAuthReturn)
+	// Register the admission preview at the tail to preserve API reference citations.
+	s.mux.HandleFunc("GET /api/contribute/check", s.handleContributeCheck)
 }
 
 // handleAuthReturn bounces a freshly signed-in visitor back to the same-origin

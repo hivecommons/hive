@@ -69,7 +69,8 @@
 
 'use strict';
 
-const WebSocket = require('ws');
+const CHECK_ADMISSION = process.argv[2] === '--check-admission';
+const WebSocket = CHECK_ADMISSION ? null : require('ws');
 const { execSync, execFile, execFileSync, spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -134,7 +135,7 @@ const rawHub = process.env.HIVE_HUB || 'wss://hive.hivecommons.dev/contribute';
 // single-hub behaviour.
 const rawHubList = rawHub.split(',').map(s => s.trim()).filter(Boolean);
 const rawTokenList = (process.env.HIVE_REGISTRATION_TOKEN || '').split(',').map(s => s.trim()).filter(Boolean);
-if (rawHubList.length > 1 && rawTokenList.length !== rawHubList.length) {
+if (!CHECK_ADMISSION && rawHubList.length > 1 && rawTokenList.length !== rawHubList.length) {
   console.error(`FATAL: HIVE_HUB lists ${rawHubList.length} hub(s) but HIVE_REGISTRATION_TOKEN lists ${rawTokenList.length} token(s) — need one registration token per hub, in the same order.`);
   process.exit(1);
 }
@@ -2054,7 +2055,7 @@ const TASK_RESTART_MAX_BACKOFF_MS = 60000;
 // enough that a transient environment fault eventually clears.
 const GIVE_UP_MEMORY_MS = 3600000;
 
-if (rawTokenList.length === 0) {
+if (!CHECK_ADMISSION && rawTokenList.length === 0) {
   console.error('FATAL: HIVE_REGISTRATION_TOKEN not set. Run `just contribute-setup` first.');
   process.exit(1);
 }
@@ -5085,24 +5086,33 @@ function sanitizeDeclaredValue(raw) {
 // point. Line-oriented cousin of sanitizeDeclaredValue, which guards the
 // other direction (local CLI output leaving for the hub).
 const HUB_TEXT_MAX_LEN = 2000;
-// modelRejectionLines is what the relay prints when a hive refuses its model
-// (hivecommons/hive#24110): the accepted models as the hive names them on its
-// /contribute page, how to set one, and where to request another. A hive that
-// only has patterns sends accepted_models_are_patterns, since a pattern is not
-// a value that can be put in AGENT_MODEL.
+// modelRejectionLines is what the relay and the launch check print when a hive
+// refuses a model or effort (hivecommons/hive#24110, #24112): the accepted
+// models as the hive names them on its /contribute page, the effort floor, how
+// to set each, and where to request another model. A hive that only has
+// patterns sends accepted_models_are_patterns, since a pattern is not a value
+// that can be put in AGENT_MODEL.
 function modelRejectionLines(msg) {
-  const models = (msg && Array.isArray(msg.accepted_models)) ? msg.accepted_models : [];
-  if (models.length === 0) return [];
-  const lines = ['', 'Models this hive accepts:'];
-  models.forEach(m => lines.push('  - ' + sanitizeHubText(m)));
-  lines.push('');
-  if (msg.accepted_models_are_patterns) {
-    lines.push('Set your model to a model ID matching one of these: export AGENT_MODEL=<model-id>');
-  } else {
-    lines.push('Set your model to the model ID of one of these: export AGENT_MODEL=<model-id>');
+  const models = (msg && Array.isArray(msg.accepted_models)) ? msg.accepted_models.map(sanitizeHubText).filter(Boolean) : [];
+  const floor = sanitizeHubText(msg && msg.min_reasoning_effort);
+  const lines = [];
+  if (models.length) {
+    lines.push('', 'Models this hive accepts:');
+    models.forEach(m => lines.push('  - ' + m));
+    lines.push('');
+    if (msg.accepted_models_are_patterns) {
+      lines.push('Set your model to a model ID matching one of these: export AGENT_MODEL=<model-id>');
+    } else {
+      lines.push('Set your model to the model ID of one of these: export AGENT_MODEL=<model-id>');
+    }
   }
-  const requestURL = typeof msg.model_request_url === 'string' ? sanitizeHubText(msg.model_request_url) : '';
-  lines.push('Want to use a different model? Put in a request with a maintainer' + (requestURL ? ': ' + requestURL : '.'));
+  if (floor) {
+    lines.push(`Minimum reasoning effort: ${floor}. To set it: export AGENT_REASONING_EFFORT=<level>`);
+  }
+  if (models.length) {
+    const link = sanitizeHubText(msg.model_request_url);
+    lines.push('Want to use a different model? Put in a request with a maintainer' + (/^https?:\/\//i.test(link) ? ': ' + link : '.'));
+  }
   return lines;
 }
 
@@ -5116,6 +5126,58 @@ function sanitizeHubText(raw) {
   return points.length > HUB_TEXT_MAX_LEN
     ? points.slice(0, HUB_TEXT_MAX_LEN).join('').trim()
     : clean;
+}
+
+// Use launch-time configuration, not a prior session's transcript or a live
+// tmux pane. The authenticated handshake still checks the observed selection.
+async function checkAdmission() {
+  if (BACKEND === 'codex') {
+    detectedModel = sanitizeDeclaredValue(codexConfigValue('model') || '');
+    detectedEffort = detectCodexEffort();
+  } else if (BACKEND === 'omp') {
+    const configured = splitOmpSelection(parseOmpConfig(path.join(OMP_AGENT_DIR, 'config.yml')).defaultSelection);
+    detectedModel = sanitizeDeclaredValue(configured.model);
+    detectedEffort = sanitizeDeclaredValue(configured.effort);
+  }
+  const selection = new URLSearchParams({
+    backend: BACKEND, model: effectiveModel(), effort: reportedReasoningEffort(),
+  });
+  const enabled = hubs.filter(h => !h.disabled);
+  // A hive needs the registration token to apply this contributor's model
+  // exception. Each hive gets only its own: without one token per hive, makeHub
+  // falls back to the first, which must not reach another hive.
+  const tokensPaired = rawTokenList.length === rawHubList.length;
+  const outcomes = await Promise.all(enabled.map(async hub => {
+    const label = sanitizeHubText(hub.sourceURL);
+    try {
+      const url = new URL(hub.url);
+      if (url.protocol !== 'ws:' && url.protocol !== 'wss:') throw new Error('invalid hub protocol');
+      url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
+      url.pathname = url.pathname.replace(/\/api\/contribute\/ws\/?$/, '/api/contribute/check');
+      url.search = selection.toString();
+      const headers = tokensPaired && hub.regToken ? { Authorization: `Bearer ${hub.regToken}` } : {};
+      const response = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(3000) });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const result = await response.json();
+      if (typeof result?.allowed !== 'boolean' || (!result.allowed && !sanitizeHubText(result.reason))) throw new Error('unexpected response');
+      return { label, result };
+    } catch {
+      return { label };
+    }
+  }));
+  const refused = outcomes.length > 0 && outcomes.every(({ result }) => result?.allowed === false);
+  for (const { label, result } of outcomes) {
+    if (!result) {
+      console.error(`Note: model admission check unavailable for ${label}; the relay will check when it connects.`);
+    } else if (!result.allowed) {
+      console.error(`✗ ${label}: ${sanitizeHubText(result.reason)}${refused ? '. The contributor was not started.' : ''}`);
+      for (const line of modelRejectionLines(result)) console.error(line);
+    } else if (sanitizeHubText(result.note)) {
+      console.error(`Note: ${label}: ${sanitizeHubText(result.note)}`);
+      for (const line of modelRejectionLines(result)) console.error(line);
+    }
+  }
+  return !refused;
 }
 
 function formatHubAnnouncementLine(hub, ann) {
@@ -9970,7 +10032,9 @@ let deliveredVerdictBaseline = null;
 // no block is known and the line alone decides, as before.
 let deliveredVerdictBaselineBlock = null;
 
-if (CONTRIBUTOR_MODE === MODE_HEADLESS) {
+if (CHECK_ADMISSION) {
+  // No pane polling or headless status writes for a read-only preflight.
+} else if (CONTRIBUTOR_MODE === MODE_HEADLESS) {
   // Headless mode has no tmux pane to scrape for readiness. Each task spawns
   // its own one-shot CLI process on demand, so there is nothing to "become
   // ready" — the relay is ready to accept work as soon as it authenticates.
@@ -15754,9 +15818,10 @@ function handleShutdownSignal(signal) {
   });
 }
 
-process.on('SIGTERM', () => handleShutdownSignal('SIGTERM'));
-process.on('SIGINT', () => handleShutdownSignal('SIGINT'));
-process.on('SIGUSR1', handleProfileSwitchSignal);
+if (!CHECK_ADMISSION) {
+  process.on('SIGTERM', () => handleShutdownSignal('SIGTERM'));
+  process.on('SIGINT', () => handleShutdownSignal('SIGINT'));
+  process.on('SIGUSR1', handleProfileSwitchSignal);
 
 // Last-resort backstop (kubestellar/hive#5655): the scoped token must never
 // outlive the process, however it exits. 'exit' fires on a normal return, on
@@ -15764,16 +15829,19 @@ process.on('SIGUSR1', handleProfileSwitchSignal);
 // crash path of an uncaught exception — everything short of SIGKILL. Exit
 // handlers must be synchronous; a bare unlink is, and it is a no-op when
 // cleanup() already dropped the credential (or none was ever written).
-process.on('exit', () => {
-  try { fs.unlinkSync(GH_TOKEN_CACHE); } catch (_) {}
-  try { fs.unlinkSync(FORGEJO_TOKEN_CACHE); } catch (_) {}
-  clearTaskFooter();
-});
+  process.on('exit', () => {
+    try { fs.unlinkSync(GH_TOKEN_CACHE); } catch (_) {}
+    try { fs.unlinkSync(FORGEJO_TOKEN_CACHE); } catch (_) {}
+    clearTaskFooter();
+  });
+}
 
 // Test hook: when HIVE_RELAY_TEST_MODE=1 the relay exposes its internals and
 // does NOT open a hub connection, so contributor-relay.test.js can drive the
 // restart/queueing/give-up logic directly. Production runs never set this.
-if (process.env.HIVE_RELAY_TEST_MODE === '1') {
+if (CHECK_ADMISSION) {
+  checkAdmission().then(allowed => { process.exitCode = allowed ? 0 : 1; });
+} else if (process.env.HIVE_RELAY_TEST_MODE === '1') {
   module.exports = {
     __batch: () => batch,
     __batchConfig: () => BATCH_CONFIG,

@@ -413,6 +413,36 @@ function hiveWidgetMergedPeriods(merged, merges) {
   return { today: pick(merged.today, pendingToday), week: pick(merged.week, pendingMerges.length) };
 }
 
+// Pure: the ledger's merge velocity as the header renders it, or null when
+// the payload does not carry one (an older hive) — absence hides the rate
+// while a genuine 0 renders "0.0/hr". The number is the server's own
+// helper answer: merges in the trailing window divided by the window in
+// hours (the dashboard's Merged chip reads the same field), so the two
+// surfaces agree for one snapshot without either recomputing it.
+function hiveWidgetMergedVelocity(merged) {
+  if (!merged) return null;
+  const raw = merged.velocityPerHour;
+  if (raw === null || raw === undefined || raw === "" || !Number.isFinite(Number(raw))) return null;
+  const windowMinutes = Math.max(1, Math.floor(Number(merged.velocityWindowMinutes) || 60));
+  return { perHour: Math.max(0, Number(raw)), windowMinutes: windowMinutes };
+}
+
+// Pure: the velocity counter's render input beside the M / today / 7d
+// odometers, or null when the ledger carries no rate. One decimal keeps a
+// quiet hive honest; the tooltip names the window and uses the same words
+// as the dashboard chip's.
+function hiveWidgetVelocitySpec(merged) {
+  const v = hiveWidgetMergedVelocity(merged);
+  if (!v) return null;
+  return {
+    key: "velocity",
+    label: "rate",
+    value: v.perHour,
+    text: v.perHour.toFixed(1) + "/hr",
+    tooltip: "Merges per hour · trailing " + v.windowMinutes + " min",
+  };
+}
+
 // Pure: one counter's per-digit odometer plan. Each digit is a wheel over a
 // 0-9 strip; from is the previous digit at the same decimal place and roll
 // says whether that wheel changes. A value that grew a place treats the new
@@ -622,44 +652,17 @@ function showMergeToast(key, palette, index) {
   return toast;
 }
 
-// Turn a skin colour (hex or rgb/rgba) into an rgba() at the given alpha so
-// the scrollbar thumb can ride the skin's text colour without ever painting an
-// opaque (white) bar. An unparseable value is passed through unchanged.
-function hiveWidgetAlpha(color, alpha) {
-  const c = String(color || "").trim();
-  const hex = c.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
-  if (hex) {
-    let h = hex[1];
-    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
-    const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
-    return "rgba(" + r + "," + g + "," + b + "," + alpha + ")";
-  }
-  const rgb = c.match(/^rgba?\(([^)]+)\)$/i);
-  if (rgb) {
-    const parts = rgb[1].split(",").map((s) => s.trim());
-    if (parts.length >= 3) return "rgba(" + parts[0] + "," + parts[1] + "," + parts[2] + "," + alpha + ")";
-  }
-  return c;
-}
-
-// The widget body's scrollbar: thin, transparent at rest, and never an opaque
-// white bar over the row text. Standards properties for Firefox, WebKit pseudo
-// rules for Übersicht's Chromium. The thumb uses the skin's text colour at a
-// low alpha and warms on hover; the track stays transparent. Scoped to
+// The widget body's scrollbar: hidden entirely. On macOS Übersicht the
+// native overlay scrollbar ignored the previous transparent-thin styling and
+// painted an opaque white bar over the row text; the standards colour
+// property appears to request that native overlay bar. scrollbar-width:none
+// plus the WebKit display:none rules guarantee no painted bar, while the body
+// still scrolls by wheel, trackpad and keyboard. Scoped to
 // [data-hive-widget-body] only, so no other scroll region is touched.
-function hiveWidgetScrollbarCss(C) {
-  const thumb = hiveWidgetAlpha(C.text, 0.28);
-  const thumbHover = hiveWidgetAlpha(C.text, 0.45);
-  const edge = hiveWidgetAlpha(C.border, 0.5);
+function hiveWidgetScrollbarCss() {
   return [
-    "[data-hive-widget-body]{scrollbar-width:thin;scrollbar-color:transparent transparent;}",
-    "[data-hive-widget-body]:hover{scrollbar-color:" + thumb + " transparent;}",
-    "[data-hive-widget-body]::-webkit-scrollbar{width:6px;height:6px;background:transparent;}",
-    "[data-hive-widget-body]::-webkit-scrollbar-track{background:transparent;border:0;}",
-    "[data-hive-widget-body]::-webkit-scrollbar-thumb{background:transparent;border-radius:999px;border:1px solid " + edge + ";}",
-    "[data-hive-widget-body]:hover::-webkit-scrollbar-thumb{background:" + thumb + ";}",
-    "[data-hive-widget-body]::-webkit-scrollbar-thumb:hover{background:" + thumbHover + ";}",
-    "[data-hive-widget-body]::-webkit-scrollbar-corner{background:transparent;}",
+    "[data-hive-widget-body]{scrollbar-width:none;-ms-overflow-style:none;}",
+    "[data-hive-widget-body]::-webkit-scrollbar{display:none;width:0;height:0;}",
   ].join("\n");
 }
 
@@ -985,22 +988,45 @@ function hiveWidgetActionLetter(action) {
   return null;
 }
 
+// ── The CI gate on the letters ──
+// A row whose head's CI is red or inconclusive offers no approval and no
+// merge: `a` and `m` are not drawn, and `l` posts one instruction to the
+// author instead of deciding the merge. The row
+// carries the state as `ci` (green | red | inconclusive | running), the same
+// one the Activity Monitor reads from human_gate.ci; the server also narrows
+// the decisions list itself, and this keeps the letters honest on an older
+// payload or a hand-built row.
+const CI_NUDGE_NAME = "Ask author to fix CI";
+const CI_BLOCKED_LETTERS = ["a", "m"];
+function hiveWidgetCIBlocks(it) {
+  const ci = String((it && it.ci) || "");
+  return ci === "red" || ci === "inconclusive";
+}
+
 // Pure: the letter affordances one row shows, in the payload's order. One
 // chip per letter: merge-now and queue-merge are the same verb to the
 // operator, so an enabled twin replaces a disabled one rather than drawing two
 // `m`s. `enabled` keeps the server's answer; a disabled letter renders muted
-// with the server's reason and links nowhere.
+// with the server's reason and links nowhere. On a CI-blocked head the
+// approval and the merge are gone and the decision letter is the nudge.
 function hiveWidgetRowActions(it) {
   const list = Array.isArray(it && it.decisions) ? it.decisions : [];
+  const blocked = hiveWidgetCIBlocks(it);
   const byLetter = {};
   const out = [];
   for (let i = 0; i < list.length; i++) {
     const dec = list[i] || {};
     const spec = hiveWidgetActionLetter(dec.action);
     if (!spec) continue;
+    if (blocked && CI_BLOCKED_LETTERS.indexOf(spec.letter) >= 0) continue;
+    const nudge = blocked && String(dec.action || "") === "decide:delegate";
     const entry = {
       letter: spec.letter,
-      name: spec.name,
+      // The nudge's own name, never the generic "Let hive decide": on this
+      // head the verb is not a merge decision (the server drops the
+      // approval and the merges itself; this keeps the letters honest on an
+      // older payload too).
+      name: nudge ? CI_NUDGE_NAME : spec.name,
       action: String(dec.action || ""),
       enabled: dec.enabled !== false,
       reason: String(dec.reason || ""),
@@ -1072,6 +1098,7 @@ export const render = ({ output }) => {
   // a real payload updates it.
   let mergedShown = null; // the counter's number; null = the hive sent no ledger
   let counterSpecs = []; // total / today / 7d, as rendered in the header
+  let velocitySpec = null; // the ledger's merge rate, beside the counters
   if (fetchOk && online) {
     const reduced = hiveWidgetReducedMotion();
     const merged = hiveWidgetMergedSummary(d);
@@ -1102,6 +1129,9 @@ export const render = ({ output }) => {
       // roll lands with the glyph (dashboard #15568); otherwise draw the new
       // value and roll immediately.
       counterSpecs = hiveWidgetCounterSpecs(mergedShown, prevShown, nextPeriods, prevPeriods, merged, celebration.roll === "landing");
+      // The rate is plain text beside the counters — no wheel, no flight —
+      // so it updates on every poll regardless of the celebration plan.
+      velocitySpec = hiveWidgetVelocitySpec(merged);
       if (mergePlan.fresh.length) {
         scheduleMergeFlourish(mergePlan.fresh, C, counterSpecs, celebration);
       } else if (!reduced) {
@@ -1112,6 +1142,7 @@ export const render = ({ output }) => {
       // all rather than a fake zero, and forget any stale state.
       mergeCounter = null;
       mergePeriodPrev = { today: null, week: null };
+      velocitySpec = null;
     }
   }
 
@@ -1204,7 +1235,7 @@ export const render = ({ output }) => {
 
   return (
     <div style={container} data-hive-widget>
-      <style dangerouslySetInnerHTML={{ __html: hiveWidgetScrollbarCss(C) }} />
+      <style dangerouslySetInnerHTML={{ __html: hiveWidgetScrollbarCss() }} />
       <div style={header} data-hive-merge-header>
         <span onMouseDown={onDragStart} style={{ cursor: "grab", color: C.muted, userSelect: "none" }}>⋮⋮</span>
         <span>ACTIVITY DETAIL</span>
@@ -1221,6 +1252,21 @@ export const render = ({ output }) => {
                 {hiveWidgetOdometer(spec.key, spec.display)}
               </span>
             ))}
+            {velocitySpec && (
+              <span
+                data-hive-merged-counter="velocity"
+                title={velocitySpec.tooltip}
+                style={{ display: "inline-flex", alignItems: "baseline", gap: 2, fontSize: 9, fontWeight: 700, color: C.ok, whiteSpace: "nowrap" }}
+              >
+                <span style={{ color: C.muted, fontSize: 8 }}>{velocitySpec.label}</span>
+                {/* A rate, not a count: plain text, no wheels, so reduced
+                    motion needs no branch. A fixed min width means a poll
+                    that changes 0.0 to 12.0 never reflows the header. */}
+                <span data-hive-merged-velocity aria-label={velocitySpec.text} style={{ display: "inline-block", minWidth: "3.2em", fontVariantNumeric: "tabular-nums" }}>
+                  {velocitySpec.text}
+                </span>
+              </span>
+            )}
           </span>
         )}
         {nh > 0 && (

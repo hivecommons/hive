@@ -42,7 +42,7 @@ func TestStageTrackerLetHiveDecidePreviewTagsPend(t *testing.T) {
 		"const caption = stageTrackerActingCaption('decide:delegate:preview');",
 		"caption, undefined, 'decide:delegate');",
 		`'decide:delegate:preview': 'Asking the hive…'`,
-		"picked = await stageTrackerDelegatePlanDialog(() => Promise.all(items.map(stageTrackerFetchDelegatePlan)), stageTrackerSentinelPreface(items), { subject: stageTrackerDelegatePlanSubject(items), caption, onSettled: () => stageTrackerClearPending(pend) });",
+		"picked = await stageTrackerDelegatePlanDialog(() => Promise.all(items.map(stageTrackerFetchDelegatePlan)), stageTrackerSentinelPreface(items), { subject: stageTrackerDelegatePlanSubject(items), caption, copy: nudge ? { nudge: true, title: nudgeLabel, primary: nudgeLabel } : null, onSettled: () => stageTrackerClearPending(pend) });",
 		"stageTrackerLeadBusySync(n.querySelector(':scope > .ham-row-head .ham-lead-act[data-ham-act]'), busy[key] ? busy[key].busy : '', busy[key] ? busy[key].caption : '');",
 	} {
 		if !strings.Contains(html, want) {

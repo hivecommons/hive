@@ -27,6 +27,8 @@ TMUX_SESSION="contributor"
 
 # Save env vars passed via docker -e (before config file overrides them)
 _DOCKER_BACKEND="${AGENT_BACKEND:-}"
+_DOCKER_MODEL="${AGENT_MODEL:-}"
+_DOCKER_EFFORT="${AGENT_REASONING_EFFORT:-}"
 _DOCKER_MAX_PARALLEL_FIXES="${HIVE_MAX_PARALLEL_FIXES:-}"
 _DOCKER_FIX_PR_TIMEOUT_MS="${HIVE_FIX_PR_TIMEOUT_MS:-}"
 _DOCKER_QUOTA_POOL_DIR="${HIVE_CONTRIBUTOR_QUOTA_POOL_DIR:-}"
@@ -89,6 +91,9 @@ HIVE_FIX_PR_TIMEOUT_MS="${_DOCKER_FIX_PR_TIMEOUT_MS:-${HIVE_FIX_PR_TIMEOUT_MS:-}
 [[ -n "$HIVE_MAX_PARALLEL_FIXES" ]] && export HIVE_MAX_PARALLEL_FIXES || true
 [[ -n "$HIVE_FIX_PR_TIMEOUT_MS" ]] && export HIVE_FIX_PR_TIMEOUT_MS || true
 export AGENT_BACKEND="${_DOCKER_BACKEND:-${AGENT_BACKEND:-claude}}"
+export AGENT_MODEL="${_DOCKER_MODEL:-${AGENT_MODEL:-}}"
+export AGENT_REASONING_EFFORT="${_DOCKER_EFFORT:-${AGENT_REASONING_EFFORT:-}}"
+unset _DOCKER_MODEL _DOCKER_EFFORT
 export HIVE_AGENT_SESSION="$TMUX_SESSION"
 export HIVE_AGENT_ID="contributor"
 export HIVE_CONTRIBUTOR_MODE="true"
@@ -660,6 +665,19 @@ if [[ "${HIVE_CONTRIBUTOR_AGENT_TEST_SEED_CLAUDE_CONFIG:-}" == "1" ]]; then
   exit 0
 fi
 
+# A mode name or mistyped backend has no CLI to run locally and should
+# be rejected before contacting any hive.
+if [[ -n "${KNOWN_BACKENDS:-}" && " ${KNOWN_BACKENDS} " != *" ${AGENT_BACKEND} "* ]]; then
+  echo "ERROR: $AGENT_BACKEND CLI not found."
+  echo "'$AGENT_BACKEND' is not a supported backend. Supported: ${KNOWN_BACKENDS}"
+  exit 1
+fi
+
+# Check the settings the CLI and relay will inherit before either starts.
+# Direct container and Kubernetes launches have no host preflight.
+export GOOSE_MODEL
+node "${SCRIPT_DIR}/contributor-relay.js" --check-admission
+
 echo "=== Hive Contributor Agent (ClankeR) ==="
 echo "Hub:     $HIVE_HUB"
 echo "Backend: $AGENT_BACKEND"
@@ -701,11 +719,7 @@ case "$STATUS" in
     # command that does run: local mode uses the host CLI (#7661). The
     # predicate is the root-owned marker src/Dockerfile.contributor bakes in,
     # the same one the codex sandbox probe keys off.
-    # An unknown backend (e.g. `krun`, #13249) has no host CLI to fall back
-    # to, so never suggest `just contribute-hive <it> local` for it.
-    if [[ -n "${KNOWN_BACKENDS:-}" && " ${KNOWN_BACKENDS} " != *" ${AGENT_BACKEND} "* ]]; then
-      echo "'$AGENT_BACKEND' is not a supported backend. Supported: ${KNOWN_BACKENDS}"
-    elif declare -F codex_inside_contributor_container >/dev/null 2>&1 \
+    if declare -F codex_inside_contributor_container >/dev/null 2>&1 \
         && codex_inside_contributor_container; then
       echo "$AGENT_BACKEND is not in the contributor image, so container mode cannot run it."
       echo "(Your host's $AGENT_BACKEND, if any, is not what the container sees.)"

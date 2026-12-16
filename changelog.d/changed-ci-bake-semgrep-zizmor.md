@@ -1,1 +1,0 @@
-- CI runner image bakes semgrep, zizmor, shellcheck, zstd and rsync (tag `toolchain-bake-3`), so the static-security jobs can move to the self-hosted pool without a per-job pip install.

@@ -860,12 +860,15 @@ echo "contributor-agent OMP knowledge and preflight tests passed"
 # the container (a derived image's host-side reuse, k8s pods built from
 # another base) the plain message stays. The container predicate is stubbed
 # through the same HIVE_PRE_AGENT_HOOK seam the codex sandbox probe uses.
+mkdir -p "${WORK_DIR}/node-bin"
+ln -s "$(command -v node)" "${WORK_DIR}/node-bin/node"
 run_missing_cli_startup() {
   # $1: stub for codex_inside_contributor_container's return
   local in_container="$1"
   env -i \
-    PATH="${CORE_PATH}" \
+    PATH="${WORK_DIR}/node-bin:${CORE_PATH}" \
     HOME="$HOME_DIR" \
+    HIVE_HUB="ws://127.0.0.1:0/contribute" \
     HIVE_REGISTRATION_TOKEN="test-token" \
     HIVE_ENTRYPOINT_HOOK_DIR="${WORK_DIR}/empty-entrypoint.d" \
     HIVE_PRE_AGENT_HOOK="codex_inside_contributor_container(){ return ${in_container}; }" \

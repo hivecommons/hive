@@ -19,7 +19,14 @@
 #      "../../cmd/hive/main.go"), or
 #   4. it is in ALWAYS_PKGS below (tests that walk the whole source tree).
 #
-# Anything this script cannot reason about falls back to `all`: a change
+# Dashboard assets are the one non-Go exception: a non-Go file under
+# src/pkg/dashboard/ (embedded static assets, widgets, JS tests) or the
+# top-level dashboard/ widget tree (not openapi.json, which stays a fallback,
+# nor any testdata/) selects every package in the src/pkg/dashboard tree plus
+# their reverse dependencies, and rule 3 below still selects any test that
+# names the file. The static tree is go:embed'ed into that package only.
+#
+# Anything else this script cannot reason about falls back to `all`: a change
 # outside src/ (workflows, CI scripts, bin/, config/, Justfile, Makefile,
 # dashboard/openapi.json — all read or executed by tests or shards), go.mod,
 # go.sum, go.work or the nested Crux module's crux/go.mod and crux/go.sum,
@@ -86,7 +93,28 @@ while IFS= read -r f; do
   case "$f" in
     changelog.d/*|CHANGELOG.md|docs/*) continue ;;  # never read by Go tests
     src/*) ;;
+    dashboard/openapi.json) full "$f is read by tests across packages" ;;
+    dashboard/*) ;;
     *) full "$f is outside src/" ;;
+  esac
+  case "$f" in
+    dashboard/*|src/pkg/dashboard/*)
+      case "$f" in
+        */testdata/*|*.go) ;;
+        *)
+          # Dashboard asset: seed the whole src/pkg/dashboard package tree.
+          dash=$(awk -F'|' -v d="$repo_root/src/pkg/dashboard" '$1 == d || index($1, d "/") == 1 { print $2 }' <<<"$dir_map")
+          [ -n "$dash" ] || full "$f: no src/pkg/dashboard packages found"
+          seeds="$seeds$dash"$'\n'
+          rdep_seeds="$rdep_seeds$dash"$'\n'
+          literals="$literals$(basename "$f")\""$'\n'
+          continue
+          ;;
+      esac
+      ;;
+  esac
+  case "$f" in
+    dashboard/*) full "$f is a Go file outside src/" ;;
   esac
   rel=${f#src/}
   case "$rel" in

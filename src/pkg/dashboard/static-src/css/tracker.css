@@ -837,6 +837,12 @@
     .ham-merged-count .ham-merged-ico .oc-version-bee-head { fill: var(--text-muted); }
     .ham-merged-count .ham-merged-n { font-variant-numeric: tabular-nums; font-weight: var(--fw-semibold); font-size: var(--ham-odo-digit); color: var(--text); }
     .ham-merged-count .ham-merged-sub { color: var(--text-muted); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); }
+    /* Merge velocity: a compact rate beside the odometer, never a wheel.
+       Its window and definition ride in the span's own tooltip; the chip
+       itself stays the server's count. Hidden (old hive / no payload) is
+       the element's hidden attribute, so nothing shifts until a value
+       arrives. */
+    .ham-merged-count .ham-merged-vel { color: var(--text-faint); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); white-space: nowrap; }
     .ham-merged-count.cue-tick { animation: cue-count-pop 320ms ease-out; }
     .ham-merged-count .ham-merged-n, .ham-merged-count .ham-merged-sub { position: relative; display: inline-flex; align-items: center; }
     /* The drum: one wrap of columns per counter, laid out inline (it is the

@@ -449,21 +449,17 @@ func githubClaimHooksOn(queue *claimEffectQueue, ctx context.Context, cfg *confi
 					}
 				}
 				if label {
-					// The stage is a fact for the engine (ADR-0025): a live
-					// claim derives to stage/020-claimed, or stage/030 when
-					// it carries PR evidence. The engine re-reads the issue
-					// and replaces whatever stage it carries, so a claim
-					// landing seconds after the reconciler staged it 010
-					// replaces that label rather than joining it (#12512).
-					run("claimed stage", c, func(ctx context.Context, gh *github.Client) error {
-						return gh.StageFacts().Claimed(ctx, gh.IssueStageRef(c.Repo, c.Issue), claimFactFor(c))
-					})
-					// The "who" modifier: generic `human` for a human principal,
-					// agent name for a hive-agent claim, never a login or a
-					// backend name (claims.ClaimedByPrefix).
-					run("claimed-by label", c, func(ctx context.Context, gh *github.Client) error {
-						_, _, err := gh.ApplyClaimedByLabel(ctx, c.Repo, c.Issue, c)
-						return err
+					// The claim's stage and its "who" label are ONE write
+					// (hivecommons/hive#24247): stage/010-actionable must never
+					// sit next to a live claim, so the label is applied first
+					// and removed again if the stage write fails, rather than
+					// leaving the issue mislabelled. The stage is a fact for
+					// the engine (ADR-0025): a live claim derives to
+					// stage/020-claimed, or stage/030 when it carries PR
+					// evidence, replacing whatever stage the issue wears
+					// (#12512).
+					run("claimed stage and label", c, func(ctx context.Context, gh *github.Client) error {
+						return stageWithClaimLabel(ctx, gh, c, nil, logger)
 					})
 				}
 			})
@@ -487,18 +483,14 @@ func githubClaimHooksOn(queue *claimEffectQueue, ctx context.Context, cfg *confi
 					}
 				}
 				if label {
-					run("claimed stage", now, func(ctx context.Context, gh *github.Client) error {
-						return gh.StageFacts().Claimed(ctx, gh.IssueStageRef(now.Repo, now.Issue), claimFactFor(now))
-					})
 					run("preempted label", now, func(ctx context.Context, gh *github.Client) error {
 						return gh.AddLabels(ctx, now.Repo, now.Issue, []string{claims.PreemptedLabel(previous.Holder)})
 					})
-					run("claimed-by label", now, func(ctx context.Context, gh *github.Client) error {
-						if err := gh.RemoveClaimedByLabel(ctx, previous.Repo, previous.Issue, previous); err != nil {
-							return err
-						}
-						_, _, err := gh.ApplyClaimedByLabel(ctx, now.Repo, now.Issue, now)
-						return err
+					// As on a fresh claim, the stage and the claimed-by label
+					// move together; the displaced holder's label comes off in
+					// the same unit (hivecommons/hive#24247).
+					run("takeover stage and label", now, func(ctx context.Context, gh *github.Client) error {
+						return stageWithClaimLabel(ctx, gh, now, &previous, logger)
 					})
 				}
 			})
@@ -569,6 +561,44 @@ func githubClaimHooksOn(queue *claimEffectQueue, ctx context.Context, cfg *confi
 // the label, is what claim detection reads.
 func claimFactFor(c claims.Claim) stageengine.ClaimFact {
 	return stageengine.ClaimFact{Holder: c.Holder, Kind: c.Kind, Until: c.ExpiresAt, PRStarted: c.PRStarted}
+}
+
+// stageWithClaimLabel writes a claim's claimed-by label and its stage as one
+// unit (hivecommons/hive#24247). The label goes on first; if the stage write
+// then fails the label is taken off again, so the issue can never wear a live
+// claim's label at stage/010-actionable. previous, on a takeover, has its own
+// claimed-by label removed in the same unit. Every call is best-effort from the
+// caller's point of view: the ledger stays authoritative either way, and
+// Activity Detail now renders a live claim from the ledger even when the label
+// write failed.
+func stageWithClaimLabel(ctx context.Context, gh *github.Client, c claims.Claim, previous *claims.Claim, logger *slog.Logger) error {
+	if gh == nil {
+		return nil
+	}
+	var labelErr error
+	if previous != nil && previous.Holder != "" {
+		labelErr = gh.RemoveClaimedByLabel(ctx, previous.Repo, previous.Issue, *previous)
+	}
+	if labelErr == nil {
+		if _, _, err := gh.ApplyClaimedByLabel(ctx, c.Repo, c.Issue, c); err != nil {
+			labelErr = err
+		}
+	}
+	// The stage is written even when the label write failed: the claim record
+	// is what Activity Detail renders, and a stage without its modifier is
+	// the safe half of the pair (hivecommons/hive#24247).
+	if stageErr := gh.StageFacts().Claimed(ctx, gh.IssueStageRef(c.Repo, c.Issue), claimFactFor(c)); stageErr != nil {
+		// The stage could not be written, so the claim's label must not stay:
+		// that is exactly stage/010-actionable sitting next to a live claim.
+		if labels := gh.ClaimedByLabels(c); len(labels) > 0 {
+			if rerr := gh.RemoveLabelsFresh(ctx, c.Repo, c.Issue, labels...); rerr != nil && logger != nil { // writeback:solicited rollback of the label this claim hook just wrote
+				logger.Warn("issue-claims: claim label rollback after stage write failure failed",
+					"issue", c.Key(), "labels", labels, "error", rerr)
+			}
+		}
+		return stageErr
+	}
+	return labelErr
 }
 
 // claimsInflightLookup makes the ledger a scheduler in-flight source: an

@@ -295,6 +295,13 @@ func TestClaims_LeaseRevokeKeepsClaimCoveredByHoldersPR(t *testing.T) {
 		}
 		return ghpkg.IssueClaim{}, false
 	}
+	issueOpen := true
+	s.deps.IssueStateLabels = func(repo string, number int) ([]string, bool, bool) {
+		if repo == "myorg/repo1" && number == 1 {
+			return []string{"stage/020-claimed"}, issueOpen, true
+		}
+		return nil, false, false
+	}
 	if err := hub.recordLease(identity, "t-1", "myorg/repo1", 1, "contributor", 3, time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -315,11 +322,27 @@ func TestClaims_LeaseRevokeKeepsClaimCoveredByHoldersPR(t *testing.T) {
 	}
 
 	open = false
+	// #24247: the PR closing without merging is not the work ending, so the
+	// claim stays until the issue closes or every covering PR has merged.
+	if n := hub.sweepPRHeldClaims(); n != 0 {
+		t.Fatalf("sweep released %d claims on a closed-unmerged PR, want 0", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 1); !ok {
+		t.Fatal("PR-held claim dropped by a PR that closed unmerged")
+	}
+	merged := covering
+	merged.MergedPR, merged.PRState = true, ghpkg.PRStateMerged
+	s.deps.IssueClaimed = func(repo string, number int) (ghpkg.IssueClaim, bool) {
+		if repo == "myorg/repo1" && number == 1 {
+			return merged, true
+		}
+		return ghpkg.IssueClaim{}, false
+	}
 	if n := hub.sweepPRHeldClaims(); n != 1 {
-		t.Fatalf("sweep released %d claims once the PR closed, want 1", n)
+		t.Fatalf("sweep released %d claims once every covering PR merged, want 1", n)
 	}
 	if _, ok := l.Lookup("myorg/repo1", 1); ok {
-		t.Fatal("PR-held claim survived its PR closing")
+		t.Fatal("PR-held claim survived every covering PR merging")
 	}
 }
 
@@ -350,7 +373,8 @@ func TestClaims_LeaseRevokeWithoutHoldersPRReleasesClaim(t *testing.T) {
 
 // A PR-less task_complete releases the claim with a completion reason, not
 // "lease revoked", while a real revocation keeps "lease revoked"
-// (hivecommons/hive#22741).
+// (hivecommons/hive#22741). A no_work_needed verdict is the exception: it is a
+// guess, so the claim is kept (hivecommons/hive#24247, #24200).
 func TestClaims_CompletionReleaseIsNotRecordedAsRevocation(t *testing.T) {
 	hub, s, l := claimsHub(t)
 	s.deps.IssueClaimed = func(string, int) (ghpkg.IssueClaim, bool) { return ghpkg.IssueClaim{}, false }
@@ -376,17 +400,21 @@ func TestClaims_CompletionReleaseIsNotRecordedAsRevocation(t *testing.T) {
 	claim(3, "t-3")
 	hub.revokeLease(identity, "t-3")
 
-	want := []string{"task completed: no_work_needed", "task completed without a PR", "lease revoked"}
+	want := []string{"task completed without a PR", "lease revoked"}
 	if strings.Join(reasons, "|") != strings.Join(want, "|") {
 		t.Fatalf("release reasons = %q, want %q", reasons, want)
 	}
-	for n := 1; n <= 3; n++ {
+	// #24200: the no_work_needed guess left #1's claim standing.
+	if c, ok := l.Lookup("myorg/repo1", 1); !ok || c.Holder != "worker" {
+		t.Fatalf("no_work_needed completion released the claim: %+v ok=%v", c, ok)
+	}
+	for n := 2; n <= 3; n++ {
 		if c, ok := l.Lookup("myorg/repo1", n); ok {
 			t.Fatalf("issue %d: claim survived its release: %+v", n, c)
 		}
 	}
 	got := claims.ReleaseComment(claims.Claim{Holder: "worker", Kind: claims.KindContributor}, reasons[0])
-	if strings.Contains(got, "lease revoked") || !strings.Contains(got, "released (task completed: no_work_needed)") {
+	if strings.Contains(got, "lease revoked") || !strings.Contains(got, "released (task completed without a PR)") {
 		t.Fatalf("completion release comment = %q, want a task-completed reason", got)
 	}
 }

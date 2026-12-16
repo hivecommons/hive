@@ -11,6 +11,57 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.231.1)
+
+### Fixed
+
+- fix: anchor the skins list to its trigger and even out the view-level cells (#24256)
+
+## 2026-12-16 (v6.231.0)
+
+### Added
+
+- Settings → Hub now manages per-contributor exceptions to the Model Filter and effort floor ([#24114](https://github.com/hivecommons/hive/issues/24114)). The panel lists each granted exception with its models, effort floor, expiry, note and grant provenance, a "testing" badge while it is in force, and a short result read from the contributor's PRs since the grant. An owner grants and removes exceptions there; the write uses the existing owner-only `PUT`/`DELETE /api/contributors/{id}/model-exception` routes, and the exception data stays out of the public `/api/contribute/fleet` response.
+- The Activity Monitor's Merged chip and the activity-detail widget now show merge velocity — merges per hour over the trailing 60 minutes — beside the merge counters.
+
+### Changed
+
+- The Activity Monitor and the activity-detail widget no longer offer "Approve as-is" or a merge on a row whose CI is red or inconclusive; the one decision verb there reads "Ask author to fix CI" and posts a single instruction to make the checks pass.
+
+### Fixed
+
+- Inception (spek) and other user sessions on GitHub Copilot CLI no longer try to self-update and print a misleading `EACCES` error: the session environment now sets `COPILOT_AUTO_UPDATE=false` beside `DISABLE_AUTOUPDATER=1`, so new and resumed sessions run the version the image pins (#24218).
+- Contributor launchers check the hive’s model and reasoning-effort policy before starting a session, and show accepted models and how to ask a maintainer when the hive refuses. A contributor with a model exception passes the check, and one with no model set yet is told how to set it and still starts ([#24112](https://github.com/hivecommons/hive/issues/24112)).
+
+## 2026-12-15 (v6.230.2)
+
+### Fixed
+
+- Concurrent contributor updates no longer overwrite newer cooldown, streak, or verdict snapshots within a hub, and the outgoing hub stops starting ledger writes when a rollout drain begins ([#24234](https://github.com/hivecommons/hive/issues/24234)).
+- fix: pin the half-width strip test to the strip rule, not its scrollbar pseudo-rule (#24254)
+
+## 2026-12-15 (v6.230.1)
+
+### Changed
+
+- CI runner image bakes semgrep, zizmor, shellcheck, zstd and rsync (tag `toolchain-bake-3`), so the static-security jobs can move to the self-hosted pool without a per-job pip install.
+- Collapsed agent and repo tile strips hide their horizontal scrollbar (the strip still scrolls); the Control Panel header no longer shows a scrollbar track over its tiles.
+
+### Fixed
+
+- The scheduler no longer files a fleet self-report when its once-per-pass ioscan classifier per-pass call-limit warning repeats across passes. The WARN stays in local logs and the `budget_exhausted` audit skip is unchanged; a classifier that cannot answer still reports ([#24236](https://github.com/hivecommons/hive/issues/24236)).
+- Fixed containerized `opencode` contributor startup failing with `mkdir: cannot create directory '/home/dev/.local/state': Permission denied` by pre-creating `/home/dev/.local/{share,state}` owned by `dev:dev` in `src/Dockerfile.contributor`, bumped pinned `opencode` to `v2.5.1` in both Dockerfiles, and forwarded `OLLAMA_API_KEY` into the contributor container in `Justfile`.
+
+## 2026-12-15 (v6.230.0)
+
+### Added
+
+- The admin MCP gains `repository.clanker_requested`, which sets or clears one repository's clanker-requested overrides (action, approved tiers, approved accounts, close and park notices) through the same save as the dashboard's repository rows, resolving added logins to account IDs and flagging widening when an author would be treated more leniently, including when removing an override lets a looser hive-wide value apply. `repository.clanker_requested_backlog` runs the backlog close: its preview lists the parked PRs it would close, and its confirmation closes exactly those or is refused if the list changed ([#24145](https://github.com/hivecommons/hive/issues/24145)).
+
+### Fixed
+
+- Bake python3-venv, python3-pip and make into the CI runner image so pool-routed semgrep and zizmor jobs (python3 -m venv) work like on hosted runners (#24160).
+
 ## 2026-12-15 (v6.229.0)
 
 ### Added
