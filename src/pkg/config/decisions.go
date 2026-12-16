@@ -15,6 +15,37 @@ type DecisionsConfig struct {
 	// (repo settings, org config) is re-nudged instead of being held for the
 	// full cooldown (hivecommons/hive#21368). A Go duration string; default 72h.
 	OwnerActionNudgeInterval string `yaml:"owner_action_nudge_interval,omitempty" json:"owner_action_nudge_interval,omitempty"`
+	// GateProposal (`decisions.gate_proposal:`) gates the stale gate-proposal
+	// sweep (hivecommons/hive#24267, RFC #24265 item 2). Default off.
+	GateProposal GateProposalConfig `yaml:"gate_proposal,omitempty" json:"gate_proposal,omitempty"`
+}
+
+// GateProposalConfig (`decisions.gate_proposal:`) gates the stale
+// gate-proposal sweep (hivecommons/hive#24267, RFC #24265 item 2): a gate
+// proposal an agent lane filed parked at stage/045-needs-decision must
+// implement-or-decide, not sit indefinitely. Past stale_after, a gate
+// proposal with no `Risk: owner-only` rationale and no implementing pull
+// request gets one note (edited in place) naming the two ways out. The sweep
+// never un-parks, labels or closes the issue; it only surfaces the parked
+// proposal so it cannot silently accumulate in needs-human.
+type GateProposalConfig struct {
+	// StaleAfter (`decisions.gate_proposal.stale_after`) is how long a gate
+	// proposal may sit parked before the sweep surfaces it. A Go duration
+	// string. Default "" keeps the sweep OFF (the feature ships opt-in,
+	// #24267); "168h" (7 days) is the recommended setting and "0" also
+	// disables it.
+	StaleAfter string `yaml:"stale_after,omitempty" json:"stale_after,omitempty"`
+}
+
+// GateProposalStaleAfterDuration parses StaleAfter. Unset, unparsable, zero
+// and negative values all mean disabled: the sweep is strictly opt-in, and a
+// bad value must not turn it on (or shorten its age) by accident.
+func (c GateProposalConfig) StaleAfterDuration() time.Duration {
+	d, err := time.ParseDuration(strings.TrimSpace(c.StaleAfter))
+	if err != nil || d <= 0 {
+		return 0
+	}
+	return d
 }
 
 // DefaultOwnerActionNudgeInterval is the owner_action_nudge_interval default.

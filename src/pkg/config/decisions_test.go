@@ -142,3 +142,38 @@ func TestRequiresHumanDefaultApproveSoaks(t *testing.T) {
 		t.Errorf("sensitive soak shorter than normal must clamp up: %v/%v", n, s)
 	}
 }
+
+func TestGateProposalStaleAfter(t *testing.T) {
+	t.Parallel()
+	cases := map[string]time.Duration{
+		"":       0, // unset: the sweep ships default-off (#24267)
+		"  ":     0,
+		"0":      0, // an explicit zero also disables it
+		"-5m":    0, // a negative age is not an age
+		"bogus":  0, // a bad value must not turn the sweep on by accident
+		"90s":    90 * time.Second,
+		"168h":   168 * time.Hour,
+		" 72h\n": 72 * time.Hour,
+	}
+	for raw, want := range cases {
+		if got := (GateProposalConfig{StaleAfter: raw}).StaleAfterDuration(); got != want {
+			t.Errorf("StaleAfter %q → %v, want %v", raw, got, want)
+		}
+	}
+	if got := (DecisionsConfig{}).GateProposal.StaleAfterDuration(); got != 0 {
+		t.Errorf("zero-value DecisionsConfig must keep the sweep off, got %v", got)
+	}
+}
+
+func TestGateProposalConfigYAML(t *testing.T) {
+	t.Parallel()
+	var cfg struct {
+		Decisions DecisionsConfig `yaml:"decisions"`
+	}
+	if err := yaml.Unmarshal([]byte("decisions:\n  gate_proposal:\n    stale_after: 168h\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Decisions.GateProposal.StaleAfterDuration(); got != 168*time.Hour {
+		t.Fatalf("stale_after = %v, want 168h", got)
+	}
+}
