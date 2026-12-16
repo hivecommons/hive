@@ -24729,6 +24729,41 @@
         }
       }
     },
+    "/api/contribute/contributor": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Get one contributor's public contribution summary",
+        "description": "Returns the same contribution figures as /api/contribute/me for any GitHub login, which the dashboard's contributor panel shows when a name is clicked. Only a GitHub login names a person here; a contributor ID does not resolve. A login with no profile on this hive answers 200 with has_profile false. Read-only.",
+        "parameters": [
+          {
+            "name": "username",
+            "in": "query",
+            "required": true,
+            "description": "GitHub login, with or without a leading @",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The contributor's contribution summary, or has_profile false",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "username is missing"
+          }
+        }
+      }
+    },
     "/api/contribute/me": {
       "get": {
         "tags": [

@@ -311,6 +311,7 @@ function ccIssueLinkHTML(item, label, extra) { var u = ccIssueURL(item); return 
 		jsFunc(t, body, "clankerInFlightLines") + "\n" +
 		jsFunc(t, body, "clankerIdleLine") + "\n" +
 		jsFunc(t, body, "clankerPendingReworkLine") + "\n" +
+		jsFunc(t, body, "ccPersonName") + "\n" +
 		jsFunc(t, body, "renderClankers") + `
 // Capacity 3, primary issue + two spawned fixes, nothing pending.
 renderClankers([{github_username: 'bob', trust_tier: 'contributor', parallel_capacity: 3, fix_mode: 'spawn',

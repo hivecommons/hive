@@ -1112,11 +1112,11 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-mine{display:grid;grid-template-columns:repeat(auto-fit,minmax(94px,1fr));gap:10px;padding:14px 20px}
 .person-link{cursor:pointer;text-decoration:underline dotted;text-underline-offset:2px}
 .person-link:hover,.person-link:focus-visible{color:var(--cc-accent)}
-.person-panel{position:fixed;top:0;right:0;bottom:0;width:min(440px,100vw);z-index:60;background:var(--surface-1,var(--surface-2));border-left:1px solid var(--line-subtle);box-shadow:-8px 0 24px rgba(0,0,0,.25);overflow-y:auto;padding:var(--sp-4,16px)}
+.person-panel{position:fixed;top:0;right:0;bottom:0;width:min(440px,100vw);z-index:60;background:var(--surface-2);border-left:1px solid var(--line-subtle);overflow-y:auto;padding:var(--sp-4)}
 .person-panel[hidden]{display:none}
 .person-panel__head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
 .person-panel__head h3{margin:0;flex:1;word-break:break-all}
-.person-panel .cc-mine{padding:8px 0}
+.person-panel .cc-mine{padding:0}
 .person-panel__links{display:flex;gap:12px;flex-wrap:wrap;margin:8px 0}
 .person-panel h4{margin:16px 0 6px}
 .cc-mine-tile{background:var(--surface-2);border:1px solid var(--line-subtle);border-radius:8px;padding:9px 11px}
