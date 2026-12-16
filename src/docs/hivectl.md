@@ -120,6 +120,34 @@ Results go to stdout, errors to stderr. Exit codes:
 | 4 | Connection or timeout failure |
 | 5 | Hive API/server-side error |
 
+### Result object for commands that change state
+
+With `-o json` (or `yaml`, `jsonl`), a command that changes state prints
+exactly one result object on stdout, on success and on failure alike. The
+text it prints in table mode, prompts included, goes to stderr instead:
+
+```json
+{ "schema": "hive.result/v1", "ok": true, "command": "hives use", "target": "acme",
+  "changed": true, "warnings": [], "error": null }
+```
+
+- `changed` is `false` when the command found nothing to do (the hive was
+  already active, the hub already followed that mode, a confirmation was
+  declined).
+- `warnings` lists the warnings the command also wrote to stderr.
+- On failure `ok` is `false` and `error` is `{ "code": "...", "message": "..." }`;
+  `code` is `usage`, `auth`, `connection`, `api` or `failure`, matching exit
+  code 2, 3, 4, 5 or 1. A failed `hives hub adopt` or `refresh` can still
+  report `changed: true` when it enrolled some Hives before another failed.
+- `data`, when present, is the command's own payload: the server's answer to
+  `contribute tokens revoke`, the per-Hive rows of `hives hub adopt` and
+  `hives hub refresh`.
+
+The commands are `hives add`, `reissue`, `use`, `move`, `set`, `enable`,
+`disable`, `rename` and `remove`; `hives hub add`, `adopt`, `follow`,
+`refresh` and `remove`; `contribute login`; and `contribute tokens revoke`.
+Fields are only ever added; readers ignore fields they do not know.
+
 ## Commands
 
 Use these groups as reference after connecting successfully. Before changing an agent, inspect its current state; after a write, read it back. Server-side role and policy checks still apply.
@@ -1309,7 +1337,7 @@ hivectl hives use acme
 hivectl hives repos acme
 ```
 
-Use the exact saved name from `list` in place of `acme`. The active Hive is marked `*`. `use` saves the choice and signals a managed running relay; the current task keeps its original Hive and lease, and the next solicitation uses the new choice. If no managed relay is found, the change applies on next start. A saved change or reload signal is not remote acknowledgement.
+Use the exact saved name from `list` in place of `acme`. The active Hive is marked `*`. With `-o json`, each Hive row carries `relays`: the hive's named relays as `{name, backend, model, effort}`, empty when it has none; the table lists them below the rows. `use` saves the choice and signals a managed running relay; the current task keeps its original Hive and lease, and the next solicitation uses the new choice. If no managed relay is found, the change applies on next start. A saved change or reload signal is not remote acknowledgement.
 
 | Your task | Next step |
 | --- | --- |

@@ -33,6 +33,9 @@ type rootOptions struct {
 type commandEnv struct {
 	options *rootOptions
 	in      io.Reader
+	// result is set while a state-changing command runs with a structured
+	// --output; see reportsResult.
+	result *resultRecorder
 }
 
 type usageError struct {
@@ -169,6 +172,12 @@ func argsExact(n int) cobra.PositionalArgs { return wrapArgs(cobra.ExactArgs(n))
 func argsMax(n int) cobra.PositionalArgs   { return wrapArgs(cobra.MaximumNArgs(n)) }
 
 func (e *commandEnv) print(cmd *cobra.Command, value any) error {
+	if e.result != nil {
+		// A state-changing command's own payload travels inside its result
+		// object, which stays the only thing on stdout.
+		e.result.data = value
+		return nil
+	}
 	return printer{format: e.options.output, out: cmd.OutOrStdout()}.print(value)
 }
 

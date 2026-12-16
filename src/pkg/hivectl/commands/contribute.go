@@ -36,9 +36,11 @@ func newContributeCommand(env *commandEnv) *cobra.Command {
 					return &usageError{message: "specify a saved hive profile: hivectl contribute login <profile>"}
 				}
 			}
+			env.noteTarget(name)
 			return env.runHivesReissue(cmd, name, &hivesReissueOptions{})
 		},
 	}
+	reportsResult(env, login)
 	tokens := &cobra.Command{
 		Use:     "tokens",
 		Short:   "Operator token age and revocation controls (requires hive write permissions)",
@@ -64,6 +66,7 @@ func newContributeCommand(env *commandEnv) *cobra.Command {
 				if len(args) != 0 || !yes {
 					return &usageError{message: "bulk revocation requires --all --yes and no contributor argument"}
 				}
+				env.noteTarget("all")
 				return env.do(cmd, http.MethodPost, "/api/contributors/tokens/revoke-all", nil)
 			}
 			if len(args) != 1 {
@@ -74,7 +77,7 @@ func newContributeCommand(env *commandEnv) *cobra.Command {
 	}
 	revoke.Flags().BoolVar(&all, "all", false, "revoke all registration tokens (incident response)")
 	revoke.Flags().BoolVar(&yes, "yes", false, "confirm bulk revocation")
-	tokens.AddCommand(revoke)
+	tokens.AddCommand(reportsResult(env, revoke))
 	cmd.AddCommand(login, tokens)
 	return cmd
 }
