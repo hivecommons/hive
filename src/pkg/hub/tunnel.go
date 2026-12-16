@@ -20,7 +20,13 @@ func (s *HubServer) registerTunnelRoutes() {
 		s.logger.Info("audit: hub tunnel", "hive", hiveID, "event", event, "detail", detail)
 	}
 	s.mux.Handle("GET /api/tunnel", s.tunnels.AcceptHandler(s.authenticateTunnel))
-	s.mux.Handle("/h/", s.tunnels.ProxyHandler(s.authorizeTunnelRequest))
+	// Method-qualified: a bare "/h/" conflicts with the "GET /" catch-all
+	// (ServeMux rejects overlapping patterns where neither is more specific).
+	// "GET /h/" also serves HEAD.
+	proxy := s.tunnels.ProxyHandler(s.authorizeTunnelRequest)
+	for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} {
+		s.mux.Handle(m+" /h/", proxy)
+	}
 }
 
 // authenticateTunnel binds the tunnel to the hive the bearer verifies for.

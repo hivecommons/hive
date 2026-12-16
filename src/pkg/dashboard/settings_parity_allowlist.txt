@@ -1061,3 +1061,5 @@ ask.discord.enabled # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings
 ask.discord.escalation_channel_id # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings control pending)
 governor.flow_balance.enabled # TODO #22459 (deterministic auto-balancer; the suggestion and Apply live in the alert banner and Drain mode in the sidebar, so the yaml-only on/off switch has no Settings control yet)
 governor.flow_balance.interval_s # see governor.flow_balance.enabled
+hub.tunnel # outbound spoke tunnel opt-in; yaml-only, see register-self-hosted-hive.md (#24407)
+hub.tunnel_dashboard # owner-dashboard proxy over the tunnel; yaml-only, see register-self-hosted-hive.md (#24407)
