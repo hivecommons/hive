@@ -1447,6 +1447,31 @@ func TestPRMergeabilityFetchTimeoutFeedClass(t *testing.T) {
 	}
 }
 
+// #24560: an advisory digest ref read (issue state, path existence) that times
+// out is inconclusive and re-read next cycle, so it is a transient GitHub
+// fetch; HTTP status failures stay unclassified.
+func TestAdvisoryLookupTimeoutFeedClass(t *testing.T) {
+	for _, tc := range []struct {
+		msg   string
+		err   string
+		class string
+	}{
+		{"advisory: issue state lookup failed", `reading o/r#2022: Get "https://api.github.com/repos/o/r/issues/2022": context deadline exceeded`, fleetreport.ClassGitHubFetchTransient},
+		{"advisory: issue state lookup failed", `reading o/r#2022: Get "https://api.github.com/repos/o/r/issues/2022": net/http: request canceled (Client.Timeout exceeded while awaiting headers)`, fleetreport.ClassGitHubFetchTransient},
+		{"advisory: path existence check failed", `checking o/r/a.sh@abc: Get "https://api.github.com/repos/o/r/contents/a.sh?ref=abc": context deadline exceeded`, fleetreport.ClassGitHubFetchTransient},
+		{"advisory: issue state lookup failed", "reading o/r#2022: GET https://api.github.com/repos/o/r/issues/2022: 404 Not Found []", fleetreport.ClassUnclassifiedRepeated},
+	} {
+		logger, seen, out := newFeed(t)
+		logger.Warn(tc.msg, "ref", "o/r#2022", "error", tc.err)
+		if len(*seen) != 1 || (*seen)[0].class != tc.class {
+			t.Errorf("%q error=%q: observations=%+v, want %s", tc.msg, tc.err, *seen, tc.class)
+		}
+		if !strings.Contains(out.String(), tc.msg) {
+			t.Errorf("local log lost warning: %s", out.String())
+		}
+	}
+}
+
 // #15785, #15786, #16778: fail-closed gates hitting a GitHub 500 on the status read
 // are expected and retried, so they are not reported as unclassified.
 func TestFailClosedStatus500LogsWithoutFleetReport(t *testing.T) {

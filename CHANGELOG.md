@@ -11,6 +11,51 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.248.1)
+
+### Fixed
+
+- A timed-out GitHub read while the advisory digest checks a cited issue's state or a cited path is now reported as a transient GitHub fetch instead of filing an unclassified error report. ([#24560](https://github.com/hivecommons/hive/issues/24560))
+- The desktop activity widget now says what each number measures: every stat label carries the shared trailing window (MERGES · 24h), each stat's tooltip states its population (merges is any-author observations in the watched repos, PRs and issues are hive-filed), the sparkline is labelled as merges per hour over the window, and an empty run list distinguishes a missing run-history source ("run history unavailable") from a quiet one ("no finished runs recorded") instead of rendering both as "no recent runs" ([#24564](https://github.com/hivecommons/hive/issues/24564)).
+- Issues listed in a kick return to the contributor queue when the agent's turn ends unless they were claimed. While a listing holds an issue, the queue and relay log show the agent and expiry. ([#24603](https://github.com/hivecommons/hive/issues/24603))
+
+## 2026-12-16 (v6.248.0)
+
+### Added
+
+- Added a permanent LKE/OKE split for self-hosted CI: an OKE runner scale set `hive-runners-oke` mirrors `hive-runners-lke`, and the `v2-tests.yml` jobs now pick a pool per run from `vars.HIVE_RUNNER_OKE_SHARE` (percent of runs on OKE, default 0). Deploy files and operator scripts live in `src/deploy/ci-runners/oke/`.
+
+### Changed
+
+- 🔧 **CI pulls buildkit from the mirror, not Docker Hub**: every `docker/setup-buildx-action` step now starts its builder from `mirror.gcr.io/moby/buildkit:buildx-stable-1`, the same pull-through mirror the base-image resolver already uses. The anonymous `docker.io` pull began answering 401 and escalated to Docker Hub's failed-login throttle (`toomanyrequests`) for the shared GitHub ARM runner pool, which failed the arm64 build leg at "Set up Docker Buildx" on every pull request and, because that context is required, blocked merges repo-wide. No credential is involved and the byte-identical image is served by the mirror (index, both platform manifests and all 16 layer blobs verified).
+
+### Fixed
+
+- The contributor page, the Operations tab and relay refusals list the models a regular-expression allowlist accepts, instead of only saying to ask a maintainer. Owners and read-write users can again open the stored patterns on the Operations tab. ([#24561](https://github.com/hivecommons/hive/issues/24561))
+
+## 2026-12-16 (v6.247.0)
+
+### Added
+
+- The task workflow run page now draws the step graph with status, shows each step's structured result, progress, failure details and prompt template, marks reused and always-run steps, and has a Resume button (and a link to the run it resumed) wired to the resume route ([#24454](https://github.com/hivecommons/hive/issues/24454)).
+- Added an opt-in, read-only Buzzsaw CI panel to the Throughput section ([#24523](https://github.com/hivecommons/hive/issues/24523)): merges per hour against the 250k pace line, minutes and heads per merged PR, queue p50 and p90, top minute sinks and recommendation cards, read from a Buzzsaw `serve` API. Off by default; set `HIVE_BUZZSAW_URL` to enable it. When Buzzsaw is not configured or unreachable the card shows a plain message and refreshes at most once per `HIVE_BUZZSAW_REFRESH` (default 10 minutes).
+- Add Beginner / Intermediate / Full experience tier selector to the hub My Hives page (hive.hivecommons.dev). Mirrors the spoke dashboard's experience control (RFC #22969, ADR-0102 section 6). The segmented three-button control in the header persists the choice in localStorage per viewer (`hive.hub.experience.tier.<login>`). Tiers gate presentation only and NEVER change permissions or server responses; the read-only/impersonation banner is never gated.
+
+  Beginner (default): simplified view showing My Hives title, own hive rows with plain-language status, "Attention needed" summary line (expands on click), and collapsed Public Hives disclosure. Hidden: release channels, latest image hashes, pulls sparkline, fleet quadrant card, all usage split tables, zero-consumption chips, advanced fleet table columns.
+
+  Intermediate: adds fleet table core columns (Hive, Version, Repos, Agents, Activity), expanded "Attention needed" detail, usage totals row (no per-owner/cluster split), stable release channel only.
+
+  Full: complete current page unchanged (all channels, hashes, sparklines, quadrant evidence, every table column).
+
+  Gated blocks use `data-experience-control` + `data-ux-tier` attributes matching the spoke convention; control IDs: release-channels, latest-images, pulls-sparkline, fleet-quadrant, usage-by-org, usage-by-owner, usage-by-cluster, zero-consumption, fleet-table-advanced, public-hives-expanded, alerts-detail, channel-detail. Early body-class apply in `<head>` avoids flash of full layout. Keyboard-accessible control (Arrow keys, Home/End) with 44×44 px touch targets.
+- The Activity Monitor's Merged chip now shows **projected merges per week and per year** (derived from the trailing 60-minute merge rate) and a **24-hour merge velocity sparkline** (#activity-monitor). The projections are extrapolations (`week = velocity × 168`, `year = velocity × 8760`), labelled *projected from the trailing 60 min merge rate* in tooltips and aria-labels. The sparkline uses the ledger's real hourly buckets over the last 24 hours, not a browser-sampled history. An older hive's payload (no velocity field) hides both projections and the sparkline; a genuine zero velocity renders `0.0/hr`, `0/wk`, `0/yr` with an empty-but-present sparkline. Formatting uses one decimal under 10, rounded integers 10–999, and thousands separators above. On narrow widths the projections and sparkline collapse with the velocity to preserve the 44px tap target and prevent horizontal overflow at 360px.
+- Task workflow steps now receive their agent's declared skills and scoped knowledge within the 10,000 byte kick limit (#24447), skills can be directory bundles (`SKILL.md` plus scripts and references) imported unmodified from git via `skills.sources` and Settings → Skills (#24446), and a human-approved failure-resolution memory surfaces recorded fixes in the next prompt that carries the same failure (#24455).
+
+### Fixed
+
+- An issue with open GitHub "blocked by" links no longer shows as ready work, or gets offered to contributors and agents, after a webhook re-reads it ([#24527](https://github.com/hivecommons/hive/issues/24527)).
+- A PR parked at `stage/085-needs-decision` with a recorded author direction is now offered to its author's relay on that relay's next `ready` instead of staying parked with nobody assigned. One head gets at most three deliveries, spaced 15 minutes apart, and a direction older than 24 hours is left to the human path; the budget is kept on the stage record so it survives a hub restart. The direction is re-read from its source at dispatch: a queued item whose row left 085, or whose direction was cleared, replaced or expired, is dropped or refreshed there instead of the relay being sent a fix for a direction that was already settled.
+
 ## 2026-12-16 (v6.246.0)
 
 ### Added

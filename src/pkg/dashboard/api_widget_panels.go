@@ -73,8 +73,27 @@ type widgetActivityRun struct {
 }
 
 // widgetActivityResponse is the activity panel: recent runs, the PRs and
-// issues the hive opened, and the merges it landed, over the window, with a
-// compact per-bucket merge sparkline.
+// issues the hive opened, and every merge observed in the watched repos, over
+// the window, with a compact per-bucket merge sparkline.
+//
+// What each count measures (all over the same trailing WindowHours window,
+// UTC, half-open [Since, now); the sources are the audit actions named):
+//   - Merged: pr_merged entries, one per PR (terminal picks dedupe a merge
+//     the hive made and then observed): every merge the hive performed
+//     (sweep/queue/relay/forge/dashboard) plus every merge the PR poller
+//     observed in a watched repo, whoever merged it (hive, human or other
+//     automation). A PR opened before the window, by anyone, still counts
+//     when it merges inside the window, so Merged can legitimately exceed
+//     PRsOpened by an order of magnitude: they measure different populations
+//     (any-author terminal events vs hive-filed creations).
+//   - PRsOpened: agent_pr_created entries only: PRs the hive's agents opened.
+//   - IssuesCreated: agent_issue_created + hive_issue_created entries only:
+//     issues the hive filed.
+//   - Closed: pr_closed entries: PRs closed without merging (hive-closed or
+//     observed); a merged PR is never also counted here.
+//
+// The sparkline is the per-bucket Merged count (BucketSeconds per bucket)
+// over the same window, with the still-filling trailing bucket trimmed.
 type widgetActivityResponse struct {
 	Available     bool   `json:"available"`
 	WindowHours   int    `json:"windowHours"`
@@ -88,8 +107,16 @@ type widgetActivityResponse struct {
 	// SparklinePartialOmitted is true when the trailing, still-filling bucket
 	// was dropped: a per-interval series drawn with a partial sample reads as
 	// a false collapse to zero at the right edge.
-	SparklinePartialOmitted bool                `json:"sparklinePartialOmitted"`
-	RecentRuns              []widgetActivityRun `json:"recentRuns"`
+	SparklinePartialOmitted bool `json:"sparklinePartialOmitted"`
+	// RunsKnown reports whether the run-history source could project runs at
+	// all. False means the status snapshot carries no RunHistory block, which
+	// RunHistory's own contract says must render "runs unknown", never zero:
+	// an empty RecentRuns is then a missing source, not missing activity.
+	// True with an empty RecentRuns means the history exists and genuinely
+	// has no finished runs. RecentRuns itself is NOT window-filtered: it is
+	// the most recent finished runs whenever they completed.
+	RunsKnown  bool                `json:"runsKnown"`
+	RecentRuns []widgetActivityRun `json:"recentRuns"`
 }
 
 func (s *Server) handleWidgetActivity(w http.ResponseWriter, r *http.Request) {
@@ -126,6 +153,9 @@ func (s *Server) handleWidgetActivity(w http.ResponseWriter, r *http.Request) {
 	resp.IssuesCreated = widgetIssueCreatedCount(prThroughputEntries(audit), now, hours)
 
 	if status != nil && status.RunHistory != nil {
+		// The run history could be projected: an empty Recent below is a real
+		// "no finished runs", never a missing source rendered as none.
+		resp.RunsKnown = true
 		for i := len(status.RunHistory.Recent) - 1; i >= 0 && len(resp.RecentRuns) < widgetActivityRecentRuns; i-- {
 			run := status.RunHistory.Recent[i]
 			resp.RecentRuns = append(resp.RecentRuns, widgetActivityRun{

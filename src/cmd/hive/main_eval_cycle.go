@@ -1955,7 +1955,7 @@ func runEvalCycle(
 					// contributors and other agents back off while the kick is
 					// live; the claim itself is recorded on the agent's first
 					// start signal (recordAgentStart), not here.
-					recordAgentKickListings(dashSrv, cfg.Project.Org, msg.Agent, msg.IssueRefs, logger)
+					recordAgentKickListings(dashSrv, cfg.Project.Org, msg.Agent, msg.IssueRefs, deliveredAt, logger)
 				}
 
 				// #12128: record which issue/PR/head SHA this kick was launched

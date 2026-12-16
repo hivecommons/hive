@@ -534,3 +534,69 @@ test('bee flight: the flight constants are named', () => {
   assert.match(detailSource, /const MERGE_FLIGHT_MS = \d+;/, 'the flight duration is a named constant');
   assert.match(detailSource, /const MERGE_FLIGHT_MAX = \d+;/, 'the flight cap is a named constant');
 });
+
+// ── activity widget stat wording ──
+// The focused activity panel's numbers measure different populations over
+// one shared window, so the widget must say so itself: the window rides each
+// stat label, the population rides each tooltip, the sparkline is labelled,
+// and the two ways the run list can be empty render distinctly (an absent
+// run-history source is never "nothing happened"). The pure helpers are
+// lifted from the canonical source by their markers, the same pattern the
+// palette and merge-plan sections use.
+const activitySource = fs.readFileSync(path.join(__dirname, 'ubersichtwidget', 'activity.widget.jsx'), 'utf8');
+const ACT_START = '// hive-widget-activity:start';
+const ACT_END = '// hive-widget-activity:end';
+const actStartIdx = activitySource.indexOf(ACT_START);
+const actEndIdx = activitySource.indexOf(ACT_END);
+assert.ok(actStartIdx >= 0, 'activity source carries the wording start marker');
+assert.ok(actEndIdx > actStartIdx, 'activity source carries the wording end marker');
+const actBody = activitySource.slice(actStartIdx + ACT_START.length, actEndIdx);
+assert.ok(actBody.indexOf('function hiveActivityStatTitles') >= 0, 'the marked block defines the stat titles');
+
+const actCtx = vm.createContext({});
+vm.runInContext(actBody + `
+this.hiveActivityWindowSuffix = hiveActivityWindowSuffix;
+this.hiveActivityStatTitles = hiveActivityStatTitles;
+this.hiveActivitySparklineLabel = hiveActivitySparklineLabel;
+this.hiveActivityRunsEmptyNote = hiveActivityRunsEmptyNote;
+`, actCtx);
+const windowSuffix = actCtx.hiveActivityWindowSuffix;
+const statTitles = actCtx.hiveActivityStatTitles;
+const sparklineLabel = actCtx.hiveActivitySparklineLabel;
+const runsEmptyNote = actCtx.hiveActivityRunsEmptyNote;
+
+test('activity: every stat label carries the shared window', () => {
+  assert.equal(windowSuffix(24), ' · 24h');
+  assert.equal(windowSuffix(0), '', 'a payload without the window renders no suffix, not a wrong one');
+  // The render wires the suffix onto each of the three labels.
+  assert.match(activitySource, /"merges" \+ statSuffix/, 'the merges label carries the window');
+  assert.match(activitySource, /"PRs opened" \+ statSuffix/, 'the PRs label is labelled as opened and carries the window');
+  assert.match(activitySource, /"issues" \+ statSuffix/, 'the issues label carries the window');
+});
+
+test('activity: each tooltip states the population the number counts', () => {
+  const titles = statTitles(24);
+  assert.match(titles.merges, /any author/, 'merges is qualified as any-author');
+  assert.match(titles.merges, /trailing 24 hours/);
+  assert.match(titles.prs, /hive's agents opened/, 'PRs is qualified as hive-opened');
+  assert.match(titles.issues, /hive filed/, 'issues is qualified as hive-filed');
+  // A missing window must not fabricate one.
+  assert.equal(statTitles(0).merges.indexOf('trailing'), -1);
+});
+
+test('activity: the sparkline is labelled with its series and window', () => {
+  assert.equal(sparklineLabel(24), 'Merges per hour over the trailing 24 hours');
+  assert.equal(sparklineLabel(0), 'Merges per hour');
+  assert.match(activitySource, /aria-label=\{hiveActivitySparklineLabel\(/, 'the svg carries the label as aria-label');
+});
+
+test('activity: the two empty run states render distinctly, never as silence', () => {
+  const unavailable = runsEmptyNote(false);
+  const quiet = runsEmptyNote(true);
+  const legacy = runsEmptyNote(undefined);
+  assert.equal(unavailable, 'run history unavailable', 'a missing run-history source says so');
+  assert.equal(quiet, 'no finished runs recorded', 'a present-but-quiet history says what is absent');
+  assert.notEqual(unavailable, quiet, 'the two states never share wording');
+  assert.equal(legacy, 'no recent runs', 'a payload from before runsKnown keeps the legacy wording');
+  assert.match(activitySource, /hiveActivityRunsEmptyNote\(d\.runsKnown\)/, 'the render passes the payload distinction through');
+});
