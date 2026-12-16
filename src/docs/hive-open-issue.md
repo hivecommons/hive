@@ -1172,6 +1172,19 @@ canonical title match on a human-filed issue), `file_set` (an exact file-set
 twin) or `component:<path>` (a same-component fold on `<path>`), so the agent
 can tell a true twin from a shared-path fold.
 
+Every fold is also auditable
+([#24287](https://github.com/hivecommons/hive/issues/24287)): besides the
+`agent_issue_created` row with `consolidated=true`, the watcher records one
+`agent_issue_folded` row whose target is the twin and whose detail carries
+`folded_title` (quoted), `reason` (the same value as `consolidated_reason`)
+and the requesting agent, so `/api/audit?action=agent_issue_folded` lists
+which findings were folded, into which issue and why. `/api/status` reports
+the running total since the process started as
+`requestWatcher.consolidated`. A re-file that a human-filed twin absorbs
+silently because it already carries the `<!-- hive-finding-folded -->`
+marker wrote nothing, so it records no row and does not count. The marker
+comment itself is unchanged.
+
 ### Dedupe checklists never take a fold
 
 A dedupe-agent checklist (body carrying `<!-- hive:dedupe-checklist repo=… -->`)

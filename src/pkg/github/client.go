@@ -58,6 +58,9 @@ type Client struct {
 	blockedOwnerReasons sync.Map
 	// foldedTrackers records issues that finding folds landed on (#11587).
 	foldedTrackers foldedTrackerSet
+	// issueFolds counts agent findings the issue-request watcher folded into
+	// an open twin since process start (IssueFoldCount, #24287).
+	issueFolds atomic.Int64
 	// stacked is the stacked-PR classification (stacked_prs.go,
 	// hivecommons/hive#22615). Zero value ready.
 	stacked stackedPRTracker
