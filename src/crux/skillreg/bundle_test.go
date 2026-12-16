@@ -147,3 +147,60 @@ func TestLoadBundleSkipsUnusable(t *testing.T) {
 		t.Error("dot dir loaded")
 	}
 }
+
+func TestReplaceTreeAndCopyFileEdges(t *testing.T) {
+	tmp := t.TempDir()
+	if err := replaceTree(filepath.Join(tmp, "missing"), filepath.Join(tmp, "dst")); err == nil {
+		t.Error("replaceTree of a missing source: want error")
+	}
+	if err := copyFile(filepath.Join(tmp, "missing"), filepath.Join(tmp, "out")); err == nil {
+		t.Error("copyFile of a missing source: want error")
+	}
+	src := filepath.Join(tmp, "f")
+	if err := os.WriteFile(src, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyFile(src, filepath.Join(tmp, "no-dir", "out")); err == nil {
+		t.Error("copyFile into a missing directory: want error")
+	}
+
+	// .git directories and symlinks are not copied.
+	tree := filepath.Join(tmp, "tree")
+	if err := os.MkdirAll(filepath.Join(tree, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tree, ".git", "HEAD"), []byte("h"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tree, "SKILL.md"), []byte("s"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(src, filepath.Join(tree, "link")); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(tmp, "dst")
+	if err := replaceTree(tree, dst); err != nil {
+		t.Fatal(err)
+	}
+	for _, skipped := range []string{".git", "link"} {
+		if _, err := os.Lstat(filepath.Join(dst, skipped)); !os.IsNotExist(err) {
+			t.Errorf("%s was copied", skipped)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dst, "SKILL.md")); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestSourceSyncRejectsInvalidAndBlockedDest(t *testing.T) {
+	if _, err := (Source{Name: "s", URL: "--x"}).Sync(context.Background(), t.TempDir(), nil); err == nil {
+		t.Error("invalid source: want error")
+	}
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Source{Name: "s", URL: "https://example.invalid/x"}).Sync(context.Background(), file, nil); err == nil {
+		t.Error("dest that is a file: want error")
+	}
+}
