@@ -82,7 +82,7 @@ function load() {
   for (const [file, names] of [
     ['knowledge', ['sidebarPairBadgeText', 'setSidebarPairBadge', 'setSidebarCountBadge', 'kbTotalFactsFromStats', 'kbFactsLabel', 'kbSidebarFactCount', 'fetchKnowledgeReviewDrafts', 'fetchKnowledgeStats']],
     ['contributors', ['contributorsOnlineTitle', 'contributorsOnlineTooltip', 'updateContributorBadge', 'fetchContributors']],
-    ['tracker-waiting', ['stageTrackerWaitingOnYou', 'stageTrackerWaitingTitle', 'stageTrackerWaitKindWords', 'stageTrackerRenderWaiting']],
+    ['tracker-waiting', ['stageTrackerYourTurn', 'stageTrackerWaitingTitle', 'stageTrackerWaitKindWords', 'stageTrackerRenderWaiting']],
     ['tracker-words-stage', ['stageTrackerDefaultFilter']],
     ['tracker-filter-render', ['renderStageTracker']],
     ['tracker-actions', ['stageTrackerIsPhoneSheet']],
@@ -96,7 +96,7 @@ function load() {
     vm.runInContext(declaration[0], ctx);
   }
   vm.runInContext(source('tracker-filter'), ctx);
-  vm.runInContext(`const STAGE_TRACKER_WAITING_TOOLTIP_MAX = 5; const STAGE_TRACKER_WAIT_KIND_WORDS = {};`, ctx);
+  vm.runInContext(`const STAGE_TRACKER_WAITING_TOOLTIP_MAX = 5; const STAGE_TRACKER_WAIT_KIND_WORDS = {}; const STAGE_TRACKER_YOUR_TURN_WORD = 'Your turn';`, ctx);
   return { ctx, document, timers, element, badge: id => elements.get(id), remove: id => elements.delete(id),
     tick(ms = 1400) {
       now += ms;

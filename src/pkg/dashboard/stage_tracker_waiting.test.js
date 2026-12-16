@@ -36,17 +36,20 @@ function load(env) {
     pick(/const STAGE_TRACKER_WAITING_TOAST_NUMBERS = [^\n]*\n/, 'TOAST_NUMBERS'),
     pick(/const STAGE_TRACKER_WAITING_TOAST_KEY = [^\n]*\n/, 'TOAST_KEY'),
     pick(/const STAGE_TRACKER_WAITING_FILTER_PARAM = [^\n]*\n/, 'FILTER_PARAM'),
+    pick(/const STAGE_TRACKER_YOUR_TURN_WORD = [^\n]*\n/, 'YOUR_TURN_WORD'),
     pick(/const STAGE_TRACKER_WAIT_KIND_WORDS = \{[\s\S]*?\n    \};\n/, 'WAIT_KIND_WORDS'),
     'var _stageTrackerWaitingPrevCount = null;',
     'var _stageTrackerWaitingDismissedSig = "";',
     pick(/function stageTrackerWaitingSig\(w\) \{[\s\S]*?\n    \}\n/, 'stageTrackerWaitingSig'),
-    pick(/function stageTrackerWaitingOnYou\(d\) \{[\s\S]*?\n    \}\n/, 'stageTrackerWaitingOnYou'),
+    pick(/function stageTrackerYourTurn\(d\) \{[\s\S]*?\n    \}\n/, 'stageTrackerYourTurn'),
+    pick(/function stageTrackerWaitingOnYou\(d\) \{[^\n]*\n/, 'stageTrackerWaitingOnYou'),
     pick(/function stageTrackerWaitKindWords\(kind\) \{[^\n]*\n/, 'stageTrackerWaitKindWords'),
     pick(/function stageTrackerWaitingTitle\(w, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerWaitingTitle'),
     pick(/function stageTrackerRenderWaiting\(d, nowMs, live = true\) \{[\s\S]*?\n    \}\n/, 'stageTrackerRenderWaiting'),
     pick(/function stageTrackerWaitingToast\(w, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerWaitingToast'),
     pick(/function stageTrackerWaitingToastText\(w\) \{[\s\S]*?\n    \}\n/, 'stageTrackerWaitingToastText'),
-    pick(/function showWaitingOnYou\(\) \{[\s\S]*?\n    \}\n/, 'showWaitingOnYou'),
+    pick(/function showYourTurn\(which\) \{[\s\S]*?\n    \}\n/, 'showYourTurn'),
+    pick(/function showWaitingOnYou\(\) \{[^\n]*\n/, 'showWaitingOnYou'),
     pick(/function stageTrackerApplyUrlFilter\(\) \{[\s\S]*?\n    \}\n/, 'stageTrackerApplyUrlFilter'),
     'return { stageTrackerWaitingOnYou, stageTrackerWaitingTitle, stageTrackerRenderWaiting, stageTrackerWaitingToast, stageTrackerWaitingToastText, showWaitingOnYou, stageTrackerApplyUrlFilter, toasts, navigated, filtered, filter: () => _stageTrackerFilter };',
   ].join('\n');
@@ -124,7 +127,7 @@ test('toast fires once when the count rises, debounced ten minutes, with a Show 
   api.stageTrackerRenderWaiting(payload(items3), T0 + 1000);
   assert.strictEqual(api.toasts.length, 1);
   assert.strictEqual(api.toasts[0].type, 'warning');
-  assert.strictEqual(api.toasts[0].msg, '3 items need your decision — #15312, #15433, #41');
+  assert.strictEqual(api.toasts[0].msg, '3 items are in your turn — #15312, #15433, #41');
   assert.strictEqual(api.toasts[0].opts.actionLabel, 'Show');
   assert.ok(api.toasts[0].opts.autoDismissMs > 0);
   api.toasts[0].opts.onAction();
@@ -137,12 +140,12 @@ test('toast fires once when the count rises, debounced ten minutes, with a Show 
   // After the gap a rise toasts again, and the long list is elided.
   api.stageTrackerRenderWaiting(payload(items3.concat([{ repo: 'o/r', number: 5, kind: 'needs-decision', who: 'operator' }])), T0 + 11 * 60 * 1000);
   assert.strictEqual(api.toasts.length, 2);
-  assert.strictEqual(api.toasts[1].msg, '4 items need your decision — #15312, #15433, #41 …');
+  assert.strictEqual(api.toasts[1].msg, '4 items are in your turn — #15312, #15433, #41 …');
 });
 
 test('toast text uses the singular for one item', () => {
   const api = load();
-  assert.strictEqual(api.stageTrackerWaitingToastText({ count: 1, items: items3.slice(0, 1) }), '1 item needs your decision — #15312');
+  assert.strictEqual(api.stageTrackerWaitingToastText({ count: 1, items: items3.slice(0, 1) }), '1 item is in your turn — #15312');
 });
 
 test('kiosk mode never toasts', () => {

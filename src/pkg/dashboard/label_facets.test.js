@@ -97,17 +97,20 @@ test('needs-human / on-hold facets: count equals server ownership engine (your_t
   // waiting_elsewhere (the hive's turn): still on hold — the pill must not
   // drop the row out of both chips.
   const heldHiveTurn = (n) => ({ ...item(n, [], { your_turn: false }), modifiers: ['hold'] });
-  const items = [yourTurn(1), yourTurn(2), waitingElsewhereHold(3), waitingElsewhereOther(4), notYourTurn(5), heldHiveTurn(6)];
+  const items = [yourTurn(1), yourTurn(2), waitingElsewhereHold(3), waitingElsewhereOther(4), notYourTurn(5), heldHiveTurn(6), { ...item(7, []), waiting_on_you: true }];
   const fac = h.stageTrackerLabelFacets(items, F());
   // needs-human = your_turn (2 items)
   // on-hold = hold pill on a row that is not your turn (2 items)
   assert.deepStrictEqual([fac.needsHuman.count, fac.needsHuman.on, fac.onHold.count, fac.onHold.on], [2, false, 2, false]);
   assert.deepStrictEqual(items.filter(h.stageTrackerItemNeedsHuman).map(it => it.number), [1, 2]);
   assert.deepStrictEqual(items.filter(h.stageTrackerItemOnHold).map(it => it.number), [3, 6]);
+  // The Your turn facet counts the server's waiting_on_you set (#24141).
+  assert.deepStrictEqual([fac.yourTurn.count, fac.yourTurn.on], [1, false]);
   assert.deepStrictEqual(h.stageTrackerLabelFacets(items, F({ needsHuman: true })).needsHuman.on, true);
+  assert.deepStrictEqual(h.stageTrackerLabelFacets(items, F({ waitingOnYou: true })).yourTurn.on, true);
   assert.deepStrictEqual(h.stageTrackerLabelFacets(items, F({ onHold: true })).onHold.on, true);
   assert.deepStrictEqual([h.stageTrackerLabelFacets([], F()).needsHuman.count, h.stageTrackerLabelFacets([], F()).onHold.count], [0, 0], 'chips always exist');
-  assert.strictEqual(h.stageTrackerLabelDialogData(h.stageTrackerLabelFacets(items, F({ needsHuman: true, onHold: true })), '').selected, 2);
+  assert.strictEqual(h.stageTrackerLabelDialogData(h.stageTrackerLabelFacets(items, F({ waitingOnYou: true, onHold: true })), '').selected, 2);
 });
 
 test('a standing meta issue (bot Dependency Dashboard, Hive Advisory Report) offers no chips and no facet counts', () => {
