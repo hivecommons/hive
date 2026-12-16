@@ -87,24 +87,6 @@
       return stageTrackerSetDensity(stageTrackerDensity() === STAGE_TRACKER_DENSITY_COMFORTABLE ? STAGE_TRACKER_DENSITY_COMPACT : STAGE_TRACKER_DENSITY_COMFORTABLE);
     }
 
-    // Portrait phones wrap the compact filter bar into two rows; the Merged
-    // odometer joins that wrap instead of holding the strip to ~100px
-    // (#22814). Above the phone row query the chip goes back beside the bar,
-    // so desktop and the 481-640 tier keep their one-line strip.
-    function stageTrackerPhoneBarSync() {
-      const compact = document.getElementById('activity-monitor-compact');
-      const merged = document.getElementById('activity-monitor-merged');
-      const sticky = document.getElementById('activity-monitor-sticky');
-      const live = document.getElementById('activity-monitor-merged-live');
-      if (!compact || !merged || !sticky) return false;
-      if (stageTrackerPhoneLayout()) {
-        if (merged.parentElement !== compact) compact.appendChild(merged);
-        return true;
-      }
-      if (merged.parentElement === compact) sticky.insertBefore(merged, live && live.nextSibling ? live.nextSibling : null);
-      return false;
-    }
-
     // Bulk selection left the row's permanent checkbox (phones only): the row
     // kebab's "Select multiple rows" enters this mode, which reveals the
     // per-row checkboxes and the existing selection bar.
