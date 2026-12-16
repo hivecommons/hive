@@ -420,6 +420,19 @@ type StageTrackerItem struct {
 	// from the author's contributor-hub registration ("registry").
 	AuthorKind       string `json:"author_kind,omitempty"`
 	AuthorKindSource string `json:"author_kind_source,omitempty"`
+	// FromFork / MaintainerCanModify are the PR's head facts: a fork head is
+	// adoptable only when its author allowed maintainer edits. Adoptable is
+	// true for a red contributor PR parked at 085 that the stage-074 adoption
+	// machinery can take over, so the decision vocabulary can offer the same
+	// adopt action the 074 rows do (hivecommons/hive#24247).
+	FromFork            bool `json:"from_fork,omitempty"`
+	MaintainerCanModify bool `json:"maintainer_can_modify,omitempty"`
+	Adoptable           bool `json:"adoptable,omitempty"`
+	// AdoptionQueued / Adopted read the stage record's adoption write: an
+	// adopt already queued for the sweep, or a head already adopted. Either
+	// leaves the "waiting on you" count immediately.
+	AdoptionQueued bool `json:"adoption_queued,omitempty"`
+	Adopted        bool `json:"adopted,omitempty"`
 	// attrAgent / attrBackend / attrModel are a PR's `— hive:` attribution
 	// trailer values (github.PullRequest.HiveAgent / HiveBackend /
 	// HiveModel). Server-side only: the People block carries the newest
@@ -529,6 +542,22 @@ type StageTrackerItem struct {
 	NeedsHumanWhy           *StageTrackerNeedsHumanWhy `json:"needs_human_why,omitempty"`
 	FiledForHelp            string                     `json:"filed_for_help,omitempty"`
 	filedForHelpStuckReason string
+	// FiledForHelpIssue is, on a PR parked at 085 because its agent filed
+	// the issue it works on for outside help, that issue's number (same
+	// repository); FiledForHelp then names the filer. The row's "Let <filer>
+	// work on this" releases that issue (hivecommons/hive#24141).
+	FiledForHelpIssue int `json:"filed_for_help_issue,omitempty"`
+	// filedForHelpFilerCanClaim: the filer's own lane could claim the stuck
+	// issue once the marker is gone. filedForHelpReleaseOff /
+	// filedForHelpReleaseAfter / filedForHelpReleaseAt read
+	// project.filed_for_help_release_after for the row's tooltip.
+	// filedForHelpReleased: a maintainer released the PR's issue from the
+	// dashboard since the park was read.
+	filedForHelpFilerCanClaim bool
+	filedForHelpReleaseOff    bool
+	filedForHelpReleaseAfter  string
+	filedForHelpReleaseAt     time.Time
+	filedForHelpReleased      bool
 	// OnHold is true when the item wears a hold pill: paused on purpose,
 	// waiting on nobody.
 	OnHold bool `json:"on_hold,omitempty"`
@@ -877,6 +906,15 @@ type StageTrackerItem struct {
 	// became of it, and OperatorActionCount how many were recorded; the
 	// row's ✓ badge and its hover read these (operator_actions.go).
 	LastOperatorAction *StageTrackerOperatorAction `json:"last_operator_action,omitempty"`
+	// ActorKind says who produced the item's most recent recorded activity,
+	// human (a dashboard action) or clanker (a relay session holding the
+	// work), recorded from evidence, never guessed from the shared
+	// contributor login (actor_kind.go). ActorSession is that relay session's
+	// id when ActorKind is clanker. Both omit when nothing recorded who
+	// produced it: absent means unknown, and the row renders the distinct
+	// unknown indicator, never a confident human or clanker.
+	ActorKind    string `json:"actor_kind,omitempty"`
+	ActorSession string `json:"actor_session,omitempty"`
 	// Decided is the post-decision state machine (hivecommons/hive#15126):
 	// set once the newest recorded operator action is a decision (let hive
 	// decide with a verdict, approve, queue-merge, merge-now). While its
@@ -1000,6 +1038,10 @@ type StageTrackerLinkedPR struct {
 	// row fields so its sub-row wears the ✓ badge too.
 	LastOperatorAction  *StageTrackerOperatorAction `json:"last_operator_action,omitempty"`
 	OperatorActionCount int                         `json:"operator_action_count,omitempty"`
+	// ActorKind / ActorSession mirror the nested PR's own row fields so its
+	// sub-row draws the same producer indicator (actor_kind.go).
+	ActorKind    string `json:"actor_kind,omitempty"`
+	ActorSession string `json:"actor_session,omitempty"`
 	// Decided / AdoptedBy / AdoptedByState / AdoptedFrom mirror the nested
 	// PR's own row fields (hivecommons/hive#15126): the sub-row reads the
 	// decided state and its adoption pairing.

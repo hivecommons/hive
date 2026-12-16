@@ -1688,9 +1688,9 @@ project:
 
 ### Releasing a filed-for-help issue to its filer (`project.filed_for_help_release_after`)
 
-An agent that files an issue without `--claim` marks it `<!-- hive:filed-for-help <agent> -->`, and the hive then refuses that agent's own claim of it ([#17299](https://github.com/hivecommons/hive/issues/17299)): the issue is left for outside help. On a hive with no outside contributors nobody else takes it, so it waits for a maintainer to remove the marker by hand. `project.filed_for_help_release_after` lets the hive hand it back ([#23105](https://github.com/hivecommons/hive/issues/23105)):
+An agent that files an issue without `--claim` marks it `<!-- hive:filed-for-help <agent> -->`, and the hive then refuses that agent's own claim of it ([#17299](https://github.com/hivecommons/hive/issues/17299)): the issue is left for outside help. On a hive with no outside contributors nobody else takes it, so it waits for a maintainer to release it: **Let \<agent\> work on this** on its activity monitor row posts a note and removes the marker ([#24141](https://github.com/hivecommons/hive/issues/24141)), or the marker can be removed from the issue body by hand. `project.filed_for_help_release_after` lets the hive hand it back ([#23105](https://github.com/hivecommons/hive/issues/23105)):
 
-- empty (the default): today's behaviour; only a maintainer removing the marker lets the filer claim it.
+- empty (the default): today's behaviour; only a maintainer's release (the activity monitor action, or removing the marker) lets the filer claim it.
 - a Go duration such as `24h`: once the issue is that old, the filing agent's own claim is admitted. Another holder's live claim still refuses the filer through the claim ledger, so the filer only gets an issue nobody else is working. Until then the filer's refusal names the release time and tells the agent to wait rather than ask a maintainer to remove the marker.
 - `off`: the marker is not written, and a marker already on an issue binds nobody, so a self-filed issue is the filer's to claim at once.
 

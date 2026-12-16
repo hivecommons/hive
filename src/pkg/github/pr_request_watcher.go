@@ -850,8 +850,12 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 		// bump until the reconciler noticed). The issues are told instead
 		// and the refusal is logged at WARN, because the agent's own
 		// hive-open-pr call returned before this ran and never sees it.
+		// The WARN message is listed verbatim in
+		// fleetreport.IsBenignMessage (hivecommons/hive#24331): it is the
+		// guard coordinating agents, not a runtime defect, so it stays in
+		// local logs. Keep the two strings in sync.
 		blocked := append(append([]int(nil), covered...), partial...)
-		c.logger.Warn("pr-request watcher: no PR opened — another hive agent's open PR edits an overlapping set of files; the branch stays on the remote",
+		c.logger.Warn("pr-request watcher: no PR opened - another hive agent's open PR edits an overlapping set of files; the branch stays on the remote",
 			slog.String("repo", req.Repo), slog.String("head", req.Head), slog.String("agent", req.Agent),
 			slog.Int("blocking_pr", res.Number), slog.Any("issues", blocked))
 		c.noteDuplicateGuardOnIssues(ctx, req, res.Number, blocked)

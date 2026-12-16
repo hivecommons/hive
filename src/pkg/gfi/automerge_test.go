@@ -20,32 +20,13 @@ func TestRenderCommentAutoMerge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// On: byte-identical to the template before the switch existed, i.e.
-	// the same text with each conditional spelled out as its true branch.
-	legacy := strings.NewReplacer(
-		"{{ if .AutoMerge }} (no waiting on a human){{ end }}", " (no waiting on a human)",
-		"{{ if .AutoMerge }}Hive runs CI and **merges green PRs from claimed contributors automatically**.{{ else }}Hive runs CI and reviews the PR; **a maintainer of this repository merges it**.{{ end }}",
-		"Hive runs CI and **merges green PRs from claimed contributors automatically**.",
-		"[contributor lane{{ if .AutoMerge }} auto-merge{{ end }}]", "[contributor lane auto-merge]",
-	).Replace(DefaultTemplate)
-	if strings.Contains(legacy, "AutoMerge") {
-		t.Fatalf("legacy template still branches:\n%s", legacy)
-	}
-	legacyTmpl, err := ParseTemplate(legacy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, err := RenderComment(legacyTmpl, v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if on != want {
-		t.Fatalf("auto-merge on changed the comment:\n got %q\nwant %q", on, want)
-	}
-	for _, s := range []string{"**How to land it (no waiting on a human):**", "4. Hive runs CI and **merges green PRs from claimed contributors automatically**."} {
+	for _, s := range []string{"Green PRs from claimed contributors merge automatically.", "`Fixes #42`"} {
 		if !strings.Contains(on, s) {
-			t.Errorf("auto-merge on: comment lacks %q", s)
+			t.Errorf("auto-merge on: comment lacks %q:\n%s", s, on)
 		}
+	}
+	if strings.Contains(on, "A maintainer of this repository merges it") {
+		t.Errorf("auto-merge on: comment says a maintainer merges:\n%s", on)
 	}
 	if p := v.AgentPrompt(); !strings.HasSuffix(p, "so the hive's contributor lane can auto-merge it once CI is green.") {
 		t.Errorf("auto-merge on: agent prompt changed: %s", p)
@@ -56,12 +37,12 @@ func TestRenderCommentAutoMerge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{"**How to land it:**", "4. Hive runs CI and reviews the PR; **a maintainer of this repository merges it**.", "Fixes #42", "[contributor lane](" + DefaultDocsBase + "/hive-merge.md#contributor-lane-auto-merge)"} {
+	for _, s := range []string{"A maintainer of this repository merges it.", "Fixes #42"} {
 		if !strings.Contains(off, s) {
 			t.Errorf("auto-merge off: comment lacks %q:\n%s", s, off)
 		}
 	}
-	for _, s := range []string{"automatically", "no waiting on a human", "[contributor lane auto-merge]", "can auto-merge"} {
+	for _, s := range []string{"automatically", "can auto-merge"} {
 		if strings.Contains(off, s) {
 			t.Errorf("auto-merge off: comment still promises %q:\n%s", s, off)
 		}
@@ -100,10 +81,10 @@ func TestSweepRendersPerRepoAutoMerge(t *testing.T) {
 	if res := NewSweeper().Sweep(context.Background(), forge, []Candidate{off, on}, opts); len(res.Selected) != 2 {
 		t.Fatalf("result %+v", res)
 	}
-	if body := forge.comments[off.Key()][0]; strings.Contains(body, "automatically") || !strings.Contains(body, "a maintainer of this repository merges it") {
+	if body := forge.comments[off.Key()][0]; strings.Contains(body, "automatically") || !strings.Contains(body, "A maintainer of this repository merges it") {
 		t.Fatalf("auto-merge-off repo: %s", body)
 	}
-	if body := forge.comments[on.Key()][0]; !strings.Contains(body, "merges green PRs from claimed contributors automatically") {
+	if body := forge.comments[on.Key()][0]; !strings.Contains(body, "Green PRs from claimed contributors merge automatically") {
 		t.Fatalf("auto-merge-on repo: %s", body)
 	}
 

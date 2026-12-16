@@ -11,11 +11,17 @@ import (
 )
 
 func filedForHelpTestBuild(cfg *config.Config, status *StatusPayload, issue github.Issue) (StageTrackerResponse, StageTrackerItem) {
-	now := time.Date(2026, 12, 13, 11, 0, 0, 0, time.UTC)
+	return filedForHelpTestBuildOn(newTestServer(), cfg, status, issue)
+}
+
+// filedForHelpTestNow is the clock filedForHelpTestBuildOn builds at.
+var filedForHelpTestNow = time.Date(2026, 12, 13, 11, 0, 0, 0, time.UTC)
+
+func filedForHelpTestBuildOn(s *Server, cfg *config.Config, status *StatusPayload, issue github.Issue) (StageTrackerResponse, StageTrackerItem) {
+	now := filedForHelpTestNow
 	store := stagelabels.NewStore("", func() time.Time { return now })
 	key := stagelabels.Key(issue.Repo, issue.Number)
 	store.Observe(key, stagelabels.Actionable, "triaged and eligible")
-	s := newTestServer()
 	s.deps = &Dependencies{Config: cfg}
 	s.stageStore = store
 	if status.Repos == nil {
@@ -106,7 +112,7 @@ func TestStageTrackerFiledForHelpUnclaimableOnScannerOnlyHive(t *testing.T) {
 	if strings.Contains(strings.ToLower(it.Caption), "waiting for the scanner") {
 		t.Fatalf("unclaimable filed-for-help issue kept actionable scanner caption: %q", it.Caption)
 	}
-	if !strings.Contains(it.Caption, "refused to its filer; nobody else in this hive claims it") {
+	if !strings.Contains(it.Caption, "so scanner may not work on it, and no other agent in this hive takes issues like this") {
 		t.Fatalf("caption = %q, want refused-to-filer explanation", it.Caption)
 	}
 	if !it.NeedsHuman || it.NeedsHumanWhy == nil || it.NeedsHumanWhy.Source != needsHumanSourceFiledForHelp {

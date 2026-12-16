@@ -198,6 +198,15 @@
     .ham-author-ico.ham-author-hive { color: var(--blue); }
     .ham-author-ico.ham-author-clanker { color: var(--purple); }
     .ham-author-ico.ham-author-human { color: var(--cyan); }
+    /* Producer chip: who produced the item, a person or a relay session under
+       the same contributor id (actor_kind). Unknown is deliberately quiet and
+       outlined, never one of the two colours, so it can't read as a guess. */
+    .ham-producer { display: inline-flex; align-items: center; gap: var(--sp-1); flex: 0 0 auto; }
+    .ham-producer-ico { width: 12px; height: 12px; flex: 0 0 auto; color: var(--text-faint); }
+    .ham-producer-human .ham-producer-ico { color: var(--cyan); }
+    .ham-producer-clanker .ham-producer-ico { color: var(--purple); }
+    .ham-producer-unknown { opacity: 0.55; }
+    .ham-producer-session { font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
     .ham-strip-row { display: flex; align-items: center; gap: var(--sp-3); }
     .ham-since { flex: 0 0 auto; width: 4em; text-align: right; font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
     .ham-since.ham-stalled { color: var(--red); }
