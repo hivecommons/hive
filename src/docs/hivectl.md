@@ -581,6 +581,65 @@ Details worth knowing:
   removes the cached credential; the cache is cleared even when the hive is
   unreachable.
 
+### ai-login — sign Claude Code in through a browser link, without a terminal
+
+```bash
+hivectl ai-login claude -o json            # run the sign-in flow
+hivectl ai-login claude --status -o json   # check the current sign-in state
+```
+
+Signing Claude Code in normally means running `claude` in a terminal and
+typing `/login` there. A contributor who drives their relays from a desktop
+app such as [Forager](https://github.com/hivecommons/forager) has no terminal
+to type into, so `hivectl ai-login claude`
+([#24542](https://github.com/hivecommons/hive/issues/24542)) runs Claude
+Code's own sign-in (`claude auth login`) with pipes instead of a TTY and
+reports the browser link as JSON lines (schema `hive.ai_login/v1`):
+
+```jsonc
+{"schema":"hive.ai_login/v1","event":"open_url","url":"https://claude.ai/oauth/authorize?..."}
+{"event":"need_code"}
+{"event":"done","ok":true,"account":"user@example.com","expires_at":"2026-12-17T12:00:00Z"}
+```
+
+The client opens the `open_url` link in a browser, and when the stream emits
+`need_code`, pipes the code the browser shows into the command's stdin. The
+code is forwarded to Claude Code and never printed, logged or put on a
+command line. The command requires `--output json` (or `jsonl`), runs until
+the sign-in completes or is interrupted (the root `--timeout` does not apply
+to the browser round-trip), and ends every run with a `done` event —
+`ok:false` and a fixed error summary when the flow failed.
+
+Details worth knowing:
+
+- **Credentials land where the relay launcher stages from.** Claude Code
+  writes the login to `~/.claude/.credentials.json` itself; the launcher's
+  existing rules hold unchanged — the container receives the access token
+  only, never a refresh token, and the host-side re-stage keeps it current.
+- **`--status` reads that same file** and reports `signed_in`, `expiring`
+  (within 10 minutes of expiry, the launcher's warning window), `expired` or
+  `signed_out`, with the account and expiry, without starting a flow. This
+  is the file a relay can actually run with; a login held only in a macOS
+  Keychain cannot be staged and reads as `signed_out`.
+- **`--relay <name>` is informational.** The login is shared by every relay
+  on the machine; the flag exists so clients can pass the relay they are
+  signing in for without hivectl rejecting it.
+- **The flow needs the claude CLI on this machine** (`npm i -g
+  @anthropic-ai/claude-code`); `hivectl capabilities` reports whether
+  `ai_login.claude` is available.
+
+### capabilities — what this hivectl can do
+
+```bash
+hivectl capabilities            # table
+hivectl capabilities -o json
+```
+
+A local, server-free listing of the optional features this hivectl build and
+host support, named `<area>.<tool>`, for clients that drive hivectl without
+a terminal and want to adapt instead of parsing command errors. Today the
+one feature is `ai_login.claude` — available when the claude CLI is on PATH.
+
 ### tui — live terminal dashboard
 
 ```bash
