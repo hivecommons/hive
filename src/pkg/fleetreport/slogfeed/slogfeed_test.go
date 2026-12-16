@@ -123,6 +123,32 @@ func TestClassifierBudgetExhaustedWarningStaysInLogs(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#24331: the pr-request watcher refuses a request whose
+// file set another hive agent's open PR already edits, leaving the agent's
+// branch on the remote. The refusal is the duplicate guard coordinating
+// agents, and the outcome is already told to the blocking PR, the blocked
+// issues and the agent's result file. A surge-mode hive had several
+// requests land on one open PR inside ten minutes, so the WARN crossed the
+// repeat threshold and filed unclassified_error_repeated. It stays in local
+// logs; other pr-request watcher failures remain reportable.
+func TestPRRequestOverlappingFilesRefusalStaysInLogs(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	const msg = "pr-request watcher: no PR opened — another hive agent's open PR edits an overlapping set of files; the branch stays on the remote"
+	for i := range 5 {
+		logger.Warn(msg, "repo", "o/r", "head", fmt.Sprintf("ci-gate%d/verify-action-suite", i), "agent", "ci-maintainer", "blocking_pr", 1443, "issues", []int{})
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("overlapping-files refusals produced observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), msg); n != 5 || !strings.Contains(out.String(), `"blocking_pr":1443`) {
+		t.Fatalf("local logs lost the warning or its context: %s", out.String())
+	}
+	logger.Warn("pr-request watcher: PR opened but failed to apply hold label (hold-gated level)", "repo", "o/r", "number", 1450, "error", "boom")
+	if len(*seen) != 1 || (*seen)[0].class != fleetreport.ClassUnclassifiedRepeated {
+		t.Fatalf("a real watcher failure must remain reportable: %+v", *seen)
+	}
+}
+
 // hivecommons/hive#18230: the proxy warns once per distinct (agent, method,
 // path) it refuses, so one agent probing several forbidden endpoints crossed
 // the repeat threshold. The refusals stay in local logs; proxy transport

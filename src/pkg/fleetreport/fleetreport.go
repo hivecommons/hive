@@ -1131,6 +1131,20 @@ func IsBenignMessage(msg string) bool {
 	if strings.TrimSpace(m) == "open hive pr backpressure: withholding agent kicks" {
 		return true
 	}
+	// The pr-request watcher's overlapping-files refusal is the duplicate
+	// guard working as designed: another hive agent's open PR already edits
+	// the requested file set, so no second PR is opened and the branch stays
+	// on the remote (src/pkg/github/pr_request_watcher.go). The outcome is
+	// already communicated everywhere it matters — a redirect comment on the
+	// blocking PR, a note on the blocked issues, the blocking PR in the
+	// agent's result file, and the duplicate_reason audit record — and a hive
+	// in surge mode routinely has several agents' requests land on one open
+	// PR, so five refusals in ten minutes are coordination, not a defect
+	// (hivecommons/hive#24331). Match only the complete notice; other
+	// pr-request watcher failures stay reportable.
+	if strings.TrimSpace(m) == "pr-request watcher: no pr opened — another hive agent's open pr edits an overlapping set of files; the branch stays on the remote" {
+		return true
+	}
 	// The governor's resume-kick gate refusing a crash-restarted agent
 	// (mergeResumeKicks, cmd/hive) is the cadence/budget policy working as
 	// designed (#2573, #2627): the held agent is surfaced as a dashboard alert
