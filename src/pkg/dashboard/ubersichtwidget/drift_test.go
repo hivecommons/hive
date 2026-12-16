@@ -17,7 +17,13 @@ import (
 func TestEmbeddedWidgetMatchesAuthoringCopy(t *testing.T) {
 	for _, name := range Names() {
 		file := name + ".widget.jsx"
-		authoring := "../../../dashboard/ubersicht/" + file
+		// The authoring copy sits at the repository root, four levels up
+		// from this package (src/pkg/dashboard/ubersichtwidget); the
+		// three-level path this test used to build resolved to
+		// src/dashboard/ubersicht/, which never exists, so the test
+		// skipped on every checkout and real drift passed unnoticed
+		// (hivecommons/hive#24375).
+		authoring := "../../../../dashboard/ubersicht/" + file
 		data, err := os.ReadFile(authoring)
 		if err != nil {
 			if os.IsNotExist(err) {

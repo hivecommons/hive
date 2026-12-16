@@ -120,7 +120,7 @@
       const s = stageTrackerCIGateState(item);
       return s === 'red' || s === 'inconclusive';
     }
-// Pure: whether the head carries a failing blocking check, so its author
+    // Pure: whether the head carries a failing blocking check, so its author
     // may be asked to fix CI. A head with no verdict (every observed check
     // passed but the required set is unknown, or nothing reported) is not
     // failing and never wears the nudge: the server classifies it
@@ -175,7 +175,7 @@
     }
     // Pure: a decline/merge option list narrowed by the head's CI state, the
     // same rule the server applies to decision_needed.options: the approval
-// and the merges go on a red or inconclusive head, and only a head with a
+    // and the merges go on a red or inconclusive head, and only a head with a
     // failing blocking check reads delegate as the author nudge. A sentinel
     // hold on a red head keeps "Let hive decide", but its consequence still
     // carries the CI-red warning (the server's decisionApplyCIGate does the

@@ -241,6 +241,30 @@ func TestStageTrackerDecisionOptionsCIGate(t *testing.T) {
 	}
 }
 
+// The nudge names at most decisionCINudgeChecksNamed failing checks, then
+// "and N more". The SPA builds the same sentence from its own cap
+// (STAGE_TRACKER_CI_FAILING_NAMED in tracker-gate-truth.js); the JS twin of
+// this test is "CI red: the nudge names three failing checks, then 'and N
+// more'" in stage_tracker_state_verbs.test.js. Change both caps together or
+// these two fail.
+func TestDecisionCINudgeNamesCappedChecks(t *testing.T) {
+	many := ciStatePR("abc1234", "failing")
+	many.CIActivity.ChecksFailed = 5
+	many.CIActivity.ChecksFailing = []string{"lint", "build", "test", "pr-title", "e2e"}
+	d := stageTrackerDecisionNeededAt(many, nil, "", time.Now())
+	if d == nil {
+		t.Fatal("no decision on the parked red row")
+	}
+	delegate := decisionOptionByAction(t, d, decisionActionDelegate)
+	want := "CI is red on this head (lint, build, test and 2 more), so nothing is approved or merged. "
+	if !strings.Contains(delegate.Consequence, want) {
+		t.Fatalf("delegate consequence = %q, want the capped sentence %q", delegate.Consequence, want)
+	}
+	if strings.Count(delegate.Consequence, " and 2 more") != 1 {
+		t.Fatalf("the nudge must summarize the unnamed checks once: %q", delegate.Consequence)
+	}
+}
+
 // The widget row carries the same CI state, so its letters can apply the
 // matrix without re-deriving it from a payload it does not receive: on a
 // PR row it is the lead's head state.

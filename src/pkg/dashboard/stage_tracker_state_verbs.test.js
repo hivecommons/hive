@@ -88,6 +88,7 @@ const src = [
     blocks: stageTrackerCIBlocksHead,
     allows: stageTrackerCIAllowsAction,
     nudgeLabel: () => STAGE_TRACKER_CI_NUDGE_LABEL,
+    ciWhyRed: stageTrackerCIWhyRed,
   };`,
 ].join('\n');
 const api = new Function(src)();
@@ -164,6 +165,23 @@ test('CI red: the nudge copy names one instruction, never a merge decision', () 
   assert.strictEqual(view.primary, 'Ask author to fix CI');
   assert.strictEqual(view.nudge, true);
   assert.strictEqual(view.showMerge, false, 'no merge button on the nudge');
+});
+
+// ── 1b. The named-checks cap ────────────────────────────────────────────
+// The nudge names at most STAGE_TRACKER_CI_FAILING_NAMED (3) failing
+// checks, then "and N more". The server builds the same sentence from its
+// own cap (decisionCINudgeChecksNamed in stage_tracker_decision.go); the Go
+// twin of this test is TestDecisionCINudgeNamesCappedChecks
+// (stage_tracker_state_verbs_test.go). Change both caps together or the two
+// tests fail.
+test('CI red: the nudge names three failing checks, then "and N more"', () => {
+  const it = parkedPR('failing');
+  it.ci_activity.checks_failing = ['lint', 'build', 'test', 'pr-title', 'e2e'];
+  it.ci_activity.checks_failed = 5;
+  assert.strictEqual(
+    api.ciWhyRed(it),
+    'CI is red on this head (lint, build, test and 2 more), so nothing is approved or merged. '
+  );
 });
 
 // ── 2. CI inconclusive ──────────────────────────────────────────────────

@@ -74,7 +74,7 @@
       if (!stageTrackerActionOpensGitHub(a) || text.endsWith(STAGE_TRACKER_GITHUB_MARK)) return text;
       return text + ' ' + STAGE_TRACKER_GITHUB_MARK;
     }
-// Pure: what a verb is called on this row. On a head with a failing
+    // Pure: what a verb is called on this row. On a head with a failing
     // blocking check "Let hive decide" is not a merge decision: it posts one
     // instruction to make CI green, and it reads "Ask author to fix CI"
     // everywhere the row names it. A head with no verdict keeps the plain

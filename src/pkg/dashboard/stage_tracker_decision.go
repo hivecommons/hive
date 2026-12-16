@@ -199,22 +199,18 @@ func decisionCIAdjustedQuestion(state, question string) string {
 	return decisionCINotReadyPrefix(state) + " " + q
 }
 
-// decisionApplyCIGate narrows a PR row's options for its head's CI state:
-// red or inconclusive removes the approval and the merges. Only a red head
-// turns the delegate verb into the author nudge; a sentinel hold keeps "Let
-// hive decide" for the same reason — but on a red head its consequence
-// still carries the CI-red warning, so a delegate decision is never offered
-// beside failing CI with no hint of it. Any other state leaves the options
-// unchanged.
-func decisionApplyCIGate(opts []StageTrackerDecisionOption, it StageTrackerItem) []StageTrackerDecisionOption {
-	state := stageTrackerHumanGateCIState(it)
+// decisionApplyCIGate narrows a PR row's options for its head's CI state,
+// which the caller has already read (stageTrackerHumanGateCIState): red or
+// inconclusive removes the approval and the merges. Only a red head turns
+// the delegate verb into the author nudge; a sentinel hold is a maintainer
+// confirmation, not a repair, so it keeps "Let hive decide" — though on a
+// red head its consequence still carries the CI-red warning, so a delegate
+// decision is never offered beside failing CI with no hint of it. Any other
+// state leaves the options unchanged.
+func decisionApplyCIGate(opts []StageTrackerDecisionOption, it StageTrackerItem, state string) []StageTrackerDecisionOption {
 	if state != gateCIRed && state != gateCIInconclusive {
 		return opts
 	}
-	// A sentinel hold is a maintainer confirmation, not a repair: its
-	// delegate verb stays "Let hive decide" even on a red head. But on a
-	// red head its consequence still carries the CI-red warning, so a
-	// delegate decision is never offered beside failing CI with no hint of it.
 	nudge := state == gateCIRed && !stageTrackerSentinelHeld(it)
 	out := make([]StageTrackerDecisionOption, 0, len(opts))
 	for _, o := range opts {
@@ -225,14 +221,12 @@ func decisionApplyCIGate(opts []StageTrackerDecisionOption, it StageTrackerItem)
 			continue
 		case decisionActionDelegate:
 			// Not a merge decision on this head: name the one thing it
-			// does, and why approve and merge are gone.
+			// does, and why approve and merge are gone. A held verb keeps
+			// its own reading, prefixed by the same warning.
 			if nudge {
 				o.Label = decisionNudgeFixCILabel
 				o.Consequence = decisionCINudgeWhyRedFor(it) + decisionNudgeFixCIConsequence
 			} else if state == gateCIRed {
-				// A sentinel hold keeps the delegate verb a decision, but
-				// not at the cost of the warning: beside failing CI the
-				// consequence still says why nothing is approved or merged.
 				o.Consequence = decisionCINudgeWhyRedFor(it) + o.Consequence
 			}
 		}
@@ -340,7 +334,7 @@ func stageTrackerDecisionNeededWith(it StageTrackerItem, verdict *review.Aggrega
 	// merge, a needs-human label) reads the same.
 	if d != nil && it.Kind == "pr" {
 		state := stageTrackerHumanGateCIState(it)
-		d.Options = decisionApplyCIGate(d.Options, it)
+		d.Options = decisionApplyCIGate(d.Options, it, state)
 		if state == gateCIRed || state == gateCIInconclusive {
 			// The reason line owns the same fact the options do: an approval
 			// and a merge are absent because CI has no passing verdict.
