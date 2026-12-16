@@ -590,7 +590,9 @@ jobs:
         run: |
           set -euo pipefail
           short="${SHA:0:7}"
-          for image in hive hive-contributor hive-hub; do
+          # hive-fakehub rides the same retag (#24541): a client pins the
+          # fixture tag matching the hive release it tests against.
+          for image in hive hive-contributor hive-hub hive-fakehub; do
             src="ghcr.io/${NATIVE_ORG}/${image}:${short}"
             dst="ghcr.io/${NATIVE_ORG}/${image}:v${VERSION}"
             echo "Tagging ${dst} from ${src}"
@@ -630,7 +632,7 @@ jobs:
       - name: Sign release images with cosign
         run: |
           set -euo pipefail
-          for image in hive hive-contributor hive-hub; do
+          for image in hive hive-contributor hive-hub hive-fakehub; do
             native="ghcr.io/${NATIVE_ORG}/${image}"
             digest="$(docker buildx imagetools inspect "${native}:v${VERSION}" --format '{{.Manifest.Digest}}')"
             cosign sign --yes "${native}@${digest}"

@@ -1113,6 +1113,7 @@ jobs:
         run: |
           bash bin/contributor-agent.test.sh
           node --check bin/contributor-relay.js
+          node --check bin/fakehub/fakehub.js
           node --check bin/lib/pane-classifier.js
           node --check bin/lib/relay-audit.js
           node --check bin/lib/relay-audit-shim.js
@@ -1165,6 +1166,13 @@ jobs:
       - name: Backend smoke (keyless subset)
         working-directory: .
         run: bash bin/test_backend_smoke.sh
+
+      # The published fake-hub fixture's own contract (#24541): the fake hub
+      # + fake-claude + the REAL relay end to end, asserted through
+      # /_fake/state. Keyless, no AI quota, localhost only.
+      - name: Fake-hub fixture contract (#24541)
+        working-directory: .
+        run: bash bin/test_fakehub_fixture.sh
 
       # `just contribute-k8s` now emits a runnable contributor workload (#2549):
       # a headless Deployment (#2660) with a status-file probe. This runs the
