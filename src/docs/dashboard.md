@@ -309,6 +309,12 @@ with the percentage left and when it resets:
   credits on or spends them. Claude's usage endpoint does not report a
   purchased credit balance or banked limit resets, so the gauge cannot show
   those; claude.ai's Settings › Usage page does.
+  A login with no plan windows that spends usage credits instead of a
+  subscription says so — the row header carries "Plan: usage credits (no
+  subscription)" and the single monthly dial is the credit cap, at 0% once
+  the cap is spent — instead of "no usage figures", so the owner can tell a
+  credits login from a broken probe (#24360). When the credits are off or
+  carry no monthly cap, such a login still has no reading.
 - **Copilot**: the monthly premium-request quota ("Premium requests"), as
   Copilot itself reports it, resetting at the start of each month.
 

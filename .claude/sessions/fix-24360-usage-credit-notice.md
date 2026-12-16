@@ -1,0 +1,5 @@
+# fix/24360-usage-credit-notice
+
+- claudeHeadroom returned usage_unavailable for a window-less envelope before reading extra_usage, so a credits-only login showed "No reading" forever. claudeCreditsOnlyReading (rotation.go) now turns that envelope into a real reading when usage credits are on with a monthly cap: PlanType "usage credits (no subscription)", one Kind "monthly" LimitWindow (ID usage_credits) for the cap with 0% left when spend_limit_reached, and Available/PctRemaining from the cap so rotation treats it as the binding limit.
+- Credits off, no cap, or no derivable percent (no used amount and not reached) keeps usage_unavailable; credits never rescue a non-envelope window-less shape (still unrecognized_schema).
+- No dashboard JS change needed: the view model already renders plan_type as the row-header plan note, a monthly-kind dial ("Monthly"), and the extra_usage credits line; tests in subscription_gauge.test.js pin the credits-only shape end to end. Kind "monthly" rides the relay guard's unrecognized-kind BASE-reserve path like Copilot's (#6980 decision).
