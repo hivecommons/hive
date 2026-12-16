@@ -183,10 +183,16 @@ Params are the run's inputs:
 | `description` | Shown as a hint on the dashboard's run form |
 | `required` | A run must supply it, unless it has a `default` |
 | `default` | Used when a run does not supply the param |
+| `enum` | Optional list of allowed values (at most 64). The dashboard's Run now form shows a select |
+| `pattern` | Optional RE2 expression the value must match. It is not anchored: write `^...$` to constrain the whole value |
 
 At most 32 params. When a run starts, unknown params are refused, a required param with no
 value and no default is refused, and defaults fill the rest. Each value is at most 4 KiB of
-valid UTF-8 with no control or format characters other than newline and tab.
+valid UTF-8 with no control or format characters other than newline and tab. A value outside
+`enum` or not matching `pattern` is refused when the run starts, from the dashboard, the REST
+API (`400`) and run-trigger tokens, with an error that names the param, for example
+`param "env" must be one of staging, prod, got "dev"`. A `default` that breaks its own
+constraints is a validation error.
 
 A prompt may reference:
 
@@ -194,6 +200,7 @@ A prompt may reference:
 |---|---|
 | `{{params.<name>}}` | The run's value for a declared param |
 | `{{steps.<id>.result}}` | The reported result of a step this step depends on, directly or transitively. Only a `run: always` step may read the result of a step that did not succeed |
+| `{{steps.<id>.result.<path>}}` | A field of a JSON result. The path walks object keys and array indexes with dots, for example `{{steps.build.result.image.digest}}` or `{{steps.plan.result.targets.0}}`. Strings and numbers are inserted as plain text, objects and arrays as compact JSON. A result that is not JSON or lacks the field fails the attempt's render with a message naming it |
 | `{{steps.<id>.status}}`, `{{steps.<id>.reason}}` | The terminal status (`succeeded`, `failed`, `skipped`, `cancelled`) and reason of a step this step depends on, for example `dependency flows failed` |
 | `{{run.id}}`, `{{step.id}}`, `{{step.attempt}}`, `{{workflow.name}}` | Identity of the current attempt |
 
@@ -328,6 +335,58 @@ the hive.
 
 Each attempt records its agent, when it was delivered, when the agent's turn ended, its status
 (`dispatching`, `running`, `succeeded`, `failed`, `cancelled`), result and failure reason.
+
+### Structured results and artifacts
+
+Results stay plain strings, so existing workflows are unchanged. A step that wants typed output
+adds `result_schema`, a JSON Schema subset, and reports a JSON object:
+
+```yaml
+- id: build
+  agent: builder
+  prompt: Build the connector and report JSON with the image and its digest.
+  result_schema:
+    type: object
+    required: [image, digest]
+    properties:
+      image: { type: string }
+      digest: { type: string }
+      tests: { type: integer, minimum: 0 }
+```
+
+Supported keywords are `type` (`object`, `array`, `string`, `number`, `integer`, `boolean`,
+`null`), `properties`, `required`, `items`, `enum`, `minimum`, `maximum` and
+`additionalProperties` (true or false), nested at most 8 levels; others are a validation error.
+`hive-step-done --status succeeded` is refused when the result is not valid JSON or does not
+match, and the step stays running so the agent can correct the result and report again. A failed
+report is never checked. A schema-checked result must fit the 16 KiB result limit. Callback steps
+are checked the same way, and the callback answers `400` on a mismatch.
+
+Large outputs do not belong in a result. Store them and report an artifact reference, by
+convention an object with a URL and a checksum so the next step can verify what it fetched:
+
+```json
+{"artifacts": [{"name": "report", "url": "https://store.example/runs/r-1/report.tgz", "sha256": "9f86d081..."}]}
+```
+
+Read one with `{{steps.build.result.artifacts.0.url}}` and `{{steps.build.result.artifacts.0.sha256}}`.
+Hive does not fetch or store artifacts.
+
+### Step progress
+
+A long step can publish where it is while it runs:
+
+```text
+hive-step-progress --run <run-id> --step <step-id> --attempt <n> --message "installing" --percent 40 --log-url https://ci.example/job/12
+```
+
+At least one of `--message` (500 bytes, one line), `--percent` (0 to 100) and `--log-url`
+(`http` or `https`, 2048 bytes) is required; a field left out keeps its previous value. Hive
+accepts one report every 2 seconds per attempt (a faster one is refused) and only from the agent
+and attempt that a `hive-step-done` would be accepted from. Progress is stored on the attempt as
+`progress` (`message`, `percent`, `log_url`, `at`), returned by `GET .../runs/<run-id>` and shown
+on the run page, which refreshes every few seconds. It does not change the step's status or
+extend its timeout. It works in a sandbox through the same signed spool as `hive-step-done`.
 
 ### Reporting completion
 

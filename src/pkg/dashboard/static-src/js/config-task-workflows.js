@@ -250,7 +250,14 @@
     function twfRenderRuns(owner) {
       const d = _twf.def;
       const params = (d && d.workflow && d.workflow.spec && d.workflow.spec.params) || [];
-      const paramInputs = params.map(p => `<label class="config-field">${esc(p.name)}${p.required ? ' *' : ''}<input type="text" class="twf-param" data-param="${esc(p.name)}" placeholder="${esc(p.default || '')}" title="${esc(p.description || '')}"></label>`).join('');
+      const paramInputs = params.map(p => {
+        const label = esc(p.name) + (p.required ? ' *' : '');
+        if (Array.isArray(p.enum) && p.enum.length) {
+          const opts = p.enum.map(v => `<option value="${esc(v)}"${v === p.default ? ' selected' : ''}>${esc(v)}</option>`).join('');
+          return `<label class="config-field">${label}<select class="twf-param" data-param="${esc(p.name)}" title="${esc(p.description || '')}">${p.default ? '' : '<option value="">(default)</option>'}${opts}</select></label>`;
+        }
+        return `<label class="config-field">${label}<input type="text" class="twf-param" data-param="${esc(p.name)}" placeholder="${esc(p.default || '')}"${p.pattern ? ` pattern="${esc(p.pattern)}"` : ''} title="${esc(p.description || '')}"></label>`;
+      }).join('');
       const rows = (_twf.runs || []).map(r => `<tr><td><a href="#" class="wf-key" data-action="twfOpenRun" data-arg0="${esc(r.id)}" data-prevent="1">${esc(r.id)}</a></td><td>${twfState(r.status)}</td><td>${esc(r.trigger && r.trigger.kind || '')}${r.trigger && r.trigger.by ? ' <span class="text-muted">' + esc(r.trigger.by) + '</span>' : ''}</td><td>${esc(formatDashboardDateTime(r.created_at))}</td><td class="wf-num">${esc(twfDuration(r.created_at, r.finished_at))}</td></tr>`).join('');
       return '<div class="config-section" data-section="task-workflow-runs">' +
         `<div class="wf-detail-head"><h3>${esc(_twf.name)}: runs</h3><button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfShow" data-arg0="list">← Task workflows</button></div>` +
@@ -407,6 +414,15 @@
         (log !== undefined ? `<div class="twf-kick-log">${log}</div>` : '');
     }
 
+    // The latest hive-step-progress of a running attempt.
+    function twfProgressHtml(a) {
+      const p = a.progress;
+      if (!p || (a.status !== 'running' && a.status !== 'dispatching')) return '';
+      const pct = typeof p.percent === 'number' ? `<progress max="100" value="${esc(String(p.percent))}"></progress> ${esc(String(p.percent))}% ` : '';
+      const link = p.log_url && /^https?:\/\//.test(p.log_url) ? ` <a href="${esc(p.log_url)}" target="_blank" rel="noopener noreferrer">log</a>` : '';
+      return `<div class="twf-progress fs-xs">${pct}${esc(p.message || '')}${link}</div>`;
+    }
+
     function twfRenderRun(owner) {
       const r = _twf.run;
       if (!r) return '<div class="config-section"><p class="text-muted">Loading run…</p></div>';
@@ -417,7 +433,7 @@
       const canRun = twfCanRun();
       const cols = twfLevels(specSteps).map((col, i) => '<div class="twf-col"><div class="twf-col-head">stage ' + (i + 1) + '</div>' + col.map(sp => {
         const s = state[sp.id] || { status: 'pending', attempts: [] };
-        const attempts = (s.attempts || []).map(a => `<li><span class="text-muted">#${esc(String(a.n))}</span> <a href="${esc(kickHistoryUrl(a.agent))}" target="_blank" rel="noopener" data-action="openAuthenticatedLink" title="Past kicks of ${esc(a.agent)}">${esc(a.agent)}</a> ${twfState(a.status)} <span class="text-muted">${esc(twfDuration(a.kicked_at || a.dispatched_at, a.finished_at))}</span>${a.reason ? ` <span class="text-muted">${esc(a.reason)}</span>` : ''}${twfKickLogHtml(r.id, sp.id, a)}</li>`).join('');
+        const attempts = (s.attempts || []).map(a => `<li><span class="text-muted">#${esc(String(a.n))}</span> <a href="${esc(kickHistoryUrl(a.agent))}" target="_blank" rel="noopener" data-action="openAuthenticatedLink" title="Past kicks of ${esc(a.agent)}">${esc(a.agent)}</a> ${twfState(a.status)} <span class="text-muted">${esc(twfDuration(a.kicked_at || a.dispatched_at, a.finished_at))}</span>${a.reason ? ` <span class="text-muted">${esc(a.reason)}</span>` : ''}${twfProgressHtml(a)}${twfKickLogHtml(r.id, sp.id, a)}</li>`).join('');
         const deps = sp.depends_on && sp.depends_on.length ? `<div class="text-muted fs-xs">after ${esc(sp.depends_on.join(', '))}</div>` : '';
         const approve = owner && s.status === 'awaiting-approval' && active ? `<button type="button" class="hv-btn btn-primary btn-sm" data-action="twfApprove" data-arg0="${esc(sp.id)}">Approve</button>` : '';
         const result = s.result ? `<details class="twf-result" data-step="${esc(sp.id)}"><summary>result${s.result_truncated ? ' (truncated)' : ''}</summary><pre>${esc(s.result)}</pre></details>` : '';

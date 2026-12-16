@@ -278,7 +278,7 @@
           "Task workflows"
         ],
         "summary": "Start a run",
-        "description": "Starts a run with {params}; answers 202 with run_id, 409 while the workflow already has an active run, 429 past workflow.tasks.max_active_runs. Owner; a merger may start a run with no params (the workflow's defaults). Audited.",
+        "description": "Starts a run with {params}; a param outside its enum or pattern is refused with 400 naming the param. Answers 202 with run_id, 409 while the workflow already has an active run, 429 past workflow.tasks.max_active_runs. Owner; a merger may start a run with no params (the workflow's defaults). Audited.",
         "responses": {
           "200": {
             "description": "OK"
@@ -301,7 +301,7 @@
           "Task workflows"
         ],
         "summary": "Get a run",
-        "description": "The run with its spec snapshot, params, steps and attempts.",
+        "description": "The run with its spec snapshot, params, steps and attempts. A running attempt carries its latest hive-step-progress report as progress (message, percent, log_url, at).",
         "responses": {
           "200": {
             "description": "OK"
