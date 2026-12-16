@@ -500,10 +500,22 @@
       const velocityWindow = Math.max(1, Math.floor(Number(server.velocity_window_minutes) || 60));
       const velocityText = velocity == null ? '' : velocity.toFixed(1) + '/hr';
       const velocityTip = 'Merges per hour · trailing ' + velocityWindow + ' min';
+      // Projections: week = velocity * 168, year = velocity * 8760.
+      // Format: toFixed(1) under 10, rounded integers above, thousands separators for year.
+      const fmtProj = v => {
+        if (v < 10) return v.toFixed(1);
+        if (v < 1000) return Math.round(v).toString();
+        return Math.round(v).toLocaleString();
+      };
+      const projectionWeekText = velocity == null ? '' : fmtProj(velocity * 168) + '/wk';
+      const projectionYearText = velocity == null ? '' : fmtProj(velocity * 8760) + '/yr';
+      const projectionTip = 'Projected from the trailing ' + velocityWindow + ' min merge rate';
+      const projectionWeekTip = projectionWeekText ? projectionWeekText + ' · ' + projectionTip : '';
+      const projectionYearTip = projectionYearText ? projectionYearText + ' · ' + projectionTip : '';
       const velocityHead = velocity == null ? '' : `\n${velocityText} · ${velocityTip}`;
       const head = `Merged: ${count} all time\n${sub}${server.tz ? ' (' + server.tz + ')' : ''}${velocityHead}`;
       const title = (lines.length ? head + '\n' + lines.join('\n') : head) + '\nClick for the recent list';
-      return { count, today, week, sub, title, recent, allTime: server.all_time, total30d: server.total_30d + local.length, tz: server.tz, velocity, velocityText, velocityTip };
+      return { count, today, week, sub, title, recent, allTime: server.all_time, total30d: server.total_30d + local.length, tz: server.tz, velocity, velocityText, velocityTip, velocityWindow, projectionWeekText, projectionYearText, projectionWeekTip, projectionYearTip, velocitySeries: server.velocity_series || null };
     }
     // Pure: who merged, for a list line — the hive, a login, or nothing known.
     function stageTrackerMergedByText(by) {
@@ -863,6 +875,49 @@
         if (vel.title !== txt.velocityTip) vel.title = txt.velocityTip;
         const velLabel = txt.velocity == null ? '' : txt.velocityText + ' · ' + txt.velocityTip;
         if (vel.getAttribute('aria-label') !== velLabel) vel.setAttribute('aria-label', velLabel);
+      }
+      // Projections: week/year extrapolations from the hourly velocity.
+      // Hidden when velocity is null (older hive), shown (including 0) when velocity is present.
+      const proj = chip.querySelector('.ham-merged-proj');
+      if (proj) {
+        const pw = txt.projectionWeekText || '';
+        const py = txt.projectionYearText || '';
+        const combined = pw && py ? pw + ' · ' + py : (pw || py);
+        if (proj.textContent !== combined) proj.textContent = combined;
+        const hasProj = !!combined;
+        if (proj.hidden !== !hasProj) proj.hidden = !hasProj;
+        // Tooltip and aria-label name the projection basis.
+        const projTip = hasProj ? (txt.projectionWeekTip || txt.projectionYearTip || 'Projected from the trailing ' + (txt.velocityWindow || 60) + ' min merge rate') : '';
+        if (proj.title !== projTip) proj.title = projTip;
+        const projLabel = hasProj ? combined + ' · ' + projTip : '';
+        if (proj.getAttribute('aria-label') !== projLabel) proj.setAttribute('aria-label', projLabel);
+      }
+      // Sparkline: hourly merges-per-hour series over trailing 24h.
+      // Only rendered when a series exists (non-null). A genuine zero velocity with
+      // a series shows an empty-but-present sparkline; null velocity hides it.
+      const spark = chip.querySelector('.ham-merged-spark');
+      if (spark && typeof renderSparkline === 'function' && Array.isArray(txt.velocitySeries) && txt.velocitySeries.length) {
+        // Use the existing sparkline vocabulary: .spark inline span, currentColor stroke.
+        // The series is merges-per-hour per bucket; we render it as-is.
+        // We use a minimal inline sparkline (no wrapper) to fit in the chip.
+        const series = txt.velocitySeries;
+        const hasData = series.some(v => v > 0);
+        const color = hasData ? 'var(--accent)' : 'var(--muted)';
+        const ariaDetail = hasData ? 'latest ' + (series[series.length - 1] || 0).toFixed(1) + '/hr, 24-hour trend' : 'no merges in trailing 24 hours';
+        const aria = 'Merge velocity sparkline: ' + ariaDetail + ' · projected from trailing ' + (txt.velocityWindow || 60) + ' min rate';
+        renderSparkline(spark, series, {
+          width: 60, height: 14,
+          color: color,
+          wrapper: false,
+          ariaLabel: aria,
+          svgTitle: '24-hour merge velocity trend · ' + ariaDetail,
+          strokeWidth: 1.2,
+          dot: false,
+        });
+        if (spark.hidden !== !hasData) spark.hidden = !hasData;
+      } else if (spark) {
+        // No series available (older hive or no data in window): hide the sparkline.
+        if (!spark.hidden) spark.hidden = true;
       }
       if (tick && !hold) {
         chip.classList.remove('cue-tick'); void chip.offsetWidth; stageTrackerTransient(chip, 'cue-tick', 320);

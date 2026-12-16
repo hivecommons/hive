@@ -670,7 +670,20 @@ type widgetActivityDetailMerged struct {
 	VelocityPerHour *float64 `json:"velocityPerHour,omitempty"`
 	// VelocityWindowMinutes names the rolling window the rate is measured
 	// over (60), so the card's tooltip can say "trailing 60 min".
-	VelocityWindowMinutes int                               `json:"velocityWindowMinutes,omitempty"`
+	VelocityWindowMinutes int `json:"velocityWindowMinutes,omitempty"`
+	// MergedPerWeek is the projected merges per week, derived from
+	// VelocityPerHour * 168. Nil when velocity is absent (older hive);
+	// 0.0 when velocity is a genuine zero. Omitted when nil.
+	MergedPerWeek *float64 `json:"mergedPerWeek,omitempty"`
+	// MergedPerYear is the projected merges per year, derived from
+	// VelocityPerHour * 8760. Nil when velocity is absent; 0.0 when zero.
+	MergedPerYear *float64 `json:"mergedPerYear,omitempty"`
+	// VelocitySeries is an hourly merges-per-hour series over the trailing
+	// 24 hours (24 buckets, newest last), built from the ledger entries.
+	// Nil when the ledger has no data for the window (older hive or no
+	// merges in 24h); present (possibly all zeros) when the ledger covers
+	// the window. Omitted when nil.
+	VelocitySeries []float64 `json:"velocitySeries,omitempty"`
 	Recent                []widgetActivityDetailMergedEntry `json:"recent,omitempty"`
 }
 
@@ -690,9 +703,17 @@ func widgetActivityDetailMergedFrom(sum *StageTrackerMergedSummary, week *int, v
 	if sum == nil {
 		return nil
 	}
-	out := &widgetActivityDetailMerged{AllTime: sum.AllTime, Today: sum.Today, DayStart: sum.DayStart, Week: week, TZ: sum.TZ, VelocityPerHour: velocity}
-	if velocityWindow != nil {
-		out.VelocityWindowMinutes = *velocityWindow
+	out := &widgetActivityDetailMerged{
+		AllTime:             sum.AllTime,
+		Today:               sum.Today,
+		DayStart:            sum.DayStart,
+		Week:                week,
+		TZ:                  sum.TZ,
+		VelocityPerHour:     sum.VelocityPerHour,
+		MergedPerWeek:       sum.MergedPerWeek,
+		MergedPerYear:       sum.MergedPerYear,
+		VelocitySeries:      sum.VelocitySeries,
+		VelocityWindowMinutes: sum.VelocityWindowMinutes,
 	}
 	seen := make(map[string]bool)
 	add := func(repo string, number int) {
@@ -786,21 +807,40 @@ func (s *Server) handleWidgetActivityDetail(w http.ResponseWriter, r *http.Reque
 				// fake zero week.
 				var mergedProbe struct {
 					Merged *struct {
-						Today                 int                 `json:"today"`
-						Total7d               *int                `json:"total_7d"`
-						AllTime               int                 `json:"all_time"`
-						TZ                    string              `json:"tz"`
-						DayStart              time.Time           `json:"day_start"`
-						VelocityPerHour       *float64            `json:"velocity_per_hour"`
-						VelocityWindowMinutes *int                `json:"velocity_window_minutes"`
-						Recent                []MergedLedgerEntry `json:"recent"`
+						Today                 int                  `json:"today"`
+						Total7d               *int                 `json:"total_7d"`
+						AllTime               int                  `json:"all_time"`
+						TZ                    string               `json:"tz"`
+						DayStart              time.Time            `json:"day_start"`
+						VelocityPerHour       *float64             `json:"velocity_per_hour"`
+						VelocityWindowMinutes *int                 `json:"velocity_window_minutes"`
+						MergedPerWeek         *float64             `json:"merged_per_week"`
+						MergedPerYear         *float64             `json:"merged_per_year"`
+						VelocitySeries        []float64            `json:"velocity_series"`
+						Recent                []MergedLedgerEntry  `json:"recent"`
 					} `json:"merged"`
 				}
-				if err := json.Unmarshal(body, &mergedProbe); err == nil && mergedProbe.Merged != nil {
-					m := mergedProbe.Merged
-					sum := &StageTrackerMergedSummary{AllTime: m.AllTime, Today: m.Today, TZ: m.TZ, DayStart: m.DayStart, Recent: m.Recent}
-					resp.Merged = widgetActivityDetailMergedFrom(sum, m.Total7d, m.VelocityPerHour, m.VelocityWindowMinutes, &tr)
+			if err := json.Unmarshal(body, &mergedProbe); err == nil && mergedProbe.Merged != nil {
+				m := mergedProbe.Merged
+				sum := &StageTrackerMergedSummary{
+					AllTime:            m.AllTime,
+					Today:              m.Today,
+					TZ:                 m.TZ,
+					DayStart:           m.DayStart,
+					Recent:             m.Recent,
+					VelocityPerHour:    m.VelocityPerHour,
+					MergedPerWeek:      m.MergedPerWeek,
+					MergedPerYear:      m.MergedPerYear,
+					VelocitySeries:     m.VelocitySeries,
+					VelocityWindowMinutes: func() int {
+						if m.VelocityWindowMinutes != nil {
+							return *m.VelocityWindowMinutes
+						}
+						return 60
+					}(),
 				}
+				resp.Merged = widgetActivityDetailMergedFrom(sum, m.Total7d, m.VelocityPerHour, m.VelocityWindowMinutes, &tr)
+			}
 				rows := widgetActivityDetailRows(&tr, now)
 				resp.Total = len(rows)
 				resp.Backlog = resp.Total
