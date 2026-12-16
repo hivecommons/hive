@@ -87,7 +87,7 @@ const (
 	// detail carries folded_title (quoted) and reason (subject, file_set or
 	// component:<path>). Recorded alongside agent_issue_created
 	// consolidated=true, and only when this request wrote the fold: a
-	// re-file a marked human-filed twin absorbs silently records nothing.
+	// re-file that a marked human-filed twin absorbs silently records nothing.
 	AuditActionAgentIssueFolded = "agent_issue_folded"
 	// AuditActionHiveIssueCreated is the audit action recorded when the hive
 	// itself creates an issue (advisory issue, ACMM-gap issue).

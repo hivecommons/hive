@@ -1,5 +1,12 @@
 # Dashboard REST API reference — Health, status, events
 
+## Issue request watcher counter
+
+`GET /api/status` includes `requestWatcher.consolidated`, the number of
+findings folded into existing issues since process start. A re-file that
+reuses an existing fold without posting a comment does not increment the
+counter. `requestWatcher` is omitted when no GitHub client is configured.
+
 ## Contributor pool counters
 
 `GET /api/status` includes `contributorPool.abandoned`, the sum of persisted
