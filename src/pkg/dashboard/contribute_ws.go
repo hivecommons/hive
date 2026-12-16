@@ -107,12 +107,7 @@ type ContributorConnection struct {
 	// keeps identityOf() at the bare ContributorID. When set, identityOf()
 	// returns ContributorID#session so concurrent relays under one account get
 	// independent lease/assignment/failure slots. Sanitized at auth time.
-	session string
-	// sessionKind is the normalized actor label for this connection
-	// (actorKindClanker when the relay declared session_kind relay/clanker,
-	// actorKindUnknown otherwise). It rides every activity label this
-	// connection produces; it never affects identity or routing.
-	sessionKind     string
+	session         string
 	model           string
 	reasoningEffort string
 	// fusionTier is the Copilot Fusion tier the relay reported (#23915),
@@ -728,15 +723,7 @@ type WSMessage struct {
 	// tier, model admission and rate-limit accounting stay per-account. Additive
 	// and backward-compatible: omitted → identity is the bare ContributorID,
 	// exactly the previous single-session behavior. Sanitized/bounded before use.
-	Session string `json:"session,omitempty"`
-	// SessionKind is the OPTIONAL client-declared kind of session that opened
-	// this connection: "relay" (or "clanker"), a relay session acting for the
-	// contributor's registration. It is the wire half of the activity monitor's
-	// actor label (actor_kind.go): the session id above is the clanker's, the
-	// ContributorID stays the person's. Additive and backward-compatible: an
-	// older relay omits it and normalizes to unknown, never to a guessed
-	// clanker. Anything unrecognized is dropped, not echoed.
-	SessionKind     string `json:"session_kind,omitempty"`
+	Session         string `json:"session,omitempty"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 	// FusionTier is the effective Copilot Fusion tier (high, max, ...) a
 	// relay running model=auto reports (#23915). Optional and additive on
@@ -4077,7 +4064,6 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		registrationTokenHash: sha256Hex(msg.RegistrationToken),
 		cliBackend:            msg.CLIBackend,
 		session:               sanitizeSessionLabel(msg.Session),
-		sessionKind:           normalizeSessionKind(msg.SessionKind),
 		model:                 msg.Model,
 		reasoningEffort:       msg.ReasoningEffort,
 		fusionTier:            sanitizeCapabilityField(sanitizeString(msg.FusionTier)),
