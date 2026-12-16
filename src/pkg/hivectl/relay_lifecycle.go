@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/hivecommons/hive/crux/agent/tmux"
 )
 
 // Relay lifecycle without a hive checkout (#24535).
@@ -249,8 +251,10 @@ func stopNativeRelay(ctx context.Context, path string, r *ContributorRelay) (boo
 		}
 	}
 	if r.AgentSession != "" {
-		// "=" matches the tmux session name exactly, never a prefix.
-		_, _ = runRelayCommand(ctx, "tmux", "kill-session", "-t", "="+r.AgentSession)
+		// "=" matches the tmux session name exactly, never a prefix. The
+		// binary name comes from the Crux tmux funnel (#13536), so this
+		// package invokes no tmux of its own.
+		_, _ = runRelayCommand(ctx, tmux.Binary, "kill-session", "-t", "="+r.AgentSession)
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return true, fmt.Errorf("remove relay PID record: %w", err)
