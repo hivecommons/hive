@@ -242,6 +242,10 @@ jobs:
       # .github/scripts/non-code-diff.sh). Heavy lanes read this to report
       # success without running; anything unclassifiable stays false.
       non-code-diff: ${{ steps.scope.outputs.non-code-diff }}
+      # Shuffle-lane scope: `false` only on a pull request whose diff provably
+      # cannot move pkg/dashboard's execution-order behavior (see the scope
+      # step). Anything else, including an unset output, runs the lane.
+      dashboard-shuffle: ${{ steps.scope.outputs.dashboard-shuffle }}
     steps:
       # Sparse checkout of just the classifier so the scope verdict comes from
       # one shared script instead of three copies of the allowlist. PRs only:
@@ -272,6 +276,7 @@ jobs:
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "run-tests=true" >> "$GITHUB_OUTPUT"
             echo "non-code-diff=false" >> "$GITHUB_OUTPUT"
+            echo "dashboard-shuffle=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           : > changed-files.txt
@@ -313,6 +318,23 @@ jobs:
             non_code=true
           fi
           echo "non-code-diff=${non_code}" >> "$GITHUB_OUTPUT"
+          # The dashboard shuffle lane exists to catch order-dependence a
+          # change to pkg/dashboard (or the shared harness it runs on) can
+          # introduce. A PR touching none of those paths cannot move it, and
+          # every push, merge-queue and scheduled run still shuffles in full.
+          shuffle=false
+          if [ "${SELECTION_SWITCH:-}" = off ]; then
+            shuffle=true
+          else
+            while IFS= read -r path; do
+              case "$path" in
+                src/pkg/dashboard/*|dashboard/*|src/internal/*|src/go.mod|src/go.sum|src/go.work|src/go.work.sum|src/crux/go.mod|src/crux/go.sum|.github/workflows/v2-tests.yml|.github/scripts/*)
+                  shuffle=true
+                  ;;
+              esac
+            done < changed-files.txt
+          fi
+          echo "dashboard-shuffle=${shuffle}" >> "$GITHUB_OUTPUT"
           if [ "$run" = true ]; then
             if [ "$non_code" = true ]; then
               echo "Diff touches only non-code paths; the Go test and coverage lanes will report success without running. Push and scheduled runs test it in full."
@@ -1947,12 +1969,16 @@ jobs:
           SELECTION: ${{ needs.list-packages.outputs.selection }}
           RUN_LANE: ${{ needs.list-packages.outputs.run-dashboard }}
           NON_CODE: ${{ needs.required-context-scope.outputs.non-code-diff }}
+          SHUFFLE_SCOPE: ${{ needs.required-context-scope.outputs.dashboard-shuffle }}
         run: |
           if [ "$NON_CODE" = true ]; then
             echo "Non-code diff: pkg/dashboard is not affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
             echo "run=false" >> "$GITHUB_OUTPUT"
           elif [ "$SELECTION" = partial ] && [ "$RUN_LANE" = false ]; then
             echo "Affected-package selection: pkg/dashboard is not affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          elif [ "$SHUFFLE_SCOPE" = false ]; then
+            echo "Shuffle scope: the diff touches nothing pkg/dashboard's test order can depend on; reporting success without the shuffled run. Push, merge-queue and scheduled runs shuffle in full."
             echo "run=false" >> "$GITHUB_OUTPUT"
           else
             echo "run=true" >> "$GITHUB_OUTPUT"
@@ -2232,6 +2258,7 @@ jobs:
           RUN_TESTS: ${{ needs.required-context-scope.outputs.run-tests }}
           SCOPE_RESULT: ${{ needs.required-context-scope.result }}
           NON_CODE_DIFF: ${{ needs.required-context-scope.outputs.non-code-diff }}
+          SHUFFLE_SCOPE: ${{ needs.required-context-scope.outputs.dashboard-shuffle }}
           SELECTION: ${{ needs.list-packages.outputs.selection }}
           CRUX_SCOPE: ${{ needs.list-packages.outputs.crux-scope }}
           RUN_HUB: ${{ needs.list-packages.outputs.run-hub }}
@@ -2258,6 +2285,10 @@ jobs:
           # aggregate log.
           if [ "${NON_CODE_DIFF:-}" = true ]; then
             echo "Non-code diff: every Go shard reported success without testing; push and scheduled runs test it in full."
+          fi
+
+          if [ "${SHUFFLE_SCOPE:-}" = false ]; then
+            echo "Shuffle scope: the diff touches nothing pkg/dashboard's test order can depend on; test-dashboard-shuffle reported success without running. Push, merge-queue and scheduled runs shuffle in full."
           fi
 
           # Lanes with nothing selected still ran (and succeeded) — see the
