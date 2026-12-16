@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.236.2)
+
+### Fixed
+
+- fix: wrap the phone filter bar without moving the Merged chip (#24322)
+
 ## 2026-12-16 (v6.236.1)
 
 ### Fixed
