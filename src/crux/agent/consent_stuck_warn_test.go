@@ -11,20 +11,20 @@ import (
 	"github.com/hivecommons/hive/crux/config"
 )
 
-// lockedBuffer serialises writes: dismissConsentIfStuck starts the dismissal
+// consentLogBuffer serialises writes: dismissConsentIfStuck starts the dismissal
 // loop in a goroutine that may log while the test reads.
-type lockedBuffer struct {
+type consentLogBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
 }
 
-func (b *lockedBuffer) Write(p []byte) (int, error) {
+func (b *consentLogBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.Write(p)
 }
 
-func (b *lockedBuffer) count(s string) int {
+func (b *consentLogBuffer) count(s string) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return strings.Count(b.buf.String(), s)
@@ -64,7 +64,7 @@ func TestDismissConsentIfStuck_WarnsOncePerWedge(t *testing.T) {
 	m := NewManager(map[string]config.AgentConfig{
 		"vinf": {Backend: "vllm"},
 	}, discardLogger(), ProjectContext{})
-	logs := &lockedBuffer{}
+	logs := &consentLogBuffer{}
 	m.logger = slog.New(slog.NewTextHandler(logs, nil))
 	m.promptDismissTimeout = time.Millisecond
 	termSeams(m).captureVisiblePane = func(*AgentProcess) string { return "" }
