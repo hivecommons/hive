@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -136,6 +137,65 @@ func TestGitHubSignOutRemovesTheStoredSignIn(t *testing.T) {
 	stdout, _, err = execute(t, server, "", "contribute", "github-sign-out", "-o", "json")
 	if err != nil || compactJSON(t, decodeJSON(t, stdout)) != `{"ok":true,"removed":false}` {
 		t.Fatalf("second sign-out = %q, %v", stdout, err)
+	}
+}
+
+func TestGitHubSignInRejectsInputThatIsNotOneToken(t *testing.T) {
+	for name, input := range map[string]string{
+		"empty":            "",
+		"only whitespace":  " \n\t",
+		"two tokens":       signInToken + " " + signInToken,
+		"token over lines": signInToken + "\n" + signInToken,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, server := signInEnv(t, "repo, read:org")
+			stdout, stderr, err := execute(t, server, input, "contribute", "github-sign-in", "--stdin")
+			if ExitCode(err) != ExitUsage {
+				t.Fatalf("err = %v (exit %d), want usage error", err, ExitCode(err))
+			}
+			assertNoToken(t, name, signInToken, err, stdout, stderr)
+			if _, statErr := os.Stat(filepath.Join(dir, "gh-auth.env")); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("rejected input was stored (%v)", statErr)
+			}
+		})
+	}
+}
+
+func TestGitHubSignInCommandsRejectAnUnknownOutput(t *testing.T) {
+	dir, server := signInEnv(t, "repo, read:org")
+	for _, args := range [][]string{
+		{"-o", "xml", "contribute", "github-sign-in", "--stdin"},
+		{"-o", "xml", "contribute", "github-sign-out"},
+	} {
+		stdout, stderr, err := execute(t, server, signInToken, args...)
+		if ExitCode(err) != ExitUsage || !strings.Contains(err.Error(), "invalid --output") {
+			t.Fatalf("%v: err = %v, want invalid --output usage error", args, err)
+		}
+		assertNoToken(t, "output", signInToken, err, stdout, stderr)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "gh-auth.env")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("a token was stored despite the rejected --output (%v)", statErr)
+	}
+}
+
+func TestGitHubSignInAndOutTableOutput(t *testing.T) {
+	_, server := signInEnv(t, "repo, read:org")
+	stdout, stderr, err := execute(t, server, signInToken, "contribute", "github-sign-in", "--stdin")
+	if err != nil {
+		t.Fatalf("github-sign-in: %v (stderr %q)", err, stderr)
+	}
+	assertNoToken(t, "table sign-in", signInToken, err, stdout, stderr)
+	for _, want := range []string{"Signed in to GitHub as octocat", "scopes: read:org, repo", "does not expire", "gh-auth.env"} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("sign-in output %q lacks %q", stdout, want)
+		}
+	}
+
+	for _, want := range []string{"Removed the stored GitHub sign-in", "No stored GitHub sign-in"} {
+		stdout, _, err := execute(t, server, "", "contribute", "github-sign-out")
+		if err != nil || !strings.Contains(stdout, want) {
+			t.Fatalf("sign-out = %q, %v; want %q", stdout, err, want)
+		}
 	}
 }
 
