@@ -989,6 +989,12 @@ func runEvalCycle(
 		enforceSHAHoldForCycle(ctx, cfg, ghClient, logger)
 		runHardSuppressReconcile(github.WithRESTCaller(ctx, "hive:hard_suppress_reconcile"), cfg, ghClient, logger)
 		runParkRecheck(github.WithRESTCaller(ctx, "hive:park_recheck"), cfg, ghClient, logger)
+		// Stale gate-proposal surfacing (hivecommons/hive#24267, RFC #24265
+		// item 2), opt-in via decisions.gate_proposal.stale_after (default
+		// off): past the configured age a gate proposal parked with no
+		// owner-only rationale and no implementing PR gets one note naming
+		// the implement-or-decide choice. Never un-parks, labels or closes.
+		runGateProposalStaleSweep(github.WithRESTCaller(ctx, "hive:gate_proposal_stale"), cfg, ghClient, logger)
 	}
 
 	// Refresh budget spend from lifetime token totals before Evaluate so
