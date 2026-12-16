@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.231.0)
+
+### Added
+
+- Settings → Hub now manages per-contributor exceptions to the Model Filter and effort floor ([#24114](https://github.com/hivecommons/hive/issues/24114)). The panel lists each granted exception with its models, effort floor, expiry, note and grant provenance, a "testing" badge while it is in force, and a short result read from the contributor's PRs since the grant. An owner grants and removes exceptions there; the write uses the existing owner-only `PUT`/`DELETE /api/contributors/{id}/model-exception` routes, and the exception data stays out of the public `/api/contribute/fleet` response.
+- The Activity Monitor's Merged chip and the activity-detail widget now show merge velocity — merges per hour over the trailing 60 minutes — beside the merge counters.
+
+### Changed
+
+- The Activity Monitor and the activity-detail widget no longer offer "Approve as-is" or a merge on a row whose CI is red or inconclusive; the one decision verb there reads "Ask author to fix CI" and posts a single instruction to make the checks pass.
+
+### Fixed
+
+- Inception (spek) and other user sessions on GitHub Copilot CLI no longer try to self-update and print a misleading `EACCES` error: the session environment now sets `COPILOT_AUTO_UPDATE=false` beside `DISABLE_AUTOUPDATER=1`, so new and resumed sessions run the version the image pins (#24218).
+- Contributor launchers check the hive’s model and reasoning-effort policy before starting a session, and show accepted models and how to ask a maintainer when the hive refuses. A contributor with a model exception passes the check, and one with no model set yet is told how to set it and still starts ([#24112](https://github.com/hivecommons/hive/issues/24112)).
+
 ## 2026-12-15 (v6.230.2)
 
 ### Fixed

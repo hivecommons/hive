@@ -1,1 +1,0 @@
-- The Activity Monitor's Merged chip and the activity-detail widget now show merge velocity — merges per hour over the trailing 60 minutes — beside the merge counters.
