@@ -1120,12 +1120,17 @@
       // popover (what to decide, who asked, the applicable actions) instead
       // of a native tooltip.
       // A hive-set hold is a decision too (release or keep): its pill opens the same popover.
-      const decision = (mods[0] === 'needs-human' || mods[0] === 'needs-decision' || decisionPR || (holdPill && item.hold && item.hold.by === 'hive')) && typeof stageTrackerDecisionOf === 'function' ? stageTrackerDecisionOf(item) : null;
+      // The lead needs-human / needs-human-decision pill (and a hive-set
+      // hold) opens the one popover for every needs-human row
+      // (hivecommons/hive#24141 P1-1): the server's needs_human_why is the
+      // ask's source, so a row with no decision question opens it too
+      // instead of falling back to a reveal-only tooltip.
+      const popAsk = (mods[0] === 'needs-human' || mods[0] === 'needs-decision' || decisionPR || (holdPill && item.hold && item.hold.by === 'hive')) && typeof stageTrackerHumanAskOf === 'function' ? stageTrackerHumanAskOf(item) : null;
       // The ask pill wears the person icon; in the stacked head layout the
       // words fold into the icon so a nested PR's title keeps its line and
       // the popover / hover still carry the question (hivecommons/hive#17453).
       const askIco = askable && typeof stageTrackerIcon === 'function' ? stageTrackerIcon('human', 'ham-ico ham-mod-ico') : '';
-      if (decision) return lead + stageTrackerDecisionTriggerHtml(decision, askIco ? askIco + `<span class="ham-mod-word">${inner}</span>` : inner, tip, 'ham-badge ham-badge-mod ' + cls + (askIco ? ' ham-mod-ask' : ''));
+      if (popAsk && typeof stageTrackerDecisionTriggerHtml === 'function') return lead + stageTrackerDecisionTriggerHtml(popAsk, askIco ? askIco + `<span class="ham-mod-word">${inner}</span>` : inner, tip, 'ham-badge ham-badge-mod ' + cls + (askIco ? ' ham-mod-ask' : ''));
       // No popover to open (the ask is the issue's own while a covering
       // PR drives the strip): the pill is a button that reveals the row's
       // "Needs human: …" note line and carries the full reason as its hover.

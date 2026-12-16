@@ -203,11 +203,16 @@ func stageTrackerForkRehomeRefused(it StageTrackerItem, rec stagelabels.Record) 
 	return rec.ForkRehomeRefused(head)
 }
 
-// stageTrackerAdoptParkStages are the parked PR stages where an adoptable
-// item must offer Adopt, not only stage 074. The predicate is computed once
-// (stageTrackerAdoptable) and every park's decision vocabulary offers the same
-// adopt action (hivecommons/hive#24247).
+// stageTrackerAdoptParkStages are the PR stages where an adoptable item must
+// offer Adopt, not only stage 074. They are the parks a dead author lane can
+// strand: the repair parks (070 fixing, 071 needs-author, 072
+// returned-to-contributor), the adopted park (074) and the decision park
+// (085). Stage 070 belongs here because a hive-authored or misattributed PR
+// whose fixing lane never comes back is as stuck as a nudged contributor PR
+// (hivecommons/hive#24247, #24311). The predicate is computed once
+// (stageTrackerAdoptable) and every park offers the same adopt action.
 var stageTrackerAdoptParkStages = []int{
+	stagelabels.Fixing.Number(),
 	stagelabels.NeedsAuthor.Number(),
 	stagelabels.ReturnedToContributor.Number(),
 	stagelabels.AdoptedByHive.Number(),
@@ -221,9 +226,13 @@ func stageTrackerAdoptParkStage(stage int) bool {
 // stageTrackerAdoptable reports whether a parked PR can be adopted by the
 // stage-074 machinery: adoption is on, the maintainer policy is adopt, the
 // head is one the hive can push (same-repo, or a fork whose author allowed
-// maintainer edits) and the engine has not declined it. The option is the
-// operator's forced Adopt, which the engine honours even for a person's PR.
-// Held rows are excluded by the caller's option gate.
+// maintainer edits) and the head is not already adopted. The option is the
+// operator's forced Adopt, which the engine honours even for a person's PR,
+// and an operator-forced adoption of an editable fork supersedes it into a
+// hive copy, so a recorded fork-rehome-refused (the engine declining the
+// in-place push on an earlier pass) does not hide the operator's choice. A
+// fork without maintainer edits stays excluded: the engine cannot take that
+// head over. Held rows are excluded by the caller's option gate.
 func stageTrackerAdoptable(it StageTrackerItem, rec stagelabels.Record, hasRec bool, clock stageTrackerAdoptionClock, policy string) bool {
 	if it.Kind != "pr" || !clock.Enabled || policy != config.AdoptionMaintainerPolicyAdopt {
 		return false
@@ -231,13 +240,71 @@ func stageTrackerAdoptable(it StageTrackerItem, rec stagelabels.Record, hasRec b
 	if it.FromFork && !it.MaintainerCanModify {
 		return false
 	}
-	if hasRec && stageTrackerForkRehomeRefused(it, rec) {
-		return false
-	}
 	if hasRec && rec.AdoptedHead != "" && (it.Head == "" || rec.Adopted(it.Head) || rec.AdoptedInPlace()) {
 		return false
 	}
 	return true
+}
+
+// stageTrackerAdoptLane is the row author's live clanker presence: live (a
+// registered clanker seen online) and known. known is false when the hive has
+// no presence source (a dashboard that cannot see the hub), so the caller
+// offers nothing rather than guessing.
+func stageTrackerAdoptLane(it StageTrackerItem, presence func(string) (automerge.ContributorPresence, bool)) (live, known bool) {
+	if presence == nil || strings.TrimSpace(it.Author) == "" {
+		return false, false
+	}
+	p, ok := presence(it.Author)
+	if !ok {
+		// No relay profile in this hive: another hive (or a departed relay)
+		// posted the PR, so nothing is live on the lane.
+		return false, true
+	}
+	return p.Registered && p.Online, true
+}
+
+// stageTrackerAdoptRowOffer is the row's own Adopt affordance (the activity
+// monitor's `decide:adopt` action, which reads item.adoption). An item at an
+// adopt park offers it when the adoptable machinery can take the head over
+// and the author's lane is not live: a dead lane cannot progress the item on
+// its own, so taking it over is the maintainer's. A live lane keeps waiting
+// on its own, and a person's PR has no clanker lane to be offline, so it is
+// left to the decision park's explicit Adopt now (hivecommons/hive#24311).
+// nil when no offer is due.
+func stageTrackerAdoptRowOffer(it StageTrackerItem, rec stagelabels.Record, hasRec bool, presence func(string) (automerge.ContributorPresence, bool), clock stageTrackerAdoptionClock, policy string, now time.Time) *StageTrackerAdoption {
+	if it.AuthorKind == authorKindHuman || !stageTrackerAdoptParkStage(it.Stage) {
+		return nil
+	}
+	if slices.Contains(it.Modifiers, modHold) {
+		// A hold is released before anything is taken over.
+		return nil
+	}
+	if !stageTrackerAdoptable(it, rec, hasRec, clock, policy) {
+		return nil
+	}
+	live, known := stageTrackerAdoptLane(it, presence)
+	if !known || live {
+		return nil
+	}
+	out := &StageTrackerAdoption{Author: it.Author, Due: true, Action: decisionActionAdopt, Policy: policy}
+	if it.StageSince != nil {
+		t := *it.StageSince
+		out.Since = &t
+	}
+	if p, ok := presence(it.Author); ok {
+		out.AuthorRegistered, out.AuthorOnline = p.Registered, p.Online
+		if !p.LastSeen.IsZero() {
+			t := p.LastSeen
+			out.AuthorLastSeen = &t
+		}
+	}
+	gone := stageTrackerAdoptionOfflineFor(*out, now)
+	who := "the author"
+	if it.Author != "" {
+		who = "@" + it.Author
+	}
+	out.Text = "waiting on " + who + " (lane offline" + gone + ") — adopt?"
+	return out
 }
 
 // stageTrackerAdoptionText is the plain-words pill/tooltip for a 072 row:

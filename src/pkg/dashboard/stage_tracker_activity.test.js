@@ -219,7 +219,7 @@ test('merge-gate claim decisions wrap the complete gate caption and use only the
   assert.doesNotMatch(cell, /config-info|config-tooltip|role="tooltip"|tabindex=| title=/, 'no competing tooltip, native title, or extra focus stop');
   const tip = cell.match(/data-ham-tip="([^"]+)"/)[1];
   for (const full of [gate.word, gate.detail, gate.tip, item.reason, 'head head']) assert.ok(tip.includes(full), full + ' remains in overflow details');
-  const pop = new Function('esc', 'stageTrackerRefOf', 'agentNowAgo', fn(actions, 'stageTrackerDecisionPopHtml') + ';return stageTrackerDecisionPopHtml;')(esc, it => it.repo + '#' + it.number, () => 'just now');
+  const pop = new Function('esc', 'stageTrackerRefOf', 'agentNowAgo', 'stageTrackerPopWhySentence', fn(actions, 'stageTrackerDecisionPopHtml') + ';return stageTrackerDecisionPopHtml;')(esc, it => it.repo + '#' + it.number, () => 'just now', fn(actions, 'stageTrackerPopWhySentence'));
   const dialog = pop(item, [{ id: 'decide:direction', label: 'Give direction', enabled: true }, { id: 'hold', label: 'Hold', enabled: true }], now, tip);
   assert.match(dialog, /role="dialog"/);
   assert.match(dialog, /data-ham-act="decide:direction"/);

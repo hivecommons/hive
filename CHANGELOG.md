@@ -11,6 +11,29 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.241.0)
+
+### Added
+
+- The activity monitor now says, on every "Needs human" row, why Hive is waiting, what you can do, and whether the step happens in Hive or on GitHub ([#24141](https://github.com/hivecommons/hive/issues/24141)). One popover with a fixed layout opens from any needs-human indicator: "Why Hive is waiting" (one plain sentence from the server's `needs_human_why`), "What you can do" (the main action first), and a collapsed "Details" with the stage, labels, markers and policy text. "More ⋯" always sits last, so every action stays reachable on the stacked head where the gate pill folds to one verb. Actions that open GitHub now wear `↗`, including a new "Review on GitHub" entry on 090 merge rows and the row's `#N` links, while `…` marks a dialog and no suffix acts now in Hive.
+
+### Fixed
+
+- The hub top navbar's right side is one compact build control instead of a jumbled row of badges. The branch badge, commit, Auto toggle and the hub and spoke upgrade kill switches used to sit loose in the bar, with the two kill switches squeezed into a narrow column. They now live behind a single labelled button that shows the version and short commit at rest, with the green check only when the build is healthy, and opens to rows for the full commit, the Auto toggle with its state, and the hub and spoke upgrade selectors. The bar's vertical padding also moves to a named token on the 8px grid, so the header is slimmer and Logout matches the control's height ([#24378](https://github.com/hivecommons/hive/issues/24378)).
+
+## 2026-12-16 (v6.240.2)
+
+### Fixed
+
+- Approved plan children are now claimable by the whole fleet: `bd ready` on any agent also lists the architect store's open `agent_suitable` children of approved epics (the `--actor` filter does not hide them), `bd show` reads them by id, and `bd update --claim` takes one only while it is still open and ready, so two agents cannot claim the same child; `bd update` and `bd close` reach only approved `agent_suitable` children, never `human_required` or draft-plan ones.
+
+## 2026-12-16 (v6.240.1)
+
+### Fixed
+
+- The Overview usage gauge now says when the Claude login spends usage credits instead of a subscription, and shows how much. A credits-only login used to read "No reading: Claude reported no usage figures for this account yet" forever; its row now carries "Plan: usage credits (no subscription)" in the header, a monthly dial for the credit cap (0% once the cap is spent) and the existing "Usage credits: on · $X of $Y used this month" line, and provider rotation treats the credit cap as the binding limit so agents rotate off a spent cap. A login whose credits are off or carry no monthly cap keeps the no-reading message ([#24360](https://github.com/hivecommons/hive/issues/24360)).
+- A pull request that only references a closed issue (`Part of #N`, `Refs #N`, a branch name) is no longer reported as already fixed by the merged PR that closed that issue ([#24366](https://github.com/hivecommons/hive/issues/24366)). The delegated decision landed on `already-fixed` and posted "hive recommends: close #24338 as superseded: #8419 was already fixed by merged PR #8430" on the muse and omp pin bumps ([#24338](https://github.com/hivecommons/hive/pull/24338), [#24339](https://github.com/hivecommons/hive/pull/24339)), whose body read `Part of #8419`, the feature tracker #8430 implemented, while both pins were still unmoved on `v5` and `v6`. The merged-supersession detector now carries a `reference_only` fact and the ladder's `already-fixed` rung requires a closing claim, the same line the supersession sweep already draws, so live pin work is neither closed nor recommended for closure and a PR that does claim to close the issue is handled exactly as before.
+
 ## 2026-12-16 (v6.240.0)
 
 ### Added

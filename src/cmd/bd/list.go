@@ -311,7 +311,7 @@ func cmdShow(args []string) {
 		fmt.Fprintln(os.Stderr, "bd show: requires exactly one bead ID")
 		os.Exit(1)
 	}
-	store := openStore()
+	store := storeFor(openStore(), ids[0])
 	b, err := store.Get(ids[0])
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "bd show: %v\n", err)
@@ -402,13 +402,13 @@ func cmdClose(args []string) {
 }
 
 func closeIDs(ids []string) {
-	store := openStore()
+	own := openStore()
 	for _, id := range ids {
 		if strings.HasPrefix(id, "-") {
 			fmt.Fprintf(os.Stderr, "bd close: unexpected option %q after bead IDs\n", id)
 			os.Exit(1)
 		}
-		if err := store.Close(id); err != nil {
+		if err := writeStoreFor(own, id).Close(id); err != nil {
 			fmt.Fprintf(os.Stderr, "bd close: %v\n", err)
 			os.Exit(1)
 		}

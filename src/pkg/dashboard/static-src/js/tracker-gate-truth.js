@@ -66,7 +66,9 @@
                        decision it always was
          red           no approve, no merge; delegate reads "Ask author to
                        fix CI" (one instruction, nothing else)
-         inconclusive  the checks reported no verdict: the same nudge
+         inconclusive  no approve, no merge; there is no failing blocking
+                       check, so delegate keeps its plain label and the row
+                       says CI has no verdict
          running       in flight: the mid-flight rule already disables the
                        decision verbs; nothing extra here
          ''            no evidence: nothing is hidden
@@ -104,6 +106,14 @@
       const s = stageTrackerCIGateState(item);
       return s === 'red' || s === 'inconclusive';
     }
+    // Pure: whether the head carries a failing blocking check, so its author
+    // may be asked to fix CI. A head with no verdict (every observed check
+    // passed but the required set is unknown, or nothing reported) is not
+    // failing and never wears the nudge: the server classifies it
+    // "inconclusive", and its reason line says CI has no verdict.
+    function stageTrackerCIFixWarranted(item) {
+      return stageTrackerCIGateState(item) === 'red';
+    }
     // Pure: why approve and merge are not offered, in the option's hover.
     function stageTrackerCIBlockReason(item) {
       return (stageTrackerCIGateState(item) === 'red'
@@ -120,12 +130,14 @@
     }
     // Pure: a decline/merge option list narrowed by the head's CI state, the
     // same rule the server applies to decision_needed.options: the approval
-    // and the merges go, and delegate reads as the author nudge.
+    // and the merges go on a red or inconclusive head, and only a head with a
+    // failing blocking check reads delegate as the author nudge.
     function stageTrackerCIGateOptions(options, item) {
       const blocked = stageTrackerCIBlocksHead(item);
-      const reason = blocked ? stageTrackerCIBlockReason(item) : '';
+      const nudge = blocked && stageTrackerCIFixWarranted(item);
+      const reason = nudge ? stageTrackerCIBlockReason(item) : '';
       return (options || []).filter(o => !(blocked && o && STAGE_TRACKER_CI_BLOCKED_VERBS.indexOf(o.id) >= 0)).map(o => {
-        if (!blocked || !o || o.id !== 'decide:delegate') return o;
+        if (!nudge || !o || o.id !== 'decide:delegate') return o;
         return Object.assign({}, o, { label: STAGE_TRACKER_CI_NUDGE_LABEL, consequence: reason });
       });
     }

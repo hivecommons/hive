@@ -290,6 +290,23 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		if stageTrackerAdoptParkStage(it.Stage) {
 			it.Adoptable = stageTrackerAdoptable(*it, rec, hasRec, adoptionClock, maintainerPolicy)
+			// The activity monitor's Adopt reads item.adoption, not
+			// item.adoptable: a parked row whose author lane is dead offers
+			// the same takeover the decision park does, so a maintainer can
+			// take an item the lane can no longer progress
+			// (hivecommons/hive#24311).
+			// A 085 row carries no adoption field yet, and a 072 row blocked
+			// only by a recorded fork-rehome-refused can now be taken over
+			// when the fork allows maintainer edits: replace that block with
+			// the operator's offer instead of leaving it saying Adopt now
+			// cannot take the head over (hivecommons/hive#24311).
+			forkBlocked := it.Adoption != nil && it.Adoption.BlockedBy == stagelabels.AdoptBlockedForkRehomeRefused
+			if it.Adoptable && !pushed && !it.AdoptionQueued && !it.Adopted && (it.Adoption == nil || forkBlocked) {
+				if offer := stageTrackerAdoptRowOffer(*it, rec, hasRec, presence, adoptionClock, maintainerPolicy, now); offer != nil {
+					it.Adoption = offer
+					it.Caption = stageTrackerAdoptionCaption(it.Caption, it.Adoption)
+				}
+			}
 		}
 		it.PersonTakeover = s.stageTrackerPersonTakeover(*it, rec, hasRec, now)
 		base, approver := stagelabels.HumanApprovedReason(it.Reason)

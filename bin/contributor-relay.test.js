@@ -17057,6 +17057,196 @@ test('concurrent instances: claiming a record held by a live relay is refused; a
   }
 });
 
+// The stale-record replace is guarded: the claimer takes the record with an
+// atomic rename and discards only what it can verify is the record it judged
+// stale, claims exclusively afterwards, and a refusal never removes the live
+// record it refused. Between them, two starters racing on one stale record
+// cannot both end up running with the other's record gone.
+test('concurrent instances: replacing a stale record claims exclusively and never removes a live one', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-instance-replace-'));
+  const pidFile = path.join(dir, 'contributor-relay.acme.pid');
+  const { spawn } = require('child_process');
+  let child;
+  try {
+    // A stale record: a pid that no longer exists (nothing marks it live and
+    // process.kill cannot find it).
+    fs.writeFileSync(pidFile, JSON.stringify({ pid: 999999, started_at: 'then', instance: 'other' }) + '\n');
+    const relay = loadRelay({ env: { HIVE_RELAY_PID_FILE: pidFile, HIVE_CONTRIBUTOR_INSTANCE: 'acme' } });
+    try {
+      assert.strictEqual(relay.claimRelayPidRecord(), true, 'a stale record must be replaceable');
+      const record = JSON.parse(fs.readFileSync(pidFile, 'utf8'));
+      assert.strictEqual(record.pid, process.pid, 'the exclusive claim leaves the claimer\'s own record');
+      assert.strictEqual(record.instance, 'acme');
+    } finally { teardown(relay); }
+
+    // A live record from another process: refused, and left on disk.
+    child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'contributor-relay'], { stdio: 'ignore' });
+    const live = JSON.stringify({ pid: child.pid, started_at: 'now', instance: 'acme' }) + '\n';
+    fs.writeFileSync(pidFile, live);
+    const second = loadRelay({ env: { HIVE_RELAY_PID_FILE: pidFile, HIVE_CONTRIBUTOR_INSTANCE: 'acme' } });
+    second.__markLivePid(child.pid);
+    const err = console.error; console.error = () => {};
+    let claimed;
+    try { claimed = second.claimRelayPidRecord(); } finally { console.error = err; }
+    assert.strictEqual(claimed, false, 'a live record must refuse a second process');
+    assert.strictEqual(fs.readFileSync(pidFile, 'utf8'), live, 'the refused record must be left on disk');
+    teardown(second);
+  } finally {
+    if (child) child.kill('SIGKILL');
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The stale-record replace never renames or parks the shared record path: it
+// unlinks the record under an exclusive lock, and only when the path still
+// holds the exact bytes that were judged stale. The record it read and judged
+// stale is discarded; a record that changed hands between the read and the
+// replace — a racing starter's fresh claim — is left on the path untouched
+// (never stranded beside it under a name Stop cannot scan); the lock itself
+// is released, cleared when left behind by a gone or wedged holder, and never
+// released by a holder the lock no longer names.
+test('concurrent instances: the stale-record replace unlinks only what it judged stale, under a lock', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-instance-take-'));
+  const pidFile = path.join(dir, 'contributor-relay.acme.pid');
+  const lockFile = `${pidFile}.lock`;
+  const { spawn } = require('child_process');
+  let child;
+  try {
+    const stale = JSON.stringify({ pid: 999999, started_at: 'then', instance: 'acme' }) + '\n';
+    const fresh = JSON.stringify({ pid: 4242, started_at: 'now', instance: 'acme' }) + '\n';
+    const relay = loadRelay({ env: { HIVE_RELAY_PID_FILE: pidFile, HIVE_CONTRIBUTOR_INSTANCE: 'acme' } });
+    try {
+      // The record the claimer read and judged stale is the one discarded:
+      // the path is freed and nothing is left beside it, lock included.
+      fs.writeFileSync(pidFile, stale);
+      relay.replaceStaleRelayPidRecord(stale);
+      assert.strictEqual(fs.existsSync(pidFile), false, 'the stale record must be discarded');
+      assert.deepStrictEqual(fs.readdirSync(dir), [], 'replacing a stale record must leave no files behind');
+
+      // A record that changed hands between the read and the replace was
+      // never judged stale: it stays on the record path untouched.
+      fs.writeFileSync(pidFile, fresh);
+      relay.replaceStaleRelayPidRecord(stale);
+      assert.strictEqual(fs.readFileSync(pidFile, 'utf8'), fresh, 'the fresh record must be left untouched');
+      assert.deepStrictEqual(fs.readdirSync(dir), [path.basename(pidFile)], 'replacing must leave no files behind');
+
+      // A lock left behind by a holder that is gone is debris: the next
+      // starter clears it and the replace proceeds.
+      fs.writeFileSync(pidFile, stale);
+      fs.writeFileSync(lockFile, '999999\n');
+      relay.replaceStaleRelayPidRecord(stale);
+      assert.strictEqual(fs.existsSync(pidFile), false, 'the stale record must be discarded past a dead holder\'s lock');
+      assert.deepStrictEqual(fs.readdirSync(dir), [], 'the dead holder\'s lock must be cleared');
+
+      // A lock naming a live holder is waited out, not stolen: the record is
+      // left on the path for the holder's claim, and the lock stands.
+      child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'contributor-relay'], { stdio: 'ignore' });
+      relay.__markLivePid(child.pid);
+      relay.__setPidLockTimings({ waitMs: 5 });
+      fs.writeFileSync(pidFile, stale);
+      fs.writeFileSync(lockFile, `${child.pid}\n`);
+      relay.replaceStaleRelayPidRecord(stale);
+      assert.strictEqual(fs.readFileSync(pidFile, 'utf8'), stale, 'a live holder\'s record must be left for its claim');
+      assert.strictEqual(fs.readFileSync(lockFile, 'utf8'), `${child.pid}\n`, 'a live holder\'s lock must stand');
+
+      // A wedged holder loses an old lock even while it lives: the replace
+      // clears the lock by age and proceeds.
+      const old = new Date(Date.now() - 60000);
+      fs.utimesSync(lockFile, old, old);
+      relay.replaceStaleRelayPidRecord(stale);
+      assert.strictEqual(fs.existsSync(pidFile), false, 'the stale record must be discarded past a wedged holder\'s lock');
+      assert.deepStrictEqual(fs.readdirSync(dir), [], 'the wedged holder\'s lock must be cleared');
+
+      // Release drops only a lock that still names the releaser: a lock
+      // re-taken by another starter survives an old holder's finally.
+      fs.writeFileSync(lockFile, '999999\n');
+      relay.releaseRelayPidRecordLock();
+      assert.strictEqual(fs.readFileSync(lockFile, 'utf8'), '999999\n', 'a lock naming another pid must not be released');
+      fs.writeFileSync(lockFile, `${process.pid}\n`);
+      relay.releaseRelayPidRecordLock();
+      assert.strictEqual(fs.existsSync(lockFile), false, 'a lock naming the releaser must be released');
+    } finally { teardown(relay); }
+  } finally {
+    if (child) child.kill('SIGKILL');
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The lock's own debris clearing and release are atomic captures, not
+// check-then-unlink: two starters that both judge a crashed holder's lock
+// debris must not be able to each delete the other's fresh re-take of the
+// lock path (which would put both inside the replace's critical section at
+// once), and a wedged releaser must not delete a lock that was stolen from
+// it and re-taken by another starter. Both races are driven by interposing
+// on fs.renameSync — the moment the capture runs — and letting the rival's
+// whole clear-and-retake land between the inspection and the capture, which
+// is exactly the interleaving a blind unlink would lose.
+test('concurrent instances: racing stealers and a wedged releaser cannot delete a fresh lock', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-instance-steal-'));
+  const pidFile = path.join(dir, 'contributor-relay.acme.pid');
+  const lockFile = `${pidFile}.lock`;
+  const { spawn } = require('child_process');
+  const rename = fs.renameSync;
+  let child;
+  try {
+    const stale = JSON.stringify({ pid: 999999, started_at: 'then', instance: 'acme' }) + '\n';
+    const relay = loadRelay({ env: { HIVE_RELAY_PID_FILE: pidFile, HIVE_CONTRIBUTOR_INSTANCE: 'acme' } });
+    relay.__setPidLockTimings({ waitMs: 30, pollMs: 5 });
+    try {
+      // A real process whose command line names contributor-relay, so the
+      // re-judged capture sees a holder the liveness probe reports as live.
+      child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'contributor-relay'], { stdio: 'ignore' });
+      relay.__markLivePid(child.pid);
+      const fresh = `${child.pid}\n`;
+
+      // Two stealers on one debris lock: this relay judged the crashed
+      // holder's (999999) lock debris, but by the time its capture renames
+      // the path the rival's whole steal has landed and a live starter
+      // re-taken the lock. The capture must not destroy that fresh lock: it
+      // is re-judged on its own bytes, linked back onto the shared path, the
+      // replace gives up on the guarded lock, and nothing is left parked
+      // beside it. A blind unlink here would delete the fresh lock, the
+      // claim loop would re-create the path, and both starters would be
+      // inside the critical section at once.
+      fs.writeFileSync(pidFile, stale);
+      fs.writeFileSync(lockFile, '999999\n');
+      fs.renameSync = (src, dst) => {
+        if (src === lockFile && dst.startsWith(`${lockFile}.stale-`)) {
+          fs.writeFileSync(lockFile, fresh); // the rival's re-take lands first
+        }
+        return rename(src, dst);
+      };
+      try { relay.replaceStaleRelayPidRecord(stale); } finally { fs.renameSync = rename; }
+      assert.strictEqual(fs.readFileSync(lockFile, 'utf8'), fresh,
+        'a live starter\'s fresh lock must survive a rival stealer\'s capture');
+      assert.strictEqual(fs.readFileSync(pidFile, 'utf8'), stale,
+        'the record the fresh lock guards must be left for the fresh holder\'s claim');
+      assert.deepStrictEqual(fs.readdirSync(dir).sort(), [path.basename(lockFile), path.basename(pidFile)].sort(),
+        'a stolen-then-restored lock must leave nothing parked beside it');
+
+      // A wedged releaser: the lock named this pid when release read it, but
+      // it was stolen and re-taken (naming another starter) before the
+      // capture ran. The captured file no longer names the releaser, so it
+      // goes back onto the shared path instead of being unlinked.
+      fs.writeFileSync(lockFile, `${process.pid}\n`);
+      fs.renameSync = (src, dst) => {
+        if (src === lockFile && dst.startsWith(`${lockFile}.release-`)) {
+          fs.writeFileSync(lockFile, '4242\n'); // stolen and re-taken mid-release
+        }
+        return rename(src, dst);
+      };
+      try { relay.releaseRelayPidRecordLock(); } finally { fs.renameSync = rename; }
+      assert.strictEqual(fs.readFileSync(lockFile, 'utf8'), '4242\n',
+        'a lock re-taken by another starter must survive an old holder\'s release');
+      assert.deepStrictEqual(fs.readdirSync(dir).sort(), [path.basename(lockFile), path.basename(pidFile)].sort(),
+        'release must leave nothing parked beside the lock');
+    } finally { teardown(relay); }
+  } finally {
+    if (child) child.kill('SIGKILL');
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 let failed = 0;
 // RELAY_TEST_ONLY=<substring> runs a single test, for debugging in isolation.
 

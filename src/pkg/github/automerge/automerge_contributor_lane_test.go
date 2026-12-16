@@ -773,6 +773,13 @@ func newContributorLaneEngine(apiURL string, policy ContributorLanePolicy, clock
 // newContributorLaneEngineRepos is newContributorLaneEngine for a hive that
 // manages repos (acme/<name>…); the PR under test still lives in acme/widget.
 func newContributorLaneEngineRepos(apiURL string, repos []string, policy ContributorLanePolicy, clock *contributorLaneClock, opts Options) *Engine {
+	// Every client here shares one token, and the process-wide REST 404
+	// negative cache keys entries by token and host:port: the kernel hands a
+	// closed test server's port to a later one, so an earlier test's 404
+	// (e.g. the "pr gone" case) would answer the new server's requests and
+	// report "gone" spuriously (hivecommons/hive#23712). Empty it like
+	// NewClientForTest does.
+	hgithub.ResetREST404NegativeCacheForTest()
 	client := hgithub.NewClient("token", "acme", repos, nil, apiURL)
 	client.SetAppBotLogin(testHiveAppBotLogin)
 	opts.ContributorLanePolicy = func() ContributorLanePolicy { return policy }
