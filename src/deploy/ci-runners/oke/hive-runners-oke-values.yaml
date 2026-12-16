@@ -13,7 +13,7 @@ controllerServiceAccount:
   namespace: arc-systems
 githubConfigSecret: hive-github-token
 githubConfigUrl: https://github.com/hivecommons/hive
-maxRunners: 300
+maxRunners: 600
 minRunners: 4
 runnerScaleSetName: hive-runners-oke
 template:
