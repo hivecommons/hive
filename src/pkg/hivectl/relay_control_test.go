@@ -241,3 +241,52 @@ func TestSignalRunningRelaySignalsEveryInstance(t *testing.T) {
 		}
 	}
 }
+
+// One corrupt per-instance record must not stop the reload signal reaching the
+// other live instances: the bad record is skipped and reported, and every live
+// relay is still signaled (the tolerance recordPathFor already applies).
+func TestSignalRunningRelaySkipsBadRecord(t *testing.T) {
+	dir := t.TempDir()
+	store := NewProfileStore(dir)
+	files := map[string]string{
+		"contributor-relay.pid":       `{"pid":4201,"started_at":"a","session":"s1"}`,
+		"contributor-relay.acme.pid":  "{not json",
+		"contributor-relay.other.pid": `{"pid":4203,"started_at":"c","session":"s3"}`,
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	origRead, origSignal := readRelayPIDFile, signalRelayPID
+	t.Cleanup(func() { readRelayPIDFile, signalRelayPID = origRead, origSignal })
+	readRelayPIDFile = os.ReadFile
+	var signaled []int
+	signalRelayPID = func(pid int, sig syscall.Signal) error {
+		if sig == syscall.SIGUSR1 {
+			signaled = append(signaled, pid)
+		}
+		return nil
+	}
+	got, err := SignalRunningRelay(context.Background(), store)
+	if err == nil {
+		t.Fatal("error = nil with one unreadable record, want it reported")
+	}
+	if !strings.Contains(err.Error(), "contributor-relay.acme.pid") {
+		t.Errorf("error %q does not name the skipped record", err)
+	}
+	if !got.Running {
+		t.Fatal("Running = false with two live records")
+	}
+	if len(signaled) != 2 {
+		t.Fatalf("signaled pids = %v, want both live instances", signaled)
+	}
+	for _, target := range []string{"pid 4201", "pid 4203"} {
+		if !strings.Contains(got.Target, target) {
+			t.Errorf("Target %q does not name %q", got.Target, target)
+		}
+	}
+	if strings.Contains(got.Target, "4202") {
+		t.Errorf("Target %q names the skipped record's pid", got.Target)
+	}
+}
