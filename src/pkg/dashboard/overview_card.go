@@ -32,29 +32,30 @@ import (
 // cardTurnBand reads that from the stored decision's verb and reason code,
 // and each card-only your-turn rule names its band.
 const (
-	cardBandInspect         = "inspect"
-	cardBandDecide          = "decide"
-	cardBandApprove         = "approve"
-	cardBandHandMerge       = "merge-by-hand"
-	cardBandReview          = "review"
-	cardBandTriage          = "triage"
-	cardBandAdmit           = "admit"
-	cardBandTurnOther       = "your-turn-other"
-	cardBandCheckFinished   = "check-finished"
-	cardBandToClose         = "to-close"
-	cardBandUnexplained     = "unexplained"
-	cardBandCoveredByPR     = "covered-by-pr"
-	cardBandWaitingOnItem   = "waiting-on-item"
-	cardBandHumanHold       = "human-hold"
-	cardBandReporterConfirm = "reporter-confirm"
-	cardBandAuthorUpdate    = "author-update"
-	cardBandBotRebase       = "bot-rebase"
-	cardBandQueued          = "queued"
-	cardBandWorking         = "working"
-	cardBandWillMerge       = "will-merge"
-	cardBandNotWork         = "not-work"
-	cardBandDraft           = "draft"
-	cardBandHeld            = "held"
+	cardBandInspect            = "inspect"
+	cardBandDecide             = "decide"
+	cardBandApprove            = "approve"
+	cardBandHandMerge          = "merge-by-hand"
+	cardBandReview             = "review"
+	cardBandTriage             = "triage"
+	cardBandAdmit              = "admit"
+	cardBandTurnOther          = "your-turn-other"
+	cardBandCheckFinished      = "check-finished"
+	cardBandToClose            = "to-close"
+	cardBandUnexplained        = "unexplained"
+	cardBandCoveredByPR        = "covered-by-pr"
+	cardBandWaitingOnItem      = "waiting-on-item"
+	cardBandHumanHold          = "human-hold"
+	cardBandReporterConfirm    = "reporter-confirm"
+	cardBandAuthorUpdate       = "author-update"
+	cardBandBotRebase          = "bot-rebase"
+	cardBandQueued             = "queued"
+	cardBandWorking            = "working"
+	cardBandWillMerge          = "will-merge"
+	cardBandNotWork            = "not-work"
+	cardBandDraft              = "draft"
+	cardBandHeld               = "held"
+	cardBandWritebackSuppressed = "writeback-suppressed"
 )
 
 // Group keys. Every group is one KPI tile, and its key is the tile key.
@@ -77,7 +78,7 @@ var (
 		cardBandAuthorUpdate, cardBandBotRebase,
 		cardBandQueued, cardBandWorking, cardBandWillMerge,
 		cardBandNotWork, cardBandDraft,
-		cardBandHeld,
+		cardBandHeld, cardBandWritebackSuppressed,
 	}
 	// Approve and Merge by hand are PR gates; an issue never lands there
 	// (cardTurnBand). Check if finished holds issue churn rows only, so the
@@ -88,12 +89,14 @@ var (
 		cardBandInspect, cardBandDecide, cardBandReview, cardBandTriage, cardBandAdmit, cardBandTurnOther,
 		cardBandCheckFinished, cardBandToClose, cardBandUnexplained, cardBandCoveredByPR, cardBandWaitingOnItem, cardBandHumanHold,
 		cardBandReporterConfirm, cardBandQueued, cardBandWorking, cardBandHeld, cardBandNotWork,
+		cardBandWritebackSuppressed,
 	}
 	cardPRBandOrder = []string{
 		cardBandInspect, cardBandDecide, cardBandApprove, cardBandHandMerge, cardBandReview,
 		cardBandTriage, cardBandAdmit, cardBandTurnOther, cardBandToClose, cardBandUnexplained,
 		cardBandWaitingOnItem, cardBandHumanHold, cardBandAuthorUpdate, cardBandBotRebase,
 		cardBandWorking, cardBandWillMerge, cardBandHeld, cardBandDraft,
+		cardBandWritebackSuppressed,
 	}
 	// cardGroupOrder is the tile order.
 	cardGroupOrder = []string{cardGroupYourTurn, cardGroupWaiting, cardGroupHeld, cardGroupBlocked, cardGroupActionable, cardGroupOutside}
@@ -156,6 +159,8 @@ var cardBandDefs = map[string]cardBandDef{
 		rule: "A draft. Its author must mark it ready for review."},
 	cardBandHeld: {label: "Held", group: cardGroupHeld, hideZero: true,
 		rule: "Paused by a hold no earlier rule explains. It moves when the hold is released."},
+	cardBandWritebackSuppressed: {label: "Blocked by writeback gate", group: cardGroupBlocked, hideZero: true,
+		rule: "The hive's write-back gate refused to write the stage label (backfill off, no opt-in label, repo not listed, etc.). The hive retries on every sweep; fix the policy to unblock."},
 }
 
 // cardYourTurnRule is the your-turn tile's rule.
@@ -1277,6 +1282,21 @@ func cardBaseRed(reason string) bool {
 func cardPRStageBand(row cardPRRow, stage int, facts cardStageFacts, hasFacts bool, in cardInputs) OverviewCardBand {
 	pr := row.pr
 	kind := cardPRAuthorKind(pr)
+
+	// If the stage label was suppressed by the write-back gate, classify as
+	// writeback-suppressed (blocked) rather than needs-human. The gate's
+	// refusal reason is recorded in facts.LabelsSuppressedReason. The hive
+	// retries the write on every sweep; fixing the policy unblocks it.
+	// Use the record's stage for classification when the label is suppressed,
+	// even if GitHub shows a different stage label.
+	if hasFacts && facts.LabelsSuppressed && facts.Stage.Applies(stagelabels.PRItem) {
+		reason := "Stage label suppressed by write-back gate"
+		if facts.LabelsSuppressedReason != "" {
+			reason = "Stage label suppressed by write-back gate: " + facts.LabelsSuppressedReason
+		}
+		return cardBand(cardBandWritebackSuppressed, cardStageCode(facts.Stage.Number(), "writeback_suppressed"), reason)
+	}
+
 	switch stage {
 	case trackerNumberReviewPending, trackerNumberReviewed:
 		if hasFacts && cardBaseRed(facts.Reason) {
@@ -1354,19 +1374,7 @@ func cardPRStageBand(row cardPRRow, stage int, facts cardStageFacts, hasFacts bo
 		if stage == trackerNumberReadyForHuman && row.verdict != nil && row.verdict.BlockedOnPendingCI() {
 			return cardBand(cardBandTurnOther, cardStageCode(stage, "ci_pending"), cardMergeCIPendingReason)
 		}
-		held := cardHeldBackStage(row, stage, facts, hasFacts)
-		// A PR the hive parked at 085 whose label the write-back gate kept
-		// off GitHub waits on a person's decision, as the Activity monitor
-		// says (waiting_on_you): never No rule matched, even when the
-		// snapshot's your-turn decision did not see the park
-		// (hivecommons/hive#22488).
-		if stage == trackerNumberNeedsDecision && held != "" {
-			return cardBand(cardBandDecide, cardStageCode(stage, "labels_suppressed"), cardHeldBackDecisionReason(facts, hasFacts, held))
-		}
 		reason := fmt.Sprintf("At stage %03d, but the hive did not put it in your turn.", stage)
-		if held != "" {
-			reason += " The hive holds it at " + held + "; the write-back gate kept the label off GitHub."
-		}
 		return cardUnexplained(fmt.Sprintf("stage_%03d_not_your_turn", stage), reason)
 	}
 	return cardUnexplained("stage_unknown", fmt.Sprintf("At stage %03d, which the card does not know for a PR.", stage))
