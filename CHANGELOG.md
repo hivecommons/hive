@@ -11,6 +11,25 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.240.2)
+
+### Fixed
+
+- Approved plan children are now claimable by the whole fleet: `bd ready` on any agent also lists the architect store's open `agent_suitable` children of approved epics (the `--actor` filter does not hide them), `bd show` reads them by id, and `bd update --claim` takes one only while it is still open and ready, so two agents cannot claim the same child; `bd update` and `bd close` reach only approved `agent_suitable` children, never `human_required` or draft-plan ones.
+
+## 2026-12-16 (v6.240.1)
+
+### Fixed
+
+- The Overview usage gauge now says when the Claude login spends usage credits instead of a subscription, and shows how much. A credits-only login used to read "No reading: Claude reported no usage figures for this account yet" forever; its row now carries "Plan: usage credits (no subscription)" in the header, a monthly dial for the credit cap (0% once the cap is spent) and the existing "Usage credits: on · $X of $Y used this month" line, and provider rotation treats the credit cap as the binding limit so agents rotate off a spent cap. A login whose credits are off or carry no monthly cap keeps the no-reading message ([#24360](https://github.com/hivecommons/hive/issues/24360)).
+- A pull request that only references a closed issue (`Part of #N`, `Refs #N`, a branch name) is no longer reported as already fixed by the merged PR that closed that issue ([#24366](https://github.com/hivecommons/hive/issues/24366)). The delegated decision landed on `already-fixed` and posted "hive recommends: close #24338 as superseded: #8419 was already fixed by merged PR #8430" on the muse and omp pin bumps ([#24338](https://github.com/hivecommons/hive/pull/24338), [#24339](https://github.com/hivecommons/hive/pull/24339)), whose body read `Part of #8419`, the feature tracker #8430 implemented, while both pins were still unmoved on `v5` and `v6`. The merged-supersession detector now carries a `reference_only` fact and the ladder's `already-fixed` rung requires a closing claim, the same line the supersession sweep already draws, so live pin work is neither closed nor recommended for closure and a PR that does claim to close the issue is handled exactly as before.
+
+## 2026-12-16 (v6.240.0)
+
+### Added
+
+- The Prow merge-gate self-satisfaction pass can now also label trusted, green, conflict-free PRs parked at `stage/050-review-pending` with `lgtm`+`approved`, behind the new opt-in `governor.merge_gate_self_satisfy_stage_050` (default off), so they no longer wait for a person's label round; every existing gate (trusted author, green CI, mergeable, non-draft, no `size/xl`/`size/xxl`, no `stage/085`, sentinel, `do-not-merge`, ADOPTERS, Tide, soak and per-pass cap) still applies and the audit record now names the PR's stage ([#24363](https://github.com/hivecommons/hive/issues/24363)).
+
 ## 2026-12-16 (v6.239.0)
 
 ### Added
