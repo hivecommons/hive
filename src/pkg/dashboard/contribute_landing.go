@@ -1110,6 +1110,15 @@ select.admin-act{min-width:0;max-width:100%%}
    auto-promotion counts. Same sober ops register as the panels around it; no
    new colour tokens. */
 .cc-mine{display:grid;grid-template-columns:repeat(auto-fit,minmax(94px,1fr));gap:10px;padding:14px 20px}
+.person-link{cursor:pointer;text-decoration:underline dotted;text-underline-offset:2px}
+.person-link:hover,.person-link:focus-visible{color:var(--cc-accent)}
+.person-panel{position:fixed;top:0;right:0;bottom:0;width:min(440px,100vw);z-index:60;background:var(--surface-1,var(--surface-2));border-left:1px solid var(--line-subtle);box-shadow:-8px 0 24px rgba(0,0,0,.25);overflow-y:auto;padding:var(--sp-4,16px)}
+.person-panel[hidden]{display:none}
+.person-panel__head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.person-panel__head h3{margin:0;flex:1;word-break:break-all}
+.person-panel .cc-mine{padding:8px 0}
+.person-panel__links{display:flex;gap:12px;flex-wrap:wrap;margin:8px 0}
+.person-panel h4{margin:16px 0 6px}
 .cc-mine-tile{background:var(--surface-2);border:1px solid var(--line-subtle);border-radius:8px;padding:9px 11px}
 .cc-mine-val{font-size:1.35rem;font-weight:700;line-height:1.15;color:var(--text)}
 .cc-mine-tile.is-pr .cc-mine-val{color:var(--cc-green)}
@@ -4123,7 +4132,7 @@ function lbRow(e,rank){
   // Human contributors link to their public dossier — the standings become a way
   // INTO the records. Agents have no dossier, so they stay plain text.
   var nameCell=(!e.is_agent&&uname)
-    ?('<a class="lb-name__link" href="/contribute/dossier/'+encodeURIComponent(uname)+'">'+name+'</a>')
+    ?('<a class="lb-name__link" data-person="'+esc(uname)+'" href="/contribute/dossier/'+encodeURIComponent(uname)+'">'+name+'</a>')
     :name;
   nameCell+=a2line;
   if(!e.is_agent&&uname)nameCell+=socialShareControls('/share/player/'+encodeURIComponent(uname),'Hive contributor '+uname);
@@ -6365,7 +6374,7 @@ function renderClankers(list){
     var rowCls='clanker-row'+(isNew?' cc-enter':'');
     var rowTitle=c.role_mismatch?(' title="'+esc(c.role_mismatch)+'"'):'';
     return '<div class="'+rowCls+'" data-clanker="'+esc(key)+'"'+rowTitle+'><span class="clanker-dot'+(c.stale?' stale':'')+'"></span>'+av+
-      '<div class="clanker-main"><div class="clanker-user">'+esc(user)+statusPill+tierPill+trustedBadge+'</div>'+
+      '<div class="clanker-main"><div class="clanker-user">'+(c.github_username?ccPersonName(user):esc(user))+statusPill+tierPill+trustedBadge+'</div>'+
       nowBlock+'<div class="clanker-sub clanker-setup">'+(setup||'&mdash;')+'</div>'+failLine+protoLine+paneBlock+moreRow+'</div>'+
       (actions||('<span class="feed-time">'+esc(rel(c.connected_at))+'</span>'))+'</div>';
   }).join('');
@@ -6701,7 +6710,7 @@ function renderWork(list){
   for(var p=0;p<priorDetails.length;p++){var pk=priorDetails[p].getAttribute('data-wkey');if(pk)openKeys[pk]=true;}
   el.innerHTML=shown.map(function(w){
     if(w.who==='hive')return workHiveRowHTML(w);
-    var who=w.github_username?('<span class="pill pill-idle">Contributor</span><span class="feed-role">'+esc(w.github_username)+'</span>'):'';
+    var who=w.github_username?('<span class="pill pill-idle">Contributor</span><span class="feed-role">'+ccPersonName(w.github_username)+'</span>'):'';
     var cli=w.cli_backend?(' &middot; '+esc(w.cli_backend)):'';
     var rework=workIsRework(w)?(' &middot; <span class="feed-role">reworking PR'+(w.mode?(' ('+esc(w.mode)+')'):'')+'</span>'):'';
     // #2539: read-only prompt preview. Show the exact prompt the agent runs plus
@@ -6838,8 +6847,9 @@ function ccModelEvidenceFailTip(me){
   }
   return lines.join('\n');
 }
-function ccRenderRuns(user,data){
-  var el=document.getElementById('runs-list'),cnt=document.getElementById('runs-count');
+function ccRenderRuns(user,data,target){
+  // target: the person panel (#24414) renders the same rows into its own list.
+  var el=target||document.getElementById('runs-list'),cnt=target?null:document.getElementById('runs-count');
   if(!el)return;
   var runs=(data&&data.runs)||[];
   var days=data&&typeof data.window_days==='number'?data.window_days:7;
@@ -6903,6 +6913,78 @@ function ccRenderRuns(user,data){
   }).join('');
   el.innerHTML=html;
 }
+// ── Person panel (#24414) ───────────────────────────────────────────────────
+// Clicking a contributor's name (Fleet, Fleet work, Live Activity, rankings)
+// opens a drawer with that login's contribution tiles, the same ones "Your
+// contribution" shows, and their recent runs. It reads only what is already
+// public per login: GET /api/contribute/contributor (the /me builder) and
+// GET /api/contribute/runs, which keeps pane output owner/read-write only. The
+// Message action is the existing owner one. The run-history Look up is untouched.
+var ccPersonUser='';
+function ccPersonName(user){
+  return '<span class="person-link" role="button" tabindex="0" data-person="'+esc(user)+'" title="Show '+esc(user)+'&rsquo;s contribution summary">'+esc(user)+'</span>';
+}
+function ccPersonPanel(){
+  var el=document.getElementById('person-panel');
+  if(el)return el;
+  el=document.createElement('aside');
+  el.id='person-panel';el.className='person-panel';el.hidden=true;
+  el.setAttribute('role','dialog');el.setAttribute('aria-label','Contributor summary');
+  document.body.appendChild(el);
+  return el;
+}
+function ccClosePersonPanel(){
+  var el=document.getElementById('person-panel');
+  if(el)el.hidden=true;
+  ccPersonUser='';
+}
+function ccOpenPersonPanel(user){
+  user=(user||'').trim().replace(/^@/,'');
+  if(!user)return;
+  var el=ccPersonPanel();
+  ccPersonUser=user;
+  var q=encodeURIComponent(user);
+  el.hidden=false;
+  el.innerHTML='<div class="person-panel__head"><h3>'+esc(user)+'</h3><button type="button" class="hv-btn btn-secondary btn-sm" data-person-close="1" aria-label="Close">&times;</button></div>'
+    +'<div class="person-panel__links"><a href="https://github.com/'+q+'" target="_blank" rel="noopener noreferrer">GitHub profile</a>'
+    +'<a href="/contribute/dossier/'+q+'">Dossier</a></div>'
+    +(adminEnabled?'<div class="admin-actions"><button type="button" class="hv-btn btn-secondary btn-sm admin-act" data-person-message="'+esc(user)+'">Message '+esc(user)+'</button></div>':'')
+    +'<div id="person-summary"><div class="ops-empty">Loading summary&hellip;</div></div>'
+    +'<h4>Recent runs</h4><div id="person-runs"><div class="ops-empty">Loading runs for '+esc(user)+'&hellip;</div></div>';
+  fetch('/api/contribute/contributor?username='+q)
+    .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();})
+    .then(function(d){
+      if(ccPersonUser!==user)return;
+      var box=document.getElementById('person-summary');if(!box)return;
+      if(!d||d.has_profile===false){box.innerHTML='<div class="ops-empty"><b>'+esc(user)+'</b> has no contributor tasks on this hive yet.</div>';return;}
+      var tier=d.trust_tier?('<div class="ops-note">'+esc(ccTierLabel(d.trust_tier))+'</div>'):'';
+      box.innerHTML=tier+'<div class="cc-mine">'+ccMineTilesHTML(d)+'</div><span class="spark spark-inline" id="spark-person" title="Completions per hour, last 7 days"></span>';
+      var pud=ccMetrics&&ccMetrics.per_user_done,series=null;
+      if(pud){for(var k in pud){if(Object.prototype.hasOwnProperty.call(pud,k)&&k.toLowerCase()===user.toLowerCase()){series=pud[k];break;}}}
+      if(series)setSpark('spark-person',series,SPARK_W,SPARK_H,getComputedStyle(document.documentElement).getPropertyValue('--status-ok').trim()||'currentColor');
+    })
+    .catch(function(err){var box=document.getElementById('person-summary');if(box&&ccPersonUser===user)box.innerHTML='<div class="ops-empty">Could not load the summary for '+esc(user)+' ('+esc(err.message)+').</div>';});
+  fetch('/api/contribute/runs?username='+q+'&days=7&limit=50')
+    .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();})
+    .then(function(d){var box=document.getElementById('person-runs');if(box&&ccPersonUser===user)ccRenderRuns(user,d,box);})
+    .catch(function(err){var box=document.getElementById('person-runs');if(box&&ccPersonUser===user)box.innerHTML='<div class="ops-empty">Could not load runs for '+esc(user)+' ('+esc(err.message)+').</div>';});
+}
+document.addEventListener('click',function(e){
+  var t=e.target;if(!t||!t.closest)return;
+  if(t.closest('[data-person-close]')){ccClosePersonPanel();return;}
+  var msg=t.closest('[data-person-message]');
+  if(msg){if(adminEnabled){var u=msg.getAttribute('data-person-message');ccToggleMessageForm(u,u,msg);}return;}
+  var p=t.closest('[data-person]');
+  if(!p||e.button||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
+  e.preventDefault();
+  ccOpenPersonPanel(p.getAttribute('data-person'));
+});
+document.addEventListener('keydown',function(e){
+  if(e.key==='Escape'&&ccPersonUser){ccClosePersonPanel();return;}
+  if((e.key==='Enter'||e.key===' ')&&e.target&&e.target.getAttribute&&e.target.getAttribute('role')==='button'&&e.target.hasAttribute('data-person')){
+    e.preventDefault();ccOpenPersonPanel(e.target.getAttribute('data-person'));
+  }
+});
 function ccLookupRuns(user){
   user=(user||'').trim().replace(/^@/,'');
   var input=document.getElementById('runs-user');
@@ -8376,7 +8458,7 @@ function ccPRLine(e){
 function ccNarrate(e){
   var icons={joined:'🟢',left:'⚪',"picked up":'🔧',completed:'✅',failed:'❌',promoted:'🎖️','switched model':'🔀'};
   var ic=icons[e.action]||'⚡';
-  var who='<span class="who">'+esc(e.username||'someone')+'</span>';
+  var who='<span class="who">'+(e.username?ccPersonName(e.username):'someone')+'</span>';
   var ref=e.task?' <span class="ref">'+esc(e.task)+'</span>':'';
   var pickedRef=e.task?' '+ccTaskRefLink(e.task):'';
   var loadout=ccFormatLoadout(e,'ref');
@@ -8996,6 +9078,21 @@ function ccMineRecent(available,value,covered,winH){
     sub:!available?'no hourly history yet':(c<winH?(c+'h of history so far'):'')
   };
 }
+// ccNoPRNote is the sub-line of the PRs-produced tile (#24414). The server splits
+// the runs that shipped no PR by verdict, so a run that found nothing to do or
+// asked a person is not read as a failure (#24302); only a bare remainder, with
+// no split on the wire (an older hub), falls back to the single figure.
+function ccNoPRNote(split,remainder){
+  var n=function(x){return (typeof x==='number'&&isFinite(x)&&x>0)?x:0;};
+  if(split){
+    var parts=[];
+    if(n(split.no_work_needed))parts.push(n(split.no_work_needed)+' found nothing to do');
+    if(n(split.asked_person))parts.push(n(split.asked_person)+' asked a person');
+    if(n(split.gave_up))parts.push(n(split.gave_up)+' gave up');
+    if(parts.length)return parts.join(' \u00b7 ');
+  }
+  return remainder?(remainder+' shipped no PR'):'';
+}
 // ccRenderMine paints the five tiles and reveals the card. Idempotent, and it
 // undoes the message layout: a viewer who signs in mid-session gets the grid
 // back rather than tiles stacked in one 94px column.
@@ -9005,30 +9102,29 @@ function ccRenderMine(){
   if(!card||!body||!ccMineData)return;
   body.classList.remove('is-message');
   var d=ccMineData;
+  var tier=document.getElementById('cc-mine-tier');
+  if(tier)tier.textContent=d.trust_tier?ccTierLabel(d.trust_tier):'';
+  var trustedEligible=d.eligible_for_trusted?'<div class="cc-mine-eligible">eligible for trusted — awaiting maintainer grant</div>':'';
+  body.innerHTML=trustedEligible+ccMineTilesHTML(d);
+  var note=document.getElementById('cc-mine-note');
+  if(note)note.innerHTML='<b>PRs produced</b> counts only completions that reported a pull request the hub could verify against GitHub &mdash; it is what auto-promotion reads, not the bare completion count. Both 24h figures are summed from the same hourly rollup that feeds the sparklines.';
+  card.style.display='';
+}
+// ccMineTilesHTML is the tile grid shared by Your contribution and the person
+// panel (#24414), so a person's panel shows the figures they see themselves.
+function ccMineTilesHTML(d){
   var num=function(x){return (typeof x==='number'&&isFinite(x))?x:0;};
   var winH=num(d.window_hours)||24;
   var recent=ccMineRecent(d.history_available,d.tasks_completed_24h,d.window_hours_covered,winH);
-  // The PR ring is younger than the completion ring (#7894), so it carries its
-  // own availability and coverage: a spoke upgraded an hour ago has a day of
-  // completions to sum and no PR hours at all, and the two tiles say so
-  // independently instead of one borrowing the other's confidence.
   var recentPR=ccMineRecent(d.pr_history_available,d.prs_produced_24h,d.pr_window_hours_covered,winH);
   var done=num(d.total_tasks_completed);
   var prs=num(d.total_tasks_completed_with_pr);
   var noPR=Math.max(0,done-prs);
-  var tier=document.getElementById('cc-mine-tier');
-  if(tier)tier.textContent=d.trust_tier?ccTierLabel(d.trust_tier):'';
-  var trustedEligible=d.eligible_for_trusted?'<div class="cc-mine-eligible">eligible for trusted — awaiting maintainer grant</div>':'';
-  body.innerHTML=
-    trustedEligible+
-    ccMineTile(recent.val,'Issues worked (24h)',recent.sub)+
+  return ccMineTile(recent.val,'Issues worked (24h)',recent.sub)+
     ccMineTile(String(done),'Issues worked (total)')+
     ccMineTile(recentPR.val,'PRs produced (24h)',recentPR.sub,'is-pr')+
-    ccMineTile(String(prs),'PRs produced (total)',noPR?(noPR+' shipped no PR'):'','is-pr')+
+    ccMineTile(String(prs),'PRs produced (total)',ccNoPRNote(d.no_pr_split,noPR),'is-pr')+
     ccMineTile(String(num(d.total_tasks_failed)),'Failed');
-  var note=document.getElementById('cc-mine-note');
-  if(note)note.innerHTML='<b>PRs produced</b> counts only completions that reported a pull request the hub could verify against GitHub &mdash; it is what auto-promotion reads, not the bare completion count. Both 24h figures are summed from the same hourly rollup that feeds the sparklines.';
-  card.style.display='';
 }
 // ccUserSeries resolves the viewer's OWN per-hour completion ring from the cached
 // metrics. A GitHub login is stable per account but not across the surfaces that
@@ -9129,7 +9225,7 @@ const taskInfo=e.task?' <span class="feed-cli">'+feedEsc(e.task)+'</span>':'';
 const role=e.role?' as <span class="feed-role">'+feedEsc(e.role)+'</span>':'';
 const cliModel=feedLoadout(e,'feed-cli');
 return '<div class="feed-entry"'+(i===0&&isNew?' style="background:color-mix(in srgb,var(--cc-green) 8%%,transparent)"':'')+'>'+
-'<div class="feed-text">'+icon+' <b>'+feedEsc(e.username)+'</b> '+verb+taskInfo+role+cliModel+'</div>'+
+'<div class="feed-text">'+icon+' <b class="person-link" role="button" tabindex="0" data-person="'+feedEsc(e.username)+'">'+feedEsc(e.username)+'</b> '+verb+taskInfo+role+cliModel+'</div>'+
 '<span class="feed-time">'+t+' '+tz+'</span></div>'
 }).join('');
 if(f.innerHTML!==html){f.innerHTML=html;if(isNew)f.scrollTop=0;}
