@@ -638,6 +638,9 @@
     var anchor = document.getElementById('oc-theme-menu');
     var anchorRect = (anchor && !anchor.hasAttribute('hidden')) ? anchor.getBoundingClientRect() : null;
     var btnRect = btn.getBoundingClientRect();
+    // A hidden trigger (the avatar menu closed under us) has no box; moving the
+    // list now would pin it to the viewport corner. Keep the last good position.
+    if (!btnRect.width || !btnRect.height) return;
     // Measure at the origin so the offsets used below are the list's own size.
     menu.style.right = 'auto';
     menu.style.left = '0px';
@@ -760,6 +763,13 @@
       var menu = document.getElementById('oc-skin-menu');
       var btn = document.getElementById('oc-skin-btn');
       if (!menu || menu.hasAttribute('hidden')) return;
+      // The list is a submenu of the avatar menu: once that closes, the list
+      // must not stay on screen anchored to nothing.
+      var anchor = document.getElementById('oc-theme-menu');
+      if (anchor && anchor.hasAttribute('hidden')) {
+        closeMenu();
+        return;
+      }
       placeMenu(menu, btn);
     }
     window.addEventListener('resize', repositionMenu);
