@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/pkg/adminmcp"
 	"github.com/hivecommons/hive/pkg/askai"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
@@ -427,6 +428,8 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 
 	s.mux.HandleFunc("GET /api/acmm/evaluation", s.handleACMMEvaluation)
 	s.mux.HandleFunc("POST /api/acmm/issue", s.handleACMMCreateIssue)
+	s.mux.HandleFunc("GET "+adminmcp.ACMMIssuesPath, s.handleACMMIssuePreview)
+	s.mux.HandleFunc("POST "+adminmcp.ACMMIssuesPath, s.handleACMMIssueBatch)
 	s.mux.HandleFunc("GET /api/acmm-recommendation", s.handleACMMRecommendation)
 	s.mux.HandleFunc("PUT /api/acmm-recommendation/repo-pin", s.handleACMMRepoPin)
 	s.mux.HandleFunc("GET /api/hive-advice", s.handleHiveAdvice)

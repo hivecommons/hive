@@ -348,6 +348,7 @@ capped at 256 KiB.
 | `version_read`                 | Running build from `/api/version` (see note 2)                                                                                                   |
 | `claude_auth_status`           | Claude auth mode (`long-lived token` or `dashboard sign-in`); no token                                                                           |
 | `autonomy_readiness`           | Autonomy readiness                                                                                                                               |
+| `acmm_evaluation_read`          | Dashboard ACMM criteria by repository, with the evaluation timestamp, pass status and recommend/skip reasons; optional `repo` and `refresh` |
 | `spend_read`                   | Spend and budget; with `hours` or `since`/`until`, tokens and $ per agent over that window (see [Spend by agent](#spend-by-agent-over-a-window)) |
 | `launch_cost_read`             | Cost per issue and PR, as on the Cost card (see [Cost by work item](#cost-by-work-item)); optional `ref`, `offset`                               |
 | `pr_models_read`               | PRs by model, as on the Governor card: outcomes, rework and effectiveness rank per model, or the verdict summary (see note 8); optional `window`, `view`                         |
@@ -1262,6 +1263,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Model effectiveness rank     | `dashboard.effective_models` |
 | Advisor lane                 | `advisor.settings`, `advisor.agent`, `advisor.roles`                                                                                                                                                                                    |
 | Repositories                 | `repository.pause`, `repository.resume`, `repository.auto_merge`, `repository.item_hold`                                                                                                                                                |
+| ACMM gap issues              | `acmm.file_issues` (verified owner only; see [ACMM gap issues](#acmm-gap-issues)) |
 | Clanker-requested policy     | `repository.clanker_requested`, `repository.clanker_requested_backlog` (see [Clanker-requested policy](#clanker-requested-policy)) |
 | Activity monitor row actions | see below                                                                                                                                                                                                                               |
 | Budget                       | `budget.update`, `budget.reset`, `budget.ignore`                                                                                                                                                                                        |
@@ -1513,6 +1515,29 @@ cannot tell from its side whether the record carries one.
 Neither operation itself adds or removes a label, approves, or merges
 anything. Turning reporter trust on does make later scans mark each held
 issue as waiting for triage, with a label and a one-time comment.
+
+### ACMM gap issues
+
+Use `acmm_evaluation_read` to inspect the dashboard’s evaluation. `repo`
+accepts `owner/name` or the repository name. `refresh: true` requests a new
+evaluation subject to the same debounce and GitHub API budget as the dashboard.
+
+To file the recommended gaps at levels 2 and 3, call `write_preview` with:
+
+```json
+{"operation":"acmm.file_issues","args":{"repo":"owner/name","all_recommended":true,"levels":[2,3]}}
+```
+
+Use `criterion_ids` instead of `all_recommended` to pick specific failing
+criteria. Passed criteria are never filed; `all_recommended` also leaves out
+criteria that Hive does not recommend. The preview lists creates, matching open
+issues to reuse, and skips with reasons. New GitHub gap issues normally carry
+`ai-fix-requested`, so review the preview before confirming: agents may start on
+them immediately.
+
+`write_confirm` uses the dashboard’s configured tracker and audit trail.
+The result gives each issue’s number and URL or a per-criterion error. If a
+criterion fails, preview again to retry; issues that remain open can be reused.
 
 ### The clanker-requested PR policy
 
