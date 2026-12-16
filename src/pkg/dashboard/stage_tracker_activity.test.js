@@ -1045,3 +1045,52 @@ test('#16661: derived review waits read as statements — words on the stage col
   assert.match(tip(settled), /Changes requested by the hive reviewer: 1 perspective posted findings[^]*· 12m ago · quality ✓ · security ✗: token logged · head f269349/);
   assert.doesNotMatch(tip(settled), /activity unknown/);
 });
+
+test('portrait phone row and filter bar keep the mobile invariants (#22814)', () => {
+  const css = fs.readFileSync(path.join(__dirname, 'static-src/css/tracker.css'), 'utf8');
+  const responsive = fs.readFileSync(path.join(__dirname, 'static-src/css/responsive.css'), 'utf8');
+  const phoneRow = fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-row-phone.js'), 'utf8');
+  const filterRender = fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-filter-render.js'), 'utf8');
+  const blockOf = (source, marker) => {
+    const start = source.indexOf(marker);
+    assert.ok(start >= 0, marker);
+    const open = source.indexOf('@media', start);
+    return source.slice(open, source.indexOf('\n    }\n', open) + 7);
+  };
+  // The row is two lines: a head line and one action line, not the desktop
+  // stack. It wraps horizontally, never as columns.
+  const row = blockOf(css, 'Portrait phone rows: two lines, not six (#22814)');
+  assert.match(row, /^\s*@media \(max-width: 480px\) \{/m);
+  assert.match(row, /\.ham-row\.ham-row-phone \{ display: flex; flex-direction: row; flex-wrap: wrap;[^}]*padding: var\(--sp-2\) var\(--sp-3\); \}/);
+  // #number + a one-line title share the head line; tapping the title still expands it.
+  assert.match(row, /\.ham-phone-title \{ flex: 1 1 100%; flex-direction: row; align-items: center;[^}]*min-height: var\(--tap-target\); \}/);
+  assert.match(row, /\.ham-phone-title-text \{[^}]*-webkit-line-clamp: 1;[^}]*line-height: var\(--tap-target\);[^}]*white-space: nowrap;[^}]*text-overflow: ellipsis; \}/);
+  assert.match(row, /\.ham-phone-num \{ display: inline-flex; align-items: center; min-height: var\(--tap-target\); \}/);
+  // The pill, age, verbs and kebab share the action line; the state wrapper
+  // dissolves so they can.
+  assert.match(row, /\.ham-phone-state \{ display: contents; \}/);
+  assert.match(row, /\.ham-phone-strip \{ order: 2; flex: 0 1 auto; min-width: 0; \}/);
+  assert.match(row, /\.ham-phone-actions \{ order: 4; flex: 1 1 auto; min-width: 0; margin-top: 0; \}/);
+  // The desktop tail and the shared-PR connector pointed at rows a phone
+  // never draws; both are dropped, and a parked row keeps its reason line.
+  assert.match(row, /\.ham-row-phone > \.cue-event, #activity-monitor-section \.ham-row-phone > \.ham-current-stage \{ display: none; \}/);
+  assert.match(row, /\.ham-row-phone:has\(\.ham-phone-person\) \.ham-phone-meta \{ display: block; order: 5;/);
+  assert.match(row, /\.ham-row-phone\.ham-shared-head::before \{ content: none; \}/);
+  // Every rule is a token or a tap floor: no literal colours or pixel sizes.
+  assert.doesNotMatch(row.slice(row.indexOf('{')), /#[0-9a-fA-F]{3,8}\b|\d+px/, 'phone row overrides use tokens only');
+  // The compact filter bar wraps instead of hiding facets in a ~100px scroller.
+  const bar = blockOf(responsive, 'Portrait phones (#22814)');
+  assert.match(bar, /\.ham-sticky \{ flex-wrap: wrap; column-gap: var\(--sp-2\); row-gap: var\(--sp-1\); align-items: center; \}/);
+  assert.match(bar, /\.ham-compact \{ display: flex; flex: 1 1 100%; flex-wrap: wrap; column-gap: var\(--sp-1\); row-gap: var\(--sp-1\);[^}]*overflow: visible; animation: none; \}/);
+  assert.match(bar, /\.ham-compact-scroll \{ display: contents; \}/);
+  // A display:contents .ham-compact has no client rect, which the phone
+  // probes read as a hidden bar (#24322 regression).
+  assert.doesNotMatch(bar, /\.ham-compact \{ display: contents/);
+  assert.match(bar, /\.ham-compact \.ham-merged-count \{ flex: 0 0 auto; margin-left: auto;/);
+  // The Merged chip joins the wrap at startup, on every render and on a
+  // breakpoint change, so a fixture that mounts rows directly still gets it.
+  assert.match(phoneRow, /function stageTrackerPhoneBarSync\(\)/);
+  assert.match(phoneRow, /document\.addEventListener\('DOMContentLoaded', stageTrackerPhoneBarSync\)/);
+  assert.match(phoneRow, /phoneRowQuery\.addEventListener\('change', function \(\) \{ stageTrackerPhoneBarSync\(\);/);
+  assert.match(filterRender, /if \(typeof stageTrackerPhoneBarSync === 'function'\) stageTrackerPhoneBarSync\(\);/);
+});

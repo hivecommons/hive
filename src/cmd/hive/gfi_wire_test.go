@@ -332,7 +332,7 @@ func TestGFISweepReleaseAndConvertWiring(t *testing.T) {
 		t.Fatalf("added=%v comments=%d", fake.added, len(fake.comments))
 	}
 	c := fake.comments[0]["body"].(string)
-	if !strings.Contains(c, "https://acme.hive.example/contribute?issue=acme%2Fwidgets%237") || !strings.Contains(c, "AGENTS.md") || !strings.Contains(c, "acme-hive picked") {
+	if !strings.Contains(c, "https://acme.hive.example/contribute?issue=acme%2Fwidgets%237") || !strings.Contains(c, "AGENTS.md") || !strings.Contains(c, "**Good first issue**") || !strings.Contains(c, "concrete, reproducible bug report") {
 		t.Fatalf("comment: %s", c)
 	}
 	if !state.known("acme/widgets#7") || state.sweeper.Stats().Selected != 1 {

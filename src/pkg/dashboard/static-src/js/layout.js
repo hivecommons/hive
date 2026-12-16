@@ -452,6 +452,9 @@
       const menu = document.getElementById('oc-theme-menu');
       if (!menu || menu.hidden) return;
       menu.hidden = true;
+      // The skins list is this menu's submenu; any path that closes the parent
+      // (chevron toggle, outside click, a skin action) must take it with it.
+      if (typeof window.hiveSkinCloseMenu === 'function') window.hiveSkinCloseMenu();
       hiveSyncThemeMenuTrigger();
       if (returnFocus) {
         const btn = document.getElementById('oc-theme-menu-btn');
@@ -498,13 +501,26 @@
           return;
         }
         if (menu.hidden) return;
-        if (!wrap.contains(e.target)) { closeThemeMenu(false); return; }
+        // The skins list is a submenu rendered outside the dropdown wrapper, so
+        // a click in it must count as inside: opening it, or picking within it,
+        // must not close the parent theme menu. A click that runs a skin action
+        // (choose / Skin Studio / sign in) does leave the parent menu, matching
+        // the pre-submenu behaviour.
+        const skinMenu = document.getElementById('oc-skin-menu');
+        const insideSkinMenu = !!(skinMenu && !skinMenu.hasAttribute('hidden') && skinMenu.contains(e.target));
+        if (!wrap.contains(e.target) && !insideSkinMenu) { closeThemeMenu(false); return; }
+        if (insideSkinMenu) {
+          if (e.target.closest && e.target.closest('[data-action]')) closeThemeMenu(false);
+          return;
+        }
         // A click on the glyph button toggles the theme; close the menu so its
         // state does not outlive the action.
         if (e.target.closest && e.target.closest('#oc-theme-btn')) { closeThemeMenu(false); return; }
         // Choosing a one-shot menu item runs its action and closes the menu.
-        // The light/dark switch (menuitemcheckbox) stays open on purpose.
-        if (e.target.closest && e.target.closest('#oc-theme-menu [role="menuitem"]')) closeThemeMenu(false);
+        // The light/dark switch (menuitemcheckbox) stays open on purpose. The
+        // Skins row is excluded: it toggles the submenu and keeps this menu open.
+        const item = e.target.closest && e.target.closest('#oc-theme-menu [role="menuitem"]');
+        if (item && item.id !== 'oc-skin-btn') closeThemeMenu(false);
       }, true);
       document.addEventListener('keydown', function(e) {
         const menu = document.getElementById('oc-theme-menu');
@@ -513,6 +529,17 @@
         if (e.target === btn && menu.hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
           e.preventDefault();
           openThemeMenu(e.key === 'ArrowUp' ? 'last' : 'first');
+          return;
+        }
+        // Escape unwinds the submenu first: the skin list closes, the theme menu
+        // stays open for a second Escape. This must run before the focus guard
+        // below, because focus may have moved into the skin list (outside the
+        // theme menu's DOM).
+        const skinMenu = document.getElementById('oc-skin-menu');
+        const skinOpen = !!(skinMenu && !skinMenu.hasAttribute('hidden'));
+        if (e.key === 'Escape' && skinOpen) {
+          e.preventDefault();
+          if (typeof window.hiveSkinCloseMenu === 'function') window.hiveSkinCloseMenu();
           return;
         }
         if (menu.hidden || (!menu.contains(document.activeElement) && document.activeElement !== btn)) return;

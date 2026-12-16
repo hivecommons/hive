@@ -1497,3 +1497,37 @@
       .ham-fresh .ham-fresh-pull { appearance: none; -webkit-appearance: none; margin: 0; padding: var(--sp-1) var(--sp-2); min-height: var(--tap-target-touch); border: 0; border-radius: var(--r-pill); background: transparent; color: var(--ham-phone-meta-ink); font: inherit; font-size: var(--ham-phone-chip-fs); cursor: pointer; white-space: nowrap; }
       .ham-fresh .ham-fresh-pull:hover, .ham-fresh .ham-fresh-pull:focus-visible { background: var(--panel-strong); color: var(--text); }
     }
+    /* ---- Portrait phone rows: two lines, not six (#22814) --------------
+       At 390x844 the stacked row rendered six lines (head, two-line title,
+       state, actions, caption, an event line and the current-stage caption),
+       a 346px median against the #17161 96px budget, so barely two rows fit
+       a screen. A portrait phone row is now two lines: the head (kind icon,
+       repo chip, #ref and a one-line title that taps open in place) and one
+       action line (stage pill, age, the gate's verbs and the kebab). The
+       claim, person and extra caption lines move into the pill / kebab
+       sheets, which already carry them in full; a row parked on a person
+       keeps its caption line so the ask's reason stays visible. The
+       shared-PR connector line and the desktop tail are dropped: on a phone
+       the covering PR is named in the head, so the vertical rule pointed at
+       nothing. Overrides only, so every desktop and card-tier rule stands. */
+    @media (max-width: 480px) {
+      #activity-monitor-section .ham-row.ham-row-phone { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: var(--sp-2); row-gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); }
+      #activity-monitor-section .ham-phone-title { flex: 1 1 100%; flex-direction: row; align-items: center; gap: var(--sp-2); min-height: var(--tap-target); }
+      #activity-monitor-section .ham-phone-line { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; }
+      #activity-monitor-section .ham-phone-line .ham-repo-chip { position: relative; min-height: 0; height: auto; padding: var(--sp-1) var(--sp-2); }
+      #activity-monitor-section .ham-phone-line .ham-repo-chip::after { content: ""; position: absolute; left: calc(-1 * var(--sp-1)); right: calc(-1 * var(--sp-1)); top: 50%; height: var(--tap-target); transform: translateY(-50%); }
+      #activity-monitor-section .ham-phone-num { display: inline-flex; align-items: center; min-height: var(--tap-target); }
+      #activity-monitor-section .ham-phone-title-text { display: block; flex: 1 1 0; min-width: 0; max-height: var(--tap-target); -webkit-line-clamp: 1; line-height: var(--tap-target); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #activity-monitor-section .ham-phone-title-text.ham-title-expanded { max-height: none; line-height: var(--ham-phone-title-lh); -webkit-line-clamp: unset; white-space: normal; overflow: visible; }
+      #activity-monitor-section .ham-phone-state { display: contents; }
+      #activity-monitor-section .ham-phone-person, #activity-monitor-section .ham-phone-claim { display: none; }
+      #activity-monitor-section .ham-phone-strip { order: 2; flex: 0 1 auto; min-width: 0; }
+      #activity-monitor-section .ham-phone-age { order: 3; }
+      #activity-monitor-section .ham-phone-actions { order: 4; flex: 1 1 auto; min-width: 0; margin-top: 0; }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act[aria-disabled="true"] { flex: 1 1 auto; }
+      #activity-monitor-section .ham-phone-meta { display: none; }
+      #activity-monitor-section .ham-row-phone:has(.ham-phone-person) .ham-phone-meta { display: block; order: 5; flex: 1 1 100%; margin-top: 0; }
+      #activity-monitor-section .ham-row-phone > .cue-event, #activity-monitor-section .ham-row-phone > .ham-current-stage { display: none; }
+      #activity-monitor-section .ham-row-phone.ham-shared-child { padding-left: var(--sp-3); }
+      #activity-monitor-section .ham-row-phone.ham-shared-child::before, #activity-monitor-section .ham-row-phone.ham-shared-child::after, #activity-monitor-section .ham-row-phone.ham-shared-head::before { content: none; }
+    }

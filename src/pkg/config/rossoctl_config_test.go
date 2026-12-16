@@ -29,7 +29,7 @@ func TestRossoctlConfig(t *testing.T) {
 		c    RossoctlConfig
 		want string
 	}{
-		"enabled no urls":    {RossoctlConfig{Enabled: true}, "required when rossoctl.enabled"},
+		"enabled no urls":    {RossoctlConfig{Enabled: true}, "rossoctl.control_url: required when rossoctl.enabled"},
 		"enabled no harness": {RossoctlConfig{Enabled: true, ControlURL: "https://c.example"}, "rossoctl.harness_url"},
 		"bad scheme":         {RossoctlConfig{ControlURL: "ftp://c.example"}, "rossoctl.control_url"},
 		"credentials":        {RossoctlConfig{HarnessURL: "https://u:p@h.example"}, "rossoctl.harness_url"},

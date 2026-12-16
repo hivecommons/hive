@@ -448,6 +448,8 @@ func TestPRFiledForHelpWorkTargets(t *testing.T) {
 			_, _ = io.WriteString(w, `{"number":7,"state":"open"}`)
 		case "/repos/o/other/issues/7":
 			_ = json.NewEncoder(w).Encode(map[string]any{"number": 7, "body": FiledForHelpMarker("scanner"), "created_at": "2026-12-01T00:00:00Z"})
+		case "/repos/o/closed/issues/7":
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 7, "state": "closed", "body": FiledForHelpMarker("scanner"), "created_at": "2026-12-01T00:00:00Z"})
 		default:
 			w.WriteHeader(http.StatusInternalServerError)
 		}
@@ -460,6 +462,8 @@ func TestPRFiledForHelpWorkTargets(t *testing.T) {
 		{"scanner", "Fixes #7\nPart of o/other#7", "o/other#7"},
 		{"reviewer", "Closes o/other#7", ""},
 		{"scanner", "Fixes #7\nSee o/other#7 for context", ""},
+		// hivecommons/hive#24307: a closed issue's marker binds nobody.
+		{"scanner", "Fixes #7\nCloses o/closed#7", ""},
 	} {
 		target, _, err := PRFiledForHelpTarget(context.Background(), c.client, "o/r", tt.text, func() string { return tt.agent }, nil)
 		if err != nil || target != tt.target {

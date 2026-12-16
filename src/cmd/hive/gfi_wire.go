@@ -165,6 +165,7 @@ func gfiCandidates(org string, result *github.ActionableResult, allowed func(str
 			Repo: repo, Number: is.Number, Title: is.Title, Body: is.Body, URL: is.URL,
 			Labels: is.Labels, Assignees: is.Assignees, CreatedAt: is.CreatedAt,
 			AuthorTrusted:    is.AuthorTrusted,
+			OutsideReporter:  is.AuthorIsHuman && !is.AuthorTrusted,
 			RemainderCovered: is.RemainderCovered,
 		}
 		if is.Children != nil {

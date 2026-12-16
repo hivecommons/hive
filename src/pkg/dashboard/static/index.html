@@ -2358,6 +2358,27 @@
       .ham-fresh .ham-fresh-pull { appearance: none; -webkit-appearance: none; margin: 0; padding: var(--sp-1) var(--sp-2); min-height: var(--tap-target-touch); border: 0; border-radius: var(--r-pill); background: transparent; color: var(--ham-phone-meta-ink); font: inherit; font-size: var(--ham-phone-chip-fs); cursor: pointer; white-space: nowrap; }
       .ham-fresh .ham-fresh-pull:hover, .ham-fresh .ham-fresh-pull:focus-visible { background: var(--panel-strong); color: var(--text); }
     }
+    @media (max-width: 480px) {
+      #activity-monitor-section .ham-row.ham-row-phone { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: var(--sp-2); row-gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); }
+      #activity-monitor-section .ham-phone-title { flex: 1 1 100%; flex-direction: row; align-items: center; gap: var(--sp-2); min-height: var(--tap-target); }
+      #activity-monitor-section .ham-phone-line { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; }
+      #activity-monitor-section .ham-phone-line .ham-repo-chip { position: relative; min-height: 0; height: auto; padding: var(--sp-1) var(--sp-2); }
+      #activity-monitor-section .ham-phone-line .ham-repo-chip::after { content: ""; position: absolute; left: calc(-1 * var(--sp-1)); right: calc(-1 * var(--sp-1)); top: 50%; height: var(--tap-target); transform: translateY(-50%); }
+      #activity-monitor-section .ham-phone-num { display: inline-flex; align-items: center; min-height: var(--tap-target); }
+      #activity-monitor-section .ham-phone-title-text { display: block; flex: 1 1 0; min-width: 0; max-height: var(--tap-target); -webkit-line-clamp: 1; line-height: var(--tap-target); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #activity-monitor-section .ham-phone-title-text.ham-title-expanded { max-height: none; line-height: var(--ham-phone-title-lh); -webkit-line-clamp: unset; white-space: normal; overflow: visible; }
+      #activity-monitor-section .ham-phone-state { display: contents; }
+      #activity-monitor-section .ham-phone-person, #activity-monitor-section .ham-phone-claim { display: none; }
+      #activity-monitor-section .ham-phone-strip { order: 2; flex: 0 1 auto; min-width: 0; }
+      #activity-monitor-section .ham-phone-age { order: 3; }
+      #activity-monitor-section .ham-phone-actions { order: 4; flex: 1 1 auto; min-width: 0; margin-top: 0; }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act[aria-disabled="true"] { flex: 1 1 auto; }
+      #activity-monitor-section .ham-phone-meta { display: none; }
+      #activity-monitor-section .ham-row-phone:has(.ham-phone-person) .ham-phone-meta { display: block; order: 5; flex: 1 1 100%; margin-top: 0; }
+      #activity-monitor-section .ham-row-phone > .cue-event, #activity-monitor-section .ham-row-phone > .ham-current-stage { display: none; }
+      #activity-monitor-section .ham-row-phone.ham-shared-child { padding-left: var(--sp-3); }
+      #activity-monitor-section .ham-row-phone.ham-shared-child::before, #activity-monitor-section .ham-row-phone.ham-shared-child::after, #activity-monitor-section .ham-row-phone.ham-shared-head::before { content: none; }
+    }
     .ham-native-rail { margin: var(--sp-3) 0; padding: 0 var(--sp-2) var(--sp-3) var(--sp-5); font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; position: relative; --ham-train-accent: var(--line-strong); }
     .ham-native-rail::before { content: ''; position: absolute; left: calc(var(--sp-2) + 2px); top: var(--sp-5); bottom: var(--sp-3); border-left: var(--line-width) solid var(--ham-train-accent); }
     .ham-native-rail .ham-native-head { flex-wrap: wrap; padding-left: 0; margin-top: 0; }
@@ -6790,6 +6811,14 @@
       }
       #activity-monitor-section { --fs-2xs: var(--fs-sm); --fs-xs: var(--fs-sm); --ham-odo-digit: var(--fs-sm); }
     }
+    @media (max-width: 480px) {
+      .ham-sticky { flex-wrap: wrap; column-gap: var(--sp-2); row-gap: var(--sp-1); align-items: center; }
+      #activity-monitor-section .ham-compact { display: flex; flex: 1 1 100%; flex-wrap: wrap; column-gap: var(--sp-1); row-gap: var(--sp-1); min-width: 0; overflow: visible; animation: none; }
+      #activity-monitor-section .ham-compact-scroll { display: contents; }
+      #activity-monitor-section .ham-compact .ham-chip { padding-left: var(--sp-2); padding-right: var(--sp-2); }
+      #activity-monitor-section .ham-compact .ham-merged-count { flex: 0 0 auto; margin-left: auto; gap: var(--sp-1); padding-left: var(--sp-1); padding-right: var(--sp-1); }
+      #activity-monitor-section .ham-compact .ham-merged-ico { display: none; }
+    }
     @media (max-width: 768px) {
       .agent-activity-table { width: max-content; min-width: 100%; }
       .agent-activity-table td.aa-now { min-width: 16rem; }
@@ -10693,6 +10722,19 @@ html[data-ff="phone"] .hive-row-menu {
     <div class="gh-app-body">
       <div class="gh-app-title">PR-contents gate cannot be posted</div>
       <div class="gh-app-desc" id="pr-gate-banner-desc"></div>
+    </div>
+  </div>
+  <div id="clanker-requested-banner" class="gh-app-install-banner perm-issue" hidden>
+    <span class="fs-2xl">&#9888;&#65039;</span>
+    <div class="gh-app-body">
+      <div class="gh-app-title">Clanker-requested policy cannot act</div>
+      <div class="gh-app-desc" id="clanker-requested-banner-list"></div>
+    </div>
+  </div>
+  <div id="clanker-requested-note" class="gh-app-install-banner" hidden>
+    <span class="fs-2xl">&#8505;&#65039;</span>
+    <div class="gh-app-body">
+      <div class="gh-app-desc">This hive receives no GitHub event delivery, so the clanker-requested policy handles PRs through the backstop poll alone.</div>
     </div>
   </div>
   <div id="issues-disabled-banner" class="gh-app-install-banner perm-issue" hidden>
@@ -15996,6 +16038,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const menu = document.getElementById('oc-theme-menu');
       if (!menu || menu.hidden) return;
       menu.hidden = true;
+      // The skins list is this menu's submenu; any path that closes the parent
+      // (chevron toggle, outside click, a skin action) must take it with it.
+      if (typeof window.hiveSkinCloseMenu === 'function') window.hiveSkinCloseMenu();
       hiveSyncThemeMenuTrigger();
       if (returnFocus) {
         const btn = document.getElementById('oc-theme-menu-btn');
@@ -16042,13 +16087,26 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           return;
         }
         if (menu.hidden) return;
-        if (!wrap.contains(e.target)) { closeThemeMenu(false); return; }
+        // The skins list is a submenu rendered outside the dropdown wrapper, so
+        // a click in it must count as inside: opening it, or picking within it,
+        // must not close the parent theme menu. A click that runs a skin action
+        // (choose / Skin Studio / sign in) does leave the parent menu, matching
+        // the pre-submenu behaviour.
+        const skinMenu = document.getElementById('oc-skin-menu');
+        const insideSkinMenu = !!(skinMenu && !skinMenu.hasAttribute('hidden') && skinMenu.contains(e.target));
+        if (!wrap.contains(e.target) && !insideSkinMenu) { closeThemeMenu(false); return; }
+        if (insideSkinMenu) {
+          if (e.target.closest && e.target.closest('[data-action]')) closeThemeMenu(false);
+          return;
+        }
         // A click on the glyph button toggles the theme; close the menu so its
         // state does not outlive the action.
         if (e.target.closest && e.target.closest('#oc-theme-btn')) { closeThemeMenu(false); return; }
         // Choosing a one-shot menu item runs its action and closes the menu.
-        // The light/dark switch (menuitemcheckbox) stays open on purpose.
-        if (e.target.closest && e.target.closest('#oc-theme-menu [role="menuitem"]')) closeThemeMenu(false);
+        // The light/dark switch (menuitemcheckbox) stays open on purpose. The
+        // Skins row is excluded: it toggles the submenu and keeps this menu open.
+        const item = e.target.closest && e.target.closest('#oc-theme-menu [role="menuitem"]');
+        if (item && item.id !== 'oc-skin-btn') closeThemeMenu(false);
       }, true);
       document.addEventListener('keydown', function(e) {
         const menu = document.getElementById('oc-theme-menu');
@@ -16057,6 +16115,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (e.target === btn && menu.hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
           e.preventDefault();
           openThemeMenu(e.key === 'ArrowUp' ? 'last' : 'first');
+          return;
+        }
+        // Escape unwinds the submenu first: the skin list closes, the theme menu
+        // stays open for a second Escape. This must run before the focus guard
+        // below, because focus may have moved into the skin list (outside the
+        // theme menu's DOM).
+        const skinMenu = document.getElementById('oc-skin-menu');
+        const skinOpen = !!(skinMenu && !skinMenu.hasAttribute('hidden'));
+        if (e.key === 'Escape' && skinOpen) {
+          e.preventDefault();
+          if (typeof window.hiveSkinCloseMenu === 'function') window.hiveSkinCloseMenu();
           return;
         }
         if (menu.hidden || (!menu.contains(document.activeElement) && document.activeElement !== btn)) return;
@@ -16780,8 +16849,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return;
     }
     var anchor = document.getElementById('oc-theme-menu');
-    var anchorRect = (anchor && !anchor.hasAttribute('hidden')) ? anchor.getBoundingClientRect() : null;
+    // The skin list is a submenu of the theme menu. If that parent is hidden
+    // there is nothing to anchor to: leave the list where it was rather than
+    // guessing a corner from a stale or zero box.
+    if (anchor && anchor.hasAttribute('hidden')) return;
+    var anchorRect = anchor ? anchor.getBoundingClientRect() : null;
     var btnRect = btn.getBoundingClientRect();
+    // A hidden trigger (the avatar menu closed under us) has no box; moving the
+    // list now would pin it to the viewport corner. Keep the last good position.
+    if (!btnRect.width || !btnRect.height) return;
     // Measure at the origin so the offsets used below are the list's own size.
     menu.style.right = 'auto';
     menu.style.left = '0px';
@@ -16904,6 +16980,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       var menu = document.getElementById('oc-skin-menu');
       var btn = document.getElementById('oc-skin-btn');
       if (!menu || menu.hasAttribute('hidden')) return;
+      // The list is a submenu of the avatar menu: once that closes, the list
+      // must not stay on screen anchored to nothing.
+      var anchor = document.getElementById('oc-theme-menu');
+      if (anchor && anchor.hasAttribute('hidden')) {
+        closeMenu();
+        return;
+      }
       placeMenu(menu, btn);
     }
     window.addEventListener('resize', repositionMenu);
@@ -16940,6 +17023,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
   // Data-action handlers (dispatched through window[action] by core.js).
   window.toggleSkinMenu = toggleMenu;
+  // closeSkinMenu lets the theme menu's Escape handler unwind the submenu first.
+  window.hiveSkinCloseMenu = closeMenu;
   window.hiveSkinChoose = chooseFromMenu;
   window.hiveSkinSignIn = skinSignIn;
   window.hiveSkinOpenStudio = openStudio;
@@ -28732,6 +28817,32 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return stageTrackerSetDensity(stageTrackerDensity() === STAGE_TRACKER_DENSITY_COMFORTABLE ? STAGE_TRACKER_DENSITY_COMPACT : STAGE_TRACKER_DENSITY_COMFORTABLE);
     }
 
+    // Portrait phones wrap the compact filter bar into two rows; the Merged
+    // odometer joins that wrap instead of holding the strip to ~100px
+    // (#22814). Runs at startup, on every render and on a breakpoint change,
+    // so a page that mounts its rows directly (the phone acceptance fixture)
+    // gets the two-row bar too. Above the phone row query the chip goes back
+    // beside the bar, so desktop and the 481-640 tier keep their one-line
+    // strip. .ham-compact must stay a rendered box: display: contents on it
+    // leaves no client rect, which the phone probes read as hidden.
+    function stageTrackerPhoneBarSync() {
+      const compact = document.getElementById('activity-monitor-compact');
+      const merged = document.getElementById('activity-monitor-merged');
+      const sticky = document.getElementById('activity-monitor-sticky');
+      const live = document.getElementById('activity-monitor-merged-live');
+      if (!compact || !merged || !sticky) return false;
+      if (stageTrackerPhoneLayout()) {
+        if (merged.parentElement !== compact) compact.appendChild(merged);
+        return true;
+      }
+      if (merged.parentElement === compact) sticky.insertBefore(merged, live && live.nextSibling ? live.nextSibling : null);
+      return false;
+    }
+    if (typeof document !== 'undefined') {
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', stageTrackerPhoneBarSync);
+      else stageTrackerPhoneBarSync();
+    }
+
     // Bulk selection left the row's permanent checkbox (phones only): the row
     // kebab's "Select multiple rows" enters this mode, which reveals the
     // per-row checkboxes and the existing selection bar.
@@ -28876,7 +28987,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
       const phoneRowQuery = window.matchMedia(STAGE_TRACKER_PHONE_ROW_QUERY);
       if (phoneRowQuery && typeof phoneRowQuery.addEventListener === 'function') {
-        phoneRowQuery.addEventListener('change', function () { if (typeof renderStageTracker === 'function') renderStageTracker(); });
+        phoneRowQuery.addEventListener('change', function () { stageTrackerPhoneBarSync(); if (typeof renderStageTracker === 'function') renderStageTracker(); });
       }
     }
     /* ---- tracker-people: per-person clanker counts (hivecommons/hive#22383)
@@ -31897,6 +32008,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const attnLine = document.getElementById('activity-monitor-attn-line');
       if (attnLine) setIfChanged(attnLine, stageTrackerAttentionLineHtml(stageTrackerWaitingOnYou(d).count || 0, attentionAll, f.waitingOnYou, stageTrackerFreshHtml(d, nowMs)));
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
+      if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
       const labelsEl = document.getElementById('activity-monitor-labels');
       if (labelsEl) setIfChanged(labelsEl, stageTrackerLabelsHtml(stageTrackerLabelFacets(d.items, f)));
       stageTrackerRenderLabelDialog();
@@ -41490,6 +41602,49 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (desc) desc.textContent = prGateBannerText(gate);
       banner.removeAttribute('hidden');
       banner.style.cssText = 'display:flex !important';
+    }
+
+    /* Clanker-requested policy (#23935): a warning per close repository the
+       policy cannot act on, naming the cause, and the informational
+       backstop-only note on a hive that receives no event delivery. */
+    function clankerRequestedWarningLines(data) {
+      var block = data && data.clankerRequested;
+      var lines = [];
+      ((block && block.repos) || []).forEach(function(r) {
+        (r.warnings || []).forEach(function(w) {
+          lines.push({ repo: r.repo, cause: w.cause, message: w.message || '' });
+        });
+      });
+      return lines;
+    }
+    function renderClankerRequestedBanner(data) {
+      var banner = document.getElementById('clanker-requested-banner');
+      var note = document.getElementById('clanker-requested-note');
+      var lines = clankerRequestedWarningLines(data);
+      if (banner) {
+        var list = document.getElementById('clanker-requested-banner-list');
+        if (lines.length && list) {
+          list.innerHTML = lines.map(function(l) {
+            return '<div><strong>' + escapeHtml(l.repo) + '</strong> (' + escapeHtml(l.cause) + '): ' + escapeHtml(l.message) + '</div>';
+          }).join('');
+          banner.removeAttribute('hidden');
+          banner.style.cssText = 'display:flex !important';
+        } else {
+          banner.setAttribute('hidden', '');
+          banner.style.display = 'none';
+          if (list) list.innerHTML = '';
+        }
+      }
+      if (note) {
+        var block = data && data.clankerRequested;
+        if (block && block.backstopOnly) {
+          note.removeAttribute('hidden');
+          note.style.cssText = 'display:flex !important';
+        } else {
+          note.setAttribute('hidden', '');
+          note.style.display = 'none';
+        }
+      }
     }
 
     // #9972: watched repos with has_issues=false. Agents cannot file issues
@@ -70146,6 +70301,7 @@ function burnAreaChart() {
       renderGitHubAppBanner(data);
       renderRepoTargetBanner(data);
       renderPRGateBanner(data);
+      renderClankerRequestedBanner(data);
       renderGitHubReachabilityBanner(data);
       renderOnboardingGuideChip(data);
       renderIssuesDisabledBanner(data);
@@ -90500,6 +90656,24 @@ function burnAreaChart() {
       };
     }
 
+    // Per-repository activity of the clanker-requested policy (#23935), from
+    // /api/status clankerRequested: one table per repository, a column per
+    // window.
+    function clankerRequestedActivityHtml(block) {
+      const repos = (block && block.repos) || [];
+      if (!repos.length) return '<div class="fs-xs text-muted mb-3">No repository has the policy active.</div>';
+      const wins = ['24h', '7d', '30d'];
+      const rows = [
+        ['Closed', a => a.closed], ['Re-closed', a => a.reclosed], ['Parked', a => a.parked],
+        ['Would close', a => a.wouldClose], ['Reopened by a maintainer', a => `${a.reopened} (${a.reopenedPercent}%)`],
+        ['Skipped', a => a.skipped], ['Last close', a => a.lastClosedAt || '—'],
+      ];
+      return repos.map(r => `<div class="fs-xs mb-3" data-clanker-activity="${esc(r.repo)}"><strong>${esc(r.repo)}</strong> <code>${esc(r.action)}</code>
+        <table class="fs-xs"><tr><th></th>${wins.map(w => `<th>${w}</th>`).join('')}</tr>
+        ${rows.map(([label, fn]) => `<tr><td>${label}</td>${wins.map(w => `<td>${esc(String(fn((r.windows || {})[w] || {}) ?? 0))}</td>`).join('')}</tr>`).join('')}
+        </table>${(r.warnings || []).map(w => `<div class="text-warning">⚠ ${esc(w.message)}</div>`).join('')}</div>`).join('');
+    }
+
     // Live preview of the clanker-requested explanation, shared by the render
     // and the input handlers so typing updates it without re-rendering.
     function clankerRequestedPreviewText(label, addendum) {
@@ -90731,6 +90905,8 @@ function burnAreaChart() {
             <div><button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="previewClankerNotice" data-arg0="park" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Preview</button> <button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="resetClankerNotice" data-arg0="park" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Reset to default</button></div>
             <pre id="cfg-clanker-park-preview" class="fs-xs"></pre>
           </div>
+          <div class="fs-sm mb-2 rt-subhead">Activity</div>
+          ${clankerRequestedActivityHtml(window._lastStatus && window._lastStatus.clankerRequested)}
           <div class="fs-sm mb-2 rt-subhead">Comment preview</div>
           <pre id="cfg-clanker-preview" class="fs-xs" style="white-space:pre-wrap">${esc(clankerRequestedPreviewText(st.clankerRequestedLabel, st.clankerRequestedAddendum))}</pre>
         </div>`;
