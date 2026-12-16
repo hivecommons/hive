@@ -15,7 +15,7 @@ import (
 // role gate is asserted in api_inbox_access_test.go.
 
 func TestInboxMailStateAPI(t *testing.T) {
-	s := newInboxFolderTestServer(t)
+	s, _ := newInboxFolderTestServer(t)
 	// Flag and mark read through the API, as a read-write user.
 	rec := doFolderPost(s, "/api/inbox/mail/state", "read-write", "ana", map[string]any{
 		"items": []map[string]string{{"source": "plaud", "item_id": "rec-1"}}, "read": true, "flagged": true,
@@ -74,7 +74,7 @@ func TestInboxMailStateAPI(t *testing.T) {
 // names the reason, and the draft is still there afterwards. It never
 // fakes a sent message.
 func TestInboxDraftSaveAndHonestSendRefusal(t *testing.T) {
-	s := newInboxFolderTestServer(t)
+	s, _ := newInboxFolderTestServer(t)
 	var created InboxDraftResponse
 	rec := doFolderPost(s, "/api/inbox/drafts", "read-write", "ana", map[string]string{"to": "bob@example.com", "subject": "Spec reply", "body": "words"})
 	if rec.Code != http.StatusOK {
@@ -123,7 +123,7 @@ func TestInboxDraftSaveAndHonestSendRefusal(t *testing.T) {
 }
 
 func TestInboxSearchAPI(t *testing.T) {
-	s := newInboxFolderTestServer(t)
+	s, _ := newInboxFolderTestServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/inbox/search?q=ship", nil)
 	req.Header.Set("X-Hive-Role", "read-write")
 	rec := httptest.NewRecorder()
@@ -147,7 +147,7 @@ func TestInboxSearchAPI(t *testing.T) {
 		t.Fatalf("empty q = %d, want 400", rec.Code)
 	}
 	// Operators reach the server-side parser.
-	req = httptest.NewRequest(http.MethodGet, "/api/inbox/search?q=subject:"+escapedPlus("Voice inbox"), nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/inbox/search?q="+url.QueryEscape("subject:Voice inbox"), nil)
 	req.Header.Set("X-Hive-Role", "read-write")
 	rec = httptest.NewRecorder()
 	s.mux.ServeHTTP(rec, req)
