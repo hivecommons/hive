@@ -82,17 +82,20 @@
        on you" sat off screen behind an unlabelled sideways swipe and the
        odometer clipped its last digit. Below 480px the bar wraps into two
        tap-height rows instead: the four facets, ⋯ Filters and the Merged
-       odometer all render without horizontal scrolling. The Merged chip joins
-       .ham-compact in the same wrap (stageTrackerPhoneBarSync), so it lands at
-       the end of the second row rather than taking the strip's width. Above
-       480px the one-line strip and its edge fade are unchanged. */
+       odometer all render without horizontal scrolling. The chip wrappers
+       dissolve (display: contents) so the bar wraps the facets and the
+       Merged chip together, landing the odometer at the end of the second
+       row instead of taking the strip's width. Above 480px the one-line
+       strip and its edge fade are unchanged. */
     @media (max-width: 480px) {
-      .ham-sticky { flex-wrap: wrap; row-gap: var(--sp-1); align-items: center; }
-      #activity-monitor-section .ham-compact { display: flex; flex: 1 1 100%; flex-wrap: wrap; column-gap: var(--sp-1); row-gap: var(--sp-1); min-width: 0; overflow: visible; animation: none; }
-      #activity-monitor-section .ham-compact-scroll { display: contents; }
+      /* The wrappers dissolve so the bar itself wraps the chips and the
+         Merged chip together; no node is moved and the order stays
+         kinds → facets → Filters → odometer. */
+      .ham-sticky { flex-wrap: wrap; column-gap: var(--sp-2); row-gap: var(--sp-1); align-items: center; }
+      #activity-monitor-section .ham-compact, #activity-monitor-section .ham-compact-scroll { display: contents; }
       #activity-monitor-section .ham-compact .ham-chip { padding-left: var(--sp-2); padding-right: var(--sp-2); }
-      #activity-monitor-section .ham-compact .ham-merged-count { flex: 0 0 auto; margin-left: auto; gap: var(--sp-1); padding-left: var(--sp-1); padding-right: var(--sp-1); }
-      #activity-monitor-section .ham-compact .ham-merged-ico { display: none; }
+      #activity-monitor-section .ham-merged-count { flex: 0 0 auto; margin-left: auto; gap: var(--sp-1); padding-left: var(--sp-1); padding-right: var(--sp-1); }
+      #activity-monitor-section .ham-merged-ico { display: none; }
     }
     @media (max-width: 768px) {
       .agent-activity-table { width: max-content; min-width: 100%; }
