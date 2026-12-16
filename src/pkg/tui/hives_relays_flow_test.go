@@ -217,7 +217,7 @@ func TestApplyRelayActionRefusalsAndNotes(t *testing.T) {
 	}
 	edit := panes.HivesAction{Kind: panes.HivesActionEditRelay, Name: "acme-opus", Relay: "acme-opus", Backend: "claude", Model: "sonnet", Effort: "low"}
 	note, err = applyRelayAction(hivesEnv{checkedBackends: checked, checkAdmission: unreachable}, set, edit)
-	if err != nil || !strings.Contains(note, "could not be checked") || !strings.Contains(note, "effort low") {
+	if err != nil || !strings.Contains(note, "could not check acme's model rules") || !strings.Contains(note, "effort low") {
 		t.Fatalf("edit with an unreachable hub = %q, %v", note, err)
 	}
 	if _, r := set.FindRelay("acme-opus"); r == nil || r.Model != "sonnet" {

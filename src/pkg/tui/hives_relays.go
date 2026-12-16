@@ -78,16 +78,15 @@ type (
 	}
 )
 
-func (hivesRelayStatusMsg) hivesRelayMsg()  {}
-func (hivesRelayStartedMsg) hivesRelayMsg() {}
-func (hivesRelayExitedMsg) hivesRelayMsg()  {}
-func (hivesRelayPollMsg) hivesRelayMsg()    {}
-func (hivesRelayStoppedMsg) hivesRelayMsg() {}
-func (hivesRelayWatchedMsg) hivesRelayMsg() {}
+func (msg hivesRelayStatusMsg) relayOverlayID() uint64  { return msg.overlayID }
+func (msg hivesRelayStartedMsg) relayOverlayID() uint64 { return msg.overlayID }
+func (msg hivesRelayExitedMsg) relayOverlayID() uint64  { return msg.overlayID }
+func (msg hivesRelayPollMsg) relayOverlayID() uint64    { return msg.overlayID }
+func (msg hivesRelayStoppedMsg) relayOverlayID() uint64 { return msg.overlayID }
+func (msg hivesRelayWatchedMsg) relayOverlayID() uint64 { return msg.overlayID }
 
-// hivesRelayMsg marks the relay messages so both Update switches route them
-// to handleHivesRelay with one case.
-type hivesRelayMsg interface{ hivesRelayMsg() }
+// hivesRelayMsg lets both Update switches route relay messages in one case.
+type hivesRelayMsg interface{ relayOverlayID() uint64 }
 
 // defaultRelayEnv wires the production relay controls over store.
 func defaultRelayEnv(env *hivesEnv, store *hivectl.ProfileStore) {
@@ -278,80 +277,83 @@ func (m model) stopRelay(overlayID uint64, name string) tea.Cmd {
 }
 
 func (m model) handleHivesRelay(msg hivesRelayMsg) (tea.Model, tea.Cmd) {
-	if m.hives == nil {
+	if m.hives == nil || msg.relayOverlayID() != m.hivesID {
 		return m, nil
 	}
+	var cmd tea.Cmd
 	switch msg := msg.(type) {
 	case hivesRelayStatusMsg:
-		if msg.overlayID != m.hivesID {
-			return m, nil
-		}
-		next := m.hives.SetRelayStatus(msg.name, msg.status)
-		m.hives = &next
-		if msg.poll == 0 || msg.status == panes.RelayStatusRunning || !next.RelayStarting(msg.name) {
-			return m, nil
-		}
-		if msg.poll >= relayStartPolls {
-			next = next.SetRelayStarting(msg.name, false).SetActionResult(fmt.Sprintf("relay %q has not come up yet; see the instance's relay-launch.log", msg.name))
-			m.hives = &next
-			return m, nil
-		}
-		return m, relayPollAfter(msg.overlayID, msg.name, msg.poll+1)
+		cmd = m.onRelayStatus(msg)
 	case hivesRelayPollMsg:
-		if msg.overlayID != m.hivesID {
-			return m, nil
-		}
-		return m, m.readRelayStatus(msg.overlayID, msg.name, msg.poll)
+		cmd = m.readRelayStatus(msg.overlayID, msg.name, msg.poll)
 	case hivesRelayStartedMsg:
-		if msg.overlayID != m.hivesID {
-			return m, nil
-		}
-		if msg.err != nil {
-			next := m.hives.SetActionError(msg.err)
-			m.hives = &next
-			return m, nil
-		}
-		next := m.hives.SetActionResult(fmt.Sprintf("✓ starting relay %q in the background; launch log: %s", msg.name, msg.launch.log)).SetRelayStarting(msg.name, true)
-		m.hives = &next
-		launch, id, name := msg.launch, msg.overlayID, msg.name
-		wait := func() tea.Msg {
-			err := launch.wait()
-			return hivesRelayExitedMsg{overlayID: id, name: name, log: launch.log, err: err}
-		}
-		return m, tea.Batch(wait, m.readRelayStatus(id, name, 1))
+		cmd = m.onRelayStarted(msg)
 	case hivesRelayExitedMsg:
-		if msg.overlayID != m.hivesID {
-			return m, nil
-		}
-		next := m.hives.SetRelayStarting(msg.name, false)
-		if msg.err != nil {
-			next = next.SetActionResult(fmt.Sprintf("relay %q launcher exited: %v; see %s", msg.name, msg.err, msg.log))
-		}
-		m.hives = &next
-		return m, m.readRelayStatus(msg.overlayID, msg.name, 0)
+		cmd = m.onRelayExited(msg)
 	case hivesRelayStoppedMsg:
-		if msg.overlayID != m.hivesID {
-			return m, nil
-		}
-		if msg.err != nil {
-			next := m.hives.SetActionError(msg.err)
-			m.hives = &next
-			return m, nil
-		}
-		next := m.hives.SetActionResult(fmt.Sprintf("✓ stopped relay %q", msg.name))
-		m.hives = &next
-		return m, m.readRelayStatus(msg.overlayID, msg.name, 0)
+		cmd = m.onRelayStopped(msg)
 	case hivesRelayWatchedMsg:
-		if msg.overlayID != m.hivesID {
-			return m, nil
-		}
-		if msg.err != nil {
-			next := m.hives.SetActionError(fmt.Errorf("watch view: %w", msg.err))
-			m.hives = &next
-		}
-		return m, m.readRelayStatuses(msg.overlayID, m.hives.Rows())
+		cmd = m.onRelayWatched(msg)
 	}
-	return m, nil
+	return m, cmd
+}
+
+func (m *model) setRelayOverlay(next panes.HivesOverlay) {
+	m.hives = &next
+}
+
+func (m *model) onRelayStatus(msg hivesRelayStatusMsg) tea.Cmd {
+	next := m.hives.SetRelayStatus(msg.name, msg.status)
+	if msg.poll == 0 || msg.status == panes.RelayStatusRunning || !next.RelayStarting(msg.name) {
+		m.setRelayOverlay(next)
+		return nil
+	}
+	if msg.poll >= relayStartPolls {
+		m.setRelayOverlay(next.SetRelayStarting(msg.name, false).SetActionResult(fmt.Sprintf("relay %q has not come up yet; see the instance's relay-launch.log", msg.name)))
+		return nil
+	}
+	m.setRelayOverlay(next)
+	return relayPollAfter(msg.overlayID, msg.name, msg.poll+1)
+}
+
+func (m *model) onRelayStarted(msg hivesRelayStartedMsg) tea.Cmd {
+	if msg.err != nil {
+		m.setRelayOverlay(m.hives.SetActionError(msg.err))
+		return nil
+	}
+	note := fmt.Sprintf("✓ starting relay %q in the background; launch log: %s", msg.name, msg.launch.log)
+	m.setRelayOverlay(m.hives.SetActionResult(note).SetRelayStarting(msg.name, true))
+	launch, id, name := msg.launch, msg.overlayID, msg.name
+	wait := func() tea.Msg {
+		err := launch.wait()
+		return hivesRelayExitedMsg{overlayID: id, name: name, log: launch.log, err: err}
+	}
+	return tea.Batch(wait, m.readRelayStatus(id, name, 1))
+}
+
+func (m *model) onRelayExited(msg hivesRelayExitedMsg) tea.Cmd {
+	next := m.hives.SetRelayStarting(msg.name, false)
+	if msg.err != nil {
+		next = next.SetActionResult(fmt.Sprintf("relay %q launcher exited: %v; see %s", msg.name, msg.err, msg.log))
+	}
+	m.setRelayOverlay(next)
+	return m.readRelayStatus(msg.overlayID, msg.name, 0)
+}
+
+func (m *model) onRelayStopped(msg hivesRelayStoppedMsg) tea.Cmd {
+	if msg.err != nil {
+		m.setRelayOverlay(m.hives.SetActionError(msg.err))
+		return nil
+	}
+	m.setRelayOverlay(m.hives.SetActionResult(fmt.Sprintf("✓ stopped relay %q", msg.name)))
+	return m.readRelayStatus(msg.overlayID, msg.name, 0)
+}
+
+func (m *model) onRelayWatched(msg hivesRelayWatchedMsg) tea.Cmd {
+	if msg.err != nil {
+		m.setRelayOverlay(m.hives.SetActionError(fmt.Errorf("watch view: %w", msg.err)))
+	}
+	return m.readRelayStatuses(msg.overlayID, m.hives.Rows())
 }
 
 func relayPollAfter(overlayID uint64, name string, poll int) tea.Cmd {
@@ -380,7 +382,7 @@ func applyRelayAction(env hivesEnv, set *hivectl.ProfileSet, action panes.HivesA
 	if err := hivectl.ValidateRelay(relay); err != nil {
 		return "", err
 	}
-	if err := requireCheckedBackend(env, relay.Backend); err != nil {
+	if err := hivectl.RequireCheckedBackend(env.checkedBackends, relay.Backend); err != nil {
 		return "", err
 	}
 	hive := action.Name
@@ -395,17 +397,12 @@ func applyRelayAction(env hivesEnv, set *hivectl.ProfileSet, action panes.HivesA
 	if profile == nil {
 		return "", fmt.Errorf("%w: %q", hivectl.ErrProfileNotFound, hive)
 	}
-	note := ""
-	if env.checkAdmission != nil {
-		check, err := env.checkAdmission(context.Background(), profile.Hub, profile.RegistrationToken, relay.Backend, relay.Model, relay.Effort)
-		switch {
-		case err != nil:
-			note = fmt.Sprintf("; %s's model rules could not be checked (%v), the relay checks again at launch", profile.Name, err)
-		case !check.Allowed:
-			return "", fmt.Errorf("%s would refuse this relay: %s", profile.Name, check.Refusal())
-		case strings.TrimSpace(check.Note) != "":
-			note = "; " + profile.Name + ": " + strings.TrimSpace(check.Note)
-		}
+	note, err := hivectl.CheckRelayAdmission(context.Background(), profile, relay, env.checkAdmission)
+	if err != nil {
+		return "", err
+	}
+	if note != "" {
+		note = "; " + note
 	}
 	if action.Kind == panes.HivesActionEditRelay {
 		updated, err := set.UpdateRelay(action.Name, relay.Backend, relay.Model, relay.Effort)
@@ -444,22 +441,6 @@ func refuseRunningRelay(env hivesEnv, name string) error {
 		return errors.New(panes.RelayRunningRefusal(name))
 	}
 	return nil
-}
-
-func requireCheckedBackend(env hivesEnv, backend string) error {
-	if env.checkedBackends == nil {
-		return nil
-	}
-	checked, err := env.checkedBackends()
-	if err != nil {
-		return err
-	}
-	for _, b := range checked {
-		if b == backend {
-			return nil
-		}
-	}
-	return fmt.Errorf("backend %q has not passed the preflight on this machine; run 'just contribute-check %s' first", backend, backend)
 }
 
 func isRelayAction(kind panes.HivesActionKind) bool {

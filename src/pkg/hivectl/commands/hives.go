@@ -825,7 +825,7 @@ func (e *commandEnv) runHivesAddRelay(cmd *cobra.Command, hive string, opts *hiv
 	if err != nil {
 		return err
 	}
-	if err := requireCheckedBackend(deps.store, relay.Backend); err != nil {
+	if err := hivectl.RequireCheckedBackend(deps.store.CheckedBackends, relay.Backend); err != nil {
 		return err
 	}
 	set, err := loadProfiles(cmd, deps, false)
@@ -836,14 +836,12 @@ func (e *commandEnv) runHivesAddRelay(cmd *cobra.Command, hive string, opts *hiv
 	if profile == nil {
 		return unknownHiveError(hive, set)
 	}
-	if deps.admission != nil {
-		check, err := deps.admission(cmd.Context(), profile.Hub, profile.RegistrationToken, relay.Backend, relay.Model, relay.Effort)
-		switch {
-		case err != nil:
-			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Note: could not check %s's model rules (%v); the relay checks again at launch.\n", profile.Name, err)
-		case !check.Allowed:
-			return fmt.Errorf("hive %q would refuse relay %q: %s", profile.Name, relay.Name, check.Refusal())
-		}
+	note, err := hivectl.CheckRelayAdmission(cmd.Context(), profile, relay, deps.admission)
+	if err != nil {
+		return err
+	}
+	if note != "" {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Note: %s\n", note)
 	}
 	if err := set.AddRelay(profile.Name, relay); err != nil {
 		return &usageError{message: err.Error()}
@@ -856,33 +854,15 @@ func (e *commandEnv) runHivesAddRelay(cmd *cobra.Command, hive string, opts *hiv
 	return nil
 }
 
-// requireCheckedBackend refuses a backend this machine never passed
-// `just contribute-check` for.
-func requireCheckedBackend(store *hivectl.ProfileStore, backend string) error {
-	checked, err := store.CheckedBackends()
-	if err != nil {
-		return err
-	}
-	for _, b := range checked {
-		if b == backend {
-			return nil
-		}
-	}
-	if len(checked) == 0 {
-		return fmt.Errorf("backend %q has not passed the preflight on this machine; run 'just contribute-check %s' first", backend, backend)
-	}
-	return fmt.Errorf("backend %q has not passed the preflight on this machine (checked: %s); run 'just contribute-check %s' first", backend, strings.Join(checked, ", "), backend)
-}
-
 // ── instance ────────────────────────────────────────────────────────────────
 
 func newHivesInstanceCommand(env *commandEnv) *cobra.Command {
 	return &cobra.Command{
 		Use:   "instance <name>",
-		Short: "Project one hive profile into an isolated relay config",
-		Long: "Create or refresh ~/.config/hive/instances/<name, lowercased> with only that profile's " +
-			"credentials, backend and model. Use it with 'just contribute-hive-instance <name>' " +
-			"to run a concurrent relay without sharing Hive selection or relay state.",
+		Short: "Project a hive profile or named relay into an isolated config",
+		Long: "Create or refresh ~/.config/hive/instances/<name, lowercased> with the hive's " +
+			"credentials and the selected profile's or relay's model settings. " +
+			"Run 'just contribute-hive-instance <name>' to project and launch the instance.",
 		Args: argsExact(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			deps, err := env.hivesDeps()

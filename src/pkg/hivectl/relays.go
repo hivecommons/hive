@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -242,6 +243,46 @@ func (s *ProfileStore) CheckedBackends() ([]string, error) {
 		return nil, fmt.Errorf("read checked backends: %w", err)
 	}
 	return out, nil
+}
+
+// RequireCheckedBackend refuses a backend that hasn't passed local preflight.
+// A nil reader means local preflight information isn't available.
+func RequireCheckedBackend(readChecked func() ([]string, error), backend string) error {
+	if readChecked == nil {
+		return nil
+	}
+	checked, err := readChecked()
+	if err != nil {
+		return err
+	}
+	if slices.Contains(checked, backend) {
+		return nil
+	}
+	detail := ""
+	if len(checked) > 0 {
+		detail = " (checked: " + strings.Join(checked, ", ") + ")"
+	}
+	return fmt.Errorf("backend %q has not passed the preflight on this machine%s; run 'just contribute-check %s' first", backend, detail, backend)
+}
+
+// CheckRelayAdmission returns an error if the hive refuses the relay.
+// A failed probe is advisory: launch will check again. A successful probe
+// can also return a note, for example when a contributor exception applies.
+func CheckRelayAdmission(ctx context.Context, profile *Profile, relay Relay, probe func(context.Context, string, string, string, string, string) (AdmissionCheck, error)) (string, error) {
+	if probe == nil {
+		return "", nil
+	}
+	check, err := probe(ctx, profile.Hub, profile.RegistrationToken, relay.Backend, relay.Model, relay.Effort)
+	if err != nil {
+		return fmt.Sprintf("could not check %s's model rules (%v); the relay checks again at launch", profile.Name, err), nil
+	}
+	if !check.Allowed {
+		return "", fmt.Errorf("hive %q would refuse relay %q: %s", profile.Name, relay.Name, check.Refusal())
+	}
+	if note := strings.TrimSpace(check.Note); note != "" {
+		return profile.Name + ": " + note, nil
+	}
+	return "", nil
 }
 
 // AdmissionCheck is a hive's answer to GET /api/contribute/check: whether it
