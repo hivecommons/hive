@@ -33,7 +33,7 @@
       const fill = Math.min(BZ_SINK_BAR_MAX_PCT, (rate / peak) * 100);
       const avgAt = Math.min(BZ_SINK_BAR_MAX_PCT, ((Number(pace.avg_per_hr) || 0) / peak) * 100);
       const label = `Merges per hour ${bzNum(rate, 2)}; ${pace.profile || '250k'} pace line ${bzNum(pace.avg_per_hr)} average, ${bzNum(pace.peak_per_hr)} peak`;
-      return `<div class="bz-pace" role="img" aria-label="${bzEsc(label)}"><div class="bz-pace-bar"><span class="bz-pace-fill" style="width:${fill.toFixed(1)}%"></span><span class="bz-pace-avg" style="left:${avgAt.toFixed(1)}%"></span></div><div class="bz-pace-legend"><span>${bzNum(rate, 2)} merges/hr</span><span>average line ${bzNum(pace.avg_per_hr)}</span><span>peak line ${bzNum(pace.peak_per_hr)}</span></div></div>`;
+      return `<div class="bz-pace" role="img" aria-label="${bzEsc(label)}"><div class="bz-pace-bar"><span class="bz-pace-fill" data-bz-w="${fill.toFixed(1)}"></span><span class="bz-pace-avg" data-bz-l="${avgAt.toFixed(1)}"></span></div><div class="bz-pace-legend"><span>${bzNum(rate, 2)} merges/hr</span><span>average line ${bzNum(pace.avg_per_hr)}</span><span>peak line ${bzNum(pace.peak_per_hr)}</span></div></div>`;
     }
 
     function bzSinks(p) {
@@ -42,7 +42,7 @@
       const top = Math.max.apply(null, sinks.map(s => Number(s.minutes_per_head) || 0)) || 1;
       return `<ul class="bz-sinks" aria-label="Top minute sinks per head">${sinks.map(s => {
         const v = Number(s.minutes_per_head) || 0;
-        return `<li><span class="bz-sink-name" title="${bzEsc(s.kind)}">${bzEsc(s.name)}</span><span class="bz-sink-bar"><span style="width:${((v / top) * 100).toFixed(1)}%"></span></span><span class="bz-sink-val">${bzNum(v)} min/head</span></li>`;
+        return `<li><span class="bz-sink-name" title="${bzEsc(s.kind)}">${bzEsc(s.name)}</span><span class="bz-sink-bar"><span data-bz-w="${((v / top) * 100).toFixed(1)}"></span></span><span class="bz-sink-val">${bzNum(v)} min/head</span></li>`;
       }).join('')}</ul>`;
     }
 
@@ -80,6 +80,8 @@
         </div>
         <h4 class="bz-sub">Top minute sinks per head</h4>${bzSinks(p)}
         <h4 class="bz-sub">Recommendations</h4>${bzCards(p)}`;
+      el.querySelectorAll('[data-bz-w]').forEach((n) => { n.style.width = n.getAttribute('data-bz-w') + '%'; });
+      el.querySelectorAll('[data-bz-l]').forEach((n) => { n.style.left = n.getAttribute('data-bz-l') + '%'; });
     }
 
     function bzNextDelay(dto) {

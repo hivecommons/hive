@@ -3034,10 +3034,10 @@
 
     .bz-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2); margin-bottom: var(--sp-2); font-size: var(--fs-xs); }
     .bz-sub { margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-xs); color: var(--muted); font-weight: 600; }
-    .bz-empty { padding: var(--sp-3); border: 1px dashed var(--border); border-radius: var(--r-md, 8px); color: var(--muted); font-size: var(--fs-xs); }
+    .bz-empty { padding: var(--sp-3); border: 1px dashed var(--border); border-radius: var(--r-sm); color: var(--muted); font-size: var(--fs-xs); }
     .bz-stale { margin-bottom: var(--sp-2); border-color: var(--yellow); }
     .bz-pace { margin: var(--sp-2) 0 var(--sp-3); }
-    .bz-pace-bar { position: relative; height: 10px; border-radius: 5px; background: var(--border); overflow: hidden; }
+    .bz-pace-bar { position: relative; height: 10px; border-radius: var(--r-sm); background: var(--border); overflow: hidden; }
     .bz-pace-fill { position: absolute; inset: 0 auto 0 0; background: var(--accent); }
     .bz-pace-avg { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text); }
     .bz-pace-legend { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-top: var(--sp-1); font-size: var(--fs-2xs); color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -3046,11 +3046,11 @@
     .bz-sinks { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); }
     .bz-sinks li { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); }
     .bz-sink-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .bz-sink-bar { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+    .bz-sink-bar { height: 6px; border-radius: var(--r-sm); background: var(--border); overflow: hidden; }
     .bz-sink-bar span { display: block; height: 100%; background: var(--orange); }
     .bz-sink-val { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
     .bz-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--sp-2); }
-    .bz-card { min-width: 0; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-md, 8px); background: var(--card-bg); font-size: var(--fs-xs); }
+    .bz-card { min-width: 0; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--card-bg); font-size: var(--fs-xs); }
     .bz-card h4 { margin: 0 0 var(--sp-1); font-size: var(--fs-sm); overflow-wrap: anywhere; }
     .bz-card p { margin: var(--sp-2) 0; overflow-wrap: anywhere; }
     .bz-card-meta { display: flex; flex-wrap: wrap; gap: var(--sp-2); color: var(--muted); font-size: var(--fs-2xs); }
@@ -54747,7 +54747,7 @@ function burnAreaChart() {
       const fill = Math.min(BZ_SINK_BAR_MAX_PCT, (rate / peak) * 100);
       const avgAt = Math.min(BZ_SINK_BAR_MAX_PCT, ((Number(pace.avg_per_hr) || 0) / peak) * 100);
       const label = `Merges per hour ${bzNum(rate, 2)}; ${pace.profile || '250k'} pace line ${bzNum(pace.avg_per_hr)} average, ${bzNum(pace.peak_per_hr)} peak`;
-      return `<div class="bz-pace" role="img" aria-label="${bzEsc(label)}"><div class="bz-pace-bar"><span class="bz-pace-fill" style="width:${fill.toFixed(1)}%"></span><span class="bz-pace-avg" style="left:${avgAt.toFixed(1)}%"></span></div><div class="bz-pace-legend"><span>${bzNum(rate, 2)} merges/hr</span><span>average line ${bzNum(pace.avg_per_hr)}</span><span>peak line ${bzNum(pace.peak_per_hr)}</span></div></div>`;
+      return `<div class="bz-pace" role="img" aria-label="${bzEsc(label)}"><div class="bz-pace-bar"><span class="bz-pace-fill" data-bz-w="${fill.toFixed(1)}"></span><span class="bz-pace-avg" data-bz-l="${avgAt.toFixed(1)}"></span></div><div class="bz-pace-legend"><span>${bzNum(rate, 2)} merges/hr</span><span>average line ${bzNum(pace.avg_per_hr)}</span><span>peak line ${bzNum(pace.peak_per_hr)}</span></div></div>`;
     }
 
     function bzSinks(p) {
@@ -54756,7 +54756,7 @@ function burnAreaChart() {
       const top = Math.max.apply(null, sinks.map(s => Number(s.minutes_per_head) || 0)) || 1;
       return `<ul class="bz-sinks" aria-label="Top minute sinks per head">${sinks.map(s => {
         const v = Number(s.minutes_per_head) || 0;
-        return `<li><span class="bz-sink-name" title="${bzEsc(s.kind)}">${bzEsc(s.name)}</span><span class="bz-sink-bar"><span style="width:${((v / top) * 100).toFixed(1)}%"></span></span><span class="bz-sink-val">${bzNum(v)} min/head</span></li>`;
+        return `<li><span class="bz-sink-name" title="${bzEsc(s.kind)}">${bzEsc(s.name)}</span><span class="bz-sink-bar"><span data-bz-w="${((v / top) * 100).toFixed(1)}"></span></span><span class="bz-sink-val">${bzNum(v)} min/head</span></li>`;
       }).join('')}</ul>`;
     }
 
@@ -54794,6 +54794,8 @@ function burnAreaChart() {
         </div>
         <h4 class="bz-sub">Top minute sinks per head</h4>${bzSinks(p)}
         <h4 class="bz-sub">Recommendations</h4>${bzCards(p)}`;
+      el.querySelectorAll('[data-bz-w]').forEach((n) => { n.style.width = n.getAttribute('data-bz-w') + '%'; });
+      el.querySelectorAll('[data-bz-l]').forEach((n) => { n.style.left = n.getAttribute('data-bz-l') + '%'; });
     }
 
     function bzNextDelay(dto) {
