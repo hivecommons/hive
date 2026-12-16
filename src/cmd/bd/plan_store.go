@@ -36,6 +36,8 @@ func planStoreDir(ownDir string) string {
 	if filepath.Clean(dir) == filepath.Clean(ownDir) {
 		return ""
 	}
+	// #nosec G703 -- dir is the operator-set BD_PLAN_DIR or a fixed sibling of the
+	// agent's own store; it is only stat'd for existence and never written.
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
 		return ""
 	}
