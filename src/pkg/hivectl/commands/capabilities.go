@@ -15,19 +15,15 @@ func newCapabilitiesCommand(env *commandEnv) *cobra.Command {
 		Example: "  hivectl capabilities --output json",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			report := hivectl.CurrentCapabilities()
-			schemas := make(map[string]any, len(report.Schemas))
-			for name, version := range report.Schemas {
-				schemas[name] = version
-			}
-			features := make([]any, len(report.Features))
-			for i, feature := range report.Features {
-				features[i] = feature
-			}
+			// The printer lays out a map[string]any as one key/value row
+			// per field in table output (a struct would print as a JSON
+			// blob), so the top level stays a map. The nested schemas and
+			// features print as JSON cells either way.
 			return env.print(cmd, map[string]any{
 				"schema":          report.Schema,
 				"hivectl_version": report.HivectlVersion,
-				"schemas":         schemas,
-				"features":        features,
+				"schemas":         report.Schemas,
+				"features":        report.Features,
 			})
 		},
 	}

@@ -38,3 +38,26 @@ func TestCapabilitiesCommandListsPreserveUnknown(t *testing.T) {
 		t.Fatalf("features %v lack %s", report.Features, hivectl.FeatureProfilesPreserveUnknown)
 	}
 }
+
+func TestCapabilitiesCommandTableShowsOneRowPerField(t *testing.T) {
+	var out, errOut strings.Builder
+	root := NewRootCommand(strings.NewReader(""), &out, &errOut)
+	root.SetArgs([]string{"capabilities", "-o", "table"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("capabilities: %v (stderr: %s)", err, errOut.String())
+	}
+	rows := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		key, value, _ := strings.Cut(line, " ")
+		rows[key] = strings.TrimSpace(value)
+	}
+	if rows["schema"] != hivectl.CapabilitiesSchema {
+		t.Fatalf("schema row = %q, want %q (table output:\n%s)", rows["schema"], hivectl.CapabilitiesSchema, out.String())
+	}
+	if !strings.Contains(rows["features"], hivectl.FeatureProfilesPreserveUnknown) {
+		t.Fatalf("features row = %q lacks %s", rows["features"], hivectl.FeatureProfilesPreserveUnknown)
+	}
+	if _, ok := rows["hivectl_version"]; !ok {
+		t.Fatalf("no hivectl_version row in table output:\n%s", out.String())
+	}
+}

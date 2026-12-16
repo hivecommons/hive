@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -66,7 +67,7 @@ func unknownValues(t *testing.T, data []byte) map[string]any {
 			}
 		case []any:
 			for i, child := range typed {
-				walk(path+"/"+string(rune('0'+i)), child)
+				walk(path+"/"+strconv.Itoa(i), child)
 			}
 		}
 	}
