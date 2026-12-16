@@ -1,0 +1,1 @@
+- The advisory mutation job now ends gremlins and every process it started when its time budget runs out, limits gremlins to two workers (and one times the coverage time per mutant on `pkg/dashboard`), keeps the surviving mutants it had already found in the report, and reports a failed coverage run as "coverage failed / not tested" instead of passing silently (#24259).
