@@ -1081,9 +1081,16 @@ test('portrait phone row and filter bar keep the mobile invariants (#22814)', ()
   // The compact filter bar wraps instead of hiding facets in a ~100px scroller.
   const bar = blockOf(responsive, 'Portrait phones (#22814)');
   assert.match(bar, /\.ham-sticky \{ flex-wrap: wrap; column-gap: var\(--sp-2\); row-gap: var\(--sp-1\); align-items: center; \}/);
-  assert.match(bar, /\.ham-compact, #activity-monitor-section \.ham-compact-scroll \{ display: contents; \}/);
-  assert.match(bar, /#activity-monitor-section \.ham-merged-count \{ flex: 0 0 auto; margin-left: auto;/);
-  // The wrappers dissolve so the bar (not a nested scroller) wraps; no node
-  // is moved, so the compact bar renders the same however the section mounts.
-  assert.doesNotMatch(phoneRow + filterRender, /stageTrackerPhoneBarSync/);
+  assert.match(bar, /\.ham-compact \{ display: flex; flex: 1 1 100%; flex-wrap: wrap; column-gap: var\(--sp-1\); row-gap: var\(--sp-1\);[^}]*overflow: visible; animation: none; \}/);
+  assert.match(bar, /\.ham-compact-scroll \{ display: contents; \}/);
+  // A display:contents .ham-compact has no client rect, which the phone
+  // probes read as a hidden bar (#24322 regression).
+  assert.doesNotMatch(bar, /\.ham-compact \{ display: contents/);
+  assert.match(bar, /\.ham-compact \.ham-merged-count \{ flex: 0 0 auto; margin-left: auto;/);
+  // The Merged chip joins the wrap at startup, on every render and on a
+  // breakpoint change, so a fixture that mounts rows directly still gets it.
+  assert.match(phoneRow, /function stageTrackerPhoneBarSync\(\)/);
+  assert.match(phoneRow, /document\.addEventListener\('DOMContentLoaded', stageTrackerPhoneBarSync\)/);
+  assert.match(phoneRow, /phoneRowQuery\.addEventListener\('change', function \(\) \{ stageTrackerPhoneBarSync\(\);/);
+  assert.match(filterRender, /if \(typeof stageTrackerPhoneBarSync === 'function'\) stageTrackerPhoneBarSync\(\);/);
 });
