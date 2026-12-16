@@ -100,6 +100,8 @@ governor:
 
 Defaults are already wired: Hive consults `/secrets/bob_api_key`, then `/data/secrets/bob_api_key` (where the dashboard's Governor → Bob tab stores a key), then the `HIVE_BOB_API_KEY` environment variable. Use the dashboard tab when you do not have cluster Secret access; it writes the key to the PVC-backed `/data/secrets/bob_api_key` and relaunches parked bob agents. The value is injected into bob as `BOBSHELL_API_KEY`, and Hive launches bob with the hidden-but-supported `--auth-method api-key` flag plus full approval/trust flags for unattended operation. Store only the location in YAML, never the key value.
 
+For TaskWorkflow steps, declare MCP servers as `type: mcp` connections and restrict commands with `tools` rules; see [restricting a Bob agent](../src/docs/bob-agent-restrictions.md). Run production Bob agents in the sandbox Job runtime, since Bob has no sandbox of its own.
+
 Contributor relay containers use the same bobshell package, but contributor-mode scripts expect `BOB_API_KEY` (or legacy `BOBSHELL_API_KEY`) in the container environment when `AGENT_BACKEND=bob`.
 
 The dashboard **Test key** probe intentionally sends `User-Agent: bobshell`. IBM's edge has been observed to block generic Go/curl user agents with an HTML 403 before the request reaches bob auth, while the bobshell UA returns the real backend verdict. If you reproduce a key test manually, use that UA or treat a generic-UA 403 as an inconclusive edge block, not proof that the key is invalid.

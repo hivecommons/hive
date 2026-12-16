@@ -43,7 +43,7 @@ while IFS= read -r f; do
   [ -n "$f" ] || continue
   case "$f" in
     # Fail-safe: anything that can change how every package builds or tests.
-    src/go.mod|src/go.sum|src/go.work|src/go.work.sum|src/crux/go.mod|src/crux/go.sum|src/internal/*|src/pkg/config/*|.github/workflows/*|.github/scripts/*|src/scripts/*)
+    src/go.mod|src/go.sum|src/go.work|src/go.work.sum|src/crux/go.mod|src/crux/go.sum|src/internal/*|src/pkg/config/*|.github/workflows/*|bin/*|.github/scripts/*|src/scripts/*)
       echo full
       exit 0
       ;;
