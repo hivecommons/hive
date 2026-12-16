@@ -144,6 +144,37 @@ func TestSave_ReadOnlySourceKubernetesWritesOverlay(t *testing.T) {
 	}
 }
 
+func TestRepoPauseSurvivesReloadFromReadOnlySeed(t *testing.T) {
+	f := setupOverlayCarry(t, overlayCarrySeed, overlayCarrySeed, true)
+	dir := filepath.Dir(f.seed)
+	// The seed must be read-only without making the durable layers read-only.
+	pointDurableLayersAtTemp(t)
+	if err := os.Chmod(f.seed, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+
+	cfg, err := LoadWithDashboardOverlay(f.seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []bool{true, false} {
+		if changed, err := cfg.SetRepoPausedAndSave("repo1", want, "operator", "release freeze"); err != nil || !changed {
+			t.Fatalf("setting paused=%v: changed=%v, err=%v", want, changed, err)
+		}
+		cfg, err = LoadWithDashboardOverlay(f.seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.IsRepoPaused("repo1") != want {
+			t.Fatalf("reload did not retain paused=%v", want)
+		}
+	}
+}
+
 // TestSave_AllLayersUnwritableStillFails: when the durable layers cannot be
 // written either, Save must keep failing loudly — the state genuinely will
 // not survive a restart, and reporting success would recreate the silent

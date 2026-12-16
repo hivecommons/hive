@@ -115,9 +115,9 @@ func clankerApprovedBy() ClankerApprovalFunc {
 
 // clankerCloseScenario builds the common close-mode setup: the repository
 // entered close an hour ago, and the PR was opened five minutes ago.
-func clankerCloseScenario(t *testing.T, pr clankerTestPR) (*clankerPRHarness, *Client, *fakeClankerModeEntries) {
+func clankerCloseScenario(t *testing.T, pr clankerTestPR, more ...clankerTestPR) (*clankerPRHarness, *Client, *fakeClankerModeEntries) {
 	t.Helper()
-	h := newClankerPRHarness(t, pr)
+	h := newClankerPRHarness(t, append([]clankerTestPR{pr}, more...)...)
 	entries := newFakeClankerModeEntries()
 	entries.enterClose("o/r", time.Now().Add(-time.Hour))
 	c := clankerCloseTestClient(t, h, closePolicy(), clankerUnapproved(), entries)

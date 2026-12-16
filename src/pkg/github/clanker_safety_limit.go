@@ -1,6 +1,7 @@
 package github
 
 import (
+	"sort"
 	"sync"
 	"time"
 )
@@ -68,6 +69,34 @@ func (l *clankerSafetyLimit) allows(repo string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.countLocked(repo, now) < ClankerRequestedHourlyCloseLimit
+}
+
+// reachedUntil returns, for every repository whose limit is reached now,
+// when it stops being reached: the moment the window's oldest close ages
+// out.
+func (l *clankerSafetyLimit) reachedUntil(now time.Time) map[string]time.Time {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	cutoff := now.Add(-clankerSafetyWindow)
+	out := map[string]time.Time{}
+	for repo, times := range l.closes {
+		var inWindow []time.Time
+		for _, at := range times {
+			if !at.Before(cutoff) {
+				inWindow = append(inWindow, at)
+			}
+		}
+		if len(inWindow) < ClankerRequestedHourlyCloseLimit {
+			continue
+		}
+		sort.Slice(inWindow, func(i, j int) bool { return inWindow[i].Before(inWindow[j]) })
+		// The limit lifts once fewer than the limit remain in the window.
+		out[repo] = inWindow[len(inWindow)-ClankerRequestedHourlyCloseLimit].Add(clankerSafetyWindow)
+	}
+	return out
 }
 
 // seed replays close timestamps recorded before a restart. Older entries
