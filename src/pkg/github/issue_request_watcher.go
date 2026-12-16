@@ -1655,7 +1655,7 @@ func (c *Client) claimIssueForAgent(ctx context.Context, repo string, number int
 		// write that failed must not leave the issue wearing a claim's label
 		// at stage/010-actionable (hivecommons/hive#24247). The ledger claim
 		// recorded above still stands, and Activity Detail renders it.
-		if rerr := c.RemoveLabelsFresh(ctx, repo, number, ownership); rerr != nil {
+		if rerr := c.RemoveLabelsFresh(ctx, repo, number, ownership); rerr != nil { // writeback:solicited rollback of the ownership label this claim just wrote
 			c.logger.Warn("issue-request watcher: claim label rollback after stage write failure failed",
 				slog.String("repo", repo), slog.Int("number", number), slog.String("agent", agent), slog.String("error", rerr.Error()))
 		}
