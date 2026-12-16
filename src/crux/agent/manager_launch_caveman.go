@@ -142,7 +142,11 @@ const cavemanLocalInstallScript = `mkdir -p "$TMPDIR" && ` +
 	`claude plugin marketplace add --scope local ` + cavemanMarketplaceRepo + ` && ` +
 	`claude plugin install caveman@caveman --scope local`
 
-// cavemanMarketplaceRepo is the marketplace the caveman installer adds.
+// cavemanMarketplaceRepo is the marketplace the caveman installer adds. It is
+// unpinned there too: the pinned installer (cavemanInstallerRef, bin/install.js)
+// runs `claude plugin marketplace add JuliusBrussee/caveman` with no ref, so
+// the Claude plugin always tracks upstream's default branch and the pins above
+// govern only the installer and the skills backends.
 const cavemanMarketplaceRepo = "JuliusBrussee/caveman"
 
 // cavemanRepairArgv builds the argv for the repair reinstall of the Claude
