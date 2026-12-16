@@ -139,6 +139,96 @@ func TestRoutePlanChild_DependenciesRespected(t *testing.T) {
 	}
 }
 
+// TestCompleteRoutedChild_UnblocksDependents pins the completion link: a routed
+// copy that finishes in its target store must close the origin child, because
+// dependencyBlocked resolves depends_on only against the origin store. Without
+// the propagation, every dependent step stays blocked forever and the plan
+// stalls after its first wave.
+func TestCompleteRoutedChild_UnblocksDependents(t *testing.T) {
+	origin := newStore(t)
+	target := newStore(t)
+	epic, _ := decomposeEpic(t, origin, "approved epic", Options{})
+	if err := ApprovePlan(origin, epic.ID); err != nil {
+		t.Fatalf("ApprovePlan: %v", err)
+	}
+	t1 := findChildByRef(t, origin, epic.ID, "T1")
+	copyBead, err := RoutePlanChild(origin, epic.ID, t1, target, "quality", "architect", time.Now())
+	if err != nil {
+		t.Fatalf("RoutePlanChild: %v", err)
+	}
+
+	// T3 depends on T1: while the routed copy is unfinished, T3 stays blocked.
+	for _, b := range origin.Ready("") {
+		if b.Meta(MetaPlanRef) == "T3" {
+			t.Fatal("T3 must stay blocked while the routed T1 copy is unfinished")
+		}
+	}
+
+	// The worker finishes the copy in its own store.
+	if err := target.Close(copyBead.ID); err != nil {
+		t.Fatalf("Close copy: %v", err)
+	}
+
+	completed, err := CompleteRoutedChild(origin, t1.ID, copyBead.ID)
+	if err != nil {
+		t.Fatalf("CompleteRoutedChild: %v", err)
+	}
+	if !completed {
+		t.Fatal("CompleteRoutedChild should close the still-open origin child")
+	}
+	// Idempotent: nothing left to propagate.
+	completed, err = CompleteRoutedChild(origin, t1.ID, copyBead.ID)
+	if err != nil || completed {
+		t.Fatalf("second CompleteRoutedChild must be a no-op, got completed=%v err=%v", completed, err)
+	}
+
+	// The origin child is closed, so the dependent step unblocks in the store
+	// that holds the dependency edges.
+	if !inSliceRefs(origin.Ready(""), "T3") {
+		t.Fatal("T3 must become ready once the routed copy's completion is propagated to the origin child")
+	}
+}
+
+// TestCompleteRoutedChild_RefusesClearedMarkers pins the revoke interaction:
+// once a rejection cleared the origin's routing markers, the step must be
+// re-done under a re-approved plan — a later closure of the revoked copy must
+// not silently complete the origin child.
+func TestCompleteRoutedChild_RefusesClearedMarkers(t *testing.T) {
+	origin := newStore(t)
+	target := newStore(t)
+	epic, _ := decomposeEpic(t, origin, "approved epic", Options{})
+	if err := ApprovePlan(origin, epic.ID); err != nil {
+		t.Fatalf("ApprovePlan: %v", err)
+	}
+	t1 := findChildByRef(t, origin, epic.ID, "T1")
+	copyBead, err := RoutePlanChild(origin, epic.ID, t1, target, "quality", "architect", time.Now())
+	if err != nil {
+		t.Fatalf("RoutePlanChild: %v", err)
+	}
+
+	if _, err := RevokeRoutedChild(target, copyBead.ID); err != nil {
+		t.Fatalf("RevokeRoutedChild: %v", err)
+	}
+	if err := target.Close(copyBead.ID); err != nil {
+		t.Fatalf("Close copy: %v", err)
+	}
+	if _, err := ClearOriginRouting(origin, t1.ID, copyBead.ID); err != nil {
+		t.Fatalf("ClearOriginRouting: %v", err)
+	}
+
+	completed, err := CompleteRoutedChild(origin, t1.ID, copyBead.ID)
+	if err != nil {
+		t.Fatalf("CompleteRoutedChild: %v", err)
+	}
+	if completed {
+		t.Fatal("CompleteRoutedChild must not close an origin child whose routing markers were cleared by a revoke")
+	}
+	originChild, _ := origin.Get(t1.ID)
+	if originChild.Status != beads.StatusOpen {
+		t.Fatalf("origin child must stay open for re-routing, got %q", originChild.Status)
+	}
+}
+
 func TestRevokeRoutedChild_RegatesCopy(t *testing.T) {
 	origin := newStore(t)
 	target := newStore(t)
@@ -220,6 +310,16 @@ func inSlice(list []*beads.Bead, id string) bool {
 	return false
 }
 
+// inSliceRefs reports whether any ready bead carries the given plan ref.
+func inSliceRefs(list []*beads.Bead, ref string) bool {
+	for _, b := range list {
+		if b.Meta(MetaPlanRef) == ref {
+			return true
+		}
+	}
+	return false
+}
+
 // TestRoutePlanChild_ReRoutesAfterRejectionAndReapproval pins the reject path:
 // the sweep revokes and closes an open copy and clears the origin markers, so a
 // plan that is rejected and later re-approved routes again rather than staying
@@ -248,7 +348,7 @@ func TestRoutePlanChild_ReRoutesAfterRejectionAndReapproval(t *testing.T) {
 	if err := target.Close(first.ID); err != nil {
 		t.Fatalf("Close copy: %v", err)
 	}
-	if err := ClearOriginRouting(origin, child.ID); err != nil {
+	if _, err := ClearOriginRouting(origin, child.ID, first.ID); err != nil {
 		t.Fatalf("ClearOriginRouting: %v", err)
 	}
 

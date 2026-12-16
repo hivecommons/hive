@@ -247,3 +247,220 @@ func containsBead(list []*beads.Bead, id string) bool {
 	}
 	return false
 }
+
+// quietLogger (shared with the githubauth tests) keeps sweep-pass tests silent.
+
+// TestPropagateRoutedCompletion_ClosesOriginAndUnblocksDependents pins the
+// completion pass: a routed copy that finishes in its target store must close
+// the ORIGIN child, because dependent steps block on the origin child in the
+// origin store — dependencyBlocked never sees the target store. Without the
+// pass, the plan stalls after its first wave.
+func TestPropagateRoutedCompletion_ClosesOriginAndUnblocksDependents(t *testing.T) {
+	origin := newRoutingStore(t)
+	quality := newRoutingStore(t)
+	epic := routingEpic(t, origin, planning.PlanStatusApproved)
+	first := routingChild(t, origin, epic.ID, agentparse.ExecutionAgentSuitable)
+	dependent := routingChild(t, origin, epic.ID, agentparse.ExecutionAgentSuitable)
+	if err := origin.AddDependency(dependent.ID, first.ID); err != nil {
+		t.Fatalf("AddDependency: %v", err)
+	}
+
+	copyBead, err := planning.RoutePlanChild(origin, epic.ID, first, quality, "quality", "architect", time.Now())
+	if err != nil {
+		t.Fatalf("RoutePlanChild: %v", err)
+	}
+
+	// While the copy is unfinished, the dependent stays blocked.
+	if containsBead(origin.Ready(""), dependent.ID) {
+		t.Fatal("dependent must stay blocked while the routed copy is unfinished")
+	}
+
+	// The worker finishes the copy in its own store.
+	if err := quality.Close(copyBead.ID); err != nil {
+		t.Fatalf("Close copy: %v", err)
+	}
+
+	stores := map[string]*beads.Store{"architect": origin, "quality": quality}
+	propagateRoutedCompletion(stores, nil, quietLogger())
+
+	// The origin child is closed ...
+	originChild, err := origin.Get(first.ID)
+	if err != nil {
+		t.Fatalf("origin.Get: %v", err)
+	}
+	if originChild.Status != beads.StatusClosed {
+		t.Fatalf("origin child status = %q, want closed", originChild.Status)
+	}
+	// ... its routing markers are kept (a closed child can never be re-routed,
+	// and the plan tree reads them to show the routed step's outcome).
+	if originChild.Meta(planning.MetaRoutedTo) != "quality" || originChild.Meta(planning.MetaRoutedBead) != copyBead.ID {
+		t.Fatalf("origin child must keep its routing markers, got %+v", originChild.Metadata)
+	}
+	// ... so the dependent step unblocks.
+	if !containsBead(origin.Ready(""), dependent.ID) {
+		t.Fatal("dependent must become ready once the routed copy's completion is propagated")
+	}
+
+	// Idempotent: a second pass changes nothing.
+	propagateRoutedCompletion(stores, nil, quietLogger())
+	originChild, _ = origin.Get(first.ID)
+	if originChild.Status != beads.StatusClosed {
+		t.Fatalf("origin child status after second pass = %q, want closed", originChild.Status)
+	}
+}
+
+// TestRevokeRoutedPlanChildren_ClosesInProgressCopyAndClearsOrigin pins the
+// revoke pass: a rejected plan stops work outright — an in-progress copy is
+// closed, not left to finish — and once it can no longer be claimed the
+// origin's routing markers come off, so a later re-approval can route the step
+// again instead of leaving it permanently unclaimable.
+func TestRevokeRoutedPlanChildren_ClosesInProgressCopyAndClearsOrigin(t *testing.T) {
+	origin := newRoutingStore(t)
+	quality := newRoutingStore(t)
+	epic := routingEpic(t, origin, planning.PlanStatusApproved)
+	child := routingChild(t, origin, epic.ID, agentparse.ExecutionAgentSuitable)
+	copyBead, err := planning.RoutePlanChild(origin, epic.ID, child, quality, "quality", "architect", time.Now())
+	if err != nil {
+		t.Fatalf("RoutePlanChild: %v", err)
+	}
+
+	// The worker claims the copy, then the plan is rejected mid-turn.
+	if err := quality.Claim(copyBead.ID); err != nil {
+		t.Fatalf("Claim copy: %v", err)
+	}
+	if err := origin.SetMetadata(epic.ID, planning.MetaPlanStatus, planning.PlanStatusDraft); err != nil {
+		t.Fatalf("reject plan: %v", err)
+	}
+
+	stores := map[string]*beads.Store{"architect": origin, "quality": quality}
+	revokeRoutedPlanChildren(stores, nil, quietLogger())
+
+	got, err := quality.Get(copyBead.ID)
+	if err != nil {
+		t.Fatalf("quality.Get: %v", err)
+	}
+	if got.Status != beads.StatusClosed {
+		t.Fatalf("in-progress copy status = %q, want closed after rejection", got.Status)
+	}
+	if got.Meta(planning.MetaPlanRoute) != "" {
+		t.Fatal("plan_route must be cleared on the revoked copy")
+	}
+	originChild, err := origin.Get(child.ID)
+	if err != nil {
+		t.Fatalf("origin.Get: %v", err)
+	}
+	if originChild.Meta(planning.MetaRoutedTo) != "" || originChild.Meta(planning.MetaRoutedBead) != "" {
+		t.Fatalf("origin routing markers must be cleared once the copy is closed, got %+v", originChild.Metadata)
+	}
+
+	// A second pass is a harmless no-op (retry safety).
+	revokeRoutedPlanChildren(stores, nil, quietLogger())
+
+	// Re-approval makes the step routable again.
+	if err := origin.SetMetadata(epic.ID, planning.MetaPlanStatus, planning.PlanStatusApproved); err != nil {
+		t.Fatalf("re-approve plan: %v", err)
+	}
+	if n := countRoutableCandidates(stores); n != 1 {
+		t.Fatalf("re-approved step must be routable again, candidates = %d", n)
+	}
+}
+
+// TestRevokeRoutedPlanChildren_RetriesOpenRevokedCopy pins the selector
+// regression: the pass must select routed copies by origin_bead, not by
+// plan_route. A copy that was already revoked in an earlier cycle but could not
+// be closed (Close failed, or the sweep ran while it was mid-turn) has no
+// plan_route left; a plan_route-only selector would skip it forever and the
+// origin markers would never come off.
+func TestRevokeRoutedPlanChildren_RetriesOpenRevokedCopy(t *testing.T) {
+	origin := newRoutingStore(t)
+	quality := newRoutingStore(t)
+	epic := routingEpic(t, origin, planning.PlanStatusApproved)
+	child := routingChild(t, origin, epic.ID, agentparse.ExecutionAgentSuitable)
+	copyBead, err := planning.RoutePlanChild(origin, epic.ID, child, quality, "quality", "architect", time.Now())
+	if err != nil {
+		t.Fatalf("RoutePlanChild: %v", err)
+	}
+
+	// An earlier cycle revoked the copy (plan_route gone) but its Close never
+	// happened: it is still open, and the origin markers are still set.
+	if _, err := planning.RevokeRoutedChild(quality, copyBead.ID); err != nil {
+		t.Fatalf("RevokeRoutedChild: %v", err)
+	}
+	if err := origin.SetMetadata(epic.ID, planning.MetaPlanStatus, planning.PlanStatusDraft); err != nil {
+		t.Fatalf("reject plan: %v", err)
+	}
+
+	stores := map[string]*beads.Store{"architect": origin, "quality": quality}
+	revokeRoutedPlanChildren(stores, nil, quietLogger())
+
+	got, err := quality.Get(copyBead.ID)
+	if err != nil {
+		t.Fatalf("quality.Get: %v", err)
+	}
+	if got.Status != beads.StatusClosed {
+		t.Fatalf("revoked-but-open copy status = %q, want closed after the retry pass", got.Status)
+	}
+	originChild, err := origin.Get(child.ID)
+	if err != nil {
+		t.Fatalf("origin.Get: %v", err)
+	}
+	if originChild.Meta(planning.MetaRoutedTo) != "" {
+		t.Fatal("origin routing markers must be cleared once the retry pass closes the copy")
+	}
+}
+
+// TestRevokeRoutedPlanChildren_StaleCopyDoesNotUndoReRoute pins the copy-scoped
+// marker clear: after a rejection is re-approved and the step re-routed, the OLD
+// revoked copy still points at the same origin child, and the retry pass
+// revisits it every cycle. An unscoped clear would wipe the NEW routing's
+// markers, making the step routable again — and re-routed forever.
+func TestRevokeRoutedPlanChildren_StaleCopyDoesNotUndoReRoute(t *testing.T) {
+	origin := newRoutingStore(t)
+	quality := newRoutingStore(t)
+	epic := routingEpic(t, origin, planning.PlanStatusApproved)
+	child := routingChild(t, origin, epic.ID, agentparse.ExecutionAgentSuitable)
+	first, err := planning.RoutePlanChild(origin, epic.ID, child, quality, "quality", "architect", time.Now())
+	if err != nil {
+		t.Fatalf("first RoutePlanChild: %v", err)
+	}
+
+	// Reject: the pass revokes, closes and clears the origin markers.
+	if err := origin.SetMetadata(epic.ID, planning.MetaPlanStatus, planning.PlanStatusDraft); err != nil {
+		t.Fatalf("reject plan: %v", err)
+	}
+	stores := map[string]*beads.Store{"architect": origin, "quality": quality}
+	revokeRoutedPlanChildren(stores, nil, quietLogger())
+	stale, err := quality.Get(first.ID)
+	if err != nil {
+		t.Fatalf("quality.Get(first): %v", err)
+	}
+	if stale.Status != beads.StatusClosed || stale.Meta(planning.MetaPlanRoute) != "" {
+		t.Fatalf("precondition: first copy must be revoked and closed, got status=%q plan_route=%q",
+			stale.Status, stale.Meta(planning.MetaPlanRoute))
+	}
+
+	// Re-approve and route the step again, to a different target.
+	if err := origin.SetMetadata(epic.ID, planning.MetaPlanStatus, planning.PlanStatusApproved); err != nil {
+		t.Fatalf("re-approve plan: %v", err)
+	}
+	telemetry := newRoutingStore(t)
+	stores["telemetry"] = telemetry
+	second, err := planning.RoutePlanChild(origin, epic.ID, child, telemetry, "telemetry", "architect", time.Now())
+	if err != nil {
+		t.Fatalf("re-route after re-approval: %v", err)
+	}
+
+	// The retry pass revisits the old revoked copy in quality's store; it must
+	// leave the new routing's markers alone.
+	revokeRoutedPlanChildren(stores, nil, quietLogger())
+	originChild, err := origin.Get(child.ID)
+	if err != nil {
+		t.Fatalf("origin.Get: %v", err)
+	}
+	if originChild.Meta(planning.MetaRoutedTo) != "telemetry" || originChild.Meta(planning.MetaRoutedBead) != second.ID {
+		t.Fatalf("stale revoked copy must not clear the re-route's markers, got %+v", originChild.Metadata)
+	}
+	if n := countRoutableCandidates(stores); n != 0 {
+		t.Fatalf("re-routed step must not be offered for routing again, candidates = %d", n)
+	}
+}

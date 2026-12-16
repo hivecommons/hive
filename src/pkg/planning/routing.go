@@ -168,21 +168,84 @@ func RevokeRoutedChild(store *beads.Store, copyID string) (bool, error) {
 	return true, nil
 }
 
-// ClearOriginRouting removes the routing markers from an origin child so a
-// plan that was rejected and later re-approved can be routed again. It is the
-// counterpart to revocation and must only be called once the previously routed
-// copy can no longer be claimed (it was closed), otherwise the same step could
-// be routed twice.
-func ClearOriginRouting(origin *beads.Store, childID string) error {
+// CompleteRoutedChild closes the origin child of the routed copy copyID that
+// finished in its target store, so dependent plan steps unblock.
+// Store.dependencyBlocked resolves depends_on against the caller's own store
+// only, so the origin child is the sole signal its dependents have: leaving it
+// open after the copy completed would hold every dependent at "blocked"
+// forever and stall the plan after its first wave. The routing markers are
+// kept — a closed child can never be routed again (RoutePlanChild refuses
+// non-open children), and GetPlanTreeAcross reads them to show the routed
+// step's outcome.
+//
+// copyID scopes the propagation: if the origin child has since been re-routed
+// (its plan_routed_bead marker names a different copy), this copy's completion
+// is stale and must not close the child out from under the newer routing.
+//
+// It is idempotent and returns true only when it closed the child, so the
+// caller audits once. It returns false without error when there is nothing to
+// propagate: the origin child is missing (the plan was re-decomposed and the
+// copy is the surviving record of the step), already done/closed, no longer
+// marked as routed (its markers were cleared after a revoke — the step must be
+// re-done under a re-approved plan, not silently completed), or routed to a
+// different copy.
+func CompleteRoutedChild(origin *beads.Store, childID, copyID string) (bool, error) {
 	if origin == nil || childID == "" {
-		return nil
+		return false, nil
 	}
+	child, err := origin.Get(childID)
+	if err != nil {
+		return false, nil
+	}
+	if child.Status == beads.StatusDone || child.Status == beads.StatusClosed {
+		return false, nil
+	}
+	if child.Meta(MetaRoutedTo) == "" {
+		return false, nil
+	}
+	if routedBead := child.Meta(MetaRoutedBead); copyID != "" && routedBead != "" && routedBead != copyID {
+		return false, nil // re-routed since: this copy's completion is stale
+	}
+	if err := origin.Close(childID); err != nil {
+		return false, fmt.Errorf("planning: closing origin child %s after routed copy completed: %w", childID, err)
+	}
+	return true, nil
+}
+
+// ClearOriginRouting removes the routing markers that tie childID to copyID
+// from the origin child, so a plan that was rejected and later re-approved can
+// be routed again. It is the counterpart to revocation and must only be called
+// once the previously routed copy can no longer be claimed (it was closed),
+// otherwise the same step could be routed twice. copyID scopes the clear: a
+// retry loop revisits old revoked copies every cycle, and after a re-route the
+// origin's markers belong to the NEW copy — clearing them on the say-so of a
+// stale copy would undo the new routing and re-route the step forever.
+//
+// It is idempotent and returns true only when at least one marker was actually
+// removed, so the caller can tell "still to do" from "already cleared" and
+// audit once.
+func ClearOriginRouting(origin *beads.Store, childID, copyID string) (bool, error) {
+	if origin == nil || childID == "" {
+		return false, nil
+	}
+	child, err := origin.Get(childID)
+	if err != nil {
+		return false, nil // origin child gone: nothing to clear
+	}
+	if routedBead := child.Meta(MetaRoutedBead); copyID != "" && routedBead != "" && routedBead != copyID {
+		return false, nil // re-routed since: the markers are a newer routing's
+	}
+	changed := false
 	for _, key := range []string{MetaRoutedTo, MetaRoutedBead, MetaRoutedAt} {
-		if err := origin.UnsetMetadata(childID, key); err != nil {
-			return fmt.Errorf("planning: clearing %s on %s: %w", key, childID, err)
+		if child.Meta(key) == "" {
+			continue
 		}
+		if err := origin.UnsetMetadata(childID, key); err != nil {
+			return changed, fmt.Errorf("planning: clearing %s on %s: %w", key, childID, err)
+		}
+		changed = true
 	}
-	return nil
+	return changed, nil
 }
 
 // FindEpicStore returns the bead store in stores that holds epicID as an epic,

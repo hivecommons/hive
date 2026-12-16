@@ -98,8 +98,11 @@ const (
 	MetaRoutedTo = "plan_routed_to"
 	// MetaRoutedBead on the ORIGIN child holds the routed copy's bead ID.
 	MetaRoutedBead = "plan_routed_bead"
-	// MetaRoutedAt is the RFC3339 time the origin child was routed.
-	MetaRoutedAt = "plan_routed_at"
+	// MetaRoutedAt is the RFC3339 time the origin child was routed. Its key
+	// deliberately differs from MetaPlanRoutedAt (the copy-side timestamp):
+	// both land in bead metadata, and sharing one key would blur which side
+	// a "plan_routed_at" value came from.
+	MetaRoutedAt = "plan_routed_to_at"
 )
 
 const (

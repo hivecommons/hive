@@ -158,25 +158,38 @@ ready` only reads the caller's store, so an architect-owned child is invisible
 to a worker. The governor therefore runs a **plan-child routing sweep** each
 eval cycle (hivecommons/hive#24362):
 
-1. It draws candidates from `Ready("")` in each store — the all-actor call,
+1. It re-gates copies whose origin plan left "approved" (reject or
+   re-decompose): `plan_route` is cleared on the copy, which re-gates it
+   fail-closed and writes a `plan_child_unrouted` audit record. The copy is
+   closed — even mid-turn — so a rejected plan stops work outright. Closing is
+   retried every cycle until it succeeds; only then are the origin child's
+   `plan_routed_to` markers cleared, so a plan that is rejected and later
+   re-approved can route the step again instead of leaving it permanently
+   unclaimable.
+2. It propagates completion: when a routed copy finishes in its target store
+   (status `done` or `closed`), the sweep closes the ORIGIN child and writes a
+   `plan_child_completed` audit record. This is what unblocks dependent steps —
+   `depends_on` resolves only against the origin store, so without the
+   propagation every dependent would stay blocked forever and the plan would
+   stall after its first wave.
+3. It draws candidates from `Ready("")` in each store — the all-actor call,
    because plan children are created with actor `architect`. `Ready` already
    applies the plan gate and dependency resolution, so a child is considered
    only when its epic is approved and every `depends_on` target is done or
    closed.
-2. It keeps `agent_suitable`, not-yet-routed children.
-3. It copies one child into an eligible worker's store. Eligible means a
+4. It keeps `agent_suitable`, not-yet-routed children.
+5. It copies one child into an eligible worker's store. Eligible means a
    worker-role agent that is not paused or operator-stopped and has no turn in
    flight; the architect is never a target, and a target receives at most one
    claimable routed child at a time. Each route writes a `plan_child_routed`
    audit record naming the epic, child, copy and target agent.
-4. The copy carries `plan_route=approved`, `parent_epic=<epic>`,
+6. The copy carries `plan_route=approved`, `parent_epic=<epic>`,
    `origin_bead=<child>` and `origin_store=<agent>`. `Ready()` honors
-   `plan_route` so `bd ready --actor <target>` in the target's store claims it
-   without a local epic; the origin child is marked `plan_routed_to` so it is
-   never routed twice.
-5. If the plan is later rejected (or re-decomposed), the sweep clears
-   `plan_route` on the copy, which re-gates it fail-closed and writes a
-   `plan_child_unrouted` audit record.
+   `plan_route` only together with the origin link, so `bd ready --actor
+   <target>` in the target's store claims the copy without a local epic, while
+   a bare `plan_route`/`parent_epic` pair written through some other metadata
+   path cannot release a gated child; the origin child is marked
+   `plan_routed_to` so it is never routed twice.
 
 `/api/plans` and `/api/plan/{id}` aggregate across stores through the
 `origin_bead` link: each origin child is counted once, and its progress is read

@@ -675,6 +675,15 @@ const (
 	// the sweep revokes it when the origin plan leaves "approved", so a draft
 	// or rejected plan still never releases work.
 	metaPlanRoute = "plan_route"
+	// metaOriginBead / metaOriginStore on a routed copy hold the ID of the
+	// origin child and the name of the agent whose store holds it. planGated
+	// requires the full routing marker set — plan_route plus both origin keys
+	// — before honoring metaPlanRoute, so a bare plan_route/parent_epic pair
+	// written through some other metadata path (bd set-metadata, the
+	// dashboard) cannot release a gated child. Mirrors planning.MetaOriginBead
+	// / planning.MetaOriginStore; keep the values in sync.
+	metaOriginBead  = "origin_bead"
+	metaOriginStore = "origin_store"
 )
 
 // Ready returns the open beads a claimant may work on now, honoring the
@@ -717,25 +726,29 @@ func (s *Store) Ready(actor string) []*Bead {
 // plan record is incomplete, so the child is not yet safe to claim.
 //
 // A ROUTED plan child (hivecommons/hive#24362) is a copy of an approved child
-// in another agent's store. It carries metaPlanRoute=approved instead of a
-// local copy of its epic, so it is released here without the parent lookup. The
-// marker is only written for approved plans, and the governor sweep clears it
-// whenever the origin plan stops being approved; once cleared, the copy falls
-// back to the fail-closed parent lookup above and is withheld again.
+// in another agent's store. It carries the full routing marker set written by
+// pkg/planning — metaPlanRoute=approved plus metaOriginBead and metaOriginStore
+// naming where it came from — instead of a local copy of its epic, so it is
+// released here without the parent lookup. Requiring the whole set matters:
+// plan_route is a plain metadata key reachable from arbitrary-metadata paths
+// (bd set-metadata, the dashboard beads API), and honoring a bare
+// plan_route/parent_epic pair would let any actor release a draft or rejected
+// plan's child by tagging two keys. Without the complete origin link the bead
+// is not a routed copy and falls through to the parent lookup below. The
+// governor sweep clears plan_route whenever the origin plan stops being
+// approved; once cleared, the copy falls back to the fail-closed parent lookup
+// and is withheld again.
 //
 // Caller must hold s.mu (at least RLock).
 func (s *Store) planGated(b *Bead) bool {
 	parentID := metaString(b, metaParentEpic)
-	if metaString(b, metaPlanRoute) == planStatusApproved {
-		// Defense in depth: only a bead that also declares a plan parent is
-		// treated as a routed child. A parentless bead was never gated anyway,
-		// so this changes nothing for ordinary beads.
-		if parentID != "" {
-			return false
-		}
-	}
 	if parentID == "" {
 		return false // normal bead, not a decomposed child
+	}
+	if metaString(b, metaPlanRoute) == planStatusApproved &&
+		metaString(b, metaOriginBead) != "" &&
+		metaString(b, metaOriginStore) != "" {
+		return false // routed copy of an approved plan: no local epic by design
 	}
 	parent, ok := s.beads[parentID]
 	if !ok {
