@@ -4944,6 +4944,11 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	payload.UpgradeProgress = s.upgradeProgress(status, now)
 	payload.Hotspots = s.HotspotStatusBlock()
+	// The architect writes child beads straight to its store (bd decompose),
+	// which does not rebuild this snapshot. /api/plan/{id} reads the store
+	// live, so serving the snapshot's planning block made the two surfaces
+	// disagree until the next eval tick (#24293). Recompute from the stores.
+	payload.Planning = s.livePlanning(payload.Planning)
 	payload.Benchmarks = s.BenchmarksStatusBlock()
 	payload.Config = s.configHealthStatus()
 	payload.DataJanitor = s.dataJanitorStatus()
@@ -4974,6 +4979,23 @@ func (s *Server) configHealthStatus() *ConfigHealthStatus {
 	return out
 }
 
+// livePlanning rebuilds the planning block from the live bead stores so a
+// plan the architect decomposed since the last snapshot does not keep reading
+// as pending (hivecommons/hive#24293). /api/plan/{epicID} already reads the
+// store live; the two surfaces must agree. Falls back to the snapshot's block
+// when the stores are not wired (hub viewer, tests).
+func (s *Server) livePlanning(snapshot FrontendPlanning) FrontendPlanning {
+	if s == nil || s.deps == nil || s.deps.Config == nil || len(s.deps.BeadStores) == 0 {
+		return snapshot
+	}
+	var statuses map[string]*crux.Process
+	if s.deps.AgentMgr != nil {
+		statuses = s.deps.AgentMgr.AllStatuses()
+	}
+	return BuildPlanning(s.deps.BeadStores, architectPausedFromStatuses(statuses), detectACMMLevel(s.deps.Config))
+}
+
+// handleStatusSummary serves the compact status the sidebar polls.
 func (s *Server) handleStatusSummary(w http.ResponseWriter, r *http.Request) {
 	s.RecordStdioFromRequest(r)
 	s.statusMu.RLock()
