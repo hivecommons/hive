@@ -1667,6 +1667,7 @@ func TestRecurringRuntimeMessagesAreClassified(t *testing.T) {
 		"merge-request watcher: DENIED (policy)",
 		"merge-request watcher: pin-only exception rejected",
 		"pr-request watcher: DENIED (policy)",
+		"pr-request watcher: no PR opened - another hive agent's open PR edits an overlapping set of files; the branch stays on the remote",
 		"review-request watcher: abbreviated verdict head is not the PR's current head; recorded as written",
 		"push-branch-request watcher: DENIED (policy)",
 	} {

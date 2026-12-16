@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"strings"
 	"time"
 )
 
@@ -22,9 +21,9 @@ import (
 //   - an operator-action record is written only by the dashboard wrapper
 //     (recordOperatorAction) around an authenticated person's request, so it
 //     is actorKindHuman;
-//   - anything else is actorKindUnknown. Absent means unknown: an old relay
-//     that declares no session kind, and an item with no recorded claim or
-//     action, must never render as a confident human or clanker.
+//   - anything else is actorKindUnknown. Absent means unknown: an item with
+//     no recorded claim or action must never render as a confident human or
+//     clanker.
 //
 // This is display metadata only. It changes nothing about claims, attribution
 // credit, assignment or merge admission.
@@ -38,26 +37,6 @@ const (
 	// contributor's registration.
 	actorKindClanker = authorKindClanker
 )
-
-// sessionKindRelay is the wire value a relay session declares for its kind
-// (WSMessage.SessionKind). "clanker" is accepted as the same declaration so a
-// relay can say either word; both normalize to actorKindClanker.
-const (
-	sessionKindRelay   = "relay"
-	sessionKindClanker = "clanker"
-)
-
-// normalizeSessionKind maps a client-declared session kind onto the actor
-// label a relay session gets, or actorKindUnknown for anything unrecognized
-// (including a legacy relay that declares nothing at all). An unknown value is
-// never echoed: it degrades to unknown, not to a wrong indicator.
-func normalizeSessionKind(s string) string {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case sessionKindRelay, sessionKindClanker:
-		return actorKindClanker
-	}
-	return actorKindUnknown
-}
 
 // stageTrackerItemActor labels the producer of the item's most recent recorded
 // activity. A dashboard action and a relay session can both touch one item, so

@@ -11,12 +11,36 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.238.3)
+
+### Fixed
+
+- The contributor fix queue and issue selection now skip a repository the hive knows is archived and read-only: stage-072 rework there is no longer requeued, a queued fix is dropped at dispatch instead of being sent as fix-pr, no issue task is assigned (`task_unavailable` names the `archived_repo` filter), and the skip is logged once per repository until restart. A PR read that finds its base repository archived records it as well ([#24291](https://github.com/hivecommons/hive/issues/24291)).
+
+## 2026-12-16 (v6.238.2)
+
+### Fixed
+
+- activity monitor: drop the unconsumed session_kind wire field (#24340)
+
+## 2026-12-16 (v6.238.1)
+
+### Fixed
+
+- The pr-request watcher's "no PR opened — another hive agent's open PR edits an overlapping set of files" warning is no longer filed as an unclassified_error_repeated fleet self-report: the refusal is the duplicate guard coordinating agents (the blocking PR, the blocked issues and the requesting agent are all told), so the warning now stays in local logs while other pr-request watcher failures remain reportable (#24331).
+
+## 2026-12-16 (v6.238.0)
+
+### Added
+
+- Added concurrent isolated relays for one contributor identity ([#24315](https://github.com/hivecommons/hive/issues/24315)). The local start guard now keys on the relay instance instead of refusing whenever any relay runs: the default instance keeps `contributor-relay.pid`, a named instance owns `contributor-relay.<instance>.pid`, distinct instances start side by side, and the relay re-claims its record atomically so two processes can never overwrite one record (#14833). `just contribute-stop` stops every recorded instance in a config dir, `just contribute-stop <instance>` that instance's, and `HIVE_LOCAL_RELAY_MAX_INSTANCES` (default 32) bounds a config dir loudly. Per-hub instances are now a first-class profile shape: `hivectl hives session` accepts `--backend`, `--model` and `--effort`, profiles carry an `effort` field projected as `AGENT_REASONING_EFFORT`, and hub listing, adoption review and refresh resolve a hive with several instances to the active (else first-by-name) one instead of reporting "multiple contributor profiles" as unavailable. The hub already accepts several relays per contributor, so no second GitHub account is needed.
+
 ## 2026-12-16 (v6.237.1)
 
 ### Fixed
 
 - Activity monitor: every item now carries a producer indicator read from recorded evidence instead of the shared contributor login - a relay session's claim draws the clanker mark with its session id, a dashboard action draws the person mark, and an item with neither records a visibly distinct unknown; relays declare `session_kind` (relay/clanker) alongside the existing `session` id on the wire, and legacy payloads render unknown rather than a guessed actor.
-- Activity monitor: an "ask the author to fix CI" decision now enters a visible deferred state that names the author lane and when it was asked ("Asked @author's clanker at 00:29 UTC · waiting 12 min"), turns into "Author silent 6 h · adopt due to no response" past the new `decisions.delegate.author_silence_timeout` window (default 6h), and the stalled follow-up names the lane, its last status and whether a new commit landed instead of restating that CI is red. A parked contributor PR (071, 072, 074 or 085) now offers the same forced adopt action as stage 074 when adoption can take its head over; choosing it records the takeover and drives the existing supersession, closing the original with `hive/superseded` and a note naming the hive's copy, and an adoption queued or recorded leaves the waiting-on-you count at once; and `governor.labels.stage.adoption.person_after` now defaults to 7d (an explicit `0` still turns it off) so an unresponsive person-authored PR becomes adoptable instead of parking forever.
+- Activity monitor: an "ask the author to fix CI" decision now enters a visible deferred state that names the author lane and when it was asked ("Asked @author's clanker at 00:29 UTC · waiting 12 min"), turns into "Author silent 6 h · adopt due to no response" past the new `decisions.delegate.author_silence_timeout` window (default 6h), and the stalled follow-up names the lane, its last status and whether a new commit landed instead of restating that CI is red. A parked contributor PR (071, 072, 074 or 085) now offers the same forced adopt action as stage 074 when adoption can take its head over; choosing it records the takeover and drives the existing supersession, closing the original with `hive/superseded` and a note naming the hive's copy, and an adoption queued or recorded leaves the waiting-on-you count at once; and `governor.labels.stage.adoption.person_after` now defaults to 7d (an explicit `0` still turns it off) so an unresponsive person-authored PR becomes adoptable instead of parking forever — a behaviour change on upgrade: a hive that already sets `person_repos` / `person_human_repos` with `person_after` unset previously treated the timer as off and will start the 7d takeover clock after upgrading.
 
 ## 2026-12-16 (v6.237.0)
 
