@@ -43,8 +43,9 @@ func (c RossoctlConfig) ResolvedTokenEnv() string {
 // so a typo is caught before the switch is turned on; the endpoints are
 // required only when enabled.
 func (c RossoctlConfig) Validate() error {
-	for key, val := range map[string]string{"control_url": c.ControlURL, "harness_url": c.HarnessURL} {
-		val = strings.TrimSpace(val)
+	// Ordered, not a map: the first failing field reported must be stable.
+	for _, f := range [...]struct{ key, val string }{{"control_url", c.ControlURL}, {"harness_url", c.HarnessURL}} {
+		key, val := f.key, strings.TrimSpace(f.val)
 		if val == "" {
 			if c.Enabled {
 				return fmt.Errorf("rossoctl.%s: required when rossoctl.enabled is true", key)

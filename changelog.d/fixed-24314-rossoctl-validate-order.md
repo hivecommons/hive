@@ -1,0 +1,1 @@
+- fix: `rossoctl` config validation now reports missing endpoints in a fixed order (`control_url` before `harness_url`) instead of map-iteration order, so the boot error is stable and `TestDecideRossoctl` no longer flakes on `v6` (#24314)
