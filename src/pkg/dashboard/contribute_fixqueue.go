@@ -1003,7 +1003,7 @@ func (h *ContributeWSHub) completeFixTask(c *ContributorConnection, taskID, reas
 		now := time.Now()
 		for _, pr := range prs {
 			h.forgetFixOwner(user, fixqueue.Key(pr.Repo, pr.Number))
-			h.holdFixRecovery(user, fixqueue.Key(pr.Repo, pr.Number), now)
+			h.holdFixRecovery(fixqueue.Key(pr.Repo, pr.Number), now)
 		}
 		// Refill the freed slot with the next queued fix.
 		if conns, online := h.liveConnectionsFor(user, time.Now()); online {
@@ -1247,7 +1247,7 @@ func (h *ContributeWSHub) declineFixTask(c *ContributorConnection, msg WSMessage
 		if target != nil {
 			// A ready may arrive before the stage pass sees the fix. Do not
 			// immediately rebuild the assignment the relay just handed back.
-			h.holdFixRecovery(user, it.Key(), time.Now())
+			h.holdFixRecovery(it.Key(), time.Now())
 		}
 	}
 	h.logger.Info("[contribute-ws] fix-pr task declined by relay",
@@ -1377,7 +1377,7 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 		if it.Attempts >= fixTaskMaxAttempts {
 			sched.RemoveFor(user, it.Repo, it.Number, fixRemoveRelayGaveUp)
 			h.forgetFixOwner(user, it.Key())
-			h.exhaustFixRecovery(user, it.Key(), it.HeadSHA, time.Now())
+			h.exhaustFixRecovery(it.Key(), it.HeadSHA, time.Now())
 			h.logger.Log(context.Background(), giveUpLevel, "[contribute-ws] fix-pr task failed; giving up on relay delivery", "username", user, "task", msg.TaskID, "pr", it.Key(), "attempts", it.Attempts, "reason", reason)
 			continue
 		}
