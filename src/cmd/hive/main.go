@@ -1283,6 +1283,28 @@ func (b *boot) wireBootClosures() {
 			IssueReopenedAt: func(repo string, number int) (time.Time, bool) {
 				return getClaimLedger(b.logger).ReopenedAt(repo, number)
 			},
+			// #24247: the PR-held claim sweep releases only when the work
+			// ended, so it reads the issue's labels and state live rather
+			// than trusting a page of enumeration. An unreadable issue keeps
+			// the claim: unknown is not a verdict.
+			IssueStateLabels: func(repo string, number int) ([]string, bool, bool) {
+				client := b.currentGitHubClient()
+				if client == nil || number <= 0 {
+					return nil, false, false
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), openPRLinkGuardTimeout)
+				defer cancel()
+				labels, err := client.IssueLabels(ctx, repo, number)
+				if err != nil {
+					return nil, false, false
+				}
+				ref := client.IssueStageRef(repo, number)
+				_, state, isPR, err := client.IssueTitleState(ctx, ref.Owner, ref.Repo, number)
+				if err != nil || isPR {
+					return nil, false, false
+				}
+				return labels, strings.EqualFold(strings.TrimSpace(state), "open"), true
+			},
 			// hivecommons/hive#18898: an issue an owner, maintainer or this hive
 			// filed inside the contributor grace window is not offered yet.
 			ContributorHold: func(repo string, number int, createdAt time.Time) string {
