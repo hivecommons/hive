@@ -32,6 +32,7 @@ const pr620 = { repo: 'hivecommons/docs', kind: 'pr', number: 620, title: 'ci: o
   linked_issues: [{ number: 612, state: 'open', via: 'closes' }] };
 const issue612 = { repo: 'hivecommons/docs', kind: 'issue', number: 612, title: 'Opt docs refresh into hive', url: 'https://github.com/hivecommons/docs/issues/612',
   stage: 45, stage_since: '2026-10-20T19:33:00Z', state: 'open', modifiers: ['needs-human'], needs_human: true,
+  needs_human_why: { source: 'needs-human', reason: why612 },
   reason: 'blocked: App lacks workflows permission', caption: 'A human decision is owed — blocked: App lacks workflows permission',
   human_attention: { kind: 'issue', number: 612, reason: why612, asked_by: 'the hive' },
   blocker: { kind: 'capability:workflows-permission', short: 'App lacks workflows permission', permission: 'workflows', since: '2026-10-20T19:33:00Z',
@@ -56,6 +57,8 @@ func TestStageTrackerNeedsHumanReasonOnRow(t *testing.T) {
 	runStageTrackerRowActionsScript(t, stageTrackerRowsPreludeJS(t, html)+"\n"+
 		jsFunc(t, html, "stageTrackerHumanAttentionOf")+"\n"+
 		jsFunc(t, html, "stageTrackerNeedsHumanAsk")+"\n"+
+		jsFunc(t, html, "stageTrackerHumanAskOf")+"\n"+
+		jsFunc(t, html, "stageTrackerDecisionTriggerHtml")+"\n"+
 		stageTrackerRowsFixtureJS+stageTrackerNeedsHumanFixture+`
 // Short reasons: the known map first, then the clause after "—".
 assert.strictEqual(stageTrackerNeedsHumanShort(issue612), 'App lacks workflows permission');
@@ -85,19 +88,21 @@ assert.strictEqual(stageTrackerBlockedForDecisionPR(Object.assign({}, issue431, 
 assert.strictEqual(stageTrackerBlockedForDecisionPR(Object.assign({}, issue431, { linked_prs: [Object.assign({}, pr480, { stage: 50, modifiers: [], decision_needed: null })] })), null);
 
 // docs#612: the covering human PR drives the strip, yet the issue's decision
-// column still names the blocker with the person glyph, and the pill is a
-// button carrying the full reason that reveals the row's note line.
+// column still names the blocker with the person glyph, and the pill is now a
+// popover trigger: the server's needs_human_why is the ask, so it opens the
+// one needs-human popover rather than a reveal-only tooltip
+// (hivecommons/hive#24141 P1-1).
 row = stageTrackerRowHtml(issue612, stages, ctx);
 assert.ok(row.includes('ham-blocker-note'), 'the done decision column keeps the blocker: ' + row);
 assert.ok(text(strip(row)).includes('Blocked · App lacks workflows permission'), text(strip(row)));
 assert.ok(/<li class="ham-seg done[^"]*ham-blocker-note[^"]*"[\s\S]*?aria-label="Next move: human"/.test(strip(row)), 'the blocker note wears the person glyph');
-const pill612 = /<button type="button" class="ham-badge ham-badge-mod ham-mod-needs-human ham-needs-human-pill"[^>]*>/.exec(row);
-assert.ok(pill612, 'the needs-human pill is a button: ' + row);
-assert.ok(pill612[0].includes('data-action="stageTrackerNeedsHumanReveal"') && pill612[0].includes('data-arg0="hivecommons/docs/issue#612"'), pill612[0]);
-assert.ok(pill612[0].includes('title="Hive can&#39;t do this one: the GitHub App has no'), 'the hover is the full reason: ' + pill612[0]);
+const pill612 = /<button type="button" class="ham-badge ham-badge-mod ham-mod-needs-human[^"]*ham-decision-trigger"[^>]*>/.exec(row);
+assert.ok(pill612, 'the needs-human pill opens the popover: ' + row);
+assert.ok(pill612[0].includes('data-ham-decision="hivecommons/docs/issue#612"'), pill612[0]);
+assert.ok(pill612[0].includes('data-ham-tip="Hive can&#39;t do this one: the GitHub App has no'), 'the popover tip is the full reason: ' + pill612[0]);
 // Without a blocker there is no note, and a hive-owned row stays plain.
-const plain = stageTrackerRowHtml(Object.assign({}, issue612, { blocker: null, needs_human: false, human_attention: null, decision_needed: null, modifiers: [] }), stages, ctx);
-assert.ok(!plain.includes('ham-blocker-note') && !plain.includes('ham-needs-human-pill'), plain);
+const plain = stageTrackerRowHtml(Object.assign({}, issue612, { blocker: null, needs_human: false, needs_human_why: null, human_attention: null, decision_needed: null, modifiers: [] }), stages, ctx);
+assert.ok(!plain.includes('ham-blocker-note') && !plain.includes('ham-needs-human-pill') && !plain.includes('ham-decision-trigger'), plain);
 `)
 }
 
@@ -118,7 +123,8 @@ assert.deepStrictEqual(pills.map(a => a.id), ['open:app-settings', 'decide:deleg
 assert.strictEqual(pills[1].enabled, false);
 assert.ok(pills[1].why.includes('No decision grants the App the permission'), pills[1].why);
 const htmlOut = stageTrackerLeadActionHtml(issue612, ctx, []);
-assert.ok(/<button[^>]*class="ham-lead-act ham-act-primary"[^>]*data-ham-act="open:app-settings"[^>]*>Grant the App workflows: write<\/button>/.test(htmlOut), htmlOut);
+// It opens GitHub App settings in a new tab, so it wears ↗, not the in-Hive ▸ (hivecommons/hive#24141).
+assert.ok(/<button[^>]*class="ham-lead-act ham-act-primary ham-act-github"[^>]*data-ham-act="open:app-settings"[^>]*>Grant the App workflows: write ↗<\/button>/.test(htmlOut), htmlOut);
 assert.ok(/<button[^>]*class="ham-lead-act ham-act-secondary"[^>]*data-ham-act="decide:delegate"[^>]*aria-disabled="true"[^>]*title="No decision grants the App the permission[^"]*"[^>]*>Let hive decide<\/button>/.test(htmlOut), htmlOut);
 // The Decide… submenu honours the server's reason too.
 const del = stageTrackerDecideOptions(issue612, ctx).find(o => o.id === 'decide:delegate');

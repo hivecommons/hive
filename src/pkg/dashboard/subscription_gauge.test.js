@@ -292,3 +292,38 @@ test('amounts follow the stated exponent and currency', () => {
   const m = model(resp({ limits: [limit('weekly_all', 'weekly', 54, 10080)], extra_usage: { enabled: true, used_minor: 1234, limit_minor: 50000, exponent: 2, currency: 'EUR' } }), NOW);
   assert.equal(m.credits.text, 'Usage credits: on · 12.34 EUR of 500.00 EUR used this month');
 });
+
+// A login with no plan windows that spends usage credits under a monthly cap
+// (hivecommons/hive#24360): the prober answers with a plan note, one monthly
+// window for the cap, and the extra_usage amounts for the credits line.
+function creditsOnly(over) {
+  return resp(Object.assign({
+    plan_type: 'usage credits (no subscription)',
+    limits: [{ id: 'usage_credits', kind: 'monthly', percent_used: 25, pct_remaining: 75, resets_at: ZERO, duration_mins: 0 }],
+    extra_usage: { enabled: true, used_minor: 8750, limit_minor: 35000, exponent: 2, currency: 'USD', spend_limit_reached: false },
+  }, over || {}));
+}
+
+test('credits-only login reads as a plan with one monthly dial and the credits line (#24360)', () => {
+  const m = model(creditsOnly(), NOW);
+  assert.equal(m.state, 'reading');
+  assert.deepEqual(plain(m.dials.map(d => [d.label, d.pctLeft])), [['Monthly', 75]]);
+  assert.equal(m.needle.pctLeft, 75);
+  assert.equal(m.needle.shortName, 'monthly');
+  assert.equal(m.planName, 'usage credits (no subscription)');
+  assert.equal(m.credits.text, 'Usage credits: on · $87.50 of $350.00 used this month');
+  assert.equal(m.rows[0].credits.text, m.credits.text);
+  assert.equal(m.rows[0].planName, m.planName);
+});
+
+test('credits-only login at the cap shows 0% left and the reached warning (#24360)', () => {
+  const m = model(creditsOnly({
+    limits: [{ id: 'usage_credits', kind: 'monthly', percent_used: 100, pct_remaining: 0, duration_mins: 0 }],
+    extra_usage: { enabled: true, used_minor: 35000, limit_minor: 35000, exponent: 2, currency: 'USD', spend_limit_reached: true },
+  }), NOW);
+  assert.equal(m.state, 'reading');
+  assert.equal(m.needle.pctLeft, 0);
+  assert.equal(m.dials[0].status, 'error');
+  assert.equal(m.credits.text, 'Usage credits: limit reached · $350.00 of $350.00 used this month');
+  assert.equal(m.credits.status, 'warn');
+});

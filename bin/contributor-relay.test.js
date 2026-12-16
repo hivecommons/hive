@@ -254,8 +254,14 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   // absent binary, an unsupported flag or a timeout kill — every one of which
   // must leave the field simply absent.
   const execFileSyncCalls = [];
+  // Pids the harness will let the relay's `ps` liveness probe find. Empty by
+  // default: every record reads as stale, the safe reading for a test.
+  const livePids = new Set();
   const fakeExecFileSync = (bin, args, opts) => {
     execFileSyncCalls.push({ bin, args, opts });
+    if (bin === 'ps') {
+      return livePids.has(Number(args[args.length - 1])) ? `${process.execPath} contributor-relay` : '';
+    }
     if (bin === 'herdr') {
       // Route through the execSync fake as a joined command string so the
       // herdr command matchers (and __commands recording) see one shape.
@@ -449,6 +455,9 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   };
   relay.__tmuxSends = () => commands.filter(c => /send-keys/.test(c));
   relay.__execFileSyncCalls = execFileSyncCalls;
+  relay.__markLivePid = (pid, live = true) => {
+    if (live) livePids.add(Number(pid)); else livePids.delete(Number(pid));
+  };
   // #7907: a verdict is judged on the capture that finds it unless a test
   // opts into the settle — the existing tick-by-tick tests hand the relay a
   // pane that already carries everything the verdict came with.
@@ -16955,6 +16964,289 @@ test('#13236 krun launches record mode krun interactive, headless krun records a
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// Concurrent isolated relays (#24315): one contributor identity runs several
+// relays as distinct instances, each with its own pid/state record, so no two
+// processes ever share (or overwrite) one record.
+
+test('concurrent instances: the default instance keeps the legacy record and a named one gets its own', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-instance-key-'));
+  try {
+    const plain = loadRelay({ env: { HIVE_CONTRIBUTOR_CONFIG_DIR: dir } });
+    const named = loadRelay({ env: { HIVE_CONTRIBUTOR_CONFIG_DIR: dir, HIVE_CONTRIBUTOR_INSTANCE: 'Acme.Prod' } });
+    const other = loadRelay({ env: { HIVE_CONTRIBUTOR_CONFIG_DIR: dir, HIVE_CONTRIBUTOR_INSTANCE: 'other' } });
+    try {
+      assert.strictEqual(path.basename(plain.RELAY_PID_FILE), 'contributor-relay.pid');
+      assert.strictEqual(plain.INSTANCE_KEY, 'default');
+      assert.strictEqual(path.basename(named.RELAY_PID_FILE), 'contributor-relay.Acme.Prod.pid');
+      assert.notStrictEqual(named.RELAY_PID_FILE, other.RELAY_PID_FILE, 'distinct instances must not share a record');
+    } finally { teardown(plain); teardown(named); teardown(other); }
+    // An explicit record path still wins (the local launcher hands one over).
+    const explicit = loadRelay({ env: { HIVE_CONTRIBUTOR_INSTANCE: 'acme', HIVE_RELAY_PID_FILE: path.join(dir, 'custom.pid') } });
+    try { assert.strictEqual(explicit.RELAY_PID_FILE, path.join(dir, 'custom.pid')); }
+    finally { teardown(explicit); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('concurrent instances: the pid record names its instance, and auth_response is unchanged by it', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-instance-record-'));
+  const env = { HIVE_CONTRIBUTOR_CONFIG_DIR: dir, HIVE_CONTRIBUTOR_INSTANCE: 'acme' };
+  try {
+    const relay = loadRelay({ env });
+    try {
+      relay.writeRelayPidFile();
+      const record = JSON.parse(fs.readFileSync(relay.RELAY_PID_FILE, 'utf8'));
+      assert.strictEqual(record.instance, 'acme');
+      assert.strictEqual(record.pid, process.pid);
+      relay.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
+      const auth = relay.__sent.find(m => m.type === 'auth_response');
+      assert.ok(auth, 'expected auth_response');
+      assert.strictEqual(auth.session_id, undefined, 'no hub-side session id is invented; the hub already keys per session');
+      // An old hub (no new capability at all) still authenticates this relay.
+      const log = console.log; console.log = () => {};
+      try {
+        relay.handleMessage(JSON.stringify({ type: 'auth_ok', seq: 2, contributor_id: 'c-1', trust_tier: 'contributor' }));
+      } finally { console.log = log; }
+      assert.strictEqual(relay.hubs[0].authenticated, true);
+    } finally { teardown(relay); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('concurrent instances: claiming a record held by a live relay is refused; a stale record is replaced', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-instance-claim-'));
+  const pidFile = path.join(dir, 'contributor-relay.acme.pid');
+  const { spawn } = require('child_process');
+  let child;
+  try {
+    // A real process whose command line names contributor-relay, so the
+    // liveness check cannot be satisfied by a recycled pid.
+    child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'contributor-relay'], { stdio: 'ignore' });
+    const heldPid = child.pid;
+    fs.writeFileSync(pidFile, JSON.stringify({ pid: heldPid, started_at: 'then', instance: 'other' }) + '\n');
+    const relay = loadRelay({ env: { HIVE_RELAY_PID_FILE: pidFile, HIVE_CONTRIBUTOR_INSTANCE: 'acme' } });
+    relay.__markLivePid(heldPid);
+    const err = console.error; const errors = [];
+    console.error = (line) => errors.push(String(line));
+    let claimed;
+    try { claimed = relay.claimRelayPidRecord(); } finally { console.error = err; teardown(relay); }
+    assert.strictEqual(claimed, false, 'a live record must refuse a second process');
+    assert.ok(errors.some(l => /already running on this instance record/.test(l) && /HIVE_CONTRIBUTOR_INSTANCE/.test(l)),
+      `the refusal must say how to run a distinct instance; got ${JSON.stringify(errors)}`);
+
+    child.kill('SIGKILL');
+    child = null;
+    // Wait for the process to actually disappear so the liveness probe (real
+    // `process.kill` under the harness's `ps` stub) cannot find it either way.
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      try { process.kill(heldPid, 0); } catch (_) { break; }
+      require('child_process').execFileSync('sleep', ['0.05']);
+    }
+    // teardown() removes the relay's own record; lay down the stale one again.
+    fs.writeFileSync(pidFile, JSON.stringify({ pid: heldPid, started_at: 'then', instance: 'other' }) + '\n');
+    const stale = loadRelay({ env: { HIVE_RELAY_PID_FILE: pidFile, HIVE_CONTRIBUTOR_INSTANCE: 'acme' } });
+    try {
+      assert.strictEqual(stale.claimRelayPidRecord(), true, 'a stale record must be replaceable');
+      stale.writeRelayPidFile();
+      const record = JSON.parse(fs.readFileSync(pidFile, 'utf8'));
+      assert.strictEqual(record.pid, process.pid);
+      assert.strictEqual(record.instance, 'acme');
+    } finally { teardown(stale); }
+  } finally {
+    if (child) child.kill('SIGKILL');
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The stale-record replace is guarded: the claimer takes the record with an
+// atomic rename and discards only what it can verify is the record it judged
+// stale, claims exclusively afterwards, and a refusal never removes the live
+// record it refused. Between them, two starters racing on one stale record
+// cannot both end up running with the other's record gone.
+test('concurrent instances: replacing a stale record claims exclusively and never removes a live one', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-instance-replace-'));
+  const pidFile = path.join(dir, 'contributor-relay.acme.pid');
+  const { spawn } = require('child_process');
+  let child;
+  try {
+    // A stale record: a pid that no longer exists (nothing marks it live and
+    // process.kill cannot find it).
+    fs.writeFileSync(pidFile, JSON.stringify({ pid: 999999, started_at: 'then', instance: 'other' }) + '\n');
+    const relay = loadRelay({ env: { HIVE_RELAY_PID_FILE: pidFile, HIVE_CONTRIBUTOR_INSTANCE: 'acme' } });
+    try {
+      assert.strictEqual(relay.claimRelayPidRecord(), true, 'a stale record must be replaceable');
+      const record = JSON.parse(fs.readFileSync(pidFile, 'utf8'));
+      assert.strictEqual(record.pid, process.pid, 'the exclusive claim leaves the claimer\'s own record');
+      assert.strictEqual(record.instance, 'acme');
+    } finally { teardown(relay); }
+
+    // A live record from another process: refused, and left on disk.
+    child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'contributor-relay'], { stdio: 'ignore' });
+    const live = JSON.stringify({ pid: child.pid, started_at: 'now', instance: 'acme' }) + '\n';
+    fs.writeFileSync(pidFile, live);
+    const second = loadRelay({ env: { HIVE_RELAY_PID_FILE: pidFile, HIVE_CONTRIBUTOR_INSTANCE: 'acme' } });
+    second.__markLivePid(child.pid);
+    const err = console.error; console.error = () => {};
+    let claimed;
+    try { claimed = second.claimRelayPidRecord(); } finally { console.error = err; }
+    assert.strictEqual(claimed, false, 'a live record must refuse a second process');
+    assert.strictEqual(fs.readFileSync(pidFile, 'utf8'), live, 'the refused record must be left on disk');
+    teardown(second);
+  } finally {
+    if (child) child.kill('SIGKILL');
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The stale-record replace never renames or parks the shared record path: it
+// unlinks the record under an exclusive lock, and only when the path still
+// holds the exact bytes that were judged stale. The record it read and judged
+// stale is discarded; a record that changed hands between the read and the
+// replace — a racing starter's fresh claim — is left on the path untouched
+// (never stranded beside it under a name Stop cannot scan); the lock itself
+// is released, cleared when left behind by a gone or wedged holder, and never
+// released by a holder the lock no longer names.
+test('concurrent instances: the stale-record replace unlinks only what it judged stale, under a lock', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-instance-take-'));
+  const pidFile = path.join(dir, 'contributor-relay.acme.pid');
+  const lockFile = `${pidFile}.lock`;
+  const { spawn } = require('child_process');
+  let child;
+  try {
+    const stale = JSON.stringify({ pid: 999999, started_at: 'then', instance: 'acme' }) + '\n';
+    const fresh = JSON.stringify({ pid: 4242, started_at: 'now', instance: 'acme' }) + '\n';
+    const relay = loadRelay({ env: { HIVE_RELAY_PID_FILE: pidFile, HIVE_CONTRIBUTOR_INSTANCE: 'acme' } });
+    try {
+      // The record the claimer read and judged stale is the one discarded:
+      // the path is freed and nothing is left beside it, lock included.
+      fs.writeFileSync(pidFile, stale);
+      relay.replaceStaleRelayPidRecord(stale);
+      assert.strictEqual(fs.existsSync(pidFile), false, 'the stale record must be discarded');
+      assert.deepStrictEqual(fs.readdirSync(dir), [], 'replacing a stale record must leave no files behind');
+
+      // A record that changed hands between the read and the replace was
+      // never judged stale: it stays on the record path untouched.
+      fs.writeFileSync(pidFile, fresh);
+      relay.replaceStaleRelayPidRecord(stale);
+      assert.strictEqual(fs.readFileSync(pidFile, 'utf8'), fresh, 'the fresh record must be left untouched');
+      assert.deepStrictEqual(fs.readdirSync(dir), [path.basename(pidFile)], 'replacing must leave no files behind');
+
+      // A lock left behind by a holder that is gone is debris: the next
+      // starter clears it and the replace proceeds.
+      fs.writeFileSync(pidFile, stale);
+      fs.writeFileSync(lockFile, '999999\n');
+      relay.replaceStaleRelayPidRecord(stale);
+      assert.strictEqual(fs.existsSync(pidFile), false, 'the stale record must be discarded past a dead holder\'s lock');
+      assert.deepStrictEqual(fs.readdirSync(dir), [], 'the dead holder\'s lock must be cleared');
+
+      // A lock naming a live holder is waited out, not stolen: the record is
+      // left on the path for the holder's claim, and the lock stands.
+      child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'contributor-relay'], { stdio: 'ignore' });
+      relay.__markLivePid(child.pid);
+      relay.__setPidLockTimings({ waitMs: 5 });
+      fs.writeFileSync(pidFile, stale);
+      fs.writeFileSync(lockFile, `${child.pid}\n`);
+      relay.replaceStaleRelayPidRecord(stale);
+      assert.strictEqual(fs.readFileSync(pidFile, 'utf8'), stale, 'a live holder\'s record must be left for its claim');
+      assert.strictEqual(fs.readFileSync(lockFile, 'utf8'), `${child.pid}\n`, 'a live holder\'s lock must stand');
+
+      // A wedged holder loses an old lock even while it lives: the replace
+      // clears the lock by age and proceeds.
+      const old = new Date(Date.now() - 60000);
+      fs.utimesSync(lockFile, old, old);
+      relay.replaceStaleRelayPidRecord(stale);
+      assert.strictEqual(fs.existsSync(pidFile), false, 'the stale record must be discarded past a wedged holder\'s lock');
+      assert.deepStrictEqual(fs.readdirSync(dir), [], 'the wedged holder\'s lock must be cleared');
+
+      // Release drops only a lock that still names the releaser: a lock
+      // re-taken by another starter survives an old holder's finally.
+      fs.writeFileSync(lockFile, '999999\n');
+      relay.releaseRelayPidRecordLock();
+      assert.strictEqual(fs.readFileSync(lockFile, 'utf8'), '999999\n', 'a lock naming another pid must not be released');
+      fs.writeFileSync(lockFile, `${process.pid}\n`);
+      relay.releaseRelayPidRecordLock();
+      assert.strictEqual(fs.existsSync(lockFile), false, 'a lock naming the releaser must be released');
+    } finally { teardown(relay); }
+  } finally {
+    if (child) child.kill('SIGKILL');
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The lock's own debris clearing and release are atomic captures, not
+// check-then-unlink: two starters that both judge a crashed holder's lock
+// debris must not be able to each delete the other's fresh re-take of the
+// lock path (which would put both inside the replace's critical section at
+// once), and a wedged releaser must not delete a lock that was stolen from
+// it and re-taken by another starter. Both races are driven by interposing
+// on fs.renameSync — the moment the capture runs — and letting the rival's
+// whole clear-and-retake land between the inspection and the capture, which
+// is exactly the interleaving a blind unlink would lose.
+test('concurrent instances: racing stealers and a wedged releaser cannot delete a fresh lock', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-instance-steal-'));
+  const pidFile = path.join(dir, 'contributor-relay.acme.pid');
+  const lockFile = `${pidFile}.lock`;
+  const { spawn } = require('child_process');
+  const rename = fs.renameSync;
+  let child;
+  try {
+    const stale = JSON.stringify({ pid: 999999, started_at: 'then', instance: 'acme' }) + '\n';
+    const relay = loadRelay({ env: { HIVE_RELAY_PID_FILE: pidFile, HIVE_CONTRIBUTOR_INSTANCE: 'acme' } });
+    relay.__setPidLockTimings({ waitMs: 30, pollMs: 5 });
+    try {
+      // A real process whose command line names contributor-relay, so the
+      // re-judged capture sees a holder the liveness probe reports as live.
+      child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'contributor-relay'], { stdio: 'ignore' });
+      relay.__markLivePid(child.pid);
+      const fresh = `${child.pid}\n`;
+
+      // Two stealers on one debris lock: this relay judged the crashed
+      // holder's (999999) lock debris, but by the time its capture renames
+      // the path the rival's whole steal has landed and a live starter
+      // re-taken the lock. The capture must not destroy that fresh lock: it
+      // is re-judged on its own bytes, linked back onto the shared path, the
+      // replace gives up on the guarded lock, and nothing is left parked
+      // beside it. A blind unlink here would delete the fresh lock, the
+      // claim loop would re-create the path, and both starters would be
+      // inside the critical section at once.
+      fs.writeFileSync(pidFile, stale);
+      fs.writeFileSync(lockFile, '999999\n');
+      fs.renameSync = (src, dst) => {
+        if (src === lockFile && dst.startsWith(`${lockFile}.stale-`)) {
+          fs.writeFileSync(lockFile, fresh); // the rival's re-take lands first
+        }
+        return rename(src, dst);
+      };
+      try { relay.replaceStaleRelayPidRecord(stale); } finally { fs.renameSync = rename; }
+      assert.strictEqual(fs.readFileSync(lockFile, 'utf8'), fresh,
+        'a live starter\'s fresh lock must survive a rival stealer\'s capture');
+      assert.strictEqual(fs.readFileSync(pidFile, 'utf8'), stale,
+        'the record the fresh lock guards must be left for the fresh holder\'s claim');
+      assert.deepStrictEqual(fs.readdirSync(dir).sort(), [path.basename(lockFile), path.basename(pidFile)].sort(),
+        'a stolen-then-restored lock must leave nothing parked beside it');
+
+      // A wedged releaser: the lock named this pid when release read it, but
+      // it was stolen and re-taken (naming another starter) before the
+      // capture ran. The captured file no longer names the releaser, so it
+      // goes back onto the shared path instead of being unlinked.
+      fs.writeFileSync(lockFile, `${process.pid}\n`);
+      fs.renameSync = (src, dst) => {
+        if (src === lockFile && dst.startsWith(`${lockFile}.release-`)) {
+          fs.writeFileSync(lockFile, '4242\n'); // stolen and re-taken mid-release
+        }
+        return rename(src, dst);
+      };
+      try { relay.releaseRelayPidRecordLock(); } finally { fs.renameSync = rename; }
+      assert.strictEqual(fs.readFileSync(lockFile, 'utf8'), '4242\n',
+        'a lock re-taken by another starter must survive an old holder\'s release');
+      assert.deepStrictEqual(fs.readdirSync(dir).sort(), [path.basename(lockFile), path.basename(pidFile)].sort(),
+        'release must leave nothing parked beside the lock');
+    } finally { teardown(relay); }
+  } finally {
+    if (child) child.kill('SIGKILL');
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 let failed = 0;
 // RELAY_TEST_ONLY=<substring> runs a single test, for debugging in isolation.
 
@@ -21140,9 +21432,27 @@ test('#24110 modelRejectionLines names accepted models, how to set one, and wher
     assert.match(named, /model ID of one of these: export AGENT_MODEL=<model-id>/);
     assert.match(named, /Want to use a different model\? Put in a request with a maintainer: https:\/\/github\.com\/hivecommons\/hive\/issues\/new/);
     assert.doesNotMatch(named, /export AGENT_MODEL=<model>$/m);
-    const patterns = relay.modelRejectionLines({ accepted_models: ['/claude-opus-5/'], accepted_models_are_patterns: true }).join('\n');
+    const patterns = relay.modelRejectionLines({ accepted_models: ['claude-opus-5*'], accepted_models_are_patterns: true }).join('\n');
     assert.match(patterns, /model ID matching one of these/);
     assert.match(patterns, /Put in a request with a maintainer\.$/);
+  } finally { teardown(relay); }
+});
+
+test('#24277 model rejection gives maintainer guidance and a request link without model names', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    const guidance = 'This hive accepts only certain models. Ask a maintainer which ones.';
+    const refusal = {
+      model_guidance: guidance,
+      model_request_url: 'https://example.com/request',
+      min_reasoning_effort: 'low',
+    };
+    assert.strictEqual(relay.permanentRefusalKind(refusal), 'model');
+    const result = relay.modelRejectionLines(refusal).join('\n');
+    assert.ok(result.includes(guidance));
+    assert.match(result, /Minimum reasoning effort: low\./);
+    assert.match(result, /Put in a request with a maintainer: https:\/\/example\.com\/request/);
+    assert.doesNotMatch(result, /export AGENT_MODEL/);
   } finally { teardown(relay); }
 });
 

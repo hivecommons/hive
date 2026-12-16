@@ -308,7 +308,35 @@ const FORGEJO_TOKEN_CACHE = GH_TOKEN_CACHE + '.forgejo';
 const TASK_FILE = process.env.HIVE_TASK_FILE || '/tmp/contributor-task.json';
 const CONTRIBUTOR_CONFIG_DIR = process.env.HIVE_CONTRIBUTOR_CONFIG_DIR || path.join(process.env.HOME || process.cwd(), '.config', 'hive');
 const CONTRIBUTOR_ENV_FILE = process.env.HIVE_CONTRIBUTOR_ENV || path.join(CONTRIBUTOR_CONFIG_DIR, 'contributor.env');
-const RELAY_PID_FILE = process.env.HIVE_RELAY_PID_FILE || path.join(CONTRIBUTOR_CONFIG_DIR, 'contributor-relay.pid');
+// Per-instance state record (concurrent isolated relays, #24315).
+//
+// One contributor identity may run several relays at once, each as an isolated
+// INSTANCE. The named-instance path (`just contribute-hive-instance <profile>`)
+// gives each instance its own config dir; a relay started with
+// HIVE_CONTRIBUTOR_INSTANCE set inside one config dir is also an instance. The
+// PID record is that instance's state record, so a second instance never
+// overwrites the first's only record (hivecommons/hive#14833):
+//
+//   default instance  -> contributor-relay.pid        (unchanged, legacy name)
+//   named instance X  -> contributor-relay.<X>.pid
+//
+// The key is the sanitized HIVE_CONTRIBUTOR_INSTANCE and matches
+// hive_relay_instance_key() in bin/contributor-local-relay.sh, so the shell
+// guard and the relay name the SAME record.
+const INSTANCE_KEY_MAX_BYTES = 64;
+function sanitizeInstanceKey(raw) {
+  const cleaned = String(raw == null ? '' : raw).replace(/[^A-Za-z0-9._-]/g, '');
+  return cleaned.slice(0, INSTANCE_KEY_MAX_BYTES);
+}
+function relayInstanceKey() {
+  return sanitizeInstanceKey(process.env.HIVE_CONTRIBUTOR_INSTANCE || '') || 'default';
+}
+function relayPidFileNameFor(key) {
+  return key === 'default' ? 'contributor-relay.pid' : `contributor-relay.${key}.pid`;
+}
+const INSTANCE_KEY = relayInstanceKey();
+const RELAY_PID_FILE = process.env.HIVE_RELAY_PID_FILE
+  || path.join(CONTRIBUTOR_CONFIG_DIR, relayPidFileNameFor(INSTANCE_KEY));
 const HUBS_SEEN_FILE = process.env.HIVE_HUBS_SEEN_FILE || path.join(CONTRIBUTOR_CONFIG_DIR, 'hubs-seen.json');
 const RELAY_STATUS_FILE = process.env.HIVE_RELAY_STATUS_FILE || path.join(CONTRIBUTOR_CONFIG_DIR, 'relay-status.json');
 const relaySession = randomUUID();
@@ -4209,6 +4237,9 @@ function writeRelayPidFile() {
       pid: process.pid,
       started_at: relayStartedAt,
       session: relaySession,
+      // Which isolated instance owns this record, so a reader can pair it with
+      // its config dir and the session label it declares (#24315).
+      instance: INSTANCE_KEY,
       // The tmux session the relay drives, so `just contribute-stop` can end
       // it with the relay it stops (hivecommons/hive#14833).
       agent_session: (process.env.HIVE_AGENT_SESSION || '').trim() || undefined,
@@ -4231,6 +4262,251 @@ function writeRelayPidFile() {
   } catch (e) {
     console.error(`WARNING: could not write relay pid file ${RELAY_PID_FILE}: ${e.message}`);
   }
+}
+
+// relayPidRecordLive reports whether the pid in an existing pid record is a
+// live contributor relay. The process-identity check matters: a recycled pid
+// must never be read as "the previous relay still runs".
+function relayPidRecordLive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+  } catch (e) {
+    // EPERM means it exists but belongs to someone else; treat it as live so a
+    // record we cannot prove stale is never overwritten.
+    if (e.code !== 'EPERM') return false;
+  }
+  try {
+    if (fs.existsSync(`/proc/${pid}/cmdline`)) {
+      return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('contributor-relay');
+    }
+  } catch (_) {}
+  try {
+    return execFileSync('ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8' }).includes('contributor-relay');
+  } catch (_) {
+    return false;
+  }
+}
+
+// claimRelayPidRecord claims THIS instance's pid record atomically. Two relays
+// with the same instance key would otherwise race to overwrite one record, and
+// the loser's relay becomes unkillable, the failure #14833 describes. The
+// record path is per instance and 'wx' makes the claim itself exclusive: a
+// live record refuses the start with the message an operator needs; a stale
+// one is handed to replaceStaleRelayPidRecord and the exclusive claim retried,
+// so two starters racing on the same stale record cannot both pass — whoever
+// re-claims first wins and the loser sees the winner's live record and
+// refuses. Returns false when the start must abort.
+function claimRelayPidRecord() {
+  const initial = {
+    pid: process.pid, started_at: relayStartedAt, session: relaySession, instance: INSTANCE_KEY,
+  };
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.mkdirSync(path.dirname(RELAY_PID_FILE), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(RELAY_PID_FILE, JSON.stringify(initial, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+      return true;
+    } catch (e) {
+      if (e.code !== 'EEXIST') {
+        // An unwritable record must not stop the relay: writeRelayPidFile already
+        // degrades the same way, and Stop has the container path as a fallback.
+        console.error(`WARNING: could not claim relay pid file ${RELAY_PID_FILE}: ${e.message}`);
+        return true;
+      }
+    }
+    let raw = null;
+    try { raw = fs.readFileSync(RELAY_PID_FILE, 'utf8'); } catch (_) {}
+    let existing = null;
+    try { existing = JSON.parse(raw); } catch (_) {}
+    if (existing && existing.pid !== process.pid && relayPidRecordLive(existing.pid)) {
+      const session = existing.agent_session ? `, tmux session ${existing.agent_session}` : '';
+      console.error(`A local relay is already running on this instance record (PID ${existing.pid}${session}). ` +
+        `Run \`just contribute-stop\` first, or start this relay as a different instance (HIVE_CONTRIBUTOR_INSTANCE).`);
+      return false;
+    }
+    if (attempt >= 2) {
+      // Still stale or unreadable after repeated replace attempts. An
+      // unwritable record must not stop the relay, so fall back to the plain
+      // overwrite writeRelayPidFile performs next; the guard's start-time
+      // check and Stop remain the safety nets.
+      return true;
+    }
+    // Replace the stale record and retry the exclusive claim.
+    replaceStaleRelayPidRecord(raw);
+  }
+}
+
+// replaceStaleRelayPidRecord clears the pid record at RELAY_PID_FILE for the
+// caller's next exclusive claim. raw is what that record read as when it was
+// judged stale. The shared path is never renamed or parked beside itself: a
+// rename takes a racing winner's live record off the shared path for the whole
+// inspect/restore window, a third starter claiming the freed path in that gap
+// makes the restore refuse (EEXIST), and the live record is stranded under a
+// name Stop's contributor-relay.*.pid scan never finds. Instead the discard is
+// serialized against every other starter's replace by an exclusive lock file
+// next to the record, and under that lock the record is unlinked only if it
+// still equals the bytes that were judged stale:
+//
+//   - the same bytes that were read (raw, or unreadable where the claimer's
+//     read was unreadable too — the same corrupt record)? Unlink it, and the
+//     caller's 'wx' claim has the freed path.
+//   - different bytes? A starter claimed in between and its record was never
+//     judged stale: leave it on the shared path, and the caller's next 'wx'
+//     pass fails against it, re-reads it, and refuses that relay as live.
+//
+// The lock file lives outside the contributor-relay.*.pid pattern Stop scans
+// and is removed on release; a lock left behind by a crashed holder is
+// cleared by the next starter once its holder is gone (or the lock is old) —
+// by capturing the lock with an atomic rename first, never a blind unlink,
+// so two starters racing on the same debris cannot delete each other's fresh
+// re-take of the lock path.
+function replaceStaleRelayPidRecord(raw) {
+  if (!acquireRelayPidRecordLock()) return;
+  try {
+    let current = null;
+    try { current = fs.readFileSync(RELAY_PID_FILE, 'utf8'); } catch (_) {}
+    if (current === raw) {
+      try { fs.unlinkSync(RELAY_PID_FILE); } catch (_) {}
+    }
+  } finally {
+    releaseRelayPidRecordLock();
+  }
+}
+
+const RELAY_PID_LOCK_FILE = `${RELAY_PID_FILE}.lock`;
+// The replace's critical section is one read and one conditional unlink —
+// microseconds — so a lock held meaningfully longer than staleMs is debris
+// from a crashed or wedged holder, not contention worth waiting out. waitMs
+// caps how long a live, fresh holder is waited for before the claimer gives
+// up on the guarded replace (its claim loop re-reads the record on the next
+// pass, so a live relay is still refused). pollMs is the wait between
+// inspections of a held lock. Mutable for the tests via __setPidLockTimings.
+const relayPidLockTimings = { waitMs: 2000, staleMs: 10000, pollMs: 20 };
+// Parking-spot counter for captured locks: makes every parked name unique to
+// this process and capture, so one capture can never collide with (and
+// overwrite) another's parked file.
+let relayPidLockParkedSeq = 0;
+
+// acquireRelayPidRecordLock takes the stale-record replace lock: an exclusive
+// 'wx' create of a lock file naming this pid. A lock whose holder is gone, or
+// that has outlived staleMs, is debris and is cleared — atomically, by
+// capturing the lock file with a rename (stealRelayPidRecordLock) rather than
+// a blind unlink, so two starters that both judge the same dead holder's lock
+// debris cannot each delete the other's fresh 'wx' re-take of the path and
+// both end up inside the critical section. A live fresh holder is waited
+// out. Returns false when the lock cannot be taken, and the caller then
+// skips the guarded replace rather than block its start.
+function acquireRelayPidRecordLock() {
+  const deadline = Date.now() + relayPidLockTimings.waitMs;
+  for (;;) {
+    try {
+      fs.mkdirSync(path.dirname(RELAY_PID_FILE), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(RELAY_PID_LOCK_FILE, `${process.pid}\n`, { mode: 0o600, flag: 'wx' });
+      return true;
+    } catch (e) {
+      if (e.code !== 'EEXIST') return false;
+    }
+    if (Date.now() >= deadline) return false;
+    let holder = NaN;
+    let heldSince = 0;
+    try {
+      heldSince = fs.statSync(RELAY_PID_LOCK_FILE).mtimeMs;
+      holder = parseInt(fs.readFileSync(RELAY_PID_LOCK_FILE, 'utf8').trim(), 10);
+    } catch (_) {
+      // Vanished between the failed create and the inspection; retry the
+      // exclusive create against whoever holds the path now.
+      continue;
+    }
+    const holderLive = Number.isInteger(holder) && holder > 0 && relayPidRecordLive(holder);
+    if (!holderLive || Date.now() - heldSince >= relayPidLockTimings.staleMs) {
+      // Debris: a holder that is gone (or a lock that is old or names no
+      // readable pid) is captured and cleared, and the loop retries the
+      // exclusive create.
+      stealRelayPidRecordLock();
+      continue;
+    }
+    sleepMs(relayPidLockTimings.pollMs);
+  }
+}
+
+// stealRelayPidRecordLock removes a lock that acquireRelayPidRecordLock
+// judged debris. The shared lock path is never unlinked on the strength of an
+// earlier read — that is a check-then-unlink race: two starters that both
+// judge a crashed holder's lock dead would each unlink the path, the second
+// deleting the first's fresh 'wx' claim, and both would hold the "exclusive"
+// lock at once. Instead the debris lock is CAPTURED with an atomic rename to
+// a name unique to this stealer: only one racing stealer's rename can hold
+// any given lock file, the others find the path gone and retry the create.
+// The captured file is then re-judged on its own bytes — the lock may have
+// changed hands between the inspection and the capture (another stealer's
+// clear, then a live starter's re-take) — and destroyed only while it is
+// STILL debris; a live holder's lock is linked back onto the shared path,
+// where the claim loop's next inspection sees it and waits it out. Returns
+// true when the debris lock was removed.
+function stealRelayPidRecordLock() {
+  const parked = `${RELAY_PID_LOCK_FILE}.stale-${process.pid}-${relayPidLockParkedSeq++}`;
+  try {
+    fs.renameSync(RELAY_PID_LOCK_FILE, parked);
+  } catch (_) {
+    // The lock vanished (another stealer captured it first) or the rename is
+    // not permitted: the create loop re-inspects whatever holds the path now.
+    return false;
+  }
+  let holder = NaN;
+  let heldSince = 0;
+  try {
+    heldSince = fs.statSync(parked).mtimeMs;
+    holder = parseInt(fs.readFileSync(parked, 'utf8').trim(), 10);
+  } catch (_) {}
+  const holderLive = Number.isInteger(holder) && holder > 0 && relayPidRecordLive(holder);
+  if (!holderLive || Date.now() - heldSince >= relayPidLockTimings.staleMs) {
+    try { fs.unlinkSync(parked); } catch (_) {}
+    return true;
+  }
+  // The lock changed hands after it was judged debris: what was captured is a
+  // live holder's lock, not the debris. Put it back.
+  restoreParkedRelayPidLock(parked);
+  return false;
+}
+
+// restoreParkedRelayPidLock links a captured (parked) lock back onto the
+// shared path. The hard link refuses to clobber the path should a further
+// starter have 'wx'-claimed it while the lock was parked; in that case the
+// path is already guarded by that starter's lock and the parked file is
+// dropped — its holder is double-entered with the path's new holder either
+// way, and a file parked beside the lock is litter nothing ever cleans.
+function restoreParkedRelayPidLock(parked) {
+  try { fs.linkSync(parked, RELAY_PID_LOCK_FILE); } catch (_) {}
+  try { fs.unlinkSync(parked); } catch (_) {}
+}
+
+// releaseRelayPidRecordLock drops the replace lock — but only while it still
+// names this pid. A lock stolen from a wedged holder may have been re-taken
+// by another starter by the time the old holder's finally runs, and that old
+// holder must not unlink the new holder's lock. The ownership check cannot
+// be a plain read-then-unlink either (the same race in reverse: the lock can
+// change hands between the read and the unlink), so the lock is captured
+// with a rename first and dropped only while the captured file still names
+// this pid; a lock that names someone else is linked back onto the path.
+function releaseRelayPidRecordLock() {
+  try {
+    if (fs.readFileSync(RELAY_PID_LOCK_FILE, 'utf8').trim() !== String(process.pid)) return;
+  } catch (_) {
+    return; // nothing to release
+  }
+  const parked = `${RELAY_PID_LOCK_FILE}.release-${process.pid}-${relayPidLockParkedSeq++}`;
+  try {
+    fs.renameSync(RELAY_PID_LOCK_FILE, parked);
+  } catch (_) {
+    return; // already gone
+  }
+  let ours = false;
+  try { ours = fs.readFileSync(parked, 'utf8').trim() === String(process.pid); } catch (_) {}
+  if (ours) {
+    try { fs.unlinkSync(parked); } catch (_) {}
+    return;
+  }
+  restoreParkedRelayPidLock(parked);
 }
 
 function removeRelayPidFile() {
@@ -5095,9 +5371,11 @@ const HUB_TEXT_MAX_LEN = 2000;
 function modelRejectionLines(msg) {
   const models = (msg && Array.isArray(msg.accepted_models)) ? msg.accepted_models.map(sanitizeHubText).filter(Boolean) : [];
   const floor = sanitizeHubText(msg && msg.min_reasoning_effort);
+  const guidance = sanitizeHubText(msg && msg.model_guidance);
   const lines = [];
+  if (guidance) lines.push('', guidance);
   if (models.length) {
-    lines.push('', 'Models this hive accepts:');
+    lines.push('', guidance ? 'Examples of accepted model patterns:' : 'Models this hive accepts:');
     models.forEach(m => lines.push('  - ' + m));
     lines.push('');
     if (msg.accepted_models_are_patterns) {
@@ -5109,7 +5387,7 @@ function modelRejectionLines(msg) {
   if (floor) {
     lines.push(`Minimum reasoning effort: ${floor}. To set it: export AGENT_REASONING_EFFORT=<level>`);
   }
-  if (models.length) {
+  if (models.length || guidance) {
     const link = sanitizeHubText(msg.model_request_url);
     lines.push('Want to use a different model? Put in a request with a maintainer' + (/^https?:\/\//i.test(link) ? ': ' + link : '.'));
   }
@@ -15472,7 +15750,11 @@ function handleMessage(data, hub) {
         if (!hub.refusedModels) hub.refusedModels = new Set();
         hub.refusedModels.add(MODEL);
         hub.acceptedModels = Array.isArray(msg.accepted_models) ? msg.accepted_models.map(m => sanitizeHubText(String(m))).filter(Boolean) : [];
-        console.log(`${hiveShortName(hub)} does not accept model ${MODEL}${hub.acceptedModels.length ? ` (accepted: ${hub.acceptedModels.join(', ')})` : ''}`);
+        const listed = !msg.model_guidance && hub.acceptedModels.length ? ` (accepted: ${hub.acceptedModels.join(', ')})` : '';
+        console.log(`${hiveShortName(hub)} does not accept model ${MODEL}${listed}`);
+        if (msg.model_guidance) {
+          for (const line of modelRejectionLines(msg)) console.log(line);
+        }
         requestWork(hub, 'model_not_accepted');
         break;
       }
@@ -15609,7 +15891,7 @@ function wsCloseCorrelation(hub, now = Date.now()) {
 // keeps the old exit behaviour.
 function permanentRefusalKind(msg) {
   if (!msg) return null;
-  if (Array.isArray(msg.accepted_models) && msg.accepted_models.length > 0) return 'model';
+  if (msg.model_guidance || (Array.isArray(msg.accepted_models) && msg.accepted_models.length > 0)) return 'model';
   if (msg.min_reasoning_effort) return 'effort';
   const reason = String(msg.reason || '');
   if (/not accepted by this hive|^No model reported/i.test(reason)) return 'model';
@@ -16449,6 +16731,15 @@ if (CHECK_ADMISSION) {
     HUBS_SEEN_FILE,
     RELAY_PID_FILE,
     writeRelayPidFile,
+    claimRelayPidRecord,
+    replaceStaleRelayPidRecord,
+    relayPidRecordLive,
+    releaseRelayPidRecordLock,
+    // Test hook: shrink the replace-lock wait/stale/poll timings so a
+    // contended lock is given up on in milliseconds, not seconds.
+    __setPidLockTimings: (t) => Object.assign(relayPidLockTimings, t),
+    INSTANCE_KEY,
+    relayInstanceKey,
     RELAY_STATUS_FILE,
     writeRelayStatus,
     // Test hook: mark a task key given-up at a chosen timestamp so isGivenUp's
@@ -16500,6 +16791,10 @@ if (CHECK_ADMISSION) {
   checkPersonalTokenAtStart();
   detectCapabilities();
   logBatchConfig();
+  // Claim this instance's pid record before anything else writes it (or starts
+  // an agent): a second process on the same record is refused here, and only
+  // here, so two relays can never fight over one record (#14833).
+  if (!claimRelayPidRecord()) process.exit(1);
   writeRelayPidFile();
   writeRelayStatus();
   connect();

@@ -3,6 +3,7 @@ package hivectl
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -68,6 +69,9 @@ func (set *ProfileSet) Add(profile Profile, activate bool) error {
 	if clash, _ := set.Find(profile.Name); clash != nil {
 		return fmt.Errorf("%w: %q (%s)", ErrProfileExists, clash.Name, clash.Hub)
 	}
+	if hive, relay := set.FindRelay(profile.Name); relay != nil {
+		return fmt.Errorf("%w: %q is a relay of hive %q", ErrProfileExists, relay.Name, hive.Name)
+	}
 	if set.Version == 0 {
 		set.Version = ProfilesVersion
 	}
@@ -93,6 +97,9 @@ func (set *ProfileSet) Rename(oldName, newName string) (Profile, error) {
 	}
 	if clash, _ := set.Find(newName); clash != nil && clash != target {
 		return Profile{}, fmt.Errorf("%w: %q (%s)", ErrProfileExists, clash.Name, clash.Hub)
+	}
+	if hive, relay := set.FindRelay(newName); relay != nil {
+		return Profile{}, fmt.Errorf("%w: %q is a relay of hive %q", ErrProfileExists, relay.Name, hive.Name)
 	}
 	wasActive := strings.EqualFold(set.Active, target.Name)
 	target.Name = newName
@@ -272,6 +279,51 @@ func (set *ProfileSet) FindHive(hub string) (*Profile, error) {
 		found = candidate
 	}
 	return found, nil
+}
+
+// FindHives returns every profile that targets a hive origin, ordered by name.
+// Concurrent isolated relays (#24315) can run several profiles against one hive,
+// same contributor but a different backend, model or effort, so callers that
+// only need to know whether the hive is ONBOARDED must not treat more than one
+// as an error.
+func (set *ProfileSet) FindHives(hub string) ([]*Profile, error) {
+	id, err := NormalizeHiveID(hub)
+	if err != nil {
+		return nil, err
+	}
+	var found []*Profile
+	for i := range set.Profiles {
+		candidate := &set.Profiles[i]
+		candidateID, err := NormalizeHiveID(candidate.Hub)
+		if err != nil || candidateID != id {
+			continue
+		}
+		found = append(found, candidate)
+	}
+	sort.Slice(found, func(i, j int) bool { return found[i].Name < found[j].Name })
+	return found, nil
+}
+
+// FindPreferredHive resolves a hive origin to the profile a discovery flow
+// should display and reuse: the ACTIVE profile when it targets that origin, else
+// the first by name. It returns (nil, nil) when nothing targets the origin.
+// Unlike FindHive it never refuses because a second instance of the same hive
+// exists, which is a supported shape now: hub listing, adoption review and
+// refresh must not fail because a contributor runs two instances.
+// Identity-sensitive flows still use FindHive.
+func (set *ProfileSet) FindPreferredHive(hub string) (*Profile, error) {
+	matches, err := set.FindHives(hub)
+	if err != nil || len(matches) == 0 {
+		return nil, err
+	}
+	if active := set.ActiveProfile(); active != nil {
+		for _, candidate := range matches {
+			if candidate.Name == active.Name {
+				return candidate, nil
+			}
+		}
+	}
+	return matches[0], nil
 }
 
 // EnsureHive gives preset/hub onboarding set semantics. An existing subscription

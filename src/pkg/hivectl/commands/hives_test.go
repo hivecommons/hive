@@ -1479,3 +1479,29 @@ func TestHivesListShowsUnsupportedRepositoryScope(t *testing.T) {
 		t.Fatalf("unsupported scope not visible: %s", h.out.String())
 	}
 }
+
+// hivecommons/hive#24315: a second instance of the SAME hive carries its own
+// backend, model and effort, so two models can run side by side under one
+// contributor identity.
+func TestHivesSessionOverridesSelectionForSameHive(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHives())
+	if err := h.run(t, "", "hives", "session", "acme", "--label", "opus-high",
+		"--model", "opus", "--effort", "high", "--backend", "claude"); err != nil {
+		t.Fatalf("hives session with overrides: %v", err)
+	}
+	set := h.profiles(t)
+	got, _ := set.Find("acme-opus-high")
+	if got == nil {
+		t.Fatalf("session profile missing: %+v", set.Profiles)
+	}
+	if got.Hub != "wss://acme.example/contribute" {
+		t.Fatalf("session profile hub = %q, want the same hive", got.Hub)
+	}
+	if got.Model != "opus" || got.Effort != "high" || got.Backend != "claude" {
+		t.Fatalf("session selection = backend %q model %q effort %q, want claude/opus/high", got.Backend, got.Model, got.Effort)
+	}
+	if got.RegistrationToken != "tok-acme" {
+		t.Fatalf("session profile did not keep the source credential")
+	}
+}

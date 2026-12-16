@@ -14,8 +14,9 @@ import (
 // PRs by model verdict summary (hivecommons/hive#22628).
 //
 // The summary answers one operator question: which models are doing good
-// work on this hive and which are not. Each (model, run configuration) pair
-// is one row with a verdict, a one-line reason and at most five numbers.
+// work on this hive and which are not. Each canonical model is one row with
+// a verdict, a one-line reason and at most five numbers; its harnesses,
+// efforts and setups are an unranked breakdown inside the row (#24297).
 // It is computed once on the server and served by
 // GET /api/governor/pr-models?view=summary, by
 // GET /api/contribute/effective-models?view=summary (Operations → Most
@@ -80,7 +81,7 @@ var prModelVerdictOrder = map[string]int{
 // prModelVerdictRule is the rule the summary applies, in plain words, served
 // with every summary so an operator or agent can read why a row got its
 // verdict.
-const prModelVerdictRule = "Each model and setup is compared with this hive's baseline: the pooled first-pass merge rate times the pooled merge rate over decided PRs times the share of runs that did not fail or ship nothing, over every attributed PR and run in the window. The first-pass and merge rates are taken per repo: a row is compared with the PRs of the repos it worked in, weighted by its own share of PRs in each, so a model used mostly in a strict repo is not judged against lenient ones. Both the row and the baseline put every rate at its 95% Wilson bound; the verdict compares the row's low bound with the baseline's low bound, not its point estimate. Good: the row's whole interval is above that baseline low bound. Poor: the row's whole interval is below it. Mixed: otherwise. A row that rests on one contributor (or mostly on one) says so and is never Good: it mostly measures that contributor. Not enough data: fewer merged PRs (or runs) than the hive's minimum sample, or no model recorded; such a row is never Good or Poor. Rows without recorded runs are compared with the first-pass and merge factors of the baseline only."
+const prModelVerdictRule = "Each model (every harness, effort and setup that ran it, counted together) is compared with this hive's baseline: the pooled first-pass merge rate times the pooled merge rate over decided PRs times the share of runs that did not fail or ship nothing, over every attributed PR and run in the window. The first-pass and merge rates are taken per repo: a row is compared with the PRs of the repos it worked in, weighted by its own share of PRs in each, so a model used mostly in a strict repo is not judged against lenient ones. Both the row and the baseline put every rate at its 95% Wilson bound; the verdict compares the row's low bound with the baseline's low bound, not its point estimate. Good: the row's whole interval is above that baseline low bound. Poor: the row's whole interval is below it. Mixed: otherwise. A row that rests on one contributor (or mostly on one) says so and is never Good: it mostly measures that contributor. Not enough data: fewer merged PRs (or runs) than the hive's minimum sample, or no model recorded (every unknown or placeholder model is one \"model not recorded\" line); such a row is never Good or Poor. Rows without recorded runs are compared with the first-pass and merge factors of the baseline only."
 
 type governorPRModelsSummary struct {
 	Window string `json:"window"`
@@ -122,11 +123,15 @@ type governorPRModelsSummary struct {
 
 type governorPRModelSummaryRow struct {
 	Model string `json:"model"`
-	// Heading is the bold one-line name of the row: the canonical model, its
-	// effort label and the CLI, with the field that tells look-alike rows
-	// apart appended when needed (hivecommons/hive#23154, #23109). Setup
-	// stays the pill.
-	Heading        string   `json:"heading"`
+	// Heading is the bold one-line name of the row: the canonical model
+	// (one row per model, #24297), or "model not recorded" for the line
+	// every placeholder model folds into. Setup stays the pill: the one
+	// setup the model ran under, or how many.
+	Heading string `json:"heading"`
+	// CLI lists the CLIs behind the row, comma-joined; Effort and
+	// EffortLabel are the configurations' effort when they share one, else
+	// "mixed" and how many; ConfigID is empty, and Configuration names the
+	// one configuration or how many (see Breakdown).
 	CLI            string   `json:"cli,omitempty"`
 	ModelSpellings []string `json:"model_spellings,omitempty"`
 	Effort         string   `json:"effort"`
@@ -172,9 +177,10 @@ type governorPRModelSummaryRow struct {
 	Contributors        int     `json:"contributors,omitempty"`
 	TopContributorShare float64 `json:"top_contributor_share,omitempty"`
 	Concentrated        bool    `json:"concentrated,omitempty"`
-	// headingDetail names the role, prefix, tag or ID that tells this row
-	// from another one of the same model, heading and setup.
-	headingDetail string
+	// Breakdown lists the harness / effort / setup configurations whose PRs
+	// the row counts, PRs descending, each with its PRs and merge rate and
+	// no verdict of its own (#24297). Their PRs sum to the row's.
+	Breakdown []governorPRModelSummarySetup `json:"breakdown"`
 }
 
 // prModelSummarySetup is the operator-facing setup name of a run
@@ -206,6 +212,11 @@ type prModelSummaryCounts struct {
 	merged, firstPass   int
 	closed              int
 	runs, failed, empty int
+	// The run split (#24302): verified PR runs and the no-PR runs that
+	// concluded something (none is charged), and the rework runs whose push is
+	// known with those that pushed nothing (charged by their own factor).
+	verified, noWork, decision, blocked, wrongBase int
+	reworkKnown, reworkNoPush                      int
 }
 
 func prModelSummaryCountsFor(eff *governorPRModelEffectiveness, merged, firstPass, closed int) prModelSummaryCounts {
@@ -216,6 +227,11 @@ func prModelSummaryCountsFor(eff *governorPRModelEffectiveness, merged, firstPas
 	c.runs = max(0, eff.RunCount-eff.UnspecifiedFailedRuns)
 	c.failed = eff.TaskFailedRuns
 	c.empty = int(math.Round(eff.NothingToShipRate * float64(eff.NothingToShipRateN)))
+	c.verified = eff.VerifiedPRRuns
+	c.noWork, c.decision = eff.NoWorkNeededRuns, eff.NeedsDecisionRuns
+	c.blocked, c.wrongBase = eff.BlockedRuns, eff.WrongBaseRuns
+	c.reworkKnown = eff.ReworkPushedRuns + eff.ReworkNoPushRuns
+	c.reworkNoPush = eff.ReworkNoPushRuns
 	return c
 }
 
@@ -239,6 +255,13 @@ func (c prModelSummaryCounts) interval() (low, high float64, ok bool) {
 		low *= math.Max(0, 1-failHigh) * math.Max(0, 1-emptyHigh)
 		high *= math.Max(0, 1-failLow) * math.Max(0, 1-emptyLow)
 	}
+	// Rework runs that pushed nothing (#24302), over the rework runs whose
+	// push is known.
+	if c.reworkKnown > 0 {
+		rLow, rHigh, _ := wilsonInterval(c.reworkNoPush, c.reworkKnown)
+		low *= math.Max(0, 1-rHigh)
+		high *= math.Max(0, 1-rLow)
+	}
 	return low, high, true
 }
 
@@ -246,6 +269,7 @@ func (c prModelSummaryCounts) interval() (low, high float64, ok bool) {
 // alone, the baseline for rows with no recorded runs.
 func (c prModelSummaryCounts) firstPassInterval() (low, high float64, ok bool) {
 	c.runs, c.failed, c.empty = 0, 0, 0
+	c.reworkKnown, c.reworkNoPush = 0, 0
 	return c.interval()
 }
 
@@ -297,56 +321,43 @@ func buildGovernorPRModelsSummaryFacts(resp governorPRModelsResponse, facts *prM
 		hasInt bool
 		key    string
 	}
+	// One row per canonical model (#24297): every configuration of a bucket
+	// (harness, effort, setup, legacy or current record) folds into it and
+	// is listed, unranked, in its breakdown. Placeholder models fold into
+	// one "model not recorded" line that is never judged.
 	var rows []pending
 	var pool prModelSummaryCounts
+	var notRecorded []governorPRModelBucket
 	for _, b := range resp.Buckets {
-		unattributed := b.Model == modelfamily.Unknown
-		for _, c := range b.Configurations {
-			counts := prModelSummaryCountsFor(c.Effectiveness, c.Merged, c.FirstPassMerged, c.ClosedUnmerged)
-			if !unattributed {
-				pool.merged += counts.merged
-				pool.firstPass += counts.firstPass
-				pool.closed += counts.closed
-				pool.runs += counts.runs
-				pool.failed += counts.failed
-				pool.empty += counts.empty
-			}
-			r := governorPRModelSummaryRow{
-				Model: b.Model, Heading: c.Heading, CLI: c.CLI, ModelSpellings: c.ModelSpellings,
-				Setup: prModelSummarySetup(c.Mode, c.Legacy), ConfigID: c.ConfigID,
-				Effort: governorPRModelEffortKey(c.Effort), EffortLabel: modelStatsEffortLabel(c.Effort, c.InferredRuns),
-				InferredRuns: c.InferredRuns, UnknownRuns: c.UnknownRuns,
-				Configuration: c.Configuration, Legacy: c.Legacy,
-				PRs: c.PRs, MergedPRs: c.Merged, Runs: counts.runs,
-				headingDetail: c.headingDetail,
-			}
-			if decided := c.Merged + c.ClosedUnmerged; decided > 0 {
-				v := float64(c.Merged) / float64(decided)
-				r.MergeRate = &v
-				r.DecidedPRs = decided
-			}
-			if c.Merged > 0 {
-				v := float64(c.FirstPassMerged) / float64(c.Merged)
-				r.FirstPassRate = &v
-			}
-			if c.Rework.TimeToMergeSamples > 0 {
-				v := c.Rework.MedianTimeToMergeMin
-				r.MedianTimeToMergeMinutes = &v
-			}
-			if c.Effectiveness != nil && c.Effectiveness.CostPerMergedPRUSD != nil && c.Effectiveness.CostPerMergedPRUSD.Total > 0 {
-				v := c.Effectiveness.CostPerMergedPRUSD.Total
-				r.CostPerMergedPRUSD = &v
-			}
-			p := pending{row: r, counts: counts, key: prModelSummaryRowKey(b.Model, c.ConfigID)}
-			if facts != nil {
-				p.row.Contributors, p.row.TopContributorShare, p.row.Concentrated = facts.rows[p.key].concentration(threshold)
-			}
-			p.low, p.high, p.hasInt = counts.interval()
-			if p.hasInt {
-				p.row.ScoreInterval = []float64{p.low, p.high}
-			}
-			p.ok = !unattributed && prModelSummaryMeetsSample(sample, counts.merged, c.Effectiveness)
-			rows = append(rows, p)
+		if prModelSummaryPlaceholder(b.Model) {
+			notRecorded = append(notRecorded, b)
+			continue
+		}
+		p := prModelSummaryModelRow(b.Model, []governorPRModelBucket{b})
+		pool.merged += p.counts.merged
+		pool.firstPass += p.counts.firstPass
+		pool.closed += p.counts.closed
+		pool.runs += p.counts.runs
+		pool.failed += p.counts.failed
+		pool.empty += p.counts.empty
+		pool.reworkKnown += p.counts.reworkKnown
+		pool.reworkNoPush += p.counts.reworkNoPush
+		ok := prModelSummaryMeetsSample(sample, p.counts.merged, p.runCount)
+		rows = append(rows, pending{row: p.row, counts: p.counts, ok: ok, key: prModelSummaryRowKey(b.Model)})
+	}
+	if len(notRecorded) > 0 {
+		p := prModelSummaryModelRow(modelfamily.Unknown, notRecorded)
+		p.row.Heading = prModelSummaryNotRecordedHeading
+		rows = append(rows, pending{row: p.row, counts: p.counts, key: prModelSummaryRowKey(modelfamily.Unknown)})
+	}
+	for i := range rows {
+		p := &rows[i]
+		if facts != nil {
+			p.row.Contributors, p.row.TopContributorShare, p.row.Concentrated = facts.rows[p.key].concentration(threshold)
+		}
+		p.low, p.high, p.hasInt = p.counts.interval()
+		if p.hasInt {
+			p.row.ScoreInterval = []float64{p.low, p.high}
 		}
 	}
 	// A model that reads as a dropped-segment spelling of a stronger one
@@ -371,6 +382,9 @@ func buildGovernorPRModelsSummaryFacts(resp governorPRModelsResponse, facts *prM
 		out.Baseline = out.BaselineFirstPass
 		if pool.runs > 0 {
 			out.Baseline *= math.Max(0, 1-float64(pool.failed)/float64(pool.runs)) * math.Max(0, 1-float64(pool.empty)/float64(pool.runs))
+		}
+		if pool.reworkKnown > 0 {
+			out.Baseline *= math.Max(0, 1-float64(pool.reworkNoPush)/float64(pool.reworkKnown))
 		}
 		if low, high, ok := pool.interval(); ok {
 			out.BaselineInterval = []float64{low, high}
@@ -415,7 +429,7 @@ func buildGovernorPRModelsSummaryFacts(resp governorPRModelsResponse, facts *prM
 				p.row.Verdict, demoted = prModelVerdictMixed, true
 			}
 		}
-		p.row.Reason = prModelSummaryReason(p.row, p.counts, sample, p.row.Model == modelfamily.Unknown)
+		p.row.Reason = prModelSummaryReason(p.row, p.counts, sample, prModelSummaryPlaceholder(p.row.Model))
 		if p.row.Concentrated && p.row.Verdict != prModelVerdictInsufficient {
 			p.row.Reason = prModelSummaryConcentrationNote(p.row.Contributors, p.row.TopContributorShare, demoted) + "; " + p.row.Reason
 		}
@@ -454,52 +468,15 @@ func buildGovernorPRModelsSummaryFacts(resp governorPRModelsResponse, facts *prM
 		}
 		return a.row.Setup < b.row.Setup
 	})
-	// Two rows of one model with the same setup must not render the same
-	// heading (hivecommons/hive#23154): show the role, prefix, tag or ID
-	// that differs.
-	keys := map[string]int{}
-	for _, p := range rows {
-		keys[p.row.Model+"\x00"+p.row.Setup+"\x00"+p.row.Heading]++
-	}
-	for i := range rows {
-		p := &rows[i]
-		if keys[p.row.Model+"\x00"+p.row.Setup+"\x00"+p.row.Heading] < 2 {
-			continue
-		}
-		detail := p.row.headingDetail
-		if detail == "" {
-			detail = p.row.ConfigID
-		}
-		if detail != "" {
-			p.row.Heading += " · " + detail
-		}
-	}
-	// A role or spelling detail can still repeat (two configurations that
-	// differ only in a field the detail does not render); the ID is unique,
-	// so it is the last-resort distinguisher.
-	keys = map[string]int{}
-	for _, p := range rows {
-		keys[p.row.Model+"\x00"+p.row.Setup+"\x00"+p.row.Heading]++
-	}
-	for i := range rows {
-		p := &rows[i]
-		if keys[p.row.Model+"\x00"+p.row.Setup+"\x00"+p.row.Heading] > 1 && p.row.ConfigID != "" {
-			p.row.Heading += " · " + p.row.ConfigID
-		}
-	}
 	for _, p := range rows {
 		out.Rows = append(out.Rows, p.row)
 	}
 	return out
 }
 
-// prModelSummaryMeetsSample is the sample rule on a configuration row: the
+// prModelSummaryMeetsSample is the sample rule on a model row: the
 // hive's minimum merged PRs, and its minimum runs when one is set.
-func prModelSummaryMeetsSample(sample effectiveModelsSample, merged int, eff *governorPRModelEffectiveness) bool {
-	runs := 0
-	if eff != nil {
-		runs = eff.RunCount
-	}
+func prModelSummaryMeetsSample(sample effectiveModelsSample, merged, runs int) bool {
 	row := contributeEffectiveModelRow{MergedPRs: merged, RunCount: runs}
 	return sample.ranks(row)
 }
@@ -531,18 +508,34 @@ func prModelSummaryReason(r governorPRModelSummaryRow, c prModelSummaryCounts, s
 	} else if r.FirstPassRate != nil {
 		parts = append(parts, fmt.Sprintf("%s of merged PRs passed on the first try", prModelSummaryPct(*r.FirstPassRate)))
 	}
-	if c.runs > 0 {
-		if rate := float64(c.empty) / float64(c.runs); rate >= prModelSummaryRunConcern {
-			parts = append(parts, fmt.Sprintf("%s of runs shipped nothing", prModelSummaryPct(rate)))
+	// The runs behind the verdict, as their split rather than one "shipped
+	// nothing" share (#24302): said when a charged share is a concern, or
+	// when a rework run pushed nothing.
+	if split := prModelSummaryRunSplit(c); c.runsConcern() && split != "" {
+		if len(parts) == 0 {
+			split = strings.ToUpper(split[:1]) + split[1:]
 		}
-		if rate := float64(c.failed) / float64(c.runs); rate >= prModelSummaryRunConcern {
-			parts = append(parts, fmt.Sprintf("%s of runs failed", prModelSummaryPct(rate)))
-		}
+		parts = append(parts, split)
 	}
 	if r.MedianTimeToMergeMinutes != nil {
 		parts = append(parts, "typically merged in "+prModelSummaryDuration(*r.MedianTimeToMergeMinutes))
 	}
 	return strings.Join(parts, "; ")
+}
+
+// runsConcern reports whether the run split is worth naming in a reason:
+// a rework run pushed nothing, or a charged share (gave up, failed) reaches
+// prModelSummaryRunConcern.
+func (c prModelSummaryCounts) runsConcern() bool {
+	if c.reworkNoPush > 0 {
+		return true
+	}
+	if c.runs == 0 {
+		return false
+	}
+	runs := float64(c.runs)
+	return float64(c.empty)/runs >= prModelSummaryRunConcern ||
+		float64(c.failed)/runs >= prModelSummaryRunConcern
 }
 
 func prModelSummaryPlural(n int, one, many string) string {

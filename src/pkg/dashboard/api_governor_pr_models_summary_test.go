@@ -93,12 +93,16 @@ func TestGovernorPRModelsSummaryVerdicts(t *testing.T) {
 func TestGovernorPRModelsSummaryHidesEmptyColumnsAndNamesRunProblems(t *testing.T) {
 	cost := &effectiveRoleCost{Total: 1.25}
 	c := summaryConfig("solo", 10, 3, 17)
-	c.Effectiveness = &governorPRModelEffectiveness{RunCount: 50, TaskFailedRuns: 2, NothingToShipRate: 0.48, NothingToShipRateN: 50}
-	c.Effectiveness.CostPerMergedPRUSD = cost
-	resp := governorPRModelsResponse{Window: "30d", Buckets: []governorPRModelBucket{{Model: "m", Configurations: []governorPRModelConfiguration{c}}}}
+	// Run stats and cost are the model's own (#24297): the model-only
+	// rollup on the bucket, never a configuration's runs.
+	eff := governorPRModelEffectiveness{RunCount: 50, TaskFailedRuns: 2, NothingToShipRate: 0.48, NothingToShipRateN: 50}
+	eff.CostPerMergedPRUSD = cost
+	resp := governorPRModelsResponse{Window: "30d", Buckets: []governorPRModelBucket{{Model: "m", Effectiveness: eff, Configurations: []governorPRModelConfiguration{c}}}}
 	got := buildGovernorPRModelsSummary(resp, effectiveModelsSample{MinMergedPRs: 5})
 	r := got.Rows[0]
-	if r.Reason != "Merged 37% of its decided PRs (10 of 27), 30% on the first try; 48% of runs shipped nothing" {
+	// #24302: the runs are named by their split, not as one "shipped
+	// nothing" share.
+	if r.Reason != "Merged 37% of its decided PRs (10 of 27), 30% on the first try; of 50 runs: 24 gave up, 2 failed" {
 		t.Fatalf("reason = %q", r.Reason)
 	}
 	if strings.Join(got.Columns, ",") != "merged_prs,merge_rate,first_pass_rate,cost_per_merged_pr" {

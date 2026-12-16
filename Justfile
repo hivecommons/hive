@@ -123,7 +123,8 @@ check-version skip="false":
 # Read-only preflight: is this machine ready to contribute? Checks the
 # agent backend CLI (the thing most likely to fail) BEFORE any credential is
 # written to disk or a contributor slot is registered with the hub. Safe to
-# run as many times as you like — it writes nothing.
+# run as many times as you like — it writes no credential; a pass records the
+# backend's name in checked-backends so the Hives overlay offers it for relays.
 # Usage: just contribute-check claude
 [private]
 contribute-check-backend backend="claude":
@@ -495,6 +496,15 @@ contribute-check-backend backend="claude":
         ;;
     esac
     echo "✓ {{backend}} preflight passed."
+    # #24315: relays may only use a backend that passed here. A name only.
+    # Recording it is not part of the check: a failed write warns and the
+    # preflight still passes, but the failure is never silent.
+    _CHECKED="{{config_dir}}/checked-backends"
+    if ! grep -qxF "{{backend}}" "$_CHECKED" 2>/dev/null; then
+      if ! { mkdir -p -m 700 "{{config_dir}}" && printf '%s\n' "{{backend}}" >> "$_CHECKED"; } 2>/dev/null; then
+        echo "⚠ could not record {{backend}} in ${_CHECKED}; the Hives overlay will not offer it for relays." >&2
+      fi
+    fi
 
 # Read-only preflight: check the backend CLI and the selected hive's admission
 # policy without writing a credential or registering with the hub.
@@ -1158,7 +1168,10 @@ contribute-hive backend="" mode="docker": check-version
     if [[ -n "${HIVE_CONTRIBUTOR_INSTANCE:-}" ]]; then
       export HIVE_CONTRIBUTOR_CONFIG_DIR="{{config_dir}}"
       export HIVE_CONTRIBUTOR_ENV="{{config_dir}}/contributor.env"
-      export HIVE_RELAY_PID_FILE="{{config_dir}}/contributor-relay.pid"
+      # The pid record is per INSTANCE (contributor-relay.<instance>.pid),
+      # resolved by bin/contributor-local-relay.sh in the local branch and by
+      # the relay itself; pinning one filename here would make every instance
+      # share (and overwrite) one record.
       export HIVE_HUBS_SEEN_FILE="{{config_dir}}/hubs-seen.json"
       export HIVE_RELAY_STATUS_FILE="{{config_dir}}/relay-status.json"
       export HIVE_RELAY_ACTIVITY_FILE="{{config_dir}}/relay-activity.jsonl"
@@ -1416,14 +1429,21 @@ contribute-hive backend="" mode="docker": check-version
     if [[ "$_MODE" == "local" ]]; then
       # ── Local mode: tmux session + relay (same as container, but on host) ──
       #
-      # One local relay per contributor (#14833): contributor-relay.pid is the
-      # only record of a running local relay. Starting a second one would
-      # connect it under the same contributor ID and overwrite that record,
-      # leaving the first relay taking tasks with nothing able to stop it.
+      # One local relay per INSTANCE RECORD (#14833, concurrent isolated
+      # relays #24315): the default instance owns contributor-relay.pid and a
+      # named instance (HIVE_CONTRIBUTOR_INSTANCE, as the named-instance
+      # recipes set) owns contributor-relay.<instance>.pid, which is the only
+      # evidence that relay exists. Distinct instances run side by side; two
+      # processes that would share one record are refused here (and again
+      # atomically by the relay itself), so the second can never overwrite the
+      # only record of the first.
       source "{{justfile_directory()}}/bin/contributor-local-relay.sh"
       if ! hive_refuse_if_local_relay_running; then
         exit 1
       fi
+      # Hand the relay the exact record this guard just checked, so both halves
+      # agree on the path even if the key derivation ever changes.
+      export HIVE_RELAY_PID_FILE="$(hive_relay_pid_file)"
 
       # SAY WHAT THIS MODE COSTS (#4918). The backend CLI runs as THIS user on
       # THIS machine. Claude-family agents now get Claude Code's native OS
@@ -3247,9 +3267,10 @@ contribute-hive backend="" mode="docker": check-version
       fi
     fi
 
-# Start an isolated relay for one named hive profile. The profile's backend
-# and model are projected into a private config directory; the optional
-# arguments select a backend override and execution mode, not a model.
+# Start an isolated relay for one named hive profile or relay (#24315). Its
+# backend, model and effort are projected into a private config directory and
+# win over AGENT_MODEL / AGENT_REASONING_EFFORT exported in this shell; the
+# optional arguments select a backend override and execution mode, not a model.
 contribute-hive-instance profile backend="" mode="docker":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -3267,6 +3288,13 @@ contribute-hive-instance profile backend="" mode="docker":
     fi
     cp -- "${BASE_CONFIG_DIR}/gh-auth.env" "${INSTANCE_DIR}/gh-auth.env"
     chmod 600 "${INSTANCE_DIR}/gh-auth.env"
+    # contribute-hive lets the environment override contributor.env; a relay's
+    # own model and effort must not be replaced by whatever this shell exports.
+    while IFS='=' read -r _key _value; do
+      case "$_key" in
+        AGENT_MODEL|AGENT_REASONING_EFFORT) export "${_key}=${_value}" ;;
+      esac
+    done < "${INSTANCE_DIR}/contributor.env"
     HIVE_CONTRIBUTOR_CONFIG_DIR="${INSTANCE_DIR}" \
       HIVE_CONTRIBUTOR_INSTANCE="${PROFILE}" \
       just contribute-hive "{{backend}}" "{{mode}}"
@@ -3350,6 +3378,8 @@ contribute-hive-instance-command instance *ARGS:
 contribute-tui:
     #!/usr/bin/env bash
     set -euo pipefail
+    # The overlay starts and stops relays through this Justfile (#24315).
+    export HIVE_JUSTFILE="{{justfile()}}"
     exec ./bin/hivectl-bootstrap.sh tui --hives
 
 # Manage your named hive profiles: list (default), add, use, rename, remove
@@ -3422,7 +3452,7 @@ contribute-stop instance="":
           if [[ "$RT" == "podman" ]] \
             && [[ "$("$RT" inspect --format '{{ "{{" }}.OCIRuntime{{ "}}" }}' "$INSTANCE_CONTAINER" 2>/dev/null || true)" == "krun" ]]; then
             if "$RT" rm -f "$INSTANCE_CONTAINER" >/dev/null 2>&1; then
-              rm -f "${INSTANCE_CONFIG_DIR}/contributor-relay.pid" "${INSTANCE_CONFIG_DIR}/contributor-gh-token.cache"
+              rm -f "${INSTANCE_CONFIG_DIR}"/contributor-relay*.pid "${INSTANCE_CONFIG_DIR}/contributor-gh-token.cache"
               STOPPED=true
             fi
           else
@@ -3430,8 +3460,8 @@ contribute-stop instance="":
           fi
         fi
       done
-      INSTANCE_PID_FILE="${INSTANCE_CONFIG_DIR}/contributor-relay.pid"
-      if hive_stop_local_relay "$INSTANCE_PID_FILE"; then STOPPED=true; fi
+      # Every recorded instance has its own record; stop them all.
+      if hive_stop_local_relays "$INSTANCE_CONFIG_DIR"; then STOPPED=true; fi
       $STOPPED && echo "Stopped instance {{instance}}." || echo "Instance {{instance}} is not running."
       exit 0
     fi
@@ -3444,10 +3474,10 @@ contribute-stop instance="":
         echo "$NAMES" | xargs -r "$RT" stop 2>/dev/null && STOPPED=true
       fi
     done
-    # And a local-mode relay (#14833): it runs no container, and
-    # contributor-relay.pid is the only record that it exists.
+    # And local-mode relays (#14833): they run no container, and each instance's
+    # contributor-relay.<instance>.pid is the only record that it exists.
     source "{{justfile_directory()}}/bin/contributor-local-relay.sh"
-    if hive_stop_local_relay; then
+    if hive_stop_local_relays; then
       STOPPED=true
     fi
     $STOPPED && echo "Stopped." || echo "Not running."
@@ -3466,8 +3496,8 @@ contribute-stop instance="":
         fi
       done
       if $KRUN_REMOVED; then
-        rm -f "{{config_dir}}/contributor-relay.pid"
-        echo "Removed krun contributor containers and the relay PID record."
+        rm -f "{{config_dir}}"/contributor-relay*.pid
+        echo "Removed krun contributor containers and the relay PID records."
       fi
     fi
 

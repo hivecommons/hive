@@ -234,7 +234,7 @@ The Hive Go process sends notifications for these events:
 | A probe kick succeeds after a spending-limit clip and agent kicks resume (`Provider spending limit lifted`). | default | provider-budget recovery path in `runEvalCycle`, `src/cmd/hive/main_eval_cycle.go` |
 | A PR stays red after exhausting its automated fix-attempt budget and is escalated to a human (`Fix loop escalated`). | high | `runEscalationSweep` in `src/cmd/hive/main_sweeps.go` |
 | An open PR has sat behind a hold label (`escalation.stale_hold_labels`, default `hold` and `do-not-merge/hold`) with every check green for longer than `escalation.stale_hold_after` (default 2h, `HIVE_STALE_HOLD_AFTER` overrides, `off` disables); sent once per held head, and recorded as a blocked lifecycle stage (`PR held with all checks green`). A hold whose PR also carries the opt-in `escalation.release_when_green_label` (default `hold/until-green`) is instead released once every check is green; a plain hold is never removed, and no approval or lgtm label is added. | high | `runStaleHoldSweep` in `src/cmd/hive/stale_hold_sweep.go` |
-| The planning stall-replan lane re-kicks the architect on a stalled plan (`Plan replan`) or hits the replan cap (`Plan replan-cap`). | high | `src/pkg/planning/replan.go` via `src/pkg/dashboard/replan_sink.go` |
+| The planning stall-replan lane re-kicks the architect on a stalled plan (`Plan replan`), finds the replan produced no new plan (`Plan replan-no-progress`), or hits the replan cap (`Plan replan-cap`). Sent once per action change per plan, not once per scan. | high | `src/pkg/planning/replan.go` via `src/pkg/dashboard/replan_sink.go` |
 | The convergence rollout mode changes at runtime (settings PUT, YAML reload, or env override); sent once per transition, not per cycle (`Convergence mode changed`). | default | `applyConvergenceKickAdmission` in `src/cmd/hive/convergence_kick.go` |
 
 The dashboard **Settings → Notifications** tab can set ntfy, Discord, and Slack webhooks and choose which hook transitions should notify. The selected event set is persisted as `notifications.events`; the dashboard also manages matching `notify` hooks for `sweep_completed`, `escalation_red`, `stage_completed`, `issue_claimed`, and `issue_released` so those transitions use the same fanout.
@@ -589,6 +589,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).CloseIssueForConfiguredLinePR` | `status` |  |
 | `github.codeScanningForge.CloseIssue` | `status` | closing note on a code scanning issue whose alerts are all fixed or dismissed ([code-scanning.md](code-scanning.md)) |
 | `github.(*Client).ApproveIssueRelease` | `status` | solicited authenticated release approval response |
+| `github.(*Client).ReleaseFiledForHelpByOperator` | `status` | solicited maintainer release of a filed-for-help issue |
 | `github.(*Client).DropAlreadyDoneForFailingCheck` | `status` | explains why `hive/already-done` was dropped or withheld after a later run of the issue's check still failed |
 | `github.(*Client).CreateIssueCommentBudgeted` | `status` | passthrough wrapper; attributed to its caller |
 | `github.(*Client).PostFleetReportCleared` | `status` |  |
@@ -617,6 +618,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).markInProgressStarted` | `status` |  |
 | `github.(*Client).postUnblockedNote` | `status` |  |
 | `github.(*Client).releaseFiledForHelp` | `status` |  |
+| `github.(*Client).PostTransientRetestComment` | `status` | the one `/retest` for a transient-triaged head whose every red is external CI (#24307) |
 | `github.(*Client).priorArtGateClose` | `status` |  |
 | `github.(*Client).reconcileBlockedTargets` | `status` |  |
 | `github.(*Client).recordReviewEvidenceMerge` | `status` |  |

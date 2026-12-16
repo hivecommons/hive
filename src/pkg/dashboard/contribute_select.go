@@ -1113,6 +1113,14 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			filtered[filterCIPressure] += len(repo.ActionableIssues)
 			continue
 		}
+		if h.repoArchived(repo.Full) {
+			// hivecommons/hive#24291: an archived repository is read-only;
+			// no contributor can open a PR there.
+			issuesSeen += len(repo.ActionableIssues)
+			filtered[filterArchivedRepo] += len(repo.ActionableIssues)
+			h.logArchivedSkipOnce(repo.Full, "items", len(repo.ActionableIssues))
+			continue
+		}
 		if h.repoUnmintable(repo.Full, time.Now()) {
 			unmintableRepoSeen = true
 			// #7869: the App could not mint a token scoped to this repo moments ago

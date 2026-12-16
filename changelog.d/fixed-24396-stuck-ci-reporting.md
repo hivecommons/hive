@@ -1,0 +1,1 @@
+- The contributor your-turn inbox now flags checks GitHub leaves unfinished after their Actions jobs end, even when the base has no known required checks. The hive still blocks the merge and does not rerun CI automatically ([#24396](https://github.com/hivecommons/hive/issues/24396)).

@@ -54,7 +54,7 @@
   "pkg/github/pr_request_claims.go": 6,
   "pkg/github/pr_request_content.go": 2,
   "pkg/github/pr_request_missing_head.go": 3,
-  "pkg/github/pr_request_watcher.go": 4,
+  "pkg/github/pr_request_watcher.go": 3,
   "pkg/github/pr_self_authorization.go": 2,
   "pkg/github/pr_supersession_autoclose.go": 2,
   "pkg/github/prior_art_gate_resume.go": 2,

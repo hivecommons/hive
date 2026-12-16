@@ -219,7 +219,7 @@ test('merge-gate claim decisions wrap the complete gate caption and use only the
   assert.doesNotMatch(cell, /config-info|config-tooltip|role="tooltip"|tabindex=| title=/, 'no competing tooltip, native title, or extra focus stop');
   const tip = cell.match(/data-ham-tip="([^"]+)"/)[1];
   for (const full of [gate.word, gate.detail, gate.tip, item.reason, 'head head']) assert.ok(tip.includes(full), full + ' remains in overflow details');
-  const pop = new Function('esc', 'stageTrackerRefOf', 'agentNowAgo', fn(actions, 'stageTrackerDecisionPopHtml') + ';return stageTrackerDecisionPopHtml;')(esc, it => it.repo + '#' + it.number, () => 'just now');
+  const pop = new Function('esc', 'stageTrackerRefOf', 'agentNowAgo', 'stageTrackerPopWhySentence', fn(actions, 'stageTrackerDecisionPopHtml') + ';return stageTrackerDecisionPopHtml;')(esc, it => it.repo + '#' + it.number, () => 'just now', fn(actions, 'stageTrackerPopWhySentence'));
   const dialog = pop(item, [{ id: 'decide:direction', label: 'Give direction', enabled: true }, { id: 'hold', label: 'Hold', enabled: true }], now, tip);
   assert.match(dialog, /role="dialog"/);
   assert.match(dialog, /data-ham-act="decide:direction"/);
@@ -1080,14 +1080,17 @@ test('portrait phone row and filter bar keep the mobile invariants (#22814)', ()
   assert.doesNotMatch(row.slice(row.indexOf('{')), /#[0-9a-fA-F]{3,8}\b|\d+px/, 'phone row overrides use tokens only');
   // The compact filter bar wraps instead of hiding facets in a ~100px scroller.
   const bar = blockOf(responsive, 'Portrait phones (#22814)');
-  assert.match(bar, /\.ham-sticky \{ flex-wrap: wrap; row-gap: var\(--sp-1\); align-items: center; \}/);
+  assert.match(bar, /\.ham-sticky \{ flex-wrap: wrap; column-gap: var\(--sp-2\); row-gap: var\(--sp-1\); align-items: center; \}/);
   assert.match(bar, /\.ham-compact \{ display: flex; flex: 1 1 100%; flex-wrap: wrap; column-gap: var\(--sp-1\); row-gap: var\(--sp-1\);[^}]*overflow: visible; animation: none; \}/);
   assert.match(bar, /\.ham-compact-scroll \{ display: contents; \}/);
+  // A display:contents .ham-compact has no client rect, which the phone
+  // probes read as a hidden bar (#24322 regression).
+  assert.doesNotMatch(bar, /\.ham-compact \{ display: contents/);
   assert.match(bar, /\.ham-compact \.ham-merged-count \{ flex: 0 0 auto; margin-left: auto;/);
-  // The Merged chip joins that wrap on a phone and goes back beside the bar
-  // above the phone row query, so the 481-640 strip keeps its one line.
+  // The Merged chip joins the wrap at startup, on every render and on a
+  // breakpoint change, so a fixture that mounts rows directly still gets it.
   assert.match(phoneRow, /function stageTrackerPhoneBarSync\(\)/);
-  assert.match(phoneRow, /if \(stageTrackerPhoneLayout\(\)\) \{\s*if \(merged\.parentElement !== compact\) compact\.appendChild\(merged\);/);
-  assert.match(phoneRow, /sticky\.insertBefore\(merged, live && live\.nextSibling \? live\.nextSibling : null\);/);
+  assert.match(phoneRow, /document\.addEventListener\('DOMContentLoaded', stageTrackerPhoneBarSync\)/);
+  assert.match(phoneRow, /phoneRowQuery\.addEventListener\('change', function \(\) \{ stageTrackerPhoneBarSync\(\);/);
   assert.match(filterRender, /if \(typeof stageTrackerPhoneBarSync === 'function'\) stageTrackerPhoneBarSync\(\);/);
 });

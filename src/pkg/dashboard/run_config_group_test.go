@@ -144,6 +144,9 @@ func TestPrRunConfigGroupsSpellingAndLegacyRows(t *testing.T) {
 	}
 }
 
+// Two CLIs of one model are one summary row (#24297): the heading is the
+// model, the CLIs are named on the row and in its breakdown, and the merged
+// spellings stay on the row.
 func TestGovernorSummaryHeadingNamesCLIAndMergedSpellings(t *testing.T) {
 	config := func(heading, cli string, spellings []string) governorPRModelConfiguration {
 		c := summaryConfig("solo", 6, 6, 0)
@@ -158,20 +161,21 @@ func TestGovernorSummaryHeadingNamesCLIAndMergedSpellings(t *testing.T) {
 		},
 	}}}
 	got := buildGovernorPRModelsSummary(resp, effectiveModelsSample{MinMergedPRs: 5})
-	if len(got.Rows) != 2 {
-		t.Fatalf("rows = %d, want 2", len(got.Rows))
+	if len(got.Rows) != 1 {
+		t.Fatalf("rows = %d, want one row for the model", len(got.Rows))
+	}
+	r := got.Rows[0]
+	if r.Heading != "claude-opus-5.5" || r.CLI != "claude, copilot" || r.PRs != 12 {
+		t.Errorf("row = heading %q cli %q prs %d", r.Heading, r.CLI, r.PRs)
 	}
 	headings := map[string]bool{}
-	for _, r := range got.Rows {
-		headings[r.Heading] = true
-		if r.CLI == "" {
-			t.Errorf("row %q lost its CLI", r.Heading)
-		}
+	for _, b := range r.Breakdown {
+		headings[b.Heading] = true
 	}
 	if !headings["claude-opus-5.5 · claude"] || !headings["claude-opus-5.5 · copilot"] {
-		t.Errorf("headings = %v, want the CLI in each", headings)
+		t.Errorf("breakdown headings = %v, want the CLI in each", headings)
 	}
-	if spellings := got.Rows[0].ModelSpellings; len(spellings) != 2 || spellings[0] != "claude-opus-5-5" {
+	if spellings := r.ModelSpellings; len(spellings) != 2 || spellings[0] != "claude-opus-5-5" {
 		t.Errorf("merged spellings = %v", spellings)
 	}
 }

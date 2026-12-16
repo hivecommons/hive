@@ -208,13 +208,25 @@ func onlineContributorIDs(profiles []ContributorProfile, lastSeen map[string]tim
 }
 
 func (s *Server) registerContributeRoutes() {
-	// Quarantine any bot/app/test contributor profiles that predate the
-	// registration guard (isBotOrTestLogin). Renames into quarantine/, never
-	// deletes, and is idempotent, so this is a safe boot-time migration.
+	// First put back any profile quarantined by mistake: an allowlisted login,
+	// or one with verified ownership or completed work (#24354). Then
+	// quarantine any bot/app/test contributor profiles that predate the
+	// registration guard (isBotOrTestLogin). Both rename, never delete, and
+	// are idempotent, so this is a safe boot-time migration.
+	if restored, skipped, err := restoreQuarantinedContributorProfiles(); err != nil {
+		s.logger.Error("contributor quarantine restore failed", "error", err, "restored", restored)
+	} else {
+		if len(restored) > 0 {
+			s.logger.Warn("restored quarantined contributor profiles", "logins", restored)
+		}
+		if len(skipped) > 0 {
+			s.logger.Warn("quarantined contributor profiles not restored: a live profile exists for the login", "logins", skipped)
+		}
+	}
 	if moved, err := quarantineBotContributorProfiles(); err != nil {
 		s.logger.Error("contributor bot-record quarantine failed", "error", err)
 	} else if len(moved) > 0 {
-		s.logger.Info("quarantined bot/test contributor profiles", "logins", moved)
+		s.logger.Warn("quarantined bot/test contributor profiles; allowlist a real login via "+contributorLoginAllowlistEnv+" and restart to restore it", "logins", moved)
 	}
 	// Persist legacy token timestamps at migration, not their original signup.
 	for _, p := range listContributorProfiles() {
@@ -535,8 +547,15 @@ func (s *Server) handleContributeRegister(w http.ResponseWriter, r *http.Request
 	}
 	// A GitHub App, bot, or synthetic test/probe login is never a newcomer
 	// contributor. Reject it here so it never becomes a profile record; the
-	// boot-time quarantine cleans up any that predate this guard.
-	if isBotOrTestLogin(username) {
+	// boot-time quarantine cleans up any that predate this guard. A login
+	// with a bare "bot" segment is accepted when GitHub reports a User
+	// account: an agent run under its own GitHub user (#24354).
+	if refused, lookupErr := contributorLoginRefused(username); refused {
+		if lookupErr != nil {
+			s.logger.Warn("contributor registration: GitHub account type check failed", "username", username, "error", lookupErr)
+			jsonError(w, "could not confirm the GitHub account type for github_username — retry shortly", http.StatusServiceUnavailable)
+			return
+		}
 		jsonError(w, "github_username may not be a bot, app, or test account", http.StatusBadRequest)
 		return
 	}
@@ -1158,7 +1177,7 @@ func (s *Server) buildContributeAdmissionPolicy() ContributeAdmissionPolicy {
 	p.DenyAuthors = h.ContributeDenyAuthors
 	p.DenyLabels = h.ContributeDenyLabels
 	p.AllowLabels = h.ContributeAllowLabels
-	p.AllowModels = h.ContributeAllowModels
+	p.AllowModels = h.ContributeDisplayModelPatterns()
 	p.RepoFilters = h.ContributeRepoFilters
 	p.RejectUnknownModels = h.ContributeRejectUnknownModels
 	p.MinReasoningEffort = h.ContributeMinReasoningEffort

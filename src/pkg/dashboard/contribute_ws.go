@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -923,11 +924,10 @@ type WSMessage struct {
 	Summary        string   `json:"summary,omitempty"`
 	TmuxOutput     []string `json:"tmux_output,omitempty"`
 	AcceptedModels []string `json:"accepted_models,omitempty"`
-	// AcceptedModelsArePatterns reports that AcceptedModels are the raw
-	// allowlist patterns rather than the owner's readable model names, and
-	// ModelRequestURL is where to ask a maintainer for another model
-	// (hivecommons/hive#24110). Both ride an auth_failed model rejection.
+	// Model rejection guidance: simple patterns versus readable model names,
+	// an explanation when regexes are hidden, and where to ask for a model.
 	AcceptedModelsArePatterns bool   `json:"accepted_models_are_patterns,omitempty"`
+	ModelGuidance             string `json:"model_guidance,omitempty"`
 	ModelRequestURL           string `json:"model_request_url,omitempty"`
 	// MinReasoningEffort is the hive's contributor reasoning-effort floor,
 	// echoed on an auth_failed rejection so the relay knows what to raise its
@@ -1301,6 +1301,29 @@ type ActivityEntry struct {
 	// (hivecommons/hive#21934): "executing", the executor took over.
 	PrewalkState string `json:"prewalk_state,omitempty"`
 	PrewalkPhase string `json:"prewalk_phase,omitempty"`
+	// PRURL / PRRef: the pull request a "completed" run opened
+	// (hivecommons/hive#24397), as its canonical https URL and its
+	// "owner/repo#N" reference. Set ONLY from the hub's own verified PR, never
+	// from the relay's unverified pr_url; omitted on every other entry and on
+	// entries retained from older hubs, which render exactly as before.
+	PRURL string `json:"pr_url,omitempty"`
+	PRRef string `json:"pr_ref,omitempty"`
+}
+
+// activityPRLink canonicalizes a verified PR URL for the activity feed: the
+// https URL rebuilt from its parts and its "owner/repo#N" reference. Anything
+// that is not an https pull-request URL yields "", "" so the feed never
+// carries a link it cannot vouch for the shape of.
+func activityPRLink(prURL string) (string, string) {
+	u, err := url.Parse(strings.TrimSpace(prURL))
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return "", ""
+	}
+	repo, n := parsePRURL(prURL)
+	if repo == "" || n <= 0 {
+		return "", ""
+	}
+	return "https://" + u.Host + "/" + repo + "/pull/" + strconv.Itoa(n), repo + "#" + strconv.Itoa(n)
 }
 
 // activityFailureReason scrubs (emails, links, tokens, repo refs) and bounds
@@ -1669,6 +1692,14 @@ type ContributeWSHub struct {
 	fixPRReadHook func(ctx context.Context, repo string, number int) (*gh.PullRequest, error)
 	// fixCarriedHook replaces fixCarriedIn's stacked-PR lookup; a test hook.
 	fixCarriedHook func(repo string, number int, head string) (int, bool)
+	// archivedRepos holds repositories a PR read found archived;
+	// archivedLogged the ones whose contributor-work skip was logged
+	// (contribute_archived.go, hivecommons/hive#24291). Guarded by
+	// archivedMu. repoArchivedHook replaces repoArchived; a test hook.
+	archivedMu       sync.Mutex
+	archivedRepos    map[string]bool
+	archivedLogged   map[string]bool
+	repoArchivedHook func(repo string) bool
 	// stageStore is the stage-label memory the fleet view reads "PRs returned
 	// to this contributor" from (hivecommons/hive#12502). Nil means the
 	// process-wide stagelabels.Shared(); tests inject an in-memory store.
@@ -2292,6 +2323,18 @@ func (h *ContributeWSHub) addActivity(username, action, role, cli, model, effort
 // addActivityWithReason is addActivity plus the failure reason shown on a
 // "failed" feed entry.
 func (h *ContributeWSHub) addActivityWithReason(reason, username, action, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
+	h.addActivityEntry(reason, "", username, action, role, cli, model, effort, effortSource, task, advisor...)
+}
+
+// addCompletedActivity books a "completed" feed entry carrying the pull
+// request the run opened (hivecommons/hive#24397). verifiedPR must be the
+// hub's own verified PR URL; "" books the entry with no PR, as before.
+func (h *ContributeWSHub) addCompletedActivity(verifiedPR, username, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
+	h.addActivityEntry("", verifiedPR, username, "completed", role, cli, model, effort, effortSource, task, advisor...)
+}
+
+// addActivityEntry is the one place a feed entry is built and appended.
+func (h *ContributeWSHub) addActivityEntry(reason, verifiedPR, username, action, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
 	adv := advisorInfo{}
 	if len(advisor) > 0 {
 		adv = advisor[0]
@@ -2345,6 +2388,9 @@ func (h *ContributeWSHub) addActivityWithReason(reason, username, action, role, 
 		AdvisorEffort: adv.Effort,
 		Task:          task,
 		Reason:        activityFailureReason(reason),
+	}
+	if action == "completed" {
+		entry.PRURL, entry.PRRef = activityPRLink(verifiedPR)
 	}
 	if adv.ModelSource != "" {
 		entry.ModelSource = sanitizeModelSource(adv.ModelSource)
@@ -5775,7 +5821,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 	// held fix task, and before settlement records its activity snapshot.
 	if s.contributor != nil && msg.TaskID != "" && h.fixTaskHeldForComplete(s.contributor, msg.TaskID) {
 		s.applyTerminalModelSource(msg)
-		if h.completeFixTask(s.contributor, msg.TaskID, msg.VerdictReason) {
+		if h.completeFixTaskFrame(s.contributor, msg) {
 			h.logger.Info("[contribute-ws] fix-pr task done", "username", identityOf(s.contributor), "task", msg.TaskID)
 			return
 		}
@@ -6198,7 +6244,9 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			if s.contributor.cliBackend == "pi" {
 				provider, _, _ = strings.Cut(s.contributor.model, "/")
 			}
-			h.addActivity(s.contributor.profile.GitHubUsername, "completed", s.contributor.role, s.contributor.cliBackend, s.contributor.model, s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, completedDesc, s.contributor.advisor())
+			// #24397: the feed names the PR the run opened — the VERIFIED one
+			// only, never the relay's unverified msg.PRURL.
+			h.addCompletedActivity(verifiedPR, s.contributor.profile.GitHubUsername, s.contributor.role, s.contributor.cliBackend, s.contributor.model, s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, completedDesc, s.contributor.advisor())
 			h.logger.Info("[contribute-ws] task complete",
 				"username", s.contributor.profile.GitHubUsername,
 				"task", msg.TaskID,

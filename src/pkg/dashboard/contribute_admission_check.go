@@ -23,9 +23,9 @@ type contributeAdmission struct {
 // checkAdmission applies the model filter, then the effort floor, with the
 // contributor's exception (#24114) when profile has one. profile may be nil.
 func (h *ContributeWSHub) checkAdmission(profile *ContributorProfile, backend, model, effort string) contributeAdmission {
-	modelAllowed, accepted := h.checkModelAllowedFor(profile, model)
+	modelAllowed, _ := h.checkModelAllowedFor(profile, model)
 	if !modelAllowed && model != "" {
-		msg := h.modelRejection(model, accepted)
+		msg := h.modelRejection(model)
 		return contributeAdmission{refusal: &msg, modelRefused: true}
 	}
 	if allowed, floor := h.checkEffortAllowedFor(profile, backend, effort); !allowed {
@@ -60,6 +60,7 @@ type contributeCheckResponse struct {
 	Note                      string   `json:"note,omitempty"`
 	AcceptedModels            []string `json:"accepted_models,omitempty"`
 	AcceptedModelsArePatterns bool     `json:"accepted_models_are_patterns,omitempty"`
+	ModelGuidance             string   `json:"model_guidance,omitempty"`
 	ModelRequestURL           string   `json:"model_request_url,omitempty"`
 	MinReasoningEffort        string   `json:"min_reasoning_effort,omitempty"`
 }
@@ -80,13 +81,13 @@ func (s *Server) handleContributeCheck(w http.ResponseWriter, r *http.Request) {
 	if guidance != nil {
 		resp.Reason = guidance.Reason
 	} else if admission.modelPending {
-		_, accepted := h.checkModelAllowed("")
-		msg := h.modelRejection("", accepted)
+		msg := h.modelRejection("")
 		guidance, resp.Note = &msg, msg.Reason
 	}
 	if guidance != nil {
 		resp.AcceptedModels = guidance.AcceptedModels
 		resp.AcceptedModelsArePatterns = guidance.AcceptedModelsArePatterns
+		resp.ModelGuidance = guidance.ModelGuidance
 		resp.ModelRequestURL = guidance.ModelRequestURL
 		resp.MinReasoningEffort = guidance.MinReasoningEffort
 	}

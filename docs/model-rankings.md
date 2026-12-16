@@ -19,11 +19,17 @@ effective models) and by MCP `pr_models_read` with `view=summary`, all from
 one server-side builder, so the three show the same verdicts, reasons and
 numbers for a window.
 
-Each row is one model in one setup (solo, prewalk, advisor, prewalk +
-advisor, roles not reported for runs whose relay does not report
-prewalk/advisor, or legacy / unknown for records without configuration
-metadata; neither is ever counted as solo),
-the same split as the detailed table's configurations. The verdict depends
+Each row is one canonical model (#24297), whatever harness, effort or setup
+produced its PRs: the same grain as the detailed table's model buckets
+(`model_rollup: "model_only"`). Each PR is counted once, under the model it
+recorded, and each run once, under the model that ran it. The row's
+`breakdown` lists every run configuration behind it (harness, effort label
+and setup: solo, prewalk, advisor, prewalk + advisor, roles not reported, or
+legacy / unknown) with its PRs and merge rate, unranked and without a
+verdict of its own, so a broken setup stays visible without splitting the
+ranking. Models that name no concrete model (`unknown`,
+`model-source-unknown`, `router-alias-unresolved`, `none`) are one
+**model not recorded** line, always Not enough data. The verdict depends
 on the window only: the summary ignores `sort`, `failures`, `rank_by`,
 `half_life` and the sample overrides, and uses the hive's saved minimum
 sample and model-attributable failures.
@@ -49,7 +55,8 @@ The rule:
 - **Baseline.** The hive's pooled effectiveness over every attributed row in
   the window: first-pass merges / merged PRs x merged / decided PRs x
   (1 - task failures / model-attributable runs) x (1 - nothing-to-ship runs /
-  those runs). The merge rate is part of the baseline because a model that
+  those runs) x (1 - rework runs that pushed nothing / rework runs whose push
+  is known, #24302). The merge rate is part of the baseline because a model that
   rejects most of the PRs it decides cannot be doing good work on the few it
   merges. It is served as `baseline`. A row with no recorded runs (hive-agent
   PRs) is compared with `baseline_first_pass`, the first-pass and merge
@@ -77,8 +84,8 @@ The rule:
   author, so every PR the hive's own agents open counts as one contributor.
 - **Confidence.** The row's interval puts every rate at its 95% Wilson
   bound. The low end is the pessimistic score used for ranking (lower bounds
-  of first pass and merge rate, upper bounds of the failure and
-  nothing-to-ship rates); the high end swaps every bound. It is served as
+  of first pass and merge rate, upper bounds of the failure, nothing-to-ship
+  and rework no-push rates); the high end swaps every bound. It is served as
   `score_interval`. The baseline's own interval is built the same way from
   the pooled counts and served as `baseline_interval` (or
   `baseline_first_pass_interval` for rows without recorded runs).
@@ -96,8 +103,9 @@ The rule:
 
 Rows are grouped Good, Mixed, Poor, Not enough data, and within a group by
 the low end of the interval. Each row carries a one-line `reason` in plain
-words (merge rate, first-pass rate, a run problem when at least a quarter of
-runs failed or shipped nothing, and the typical time to merge) and at most
+words (merge rate, first-pass rate, the split of its runs when at least a
+quarter of runs failed or gave up or a rework run pushed nothing (see below),
+and the typical time to merge) and at most
 five numbers: merged PRs, merge rate (merged over merged + closed unmerged),
 first-pass rate, median time to merge and cost per merged PR. The reason says
 "Merged N% of its decided PRs (M of D)" and `decided_prs` carries D, because
@@ -158,11 +166,55 @@ A row is one canonical model (spellings such as `openai-codex/gpt-6.1-sol` and `
 score = WilsonLow(first-pass merges / merged PRs)
         × (1 − WilsonHigh(failed runs / runs))
         × (1 − WilsonHigh(nothing-to-ship runs / runs))
+        × (1 − WilsonHigh(rework runs that pushed nothing / rework runs with a known push))
 ```
 
 Wilson bounds are 95% score-interval bounds, so a perfect record over a few PRs counts for less than a near-perfect record over many. A row with no recorded runs (hive-agent PRs never have contributor runs) keeps the first-pass bound alone. Runs that the contributor's own AI account refused (quota, login) are left out.
 
 A row is ranked only when it meets the sample minimums (`dashboard.effective_models.min_merged_prs`, default 5, and `min_runs`, default 0). Rows under them are listed under **Not enough data yet**. Rows with an unknown model are listed but never ranked.
+
+## Runs that opened no PR, and rework runs (#24302)
+
+A completed run with no verified pull request is classified by its verdict,
+and only a run that gave up counts against the model:
+
+- `no_work_needed`: **found nothing to do** (`no_work_needed_runs`). Not
+  charged.
+- `needs_decision`: **asked a person** (`needs_decision_runs`). Not charged.
+- `wrong_base`: **named another branch** (`wrong_base_runs`). Not charged: the
+  task prompt asks for this verdict when the dispatched base is wrong, so
+  following it is not a miss. The summary lists it under "named another
+  branch".
+- `blocked`, or an `idle` the hub demoted from `blocked` because its reason
+  was the contributor's own tooling (push refused, token scope,
+  credentials): **were blocked** (`blocked_runs`). Not charged: the block is
+  an external dependency or the setup's, not the model's.
+- `idle`, no verdict, or a PR that did not verify: **gave up**
+  (`nothing_to_ship_runs`). This is the nothing-to-ship count the score and
+  the verdict charge.
+
+Rework (fix-pr) runs are counted too. Each fix-pr task the relay finishes or
+fails writes a record with `kind: "fix-pr"` to `fix-task-runs.jsonl`, beside
+the task-run log; only the model rankings read it, so rework never changes
+primary run counts, the scheduler or the Contributor History card. A record
+says `fix_push: "pushed"` when the terminal frame named one of the task's
+PRs (the relay keeps it only when the head moved during the task),
+`"not_pushed"` when the relay looked for a push and found none (a verdict or
+idle-chrome completion, or a failure on the task's merits), and nothing when
+the frame did not say (the parallel and preempt fix paths report only their
+exit). Rows carry `rework_runs`, `rework_pushed_runs` and
+`rework_no_push_runs`; rework runs the contributor's own environment refused
+are left out. The score and the verdict interval multiply in one more factor,
+one minus the upper Wilson bound of rework runs that pushed nothing over the
+rework runs whose push is known. The push state is self-reported by the
+relay's terminal frame; the hub does not re-check the PR head, so treat it as
+an advisory signal only.
+
+The summary reason names the split instead of a single "shipped nothing"
+share, for example "...; of 40 runs: 25 opened a PR, 5 found nothing to do, 3
+asked a person, 7 gave up; 6 rework runs pushed nothing". It is shown when at
+least a quarter of runs gave up or failed, or when a rework run pushed
+nothing.
 
 ## Evidence breadth
 

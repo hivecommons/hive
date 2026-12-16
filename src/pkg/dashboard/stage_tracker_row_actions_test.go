@@ -31,6 +31,7 @@ func stageTrackerRowActionsPreamble(t *testing.T, html string) string {
 		jsConstLine(t, html, "STAGE_TRACKER_TRIAGE_STAGE"),
 		jsConstLine(t, html, "STAGE_TRACKER_OPEN_FOR_DISCUSSION_STAGE"),
 		jsConstLine(t, html, "STAGE_TRACKER_ACTIONABLE_STAGE"),
+		jsConstLine(t, html, "STAGE_TRACKER_HUMAN_MERGE_STAGE"),
 		jsConstLine(t, html, "STAGE_TRACKER_TRIAGE_LABEL"),
 		jsConstLine(t, html, "STAGE_TRACKER_NEW_MOVER_MAINTAINER"),
 		jsConstLine(t, html, "STAGE_TRACKER_NEW_MOVER_HIVE"),
@@ -84,6 +85,7 @@ func stageTrackerRowActionsPreamble(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerTriagePRAction"),
 		jsFunc(t, html, "stageTrackerTriageAccepted"),
 		jsFunc(t, html, "stageTrackerDecisionOf"),
+		jsFunc(t, html, "stageTrackerHumanAskOf"),
 		jsFunc(t, html, "stageTrackerActionAllowed"),
 		jsFunc(t, html, "stageTrackerLeadActions"),
 		// Takeover: Adopt now / Reroute (hivecommons/hive#15038).
@@ -103,6 +105,7 @@ func stageTrackerRowActionsPreamble(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerRerouteTargetValid"),
 		jsConstLine(t, html, "STAGE_TRACKER_BLOCKER_ACTIONS"),
 		jsFunc(t, html, "stageTrackerBlockerActions"),
+		jsFunc(t, html, "stageTrackerReviewUrl"),
 		jsFunc(t, html, "stageTrackerRowActions"),
 		jsFunc(t, html, "stageTrackerLeadAction"),
 		jsFunc(t, html, "stageTrackerFallbackLead"),
@@ -114,6 +117,10 @@ func stageTrackerRowActionsPreamble(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerLeadCompanion"),
 		jsFunc(t, html, "stageTrackerLeadActionsOnRow"),
 		jsFunc(t, html, "stageTrackerLeadActionHtml"),
+		jsConstLine(t, html, "STAGE_TRACKER_GITHUB_ACTIONS"),
+		jsConstLine(t, html, "STAGE_TRACKER_GITHUB_MARK"),
+		jsFunc(t, html, "stageTrackerActionOpensGitHub"),
+		jsFunc(t, html, "stageTrackerActionText"),
 		jsFunc(t, html, "stageTrackerLeadPillHtml"),
 		jsFunc(t, html, "stageTrackerMenuTextHtml"),
 		jsFunc(t, html, "stageTrackerFlatActions"),
@@ -1405,7 +1412,7 @@ const issue316 = { repo: 'hivecommons/hotshot', kind: 'issue', number: 316, titl
 // The PR sub-row: the two merge answers lead, then Decide… with the rest,
 // then the generic items.
 let as = stageTrackerRowActions(pr317, merger);
-assert.deepStrictEqual(ids(as), ['decide:queue-merge', 'decide:merge-now', 'decide', 'hold', 'retry', 'needs-human', 'open', 'copy']);
+assert.deepStrictEqual(ids(as), ['decide:queue-merge', 'decide:merge-now', 'decide', 'hold', 'retry', 'needs-human', 'open:review', 'open', 'copy']);
 assert.strictEqual(as[0].label, 'Approve and let hive merge');
 assert.strictEqual(as[1].label, 'Merge now as maintainer');
 assert.strictEqual(as[1].hint, 'merges #317 into main now via hive\'s identity, attributed to you', 'the consequence rides as the hint');

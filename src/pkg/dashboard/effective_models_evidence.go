@@ -158,7 +158,9 @@ func collectEffectiveModelEvidence(prs []ghpkg.PullRequest, runs []TaskRunRecord
 		return out
 	}
 	for _, rec := range runs {
-		if taskRunEnvironmentFailure(rec) {
+		// Evidence breadth is about primary runs; rework records (#24302)
+		// are counted only as rework.
+		if taskRunEnvironmentFailure(rec) || isFixTaskRun(rec) {
 			continue
 		}
 		ev := get(modelfamily.Canonical(rec.Model))

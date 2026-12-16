@@ -769,7 +769,9 @@ func TestDelegatedStuckWhyReadsTheLane(t *testing.T) {
 			return i
 		}(), approve, delegatedDecisionRequest{}, selfApprove, delegatedecision.GlossaryNotMergedYet},
 		{"close fallback", pr, delegatedecision.Decision{Verdict: delegatedecision.VerdictCloseSuperseded}, delegatedDecisionRequest{}, selfApprove, delegatedecision.GlossaryNotClosedYet},
-		{"direction fallback", pr, delegatedecision.Decision{Verdict: delegatedecision.VerdictDirection}, delegatedDecisionRequest{}, selfApprove, delegatedecision.GlossaryNoNewCommit},
+		{"direction fallback", pr, delegatedecision.Decision{Verdict: delegatedecision.VerdictDirection}, delegatedDecisionRequest{}, selfApprove, delegatedecision.GlossaryAuthorLaneWaiting},
+		{"direction on a person's PR has no lane", func() delegatedecision.Input { i := pr; i.HumanAuthor = true; return i }(), delegatedecision.Decision{Verdict: delegatedecision.VerdictDirection}, delegatedDecisionRequest{}, selfApprove, delegatedecision.GlossaryAuthorLaneMissing},
+		{"direction lane failed", pr, delegatedecision.Decision{Verdict: delegatedecision.VerdictDirection}, delegatedDecisionRequest{Reason: "contributor-lane:kick-failed"}, selfApprove, delegatedecision.GlossaryAuthorLaneFailed},
 	}
 	for _, tc := range cases {
 		got := srv.delegatedStuckWhy(tc.in, tc.d, tc.req, tc.prior)

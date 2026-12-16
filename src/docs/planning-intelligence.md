@@ -15,6 +15,10 @@ The feature has four moving parts:
    are withheld from `Ready()` (no agent can claim them) until a human approves.
 3. **Stall-replan** — if an approved plan stops progressing, the governor
    re-kicks the architect to revise the unfinished work, bounded by a replan cap.
+   Each replan records a fingerprint of the plan (its unfinished children and
+   their states); if the next scan finds the same fingerprint, the replan produced
+   no new plan and the lane escalates to a human at once instead of spending the
+   rest of the cap on identical kicks.
 4. **The issue entry point** (this page's focus) — how a GitHub issue *becomes*
    an epic to plan, by label or by a dashboard click.
 
@@ -146,7 +150,8 @@ agent can start the work yet. In the plan-review view you can:
   `human_required`) and dependency edges,
 - **retag** or **remove** a child before approving,
 - **approve** — releasing the children through `Ready()` so the fleet can claim
-  them, or
+  them (every agent's `bd ready` also reads the architect store's approved
+  `agent_suitable` children), or
 - **reject** — returning the plan to draft (re-gating the children) so the
   architect can revise it.
 
@@ -246,8 +251,26 @@ governor:
     enabled: true
     interval_s: 1800        # scan cadence (default 30m)
     stall_threshold_s: 21600 # no child progress for 6h → stalled
-    max_replans: 5          # cap before escalating to a human
+    max_replans: 5          # cap for a plan that keeps changing without converging
 ```
+
+A replan counts against `max_replans` only when it is actually worth another
+architect kick. The lane stores `replan_fingerprint` on the epic at every replan:
+a digest of the unfinished children (plan ref, title, state, bead ID). When the
+next scan computes the same digest, nothing the architect can be asked twice
+about has changed, so the lane raises the `replan-no-progress` escalation
+immediately, with the unfinished-task count and the stall duration in the
+message. That is usually one scan interval after the stalled plan was first
+detected, not after the whole budget is burned. Any real movement (a child
+starting or finishing, a new child, a re-titled task, a human re-plan) changes
+the digest and the loop resumes normally, up to the cap.
+
+`max_replans` therefore bounds only the case where each replan produces a
+different plan that still does not converge: `max_replans × interval_s` is the
+wall-clock budget (2.5h at the defaults). The dashboard alert
+(`plan-stall-<epic>`) is reasserted every scan with the current stall duration,
+and the out-of-band notification is sent once per action change, so a plan that
+stays stuck does not page the operator every interval.
 
 ### Optional Jev typed-decision backend
 

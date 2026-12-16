@@ -35,6 +35,24 @@ func TestModelRecheckReadyOnUnlistedModelGetsNoWork(t *testing.T) {
 	}
 }
 
+func TestModelHoldHidesRegexWithoutReadableNames(t *testing.T) {
+	srv := newFullServer(t)
+	hub := &srv.deps.Config.Hub
+	const pattern = `/^claude-(opus|sonnet)-5$/`
+	hub.ContributeAllowModels = []string{pattern}
+	hub.ContributeRejectUnknownModels = true
+	c := &ContributorConnection{
+		modelHold: &modelHold{Model: recheckUnlistedModel, Reason: taskUnavailableModelNotAccepted},
+	}
+	msg := srv.contributeHub.modelHoldGate(c)
+	if msg.Reason != taskUnavailableModelNotAccepted || len(msg.AcceptedModels) != 0 ||
+		strings.Contains(msg.Message, pattern) ||
+		!strings.Contains(msg.Message, "This hive accepts only certain models. Ask a maintainer which ones.") ||
+		!strings.Contains(msg.Message, "https://github.com/testorg/testrepo/issues/new?") {
+		t.Errorf("connected relay should get generic guidance and a request link without regex: %+v", msg)
+	}
+}
+
 func TestModelRecheckAcceptedModelResumesWorkWithoutReconnect(t *testing.T) {
 	p, _ := dialPendingModel(t, pendingTestModel)
 	if got := p.ready(t, recheckUnlistedModel); got.Reason != taskUnavailableModelNotAccepted {
@@ -80,7 +98,7 @@ func TestModelHeldRelayGetsNoPushedFix(t *testing.T) {
 	got := captureFixDispatch(hub)
 	c := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
 	c.mu.Lock()
-	c.modelHold = &modelHold{Model: recheckUnlistedModel, Reason: taskUnavailableModelNotAccepted, AcceptedModels: []string{"anthropic/*"}}
+	c.modelHold = &modelHold{Model: recheckUnlistedModel, Reason: taskUnavailableModelNotAccepted}
 	c.mu.Unlock()
 	hub.fixQueue().Enqueue("alice", fixqueue.Item{Repo: "org/r", Number: 20, OpenedAt: time.Now().Add(-time.Hour), Cause: fixqueue.Cause{Check: "build"}})
 	hub.dispatchFixes("alice", []*ContributorConnection{c}, false)

@@ -98,10 +98,9 @@ func (s *ProfileStore) Acknowledgement(subscription string, savedScopeVersion ui
 	if err != nil {
 		return "unknown"
 	}
-	data, err := os.ReadFile(s.RelayPIDPath())
-	if err != nil {
-		return "unknown"
-	}
+	// The status snapshot names its PID, so pair it with whichever record in
+	// this config dir carries that PID: one dir can hold several per-instance
+	// records (#24315), and only the matching one may speak for this status.
 	var pidFile struct {
 		PID              int    `json:"pid"`
 		StartedAt        string `json:"started_at"`
@@ -109,8 +108,28 @@ func (s *ProfileStore) Acknowledgement(subscription string, savedScopeVersion ui
 		ContainerRuntime string `json:"container_runtime"`
 		ContainerName    string `json:"container_name"`
 	}
-	if json.Unmarshal(data, &pidFile) != nil || pidFile.PID != status.PID ||
-		pidFile.StartedAt != status.StartedAt || pidFile.Session == "" || pidFile.Session != status.Session {
+	matched := false
+	for _, path := range s.RelayPIDPaths() {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var candidate struct {
+			PID              int    `json:"pid"`
+			StartedAt        string `json:"started_at"`
+			Session          string `json:"session"`
+			ContainerRuntime string `json:"container_runtime"`
+			ContainerName    string `json:"container_name"`
+		}
+		if json.Unmarshal(data, &candidate) != nil || candidate.PID != status.PID ||
+			candidate.StartedAt != status.StartedAt || candidate.Session == "" || candidate.Session != status.Session {
+			continue
+		}
+		pidFile = candidate
+		matched = true
+		break
+	}
+	if !matched {
 		return "unknown"
 	}
 	if pidFile.ContainerName != "" {

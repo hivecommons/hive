@@ -1760,9 +1760,10 @@ full week back under every threshold).
 
 ### CI reporting reconciliation
 
-An unfinished required check is not green merely because its Actions workflow
-ended. PR CI evaluation now reports `ci-reporting-stalled` only after two fresh,
-consistent observations separated by a propagation grace. It verifies the exact
+An unfinished check that blocks CI is not green merely because its Actions
+workflow ended. PR CI evaluation reports `ci-reporting-stalled` for blocking
+check runs, including when there is no known required-check list, only after two
+fresh, consistent observations separated by a propagation grace. It verifies the exact
 current PR head, Actions App/check/suite provenance, owning workflow execution,
 latest attempt's job-to-check URL, and a final head/base/attempt consistency read.
 A newer execution, changed head, unsupported provider or unavailable API cannot
@@ -1968,7 +1969,12 @@ A PR is labelled only when all of these hold:
   `stage/080-awaiting-merge-admission`, `stage/095-pre-merge-soak` or
   `stage/100-merge-queue`. A PR with no stage, still in review (050, 060),
   sent back (070, 071, 072, 074), parked (085) or waiting on a person's merge
-  (090) is never labelled ([#22476](https://github.com/hivecommons/hive/issues/22476));
+  (090) is never labelled ([#22476](https://github.com/hivecommons/hive/issues/22476)).
+  With `merge_gate_self_satisfy_stage_050: true` (default off) a PR at
+  `stage/050-review-pending` is labelled too, under every other condition in
+  this list, so a green trusted PR no longer waits for a person's label round
+  while it sits in review
+  ([#24363](https://github.com/hivecommons/hive/issues/24363));
 - the repository's auto-merge is on — where a person merges every PR, the
   labels stay that person's to give;
 - Tide reports a `tide` commit status on the head. A repository that merges
@@ -1990,7 +1996,11 @@ governor:
   merge_gate_self_satisfy_enabled: true   # default on; false is the kill switch
   merge_gate_self_satisfy_soak: 15m       # PR and head age before labelling; 0 disables
   merge_gate_self_satisfy_max_per_pass: 3
+  merge_gate_self_satisfy_stage_050: false # default off; true also labels stage/050-review-pending
 ```
+
+The audit record carries the PR's stage (`stage=...`), so a write the
+`stage_050` opt-in made is distinguishable from an 080/095/100 one.
 
 ### Contributor-lane auto-merge
 

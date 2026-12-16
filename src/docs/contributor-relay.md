@@ -670,6 +670,9 @@ Important environment variables:
 | `CONTRIBUTOR_MODE` | `interactive` | `interactive` keeps a tmux/TTY session. `headless` is for one-shot/no-TTY task delivery. |
 | `HIVE_AGENT_SESSION` | `contributor` | tmux session name for interactive mode. |
 | `HIVE_SESSION` | backend name (`AGENT_BACKEND`) | Optional session label for running multiple relays under one GitHub account (see [Running multiple backends under one account](#running-multiple-backends-under-one-account)). Relays with distinct labels get independent session-scoped identities (`ContributorID#session`) on the hub, so their task leases, assignment cooldowns, failure streaks, and ownership fences do not collide. Auth, trust tier, model admission, and rate-limit accounting stay per-account: at most the tier's `max_concurrent` relays under one account hold a task at once, and the rest queue until a slot frees. Sanitized on the hub: only `[A-Za-z0-9._-]` survive, capped at 32 bytes; a label that sanitizes to empty counts as unset. Set it to the **empty string** to opt out — the relay then declares no session and keeps the bare per-account identity (the historical single-session behavior). |
+| `HIVE_CONTRIBUTOR_INSTANCE` | unset (default instance) | Names this relay's isolated instance. It keys the local PID record: the default instance keeps `contributor-relay.pid`, and an instance `X` uses `contributor-relay.<X>.pid`. Two relays with the same instance share one record and the second is refused; distinct instances run side by side. `just contribute-hive-instance <profile>` sets it to the profile name. See [Concurrent isolated relays](#concurrent-isolated-relays). |
+| `HIVE_RELAY_PID_FILE` | per instance (see above) | Explicit path of this relay's PID/state record. The local launcher sets it to the record the start guard just checked, so both halves always agree; leave it unset to use the per-instance default. |
+| `HIVE_LOCAL_RELAY_MAX_INSTANCES` | `32` | Upper bound on live isolated local relays in one contributor config dir. Past it, the local start guard refuses loudly and names this variable. A value that is not a positive integer falls back to the default rather than disabling the bound. |
 | `HIVE_CONTRIBUTOR_TEAM_METADATA` | unset | Opt in to the lightweight team-structure metadata used by `/api/leaderboard/teams` and the Leaderboard tab's team leagues. When set to `1`, `true`, `yes`, or `on`, the relay sends only distro/OS family (`/etc/os-release` ID, NAME, VERSION_ID, ID_LIKE on Linux), kernel release (`uname -r`), and agent backend. It never sends hostnames, local usernames, IPs, or hardware IDs. |
 | `HIVE_TEAM_OS_FAMILY` / `HIVE_TEAM_OS_ID` / `HIVE_TEAM_OS_NAME` / `HIVE_TEAM_OS_VERSION_ID` / `HIVE_TEAM_OS_ID_LIKE` / `HIVE_TEAM_KERNEL_RELEASE` / `HIVE_TEAM_AGENT_BACKEND` | auto-detected when team metadata is enabled | Optional overrides for the opt-in team declaration. Use these when a container should represent the host distro, a WSL relay should declare Windows/WSL, or an operator wants to join a cultural team without exposing exact release text. |
 | `HIVE_CONTRIBUTOR_QUOTA_GUARD` | `ask` | `ask` and `pause` hold new work at or below the effective reserve **when a reading source exists**. `off` is explicit session opt-out, not protection. No-source `unprovisioned` admits with a warning. See the [reader support table](#check-your-quota-protection) and [publisher mechanics](#how-the-reading-reaches-the-guard-kubestellarhive6967); Pi needs an explicit reading. |
@@ -1126,10 +1129,69 @@ The status file's `pid`, `started_at`, and per-start `session` match the PID rec
 ### Concurrent isolated relays
 
 **v6 only.** Use this when one machine should work for two Hives at the same
-time, with a different backend or model for each. A multi-hub subscription
-shares one worker and runs tasks serially; a named instance starts a separate
-relay for **one saved profile**. The existing unnamed relay and multi-hub
-workflow remain available.
+time, or for the SAME Hive with several models or efforts at once, each with a
+different backend, model or effort. A multi-hub subscription shares one worker
+and runs tasks serially; a named instance starts a separate relay for **one
+saved profile**. The existing unnamed relay and multi-hub workflow remain
+available.
+
+Two instances of ONE Hive are two sessions of the same contributor identity: the
+hub already accepts several relays from one contributor (25 lanes on one
+contributor is an observed, supported shape), keyed per session, so no second
+GitHub account is needed. The account's trust-tier concurrency limits still
+apply across all of them, and they all share your provider quota.
+
+#### Several instances of one Hive (same contributor, different model or effort)
+
+Create a second profile that targets the same hub. `hivectl hives add` accepts
+the same `--hub` again under a new name, and each profile records its own
+`backend`, `model` and `effort`, which the instance launcher projects as
+`AGENT_BACKEND`, `AGENT_MODEL` and `AGENT_REASONING_EFFORT`:
+
+```bash
+just contribute-hives add opus --hub wss://hive.example/contribute --backend claude --model opus --effort high
+just contribute-hives add sonnet --hub wss://hive.example/contribute --backend claude --model sonnet --effort medium
+just contribute-hive-instance opus
+just contribute-hive-instance sonnet
+```
+
+`hivectl hives session <name> --label <label>` copies an existing profile under a
+new name and stores the `HIVE_SESSION` label; `--backend`, `--model` and
+`--effort` override the copied values. Two profiles on one Hive are no longer
+reported as ambiguous by `hivectl hives hub` discovery, adoption review or
+refresh: those read the active (else first-by-name) instance, and an explicit
+`--hive` still targets one profile where a command needs an identity.
+
+#### One record per instance
+
+Each instance owns its local state record, so starting a second one never trips
+over the first:
+
+- The PID record is `contributor-relay.pid` for the default instance and
+  `contributor-relay.<instance>.pid` for a named one, under the contributor
+  config dir (or the instance's own dir). `hivectl` reads the default record plus
+  every per-instance record.
+- The local start guard keys on that record, not on "any relay is running": a
+  second relay for a DIFFERENT instance starts freely, while a second process on
+  the SAME record is refused (`A local relay is already running on this instance
+  record ...`). The relay repeats the check atomically at startup (`O_EXCL` on
+  the record), so two processes can never overwrite each other's only record
+  (hivecommons/hive#14833).
+- `just contribute-stop` with no name stops every recorded instance in the
+  config dir; `just contribute-stop <instance>` stops that instance's sessions.
+- Capacity stays explicit: one config dir runs at most
+  `HIVE_LOCAL_RELAY_MAX_INSTANCES` live isolated relays (default 32), and the
+  guard refuses loudly past it.
+- Only the PID record is keyed per instance. The remaining local state —
+  `relay-status.json`, `hubs-seen.json`, the relay activity history and the
+  GitHub token cache — stays per config dir, so two instances started inside
+  ONE config dir (setting `HIVE_CONTRIBUTOR_INSTANCE` by hand rather than
+  through `just contribute-hive-instance`) overwrite each other's status
+  snapshot: the last writer's `relay-status.json` wins, and `hivectl` pairs it
+  with whichever PID record matches its PID, so the other instance's
+  acknowledgement reads as `unknown`. Run each instance from its own config
+  dir — which the named-instance recipes above already do — when per-instance
+  status matters.
 
 #### Prepare your checkout and profiles
 
@@ -1223,10 +1285,11 @@ used for instances; rename those source profiles first.
 
 **Always include the profile name when stopping one instance.** The legacy
 `just contribute-stop` without a name stops all contributor containers,
-including named ones, and the default local relay. It is not a scoped stop.
+including named ones, and every recorded local relay (default and per-instance).
+It is not a scoped stop.
 Unnamed watch/status commands inspect the default config, not every instance.
 
-To change an instance's model, backend, credentials, or repository selection:
+To change an instance's model, backend, effort, credentials, or repository selection:
 stop that instance, update its source profile in `~/.config/hive/profiles.yml`
 (using the normal `hives` commands for supported profile operations), then run
 `just contribute-hive-instance <profile>` again. The launcher refreshes its
@@ -1241,6 +1304,46 @@ instance's generated `contributor.env` to save a model choice: the next
 instance launch replaces it. Changes made through
 `contribute-hive-instance-command` affect the instance copy, not its source,
 and are likewise replaced on its next launch.
+
+#### Several relays on one Hive
+
+A profile can carry named **relays**, each with its own backend, model and
+reasoning effort, to run (or compare) several models against one Hive. A relay
+reuses its Hive's registration token and repository selection, so adding one
+never registers again. Its name is an instance name: unique across all profiles
+and relays, case-insensitively, using letters, digits, `-`, `_` and `.`.
+
+From the Hives overlay (`just contribute-tui`), select a Hive and press `n`.
+The form takes a name, a backend, a model and an optional effort
+(`none|minimal|low|medium|high|xhigh|max|ultra`). It accepts only backends
+this machine has passed `just contribute-check <backend>` for, including the
+one `contribute-setup` configured. Before saving, it asks the Hive's
+`/api/contribute/check` whether its model allow-list
+(`hub.contribute_allow_models`) and effort floor
+(`hub.contribute_min_reasoning_effort`) admit the choice, and shows the
+accepted models and floor when they do not. On a relay line, `o` starts a
+stopped relay (`just contribute-hive-instance <relay>` in the background, its
+output in the instance's `relay-launch.log`) or stops a running one
+(`just contribute-stop <relay>`), `w` opens its watch view, `m` edits its
+backend, model and effort, and `d` removes it after you type its name. Edit and
+remove are refused while the relay runs. Removing a relay deletes the
+credential copies in its instance directory and keeps its logs.
+
+From a shell:
+
+```bash
+hivectl hives add acme --relay acme-opus --backend claude --model claude-opus-4-6 --effort high
+just contribute-hive-instance acme-opus
+hivectl hives remove acme-opus
+```
+
+Each relay projects its own `AGENT_BACKEND`, `AGENT_MODEL` and
+`AGENT_REASONING_EFFORT` into `instances/<relay>/contributor.env`, and uses its
+name as `HIVE_SESSION`, so two relays under one account hold separate task
+slots on the Hive. `contribute-hive-instance` gives these projected values
+precedence over an `AGENT_MODEL` or `AGENT_REASONING_EFFORT` exported in your
+shell, for profiles and relays alike. Two relays on one Hive pull from the
+same queue; the Hive schedules them as it schedules any two relays.
 
 #### Files, limits, and troubleshooting
 
@@ -1692,8 +1795,8 @@ Contributors declare their CLI backend and model when the relay connects. The **
 | Control | Config key | Behavior |
 |---|---|---|
 | **Allowed Models** | `contribute_allow_models` | Patterns for acceptable models — presets (`claude-opus*`, `claude-sonnet*`, `gpt-*`, `gemini*`, `deepseek*`) or custom wildcards/regex. A provider-prefixed name such as `anthropic/claude-opus-5-5` is checked both as reported and without its prefix, so `claude-opus*` admits it. **Empty list = all models accepted.** |
-| **Reject Unknown Models** | `contribute_reject_unknown_models` | When on (and the allowlist is non-empty), a contributor whose model matches nothing on the list is rejected **at connect time**. The rejection message lists the accepted models (the display names below, else the patterns) and the model request link, so the contributor knows what to switch to or whom to ask. A relay that connects before it has detected its model is admitted as pending instead: it is assigned no work until a later `ready` names a model, that name is checked against the list the same way, and a relay that names none within 5 minutes is rejected with a message saying how to set one. The 5-minute limit is checked when the relay next sends `ready` or declares standby, so a pending relay that sends neither keeps its connection, still with no work, until it disconnects. The check is not only at connect: every `ready` or standby declaration that names a model is filtered the same way (a contributor's model exception included), so a relay that changes model on the same connection, through `AGENT_MODEL_ROTATION` or a model switch inside its CLI, gets no work while it names a model the hive refuses. It is answered `task_unavailable` with reason `model_not_accepted` and the accepted patterns, and stays connected; the next `ready` that names an accepted model gets work again. |
-| **Accepted models shown to contributors** | `contribute_accepted_model_names` | Readable names, such as `Claude Opus 5`, shown in place of the patterns. Display only: admission still follows `contribute_allow_models`. Empty = show the patterns. The Model Filter settings warn when a name matches no pattern or a pattern has no name. |
+| **Reject Unknown Models** | `contribute_reject_unknown_models` | When on (and the allowlist is non-empty), a contributor whose model matches nothing on the list is rejected **at connect time**. The rejection message shows the same model guidance as the contributor page, including the request link. A relay that connects before it has detected its model is admitted as pending instead: it is assigned no work until a later `ready` names a model, that name is checked against the list the same way, and a relay that names none within 5 minutes is rejected with a message saying how to set one. The 5-minute limit is checked when the relay next sends `ready` or declares standby, so a pending relay that sends neither keeps its connection, still with no work, until it disconnects. The check is not only at connect: every `ready` or standby declaration that names a model is filtered the same way (a contributor's model exception included), so a relay that changes model on the same connection, through `AGENT_MODEL_ROTATION` or a model switch inside its CLI, gets no work while it names a model the hive refuses. It is answered `task_unavailable` with reason `model_not_accepted` and model guidance, and stays connected; the next `ready` that names an accepted model gets work again. |
+| **Accepted models shown to contributors** | `contribute_accepted_model_names` | Readable names, such as `Claude Opus 5`, shown in place of the patterns. Display only: admission still follows `contribute_allow_models`. With no names, simple patterns can be shown; regular expressions are hidden and contributors are directed to a maintainer. The Model Filter settings warn when an enforced regular expression has no readable names configured, or when the configured names and patterns do not match. |
 | **Model request link** | `contribute_model_request_url` | Where "Want to use a different model? Put in a request with a maintainer." points. Empty = a new issue on the hive's primary repository. Must be an absolute `http`/`https` URL. |
 
 The /contribute page shows an **accepted models** notice on its Onboarding tab, before the setup steps, and on its Operations tab. The notice is built from the live settings on each page load. It lists the models only while the allowlist is enforced, meaning `contribute_reject_unknown_models` is on **and** the allowlist is not empty, because otherwise every model is admitted. The effort floor below is enforced on its own and is shown whenever it is set.
