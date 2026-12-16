@@ -7,8 +7,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// governor.labels.stage.adoption.person_after / person_grace / person_repos /
-// person_human_repos default off (hivecommons/hive#19395): a config without
+// governor.labels.stage.adoption.person_after defaults to a non-zero timer in
+// the repositories an operator lists (hivecommons/hive#24247), while
+// person_repos / person_human_repos still default empty, so a config without
 // them never takes over a person's PR.
 func TestStagePersonTakeoverDefaultsOff(t *testing.T) {
 	var cfg Config
@@ -16,8 +17,11 @@ func TestStagePersonTakeoverDefaultsOff(t *testing.T) {
 		t.Fatalf("unmarshal: %v", err)
 	}
 	adoption := cfg.Governor.Labels.Stage.Adoption
-	if got := adoption.EffectivePersonAfter(); got != 0 {
-		t.Errorf("person_after = %v, want 0 (off)", got)
+	if got := adoption.EffectivePersonAfter(); got != DefaultPersonTakeoverAfter {
+		t.Errorf("person_after = %v, want the %v default", got, DefaultPersonTakeoverAfter)
+	}
+	if DefaultPersonTakeoverAfter <= 0 {
+		t.Errorf("DefaultPersonTakeoverAfter = %v, want a non-zero idle clock", DefaultPersonTakeoverAfter)
 	}
 	if got := adoption.EffectivePersonGrace(); got != DefaultPersonTakeoverGrace {
 		t.Errorf("person_grace = %v, want the %v default", got, DefaultPersonTakeoverGrace)
@@ -93,10 +97,39 @@ func TestStagePersonGraceFallsBackToDefault(t *testing.T) {
 	if got := (StageAdoptionConfig{PersonGrace: "48h"}).EffectivePersonGrace(); got != 48*time.Hour {
 		t.Errorf("person_grace 48h = %v", got)
 	}
-	for _, raw := range []string{"", "0", "-1h", "soon"} {
+	// An explicit "0" turns the timer off; every other unset/invalid value
+	// keeps the non-zero default so an unresponsive author is not an
+	// immortal decision park (hivecommons/hive#24247).
+	for _, raw := range []string{"0", "0s"} {
 		if got := (StageAdoptionConfig{PersonAfter: raw}).EffectivePersonAfter(); got != 0 {
 			t.Errorf("person_after %q = %v, want 0 (off)", raw, got)
 		}
+	}
+	for _, raw := range []string{"", "-1h", "soon"} {
+		if got := (StageAdoptionConfig{PersonAfter: raw}).EffectivePersonAfter(); got != DefaultPersonTakeoverAfter {
+			t.Errorf("person_after %q = %v, want the %v default", raw, got, DefaultPersonTakeoverAfter)
+		}
+	}
+	if got := (StageAdoptionConfig{PersonAfter: "36h"}).EffectivePersonAfter(); got != 36*time.Hour {
+		t.Errorf("person_after 36h = %v, want the configured value", got)
+	}
+}
+
+// hivecommons/hive#24247: with person_after unset the non-zero default applies
+// in a listed repository at ACMM L6, and an unlisted repository stays exempt.
+func TestStagePersonTakeoverUsesDefaultTimer(t *testing.T) {
+	level := func(n int) *int { return &n }
+	cfg := &Config{ACMMLevel: level(6)}
+	cfg.Governor.Labels.Stage.Adoption.PersonHumanRepos = []string{"acme/widget"}
+	if !cfg.PersonTakeoverAllowed("acme/widget", true) {
+		t.Fatal("a listed repo at L6 with the default person_after must allow takeover")
+	}
+	if cfg.PersonTakeoverAllowed("acme/other", true) {
+		t.Fatal("an unlisted repo must stay exempt even with the default timer")
+	}
+	cfg.Governor.Labels.Stage.Adoption.PersonAfter = "0"
+	if cfg.PersonTakeoverAllowed("acme/widget", true) {
+		t.Fatal("an explicit person_after: 0 must turn the timer off")
 	}
 }
 

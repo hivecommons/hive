@@ -108,6 +108,25 @@ func TestDelegateDecisionEffectTimeout(t *testing.T) {
 	}
 }
 
+func TestAuthorSilenceTimeoutDuration(t *testing.T) {
+	t.Parallel()
+	cases := map[string]time.Duration{
+		"":       DefaultDelegateDecisionAuthorSilenceTimeout,
+		"  ":     DefaultDelegateDecisionAuthorSilenceTimeout,
+		"bogus":  DefaultDelegateDecisionAuthorSilenceTimeout,
+		"-5m":    DefaultDelegateDecisionAuthorSilenceTimeout,
+		"0":      DefaultDelegateDecisionAuthorSilenceTimeout,
+		"90m":    90 * time.Minute,
+		"6h":     6 * time.Hour,
+		" 12h\n": 12 * time.Hour,
+	}
+	for raw, want := range cases {
+		if got := (DelegateDecisionConfig{AuthorSilenceTimeout: raw}).AuthorSilenceTimeoutDuration(); got != want {
+			t.Errorf("AuthorSilenceTimeout %q → %v, want %v", raw, got, want)
+		}
+	}
+}
+
 func TestRequiresHumanDefaultApproveOptIn(t *testing.T) {
 	t.Parallel()
 	if (DelegateDecisionConfig{}).RequiresHumanDefaultApproveEnabled() {

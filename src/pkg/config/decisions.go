@@ -124,6 +124,14 @@ type DelegateDecisionConfig struct {
 	// reason and the concrete options, and a follow-up comment says so on
 	// the PR (hivecommons/hive#14822). A Go duration string; default 30m.
 	EffectTimeout string `yaml:"effect_timeout,omitempty" json:"effect_timeout,omitempty"`
+	// AuthorSilenceTimeout (`decisions.delegate.author_silence_timeout`) is
+	// how long a recorded "ask the author to fix CI" direction may sit with
+	// no new commit and no author reply before the row moves from waiting
+	// on the author to offering adoption ("adopt due to no response"). The
+	// window is judged from the direction's recorded time, and a new commit
+	// on the branch ends the wait immediately. A Go duration string;
+	// default 6h.
+	AuthorSilenceTimeout string `yaml:"author_silence_timeout,omitempty" json:"author_silence_timeout,omitempty"`
 	// RequiresHumanDefaultApprove (`decisions.delegate.requires_human_default_approve`)
 	// extends the delegate's default-approve to a PR the review swarm parked
 	// on `requires_human` with nothing left to answer: zero findings and no
@@ -193,6 +201,22 @@ func (c DelegateDecisionConfig) EffectTimeoutDuration() time.Duration {
 	d, err := time.ParseDuration(raw)
 	if err != nil || d <= 0 {
 		return DefaultDelegateDecisionEffectTimeout
+	}
+	return d
+}
+
+// DefaultDelegateDecisionAuthorSilenceTimeout is the author_silence_timeout
+// default: how long an "ask the author to fix CI" direction waits before the
+// row offers adoption.
+const DefaultDelegateDecisionAuthorSilenceTimeout = 6 * time.Hour
+
+// AuthorSilenceTimeoutDuration parses AuthorSilenceTimeout, falling back to
+// the default when unset or unparsable (a bad value must not make an author
+// look silent at once or never).
+func (c DelegateDecisionConfig) AuthorSilenceTimeoutDuration() time.Duration {
+	d, err := time.ParseDuration(strings.TrimSpace(c.AuthorSilenceTimeout))
+	if err != nil || d <= 0 {
+		return DefaultDelegateDecisionAuthorSilenceTimeout
 	}
 	return d
 }

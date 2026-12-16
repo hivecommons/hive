@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/github/automerge"
@@ -86,6 +87,17 @@ type StageTrackerDecided struct {
 	// HumanMerges marks an approval on a repo whose auto-merge is off: a
 	// person merges the PR, so the row waits on a person, not the hive.
 	HumanMerges bool `json:"human_merges,omitempty"`
+	// Asked names the author lane a direction was dispatched to ("the author
+	// agent", "@x's clanker", "the hive's fixer"); "" when no lane carries a
+	// direction on this item. AskedAt is when the direction was recorded and
+	// WaitingSeconds how long it has waited (deferred/adoptable only).
+	Asked          string     `json:"asked,omitempty"`
+	AskedAt        *time.Time `json:"asked_at,omitempty"`
+	WaitingSeconds int64      `json:"waiting_seconds,omitempty"`
+	// NewCommit is true when a commit landed after the ask; Adoptable is true
+	// once the author-silence window elapsed with no new commit.
+	NewCommit bool `json:"new_commit,omitempty"`
+	Adoptable bool `json:"adoptable,omitempty"`
 }
 
 // StageTrackerAdoptedFrom is the `adopted_from` field of the hive's copy
@@ -115,6 +127,14 @@ const (
 	decidedEffectLanded   = "landed"
 	decidedEffectTimedOut = "timed-out"
 	decidedEffectNone     = "none"
+	// decidedEffectDeferred is a recorded "ask the author to fix CI" that has
+	// not produced a new commit yet: the item is explicitly waiting on the
+	// author lane, who was told and when (hivecommons/hive#24094 / #24152).
+	decidedEffectDeferred = "deferred"
+	// decidedEffectAdoptable is the same ask past
+	// decisions.delegate.author_silence_timeout with no new commit: the row
+	// offers "adopt due to no response" instead of waiting on the author.
+	decidedEffectAdoptable = "adoptable"
 )
 
 // stageTrackerQueuedForMergeWord is the one chevron word for every
@@ -152,7 +172,16 @@ var decidedVerbs = map[string]decidedVerb{
 // direct approve / queue-merge / merge-now. "" when the action records no
 // decision the row can project.
 func stageTrackerDecidedVerdict(a *StageTrackerOperatorAction) string {
-	if a == nil || a.Outcome != operatorActionOutcomeApplied {
+	if a == nil {
+		return ""
+	}
+	// A stall settles the ledger entry as no-effect (or no-op on a repeat
+	// click); the recorded decision still exists and must keep its row
+	// projection, or the row falls back to "Needs human · decision" and the
+	// owner cannot tell the action did anything (hivecommons/hive#24094).
+	switch a.Outcome {
+	case operatorActionOutcomeApplied, operatorActionOutcomeNoEffect, operatorActionOutcomeNoOp:
+	default:
 		return ""
 	}
 	switch a.Action {
@@ -168,7 +197,7 @@ func stageTrackerDecidedVerdict(a *StageTrackerOperatorAction) string {
 // its newest recorded action, or nil when none is a decision, on a repo
 // the hive merges.
 func stageTrackerDecided(it StageTrackerItem, sweep automerge.SweepState, now time.Time, timeout time.Duration) *StageTrackerDecided {
-	return stageTrackerDecidedWith(it, sweep, now, timeout, false)
+	return stageTrackerDecidedWith(it, sweep, now, timeout, false, config.DefaultDelegateDecisionAuthorSilenceTimeout)
 }
 
 // stageTrackerDecidedWith is stageTrackerDecided with whether a person
@@ -178,7 +207,7 @@ func stageTrackerDecided(it StageTrackerItem, sweep automerge.SweepState, now ti
 // there projects onto 090 Ready for human merge — "a person merges it" —
 // rather than 080 "Queued for merge · next pass", and never times out:
 // no hive pass is coming, so its absence is not a stall.
-func stageTrackerDecidedWith(it StageTrackerItem, sweep automerge.SweepState, now time.Time, timeout time.Duration, humanMerges bool) *StageTrackerDecided {
+func stageTrackerDecidedWith(it StageTrackerItem, sweep automerge.SweepState, now time.Time, timeout time.Duration, humanMerges bool, silence time.Duration) *StageTrackerDecided {
 	a := it.LastOperatorAction
 	verdict := stageTrackerDecidedVerdict(a)
 	if verdict == "" {
@@ -219,6 +248,9 @@ func stageTrackerDecidedWith(it StageTrackerItem, sweep automerge.SweepState, no
 		d.Text = "Approval recorded · " + parked + " not lifted yet, not queued for merge — approve again to retry"
 		d.Title = d.Text
 		return d
+	}
+	if verdict == string(delegatedecision.VerdictDirection) {
+		return stageTrackerDecidedDirection(it, d, a, now, silence)
 	}
 	moved := a.StageAt != 0 && it.Stage != a.StageAt
 	personNext := ""
@@ -267,6 +299,86 @@ func stageTrackerDecidedWith(it StageTrackerItem, sweep automerge.SweepState, no
 	}
 	d.Title = stageTrackerDecidedTitle(d, verb.Plain, next, now)
 	return d
+}
+
+// stageTrackerDirectionAsked names the lane a recorded direction was sent to
+// and whether any agent carries it. A person's PR has no lane: the direction
+// has nowhere to go (the same rule as delegatedecision.DirectionCarrier).
+func stageTrackerDirectionAsked(it StageTrackerItem) (string, bool) {
+	if it.AdoptedBy > 0 || it.Stage == stagelabels.AdoptedByHive.Number() {
+		return "the hive's fixer", true
+	}
+	switch it.AuthorKind {
+	case authorKindClanker:
+		if a := strings.TrimSpace(it.Author); a != "" {
+			return "@" + a + "'s clanker", true
+		}
+		return "the author's clanker", true
+	case authorKindHuman:
+		return "", false
+	}
+	return "the author agent", true
+}
+
+// stageTrackerDecidedDirection projects a recorded "ask the author to fix CI"
+// direction: deferred while the author lane has not pushed a new commit, and
+// adoptable once the author-silence window elapses. A new commit means the ask
+// was carried out. The row names who was asked, when, and how long it waited,
+// instead of falling back to "Needs human · decision" (hivecommons/hive#24094).
+func stageTrackerDecidedDirection(it StageTrackerItem, d *StageTrackerDecided, a *StageTrackerOperatorAction, now time.Time, silence time.Duration) *StageTrackerDecided {
+	asked, reached := stageTrackerDirectionAsked(it)
+	d.Asked = asked
+	var waited time.Duration
+	if !a.At.IsZero() {
+		at := a.At
+		d.AskedAt = &at
+		waited = now.Sub(a.At)
+		if waited < 0 {
+			waited = 0
+		}
+		d.WaitingSeconds = int64(waited / time.Second)
+	}
+	d.NewCommit = a.HeadSHA != "" && strings.TrimSpace(it.Head) != "" && !strings.EqualFold(a.HeadSHA, strings.TrimSpace(it.Head))
+	when := stageTrackerHHMM(a.At)
+	switch {
+	case d.NewCommit:
+		d.Effect = decidedEffectLanded
+		d.Word = "Sent back"
+		d.Text = "A new commit landed since the ask · checks re-run on it"
+	case !reached:
+		d.Effect = decidedEffectDeferred
+		d.Word = "Asked author"
+		d.Text = "Asked at " + when + " · waiting " + formatSinceWords(waited) + " · no author lane carries it"
+	case silence > 0 && waited >= silence:
+		d.Effect = decidedEffectAdoptable
+		d.Word = "Adoptable"
+		d.Adoptable = true
+		d.Text = "Author silent " + formatSinceWords(waited) + " · adopt due to no response"
+	default:
+		d.Effect = decidedEffectDeferred
+		d.Word = "Asked author"
+		d.Text = "Asked " + asked + " at " + when + " · waiting " + formatSinceWords(waited)
+	}
+	// A row still wearing 085 keeps its question if left there; project it to
+	// 070 Fixing so the chevron matches the deferred state.
+	if it.Stage == stagelabels.NeedsDecision.Number() {
+		d.StageBefore, d.Stage, d.stage = it.Stage, stagelabels.Fixing.Number(), stagelabels.Fixing
+	}
+	next := ""
+	if !reached {
+		next = "no agent carries a direction on this PR; leave a changes-requested review on GitHub"
+	}
+	d.Title = stageTrackerDecidedTitle(d, "direction given", next, now)
+	return d
+}
+
+// stageTrackerHHMM renders a decision time as the row's clock ("00:29 UTC"),
+// or a plain placeholder when it was not recorded.
+func stageTrackerHHMM(t time.Time) string {
+	if t.IsZero() {
+		return "an unknown time"
+	}
+	return t.UTC().Format("15:04") + " UTC"
 }
 
 // stageTrackerParkLabelOn returns the needs-decision park label a PR row
@@ -346,6 +458,8 @@ func stageTrackerDecidedTitle(d *StageTrackerDecided, plain, next string, now ti
 		}
 	case decidedEffectTimedOut:
 		title += "; not in effect after " + formatETA(time.Duration(d.EffectTimeoutSeconds)*time.Second) + " — see the row menu"
+	case decidedEffectDeferred, decidedEffectAdoptable:
+		title += "; " + d.Text
 	case decidedEffectNone:
 		title += "; nothing changes by itself"
 	}
@@ -362,7 +476,14 @@ func coverReason(pr int, stage stagelabels.Stage) string {
 // the stage the decision leads to, so the chevron, pill and counts read
 // the decided state instead of the 090 it still wears on GitHub.
 func stageTrackerProjectDecided(it *StageTrackerItem, d *StageTrackerDecided, sweep automerge.SweepState, now time.Time) {
-	if it == nil || d == nil || d.Effect != decidedEffectPending {
+	if it == nil || d == nil {
+		return
+	}
+	if d.Effect == decidedEffectDeferred || d.Effect == decidedEffectAdoptable {
+		stageTrackerProjectDeferred(it, d)
+		return
+	}
+	if d.Effect != decidedEffectPending {
 		return
 	}
 	stage := d.stage
@@ -392,6 +513,33 @@ func stageTrackerProjectDecided(it *StageTrackerItem, d *StageTrackerDecided, sw
 	}
 }
 
+// stageTrackerProjectDeferred renders the deferred / adoptable state of a
+// recorded direction: the caption says who was asked, when and how long it has
+// waited, and (past the author-silence window) the row offers adoption. It
+// clears the stale Needs human / Needs decision pills so the row no longer
+// reads as an unanswered decision.
+func stageTrackerProjectDeferred(it *StageTrackerItem, d *StageTrackerDecided) {
+	it.Caption, it.Actor = d.Text, StageActorHive
+	it.DecisionNeeded = nil
+	it.HumanMergeReason, it.HumanMergeReasonText, it.ManualMerge, it.HumanApprover = "", "", false, ""
+	it.Modifiers = slices.DeleteFunc(it.Modifiers, func(m string) bool { return m == modNeedsHuman || m == modNeedsDecision || m == modStalled })
+	if it.Kind == "pr" && d.stage != stagelabels.None {
+		it.Stage, it.StageSlug, it.StageLabel = d.stage.Number(), d.stage.Slug(), d.stage.Label()
+		t := d.At
+		it.StageSince = &t
+		if d.stage == stagelabels.Fixing {
+			// The row left the decision park: do not keep the stale merge
+			// gate from 085 beside the deferred caption.
+			it.MergeGate = nil
+		}
+	}
+	if d.Adoptable && it.Adoption == nil {
+		t := d.At
+		it.Adoption = &StageTrackerAdoption{Author: it.Author, Due: true, Action: decisionActionAdopt, Since: &t,
+			Text: "author silent " + formatSinceWords(time.Duration(d.WaitingSeconds)*time.Second) + " · adopt?"}
+	}
+}
+
 // stageTrackerHumanMerges reports a repo whose auto-merge is off
 // (config.RepoAutoMergeEnabled), as the build path's 000-new caption reads
 // it; false without a config, the projection before this check.
@@ -418,7 +566,7 @@ func (s *Server) applyDecidedProjection(items []StageTrackerItem, now time.Time)
 			continue
 		}
 		prs[it.Repo+"#"+strconv.Itoa(it.Number)] = it
-		if it.Decided = stageTrackerDecidedWith(*it, sweep, now, timeout, s.stageTrackerHumanMerges(it.Repo)); it.Decided != nil {
+		if it.Decided = stageTrackerDecidedWith(*it, sweep, now, timeout, s.stageTrackerHumanMerges(it.Repo), s.delegatedAuthorSilenceTimeout()); it.Decided != nil {
 			stageTrackerProjectDecided(it, it.Decided, sweep, now)
 		}
 	}
@@ -443,7 +591,7 @@ func (s *Server) applyDecidedProjection(items []StageTrackerItem, now time.Time)
 			stageTrackerFollowAdoption(it, pr, copy)
 			continue
 		}
-		if pr.Decided != nil && pr.Decided.Effect == decidedEffectPending && it.Mirrored {
+		if pr.Decided != nil && (pr.Decided.Effect == decidedEffectPending || pr.Decided.Effect == decidedEffectDeferred || pr.Decided.Effect == decidedEffectAdoptable) && it.Mirrored {
 			it.Decided = pr.Decided
 			stageTrackerProjectDecided(it, it.Decided, sweep, now)
 			it.MergeGate = pr.MergeGate

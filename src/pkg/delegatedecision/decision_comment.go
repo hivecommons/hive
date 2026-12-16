@@ -224,11 +224,38 @@ func IsStalledComment(body, rule string) bool {
 	return rule == "" || strings.Contains(body, " rule="+strings.TrimSpace(rule)+" ")
 }
 
+// StallFacts is what the stalled follow-up actually knows about the ask, so
+// "Why it hasn't" names a concrete cause instead of restating the symptom the
+// action was meant to fix (hivecommons/hive#24094 / #24152). Known is false
+// for decisions that ask no lane (an adoption, a close), which keep the
+// glossaried reason alone.
+type StallFacts struct {
+	Known bool
+	// Lane is who was told ("the author agent", "@x's clanker", "the hive's
+	// fixer"); empty when no lane carries a direction on this item.
+	Lane string
+	// LaneReached is true when the request was dispatched to an agent.
+	LaneReached bool
+	// LaneStatus is the lane's last observed status or error in plain words.
+	LaneStatus string
+	// NewCommit is true when a commit landed on the branch after the ask.
+	NewCommit bool
+	// Head is the branch head the fact was read at (for the short SHA).
+	Head string
+}
+
 // StalledCommentBody is the follow-up the delegate posts when the decision
 // recorded at decidedAt has not caused its expected effect: what was
 // decided, when, what should have happened, why it has not (plain words
 // from the glossary for the lane reason), and what the owner can do.
 func StalledCommentBody(d Decision, kind Kind, decidedAt time.Time, whySlug string, options []string, hiveID string) string {
+	return StalledCommentBodyWith(d, kind, decidedAt, whySlug, options, hiveID, StallFacts{})
+}
+
+// StalledCommentBodyWith is StalledCommentBody with the concrete facts of
+// the ask, so "Why it hasn't" can name the lane that was told, its last
+// status, and whether a new commit has appeared.
+func StalledCommentBodyWith(d Decision, kind Kind, decidedAt time.Time, whySlug string, options []string, hiveID string, facts StallFacts) string {
 	eff := ExpectedEffect(d, kind)
 	var b strings.Builder
 	fmt.Fprintf(&b, "**Hive decided %s at %s, but it hasn't taken effect.**", ActionPlainOn(d, kind), decidedAt.UTC().Truncate(time.Second).Format(time.RFC3339))
@@ -239,6 +266,9 @@ func StalledCommentBody(d Decision, kind Kind, decidedAt time.Time, whySlug stri
 	if strings.TrimSpace(whySlug) == "" {
 		why = Detail(GlossaryEffectUnknown)
 	}
+	if facts.Known {
+		why = stallFactsLine(facts, decidedAt) + why
+	}
 	fmt.Fprintf(&b, "\n**Why it hasn't:** %s", why)
 	if len(options) > 0 {
 		fmt.Fprintf(&b, "\n**What you can do:** %s.", strings.Join(options, " · "))
@@ -247,6 +277,41 @@ func StalledCommentBody(d Decision, kind Kind, decidedAt time.Time, whySlug stri
 	}
 	fmt.Fprintf(&b, "\n\n_Posted by the hive as the owner's delegate; the rule was: %s (`%s`)._\n%s", RulePlain(d.Rule), d.Rule, StalledMarker(hiveID, d.Rule))
 	return b.String()
+}
+
+// stallFactsLine names the lane, its last status, and whether the branch has
+// moved, as a sentence (with a trailing space) that leads "Why it hasn't".
+func stallFactsLine(f StallFacts, decidedAt time.Time) string {
+	if !f.LaneReached {
+		return "The request never reached a lane: no author agent, clanker or fixer carries a direction on this item. "
+	}
+	lane := strings.TrimSpace(f.Lane)
+	if lane == "" {
+		lane = "the author lane"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "The request was dispatched to %s at %s. ", lane, decidedAt.UTC().Truncate(time.Second).Format(time.RFC3339))
+	if s := strings.TrimSpace(f.LaneStatus); s != "" {
+		fmt.Fprintf(&b, "Its last observed status: %s. ", strings.TrimSuffix(s, "."))
+	}
+	switch {
+	case f.NewCommit:
+		b.WriteString("A new commit has landed on the branch since the ask. ")
+	case strings.TrimSpace(f.Head) != "":
+		fmt.Fprintf(&b, "No new commit has landed on the branch since the ask (head %s). ", shortStallSHA(f.Head))
+	default:
+		b.WriteString("No new commit has landed on the branch since the ask. ")
+	}
+	return b.String()
+}
+
+// shortStallSHA is the seven-character prefix of a commit SHA.
+func shortStallSHA(sha string) string {
+	sha = strings.TrimSpace(sha)
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
 }
 
 // CapitalizeFirst upper-cases the first byte of a trimmed phrase.
