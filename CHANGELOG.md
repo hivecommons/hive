@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.241.1)
+
+### Fixed
+
+- relay: review follow-ups for concurrent isolated relays (#24343)
+- Activity monitor: an item parked at a repair stage (070 fixing, 071 needs-author, 072 returned-to-contributor), 074 or 085 now offers Adopt when adoption is enabled, the maintainer policy is adopt, the head is same-repo or a fork that allows maintainer edits, and the author's clanker lane is not live, so a maintainer can take over an item whose lane went offline and can no longer progress it ([#24311](https://github.com/hivecommons/hive/pull/24311)). The row's Adopt now supersedes an editable fork into a hive copy instead of being hidden by an earlier in-place `fork-rehome-refused`; a fork without maintainer edits and the automatic adoption clock still refuse to re-home a fork.
+
 ## 2026-12-16 (v6.241.0)
 
 ### Added
