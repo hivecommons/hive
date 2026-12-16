@@ -575,7 +575,7 @@ func stageWithClaimLabel(ctx context.Context, gh *github.Client, c claims.Claim,
 	if gh == nil {
 		return nil
 	}
-	labelErr := error(nil)
+	var labelErr error
 	if previous != nil && previous.Holder != "" {
 		labelErr = gh.RemoveClaimedByLabel(ctx, previous.Repo, previous.Issue, *previous)
 	}
