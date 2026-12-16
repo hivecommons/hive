@@ -315,7 +315,7 @@ func buildEffectiveModelsSegments(prs []ghpkg.PullRequest, runs []TaskRunRecord,
 	}
 	if normalizeEffectiveModelsFilter(filter) != effectiveModelsFilterHive {
 		for _, rec := range runs {
-			if taskRunEnvironmentFailure(rec) {
+			if taskRunEnvironmentFailure(rec) || isFixTaskRun(rec) {
 				continue
 			}
 			addRun(byHarness, formatHarnessVersionTag(runHarnessName(rec), rec.HarnessVersion))
