@@ -1294,13 +1294,37 @@ commands `hivectl contribute tokens list`, `tokens revoke <contributor>`, and
 trust tiers. See [token expiry and incident response](contributor-token-policy.md)
 for policy settings, API equivalents, migration and relay restart instructions.
 
+#### GitHub sign-in without the gh CLI
+
+The contributor commands take your GitHub identity and token from the `gh` CLI. A client that runs GitHub's browser sign-in itself, such as a desktop app, can hand the result to hivectl instead, so the machine does not need `gh`:
+
+```bash
+printf '%s' "$TOKEN" | hivectl contribute github-sign-in --stdin -o json
+hivectl contribute github-sign-out
+```
+
+`github-sign-in` reads one GitHub user access token from stdin (on a terminal it prompts with echo off, with or without `--stdin`). The token needs the scopes `gh auth login` asks for: `repo` and `read:org`. hivectl checks it with `GET https://api.github.com/user` and saves it only when GitHub accepts it with those scopes; a refused token exits with code 3 and leaves any earlier sign-in in place. It never takes the token as an argument or flag value, and never prints it:
+
+```json
+{ "ok": true, "login": "octocat", "scopes": ["read:org", "repo"], "expires_at": null }
+```
+
+The sign-in is stored owner-only (0600 files in a 0700 directory) in the contributor config directory (`~/.config/hive`, or `HIVE_CONTRIBUTOR_CONFIG_DIR`):
+
+| File | Used by |
+| --- | --- |
+| `gh/hosts.yml` | `just contribute-hive` mounts a read-only copy as the container's `~/.config/gh` instead of the host's, so `gh` in the container uses this sign-in. |
+| `gh-auth.env` | `GH_TOKEN` for the relay launchers, the same file `just contribute-setup` writes from `gh`. |
+
+While a sign-in is stored, `hives add`, `hives reissue`, `contribute login` and the TUI use it instead of `gh`. `hives add` asks GitHub who you are each time, so an expired or revoked token stops it with a `GitHub login hold` error that names both fixes: sign in again, or run `github-sign-out` to go back to `gh`. `github-sign-out` deletes `gh/hosts.yml`, and deletes `gh-auth.env` only if it still holds the stored token. A relay that is already running keeps the old token until you restart it.
+
 ### hives — named profiles for the hives you contribute to
 
 `hives` manages your local contributor profiles: one saved identity and credential per Hive. It does not use a dashboard API client, so `--server` and `--token-env` do not select a profile. Discovery and registration can still contact a hub.
 
 #### First use: inspect, choose and check
 
-On a new contributor machine, complete `just contribute-setup <backend>` first. `hives add` performs only registration; it does not replace GitHub login or the backend CLI preflight.
+On a new contributor machine, complete `just contribute-setup <backend>` first. `hives add` performs only registration; it does not replace GitHub login or the backend CLI preflight. On a machine without `gh`, store a GitHub sign-in with [`hivectl contribute github-sign-in`](#github-sign-in-without-the-gh-cli) before `hives add`.
 
 ```bash
 hivectl hives list

@@ -2156,6 +2156,8 @@ contribute-hive backend="" mode="docker": check-version
       DOCKER_ROOTLESS=""
       CONFIG_MOUNT_SRC="{{config_dir}}"
       GH_MOUNT_SRC="${HOME}/.config/gh"
+      GH_STAGE=""
+      GH_SIGNIN_MOUNT_ARGS=()
       ROOTLESS_STAGES=()
       if [[ "$RUNTIME" == "docker" ]] \
          && "$RUNTIME" info --format '{{ "{{" }}.SecurityOptions{{ "}}" }}' 2>/dev/null | grep -q 'name=rootless'; then
@@ -2946,13 +2948,30 @@ contribute-hive backend="" mode="docker": check-version
           echo "             Check the host's OOM logs for system-wide memory pressure."
         fi
       }
+      # #24539: a GitHub sign-in stored by `hivectl contribute github-sign-in`
+      # replaces the host's ~/.config/gh as the container's gh config, so a
+      # machine without gh can run a relay. Like the env files, it is staged:
+      # the copy is mounted read-only as ~/.config/gh AND over the original's
+      # path inside the read-write config mount, so the container can never
+      # rewrite the credential hivectl reads on the host. The cleanup trap
+      # removes GH_STAGE.
+      if [[ -f "{{config_dir}}/gh/hosts.yml" ]]; then
+        GH_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/hive-gh-stage.XXXXXX")"
+        chmod 700 "${GH_STAGE}"
+        cp -p "{{config_dir}}/gh/hosts.yml" "${GH_STAGE}/hosts.yml"
+        chmod 600 "${GH_STAGE}/hosts.yml"
+        GH_MOUNT_SRC="${GH_STAGE}"
+        GH_SIGNIN_MOUNT_ARGS=(-v "${GH_STAGE}:/home/dev/.config/hive/gh${ROSUF}")
+      fi
       if [[ -n "$DOCKER_ROOTLESS" ]]; then
         CONFIG_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/hive-config-stage.XXXXXX")"
         chmod 700 "${CONFIG_STAGE}"
         cp -a "{{config_dir}}/." "${CONFIG_STAGE}/"
         CONFIG_MOUNT_SRC="${CONFIG_STAGE}"
         ROOTLESS_STAGES+=("${CONFIG_STAGE}")
-        if [[ -d "${HOME}/.config/gh" ]]; then
+        if [[ -n "${GH_STAGE}" ]]; then
+          ROOTLESS_STAGES+=("${GH_STAGE}")
+        elif [[ -d "${HOME}/.config/gh" ]]; then
           GH_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/hive-gh-stage.XXXXXX")"
           chmod 700 "${GH_STAGE}"
           cp -a "${HOME}/.config/gh/." "${GH_STAGE}/"
@@ -2978,6 +2997,7 @@ contribute-hive backend="" mode="docker": check-version
         ${CLI_MOUNTS} \
         "${CLI_ENV_ARGS[@]}" \
         -v "${GH_MOUNT_SRC}:/home/dev/.config/gh${ROSUF}" \
+        "${GH_SIGNIN_MOUNT_ARGS[@]}" \
         -e HIVE_HUB="${HIVE_HUB:-{{hive_hub}}}" \
         -e AGENT_BACKEND="${BACKEND}" \
         -e GH_TOKEN="${GH_TOKEN:-}" \
@@ -3288,6 +3308,17 @@ contribute-hive-instance profile backend="" mode="docker":
     fi
     cp -- "${BASE_CONFIG_DIR}/gh-auth.env" "${INSTANCE_DIR}/gh-auth.env"
     chmod 600 "${INSTANCE_DIR}/gh-auth.env"
+    # #24539: a sign-in stored by `hivectl contribute github-sign-in` follows
+    # gh-auth.env into the instance, so contribute-hive mounts it for the
+    # container's gh; after a sign-out the instance copy goes too.
+    if [[ -f "${BASE_CONFIG_DIR}/gh/hosts.yml" ]]; then
+      mkdir -p -- "${INSTANCE_DIR}/gh"
+      chmod 700 "${INSTANCE_DIR}/gh"
+      cp -- "${BASE_CONFIG_DIR}/gh/hosts.yml" "${INSTANCE_DIR}/gh/hosts.yml"
+      chmod 600 "${INSTANCE_DIR}/gh/hosts.yml"
+    else
+      rm -f -- "${INSTANCE_DIR}/gh/hosts.yml"
+    fi
     # contribute-hive lets the environment override contributor.env; a relay's
     # own model and effort must not be replaced by whatever this shell exports.
     while IFS='=' read -r _key _value; do

@@ -85,6 +85,8 @@ just contribute-hive
 
 `contribute-setup` is one-time per hive: it registers you (your GitHub identity plus a registration token stored in `${HOME}/.config/hive/contributor.env`), authenticates `gh`, and verifies the CLI backend you chose. Every hive also serves a landing page at **`https://<hive-dashboard>/contribute`** with live queue stats and copy-paste setup commands tailored to the CLI you pick.
 
+Without `gh`, a client that ran GitHub's sign-in itself can pipe the token to `hivectl contribute github-sign-in --stdin`, then register with `hivectl hives add`. The container launch then mounts a read-only copy of that sign-in as the container's `~/.config/gh` instead of the host's; see [GitHub sign-in without the gh CLI](hivectl.md#github-sign-in-without-the-gh-cli).
+
 `contribute-hive` starts the relay in one of two modes:
 
 ```bash
