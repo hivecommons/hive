@@ -354,8 +354,12 @@ test('activity, contributors and customers mirror the macOS readouts', () => {
 
 test('activity: the two empty run states render distinctly, never as silence', () => {
   const quiet = SEED[P.activity];
-  const note = (over) => blocks(Core.card('activity', { [P.activity]: ok(Object.assign({}, quiet, over)) }, null, true, 'css'), 'note')
-    .map((n) => n.text).find((t) => t.indexOf('run') >= 0 || t.indexOf('runs') >= 0);
+  // noteFor takes the payload as-is (no re-merge from the seed): the legacy
+  // case must be able to drop runsKnown entirely, which a seed merge would
+  // reinstate.
+  const noteFor = (payload) => blocks(Core.card('activity', { [P.activity]: ok(payload) }, null, true, 'css'), 'note')
+    .map((n) => n.text).find((t) => t.indexOf('run') >= 0);
+  const note = (over) => noteFor(Object.assign({}, quiet, over));
   // A missing run-history source says the history is unavailable; a present
   // but quiet one says what is absent; neither reads as "nothing happened".
   assert.equal(note({ recentRuns: [], runsKnown: false }), 'run history unavailable');
@@ -364,7 +368,7 @@ test('activity: the two empty run states render distinctly, never as silence', (
   // A payload from before runsKnown keeps the legacy wording.
   const legacy = Object.assign({}, quiet, { recentRuns: [] });
   delete legacy.runsKnown;
-  assert.equal(note(legacy), 'no recent runs');
+  assert.equal(noteFor(legacy), 'no recent runs');
 });
 
 test('activity: the window suffix and population titles match the macOS words', () => {
