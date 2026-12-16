@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.243.2)
+
+### Fixed
+
+- When GitHub rejects a hub sign-in during self-hosted hive registration, the hub asks you to sign out and sign in again instead of telling you to install the Hive GitHub App ([#24405](https://github.com/hivecommons/hive/issues/24405)).
+- Red PR repair kicks skip agents no longer registered in the runtime and use an available fixer instead. If no fixer is available, Hive skips the kick without spending the PR’s retry budget or filing a false pane-timeout report ([#24430](https://github.com/hivecommons/hive/issues/24430)).
+
 ## 2026-12-16 (v6.243.1)
 
 ### Fixed
