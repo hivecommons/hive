@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.232.0)
+
+### Added
+
+- Trusted-lane PRs self-issue their merge labels end to end: the Prow merge-gate self-satisfaction pass now refuses a PR wearing `size/xl` or `size/xxl` (an oversize change stays a person's call), and a new opt-in `auto_merge.fork_prs.ok_to_test.app_own` (default off) extends the fork-PR `ok-to-test` sweep to the hive App's own fork pull requests, whose presubmits Prow otherwise holds for a hand-added label ([#24266](https://github.com/hivecommons/hive/issues/24266)). Other bot authors are never labelled, and every existing gate — green required checks, conflict-free, stage 080/095/100, no holds, no ADOPTERS, Tide present, soak and per-pass cap — still applies.
+
+### Fixed
+
+- Model rankings no longer split one model into several rows over a trailing dot or a quantization suffix such as `-gguf-q6-k`, and a spelling that dropped a parameter-count segment of the model's name (such as `ornith-1.5-35b` for `ornith-1.5-35b-a3b`) is now shown as a probable duplicate of the stronger row instead of ranking separately.
+
 ## 2026-12-16 (v6.231.3)
 
 ### Changed
