@@ -210,6 +210,17 @@ func (l *ReplanLane) Run(ctx context.Context) int {
 			delete(l.notified, alertID)
 		}
 	}
+	// alertStalledAt is keyed "<alertID>|<action>"; drop entries whose alert is
+	// no longer active so frozen durations do not accumulate.
+	for key := range l.alertStalledAt {
+		alertID := key
+		if i := strings.LastIndex(key, "|"); i >= 0 {
+			alertID = key[:i]
+		}
+		if _, active := activeAlerts[alertID]; !active {
+			delete(l.alertStalledAt, key)
+		}
+	}
 	return replans
 }
 
@@ -361,28 +372,37 @@ func (l *ReplanLane) emit(alertID, severity, action, message, epicID string) {
 	_ = epicID
 }
 
-// extractStallDuration parses the human-readable duration from a replan alert
-// message. It looks for the pattern "stalled for X" where X is a duration
-// like "1h30m" or "45s". Returns 0 if not found.
-func extractStallDuration(message string) time.Duration {
-	// Look for "stalled for " followed by duration until " and"
-	idx := strings.Index(message, "stalled for ")
+// stallDurationSpan locates the duration token that follows "stalled for " in a
+// replan alert message. Durations rendered by roundDur contain no spaces, so
+// the token is the first whitespace-delimited field, whatever text follows it
+// ("and ...", "with N unfinished task(s)", "- ..."). ok is false when the
+// marker or token is missing.
+func stallDurationSpan(message string) (start, end int, ok bool) {
+	const marker = "stalled for "
+	idx := strings.Index(message, marker)
 	if idx < 0 {
+		return 0, 0, false
+	}
+	start = idx + len(marker)
+	n := strings.IndexAny(message[start:], " \t\n")
+	if n < 0 {
+		n = len(message) - start
+	}
+	if n == 0 {
+		return 0, 0, false
+	}
+	return start, start + n, true
+}
+
+// extractStallDuration parses the human-readable duration from a replan alert
+// message ("stalled for X ..." where X is a duration like "1h30m" or "45s").
+// Returns 0 if not found or unparseable.
+func extractStallDuration(message string) time.Duration {
+	start, end, ok := stallDurationSpan(message)
+	if !ok {
 		return 0
 	}
-	start := idx + len("stalled for ")
-	end := strings.Index(message[start:], " and")
-	if end < 0 {
-		end = strings.Index(message[start:], " —")
-	}
-	if end < 0 {
-		end = strings.Index(message[start:], " -")
-	}
-	if end < 0 {
-		return 0
-	}
-	durStr := message[start : start+end]
-	dur, err := time.ParseDuration(durStr)
+	dur, err := time.ParseDuration(message[start:end])
 	if err != nil {
 		return 0
 	}
@@ -392,24 +412,11 @@ func extractStallDuration(message string) time.Duration {
 // freezeStallDuration replaces the growing stall duration in a message with
 // a fixed duration. It preserves the rest of the message structure.
 func freezeStallDuration(message string, frozen time.Duration) string {
-	frozenStr := roundDur(frozen).String()
-	// Replace "stalled for X and" or "stalled for X —" or "stalled for X -"
-	idx := strings.Index(message, "stalled for ")
-	if idx < 0 {
+	start, end, ok := stallDurationSpan(message)
+	if !ok {
 		return message
 	}
-	start := idx + len("stalled for ")
-	end := strings.Index(message[start:], " and")
-	if end < 0 {
-		end = strings.Index(message[start:], " —")
-	}
-	if end < 0 {
-		end = strings.Index(message[start:], " -")
-	}
-	if end < 0 {
-		return message
-	}
-	return message[:start] + frozenStr + message[start+end:]
+	return message[:start] + roundDur(frozen).String() + message[end:]
 }
 
 // buildReplanPrompt renders the "revise the stalled approach" prompt for the

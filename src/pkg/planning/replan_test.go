@@ -2,6 +2,7 @@ package planning
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -708,5 +709,70 @@ func TestReplanLane_ReStallEmitsFreshAlert(t *testing.T) {
 	// This is tested by verifying the notification state was dropped.
 	if _, kept := lane2.notified["plan-stall-"+epicID]; kept {
 		t.Error("notification state must be dropped once the plan stops being stalled")
+	}
+}
+
+// TestReplanLane_ReplanKickAlertStallDurationFrozen covers the under-cap
+// "re-kicked architect" message, whose duration is followed by "with N
+// unfinished task(s)" rather than " and"; it must freeze like the others.
+func TestReplanLane_ReplanKickAlertStallDurationFrozen(t *testing.T) {
+	store := newStore(t)
+	setupStalledPlan(t, store, "0") // under cap -> re-kick
+	s := &fakeSink{}
+	lane := newTestLane(store, &fakeKicker{}, &fakeRecorder{}, s)
+
+	now := farFuture()
+	sp := DetectStalledPlans(SnapshotFromStore(store), now, lane.stallCfg)[0]
+	lane.handleStall(store, "main", sp, now)
+	if len(s.alerts) != 1 || !strings.Contains(s.alerts[0].msg, "re-kicked architect") {
+		t.Fatalf("expected one re-kick alert, got %+v", s.alerts)
+	}
+	if !strings.Contains(s.alerts[0].msg, "stalled for 48h") {
+		t.Fatalf("first alert should carry initial duration, got %q", s.alerts[0].msg)
+	}
+
+	// Re-assert the same action later with a grown duration.
+	sp2 := sp
+	sp2.StalledFor = sp.StalledFor + 30*time.Minute
+	lane.emit("plan-stall-"+sp.EpicID, "warning", replanActionReplan,
+		fmt.Sprintf("plan %q stalled for %s with 1 unfinished task(s) - re-kicked architect to revise (replan 2/3)",
+			sp2.EpicTitle, roundDur(sp2.StalledFor)), sp.EpicID)
+	last := s.alerts[len(s.alerts)-1].msg
+	if strings.Contains(last, "48h30m") || !strings.Contains(last, "stalled for 48h") {
+		t.Errorf("re-asserted re-kick alert must keep frozen duration, got %q", last)
+	}
+}
+
+func TestExtractStallDuration_Forms(t *testing.T) {
+	for msg, want := range map[string]time.Duration{
+		`plan "x" stalled for 48h0m0s and hit the cap`:                48 * time.Hour,
+		`plan "x" stalled for 1h30m0s with 3 unfinished task(s) - re`: 90 * time.Minute,
+		`plan "x" stalled for 45s - needs review`:                     45 * time.Second,
+		`plan "x" stalled for garbage with 3 unfinished task(s)`:      0,
+		`no marker here`: 0,
+	} {
+		if got := extractStallDuration(msg); got != want {
+			t.Errorf("extractStallDuration(%q) = %v, want %v", msg, got, want)
+		}
+	}
+}
+
+// TestReplanLane_PrunesFrozenDurationsForInactiveAlerts verifies alertStalledAt
+// entries are dropped alongside l.notified once the plan stops being stalled.
+func TestReplanLane_PrunesFrozenDurationsForInactiveAlerts(t *testing.T) {
+	store := newStore(t)
+	lane := NewReplanLane(
+		map[string]*beads.Store{"main": store},
+		&fakeKicker{}, &fakeRecorder{}, &fakeSink{},
+		ReplanLaneConfig{IntervalS: 1, Stall: StallConfig{StallThreshold: time.Nanosecond, MaxReplans: 3}},
+		nil,
+	)
+	lane.notified = map[string]string{"plan-stall-gone": replanActionReplan}
+	lane.alertStalledAt = map[string]time.Duration{
+		"plan-stall-gone|" + replanActionReplan: time.Hour,
+	}
+	lane.Run(context.Background())
+	if len(lane.notified) != 0 || len(lane.alertStalledAt) != 0 {
+		t.Errorf("state must be pruned for inactive alerts: notified=%v frozen=%v", lane.notified, lane.alertStalledAt)
 	}
 }
