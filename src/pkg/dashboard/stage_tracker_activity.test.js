@@ -1081,7 +1081,7 @@ test('portrait phone row and filter bar keep the mobile invariants (#22814)', ()
   // The compact filter bar wraps instead of hiding facets in a ~100px scroller.
   const bar = blockOf(responsive, 'Portrait phones (#22814)');
   assert.match(bar, /\.ham-sticky \{ flex-wrap: wrap; row-gap: var\(--sp-1\); align-items: center; \}/);
-  assert.match(bar, /\.ham-compact \{ display: flex; flex: 1 1 100%; flex-wrap: wrap; column-gap: var\(--sp-2\); row-gap: var\(--sp-1\);[^}]*overflow: visible; animation: none; \}/);
+  assert.match(bar, /\.ham-compact \{ display: flex; flex: 1 1 100%; flex-wrap: wrap; column-gap: var\(--sp-1\); row-gap: var\(--sp-1\);[^}]*overflow: visible; animation: none; \}/);
   assert.match(bar, /\.ham-compact-scroll \{ display: contents; \}/);
   assert.match(bar, /\.ham-compact \.ham-merged-count \{ flex: 0 0 auto; margin-left: auto;/);
   // The Merged chip joins that wrap on a phone and goes back beside the bar

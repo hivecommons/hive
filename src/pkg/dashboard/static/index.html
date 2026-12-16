@@ -2358,8 +2358,6 @@
       #activity-monitor-section .ham-phone-line { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; }
       #activity-monitor-section .ham-phone-line .ham-repo-chip { position: relative; min-height: 0; height: auto; padding: var(--sp-1) var(--sp-2); }
       #activity-monitor-section .ham-phone-line .ham-repo-chip::after { content: ""; position: absolute; left: calc(-1 * var(--sp-1)); right: calc(-1 * var(--sp-1)); top: 50%; height: var(--tap-target); transform: translateY(-50%); }
-      #activity-monitor-section .ham-phone-title .ham-lineage { position: relative; }
-      #activity-monitor-section .ham-phone-title .ham-lineage::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: var(--tap-target); transform: translateY(-50%); }
       #activity-monitor-section .ham-phone-num { display: inline-flex; align-items: center; min-height: var(--tap-target); }
       #activity-monitor-section .ham-phone-title-text { display: block; flex: 1 1 0; min-width: 0; max-height: var(--tap-target); -webkit-line-clamp: 1; line-height: var(--tap-target); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       #activity-monitor-section .ham-phone-title-text.ham-title-expanded { max-height: none; line-height: var(--ham-phone-title-lh); -webkit-line-clamp: unset; white-space: normal; overflow: visible; }
@@ -6809,9 +6807,8 @@
     }
     @media (max-width: 480px) {
       .ham-sticky { flex-wrap: wrap; row-gap: var(--sp-1); align-items: center; }
-      #activity-monitor-section .ham-compact { display: flex; flex: 1 1 100%; flex-wrap: wrap; column-gap: var(--sp-2); row-gap: var(--sp-1); min-width: 0; overflow: visible; animation: none; }
+      #activity-monitor-section .ham-compact { display: flex; flex: 1 1 100%; flex-wrap: wrap; column-gap: var(--sp-1); row-gap: var(--sp-1); min-width: 0; overflow: visible; animation: none; }
       #activity-monitor-section .ham-compact-scroll { display: contents; }
-      #activity-monitor-section .ham-compact { column-gap: var(--sp-1); }
       #activity-monitor-section .ham-compact .ham-chip { padding-left: var(--sp-2); padding-right: var(--sp-2); }
       #activity-monitor-section .ham-compact .ham-merged-count { flex: 0 0 auto; margin-left: auto; gap: var(--sp-1); padding-left: var(--sp-1); padding-right: var(--sp-1); }
       #activity-monitor-section .ham-compact .ham-merged-ico { display: none; }
