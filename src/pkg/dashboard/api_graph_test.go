@@ -25,13 +25,14 @@ func (f *fakeGraphService) Graph(_ context.Context, v CustomersViewer, req Custo
 
 const graphBody = `{"query":"query Timeline { me { name } }","operationName":"Timeline","variables":{"id":"p_x"}}`
 
-// TestCustomersGraphRoleMatrix: every signed-in, named user may query the
-// graph, the read role included, because the endpoint only reads. The
+// TestCustomersGraphRoleMatrix: the graph names people, so it takes the
+// customers role gate: owner, merger and read-write may query it, everyone
+// else (the read role included) is refused before the query is parsed. The
 // service is handed the viewer, and decides what that viewer reaches.
 func TestCustomersGraphRoleMatrix(t *testing.T) {
 	s, _ := apiServer(t)
 	want := map[string]int{
-		"owner": http.StatusOK, "read-write": http.StatusOK, "merger": http.StatusOK, "read": http.StatusOK,
+		"owner": http.StatusOK, "read-write": http.StatusOK, "merger": http.StatusOK, "read": http.StatusForbidden,
 		"unverified owner": http.StatusForbidden, "read with no name": http.StatusForbidden,
 	}
 	for _, who := range []customersWho{custOwner, custReadWrite, custMerger, custRead, custFakeOwner, custNamelessRO} {
@@ -47,8 +48,7 @@ func TestCustomersGraphRoleMatrix(t *testing.T) {
 			}
 			continue
 		}
-		full := who.name != "read"
-		wantCall := fmt.Sprintf("Graph user=%s full=%v owner=%v arg=Timeline", who.user, full, who.name == "owner")
+		wantCall := fmt.Sprintf("Graph user=%s full=true owner=%v arg=Timeline", who.user, who.name == "owner")
 		if len(fake.calls) != 1 || fake.calls[0] != wantCall {
 			t.Fatalf("service saw %v, want %q", fake.calls, wantCall)
 		}
@@ -56,7 +56,8 @@ func TestCustomersGraphRoleMatrix(t *testing.T) {
 			t.Fatalf("response = %q %v", rec.Body.String(), rec.Header())
 		}
 	}
-	// The read role's exemption is this exact path and method.
+	// The read role is refused on the graph itself and on every path and
+	// method near it.
 	fake := &fakeGraphService{}
 	s.SetCustomersService(fake)
 	for _, r := range []customersRoute{
@@ -110,7 +111,7 @@ func TestCustomersGraphErrorsAndAudit(t *testing.T) {
 	// The audit line carries the operation name (cleaned), the node and
 	// error counts and whether the viewer had the full view. Never the query.
 	secret := `{"query":"query { person(id: \"p_secret\") { notes } }","operationName":"Peek at <script>; DROP"}`
-	if rec := customersDo(s, custRead, http.MethodPost, "/api/graph", secret); rec.Code != http.StatusOK {
+	if rec := customersDo(s, custReadWrite, http.MethodPost, "/api/graph", secret); rec.Code != http.StatusOK {
 		t.Fatalf("query = %d: %s", rec.Code, rec.Body.String())
 	}
 	if rec := customersDo(s, custOwner, http.MethodPost, "/api/graph", `{"query":"{ me { name } }"}`); rec.Code != http.StatusOK {
@@ -124,7 +125,7 @@ func TestCustomersGraphErrorsAndAudit(t *testing.T) {
 	}
 	joined := strings.Join(lines, "\n")
 	if len(lines) != 2 ||
-		!strings.Contains(joined, "reed|operation=PeekatscriptDROP, nodes=4, errors=1, full=false") ||
+		!strings.Contains(joined, "rita|operation=PeekatscriptDROP, nodes=4, errors=1, full=true") ||
 		!strings.Contains(joined, "olivia|operation=anonymous, nodes=4, errors=1, full=true") {
 		t.Fatalf("audit = %q", joined)
 	}
