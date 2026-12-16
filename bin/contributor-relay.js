@@ -4338,60 +4338,95 @@ function claimRelayPidRecord() {
 
 // replaceStaleRelayPidRecord clears the pid record at RELAY_PID_FILE for the
 // caller's next exclusive claim. raw is what that record read as when it was
-// judged stale. The shared path is NEVER unlinked on the strength of that
-// earlier read — read-then-unlink leaves a window in which a racing starter
-// replaces the stale record with its own live one, and the unlink then
-// destroys the winner's record. Instead the record is taken with a rename,
-// which the filesystem performs atomically, and only the file in the claimer's
-// private hands is inspected afterwards:
+// judged stale. The shared path is never renamed or parked beside itself: a
+// rename takes a racing winner's live record off the shared path for the whole
+// inspect/restore window, a third starter claiming the freed path in that gap
+// makes the restore refuse (EEXIST), and the live record is stranded under a
+// name Stop's contributor-relay.*.pid scan never finds. Instead the discard is
+// serialized against every other starter's replace by an exclusive lock file
+// next to the record, and under that lock the record is unlinked only if it
+// still equals the bytes that were judged stale:
 //
-//   - the same bytes that were read (raw)? The record was still the stale one
-//     when taken: discard it, and the caller's 'wx' claim has the freed path.
-//   - different bytes (or no longer readable where raw was)? A starter
-//     claimed in between and its record may be live: put it back with a hard
-//     link, which refuses to clobber the path should yet another starter have
-//     claimed it in the meantime, and the caller's next pass re-reads it and
-//     refuses that relay as live.
+//   - the same bytes that were read (raw, or unreadable where the claimer's
+//     read was unreadable too — the same corrupt record)? Unlink it, and the
+//     caller's 'wx' claim has the freed path.
+//   - different bytes? A starter claimed in between and its record was never
+//     judged stale: leave it on the shared path, and the caller's next 'wx'
+//     pass fails against it, re-reads it, and refuses that relay as live.
 //
-// A displaced record that cannot be restored because the path was re-claimed
-// is kept beside the record under a .replaced- suffix rather than destroyed —
-// that suffix is outside the contributor-relay.*.pid pattern Stop scans — with
-// a warning naming it for the operator.
+// The lock file lives outside the contributor-relay.*.pid pattern Stop scans
+// and is removed on release; a lock left behind by a crashed holder is
+// cleared by the next starter once its holder is gone (or the lock is old).
 function replaceStaleRelayPidRecord(raw) {
-  const taken = `${RELAY_PID_FILE}.replaced-${process.pid}`;
+  if (!acquireRelayPidRecordLock()) return;
   try {
-    fs.renameSync(RELAY_PID_FILE, taken);
-  } catch (_) {
-    // Already gone: another starter or Stop removed it. The caller's retry
-    // claims the freed path, or fails 'wx' against whoever claimed it first.
-    return;
-  }
-  let displaced;
-  try { displaced = fs.readFileSync(taken, 'utf8'); } catch (_) { displaced = undefined; }
-  // Unreadable-where-the-record-was-unreadable (raw === null) is the same
-  // corrupt record, not a fresh claim: discard it like the stale one it is.
-  if (displaced === raw || (displaced === undefined && raw === null)) {
-    try { fs.unlinkSync(taken); } catch (_) {}
-    return;
-  }
-  // A different record than the one judged stale — a racing starter's claim,
-  // possibly live. Restore it without clobbering whoever holds the path now.
-  try {
-    fs.linkSync(taken, RELAY_PID_FILE);
-    fs.unlinkSync(taken);
-    return;
-  } catch (e) {
-    if (e.code !== 'EEXIST') {
-      console.error(`WARNING: could not restore the relay pid record displaced while replacing ${RELAY_PID_FILE}: ${e.message}`);
+    let current = null;
+    try { current = fs.readFileSync(RELAY_PID_FILE, 'utf8'); } catch (_) {}
+    if (current === raw) {
+      try { fs.unlinkSync(RELAY_PID_FILE); } catch (_) {}
     }
+  } finally {
+    releaseRelayPidRecordLock();
   }
-  let kept = '';
+}
+
+const RELAY_PID_LOCK_FILE = `${RELAY_PID_FILE}.lock`;
+// The replace's critical section is one read and one conditional unlink —
+// microseconds — so a lock held meaningfully longer than staleMs is debris
+// from a crashed or wedged holder, not contention worth waiting out. waitMs
+// caps how long a live, fresh holder is waited for before the claimer gives
+// up on the guarded replace (its claim loop re-reads the record on the next
+// pass, so a live relay is still refused). pollMs is the wait between
+// inspections of a held lock. Mutable for the tests via __setPidLockTimings.
+const relayPidLockTimings = { waitMs: 2000, staleMs: 10000, pollMs: 20 };
+
+// acquireRelayPidRecordLock takes the stale-record replace lock: an exclusive
+// 'wx' create of a lock file naming this pid. A lock whose holder is gone, or
+// that has outlived staleMs, is debris and is cleared; a live fresh holder is
+// waited out. Returns false when the lock cannot be taken, and the caller
+// then skips the guarded replace rather than block its start.
+function acquireRelayPidRecordLock() {
+  const deadline = Date.now() + relayPidLockTimings.waitMs;
+  for (;;) {
+    try {
+      fs.mkdirSync(path.dirname(RELAY_PID_FILE), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(RELAY_PID_LOCK_FILE, `${process.pid}\n`, { mode: 0o600, flag: 'wx' });
+      return true;
+    } catch (e) {
+      if (e.code !== 'EEXIST') return false;
+    }
+    if (Date.now() >= deadline) return false;
+    let holder = NaN;
+    let heldSince = 0;
+    try {
+      heldSince = fs.statSync(RELAY_PID_LOCK_FILE).mtimeMs;
+      holder = parseInt(fs.readFileSync(RELAY_PID_LOCK_FILE, 'utf8').trim(), 10);
+    } catch (_) {
+      // Vanished between the failed create and the inspection; retry the
+      // exclusive create against whoever holds the path now.
+      continue;
+    }
+    const holderLive = Number.isInteger(holder) && holder > 0 && relayPidRecordLive(holder);
+    if (!holderLive || Date.now() - heldSince >= relayPidLockTimings.staleMs) {
+      // Debris: a holder that is gone (or a lock that is old or names no
+      // readable pid) is cleared, and the loop retries the exclusive create.
+      try { fs.unlinkSync(RELAY_PID_LOCK_FILE); } catch (_) {}
+      continue;
+    }
+    sleepMs(relayPidLockTimings.pollMs);
+  }
+}
+
+// releaseRelayPidRecordLock drops the replace lock — but only while it still
+// names this pid. A lock stolen from a wedged holder may have been re-taken
+// by another starter by the time the old holder's finally runs, and that old
+// holder must not unlink the new holder's lock.
+function releaseRelayPidRecordLock() {
   try {
-    const record = JSON.parse(fs.readFileSync(taken, 'utf8'));
-    if (record && Number.isInteger(record.pid)) kept = ` (PID ${record.pid})`;
+    if (fs.readFileSync(RELAY_PID_LOCK_FILE, 'utf8').trim() === String(process.pid)) {
+      fs.unlinkSync(RELAY_PID_LOCK_FILE);
+    }
   } catch (_) {}
-  console.error(`WARNING: the relay pid record${kept} displaced while replacing ${RELAY_PID_FILE} could not be put back ` +
-    `because the record path was claimed again; it was kept at ${taken}.`);
 }
 
 function removeRelayPidFile() {
@@ -16613,6 +16648,10 @@ if (CHECK_ADMISSION) {
     claimRelayPidRecord,
     replaceStaleRelayPidRecord,
     relayPidRecordLive,
+    releaseRelayPidRecordLock,
+    // Test hook: shrink the replace-lock wait/stale/poll timings so a
+    // contended lock is given up on in milliseconds, not seconds.
+    __setPidLockTimings: (t) => Object.assign(relayPidLockTimings, t),
     INSTANCE_KEY,
     relayInstanceKey,
     RELAY_STATUS_FILE,
