@@ -157,6 +157,11 @@ type Server struct {
 	githubReach         atomic.Pointer[github.ReachabilityTracker]
 	webhookRelaySeen    webhookRelayReplayCache // hub-relayed delivery IDs already accepted (#17911)
 
+	// filedForHelpReleases maps owner/repo#N (lower case) to when a
+	// maintainer released that issue to its filer from the dashboard
+	// (api_repo_item_release_filed_for_help.go, hivecommons/hive#24141).
+	filedForHelpReleases sync.Map
+
 	feedbackRefreshBackoff feedbackBackoff
 
 	// agentRoutes is the effective backend and model of each enabled agent,

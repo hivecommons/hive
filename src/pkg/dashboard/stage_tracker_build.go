@@ -394,6 +394,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		stageTrackerPromoteLiveClaim(&it, s.stageTrackerLiveIssueClaim(repoName, issue.Number, issue, now))
 		stageTrackerSetFinisher(&it, decisions, false)
 		it.FiledForHelp = github.ParseFiledForHelpMarker(issue.Body)
+		if it.FiledForHelp != "" && s.filedForHelpReleasedSince(qualifyRepo(issue.Repo), issue.Number, issue.UpdatedAt, now) {
+			// A maintainer released it from the dashboard after this body
+			// was read: the next poll reads the edited body
+			// (hivecommons/hive#24141).
+			it.FiledForHelp = ""
+		}
 		it.Credits = github.ParseCreditMarker(issue.Body)
 		it.Pipeline = s.stageTrackerPipelineIssue(issue.Repo, issue.Number, issue.Body)
 		stageTrackerBlockedBy(&it, issue.OpenBlockers())
@@ -459,7 +465,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			}
 		}
 		if advisory == nil {
-			stageTrackerApplyFiledForHelpStuck(&it, issue, cfg, status, qualifyRepo)
+			stageTrackerApplyFiledForHelp(&it, issue, cfg, status, qualifyRepo)
 		}
 		it.DecisionNeeded = stageTrackerDecisionNeededWith(it, nil, sentinelLabel, now, itemContext)
 		it.StageActor = stageTrackerStageActor(it, workers, now)
@@ -585,6 +591,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		if n, ok := stageTrackerFixerExhaustedAttempts(it.Reason); ok && it.Stage == trackerNumberNeedsDecision {
 			it.Caption, it.Actor = stageTrackerFixerExhaustedCaption(n, stageTrackerFixerExhaustedSummary(agg)), "maintainer"
 		}
+		stageTrackerApplyFiledForHelpPR(&it, qualifyRepo(repoName), func(repo string, issue int) bool {
+			return s.filedForHelpReleasedSince(repo, issue, time.Time{}, now)
+		})
 		it.DecisionNeeded = stageTrackerDecisionNeededWith(it, agg, sentinelLabel, now, bctx)
 		it.StageActor = stageTrackerStageActor(it, workers, now)
 		stageTrackerApplyFixerStatus(&it, stageTrackerFixerStatus(dispatchState, verdictArtifact, qualifyRepo(repoName), pr.Number, pr.HeadSHA), workers)
