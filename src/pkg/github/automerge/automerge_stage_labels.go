@@ -2243,7 +2243,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			}
 			store.NoteTrustedAuthorMerges(key, obs.HeadSHA, trustedHold, now)
 			soakFirstGreen, _ := c.contributorSoak.FirstGreen(obs.Owner, obs.Repo, obs.Number, obs.HeadSHA)
-			noteSoak(store, key, obs.Reason, obs.HeadSHA, pass.Route, c.currentContributorLanePolicy().Soak, soakFirstGreen, now)
+			noteSoak(store, key, obs.Reason, obs.HeadSHA, pass.Route, c.contributorSoakWindow(obs.Owner, obs.Repo, obs.Number, obs.HeadSHA), soakFirstGreen, now)
 			if dcoRead {
 				store.NoteDCO(key, obs.HeadSHA, obs.Detail.DCOTotal, obs.Detail.DCOUnsigned, obs.Detail.DCOUnsignedHive, obs.Detail.DCOSquashUnsafeHive, policy.HiveAuthor != nil)
 			}
