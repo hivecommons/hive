@@ -1,5 +1,5 @@
     // PRs by model verdict summary (#22628): the card's default view. Each
-    // model and setup is Good, Mixed, Poor or Not enough data against this
+    // model (one row per canonical model, #24297) is Good, Mixed, Poor or Not enough data against this
     // hive's baseline, with a one-line reason and at most five numbers. The
     // server computes it (GET /api/governor/pr-models?view=summary, which
     // depends on the window only), so this view, Operations → Most effective
@@ -87,7 +87,7 @@
       if (!rows.length) return '<div class="gov-pr-models-empty">No agent-authored PRs in window.</div>';
       // Only the columns some row has data for (the server lists them).
       const cols = (Array.isArray(d.columns) && d.columns.length ? d.columns : ['merged_prs']).filter(c => GOV_PR_MODEL_SUMMARY_COLUMNS[c]);
-      const head = `<div class="gov-pr-verdict-row gov-pr-verdict-colhead" aria-hidden="true"><div>Model · setup</div><div class="gov-pr-verdict-nums">${cols.map(c => `<div>${escapeHtml(GOV_PR_MODEL_SUMMARY_COLUMNS[c])}</div>`).join('')}</div></div>`;
+      const head = `<div class="gov-pr-verdict-row gov-pr-verdict-colhead" aria-hidden="true"><div>Model</div><div class="gov-pr-verdict-nums">${cols.map(c => `<div>${escapeHtml(GOV_PR_MODEL_SUMMARY_COLUMNS[c])}</div>`).join('')}</div></div>`;
       const groups = GOV_PR_MODEL_VERDICTS.map(([verdict, label, help]) => {
         const inGroup = rows.filter(r => r.verdict === verdict);
         if (!inGroup.length) return '';
@@ -103,15 +103,26 @@
           return `<button type="button" class="gov-pr-verdict-row verdict-${verdict}" data-action="openGovernorPRModelDetail" data-arg0="${escapeHtml(model)}" title="${escapeHtml(tip)}">
             <div><div class="gov-pr-model-name"><b>${escapeHtml(heading)}</b><span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div><div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div><div class="gov-pr-model-sub gov-pr-verdict-reason">${escapeHtml(r.reason || '')}</div></div>
             <div class="gov-pr-verdict-nums">${cols.map(c => `<div data-label="${escapeHtml(GOV_PR_MODEL_SUMMARY_COLUMNS[c])}">${escapeHtml(governorPRModelSummaryValue(r, c))}</div>`).join('')}</div>
-          </button>`;
+          </button>${governorPRModelSummaryBreakdownHtml(r)}`;
         }).join('');
         return `<div class="gov-pr-verdict-group verdict-${verdict}"><div class="gov-pr-verdict-head" title="${escapeHtml(help)}">${escapeHtml(label)} · ${inGroup.length}</div>${items}</div>`;
       }).join('');
-      const perRepo = d.baseline_scope === 'repo' ? ' First pass and merge rate are compared per repo: each setup against the repos it worked in.' : '';
-      const baseline = `Baseline: this hive's pooled effectiveness ${(Number(d.baseline) || 0).toFixed(3)} (first pass alone ${Math.round((Number(d.baseline_first_pass) || 0) * 100)}%).${perRepo} A setup is judged once it has ${d.min_merged_prs || 5} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}; one that rests on a single contributor is never listed as Good.`;
+      const perRepo = d.baseline_scope === 'repo' ? ' First pass and merge rate are compared per repo: each model against the repos it worked in.' : '';
+      const baseline = `Baseline: this hive's pooled effectiveness ${(Number(d.baseline) || 0).toFixed(3)} (first pass alone ${Math.round((Number(d.baseline_first_pass) || 0) * 100)}%).${perRepo} Each model is one row, whatever harness, effort or setup ran it; a model is judged once it has ${d.min_merged_prs || 5} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}; one that rests on a single contributor is never listed as Good.`;
       return `<div class="gov-pr-verdicts">${head}${groups}${governorPRModelsContributorComparisonHtml(d)}
         <div class="gov-pr-model-sub gov-pr-model-sub-spaced" title="${escapeHtml(d.rule || '')}">${escapeHtml(baseline)} Click a row for its detailed analysis. <a href="https://github.com/hivecommons/hive/blob/v6/docs/model-rankings.md#verdicts-good-mixed-poor-not-enough-data" target="_blank" rel="noopener">How verdicts work</a></div>
       </div>`;
+    }
+
+    // One row per model (#24297): the harnesses, efforts and setups behind
+    // it are listed, unranked and without a verdict, under the row, so a
+    // broken setup stays visible without splitting the ranking.
+    function governorPRModelSummaryBreakdownHtml(r) {
+      const parts = Array.isArray(r.breakdown) ? r.breakdown : [];
+      if (parts.length < 2) return '';
+      const pct = v => v == null ? '—' : `${Math.round((Number(v) || 0) * 100)}%`;
+      const lines = parts.map(b => `<div class="gov-pr-model-sub" title="${escapeHtml(b.configuration || '')}">${escapeHtml(b.heading || 'unknown')} · ${escapeHtml(b.setup || 'unknown')} — ${Number(b.prs) || 0} PRs, merged ${Number(b.merged_prs) || 0} of ${Number(b.decided_prs) || 0} (${pct(b.merge_rate)})</div>`).join('');
+      return `<details class="gov-pr-verdict-breakdown"><summary title="Each harness, effort and setup behind this model, unranked: they share the model's verdict.">Setups · ${parts.length}</summary>${lines}</details>`;
     }
 
     // Same contributor, different models (#24043): the only comparison that
@@ -128,7 +139,7 @@
       return `<details class="gov-pr-model-sub-spaced"><summary title="Each contributor who used more than one model, with their models side by side. This holds the person fixed, which the verdicts above cannot.">Same contributor, different models · ${cmp.length}</summary>${lines}</details>`;
     }
 
-    // The collapsed-header line in summary mode: how many setups got each
+    // The collapsed-header line in summary mode: how many models got each
     // verdict, best first.
     function governorPRModelsSummaryCounts() {
       const d = governorPRModelsSummaryCurrent();
