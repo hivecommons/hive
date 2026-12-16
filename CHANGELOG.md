@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.233.1)
+
+### Fixed
+
+- Repository pauses and resumes saved from the dashboard survive Kubernetes config reloads, including reloads from a read-only ConfigMap seed ([#24284](https://github.com/hivecommons/hive/issues/24284)).
+- fix: usable phone activity monitor - two-line rows, wrapping filter bar (#24289)
+
 ## 2026-12-16 (v6.233.0)
 
 ### Added
