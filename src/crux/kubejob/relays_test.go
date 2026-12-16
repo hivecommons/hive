@@ -73,7 +73,7 @@ func TestRelayJobSpecOnVanillaCluster(t *testing.T) {
 		`"name":"hive-relays"`,
 		`"image":"` + testHiveDigest + `"`, // the running digest, not the :stable tag
 		`"imagePullPolicy":"IfNotPresent"`,
-		`"command":["cp","/usr/local/bin/hive-review","/usr/local/bin/hive-open-issue","/usr/local/bin/hive-topic","/usr/local/bin/hive-step-done","/opt/hive/relays/"]`,
+		`"command":["cp","/usr/local/bin/hive-review","/usr/local/bin/hive-open-issue","/usr/local/bin/hive-topic","/usr/local/bin/hive-step-done","/usr/local/bin/hive-step-progress","/opt/hive/relays/"]`,
 		`"runAsNonRoot":true`,
 		`"readOnlyRootFilesystem":true`,
 		`"allowPrivilegeEscalation":false`,
@@ -330,7 +330,7 @@ func TestRelayJobDefaultsToTheSmallRelayImage(t *testing.T) {
 		t.Errorf("relay init image = %q, want the small relay image %q, not the multi-GB hive image", got, testRelayDigest)
 	}
 	initC := asJSON(pod["initContainers"])
-	if !strings.Contains(initC, `"command":["cp","/usr/local/bin/hive-review","/usr/local/bin/hive-open-issue","/usr/local/bin/hive-topic","/usr/local/bin/hive-step-done","/opt/hive/relays/"]`) {
+	if !strings.Contains(initC, `"command":["cp","/usr/local/bin/hive-review","/usr/local/bin/hive-open-issue","/usr/local/bin/hive-topic","/usr/local/bin/hive-step-done","/usr/local/bin/hive-step-progress","/opt/hive/relays/"]`) {
 		t.Errorf("the relay image installs the relays where the hive image does: %s", initC)
 	}
 	if got := asJSON(pod["imagePullSecrets"]); got != `[{"name":"ghcr-pull"}]` {

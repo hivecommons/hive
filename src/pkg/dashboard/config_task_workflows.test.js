@@ -11,7 +11,7 @@ const rank = { read: 1, 'read-write': 2, merger: 3, owner: 4 };
 const win = { _hiveRole: 'read' };
 
 function load() {
-  const names = ['_twf', 'twfLevels', 'twfKickFor', 'twfRenderRun', 'twfResultJson', 'twfProgressText', 'twfFailureText', 'twfGraphHtml', 'twfRenderRuns', 'twfRenderSettings', 'twfCanRun', 'twfOwner'];
+  const names = ['_twf', 'twfLevels', 'twfKickFor', 'twfRenderRun', 'twfResultJson', 'twfFailureText', 'twfGraphHtml', 'twfRenderRuns', 'twfRenderSettings', 'twfCanRun', 'twfOwner'];
   return new Function('esc', 'window', 'dashboardRoleAtLeast', 'formatDashboardDateTime', 'formatDashboardDate', 'kickHistoryUrl',
     src + '\nreturn {' + names.join(',') + '};')(esc, win, (role, tier) => (rank[role] || 0) >= (rank[tier] || 0),
     v => String(v), v => String(v), a => '/agents/' + encodeURIComponent(a) + '/kicks');
@@ -102,7 +102,7 @@ test('the shown-once token can be dismissed', () => {
   assert.ok(html.includes('htw_secret') && html.includes('data-action="twfForgetToken"'));
 });
 
-test('run page: graph, failure details, structured result, progress and Resume on a failed run', () => {
+test('run page: graph, failure details, structured result, and Resume on a failed run', () => {
   const api = load();
   win._hiveRole = 'merger';
   const failedRun = Object.assign({}, run, {
@@ -110,7 +110,7 @@ test('run page: graph, failure details, structured result, progress and Resume o
     spec: { spec: { steps: [{ id: 'deploy', prompt: 'Deploy {{params.build}}' }, { id: 'test-a', depends_on: ['deploy'], run: 'always' }] } },
     steps: [
       { id: 'deploy', status: 'succeeded', reused: true, result: '{"url":"http://x"}' },
-      { id: 'test-a', status: 'failed', reason: 'reported-failed', progress: { percent: 40, message: 'halfway' }, attempts: [{ n: 1, agent: 'a', status: 'failed', reason: 'no-report' }] },
+      { id: 'test-a', status: 'failed', reason: 'reported-failed', attempts: [{ n: 1, agent: 'a', status: 'failed', reason: 'no-report' }] },
     ],
   });
   api._twf.run = failedRun; api._twf.name = 'regression';
@@ -118,7 +118,6 @@ test('run page: graph, failure details, structured result, progress and Resume o
   assert.ok(html.includes('twf-graph') && html.includes('twf-gnode-failed') && html.includes('after deploy'), 'graph with status and edges');
   assert.ok(html.includes('data-action="twfResume" data-ux-tier="intermediate" data-arg0="r-1"'), 'resume offered');
   assert.ok(html.includes('reported-failed; attempt #1: no-report'), 'failure details');
-  assert.ok(html.includes('40% halfway'), 'progress');
   assert.ok(html.includes('&quot;url&quot;: &quot;http://x&quot;'), 'pretty structured result');
   assert.ok(html.includes('Deploy {{params.build}}') && html.includes('reused') && html.includes('data-arg0="r-0"'));
   win._hiveRole = 'read';
