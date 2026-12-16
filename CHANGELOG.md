@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.236.1)
+
+### Fixed
+
+- The good-first-issue sweep no longer labels or comments on an issue filed by a person outside the project (a human author the reporter-trust predicate does not trust), and its welcome comment is now a few lines instead of a full page, with the agent prompt folded away ([#24285](https://github.com/hivecommons/hive/issues/24285)).
+
+## 2026-12-16 (v6.236.0)
+
+### Added
+
+- Added two opt-in releases for decisions a closed issue or a recorded diagnosis had already made ([#24307](https://github.com/hivecommons/hive/issues/24307)). A `hive:filed-for-help` marker outlives its reason: after the issue closes it still parks PRs at stage/085 and refuses the filer's own PR-open, so a maintainer had to release merges nothing blocked (kubestellar/docs#8018). With `decisions.filed_for_help.release_on_close` set (default off), a sweep strips the marker from every closed issue that still carries one and posts one audited note (`filed_for_help_close_released`); the parked PRs un-park on their own next pass because the gates read the issue body live. And with `decisions.infra_retest.enabled` set (default off), a head whose every failing check an agent triaged as infrastructure but whose reds are external CI (no failed GitHub Actions run to re-run, the prow minio outage class) gets one `/retest` comment per head through the `ci_rerun` write-back gate and the same once-per-head ledger as the Actions re-run, recorded in the audit log. The issue's proposed self-release for completed work by the filer is left as follow-up: what counts as verified at PR-open time and how a one-time self-release is scoped need product decisions this change does not make.
+
 ## 2026-12-16 (v6.235.0)
 
 ### Added

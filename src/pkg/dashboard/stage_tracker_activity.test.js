@@ -1080,14 +1080,17 @@ test('portrait phone row and filter bar keep the mobile invariants (#22814)', ()
   assert.doesNotMatch(row.slice(row.indexOf('{')), /#[0-9a-fA-F]{3,8}\b|\d+px/, 'phone row overrides use tokens only');
   // The compact filter bar wraps instead of hiding facets in a ~100px scroller.
   const bar = blockOf(responsive, 'Portrait phones (#22814)');
-  assert.match(bar, /\.ham-sticky \{ flex-wrap: wrap; row-gap: var\(--sp-1\); align-items: center; \}/);
+  assert.match(bar, /\.ham-sticky \{ flex-wrap: wrap; column-gap: var\(--sp-2\); row-gap: var\(--sp-1\); align-items: center; \}/);
   assert.match(bar, /\.ham-compact \{ display: flex; flex: 1 1 100%; flex-wrap: wrap; column-gap: var\(--sp-1\); row-gap: var\(--sp-1\);[^}]*overflow: visible; animation: none; \}/);
   assert.match(bar, /\.ham-compact-scroll \{ display: contents; \}/);
+  // A display:contents .ham-compact has no client rect, which the phone
+  // probes read as a hidden bar (#24322 regression).
+  assert.doesNotMatch(bar, /\.ham-compact \{ display: contents/);
   assert.match(bar, /\.ham-compact \.ham-merged-count \{ flex: 0 0 auto; margin-left: auto;/);
-  // The Merged chip joins that wrap on a phone and goes back beside the bar
-  // above the phone row query, so the 481-640 strip keeps its one line.
+  // The Merged chip joins the wrap at startup, on every render and on a
+  // breakpoint change, so a fixture that mounts rows directly still gets it.
   assert.match(phoneRow, /function stageTrackerPhoneBarSync\(\)/);
-  assert.match(phoneRow, /if \(stageTrackerPhoneLayout\(\)\) \{\s*if \(merged\.parentElement !== compact\) compact\.appendChild\(merged\);/);
-  assert.match(phoneRow, /sticky\.insertBefore\(merged, live && live\.nextSibling \? live\.nextSibling : null\);/);
+  assert.match(phoneRow, /document\.addEventListener\('DOMContentLoaded', stageTrackerPhoneBarSync\)/);
+  assert.match(phoneRow, /phoneRowQuery\.addEventListener\('change', function \(\) \{ stageTrackerPhoneBarSync\(\);/);
   assert.match(filterRender, /if \(typeof stageTrackerPhoneBarSync === 'function'\) stageTrackerPhoneBarSync\(\);/);
 });
