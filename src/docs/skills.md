@@ -284,6 +284,69 @@ every spec written before the key meant, and still means.
 See [per-repo agents](per-repo-agents.md) for what a scope narrows and what
 enforces it.
 
+## Skill bundles (directory skills)
+
+A skill can be a directory: `/data/skills/<name>/SKILL.md` with scripts and
+references beside it, the layout Bob and other agents already use. The loader
+reads `SKILL.md` (same optional front matter, unknown keys such as
+`allowed-tools` are ignored) as the skill body, and the injected block adds a
+`Bundle directory:` line naming where the scripts and references live. Flat
+`<name>.md` skills are unchanged, and a flat file and a bundle of the same name
+resolve like two versions of one skill.
+
+Bundles are imported unmodified from git with `skills.sources`:
+
+```yaml
+skills:
+  sync_interval: 30m        # default 30m, minimum 1m
+  sources:
+    - name: ace-skills      # lowercase letters, digits, dashes
+      url: https://github.com/org/skills.git
+      ref: main             # branch or tag; blank = remote default
+      path: skills          # directory whose subdirectories are bundles
+```
+
+Every subdirectory of `path` that holds a `SKILL.md` is copied byte for byte
+(file modes kept, so scripts stay executable) into `/data/skills/<dir>`, at boot
+and then every `sync_interval`. A failed sync keeps the previous copy. The same
+list is editable under **Settings → Skills → Skill bundle sources** (one line
+per source: `name url [ref] [path]`). Name the bundle in `skills.default` or an
+agent's `skills:` like any other skill. The 8 KiB body cap applies to
+`SKILL.md`; the bundle's other files are not injected.
+
+## Skills and knowledge in task workflow steps
+
+Task workflow step kicks do not go through the kick templates, so they used to
+carry only the step prompt. A step now receives, ahead of the framed prompt, in
+this order: approved failure fixes (below), the skills its agent declares
+(`skills.default` plus `agents.<name>.skills`) and the agent's scoped
+knowledge, primed from the step's own text. The whole kick must stay within the
+10,000 byte kick prompt limit: the step prompt is checked first as before, and
+each added section is dropped whole when it does not fit in what remains, with a
+warning in the hive log. Skills win over knowledge.
+
+## Failure-resolution memory
+
+A human records the fix for a failure once and the hive surfaces it the next
+time a step prompt carries the same failure.
+
+- `POST /api/knowledge/resolutions` with `failure` and `fix` stores a
+  **pending** record keyed by the failure text normalized (lowercased, numbers,
+  timestamps and long ids masked, so a different run id or duration still
+  matches). `GET /api/knowledge/resolutions` lists records.
+- `POST /api/knowledge/resolutions/{id}/approve` marks it approved by the
+  calling user. Only approved records are ever added to a prompt, and
+  re-recording a failure returns it to pending. Both calls need the owner role.
+- A prompt that contains an approved failure signature gets a
+  `Known fixes for this failure` section (fix and approver) ahead of the step
+  prompt, within the byte room above. A retry prompt carries the failure when the
+  workflow author renders the earlier step's reason or result into it.
+
+Records are JSON files under `/data/knowledge/resolutions`. A Postgres or Chroma
+backend is a deliberate non-goal for now: the file store has no new dependency,
+survives restarts on the data volume, and the store type is the seam a
+connector would implement if the record count outgrows a directory.
+
 ## Related
 
 - [ADR-0012: skill registry](adr/0012-skill-registry.md) — the architecture

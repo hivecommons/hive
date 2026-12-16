@@ -16,6 +16,7 @@ import (
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/governor"
+	"github.com/hivecommons/hive/pkg/knowledge"
 	"github.com/hivecommons/hive/pkg/taskworkflow"
 )
 
@@ -74,6 +75,12 @@ type taskRuntime struct {
 		KickDispatchState(name string) (crux.KickDispatch, bool)
 		SendKickAsync(name, message string) (bool, error)
 	}
+	// primer adds the agent's declared skills and scoped knowledge to a step
+	// kick (#24447). Nil sends the step prompt unchanged.
+	primer func(agent, prompt string, maxBytes int) string
+	// resolutions surfaces approved fixes for failures the prompt carries
+	// (#24455). Nil disables it.
+	resolutions *knowledge.ResolutionStore
 }
 
 func (t taskRuntime) Agent(name string) taskworkflow.AgentView {
@@ -104,8 +111,22 @@ func (t taskRuntime) Agent(name string) taskworkflow.AgentView {
 	return v
 }
 
+// Kick delivers a step prompt, prepending approved failure fixes, then the
+// agent's skills and knowledge, while the whole text stays within the kick
+// prompt limit the engine already enforced on the bare prompt.
 func (t taskRuntime) Kick(name, prompt string) (bool, error) {
-	return t.mgr.SendKickAsync(name, prompt)
+	room := taskworkflow.MaxKickPromptLen - len(prompt)
+	var pre strings.Builder
+	if t.resolutions != nil && room > 0 {
+		if sec := knowledge.RenderResolutions(t.resolutions.Match(prompt), room); sec != "" {
+			pre.WriteString(sec + "\n\n")
+			room -= pre.Len()
+		}
+	}
+	if t.primer != nil && room > 0 {
+		pre.WriteString(t.primer(name, prompt, room))
+	}
+	return t.mgr.SendKickAsync(name, pre.String()+prompt)
 }
 
 // taskBudget adapts the governor's budget gate.
@@ -205,7 +226,7 @@ func (b *boot) startTaskWorkflows() *taskworkflow.Engine {
 	mgr := b.agentMgr
 	eng, err := taskworkflow.NewEngine(taskworkflow.EngineOptions{
 		Store:    taskworkflow.OpenStore(taskworkflow.DataRoot(b.cfg.Data.WorkflowsDir)),
-		Runtime:  taskRuntime{mgr: mgr},
+		Runtime:  b.newTaskRuntime(),
 		Budget:   budget,
 		Audit:    audit,
 		Logger:   b.logger,
@@ -404,4 +425,24 @@ func stepRequestAgent(claimed string, fileUID int, procs map[string]*crux.Proces
 		return "", fmt.Errorf("request claims agent %q but file is owned by agent %q (uid %d)", name, owners[0], fileUID)
 	}
 	return name, nil
+}
+
+// newTaskRuntime wires step priming to the scheduler. The scheduler is read at
+// kick time because it may be attached after the runner is built.
+func (b *boot) newTaskRuntime() taskRuntime {
+	return taskRuntime{
+		mgr: b.agentMgr,
+		primer: func(agent, prompt string, maxBytes int) string {
+			if b.sched == nil {
+				return ""
+			}
+			return b.sched.PrimeStepKick(agent, prompt, maxBytes)
+		},
+		resolutions: b.resolutionStore(),
+	}
+}
+
+// resolutionStore is the failure-resolution memory shared with the dashboard.
+func (b *boot) resolutionStore() *knowledge.ResolutionStore {
+	return knowledge.NewResolutionStore(knowledge.ResolutionsDir)
 }
