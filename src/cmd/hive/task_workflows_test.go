@@ -81,6 +81,7 @@ type fakeTaskMgr struct {
 	procs    map[string]*crux.Process
 	dispatch map[string]crux.KickDispatch
 	kicked   []string
+	messages []string
 }
 
 func (f *fakeTaskMgr) GetStatusFast(name string) (*crux.Process, error) {
@@ -97,6 +98,7 @@ func (f *fakeTaskMgr) KickDispatchState(name string) (crux.KickDispatch, bool) {
 
 func (f *fakeTaskMgr) SendKickAsync(name, message string) (bool, error) {
 	f.kicked = append(f.kicked, name)
+	f.messages = append(f.messages, message)
 	return true, nil
 }
 
