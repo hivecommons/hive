@@ -174,6 +174,15 @@ func forcedAdoptReason(forcedBy string) string {
 	return AdoptReasonOperatorForced
 }
 
+// operatorAdoptRequest reports whether reason is a person's explicit adopt:
+// the owner-delegate's adoption/supersede request or an Adopt now (by an
+// operator or the person-PR takeover timer). These, not the automatic clock,
+// are the triggers allowed to supersede an editable fork (hivecommons/hive
+// #24311).
+func operatorAdoptRequest(reason string) bool {
+	return reason == AdoptReasonOperator || adoptReasonForced(reason)
+}
+
 // AdoptionStalledMarker opens the one note posted when an adopted PR is
 // handed to a person (stage 085) for sitting past the 074 dwell.
 const AdoptionStalledMarker = "<!-- hive:adoption-stalled"
@@ -1191,8 +1200,11 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		c.debug("stage labels: adoption due but only a fork guard is red; left for a maintainer", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "checks", obs.ForkGuardChecks)
 		return 0, nil
 	}
-	if !requested && rec.ForkRehomeRefused(obs.HeadSHA) {
-		// Declined for this head already (below): it waits with its author.
+	if !requested && !forced && rec.ForkRehomeRefused(obs.HeadSHA) {
+		// Declined for this head already (below): it waits with its author. An
+		// operator's adopt (requested label or forced mark) is re-evaluated
+		// below, where an editable fork is superseded instead of refused
+		// (hivecommons/hive#24311).
 		return 0, nil
 	}
 	if l := adoptionBlocked(obs.Labels); l != "" {
@@ -1306,7 +1318,7 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		}
 	}
 	dcoRehome := adoptionNeedsDCORehome(obs, canPushInPlace, hiveAuthoredPR(obs, policy, appLogin))
-	if !requested && adoptionFromFork(obs) && !(policy.AdoptInPlace && canPushInPlace && !dcoRehome) {
+	if !requested && !forced && adoptionFromFork(obs) && !(policy.AdoptInPlace && canPushInPlace && !dcoRehome) {
 		// The only adoption a fork PR can have is in place: superseding it
 		// would move fork code into this repository (supersedeAdoptedPR).
 		// Adopting one the hive cannot push to parked it at 085 on the next
@@ -1466,13 +1478,22 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 		c.info("stage labels: not superseding a repository maintainer's PR; adoption released", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "reason", reason)
 		return c.releaseMaintainerAdoption(ctx, store, key, obs, rec.AdoptedBy)
 	}
-	if adoptionFromFork(obs) {
-		// Every supersede path (grace, offline, dco-rehome,
-		// in-place-stalled) ends here. The escalation pass parks the PR
-		// at 085 with adoptionBlockerText's maintainer ask.
+	if adoptionFromFork(obs) && !(operatorAdoptRequest(reason) && c.forkAllowsMaintainerEdits(ctx, obs)) {
+		// Every automatic supersede path (grace, offline, dco-rehome,
+		// in-place-stalled) ends here: the hive never copies fork code into
+		// the base repository on its own. The escalation pass parks the PR at
+		// 085 with adoptionBlockerText's maintainer ask. An operator's adopt
+		// (the "adoption/supersede" request or the forced mark) is the
+		// person's decision and may supersede an editable fork, the same
+		// takeover an operator-forced adoption of a base-repo PR gets
+		// (hivecommons/hive#24311). A fork without maintainer edits stays
+		// refused: the head is not the author's to hand over.
 		store.MarkForkRehomeRefused(key, obs.HeadSHA)
 		c.info("stage labels: not re-homing a fork PR into the base repository", "repo", obs.Display, "pr", obs.Number, "head_repo", obs.HeadRepo, "head", obs.HeadSHA, "reason", reason)
 		return 0, nil
+	}
+	if adoptionFromFork(obs) {
+		c.info("stage labels: operator adopt re-homes an editable fork PR into a hive copy", "repo", obs.Display, "pr", obs.Number, "head_repo", obs.HeadRepo, "head", obs.HeadSHA, "reason", reason)
 	}
 	owner, repo, number := obs.Owner, obs.Repo, obs.Number
 	rec.AdoptReason = reason
@@ -2479,6 +2500,22 @@ func (c *Engine) canPushToPRBranch(ctx context.Context, obs stageObservation) bo
 // the refusal: the fix would likely touch them too.
 func (c *Engine) canAdoptInPlace(ctx context.Context, obs stageObservation, headEditsWorkflows bool) bool {
 	return c.canPushToPRBranchFor(ctx, obs, true, headEditsWorkflows)
+}
+
+// forkAllowsMaintainerEdits is the editability guard on an operator's adopt
+// of a fork PR: only a fork whose author allowed maintainer edits may be
+// superseded into a hive copy. The list payload omits the flag, so one GET
+// resolves it; a read failure counts as no and the supersede is refused.
+func (c *Engine) forkAllowsMaintainerEdits(ctx context.Context, obs stageObservation) bool {
+	if obs.HeadRepo == "" {
+		return false
+	}
+	pr, _, err := c.gh.PullRequests.Get(ctx, obs.Owner, obs.Repo, obs.Number)
+	if err != nil {
+		c.warn("stage labels: operator adopt could not read maintainer_can_modify; refusing the fork", "repo", obs.Display, "pr", obs.Number, "error", err)
+		return false
+	}
+	return pr.GetMaintainerCanModify()
 }
 
 func (c *Engine) canPushToPRBranchFor(ctx context.Context, obs stageObservation, staleForkOK, headEditsWorkflows bool) bool {

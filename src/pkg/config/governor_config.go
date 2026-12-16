@@ -58,6 +58,11 @@ type GovernorConfig struct {
 	// self-satisfaction pass (P0-1): nil means on, false disables it
 	// everywhere.
 	MergeGateSelfSatisfyEnabled *bool `yaml:"merge_gate_self_satisfy_enabled,omitempty" json:"merge_gate_self_satisfy_enabled,omitempty"`
+	// MergeGateSelfSatisfyStage050 extends the pass to PRs parked at
+	// stage/050-review-pending (hivecommons/hive#24363). nil/false (the
+	// default) keeps the pass at 080/095/100; every other gate still
+	// applies, so an operator opts in deliberately.
+	MergeGateSelfSatisfyStage050 *bool `yaml:"merge_gate_self_satisfy_stage_050,omitempty" json:"merge_gate_self_satisfy_stage_050,omitempty"`
 	// FlowBalance is the deterministic auto-balancer (hivecommons/hive#22459):
 	// it suggests cadence changes between modes by agent class; a person
 	// applies them from the dashboard. See flow_balance.go.

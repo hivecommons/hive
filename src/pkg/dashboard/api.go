@@ -1680,18 +1680,50 @@ func (s *Server) handleQueuePRAutoMerge(w http.ResponseWriter, r *http.Request) 
 		jsonError(w, sentinelMergeRefusal(number, on[0]), http.StatusConflict)
 		return
 	}
-	if err := s.deps.GHClient.QueuePRAutoMerge(r.Context(), repo, number, user); err != nil {
+	queued, err := s.deps.GHClient.QueuePRAutoMergeWithNoteResult(r.Context(), repo, number, user, "")
+	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadGateway)
 		return
 	}
+	// The label and the review stand even when Prow's binding did not, so the
+	// audit line and the response name the unbound status instead of dropping
+	// it: a queue action that Prow cannot see must never read as a clean queue
+	// (hivecommons/hive#24356).
 	detail := auditDetail("repo", repo, "pr", strconv.Itoa(number), "author", author)
+	if queued.ReportingError != "" {
+		detail = auditDetail("repo", repo, "pr", strconv.Itoa(number), "author", author,
+			"prow_lgtm", queueProwBindingUnbound)
+	}
 	s.auditFromRequest(r, "queue-pr-automerge", detail, "")
-	jsonResponse(w, map[string]any{
-		"status": "queued",
-		"repo":   repo,
-		"number": number,
-		"label":  s.deps.GHClient.AutoMergeLabel(),
-	})
+	out := prQueueResponse(queued, s.deps.GHClient.AutoMergeLabel())
+	out["repo"] = repo
+	out["number"] = number
+	jsonResponse(w, out)
+}
+
+// queueProwBindingUnbound is the audit value for a queue action whose
+// `prow/lgtm` commit status could not be written. The approval is recorded in
+// hive either way; the value says Prow did not get the binding it needs.
+const queueProwBindingUnbound = "unbound"
+
+// prQueueResponse words the queue action's answer to the dashboard. A failed
+// Prow binding is not a lost approval, so the status stays "queued", but it
+// must not read as one either: the reason rides the response and the warning
+// names the step a person still owes, since Prow reads `/approve` and a
+// review only from an OWNERS approver (hivecommons/hive#24356).
+func prQueueResponse(queued github.PRAutoMergeQueueResult, label string) map[string]any {
+	out := map[string]any{
+		"status":           "queued",
+		"label":            label,
+		"head":             queued.HeadSHA,
+		"review_submitted": queued.ReviewSubmitted,
+	}
+	if queued.ReportingError != "" {
+		out["prow_reporting_error"] = queued.ReportingError
+		out["warning"] = "Queued in hive, but the Prow binding failed: " + queued.ReportingError +
+			" Prow approval still needs an OWNERS reviewer."
+	}
+	return out
 }
 
 func (s *Server) prQueueRepoAllowed(repo string) bool {

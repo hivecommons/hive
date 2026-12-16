@@ -376,3 +376,141 @@ func TestRoundDur(t *testing.T) {
 		t.Errorf("sub-minute should round to seconds, got %v", got)
 	}
 }
+
+// stalledChild returns the epic's (single) child bead, so a test can move it.
+func stalledChild(t *testing.T, store *beads.Store, epicID string) *beads.Bead {
+	t.Helper()
+	for _, b := range store.List(beads.ListFilter{}) {
+		if b.Meta(MetaParentEpic) == epicID {
+			return b
+		}
+	}
+	t.Fatalf("no child for epic %s", epicID)
+	return nil
+}
+
+// TestReplanLane_SamePlanReplan_EscalatesImmediately is the core invariant: once
+// a replan has run and the plan is bit-for-bit the same, the lane escalates with
+// a concrete reason instead of spending the rest of the cap on identical kicks.
+func TestReplanLane_SamePlanReplan_EscalatesImmediately(t *testing.T) {
+	store := newStore(t)
+	epicID := setupStalledPlan(t, store, "0")
+	k, s := &fakeKicker{}, &fakeSink{}
+	lane := newTestLane(store, k, &fakeRecorder{}, s)
+	now := farFuture()
+
+	first := DetectStalledPlans(SnapshotFromStore(store), now, lane.stallCfg)
+	if len(first) != 1 || first[0].NoNewState {
+		t.Fatalf("first detection = %+v, want one stalled plan with no recorded fingerprint", first)
+	}
+	if !lane.handleStall(store, "main", first[0], now) {
+		t.Fatal("the first stalled cycle must replan")
+	}
+	if got := mustGet(t, store, epicID).Meta(MetaReplanFingerprint); got == "" {
+		t.Fatal("a replan must record the plan fingerprint")
+	}
+
+	// Same children, same states: the architect produced nothing new.
+	later := now.Add(time.Hour)
+	second := DetectStalledPlans(SnapshotFromStore(store), later, lane.stallCfg)
+	if len(second) != 1 {
+		t.Fatalf("expected 1 stalled plan, got %d", len(second))
+	}
+	if second[0].CapReached {
+		t.Fatal("this must escalate on no progress, not on the cap")
+	}
+	if !second[0].NoNewState {
+		t.Fatal("an unchanged plan must be detected as NoNewState")
+	}
+	if lane.handleStall(store, "main", second[0], later) {
+		t.Fatal("an identical plan must not be replanned again")
+	}
+
+	if len(k.kicks) != 1 {
+		t.Errorf("expected exactly 1 architect kick, got %d", len(k.kicks))
+	}
+	if got := mustGet(t, store, epicID).Meta(MetaReplanCount); got != "1" {
+		t.Errorf("replan_count = %q, want 1 (an escalation is not a replan)", got)
+	}
+	last := s.alerts[len(s.alerts)-1]
+	if last.sev != "error" {
+		t.Errorf("no-progress escalation severity = %q, want error", last.sev)
+	}
+	for _, want := range []string{"no new plan", "needs human review", "unchanged"} {
+		if !strings.Contains(last.msg, want) {
+			t.Errorf("escalation message %q missing %q", last.msg, want)
+		}
+	}
+}
+
+// TestReplanLane_ProgressingReplan_DoesNotEscalate is the other half: a replan
+// that did move child state must be allowed to replan again, under the cap.
+func TestReplanLane_ProgressingReplan_DoesNotEscalate(t *testing.T) {
+	store := newStore(t)
+	epicID := setupStalledPlan(t, store, "0")
+	k, s := &fakeKicker{}, &fakeSink{}
+	lane := newTestLane(store, k, &fakeRecorder{}, s)
+	now := farFuture()
+
+	first := DetectStalledPlans(SnapshotFromStore(store), now, lane.stallCfg)
+	if !lane.handleStall(store, "main", first[0], now) {
+		t.Fatal("the first stalled cycle must replan")
+	}
+
+	// A child moves: that is real progress, so this is a different plan.
+	child := stalledChild(t, store, epicID)
+	if err := store.Update(child.ID, func(b *beads.Bead) { b.Status = beads.StatusInProgress }); err != nil {
+		t.Fatal(err)
+	}
+
+	later := now.Add(time.Hour)
+	second := DetectStalledPlans(SnapshotFromStore(store), later, lane.stallCfg)
+	if len(second) != 1 {
+		t.Fatalf("expected 1 stalled plan, got %d", len(second))
+	}
+	if second[0].NoNewState {
+		t.Fatal("a child state change must not be treated as no progress")
+	}
+	if !lane.handleStall(store, "main", second[0], later) {
+		t.Fatal("a plan that changed should be replanned again")
+	}
+	if len(k.kicks) != 2 {
+		t.Errorf("expected 2 architect kicks, got %d", len(k.kicks))
+	}
+	if got := mustGet(t, store, epicID).Meta(MetaReplanCount); got != "2" {
+		t.Errorf("replan_count = %q, want 2", got)
+	}
+	if last := s.alerts[len(s.alerts)-1]; last.sev != "warning" {
+		t.Errorf("a progressing replan severity = %q, want warning", last.sev)
+	}
+}
+
+// TestReplanLane_EscalationNotifiesOncePerTransition keeps the new early
+// escalation from becoming a page every interval, and re-arms it after the plan
+// stops being stalled.
+func TestReplanLane_EscalationNotifiesOncePerTransition(t *testing.T) {
+	store := newStore(t)
+	epicID := setupStalledPlan(t, store, "3") // == the test lane's MaxReplans
+	s := &fakeSink{}
+	lane := newTestLane(store, &fakeKicker{}, &fakeRecorder{}, s)
+	now := farFuture()
+
+	sp := DetectStalledPlans(SnapshotFromStore(store), now, lane.stallCfg)[0]
+	lane.handleStall(store, "main", sp, now)
+	lane.handleStall(store, "main", sp, now.Add(30*time.Minute))
+	if len(s.alerts) != 2 {
+		t.Errorf("the dashboard alert should be reasserted every cycle, got %d", len(s.alerts))
+	}
+	if s.notifys != 1 {
+		t.Errorf("the operator must be paged once per transition, got %d", s.notifys)
+	}
+
+	// Run with a fresh child (inside the threshold) clears the alert, which must
+	// also forget the notification state so a later stall pages again.
+	if n := lane.Run(context.Background()); n != 0 {
+		t.Fatalf("a fresh plan should not replan, got %d", n)
+	}
+	if _, kept := lane.notified["plan-stall-"+epicID]; kept {
+		t.Error("notification state must be dropped once the plan stops being stalled")
+	}
+}

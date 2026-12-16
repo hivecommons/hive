@@ -18,6 +18,8 @@ import (
 // second engine can be booted on the same file (a restart).
 func newNudgeEngineAt(t *testing.T, apiURL, storePath string, clock *contributorLaneClock, sink ContributorNudgeSink, policy StageLabelPolicy) *Engine {
 	t.Helper()
+	// Same 404-cache reset as NewClientForTest (hivecommons/hive#23712).
+	hgithub.ResetREST404NegativeCacheForTest()
 	client := hgithub.NewClient("token", "acme", []string{"widget"}, nil, apiURL)
 	client.SetAppBotLogin(testHiveAppBotLogin)
 	store := stagelabels.NewStore(storePath, clock.now)

@@ -137,18 +137,22 @@
       const onPR = item == null || stageTrackerGateIsPR(item);
       (reasons || []).forEach(r => (STAGE_TRACKER_GATE_VERBS[r.key] || []).forEach(id => { if (ids.indexOf(id) < 0 && (onPR || STAGE_TRACKER_GATE_PR_ONLY.indexOf(id) < 0)) ids.push(id); }));
       const onlyDecision = (reasons || []).length && reasons.every(r => r.key === 'decision');
-      // A red or inconclusive head offers no approval or merge; its delegate
-      // verb is the author nudge, never a merge decision
-      //.
+      // A red or inconclusive head offers no approval or merge. Only a
+      // failing blocking check turns the delegate verb into the author
+      // nudge; a head with no verdict keeps it as a plain decision.
       const ciBlocked = typeof stageTrackerCIBlocksHead === 'function' && stageTrackerCIBlocksHead(item);
-      const ciReason = ciBlocked && typeof stageTrackerCIBlockReason === 'function' ? stageTrackerCIBlockReason(item) : '';
+      // Only a failing blocking check warrants the author nudge; a head with
+      // no verdict keeps its plain delegate label (the CI reason still says
+      // why approve and merge are gone).
+      const ciNudge = ciBlocked && typeof stageTrackerCIFixWarranted === 'function' && stageTrackerCIFixWarranted(item);
+      const ciReason = ciNudge && typeof stageTrackerCIBlockReason === 'function' ? stageTrackerCIBlockReason(item) : '';
       // A harness that lifts this module alone may not carry the CI tables;
       // no table, no narrowing (the shipped bundle always has them).
       const ciBlockedVerbs = typeof STAGE_TRACKER_CI_BLOCKED_VERBS !== 'undefined' ? STAGE_TRACKER_CI_BLOCKED_VERBS : [];
       const ciNudgeLabel = typeof STAGE_TRACKER_CI_NUDGE_LABEL === 'string' ? STAGE_TRACKER_CI_NUDGE_LABEL : 'Ask author to fix CI';
       const out = ids.map(id => ({ id, label: id === 'decide:approve' && onlyDecision ? STAGE_TRACKER_GATE_APPROVE_AS_IS : STAGE_TRACKER_GATE_LABELS[id] || id, posts: STAGE_TRACKER_GATE_POSTS[id] || '' }))
         .filter(v => !(ciBlocked && ciBlockedVerbs.indexOf(v.id) >= 0))
-        .map(v => (ciBlocked && v.id === 'decide:delegate' ? Object.assign({}, v, { label: ciNudgeLabel, posts: ciReason || v.posts }) : v));
+        .map(v => (ciNudge && v.id === 'decide:delegate' ? Object.assign({}, v, { label: ciNudgeLabel, posts: ciReason || v.posts }) : v));
       const taken = out.map(v => String(v.label).replace(/…$/, '').toLowerCase());
       (Array.isArray(modelVerbs) ? modelVerbs : []).forEach(verb => {
         const v = String(verb || '').trim();
@@ -244,9 +248,14 @@
       const tip = stageTrackerHumanGateTip(reasons);
       const ico = typeof stageTrackerIcon === 'function' ? stageTrackerIcon('human', 'ham-ico ham-mod-ico') : '';
       const inner = `${ico}<span class="ham-mod-word">${esc(text)}</span>`;
-      const decision = typeof stageTrackerDecisionOf === 'function' ? stageTrackerDecisionOf(item) : null;
-      const status = decision && typeof stageTrackerDecisionTriggerHtml === 'function'
-        ? stageTrackerDecisionTriggerHtml(decision, inner, tip, 'ham-gate-status ham-mod-ask')
+      // Every needs-human row opens the one popover (hivecommons/hive#24141
+      // P1-1): the server's needs_human_why is enough, so a row with no
+      // decision question is not left with a hover-only explanation. On the
+      // stacked head (≤1100px) the status folds to its icon alone, so this
+      // trigger is also the way to every action when the pill shows one verb.
+      const ask = typeof stageTrackerHumanAskOf === 'function' ? stageTrackerHumanAskOf(shown) : null;
+      const status = ask && typeof stageTrackerDecisionTriggerHtml === 'function'
+        ? stageTrackerDecisionTriggerHtml(ask, inner, tip, 'ham-gate-status ham-mod-ask')
         : `<span class="ham-gate-status ham-mod-ask" title="${esc(tip)}" aria-label="${esc(text + ' — ' + tip)}">${inner}</span>`;
       const visibleCount = stageTrackerHumanGateVisible();
       const shownVerbs = offered.slice(0, visibleCount);

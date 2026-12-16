@@ -36,7 +36,7 @@ func (s *Server) gatherDelegatedLadderInput(ctx context.Context, repoFull string
 		return fmt.Errorf("reading whether %s#%d is already fixed: %w", repoFull, pr.GetNumber(), err)
 	}
 	if ok {
-		in.SupersededBy = &delegatedecision.MergedCloser{PR: sup.Closer, Issue: sup.Issue, SHA: sup.MergeSHA}
+		in.SupersededBy = &delegatedecision.MergedCloser{PR: sup.Closer, Issue: sup.Issue, SHA: sup.MergeSHA, ReferenceOnly: sup.ReferenceOnly}
 	}
 	if !in.PersonAuthored() {
 		in.ReworkPickedUp = s.delegatedReworkPickedUp(repoFull, pr, in.Author, time.Now())

@@ -438,6 +438,12 @@ func (s *Store) appendArchiveEntry(b *Bead) bool {
 }
 
 func (s *Store) Update(id string, fn func(b *Bead)) error {
+	return s.update(id, func(b *Bead) error { fn(b); return nil })
+}
+
+// update is Update with a guard: fn may return an error to abort the write,
+// and it sees the bead after the cross-process refresh, under the lock.
+func (s *Store) update(id string, fn func(b *Bead) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.lockAndRefresh()()
@@ -454,7 +460,9 @@ func (s *Store) Update(id string, fn func(b *Bead)) error {
 	// original once it is complete; existing readers keep a stable snapshot.
 	nb := b.clone()
 	wasTerminal := nb.Status == StatusDone || nb.Status == StatusClosed
-	fn(nb)
+	if err := fn(nb); err != nil {
+		return err
+	}
 	now := flexTime{time.Now().UTC()}
 	isTerminal := nb.Status == StatusDone || nb.Status == StatusClosed
 	if isTerminal && !wasTerminal && nb.ClosedAt == nil {
@@ -521,6 +529,20 @@ func cloneMetadataValue(v interface{}) interface{} {
 func (s *Store) Claim(id string) error {
 	return s.Update(id, func(b *Bead) {
 		b.Status = StatusInProgress
+	})
+}
+
+// ClaimOpen marks the bead in_progress only if it is still open. The status
+// check runs inside the same locked, refreshed update as the write, so of
+// several claimants racing for one shared bead exactly one succeeds and the
+// rest get an error instead of silently starting the same work.
+func (s *Store) ClaimOpen(id string) error {
+	return s.update(id, func(b *Bead) error {
+		if b.Status != StatusOpen {
+			return fmt.Errorf("bead %s is %s, not open: already claimed", id, b.Status)
+		}
+		b.Status = StatusInProgress
+		return nil
 	})
 }
 

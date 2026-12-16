@@ -668,6 +668,7 @@ governor:
   # merge_gate_self_satisfy_enabled: true # default on; false is the kill switch
   # merge_gate_self_satisfy_soak: 15m     # PR and current head age; 0 disables the pass
   # merge_gate_self_satisfy_max_per_pass: 3
+  # merge_gate_self_satisfy_stage_050: false # default off; true also labels PRs parked at stage/050-review-pending
 
   # Stacked PRs (docs/stacked-prs.md, hivecommons/hive#22615). A PR another
   # open PR carries (its head commit is one of the stack PR's commits, or the
