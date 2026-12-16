@@ -714,7 +714,7 @@ func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key s
 	// is the answer, and releases it.
 	e.DecisionParked = e.HumanApprover == "" &&
 		hasLabelFold(obs.Labels, config.DefaultNeedsHumanLabel) && hasLabelFold(obs.Labels, stagelabels.NeedsDecision.Label())
-	if soak := c.currentContributorLanePolicy().Soak; soak > 0 {
+	if soak := c.contributorSoakWindow(obs.Owner, obs.Repo, obs.Number, obs.HeadSHA); soak > 0 {
 		e.Soak = soak
 		if known && summary.Total > 0 && summary.Pending == 0 && len(summary.Red) == 0 {
 			first := c.soakFirstGreen(ctx, obs.Owner, obs.Repo, obs.Number, obs.HeadSHA, now)

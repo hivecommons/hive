@@ -190,6 +190,9 @@ func (s *Server) handleClaudeAuthExchange(w http.ResponseWriter, r *http.Request
 		s.deps.AgentMgr.ReloadClaudeToken()
 		resumed = s.resumeLoginPausedClaudeAgents(r)
 	}
+	// The signed-in account may have changed: show it now, not after the
+	// identity cache's TTL (#24383).
+	s.invalidateAccountIdentities()
 	// The sign-in is the remedy the "Claude login revoked" banner asked for
 	// (#18732); drop it now rather than at the next governor cycle.
 	s.ClearSystemAlert(ClaudeLoginRevokedAlertID)

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/crux/claude"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/rotation"
 )
@@ -219,6 +220,14 @@ func (s *Server) cachedAccountIdentities(ctx context.Context, refresh bool) *acc
 	return snap
 }
 
+// invalidateAccountIdentities makes the next identity request re-resolve
+// rather than wait out accountIdentityTTL, after a sign-in changed one.
+func (s *Server) invalidateAccountIdentities() {
+	s.accountIDs.mu.Lock()
+	s.accountIDs.at = time.Time{}
+	s.accountIDs.mu.Unlock()
+}
+
 func (s *Server) resolveAccountIdentities(ctx context.Context, tokenKey string, tokenID accountIdentity) (*accountIdentitySnapshot, string, accountIdentity) {
 	snap := &accountIdentitySnapshot{providers: map[string]accountIdentity{}, agents: map[string]accountIdentity{}}
 	// Muse has an agent-card identity, but no measured provider plan.
@@ -234,19 +243,23 @@ func (s *Server) resolveAccountIdentities(ctx context.Context, tokenKey string, 
 			snap.providers[provider] = acct
 		}
 	}
-	// Claude: each Claude agent's own record first, then the shared one.
-	var claudeLead accountIdentity
+	// Claude: each Claude agent's own record first, then the shared one. The
+	// account a dashboard sign-in recorded on the token wins over a
+	// .claude.json oauthAccount naming another account (#24383).
 	homes := claudeAgentHomes(s)
+	shared := claude.LoadTokens(claudeCredPath)
+	sharedRecorded := claudeAccountIdentity()
+	sharedSignIn := claudeSignInIdentity(shared)
+	claudeLead := reconcileClaudeIdentity(sharedRecorded, sharedSignIn)
 	for _, name := range s.identityAgentNamesForBackend("claude") {
-		if acct := claudeAccountIdentityIn(homes[name]); !acct.empty() {
-			snap.agents[name] = acct
-			if claudeLead.empty() {
-				claudeLead = acct
-			}
+		signIn := claudeAgentSignIn(homes[name], shared)
+		recorded := claudeAccountIdentityIn(homes[name])
+		if recorded.empty() {
+			recorded = sharedRecorded
 		}
-	}
-	if claudeLead.empty() {
-		claudeLead = claudeAccountIdentity()
+		if acct := reconcileClaudeIdentity(recorded, signIn); !acct.empty() {
+			snap.agents[name] = acct
+		}
 	}
 	put("anthropic", claudeLead)
 	// Google: agy and the Gemini CLI keep separate sign-ins.
@@ -285,13 +298,13 @@ func claudeAgentHomesFromRuntime(s *Server) map[string]string {
 	if s.deps == nil || s.deps.AgentMgr == nil {
 		return homes
 	}
-	claude := map[string]bool{}
+	isClaude := map[string]bool{}
 	for _, name := range s.identityAgentNamesForBackend("claude") {
-		claude[name] = true
+		isClaude[name] = true
 	}
 	for _, p := range s.deps.AgentMgr.ClaudeCredentialCandidatePaths() {
 		home := filepath.Dir(filepath.Dir(p))
-		if name := filepath.Base(home); claude[name] {
+		if name := filepath.Base(home); isClaude[name] {
 			if _, seen := homes[name]; !seen {
 				homes[name] = home
 			}
@@ -369,6 +382,60 @@ func claudeAccountIdentityIn(home string) accountIdentity {
 		return accountIdentity{}
 	}
 	return accountIdentity{Login: login, ID: strings.TrimSpace(a.AccountUUID)}
+}
+
+// claudeSignInIdentity is the account a dashboard sign-in recorded on a
+// token (hiveSignInAccount): its email (or display name) and account UUID.
+// Empty when the token carries no such record, as one Claude Code rewrote.
+func claudeSignInIdentity(tokens *claude.OAuthTokens) accountIdentity {
+	if tokens == nil || tokens.SignInAccount == nil {
+		return accountIdentity{}
+	}
+	a := tokens.SignInAccount
+	id := strings.TrimSpace(a.AccountUUID)
+	if id == "" {
+		return accountIdentity{}
+	}
+	return accountIdentity{Login: firstNonEmpty(strings.TrimSpace(a.EmailAddress), strings.TrimSpace(a.DisplayName)), ID: id}
+}
+
+// claudeAgentSignIn is the dashboard sign-in behind the token an agent runs
+// with: its own credentials file when that records one, else the shared
+// sign-in, unless the agent's file holds a different token than the shared
+// one (a private credential whose account is not known here).
+func claudeAgentSignIn(home string, shared *claude.OAuthTokens) accountIdentity {
+	if home == "" {
+		return claudeSignInIdentity(shared)
+	}
+	own := claude.LoadTokens(filepath.Join(home, ".claude", ".credentials.json"))
+	if own == nil {
+		return claudeSignInIdentity(shared)
+	}
+	if acct := claudeSignInIdentity(own); !acct.empty() {
+		return acct
+	}
+	if shared != nil && own.AccessToken == shared.AccessToken {
+		return claudeSignInIdentity(shared)
+	}
+	return accountIdentity{}
+}
+
+// reconcileClaudeIdentity makes the token the source of truth for which
+// Claude account is signed in. Claude Code's oauthAccount record is kept
+// when it names the token's account (it may carry the email the sign-in
+// record lacks); when it names another account, or none, the sign-in's
+// account is shown instead, so a switched sign-in never shows the old email.
+func reconcileClaudeIdentity(recorded, signIn accountIdentity) accountIdentity {
+	if signIn.ID == "" {
+		return recorded
+	}
+	if recorded.ID == signIn.ID {
+		if recorded.Login == "" {
+			recorded.Login = signIn.Login
+		}
+		return recorded
+	}
+	return signIn
 }
 
 // copilotAccountIdentity resolves the GitHub account behind the Copilot

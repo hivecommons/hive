@@ -1277,7 +1277,7 @@ func TestAuthorReplyApprovalSkipsAnAdoptedHead(t *testing.T) {
 // says the review asked for changes and who approved it as is, never
 // "reviewer verdict approve".
 func TestContributorLaneMergeCommentNamesTheAuthorReplyApprover(t *testing.T) {
-	c := contributorLaneMergeComment("contrib1", contributorClaimMatch{Issue: 5}, 30*time.Minute, authorReplyApproved(askedVerdict, "maint1", "sha7"))
+	c := contributorLaneMergeComment("contrib1", contributorClaimMatch{Issue: 5}, contributorLaneSoak{Soak: 30 * time.Minute}, authorReplyApproved(askedVerdict, "maint1", "sha7"))
 	if !strings.Contains(c, "the review asked for changes; approved as is by @maint1 after the author's reply") || strings.Contains(c, "reviewer verdict approve") {
 		t.Fatalf("merge comment = %q", c)
 	}
