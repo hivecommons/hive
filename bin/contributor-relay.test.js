@@ -17172,6 +17172,81 @@ test('concurrent instances: the stale-record replace unlinks only what it judged
   }
 });
 
+// The lock's own debris clearing and release are atomic captures, not
+// check-then-unlink: two starters that both judge a crashed holder's lock
+// debris must not be able to each delete the other's fresh re-take of the
+// lock path (which would put both inside the replace's critical section at
+// once), and a wedged releaser must not delete a lock that was stolen from
+// it and re-taken by another starter. Both races are driven by interposing
+// on fs.renameSync — the moment the capture runs — and letting the rival's
+// whole clear-and-retake land between the inspection and the capture, which
+// is exactly the interleaving a blind unlink would lose.
+test('concurrent instances: racing stealers and a wedged releaser cannot delete a fresh lock', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-instance-steal-'));
+  const pidFile = path.join(dir, 'contributor-relay.acme.pid');
+  const lockFile = `${pidFile}.lock`;
+  const { spawn } = require('child_process');
+  const rename = fs.renameSync;
+  let child;
+  try {
+    const stale = JSON.stringify({ pid: 999999, started_at: 'then', instance: 'acme' }) + '\n';
+    const relay = loadRelay({ env: { HIVE_RELAY_PID_FILE: pidFile, HIVE_CONTRIBUTOR_INSTANCE: 'acme' } });
+    relay.__setPidLockTimings({ waitMs: 30, pollMs: 5 });
+    try {
+      // A real process whose command line names contributor-relay, so the
+      // re-judged capture sees a holder the liveness probe reports as live.
+      child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'contributor-relay'], { stdio: 'ignore' });
+      relay.__markLivePid(child.pid);
+      const fresh = `${child.pid}\n`;
+
+      // Two stealers on one debris lock: this relay judged the crashed
+      // holder's (999999) lock debris, but by the time its capture renames
+      // the path the rival's whole steal has landed and a live starter
+      // re-taken the lock. The capture must not destroy that fresh lock: it
+      // is re-judged on its own bytes, linked back onto the shared path, the
+      // replace gives up on the guarded lock, and nothing is left parked
+      // beside it. A blind unlink here would delete the fresh lock, the
+      // claim loop would re-create the path, and both starters would be
+      // inside the critical section at once.
+      fs.writeFileSync(pidFile, stale);
+      fs.writeFileSync(lockFile, '999999\n');
+      fs.renameSync = (src, dst) => {
+        if (src === lockFile && dst.startsWith(`${lockFile}.stale-`)) {
+          fs.writeFileSync(lockFile, fresh); // the rival's re-take lands first
+        }
+        return rename(src, dst);
+      };
+      try { relay.replaceStaleRelayPidRecord(stale); } finally { fs.renameSync = rename; }
+      assert.strictEqual(fs.readFileSync(lockFile, 'utf8'), fresh,
+        'a live starter\'s fresh lock must survive a rival stealer\'s capture');
+      assert.strictEqual(fs.readFileSync(pidFile, 'utf8'), stale,
+        'the record the fresh lock guards must be left for the fresh holder\'s claim');
+      assert.deepStrictEqual(fs.readdirSync(dir).sort(), [path.basename(lockFile), path.basename(pidFile)].sort(),
+        'a stolen-then-restored lock must leave nothing parked beside it');
+
+      // A wedged releaser: the lock named this pid when release read it, but
+      // it was stolen and re-taken (naming another starter) before the
+      // capture ran. The captured file no longer names the releaser, so it
+      // goes back onto the shared path instead of being unlinked.
+      fs.writeFileSync(lockFile, `${process.pid}\n`);
+      fs.renameSync = (src, dst) => {
+        if (src === lockFile && dst.startsWith(`${lockFile}.release-`)) {
+          fs.writeFileSync(lockFile, '4242\n'); // stolen and re-taken mid-release
+        }
+        return rename(src, dst);
+      };
+      try { relay.releaseRelayPidRecordLock(); } finally { fs.renameSync = rename; }
+      assert.strictEqual(fs.readFileSync(lockFile, 'utf8'), '4242\n',
+        'a lock re-taken by another starter must survive an old holder\'s release');
+      assert.deepStrictEqual(fs.readdirSync(dir).sort(), [path.basename(lockFile), path.basename(pidFile)].sort(),
+        'release must leave nothing parked beside the lock');
+    } finally { teardown(relay); }
+  } finally {
+    if (child) child.kill('SIGKILL');
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 let failed = 0;
 // RELAY_TEST_ONLY=<substring> runs a single test, for debugging in isolation.
 

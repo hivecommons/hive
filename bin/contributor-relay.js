@@ -4356,7 +4356,10 @@ function claimRelayPidRecord() {
 //
 // The lock file lives outside the contributor-relay.*.pid pattern Stop scans
 // and is removed on release; a lock left behind by a crashed holder is
-// cleared by the next starter once its holder is gone (or the lock is old).
+// cleared by the next starter once its holder is gone (or the lock is old) —
+// by capturing the lock with an atomic rename first, never a blind unlink,
+// so two starters racing on the same debris cannot delete each other's fresh
+// re-take of the lock path.
 function replaceStaleRelayPidRecord(raw) {
   if (!acquireRelayPidRecordLock()) return;
   try {
@@ -4379,12 +4382,20 @@ const RELAY_PID_LOCK_FILE = `${RELAY_PID_FILE}.lock`;
 // pass, so a live relay is still refused). pollMs is the wait between
 // inspections of a held lock. Mutable for the tests via __setPidLockTimings.
 const relayPidLockTimings = { waitMs: 2000, staleMs: 10000, pollMs: 20 };
+// Parking-spot counter for captured locks: makes every parked name unique to
+// this process and capture, so one capture can never collide with (and
+// overwrite) another's parked file.
+let relayPidLockParkedSeq = 0;
 
 // acquireRelayPidRecordLock takes the stale-record replace lock: an exclusive
 // 'wx' create of a lock file naming this pid. A lock whose holder is gone, or
-// that has outlived staleMs, is debris and is cleared; a live fresh holder is
-// waited out. Returns false when the lock cannot be taken, and the caller
-// then skips the guarded replace rather than block its start.
+// that has outlived staleMs, is debris and is cleared — atomically, by
+// capturing the lock file with a rename (stealRelayPidRecordLock) rather than
+// a blind unlink, so two starters that both judge the same dead holder's lock
+// debris cannot each delete the other's fresh 'wx' re-take of the path and
+// both end up inside the critical section. A live fresh holder is waited
+// out. Returns false when the lock cannot be taken, and the caller then
+// skips the guarded replace rather than block its start.
 function acquireRelayPidRecordLock() {
   const deadline = Date.now() + relayPidLockTimings.waitMs;
   for (;;) {
@@ -4409,24 +4420,93 @@ function acquireRelayPidRecordLock() {
     const holderLive = Number.isInteger(holder) && holder > 0 && relayPidRecordLive(holder);
     if (!holderLive || Date.now() - heldSince >= relayPidLockTimings.staleMs) {
       // Debris: a holder that is gone (or a lock that is old or names no
-      // readable pid) is cleared, and the loop retries the exclusive create.
-      try { fs.unlinkSync(RELAY_PID_LOCK_FILE); } catch (_) {}
+      // readable pid) is captured and cleared, and the loop retries the
+      // exclusive create.
+      stealRelayPidRecordLock();
       continue;
     }
     sleepMs(relayPidLockTimings.pollMs);
   }
 }
 
+// stealRelayPidRecordLock removes a lock that acquireRelayPidRecordLock
+// judged debris. The shared lock path is never unlinked on the strength of an
+// earlier read — that is a check-then-unlink race: two starters that both
+// judge a crashed holder's lock dead would each unlink the path, the second
+// deleting the first's fresh 'wx' claim, and both would hold the "exclusive"
+// lock at once. Instead the debris lock is CAPTURED with an atomic rename to
+// a name unique to this stealer: only one racing stealer's rename can hold
+// any given lock file, the others find the path gone and retry the create.
+// The captured file is then re-judged on its own bytes — the lock may have
+// changed hands between the inspection and the capture (another stealer's
+// clear, then a live starter's re-take) — and destroyed only while it is
+// STILL debris; a live holder's lock is linked back onto the shared path,
+// where the claim loop's next inspection sees it and waits it out. Returns
+// true when the debris lock was removed.
+function stealRelayPidRecordLock() {
+  const parked = `${RELAY_PID_LOCK_FILE}.stale-${process.pid}-${relayPidLockParkedSeq++}`;
+  try {
+    fs.renameSync(RELAY_PID_LOCK_FILE, parked);
+  } catch (_) {
+    // The lock vanished (another stealer captured it first) or the rename is
+    // not permitted: the create loop re-inspects whatever holds the path now.
+    return false;
+  }
+  let holder = NaN;
+  let heldSince = 0;
+  try {
+    heldSince = fs.statSync(parked).mtimeMs;
+    holder = parseInt(fs.readFileSync(parked, 'utf8').trim(), 10);
+  } catch (_) {}
+  const holderLive = Number.isInteger(holder) && holder > 0 && relayPidRecordLive(holder);
+  if (!holderLive || Date.now() - heldSince >= relayPidLockTimings.staleMs) {
+    try { fs.unlinkSync(parked); } catch (_) {}
+    return true;
+  }
+  // The lock changed hands after it was judged debris: what was captured is a
+  // live holder's lock, not the debris. Put it back.
+  restoreParkedRelayPidLock(parked);
+  return false;
+}
+
+// restoreParkedRelayPidLock links a captured (parked) lock back onto the
+// shared path. The hard link refuses to clobber the path should a further
+// starter have 'wx'-claimed it while the lock was parked; in that case the
+// path is already guarded by that starter's lock and the parked file is
+// dropped — its holder is double-entered with the path's new holder either
+// way, and a file parked beside the lock is litter nothing ever cleans.
+function restoreParkedRelayPidLock(parked) {
+  try { fs.linkSync(parked, RELAY_PID_LOCK_FILE); } catch (_) {}
+  try { fs.unlinkSync(parked); } catch (_) {}
+}
+
 // releaseRelayPidRecordLock drops the replace lock — but only while it still
 // names this pid. A lock stolen from a wedged holder may have been re-taken
 // by another starter by the time the old holder's finally runs, and that old
-// holder must not unlink the new holder's lock.
+// holder must not unlink the new holder's lock. The ownership check cannot
+// be a plain read-then-unlink either (the same race in reverse: the lock can
+// change hands between the read and the unlink), so the lock is captured
+// with a rename first and dropped only while the captured file still names
+// this pid; a lock that names someone else is linked back onto the path.
 function releaseRelayPidRecordLock() {
   try {
-    if (fs.readFileSync(RELAY_PID_LOCK_FILE, 'utf8').trim() === String(process.pid)) {
-      fs.unlinkSync(RELAY_PID_LOCK_FILE);
-    }
-  } catch (_) {}
+    if (fs.readFileSync(RELAY_PID_LOCK_FILE, 'utf8').trim() !== String(process.pid)) return;
+  } catch (_) {
+    return; // nothing to release
+  }
+  const parked = `${RELAY_PID_LOCK_FILE}.release-${process.pid}-${relayPidLockParkedSeq++}`;
+  try {
+    fs.renameSync(RELAY_PID_LOCK_FILE, parked);
+  } catch (_) {
+    return; // already gone
+  }
+  let ours = false;
+  try { ours = fs.readFileSync(parked, 'utf8').trim() === String(process.pid); } catch (_) {}
+  if (ours) {
+    try { fs.unlinkSync(parked); } catch (_) {}
+    return;
+  }
+  restoreParkedRelayPidLock(parked);
 }
 
 function removeRelayPidFile() {
