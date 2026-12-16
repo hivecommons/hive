@@ -619,6 +619,36 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 			dropped = true
 			continue
 		}
+		if it.Cause.Signature == authorDirectionReason {
+			// The direction the item was queued on is re-read from its source
+			// here rather than trusted from the queue copy taken at the ready
+			// that enqueued it: between then and this dispatch the row can
+			// leave 085-needs-decision (a human merges, approves or re-decides
+			// it on the same head) or the direction can be cleared, replaced
+			// or expire past its TTL, and none of those moves the PR's head,
+			// so the head-moved check below alone would keep the item
+			// (hivecommons/hive#24372).
+			ask, owed := h.authorDirectionOwed(it, time.Now())
+			if !owed {
+				sched.RemoveFor(user, it.Repo, it.Number, fixRemoveReasonCleared)
+				h.forgetFixOwner(user, it.Key())
+				h.logger.Info("[contribute-ws] fix queue: dropped a direction whose row left 085 or whose direction no longer holds", "username", user, "pr", it.Key(), "head", shortSHA(it.HeadSHA))
+				dropped = true
+				continue
+			}
+			if ask != it.Summary {
+				// The direction was replaced after the item was queued: the
+				// relay gets the text the source holds now, not the copy it
+				// replaced. Enqueue updates the queued item in place; the
+				// preview is taken again so the dispatch carries the fresh
+				// text.
+				fresh := it
+				fresh.Summary = ask
+				sched.Enqueue(user, fresh)
+				dropped = true
+				continue
+			}
+		}
 		state, reason, err := h.fixPRStateOf(context.Background(), it)
 		if err != nil {
 			h.logger.Warn("[contribute-ws] fix queue: could not read the PR's state; holding the dispatch", "username", user, "pr", it.Key(), "error", err)

@@ -156,6 +156,47 @@ func (h *ContributeWSHub) holdAuthorDirection(key string, now time.Time) {
 	store.SetAuthorDirection(key, st)
 }
 
+// authorDirectionOwed re-checks, at dispatch time, the direction an
+// author-direction item was queued from, and returns the direction text the
+// trusted source holds now. The queued Summary is a copy taken at the ready
+// that enqueued it; between then and the dispatch the row can leave
+// 085-needs-decision (a human merges, approves or re-decides it on the same
+// head) or the direction can be cleared, replaced or expire, and none of
+// those moves the PR's head, so the head-moved check in fixPRStateOf alone
+// kept the item queued and the relay was sent a fix for a direction that was
+// already settled (hivecommons/hive#24372). dropClosedFixes calls this right
+// before the fix-pr goes out. The precedence matches requeueDirectedWork:
+// the stage record's own direction for the head first, else a non-approval
+// changes request in the review store.
+func (h *ContributeWSHub) authorDirectionOwed(it fixqueue.Item, now time.Time) (string, bool) {
+	store := h.stageStoreOrShared()
+	if store == nil {
+		return "", false
+	}
+	repo := h.canonicalRepoKey(it.Repo)
+	key := stagelabels.Key(repo, it.Number)
+	rec, ok := store.Get(key)
+	if !ok || rec.Stage != stagelabels.NeedsDecision {
+		// The row left 085: the direction was settled by a person, and the
+		// stage engine owns the row from here.
+		return "", false
+	}
+	if dir := rec.AuthorDirection; dir.Head == it.HeadSHA && strings.TrimSpace(dir.Text) != "" &&
+		!dir.At.IsZero() && now.Sub(dir.At) <= authorDirectionClaimTTL {
+		return strings.TrimSpace(dir.Text), true
+	}
+	if req, ok := h.directionRequestsStore().For(repo, it.Number, it.HeadSHA); ok && !req.IsApproval() {
+		at := req.RecordedAt
+		if at.IsZero() {
+			at = req.CommentedAt
+		}
+		if !at.IsZero() && now.Sub(at) <= authorDirectionClaimTTL {
+			return strings.TrimSpace(req.Body), true
+		}
+	}
+	return "", false
+}
+
 // requeueDirectedWork puts back in user's fix queue every open PR of theirs
 // the stage store holds at 085-needs-decision whose current head carries a
 // direction younger than authorDirectionClaimTTL and not already queued or in
@@ -202,7 +243,7 @@ func (h *ContributeWSHub) requeueDirectedWork(user string, sched *fixqueue.Sched
 		if h.repoArchived(repo) {
 			continue
 		}
-		if _, held := h.contributorRepoPushHeldLogin(user, h.canonicalRepoKey(repo), now); held {
+		if _, pushHeld := h.contributorRepoPushHeldLogin(user, h.canonicalRepoKey(repo), now); pushHeld {
 			// The contributor cannot push there: the stage engine hands the
 			// PR to a person instead (hivecommons/hive#23927).
 			continue

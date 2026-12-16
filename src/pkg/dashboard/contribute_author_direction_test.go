@@ -201,6 +201,112 @@ func TestAuthorDirectionIgnoresApproval(t *testing.T) {
 	}
 }
 
+// A queued direction whose row leaves 085 on the same head (a human merges,
+// approves or re-decides it) is dropped at dispatch, not sent to the relay:
+// the head-moved check alone cannot see it.
+func TestAuthorDirectionDroppedWhenRowLeaves085(t *testing.T) {
+	hub, store, _ := directionHub(t)
+	key := parkAtNeedsDecision(t, store, "clubanderson")
+	store.SetAuthorDirection(key, stagelabels.AuthorDirection{
+		Head: authorDirectionTestHead, Text: authorDirectionTestText, At: time.Now().Add(-time.Hour),
+	})
+	if n := hub.requeueDirectedWork("clubanderson", hub.fixQueue()); n != 1 {
+		t.Fatalf("requeueDirectedWork = %d, want 1", n)
+	}
+	// The row leaves 085 after the claim, on the same head.
+	store.Observe(key, stagelabels.ReadyForHumanMerge, "human-merge-ready")
+
+	c := fixConn(hub, "clubanderson", fixCaps(capFixPRInterrupt), time.Now())
+	if msg := hub.selectFixTask(c); msg != nil && msg.Kind == taskKindFixPR {
+		t.Fatalf("dispatched a direction whose row left 085: %+v", msg)
+	}
+	if queued := hub.fixQueue().Queued("clubanderson"); len(queued) != 0 {
+		t.Fatalf("the queued direction was not dropped: %+v", queued)
+	}
+}
+
+// A queued direction is dropped at dispatch when the direction itself is
+// cleared and no review-store request covers the head: the row stays parked
+// for a person instead of the relay acting on a settled instruction.
+func TestAuthorDirectionDroppedWhenCleared(t *testing.T) {
+	hub, store, _ := directionHub(t)
+	key := parkAtNeedsDecision(t, store, "clubanderson")
+	store.SetAuthorDirection(key, stagelabels.AuthorDirection{
+		Head: authorDirectionTestHead, Text: authorDirectionTestText, At: time.Now().Add(-time.Hour),
+	})
+	if n := hub.requeueDirectedWork("clubanderson", hub.fixQueue()); n != 1 {
+		t.Fatalf("requeueDirectedWork = %d, want 1", n)
+	}
+	// The direction is cleared after the claim; the review store holds
+	// nothing for the head.
+	store.SetAuthorDirection(key, stagelabels.AuthorDirection{})
+
+	c := fixConn(hub, "clubanderson", fixCaps(capFixPRInterrupt), time.Now())
+	if msg := hub.selectFixTask(c); msg != nil && msg.Kind == taskKindFixPR {
+		t.Fatalf("dispatched a cleared direction: %+v", msg)
+	}
+	if queued := hub.fixQueue().Queued("clubanderson"); len(queued) != 0 {
+		t.Fatalf("the queued direction was not dropped: %+v", queued)
+	}
+}
+
+// A direction replaced on the same head after the item was queued is
+// delivered as the text the source holds at dispatch, not the copy the queue
+// took at the ready that enqueued it.
+func TestAuthorDirectionRefreshedWhenReplaced(t *testing.T) {
+	hub, store, _ := directionHub(t)
+	key := parkAtNeedsDecision(t, store, "clubanderson")
+	store.SetAuthorDirection(key, stagelabels.AuthorDirection{
+		Head: authorDirectionTestHead, Text: authorDirectionTestText, At: time.Now().Add(-time.Hour),
+	})
+	if n := hub.requeueDirectedWork("clubanderson", hub.fixQueue()); n != 1 {
+		t.Fatalf("requeueDirectedWork = %d, want 1", n)
+	}
+	// A later decision replaces the direction on the same head.
+	const replaced = "revert the retry helper instead and keep the lock protocol"
+	store.SetAuthorDirection(key, stagelabels.AuthorDirection{
+		Head: authorDirectionTestHead, Text: replaced, At: time.Now().Add(-30 * time.Minute),
+	})
+
+	c := fixConn(hub, "clubanderson", fixCaps(capFixPRInterrupt), time.Now())
+	msg := hub.selectFixTask(c)
+	if msg == nil || msg.Kind != taskKindFixPR {
+		t.Fatalf("selectFixTask = %+v, want the replaced direction as a fix-pr", msg)
+	}
+	if !strings.Contains(msg.Prompt, replaced) {
+		t.Errorf("prompt does not carry the direction as it reads at dispatch:\n%s", msg.Prompt)
+	}
+	if strings.Contains(msg.Prompt, authorDirectionTestText) {
+		t.Errorf("prompt carries the replaced direction text:\n%s", msg.Prompt)
+	}
+}
+
+// A direction that expired past its TTL while queued is dropped at dispatch,
+// not handed to the relay after a long outage.
+func TestAuthorDirectionDroppedWhenExpiredInQueue(t *testing.T) {
+	hub, store, _ := directionHub(t)
+	key := parkAtNeedsDecision(t, store, "clubanderson")
+	store.SetAuthorDirection(key, stagelabels.AuthorDirection{
+		Head: authorDirectionTestHead, Text: authorDirectionTestText, At: time.Now().Add(-time.Hour),
+	})
+	if n := hub.requeueDirectedWork("clubanderson", hub.fixQueue()); n != 1 {
+		t.Fatalf("requeueDirectedWork = %d, want 1", n)
+	}
+	// The direction ages past the TTL while the item sits queued.
+	store.SetAuthorDirection(key, stagelabels.AuthorDirection{
+		Head: authorDirectionTestHead, Text: authorDirectionTestText,
+		At: time.Now().Add(-authorDirectionClaimTTL - time.Minute),
+	})
+
+	c := fixConn(hub, "clubanderson", fixCaps(capFixPRInterrupt), time.Now())
+	if msg := hub.selectFixTask(c); msg != nil && msg.Kind == taskKindFixPR {
+		t.Fatalf("dispatched an expired direction: %+v", msg)
+	}
+	if queued := hub.fixQueue().Queued("clubanderson"); len(queued) != 0 {
+		t.Fatalf("the queued direction was not dropped: %+v", queued)
+	}
+}
+
 // The delegated decision keeps the direction for a person's PR on the stage
 // record, which is what makes it claimable above.
 func TestRecordAuthorDirectionOnStageRecord(t *testing.T) {
