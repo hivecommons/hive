@@ -10,7 +10,7 @@ import (
 )
 
 // Mailbox state (mailbox.go): per-identity read/unread, flags and the
-// Archive/Trash mailboxes, plus the composer's drafts. All of it is
+// Archive/Trash mailboxes. All of it is
 // sidecar state; one login's state never appears for another.
 
 func newMailTestStore(t *testing.T) *FolderStore {
@@ -88,53 +88,6 @@ func TestMailboxStateIsPerIdentity(t *testing.T) {
 	fs.ApplyMailState(items, "ana")
 	if !items[0].Read || items[0].Mailbox != MailboxTrash {
 		t.Fatalf("ana lost her state: %+v", items[0])
-	}
-}
-
-func TestDraftsCRUDAndPerIdentity(t *testing.T) {
-	fs := newMailTestStore(t)
-	d, err := fs.SaveDraft("ana", Draft{Subject: "Spec reply", Body: "words", InReplyTo: Key("plaud", "rec-1")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d.ID == "" || d.Subject != "Spec reply" {
-		t.Fatalf("saved = %+v", d)
-	}
-	// An update keeps the id and bumps the timestamp.
-	up, err := fs.SaveDraft("ana", Draft{ID: d.ID, Subject: "Spec reply, better", Body: "more words"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if up.ID != d.ID {
-		t.Fatalf("update changed the id: %q -> %q", d.ID, up.ID)
-	}
-	// Another draft lands newest in the list.
-	if _, err := fs.SaveDraft("ana", Draft{Subject: "Second"}); err != nil {
-		t.Fatal(err)
-	}
-	drafts := fs.Drafts("ana")
-	if len(drafts) != 2 || drafts[0].Subject != "Second" || drafts[1].ID != d.ID || drafts[1].Subject != "Spec reply, better" {
-		t.Fatalf("drafts = %+v", drafts)
-	}
-	// A foreign id prefix is refused; drafts are per identity.
-	if _, err := fs.SaveDraft("ana", Draft{ID: "not-a-draft", Subject: "x"}); err == nil {
-		t.Fatal("foreign id accepted")
-	}
-	if got := fs.Drafts("bole"); len(got) != 0 {
-		t.Fatalf("bole sees ana's drafts: %+v", got)
-	}
-	if _, ok := fs.Draft("bole", d.ID); ok {
-		t.Fatal("bole resolves ana's draft")
-	}
-	// Delete removes exactly that draft.
-	if err := fs.DeleteDraft("ana", d.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := fs.DeleteDraft("ana", d.ID); err == nil {
-		t.Fatal("deleting a deleted draft succeeded")
-	}
-	if got := fs.Drafts("ana"); len(got) != 1 || got[0].Subject != "Second" {
-		t.Fatalf("drafts after delete = %+v", got)
 	}
 }
 

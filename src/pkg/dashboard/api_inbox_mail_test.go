@@ -10,7 +10,7 @@ import (
 )
 
 // Mail-action API (api_inbox_mail.go): per-identity read/flag/mailbox
-// state, drafts, the honest Send refusal, and server-side search. Writes
+// state and server-side search. Writes
 // are owner/read-write like the other Inbox item writes; the route-level
 // role gate is asserted in api_inbox_access_test.go.
 
@@ -67,58 +67,6 @@ func TestInboxMailStateAPI(t *testing.T) {
 		"items": []map[string]string{{"source": "plaud", "item_id": "rec-1"}},
 	}); rec.Code != http.StatusBadRequest {
 		t.Fatalf("empty state write = %d, want 400", rec.Code)
-	}
-}
-
-// Send is honest: with no outbound transport in the tree it answers 501,
-// names the reason, and the draft is still there afterwards. It never
-// fakes a sent message.
-func TestInboxDraftSaveAndHonestSendRefusal(t *testing.T) {
-	s, _ := newInboxFolderTestServer(t)
-	var created InboxDraftResponse
-	rec := doFolderPost(s, "/api/inbox/drafts", "read-write", "ana", map[string]string{"to": "bob@example.com", "subject": "Spec reply", "body": "words"})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("save draft = %d: %s", rec.Code, rec.Body.String())
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
-		t.Fatal(err)
-	}
-	if created.Draft.ID == "" || created.Draft.Subject != "Spec reply" {
-		t.Fatalf("draft = %+v", created.Draft)
-	}
-	// The listing carries the identity's drafts, and only theirs.
-	resp := doGetInboxAs(s, "ana")
-	if len(resp.Drafts) != 1 || resp.Drafts[0].ID != created.Draft.ID {
-		t.Fatalf("drafts in listing = %+v", resp.Drafts)
-	}
-	if bole := doGetInboxAs(s, "bole"); len(bole.Drafts) != 0 {
-		t.Fatalf("bole sees ana's drafts: %+v", bole.Drafts)
-	}
-	// Send refuses honestly and keeps the draft.
-	sendRec := doFolderPost(s, "/api/inbox/drafts/"+created.Draft.ID+"/send", "read-write", "ana", map[string]string{})
-	if sendRec.Code != http.StatusNotImplemented {
-		t.Fatalf("send = %d: %s", sendRec.Code, sendRec.Body.String())
-	}
-	var body map[string]any
-	if err := json.Unmarshal(sendRec.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
-	if msg, _ := body["error"].(string); msg == "" || !strings.Contains(msg, "outbound mail is not configured") {
-		t.Fatalf("send error = %q, want the explicit not-configured refusal", msg)
-	}
-	resp = doGetInboxAs(s, "ana")
-	if len(resp.Drafts) != 1 || resp.Drafts[0].ID != created.Draft.ID {
-		t.Fatalf("draft after refused send = %+v, want it kept", resp.Drafts)
-	}
-	// A draft of another identity cannot be sent or deleted.
-	if rec := doFolderPost(s, "/api/inbox/drafts/"+created.Draft.ID+"/send", "read-write", "bole", map[string]string{}); rec.Code != http.StatusNotFound {
-		t.Fatalf("bole send = %d, want 404", rec.Code)
-	}
-	if rec := doFolderPost(s, "/api/inbox/drafts/"+created.Draft.ID+"/delete", "read-write", "ana", map[string]string{}); rec.Code != http.StatusOK {
-		t.Fatalf("delete draft = %d: %s", rec.Code, rec.Body.String())
-	}
-	if resp = doGetInboxAs(s, "ana"); len(resp.Drafts) != 0 {
-		t.Fatalf("drafts after delete = %+v", resp.Drafts)
 	}
 }
 

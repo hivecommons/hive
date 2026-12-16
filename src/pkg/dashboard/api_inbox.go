@@ -359,9 +359,6 @@ type InboxListResponse struct {
 	// (api_inbox_folders.go); nil on a hive without the folder store, which
 	// the client renders as the single implicit Inbox with no folder UI.
 	Folders []inbox.Folder `json:"folders,omitempty"`
-	// Drafts are the requesting identity's saved composer drafts
-	// (api_inbox_mail.go), newest first; nil without the folder store.
-	Drafts []inbox.Draft `json:"drafts,omitempty"`
 	// Sort is the order the items are returned in: newest (the default
 	// total order) or oldest (its reverse).
 	Sort string `json:"sort"`
@@ -428,12 +425,11 @@ func (s *Server) handleInboxList(w http.ResponseWriter, r *http.Request) {
 		InputMethods: inbox.InputMethods(),
 	}
 	// Folders and mailbox state are per-identity view state: the requesting
-	// user's folders, memberships, read/flag/mailbox state and drafts,
+	// user's folders, memberships and read/flag/mailbox state,
 	// layered onto the items for this response only.
 	if fs := svc.Folders(); fs != nil {
 		user := requestUser(r)
 		resp.Folders = fs.Folders(user)
-		resp.Drafts = fs.Drafts(user)
 		fs.ApplyTo(items, user)
 		fs.ApplyMailState(items, user)
 	}

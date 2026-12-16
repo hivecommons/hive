@@ -1,8 +1,7 @@
 // Inbox mail actions (hivecommons/hive#24422) and the inbox access-control
-// gate: read/unread and flags, Archive and Trash, the composer with drafts
-// and its honest Send refusal, server-side search, bulk actions, keyboard
-// shortcuts, threading where a thread id exists - and the rule that roles
-// below read-write never see the Inbox at all. Functions are extracted
+// gate: read/unread and flags, Archive and Trash, server-side search, bulk
+// actions, keyboard shortcuts, threading where a thread id exists - and
+// the rule that roles below read-write never see the Inbox at all. Functions are extracted
 // from the generated page and run in a sandbox.
 // Run: node --test src/pkg/dashboard/*.test.js
 const test = require('node:test');
@@ -31,8 +30,8 @@ const lineSrc = prefix => {
 const escapeHtml = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 const CONST_LINES = [
-  'const INBOX_MAIL_VIEW_ARCHIVE =', 'const INBOX_MAIL_VIEW_TRASH =', 'const INBOX_MAIL_VIEW_DRAFTS =',
-  'const INBOX_MAIL_VIEW_ICONS =', 'const INBOX_MAIL_VIEW_LABELS =', 'const INBOX_COMPOSER_AUTOSAVE_MS =', 'const INBOX_SHORTCUTS =',
+  'const INBOX_MAIL_VIEW_ARCHIVE =', 'const INBOX_MAIL_VIEW_TRASH =',
+  'const INBOX_MAIL_VIEW_ICONS =', 'const INBOX_MAIL_VIEW_LABELS =', 'const INBOX_SHORTCUTS =',
   'const INBOX_SEARCH_PLACEHOLDER =',
 ].map(lineSrc).join('\n');
 
@@ -40,13 +39,10 @@ const MAIL_FNS = ['inboxMailEnabled', 'inboxMailViewSel', 'inboxMailCanWrite', '
   'inboxMailNoteFolderSelected', 'inboxMailSetState', 'inboxMailMarkRead', 'inboxMailFlag', 'inboxMailArchive', 'inboxMailTrash', 'inboxMailRestore',
   'inboxMailRowButtonsHtml', 'inboxMailSelectedKeys', 'inboxMailBulkGroups', 'inboxMailBulkRun', 'inboxMailRailHtml', 'inboxMailIsUnread',
   'inboxMailSearchRun', 'inboxMailSearchClear', 'inboxMailSearchActive', 'inboxMailSearchHeadHtml', 'inboxMailSearchBoxHtml',
-  'inboxComposeQuote', 'inboxCompose', 'inboxComposeAutosave', 'inboxComposeFields', 'inboxComposeSave', 'inboxComposeSend', 'inboxComposeDiscard',
-  'inboxComposeFromDraft', 'inboxComposeReply', 'inboxComposeReplyAll', 'inboxComposeForward', 'inboxComposeNew', 'inboxDraftsHtml',
-  'inboxMailShortcutsActive', 'inboxMailCursorMove', 'inboxMailCursorItem', 'inboxShortcutsHelp', 'inboxThreadWrap'];
+    'inboxMailShortcutsActive', 'inboxMailCursorMove', 'inboxMailCursorItem', 'inboxShortcutsHelp', 'inboxThreadWrap'];
 
 const cacheWithMail = () => ({
   folders: [{ id: 'fld-1', name: 'Specs', created_at: '2026-12-01T09:00:00Z' }],
-  drafts: [{ id: 'drf-9', to: 'bob@example.com', subject: 'Half written', body: 'text', in_reply_to: '', updated_at: '2026-12-15T09:00:00Z' }],
   items: [
     { source: 'plaud', id: 'a', title: 'Unread note', processed: false, read: false },
     { source: 'plaud', id: 'b', title: 'Read note', processed: true, read: true, folder_id: 'fld-1' },
@@ -55,13 +51,13 @@ const cacheWithMail = () => ({
   ],
 });
 
-// Sandbox for the mail functions. fields shape the composer's inputs;
+// Sandbox for the mail functions.
 // sendFails makes the send API refuse like the real 501.
-const mailHarness = ({ cache = cacheWithMail(), role = 'owner', user = 'ana@example.com', fields = {}, sendRefuses = true } = {}) => {
-  const calls = { renders: 0, toasts: [], fetches: [], modals: [], closed: 0 };
+const mailHarness = ({ cache = cacheWithMail(), role = 'owner', user = 'ana@example.com' } = {}) => {
+  const calls = { renders: 0, toasts: [], fetches: [] };
   const elements = {};
   const el = id => {
-    if (!elements[id]) elements[id] = { value: fields[id] || '', textContent: '', addEventListener: () => {}, focus: () => {}, select: () => {} };
+    if (!elements[id]) elements[id] = { value: '', textContent: '', addEventListener: () => {}, focus: () => {}, select: () => {} };
     return elements[id];
   };
   const section = { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } };
@@ -73,12 +69,6 @@ const mailHarness = ({ cache = cacheWithMail(), role = 'owner', user = 'ana@exam
   };
   const fetch = async (url, opts) => {
     calls.fetches.push({ url, opts });
-    if (url === '/api/inbox/drafts' && (!opts || !opts.body || !JSON.parse(opts.body).id)) {
-      return { ok: true, status: 200, json: async () => ({ draft: Object.assign({}, JSON.parse(opts.body), { id: 'drf-1' }) }) };
-    }
-    if (url.indexOf('/send') >= 0) {
-      return { ok: !sendRefuses, status: sendRefuses ? 501 : 200, json: async () => (sendRefuses ? { error: 'outbound mail is not configured on this hive; the draft is kept (hivecommons/hive#24423)' } : {}) };
-    }
     if (url.indexOf('/api/inbox/search') === 0) {
       return { ok: true, status: 200, json: async () => ({ query: 'ship', items: [cache.items[0]] }) };
     }
@@ -88,16 +78,16 @@ const mailHarness = ({ cache = cacheWithMail(), role = 'owner', user = 'ana@exam
     'inboxCanShare', 'inboxFind', 'inboxFoldersEnabled', 'inboxKeyRef', 'inboxItemKey', 'inboxListHtml', 'relativeTimeShort',
     'kbShowModal', 'kbCloseModal', 'inboxPopMenu', 'inboxShownItems', 'inboxOpenReading', 'dashboardRoleAtLeast', 'inboxTitleParts', 'inboxItemHtml', 'CSS', '_inboxSelected', 'calls',
     CONST_LINES + '\n' +
-    'let _inboxFolderSel = "", _inboxFolderDrawerOpen = false, _inboxReadingKey = "", _inboxMailViewSel = "", _inboxMailCursor = "", _inboxLastCheck = "", _inboxMailSearchQ = "", _inboxMailSearchItems = null, _inboxComposerDraftId = "", _inboxComposerTimer = null;\n' +
+    'let _inboxFolderSel = "", _inboxFolderDrawerOpen = false, _inboxReadingKey = "", _inboxMailViewSel = "", _inboxMailCursor = "", _inboxLastCheck = "", _inboxMailSearchQ = "", _inboxMailSearchItems = null;\n' +
     'let _inboxShowProcessed = false;\n' +
     MAIL_FNS.map(fnSrc).join('\n') +
-    '\nreturn { ' + MAIL_FNS.join(', ') + ', view: () => _inboxMailViewSel, folder: () => _inboxFolderSel, cursor: () => _inboxMailCursor, search: () => _inboxMailSearchItems, draftId: () => _inboxComposerDraftId, setDraftId: v => { _inboxComposerDraftId = v; }, setSearchItems: v => { _inboxMailSearchItems = v; }, setSearchQ: v => { _inboxMailSearchQ = v; } };')(
+    '\nreturn { ' + MAIL_FNS.join(', ') + ', view: () => _inboxMailViewSel, folder: () => _inboxFolderSel, cursor: () => _inboxMailCursor, search: () => _inboxMailSearchItems, setSearchItems: v => { _inboxMailSearchItems = v; }, setSearchQ: v => { _inboxMailSearchQ = v; } };')(
     cache, { _hiveRole: role, _hiveUser: user }, document, fetch, escapeHtml,
     () => { calls.renders++; }, () => { calls.renders++; }, m => { calls.toasts.push(m); },
     r => r === 'owner' || r === 'read-write', (s, i) => (cache.items || []).find(it => it.source === s && it.id === i),
     () => Array.isArray(cache.folders), k => { const i = k.indexOf('/'); return { source: k.slice(0, i), id: k.slice(i + 1) }; },
     it => it.source + '/' + it.id, () => '<div class="kb-fact-list inbox-list"></div>', () => '2h ago',
-    (title, body) => { calls.modals.push({ title, body }); }, () => { calls.closed++; }, () => {},
+    () => {}, () => {}, () => {},
     () => (cache.items || []).filter(it => !it.mailbox), () => {}, (r, t) => (({ read: 1, 'read-write': 2, merger: 3, owner: 4 })[r] || 0) >= (({ read: 1, 'read-write': 2, merger: 3, owner: 4 })[t] || 0),
     t => ({ title: String(t || ''), id: '' }), it => '<div class="kb-fact-item inbox-item" data-inbox-key="' + escapeHtml(it.source + '/' + it.id) + '"></div>', { escape: s => String(s).replace(/[^a-zA-Z0-9_-]/g, '\\$&') },
     new Set(['plaud/a']), calls);
@@ -124,17 +114,15 @@ test('roles below read-write never see the Inbox: section and nav role-hidden, d
 });
 
 // ── The rail's system views ──
-test('the rail lists Archive, Trash and Drafts with counts', () => {
+test('the rail lists Archive and Trash with counts', () => {
   const { api } = mailHarness({});
   const rail = api.inboxMailRailHtml();
   assert.match(rail, /📦<\/span><span class="inbox-folder-name">Archive/);
   assert.match(rail, /🗑<\/span><span class="inbox-folder-name">Trash/);
-  assert.match(rail, /✏️<\/span><span class="inbox-folder-name">Drafts/);
   assert.match(rail, /data-action="inboxMailSelectView" data-ux-tier="beginner" data-arg0="archive"/);
-  // Counts: one archived item, one trashed, one draft.
+  // Counts: one archived item, one trashed.
   assert.match(rail, /archive"[^§]*?<span class="inbox-folder-count">1</);
   assert.match(rail, /trash"[^§]*?<span class="inbox-folder-count">1</);
-  assert.match(rail, /drafts"[^§]*?<span class="inbox-folder-count">1</);
   // Selecting a view clears the folder selection; the Trash row is also a
   // drop target.
   api.inboxMailSelectView('archive');
@@ -150,9 +138,6 @@ test('the views list their own items; unread follows the read state', () => {
   assert.deepStrictEqual(api.inboxMailListItems().map(it => it.id), ['c']);
   api.inboxMailSelectView('trash');
   assert.deepStrictEqual(api.inboxMailListItems().map(it => it.id), ['d']);
-  api.inboxMailSelectView('drafts');
-  assert.deepStrictEqual(api.inboxMailListItems(), [], 'the Drafts view lists drafts, not items');
-  assert.strictEqual(api.inboxMailMainHtml([]).includes('Half written'), true, 'the Drafts view renders the draft');
   assert.strictEqual(api.inboxMailIsUnread(cacheWithMail().items[0]), true);
   assert.strictEqual(api.inboxMailIsUnread(cacheWithMail().items[1]), false);
 });
@@ -226,46 +211,6 @@ test('search runs server-side, spans folders, and clears back to the folder', as
   assert.strictEqual(api.inboxMailSearchActive(), false);
 });
 
-// ── The composer: prefill, drafts, honest Send ──
-test('reply prefills a quoted original; forward keeps the thread link', () => {
-  const { api, calls } = mailHarness({ fields: { 'inbox-compose-to': '', 'inbox-compose-subject': '', 'inbox-compose-body': '' } });
-  api.inboxComposeReply('plaud', 'a');
-  assert.strictEqual(calls.modals.length, 1);
-  assert.strictEqual(calls.modals[0].title, 'Reply');
-  assert.match(calls.modals[0].body, /id="inbox-compose-subject"[^>]*value="Re: Unread note"/);
-  assert.match(calls.modals[0].body, /recorded:/, 'the original is quoted');
-  assert.match(calls.modals[0].body, /outbound mail transport/, 'the composer says up front that Send needs a transport');
-  api.inboxComposeForward('plaud', 'a');
-  assert.match(calls.modals[1].body, /value="Fwd: Unread note"/);
-});
-
-test('Send is honest: the 501 is shown, the draft is kept, no success toast, nothing faked', async () => {
-  const { api, calls, el } = mailHarness({ fields: { 'inbox-compose-to': 'bob@example.com', 'inbox-compose-subject': 'Re: Unread note', 'inbox-compose-body': 'a reply' } });
-  api.inboxComposeReply('plaud', 'a');
-  await api.inboxComposeSend();
-  // The draft was saved first (kept), then the send refused.
-  const draftSave = calls.fetches.find(f => f.url === '/api/inbox/drafts');
-  assert.ok(draftSave, 'the draft is saved before sending');
-  const send = calls.fetches.find(f => f.url.indexOf('/send') >= 0);
-  assert.ok(send, 'the send was attempted');
-  assert.match(el('inbox-compose-error').textContent, /outbound mail is not configured on this hive/);
-  assert.strictEqual(calls.closed, 0, 'the composer stays open with the draft');
-  const toasts = calls.toasts.map(t => String(t));
-  assert.ok(toasts.some(t => /^Not sent:/.test(t)), 'the refusal is visible');
-  assert.ok(!toasts.some(t => /sent/i.test(t) && !/^Not sent:/.test(t)), 'never a success toast');
-  // The draft is still in the listing payload's drafts.
-  assert.ok(api.inboxDraftsHtml().includes('Half written') || calls.fetches.some(f => f.url === '/api/inbox/drafts'), 'drafts survive');
-});
-
-test('a draft reopens from the Drafts view', () => {
-  const { api, calls } = mailHarness({});
-  api.inboxComposeFromDraft('drf-9');
-  assert.strictEqual(api.draftId(), 'drf-9');
-  assert.strictEqual(calls.modals.length, 1);
-  assert.match(calls.modals[0].body, /value="Half written"/);
-  assert.match(calls.modals[0].body, /bob@example\.com/);
-});
-
 // ── Keyboard shortcuts ──
 test('the shortcuts follow Apple Mail and are wired at the document level', () => {
   const { api } = mailHarness({});
@@ -276,7 +221,7 @@ test('the shortcuts follow Apple Mail and are wired at the document level', () =
     assert.ok(html.includes("document.addEventListener('" + ev + "'"), 'the ' + ev + ' handler is registered');
   }
   const handler = html.slice(html.indexOf('function inboxMailShortcutsActive'));
-  for (const key of ["'j'", "'k'", "'Enter'", "'r'", "'a'", "'f'", "'e'", "'#'", "'s'", "'x'", "'/'", "'?'"]) {
+  for (const key of ["'j'", "'k'", "'Enter'", "'e'", "'#'", "'s'", "'x'", "'/'", "'?'"]) {
     assert.ok(handler.indexOf('case ' + key + ':') >= 0, key + ' is handled');
   }
   // The cursor moves through the shown items.

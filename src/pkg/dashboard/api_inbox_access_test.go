@@ -45,9 +45,6 @@ func inboxRouteCases() []inboxRouteCase {
 		{http.MethodPost, "/api/inbox/folders/fld-1/delete", `{}`},
 		{http.MethodPost, "/api/inbox/folders/move", `{"items":[{"source":"plaud","item_id":"rec-1"}],"folder_id":""}`},
 		{http.MethodPost, "/api/inbox/mail/state", `{"items":[{"source":"plaud","item_id":"rec-1"}],"read":true}`},
-		{http.MethodPost, "/api/inbox/drafts", `{"subject":"hi"}`},
-		{http.MethodPost, "/api/inbox/drafts/drf-1/delete", `{}`},
-		{http.MethodPost, "/api/inbox/drafts/drf-1/send", `{}`},
 		{http.MethodPost, "/api/inbox/plaud/rec-1/transcribe", `{}`},
 	}
 }
@@ -87,7 +84,7 @@ func TestInboxAccessRefusesReadOnlyOnEveryRoute(t *testing.T) {
 			}
 			var body map[string]any
 			_ = json.Unmarshal(rec.Body.Bytes(), &body)
-			for _, leak := range []string{"items", "unprocessed", "sources", "folders", "drafts", "settings"} {
+			for _, leak := range []string{"items", "unprocessed", "sources", "folders", "settings"} {
 				if _, ok := body[leak]; ok {
 					t.Fatalf("role %q %s %s body leaks %q: %s", role, c.method, c.path, leak, rec.Body.String())
 				}

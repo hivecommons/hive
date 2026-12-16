@@ -94,7 +94,7 @@
     function inboxFolderSelect(id) {
       _inboxFolderSel = id || '';
       _inboxFolderDrawerOpen = false;
-      // Selecting a folder leaves the system views (archive, trash, drafts).
+      // Selecting a folder leaves the system views (archive, trash).
       if (typeof inboxMailNoteFolderSelected === 'function') inboxMailNoteFolderSelected();
       renderInbox();
     }
@@ -143,7 +143,7 @@
         row('', '📥', 'Inbox') +
         folders.map(f => row(f.id, '📁', f.name, canFile ? editBtn(f) : '')).join('') +
         '</div>' +
-        // The system views (Archive, Trash, Drafts) sit in their own group.
+        // The system views (Archive, Trash) sit in their own group.
         (typeof inboxMailRailHtml === 'function' ? inboxMailRailHtml() : '') +
         '</nav>';
     }
@@ -188,11 +188,6 @@
     function inboxReadingActionsHtml(it) {
       const src = escapeHtml(it.source), id = escapeHtml(it.id);
       let html = '';
-      if (typeof inboxMailCanWrite === 'function' && inboxMailCanWrite()) {
-        html += '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="inboxComposeReply" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" title="Reply (r)">↩ Reply</button>' +
-          '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="inboxComposeReplyAll" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" title="Reply all (a)">↩↩ Reply all</button>' +
-          '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="inboxComposeForward" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" title="Forward (f)">➦ Forward</button>';
-      }
       if (inboxViewerCanPlay() && inboxItemHasAudio(it) && !it.audio_expired) html += '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="inboxPlay" data-arg0="' + src + '" data-arg1="' + id + '" data-ux-tier="beginner" title="Play recording (streams through this hive)">▶ Play</button>';
       if (it.source === 'email' && inboxViewerCanPlay()) html += '<a class="hv-btn btn-secondary btn-sm" href="' + escapeHtml(inboxEmailFileUrl(it)) + '" target="_blank" rel="noopener noreferrer" data-ux-tier="beginner">Open file</a>';
       html += (typeof inboxMoveButtonHtml === 'function' ? inboxMoveButtonHtml(it) : '');

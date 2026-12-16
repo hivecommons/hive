@@ -931,9 +931,8 @@
       if (window._hiveRoleFailed && !window._hiveRole) html += '<div class="muted-xs">Could not determine your role, so actions are read-only. It will retry automatically.</div>';
       if (inboxCanAdd()) html += inboxAddPanelHtml() + inboxUploadsHtml();
       if (!settings.spek_ready && owner) html += '<p class="muted-xs">RFC filing needs at least one enabled, unpaused agent to draft the spec with spektacular (<code>inbox.spek.agent</code> overrides the default; <code>inbox.spek.binary</code> names the CLI the agent runs).</p>';
-      // The mail layer may own the main pane (search results, the Drafts
-      // view); null falls back to the plain message list and its empty
-      // state.
+      // The mail layer may own the main pane (search results); null falls
+      // back to the plain message list and its empty state.
       const mailMain = typeof inboxMailMainHtml === 'function' ? inboxMailMainHtml(shown) : null;
       if (!shown.length && mailMain === null) html += '<div class="muted-note">' + (typeof inboxEmptyMessage === 'function' ? inboxEmptyMessage(items.length) : (items.length ? 'Everything is triaged. Toggle “show processed” to see filed and dismissed items.' : 'Nothing yet. Connect Plaud or another voice source under Knowledge → Integrations; new recordings land here after the next sync (a newly added connector starts on the next hive restart).')) + '</div>';
       else {

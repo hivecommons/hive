@@ -54,8 +54,8 @@ type Folder struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// folderUserState is one identity's folders, item memberships, per-item
-// mailbox state (mailbox.go) and composer drafts.
+// folderUserState is one identity's folders, item memberships and per-item
+// mailbox state (mailbox.go).
 type folderUserState struct {
 	// Folders are the identity's folders in creation order.
 	Folders []Folder `json:"folders,omitempty"`
@@ -66,8 +66,6 @@ type folderUserState struct {
 	// States are the identity's per-item mailbox states (read/unread,
 	// flags, Archive/Trash), keyed by Key(source, id).
 	States map[string]*MailItemState `json:"states,omitempty"`
-	// Drafts are the identity's saved composer drafts, keyed by draft id.
-	Drafts map[string]*Draft `json:"drafts,omitempty"`
 }
 
 // FolderStore persists per-identity folder state as one JSON file next to
