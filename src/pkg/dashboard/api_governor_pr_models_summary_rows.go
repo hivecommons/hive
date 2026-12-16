@@ -87,17 +87,7 @@ func prModelSummaryModelRow(model string, buckets []governorPRModelBucket) prMod
 		res.counts.failed += bc.failed
 		res.counts.empty += bc.empty
 		res.runCount += eff.RunCount
-		configs := b.Configurations
-		if len(configs) == 0 && b.PRs > 0 {
-			// No configuration split (an older payload): the bucket is its
-			// own single setup.
-			configs = []governorPRModelConfiguration{{
-				Heading: b.Model, PRs: b.PRs, Merged: b.Merged,
-				governorPRModelSliceStats: governorPRModelSliceStats{ClosedUnmerged: b.ClosedUnmerged, FirstPassMerged: b.Rework.FirstPassMerged},
-				Rework:                    b.Rework,
-			}}
-		}
-		for _, c := range configs {
+		for _, c := range prModelSummaryBucketConfigs(b) {
 			res.counts.merged += c.Merged
 			res.counts.firstPass += c.FirstPassMerged
 			res.counts.closed += c.ClosedUnmerged
@@ -121,17 +111,7 @@ func prModelSummaryModelRow(model string, buckets []governorPRModelBucket) prMod
 				v := c.Rework.MedianTimeToMergeMin
 				r.MedianTimeToMergeMinutes = &v
 			}
-			s := governorPRModelSummarySetup{
-				Heading: c.Heading, CLI: strings.TrimSpace(c.CLI),
-				Effort: governorPRModelEffortKey(c.Effort), EffortLabel: c.EffortLabel,
-				Setup: setup, ConfigID: c.ConfigID, Configuration: c.Configuration, Legacy: c.Legacy,
-				PRs: c.PRs, MergedPRs: c.Merged,
-			}
-			if decided := c.Merged + c.ClosedUnmerged; decided > 0 {
-				v := float64(c.Merged) / float64(decided)
-				s.MergeRate, s.DecidedPRs = &v, decided
-			}
-			r.Breakdown = append(r.Breakdown, s)
+			r.Breakdown = append(r.Breakdown, prModelSummarySetupRow(c, setup))
 		}
 	}
 	// The bucket's own median covers every merged PR of the model.
@@ -158,6 +138,43 @@ func prModelSummaryModelRow(model string, buckets []governorPRModelBucket) prMod
 	}
 	r.ModelSpellings = sortedModelSpellings(spellings)
 	r.CLI = strings.Join(prModelSummarySortedKeys(clis), ", ")
+	prModelSummaryApplyLabels(&r, efforts, setups)
+	prModelSummarySortBreakdown(r.Breakdown)
+	res.row = r
+	return res
+}
+
+// prModelSummaryBucketConfigs is a bucket's configurations; a bucket with no
+// configuration split (an older payload) is its own single setup.
+func prModelSummaryBucketConfigs(b governorPRModelBucket) []governorPRModelConfiguration {
+	if len(b.Configurations) > 0 || b.PRs == 0 {
+		return b.Configurations
+	}
+	return []governorPRModelConfiguration{{
+		Heading: b.Model, PRs: b.PRs, Merged: b.Merged,
+		governorPRModelSliceStats: governorPRModelSliceStats{ClosedUnmerged: b.ClosedUnmerged, FirstPassMerged: b.Rework.FirstPassMerged},
+		Rework:                    b.Rework,
+	}}
+}
+
+// prModelSummarySetupRow is one configuration's unranked breakdown entry.
+func prModelSummarySetupRow(c governorPRModelConfiguration, setup string) governorPRModelSummarySetup {
+	s := governorPRModelSummarySetup{
+		Heading: c.Heading, CLI: strings.TrimSpace(c.CLI),
+		Effort: governorPRModelEffortKey(c.Effort), EffortLabel: c.EffortLabel,
+		Setup: setup, ConfigID: c.ConfigID, Configuration: c.Configuration, Legacy: c.Legacy,
+		PRs: c.PRs, MergedPRs: c.Merged,
+	}
+	if decided := c.Merged + c.ClosedUnmerged; decided > 0 {
+		v := float64(c.Merged) / float64(decided)
+		s.MergeRate, s.DecidedPRs = &v, decided
+	}
+	return s
+}
+
+// prModelSummaryApplyLabels sets the row's effort, setup and configuration
+// labels from the distinct values its configurations carried.
+func prModelSummaryApplyLabels(r *governorPRModelSummaryRow, efforts map[string]string, setups map[string]bool) {
 	if len(efforts) == 1 {
 		for effort, label := range efforts {
 			r.Effort, r.EffortLabel = effort, label
@@ -177,14 +194,18 @@ func prModelSummaryModelRow(model string, buckets []governorPRModelBucket) prMod
 	}
 	if len(r.Breakdown) == 1 {
 		r.Configuration = r.Breakdown[0].Configuration
-	} else {
-		r.Configuration = fmt.Sprintf("%d configurations", len(r.Breakdown))
-		if r.CLI != "" {
-			r.Configuration += " across " + r.CLI
-		}
+		return
 	}
-	sort.SliceStable(r.Breakdown, func(i, j int) bool {
-		a, b := r.Breakdown[i], r.Breakdown[j]
+	r.Configuration = fmt.Sprintf("%d configurations", len(r.Breakdown))
+	if r.CLI != "" {
+		r.Configuration += " across " + r.CLI
+	}
+}
+
+// prModelSummarySortBreakdown orders setups by PRs, then heading, then ID.
+func prModelSummarySortBreakdown(bd []governorPRModelSummarySetup) {
+	sort.SliceStable(bd, func(i, j int) bool {
+		a, b := bd[i], bd[j]
 		if a.PRs != b.PRs {
 			return a.PRs > b.PRs
 		}
@@ -193,8 +214,6 @@ func prModelSummaryModelRow(model string, buckets []governorPRModelBucket) prMod
 		}
 		return a.ConfigID < b.ConfigID
 	})
-	res.row = r
-	return res
 }
 
 // prModelSummaryMixed is the effort of a model row whose configurations ran
