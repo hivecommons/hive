@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.232.1)
+
+### Changed
+
+- On the Operations page, the **Model allowlist** row shows only the readable model names once the owner sets them; the stored patterns are kept behind a collapsed "Show patterns" for viewers who can edit the hub settings (#24279).
+
+### Fixed
+
+- Close-on-merge no longer logs an unreadable merged PR (HTTP 404/403) at `WARN`, so a PR the GitHub App cannot read — for example one whose repository was deleted or is not visible to the installation — no longer files `unclassified_error_repeated` self-reports on every recheck. The skip is now `INFO`, the claim stays settled for the recheck window, and transient PR-read failures remain reportable ([#23931](https://github.com/hivecommons/hive/issues/23931)).
+- fix: stop the consent watcher treating a ready Claude prompt that quotes "Enter to confirm" as a consent screen, and WARN once per consent wedge instead of every re-run (#24258)
+- Turning on Reject Unknown Models, narrowing the allowlist, raising the effort floor or removing a model exception now holds an already connected relay that names no model on `ready`: the hive checks the model and effort it recorded for that connection, answers `task_unavailable` with `model_not_accepted` (or `effort_below_floor`) and writes one `relay_rejected` audit row, instead of leaving the relay eligible for work until it reconnects ([#24278](https://github.com/hivecommons/hive/issues/24278)).
+
 ## 2026-12-16 (v6.232.0)
 
 ### Added

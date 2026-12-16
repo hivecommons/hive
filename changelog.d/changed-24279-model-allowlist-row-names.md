@@ -1,1 +1,0 @@
-- On the Operations page, the **Model allowlist** row shows only the readable model names once the owner sets them; the stored patterns are kept behind a collapsed "Show patterns" for viewers who can edit the hub settings (#24279).
