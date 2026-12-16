@@ -227,6 +227,7 @@ func (s *FolderStore) RenameFolder(user, id, name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.load()
+	st := s.user(user)
 	f, ok := find(st, id)
 	if !ok {
 		return ErrFolderNotFound
@@ -270,12 +271,12 @@ func (s *FolderStore) MoveItem(user, key, folderID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.load()
+	st := s.user(user)
 	if folderID != "" {
 		if _, ok := find(st, folderID); !ok {
 			return ErrFolderNotFound
 		}
 	}
-	st := s.user(user)
 	if folderID == "" {
 		if st.Items != nil {
 			delete(st.Items, key)
