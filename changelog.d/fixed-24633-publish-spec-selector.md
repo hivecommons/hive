@@ -1,0 +1,1 @@
+- **Publish spec…** keeps the dropdown arrow visible even with long titles, gives titles more room on desktop, and says how many specs are available when there is a choice ([#24633](https://github.com/hivecommons/hive/issues/24633)).
