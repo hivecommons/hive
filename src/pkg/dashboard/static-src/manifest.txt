@@ -13,6 +13,7 @@ css/governor.css
 css/advisory-lifecycle.css
 css/evidence.css
 css/throughput.css
+css/buzzsaw.css
 css/repos.css
 css/label-filter.css
 css/overview.css
@@ -162,6 +163,7 @@ js/backends-tokens.js
 js/cost.js
 js/acmm-lifecycle.js
 js/throughput.js
+js/buzzsaw.js
 js/evidence.js
 js/approvals.js
 js/nous.js

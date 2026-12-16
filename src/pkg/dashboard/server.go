@@ -147,6 +147,7 @@ type Server struct {
 
 	nativeQueueTracker  nativeQueueTrackerRuntime
 	ask                 askRuntime         // Ask AI help asker, built on first use (#19183)
+	buzzsaw             buzzsawRuntime     // Buzzsaw CI panel cache (#24523)
 	consoleDiag         consoleDiagRuntime // contributor console diagnostics store, opened on first use (#22612)
 	integration         integrationRuntime
 	webhookSigWarnMu    sync.Mutex     // guards webhookSigWarnAt

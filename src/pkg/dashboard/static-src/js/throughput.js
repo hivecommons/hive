@@ -177,6 +177,7 @@
 
     async function fetchPRThroughput() {
       fetchEvidenceSummary();
+      fetchBuzzsawPanel();
       const hours = prtHours;
       const repo = prtRepo;
       const role = prtRole;

@@ -3032,6 +3032,29 @@
     .lc-detail-note { margin-top: var(--sp-3); font-size: var(--fs-xs); overflow-wrap: anywhere; }
     .lc-empty { color: var(--muted); font-size: 0.85rem; padding: var(--sp-3) var(--sp-0); }
 
+    .bz-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2); margin-bottom: var(--sp-2); font-size: var(--fs-xs); }
+    .bz-sub { margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-xs); color: var(--muted); font-weight: 600; }
+    .bz-empty { padding: var(--sp-3); border: 1px dashed var(--border); border-radius: var(--r-md, 8px); color: var(--muted); font-size: var(--fs-xs); }
+    .bz-stale { margin-bottom: var(--sp-2); border-color: var(--yellow); }
+    .bz-pace { margin: var(--sp-2) 0 var(--sp-3); }
+    .bz-pace-bar { position: relative; height: 10px; border-radius: 5px; background: var(--border); overflow: hidden; }
+    .bz-pace-fill { position: absolute; inset: 0 auto 0 0; background: var(--accent); }
+    .bz-pace-avg { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text); }
+    .bz-pace-legend { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-top: var(--sp-1); font-size: var(--fs-2xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+    .bz-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--sp-2); }
+    .bz-tile { min-width: 0; }
+    .bz-sinks { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); }
+    .bz-sinks li { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); }
+    .bz-sink-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .bz-sink-bar { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+    .bz-sink-bar span { display: block; height: 100%; background: var(--orange); }
+    .bz-sink-val { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .bz-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--sp-2); }
+    .bz-card { min-width: 0; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-md, 8px); background: var(--card-bg); font-size: var(--fs-xs); }
+    .bz-card h4 { margin: 0 0 var(--sp-1); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+    .bz-card p { margin: var(--sp-2) 0; overflow-wrap: anywhere; }
+    .bz-card-meta { display: flex; flex-wrap: wrap; gap: var(--sp-2); color: var(--muted); font-size: var(--fs-2xs); }
+    .bz-no-issue { color: var(--muted); }
     .repos { margin-bottom: var(--sp-8); }
     .repos h2 { font-size: var(--fs-xs); font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: var(--amber); margin-bottom: var(--sp-4); }
     .repo-grid { --repo-cols: 4; --repo-gap: var(--sp-4); display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--repo-gap); }
@@ -11290,6 +11313,7 @@ html[data-ff="phone"] .hive-row-menu {
     <div class="section-body">
       <div id="pr-throughput-card" class="prt-card advisory-subsection-card"></div>
       <div id="evidence-card" class="prt-card advisory-subsection-card evidence-card" aria-live="polite" aria-busy="true"><div class="ev-status ev-status-loading" role="status"><span class="ev-spinner" aria-hidden="true"></span>Loading evidence…</div></div>
+      <div id="buzzsaw-card" class="prt-card advisory-subsection-card" aria-live="polite"></div>
     </div>
   </div>
 
@@ -54638,6 +54662,7 @@ function burnAreaChart() {
 
     async function fetchPRThroughput() {
       fetchEvidenceSummary();
+      fetchBuzzsawPanel();
       const hours = prtHours;
       const repo = prtRepo;
       const role = prtRole;
@@ -54687,6 +54712,115 @@ function burnAreaChart() {
     window.setPRThroughputTrendView = setPRThroughputTrendView;
     window.exportPRThroughputCSV = exportPRThroughputCSV;
 
+    // ── Buzzsaw CI panel (Throughput section, #24523) ────────────────────────
+    // Reads /api/buzzsaw/panel, which proxies Buzzsaw's read-only serve API and
+    // caches it server-side. Opt-in: the server answers state "disabled" until
+    // HIVE_BUZZSAW_URL is set. No toasts: every state renders inline.
+    const BZ_DEFAULT_REFRESH_MS = 10 * 60 * 1000;
+    const BZ_LOADING_RETRY_MS = 30 * 1000;
+    const BZ_MIN_REFRESH_MS = 60 * 1000;
+    const BZ_SINK_BAR_MAX_PCT = 100;
+    let bzLast = null;
+    let bzInflight = false;
+    let bzNextAt = 0;
+
+    function bzEsc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+    function bzNum(v, digits) {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return 'n/a';
+      return n.toFixed(digits == null ? 1 : digits).replace(/\.0+$/, '');
+    }
+    function bzSafeURL(u) {
+      return /^https?:\/\//i.test(String(u || '')) ? String(u) : '';
+    }
+
+    function bzTile(label, value, sub, tip) {
+      return `<div class="prt-metric bz-tile"${tip ? ` title="${bzEsc(tip)}"` : ''}><div class="mval">${bzEsc(value)}</div><div class="mlbl">${bzEsc(label)}</div>${sub ? `<div class="overview-kpi-subline">${bzEsc(sub)}</div>` : ''}</div>`;
+    }
+
+    function bzPace(p) {
+      const pace = p.pace || {};
+      const peak = Number(pace.peak_per_hr) || 1;
+      const rate = Number(p.merges_per_hr) || 0;
+      const fill = Math.min(BZ_SINK_BAR_MAX_PCT, (rate / peak) * 100);
+      const avgAt = Math.min(BZ_SINK_BAR_MAX_PCT, ((Number(pace.avg_per_hr) || 0) / peak) * 100);
+      const label = `Merges per hour ${bzNum(rate, 2)}; ${pace.profile || '250k'} pace line ${bzNum(pace.avg_per_hr)} average, ${bzNum(pace.peak_per_hr)} peak`;
+      return `<div class="bz-pace" role="img" aria-label="${bzEsc(label)}"><div class="bz-pace-bar"><span class="bz-pace-fill" style="width:${fill.toFixed(1)}%"></span><span class="bz-pace-avg" style="left:${avgAt.toFixed(1)}%"></span></div><div class="bz-pace-legend"><span>${bzNum(rate, 2)} merges/hr</span><span>average line ${bzNum(pace.avg_per_hr)}</span><span>peak line ${bzNum(pace.peak_per_hr)}</span></div></div>`;
+    }
+
+    function bzSinks(p) {
+      const sinks = p.sinks || [];
+      if (!sinks.length) return '<div class="overview-empty">No minute sinks in this window.</div>';
+      const top = Math.max.apply(null, sinks.map(s => Number(s.minutes_per_head) || 0)) || 1;
+      return `<ul class="bz-sinks" aria-label="Top minute sinks per head">${sinks.map(s => {
+        const v = Number(s.minutes_per_head) || 0;
+        return `<li><span class="bz-sink-name" title="${bzEsc(s.kind)}">${bzEsc(s.name)}</span><span class="bz-sink-bar"><span style="width:${((v / top) * 100).toFixed(1)}%"></span></span><span class="bz-sink-val">${bzNum(v)} min/head</span></li>`;
+      }).join('')}</ul>`;
+    }
+
+    function bzCards(p) {
+      const recs = p.recommendations || [];
+      if (!recs.length) return '<div class="overview-empty">No recommendations for this window.</div>';
+      return `<div class="bz-cards">${recs.map(r => {
+        const saving = r.est_minutes_saved_per_head || {};
+        const url = bzSafeURL(r.issue_url);
+        return `<article class="bz-card" data-bz-id="${bzEsc(r.id)}"><h4>${bzEsc(r.title)}</h4><div class="bz-card-meta"><code>${bzEsc(r.id)}</code><span>size ${bzEsc(r.size)}</span><span>saves ${bzNum(saving.value, 2)} min/head (${bzEsc(saving.label || 'estimate')})</span><span>replay ${bzEsc(r.replay_status || 'n/a')}</span></div><p>${bzEsc(r.evidence_summary)}</p>${url ? `<a href="${bzEsc(url)}" target="_blank" rel="noopener noreferrer">Open the issue</a>` : '<span class="bz-no-issue">No issue filed yet</span>'}</article>`;
+      }).join('')}</div>`;
+    }
+
+    function renderBuzzsawPanel(dto) {
+      const el = document.getElementById('buzzsaw-card');
+      if (!el) return;
+      const head = '<div class="bz-head"><strong>Buzzsaw CI</strong><span class="dash-card-subtitle">read-only, from buzzsaw serve</span></div>';
+      if (!dto || !dto.enabled || !dto.panel) {
+        const state = dto && dto.state ? dto.state : 'disabled';
+        const msg = (dto && dto.message) || 'Buzzsaw is not configured.';
+        el.innerHTML = `${head}<div class="bz-empty" data-bz-state="${bzEsc(state)}" role="status">${bzEsc(msg)}</div>`;
+        return;
+      }
+      const p = dto.panel;
+      const note = dto.message ? `<div class="bz-empty bz-stale" data-bz-state="stale" role="status">${bzEsc(dto.message)}</div>` : '';
+      const when = dto.fetched_at ? `<span class="dash-card-subtitle">${bzEsc(p.repo)}${p.branch ? ' @ ' + bzEsc(p.branch) : ''} · ${bzNum(p.window_hours)}h window · read ${bzEsc(dto.fetched_at)}</span>` : '';
+      const q = p.queue_seconds || {};
+      const mpp = p.minutes_per_merged_pr || {};
+      el.innerHTML = `<div class="bz-head"><strong>Buzzsaw CI</strong>${when}</div>${note}
+        ${bzPace(p)}
+        <div class="bz-tiles">
+          ${bzTile('Minutes per merged PR', bzNum(mpp.p50, 0), `p50 · p90 ${bzNum(mpp.p90, 0)} · mean ${bzNum(p.minutes_per_merged_pr_mean, 0)}`, 'Runner minutes spent per PR that merged, all heads included')}
+          ${bzTile('Heads per merged PR', bzNum(p.heads_per_merged_pr, 2), `${bzNum(p.merged_prs, 0)} merged, ${bzNum(p.heads, 0)} heads`, 'Pushes tested per merged PR; above 1 means stale reruns')}
+          ${bzTile('Queue time', `${bzNum(q.p50, 0)} s`, `p50 · p90 ${bzNum(q.p90, 0)} s`, 'Seconds a job waits for a runner')}
+        </div>
+        <h4 class="bz-sub">Top minute sinks per head</h4>${bzSinks(p)}
+        <h4 class="bz-sub">Recommendations</h4>${bzCards(p)}`;
+    }
+
+    function bzNextDelay(dto) {
+      if (dto && dto.state === 'loading') return BZ_LOADING_RETRY_MS;
+      const s = Number(dto && dto.refresh_seconds) * 1000;
+      return Number.isFinite(s) && s >= BZ_MIN_REFRESH_MS ? s : BZ_DEFAULT_REFRESH_MS;
+    }
+
+    // fetchBuzzsawPanel is called on every Throughput poll but only hits the
+    // server once per refresh interval, never concurrently.
+    async function fetchBuzzsawPanel() {
+      if (bzInflight || Date.now() < bzNextAt) return;
+      bzInflight = true;
+      try {
+        const r = await fetch('/api/buzzsaw/panel');
+        if (!r.ok) throw new Error('status ' + r.status);
+        bzLast = await r.json();
+        bzNextAt = Date.now() + bzNextDelay(bzLast);
+        renderBuzzsawPanel(bzLast);
+      } catch (e) {
+        bzNextAt = Date.now() + BZ_DEFAULT_REFRESH_MS;
+        if (!bzLast) renderBuzzsawPanel({ enabled: false, state: 'unreachable', message: 'The dashboard could not read the Buzzsaw panel. It will try again later.' });
+      } finally {
+        bzInflight = false;
+      }
+    }
+    window.fetchBuzzsawPanel = fetchBuzzsawPanel;
     // Evidence sub-panel (#12064, RFC #12062): read-only reporting from
     // /api/evidence/summary for the Throughput window and repo selector.
     // Panels 1 (outcome by author kind), 2 (reviewer calibration), 3 (reviewer
