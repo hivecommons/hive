@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.234.0)
+
+### Added
+
+- `hivectl decide owner/repo#N` gives "Let hive decide" a scriptable front door outside the browser: it calls the dashboard's own decide-delegated route with the client's existing authentication lanes (`hivectl login` session or the shared dashboard token), so the identity, role, `decisions.delegate.enabled` gate, audit trail and operator-action ledger records are exactly the dashboard's, and a wedged browser tab can no longer freeze delegated decisions (#24268). `--wait` polls the background job to its outcome, `--status` reads the latest one, and `--no-merge`/`--force`/`--prs` pass the same request options the dashboard sends.
+
+### Fixed
+
+- fix: do not strand the skins list when its trigger's menu closes (#24286)
+
 ## 2026-12-16 (v6.233.1)
 
 ### Fixed
