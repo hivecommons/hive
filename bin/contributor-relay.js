@@ -2559,6 +2559,7 @@ function writeRelayStatus() {
         (taskHub.repoScope !== null && (!repository || !taskHub.repoScope.includes(repository))));
     const status = {
       pid: process.pid, started_at: relayStartedAt, session: relaySession,
+      contributor_protocol_version: RELAY_PROTOCOL_VERSION,
       adopted_scope_version: adoptedScopeVersion, adopted_at: adoptedAt,
       subscriptions: hubs.map(hub => {
         const readiness = relayReadiness(hub);
