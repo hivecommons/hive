@@ -25,7 +25,10 @@ import (
 // that are neither queued nor in flight, at most fixRecoverMaxRequeues times
 // per head and no sooner than fixRecoverInterval apart. A PR the relay gave
 // up on is left to the stage engine, and the fleet card says when that
-// re-nudge is due.
+// re-nudge is due. The budget is kept on the PR's stage record
+// (stagelabels.ReworkRequeue), so a hub restart continues the count for an
+// unchanged head rather than re-dispatching it another
+// fixRecoverMaxRequeues times (hivecommons/hive#24092).
 
 const (
 	// fixRecoverMaxRequeues bounds how often one PR head is put back in the
@@ -36,86 +39,66 @@ const (
 	fixRecoverInterval = 15 * time.Minute
 )
 
-// fixRecoveryState is one contributor PR's requeue budget: the head it is
-// counted for, how many requeues that head has had, and when the last
-// requeue (or fix completion) happened.
-type fixRecoveryState struct {
-	head  string
-	count int
-	at    time.Time
-}
-
-func fixRecoveryKey(user, key string) string {
-	return strings.ToLower(strings.TrimSpace(user)) + "|" + key
-}
-
 // takeFixRecovery books one requeue of key for head when the budget allows
 // it: never within fixRecoverInterval of the last one, and at most
-// fixRecoverMaxRequeues per head.
-func (h *ContributeWSHub) takeFixRecovery(user, key, head string, now time.Time) bool {
+// fixRecoverMaxRequeues per head. A PR with no stage record has no budget
+// to book and is refused. fixQueueMu serialises the read-modify-write
+// against the hub's other budget updates.
+func (h *ContributeWSHub) takeFixRecovery(key, head string, now time.Time) bool {
 	h.fixQueueMu.Lock()
 	defer h.fixQueueMu.Unlock()
-	if h.fixRecovery == nil {
-		h.fixRecovery = map[string]fixRecoveryState{}
-	}
-	k := fixRecoveryKey(user, key)
-	st, has := h.fixRecovery[k]
-	if has && !st.at.IsZero() && now.Sub(st.at) < fixRecoverInterval {
+	store := h.stageStoreOrShared()
+	rec, ok := store.Get(key)
+	if !ok {
 		return false
 	}
-	if st.head != head {
-		st = fixRecoveryState{head: head}
-	}
-	if st.count >= fixRecoverMaxRequeues {
+	st := rec.ReworkRequeue
+	if !st.At.IsZero() && now.Sub(st.At) < fixRecoverInterval {
 		return false
 	}
-	st.count++
-	st.at = now
-	h.fixRecovery[k] = st
-	return true
+	if st.Head != head {
+		st = stagelabels.ReworkRequeue{Head: head}
+	}
+	if st.Count >= fixRecoverMaxRequeues {
+		return false
+	}
+	st.Count++
+	st.At = now
+	return store.SetReworkRequeue(key, st)
 }
 
 // exhaustFixRecovery spends key's whole budget for head: the relay gave up
 // on it, so the stage engine's re-nudge or adoption takes it from here.
-func (h *ContributeWSHub) exhaustFixRecovery(user, key, head string, now time.Time) {
+func (h *ContributeWSHub) exhaustFixRecovery(key, head string, now time.Time) {
 	h.fixQueueMu.Lock()
 	defer h.fixQueueMu.Unlock()
-	if h.fixRecovery == nil {
-		h.fixRecovery = map[string]fixRecoveryState{}
-	}
-	h.fixRecovery[fixRecoveryKey(user, key)] = fixRecoveryState{head: head, count: fixRecoverMaxRequeues, at: now}
+	h.stageStoreOrShared().SetReworkRequeue(key, stagelabels.ReworkRequeue{Head: head, Count: fixRecoverMaxRequeues, At: now})
 }
 
 // holdFixRecovery restarts key's requeue interval: its fix just finished,
 // and the stage pass has yet to see the push move it out of 072.
-func (h *ContributeWSHub) holdFixRecovery(user, key string, now time.Time) {
+func (h *ContributeWSHub) holdFixRecovery(key string, now time.Time) {
 	h.fixQueueMu.Lock()
 	defer h.fixQueueMu.Unlock()
-	if h.fixRecovery == nil {
-		h.fixRecovery = map[string]fixRecoveryState{}
+	store := h.stageStoreOrShared()
+	rec, ok := store.Get(key)
+	if !ok {
+		return
 	}
-	k := fixRecoveryKey(user, key)
-	st := h.fixRecovery[k]
-	st.at = now
-	h.fixRecovery[k] = st
+	st := rec.ReworkRequeue
+	st.At = now
+	store.SetReworkRequeue(key, st)
 }
 
-// forgetFixRecoveryLocked drops every requeue budget for key: the PR left 072.
+// forgetFixRecoveryLocked drops key's requeue budget: the PR left 072.
 // Call with fixQueueMu held.
 func (h *ContributeWSHub) forgetFixRecoveryLocked(key string) {
-	for k := range h.fixRecovery {
-		if strings.HasSuffix(k, "|"+key) {
-			delete(h.fixRecovery, k)
-		}
-	}
+	h.stageStoreOrShared().SetReworkRequeue(key, stagelabels.ReworkRequeue{})
 }
 
-// fixRecoveryExhausted reports whether key has no requeue left for head.
-func (h *ContributeWSHub) fixRecoveryExhausted(user, key, head string) bool {
-	h.fixQueueMu.Lock()
-	defer h.fixQueueMu.Unlock()
-	st, has := h.fixRecovery[fixRecoveryKey(user, key)]
-	return has && st.head == head && st.count >= fixRecoverMaxRequeues
+// fixRecoveryExhausted reports whether rq has no requeue left for head.
+func fixRecoveryExhausted(rq stagelabels.ReworkRequeue, head string) bool {
+	return rq.Head == head && rq.Count >= fixRecoverMaxRequeues
 }
 
 // contributorRenudgeInterval is the stage engine's contributor re-nudge
@@ -173,13 +156,19 @@ func (h *ContributeWSHub) requeueLostRework(user string, sched *fixqueue.Schedul
 			}
 			continue
 		}
+		if h.repoArchived(repo) {
+			// An archived repository is read-only: no relay can push the
+			// rework (hivecommons/hive#24291).
+			h.logArchivedSkipOnce(repo, "username", user, "pr", ai.Key)
+			continue
+		}
 		if _, held := h.contributorRepoPushHeldLogin(user, h.canonicalRepoKey(repo), now); held {
 			// The contributor cannot push there (hivecommons/hive#23927):
 			// the stage engine adopts the PR or hands it to a person.
 			continue
 		}
 		head := ai.Record.NudgeHead
-		if !h.takeFixRecovery(user, ai.Key, head, now) {
+		if !h.takeFixRecovery(ai.Key, head, now) {
 			continue
 		}
 		// The reason in words, as the nudge path lists it: the bare code
@@ -205,7 +194,7 @@ func (h *ContributeWSHub) requeueLostRework(user string, sched *fixqueue.Schedul
 // fleetReworkNotQueuedReason explains pending rework that is in no fix
 // queue: requeued at the relay's next ready while the budget lasts, else
 // waiting for the stage engine's re-nudge, due at the earliest time shown.
-func (h *ContributeWSHub) fleetReworkNotQueuedReason(user string, pending []FleetReworkPR) string {
+func (h *ContributeWSHub) fleetReworkNotQueuedReason(pending []FleetReworkPR) string {
 	store := h.stageStoreOrShared()
 	interval := h.contributorRenudgeInterval()
 	var due time.Time
@@ -215,7 +204,7 @@ func (h *ContributeWSHub) fleetReworkNotQueuedReason(user string, pending []Flee
 		if store != nil {
 			rec, _ = store.Get(key)
 		}
-		if !h.fixRecoveryExhausted(user, key, rec.NudgeHead) {
+		if !fixRecoveryExhausted(rec.ReworkRequeue, rec.NudgeHead) {
 			return FleetReworkBlockedLostDelivery
 		}
 		base := rec.LastNudgeAt

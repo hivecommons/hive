@@ -325,6 +325,28 @@ own (default 4h for a person, 2h for an agent kick, 30m for a relay task — con
 transition onto the GitHub issue as a `🔒`/`🔁`/`🔓` comment with a machine-readable `<!-- hive:claim … -->`
 marker and a `claimed` label, so a human, a script or another hive can see the hold without asking the API.
 
+### decide — let hive decide, outside the browser
+
+```bash
+hivectl decide hivecommons/hive#15126            # start a delegated decision, print the job, exit 0
+hivectl decide hivecommons/hive#15126 --wait     # poll until done or failed (exit 1 on failure)
+hivectl decide hivecommons/hive#15126 --status   # read the latest job without starting one
+hivectl decide hivecommons/hive#15126 --type pr --no-merge --reason "reviewer requires_human"
+```
+
+The dashboard's "Let hive decide" as a command ([#24268](https://github.com/hivecommons/hive/issues/24268)):
+when the browser tab wedges or its device auth expires, delegated decisions no longer freeze with it. The
+command calls the dashboard's own `POST /api/repos/{owner}/{repo}/items/{number}/decide-delegated` route and
+authenticates with hivectl's usual lanes (`hivectl login` session cookie, `HIVE_DASHBOARD_COOKIE`, or the
+shared `HIVE_DASHBOARD_TOKEN`), so the hive resolves the same signed-in GitHub user, enforces the same
+repo-hold role bar and `decisions.delegate.enabled` gate, and writes the same audit events and
+operator-action ledger records as the dashboard's click — nothing is bypassed or widened, only the transport
+changes. The job runs in the background on the hive: the command prints the started job (202), a 409 prints
+the job already running and says to re-run with `--wait`, and a 401/403 answers with the dashboard's own
+refusal. `--force` re-runs a stuck decision past the "already recorded" check, `--no-merge` decides without
+the merger role (`/lgtm` + `/approve`, never a queued merge), and `--prs 10,11` decides an issue's nested
+pull requests one by one. `--wait` is bounded by `--max-wait` (default 10m).
+
 ### review — review evidence
 
 Use this to retrieve the evidence behind a PR review. Fetching needs **owner or merger** access to the target Hive; verifying a saved bundle needs no Hive session. Start with the newest bundle, then select an exact head if you are investigating an older decision.

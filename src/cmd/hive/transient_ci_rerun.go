@@ -13,10 +13,12 @@ import (
 // transientCIRerunMaxPerPass bounds the re-run calls one eval cycle makes.
 const transientCIRerunMaxPerPass = 10
 
-// transientCIRerunner re-runs a transient-triaged PR's failed jobs;
-// *github.Client implements it.
+// transientCIRerunner re-runs a transient-triaged PR's failed jobs, and
+// posts the one /retest comment for a head whose reds are external CI
+// (hivecommons/hive#24307); *github.Client implements it.
 type transientCIRerunner interface {
 	RerunTransientCIFailures(ctx context.Context, pr github.PullRequest) (github.TransientCIRerunOutcome, error)
+	PostTransientRetestComment(ctx context.Context, pr github.PullRequest) (bool, string, error)
 }
 
 // rerunTransientTriagedPRs is the fix loop's answer to a red hive-authored or
@@ -35,7 +37,11 @@ type transientCIRerunner interface {
 // It runs after recordRedStaleness (which records the triaged head in the
 // ledger) and before reapStuckRedPRs, whose kicks deliverReEngagement holds
 // while a re-run is owed. audit, when non-nil, receives one line per PR the
-// hive re-ran.
+// hive re-ran. When every red on the head is external CI (no failed
+// GitHub Actions run to re-run) and decisions.infra_retest.enabled is set,
+// the head's one retest is a /retest comment instead
+// (PostTransientRetestComment, hivecommons/hive#24307), spent and audited
+// the same way.
 //
 // It returns the escalation keys of the PRs whose failed jobs it re-ran this
 // pass. The reaper runs next in the same cycle, on the same snapshot, where
@@ -112,6 +118,45 @@ func rerunTransientTriagedPRs(
 			skipped := outcome.Skipped
 			if skipped == "" {
 				skipped = "rerun-failed"
+			}
+			// The /retest fallback (hivecommons/hive#24307, RFC #24265): a
+			// head whose every red the triage diagnosed as infrastructure,
+			// but whose failing checks no failed GitHub Actions run backs
+			// (external CI, the prow minio outage class), gets ONE /retest
+			// comment instead, opt-in via decisions.infra_retest.enabled.
+			// It spends the head's one retest the same way a re-run does,
+			// through the same ci_rerun write-back gate and ledger record,
+			// and is audited; a gate refusal falls through to the ordinary
+			// no-failed-runs outcome, so the fix loop resumes as before.
+			if skipped == github.RerunSkippedNoFailedRuns && cfg.Decisions.InfraRetest.Enabled {
+				posted, reason, cerr := rerunner.PostTransientRetestComment(ctx, pr)
+				if cerr != nil {
+					if logger != nil {
+						logger.Warn("transient CI retest: could not post /retest; retrying next pass",
+							"repo", o.Repo, "pr", o.Number, "head", o.HeadSHA, "error", cerr)
+					}
+					continue
+				}
+				if posted {
+					store.RecordTransientRerun(o.Repo, o.Number, o.HeadSHA)
+					if logger != nil {
+						logger.Info("transient CI retest: posted /retest for external-CI reds instead of a fix kick",
+							"repo", o.Repo, "pr", o.Number, "head", o.HeadSHA)
+					}
+					if audit != nil {
+						audit(o.Repo, o.Number, fmt.Sprintf("repo=%s, pr=%d, head=%s, retest=posted, reason=transient CI triage, external CI",
+							o.Repo, o.Number, o.HeadSHA))
+					}
+					if reran == nil {
+						reran = map[string]bool{}
+					}
+					reran[key] = true
+					continue
+				}
+				if logger != nil {
+					logger.Info("transient CI retest withheld; the fix loop (or, for a dependency-bot PR, the red-CI hand-off) resumes on this head",
+						"repo", o.Repo, "pr", o.Number, "head", o.HeadSHA, "reason", reason)
+				}
 			}
 			store.RecordTransientRerunOutcome(o.Repo, o.Number, o.HeadSHA, skipped)
 			if logger != nil {

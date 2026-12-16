@@ -108,6 +108,25 @@ func TestDelegateDecisionEffectTimeout(t *testing.T) {
 	}
 }
 
+func TestAuthorSilenceTimeoutDuration(t *testing.T) {
+	t.Parallel()
+	cases := map[string]time.Duration{
+		"":       DefaultDelegateDecisionAuthorSilenceTimeout,
+		"  ":     DefaultDelegateDecisionAuthorSilenceTimeout,
+		"bogus":  DefaultDelegateDecisionAuthorSilenceTimeout,
+		"-5m":    DefaultDelegateDecisionAuthorSilenceTimeout,
+		"0":      DefaultDelegateDecisionAuthorSilenceTimeout,
+		"90m":    90 * time.Minute,
+		"6h":     6 * time.Hour,
+		" 12h\n": 12 * time.Hour,
+	}
+	for raw, want := range cases {
+		if got := (DelegateDecisionConfig{AuthorSilenceTimeout: raw}).AuthorSilenceTimeoutDuration(); got != want {
+			t.Errorf("AuthorSilenceTimeout %q → %v, want %v", raw, got, want)
+		}
+	}
+}
+
 func TestRequiresHumanDefaultApproveOptIn(t *testing.T) {
 	t.Parallel()
 	if (DelegateDecisionConfig{}).RequiresHumanDefaultApproveEnabled() {
@@ -175,5 +194,40 @@ func TestGateProposalConfigYAML(t *testing.T) {
 	}
 	if got := cfg.Decisions.GateProposal.StaleAfterDuration(); got != 168*time.Hour {
 		t.Fatalf("stale_after = %v, want 168h", got)
+	}
+}
+
+func TestFiledForHelpReleaseOnClose(t *testing.T) {
+	t.Parallel()
+	var cfg struct {
+		Decisions DecisionsConfig `yaml:"decisions"`
+	}
+	if err := yaml.Unmarshal([]byte("decisions:\n  filed_for_help:\n    release_on_close: true\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Decisions.FiledForHelp.ReleaseOnClose {
+		t.Fatal("release_on_close = false, want true")
+	}
+	// The zero value keeps the sweep off (#24307): an unconfigured hive
+	// never strips a marker.
+	if (DecisionsConfig{}).FiledForHelp.ReleaseOnClose {
+		t.Fatal("zero-value DecisionsConfig must keep the sweep off")
+	}
+}
+
+func TestInfraRetestEnabled(t *testing.T) {
+	t.Parallel()
+	var cfg struct {
+		Decisions DecisionsConfig `yaml:"decisions"`
+	}
+	if err := yaml.Unmarshal([]byte("decisions:\n  infra_retest:\n    enabled: true\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Decisions.InfraRetest.Enabled {
+		t.Fatal("enabled = false, want true")
+	}
+	// The zero value keeps the /retest fallback off (#24307).
+	if (DecisionsConfig{}).InfraRetest.Enabled {
+		t.Fatal("zero-value DecisionsConfig must keep the retest off")
 	}
 }

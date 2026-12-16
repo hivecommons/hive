@@ -424,6 +424,23 @@ func TestFiledForHelpParksOnlyTheFilingAgentsPR(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#24307 (kubestellar/docs#8018): the marked issue was
+// closed while the filer's green PR waited, and the PR stayed parked at 085
+// until a person approved it. Closing the issue ends the request for outside
+// help, so the next sweep merges without anyone touching the marker.
+func TestFiledForHelpClosedIssueLetsTheFilersPRMerge(t *testing.T) {
+	merges := 0
+	api := newSelfSweepGuardAPI(t, selfSweepFixture{mergeApplied: true, mergeCalls: &merges})
+	defer api.Close()
+	front, srv := newLinkedIssueFrontFor(t, api.URL, linkedIssue{state: "closed", body: hgithub.FiledForHelpMarker("scanner")})
+	defer srv.Close()
+	front.setBody("Closes #42\n\n-- hive: agent=scanner")
+	c := newAutoMergeSweepClient(srv.URL)
+	if _, reason, err := c.trySweepSelfAuthoredPR(context.Background(), "acme/widget", "acme", "widget", 7, true); err != nil || reason != "" || merges != 1 {
+		t.Fatalf("closed marked issue: reason=%q err=%v merges=%d", reason, err, merges)
+	}
+}
+
 // project.filed_for_help_release_after (hivecommons/hive#23105) hands the
 // issue back to its filer once it is that old, so the filer's PR merges.
 func TestFiledForHelpReleaseLetsTheFilersPRMerge(t *testing.T) {

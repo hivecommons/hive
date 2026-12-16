@@ -254,8 +254,14 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   // absent binary, an unsupported flag or a timeout kill — every one of which
   // must leave the field simply absent.
   const execFileSyncCalls = [];
+  // Pids the harness will let the relay's `ps` liveness probe find. Empty by
+  // default: every record reads as stale, the safe reading for a test.
+  const livePids = new Set();
   const fakeExecFileSync = (bin, args, opts) => {
     execFileSyncCalls.push({ bin, args, opts });
+    if (bin === 'ps') {
+      return livePids.has(Number(args[args.length - 1])) ? `${process.execPath} contributor-relay` : '';
+    }
     if (bin === 'herdr') {
       // Route through the execSync fake as a joined command string so the
       // herdr command matchers (and __commands recording) see one shape.
@@ -449,6 +455,9 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   };
   relay.__tmuxSends = () => commands.filter(c => /send-keys/.test(c));
   relay.__execFileSyncCalls = execFileSyncCalls;
+  relay.__markLivePid = (pid, live = true) => {
+    if (live) livePids.add(Number(pid)); else livePids.delete(Number(pid));
+  };
   // #7907: a verdict is judged on the capture that finds it unless a test
   // opts into the settle — the existing tick-by-tick tests hand the relay a
   // pane that already carries everything the verdict came with.
@@ -16953,6 +16962,99 @@ test('#13236 krun launches record mode krun interactive, headless krun records a
       } finally { teardown(relay); }
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Concurrent isolated relays (#24315): one contributor identity runs several
+// relays as distinct instances, each with its own pid/state record, so no two
+// processes ever share (or overwrite) one record.
+
+test('concurrent instances: the default instance keeps the legacy record and a named one gets its own', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-instance-key-'));
+  try {
+    const plain = loadRelay({ env: { HIVE_CONTRIBUTOR_CONFIG_DIR: dir } });
+    const named = loadRelay({ env: { HIVE_CONTRIBUTOR_CONFIG_DIR: dir, HIVE_CONTRIBUTOR_INSTANCE: 'Acme.Prod' } });
+    const other = loadRelay({ env: { HIVE_CONTRIBUTOR_CONFIG_DIR: dir, HIVE_CONTRIBUTOR_INSTANCE: 'other' } });
+    try {
+      assert.strictEqual(path.basename(plain.RELAY_PID_FILE), 'contributor-relay.pid');
+      assert.strictEqual(plain.INSTANCE_KEY, 'default');
+      assert.strictEqual(path.basename(named.RELAY_PID_FILE), 'contributor-relay.Acme.Prod.pid');
+      assert.notStrictEqual(named.RELAY_PID_FILE, other.RELAY_PID_FILE, 'distinct instances must not share a record');
+    } finally { teardown(plain); teardown(named); teardown(other); }
+    // An explicit record path still wins (the local launcher hands one over).
+    const explicit = loadRelay({ env: { HIVE_CONTRIBUTOR_INSTANCE: 'acme', HIVE_RELAY_PID_FILE: path.join(dir, 'custom.pid') } });
+    try { assert.strictEqual(explicit.RELAY_PID_FILE, path.join(dir, 'custom.pid')); }
+    finally { teardown(explicit); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('concurrent instances: the pid record names its instance, and auth_response is unchanged by it', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-instance-record-'));
+  const env = { HIVE_CONTRIBUTOR_CONFIG_DIR: dir, HIVE_CONTRIBUTOR_INSTANCE: 'acme' };
+  try {
+    const relay = loadRelay({ env });
+    try {
+      relay.writeRelayPidFile();
+      const record = JSON.parse(fs.readFileSync(relay.RELAY_PID_FILE, 'utf8'));
+      assert.strictEqual(record.instance, 'acme');
+      assert.strictEqual(record.pid, process.pid);
+      relay.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
+      const auth = relay.__sent.find(m => m.type === 'auth_response');
+      assert.ok(auth, 'expected auth_response');
+      assert.strictEqual(auth.session_id, undefined, 'no hub-side session id is invented; the hub already keys per session');
+      // An old hub (no new capability at all) still authenticates this relay.
+      const log = console.log; console.log = () => {};
+      try {
+        relay.handleMessage(JSON.stringify({ type: 'auth_ok', seq: 2, contributor_id: 'c-1', trust_tier: 'contributor' }));
+      } finally { console.log = log; }
+      assert.strictEqual(relay.hubs[0].authenticated, true);
+    } finally { teardown(relay); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('concurrent instances: claiming a record held by a live relay is refused; a stale record is replaced', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-instance-claim-'));
+  const pidFile = path.join(dir, 'contributor-relay.acme.pid');
+  const { spawn } = require('child_process');
+  let child;
+  try {
+    // A real process whose command line names contributor-relay, so the
+    // liveness check cannot be satisfied by a recycled pid.
+    child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'contributor-relay'], { stdio: 'ignore' });
+    const heldPid = child.pid;
+    fs.writeFileSync(pidFile, JSON.stringify({ pid: heldPid, started_at: 'then', instance: 'other' }) + '\n');
+    const relay = loadRelay({ env: { HIVE_RELAY_PID_FILE: pidFile, HIVE_CONTRIBUTOR_INSTANCE: 'acme' } });
+    relay.__markLivePid(heldPid);
+    const err = console.error; const errors = [];
+    console.error = (line) => errors.push(String(line));
+    let claimed;
+    try { claimed = relay.claimRelayPidRecord(); } finally { console.error = err; teardown(relay); }
+    assert.strictEqual(claimed, false, 'a live record must refuse a second process');
+    assert.ok(errors.some(l => /already running on this instance record/.test(l) && /HIVE_CONTRIBUTOR_INSTANCE/.test(l)),
+      `the refusal must say how to run a distinct instance; got ${JSON.stringify(errors)}`);
+
+    child.kill('SIGKILL');
+    child = null;
+    // Wait for the process to actually disappear so the liveness probe (real
+    // `process.kill` under the harness's `ps` stub) cannot find it either way.
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      try { process.kill(heldPid, 0); } catch (_) { break; }
+      require('child_process').execFileSync('sleep', ['0.05']);
+    }
+    // teardown() removes the relay's own record; lay down the stale one again.
+    fs.writeFileSync(pidFile, JSON.stringify({ pid: heldPid, started_at: 'then', instance: 'other' }) + '\n');
+    const stale = loadRelay({ env: { HIVE_RELAY_PID_FILE: pidFile, HIVE_CONTRIBUTOR_INSTANCE: 'acme' } });
+    try {
+      assert.strictEqual(stale.claimRelayPidRecord(), true, 'a stale record must be replaceable');
+      stale.writeRelayPidFile();
+      const record = JSON.parse(fs.readFileSync(pidFile, 'utf8'));
+      assert.strictEqual(record.pid, process.pid);
+      assert.strictEqual(record.instance, 'acme');
+    } finally { teardown(stale); }
+  } finally {
+    if (child) child.kill('SIGKILL');
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 let failed = 0;

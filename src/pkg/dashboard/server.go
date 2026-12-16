@@ -157,6 +157,11 @@ type Server struct {
 	githubReach         atomic.Pointer[github.ReachabilityTracker]
 	webhookRelaySeen    webhookRelayReplayCache // hub-relayed delivery IDs already accepted (#17911)
 
+	// filedForHelpReleases maps owner/repo#N (lower case) to when a
+	// maintainer released that issue to its filer from the dashboard
+	// (api_repo_item_release_filed_for_help.go, hivecommons/hive#24141).
+	filedForHelpReleases sync.Map
+
 	feedbackRefreshBackoff feedbackBackoff
 
 	// agentRoutes is the effective backend and model of each enabled agent,
@@ -1014,6 +1019,10 @@ type StatusPayload struct {
 	// PRGate is the PR-contents gate's state while auto_merge.pr_gate is
 	// configured for any repository (hivecommons/hive#19038); absent otherwise.
 	PRGate *github.PRGateHealth `json:"prGate,omitempty"`
+	// ClankerRequested is the clanker-requested policy's per-repository
+	// activity counts and cannot-act warnings (hivecommons/hive#23935);
+	// absent while the policy is off everywhere.
+	ClankerRequested *ClankerRequestedStatus `json:"clankerRequested,omitempty"`
 	// GitHubReachability is set only while GitHub cannot be reached for N
 	// consecutive governor ticks (egress blocked, token mint failing).
 	GitHubReachability *github.ReachabilityStatus `json:"githubReachability,omitempty"`
@@ -3685,6 +3694,7 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	status.GitHubAppState = s.githubAppState
 	s.githubAppMu.RUnlock()
 	status.PRGate = s.PRGateHealth()
+	status.ClankerRequested = s.ClankerRequestedStatus(time.Now())
 	status.GitHubReachability = s.githubReachabilityStatus()
 
 	// CONFIG-TRUTH OVERRIDE, applied last so no probe-derived field can veto
@@ -4939,6 +4949,11 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	payload.UpgradeProgress = s.upgradeProgress(status, now)
 	payload.Hotspots = s.HotspotStatusBlock()
+	// The architect writes child beads straight to its store (bd decompose),
+	// which does not rebuild this snapshot. /api/plan/{id} reads the store
+	// live, so serving the snapshot's planning block made the two surfaces
+	// disagree until the next eval tick (#24293). Recompute from the stores.
+	payload.Planning = s.livePlanning(payload.Planning)
 	payload.Benchmarks = s.BenchmarksStatusBlock()
 	payload.Config = s.configHealthStatus()
 	payload.DataJanitor = s.dataJanitorStatus()
@@ -4969,6 +4984,23 @@ func (s *Server) configHealthStatus() *ConfigHealthStatus {
 	return out
 }
 
+// livePlanning rebuilds the planning block from the live bead stores so a
+// plan the architect decomposed since the last snapshot does not keep reading
+// as pending (hivecommons/hive#24293). /api/plan/{epicID} already reads the
+// store live; the two surfaces must agree. Falls back to the snapshot's block
+// when the stores are not wired (hub viewer, tests).
+func (s *Server) livePlanning(snapshot FrontendPlanning) FrontendPlanning {
+	if s == nil || s.deps == nil || s.deps.Config == nil || len(s.deps.BeadStores) == 0 {
+		return snapshot
+	}
+	var statuses map[string]*crux.Process
+	if s.deps.AgentMgr != nil {
+		statuses = s.deps.AgentMgr.AllStatuses()
+	}
+	return BuildPlanning(s.deps.BeadStores, architectPausedFromStatuses(statuses), detectACMMLevel(s.deps.Config))
+}
+
+// handleStatusSummary serves the compact status the sidebar polls.
 func (s *Server) handleStatusSummary(w http.ResponseWriter, r *http.Request) {
 	s.RecordStdioFromRequest(r)
 	s.statusMu.RLock()

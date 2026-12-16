@@ -1243,6 +1243,24 @@
       };
     }
 
+    // Per-repository activity of the clanker-requested policy (#23935), from
+    // /api/status clankerRequested: one table per repository, a column per
+    // window.
+    function clankerRequestedActivityHtml(block) {
+      const repos = (block && block.repos) || [];
+      if (!repos.length) return '<div class="fs-xs text-muted mb-3">No repository has the policy active.</div>';
+      const wins = ['24h', '7d', '30d'];
+      const rows = [
+        ['Closed', a => a.closed], ['Re-closed', a => a.reclosed], ['Parked', a => a.parked],
+        ['Would close', a => a.wouldClose], ['Reopened by a maintainer', a => `${a.reopened} (${a.reopenedPercent}%)`],
+        ['Skipped', a => a.skipped], ['Last close', a => a.lastClosedAt || '—'],
+      ];
+      return repos.map(r => `<div class="fs-xs mb-3" data-clanker-activity="${esc(r.repo)}"><strong>${esc(r.repo)}</strong> <code>${esc(r.action)}</code>
+        <table class="fs-xs"><tr><th></th>${wins.map(w => `<th>${w}</th>`).join('')}</tr>
+        ${rows.map(([label, fn]) => `<tr><td>${label}</td>${wins.map(w => `<td>${esc(String(fn((r.windows || {})[w] || {}) ?? 0))}</td>`).join('')}</tr>`).join('')}
+        </table>${(r.warnings || []).map(w => `<div class="text-warning">⚠ ${esc(w.message)}</div>`).join('')}</div>`).join('');
+    }
+
     // Live preview of the clanker-requested explanation, shared by the render
     // and the input handlers so typing updates it without re-rendering.
     function clankerRequestedPreviewText(label, addendum) {
@@ -1474,6 +1492,8 @@
             <div><button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="previewClankerNotice" data-arg0="park" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Preview</button> <button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="resetClankerNotice" data-arg0="park" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Reset to default</button></div>
             <pre id="cfg-clanker-park-preview" class="fs-xs"></pre>
           </div>
+          <div class="fs-sm mb-2 rt-subhead">Activity</div>
+          ${clankerRequestedActivityHtml(window._lastStatus && window._lastStatus.clankerRequested)}
           <div class="fs-sm mb-2 rt-subhead">Comment preview</div>
           <pre id="cfg-clanker-preview" class="fs-xs" style="white-space:pre-wrap">${esc(clankerRequestedPreviewText(st.clankerRequestedLabel, st.clankerRequestedAddendum))}</pre>
         </div>`;

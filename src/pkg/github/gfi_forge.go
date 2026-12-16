@@ -30,6 +30,21 @@ func (c *Client) ArchivedWrite(repo string, err error) bool {
 	return c.stageArchived.has(key)
 }
 
+// NoteArchived records repo as archived and read-only in the same
+// process-lifetime cache ArchivedWrite reads, for a caller that learned it
+// from repository metadata (a PR's base repo reads "archived": true) rather
+// than from a refused write (hivecommons/hive#24291).
+func (c *Client) NoteArchived(repo string) {
+	if c == nil {
+		return
+	}
+	owner, name := c.splitRepo(repo)
+	if owner == "" || name == "" {
+		return
+	}
+	c.stageArchived.mark(strings.ToLower(owner + "/" + name))
+}
+
 // UpsertIssueMarkerComment implements gfi.Forge: it finds the first comment
 // on repo#number containing marker, edits it to body when body is non-empty
 // and differs, and — only when create is set — posts body when none exists.

@@ -1113,7 +1113,7 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, msg, http.StatusBadRequest)
 		return
 	}
-	stageAbandonAfterTrusted, msg := normalizeStagePersonDuration("stage_abandon_after_trusted", body.StageAbandonAfterTrusted, "at least stage_abandon_after, or 0 to never flag a trusted contributor's PR")
+	stageAbandonAfterTrusted, msg := normalizeStagePersonDuration("stage_abandon_after_trusted", body.StageAbandonAfterTrusted, "at least stage_abandon_after, or 0 to never flag a trusted contributor's PR", false)
 	if msg != "" {
 		jsonError(w, msg, http.StatusBadRequest)
 		return
@@ -1131,12 +1131,12 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 		}
 		stageAbandonCloseRepos = repos
 	}
-	stagePersonAfter, msg := normalizeStagePersonDuration("stage_adoption_person_after", body.StageAdoptionPersonAfter, "or 0 to turn the takeover timer off")
+	stagePersonAfter, msg := normalizeStagePersonDuration("stage_adoption_person_after", body.StageAdoptionPersonAfter, "or 0 to turn the takeover timer off", true)
 	if msg != "" {
 		jsonError(w, msg, http.StatusBadRequest)
 		return
 	}
-	stagePersonGrace, msg := normalizeStagePersonDuration("stage_adoption_person_grace", body.StageAdoptionPersonGrace, "or 0 for the 24h default")
+	stagePersonGrace, msg := normalizeStagePersonDuration("stage_adoption_person_grace", body.StageAdoptionPersonGrace, "or 0 for the 24h default", false)
 	if msg != "" {
 		jsonError(w, msg, http.StatusBadRequest)
 		return
@@ -4066,16 +4066,24 @@ func stageAbandonTrustedBelowAfter(stage config.StageLabelsConfig, sentAfter *st
 }
 
 // normalizeStagePersonDuration validates a person-PR takeover timer duration
-// from the Labels tab (stage_adoption_person_after / _grace): "" or a zero
-// duration is stored as "" — person_after off, person_grace the 24h default
-// (config.DefaultPersonTakeoverGrace) — so the YAML stays clean; anything
-// else must be a positive Go duration. zero completes the 400 message.
-func normalizeStagePersonDuration(name string, v *string, zero string) (string, string) {
+// from the Labels tab (stage_adoption_person_after / _grace). "" is stored as
+// "" (the timer's default): person_after keeps its non-zero default,
+// person_grace its 24h default. An explicit zero is stored as "0" when
+// keepZero is set (person_after: the knob turns the timer off, and must not
+// collapse into the unset default), else as "" (person_grace). Anything else
+// must be a positive Go duration. zero completes the 400 message.
+func normalizeStagePersonDuration(name string, v *string, zero string, keepZero bool) (string, string) {
 	if v == nil {
 		return "", ""
 	}
 	raw := strings.TrimSpace(*v)
-	if raw == "" || raw == "0" {
+	if raw == "" {
+		return "", ""
+	}
+	if raw == "0" {
+		if keepZero {
+			return "0", ""
+		}
 		return "", ""
 	}
 	d, err := time.ParseDuration(raw)
@@ -4083,6 +4091,9 @@ func normalizeStagePersonDuration(name string, v *string, zero string) (string, 
 	case err != nil || d < 0:
 		return "", name + " must be a Go duration such as 24h, " + zero
 	case d == 0:
+		if keepZero {
+			return "0", ""
+		}
 		return "", ""
 	}
 	return raw, ""

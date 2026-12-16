@@ -94,7 +94,11 @@ var stageTrackerReturnedStages = []int{stagelabels.NeedsAuthor.Number(), stagela
 // projected 090 row waits on a person's merge.
 func stageTrackerWaitKind(it StageTrackerItem) (kind, who string) {
 	decided := it.Decided != nil && it.Decided.Effect != decidedEffectTimedOut && !it.Decided.HumanMerges
-	if stageTrackerOnHold(it) || it.Advisory != nil || decided || stageTrackerWaitStandingMeta(it) {
+	// An adoption queued or already recorded is the hive's work now, not a
+	// person's wait: the item leaves the "waiting on you" count at once
+	// (hivecommons/hive#24247).
+	adopting := it.AdoptionQueued || it.Adopted || (it.Adoption != nil && it.Adoption.QueuedBy != "")
+	if stageTrackerOnHold(it) || it.Advisory != nil || decided || adopting || stageTrackerWaitStandingMeta(it) {
 		return "", ""
 	}
 	// An issue riding its covering PR waits on that PR, whose own row names

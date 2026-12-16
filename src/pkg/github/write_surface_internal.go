@@ -96,6 +96,10 @@ const (
 	// AuditActionClankerRequestedSafetyDeferred is recorded when the hourly
 	// safety limit turned a close into a park.
 	AuditActionClankerRequestedSafetyDeferred = "clanker_requested_safety_deferred"
+	// AuditActionClankerRequestedSkipped is recorded when the policy could
+	// not decide on a PR because its approval check did not complete, at
+	// most once an hour per PR.
+	AuditActionClankerRequestedSkipped = "clanker_requested_skipped"
 	// AuditActionClankerRequestedBacklogRun is recorded once per operator-run
 	// backlog close, naming the operator and the PRs it closed.
 	AuditActionClankerRequestedBacklogRun = "clanker_requested_backlog_run"
@@ -141,7 +145,9 @@ func InternalWriteAuditActions() []string {
 		AuditActionClankerRequestedWouldClose,
 		AuditActionClankerRequestedReleased,
 		AuditActionClankerRequestedSafetyDeferred,
+		AuditActionClankerRequestedSkipped,
 		AuditActionClankerRequestedBacklogRun,
 		AuditActionGateProposalStaleNoted,
+		AuditActionFiledForHelpCloseReleased,
 	}
 }

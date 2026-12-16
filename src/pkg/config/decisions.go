@@ -18,6 +18,49 @@ type DecisionsConfig struct {
 	// GateProposal (`decisions.gate_proposal:`) gates the stale gate-proposal
 	// sweep (hivecommons/hive#24267, RFC #24265 item 2). Default off.
 	GateProposal GateProposalConfig `yaml:"gate_proposal,omitempty" json:"gate_proposal,omitempty"`
+	// FiledForHelp (`decisions.filed_for_help:`) gates the filed-for-help
+	// close-release sweep (hivecommons/hive#24307, RFC #24265). Default off.
+	FiledForHelp FiledForHelpDecisionsConfig `yaml:"filed_for_help,omitempty" json:"filed_for_help,omitempty"`
+	// InfraRetest (`decisions.infra_retest:`) gates the one automatic
+	// /retest for a head whose every red CI triage diagnosed as
+	// infrastructure (hivecommons/hive#24307, RFC #24265). Default off.
+	InfraRetest InfraRetestConfig `yaml:"infra_retest,omitempty" json:"infra_retest,omitempty"`
+}
+
+// FiledForHelpDecisionsConfig (`decisions.filed_for_help:`) gates the sweep
+// that releases a filed-for-help marker once its issue closes
+// (hivecommons/hive#24307): the marker binds the filer out while the issue
+// waits for outside help, but it outlives that reason, parking PRs at
+// stage/085 and refusing the filer's own PR-open long after the issue has
+// closed. With release_on_close set, a sweep strips the marker from every
+// closed issue that still carries one and posts one release note, so the
+// gates that read the issue body live find nothing to hold the PRs with.
+// The sweep never un-parks a PR, labels or closes anything itself: the PRs
+// release on their own next pass once the marker is gone.
+type FiledForHelpDecisionsConfig struct {
+	// ReleaseOnClose (`decisions.filed_for_help.release_on_close`) turns the
+	// close-release sweep on. Default false keeps it OFF (the feature ships
+	// opt-in, #24307); true is the recommended setting once an operator has
+	// accepted the note the sweep posts.
+	ReleaseOnClose bool `yaml:"release_on_close,omitempty" json:"release_on_close,omitempty"`
+}
+
+// InfraRetestConfig (`decisions.infra_retest:`) gates the one automatic
+// /retest for diagnosed infra-outage reds (hivecommons/hive#24307): a head
+// whose every failing check an agent triaged as infrastructure
+// (`hive-ci-transient` markers) but whose reds are external CI (no failed
+// GitHub Actions run the hive could re-run itself) sat for a maintainer's
+// /retest during the prow minio outage while the diagnosis was already on
+// record. With enabled set, the hive posts one /retest comment per head,
+// through the ci_rerun write-back gate and the same once-per-head ledger
+// discipline as its Actions re-run, and records it in the audit log. The
+// comment only clears CI where the external system trusts the hive's
+// account; elsewhere it is a visible, audited no-op.
+type InfraRetestConfig struct {
+	// Enabled (`decisions.infra_retest.enabled`) permits the one /retest
+	// comment per head. Default false keeps today's behaviour exactly (the
+	// fix loop or the red-CI hand-off resumes on the head).
+	Enabled bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 }
 
 // GateProposalConfig (`decisions.gate_proposal:`) gates the stale
@@ -81,6 +124,14 @@ type DelegateDecisionConfig struct {
 	// reason and the concrete options, and a follow-up comment says so on
 	// the PR (hivecommons/hive#14822). A Go duration string; default 30m.
 	EffectTimeout string `yaml:"effect_timeout,omitempty" json:"effect_timeout,omitempty"`
+	// AuthorSilenceTimeout (`decisions.delegate.author_silence_timeout`) is
+	// how long a recorded "ask the author to fix CI" direction may sit with
+	// no new commit and no author reply before the row moves from waiting
+	// on the author to offering adoption ("adopt due to no response"). The
+	// window is judged from the direction's recorded time, and a new commit
+	// on the branch ends the wait immediately. A Go duration string;
+	// default 6h.
+	AuthorSilenceTimeout string `yaml:"author_silence_timeout,omitempty" json:"author_silence_timeout,omitempty"`
 	// RequiresHumanDefaultApprove (`decisions.delegate.requires_human_default_approve`)
 	// extends the delegate's default-approve to a PR the review swarm parked
 	// on `requires_human` with nothing left to answer: zero findings and no
@@ -150,6 +201,22 @@ func (c DelegateDecisionConfig) EffectTimeoutDuration() time.Duration {
 	d, err := time.ParseDuration(raw)
 	if err != nil || d <= 0 {
 		return DefaultDelegateDecisionEffectTimeout
+	}
+	return d
+}
+
+// DefaultDelegateDecisionAuthorSilenceTimeout is the author_silence_timeout
+// default: how long an "ask the author to fix CI" direction waits before the
+// row offers adoption.
+const DefaultDelegateDecisionAuthorSilenceTimeout = 6 * time.Hour
+
+// AuthorSilenceTimeoutDuration parses AuthorSilenceTimeout, falling back to
+// the default when unset or unparsable (a bad value must not make an author
+// look silent at once or never).
+func (c DelegateDecisionConfig) AuthorSilenceTimeoutDuration() time.Duration {
+	d, err := time.ParseDuration(strings.TrimSpace(c.AuthorSilenceTimeout))
+	if err != nil || d <= 0 {
+		return DefaultDelegateDecisionAuthorSilenceTimeout
 	}
 	return d
 }

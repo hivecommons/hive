@@ -6,9 +6,10 @@ Copilot CLI, Bob, …). A periodic sweep (on by default; `good_first_issue.enabl
 false` opts out) scores
 the open, unclaimed issues in each watched repository, applies GitHub's
 canonical **`good first issue`** and **`help wanted`** labels to the few that
-qualify, and leaves **one** welcome comment that explains how to land the fix
-through this hive's [contributor relay](contributor-relay.md) without waiting
-on a human.
+qualify, and leaves **one** short welcome comment that explains how to land
+the fix through this hive's [contributor relay](contributor-relay.md). It never
+advertises an issue a person outside the project filed (see
+[What qualifies](#what-qualifies)).
 
 The label is **advertising, not a hold**. The issue stays in the hive's own
 queue. If a hive agent starts on it first, the sweep's label comes off and the
@@ -41,9 +42,9 @@ the pitch, end to end:
    issue they came from. Signing in with GitHub and claiming stamps the issue
    with `hive:claim` (see [Contributor relay](contributor-relay.md)), which
    tells hive's own agents to leave it alone.
-2. **Bring your own agent.** The comment says explicitly that the repository
-   is maintained with hive and welcomes agent-made contributions, and includes
-   a one-line **"paste this to your agent"** prompt carrying everything the
+2. **Bring your own agent.** The comment says the issue is open to
+   contributors working with their own coding agent, and folds away a
+   one-line **"prompt for your agent"** carrying everything the
    agent needs: repository, issue URL, relay claim URL, the DCO rule
    (`git commit -s`), the `Fixes #<n>` rule, and the repository's `AGENTS.md`
    when it has one.
@@ -59,8 +60,8 @@ the pitch, end to end:
    still reviews, a maintainer merges, and the comment says so instead of
    promising an automatic merge.
 
-The comment also says that hive may pick the issue up itself if nobody claims
-it, and that claiming first prevents that. Note the interplay with the
+Hive may pick the issue up itself if nobody claims it; claiming first
+prevents that. Note the interplay with the
 default actionable priority labels: `good first issue` already ranks a
 human-filed issue into tier 0 of kick lists
 ([labels-and-control-signals.md](labels-and-control-signals.md)), so an
@@ -89,6 +90,7 @@ Gates, in order; the first failure is the `gfi skip reason=…` logged:
 | Operations tracking issue — the body carries `<!-- hive:ops-tracking -->` (the promote-stable workflow stamps its emergency follow-up issue with it), or the title/body uses soak-checklist phrasing ("24h after promotion", "post-hoc soak", "promote-stable") — a maintainer's checklist, not a code change ([#13267](https://github.com/hivecommons/hive/issues/13267)) | `ops-tracking:marker`, `ops-tracking:soak-checklist` |
 | Time-gated — the body carries `<!-- hive:recheck-after <RFC3339> -->`, so nothing on it can be completed before the deadline | `time-gated` |
 | A label the contributor relay refuses to hand out, matched by `hub.contribute_skip_labels` (`needs-triage`, `epic`, `tracking`, `discussion`, `question` and the needs-decision labels by default; glob patterns allowed). Checked after the gates above, so `blocked` and `tracking` (also in the default set) still withdraw. The welcome comment's claim link would lead nowhere | `relay-skip:<label>` |
+| Filed by an outside reporter — a human author the reporter-trust predicate does not trust (by default anyone who is not an `OWNER`, `MEMBER` or `COLLABORATOR`). The hive puts no label and no comment on a request someone outside the project made; a maintainer can still add `good first issue` by hand. Never withdrawn, so a skip writes nothing ([#24285](https://github.com/hivecommons/hive/issues/24285)) | `outside-reporter` |
 | Title starts with `Epic`, `Tracking`, `RFC`, `Proposal`, `Umbrella`, `Hive Advisory Report`, … after leading emoji, `[tags]` and punctuation are stripped, or contains the word `epic`, `rfc`, `umbrella` or `meta` | `title:<word>` |
 | Title mentions security work (`security`, `vulnerability`, `CVE-…`, `exploit`, `XSS`, `CSRF`, `RCE`, `injection`) even without a security label | `title:security` |
 | Younger than `min_age` (default 1h) | `too-fresh` |
@@ -140,35 +142,25 @@ over `gfi.Vars`):
 
 ````markdown
 <!-- hive:gfi -->
-### 🌱 Good first issue — bring your own coding agent
+🌱 **Good first issue** for contributors working with their own coding agent — <reason 1>; <reason 2>.
 
-Hi! This repository is maintained with [hive](<docs>/README.md) and welcomes contributions made **with your own AI coding agent** (Claude Code, Codex, Copilot CLI, Bob, …). <hive> picked this issue as a good place to start because:
-
-- <reason 1>
-- <reason 2>
-
-**How to land it (no waiting on a human):**
-
-1. **Claim it through the relay:** open <public_url>/contribute?issue=<owner>%2F<repo>%23<n> and sign in with GitHub. Claiming stamps the issue so hive leaves it to you.
-2. **Fork or branch**, make the change with your agent, and sign each commit with DCO (`git commit -s`).
-3. **Open a PR whose description says `Fixes #<n>`** — that closing keyword is how hive's contributor lane links the PR to your claim.
-4. Hive runs CI and **merges green PRs from claimed contributors automatically**.
+To take it, [claim it](<public_url>/contribute?issue=<owner>%2F<repo>%23<n>) so hive leaves it to you, then open a PR that says `Fixes #<n>` with DCO-signed commits (`git commit -s`). Green PRs from claimed contributors merge automatically. [How it works](<docs>/contributor-relay.md) · [AGENTS.md](<AGENTS.md url>)
 
 <details>
-<summary>Paste this to your agent</summary>
+<summary>Prompt for your agent</summary>
 
 ```text
 Fix #<n> in github.com/<owner>/<repo> (<issue url>). First open <claim url> and claim the issue through the hive relay (sign in with GitHub). Work on a fork/branch; keep the change scoped to the issue; sign every commit with DCO (git commit -s); open a PR whose description contains the line 'Fixes #<n>' so the hive's contributor lane can auto-merge it once CI is green. Read and follow <AGENTS.md url> before changing code.
 ```
 </details>
-
-If nobody claims it, hive may pick it up itself — claiming first prevents that. Docs: [contributor relay](<docs>/contributor-relay.md) · [contributor lane auto-merge](<docs>/hive-merge.md#contributor-lane-auto-merge) · [trust tiers](<docs>/contributor-trust-and-roles.md) · [AGENTS.md](<AGENTS.md url>).
 ````
 
-With the repository's auto-merge off, the heading reads **How to land it:**,
-step 4 reads "Hive runs CI and reviews the PR; **a maintainer of this
-repository merges it**.", the footer link is labelled *contributor lane*, and
-the agent prompt ends "so the hive's contributor lane links it to your claim;
+The comment is kept short on purpose: people read it, so it says what the
+issue is open for and how to take it, and leaves the detail to the linked
+docs ([#24285](https://github.com/hivecommons/hive/issues/24285)).
+
+With the repository's auto-merge off, the sentence about merging reads "A
+maintainer of this repository merges it." and the agent prompt ends "so the hive's contributor lane links it to your claim;
 the hive reviews it and a maintainer merges it." The next selecting pass edits
 an invite already posted, so turning a repository's auto-merge off or on
 corrects its open invites after the next restart.

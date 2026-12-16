@@ -214,7 +214,6 @@ func TestStageLabelsOpRejectsBadPersonArgs(t *testing.T) {
 		"unwatched repo":      {"person_repos": map[string]any{"add": []any{"elsewhere/unwatched"}}},
 		"unwatched human":     {"person_human_repos": map[string]any{"add": []any{"elsewhere/unwatched"}}},
 		"remove missing":      {"person_human_repos": map[string]any{"remove": []any{"testrepo"}}},
-		"already off":         {"person_after": "0"},
 		"grace already unset": {"person_grace": "0"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -246,7 +245,7 @@ func TestStageLabelsOpWritesPersonTakeoverKeys(t *testing.T) {
 	}
 	joined := strings.Join(p.Effects, "\n")
 	for _, line := range []string{
-		"person_after: off → 24h",
+		"person_after: 7d (default) → 24h",
 		"person_grace: 24h (default) → 12h",
 		"person_repos: [none] → [example/testrepo]",
 		"person_human_repos: [none] → [example/other]",
@@ -281,7 +280,7 @@ func TestStageLabelsOpPersonTimerOffAndDefault(t *testing.T) {
 	g["stageAdoptionPersonGrace"] = "6h"
 	g["stageAdoptionPersonRepos"] = []string{"example/testrepo"}
 	p, _ = capPreview(t, surfaceHandler(&surfaceProvider{governor: g}), WriteOpGovernorStageLabels, map[string]any{"person_after": "0", "person_grace": "0"})
-	if got := bodyJSON(t, p.Request.Body); got != `{"stage_adoption_person_after":"","stage_adoption_person_grace":""}` {
+	if got := bodyJSON(t, p.Request.Body); got != `{"stage_adoption_person_after":"0","stage_adoption_person_grace":""}` {
 		t.Fatalf("off body = %s", got)
 	}
 	if isWidening(p) {

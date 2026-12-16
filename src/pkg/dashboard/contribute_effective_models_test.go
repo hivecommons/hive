@@ -607,6 +607,7 @@ func TestContributeOperationsEffectiveVerdictsDistinguishConfigurations(t *testi
 	var src strings.Builder
 	for _, decl := range []string{
 		"function effectiveVerdictValue(r,c){",
+		"function effectiveVerdictBreakdown(r){",
 		"function renderEffectiveVerdicts(d){",
 	} {
 		src.WriteString(extractJSFunc(t, page, decl))

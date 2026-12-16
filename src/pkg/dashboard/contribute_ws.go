@@ -1637,10 +1637,6 @@ type ContributeWSHub struct {
 	// fixSendMu, then the scheduler; nothing else is taken under it.
 	fixSendMu  sync.Mutex
 	fixSending map[string]bool
-	// fixRecovery is the per-(contributor, PR) budget for requeueing
-	// stage-072 rework that lost its fix-queue delivery
-	// (contribute_fix_recover.go); guarded by fixQueueMu.
-	fixRecovery map[string]fixRecoveryState
 	// prOpenFn overrides the forge-cache lookup the fleet snapshot uses to
 	// drop merged/closed PRs from a contributor's rework; a test hook.
 	prOpenFn func(repo string, number int) (open, known bool)
@@ -1672,6 +1668,14 @@ type ContributeWSHub struct {
 	fixPRReadHook func(ctx context.Context, repo string, number int) (*gh.PullRequest, error)
 	// fixCarriedHook replaces fixCarriedIn's stacked-PR lookup; a test hook.
 	fixCarriedHook func(repo string, number int, head string) (int, bool)
+	// archivedRepos holds repositories a PR read found archived;
+	// archivedLogged the ones whose contributor-work skip was logged
+	// (contribute_archived.go, hivecommons/hive#24291). Guarded by
+	// archivedMu. repoArchivedHook replaces repoArchived; a test hook.
+	archivedMu       sync.Mutex
+	archivedRepos    map[string]bool
+	archivedLogged   map[string]bool
+	repoArchivedHook func(repo string) bool
 	// stageStore is the stage-label memory the fleet view reads "PRs returned
 	// to this contributor" from (hivecommons/hive#12502). Nil means the
 	// process-wide stagelabels.Shared(); tests inject an in-memory store.
