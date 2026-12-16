@@ -266,7 +266,9 @@ func TestStageTrackerDecisionHumanMergeLeadOptions(t *testing.T) {
 		leadOn   bool
 	}{
 		{name: "plain row leads with queue-merge", mutate: func(*StageTrackerItem) {}, wantLead: decisionActionQueueMerge, leadOn: true},
-		{name: "needs-rebase row still leads with queue-merge", mutate: func(it *StageTrackerItem) { it.Labels = []string{"needs-rebase"} }, wantLead: decisionActionQueueMerge, leadOn: true},
+		// A branch that conflicts with its base cannot enter the queue, so
+		// the rebase-then-merge click leads instead (hivecommons/hive#24311).
+		{name: "needs-rebase row leads with the rebase follow-through", mutate: func(it *StageTrackerItem) { it.Labels = []string{"needs-rebase"} }, wantLead: decisionActionMergeNow, leadOn: true},
 		{name: "admitted head leads with merge-now", mutate: func(it *StageTrackerItem) { it.AdmittedBy = stagelabels.OperatorApprovalAdmission("octo") }, wantLead: decisionActionMergeNow, leadOn: true},
 		{name: "breaking change leads with merge-now", mutate: func(it *StageTrackerItem) { it.Reason = stageengineprstage.AutoMergeReasonHumanMergeRequired }, wantLead: decisionActionMergeNow, leadOn: true},
 		{name: "held row keeps queue-merge first, both greyed", mutate: func(*StageTrackerItem) {}, held: true, wantLead: decisionActionQueueMerge},

@@ -157,14 +157,18 @@ test('CI red: the nudge copy names one instruction, never a merge decision', () 
 });
 
 // ── 2. CI inconclusive ──────────────────────────────────────────────────
-test('CI inconclusive (checks reported no verdict): the same matrix as red', () => {
+// No verdict blocks the merge and the approval, but it is not a failure:
+// with no failing blocking check the delegate keeps its plain label and the
+// row never claims the author has CI to fix (hivecommons/hive#24344).
+test('CI inconclusive (no verdict): no approve or merge, but no author nudge either', () => {
   for (const state of ['missing', 'unknown']) {
-    const it = parkedPR(state);
+    const it = parkedPR(state, { ci_activity: { head: 'abc1234', state, checks_passed: 91, checks_total: 91, checks_failed: 0 } });
     assert.strictEqual(api.ciState(it), 'inconclusive', state);
     assert.strictEqual(api.blocks(it), true, state);
     const row = api.gateHtml(it, it, Date.now());
     assert.deepStrictEqual(verbsOf(row), BLOCKED_VERBS, state + ' gate verbs: ' + row);
-    assert.strictEqual(labelOf(row, 'decide:delegate'), 'Ask author to fix CI', state);
+    assert.strictEqual(labelOf(row, 'decide:delegate'), 'Let hive decide', state);
+    assert.ok(!/Ask author to fix CI/.test(row), state + ' must not ask for a fix that is not there: ' + row);
     const ids = api.decideOptions(it, { canHold: true, user: 'maintainer' }).map(o => o.id);
     assert.ok(ids.indexOf('decide:approve') < 0, state + ' no approve: ' + ids.join(','));
   }

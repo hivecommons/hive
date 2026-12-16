@@ -127,10 +127,50 @@ const (
 	decisionCINudgeWhyInconclusive = "CI has not reported a verdict on this head, so nothing is approved or merged. "
 )
 
+// decisionCINudgeWarranted reports a head that may be told to fix its CI:
+// the tracker calls it red only when at least one blocking (required) check
+// finished without success. A head with no verdict (every observed check
+// passed but branch protection's required set is unknown, or the checks have
+// not reported) is not failing, and asking its author to "fix CI" describes
+// something that is not there.
+func decisionCINudgeWarranted(it StageTrackerItem) bool {
+	return stageTrackerHumanGateCIState(it) == gateCIRed
+}
+
+// decisionCINoVerdictBlocker says why an approval and a merge are absent
+// when the head's CI has not decided. It is the row's reason line, so the
+// reason never names a CI failure the checks do not show.
+func decisionCINoVerdictBlocker(state string) string {
+	if state == gateCIRed {
+		return strings.TrimSpace(decisionCINudgeWhyRed)
+	}
+	return strings.TrimSpace(decisionCINudgeWhyInconclusive)
+}
+
+// decisionCINotReadyPrefix opens the question of a row the tracker placed
+// at "Ready for human merge" while its head has no passing CI: the stage
+// lags the checks, and the row must not promise a merge its options cannot
+// offer.
+func decisionCINotReadyPrefix(state string) string {
+	if state == gateCIRed {
+		return "Not ready to merge: CI is red on this head."
+	}
+	return "Not ready to merge: CI has not reported a verdict on this head."
+}
+
+// decisionCIAdjustedQuestion retitles a ready-to-merge question when the
+// head's CI forbids the merge, so the ask and its options agree.
+func decisionCIAdjustedQuestion(state, question string) string {
+	q := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(question), "Ready to merge."))
+	return decisionCINotReadyPrefix(state) + " " + q
+}
+
 // decisionApplyCIGate narrows a PR row's options for its head's CI state:
-// red or inconclusive removes the approval and the merges, and the delegate
-// verb reads as the author nudge. Any other state leaves them unchanged.
-func decisionApplyCIGate(opts []StageTrackerDecisionOption, state string) []StageTrackerDecisionOption {
+// red or inconclusive removes the approval and the merges. Only a head with
+// a failing blocking check (nudge) reads its delegate as the author nudge;
+// a head with no verdict keeps "Let hive decide". Any other state leaves the
+// options unchanged.
+func decisionApplyCIGate(opts []StageTrackerDecisionOption, state string, nudge bool) []StageTrackerDecisionOption {
 	if state != gateCIRed && state != gateCIInconclusive {
 		return opts
 	}
@@ -146,10 +186,12 @@ func decisionApplyCIGate(opts []StageTrackerDecisionOption, state string) []Stag
 			// reads as a merge decision.
 			continue
 		case decisionActionDelegate:
-			// Not a merge decision on this head: name the one thing it
-			// does, and why approve and merge are gone.
-			o.Label = decisionNudgeFixCILabel
-			o.Consequence = why + decisionNudgeFixCIConsequence
+			if nudge {
+				// Not a merge decision on this head: name the one thing it
+				// does, and why approve and merge are gone.
+				o.Label = decisionNudgeFixCILabel
+				o.Consequence = why + decisionNudgeFixCIConsequence
+			}
 		}
 		out = append(out, o)
 	}
@@ -254,8 +296,18 @@ func stageTrackerDecisionNeededWith(it StageTrackerItem, verdict *review.Aggrega
 	// narrowed here, once, so every ask (a reviewer's question, a human
 	// merge, a needs-human label) reads the same.
 	if d != nil && it.Kind == "pr" {
-		d.Options = decisionApplyCIGate(d.Options, stageTrackerHumanGateCIState(it))
+		state := stageTrackerHumanGateCIState(it)
+		d.Options = decisionApplyCIGate(d.Options, state, decisionCINudgeWarranted(it))
+		if state == gateCIRed || state == gateCIInconclusive {
+			// The reason line owns the same fact the options do: an approval
+			// and a merge are absent because CI has no passing verdict.
+			d.Blocker = strings.TrimSpace(strings.TrimSpace(d.Blocker) + " " + decisionCINoVerdictBlocker(state))
+			if it.Stage == stagelabels.ReadyForHumanMerge.Number() {
+				d.Question = decisionCIAdjustedQuestion(state, d.Question)
+			}
+		}
 	}
+	d = decisionPruneUnsatisfiableOffers(it, d)
 	return d
 }
 
