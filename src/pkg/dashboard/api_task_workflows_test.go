@@ -300,13 +300,14 @@ func TestTaskWorkflowTokensAndHooks(t *testing.T) {
 // and the reserved name "hooks" cannot be stored or read.
 func TestTaskWorkflowHookPathsAreExact(t *testing.T) {
 	s := newTaskWorkflowTestServer(t, true)
-	for _, p := range []string{"/api/task-workflows/hooks/regression/runs", "/api/task-workflows/hooks/regression/runs/r-20261130-020000-0a1b2c3d"} {
+	for _, p := range []string{"/api/task-workflows/hooks/regression/runs", "/api/task-workflows/hooks/regression/runs/r-20261130-020000-0a1b2c3d",
+		"/api/task-workflows/hooks/regression/runs/r-20261130-020000-0a1b2c3d/steps/build/complete"} {
 		if !s.isPublicPath(p) {
 			t.Errorf("%s must be public", p)
 		}
 	}
 	for _, p := range []string{"/api/task-workflows/hooks/runs", "/api/task-workflows/hooks/runs/r-1", "/api/task-workflows/hooks/tokens",
-		"/api/task-workflows/hooks/regression/tokens", "/api/task-workflows/hooks/regression/runs/r-1/cancel", "/api/task-workflows/hooks"} {
+		"/api/task-workflows/hooks/regression/tokens", "/api/task-workflows/hooks/regression/runs/r-1/cancel", "/api/task-workflows/hooks/regression/runs/r-1/steps/build/approve", "/api/task-workflows/hooks"} {
 		if s.isPublicPath(p) {
 			t.Errorf("%s must not be public", p)
 		}
@@ -342,6 +343,10 @@ func TestTaskWorkflowStoreErrorStatus(t *testing.T) {
 		taskworkflow.ErrTooManyRuns: http.StatusTooManyRequests,
 		taskworkflow.ErrNotFound:    http.StatusNotFound,
 		taskworkflow.ErrNotEnabled:  http.StatusConflict,
+
+		taskworkflow.ErrNotResumable:   http.StatusConflict,
+		taskworkflow.ErrSpecChanged:    http.StatusConflict,
+		taskworkflow.ErrStepNotWaiting: http.StatusConflict,
 	} {
 		rec := httptest.NewRecorder()
 		taskWorkflowStoreError(rec, err)
@@ -365,4 +370,78 @@ func TestRedactTaskRunMasksSecrets(t *testing.T) {
 		}
 	}
 	redactTaskRun(nil)
+}
+
+const apiCallbackYAML = `apiVersion: workflow.hivecommons.dev/v1alpha1
+kind: TaskWorkflow
+metadata: {name: ci}
+spec:
+  max_active_runs: 2
+  params: [{name: connector, default: kafka}]
+  steps:
+    - {id: build, wait: callback, timeout: 1h}
+`
+
+// A token completes a callback step, a repeat is acknowledged without
+// effect, a failed run resumes as a linked run, and two runs of one
+// workflow are active at once.
+func TestTaskWorkflowCallbackResumeAndConcurrentRuns(t *testing.T) {
+	s := newTaskWorkflowTestServer(t, true)
+	if rec, _ := taskReq(t, s, http.MethodPut, "/api/task-workflows/ci", map[string]any{"yaml": apiCallbackYAML, "enabled": true}, true, nil); rec.Code != http.StatusOK {
+		t.Fatalf("save = %d", rec.Code)
+	}
+	_, out := taskReq(t, s, http.MethodPost, "/api/task-workflows/ci/tokens", map[string]any{"name": "jenkins"}, true, nil)
+	auth := map[string]string{"Authorization": "Bearer " + out["token"].(string)}
+	tw, _ := s.taskWorkflows()
+
+	start := func(connector string) string {
+		rec, out := taskReq(t, s, http.MethodPost, "/api/task-workflows/hooks/ci/runs", map[string]any{"params": map[string]string{"connector": connector}}, false, auth)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("start %s = %d %v", connector, rec.Code, out)
+		}
+		return out["run_id"].(string)
+	}
+	run1, run2 := start("kafka"), start("mq")
+	if rec, _ := taskReq(t, s, http.MethodPost, "/api/task-workflows/hooks/ci/runs", nil, false, auth); rec.Code != http.StatusConflict {
+		t.Fatalf("third start = %d, want 409", rec.Code)
+	}
+	tw.Engine.Tick()
+	_, list := taskReq(t, s, http.MethodGet, "/api/task-workflows", nil, false, nil)
+	wf := list["workflows"].([]any)[0].(map[string]any)
+	if got := len(wf["active_runs"].([]any)); got != 2 {
+		t.Fatalf("list shows %d active runs, want 2", got)
+	}
+
+	path := func(run string) string { return "/api/task-workflows/hooks/ci/runs/" + run + "/steps/build/complete" }
+	if rec, _ := taskReq(t, s, http.MethodPost, path(run1), map[string]any{"status": "succeeded"}, false, nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("callback without token = %d", rec.Code)
+	}
+	if rec, _ := taskReq(t, s, http.MethodPost, path(run1), map[string]any{"status": "maybe"}, false, auth); rec.Code != http.StatusBadRequest {
+		t.Fatalf("callback with bad status = %d", rec.Code)
+	}
+	if rec, out := taskReq(t, s, http.MethodPost, path(run1), map[string]any{"status": "succeeded", "result": "#7"}, false, auth); rec.Code != http.StatusOK || out["replayed"] != false {
+		t.Fatalf("callback = %d %v", rec.Code, out)
+	}
+	if rec, out := taskReq(t, s, http.MethodPost, path(run1), map[string]any{"status": "succeeded", "result": "#7"}, false, auth); rec.Code != http.StatusOK || out["replayed"] != true {
+		t.Fatalf("replay = %d %v", rec.Code, out)
+	}
+	if rec, _ := taskReq(t, s, http.MethodPost, path(run1), map[string]any{"status": "failed"}, false, auth); rec.Code != http.StatusConflict {
+		t.Fatalf("conflicting repeat = %d, want 409", rec.Code)
+	}
+
+	if rec, _ := taskReq(t, s, http.MethodPost, "/api/task-workflows/ci/runs/"+run2+"/resume", nil, true, nil); rec.Code != http.StatusConflict {
+		t.Fatalf("resume of an active run = %d, want 409", rec.Code)
+	}
+	if rec, _ := taskReq(t, s, http.MethodPost, path(run2), map[string]any{"status": "failed", "result": "FAILURE"}, false, auth); rec.Code != http.StatusOK {
+		t.Fatalf("failing callback = %d", rec.Code)
+	}
+	tw.Engine.Tick()
+	rec, out := taskReq(t, s, http.MethodPost, "/api/task-workflows/ci/runs/"+run2+"/resume", nil, true, nil)
+	if rec.Code != http.StatusAccepted || out["resumed_from"] != run2 {
+		t.Fatalf("resume = %d %v", rec.Code, out)
+	}
+	_, got := taskReq(t, s, http.MethodGet, "/api/task-workflows/ci/runs/"+out["run_id"].(string), nil, false, nil)
+	if got["run"].(map[string]any)["resumed_from"] != run2 {
+		t.Fatalf("resumed run not linked: %v", got)
+	}
 }

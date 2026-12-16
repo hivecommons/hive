@@ -81,7 +81,8 @@ type Settings struct {
 	RetentionRuns      int
 	RetentionDays      int
 	// MaxActiveRuns caps the runs active at once across the hive
-	// (workflow.tasks.max_active_runs). A workflow never has more than one.
+	// (workflow.tasks.max_active_runs). A workflow has at most its own
+	// spec.max_active_runs of them (one when unset).
 	MaxActiveRuns int
 }
 
@@ -125,9 +126,19 @@ var (
 	ErrRunEnded        = errors.New("run has already ended")
 	ErrNotAwaiting     = errors.New("step is not awaiting approval")
 	ErrReportNoAttempt = errors.New("no running attempt matches this report")
-	// ErrRunActive refuses a start while the workflow has a run that has
-	// not ended: runs of one workflow never overlap, whatever started them.
+	// ErrRunActive refuses a start while the workflow already has as many
+	// active runs as its spec.max_active_runs allows (one by default),
+	// whatever started them.
 	ErrRunActive = errors.New("the workflow already has an active run")
+	// ErrNotResumable refuses a resume of a run that did not fail or get
+	// cancelled.
+	ErrNotResumable = errors.New("only a failed or cancelled run can be resumed")
+	// ErrSpecChanged refuses a resume once the workflow was saved again:
+	// reused results belong to the spec they ran under.
+	ErrSpecChanged = errors.New("the workflow changed since this run, so it cannot be resumed; start a new run")
+	// ErrStepNotWaiting refuses a callback for a step that is not a
+	// callback step in a state that can still complete.
+	ErrStepNotWaiting = errors.New("step is not waiting for a callback")
 	// ErrTooManyRuns refuses a start once the hive-wide cap on active runs
 	// (workflow.tasks.max_active_runs) is reached.
 	ErrTooManyRuns = errors.New("too many task workflow runs are active on this hive")
@@ -241,26 +252,187 @@ func (e *Engine) Start(name string, params map[string]string, trig Trigger) (*Ru
 	for _, st := range w.Spec.Steps {
 		r.Steps = append(r.Steps, StepRun{ID: st.ID, Status: StepPending})
 	}
-	limit := e.cfg().MaxActiveRuns
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	// Checked under the lock with the insert, so two starts cannot both
-	// pass: the schedule, the API and a run-trigger token share this gate.
+	return e.admitLocked(r, trig)
+}
+
+// admitLocked applies the run caps, persists r and makes it active. The
+// caps are checked under the lock with the insert, so two starts cannot
+// both pass: the schedule, the API and a run-trigger token share this gate.
+func (e *Engine) admitLocked(r *Run, trig Trigger) (*Run, error) {
+	active := 0
 	for _, ar := range e.runs {
-		if ar.Workflow == name {
-			return nil, ErrRunActive
+		if ar.Workflow == r.Workflow {
+			active++
 		}
 	}
-	if len(e.runs) >= limit {
+	if active >= r.Spec.Spec.EffectiveMaxActiveRuns() {
+		return nil, ErrRunActive
+	}
+	if len(e.runs) >= e.cfg().MaxActiveRuns {
 		return nil, ErrTooManyRuns
 	}
 	if err := e.store.SaveRun(r); err != nil {
 		return nil, err
 	}
 	e.runs[r.ID] = r
-	e.auditf(AuditRunStarted, trig.By, "", "workflow=%s run=%s trigger=%s", name, r.ID, trig.Kind)
+	e.auditf(AuditRunStarted, trig.By, "", "workflow=%s run=%s trigger=%s", r.Workflow, r.ID, trig.Kind)
 	cp := cloneRun(r)
 	return &cp, nil
+}
+
+// Resume continues a failed or cancelled run as a new run linked by
+// resumed_from. Steps that succeeded are carried over with their results
+// and do not run again; the failed step, the steps skipped or cancelled
+// behind it and every always step start fresh with new attempts. It is
+// refused when the run did not fail or was cancelled, or when the workflow
+// was saved again since the run started.
+func (e *Engine) Resume(name, id string, by string) (*Run, error) {
+	prev, err := e.Snapshot(name, id)
+	if err != nil {
+		return nil, err
+	}
+	if prev.Status != RunFailed && prev.Status != RunCancelled {
+		return nil, ErrNotResumable
+	}
+	def, err := e.store.Definition(name)
+	if err != nil {
+		return nil, err
+	}
+	if !def.Enabled {
+		return nil, ErrNotEnabled
+	}
+	if def.Revision != prev.Revision || def.Hash != prev.SpecHash {
+		return nil, ErrSpecChanged
+	}
+	w := prev.Spec
+	if diags := Validate(&w, e.env()); HasErrors(diags) {
+		return nil, fmt.Errorf("%w: %s", ErrInvalid, diags[0].Detail)
+	}
+	now := e.now()
+	r := &Run{
+		ID: NewRunID(now), Workflow: name, Revision: prev.Revision, SpecHash: prev.SpecHash, Spec: w,
+		Params: prev.Params, Trigger: Trigger{Kind: TriggerResume, By: by, ResumedFrom: id}, Status: RunRunning,
+		CreatedAt: now, StartedAt: timePtr(now), ResumedFrom: id,
+	}
+	reused := map[string]bool{}
+	order, ok := w.TopoOrder()
+	if !ok {
+		return nil, fmt.Errorf("%w: dependency graph is not valid", ErrInvalid)
+	}
+	byID := map[string]StepRun{}
+	for _, sr := range prev.Steps {
+		byID[sr.ID] = sr
+	}
+	for _, sid := range order {
+		st, old := w.Step(sid), byID[sid]
+		// A step is reused only when it succeeded and everything it depends
+		// on is reused too; an always step reports the outcome, so it runs
+		// again.
+		keep := st != nil && old.Status == StepSucceeded && !st.RunsAlways()
+		for _, d := range st.DependsOn {
+			keep = keep && reused[d]
+		}
+		if keep {
+			reused[sid] = true
+		}
+	}
+	for _, st := range w.Spec.Steps {
+		if reused[st.ID] {
+			old := byID[st.ID]
+			r.Steps = append(r.Steps, StepRun{ID: st.ID, Status: StepSucceeded, Result: old.Result, ResultTruncated: old.ResultTruncated, Reused: true, Reason: "reused from run " + id})
+			continue
+		}
+		r.Steps = append(r.Steps, StepRun{ID: st.ID, Status: StepPending})
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.admitLocked(r, r.Trigger)
+}
+
+// ActiveRunCount is how many runs of name have not ended.
+func (e *Engine) ActiveRunCount(name string) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := 0
+	for _, r := range e.runs {
+		if r.Workflow == name {
+			n++
+		}
+	}
+	return n
+}
+
+// CompleteWait finishes a callback step on an authenticated external
+// call. The first completion wins; repeating it with the same outcome
+// returns replayed true and changes nothing, while a conflicting repeat is
+// refused. A step that is not a callback step, or has not started waiting
+// yet, is refused with ErrStepNotWaiting.
+func (e *Engine) CompleteWait(name, runID, stepID string, succeeded bool, result, by string) (replayed bool, err error) {
+	e.mu.Lock()
+	r, ok := e.runs[runID]
+	if !ok || r.Workflow != name {
+		e.mu.Unlock()
+		run, serr := e.store.Run(name, runID)
+		if serr != nil {
+			return false, serr
+		}
+		return e.replayWait(run, stepID, succeeded)
+	}
+	s, st := r.Step(stepID), r.Spec.Step(stepID)
+	if s == nil || st == nil || !st.IsWait() {
+		e.mu.Unlock()
+		return false, ErrStepNotWaiting
+	}
+	if s.Status.Terminal() {
+		cp := cloneRun(r)
+		e.mu.Unlock()
+		return e.replayWait(&cp, stepID, succeeded)
+	}
+	a := s.current()
+	if s.Status != StepRunning || a == nil || !a.Status.Active() {
+		e.mu.Unlock()
+		return false, ErrStepNotWaiting
+	}
+	now := e.now()
+	res, trunc := truncateResult(result)
+	a.Result, a.ResultTruncated = res, trunc
+	var done *StepRun
+	if succeeded {
+		a.Status, a.FinishedAt = AttemptSucceeded, timePtr(now)
+		s.Status, s.Result, s.ResultTruncated, s.Reason = StepSucceeded, res, trunc, ""
+		done = s
+	} else {
+		done = e.failAttemptLocked(r, s, a, ReasonReportedFailed, now)
+	}
+	e.auditf(AuditStepAttemptFinished, by, "", "workflow=%s run=%s step=%s attempt=%d status=%s", r.Workflow, r.ID, s.ID, a.N, a.Status)
+	err = e.store.SaveRun(r)
+	var event stepEvent
+	if done != nil {
+		event = newStepEvent(r, done)
+	}
+	e.mu.Unlock()
+	if done != nil {
+		e.notifyStep(event.run, event.step)
+	}
+	return false, err
+}
+
+// replayWait answers a completion for a step that already ended: the same
+// outcome is an idempotent replay, anything else a conflict.
+func (e *Engine) replayWait(r *Run, stepID string, succeeded bool) (bool, error) {
+	s, st := r.Step(stepID), r.Spec.Step(stepID)
+	if s == nil || st == nil || !st.IsWait() {
+		return false, ErrStepNotWaiting
+	}
+	switch {
+	case s.Status == StepSucceeded && succeeded, s.Status == StepFailed && !succeeded && s.Reason == ReasonReportedFailed:
+		return true, nil
+	case s.Status.Terminal():
+		return false, fmt.Errorf("%w: step already ended %s", ErrStepNotWaiting, s.Status)
+	}
+	return false, ErrStepNotWaiting
 }
 
 // ActiveRun reports whether name has a run that has not ended.
@@ -414,7 +586,7 @@ func (e *Engine) ApplyReport(rep Report) error {
 func (e *Engine) failAttemptLocked(r *Run, s *StepRun, a *Attempt, reason string, now time.Time) *StepRun {
 	a.Status, a.Reason, a.FinishedAt = AttemptFailed, reason, timePtr(now)
 	st := r.Spec.Step(s.ID)
-	if st != nil && a.N < st.MaxAttempts() && !r.Stopping {
+	if st != nil && a.N < st.MaxAttempts() && (!r.Stopping || st.RunsAlways()) {
 		s.Status, s.Reason = StepRetryWait, reason
 		s.NextAttemptAt = timePtr(now.Add(st.BackoffBefore(a.N + 1)))
 		return nil
@@ -501,6 +673,15 @@ func (e *Engine) observeLocked(r *Run, view func(string) AgentView, cfg Settings
 		if a == nil || !a.Status.Active() {
 			continue
 		}
+		if st := r.Spec.Step(s.ID); st != nil && st.IsWait() {
+			if a.KickedAt != nil && now.Sub(*a.KickedAt) > st.StepTimeout(cfg.DefaultStepTimeout) {
+				e.auditf(AuditStepAttemptFinished, "", "", "workflow=%s run=%s step=%s attempt=%d status=failed reason=%s", r.Workflow, r.ID, s.ID, a.N, ReasonTimeout)
+				if done := e.failAttemptLocked(r, s, a, ReasonTimeout, now); done != nil {
+					out = append(out, newStepEvent(r, done))
+				}
+			}
+			continue
+		}
 		v := view(a.Agent)
 		reason := ""
 		if a.Status == AttemptDispatching {
@@ -575,7 +756,7 @@ func (e *Engine) advanceLocked(r *Run, now time.Time) []stepEvent {
 		}
 		switch s.Status {
 		case StepRetryWait:
-			if r.Stopping {
+			if r.Stopping && !st.RunsAlways() {
 				s.Status = StepFailed
 				out = append(out, newStepEvent(r, s))
 				continue
@@ -584,12 +765,12 @@ func (e *Engine) advanceLocked(r *Run, now time.Time) []stepEvent {
 				s.Status, s.ReadyAt, s.NextAttemptAt = StepQueued, timePtr(now), nil
 			}
 		case StepQueued, StepAwaitingApproval:
-			if r.Stopping {
+			if r.Stopping && !st.RunsAlways() {
 				s.Status, s.Reason = StepSkipped, "run stopping after a failed step"
 				out = append(out, newStepEvent(r, s))
 			}
 		case StepPending:
-			if r.Stopping {
+			if r.Stopping && !st.RunsAlways() {
 				s.Status, s.Reason = StepSkipped, "run stopping after a failed step"
 				out = append(out, newStepEvent(r, s))
 				continue
@@ -603,6 +784,10 @@ func (e *Engine) advanceLocked(r *Run, now time.Time) []stepEvent {
 				switch ds.Status {
 				case StepSucceeded:
 				case StepFailed, StepSkipped, StepCancelled:
+					if st.RunsAlways() {
+						// An always step waits for the end, not the success.
+						continue
+					}
 					s.Status, s.Reason = StepSkipped, fmt.Sprintf("dependency %s %s", d, ds.Status)
 					out = append(out, newStepEvent(r, s))
 					ready = false
@@ -616,9 +801,15 @@ func (e *Engine) advanceLocked(r *Run, now time.Time) []stepEvent {
 			if !ready || s.Status == StepSkipped {
 				continue
 			}
-			if st.NeedsApproval() && s.ApprovedBy == "" {
+			switch {
+			case st.IsWait():
+				// No agent to kick: the step waits from now, and its timeout
+				// counts from now.
+				s.Status, s.ReadyAt = StepRunning, nil
+				s.Attempts = append(s.Attempts, Attempt{N: 1, Status: AttemptRunning, DispatchedAt: now, KickedAt: timePtr(now)})
+			case st.NeedsApproval() && s.ApprovedBy == "":
 				s.Status = StepAwaitingApproval
-			} else {
+			default:
 				s.Status, s.ReadyAt = StepQueued, timePtr(now)
 			}
 		}
@@ -699,7 +890,7 @@ func (e *Engine) dispatchLocked(view func(string) AgentView, cfg Settings, now t
 	for _, r := range e.runs {
 		for i := range r.Steps {
 			s := &r.Steps[i]
-			if a := s.current(); a != nil && a.Status.Active() {
+			if a := s.current(); a != nil && a.Status.Active() && a.Agent != "" {
 				held[a.Agent] = true
 				total++
 				perRun[r.ID]++
@@ -721,7 +912,7 @@ func (e *Engine) dispatchLocked(view func(string) AgentView, cfg Settings, now t
 	})
 	budgetBlocked := map[string]bool{}
 	for _, q := range queue {
-		if q.spec == nil || q.run.Status.Terminal() || q.run.Stopping {
+		if q.spec == nil || q.run.Status.Terminal() || (q.run.Stopping && !q.spec.RunsAlways()) {
 			continue
 		}
 		if total >= cfg.MaxConcurrentSteps || perRun[q.run.ID] >= q.run.Spec.Spec.EffectiveConcurrency() {
@@ -798,17 +989,30 @@ func (e *Engine) pickAgent(cands []string, prev string, held map[string]bool, vi
 // deliver its prompt. It reports whether the agent is now held.
 func (e *Engine) kickLocked(r *Run, s *StepRun, st *Step, agent string, now time.Time) bool {
 	n := len(s.Attempts) + 1
-	results := map[string]string{}
+	results, statuses, reasons := map[string]string{}, map[string]string{}, map[string]string{}
 	for _, o := range r.Steps {
-		if o.Status == StepSucceeded {
+		if !o.Status.Terminal() {
+			continue
+		}
+		statuses[o.ID], reasons[o.ID] = string(o.Status), o.Reason
+		// Only an always step may read the result of a step that did not
+		// succeed: it reports on them.
+		switch {
+		case o.Status == StepSucceeded:
 			results[o.ID] = o.Result
+		case st.RunsAlways():
+			// A failed step keeps its report on its last attempt.
+			results[o.ID] = o.Result
+			if c := o.current(); o.Result == "" && c != nil {
+				results[o.ID] = c.Result
+			}
 		}
 	}
 	a := Attempt{N: n, Agent: agent, Status: AttemptDispatching, DispatchedAt: now}
 	s.Attempts = append(s.Attempts, a)
 	s.Status, s.ReadyAt = StepRunning, nil
 	cur := s.current()
-	prompt, err := StepPrompt(&r.Spec, st, RenderContext{Workflow: r.Workflow, RunID: r.ID, StepID: s.ID, Attempt: n, Params: r.Params, Results: results})
+	prompt, err := StepPrompt(&r.Spec, st, RenderContext{Workflow: r.Workflow, RunID: r.ID, StepID: s.ID, Attempt: n, Params: r.Params, Results: results, Statuses: statuses, Reasons: reasons})
 	if err != nil {
 		reason := ReasonRenderFailed
 		if strings.Contains(err.Error(), "kick limit") {
