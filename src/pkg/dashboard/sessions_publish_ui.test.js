@@ -92,6 +92,36 @@ test('enabled: the session menu offers Publish spec, which calls publish-request
   assert.deepStrictEqual(env.opened, [['https://github.com/org/repo/issues/42', '_blank', 'noopener']]);
 });
 
+test('RFC children require confirmation before publishing; an RFC plan does not', async () => {
+  for (const [preview, confirm, posts, warning] of [
+    [{ children: 2, tasks: 0 }, false, false, /3 issues.*before.*approval/i],
+    [{ children: 2, tasks: 0 }, true, true, /3 issues.*before.*approval/i],
+    [{ children: 0, tasks: 2 }, false, true, null],
+  ]) {
+    const env = load(D(true), { confirm, api: (_p, method) => Promise.resolve(
+      method === 'GET' ? { requests: ['my-spec'], previews: { 'my-spec': preview } } : { publish: {} }
+    ) });
+    await env.h.sessionsPublish('abc123');
+    assert.match(env.prompts[0].choices[0].label, preview.children ? /3 issues now/ : /1 issue now/);
+    if (warning) assert.match(env.confirms[0].message, warning);
+    else assert.deepStrictEqual(env.confirms, []);
+    assert.strictEqual(env.calls.some(([, method]) => method === 'POST'), posts);
+    if (posts) assert.strictEqual(env.calls[1][2].immediate_issues, 1 + preview.children);
+  }
+});
+
+test('feature preview accounts for the selected kind and only files children for a multi-task plan', async () => {
+  for (const tasks of [1, 2]) {
+    const env = load(D(true), { select: 'feature', api: (_p, method) => Promise.resolve(
+      method === 'GET' ? { requests: ['my-spec'], previews: { 'my-spec': { children: 0, tasks } } } : { publish: {} }
+    ) });
+    await env.h.sessionsPublish('abc123');
+    assert.match(env.prompts[0].choices[0].label, tasks === 1 ? /Feature: 1 issue now/ : /Feature: 3 issues now/);
+    assert.deepStrictEqual(env.confirms, []);
+    assert.strictEqual(env.calls[1][2].immediate_issues, tasks === 1 ? 1 : 3);
+  }
+});
+
 test('enabled: a refusal or failure toasts the server error; a cancelled prompt posts nothing', async () => {
   const env = load(D(true), { api: (p, method) => method === 'GET' ? Promise.resolve({ ok: true, requests: ['my-spec'] }) : Promise.reject(httpError(400, { ok: false, error: 'no publish request "my-spec" in this session' })) });
   await env.h.sessionsPublish('abc123');
