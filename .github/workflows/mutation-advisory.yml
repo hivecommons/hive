@@ -7,6 +7,9 @@ on:
     branches: [v5, v6, v7]
     paths:
       - 'src/**.go'
+      # Test-only diffs leave mutation-report.sh nothing to mutate; do not
+      # even start the job (checkout, setup-go and gremlins install).
+      - '!src/**_test.go'
       - 'src/scripts/mutation-report.sh'
       - 'src/scripts/test-mutation-report.sh'
 

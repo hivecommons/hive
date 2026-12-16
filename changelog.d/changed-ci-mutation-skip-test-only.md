@@ -1,0 +1,1 @@
+- Do not start the advisory mutation job for pull requests that only change Go test files, since mutation-report.sh already skips them after paying for checkout, setup-go and the gremlins install.
