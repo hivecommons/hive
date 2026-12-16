@@ -647,18 +647,24 @@ func TestRecordNudgeStart(t *testing.T) {
 
 func TestNudgeReasonSlug(t *testing.T) {
 	for in, want := range map[string]string{
-		"":                               "unknown",
-		"   ":                            "unknown",
-		"check-failing:unit (lint)":      "check-failing",
-		"required-check-failing:unit":    "check-failing",
-		"optional-check-failing:links":   "check-failing",
-		"check-failure":                  "check-failing",
-		"status-error":                   "check-failing",
-		"check-timed_out":                "check-failing",
-		"check-pending":                  "check-pending",
-		"Changes Requested by @Reviewer": "changes-requested-by--reviewer",
-		"--merge_conflict.v2--":          "merge_conflict.v2",
-		"(only parenthetical)":           "unknown",
+		"":                                    "unknown",
+		"   ":                                 "unknown",
+		"check-failing:unit (lint)":           "check-failing",
+		"required-check-failing:unit":         "check-failing",
+		"optional-check-failing:links":        "check-failing",
+		"check-failure":                       "check-failing",
+		"status-error":                        "check-failing",
+		"check-timed_out":                     "check-failing",
+		"check-pending":                       "check-pending",
+		"reviewer-verdict:changes_requested":  NudgeReasonChangesRequested,
+		"contributor-lane:changes-requested":  NudgeReasonChangesRequested,
+		"Contributor-Lane:changes-requested ": NudgeReasonChangesRequested,
+		"reviewer-verdict:requires_human":     "reviewer-verdict",
+		"contributor-lane:no-verdict":         "contributor-lane",
+		"changes-requested":                   "changes-requested",
+		"Changes Requested by @Reviewer":      "changes-requested-by--reviewer",
+		"--merge_conflict.v2--":               "merge_conflict.v2",
+		"(only parenthetical)":                "unknown",
 	} {
 		if got := NudgeReasonSlug(in); got != want {
 			t.Errorf("NudgeReasonSlug(%q) = %q, want %q", in, got, want)
