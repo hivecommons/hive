@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.241.2)
+
+### Fixed
+
+- The activity monitor's decision offers now match the row's real state: a head with no CI verdict (every check green but the required set unknown) no longer offers "Ask author to fix CI" and says CI has no verdict instead, and a PR that conflicts with its base no longer leads with a merge the queue cannot take, offering the rebase-then-merge path instead ([#24344](https://github.com/hivecommons/hive/issues/24344)).
+- **A stalled plan no longer burns its whole replan budget on identical kicks** (Refs [#24287](https://github.com/hivecommons/hive/issues/24287)): the stall-replan lane used to re-kick the architect every scan and count the attempt, even when the architect handed back the same plan and no child moved, so an operator first saw the "hit the replan cap - needs human review" banner hours after the loop had already proved it could not make progress. Each replan now records a fingerprint of the plan (unfinished children and their states); when the next scan finds the same fingerprint the lane raises a `replan-no-progress` escalation immediately, naming the unchanged task count and the stall duration, and leaves the plan's bead state untouched so any real progress or a human re-plan resumes the loop. The cap stays as the backstop for a plan that keeps changing without converging, and the out-of-band notification is now sent once per action change instead of once per scan.
+
 ## 2026-12-16 (v6.241.1)
 
 ### Fixed
