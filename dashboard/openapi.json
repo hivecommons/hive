@@ -352,6 +352,29 @@
         }
       }
     },
+    "/api/task-workflows/{name}/runs/{run}/resume": {
+      "post": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Resume a failed run",
+        "description": "Continues a failed or cancelled run as a new run (resumed_from), reusing the steps that succeeded and their results. Refused with 409 if the run is active or succeeded, or the workflow changed since. Merger or owner; audited.",
+        "responses": {
+          "202": {
+            "description": "Resumed run started"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          },
+          "409": {
+            "description": "The run cannot be resumed, or the active-run limit is reached"
+          },
+          "403": {
+            "description": "Merger or owner access required"
+          }
+        }
+      }
+    },
     "/api/task-workflows/{name}/runs/{run}/steps/{step}/approve": {
       "post": {
         "tags": [
@@ -521,6 +544,29 @@
           },
           "404": {
             "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          }
+        }
+      }
+    },
+    "/api/task-workflows/hooks/{name}/runs/{run}/steps/{step}/complete": {
+      "post": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Complete a callback step with a run-trigger token",
+        "description": "Completes a wait: callback step with status succeeded or failed and a result. The first call wins; a repeat with the same status answers 200 with replayed true.",
+        "responses": {
+          "200": {
+            "description": "Step completed, or the same completion was repeated"
+          },
+          "401": {
+            "description": "Run-trigger token missing or refused"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          },
+          "409": {
+            "description": "The step is not a callback step waiting to complete, or already ended with another status"
           }
         }
       }
