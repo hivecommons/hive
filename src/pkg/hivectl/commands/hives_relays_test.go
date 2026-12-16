@@ -59,7 +59,7 @@ func TestHivesAddRelaySavesWithoutRegistering(t *testing.T) {
 	h.seed(t, twoHives())
 	r := withRelayDeps(t, h, "claude", "codex")
 
-	if err := h.run(t, "", "hives", "add", "acme", "--relay", "acme-codex", "--backend", "codex", "--model", "gpt-5", "--effort", "high"); err != nil {
+	if err := h.run(t, "", "hives", "add", "acme", "--relay", "acme-codex", "--backend", "codex", "--model", "gpt-5", "--effort", "high", "--quota-reserve", "10", "--quota-reserve-short", "0"); err != nil {
 		t.Fatalf("hives add --relay: %v", err)
 	}
 	if len(h.reg.calls) != 0 {
@@ -69,7 +69,8 @@ func TestHivesAddRelaySavesWithoutRegistering(t *testing.T) {
 		t.Errorf("the hive's model rules were asked %d times, want 1", r.admissionCalls)
 	}
 	hive, relay := h.profiles(t).FindRelay("acme-codex")
-	if relay == nil || hive.Name != "acme" || relay.Backend != "codex" || relay.Model != "gpt-5" || relay.Effort != "high" {
+	if relay == nil || hive.Name != "acme" || relay.Backend != "codex" || relay.Model != "gpt-5" || relay.Effort != "high" ||
+		relay.QuotaReserve != (hivectl.QuotaReserve{MinRemainingPct: "10", ShortMinRemainingPct: "0"}) {
 		t.Fatalf("saved relay = %+v on %+v", relay, hive)
 	}
 	if !strings.Contains(h.out.String(), "just contribute-hive-instance acme-codex") {

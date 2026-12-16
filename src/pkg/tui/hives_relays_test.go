@@ -233,8 +233,11 @@ func TestHivesStartStopUpdatesTheRelayStatusAndEditIsRefusedWhileRunning(t *test
 		h.send(t, tea.KeyMsg{Type: tea.KeyBackspace})
 	}
 	typeText(h, t, "claude-sonnet-4-6")
+	h.send(t, tea.KeyMsg{Type: tea.KeyTab}) // effort
+	h.send(t, tea.KeyMsg{Type: tea.KeyTab}) // base quota reserve
+	typeText(h, t, "0")
 	h.run(t, h.send(t, tea.KeyMsg{Type: tea.KeyEnter}))
-	if _, r := h.profiles(t).FindRelay("acme-opus"); r == nil || r.Model != "claude-sonnet-4-6" || r.Effort != "high" {
+	if _, r := h.profiles(t).FindRelay("acme-opus"); r == nil || r.Model != "claude-sonnet-4-6" || r.Effort != "high" || r.QuotaReserve.MinRemainingPct != "0" {
 		t.Fatalf("edited relay = %+v", r)
 	}
 }

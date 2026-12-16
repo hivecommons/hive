@@ -95,10 +95,11 @@ type Profile struct {
 	// (AGENT_REASONING_EFFORT). Two profiles may target the SAME hive as
 	// separate instances (different model or effort, same contributor), so this
 	// selection lives on the profile rather than in shared shell state.
-	Effort     string               `yaml:"effort,omitempty" json:"effort,omitempty"`
-	AuditLevel string               `yaml:"audit_level,omitempty" json:"audit_level,omitempty"`
-	AddedAt    time.Time            `yaml:"added_at,omitempty" json:"added_at,omitempty"`
-	Selection  *RepositorySelection `yaml:"selection,omitempty" json:"-"`
+	Effort       string               `yaml:"effort,omitempty" json:"effort,omitempty"`
+	QuotaReserve QuotaReserve         `yaml:"quota_reserve,omitempty" json:"quota_reserve,omitzero"`
+	AuditLevel   string               `yaml:"audit_level,omitempty" json:"audit_level,omitempty"`
+	AddedAt      time.Time            `yaml:"added_at,omitempty" json:"added_at,omitempty"`
+	Selection    *RepositorySelection `yaml:"selection,omitempty" json:"-"`
 	// Relays are extra named relays on this hive (#24315), each with its own
 	// backend, model and effort. They share this profile's registration and
 	// repository selection; see relays.go.
@@ -300,6 +301,7 @@ func (s *ProfileStore) ProjectProfile(name string) (string, error) {
 	if relay != nil {
 		instanceName = relay.Name
 		selected.Backend, selected.Model, effort = relay.Backend, relay.Model, relay.Effort
+		selected.QuotaReserve = relay.QuotaReserve
 		selected.Session = InstanceName(relay.Name)
 	}
 	sourceEnv, err := readEnvFile(s.EnvPath())
@@ -345,12 +347,14 @@ func (s *ProfileStore) ProjectProfile(name string) (string, error) {
 			env.set("HIVE_LITELLM_ENDPOINT", endpoint)
 		}
 	}
-	// A per-hub instance or relay may run the same model at a different
-	// effort; the isolated env carries its own value and drops the source's.
+	// Project only the selected instance's launch settings.
 	for key, value := range map[string]string{
 		"AGENT_BACKEND":          selected.Backend,
 		"AGENT_MODEL":            selected.Model,
 		"AGENT_REASONING_EFFORT": effort,
+		"HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT":        selected.QuotaReserve.MinRemainingPct,
+		"HIVE_CONTRIBUTOR_QUOTA_SHORT_MIN_REMAINING_PCT":  selected.QuotaReserve.ShortMinRemainingPct,
+		"HIVE_CONTRIBUTOR_QUOTA_WEEKLY_MIN_REMAINING_PCT": selected.QuotaReserve.WeeklyMinRemainingPct,
 	} {
 		if value == "" {
 			env.unset(key)
@@ -359,7 +363,7 @@ func (s *ProfileStore) ProjectProfile(name string) (string, error) {
 		}
 	}
 	if err := instance.writeFile(instance.EnvPath(), "contributor-*.env.tmp", env.render()); err != nil {
-		return "", fmt.Errorf("write isolated backend selection: %w", err)
+		return "", fmt.Errorf("write isolated launch settings: %w", err)
 	}
 	claudePath := filepath.Join(dir, "claude-config.json")
 	claudeConfig, err := os.ReadFile(filepath.Join(s.dir, "claude-config.json"))
@@ -560,6 +564,9 @@ func (set *ProfileSet) Validate() error {
 			if err := validateEnvValue(field, value); err != nil {
 				return fmt.Errorf("profile %q: %w", p.Name, err)
 			}
+		}
+		if err := p.QuotaReserve.Validate(); err != nil {
+			return fmt.Errorf("profile %q: %w", p.Name, err)
 		}
 		if err := validateEnvValue("contributor_id", p.ContributorID); err != nil {
 			return fmt.Errorf("profile %q: %w", p.Name, err)
