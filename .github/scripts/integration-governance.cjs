@@ -9,7 +9,7 @@ const MAX_COMMITS = 1000;
 const MAX_AUTHOR_BATCH = 50;
 // This literal is inside the enrolled .github closure. A caller-supplied
 // preparedBy.sourceSHA must never choose a new executable verifier tree.
-const TRUSTED_SCRIPTS_TREE = '0c0693c2abb0aaae7f24d372570cf76c4366769e';
+const TRUSTED_SCRIPTS_TREE = 'c264fce43723f73e9913488d9b22300f0b33450c';
 const SOURCE = 'https://github.com/kubernetes-sigs/kubebuilder-release-tools/tree/012269a88fa4c034a0acf1ba84c26b195c0dbab4';
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 const git = (args, cwd = process.cwd()) =>
@@ -221,6 +221,7 @@ async function verify(kind, subject, members, github) {
     try {
       run('check-changelog-fragment.sh', [subject.base], target, {
         BASE_SHA: subject.baseSHA, HEAD_REF: pr.head.ref,
+        PR_NUMBER: String(pr.number), PR_TITLE: pr.title,
         HAS_NO_CHANGELOG_LABEL: String(pr.labels.some(label => label.name === 'no-changelog')),
       });
     } finally { git(['worktree', 'remove', '--force', target]); }
