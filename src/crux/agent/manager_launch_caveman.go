@@ -19,6 +19,15 @@ const cavemanInstallerRef = "https://codeload.github.com/JuliusBrussee/caveman/t
 
 const cavemanSkillsRef = "JuliusBrussee/caveman#v1.9.1"
 
+// cavemanLaunchState is the Manager's caveman launch state, kept here so the
+// Manager struct carries one field for it.
+type cavemanLaunchState struct {
+	// installExec runs a caveman installer command; nil runs it with
+	// CombinedOutput. Tests stub it to drive the launch's install, probe and
+	// repair without npx (#24347).
+	installExec func(*exec.Cmd) ([]byte, error)
+}
+
 // installCavemanForAgent runs the backend-specific caveman installer before
 // the agent CLI starts. Auto-activating backends (claude, copilot, gemini)
 // get caveman wired in so it's active from message one. Per-session backends
@@ -81,7 +90,7 @@ func (m *Manager) runCavemanInstaller(agent *AgentProcess, home, userSpec string
 	} else {
 		cmd.Env = append(os.Environ(), "HOME="+home, "npm_config_cache="+npmCache)
 	}
-	run := m.cavemanInstallExec
+	run := m.caveman.installExec
 	if run == nil {
 		run = (*exec.Cmd).CombinedOutput
 	}

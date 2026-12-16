@@ -139,7 +139,7 @@ func newCavemanLaunchManager(t *testing.T, mode string) (*Manager, *AgentProcess
 	m.mu.RUnlock()
 	agent.UID = 0
 	installer := &fakeCavemanInstaller{t: t, home: home, version: "4.2.0", registers: true}
-	m.cavemanInstallExec = installer.run
+	m.caveman.installExec = installer.run
 	return m, agent, rec, installer
 }
 
