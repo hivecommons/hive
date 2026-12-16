@@ -7,6 +7,13 @@ import (
 	"github.com/hivecommons/hive/pkg/writeback"
 )
 
+// RerunSkippedNoFailedRuns is the Skipped reason of a re-run that found no
+// failed GitHub Actions run on the head: the red is external CI (or was
+// already re-run by hand), so rerun-failed-jobs has nothing to ask for. The
+// /retest fallback for that case is PostTransientRetestComment
+// (hivecommons/hive#24307).
+const RerunSkippedNoFailedRuns = "no-failed-runs"
+
 // TransientCIRerunOutcome is what RerunTransientCIFailures did for one PR.
 type TransientCIRerunOutcome struct {
 	// Settled means the head's one transient re-run is spent: jobs were
@@ -60,7 +67,7 @@ func (c *Client) RerunTransientCIFailures(ctx context.Context, pr PullRequest) (
 	if len(runs) == 0 {
 		// Failed on a check no Actions run backs (an external CI), or it was
 		// already re-run by hand: nothing the hive can re-run.
-		return TransientCIRerunOutcome{Settled: true, Skipped: "no-failed-runs"}, nil
+		return TransientCIRerunOutcome{Settled: true, Skipped: RerunSkippedNoFailedRuns}, nil
 	}
 	if saturated, queued := c.rerunQueueSaturated(ctx, owner, name); saturated {
 		// Unsettled: a later pass re-runs once the queue drains.
