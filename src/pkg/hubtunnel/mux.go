@@ -15,11 +15,27 @@ const (
 	opOpen  byte = 1
 	opData  byte = 2
 	opClose byte = 3
+	// opWindow grants the peer more send credit (4-byte big-endian count).
+	opWindow byte = 4
 
 	maxChunk = 32 * 1024
-	// maxStreamBuffer bounds unread bytes per stream; a peer that exceeds it
-	// has its stream reset rather than growing memory without limit.
-	maxStreamBuffer = 4 << 20
+	// initialWindow is the per-stream send credit each side starts with. A
+	// sender blocks once it has this many unacknowledged bytes in flight, and
+	// the receiver returns credit as the application reads, so a slow reader
+	// throttles the sender instead of losing data.
+	initialWindow = 256 << 10
+	// maxStreamBuffer bounds unread bytes per stream. A peer that honours the
+	// window never exceeds it; one that does has its stream reset.
+	maxStreamBuffer = initialWindow
+)
+
+// Liveness timing; variables so tests can shorten them.
+var (
+	// pingInterval is how often each side pings the peer.
+	pingInterval = 15 * time.Second
+	// pongWait is how long the read side tolerates silence (no frame of any
+	// kind) before declaring the tunnel dead.
+	pongWait = 45 * time.Second
 )
 
 // ErrTunnelClosed is returned when the tunnel session has ended.
@@ -59,6 +75,24 @@ func (s *session) send(op byte, id uint32, p []byte) error {
 	return s.ws.WriteMessage(websocket.BinaryMessage, buf)
 }
 
+// keepalive pings the peer until the session ends. Replies (and any other
+// frame) extend the read deadline in run.
+func (s *session) keepalive() {
+	t := time.NewTicker(pingInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-t.C:
+			if err := s.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(10*time.Second)); err != nil {
+				s.shutdown()
+				return
+			}
+		}
+	}
+}
+
 func (s *session) shutdown() {
 	s.closeOnce.Do(func() {
 		close(s.done)
@@ -75,11 +109,17 @@ func (s *session) shutdown() {
 // run reads frames until the connection drops, then tears the session down.
 func (s *session) run() {
 	defer s.shutdown()
+	_ = s.ws.SetReadDeadline(time.Now().Add(pongWait))
+	s.ws.SetPongHandler(func(string) error {
+		return s.ws.SetReadDeadline(time.Now().Add(pongWait))
+	})
+	go s.keepalive()
 	for {
 		_, msg, err := s.ws.ReadMessage()
 		if err != nil {
 			return
 		}
+		_ = s.ws.SetReadDeadline(time.Now().Add(pongWait))
 		if len(msg) < 5 {
 			continue
 		}
@@ -109,6 +149,16 @@ func (s *session) run() {
 			s.mu.Unlock()
 			if st != nil && !st.push(payload) {
 				st.Close()
+			}
+		case opWindow:
+			if len(payload) < 4 {
+				continue
+			}
+			s.mu.Lock()
+			st := s.streams[id]
+			s.mu.Unlock()
+			if st != nil {
+				st.addCredit(int(binary.BigEndian.Uint32(payload[:4])))
 			}
 		case opClose:
 			s.mu.Lock()
@@ -161,10 +211,12 @@ type stream struct {
 	closed   bool // remote closed or locally closed
 	deadline time.Time
 	timer    *time.Timer
+	credit   int // bytes we may still send before the peer grants more
+	consumed int // bytes read locally but not yet returned as credit
 }
 
 func newStream(s *session, id uint32) *stream {
-	st := &stream{s: s, id: id}
+	st := &stream{s: s, id: id, credit: initialWindow}
 	st.cond = sync.NewCond(&st.mu)
 	return st
 }
@@ -183,6 +235,13 @@ func (st *stream) push(p []byte) bool {
 	return true
 }
 
+func (st *stream) addCredit(n int) {
+	st.mu.Lock()
+	st.credit += n
+	st.cond.Broadcast()
+	st.mu.Unlock()
+}
+
 func (st *stream) remoteClose() {
 	st.mu.Lock()
 	st.closed = true
@@ -192,34 +251,47 @@ func (st *stream) remoteClose() {
 
 func (st *stream) Read(p []byte) (int, error) {
 	st.mu.Lock()
-	defer st.mu.Unlock()
 	for len(st.buf) == 0 {
 		if st.closed {
+			st.mu.Unlock()
 			return 0, io.EOF
 		}
 		if !st.deadline.IsZero() && !time.Now().Before(st.deadline) {
+			st.mu.Unlock()
 			return 0, timeoutError{}
 		}
 		st.cond.Wait()
 	}
 	n := copy(p, st.buf)
 	st.buf = st.buf[n:]
+	st.consumed += n
+	grant := 0
+	if st.consumed >= initialWindow/2 && !st.closed {
+		grant, st.consumed = st.consumed, 0
+	}
+	st.mu.Unlock()
+	if grant > 0 {
+		var b [4]byte
+		binary.BigEndian.PutUint32(b[:], uint32(grant))
+		_ = st.s.send(opWindow, st.id, b[:])
+	}
 	return n, nil
 }
 
 func (st *stream) Write(p []byte) (int, error) {
-	st.mu.Lock()
-	closed := st.closed
-	st.mu.Unlock()
-	if closed {
-		return 0, io.ErrClosedPipe
-	}
 	written := 0
 	for len(p) > 0 {
-		n := len(p)
-		if n > maxChunk {
-			n = maxChunk
+		st.mu.Lock()
+		for st.credit == 0 && !st.closed {
+			st.cond.Wait()
 		}
+		if st.closed {
+			st.mu.Unlock()
+			return written, io.ErrClosedPipe
+		}
+		n := min(len(p), maxChunk, st.credit)
+		st.credit -= n
+		st.mu.Unlock()
 		if err := st.s.send(opData, st.id, p[:n]); err != nil {
 			return written, err
 		}

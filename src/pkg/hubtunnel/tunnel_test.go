@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -181,5 +182,95 @@ func TestUnauthorizedDashboardRequestNeverReachesSpoke(t *testing.T) {
 		if resp.StatusCode != st || hits.Load() != 0 {
 			t.Fatalf("status %d hits %d, want %d and 0", resp.StatusCode, hits.Load(), st)
 		}
+	}
+}
+
+func TestLargeBodyToSlowClientIsNotTruncated(t *testing.T) {
+	reg, hub := startHub(t, allow)
+	const size = 12 << 20
+	h := http.NewServeMux()
+	h.HandleFunc("/api/contribute/big", func(w http.ResponseWriter, r *http.Request) {
+		chunk := make([]byte, 64<<10)
+		for sent := 0; sent < size; sent += len(chunk) {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go RunSpoke(ctx, SpokeOptions{HubURL: hub.URL, HiveID: "byo-a", Key: testKey,
+		Handler: h, AllowedPrefixes: []string{"/api/contribute"}})
+	waitFor(t, func() bool { return reg.Connected("byo-a") })
+
+	resp, err := http.Get(hub.URL + "/h/byo-a/api/contribute/big")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	time.Sleep(300 * time.Millisecond) // let the sender outrun the reader
+	n, err := io.Copy(io.Discard, resp.Body)
+	if err != nil || n != size {
+		t.Fatalf("read %d of %d bytes, err %v", n, size, err)
+	}
+}
+
+func TestSilentPeerIsDetected(t *testing.T) {
+	oldPing, oldWait := pingInterval, pongWait
+	pingInterval, pongWait = 20*time.Millisecond, 150*time.Millisecond
+	defer func() { pingInterval, pongWait = oldPing, oldWait }()
+
+	// A peer that accepts the upgrade and then never reads, so it never
+	// answers pings: a half-open connection.
+	hold := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		<-hold
+	}))
+	defer srv.Close()
+	defer close(hold)
+	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newSession(ws, 2, 4, true)
+	ended := make(chan struct{})
+	go func() { s.run(); close(ended) }()
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("session never noticed the silent peer")
+	}
+}
+
+func TestRepeatedRedialsDoNotLeakGoroutines(t *testing.T) {
+	reg, hub := startHub(t, allow)
+	var hits atomic.Int32
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go RunSpoke(ctx, SpokeOptions{HubURL: hub.URL, HiveID: "byo-a", Key: testKey,
+		Handler: spokeHandler(&hits), AllowedPrefixes: []string{"/api/contribute"},
+		MinBackoff: time.Millisecond, MaxBackoff: 2 * time.Millisecond})
+	waitFor(t, func() bool { return reg.Connected("byo-a") })
+	base := runtime.NumGoroutine()
+	for i := 0; i < 20; i++ {
+		reg.mu.Lock()
+		old := reg.sessions["byo-a"]
+		reg.mu.Unlock()
+		old.shutdown()
+		waitFor(t, func() bool {
+			reg.mu.Lock()
+			defer reg.mu.Unlock()
+			s := reg.sessions["byo-a"]
+			return s != nil && s != old
+		})
+	}
+	time.Sleep(200 * time.Millisecond)
+	if got := runtime.NumGoroutine(); got > base+8 {
+		t.Fatalf("goroutines grew from %d to %d across 20 redials", base, got)
 	}
 }

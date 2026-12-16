@@ -126,9 +126,14 @@ func runOnce(ctx context.Context, o SpokeOptions) error {
 		Handler:           GuardHandler(o.Handler, o.AllowedPrefixes, o.OnForward),
 		ReadHeaderTimeout: 30 * time.Second,
 	}
+	runDone := make(chan struct{})
+	defer close(runDone)
 	go func() {
-		<-ctx.Done()
-		s.shutdown()
+		select {
+		case <-ctx.Done():
+			s.shutdown()
+		case <-runDone:
+		}
 	}()
 	go func() {
 		_ = srv.Serve(&listener{s: s})
