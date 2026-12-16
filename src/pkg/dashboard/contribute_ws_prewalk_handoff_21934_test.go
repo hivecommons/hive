@@ -333,7 +333,9 @@ function ccTaskRefLink(t) { return t; }
 		jsFunc(t, body, "ccPrewalkLabel") + "\n" +
 		jsFunc(t, body, "ccPrewalkActiveLabel") + "\n" +
 		jsFunc(t, body, "ccFormatLoadout") + "\n" +
+		jsFunc(t, body, "ccPersonName") + "\n" +
 		jsFunc(t, body, "ccNarrate") + "\n" +
+		jsFunc(t, body, "ccPersonName") + "\n" +
 		jsFunc(t, body, "renderClankers") + `
 const luna = 'openai-codex/gpt-6-luna', qwen = 'ollama/qwen4-35b-a3b-q3kxl:128k';
 const base = {github_username: 'knuckle', cli_backend: 'omp', prewalk_planner_model: luna, prewalk_planner_effort: 'max',

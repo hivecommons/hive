@@ -157,6 +157,7 @@ function ccTaskRefLink(t) { return '<TASK>'; }
 		jsFunc(t, body, "ccPrewalkLabel") + "\n" +
 		jsFunc(t, body, "ccFormatLoadout") + "\n" +
 		jsFunc(t, body, "ccPRLine") + "\n" +
+		jsFunc(t, body, "ccPersonName") + "\n" +
 		jsFunc(t, body, "ccNarrate") + `
 const base = {action: 'completed', username: 'knuckle', task: 'issue acme/widgets#1: fix', cli: 'agy', model: 'm', timestamp: 'now'};
 const old = ccNarrate(base).body;
