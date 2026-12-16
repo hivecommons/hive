@@ -420,6 +420,19 @@ type StageTrackerItem struct {
 	// from the author's contributor-hub registration ("registry").
 	AuthorKind       string `json:"author_kind,omitempty"`
 	AuthorKindSource string `json:"author_kind_source,omitempty"`
+	// FromFork / MaintainerCanModify are the PR's head facts: a fork head is
+	// adoptable only when its author allowed maintainer edits. Adoptable is
+	// true for a red contributor PR parked at 085 that the stage-074 adoption
+	// machinery can take over, so the decision vocabulary can offer the same
+	// adopt action the 074 rows do (hivecommons/hive#24247).
+	FromFork            bool `json:"from_fork,omitempty"`
+	MaintainerCanModify bool `json:"maintainer_can_modify,omitempty"`
+	Adoptable           bool `json:"adoptable,omitempty"`
+	// AdoptionQueued / Adopted read the stage record's adoption write: an
+	// adopt already queued for the sweep, or a head already adopted. Either
+	// leaves the "waiting on you" count immediately.
+	AdoptionQueued bool `json:"adoption_queued,omitempty"`
+	Adopted        bool `json:"adopted,omitempty"`
 	// attrAgent / attrBackend / attrModel are a PR's `— hive:` attribution
 	// trailer values (github.PullRequest.HiveAgent / HiveBackend /
 	// HiveModel). Server-side only: the People block carries the newest

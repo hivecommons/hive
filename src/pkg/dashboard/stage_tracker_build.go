@@ -280,6 +280,17 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			s.stageTrackerTakeoverWorkflowFence(it.Takeover, *it, rec, hasRec)
 			it.Caption = stageTrackerTakeoverCaption(it.Caption, it.Takeover)
 		}
+		if hasRec {
+			if _, forced := rec.AdoptionForced(); forced {
+				it.AdoptionQueued = true
+			}
+			if rec.AdoptedHead != "" && (it.Head == "" || rec.Adopted(it.Head) || rec.AdoptedInPlace()) {
+				it.Adopted = true
+			}
+		}
+		if stageTrackerAdoptParkStage(it.Stage) {
+			it.Adoptable = stageTrackerAdoptable(*it, rec, hasRec, adoptionClock, maintainerPolicy)
+		}
 		it.PersonTakeover = s.stageTrackerPersonTakeover(*it, rec, hasRec, now)
 		base, approver := stagelabels.HumanApprovedReason(it.Reason)
 		if approver == "" && hasRec && stage == stagelabels.NeedsDecision {
@@ -494,6 +505,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			URL: overviewItemURL(pr.URL, pr.Repo, pr.Number, "pr", status.GitHubBaseURL)}
 		it.BaseRef = pr.BaseRef
 		it.Credits = append([]string(nil), pr.Credits...)
+		it.FromFork, it.MaintainerCanModify = pr.FromFork, pr.MaintainerCanModify
 		it.ReviewConversationBlocker = pr.ReviewConversationBlockReason()
 		it.ciRed = strings.EqualFold(pr.CIStatus, "failure") || len(pr.FailingChecks) > 0
 		it.ciChecking = it.Head != "" && !it.ciRed && strings.EqualFold(pr.CIStatus, "pending") && pr.CIChecksRunning

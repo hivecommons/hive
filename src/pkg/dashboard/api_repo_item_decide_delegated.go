@@ -689,6 +689,16 @@ func (s *Server) decideDelegatedOne(ctx context.Context, repoFull string, number
 	// latest adoption marker was carried out and then orphaned again
 	// (hivecommons/hive#15052): it is not a repeat.
 	prior := s.delegatedPriorDecisionState(ctx, repoFull, number, d.Rule)
+	if prior.Found && prior.Head == "" {
+		// The head the decision was recorded against comes from the
+		// let-hive-decide ledger entry, so "a new commit since the ask" is a
+		// concrete fact rather than a guess.
+		if st := s.operatorActions(); st != nil {
+			if acts := st.List(repoFull, number); len(acts) > 0 {
+				prior.Head = acts[len(acts)-1].HeadSHA
+			}
+		}
+	}
 	if prior.Found && !req.Force {
 		// A park label put back after the recorded decision is a new ask,
 		// not that decision failing to take effect (hivecommons/hive#15021:
@@ -744,7 +754,7 @@ func (s *Server) decideDelegatedOne(ctx context.Context, repoFull string, number
 		notes := append(deciderNotes, "already applied; nothing written")
 		noop := "already-applied"
 		if res.Action == rowActionNoEffect {
-			notes = append(notes, "decision has not taken effect ("+why+")", s.postDelegatedStalledComment(ctx, in, d, prior, why, options))
+			notes = append(notes, "decision has not taken effect ("+why+")", s.postDelegatedStalledComment(ctx, in, d, req, prior, why, options))
 			noop = "no-effect:" + why
 		}
 		s.audit.LogRecord(user, auditRepoItemDecisionDelegated, auditDetail("repo", repoFull, "number", strconv.Itoa(number), "type", itemType,
