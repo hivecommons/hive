@@ -285,12 +285,29 @@ resetting to empty. Runtime configuration writes report persistence failure.
 Disabling remains possible if the journal is unavailable. Re-enabling enforcement
 requires healthy durable state; cleanup failure never deletes the underlying claim.
 
+The journal compacts itself before it reaches its bounds (100,000 records or
+256 MiB). Compaction hard-links the full journal to
+`<journal>.<time>-<offset>.archive` next to it, then replaces the journal with a
+single checkpoint record holding the current state: policies, intents,
+reservations, coverage, drift, integration receipts and execution state.
+Superseded evidence and successful completed jobs older than seven days are left
+out of the checkpoint; failed jobs stay because they block exhausted heads.
+Redelivery protection keeps the event identities of the last seven days, at most
+25,000. The checkpoint is written to a temporary file, synced and renamed over the
+journal, so a crash leaves either the old or the new journal, and a writer that
+finds the journal replaced replays it from its start. A journal that filled up
+before compaction existed is compacted the next time hive opens it. Archives are
+never deleted by hive.
+
 ## Owner API
 
 - `GET /api/integration-orchestration`: configured mode, runtime commit, schema,
   source, writer limitations, intents, exact candidate observations, jobs,
   coverage, drift and live reservations. Actual configured preparation/native
   flags are distinct from the explicitly unknown effective merge writer.
+  `journal` reports the record and byte counts against their limits, the last
+  compaction and its archive, and a `warning` (shown on the settings panel) when
+  the journal is near or at its limit or compaction is failing.
   Window CI cost, observed/complete merged denominators and shared-job
   attribution are separate; an unknown denominator is null, never zero.
 - `PUT /api/config/integration-orchestration`: validated full configuration.

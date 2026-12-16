@@ -655,6 +655,7 @@ func (s *Server) handleIntegrationGet(w http.ResponseWriter, r *http.Request) {
 		now := time.Now()
 		snapshot := store.Snapshot(now)
 		resp["ledger"] = snapshot
+		resp["journal"] = store.JournalStatus()
 		reports := make([]map[string]any, 0, len(cfg.Scopes))
 		for _, scope := range cfg.Scopes {
 			through := time.Time{}
