@@ -1014,6 +1014,10 @@ type StatusPayload struct {
 	// PRGate is the PR-contents gate's state while auto_merge.pr_gate is
 	// configured for any repository (hivecommons/hive#19038); absent otherwise.
 	PRGate *github.PRGateHealth `json:"prGate,omitempty"`
+	// ClankerRequested is the clanker-requested policy's per-repository
+	// activity counts and cannot-act warnings (hivecommons/hive#23935);
+	// absent while the policy is off everywhere.
+	ClankerRequested *ClankerRequestedStatus `json:"clankerRequested,omitempty"`
 	// GitHubReachability is set only while GitHub cannot be reached for N
 	// consecutive governor ticks (egress blocked, token mint failing).
 	GitHubReachability *github.ReachabilityStatus `json:"githubReachability,omitempty"`
@@ -3688,6 +3692,7 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	status.GitHubAppState = s.githubAppState
 	s.githubAppMu.RUnlock()
 	status.PRGate = s.PRGateHealth()
+	status.ClankerRequested = s.ClankerRequestedStatus(time.Now())
 	status.GitHubReachability = s.githubReachabilityStatus()
 
 	// CONFIG-TRUTH OVERRIDE, applied last so no probe-derived field can veto

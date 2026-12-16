@@ -653,6 +653,7 @@
       renderGitHubAppBanner(data);
       renderRepoTargetBanner(data);
       renderPRGateBanner(data);
+      renderClankerRequestedBanner(data);
       renderGitHubReachabilityBanner(data);
       renderOnboardingGuideChip(data);
       renderIssuesDisabledBanner(data);

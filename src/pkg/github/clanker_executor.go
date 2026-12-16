@@ -206,6 +206,9 @@ func (c *Client) EvaluateClankerRequestedPR(ctx context.Context, repo string, nu
 	if p.Action != config.ClankerActionClose && p.Action != config.ClankerActionReport {
 		return nil
 	}
+	// Remembered before the read, so a backstop pass racing this worker
+	// does not count the PR as one whose opening never arrived.
+	c.clankerHealth.markSeen(c.clankerPRKey(repo, number), time.Now())
 	owner, repoName := c.splitRepo(repo)
 	pr, _, err := c.client.PullRequests.Get(WithRESTCaller(ctx, "hive:clanker_event"), owner, repoName, number)
 	if err != nil {
@@ -216,7 +219,10 @@ func (c *Client) EvaluateClankerRequestedPR(ctx context.Context, repo string, nu
 		return nil
 	}
 	labels := extractPRLabels(pr.Labels)
-	return c.evaluateClankerRequestedPRWithEvent(ctx, repo, pr, labels, nil, event, sender)
+	labels = c.evaluateClankerRequestedPRWithEvent(ctx, repo, pr, labels, nil, event, sender)
+	// Event delivery is working for this repository again.
+	c.clankerNoteEventHandled(repo)
+	return labels
 }
 
 // evaluateClankerRequestedPRWithEvent runs the clanker-requested policy on
@@ -254,8 +260,11 @@ func (c *Client) evaluateClankerRequestedPRWithEvent(ctx context.Context, repo s
 		// repository the PR stays held from review until a decision lands.
 		c.markClankerReviewHold(repo, number, p.Action)
 		c.warnClankerRequested("approval check failed", repo, number, err)
+		c.clankerNoteCheck(repo, false)
+		c.clankerNoteSkipped(repo, pr, "approval_check_failed")
 		return labels
 	}
+	c.clankerNoteCheck(repo, true)
 	if approval.Approved {
 		c.clearClankerReviewHold(repo, number)
 	} else {
@@ -447,7 +456,7 @@ func (c *Client) executeClankerOutcome(ctx context.Context, repo string, pr *gh.
 			c.warnClankerRequested("release label cleanup failed", repo, number, err)
 			return labels
 		}
-		c.recordClankerAudit(AuditActionClankerRequestedReleased, repo, number, facts, outcome, "via", "release")
+		c.recordClankerAudit(AuditActionClankerRequestedReleased, repo, number, facts, outcome, "via", clankerReleaseVia(facts))
 		return removeExactLabel(labels, p.Label)
 	case ClankerOutcomeWouldClose:
 		// Report mode changes nothing on GitHub; it records what close
@@ -476,6 +485,28 @@ func (c *Client) executeClankerOutcome(ctx context.Context, repo string, pr *gh.
 	return labels
 }
 
+// Release-cleanup audit "via" values: what released the PR. The activity
+// counts read ClankerReleaseViaReopen as a maintainer's override of a close.
+const (
+	ClankerReleaseViaLabelRemoved = "label_removed"
+	ClankerReleaseViaReopen       = "reopen"
+	ClankerReleaseViaApproved     = "approved_reopen"
+)
+
+// clankerReleaseVia names what released a PR whose label is being cleaned
+// up: a person removing the label, someone other than the author reopening
+// a policy-closed PR (a maintainer's override), or the author reopening
+// after becoming approved.
+func clankerReleaseVia(f ClankerPRFacts) string {
+	if f.HumanLabelRemoval {
+		return ClankerReleaseViaLabelRemoved
+	}
+	if clankerReleased(f) {
+		return ClankerReleaseViaReopen
+	}
+	return ClankerReleaseViaApproved
+}
+
 // parkClankerPR applies the policy label and the one-shot park notice. Every
 // failure leaves the PR unparked.
 func (c *Client) parkClankerPR(ctx context.Context, repo string, pr *gh.PullRequest, labels []string, budget *reporterTrustWaitBudget, p config.ClankerPolicy, facts ClankerPRFacts, outcome ClankerOutcome) []string {
@@ -499,14 +530,17 @@ func (c *Client) parkClankerPR(ctx context.Context, repo string, pr *gh.PullRequ
 	}
 	if err := c.EnsureIssueLabel(ctx, repo, p.Label, "ededed", "Parked until resubmitted through the ClankeR contributor relay"); err != nil {
 		c.warnClankerRequested("label ensure failed", repo, number, err)
+		c.clankerNoteRefusedWrite(repo)
 		return labels
 	}
 	if err := c.AddLabels(ctx, repo, number, []string{p.Label}); err != nil {
 		c.warnClankerRequested("label add failed", repo, number, err)
+		c.clankerNoteRefusedWrite(repo)
 		return labels
 	}
 	if err := c.CreateIssueComment(ctx, repo, number, notice); err != nil {
 		c.warnClankerRequested("comment post failed", repo, number, err)
+		c.clankerNoteRefusedWrite(repo)
 		if removeErr := c.RemoveLabel(ctx, repo, number, p.Label); removeErr != nil {
 			c.warnClankerRequested("label cleanup failed", repo, number, removeErr)
 		}
@@ -530,10 +564,12 @@ func (c *Client) closeClankerPR(ctx context.Context, repo string, pr *gh.PullReq
 		if !facts.Labelled {
 			if err := c.EnsureIssueLabel(ctx, repo, p.Label, "ededed", "Parked until resubmitted through the ClankeR contributor relay"); err != nil {
 				c.warnClankerRequested("label ensure failed", repo, number, err)
+				c.clankerNoteRefusedWrite(repo)
 				return labels
 			}
 			if err := c.AddLabels(ctx, repo, number, []string{p.Label}); err != nil {
 				c.warnClankerRequested("label add failed", repo, number, err)
+				c.clankerNoteRefusedWrite(repo)
 				return labels
 			}
 			added = true
@@ -559,6 +595,7 @@ func (c *Client) closeClankerPR(ctx context.Context, repo string, pr *gh.PullReq
 			}
 			if err := c.CreateIssueComment(ctx, repo, number, notice); err != nil {
 				c.warnClankerRequested("comment post failed", repo, number, err)
+				c.clankerNoteRefusedWrite(repo)
 				if added || facts.Labelled {
 					if removeErr := c.RemoveLabel(ctx, repo, number, p.Label); removeErr != nil {
 						c.warnClankerRequested("label cleanup failed", repo, number, removeErr)
@@ -575,8 +612,10 @@ func (c *Client) closeClankerPR(ctx context.Context, repo string, pr *gh.PullReq
 	closed := "closed"
 	if _, _, err := c.client.Issues.Edit(ctx, owner, repoName, number, &gh.IssueRequest{State: &closed}); err != nil { // writeback:gated: WritebackAllowed(KindClankerRequestedClose) consulted above
 		c.warnClankerRequested("close failed", repo, number, err)
+		c.clankerNoteRefusedWrite(repo)
 		return labels
 	}
+	c.clankerNoteClosed(repo, number, facts.Event, countSafety)
 	if reclose {
 		c.recordClankerAuditActor(AuditActionClankerRequestedReclosed, repo, number, facts, outcome, actor)
 		return labels

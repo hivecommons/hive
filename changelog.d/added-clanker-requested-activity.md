@@ -1,0 +1,1 @@
+- The dashboard and the admin MCP status now show each repository's clanker-requested activity (closed, re-closed, parked, would close, maintainer reopens, skipped, last close) over 24 hours, 7 days and 30 days, with warnings naming why the policy cannot act and a backstop-only note on hives without webhooks.

@@ -14,6 +14,11 @@ import (
 // someone else. Read live bodies: removing the marker is the maintainer's
 // release. released, when set, is project.filed_for_help_release_after
 // (FiledForHelpReleased): an issue it hands back to its filer is no target.
+// Neither is a closed issue: the marker asks outside help to take the work,
+// and once the issue is closed (for any reason) nobody is taking it, so the
+// filer's PR is neither refused at open nor parked at merge on it
+// (hivecommons/hive#24307). Only an explicit "closed" state releases; an
+// unknown state keeps the marker binding.
 func PRFiledForHelpTarget(ctx context.Context, client *gh.Client, fullRepo, text string, agent func() string, released func(createdAt time.Time) bool, origins ...int) (target, filer string, err error) {
 	refs := append(ParseClaimedIssues(text, fullRepo), ParseReferencedIssues(stripMarkdownCode(text), fullRepo)...)
 	for _, n := range origins {
@@ -36,7 +41,7 @@ func PRFiledForHelpTarget(ctx context.Context, client *gh.Client, fullRepo, text
 			}
 			return "", "", fmt.Errorf("checking filed-for-help marker on %s#%d: %w", ref.Repo, ref.Issue, err)
 		}
-		if issue.IsPullRequest() {
+		if issue.IsPullRequest() || strings.EqualFold(issue.GetState(), "closed") {
 			continue
 		}
 		// agent() can read the relay audit log: only ask once a marker is seen.
