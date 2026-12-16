@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.231.2)
+
+### Fixed
+
+- A claim is no longer released by a single merging covering PR or a `no_work_needed` guess: it ends on `/unclaim`, on the issue closing, or once every covering PR has merged and the issue is no longer `hive/partially-addressed`, and Activity Detail renders a live claim from the claim ledger even when its label write failed (#24247).
+
 ## 2026-12-16 (v6.231.1)
 
 ### Fixed
