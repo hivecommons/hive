@@ -55,7 +55,6 @@ func TestHubBuildPanelHasOneRowPerControl(t *testing.T) {
 	if err != nil {
 		t.Skip("node not on PATH; the build panel structure was NOT executed by this run")
 	}
-	html := dashScript(t)
 	script := strings.Join([]string{
 		"function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }",
 		"function escAttr(s) { return esc(s).replace(/\"/g, '&quot;').replace(/'/g, '&#39;'); }",
@@ -144,7 +143,6 @@ func TestHubBuildControlOpensAndCloses(t *testing.T) {
 	if err != nil {
 		t.Skip("node not on PATH; the build control's open/close behavior was NOT executed by this run")
 	}
-	html := dashScript(t)
 	script := strings.Join([]string{
 		"var btn = {attrs: {}, focused: false, setAttribute: function(k, v) { this.attrs[k] = v; }, focus: function() { this.focused = true; }};",
 		"var first = {focused: false, focus: function() { this.focused = true; }};",
