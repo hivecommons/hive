@@ -27,6 +27,12 @@ relay session (`reason`, `count`, `held_at`, `until`, `reset_stated` when
 one). The field is
 absent when there is no active hold. See
 [The hub holds a contributor whose provider is out of quota](../contributor-relay.md#the-hub-holds-a-contributor-whose-provider-is-out-of-quota).
+`credential_problem` on the same profiles is the latest `blocked` report that
+contributor's agent made about its own tooling or GitHub token (`repo`,
+`number`, `reason`, `at`): the hub kept the issue queued for other
+contributors and shows the failure here instead. It is kept in memory for 72
+hours or until the contributor's next verified pull request, and is absent
+otherwise.
 
 `GET /api/contributors` also carries `clanker_stats`, keyed by lowercase login:
 each clanker's MTTR and rework over `all_time` and `last_30d` with sample

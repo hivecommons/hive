@@ -390,6 +390,13 @@ type ContributorProfile struct {
 	// quota (contribute_quota_hold.go), one per relay session; filled on the
 	// list response only, never persisted.
 	QuotaHolds []ContributorQuotaHoldView `json:"quota_holds,omitempty"`
+	// CredentialProblem is the latest blocked verdict this contributor's
+	// agent reported whose reason was their own tooling or GitHub credential
+	// (token rejected, PAT refused by an org): the hub kept the issue queued
+	// for others and shows the failure here so the contributor can fix it
+	// (contribute_credential_problem.go, hivecommons/hive#24385). Filled on
+	// the list response only, never persisted.
+	CredentialProblem *ContributorCredentialProblemView `json:"credential_problem,omitempty"`
 	// Version is the profile's optimistic-concurrency token (hivecommons/hive H2,
 	// CWE-613/639). It is bumped on every persisted change. A caller that loaded the
 	// profile at version N may only persist its edit if the on-disk version is still
