@@ -76,7 +76,18 @@ func newFFHServer(t *testing.T, f *ffhFake) *httptest.Server {
 				t.Errorf("listing filtered on state=%q, want closed", got)
 			}
 			f.listings++
-			_ = json.NewEncoder(w).Encode(f.issues)
+			// Serve the LIVE bodies: a strip a previous pass made must be
+			// visible to the next pass's listing, as it is on GitHub.
+			out := make([]map[string]any, 0, len(f.issues))
+			for _, is := range f.issues {
+				live := map[string]any{}
+				for k, v := range is {
+					live[k] = v
+				}
+				live["body"] = f.bodies[is["number"].(int)]
+				out = append(out, live)
+			}
+			_ = json.NewEncoder(w).Encode(out)
 		case r.Method == http.MethodGet && strings.HasPrefix(path, "issues/") && strings.HasSuffix(path, "/comments"):
 			num, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(path, "issues/"), "/comments"))
 			out := []any{}
