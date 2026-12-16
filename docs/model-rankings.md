@@ -176,19 +176,22 @@ A row is ranked only when it meets the sample minimums (`dashboard.effective_mod
 ## Runs that opened no PR, and rework runs (#24302)
 
 A completed run with no verified pull request is classified by its verdict,
-and only a run that gave up counts against the model:
+and only a run that gave up, or named the wrong branch, counts against the model:
 
 - `no_work_needed`: **found nothing to do** (`no_work_needed_runs`). Not
   charged.
 - `needs_decision`: **asked a person** (`needs_decision_runs`). Not charged.
-- `wrong_base`: **named another branch** (`wrong_base_runs`). Not charged.
+- `wrong_base`: **named another branch** (`wrong_base_runs`). Charged: a
+  run that targets the wrong branch is the model's own miss (#24302). It is
+  counted in `nothing_to_ship_runs` as well as `wrong_base_runs`, and the
+  summary lists it under "named another branch", not "gave up".
 - `blocked`, or an `idle` the hub demoted from `blocked` because its reason
   was the contributor's own tooling (push refused, token scope,
   credentials): **were blocked** (`blocked_runs`). Not charged: the block is
   an external dependency or the setup's, not the model's.
 - `idle`, no verdict, or a PR that did not verify: **gave up**
-  (`nothing_to_ship_runs`). This is the nothing-to-ship count the score and
-  the verdict charge.
+  (`nothing_to_ship_runs`). With the `wrong_base` runs, this is the
+  nothing-to-ship count the score and the verdict charge.
 
 Rework (fix-pr) runs are counted too. Each fix-pr task the relay finishes or
 fails writes a record with `kind: "fix-pr"` to `fix-task-runs.jsonl`, beside

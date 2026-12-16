@@ -26,8 +26,8 @@ func noPRRun(verdict, reason string) TaskRunRecord {
 	return TaskRunRecord{Model: "split-model", Backend: "claude", Outcome: outcomeCompleted, Verdict: verdict, VerdictReason: reason}
 }
 
-// Test 1 of the issue: only idle (and no verdict) count against the model;
-// every other conclusion is reported in its own count.
+// Test 1 of the issue: idle, no verdict and a wrong-branch run count against
+// the model; every other conclusion is reported in its own count.
 func TestEffectiveRunStatsSplitNoPRRunsByVerdict(t *testing.T) {
 	shipped := noPRRun(completionVerdictShipped, "")
 	shipped.PRVerified, shipped.PRURL = true, "https://github.com/org/r/pull/1"
@@ -46,18 +46,19 @@ func TestEffectiveRunStatsSplitNoPRRunsByVerdict(t *testing.T) {
 	if st.Runs != 8 || st.VerifiedPRRuns != 1 {
 		t.Fatalf("runs = %d, verified = %d; want 8/1", st.Runs, st.VerifiedPRRuns)
 	}
-	if st.NothingToShipRuns != 2 {
-		t.Fatalf("gave up (nothing_to_ship_runs) = %d, want 2: idle and no verdict only", st.NothingToShipRuns)
+	if st.NothingToShipRuns != 3 {
+		t.Fatalf("charged (nothing_to_ship_runs) = %d, want 3: idle, no verdict and wrong_base", st.NothingToShipRuns)
 	}
 	want := effectiveRunOutcomeSplit{NoWorkNeededRuns: 1, NeedsDecisionRuns: 1, BlockedRuns: 2, WrongBaseRuns: 1}
 	if st.effectiveRunOutcomeSplit != want {
 		t.Fatalf("split = %+v, want %+v", st.effectiveRunOutcomeSplit, want)
 	}
 
-	// The row's rate and score charge the two that gave up, not six.
+	// The row's rate and score charge the three (two gave up, one named the
+	// wrong branch), not five.
 	row := contributeEffectiveModelRow{Model: "split-model", MergedPRs: 10, FirstPassMerged: 9}
 	row.setRunStats(st)
-	if want := 2.0 / 8.0; row.NothingToShipRate != want {
+	if want := 3.0 / 8.0; row.NothingToShipRate != want {
 		t.Fatalf("nothing_to_ship_rate = %v, want %v", row.NothingToShipRate, want)
 	}
 	idleOnly := make([]TaskRunRecord, len(runs))

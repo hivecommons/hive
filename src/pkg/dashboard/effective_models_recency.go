@@ -119,7 +119,7 @@ func addEffectiveRecencyWeights(runStats map[string]*effectiveRunStats, runs []T
 				st.wUnspecifiedFailedRuns += w
 			}
 		}
-		if rec.Outcome == outcomeCompleted && !rec.PRVerified && effectiveNoPRRunClass(rec) == noPRRunGaveUp {
+		if rec.Outcome == outcomeCompleted && !rec.PRVerified && effectiveNoPRRunCharged(effectiveNoPRRunClass(rec)) {
 			st.wNothingToShipRuns += w
 		}
 	}
