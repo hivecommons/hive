@@ -1,0 +1,1 @@
+- hub: a self-hosted hive can set `hub.tunnel: true` to open an outbound tunnel to the hub, which carries contributor-relay requests (and, with `hub.tunnel_dashboard`, owner dashboard requests) to a hive behind a tailnet or NAT (#24407)
