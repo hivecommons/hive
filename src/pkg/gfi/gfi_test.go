@@ -56,6 +56,11 @@ func TestScoreTable(t *testing.T) {
 		}, false, "excluded-label:hive/advisory", ""},
 		{"self report label", func(c *Candidate) { c.Labels = append(c.Labels, "hive/selfreport") }, false, "excluded-label:hive/selfreport", ""},
 		{"roadmap label", func(c *Candidate) { c.Labels = append(c.Labels, "roadmap") }, false, "excluded-label:roadmap", ""},
+		{"outside reporter (hive#24285)", func(c *Candidate) { c.OutsideReporter = true }, false, SkipOutsideReporter, ""},
+		{"outside reporter with the label keeps it", func(c *Candidate) {
+			c.OutsideReporter = true
+			c.Labels = append(c.Labels, Label)
+		}, false, SkipOutsideReporter, ""},
 		{"metadata is not meta", func(c *Candidate) { c.Title = "Metadata fields missing from pkg/paginate response" }, true, "", ""},
 		{"securely is not security", func(c *Candidate) { c.Title = "Securely-named variable is misspelled in pkg/paginate" }, true, "", ""},
 		{"too fresh", func(c *Candidate) { c.CreatedAt = now.Add(-30 * time.Minute) }, false, "too-fresh", ""},
@@ -175,18 +180,27 @@ func TestRenderCommentDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		Marker, "Claude Code, Codex, Copilot CLI, Bob",
+		Marker, "Good first issue",
 		"https://hive.example/contribute?issue=acme%2Fwidgets%2342",
-		"Fixes #42", "git commit -s", "- scoped to one package (pkg/paginate)", "- has clear steps or acceptance criteria",
-		"Paste this to your agent", "AGENTS.md", "acme-hive picked this issue",
-		DefaultDocsBase + "/contributor-relay.md", "hive-merge.md#contributor-lane-auto-merge",
-		"Run your own hive (we call them clankers)", "leaderboard place: see https://hive.example/contribute.",
+		"Fixes #42", "git commit -s", "scoped to one package (pkg/paginate); has clear steps or acceptance criteria",
+		"Prompt for your agent", "AGENTS.md", DefaultDocsBase + "/contributor-relay.md",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("comment lacks %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "- third") {
+	// The comment is read by people: it stays short (hivecommons/hive#24285).
+	// Everything outside the collapsed agent prompt fits in a few lines.
+	visible := out[:strings.Index(out, "<details>")]
+	if n := len(strings.Fields(visible)); n > 80 {
+		t.Errorf("visible comment is %d words, want at most 80:\n%s", n, visible)
+	}
+	for _, gone := range []string{"we call them clankers", "leaderboard", "Paste this to your agent"} {
+		if strings.Contains(out, gone) {
+			t.Errorf("comment still carries %q", gone)
+		}
+	}
+	if strings.Contains(out, "third") {
 		t.Error("more than two reasons rendered")
 	}
 	if !strings.HasPrefix(out, Marker) {

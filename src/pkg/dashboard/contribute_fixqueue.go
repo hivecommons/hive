@@ -87,6 +87,9 @@ const (
 	// fixPRStateGone: merged, closed or deleted; the fix is dropped.
 	fixPRStateGone
 	fixPRStateHeadMoved
+	// fixPRStateArchived: the PR's repository is archived and read-only;
+	// the fix is dropped (hivecommons/hive#24291).
+	fixPRStateArchived
 )
 
 // WSFixPR is one red PR inside a fix-pr task_assign.
@@ -602,6 +605,11 @@ func fixTargetIdle(c *ContributorConnection) bool {
 func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (dropped, hold bool) {
 	sched := h.fixQueue()
 	for _, it := range items {
+		if h.repoArchived(it.Repo) {
+			h.dropArchivedFix(user, it)
+			dropped = true
+			continue
+		}
 		if hold, held := h.contributorRepoPushHeldLogin(user, h.canonicalRepoKey(it.Repo), time.Now()); held {
 			// hivecommons/hive#23927: the contributor cannot push to this
 			// repository; the fix leaves their queue for the stage engine.
@@ -615,6 +623,12 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 		if err != nil {
 			h.logger.Warn("[contribute-ws] fix queue: could not read the PR's state; holding the dispatch", "username", user, "pr", it.Key(), "error", err)
 			return dropped, true
+		}
+		if state == fixPRStateArchived {
+			h.noteRepoArchived(it.Repo)
+			h.dropArchivedFix(user, it)
+			dropped = true
+			continue
 		}
 		if state == fixPRStateHeadMoved {
 			if sched.RemoveQueued(user, it, fixRemoveReasonCleared) {
@@ -719,6 +733,8 @@ func (h *ContributeWSHub) fixPRStateOf(ctx context.Context, it fixqueue.Item) (f
 	switch {
 	case pr.GetMerged() || !pr.GetMergedAt().Time.IsZero():
 		return fixPRStateGone, "merged", nil
+	case pr.GetBase().GetRepo().GetArchived():
+		return fixPRStateArchived, "archived", nil
 	case !strings.EqualFold(pr.GetState(), "open"):
 		return fixPRStateGone, "closed", nil
 	}

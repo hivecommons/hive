@@ -153,3 +153,18 @@ func TestSweepRelaySkipNeverSelectsNorWithdraws(t *testing.T) {
 		t.Fatalf("relay-skip withdrew an advertised issue: %+v removed=%v", res, forge.removed[advertised.Key()])
 	}
 }
+
+// A person outside the project who files an issue gets no labels and no
+// invitation comment from the GFI sweep (hivecommons/hive#24285).
+func TestSweepNeverAdvertisesOutsideReporter(t *testing.T) {
+	forge := newFakeForge()
+	c := good()
+	c.OutsideReporter = true
+	res := NewSweeper().Sweep(context.Background(), forge, []Candidate{c}, quietOpts())
+	if len(res.Selected) != 0 || len(res.Withdrawn) != 0 || res.Skipped[SkipOutsideReporter] != 1 {
+		t.Fatalf("outside reporter's issue advertised: %+v", res)
+	}
+	if forge.commentCount(c.Repo, c.Number) != 0 || len(forge.added[c.Key()]) != 0 || len(forge.removed[c.Key()]) != 0 {
+		t.Fatalf("outside reporter's issue written: added=%v removed=%v comments=%d", forge.added[c.Key()], forge.removed[c.Key()], forge.commentCount(c.Repo, c.Number))
+	}
+}

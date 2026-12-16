@@ -24,6 +24,12 @@
 #                               that wants to block runs this phase as its own
 #                               step.
 #
+# The budget ends gremlins and every process under it (setsid, TERM, then KILL,
+# including children in their own process group), caps its workers and, for
+# pkg/dashboard, its per-mutant timeout, and keeps the LIVED mutants it had
+# already printed when a package is cut short (#24259). A failed coverage run is
+# an `error` verdict labelled "coverage failed / not tested".
+#
 # Verdicts, in precedence order:
 #   error      gremlins exited non-zero or wrote no report for a package, so
 #              there is nothing to judge. Never silently `pass` (#17349, item 1).
@@ -226,6 +232,52 @@ while IFS= read -r pkg; do
 done <<< "$pkgs"
 pkgs="${roots%$'\n'}"
 
+# Run a command in its own session so the budget can end all of it. `timeout`
+# only signals the child and its own group; a gremlins that ignores SIGTERM, or
+# leaves a test binary in another process group holding the step's stdout, would
+# keep the job alive until the job limit cancels it and loses the report
+# (#24259). Output goes to a file, never the step's pipe, so a straggler cannot
+# hold the step open.
+descendants() {  # descendants <pid>: every transitive child pid
+  local c
+  for c in $(pgrep -P "$1" 2>/dev/null); do
+    echo "$c"
+    descendants "$c"
+  done
+}
+kill_tree() {  # kill_tree <pid> <grace-seconds>
+  local pid="$1" grace="$2" pids p n=0 alive
+  pids="$pid $(descendants "$pid")"
+  kill -TERM -- "-$pid" 2>/dev/null || true
+  for p in $pids; do kill -TERM "$p" 2>/dev/null || true; done
+  while [ "$n" -lt "$grace" ]; do
+    alive=0
+    for p in $pids; do kill -0 "$p" 2>/dev/null && alive=1; done
+    [ "$alive" -eq 0 ] && return 0
+    sleep 1
+    n=$((n + 1))
+  done
+  kill -KILL -- "-$pid" 2>/dev/null || true
+  for p in $pids; do kill -KILL "$p" 2>/dev/null || true; done
+}
+run_budgeted() {  # run_budgeted <seconds> <log> <cmd...>; returns 124 when the budget ended it
+  local secs="$1" log="$2" pid start=$SECONDS grace="${MUTATION_KILL_GRACE_SECONDS:-5}"
+  shift 2
+  case "$grace" in ''|*[!0-9]*) grace=5 ;; esac
+  setsid "$@" > "$log" 2>&1 < /dev/null &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ $((SECONDS - start)) -ge "$secs" ]; then
+      kill_tree "$pid" "$grace"
+      wait "$pid" 2>/dev/null || true
+      return 124
+    fi
+    sleep 1
+  done
+  wait "$pid"
+}
+
+
 # gremlins --diff reads `git diff --merge-base <ref>` from its own working
 # directory and matches those paths against files relative to the package it
 # mutates. Run it from inside the package with diff.relative so both sides use
@@ -249,19 +301,46 @@ while IFS= read -r pkg; do
   fi
   echo "::group::gremlins unleash ./$pkg --diff origin/${base_ref}"
   rc=0
-  (cd "src/$pkg" && GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.relative GIT_CONFIG_VALUE_0=true \
-    timeout --kill-after=10s "${remaining}s" \
-    gremlins unleash --timeout-coefficient "$coefficient" --diff "origin/${base_ref}" \
-    --output "$out_abs/pkg-$i.json") || rc=$?
+  log="$out_abs/pkg-$i.log"
+  # One mutant's tests must not eat the budget: few workers (each runs the
+  # package's tests for its own mutant) and, for pkg/dashboard whose coverage
+  # run alone takes ~10 minutes, a per-mutant timeout of 1x coverage time.
+  pkg_coefficient="$coefficient"
+  case "$pkg" in pkg/dashboard|pkg/dashboard/*) pkg_coefficient="${MUTATION_DASHBOARD_TIMEOUT_COEFFICIENT:-1}" ;; esac
+  if ! pushd "src/$pkg" > /dev/null; then
+    echo "::error::package directory src/$pkg is missing"
+    printf '%s\tpackage dir missing (not tested)\n' "$pkg" >> "$errors"
+    echo "::endgroup::"
+    continue
+  fi
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.relative GIT_CONFIG_VALUE_0=true \
+    run_budgeted "$remaining" "$log" \
+    gremlins unleash --workers "${MUTATION_WORKERS:-2}" --timeout-coefficient "$pkg_coefficient" \
+    --diff "origin/${base_ref}" --output "$out_abs/pkg-$i.json" || rc=$?
+  popd > /dev/null || true
+  cat "$log" 2>/dev/null || true
   echo "::endgroup::"
   # gremlins writes no report when it errors or is cancelled, so either sign
   # means this package was not judged: record it rather than pass by default.
   if [ "$rc" -eq 124 ]; then
     echo "::warning::mutation budget of ${budget}s exhausted while running $pkg"
     printf '%s\tcut short (partial, no report)\n' "$pkg" >> "$budgeted"
+    # Keep the survivors gremlins already printed: it writes its report only at
+    # the end, so a cut-short run would otherwise lose them (#24259).
+    sed -E 's/\x1b\[[0-9;]*m//g' "$log" 2>/dev/null \
+      | sed -nE 's/^[[:space:]]*LIVED[[:space:]]+([A-Z_]+)[[:space:]]+at[[:space:]]+(.+):([0-9]+):([0-9]+)[[:space:]]*$/\2\t\3\t\1/p' \
+      | jq -Rn '[inputs | split("\t") | {file: .[0], line: (.[1] | tonumber), type: .[2], status: "LIVED"}]
+                | {files: (group_by(.file) | map({file_name: .[0].file, mutations: .}))}' \
+      > "$out_abs/pkg-$i.json" 2>/dev/null || rm -f "$out_abs/pkg-$i.json"
   elif [ "$rc" -ne 0 ]; then
     echo "::error::gremlins exited $rc for $pkg"
-    printf '%s\texited %d\n' "$pkg" "$rc" >> "$errors"
+    if grep -qiE 'failed to gather coverage|coverage (run )?(failed|error)|error gathering coverage' "$log" 2>/dev/null; then
+      # Nothing was mutated: the package's tests failed while coverage was
+      # gathered. Say so rather than let it read as a pass (#24259).
+      printf '%s\texited %d (coverage failed / not tested)\n' "$pkg" "$rc" >> "$errors"
+    else
+      printf '%s\texited %d\n' "$pkg" "$rc" >> "$errors"
+    fi
   elif [ ! -s "$out_abs/pkg-$i.json" ]; then
     echo "::error::gremlins wrote no report for $pkg"
     printf '%s\twrote no report\n' "$pkg" >> "$errors"

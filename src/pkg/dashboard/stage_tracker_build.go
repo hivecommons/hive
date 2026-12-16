@@ -280,6 +280,17 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			s.stageTrackerTakeoverWorkflowFence(it.Takeover, *it, rec, hasRec)
 			it.Caption = stageTrackerTakeoverCaption(it.Caption, it.Takeover)
 		}
+		if hasRec {
+			if _, forced := rec.AdoptionForced(); forced {
+				it.AdoptionQueued = true
+			}
+			if rec.AdoptedHead != "" && (it.Head == "" || rec.Adopted(it.Head) || rec.AdoptedInPlace()) {
+				it.Adopted = true
+			}
+		}
+		if stageTrackerAdoptParkStage(it.Stage) {
+			it.Adoptable = stageTrackerAdoptable(*it, rec, hasRec, adoptionClock, maintainerPolicy)
+		}
 		it.PersonTakeover = s.stageTrackerPersonTakeover(*it, rec, hasRec, now)
 		base, approver := stagelabels.HumanApprovedReason(it.Reason)
 		if approver == "" && hasRec && stage == stagelabels.NeedsDecision {
@@ -394,6 +405,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		stageTrackerPromoteLiveClaim(&it, s.stageTrackerLiveIssueClaim(repoName, issue.Number, issue, now))
 		stageTrackerSetFinisher(&it, decisions, false)
 		it.FiledForHelp = github.ParseFiledForHelpMarker(issue.Body)
+		if it.FiledForHelp != "" && s.filedForHelpReleasedSince(qualifyRepo(issue.Repo), issue.Number, issue.UpdatedAt, now) {
+			// A maintainer released it from the dashboard after this body
+			// was read: the next poll reads the edited body
+			// (hivecommons/hive#24141).
+			it.FiledForHelp = ""
+		}
 		it.Credits = github.ParseCreditMarker(issue.Body)
 		it.Pipeline = s.stageTrackerPipelineIssue(issue.Repo, issue.Number, issue.Body)
 		stageTrackerBlockedBy(&it, issue.OpenBlockers())
@@ -459,7 +476,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			}
 		}
 		if advisory == nil {
-			stageTrackerApplyFiledForHelpStuck(&it, issue, cfg, status, qualifyRepo)
+			stageTrackerApplyFiledForHelp(&it, issue, cfg, status, qualifyRepo)
 		}
 		it.DecisionNeeded = stageTrackerDecisionNeededWith(it, nil, sentinelLabel, now, itemContext)
 		it.StageActor = stageTrackerStageActor(it, workers, now)
@@ -488,6 +505,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			URL: overviewItemURL(pr.URL, pr.Repo, pr.Number, "pr", status.GitHubBaseURL)}
 		it.BaseRef = pr.BaseRef
 		it.Credits = append([]string(nil), pr.Credits...)
+		it.FromFork, it.MaintainerCanModify = pr.FromFork, pr.MaintainerCanModify
 		it.ReviewConversationBlocker = pr.ReviewConversationBlockReason()
 		it.ciRed = strings.EqualFold(pr.CIStatus, "failure") || len(pr.FailingChecks) > 0
 		it.ciChecking = it.Head != "" && !it.ciRed && strings.EqualFold(pr.CIStatus, "pending") && pr.CIChecksRunning
@@ -585,6 +603,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		if n, ok := stageTrackerFixerExhaustedAttempts(it.Reason); ok && it.Stage == trackerNumberNeedsDecision {
 			it.Caption, it.Actor = stageTrackerFixerExhaustedCaption(n, stageTrackerFixerExhaustedSummary(agg)), "maintainer"
 		}
+		stageTrackerApplyFiledForHelpPR(&it, qualifyRepo(repoName), func(repo string, issue int) bool {
+			return s.filedForHelpReleasedSince(repo, issue, time.Time{}, now)
+		})
 		it.DecisionNeeded = stageTrackerDecisionNeededWith(it, agg, sentinelLabel, now, bctx)
 		it.StageActor = stageTrackerStageActor(it, workers, now)
 		stageTrackerApplyFixerStatus(&it, stageTrackerFixerStatus(dispatchState, verdictArtifact, qualifyRepo(repoName), pr.Number, pr.HeadSHA), workers)
@@ -727,6 +748,10 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerApplyTriagePR(resp.Items)
 	stageTrackerMarkClosedBy(resp.Items, s.mergedLedger().ClosedBy)
 	stageTrackerResolveActors(resp.Items)
+	// Producer labels come from recorded evidence (a relay session's claim, a
+	// dashboard action), never from the shared contributor login; see
+	// actor_kind.go. Runs after the claimants and operator actions are stamped.
+	stageTrackerResolveActivityActors(resp.Items)
 	stageTrackerResolveHumanAttention(resp.Items)
 	stageTrackerResolveHumanGates(resp.Items, now)
 	resp.People = stageTrackerPeople(resp.Items, s.mergedLedger().Since(now.Add(-mergedLedgerRetention), now), isClankerOwner, now)
