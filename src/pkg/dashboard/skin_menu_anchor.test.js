@@ -123,6 +123,24 @@ test('a small viewport keeps the CSS full-width layout', () => {
   assert.equal(rt.menu.style.right, '');
 });
 
+test('no placement is attempted while the parent theme menu is hidden', () => {
+  const rt = loadRuntime({
+    themeRect: rect(900, 44, 280, 400),
+    btnRect: rect(895, 263, 278, 35.5),
+    menuWidth: 296,
+    menuHeight: 420,
+    innerWidth: 1280,
+    innerHeight: 720,
+  });
+  rt.theme.setAttribute('hidden', ''); // the avatar menu closed under us
+  rt.menu.style.left = '700px';
+  rt.menu.style.top = '250px';
+  rt.ctx.place(rt.menu, rt.btn);
+  assert.equal(rt.menu.style.left, '700px', 'the list keeps its last good position');
+  assert.equal(rt.menu.style.top, '250px', 'nothing is recomputed from a hidden parent');
+  assert.ok(!('right' in rt.menu.style), 'no inline anchor is written');
+});
+
 test('opening the list places it as it appears', () => {
   const rt = loadRuntime({
     themeRect: rect(900, 44, 280, 400),

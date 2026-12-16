@@ -636,8 +636,15 @@
       return;
     }
     var anchor = document.getElementById('oc-theme-menu');
-    var anchorRect = (anchor && !anchor.hasAttribute('hidden')) ? anchor.getBoundingClientRect() : null;
+    // The skin list is a submenu of the theme menu. If that parent is hidden
+    // there is nothing to anchor to: leave the list where it was rather than
+    // guessing a corner from a stale or zero box.
+    if (anchor && anchor.hasAttribute('hidden')) return;
+    var anchorRect = anchor ? anchor.getBoundingClientRect() : null;
     var btnRect = btn.getBoundingClientRect();
+    // A hidden trigger (the avatar menu closed under us) has no box; moving the
+    // list now would pin it to the viewport corner. Keep the last good position.
+    if (!btnRect.width || !btnRect.height) return;
     // Measure at the origin so the offsets used below are the list's own size.
     menu.style.right = 'auto';
     menu.style.left = '0px';
@@ -760,6 +767,13 @@
       var menu = document.getElementById('oc-skin-menu');
       var btn = document.getElementById('oc-skin-btn');
       if (!menu || menu.hasAttribute('hidden')) return;
+      // The list is a submenu of the avatar menu: once that closes, the list
+      // must not stay on screen anchored to nothing.
+      var anchor = document.getElementById('oc-theme-menu');
+      if (anchor && anchor.hasAttribute('hidden')) {
+        closeMenu();
+        return;
+      }
       placeMenu(menu, btn);
     }
     window.addEventListener('resize', repositionMenu);
@@ -796,6 +810,8 @@
 
   // Data-action handlers (dispatched through window[action] by core.js).
   window.toggleSkinMenu = toggleMenu;
+  // closeSkinMenu lets the theme menu's Escape handler unwind the submenu first.
+  window.hiveSkinCloseMenu = closeMenu;
   window.hiveSkinChoose = chooseFromMenu;
   window.hiveSkinSignIn = skinSignIn;
   window.hiveSkinOpenStudio = openStudio;
