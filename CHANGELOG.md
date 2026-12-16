@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.238.4)
+
+### Fixed
+
+- The model verdict summary (Governor → PRs by model, Operations → Most effective models, MCP `pr_models_read view=summary`) now shows one row per canonical model instead of one per model and run configuration, so a model no longer splits into many near-identical rows under the minimum sample. Each PR and run is counted once; the harness, effort and setup behind a model are listed unranked in the row's `breakdown`, and unknown or placeholder models are one "model not recorded" line that is never ranked ([#24297](https://github.com/hivecommons/hive/issues/24297)).
+
 ## 2026-12-16 (v6.238.3)
 
 ### Fixed
