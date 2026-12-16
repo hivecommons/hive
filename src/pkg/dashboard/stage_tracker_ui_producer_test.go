@@ -44,10 +44,10 @@ assert.ok(row.includes('aria-label="Producer: unknown"'), 'the unknown indicator
 row = stageTrackerRowHtml(Object.assign({}, base, { actor_kind: 'robot', actor_session: 'x' }), stages, ctx);
 assert.ok(row.includes('ham-producer ham-producer-unknown') && !row.includes('robot'), 'an unknown actor_kind degrades to unknown: ' + row);
 
-// A nested PR's sub-row draws its own label.
-row = stageTrackerRowHtml({ repo: 'acme/console', number: 8, kind: 'issue', title: 'Cover', url: 'https://x/8', stage: 40, caption: 'Covered by PR',
-  linked_prs: [{ number: 9, url: 'https://x/9', title: 'fix', author: 'clubanderson', author_kind: 'clanker', actor_kind: 'clanker', actor_session: 'codex' }] }, stages, ctx);
-assert.ok(row.includes('ham-producer-clanker') && row.includes('ham-producer-session">codex<'), 'the nested PR sub-row carries its relay session: ' + row);
+// A linked PR carries the same label object; TestStageTrackerResolveActivityActorsStampsLinkedPRs
+// pins that the server stamps it there too.
+const sub = stageTrackerProducerBadgeHtml({ actor_kind: 'clanker', actor_session: 'codex' });
+assert.ok(sub.includes('ham-producer-clanker') && sub.includes('ham-producer-session">codex<'), 'a linked PR label names its relay session: ' + sub);
 `
 	// Over stdin: the lifted fixture exceeds Linux's per-argument limit.
 	cmd := exec.Command(node, "-")
