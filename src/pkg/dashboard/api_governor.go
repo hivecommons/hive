@@ -381,6 +381,7 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 			// the Model Filter settings can warn the owner.
 			"contribute_accepted_model_names_unmatched":    contributeModelNamesUnmatched(cfg.Hub),
 			"contribute_allow_models_without_display_name": contributeModelPatternsUncovered(cfg.Hub),
+			"contribute_model_names_warning":               cfg.Hub.ContributeModelNamesWarning(),
 			"contribute_min_reasoning_effort":              cfg.Hub.ContributeMinReasoningEffort,
 			"contribute_reject_unknown_effort":             cfg.Hub.ContributeRejectUnknownEffort,
 			"contribute_reasoning_effort_ladder":           config.ReasoningEffortLadder,

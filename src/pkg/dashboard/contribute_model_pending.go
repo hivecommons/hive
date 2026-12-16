@@ -94,7 +94,7 @@ func (s *wsSession) settleModelPending(msg WSMessage, now time.Time) (stop bool)
 		return false
 	}
 	h := s.h
-	allowed, accepted := h.checkModelAllowedFor(profile, msg.Model)
+	allowed, _ := h.checkModelAllowedFor(profile, msg.Model)
 	switch {
 	case allowed:
 		source := sanitizeModelSource(msg.ModelSource)
@@ -118,7 +118,7 @@ func (s *wsSession) settleModelPending(msg WSMessage, now time.Time) (stop bool)
 	if msg.Model == "" {
 		reason = "model_not_reported"
 	}
-	_ = c.send(h.modelRejection(msg.Model, accepted))
+	_ = c.send(h.modelRejection(msg.Model))
 	h.logger.Info("[contribute-ws] model rejected after pending admission",
 		"username", contributorUsername(c), "model", msg.Model, "waited", now.Sub(since).Round(time.Second))
 	if profile != nil {
