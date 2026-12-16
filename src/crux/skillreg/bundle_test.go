@@ -77,3 +77,73 @@ func TestSourceValidateRejectsUnsafe(t *testing.T) {
 		}
 	}
 }
+
+func TestSourceSyncErrorsAndSkips(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	repo := t.TempDir()
+	put := func(rel, content string) {
+		p := filepath.Join(repo, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("Bad_Name/SKILL.md", "---\nname: x\ndescription: d\n---\nbody\n")
+	put("plain/README.md", "no skill file\n")
+	put(".hidden/SKILL.md", "---\nname: x\ndescription: d\n---\nbody\n")
+	put("good/SKILL.md", "---\nname: good\ndescription: d\n---\nbody\n")
+	for _, args := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	dest := t.TempDir()
+	names, err := Source{Name: "s", URL: repo}.Sync(context.Background(), dest, nil)
+	if err != nil || len(names) != 1 || names[0] != "good" {
+		t.Fatalf("Sync = %v, %v", names, err)
+	}
+	// Re-syncing replaces the earlier copy.
+	if names, err = (Source{Name: "s", URL: repo}).Sync(context.Background(), dest, nil); err != nil || len(names) != 1 {
+		t.Fatalf("resync = %v, %v", names, err)
+	}
+	if _, err := (Source{Name: "s", URL: repo, Path: "missing"}).Sync(context.Background(), dest, nil); err == nil {
+		t.Error("missing path: want error")
+	}
+	if _, err := (Source{Name: "s", URL: filepath.Join(repo, "nope")}).Sync(context.Background(), dest, nil); err == nil {
+		t.Error("bad remote: want error")
+	}
+	if _, err := (Source{Name: "s", URL: repo, Ref: "no-such-branch"}).Sync(context.Background(), dest, nil); err == nil {
+		t.Error("bad ref: want error")
+	}
+}
+
+func TestLoadBundleSkipsUnusable(t *testing.T) {
+	dir := t.TempDir()
+	mk := func(name, content string) {
+		if err := os.MkdirAll(filepath.Join(dir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if content != "" {
+			if err := os.WriteFile(filepath.Join(dir, name, BundleFile), []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	mk("empty", "")
+	mk("broken", "---\nname: [\n---\nbody\n")
+	if _, ok := loadBundle(dir, "empty", nil); ok {
+		t.Error("dir without SKILL.md loaded")
+	}
+	if _, ok := loadBundle(dir, "broken", logger(nil)); ok {
+		t.Error("invalid SKILL.md loaded")
+	}
+	if _, ok := loadBundle(dir, ".sources", nil); ok {
+		t.Error("dot dir loaded")
+	}
+}
