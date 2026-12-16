@@ -153,8 +153,8 @@ func TestApplyProfile(t *testing.T) {
 		wantType, wantTier string
 		wantKept           bool
 	}{
-		{"fetched plan wins over stored plan", acctA, Profile{"max", "default_claude_max_20x"}, nil, stale(acctA), "max", "default_claude_max_20x", false},
-		{"fetched plan with no type clears a stale one", acctA, Profile{"", "default_api"}, nil, stale(acctA), "", "default_api", false},
+		{"fetched plan wins over stored plan", acctA, Profile{SubscriptionType: "max", RateLimitTier: "default_claude_max_20x"}, nil, stale(acctA), "max", "default_claude_max_20x", false},
+		{"fetched plan with no type clears a stale one", acctA, Profile{RateLimitTier: "default_api"}, nil, stale(acctA), "", "default_api", false},
 		{"failed fetch, same account keeps plan", acctA, Profile{}, failed, stale(acctA), "pro", "default_claude_pro", true},
 		{"failed fetch, other account drops plan", acctA, Profile{}, failed, stale(acctB), "", "", false},
 		{"failed fetch, same account other org drops plan", acctA, Profile{}, failed, stale(acctAOtherOrg), "", "", false},
@@ -203,5 +203,56 @@ func TestWriteCredentialsStoresPlanUnderClaudeKeys(t *testing.T) {
 	back := LoadTokens(path)
 	if back == nil || back.SignInAccount == nil || back.SignInAccount.AccountUUID != "acct-1" {
 		t.Fatalf("LoadTokens lost the sign-in account: %+v", back)
+	}
+}
+
+// FetchProfile also returns the account behind the token: its uuid, email
+// and display name, the fields Claude Code copies into oauthAccount (#24383).
+func TestFetchProfileReturnsAccount(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := json.Marshal(map[string]any{
+			"account":      map[string]any{"uuid": "acct-b", "email": "b@example.com", "display_name": "Bea"},
+			"organization": map[string]any{"uuid": "org-1", "organization_type": "claude_max", "rate_limit_tier": "t"},
+		})
+		_, _ = w.Write(b)
+	}))
+	defer srv.Close()
+	withProfileEndpoint(t, srv)
+	prof, err := FetchProfile(context.Background(), "at_fake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prof.AccountUUID != "acct-b" || prof.EmailAddress != "b@example.com" || prof.DisplayName != "Bea" {
+		t.Fatalf("profile account = %+v", prof)
+	}
+}
+
+// A profile's account email lands on the sign-in record only when it names
+// the account the token endpoint reported (or the exchange named none).
+func TestApplyProfileRecordsAccountEmail(t *testing.T) {
+	prof := Profile{SubscriptionType: "max", AccountUUID: "acct-b", EmailAddress: "b@example.com", DisplayName: "Bea"}
+
+	tok := &OAuthTokens{AccessToken: "new", SignInAccount: &SignInAccount{AccountUUID: "acct-b", OrganizationUUID: "org-1"}}
+	ApplyProfile(tok, prof, nil, nil)
+	if got := tok.SignInAccount; got.EmailAddress != "b@example.com" || got.DisplayName != "Bea" || got.OrganizationUUID != "org-1" {
+		t.Fatalf("same account: %+v", got)
+	}
+
+	tok = &OAuthTokens{AccessToken: "new", SignInAccount: &SignInAccount{AccountUUID: "acct-a"}}
+	ApplyProfile(tok, prof, nil, nil)
+	if got := tok.SignInAccount; got.AccountUUID != "acct-a" || got.EmailAddress != "" || got.DisplayName != "" {
+		t.Fatalf("a profile for another account must not name this token: %+v", got)
+	}
+
+	tok = &OAuthTokens{AccessToken: "new"}
+	ApplyProfile(tok, prof, nil, nil)
+	if got := tok.SignInAccount; got == nil || got.AccountUUID != "acct-b" || got.EmailAddress != "b@example.com" {
+		t.Fatalf("no exchange account: %+v", got)
+	}
+
+	tok = &OAuthTokens{AccessToken: "new", SignInAccount: &SignInAccount{AccountUUID: "acct-b"}}
+	ApplyProfile(tok, Profile{}, errors.New("HTTP 503"), nil)
+	if got := tok.SignInAccount; got.EmailAddress != "" {
+		t.Fatalf("a failed read records no email: %+v", got)
 	}
 }
