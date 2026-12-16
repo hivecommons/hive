@@ -1,0 +1,1 @@
+- Issues listed in a kick return to the contributor queue when the agent's turn ends unless they were claimed. While a listing holds an issue, the queue and relay log show the agent and expiry. ([#24603](https://github.com/hivecommons/hive/issues/24603))
