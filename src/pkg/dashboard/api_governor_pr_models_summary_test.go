@@ -100,7 +100,7 @@ func TestGovernorPRModelsSummaryHidesEmptyColumnsAndNamesRunProblems(t *testing.
 	r := got.Rows[0]
 	// #24302: the runs are named by their split, not as one "shipped
 	// nothing" share.
-	if r.Reason != "Merged 37% of its decided PRs (10 of 27), 30% on the first try; Of 50 runs: 24 gave up, 2 failed" {
+	if r.Reason != "Merged 37% of its decided PRs (10 of 27), 30% on the first try; of 50 runs: 24 gave up, 2 failed" {
 		t.Fatalf("reason = %q", r.Reason)
 	}
 	if strings.Join(got.Columns, ",") != "merged_prs,merge_rate,first_pass_rate,cost_per_merged_pr" {

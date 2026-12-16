@@ -557,21 +557,31 @@ func prModelSummaryReason(r governorPRModelSummaryRow, c prModelSummaryCounts, s
 	// The runs behind the verdict, as their split rather than one "shipped
 	// nothing" share (#24302): said when a charged share is a concern, or
 	// when a rework run pushed nothing.
-	if c.runs > 0 || c.reworkNoPush > 0 {
-		concern := c.reworkNoPush > 0
-		if c.runs > 0 {
-			concern = concern ||
-				float64(c.empty)/float64(c.runs) >= prModelSummaryRunConcern ||
-				float64(c.failed)/float64(c.runs) >= prModelSummaryRunConcern
+	if split := prModelSummaryRunSplit(c); c.runsConcern() && split != "" {
+		if len(parts) == 0 {
+			split = strings.ToUpper(split[:1]) + split[1:]
 		}
-		if split := prModelSummaryRunSplit(c); concern && split != "" {
-			parts = append(parts, split)
-		}
+		parts = append(parts, split)
 	}
 	if r.MedianTimeToMergeMinutes != nil {
 		parts = append(parts, "typically merged in "+prModelSummaryDuration(*r.MedianTimeToMergeMinutes))
 	}
 	return strings.Join(parts, "; ")
+}
+
+// runsConcern reports whether the run split is worth naming in a reason:
+// a rework run pushed nothing, or a charged share (gave up, failed) reaches
+// prModelSummaryRunConcern.
+func (c prModelSummaryCounts) runsConcern() bool {
+	if c.reworkNoPush > 0 {
+		return true
+	}
+	if c.runs == 0 {
+		return false
+	}
+	runs := float64(c.runs)
+	return float64(c.empty)/runs >= prModelSummaryRunConcern ||
+		float64(c.failed)/runs >= prModelSummaryRunConcern
 }
 
 func prModelSummaryPlural(n int, one, many string) string {

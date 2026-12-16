@@ -196,10 +196,12 @@ exit). Rows carry `rework_runs`, `rework_pushed_runs` and
 `rework_no_push_runs`; rework runs the contributor's own environment refused
 are left out. The score and the verdict interval multiply in one more factor,
 one minus the upper Wilson bound of rework runs that pushed nothing over the
-rework runs whose push is known.
+rework runs whose push is known. The push state is self-reported by the
+relay's terminal frame; the hub does not re-check the PR head, so treat it as
+an advisory signal only.
 
 The summary reason names the split instead of a single "shipped nothing"
-share, for example "Of 40 runs: 25 opened a PR, 5 found nothing to do, 3
+share, for example "...; of 40 runs: 25 opened a PR, 5 found nothing to do, 3
 asked a person, 7 gave up; 6 rework runs pushed nothing". It is shown when at
 least a quarter of runs gave up or failed, or when a rework run pushed
 nothing.

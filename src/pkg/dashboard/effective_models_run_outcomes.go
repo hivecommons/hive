@@ -90,8 +90,9 @@ func reworkPushKnown(rec TaskRunRecord) bool {
 }
 
 // prModelSummaryRunSplit renders a row's runs as the split behind its
-// verdict, e.g. "Of 40 runs: 25 opened a PR, 5 found nothing to do, 3 asked
-// a person, 7 gave up; 6 rework runs pushed nothing". Zero categories are
+// verdict, e.g. "of 40 runs: 25 opened a PR, 5 found nothing to do, 3 asked
+// a person, 7 gave up; 6 rework runs pushed nothing". It is lower case: the
+// caller capitalises it only when it starts the sentence. Zero categories are
 // left out; "" when there is nothing to say.
 func prModelSummaryRunSplit(c prModelSummaryCounts) string {
 	var parts []string
@@ -109,12 +110,12 @@ func prModelSummaryRunSplit(c prModelSummaryCounts) string {
 	add(c.failed, "failed")
 	out := ""
 	if c.runs > 0 && len(parts) > 0 {
-		out = fmt.Sprintf("Of %s: %s", prModelSummaryPlural(c.runs, "run", "runs"), strings.Join(parts, ", "))
+		out = fmt.Sprintf("of %s: %s", prModelSummaryPlural(c.runs, "run", "runs"), strings.Join(parts, ", "))
 	}
 	if c.reworkNoPush > 0 {
 		rework := prModelSummaryPlural(c.reworkNoPush, "rework run", "rework runs") + " pushed nothing"
 		if out == "" {
-			return strings.ToUpper(rework[:1]) + rework[1:]
+			return rework
 		}
 		out += "; " + rework
 	}
