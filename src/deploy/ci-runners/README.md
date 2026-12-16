@@ -413,7 +413,8 @@ the DinD pod does not give), `static-security` `codeql-*` (large toolchain
 download), `mutation-advisory` (pkg/dashboard mutation runs hold two full
 test builds for up to 35 minutes and lost their pool runner 22-26 minutes in,
 19 times in under three hours, #24333; the switch name is no longer read), the
-`ubuntu-24.04-arm` lane (no arm pool), fork PRs (security boundary), plus release and scheduled workflows. Most remaining hosted minutes
+`ubuntu-24.04-arm` lane (no arm pool), fork PRs (security boundary), plus
+release and scheduled workflows. Most remaining hosted minutes
 are fork PRs and integration candidates, so this phase removes roughly 10% to
 15% of hosted minutes (about 14 minutes and 7 jobs per PR head) but a larger
 share of hosted jobs; a larger cut needs an arm or second pool, or a policy
