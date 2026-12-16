@@ -174,7 +174,7 @@ func TestStageTrackerPersonTakeoverField(t *testing.T) {
 		s  *Server
 		it StageTrackerItem
 	}{
-		"timer off":           {personTakeoverServer("", ""), human},
+		"timer off":           {personTakeoverServer("0", "0"), human},
 		"not a person":        {s, StageTrackerItem{Kind: "pr", Repo: "acme/widget", Number: 9, Stage: 72, Author: "contributor", AuthorKind: authorKindClanker}},
 		"unlisted repository": {s, StageTrackerItem{Kind: "pr", Repo: "acme/other", Number: 7, Stage: 71, Author: "someone", AuthorKind: authorKindHuman}},
 		"not at 071 / 072":    {s, StageTrackerItem{Kind: "pr", Repo: "acme/widget", Number: 7, Stage: stagelabels.NeedsDecision.Number(), Author: "someone", AuthorKind: authorKindHuman}},
