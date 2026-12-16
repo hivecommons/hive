@@ -1046,7 +1046,17 @@
     .ham-decision-pop:focus { outline: none; }
     .ham-decision-pop p { margin: var(--sp-1) 0 0; overflow-wrap: anywhere; }
     .ham-decision-head { font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* One fixed layout for every needs-human row (hivecommons/hive#24141):
+       the two named headings, the main action first, Details folded. */
+    .ham-decision-h { margin: var(--sp-2) 0 0; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-faint); text-transform: uppercase; }
+    .ham-decision-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-1) var(--sp-2); margin: var(--sp-1) 0 0; font-size: var(--fs-xs); }
+    .ham-decision-facts dt { color: var(--text-faint); }
+    .ham-decision-facts dd { margin: 0; color: var(--text-muted); overflow-wrap: anywhere; }
     .ham-decision-q { font-weight: var(--fw-semibold); color: var(--text); }
+    /* A row's #N link opens GitHub: the same ↗ mark as its actions, drawn as
+       a pseudo-element so the row's visible text stays the ref alone
+       (hivecommons/hive#24141 P0-2). */
+    .ham-ref::after { content: " ↗"; font-size: var(--fs-xs); color: var(--text-faint); }
     .ham-decision-redundant { margin: 0; }
     .ham-decision-blocker { font-size: var(--fs-xs); color: var(--text-muted); }
     .ham-capability-gap { color: var(--amber); }
@@ -1132,6 +1142,12 @@
       .ham-head-cols .ham-badges > .ham-badge-mod.ham-mod-ask > .ham-mod-ico { margin-right: 0; }
       .ham-head-cols .ham-human-gate > .ham-gate-status > .ham-mod-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
       .ham-head-cols .ham-human-gate > .ham-gate-status { position: relative; padding-right: var(--sp-2); }
+      /* The one verb the stacked head keeps inline must never crowd the …
+         out of the pill: it is the way to every other action on a narrow
+         screen (hivecommons/hive#24141), and the status icon beside it
+         opens the same actions as a popover. */
+      .ham-head-cols .ham-human-gate > .ham-gate-status { flex: 0 1 auto; }
+      .ham-head-cols .ham-human-gate .ham-gate-more-wrap { flex: 0 0 auto; }
       .ham-row .ham-seg { padding: 0 var(--sp-2) 0 var(--sp-3); }
       .ham-row .ham-seg.cap { flex-basis: 2em; }
       .ham-since { width: 3em; }

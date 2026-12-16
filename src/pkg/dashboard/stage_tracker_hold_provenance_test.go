@@ -154,6 +154,7 @@ func TestStageTrackerHoldProvenanceJS(t *testing.T) {
 		jsFunc(t, html, "stageTrackerRegressionHandled"),
 		jsFunc(t, html, "stageTrackerRegressionText"),
 		jsFunc(t, html, "stageTrackerDecisionOf"),
+		jsFunc(t, html, "stageTrackerHumanAskOf"),
 		jsFunc(t, html, "stageTrackerHoldPill"),
 		jsFunc(t, html, "stageTrackerHoldTip"),
 		jsConstBlock(t, html, "STAGE_TRACKER_ICONS"),
