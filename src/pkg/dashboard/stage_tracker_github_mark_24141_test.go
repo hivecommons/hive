@@ -5,6 +5,28 @@ import (
 	"testing"
 )
 
+// The fixture is copied here, not shared with stage_tracker_blocker_js_test.go:
+// that name ends in _js_test.go, which Go reads as a GOOS=js constraint, so it
+// is not compiled on linux and its constants are undefined there.
+const stageTrackerGitHubMarkFixture = `
+const appURL = 'https://github.com/organizations/o/settings/installations/1';
+const why = "Hive can't do this one: the GitHub App has no ` + "`workflows`" + ` permission, so it cannot push changes to .github/workflows/*.";
+const decision = { question: 'Grant the App workflows permission, or close as partially addressed?', asked_by: 'the scanner', since: '2026-10-20T19:33:00Z',
+  blocker: why, blocker_reason: 'capability:workflows-permission',
+  options: [
+    { action: 'decide:delegate', label: 'Let hive decide', enabled: false, reason_if_disabled: why + ' A decision cannot grant a permission.' },
+    { action: 'open:app-settings', label: 'Grant the App workflows permission', enabled: true, url: appURL },
+    { action: 'blocker:recheck', label: 'Re-check permissions', enabled: true },
+    { action: 'blocker:patch', label: 'Prepare the patch for a person to push', enabled: false, reason_if_disabled: 'No human-authorised push identity is configured.' },
+    { action: 'blocker:close-partial', label: 'Mark partially addressed and close', enabled: true },
+    { action: 'blocker:wait', label: 'Keep waiting', enabled: true },
+  ] };
+const issue = { repo: 'hivecommons/hive', kind: 'issue', number: 14976, title: '[shared-ci] Go module proxy stream resets', url: 'https://github.com/hivecommons/hive/issues/14976',
+  stage: 45, stage_since: '2026-10-20T19:33:00Z', modifiers: ['needs-human'], decision_needed: decision,
+  blocker: { kind: 'capability:workflows-permission', short: 'App lacks workflows permission', permission: 'workflows', since: '2026-10-20T19:33:00Z' } };
+const ctx = { user: true, canHold: true, canHuman: true };
+`
+
 // hivecommons/hive#24141 (P0-2): one mark for where a tracker action
 // happens. An action that opens a GitHub page shows ↗; an in-Hive lead
 // pill keeps its ▸. "Grant the App permission" opens GitHub App settings
@@ -13,7 +35,7 @@ func TestStageTrackerGitHubActionsWearArrow(t *testing.T) {
 	html := indexHTML(t)
 	runStageTrackerRowActionsScript(t, stageTrackerDecisionPopPreamble(t, html)+
 		jsFunc(t, html, "stageTrackerBlockerOptionUrl")+"\n"+
-		stageTrackerBlockerFixture+`
+		stageTrackerGitHubMarkFixture+`
 // The helpers: GitHub-bound ids get ↗ once; in-Hive verbs keep their label.
 assert.strictEqual(stageTrackerActionOpensGitHub({ id: 'open' }), true);
 assert.strictEqual(stageTrackerActionOpensGitHub({ action: 'open:app-settings' }), true);
