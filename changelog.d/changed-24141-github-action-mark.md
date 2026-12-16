@@ -1,0 +1,1 @@
+- Activity monitor: actions that open a GitHub page now carry a `↗` (Open on GitHub in the row menu and merge banner, the decision popover, result toasts), and "Grant the App permission" as a row's lead button shows `↗` instead of the in-Hive `▸`, so it no longer looks like it acts inside Hive ([#24141](https://github.com/hivecommons/hive/issues/24141)).
