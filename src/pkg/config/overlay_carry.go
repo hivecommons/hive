@@ -57,9 +57,9 @@ var overlayHandledKeys = map[string]bool{
 	"review":         true,
 	"agent_sandbox":  true,
 	"repos":          true,
-	// project: adoptOverlayRepoOpenPRs takes only open_prs from each repo
-	// policy, so the config file's companion repos and the watched-repo
-	// filter stay authoritative. Carrying the whole block would undo that.
+	// project: only repo open-PR policy and pause state have dedicated
+	// adoption rules. Carrying the whole block would undo the config
+	// file's watched-repo filter and companion repositories.
 	"project": true,
 }
 

@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-16 (v6.233.0)
+
+### Added
+
+- Added an opt-in sweep that keeps gate proposals from parking silently as needs-human ([#24267](https://github.com/hivecommons/hive/issues/24267)). Architect, sec-check and telemetry lanes file "Gate proposal" issues with `--needs-decision`; one day's pile showed eight of eight were mechanically implementable and closed within hours once implementation was dispatched. With `decisions.gate_proposal.stale_after` set (a Go duration, e.g. `168h`; unset or `0` keeps the sweep off), a gate proposal parked that long with no `Risk: owner-only` rationale and no implementing pull request gets one note (refreshed in place, audited as `gate_proposal_stale_noted`) naming the two ways out: dispatch implementation or record what specifically requires a human. The sweep never un-parks, labels or closes the issue; the choice stays with a maintainer or the delegate.
+
 ## 2026-12-16 (v6.232.1)
 
 ### Changed
