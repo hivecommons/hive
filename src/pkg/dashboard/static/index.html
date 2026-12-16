@@ -39019,14 +39019,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_WAITING_FILTER_PARAM = 'waiting-on-you';
     // The Your turn list's sub-filters, in order. Each names the server's
     // wait kinds it keeps; All keeps every item in the set. The same list
-    // is drawn on every surface that opens the set.
-    const STAGE_TRACKER_YOUR_TURN_FILTERS = [
-      { id: 'all', label: 'All', kinds: [] },
-      { id: 'decisions', label: 'Decisions', kinds: ['needs-decision'] },
-      { id: 'triage', label: 'Triage', kinds: ['triage'] },
-      { id: 'review-merge', label: 'Review & merge', kinds: ['ready-for-human-merge', 're-review-requested', 'approve-needed'] },
-      { id: 'release', label: 'Release to agent', kinds: ['returned-to-contributor', 'returned-to-contributor-offline', 'other-human-wait'] },
-    ];
+    // is drawn on every surface that opens the set, and the hub board pins
+    // it verbatim (TestActivityDisplay_DefinesTrackerViewGlobalsWithSpokeValues),
+    // so it stays one line the contract test can read.
+    const STAGE_TRACKER_YOUR_TURN_FILTERS = [ { id: 'all', label: 'All', kinds: [] }, { id: 'decisions', label: 'Decisions', kinds: ['needs-decision'] }, { id: 'triage', label: 'Triage', kinds: ['triage'] }, { id: 'review-merge', label: 'Review & merge', kinds: ['ready-for-human-merge', 're-review-requested', 'approve-needed'] }, { id: 'release', label: 'Release to agent', kinds: ['returned-to-contributor', 'returned-to-contributor-offline', 'other-human-wait'] } ];
     const STAGE_TRACKER_WAIT_KIND_WORDS = {
       'needs-decision': 'needs your decision',
       'triage': 'needs your triage',
