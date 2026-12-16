@@ -2003,7 +2003,12 @@
           danger: !!sentinel,
         };
       }
-      return { title: 'Let hive decide', message: (sentinel ? sentinel + '\n\n' : '') + 'Let the hive decide ' + refs + ' as the owner\'s delegate, under the owner-delegate policy? ' + STAGE_TRACKER_DELEGATE_EXPLANATION, confirmLabel: 'Let hive decide', danger: !!sentinel };
+      // A sentinel hold on a red head keeps the delegate decision, but the
+      // dialog still says CI is red (the server's popover consequence and
+      // the verb hover do too): nothing is approved or merged on that head.
+      const ciRed = list.length && typeof stageTrackerCIGateState === 'function' && list.every(it => stageTrackerCIGateState(it) === 'red');
+      const ciWhyRed = ciRed && typeof stageTrackerCIWhyRed === 'function' ? stageTrackerCIWhyRed(list[0]).trim() : '';
+      return { title: 'Let hive decide', message: (sentinel ? sentinel + '\n\n' : '') + (ciWhyRed ? ciWhyRed + '\n\n' : '') + 'Let the hive decide ' + refs + ' as the owner\'s delegate, under the owner-delegate policy? ' + STAGE_TRACKER_DELEGATE_EXPLANATION, confirmLabel: 'Let hive decide', danger: !!sentinel };
     }
     // The "Let hive decide" preview (hivecommons/hive#15126), redesigned on
     // operator feedback from hive's own spoke (the dialog for

@@ -85,6 +85,9 @@
     const STAGE_TRACKER_CI_NUDGE_POSTS = 'Posts one instruction to the author: make the failing checks pass. Nothing is approved, merged, or re-authored.';
     const STAGE_TRACKER_CI_BLOCKED_VERBS = ['decide:approve', 'decide:merge-now', 'decide:queue-merge'];
     // How many failing checks the nudge's hover names before "and N more".
+    // The Go side spells the same rule for decision_needed.options
+    // (decisionCINudgeChecksNamed in stage_tracker_decision.go): keep the
+    // two in step.
     const STAGE_TRACKER_CI_FAILING_NAMED = 3;
     // Pure: the CI state of the item whose decision is asked — its own PR,
     // or the one parked nested PR an issue row decides.
@@ -131,16 +134,12 @@
       const list = ci && Array.isArray(ci.checks_failing) ? ci.checks_failing : [];
       return list.map(n => String(n || '').trim()).filter(Boolean);
     }
-    // Pure: whether the author nudge is the row's delegate verb. Only a head
-    // with a check actually failing asks its author to fix anything.
-    function stageTrackerCINudgesAuthor(item) {
-      return stageTrackerCIGateState(item) === 'red';
-    }
-    // Pure: whether the nudge is offered on this row. A sentinel hold is a
-    // maintainer confirmation, not a repair, so its delegate verb is "Let
-    // hive decide" even on a red head.
+    // Pure: whether the nudge is offered on this row. Only a head with a
+    // check actually failing asks its author to fix anything, and a
+    // sentinel hold is a maintainer confirmation, not a repair, so its
+    // delegate verb is "Let hive decide" even on a red head.
     function stageTrackerCINudgeOffered(item) {
-      if (!stageTrackerCINudgesAuthor(item)) return false;
+      if (stageTrackerCIGateState(item) !== 'red') return false;
       return !(item && item.sentinel_alert && !item.sentinel_notice);
     }
     // Pure: " (lint, build)", the failing checks named for the hover and the
@@ -152,12 +151,19 @@
       const more = failing.length - named.length;
       return ' (' + named.join(', ') + (more > 0 ? ' and ' + more + ' more' : '') + ')';
     }
+    // Pure: why approve and merge are not offered on a red head — the
+    // sentence that rides in front of the delegate option's own
+    // consequence. The Go side's twin is decisionCINudgeWhyRedFor
+    // (stage_tracker_decision.go), with the same named-checks limit.
+    function stageTrackerCIWhyRed(item) {
+      return 'CI is red on this head' + stageTrackerCIFailingWord(item) + ', so nothing is approved or merged. ';
+    }
     // Pure: why approve and merge are not offered, in the option's hover.
     function stageTrackerCIBlockReason(item) {
       if (stageTrackerCIGateState(item) !== 'red') {
         return 'CI has not reported a verdict on this head, so nothing is approved or merged.';
       }
-      return 'CI is red on this head' + stageTrackerCIFailingWord(item) + ', so nothing is approved or merged. ' + STAGE_TRACKER_CI_NUDGE_POSTS;
+      return stageTrackerCIWhyRed(item) + STAGE_TRACKER_CI_NUDGE_POSTS;
     }
     // Pure: the options a CI-blocked head must not offer.
     function stageTrackerCIVerbBlocked(id, item) {
@@ -170,14 +176,21 @@
     // Pure: a decline/merge option list narrowed by the head's CI state, the
     // same rule the server applies to decision_needed.options: the approval
 // and the merges go on a red or inconclusive head, and only a head with a
-    // failing blocking check reads delegate as the author nudge.
+    // failing blocking check reads delegate as the author nudge. A sentinel
+    // hold on a red head keeps "Let hive decide", but its consequence still
+    // carries the CI-red warning (the server's decisionApplyCIGate does the
+    // same for the popover), so a delegate decision is never offered beside
+    // failing CI with no hint of it.
     function stageTrackerCIGateOptions(options, item) {
       const blocked = stageTrackerCIBlocksHead(item);
       const nudge = blocked && stageTrackerCINudgeOffered(item);
+      const red = stageTrackerCIGateState(item) === 'red';
       const reason = nudge ? stageTrackerCIBlockReason(item) : '';
       return (options || []).filter(o => !(blocked && o && STAGE_TRACKER_CI_BLOCKED_VERBS.indexOf(o.id) >= 0)).map(o => {
-        if (!nudge || !o || o.id !== 'decide:delegate') return o;
-        return Object.assign({}, o, { label: STAGE_TRACKER_CI_NUDGE_LABEL, consequence: reason });
+        if (!o || o.id !== 'decide:delegate') return o;
+        if (nudge) return Object.assign({}, o, { label: STAGE_TRACKER_CI_NUDGE_LABEL, consequence: stageTrackerCIBlockReason(item) });
+        if (red) return Object.assign({}, o, { consequence: stageTrackerCIWhyRed(item) + String(o.consequence || '') });
+        return o;
       });
     }
     // Pure: whether the hive parks the row on a person. A PR (or an issue

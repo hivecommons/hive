@@ -1038,7 +1038,7 @@ func widgetActivityDetailRows(tr *StageTrackerResponse, now time.Time) []widgetA
 			NeedsHuman:    needsHuman,
 			OnHold:        it.OnHold,
 			CI:            stageTrackerHumanGateCIState(*lead),
-			SentinelAlert: lead.SentinelAlert && !lead.SentinelNotice,
+			SentinelAlert: stageTrackerSentinelHeld(*lead),
 			Decisions:     widgetActivityDetailDecisions(it.OnHold, merged, decision),
 		}
 		if lead != it {

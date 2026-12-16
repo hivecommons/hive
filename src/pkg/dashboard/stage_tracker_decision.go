@@ -130,7 +130,9 @@ const (
 	// front of what the nudge does.
 	decisionCINudgeWhyRed = "CI is red on this head, so nothing is approved or merged. "
 	// decisionCINudgeChecksNamed bounds the failing check names the reason
-	// prints before "and N more".
+	// prints before "and N more". The SPA spells the same rule for its own
+	// surfaces (stageTrackerCIWhyRed in tracker-gate-truth.js, on
+	// STAGE_TRACKER_CI_FAILING_NAMED): keep the two in step.
 	decisionCINudgeChecksNamed = 3
 )
 
@@ -146,6 +148,8 @@ func decisionCINudgeWarranted(it StageTrackerItem) bool {
 
 // decisionCINudgeWhyRedFor names the failing checks in the red reason, so the
 // author knows what to fix; the plain sentence when the row does not say.
+// The JS twin is stageTrackerCIWhyRed (tracker-gate-truth.js), which the
+// client's verb hover and menu consequence build on the same way.
 func decisionCINudgeWhyRedFor(it StageTrackerItem) string {
 	failing := stageTrackerCIFailingChecks(it)
 	if len(failing) == 0 {
@@ -195,16 +199,20 @@ func decisionCIAdjustedQuestion(state, question string) string {
 // decisionApplyCIGate narrows a PR row's options for its head's CI state:
 // red or inconclusive removes the approval and the merges. Only a red head
 // turns the delegate verb into the author nudge; a sentinel hold keeps "Let
-// hive decide" for the same reason. Any other state leaves the options
+// hive decide" for the same reason — but on a red head its consequence
+// still carries the CI-red warning, so a delegate decision is never offered
+// beside failing CI with no hint of it. Any other state leaves the options
 // unchanged.
 func decisionApplyCIGate(opts []StageTrackerDecisionOption, it StageTrackerItem) []StageTrackerDecisionOption {
 	state := stageTrackerHumanGateCIState(it)
 	if state != gateCIRed && state != gateCIInconclusive {
 		return opts
 	}
-	// A sentinel hold is a maintainer confirmation, not a repair: its
-	// delegate verb stays "Let hive decide" even on a red head.
-	nudge := state == gateCIRed && !(it.SentinelAlert && !it.SentinelNotice)
+// A sentinel hold is a maintainer confirmation, not a repair: its
+	// delegate verb stays "Let hive decide" even on a red head. But on a
+	// red head its consequence still carries the CI-red warning, so a
+	// delegate decision is never offered beside failing CI with no hint of it.
+	nudge := state == gateCIRed && !stageTrackerSentinelHeld(it)
 	out := make([]StageTrackerDecisionOption, 0, len(opts))
 	for _, o := range opts {
 		switch o.Action {
@@ -218,6 +226,11 @@ func decisionApplyCIGate(opts []StageTrackerDecisionOption, it StageTrackerItem)
 			if nudge {
 				o.Label = decisionNudgeFixCILabel
 				o.Consequence = decisionCINudgeWhyRedFor(it) + decisionNudgeFixCIConsequence
+			} else if state == gateCIRed {
+				// A sentinel hold keeps the delegate verb a decision, but
+				// not at the cost of the warning: beside failing CI the
+				// consequence still says why nothing is approved or merged.
+				o.Consequence = decisionCINudgeWhyRedFor(it) + o.Consequence
 			}
 		}
 		out = append(out, o)
@@ -358,7 +371,7 @@ func stageTrackerDecisionForRow(it StageTrackerItem, verdict *review.Aggregate, 
 		return decisionForFiledForHelpPR(it, held)
 	case it.Kind == "pr" && (it.Stage == stagelabels.NeedsDecision.Number() || slices.Contains(it.Modifiers, modNeedsDecision)):
 		return decisionForPR(it, verdict, sentinelLabel, held)
-	case it.Kind == "pr" && it.Stage == stagelabels.ReadyForHumanMerge.Number() && it.SentinelAlert && !it.SentinelNotice:
+	case it.Kind == "pr" && it.Stage == stagelabels.ReadyForHumanMerge.Number() && stageTrackerSentinelHeld(it):
 		// The sentinel is a gate on the PR's real stage, not a stage of its
 		// own (hivecommons/hive#17327): a green, reviewed head sits in the
 		// merge queue as "held" and asks the sentinel question — Approve,

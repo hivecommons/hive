@@ -174,12 +174,27 @@ func TestStageTrackerDecisionOptionsCIGate(t *testing.T) {
 	// is a maintainer confirmation, not a repair (hivecommons/hive#24344).
 	heldRed := ciStatePR("abc1234", "failing")
 	heldRed.SentinelAlert = true
+	heldRed.CIActivity.ChecksFailed = 2
+	heldRed.CIActivity.ChecksFailing = []string{"lint", "build"}
 	dheld := stageTrackerDecisionNeededAt(heldRed, nil, "", now)
 	if dheld == nil {
 		t.Fatal("no decision on the sentinel-held row")
 	}
-	if got := decisionOptionByAction(t, dheld, decisionActionDelegate).Label; got != "Let hive decide" {
+	heldDelegate := decisionOptionByAction(t, dheld, decisionActionDelegate)
+	if got := heldDelegate.Label; got != "Let hive decide" {
 		t.Fatalf("sentinel-held delegate label = %q, want Let hive decide", got)
+	}
+	// The verb stays a decision, but the warning does not go with it: the
+	// consequence still says CI is red and names the failing check, so a
+	// delegate decision is never offered beside failing CI with no hint.
+	if !strings.Contains(heldDelegate.Consequence, "CI is red on this head") {
+		t.Fatalf("sentinel-held red delegate consequence lost the CI-red warning: %q", heldDelegate.Consequence)
+	}
+	if !strings.Contains(heldDelegate.Consequence, "lint") {
+		t.Fatalf("sentinel-held red delegate consequence must name the failing check: %q", heldDelegate.Consequence)
+	}
+	if strings.Contains(heldDelegate.Consequence, decisionNudgeFixCIConsequence) {
+		t.Fatalf("sentinel-held red delegate consequence is the nudge: %q", heldDelegate.Consequence)
 	}
 
 	// 085 decision, CI green: the present set stands.

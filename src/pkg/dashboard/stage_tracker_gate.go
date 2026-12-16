@@ -287,6 +287,15 @@ func stageTrackerCIFailingChecks(it StageTrackerItem) []string {
 	return out
 }
 
+// stageTrackerSentinelHeld reports whether the row is held by a blocking
+// sentinel alert — an alert the trusted-author notice has not downgraded to
+// informational. The one definition for every surface that asks: the
+// decision lanes, the human gate's reasons, the widget rows and the
+// requires-human candidates.
+func stageTrackerSentinelHeld(it StageTrackerItem) bool {
+	return it.SentinelAlert && !it.SentinelNotice
+}
+
 // stageTrackerCIGateBlocksVerb reports a verb a red or inconclusive head
 // must not offer: an approval, or a merge.
 func stageTrackerCIGateBlocksVerb(it StageTrackerItem, verb string) bool {
@@ -324,7 +333,7 @@ func stageTrackerHumanGateReasons(it StageTrackerItem) []string {
 	if (labelled || bare) && strings.TrimSpace(it.UnauthorizedStep) == "" && !blocked && !review {
 		out = append(out, gateReasonDecision)
 	}
-	if it.SentinelAlert && !it.SentinelNotice {
+	if stageTrackerSentinelHeld(it) {
 		out = append(out, gateReasonSentinel)
 	}
 	if it.Hold != nil || slices.Contains(it.Modifiers, modHold) {

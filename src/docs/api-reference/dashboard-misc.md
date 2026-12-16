@@ -33,7 +33,9 @@ verdict), `running`, or omitted when there is no evidence. A `red` or
 `decision_needed.options` drop them). Only a `red` head (a check actually
 failing) relabels `decide:delegate` `Ask author to fix CI`: it posts one
 instruction to make the named checks pass and nothing else. An `inconclusive`
-head and a sentinel hold keep `Let hive decide` ([#24344](https://github.com/hivecommons/hive/issues/24344)). `answered` is true when the reviewer
+head and a sentinel hold keep `Let hive decide`; on a `red` head a sentinel
+hold's delegate option keeps the verb but its consequence still says CI is
+red ([#24344](https://github.com/hivecommons/hive/issues/24344)). `answered` is true when the reviewer
 asked for a person's sign-off on this head and the hive no longer parks the PR
 on it, with `answered_by` the person who answered when one is known and
 `answered_via` how: `review` (a GitHub Approve review on the head), `dashboard`

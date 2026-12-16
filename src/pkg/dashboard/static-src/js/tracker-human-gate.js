@@ -148,13 +148,22 @@
       // why approve and merge are gone). A sentinel hold also keeps it.
       const ciNudge = ciBlocked && typeof stageTrackerCINudgeOffered === 'function' && stageTrackerCINudgeOffered(item);
       const ciReason = ciNudge && typeof stageTrackerCIBlockReason === 'function' ? stageTrackerCIBlockReason(item) : '';
+      // A sentinel hold on a red head keeps the verb, not the warning: the
+      // delegate verb's hover still says why approve and merge are gone.
+      const ciRed = typeof stageTrackerCIGateState === 'function' && stageTrackerCIGateState(item) === 'red';
+      const ciWhyRed = ciRed && !ciNudge && typeof stageTrackerCIWhyRed === 'function' ? stageTrackerCIWhyRed(item) : '';
       // A harness that lifts this module alone may not carry the CI tables;
       // no table, no narrowing (the shipped bundle always has them).
       const ciBlockedVerbs = typeof STAGE_TRACKER_CI_BLOCKED_VERBS !== 'undefined' ? STAGE_TRACKER_CI_BLOCKED_VERBS : [];
       const ciNudgeLabel = typeof STAGE_TRACKER_CI_NUDGE_LABEL === 'string' ? STAGE_TRACKER_CI_NUDGE_LABEL : 'Ask author to fix CI';
       const out = ids.map(id => ({ id, label: id === 'decide:approve' && onlyDecision ? STAGE_TRACKER_GATE_APPROVE_AS_IS : STAGE_TRACKER_GATE_LABELS[id] || id, posts: STAGE_TRACKER_GATE_POSTS[id] || '' }))
         .filter(v => !(ciBlocked && ciBlockedVerbs.indexOf(v.id) >= 0))
-        .map(v => (ciNudge && v.id === 'decide:delegate' ? Object.assign({}, v, { label: ciNudgeLabel, posts: ciReason || v.posts }) : v));
+        .map(v => {
+          if (v.id !== 'decide:delegate') return v;
+          if (ciNudge) return Object.assign({}, v, { label: ciNudgeLabel, posts: ciReason || v.posts });
+          if (ciWhyRed) return Object.assign({}, v, { posts: ciWhyRed + (v.posts || '') });
+          return v;
+        });
       const taken = out.map(v => String(v.label).replace(/…$/, '').toLowerCase());
       (Array.isArray(modelVerbs) ? modelVerbs : []).forEach(verb => {
         const v = String(verb || '').trim();
