@@ -560,7 +560,7 @@ func claudeExtraUsage(spendRaw, extraRaw json.RawMessage) *ExtraUsage {
 // claudeCreditsPlanType is the plan note a credits-only login carries: the
 // login spends usage credits under a monthly cap, not a subscription
 // (hivecommons/hive#24360). The dashboard prefixes it with "Plan: ".
-const claudeCreditsPlanType = "usage credits (no subscription)"
+const claudeCreditsPlanType = "usage credits (no subscription)" // #nosec G101 -- dashboard plan label, not a credential
 
 // claudeCreditsWindowID names the single window of a credits-only reading:
 // the monthly usage-credit cap. Kind "monthly" matches the Copilot and Kiro
