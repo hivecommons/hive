@@ -304,6 +304,12 @@ type governorPRModelEffectiveness struct {
 	VerifiedPRRunRate  float64 `json:"verified_pr_run_rate"`
 	FailureRate        float64 `json:"failure_rate"`
 	NothingToShipRate  float64 `json:"nothing_to_ship_rate"`
+	// VerifiedPRRuns / NothingToShipRuns and the run outcome split (#24302):
+	// the counts the summary's run split reads, the same values as the
+	// contributeEffectiveModelRow fields of the same names.
+	VerifiedPRRuns    int `json:"verified_pr_runs"`
+	NothingToShipRuns int `json:"nothing_to_ship_runs"`
+	effectiveRunOutcomeSplit
 	// Failure attribution (#22323, part of #22313): the failed-run split and
 	// setup reliability behind the rates, so the governor view shows the
 	// same columns as the contributor Operations card (#22325).
@@ -413,10 +419,12 @@ func (s *Server) buildGovernorPRModels(q url.Values) (governorPRModelsResponse, 
 	// 30d/All windows keep PRs the bounded live scan no longer lists.
 	attributed, history := s.prModelsAttributedPRs(actionable)
 	windowDur := governorPRModelsWindowDuration(window)
-	runs, rotated, _ := readEffectiveModelRuns(s.effectiveModelTaskRunLogPath(), windowDur)
+	// Rework (fix-pr) records join the scored runs (#24302); coverage
+	// describes the primary run history only.
+	runs, rotated, _ := readEffectiveModelRunsWithRework(s.effectiveModelTaskRunLogPath(), windowDur)
 	now := time.Now()
 	opts.Now = now
-	cov := effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
+	cov := effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), primaryTaskRuns(runs), rotated, now)
 	applyAttributedPRHistoryCoverage(&cov, history, attributed, windowDur, now)
 	// #22324: the same PR-history window clamp as
 	// /api/contribute/effective-models, so both endpoints score the same
@@ -762,6 +770,10 @@ func governorPRModelEffectivenessFor(row contributeEffectiveModelRow) governorPR
 		VerifiedPRRunRate:  row.VerifiedPRRunRate,
 		FailureRate:        row.FailureRate,
 		NothingToShipRate:  row.NothingToShipRate,
+
+		VerifiedPRRuns:           row.VerifiedPRRuns,
+		NothingToShipRuns:        row.NothingToShipRuns,
+		effectiveRunOutcomeSplit: row.effectiveRunOutcomeSplit,
 
 		TaskFailedRuns:        row.TaskFailedRuns,
 		UnspecifiedFailedRuns: row.UnspecifiedFailedRuns,

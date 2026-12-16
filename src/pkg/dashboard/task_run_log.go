@@ -108,8 +108,16 @@ type TaskRunRecord struct {
 	TS      string `json:"ts"`
 	TaskID  string `json:"task_id"`
 	TaskGen uint64 `json:"task_gen,omitempty"`
-	Repo    string `json:"repo,omitempty"`
-	Number  int    `json:"number,omitempty"`
+	// Kind is "fix-pr" on a rework record (hivecommons/hive#24302), written
+	// to the separate rework log (fix_task_run_log.go), never to this one;
+	// empty on a primary issue run. FixPush says whether that rework run
+	// pushed a fix ("pushed", "not_pushed", empty when unknown) and FixPRs
+	// names the PRs it was sent to fix (owner/repo#N).
+	Kind    string   `json:"kind,omitempty"`
+	FixPush string   `json:"fix_push,omitempty"`
+	FixPRs  []string `json:"fix_prs,omitempty"`
+	Repo    string   `json:"repo,omitempty"`
+	Number  int      `json:"number,omitempty"`
 	// RepeatOfferCount is the number of earlier logged runs for the same issue.
 	// Zero means this log has not seen the issue offered before.
 	RepeatOfferCount int    `json:"repeat_offer_count,omitempty"`
@@ -387,31 +395,7 @@ func (h *ContributeWSHub) appendTaskRun(rec TaskRunRecord) {
 		return
 	}
 
-	taskRunMu.Lock()
-	defer taskRunMu.Unlock()
-	path := h.taskRunLogPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		if h != nil && h.logger != nil {
-			h.logger.Warn("[contribute-ws] task-run log directory creation failed", "error", err)
-		}
-		return
-	}
-	// Rotate BEFORE appending so the live file never exceeds the cap by more
-	// than one record.
-	if st, err := os.Stat(path); err == nil && st.Size() >= taskRunLogMaxBytes {
-		_ = os.Rename(path, path+".1") // replaces any previous .1: bounded at 2 files
-	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		if h != nil && h.logger != nil {
-			h.logger.Warn("[contribute-ws] task-run log open failed", "error", err)
-		}
-		return
-	}
-	defer f.Close()
-	if _, err := f.Write(append(data, '\n')); err != nil && h != nil && h.logger != nil {
-		h.logger.Warn("[contribute-ws] task-run log write failed", "error", err)
-	}
+	h.writeTaskRunLine(h.taskRunLogPath(), data, "task-run log")
 }
 
 // taskRunBackendStats is the per-backend aggregate served by

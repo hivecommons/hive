@@ -212,6 +212,11 @@ type prModelSummaryCounts struct {
 	merged, firstPass   int
 	closed              int
 	runs, failed, empty int
+	// The run split (#24302): verified PR runs and the no-PR runs that
+	// concluded something (none charged), and the rework runs whose push is
+	// known with those that pushed nothing (charged by their own factor).
+	verified, noWork, decision, blocked, wrongBase int
+	reworkKnown, reworkNoPush                      int
 }
 
 func prModelSummaryCountsFor(eff *governorPRModelEffectiveness, merged, firstPass, closed int) prModelSummaryCounts {
@@ -222,6 +227,11 @@ func prModelSummaryCountsFor(eff *governorPRModelEffectiveness, merged, firstPas
 	c.runs = max(0, eff.RunCount-eff.UnspecifiedFailedRuns)
 	c.failed = eff.TaskFailedRuns
 	c.empty = int(math.Round(eff.NothingToShipRate * float64(eff.NothingToShipRateN)))
+	c.verified = eff.VerifiedPRRuns
+	c.noWork, c.decision = eff.NoWorkNeededRuns, eff.NeedsDecisionRuns
+	c.blocked, c.wrongBase = eff.BlockedRuns, eff.WrongBaseRuns
+	c.reworkKnown = eff.ReworkPushedRuns + eff.ReworkNoPushRuns
+	c.reworkNoPush = eff.ReworkNoPushRuns
 	return c
 }
 
@@ -245,6 +255,13 @@ func (c prModelSummaryCounts) interval() (low, high float64, ok bool) {
 		low *= math.Max(0, 1-failHigh) * math.Max(0, 1-emptyHigh)
 		high *= math.Max(0, 1-failLow) * math.Max(0, 1-emptyLow)
 	}
+	// Rework runs that pushed nothing (#24302), over the rework runs whose
+	// push is known.
+	if c.reworkKnown > 0 {
+		rLow, rHigh, _ := wilsonInterval(c.reworkNoPush, c.reworkKnown)
+		low *= math.Max(0, 1-rHigh)
+		high *= math.Max(0, 1-rLow)
+	}
 	return low, high, true
 }
 
@@ -252,6 +269,7 @@ func (c prModelSummaryCounts) interval() (low, high float64, ok bool) {
 // alone, the baseline for rows with no recorded runs.
 func (c prModelSummaryCounts) firstPassInterval() (low, high float64, ok bool) {
 	c.runs, c.failed, c.empty = 0, 0, 0
+	c.reworkKnown, c.reworkNoPush = 0, 0
 	return c.interval()
 }
 
@@ -322,6 +340,8 @@ func buildGovernorPRModelsSummaryFacts(resp governorPRModelsResponse, facts *prM
 		pool.runs += p.counts.runs
 		pool.failed += p.counts.failed
 		pool.empty += p.counts.empty
+		pool.reworkKnown += p.counts.reworkKnown
+		pool.reworkNoPush += p.counts.reworkNoPush
 		ok := prModelSummaryMeetsSample(sample, p.counts.merged, p.runCount)
 		rows = append(rows, pending{row: p.row, counts: p.counts, ok: ok, key: prModelSummaryRowKey(b.Model)})
 	}
@@ -362,6 +382,9 @@ func buildGovernorPRModelsSummaryFacts(resp governorPRModelsResponse, facts *prM
 		out.Baseline = out.BaselineFirstPass
 		if pool.runs > 0 {
 			out.Baseline *= math.Max(0, 1-float64(pool.failed)/float64(pool.runs)) * math.Max(0, 1-float64(pool.empty)/float64(pool.runs))
+		}
+		if pool.reworkKnown > 0 {
+			out.Baseline *= math.Max(0, 1-float64(pool.reworkNoPush)/float64(pool.reworkKnown))
 		}
 		if low, high, ok := pool.interval(); ok {
 			out.BaselineInterval = []float64{low, high}
@@ -485,12 +508,18 @@ func prModelSummaryReason(r governorPRModelSummaryRow, c prModelSummaryCounts, s
 	} else if r.FirstPassRate != nil {
 		parts = append(parts, fmt.Sprintf("%s of merged PRs passed on the first try", prModelSummaryPct(*r.FirstPassRate)))
 	}
-	if c.runs > 0 {
-		if rate := float64(c.empty) / float64(c.runs); rate >= prModelSummaryRunConcern {
-			parts = append(parts, fmt.Sprintf("%s of runs shipped nothing", prModelSummaryPct(rate)))
+	// The runs behind the verdict, as their split rather than one "shipped
+	// nothing" share (#24302): said when a charged share is a concern, or
+	// when a rework run pushed nothing.
+	if c.runs > 0 || c.reworkNoPush > 0 {
+		concern := c.reworkNoPush > 0
+		if c.runs > 0 {
+			concern = concern ||
+				float64(c.empty)/float64(c.runs) >= prModelSummaryRunConcern ||
+				float64(c.failed)/float64(c.runs) >= prModelSummaryRunConcern
 		}
-		if rate := float64(c.failed) / float64(c.runs); rate >= prModelSummaryRunConcern {
-			parts = append(parts, fmt.Sprintf("%s of runs failed", prModelSummaryPct(rate)))
+		if split := prModelSummaryRunSplit(c); concern && split != "" {
+			parts = append(parts, split)
 		}
 	}
 	if r.MedianTimeToMergeMinutes != nil {

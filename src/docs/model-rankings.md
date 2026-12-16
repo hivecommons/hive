@@ -60,12 +60,51 @@ The rule:
 
 Rows are grouped Good, Mixed, Poor, Not enough data, and within a group by
 the low end of the interval. Each row carries a one-line `reason` in plain
-words (merge rate, first-pass rate, a run problem when at least a quarter of
-runs failed or shipped nothing, and the typical time to merge) and at most
+words (merge rate, first-pass rate, the split of its runs when at least a
+quarter of runs failed or gave up or a rework run pushed nothing (see below),
+and the typical time to merge) and at most
 five numbers: merged PRs, merge rate (merged over merged + closed unmerged),
 first-pass rate, median time to merge and cost per merged PR. `columns`
 lists only the numbers some row has data for in the window; the dashboard
 hides the rest instead of showing a dash on every row.
+
+## Runs that opened no PR, and rework runs (#24302)
+
+A completed run with no verified pull request is classified by its verdict,
+and only a run that gave up counts against the model:
+
+- `no_work_needed`: **found nothing to do** (`no_work_needed_runs`). Not
+  charged.
+- `needs_decision`: **asked a person** (`needs_decision_runs`). Not charged.
+- `wrong_base`: **named another branch** (`wrong_base_runs`). Not charged.
+- `blocked`, or an `idle` the hub demoted from `blocked` because its reason
+  was the contributor's own tooling (push refused, token scope,
+  credentials): **were blocked** (`blocked_runs`). Not charged: the block is
+  an external dependency or the setup's, not the model's.
+- `idle`, no verdict, or a PR that did not verify: **gave up**
+  (`nothing_to_ship_runs`). This is the nothing-to-ship count the score and
+  the verdict charge.
+
+Rework (fix-pr) runs are counted too. Each fix-pr task the relay finishes or
+fails writes a record with `kind: "fix-pr"` to `fix-task-runs.jsonl`, beside
+the task-run log; only the model rankings read it, so rework never changes
+primary run counts, the scheduler or the Contributor History card. A record
+says `fix_push: "pushed"` when the terminal frame named one of the task's
+PRs (the relay keeps it only when the head moved during the task),
+`"not_pushed"` when the relay looked for a push and found none (a verdict or
+idle-chrome completion, or a failure on the task's merits), and nothing when
+the frame did not say (the parallel and preempt fix paths report only their
+exit). Rows carry `rework_runs`, `rework_pushed_runs` and
+`rework_no_push_runs`; rework runs the contributor's own environment refused
+are left out. The score and the verdict interval multiply in one more factor,
+one minus the upper Wilson bound of rework runs that pushed nothing over the
+rework runs whose push is known.
+
+The summary reason names the split instead of a single "shipped nothing"
+share, for example "Of 40 runs: 25 opened a PR, 5 found nothing to do, 3
+asked a person, 7 gave up; 6 rework runs pushed nothing". It is shown when at
+least a quarter of runs gave up or failed, or when a rework run pushed
+nothing.
 
 ## Model spellings: one model, one row
 
@@ -87,7 +126,8 @@ counts stay its own, so nothing is merged on a guess. Only parameter counts
 A model row's score is the Wilson 95% lower bound of its first-pass merge
 rate (merged without a review-requested fix round), multiplied by one minus
 the upper Wilson bound of its failure rate and one minus the upper bound of
-its nothing-to-ship rate (completed runs that opened no pull request). Wilson
+its nothing-to-ship rate (completed runs that gave up: no pull request and no
+conclusion, see below). Wilson
 bounds are pessimistic on purpose: a perfect record over a handful of PRs or
 runs scores below a near-perfect record over many, and the bounds use the
 same 95% confidence level everywhere.
