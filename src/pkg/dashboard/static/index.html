@@ -2352,6 +2352,27 @@
       .ham-fresh .ham-fresh-pull { appearance: none; -webkit-appearance: none; margin: 0; padding: var(--sp-1) var(--sp-2); min-height: var(--tap-target-touch); border: 0; border-radius: var(--r-pill); background: transparent; color: var(--ham-phone-meta-ink); font: inherit; font-size: var(--ham-phone-chip-fs); cursor: pointer; white-space: nowrap; }
       .ham-fresh .ham-fresh-pull:hover, .ham-fresh .ham-fresh-pull:focus-visible { background: var(--panel-strong); color: var(--text); }
     }
+    @media (max-width: 480px) {
+      #activity-monitor-section .ham-row.ham-row-phone { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: var(--sp-2); row-gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); }
+      #activity-monitor-section .ham-phone-title { flex: 1 1 100%; flex-direction: row; align-items: center; gap: var(--sp-2); min-height: var(--tap-target); }
+      #activity-monitor-section .ham-phone-line { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; }
+      #activity-monitor-section .ham-phone-line .ham-repo-chip { position: relative; min-height: 0; height: auto; padding: var(--sp-1) var(--sp-2); }
+      #activity-monitor-section .ham-phone-line .ham-repo-chip::after { content: ""; position: absolute; left: calc(-1 * var(--sp-1)); right: calc(-1 * var(--sp-1)); top: 50%; height: var(--tap-target); transform: translateY(-50%); }
+      #activity-monitor-section .ham-phone-num { display: inline-flex; align-items: center; min-height: var(--tap-target); }
+      #activity-monitor-section .ham-phone-title-text { display: block; flex: 1 1 0; min-width: 0; max-height: var(--tap-target); -webkit-line-clamp: 1; line-height: var(--tap-target); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #activity-monitor-section .ham-phone-title-text.ham-title-expanded { max-height: none; line-height: var(--ham-phone-title-lh); -webkit-line-clamp: unset; white-space: normal; overflow: visible; }
+      #activity-monitor-section .ham-phone-state { display: contents; }
+      #activity-monitor-section .ham-phone-person, #activity-monitor-section .ham-phone-claim { display: none; }
+      #activity-monitor-section .ham-phone-strip { order: 2; flex: 0 1 auto; min-width: 0; }
+      #activity-monitor-section .ham-phone-age { order: 3; }
+      #activity-monitor-section .ham-phone-actions { order: 4; flex: 1 1 auto; min-width: 0; margin-top: 0; }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act[aria-disabled="true"] { flex: 1 1 auto; }
+      #activity-monitor-section .ham-phone-meta { display: none; }
+      #activity-monitor-section .ham-row-phone:has(.ham-phone-person) .ham-phone-meta { display: block; order: 5; flex: 1 1 100%; margin-top: 0; }
+      #activity-monitor-section .ham-row-phone > .cue-event, #activity-monitor-section .ham-row-phone > .ham-current-stage { display: none; }
+      #activity-monitor-section .ham-row-phone.ham-shared-child { padding-left: var(--sp-3); }
+      #activity-monitor-section .ham-row-phone.ham-shared-child::before, #activity-monitor-section .ham-row-phone.ham-shared-child::after, #activity-monitor-section .ham-row-phone.ham-shared-head::before { content: none; }
+    }
     .ham-native-rail { margin: var(--sp-3) 0; padding: 0 var(--sp-2) var(--sp-3) var(--sp-5); font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; position: relative; --ham-train-accent: var(--line-strong); }
     .ham-native-rail::before { content: ''; position: absolute; left: calc(var(--sp-2) + 2px); top: var(--sp-5); bottom: var(--sp-3); border-left: var(--line-width) solid var(--ham-train-accent); }
     .ham-native-rail .ham-native-head { flex-wrap: wrap; padding-left: 0; margin-top: 0; }
@@ -6783,6 +6804,14 @@
         .ham-compact-scroll { animation-name: ham-compact-edge; animation-duration: auto; animation-timing-function: linear; animation-fill-mode: both; animation-timeline: scroll(self inline); }
       }
       #activity-monitor-section { --fs-2xs: var(--fs-sm); --fs-xs: var(--fs-sm); --ham-odo-digit: var(--fs-sm); }
+    }
+    @media (max-width: 480px) {
+      .ham-sticky { flex-wrap: wrap; row-gap: var(--sp-1); align-items: center; }
+      #activity-monitor-section .ham-compact { display: flex; flex: 1 1 100%; flex-wrap: wrap; column-gap: var(--sp-1); row-gap: var(--sp-1); min-width: 0; overflow: visible; animation: none; }
+      #activity-monitor-section .ham-compact-scroll { display: contents; }
+      #activity-monitor-section .ham-compact .ham-chip { padding-left: var(--sp-2); padding-right: var(--sp-2); }
+      #activity-monitor-section .ham-compact .ham-merged-count { flex: 0 0 auto; margin-left: auto; gap: var(--sp-1); padding-left: var(--sp-1); padding-right: var(--sp-1); }
+      #activity-monitor-section .ham-compact .ham-merged-ico { display: none; }
     }
     @media (max-width: 768px) {
       .agent-activity-table { width: max-content; min-width: 100%; }
@@ -16776,6 +16805,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     var anchor = document.getElementById('oc-theme-menu');
     var anchorRect = (anchor && !anchor.hasAttribute('hidden')) ? anchor.getBoundingClientRect() : null;
     var btnRect = btn.getBoundingClientRect();
+    // A hidden trigger (the avatar menu closed under us) has no box; moving the
+    // list now would pin it to the viewport corner. Keep the last good position.
+    if (!btnRect.width || !btnRect.height) return;
     // Measure at the origin so the offsets used below are the list's own size.
     menu.style.right = 'auto';
     menu.style.left = '0px';
@@ -16898,6 +16930,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       var menu = document.getElementById('oc-skin-menu');
       var btn = document.getElementById('oc-skin-btn');
       if (!menu || menu.hasAttribute('hidden')) return;
+      // The list is a submenu of the avatar menu: once that closes, the list
+      // must not stay on screen anchored to nothing.
+      var anchor = document.getElementById('oc-theme-menu');
+      if (anchor && anchor.hasAttribute('hidden')) {
+        closeMenu();
+        return;
+      }
       placeMenu(menu, btn);
     }
     window.addEventListener('resize', repositionMenu);
@@ -28693,6 +28732,24 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return stageTrackerSetDensity(stageTrackerDensity() === STAGE_TRACKER_DENSITY_COMFORTABLE ? STAGE_TRACKER_DENSITY_COMPACT : STAGE_TRACKER_DENSITY_COMFORTABLE);
     }
 
+    // Portrait phones wrap the compact filter bar into two rows; the Merged
+    // odometer joins that wrap instead of holding the strip to ~100px
+    // (#22814). Above the phone row query the chip goes back beside the bar,
+    // so desktop and the 481-640 tier keep their one-line strip.
+    function stageTrackerPhoneBarSync() {
+      const compact = document.getElementById('activity-monitor-compact');
+      const merged = document.getElementById('activity-monitor-merged');
+      const sticky = document.getElementById('activity-monitor-sticky');
+      const live = document.getElementById('activity-monitor-merged-live');
+      if (!compact || !merged || !sticky) return false;
+      if (stageTrackerPhoneLayout()) {
+        if (merged.parentElement !== compact) compact.appendChild(merged);
+        return true;
+      }
+      if (merged.parentElement === compact) sticky.insertBefore(merged, live && live.nextSibling ? live.nextSibling : null);
+      return false;
+    }
+
     // Bulk selection left the row's permanent checkbox (phones only): the row
     // kebab's "Select multiple rows" enters this mode, which reveals the
     // per-row checkboxes and the existing selection bar.
@@ -31858,6 +31915,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const attnLine = document.getElementById('activity-monitor-attn-line');
       if (attnLine) setIfChanged(attnLine, stageTrackerAttentionLineHtml(stageTrackerWaitingOnYou(d).count || 0, attentionAll, f.waitingOnYou, stageTrackerFreshHtml(d, nowMs)));
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
+      if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
       const labelsEl = document.getElementById('activity-monitor-labels');
       if (labelsEl) setIfChanged(labelsEl, stageTrackerLabelsHtml(stageTrackerLabelFacets(d.items, f)));
       stageTrackerRenderLabelDialog();
