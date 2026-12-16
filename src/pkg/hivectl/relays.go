@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Relays (#24315).
@@ -34,6 +36,10 @@ type Relay struct {
 	// Effort is AGENT_REASONING_EFFORT; empty runs the backend's default.
 	Effort       string       `yaml:"effort,omitempty" json:"effort,omitempty"`
 	QuotaReserve QuotaReserve `yaml:"quota_reserve,omitempty" json:"quota_reserve,omitzero"`
+	// Unknown keeps keys this hivectl does not recognise, so a save never drops
+	// a field a newer hivectl added within the same schema version
+	// (docs/contributor-relay.md#profilesyml-schema-policy).
+	Unknown map[string]yaml.Node `yaml:",inline" json:"-"`
 }
 
 // ErrRelayNotFound reports that no relay carries the requested name.
@@ -154,6 +160,8 @@ func (set *ProfileSet) UpdateRelay(name string, next Relay) (Relay, error) {
 		return Relay{}, fmt.Errorf("%w: %q", ErrRelayNotFound, name)
 	}
 	next.Name = relay.Name
+	// Unknown carries over: a field a newer hivectl added is not ours to drop.
+	next.Unknown = relay.Unknown
 	if err := ValidateRelay(next); err != nil {
 		return Relay{}, err
 	}

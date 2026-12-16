@@ -1126,6 +1126,16 @@ The status file's `pid`, `started_at`, and per-start `session` match the PID rec
 
 `hivectl` treats a missing, malformed, dead-process, or mismatched-session status as unknown. A saved generation remains pending until its subscription acknowledges at least that version. The snapshot contains no prompt, task payload, token, credential, or log text.
 
+#### `profiles.yml` schema policy
+
+Several tools can save `profiles.yml` in turn: the CLI, the terminal UI and a desktop client may each drive a different hivectl release. The file's `version` key and these rules keep an older one from erasing what a newer one wrote ([#24540](https://github.com/hivecommons/hive/issues/24540)):
+
+1. **Additive changes keep the version.** A new optional field whose absence means the old behaviour (as `relays`, `selection` and `audit_level` were) does not change `version`.
+2. **Writers preserve unknown keys.** Every hivectl save keeps keys it does not recognise: at the top level, in each profile, relay, repository `selection`, tracked hub and preset. Their values are written back unchanged, including scalar quoting, so `'007'` stays a string. Unknown keys move after the known keys of their mapping. No `hivectl` listing prints them, and `Profile.Redacted` drops them, since a newer release may have added a secret.
+3. **Everything else bumps the version**: a renamed or removed field, a changed meaning, or a field whose absence an older reader would misread. A hivectl that finds a higher `version` than it understands refuses to load the file and asks you to upgrade instead of rewriting it.
+
+A client can check that the hivectl it drives follows rule 2 before sharing the file with another release: `hivectl capabilities -o json` lists `profiles.preserve_unknown` among its `features` and reports the profiles schema version as `schemas["hive.profiles"]`. A hivectl without that feature drops unknown keys on save.
+
 ### Concurrent isolated relays
 
 **v6 only.** Use this when one machine should work for two Hives at the same
