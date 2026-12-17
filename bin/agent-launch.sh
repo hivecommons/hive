@@ -242,6 +242,24 @@ if [[ "$BACKEND" == "copilot" ]]; then
   fi
 fi
 
+# Hive's read relay trust bundle holds only the relay CA, and SSL_CERT_FILE and
+# friends replace a client's whole trust store: non-GitHub HTTPS (Artifactory,
+# PyPI) would fail as self-signed. Append this image's own roots (which carry
+# any corporate CA) and point the CA variables at the merged file (#24623).
+if [[ "${SSL_CERT_FILE:-}" == */.hive/github-read-ca.pem && -r "$SSL_CERT_FILE" ]]; then
+  for _roots in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem; do
+    if [[ -r "$_roots" ]]; then
+      _merged="${SSL_CERT_FILE%.pem}-merged.pem"
+      if cat "$SSL_CERT_FILE" "$_roots" > "$_merged" 2>/dev/null; then
+        export SSL_CERT_FILE="$_merged" GIT_SSL_CAINFO="$_merged" REQUESTS_CA_BUNDLE="$_merged" \
+          CURL_CA_BUNDLE="$_merged" NODE_EXTRA_CA_CERTS="$_merged"
+      fi
+      break
+    fi
+  done
+  unset _roots _merged
+fi
+
 # SECURITY (#4045): the backend CLI re-exports live GitHub credentials into
 # the tool shells it spawns. The Copilot CLI authenticates from its own
 # persistent store (or COPILOT_GITHUB_TOKEN above) and sets GITHUB_TOKEN in
