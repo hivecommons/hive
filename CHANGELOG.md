@@ -11,6 +11,25 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.273.0)
+
+### Added
+
+- `hivectl relay pause <name>` freezes a running relay's current agent and reports the task paused to the hive, so it keeps the task up to its maximum hold. `hivectl relay hand-back <name>` gives the task back at once without booking a failure and keeps the relay connected. `relay resume` undoes either. `relay status` now reports `paused` with `paused_at` and `hold_deadline`, and `hivectl capabilities` lists `relay.pause` and `relay.hand_back`, all without a hive checkout ([#24535](https://github.com/hivecommons/hive/issues/24535)).
+- New opt-in setting `review.trusted_approval_satisfies` (off by default): with `review.require_approval` on, a trusted merger's APPROVED review on a PR's current head now stands in for a review swarm verdict that has not been written yet (none, or incomplete) in both the merge-eligibility classifier and the contributor lane, and the review planner stops asking reviewers about that head, so a PR a maintainer already reviewed no longer waits on a swarm that is short of inference or needs a hand merge that skips the lane's gates. The author's own approval never counts, a swarm `changes_requested`, `reject` or `requires_human` on the head still decides, and every other merge gate still applies ([#24888](https://github.com/hivecommons/hive/issues/24888)).
+
+### Changed
+
+- The Warning-budget ratchet job now skips its test, staticcheck install and comparison on a refresh-only head (a verified hive App merge of the base that leaves the PR diff unchanged), the same rule FOSSA and Mutation already use (`src/docs/ci-refresh-only-heads.md`). It still reports success on every head. This trims about 6.8 runner-minutes from each base refresh of a pull request.
+
+### Fixed
+
+- Beginner hive cards now carry the same ⋯ management menu as the fleet table, offering permissions, pause, funding and delete behind the existing role gates and confirmations, so the "Your hive is ready" guidance points at a control the beginner view actually renders and delete is never a one-click action ([#24829](https://github.com/hivecommons/hive/pull/24829)).
+- The open-PR guard now retries a transient GitHub listing failure (a connection reset mid-read, a 5xx) twice with backoff before failing open, so one dropped connection no longer admits claims whose fix PR is already open for a whole failure window; a quota refusal is still not retried ([#24857](https://github.com/hivecommons/hive/issues/24857)).
+- Hive's test binaries that can reach tmux or agent sessions now refuse to start inside a relay or agent pane, with a message naming the rule, and use a private tmux directory. Set `HIVE_ALLOW_LOCAL_GO_TEST=1` to override. ([#24860](https://github.com/hivecommons/hive/issues/24860))
+- A lane that files an issue while its fix is already on a pushed branch can now pass `ready_branch` (`hive-open-issue --ready-branch <branch>`): the issue is filed without the filed-for-help marker so the filer's own claim is admitted, and it is never given the good first issue and help wanted labels or the contributor prompt (#24890, #24891).
+- The stage tracker's Your turn count no longer counts one decision twice: a waiting PR drawn under an issue that is itself waiting is counted once, as the issue, while still wearing its own waiting flag; a waiting PR under an issue that is not waiting still counts ([#24928](https://github.com/hivecommons/hive/issues/24928)).
+
 ## 2026-12-17 (v6.272.0)
 
 ### Added
