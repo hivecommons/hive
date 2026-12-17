@@ -982,6 +982,7 @@
     .ss-hive-actions { display: flex; gap: var(--sp-3); margin-left: auto; }
     .ss-badge { font-size: var(--fs-xs); padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); border: 1px solid var(--border); color: var(--muted); }
     .ss-badge.on { color: var(--green); border-color: var(--green); }
+    .ss-badge.pending { color: var(--amber); border-color: var(--amber); }
     @keyframes spin { to { transform: rotate(360deg); } }
     @keyframes toast-in { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
     .hive-confirm-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 150; display: flex; align-items: center; justify-content: center; }
@@ -1495,8 +1496,10 @@
 
     <!-- Self-hosted hives the signed-in user registered through the
          self-service form (#18145): online badge, last accepted heartbeat,
-         Rotate key and Remove. Hidden unless /api/hub/selfservice/status says
-         the feature is on; filled by renderSelfServiceList(). -->
+         owner action buttons (Upgrade, Restart, Pause, Resume — #24791) with
+         pending/delivered state, Rotate key and Remove. Hidden unless
+         /api/hub/selfservice/status says the feature is on; filled by
+         renderSelfServiceList(). -->
     <div id="selfservice-section" class="ss-section" data-experience-control="selfservice-list" data-ux-tier="intermediate">
       <div class="ss-section-head">
         <h2 class="ss-section-title">Self-hosted hives</h2>
@@ -14614,7 +14617,15 @@
             dashboardUrl: v.dashboard_url || '',
             createdAt: v.created_at || '',
             lastHeartbeatAt: v.last_accepted_heartbeat_at || '',
-            online: !!v.online
+            online: !!v.online,
+            pendingActions: (v.pending_actions || []).map(function(a) {
+              return {
+                id: String(a.id || ''),
+                kind: a.kind || '',
+                requestedAt: a.requested_at || '',
+                acknowledged: !!a.acknowledged
+              };
+            })
           };
         });
       } catch (e) { return; }
@@ -14632,6 +14643,23 @@
       if (s < 3600) return Math.round(s / 60) + 'm ago';
       if (s < 86400) return Math.round(s / 3600) + 'h ago';
       return Math.round(s / 86400) + 'd ago';
+    }
+    /* Owner-action state badges for a self-hosted hive row (#24791): one
+       pending badge per queued action (waiting for the spoke's next
+       heartbeat), plus the most recent delivered one. */
+    function selfServiceActionBadges(h) {
+      var acts = h.pendingActions || [];
+      var bits = [];
+      acts.forEach(function(a) {
+        if (!a.acknowledged) bits.push('<span class="ss-badge pending" title="Queued; the hive picks it up on its next heartbeat">pending ' + esc(a.kind) + ' · queued ' + esc(selfServiceAgo(a.requestedAt)) + '</span>');
+      });
+      for (var i = acts.length - 1; i >= 0; i--) {
+        if (acts[i].acknowledged) {
+          bits.push('<span class="ss-badge" title="Taken by the hive\'s heartbeat; the spoke acknowledges it on its next beat">delivered ' + esc(acts[i].kind) + ' · ' + esc(selfServiceAgo(acts[i].requestedAt)) + '</span>');
+          break;
+        }
+      }
+      return bits.join(' ');
     }
     function renderSelfServiceList() {
       var section = document.getElementById('selfservice-section');
@@ -14654,10 +14682,15 @@
             (h.dashboardUrl ? '<a class="text-accent" href="' + escAttr(h.dashboardUrl) + '" target="_blank" rel="noopener">dashboard</a>' : '') +
           '</div>' +
           '<div class="ss-hive-actions">' +
+            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="upgradeSelfServiceHive(' + jsArg(h.id) + ')" title="Queue an upgrade to a release channel or commit SHA; the hive takes it on its next heartbeat, and runs it only once its hub.owner_actions list includes upgrade and its spoke supports owner actions">Upgrade</button>' +
+            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="restartSelfServiceHive(' + jsArg(h.id) + ')" title="Queue a restart; the hive takes it on its next heartbeat, and runs it only once its hub.owner_actions list includes restart and its spoke supports owner actions">Restart</button>' +
+            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="breakerSelfServiceHive(' + jsArg(h.id) + ', \'engage\')" title="Queue a pause of every agent (fleet breaker); the hive takes it on its next heartbeat, and runs it only once its hub.owner_actions list includes breaker and its spoke supports owner actions">Pause</button>' +
+            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="breakerSelfServiceHive(' + jsArg(h.id) + ', \'release\')" title="Queue a resume of every agent (fleet breaker); the hive takes it on its next heartbeat, and runs it only once its hub.owner_actions list includes breaker and its spoke supports owner actions">Resume</button>' +
             '<button type="button" class="hv-btn btn-primary btn-sm" onclick="rotateSelfServiceHive(' + jsArg(h.id) + ')" title="Issue a new heartbeat key; the current one keeps working for a short overlap">Rotate key</button>' +
             '<button type="button" class="hv-btn btn-danger btn-sm" onclick="removeSelfServiceHive(' + jsArg(h.id) + ')" title="Revoke the key and remove this hive from the hub">Remove</button>' +
           '</div>' +
           '<div class="ss-hive-meta">' +
+            selfServiceActionBadges(h) +
             (h.org ? 'org ' + esc(h.org) + ' · ' : '') +
             'repos ' + esc((h.repos || []).join(', ') || 'none') + ' · ' +
             'last heartbeat ' + esc(selfServiceAgo(h.lastHeartbeatAt)) + ' · ' +
@@ -14703,6 +14736,60 @@
       hiveToast('Removed ' + id, 'success');
       loadSelfServiceHives();
       loadHives();
+    }
+    /* Owner actions for a self-hosted hive (#24791): the hub queues the
+       action and delivers it in the next heartbeat reply, at most once. The
+       spoke only acts on it when its own hub.owner_actions list names the
+       kind, so a hive that has not opted in just acknowledges and logs. */
+    async function queueSelfServiceOwnerAction(id, kind, args) {
+      var resp, data = null;
+      try {
+        resp = await fetch('/api/hub/selfservice/hives/' + encodeURIComponent(id) + '/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind: kind, args: args || {} })
+        });
+        try { data = await resp.json(); } catch (e) { data = null; }
+      } catch (e) { hiveToast('Network error: action not queued', 'error'); return false; }
+      if (!resp.ok) { hiveToast(selfServiceErrorMessage(resp.status, data), 'error'); return false; }
+      hiveToast('Queued ' + kind + ' for ' + id + ' — the hive takes it on its next heartbeat; it runs once the hive has opted in and its spoke supports it', 'success');
+      loadSelfServiceHives();
+      return true;
+    }
+    async function upgradeSelfServiceHive(id) {
+      var value = await hivePrompt({
+        title: 'Upgrade ' + id,
+        label: 'Release channel (stable, candidate or edge) or a commit SHA to upgrade to.',
+        placeholder: 'stable',
+        validate: function(v) {
+          if (v === 'stable' || v === 'candidate' || v === 'edge') return true;
+          if (/^[0-9a-f]{7,40}$/.test(v)) return true;
+          return 'Enter stable, candidate or edge, or a commit SHA (7-40 hex characters).';
+        },
+        confirmLabel: 'Queue upgrade'
+      });
+      if (!value) return;
+      var args = /^[0-9a-f]{7,40}$/.test(value) ? { target: value } : { channel: value };
+      await queueSelfServiceOwnerAction(id, 'upgrade', args);
+    }
+    async function restartSelfServiceHive(id) {
+      var ok = await hiveConfirm({
+        title: 'Restart hive',
+        message: 'Queue a restart of ' + id + '? The hive picks it up on its next heartbeat; it runs only once its hub.owner_actions list includes "restart" and its spoke supports owner actions.',
+        confirmLabel: 'Queue restart'
+      });
+      if (!ok) return;
+      await queueSelfServiceOwnerAction(id, 'restart', {});
+    }
+    async function breakerSelfServiceHive(id, state) {
+      var engage = state === 'engage';
+      var ok = await hiveConfirm({
+        title: engage ? 'Pause every agent' : 'Resume every agent',
+        message: 'Queue ' + (engage ? 'a pause (engage the fleet breaker)' : 'a resume (release the fleet breaker)') + ' on ' + id + '? The hive picks it up on its next heartbeat; it runs only once its hub.owner_actions list includes "breaker" and its spoke supports owner actions.',
+        confirmLabel: engage ? 'Queue pause' : 'Queue resume'
+      });
+      if (!ok) return;
+      await queueSelfServiceOwnerAction(id, 'breaker', { state: state });
     }
 
     async function init() {

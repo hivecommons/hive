@@ -34,6 +34,11 @@ func TestDashboardSelfServiceUXSymbols(t *testing.T) {
 		"renderSelfServiceList",
 		"rotateSelfServiceHive",
 		"removeSelfServiceHive",
+		"selfServiceActionBadges",
+		"queueSelfServiceOwnerAction",
+		"upgradeSelfServiceHive",
+		"restartSelfServiceHive",
+		"breakerSelfServiceHive",
 	} {
 		if !strings.Contains(html, "function "+fn+"(") &&
 			!strings.Contains(html, "async function "+fn+"(") {
@@ -86,6 +91,9 @@ func TestDashboardSelfServiceUXAPIWiring(t *testing.T) {
 		`method: 'POST'`,
 		`/rotate', { method: 'POST' }`,
 		`{ method: 'DELETE' }`,
+		/* The owner-action buttons (#24791) POST to the action route the
+		   selfservice_api.go registers. */
+		`'/action', {`,
 		`loadSelfServiceStatus();`,
 	} {
 		if !strings.Contains(html, want) {
@@ -209,5 +217,45 @@ func TestDashboardSelfServiceUXEscaping(t *testing.T) {
 		if !strings.Contains(html, want) {
 			t.Errorf("dashboardHTML is missing escaped render %q", want)
 		}
+	}
+}
+
+// TestDashboardSelfServiceUXOwnerActions pins the owner-action buttons
+// (#24791): the four buttons exist per row and call their handlers, the
+// pending/delivered badges render from the API's pending_actions, every
+// server-provided action field is escaped, and the upgrade prompt accepts
+// only a channel name or a commit SHA.
+func TestDashboardSelfServiceUXOwnerActions(t *testing.T) {
+	html := dashScript(t)
+	for _, want := range []string{
+		`onclick="upgradeSelfServiceHive('`,
+		`onclick="restartSelfServiceHive('`,
+		`onclick="breakerSelfServiceHive(' + jsArg(h.id) + ', \'engage\')"`,
+		`onclick="breakerSelfServiceHive(' + jsArg(h.id) + ', \'release\')"`,
+		`pending_actions`,
+		`ss-badge pending`,
+		`acknowledged: !!a.acknowledged`,
+		`kind: kind, args: args || {}`,
+		`{ target: value } : { channel: value }`,
+		`queueSelfServiceOwnerAction(id, 'breaker', { state: state })`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("dashboardHTML is missing %q", want)
+		}
+	}
+	// Every action field rendered into innerHTML goes through esc().
+	for _, want := range []string{
+		`esc(a.kind)`,
+		`esc(selfServiceAgo(a.requestedAt))`,
+		`esc(acts[i].kind)`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("dashboardHTML is missing escaped action render %q", want)
+		}
+	}
+	// The upgrade prompt must reject anything that is neither a channel name
+	// nor a 7-40 hex SHA, so a typo cannot queue an upgrade to nothing.
+	if !strings.Contains(html, "/^[0-9a-f]{7,40}$/.test(value)") {
+		t.Error("the upgrade prompt does not validate a commit SHA")
 	}
 }

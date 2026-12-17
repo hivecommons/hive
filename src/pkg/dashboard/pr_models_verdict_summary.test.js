@@ -20,12 +20,16 @@ const src = [
   'let govPRModelsWindow = "7d";',
   'const escapeHtml = s => String(s).replace(/[&<>"\']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",\'"\':"&quot;","\'":"&#39;"}[c]));',
   'const formatFixTime = m => m + "m";',
+  'const govPRModelsData = null, govPRModelsColumnSort = {}, govPRModelsFailures = "model", govPRModelsSort = "effectiveness", govPRModelsEffortSource = "all", govPRModelsRankOrder = "raw";',
+  'const governorPRModelsDataCurrent = () => false, isSectionCollapsed = () => false;',
+  'const governorPRModelsSplitEffortButton = () => "", governorPRModelsAppliedSample = () => ({}), governorPRModelsHiveCostNote = () => "", dashboardSectionHelpMark = () => "";',
   pick(/    \/\/ PRs by model verdict summary \(#22628\)[\s\S]*?function governorPRModelsSummaryCounts\(\) \{[\s\S]*?\n    \}\n/, 'verdict summary'),
+  pick(/    function renderGovernorPRModelsTile\(\) \{[\s\S]*?\n    \}\n/, 'PRs by model card'),
 ].join('\n');
-const lifted = new Function(src + '; return { set: d => { govPRModelsSummaryData = d; }, html: governorPRModelsSummaryHtml, counts: governorPRModelsSummaryCounts, detailed: () => govPRModelsDetailed, columns: GOV_PR_MODEL_SUMMARY_COLUMNS, escapeHtml };')();
+const lifted = new Function(src + '; return { set: d => { govPRModelsSummaryData = d; }, html: governorPRModelsSummaryHtml, card: renderGovernorPRModelsTile, counts: governorPRModelsSummaryCounts, detailed: () => govPRModelsDetailed, columns: GOV_PR_MODEL_SUMMARY_COLUMNS, escapeHtml };')();
 
 const summary = {
-  window: '7d', view: 'summary', baseline: 0.42, baseline_first_pass: 0.6, min_merged_prs: 5, total: 20,
+  window: '7d', view: 'summary', baseline: 0.151, baseline_first_pass: 0.68, baseline_interval: [0.12, 0.18], min_merged_prs: 5, total: 20,
   columns: ['merged_prs', 'merge_rate', 'first_pass_rate'],
   counts: { good: 1, mixed: 0, poor: 1, not_enough_data: 1 },
   rows: [
@@ -48,6 +52,24 @@ test('summary is the default view and groups rows best first', () => {
   assert.match(out, /prewalk \+ advisor/);
   assert.match(out, /data-action="openGovernorPRModelDetail" data-arg0="opus"/);
   assert.strictEqual(lifted.counts(), '1 good · 1 poor · 1 not enough data');
+});
+
+test('the PRs by model header shows the pooled baseline and the verdict rule', () => {
+  const rule = 'Compare with this hive’s baseline for the row’s repos.';
+  lifted.set({ ...summary, baseline_scope: 'repo', rule });
+  const out = lifted.card();
+  const [header, body] = out.split('<div class="section-body');
+  assert.match(header, /PRS BY MODEL/);
+  assert.ok(header.includes(`title="${lifted.escapeHtml(rule)}">Baseline: first pass 68% · effectiveness 0.151 (comparisons per repo)</span>`));
+  assert.match(body, /gov-pr-verdict-group/);
+  assert.doesNotMatch(body, /Baseline:/);
+});
+
+test('the header says the pooled baseline is unavailable with a zero lower bound', () => {
+  lifted.set({ ...summary, baseline_interval: [0, 0.18] });
+  const [header] = lifted.card().split('<div class="section-body');
+  assert.match(header, /Baseline: unavailable/);
+  assert.doesNotMatch(header, /effectiveness 0|first pass 68%/);
 });
 
 function assertColumnHelp(columns, labels) {
@@ -141,7 +163,6 @@ test('contributor comparison lists each contributor\'s models side by side (#240
   const out = lifted.html();
   assert.match(out, /Same contributor, different models · 1/);
   assert.match(out, /<b>contributor 1<\/b> \(36 PRs\) — opus: 97% first pass, merged 30 of 30 · luna: 33% first pass, merged 6 of 6/);
-  assert.match(out, /compared per repo/);
   lifted.set(summary);
   assert.ok(!lifted.html().includes('Same contributor'), 'comparison rendered without data');
 });
@@ -195,25 +216,40 @@ test('low samples mute rate and time figures with a readable explanation', () =>
   assert.strictEqual(low.find(m => m[1] === 'Cost / merged PR')[3], '—');
 });
 
-test('First pass marks rates outside the row baseline interval only', () => {
+test('First pass describes each row’s own range in its tooltip and accessible text', () => {
   const rows = [
-    { model: 'above', baseline_first_pass_interval: [0.1, 0.3] },
-    { model: 'below', baseline_first_pass_interval: [0.7, 0.9] },
-    { model: 'within', baseline_first_pass_interval: [0.3, 0.6] },
-    { model: 'missing' },
+    { model: 'above', first_pass_rate: 0.8, baseline_first_pass_interval: [0.628, 0.713] },
+    { model: 'below', first_pass_rate: 0.63, baseline_first_pass_interval: [0.656, 0.744] },
+    { model: 'within', first_pass_rate: 0.67, baseline_first_pass_interval: [0.628, 0.713] },
+    { model: 'upper-bound', first_pass_rate: 0.713, baseline_first_pass_interval: [0.628, 0.713] },
+    { model: 'missing', first_pass_rate: 0.6 },
     { model: 'no-rate', first_pass_rate: null, baseline_first_pass_interval: [0.7, 0.9] },
-  ].map(r => ({ verdict: 'mixed', merged_prs: 20, first_pass_rate: 0.6, ...r }));
+  ].map(r => ({ verdict: 'mixed', merged_prs: 20, ...r }));
   lifted.set({
     ...summary,
-    baseline: 0, baseline_interval: [0, 0], baseline_first_pass_interval: [0.8, 1],
+    baseline_interval: [0, 0], baseline_first_pass_interval: [0.8, 1],
     rows,
   });
-  const firstPass = model => metricCells(model).find(m => m[1] === 'First pass')[3];
-  assert.match(firstPass('above'), /class="gov-pr-verdict-sr-only"> Above the first-pass baseline for this row’s repos/);
-  assert.match(firstPass('below'), /class="gov-pr-verdict-sr-only"> Below the first-pass baseline for this row’s repos/);
-  assert.strictEqual(firstPass('within'), '60%');
-  assert.strictEqual(firstPass('missing'), '60%');
-  assert.strictEqual(firstPass('no-rate'), '—');
+  const firstPass = model => metricCells(model).find(m => m[1] === 'First pass');
+  const comparisons = [
+    ['above', '80%', '63–71%', 'above', '↑'],
+    ['below', '63%', '66–74%', 'below', '↓'],
+    ['within', '67%', '63–71%', 'within', ''],
+    ['upper-bound', '71%', '63–71%', 'within', ''],
+  ];
+  for (const [model, value, range, direction, arrow] of comparisons) {
+    const [, , attrs, inner] = firstPass(model);
+    const comparison = `This row’s repos: ${range}, so ${direction} the first-pass baseline.`;
+    assert.ok(attrs.includes(`${value} first pass. ${comparison}`), model);
+    assert.ok(inner.startsWith(value), model);
+    assert.ok(inner.includes(`class="gov-pr-verdict-sr-only"> ${comparison}</span>`), model);
+    assert.strictEqual(inner.match(/class="gov-pr-verdict-marker" aria-hidden="true">([↑↓])<\/span>/)?.[1] || '', arrow, model);
+  }
+  for (const [model, value] of [['missing', '60%'], ['no-rate', '—']]) {
+    const [, , attrs, inner] = firstPass(model);
+    assert.doesNotMatch(attrs, /baseline/i);
+    assert.strictEqual(inner, value);
+  }
 });
 
 test('First pass leads the rendered numeric columns when present', () => {

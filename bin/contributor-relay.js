@@ -818,6 +818,19 @@ const ABSOLUTE_TASK_DEADLINE_MS = Number(process.env.HIVE_ABSOLUTE_TASK_DEADLINE
 // child mid-run. runHeadlessTask() now reports progress on the same cadence as
 // the interactive path for as long as its child is alive (headlessProgressTick).
 const HEADLESS_TASK_TIMEOUT_MS = Number(process.env.HIVE_HEADLESS_TASK_TIMEOUT_MS) || ABSOLUTE_TASK_DEADLINE_MS;
+
+// First-output deadline for a headless one-shot child (hivecommons/hive#24793).
+// The ceiling above is hours long, so a CLI that never starts working (a bad
+// credential or an unreachable provider route that it retries silently) would
+// hold the contributor slot for that whole time. A child that prints nothing on
+// stdout or stderr within this window is killed and the task fails as an
+// `environment` failure. Generous by default so slow-startup CLIs are not cut
+// off; HIVE_HEADLESS_STARTUP_DEADLINE_MS overrides it.
+const HEADLESS_STARTUP_DEADLINE_MS = Number(process.env.HIVE_HEADLESS_STARTUP_DEADLINE_MS) || 10 * 60 * 1000;
+// Only backends whose headless invocation streams output while it works can be
+// judged by silence. `claude -p` (and litellm/copilot/agy) may print nothing
+// until the run completes, so a silent child there is normal, not stuck.
+const HEADLESS_STREAMING_BACKENDS = new Set(['codex', 'cline', 'pi']);
 const NETWORK_ERROR_RETRY_DELAY_MS = 5000;
 
 // ── Auto-update (contributor relay self-update) ────────────────────────────
@@ -1984,6 +1997,42 @@ const QUOTA_HOLD_RECHECK_MS = RELAY_TEST_TIMING ? 50 : 5 * 60 * 1000;
 // under-declared itself for months with nothing to notice. It is now pinned by
 // TestRelayProtocolVersionMatchesHub, which fails the build on the next drift.
 const RELAY_PROTOCOL_VERSION = '1.4';
+
+// RELAY_VERSION is the hive release version this relay runs (e.g. "v6.242.0").
+// It is DECLARED to the hub in auth_response and in each ready so the hub can
+// report which release each contributor is running. Optional — an older hub
+// simply ignores it. detectRelayVersion() resolves it at startup, in order:
+// the HIVE_RELAY_VERSION env var (for wrappers that already know the release),
+// then the nearest reachable release tag in the checkout this file runs from
+// (`git describe --tags --abbrev=0` against this file's directory — releases
+// are tagged vX.Y.Z, and the auto-update path keeps that checkout on
+// origin/v6, so a relay running from a checkout reports the release it is on
+// or the nearest one below it). If neither yields a version (running outside
+// a checkout, or a clone with no tags fetched), it falls back to "unknown" so
+// the relay still authenticates; the hub treats an unparseable version as
+// NOT below any floor rather than rejecting the relay.
+// Pinned by TestRelayVersionIsDerivedNotHardcoded, which fails the build if
+// this ever regresses to a hard-coded literal.
+const RELAY_VERSION = detectRelayVersion();
+
+// detectRelayVersion resolves the hive release version this relay runs, for
+// RELAY_VERSION above. Declared here but used above its definition: function
+// declarations hoist, so the const initializer sees it.
+function detectRelayVersion() {
+  const override = (process.env.HIVE_RELAY_VERSION || '').trim();
+  if (override) return override;
+  try {
+    // The checkout this file lives in, not the cwd: a relay often runs with
+    // its cwd inside a task workspace that is a different (or no) repository.
+    return execFileSync('git', ['-C', __dirname, 'describe', '--tags', '--abbrev=0'],
+      { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  } catch (_) {
+    // Not a git checkout, no tags, or git missing/unusable: report "unknown".
+    // The hub admits an unknown version (it is never "below" a floor), so
+    // this only costs fleet visibility, never the connection.
+    return 'unknown';
+  }
+}
 
 // RELAY_CAPABILITIES is this relay's OUTBOUND capability set — the mirror of the
 // hub's server_capabilities (kubestellar/hive#6954). It is DECLARED to the hub in
@@ -3759,7 +3808,7 @@ function requestWork(hub, trigger, expectedConnectGeneration = null) {
   // A retry is the same question asked again; only the first ask per trigger is
   // worth a line, and it names the hive so several connections can be told apart.
   (/_retry$/.test(trigger) ? debugLog : console.log)(`Requesting work from ${hiveShortName(hub)} (trigger=${trigger}, conn=${conn}, request=${request})`);
-  sendTo(hub, { type: 'ready', seq: nextSeq() });
+  sendTo(hub, { type: 'ready', seq: nextSeq(), relay_version: RELAY_VERSION });
   return hub.readyOutstanding;
 }
 
@@ -5259,6 +5308,7 @@ function detectCapabilities() {
     os: process.platform,
     arch: process.arch,
     relay_protocol_version: RELAY_PROTOCOL_VERSION,
+    relay_version: RELAY_VERSION,
     // Outbound negotiated capability set: names the features this relay
     // implements so the hub gates on the advertised token, not a version proxy
     // (kubestellar/hive#6954). Copied so a caller cannot mutate the constant.
@@ -9631,14 +9681,22 @@ function runHeadlessTask(task) {
     if (headlessChild && !headlessChild.killed) headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
   }, HEADLESS_TASK_TIMEOUT_MS);
   if (timeout.unref) timeout.unref();
+  // #24793: kill a child that prints nothing before the startup deadline.
+  let startupTimedOut = false;
+  const startupTimer = HEADLESS_STREAMING_BACKENDS.has(BACKEND) ? setTimeout(() => {
+    startupTimedOut = true;
+    if (headlessChild && !headlessChild.killed) headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+  }, HEADLESS_STARTUP_DEADLINE_MS) : null;
+  if (startupTimer && startupTimer.unref) startupTimer.unref();
 
   headlessChild = spawn(bin, args, {
     stdio: ['pipe', 'pipe', 'pipe'],
     cwd: TASK_WORKSPACE_DIR,
     env: headlessChildEnv(task),
   });
-  if (headlessChild.stdout) headlessChild.stdout.on('data', chunk => output.append(chunk));
-  if (headlessChild.stderr) headlessChild.stderr.on('data', chunk => output.append(chunk));
+  const onHeadlessOutput = chunk => { clearTimeout(startupTimer); output.append(chunk); };
+  if (headlessChild.stdout) headlessChild.stdout.on('data', onHeadlessOutput);
+  if (headlessChild.stderr) headlessChild.stderr.on('data', onHeadlessOutput);
   headlessChild.on('error', err => { spawnError = err; });
   // codex exec prints "Reading additional input from stdin..." and then blocks
   // on stdin-EOF even with the prompt already passed as an argv element; with
@@ -9661,6 +9719,7 @@ function runHeadlessTask(task) {
   let routerFinalDone = false;
   const onHeadlessClose = (code, signal) => {
     clearTimeout(timeout);
+    clearTimeout(startupTimer);
     // The child is gone: stop renewing the hub's lease for it (#7778). Cleared
     // here rather than only in the exit paths below because the revoked-task
     // return just under this must not leave a timer running either.
@@ -9704,7 +9763,9 @@ function runHeadlessTask(task) {
       // rather than being flattened to an opaque exit code.
       const diagnostic = outTail.map(line => line.trim()).filter(Boolean).slice(-1)[0];
       const diagnosticSuffix = diagnostic ? `: ${diagnostic.slice(0, 500)}` : '';
-      const reason = wasTimedOut
+      const reason = startupTimedOut
+        ? `headless ${BACKEND} child printed no output within ${formatDuration(HEADLESS_STARTUP_DEADLINE_MS)} and was killed; likely a bad credential or an unreachable provider route`
+        : wasTimedOut
         ? `headless task exceeded ${HEADLESS_TASK_TIMEOUT_MS / 60000}min and was killed`
         : `headless CLI exited with error: ${code !== null && code !== undefined ? `code ${code}` : (spawnError ? spawnError.message : `signal ${signal}`)}${diagnosticSuffix}`;
       finish(() => {
@@ -9725,12 +9786,14 @@ function runHeadlessTask(task) {
         failCurrentTask(reason, {
           outputTail: outTail,
           permanent: false,
-          kind: (BACKEND === 'pi' || CLI_USAGE_ERROR_RE.test(diagnostic || '')) ? 'environment' : undefined,
+          kind: (startupTimedOut || BACKEND === 'pi' || CLI_USAGE_ERROR_RE.test(diagnostic || '')) ? 'environment' : undefined,
           // A CLI too old for the flags the backend table assumes repeats on
           // every task until it is upgraded: a toolchain failure (#22321). A
           // timeout kill with no completion is the idle timeout, and a spawn
           // error means the binary itself could not start.
-          failureReason: wasTimedOut ? 'idle_timeout'
+          // A startup-deadline kill leaves failureReason unset: its cause is unknown.
+          failureReason: startupTimedOut ? undefined
+            : wasTimedOut ? 'idle_timeout'
             : spawnError ? 'container_or_toolchain'
             : (CLI_USAGE_ERROR_RE.test(diagnostic || '') ? 'container_or_toolchain' : undefined),
         });
@@ -15599,6 +15662,13 @@ function handleMessage(data, hub) {
       // itself on a version mismatch would strand its own contributor for a
       // difference that is, by the additive-versioning rule, usually harmless.
       warnOnProtocolDrift(hub, msg.protocol_version);
+      // Relay version floor warning (clanker relay version reporting):
+      // If the hub has a minimum relay version floor and this relay is below it,
+      // the hub sends a plain-language warning naming the floor and the relay's
+      // version. We surface it to the contributor so they know to update.
+      if (msg.relay_version_floor_warning) {
+        console.warn(`RELAY VERSION FLOOR: ${msg.relay_version_floor_warning}`);
+      }
       printHubAnnouncementOnce(hub, msg.announcement);
       printHelpLinksOnce(hub, msg.help_links);
       printOperatorMessageOnce(hub, msg.operator_message);
@@ -16880,6 +16950,7 @@ if (CHECK_ADMISSION) {
     MAX_TASK_DURATION_MS,
     ABSOLUTE_TASK_DEADLINE_MS,
     HEADLESS_TASK_TIMEOUT_MS,
+    HEADLESS_STARTUP_DEADLINE_MS,
     DEFAULT_HEADLESS_MAX_OUTPUT_BYTES,
     HEADLESS_MAX_OUTPUT_BYTES,
     HEADLESS_MAX_OUTPUT_ENV,
@@ -17069,6 +17140,10 @@ if (CHECK_ADMISSION) {
     // relay-side half of "both sides can detect an incompatible peer" is tested
     // behaviourally here, not just asserted to exist from the Go side.
     RELAY_PROTOCOL_VERSION,
+    // Hive release version this relay runs (#24713). Exported so the
+    // relay-side declaration (ready frames, auth_response capabilities) is
+    // tested behaviourally here, not just asserted to exist from the Go side.
+    RELAY_VERSION,
     // Outbound negotiated capability set (kubestellar/hive#6954). Exported so a
     // test can assert the relay advertises quota_preflight_v1 rather than the hub
     // inferring it from the protocol version.

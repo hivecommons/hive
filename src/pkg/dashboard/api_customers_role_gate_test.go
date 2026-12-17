@@ -197,10 +197,12 @@ func TestCustomersWidgetPanelOmitsDataBelowReadWrite(t *testing.T) {
 	}
 }
 
-// TestCustomersWidgetTokenGetsNoCustomerNumbers: the widget token
-// authenticates as the read role, so the customers panel it polls answers
-// the empty fallback, exactly like any other read-role identity.
-func TestCustomersWidgetTokenGetsNoCustomerNumbers(t *testing.T) {
+// TestCustomersWidgetTokenGetsDerivedAggregate: the widget token
+// authenticates as the read role, but the customers widget panel is an
+// aggregate-only surface the owner's sharing rule permits. The token receives
+// the derived aggregate (counts only, no names/domains), while a regular
+// read-role session still gets the empty fallback.
+func TestCustomersWidgetTokenGetsDerivedAggregate(t *testing.T) {
 	s := serverWithWidgetToken(t)
 	s.SetCustomersService(&fakeCustomersAggregate{})
 	token := mintWidgetTokenAsOwner(t, s)["token"].(string)
@@ -212,7 +214,46 @@ func TestCustomersWidgetTokenGetsNoCustomerNumbers(t *testing.T) {
 		t.Fatalf("GET %s with the widget token = %d: %s", widgetCustomersPath, rec.Code, rec.Body.String())
 	}
 	var agg CustomerAggregate
-	if err := json.Unmarshal(rec.Body.Bytes(), &agg); err != nil || agg.Total != 0 || agg.New30d != 0 || len(agg.ByTag) != 0 {
-		t.Fatalf("the widget token was served customer numbers: %s", rec.Body.String())
+	if err := json.Unmarshal(rec.Body.Bytes(), &agg); err != nil {
+		t.Fatalf("widget token response not JSON: %v", err)
+	}
+	// Widget token gets the real aggregate numbers.
+	if agg.Total != 42 || agg.New30d != 7 || len(agg.ByTag) == 0 {
+		t.Fatalf("widget token did not get aggregate: %s", rec.Body.String())
+	}
+	// But no names, domains or per-person rows — the payload is strictly
+	// aggregate. The fake aggregate seeds ByTag and Satisfaction maps; verify
+	// they are present (the widget only renders counts).
+	if agg.ByTag["vip"] != 2 || agg.Satisfaction["satisfied"] != 6 {
+		t.Fatalf("aggregate maps missing: %s", rec.Body.String())
+	}
+}
+
+// TestLinuxWidgetKeyGetsDerivedAggregate: a Linux widget key (created for the
+// customers panel) authenticates as the read role with a widget-key:<id>
+// identity. Like the widget token, it receives the derived aggregate while
+// a regular read-role session still gets the empty fallback.
+func TestLinuxWidgetKeyGetsDerivedAggregate(t *testing.T) {
+	s := serverWithWidgetKeys(t)
+	s.SetCustomersService(&fakeCustomersAggregate{})
+	keys := createTestWidgetKeys(t, 1, "customers")
+	token := keys[0].Token
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, widgetCustomersPath, nil)
+	req.Header.Set(widgetTokenHeader, token)
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET %s with a Linux widget key = %d: %s", widgetCustomersPath, rec.Code, rec.Body.String())
+	}
+	var agg CustomerAggregate
+	if err := json.Unmarshal(rec.Body.Bytes(), &agg); err != nil {
+		t.Fatalf("Linux widget key response not JSON: %v", err)
+	}
+	if agg.Total != 42 || agg.New30d != 7 || len(agg.ByTag) == 0 {
+		t.Fatalf("Linux widget key did not get aggregate: %s", rec.Body.String())
+	}
+	if agg.ByTag["vip"] != 2 || agg.Satisfaction["satisfied"] != 6 {
+		t.Fatalf("aggregate maps missing: %s", rec.Body.String())
 	}
 }

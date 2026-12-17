@@ -424,15 +424,16 @@ assert.strictEqual(hiveWidgetActionLetter('decide:direction'), null);
 	}
 }
 
-// TestActivityDetailWidgetWorkingIndicator pins the working chip: a row held
-// by a live claim draws one small chip naming its holder — the hive hexagon
-// by default, a distinct person or ClankeR (capital R, user-facing) glyph when
-// the holder is not the hive — beside the h / NH indicators, inside the one
-// line, in the existing palette and chip treatment. The kinds differ by glyph
-// shape, never by colour alone, and the tooltip and aria-label name the state
-// in plain words. An unheld row draws nothing; an empty or unknown claimant
-// kind falls back to the hive default (CLAIMANT_KIND_DEFAULT, one named
-// constant); the row still measures one line.
+// TestActivityDetailWidgetWorkingIndicator pins the working glyph: a row held
+// by a live claim draws one subtle, monochrome status glyph at the end of the
+// row — the hive hexagon by default, a distinct person or ClankeR (capital R,
+// user-facing) glyph when the holder is not the hive — after the hold chip and
+// the action letters, inside the one line, as an SVG stroke in the inherited
+// muted colour with no filled background or chip frame. The kinds differ by
+// glyph shape, never by colour alone, and the tooltip and aria-label name the
+// state in plain words. An unheld row draws nothing; an empty or unknown
+// claimant kind falls back to the hive default (CLAIMANT_KIND_DEFAULT, one
+// named constant); the row still measures one line.
 func TestActivityDetailWidgetWorkingIndicator(t *testing.T) {
 	source := activityDetailWidgetSource(t)
 
@@ -455,14 +456,16 @@ func TestActivityDetailWidgetWorkingIndicator(t *testing.T) {
 		}
 	}
 
-	// The chip is a fixed square in the row's indicator cluster: drawn from
-	// the payload's claimant facts, sized by named constants to fit
-	// ROW_LINE_H, never flexed to grow, and rendered before the hold chip and
-	// the action cluster so it reads as state, not as a letter affordance.
+	// The glyph is a fixed square at the end of the row: drawn from the
+	// payload's claimant facts, sized by a named constant to fit ROW_LINE_H,
+	// never flexed to grow, a monochrome SVG stroke in the inherited muted
+	// colour (no filled background, no chip frame), and rendered after the
+	// hold chip and the action cluster so it reads as quiet state, not as
+	// another chip competing with h / NH.
 	for _, want := range []string{
 		"const claimant = hiveWidgetClaimantSpec(it);",
 		"{claimant && (",
-		"style={claimantChip}",
+		"style={claimantGlyph}",
 		"title={claimant.tooltip}",
 		"aria-label={claimant.tooltip}",
 		`role="img"`,
@@ -470,27 +473,25 @@ func TestActivityDetailWidgetWorkingIndicator(t *testing.T) {
 		"data-hive-claimant-working",
 		"{hiveWidgetClaimantIcon(claimant.kind)}",
 		"const CLAIMANT_ICON_SIZE = 12;",
-		"const CLAIMANT_CHIP_PAD = 2;",
-		"CLAIMANT_ICON_SIZE + 2 * CLAIMANT_CHIP_PAD",
 		"height: ROW_LINE_H - 6",
 		`whiteSpace: "nowrap"`,
 	} {
 		if !strings.Contains(source, want) {
-			t.Errorf("activity-detail working chip is missing %q", want)
+			t.Errorf("activity-detail working glyph is missing %q", want)
 		}
 	}
-	claimantChip := strings.Index(source, "data-hive-claimant-working")
+	claimantGlyph := strings.Index(source, "data-hive-claimant-working")
 	hold := strings.Index(source, "data-hive-hold-indicator")
 	cluster := strings.Index(source, "data-hive-row-actions")
-	if claimantChip < 0 || hold < 0 || cluster < 0 {
-		t.Fatal("activity-detail row lost the working chip, hold indicator or action cluster")
+	if claimantGlyph < 0 || hold < 0 || cluster < 0 {
+		t.Fatal("activity-detail row lost the working glyph, hold indicator or action cluster")
 	}
-	if claimantChip > hold || claimantChip > cluster {
-		t.Error("the working chip must render before the hold chip and the action cluster")
+	if claimantGlyph < hold || claimantGlyph < cluster {
+		t.Error("the working glyph must render after the hold chip and the action cluster")
 	}
 
 	// One-line regression: the row keeps its fixed height and cannot wrap, and
-	// the chip is a non-growing fixed item inside it, so the indicator adds no
+	// the glyph is a non-growing fixed item inside it, so the indicator adds no
 	// second line and pushes neither the title nor the lane.
 	for _, want := range []string{
 		`const ROW_LINE_H = 18;`,
@@ -502,7 +503,7 @@ func TestActivityDetailWidgetWorkingIndicator(t *testing.T) {
 		}
 	}
 	if !strings.Contains(source, `flex: "0 0 auto", display: "inline-flex", alignItems: "center", justifyContent: "center"`) {
-		t.Error("the working chip must be a fixed, non-growing inline-flex item")
+		t.Error("the working glyph must be a fixed, non-growing inline-flex item")
 	}
 }
 

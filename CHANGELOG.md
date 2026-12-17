@@ -11,6 +11,70 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.263.1)
+
+### Fixed
+
+- Adopting a contributor's PR now releases the contributor's claim pinned to that PR, so the issue is no longer held for up to 24 hours after the hive supersedes the PR (#24824).
+- **Activity Monitor paging** keeps the monitor anchored: Prev / Next hold the pager you clicked at the same screen position, so a shorter page no longer drops you onto the panels below the monitor ([#24831](https://github.com/hivecommons/hive/pull/24831)).
+
+## 2026-12-17 (v6.263.0)
+
+### Added
+
+- The Governor’s PRs by model card shows the hive’s pooled baseline in the header and explains each model’s first-pass rate against its repositories’ range on hover and for screen readers ([#24816](https://github.com/hivecommons/hive/issues/24816)).
+
+### Security
+
+- The sandbox read relay now persists each kick key's digest so a hive restart no longer breaks mid-run Jobs, resolves non-GitHub tunnel hostnames before chaining through an upstream proxy so a private DNS name cannot bypass the private-address guard, revalidates private cached reads with GitHub instead of serving them fresh for 30 seconds, and tells agents to use `gh issue list -R OWNER/REPO` or `gh pr list -R OWNER/REPO` when a search is refused ([#24623](https://github.com/hivecommons/hive/issues/24623)).
+- Agent panes no longer inherit the LiteLLM gateway key. `HIVE_LITELLM_API_KEY` and every `api_key_env` named by a model gateway or the legacy `litellm` block are now stripped from the tmux environment like the dashboard token, so an agent that runs `env` cannot print them. Agents reach the gateway only through the in-process translator.
+
+## 2026-12-17 (v6.262.0)
+
+### Added
+
+- Contributor relays now report their hive release version (e.g. "v6.242.0") at handshake and in each `ready` message, resolved from the `HIVE_RELAY_VERSION` env var or the nearest release tag in the relay's checkout. The hub stores this per relay instance with a last-seen timestamp, surfaces it in the fleet view and `/api/contributors` listing, and supports a configurable minimum version floor (`contribute_min_relay_version`) that warns relays below the floor at connect time without hard-rejecting them. ([#24713](https://github.com/hivecommons/hive/pull/24713))
+- **My Hives** on the hub now shows owner-action buttons — **Upgrade**, **Restart**, **Pause** and **Resume** — on every self-hosted hive you registered, with amber `pending` and `delivered` badges tracking each queued action from the button click to the heartbeat that takes it ([#24791](https://github.com/hivecommons/hive/issues/24791)). The spoke still decides what runs: an action only executes when its `hub.owner_actions` list names the kind, now documented in the hosted-hub onboarding guide.
+
+### Changed
+
+- Live Activity now shows the "opened PR" line of a completed run, and its link, in the hive's success green, so runs that produced a pull request stand out from the accent-blue issue link above them ([#24813](https://github.com/hivecommons/hive/issues/24813)).
+
+### Fixed
+
+- A plan whose source issue has closed no longer re-raises its "hit the replan cap" stall alert every replan run when the plan's issue ref and the hive's configured repo names spell the repository differently (`owner/repo` vs a bare name). ([#24629](https://github.com/hivecommons/hive/issues/24629))
+- **Publish spec…** keeps the dropdown arrow visible even with long titles, gives titles more room on desktop, and says how many specs are available when there is a choice ([#24633](https://github.com/hivecommons/hive/issues/24633)).
+
+## 2026-12-17 (v6.261.3)
+
+### Fixed
+
+- Sandbox Jobs enrolled in the GitHub read relay no longer lose non-GitHub HTTPS (Artifactory, PyPI): the relay trust bundle now carries the system roots after the relay CA, and the agent launcher merges the Job image's own roots (corporate CAs included) before `SSL_CERT_FILE`, `CURL_CA_BUNDLE` and `REQUESTS_CA_BUNDLE` are used; hosts that resolve to private addresses stay direct through `agent_sandbox.job.github_read_proxy.no_proxy` ([#24623](https://github.com/hivecommons/hive/issues/24623)).
+
+### Security
+
+- Each sandbox Job's GitHub read relay key is now scoped to the repository its kick works on plus public repositories, so one Job can no longer read another private project repo through the shared read token; out-of-scope private repos are refused for REST, git, raw and GraphQL `repository(owner:, name:)` reads, before the response cache is consulted ([#24623](https://github.com/hivecommons/hive/issues/24623), follow-up to [#24719](https://github.com/hivecommons/hive/pull/24719)).
+
+## 2026-12-17 (v6.261.2)
+
+### Fixed
+
+- Fix 1: The Customers desktop widget (`GET /api/widget/customers`) now serves the derived aggregate to the read-only widget token and Linux widget keys, instead of the empty zeroed fallback. The owner's sharing rule permits derived, labelled aggregates with no names or domains — exactly this widget's payload. Every interactive customers route stays gated to verified owner, merger and read-write; a regular read-role session still receives the empty fallback.
+- Fix 2: The working indicator in Activity Detail rows moves to the end of the row (after lane/age and action letters) and becomes a subtle, monochrome status glyph — no filled background, no chip frame, just the SVG stroke in the inherited muted colour. Kinds differ by shape only (hive hexagon, human figure, ClankeR robot head), never by colour. No claim means no glyph, no reserved space, no reflow. Tooltip and aria-label name the holder in plain words.
+- Fix 3: The Activity widget now communicates what it measures. The sparkline has a visible "merges per hour · 24h" caption and an accessible name. The runs empty note says "no agent runs in this period" (was "no finished runs recorded") while keeping "run history unavailable" for the missing-source state. A one-line subtitle "hive activity in the last 24h" appears above the three headline figures. The same wording updates the Linux widget core.
+
+## 2026-12-17 (v6.261.1)
+
+### Fixed
+
+- The contributor relay now kills a streaming-backend (codex, cline, pi) headless one-shot child that prints nothing within `HIVE_HEADLESS_STARTUP_DEADLINE_MS` (default 10 minutes) and fails the task as an environment failure, so a bad credential or provider route no longer holds the contributor slot for hours ([#24793](https://github.com/hivecommons/hive/issues/24793)).
+
+## 2026-12-17 (v6.261.0)
+
+### Added
+
+- `hivectl relay drain` and `hivectl relay resume` let a contributor stop a running relay from taking new work (its current task finishes) and start it again, through a control file in the relay's instance directory that native, container and krun relays all read; `relay stop`, `drain` and `resume` now print the `hive.result/v1` object with `-o json`, and `hivectl capabilities` lists the relay verbs, `output.result` and the `hive.result` and `hive.relay.status` schemas ([#24535](https://github.com/hivecommons/hive/issues/24535), [#24536](https://github.com/hivecommons/hive/issues/24536)).
+
 ## 2026-12-17 (v6.260.4)
 
 ### Fixed

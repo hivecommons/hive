@@ -1,6 +1,6 @@
 # RFC #23833: More contributor CLI backends (headless-first)
 
-Status: slices 1 (qwen, crush; #23836) and 2 (droid, codewhale, kiro, grok, hermes; #23841) are merged on v6. Maintainer decision 1 is resolved (host-installed, see Decisions); decisions 2 and 3 stay open. Amp and OpenClaw were re-verified on 2026-12-17 and remain deferred (see Remaining candidates). Nothing here changes assignment, trust, or tier enforcement beyond the new backends' own entries.
+Status: slices 1 (qwen, crush; #23836) and 2 (droid, codewhale, kiro, grok, hermes; #23841) are merged on v6. Maintainer decisions 1 (host-installed) and 2 (qwen stays T3 until --sandbox rejects invalid values) are resolved, see Decisions; decision 3 stays open. Amp and OpenClaw were re-verified on 2026-12-17 and remain deferred (see Remaining candidates). Nothing here changes assignment, trust, or tier enforcement beyond the new backends' own entries.
 
 Scope: contributor relay backends only. Hub-agent launch paths, model capability tiers (RFC #6825), and provider placement (RFC #5698) are separate documents and are not changed.
 
@@ -22,7 +22,7 @@ Add backends headless-first at the tier the evidence supports, under the accepta
 Evidence gathered against the installed binaries:
 
 - qwen --approval-mode bogus exits 1 and lists the accepted choices (plan, default, auto-edit, auto, yolo).
-- qwen --sandbox bogus prints "Invalid sandbox command" and still exits 0. Per criterion 3 that flag is not a control, so hive does not wire it and claims no sandbox. T2 promotion needs a sandbox value the binary rejects when invalid, or a container boundary.
+- qwen --sandbox bogus prints "Invalid sandbox command" and still exits 0. Per criterion 3 that flag is not a control, so hive does not wire it and claims no sandbox. T2 promotion waits for an upstream release that rejects an invalid --sandbox value with a non-zero exit (decision 2).
 - qwen with no credential selected fails its first one-shot run ("No auth type is selected"). detect_cli therefore probes OPENAI_API_KEY, DASHSCOPE_API_KEY, QWEN_API_KEY, or a non-empty ~/.qwen/settings.json. An OpenAI-compatible gateway works through --openai-base-url and --openai-api-key.
 - crush --yolo=banana is rejected with an ERROR line and a non-zero exit, proving the flag is parsed, not ignored.
 - crush run -y with no provider configured fails with "No providers configured". detect_cli probes ~/.config/crush/crush.json or an ambient provider key (ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY).
@@ -92,7 +92,7 @@ No headless CLI task shape: Claude Cowork, Roo Code, Continue, Devin, OpenDesign
 ## Decisions requested
 
 1. Resolved by a maintainer on #23833: the new backends stay **host-installed**. They are not added to the contributor image, they remain host CLIs found by the credential probe, and they stay out of K8S_HEADLESS_BACKENDS. A pinned layer would add about 250 MB per backend plus pin maintenance for each release, and container mode does not need these backends today. Checksum discipline stays on the omp and muse layers that ship inside the image. Revisit image installs only if container-mode use of these backends becomes real. Each further backend family lands as its own slice, one PR each, with the evidence that src/docs/backend-support-tiers.md requires.
-2. Qwen sandbox promotion bar: accept T3 until --sandbox rejects invalid values, or wire the container boundary first.
+2. Resolved on #24796 (option A): Qwen Code **stays T3 refusal-gated**. No code changes now. Hive promotes qwen to T2 only after an upstream qwen release makes `qwen --sandbox <invalid>` exit non-zero. The promotion PR then wires `--sandbox` and carries a transcript from that release, showing an invalid value rejected with a non-zero exit and a valid value honored, as criterion 3 of src/docs/backend-support-tiers.md requires. Wiring a container boundary first (option B) was not chosen, because it conflicts with decision 1 (host-installed, not in the image).
 3. Crush -y: keep T3 refusal-gated until the vendor deny patterns are inspected and tested, or audit them now for a T2 denylist claim.
 
 ## Acceptance (slice 1)

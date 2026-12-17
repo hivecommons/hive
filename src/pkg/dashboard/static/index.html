@@ -4391,6 +4391,7 @@
     .acmm-recommend-skip { color: var(--muted); }
     .acmm-recommend-reason { font-size: var(--fs-2xs); color: var(--muted); }
     .hive-dialog { width: 460px; max-width: 92vw; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow: auto; padding: var(--sp-8); }
+    .hive-dialog-wide { width: 720px; }
     .tabbed-modal-shell { display:flex; flex-direction:column; overflow:hidden; }
     .tabbed-modal-strip { flex:0 0 auto; }
     .tabbed-modal-body { flex:1 1 auto; min-height:0; overflow:auto; }
@@ -4411,6 +4412,8 @@
     .modal-sheet-close:hover, .modal-sheet-close:focus-visible { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
     .hive-dialog-label { display: block; font-size: var(--fs-base); color: var(--muted); line-height: 1.45; margin-bottom: var(--sp-3); }
     .hive-dialog-input { width: 100%; box-sizing: border-box; padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r); background: var(--panel); color: var(--fg); font: inherit; }
+    .hive-dialog-select { width: 100%; box-sizing: border-box; }
+    .hive-dialog-select + .hive-dialog-label { margin-top: var(--sp-4); }
     .hive-dialog-error { min-height: 1.2em; margin-top: var(--sp-3); font-size: var(--fs-sm); color: var(--red); }
     .hive-dialog-check { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-sm); color: var(--muted); margin: calc(-1 * var(--sp-4)) 0 var(--sp-6); cursor: pointer; }
     .hive-confirm-scroll > .hive-dialog-check { margin-top: 0; }
@@ -31000,8 +31003,33 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       renderStageTracker();
     }
 
+    // Paging keeps the monitor where the reader is. The pager they clicked is
+    // rebuilt with the rows (both ham-meta bars rewrite their innerHTML) and a
+    // shorter page pulls everything after it up: anchored to the document, the
+    // reader lands below the section and the monitor appears to jump off
+    // screen. Capture the clicked pager's viewport offset before the render
+    // and put it back after, so only the contents page.
+    const STAGE_TRACKER_PAGER_ANCHOR_MIN_PX = 1;
+    function stageTrackerPagerAnchor(btn) {
+      const host = btn && btn.closest ? btn.closest('.ham-meta') : null;
+      const pager = host ? host.querySelector('.ham-pager') : null;
+      if (!pager || typeof pager.getBoundingClientRect !== 'function') return null;
+      return { host, top: pager.getBoundingClientRect().top };
+    }
+    function stageTrackerPagerRestore(anchor) {
+      if (!anchor || !anchor.host) return;
+      const pager = anchor.host.querySelector('.ham-pager');
+      if (!pager) return;
+      const delta = pager.getBoundingClientRect().top - anchor.top;
+      if (Math.abs(delta) >= STAGE_TRACKER_PAGER_ANCHOR_MIN_PX) window.scrollBy(0, delta);
+    }
+
     function hamFilter(key, value) {
       const f = _stageTrackerFilter;
+      // Only a page change re-draws the same list under the reader; a filter
+      // change rebuilds a different list (and resets to page 1), so it keeps
+      // its plain render.
+      const pagerAnchor = key === 'page' ? stageTrackerPagerAnchor(this) : null;
       switch (key) {
         case 'kind': f.kind = value || 'all'; break;
         case 'repo': f.repo = value || ''; break;
@@ -31040,6 +31068,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
       stageTrackerSaveFilter();
       renderStageTracker();
+      if (pagerAnchor) stageTrackerPagerRestore(pagerAnchor);
     }
 
     function stageTrackerFiledByOptions(items, selected, viewerLogin) {
@@ -42762,7 +42791,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       },
       first_pass_rate: {
         label: 'First pass',
-        help: 'Share of merged PRs that needed no fix attempts, review rework or follow-up commits. This shows how much follow-up the model’s accepted work needs. Higher is better. Compare with the hive’s first-pass baseline.',
+        help: 'Share of merged PRs that needed no fix attempts, review rework or follow-up commits. This shows how much follow-up the model’s accepted work needs. Higher is better.',
       },
       time_to_merge: {
         label: 'Time to merge',
@@ -42814,12 +42843,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     window.openGovernorPRModelDetail = openGovernorPRModelDetail;
 
+    function governorPRModelSummaryPercent(rate) {
+      return Math.round((Number(rate) || 0) * 100);
+    }
+
     function governorPRModelSummaryValue(row, col) {
-      const pct = v => `${Math.round((Number(v) || 0) * 100)}%`;
       switch (col) {
         case 'merged_prs': return String(row.merged_prs || 0);
-        case 'merge_rate': return row.merge_rate == null ? '—' : pct(row.merge_rate);
-        case 'first_pass_rate': return row.first_pass_rate == null ? '—' : pct(row.first_pass_rate);
+        case 'merge_rate': return row.merge_rate == null ? '—' : `${governorPRModelSummaryPercent(row.merge_rate)}%`;
+        case 'first_pass_rate': return row.first_pass_rate == null ? '—' : `${governorPRModelSummaryPercent(row.first_pass_rate)}%`;
         case 'time_to_merge': return row.median_time_to_merge_minutes == null ? '—' : formatFixTime(row.median_time_to_merge_minutes);
         case 'cost_per_merged_pr': return row.cost_per_merged_pr_usd == null ? '—' : `$${Number(row.cost_per_merged_pr_usd).toFixed(2)}`;
       }
@@ -42829,9 +42861,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function governorPRModelFirstPassDirection(row) {
       const bounds = row.baseline_first_pass_interval;
       if (row.first_pass_rate == null || !Array.isArray(bounds) || bounds.length !== 2) return '';
-      if (row.first_pass_rate > bounds[1]) return 'Above';
-      if (row.first_pass_rate < bounds[0]) return 'Below';
-      return '';
+      if (row.first_pass_rate > bounds[1]) return 'above';
+      if (row.first_pass_rate < bounds[0]) return 'below';
+      return 'within';
     }
 
     function governorPRModelSummaryCell(row, col, sampleNote) {
@@ -42841,15 +42873,28 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const lowSample = sampleNote && (firstPass || secondary);
       const classes = [secondary ? 'gov-pr-verdict-secondary' : '', lowSample ? 'gov-pr-verdict-low-sample' : ''].filter(Boolean);
       const direction = firstPass ? governorPRModelFirstPassDirection(row) : '';
-      const comparison = direction ? `${direction} the first-pass baseline for this row’s repos` : '';
-      const title = [lowSample ? sampleNote : '', comparison ? `${comparison}.` : '', help].filter(Boolean).join(' ');
-      const marker = direction ? ` <span class="gov-pr-verdict-marker" aria-hidden="true">${direction === 'Above' ? '↑' : '↓'}</span><span class="gov-pr-verdict-sr-only"> ${comparison}</span>` : '';
-      return `<div data-label="${escapeHtml(label)}"${classes.length ? ` class="${classes.join(' ')}"` : ''} title="${escapeHtml(title)}">${escapeHtml(governorPRModelSummaryValue(row, col))}${marker}</div>`;
+      const value = governorPRModelSummaryValue(row, col);
+      const comparison = direction
+        ? `This row’s repos: ${row.baseline_first_pass_interval.map(governorPRModelSummaryPercent).join('–')}%, so ${direction} the first-pass baseline.`
+        : '';
+      const title = [lowSample ? sampleNote : '', comparison ? `${value} first pass. ${comparison}` : '', help].filter(Boolean).join(' ');
+      const arrow = direction === 'above' ? '↑' : direction === 'below' ? '↓' : '';
+      const marker = arrow ? ` <span class="gov-pr-verdict-marker" aria-hidden="true">${arrow}</span>` : '';
+      const accessibleComparison = comparison ? `<span class="gov-pr-verdict-sr-only"> ${escapeHtml(comparison)}</span>` : '';
+      return `<div data-label="${escapeHtml(label)}"${classes.length ? ` class="${classes.join(' ')}"` : ''} title="${escapeHtml(title)}">${escapeHtml(value)}${marker}${accessibleComparison}</div>`;
     }
 
     function governorPRModelsSummaryCurrent() {
       const d = govPRModelsSummaryData;
       return d && d.window === govPRModelsWindow ? d : null;
+    }
+
+    function governorPRModelsSummaryBaselineHtml(d) {
+      const perRepo = d.baseline_scope === 'repo' ? ' (comparisons per repo)' : '';
+      const baseline = d.baseline_unavailable || !(d.baseline_interval?.[0] > 0)
+        ? 'unavailable'
+        : `first pass ${governorPRModelSummaryPercent(d.baseline_first_pass)}% · effectiveness ${Number(d.baseline).toFixed(3)}${perRepo}`;
+      return `<span class="gov-pr-models-subtitle" title="${escapeHtml(d.rule || '')}">Baseline: ${baseline}</span>`;
     }
 
     function governorPRModelsSummaryHtml() {
@@ -42890,10 +42935,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         }).join('');
         return `<div class="gov-pr-verdict-group verdict-${verdict}"><div class="gov-pr-verdict-head" title="${escapeHtml(help)}">${escapeHtml(label)} · ${inGroup.length}</div>${items}</div>`;
       }).join('');
-      const perRepo = d.baseline_scope === 'repo' ? ' First pass and merge rate are compared per repo: each model against the repos it worked in.' : '';
-      const baseline = `Baseline: this hive's pooled effectiveness ${(Number(d.baseline) || 0).toFixed(3)} (first pass alone ${Math.round((Number(d.baseline_first_pass) || 0) * 100)}%).${perRepo} Each model is one row, whatever harness, effort or setup ran it; a model is judged once it has ${minMerged} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}; one that rests on a single contributor is never listed as Good.`;
+      const sampleRule = `Each model is one row, whatever harness, effort or setup ran it; a model is judged once it has ${minMerged} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}; one that rests on a single contributor is never listed as Good.`;
       return `<div class="gov-pr-verdicts">${head}${groups}${governorPRModelsContributorComparisonHtml(d)}
-        <div class="gov-pr-model-sub gov-pr-model-sub-spaced" title="${escapeHtml(d.rule || '')}">${escapeHtml(baseline)} Click a row for its detailed analysis. <a href="https://github.com/hivecommons/hive/blob/v6/docs/model-rankings.md#verdicts-good-mixed-poor-not-enough-data" target="_blank" rel="noopener">How verdicts work</a></div>
+        <div class="gov-pr-model-sub gov-pr-model-sub-spaced">${escapeHtml(sampleRule)} Click a row for its detailed analysis. <a href="https://github.com/hivecommons/hive/blob/v6/docs/model-rankings.md#verdicts-good-mixed-poor-not-enough-data" target="_blank" rel="noopener">How verdicts work</a></div>
       </div>`;
     }
 
@@ -44143,6 +44187,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const applied = governorPRModelsAppliedSample(data);
       const rankRule = data?.sample_basis === 'runs' ? `${applied.min} runs` : `${data?.min_sample || minMerged} merged${minRuns ? ` and ${minRuns} runs` : ''}`;
       const summaryData = governorPRModelsSummaryCurrent();
+      const summaryBaseline = !govPRModelsDetailed && summaryData ? governorPRModelsSummaryBaselineHtml(summaryData) : '';
       const summarySubtitle = summaryData ? `${summaryData.total || 0} agent-authored PR${(summaryData.total || 0) === 1 ? '' : 's'} · good, mixed or poor against this hive's baseline` : 'Loading verdicts…';
       const subtitle = !govPRModelsDetailed ? summarySubtitle : `${total} agent-authored PR${total === 1 ? '' : 's'} · rank requires ${rankRule}${data?.sample_fallback ? ' (no runs recorded: counted on merged PRs)' : ''}${govPRModelsFailures === 'all' ? ' · charging all failures' : ' · model-attributable failures'}`;
       // Emit the saved collapse state in the markup itself. renderGovernor
@@ -44279,7 +44324,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<div id="governor-pr-models-section" class="advisory-subsection governor-subsection${collapsedCls}">
         <div class="section-label section-header-toggle gov-pr-models-subheader" role="button" tabindex="0" aria-expanded="${collapsed ? 'false' : 'true'}" aria-controls="governor-pr-models-section-body" data-action="toggleSection" data-keydown-action="sectionHeaderKey" data-arg-types="e,s" data-arg0="governor-pr-models-section" data-arg1="governor-pr-models-section" data-keys="*">
           <span class="section-chevron${collapsedCls}" aria-hidden="true">▼</span>
-          <span>PRS BY MODEL${dashboardSectionHelpMark('governor-pr-models-section')}<span class="gov-pr-models-subtitle">${escapeHtml(subtitle)}</span></span>
+          <span>PRS BY MODEL${dashboardSectionHelpMark('governor-pr-models-section')}<span class="gov-pr-models-subtitle">${escapeHtml(subtitle)}</span>${summaryBaseline}</span>
           <span class="gov-pr-models-summary">${collapsedSummary}</span>
           <span class="gov-pr-models-toggle" data-stop="1">${buttons}${detailToggle}${govPRModelsDetailed ? failureButtons + sortButtons : ''}</span>
         </div>
@@ -76021,7 +76066,16 @@ function burnAreaChart() {
         }
         return { value: n, label: label };
       });
-      const answer = await hivePrompt({ title: 'Publish spec', label: 'Spec this session handed over (read-only; the title comes from the file). The hive pushes hive-session/' + s.id + ' and files the spec in ' + s.workspace_repo + '. To change the title, edit the issue after publishing, or ask the session to change it in the file and open Publish spec… again.', confirmLabel: 'Publish', choices: choices, select: { label: 'Publish as', value: sessionKind, options: SESSIONS_PUBLISH_KINDS }, validate: sessionsCheckPublishName });
+      const specLabel = choices.length > 1 ? 'Choose one of ' + choices.length + ' specs.' : 'Spec this session handed over.';
+      const answer = await hivePrompt({
+        title: 'Publish spec',
+        wide: true,
+        label: specLabel + ' Titles come from the hand-off files and are read-only. The hive pushes hive-session/' + s.id + ' and files the spec in ' + s.workspace_repo + '. To change the title, edit the issue after publishing, or ask the session to change it in the file and open Publish spec… again.',
+        confirmLabel: 'Publish',
+        choices: choices,
+        select: { label: 'Publish as', value: sessionKind, options: SESSIONS_PUBLISH_KINDS },
+        validate: sessionsCheckPublishName,
+      });
       if (!answer) return;
       const name = typeof answer === 'string' ? answer : answer.value;
       const kind = (answer && typeof answer === 'object' && answer.select) ? sessionsPublishKind(answer.select) : sessionKind;
@@ -77627,7 +77681,7 @@ function burnAreaChart() {
         } else if (choices.length > 1) {
           choiceHtml = '<select id="' + id + '" class="hive-dialog-select campaigns-input" aria-describedby="' + errId + '" data-initial-focus>' + choices.map(c => '<option value="' + hiveDialogEscape(c.value) + '">' + hiveDialogEscape(c.label || c.value) + '</option>').join('') + '</select>';
         }
-        overlay.innerHTML = `<div class="hive-dialog" role="dialog" aria-modal="true" aria-labelledby="${id}-title">
+        overlay.innerHTML = `<div class="hive-dialog${cfg.wide ? ' hive-dialog-wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="${id}-title">
           <div id="${id}-title" class="hive-dialog-title">${hiveDialogEscape(cfg.title || 'Input')}</div>
           <label for="${id}" class="hive-dialog-label">${hiveDialogEscape(cfg.label || cfg.message || cfg.title || '')}</label>
           ${choiceHtml || `<input id="${id}" class="hive-dialog-input" type="text" value="${hiveDialogEscape(cfg.defaultValue || '')}" placeholder="${hiveDialogEscape(cfg.placeholder || '')}" autocomplete="off"${Array.isArray(cfg.options) && cfg.options.length ? ' list="' + id + '-list"' : ''} aria-describedby="${errId}" data-initial-focus>`}

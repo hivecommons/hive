@@ -310,6 +310,14 @@ type ContributorConnection struct {
 	// client). Stored read-only and surfaced on FleetClanker; NEVER used to route
 	// or gate work.
 	capabilities *ContributorCapabilities
+	// relayVersion is the hive release version this connection's relay reported
+	// in its auth_response and ready messages (e.g. "v6.242.0"). Optional; empty
+	// for older relays. Used for the version floor warning and display.
+	relayVersion string
+	// relayVersionLastSeen is when this connection last reported its relay
+	// version (in a ready message). Updated on each ready; used to show when
+	// a relay instance was last active.
+	relayVersionLastSeen time.Time
 	// lastFailure is the most recent task_failed this connection reported
 	// (#2547): the reason it sent, the self-declared failure kind, and which
 	// task. Nil until the connection has failed a task.
@@ -833,6 +841,18 @@ type WSMessage struct {
 	// used by #2547 routing. Additive and advisory: older relays ignore it, and
 	// enforcement already happened server-side before assignment.
 	Requirements *ContributorTaskRequirements `json:"requirements,omitempty"`
+	// RelayVersion is the hive release version the relay reports in ready
+	// messages (e.g. "v6.242.0"). Optional; an older relay omits it. The hub
+	// records the last-seen time per relay instance for version tracking.
+	RelayVersion string `json:"relay_version,omitempty"`
+	// RelayVersionFloorWarning is a plain-language warning sent on auth_ok when
+	// the hub has a minimum relay version floor (HubConfig key
+	// contribute_min_relay_version) and the connecting relay's version is
+	// below it. It names the floor and the relay's version. Empty when no
+	// floor is set or the relay meets it.
+	// Additive and advisory: an older relay ignores it, and the connection is
+	// still admitted (not hard-rejected).
+	RelayVersionFloorWarning string `json:"relay_version_floor_warning,omitempty"`
 	// Complexity carries the v5 task complexity tier used by contributor-local
 	// quota preflight. Additive: older relays ignore it, and unknown is the safe
 	// conservative default for clients that cannot classify the work.
@@ -4161,6 +4181,8 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		connectedAt:           time.Now(),
 		lastPong:              time.Now(),
 		capabilities:          caps,
+		relayVersion:          declared.RelayVersion,
+		relayVersionLastSeen:  time.Now(),
 	}
 	if modelPending {
 		contributor.modelPendingSince = contributor.connectedAt
@@ -4202,11 +4224,21 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	announcement := (*config.ContributeAnnouncement)(nil)
 	needsDecisionLabel := (config.HubConfig{}).ContributeNeedsDecisionLabelOrDefault()
 	var managedRepos []string
+	var relayVersionFloorWarning string
 	if h.server != nil {
 		announcement = h.server.activeContributeAnnouncement()
 		if h.server.deps != nil && h.server.deps.Config != nil {
 			needsDecisionLabel = h.server.deps.Config.Hub.ContributeNeedsDecisionLabelOrDefault()
 			managedRepos = qualifiedManagedRepos(h.server.deps.Config)
+			// Check relay version against configured floor.
+			minRelayVersion := h.server.deps.Config.Hub.ContributeMinRelayVersion
+			if RelayVersionBelowFloor(declared.RelayVersion, minRelayVersion) {
+				relayVersionFloorWarning = fmt.Sprintf("Your relay version %q is below this hub's minimum required version %q. Please update your relay to the latest release.", declared.RelayVersion, minRelayVersion)
+				h.logger.Info("[contribute-ws] relay below version floor",
+					"username", profile.GitHubUsername,
+					"relay_version", declared.RelayVersion,
+					"floor", minRelayVersion)
+			}
 		}
 	}
 	if err := s.contributor.send(WSMessage{
@@ -4219,10 +4251,11 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		// #2567: advertise the protocol version and the server capability
 		// set so a client can learn what this deployed hub supports without
 		// probing. Additive — an existing client ignores these unknown fields.
-		ProtocolVersion:    contributorProtocolVersion,
-		ServerCapabilities: h.advertisedServerCapabilities(),
-		TaskPauseMaxHoldS:  int(h.taskPauseMaxHold() / time.Second),
-		ConnectionID:       s.connID,
+		ProtocolVersion:          contributorProtocolVersion,
+		ServerCapabilities:       h.advertisedServerCapabilities(),
+		TaskPauseMaxHoldS:        int(h.taskPauseMaxHold() / time.Second),
+		ConnectionID:             s.connID,
+		RelayVersionFloorWarning: relayVersionFloorWarning,
 		// #7932: state the read limit rather than enforcing it silently.
 		MaxMessageBytes:              wsMaxMessageSize,
 		Announcement:                 announcement,
@@ -4844,6 +4877,12 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 	// #12805: the scope version this ready was sent under; selection only
 	// proceeds when it matches the acknowledged scope (0 = not stated).
 	s.contributor.readyScopeVersion = msg.ScopeVersion
+	// Record the relay version and last-seen time from the ready message.
+	// This lets the hub track which release each relay instance is running.
+	if msg.RelayVersion != "" {
+		s.contributor.relayVersion = msg.RelayVersion
+		s.contributor.relayVersionLastSeen = time.Now()
+	}
 	// A relay asks for work only when it holds no task, so a ready also says
 	// it is no longer busy on another hive (busy_elsewhere_v1). Clearing here
 	// means a lost "clear" frame cannot keep the relay out of coverage once it

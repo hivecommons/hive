@@ -840,6 +840,11 @@ func (l *Ledger) HoldForPR(holderID, key, prRepo string, prNumber int) (Claim, b
 // whose covering pull request merged, closed, or stopped covering the issue.
 const ReasonCoveringPRDone = "covering PR merged or closed"
 
+// ReasonPRAdopted is the release reason for a PR-held contributor claim whose
+// PR the hive adopted and closed in favour of its own copy
+// (hivecommons/hive#24824): the work moved to a PR the holder does not hold.
+const ReasonPRAdopted = "pr_adopted"
+
 // ReasonHolderRelaunched is the release reason recorded when a hive agent's
 // CLI was relaunched (hive boot, operator or self-heal restart): the context
 // that held the claim is gone, so the issue goes back to the pool at once
