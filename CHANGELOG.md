@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.264.0)
+
+### Added
+
+- Every Inbox item can now be renamed from the dashboard: the ✏ Rename control (or `r` on the keyboard cursor) opens an inline field for any item of any kind, including a Plaud recording the source never named and listed only as its timestamp. Enter saves and Esc cancels; the name is stored hive-wide, so it survives a reload and every viewer of the hive sees it. The source's own title, file name or timestamp is kept and shown as "original: …" so a renamed item still traces back to where it came from, and `POST /api/inbox/rename` validates the name (trimmed, non-empty, at most 200 characters, no control characters) under the same owner/read-write role as the other item actions, auditing each rename as `inbox_item_rename`.
+
 ## 2026-12-17 (v6.263.1)
 
 ### Fixed
