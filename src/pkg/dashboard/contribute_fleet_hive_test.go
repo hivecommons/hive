@@ -314,7 +314,7 @@ currentFilter = 'review';
 assert.equal(ids(), 'h2', 'Review requests includes hive reviewer work');
 const same = workHiveRowHTML({agent_name: 'scanner', agent_role: 'scanner', activity: 'rework', status: 'in-progress', repo: 'o/r', number: 5, url: 'u5'});
 assert.doesNotMatch(same, /scanner \(scanner\)/, 'role equal to name is not repeated');
-assert.equal(same.split('reworking PR').length - 1, 1, 'activity printed once, not in title and meta');
+assert.equal(same.split('fixing PR').length - 1, 1, 'activity printed once, not in title and meta');
 const pair = workHiveRowHTML({agent_name: 'reviewer-1', agent_role: 'reviewer', activity: 'reviewing', status: 'in-progress', repo: 'o/r', number: 6, url: 'u6'});
 assert.match(pair, /reviewer-1 \(reviewer\)/, 'distinct role is shown in brackets');
 const html = workHiveRowHTML(rows[1]);

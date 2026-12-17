@@ -6385,12 +6385,30 @@ function renderClankers(list){
 // returns '' when there is nothing to show.
 function clankerCapacityLine(c){
   var n=c.parallel_capacity|0;
-  var txt=n>0?('max parallel '+n+(c.fix_mode?(' &middot; '+esc(c.fix_mode)):'')):'max parallel: not advertised';
-  var tip=n>0?('The contributor\'s relay advertised parallel_sessions: up to '+n+' sessions (primary + '+(n-1)+' fix sub-session'+(n===2?'':'s')+'), clamped by contribute.max_parallel_fixes.'):'The relay did not advertise parallel_sessions; a returned PR preempts its primary task (max parallel 1).';
+  var txt=n>0?('max parallel '+n):'max parallel: not advertised';
+  var tip=n>0?('The contributor\'s relay advertised parallel_sessions: up to '+n+' sessions (primary + '+(n-1)+' fix sub-session'+(n===2?'':'s')+'), clamped by contribute.max_parallel_fixes.'):'The relay did not advertise parallel_sessions. A returned PR pauses its primary task (max parallel 1).';
   return '<span class="clanker-capacity" title="'+tip+'">'+txt+'</span>';
 }
 function clankerWorkRef(it){
   return ccIssueLinkHTML(it,(it.repo||'')+'#'+(it.number||''),'work-ref');
+}
+function workRepairLabel(it){
+  var label='fixing PR';
+  var tip='';
+  if(it.mode==='boundary')tip='The relay was free, so this fix is its main task.';
+  if(it.mode==='spawn'||it.mode==='preempt'){
+    var ref=/^([\w.-]+\/[\w.-]+)#([1-9]\d*)$/.exec(it.primary_ref||'');
+    var number=ref?'#'+ref[2]:'';
+    var link=ref?ccIssueLinkHTML({repo:ref[1],number:ref[2],url:it.primary_url},number):'';
+    if(it.mode==='spawn'){
+      label+=link?' alongside '+link:' (second session)';
+      tip='Running in a second session. Its main task'+(number?' ('+number+')':'')+' keeps going.';
+    }else{
+      label+=link?', '+link+' paused':' (main task paused)';
+      tip='The relay paused '+(number||'its main task')+' to run this fix and resumes it afterwards.';
+    }
+  }
+  return '<span'+(tip?' title="'+esc(tip)+'"':'')+'>'+label+'</span>';
 }
 function clankerInFlightLines(c){
   var items=c.in_flight||[];
@@ -6399,9 +6417,8 @@ function clankerInFlightLines(c){
     return c.current_task?('<div class="clanker-work">on '+esc(c.current_task.repo)+'#'+esc(c.current_task.number)+'</div>'):'';
   }
   // #24203: one block per item. The head is the badge, the link and the full
-  // title (clamped to two lines, never cut at a fixed width); the meta line
-  // under it names the stage in words, the mode and the start time, each
-  // carrying its own separator (.cc-dots) so a wrap never strands a middot.
+  // title (clamped to two lines). The meta line shows the stage, repair
+  // activity and start time. The .cc-dots separators stay with their text.
   return items.map(function(it){
     var rework=it.kind==='rework';
     var badge='<span class="work-kind '+(rework?'rework':'new')+'" title="'+(rework?'Repair of this contributor&rsquo;s own PR (fix-pr task or PR in a repair stage)':'Fresh work: a new issue claim or other non-repair task')+'">'+(rework?'REWORK':'NEW')+'</span>';
@@ -6411,7 +6428,7 @@ function clankerInFlightLines(c){
       var words=String(it.stage).replace(/^stage\//,'').replace(/^\d+-/,'').replace(/-/g,' ');
       meta.push('<span class="work-stage" title="'+esc(it.stage)+'">'+esc(words)+'</span>');
     }
-    if(it.mode)meta.push('<span>'+esc(it.mode)+'</span>');
+    if(rework)meta.push(workRepairLabel(it));
     if(it.started_at)meta.push('<span>started '+esc(rel(it.started_at))+'</span>');
     return '<div class="clanker-work"><div class="work-head">'+badge+clankerWorkRef(it)+title+'</div>'+
       (meta.length?('<div class="work-meta cc-dots">'+meta.join('')+'</div>'):'')+'</div>';
@@ -6462,15 +6479,19 @@ function clankerReworkNotice(c){
   var at=(d&&!isNaN(d.getTime()))?d.toLocaleString():(c.pending_rework_notice_at||'an unknown time');
   return n.split('{at}').join(at);
 }
-// clankerReworkDetailLine is the dispatcher's own account of held rework
-// for Relay details (#24840): the reason the card no longer shows when no
-// one can act on it, and the fix queue depth.
+// clankerReworkDetailLine shows the dispatcher's reasons, queue depth and
+// internal dispatch modes under Relay details.
 function clankerReworkDetailLine(c){
-  if((c.pending_rework|0)<=0)return '';
   var bits=[];
-  if(c.pending_rework_blocked)bits.push('<span class="clanker-rework-blocked">Dispatch: '+esc(c.pending_rework_blocked)+'</span>');
-  var depth=c.fix_queue_depth|0;
-  if(depth>0)bits.push('<span>fix queue '+depth+'</span>');
+  if((c.pending_rework|0)>0){
+    if(c.pending_rework_blocked)bits.push('<span class="clanker-rework-blocked">Dispatch: '+esc(c.pending_rework_blocked)+'</span>');
+    var depth=c.fix_queue_depth|0;
+    if(depth>0)bits.push('<span>fix queue '+depth+'</span>');
+  }
+  if((c.parallel_capacity|0)>0&&c.fix_mode)bits.push('<span>Fix capacity mode: '+esc(c.fix_mode)+'</span>');
+  (c.in_flight||[]).forEach(function(it){
+    if(it.mode)bits.push('<span>'+clankerWorkRef(it)+' dispatch mode: '+esc(it.mode)+'</span>');
+  });
   return bits.length?('<div class="clanker-sub clanker-rework-detail cc-dots">'+bits.join('')+'</div>'):'';
 }
 // #7317 item 3 helpers. Both return '' when there is nothing to show so a
@@ -6660,7 +6681,7 @@ function statusPill(s){
 // the item, the activity, started_at and backend/model. There is no prompt
 // preview, log or pane output to show, and none is ever sent.
 function workHiveRowHTML(w){
-  var words={fixing:'fixing',reviewing:'reviewing',rework:'reworking PR',ci_repair:'CI repair'};
+  var words={fixing:'fixing',reviewing:'reviewing',rework:'fixing PR',ci_repair:'CI repair'};
   var repoLabel=(w.repo||'')+(w.number?('#'+w.number):'');
   var act=(words.hasOwnProperty(w.activity)&&words[w.activity])||w.activity||'working';
   var name=w.agent_name||'hive agent';
@@ -6733,7 +6754,7 @@ function renderWork(list){
     if(w.who==='hive')return workHiveRowHTML(w);
     var who=w.github_username?('<span class="pill pill-idle">Contributor</span><span class="feed-role">'+ccPersonName(w.github_username)+'</span>'):'';
     var cli=w.cli_backend?(' &middot; '+esc(w.cli_backend)):'';
-    var rework=workIsRework(w)?(' &middot; <span class="feed-role">reworking PR'+(w.mode?(' ('+esc(w.mode)+')'):'')+'</span>'):'';
+    var rework=workIsRework(w)?(' &middot; <span class="feed-role">'+workRepairLabel(w)+'</span>'):'';
     // #2539: read-only prompt preview. Show the exact prompt the agent runs plus
     // task metadata (repo/number/title). The server never puts the github_token in
     // prompt_preview, so this can never leak the credential.
