@@ -5164,6 +5164,66 @@ test('relay status carries the quota reading with its source and reserve', () =>
   } finally { teardown(bare); }
 });
 
+test('hivectl relay pause freezes the agent and reports task_paused; resume thaws it; hand-back releases the task (#24535)', () => {
+  const relay = loadRelay({ env: { HIVE_HUB: 'wss://hub.example/contribute', HIVE_REGISTRATION_TOKEN: 'tok' } });
+  const read = () => JSON.parse(fs.readFileSync(relay.RELAY_STATUS_FILE, 'utf8'));
+  const control = (directive, fields = {}) => fs.writeFileSync(relay.RELAY_CONTROL_FILE, JSON.stringify({
+    schema: relay.RELAY_CONTROL_SCHEMA, directive, pid: process.pid, started_at: relay.relayStartedAt,
+    requested_at: '2026-12-17T10:00:00Z', ...fields }));
+  const signals = [];
+  relay.setAgentProcessSeams(() => 4242, (pid, sig) => signals.push([pid, sig]));
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor',
+      server_capabilities: ['task_pause_v1', 'task_release_v1'], task_pause_max_hold_s: 3600 }), hub);
+    const task = { task_id: 'ct-1', task_gen: 3, repo: 'org/a', number: 7, kind: 'issue', _hub: hub };
+    relay.setCurrentTask(task);
+
+    control('pause');
+    relay.checkRelayControl();
+    assert.ok(relay.getPausedTask(), 'pause freezes the current task');
+    assert.ok(signals.some(([pid, sig]) => pid === 4242 && sig === 'SIGSTOP'));
+    assert.ok(sent.some(m => m.type === 'task_paused' && m.task_id === 'ct-1' && m.task_gen === 3));
+    const paused = read();
+    assert.strictEqual(paused.control, 'pause');
+    assert.strictEqual(paused.drain, true, 'a paused relay takes no new work');
+    assert.ok(paused.current_task.paused_at);
+    assert.strictEqual(Date.parse(paused.current_task.hold_deadline) - Date.parse(paused.current_task.paused_at), 3600 * 1000);
+    const sentBefore = sent.length;
+    relay.sendTo(hub, { type: 'ready' });
+    assert.strictEqual(sent.length, sentBefore, 'a paused relay must not ask for work');
+
+    // Pausing a paused relay changes nothing.
+    const before = signals.length;
+    relay.checkRelayControl();
+    assert.strictEqual(signals.length, before);
+
+    fs.unlinkSync(relay.RELAY_CONTROL_FILE);
+    relay.checkRelayControl();
+    assert.strictEqual(relay.getPausedTask(), null);
+    assert.ok(signals.some(([pid, sig]) => pid === 4242 && sig === 'SIGCONT'));
+    assert.ok(sent.some(m => m.type === 'task_resumed' && m.task_id === 'ct-1'));
+    assert.strictEqual(read().current_task.paused_at, null);
+
+    control('hand_back');
+    relay.checkRelayControl();
+    const release = sent.find(m => m.type === 'task_release');
+    assert.ok(release, 'hand-back sends task_release');
+    assert.deepStrictEqual([release.task_id, release.task_gen, release.reason], ['ct-1', 3, 'contributor_hand_back']);
+    assert.strictEqual(relay.getCurrentTask(), null);
+    assert.strictEqual(read().hand_back.state, 'sent');
+    relay.handleMessage(JSON.stringify({ type: 'task_released', task_id: 'ct-1' }), hub);
+    assert.strictEqual(read().hand_back.state, 'released');
+    assert.strictEqual(read().drain, true, 'a relay that handed its task back asks for no new work');
+    // The same request is acted on once.
+    relay.checkRelayControl();
+    assert.strictEqual(sent.filter(m => m.type === 'task_release').length, 1);
+  } finally { teardown(relay); }
+});
+
 test('relay status distinguishes unsupported scope, quota hold and disabled subscription', () => {
   const relay = loadRelay({ env: { ...SCOPE_ENV,
     HIVE_REPO_SCOPE: 'github/github.com/org/a,github/github.com/org/b',

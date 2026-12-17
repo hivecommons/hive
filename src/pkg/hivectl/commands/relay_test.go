@@ -18,6 +18,8 @@ type relaySeams struct {
 	stopDirs    []string
 	drainDirs   []string
 	resumeDirs  []string
+	pauseDirs   []string
+	handDirs    []string
 	states      []string
 	controlDone bool
 }
@@ -27,6 +29,7 @@ func withRelaySeams(t *testing.T, states ...string) *relaySeams {
 	s := &relaySeams{states: states}
 	prevStatus, prevStop, prevInterval := relayInstanceStatus, relayInstanceStop, relayWatchInterval
 	prevDrain, prevResume := relayInstanceDrain, relayInstanceResume
+	prevPause, prevHandBack := relayInstancePause, relayInstanceHandBack
 	relayInstanceStatus = func(_ context.Context, name, hive string, instance *hivectl.ProfileStore) hivectl.RelayStatusV1 {
 		s.statusDirs = append(s.statusDirs, filepath.Dir(instance.Path()))
 		state := hivectl.RelayStateStopped
@@ -57,10 +60,23 @@ func withRelaySeams(t *testing.T, states ...string) *relaySeams {
 		s.controlDone = false
 		return changed, nil
 	}
+	relayInstancePause = func(_ context.Context, instance *hivectl.ProfileStore) (bool, error) {
+		s.pauseDirs = append(s.pauseDirs, filepath.Dir(instance.Path()))
+		changed := !s.controlDone
+		s.controlDone = true
+		return changed, nil
+	}
+	relayInstanceHandBack = func(_ context.Context, instance *hivectl.ProfileStore) (bool, error) {
+		s.handDirs = append(s.handDirs, filepath.Dir(instance.Path()))
+		changed := !s.controlDone
+		s.controlDone = true
+		return changed, nil
+	}
 	relayWatchInterval = time.Millisecond
 	t.Cleanup(func() {
 		relayInstanceStatus, relayInstanceStop, relayWatchInterval = prevStatus, prevStop, prevInterval
 		relayInstanceDrain, relayInstanceResume = prevDrain, prevResume
+		relayInstancePause, relayInstanceHandBack = prevPause, prevHandBack
 	})
 	return s
 }
@@ -205,6 +221,39 @@ func TestRelayDrainAndResumeAreIdempotentResults(t *testing.T) {
 	want := filepath.Join(h.dir, "instances", "acme-opus")
 	if len(s.drainDirs) != 2 || s.drainDirs[0] != want || len(s.resumeDirs) != 2 || s.resumeDirs[0] != want {
 		t.Fatalf("drained %v, resumed %v; want the instance dir %s", s.drainDirs, s.resumeDirs, want)
+	}
+}
+
+func TestRelayPauseAndHandBackAreIdempotentResults(t *testing.T) {
+	for _, verb := range []struct{ args, command string }{
+		{"pause", "relay pause"},
+		{"hand-back", "relay hand-back"},
+	} {
+		t.Run(verb.args, func(t *testing.T) {
+			h := newHivesHarness(t)
+			h.seed(t, twoHivesWithRelay())
+			s := withRelaySeams(t, hivectl.RelayStatePaused)
+			for i, want := range []bool{true, false} {
+				if err := h.run(t, "", "relay", verb.args, "acme-opus", "-o", "json"); err != nil {
+					t.Fatalf("relay %s #%d: %v", verb.args, i+1, err)
+				}
+				res := decodeOneResult(t, h.out.String())
+				if !res.OK || res.Changed != want || res.Command != verb.command || res.Target != "acme-opus" {
+					t.Fatalf("%s #%d result = %+v, want changed=%t", verb.args, i+1, res, want)
+				}
+				if data, _ := res.Data.(map[string]any); data["schema"] != hivectl.RelayStatusSchemaV1 {
+					t.Fatalf("%s #%d data = %v, want the relay status", verb.args, i+1, res.Data)
+				}
+			}
+			want := filepath.Join(h.dir, "instances", "acme-opus")
+			dirs := s.pauseDirs
+			if verb.args == "hand-back" {
+				dirs = s.handDirs
+			}
+			if len(dirs) != 2 || dirs[0] != want {
+				t.Fatalf("%s reached %v; want the instance dir %s twice", verb.args, dirs, want)
+			}
+		})
 	}
 }
 

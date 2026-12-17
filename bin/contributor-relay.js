@@ -2669,35 +2669,253 @@ function relayReadiness(hub) {
 // lines so a contributor never sees the bare, reasonless wait.
 let cliNotReadyReason = null;
 
-// ── Operator drain (hivecommons/hive#24535) ─────────────────────────────────
-// `hivectl relay drain <name>` asks a running relay to stop asking for new
-// work: the current task runs to completion and the relay stays connected and
-// idle until `hivectl relay resume` removes the request. The request is a file
+// ── Operator drain, pause and hand-back (hivecommons/hive#24535) ────────────
+// `hivectl relay drain|pause|hand-back <name>` ask a running relay to change
+// course; `hivectl relay resume` withdraws the request. The request is a file
 // the relay owns beside relay-status.json, not a signal, so it reaches native,
 // container and krun relays the same way. hivectl copies the pid and
 // started_at of the run it means from relay-status.json, so a request left
 // for an earlier run is never honoured by the next one.
+//
+//   - drain: the current task runs to completion; no new work.
+//   - pause: the current task's agent is frozen (SIGSTOP on the agent's
+//     processes) and, where the hub advertises task_pause_v1, reported as
+//     task_paused so the hub keeps the lease up to the hive's maximum hold.
+//     The relay's own progress lease and stall clocks stop with it. No new
+//     work. resume thaws the agent and sends task_resumed.
+//   - hand_back: the current task goes back to the hub at once with
+//     task_release (task_release_v1, reason contributor_hand_back), the agent
+//     is stopped, and the relay stays connected but asks for no new work until
+//     resume. A request is acted on once (keyed by its requested_at).
+//
+// Every one of the three withholds `ready` (relayDrained).
+const RELAY_CONTROL_HOLDING = new Set(['drain', 'pause', 'hand_back']);
 let relayDrained = false;
+let relayControlDirective = null;
+// pausedTask is the task this relay froze: { task_id, task_gen, paused_at,
+// hold_deadline, pids }. It counts only while it names currentTask.
+let pausedTask = null;
+// pauseError says why the last pause request could not freeze the agent.
+let pauseError = null;
+// relayHandBack is the last hand-back request this run acted on.
+let relayHandBack = null;
 
-function readRelayControlDirective() {
+function readRelayControlRequest() {
   let control;
   try { control = JSON.parse(fs.readFileSync(RELAY_CONTROL_FILE, 'utf8')); } catch (_) { return null; }
   if (!control || control.schema !== RELAY_CONTROL_SCHEMA) return null;
   if (control.pid !== process.pid || control.started_at !== relayStartedAt) return null;
-  return typeof control.directive === 'string' ? control.directive : null;
+  if (typeof control.directive !== 'string') return null;
+  return { directive: control.directive, requested_at: typeof control.requested_at === 'string' ? control.requested_at : '' };
+}
+
+function readRelayControlDirective() {
+  const request = readRelayControlRequest();
+  return request ? request.directive : null;
+}
+
+// agentProcessTree lists the pids of the running agent: the pane's (or the
+// headless child's) process and every descendant, leaves first, leaving out
+// the pane's login shell so the pane itself stays usable. Empty when the
+// agent cannot be found.
+function childPids(pid) {
+  const out = [];
+  try {
+    for (const tid of fs.readdirSync(`/proc/${pid}/task`)) {
+      let text = '';
+      try { text = fs.readFileSync(`/proc/${pid}/task/${tid}/children`, 'utf8'); } catch (_) {}
+      for (const p of text.split(/\s+/)) if (/^\d+$/.test(p)) out.push(Number(p));
+    }
+    return out;
+  } catch (_) {}
+  try {
+    const text = execFileSync('pgrep', ['-P', String(pid)], { encoding: 'utf8', timeout: 5000 });
+    for (const p of text.split(/\s+/)) if (/^\d+$/.test(p)) out.push(Number(p));
+  } catch (_) {}
+  return out;
+}
+
+function processComm(pid) {
+  try { return fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim(); } catch (_) {}
+  try { return execFileSync('ps', ['-o', 'comm=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000 }).trim(); } catch (_) {}
+  return '';
+}
+
+let agentRootPid = function agentRootPid() {
+  if (CONTRIBUTOR_MODE === MODE_HEADLESS) return headlessChild && headlessChild.pid ? headlessChild.pid : 0;
+  if (PANE_HOST === 'herdr') return 0;
+  try {
+    const out = execFileSync('tmux', ['display-message', '-p', '-t', TMUX_SESSION, '#{pane_pid}'],
+      { encoding: 'utf8', timeout: TMUX_COMMAND_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return /^\d+$/.test(out) ? Number(out) : 0;
+  } catch (_) { return 0; }
+};
+
+function agentProcessTree() {
+  const root = agentRootPid();
+  if (!root || root === process.pid) return [];
+  const seen = new Set([process.pid]);
+  const order = [];
+  const walk = (pid, depth) => {
+    if (seen.has(pid) || depth > 32) return;
+    seen.add(pid);
+    for (const child of childPids(pid)) walk(child, depth + 1);
+    order.push(pid);
+  };
+  walk(root, 0);
+  // The pane's own shell is not the agent; freezing it would only wedge the pane.
+  if (CONTRIBUTOR_MODE !== MODE_HEADLESS && PANE_SHELL_COMMANDS.has(path.basename(processComm(root)).replace(/^-/, ''))) {
+    order.pop();
+  }
+  return order;
+}
+
+let signalAgentProcess = (pid, signal) => { process.kill(pid, signal); };
+
+function signalAgentProcesses(pids, signal) {
+  let delivered = 0;
+  for (const pid of pids) {
+    try { signalAgentProcess(pid, signal); delivered++; } catch (_) {}
+  }
+  return delivered;
+}
+
+function hubAdvertises(hub, capability) {
+  return !!(hub && Array.isArray(hub.serverCapabilities) && hub.serverCapabilities.includes(capability));
+}
+
+function pausedTaskIsCurrent() {
+  return !!(pausedTask && currentTask && pausedTask.task_id === currentTask.task_id &&
+    pausedTask.task_gen === currentTask.task_gen);
+}
+
+// sendTaskPaused tells the task's hub the task is frozen, when it takes the frame.
+function sendTaskPaused(hub) {
+  if (!pausedTaskIsCurrent() || isLocalOnlyTask(currentTask) || !hubAdvertises(hub, 'task_pause_v1')) return;
+  sendTo(hub, { type: 'task_paused', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen });
+  if (Number.isSafeInteger(hub.taskPauseMaxHoldS) && hub.taskPauseMaxHoldS > 0) {
+    pausedTask.hold_deadline = new Date(Date.parse(pausedTask.paused_at) + hub.taskPauseMaxHoldS * 1000).toISOString();
+  }
+}
+
+// pauseCurrentTask freezes the agent and stops the relay's own clocks for it.
+function pauseCurrentTask() {
+  const pids = agentProcessTree();
+  if (pids.length === 0 || signalAgentProcesses(pids, 'SIGSTOP') === 0) {
+    if (pauseError !== 'agent_not_found') console.warn('Pause requested, but the agent process could not be found to freeze; the task keeps running.');
+    pauseError = 'agent_not_found';
+    return false;
+  }
+  pauseError = null;
+  pausedTask = {
+    task_id: currentTask.task_id, task_gen: currentTask.task_gen,
+    paused_at: new Date().toISOString(), hold_deadline: null, pids,
+  };
+  if (taskTimeoutHandle) { clearTimeout(taskTimeoutHandle); taskTimeoutHandle = null; }
+  sendTaskPaused(currentTaskHub());
+  console.log(`Paused ${taskKey(currentTask)}: agent frozen; taking no new work until \`hivectl relay resume\`.` +
+    (pausedTask.hold_deadline ? ` The hive releases it at ${pausedTask.hold_deadline}.` : ''));
+  return true;
+}
+
+// thawAgent continues every process the pause stopped, and any the agent has
+// since gained. It reports whether a pause was in force.
+function thawAgent() {
+  if (!pausedTask) return false;
+  const pids = new Set([...pausedTask.pids, ...agentProcessTree()]);
+  signalAgentProcesses([...pids].reverse(), 'SIGCONT');
+  pausedTask = null;
+  return true;
+}
+
+// resumePausedTask ends a pause on the current task: thaw, tell the hub, and
+// restart the relay's own clocks from now.
+function resumePausedTask() {
+  const current = pausedTaskIsCurrent();
+  thawAgent();
+  if (!current) return;
+  const hub = currentTaskHub();
+  if (!isLocalOnlyTask(currentTask) && hubAdvertises(hub, 'task_pause_v1')) {
+    sendTo(hub, { type: 'task_resumed', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen });
+  }
+  resetPaneStallClock();
+  armTaskProgressLease();
+  console.log(`Resumed ${taskKey(currentTask)}.`);
+}
+
+// handBackCurrentTask releases the current task to its hub (task_release_v1)
+// and stops the agent, as a revoke does, without booking a failure.
+function handBackCurrentTask(requestedAt) {
+  const task = currentTask;
+  const hub = task ? currentTaskHub() : null;
+  if (!task || task.synthetic || isLocalOnlyTask(task)) {
+    relayHandBack = { requested_at: requestedAt, task_id: null, state: 'no_task', released_at: null };
+    return;
+  }
+  if (!hubAdvertises(hub, 'task_release_v1') || !hub.ws || hub.ws.readyState !== 1) {
+    relayHandBack = { requested_at: requestedAt, task_id: task.task_id, state: 'unsupported', released_at: null };
+    console.warn(`Hand-back requested, but the hub for ${taskKey(task)} is not connected or does not take task_release; the task is kept.`);
+    return;
+  }
+  thawAgent();
+  sendTo(hub, { type: 'task_release', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, reason: 'contributor_hand_back' });
+  relayHandBack = { requested_at: requestedAt, task_id: task.task_id, state: 'sent', released_at: null };
+  console.log(`Handed ${taskKey(task)} back to the hive; taking no new work until \`hivectl relay resume\`.`);
+  discardPendingTask('the task was handed back');
+  recordCancelledActivity(task);
+  currentTask = null;
+  currentTaskStartedAt = null;
+  releaseQuotaPoolReservation();
+  taskAssignedAt = 0;
+  if (progressInterval) { clearInterval(progressInterval); progressInterval = null; }
+  if (taskTimeoutHandle) { clearTimeout(taskTimeoutHandle); taskTimeoutHandle = null; }
+  stopAgentForTaskExit({ reason: 'hand-back', task });
+}
+
+// noteTaskReleased records the hub's acknowledgement of a hand-back.
+function noteTaskReleased(taskID) {
+  if (!relayHandBack || relayHandBack.task_id !== taskID || relayHandBack.state !== 'sent') return;
+  relayHandBack.state = 'released';
+  relayHandBack.released_at = new Date().toISOString();
+  writeRelayStatus();
 }
 
 function checkRelayControl() {
-  const drained = readRelayControlDirective() === 'drain';
-  if (drained === relayDrained) return;
-  relayDrained = drained;
-  if (drained) {
-    console.log(currentTask
-      ? 'Drain requested: finishing the current task, then taking no new work until `hivectl relay resume`.'
-      : 'Drain requested: taking no new work until `hivectl relay resume`.');
-  } else {
-    console.log('Drain lifted: asking for work again.');
+  const request = readRelayControlRequest();
+  const directive = request && RELAY_CONTROL_HOLDING.has(request.directive) ? request.directive : null;
+  let changed = false;
+  // A pause outlives nothing: a task that ended or changed takes it along.
+  if (pausedTask && !pausedTaskIsCurrent()) { thawAgent(); changed = true; }
+  const drained = directive !== null;
+  if (drained !== relayDrained) {
+    relayDrained = drained;
+    changed = true;
+    if (directive === 'drain') {
+      console.log(currentTask
+        ? 'Drain requested: finishing the current task, then taking no new work until `hivectl relay resume`.'
+        : 'Drain requested: taking no new work until `hivectl relay resume`.');
+    } else if (!drained) {
+      console.log('Drain lifted: asking for work again.');
+    }
   }
+  if (directive !== relayControlDirective) {
+    relayControlDirective = directive;
+    changed = true;
+    if (directive !== 'pause') pauseError = null;
+  }
+  if (directive === 'pause') {
+    if (currentTask && !pausedTask && pauseCurrentTask()) changed = true;
+  } else if (pausedTask && directive !== 'hand_back') {
+    // A hand-back thaws the agent itself; it must not report a resume first.
+    resumePausedTask();
+    changed = true;
+  }
+  if (directive === 'hand_back' && (!relayHandBack || relayHandBack.requested_at !== request.requested_at)) {
+    handBackCurrentTask(request.requested_at);
+    changed = true;
+  }
+  if (directive !== 'hand_back' && relayHandBack) { relayHandBack = null; changed = true; }
+  if (!changed) return;
   writeRelayStatus();
   if (!drained && !currentTask && !cliReadyFailed && !shuttingDown && hubs.length > 0) {
     requestWork(hubs[activeHubIndex] || hubs[0], 'relay_resumed');
@@ -2776,6 +2994,10 @@ function writeRelayStatus() {
           currentTask.task_id.length <= 256 && !/\s/.test(currentTask.task_id) ? currentTask.task_id : null,
         issue: Number.isSafeInteger(currentTask.number) ? currentTask.number : null,
         started_at: currentTaskStartedAt || now, draining,
+        // hivecommons/hive#24535: set while `hivectl relay pause` holds the
+        // agent frozen; hold_deadline when the hive told us its maximum hold.
+        paused_at: pausedTaskIsCurrent() ? pausedTask.paused_at : null,
+        hold_deadline: pausedTaskIsCurrent() ? pausedTask.hold_deadline : null,
       } : null,
       idle_reason: relayIdleReason(),
       quota_hold_reason: relayQuotaHeld() ? relayQuotaHoldReason() : null,
@@ -2784,6 +3006,9 @@ function writeRelayStatus() {
         since: new Date(aiLoginHoldActive() ? loginHoldSince : githubLoginHoldSince).toISOString(),
       } : null,
       drain: relayDrained,
+      control: relayControlDirective,
+      pause_error: pauseError,
+      hand_back: relayHandBack ? { ...relayHandBack } : null,
       cli_reason: cliNotReadyReason,
       queue_state: relayQueueState(),
     };
@@ -13190,6 +13415,9 @@ function stopAgentForTaskExit(opts) {
   const noRelaunch = !!(opts && opts.noRelaunch);
   const reason = (opts && opts.reason) || 'a task exit';
   const task = (opts && opts.task) || currentTask;
+  // A frozen agent can neither take an interrupt nor exit: thaw it first
+  // (hivecommons/hive#24535).
+  thawAgent();
   // Step 1, always — even when the pane is deliberately left alone. A task
   // that is no longer ours must not keep its credential under any branch.
   dropTaskCredential();
@@ -15257,6 +15485,10 @@ function progressTick() {
   // own lease lapse and let a peer double-book the reserve underneath it.
   refreshQuotaPoolReservation();
 
+  // hivecommons/hive#24535: a paused task's agent is frozen on purpose. No
+  // progress, stall or lease judgement applies until it is resumed.
+  if (pausedTaskIsCurrent()) return;
+
   // Surface the credential's remaining lifetime BEFORE the grace-period return
   // and before any of the pane judging below, so a token that is about to lapse
   // is reported on its own schedule rather than only on ticks that happen to get
@@ -15931,6 +16163,8 @@ function handleMessage(data, hub) {
       hub.refusedReason = '';
       hub.connectionId = msg.connection_id || '';
       hub.serverCapabilities = Array.isArray(msg.server_capabilities) ? msg.server_capabilities.slice() : [];
+      // hivecommons/hive#24535: the hive's maximum hold for a paused task.
+      hub.taskPauseMaxHoldS = Number.isSafeInteger(msg.task_pause_max_hold_s) ? msg.task_pause_max_hold_s : 0;
       // #22607: report this hive's console diagnostics sharing state and
       // replay what was buffered while disconnected, if the hub takes it.
       consoleOnAuthenticated(hub);
@@ -15979,7 +16213,14 @@ function handleMessage(data, hub) {
         console.log(`Reconnected while working on ${currentTask.repo}#${currentTask.number} — resuming`);
         sendTo(hub, { type: 'task_accepted', seq: nextSeq(), task_id: currentTask.task_id });
         sendTo(hub, { type: 'task_progress', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, kind: currentTask.kind, repo: currentTask.repo, number: currentTask.number, title: currentTask.title, status: 'working' });
-        startProgressReporting();
+        if (pausedTaskIsCurrent()) {
+          // hivecommons/hive#24535: still frozen. Re-state the pause so the
+          // hub keeps the first pause's hold, and leave the clocks stopped.
+          sendTaskPaused(hub);
+          writeRelayStatus();
+        } else {
+          startProgressReporting();
+        }
       } else if (STANDBY_MODE) {
         console.log('Authenticated in standby mode — staying connected without requesting ordinary work');
       } else if (!currentTask && hub === hubs[activeHubIndex]) {
@@ -16609,6 +16850,11 @@ function handleMessage(data, hub) {
       console.log(sanitizeHubText(msg.message) || sanitizeHubText(msg.reason) || 'Notice from hub');
       break;
 
+    case 'task_released':
+      // hivecommons/hive#24535: the hub's answer to a hand-back.
+      noteTaskReleased(msg.task_id);
+      break;
+
     case 'ping':
       sendTo(hub, { type: 'pong', seq: msg.seq });
       break;
@@ -17107,6 +17353,9 @@ if (CHECK_ADMISSION) {
     relayStartedAt,
     checkRelayControl,
     getRelayDrained: () => relayDrained,
+    getPausedTask: () => pausedTask,
+    getRelayHandBack: () => relayHandBack,
+    setAgentProcessSeams: (root, signal) => { agentRootPid = root; signalAgentProcess = signal; },
     setContributorQuotaStayPaused: (v) => { contributorQuotaStayPaused = !!v; },
     getContributorQuotaPaused: () => contributorQuotaPaused,
     paneShowsLoginRequiredError,
