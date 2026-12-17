@@ -1,1 +1,0 @@
-- Spek’s Publish spec dialog shows how many issues will be filed immediately and asks for confirmation before filing an RFC with child issues. Use a plan instead if the work should wait for RFC approval.
