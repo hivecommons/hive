@@ -1,0 +1,1 @@
+- The Activity Monitor’s “Needs human” count and filter use the ownership decision from the status overview. The “On hold” count and filter agree on paused items whose next move belongs elsewhere ([#24822](https://github.com/hivecommons/hive/pull/24822)).

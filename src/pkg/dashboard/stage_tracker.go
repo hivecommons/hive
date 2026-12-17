@@ -76,11 +76,8 @@ type StageTrackerResponse struct {
 	// tracker's own "Needs human" chip no longer reads it: it counts
 	// StageTrackerItem.NeedsHuman (hivecommons/hive#15008).
 	NeedsHumanLabels []string `json:"needs_human_labels,omitempty"`
-	// NeedsHuman counts Items whose NeedsHuman flag is set — the number the
-	// SPA's "Needs human" chip shows; OnHold likewise for the "On hold"
-	// chip. Both come from the same predicates the per-item flags do
-	// (stageTrackerNeedsHuman / stageTrackerOnHold), so chip, count and
-	// filter cannot disagree.
+	// NeedsHuman and OnHold count the corresponding per-item tracker flags.
+	// The SPA's filter facets use each row's ownership decision when available.
 	NeedsHuman int `json:"needs_human"`
 	OnHold     int `json:"on_hold"`
 	// WaitingOnPR counts Items whose only blocker is the open PR covering
@@ -474,6 +471,8 @@ type StageTrackerItem struct {
 	Reason  string `json:"reason,omitempty"`
 	Caption string `json:"caption"`
 	Actor   string `json:"actor,omitempty"`
+	// Ownership is the decision used by the status overview for this row.
+	Ownership *Ownership `json:"ownership,omitempty"`
 	// Finisher says whether the hive can take the item to the end on its
 	// own, from the status refresh's your-turn decision (#11507) rather
 	// than the current step, so a gate a person owns further on (a required
@@ -1136,8 +1135,7 @@ const (
 	finisherElsewhere = "elsewhere"
 )
 
-func stageTrackerFinisher(decisions map[string]Ownership, kind string, number int) (finisher, verb, reason string) {
-	o := ownershipFor(decisions, kind, number)
+func stageTrackerFinisher(o *Ownership) (finisher, verb, reason string) {
 	switch {
 	case o == nil:
 		return "", "", ""
@@ -1150,7 +1148,8 @@ func stageTrackerFinisher(decisions map[string]Ownership, kind string, number in
 }
 
 func stageTrackerSetFinisher(it *StageTrackerItem, decisions map[string]Ownership, draft bool) {
-	it.Finisher, it.FinisherVerb, it.FinisherReason = stageTrackerFinisher(decisions, it.Kind, it.Number)
+	it.Ownership = ownershipFor(decisions, it.Kind, it.Number)
+	it.Finisher, it.FinisherVerb, it.FinisherReason = stageTrackerFinisher(it.Ownership)
 	if it.Finisher != finisherHive {
 		return
 	}

@@ -391,6 +391,21 @@ assert.strictEqual(stageTrackerFilterActive(F({ onHold: true })), true);
 assert.strictEqual(stageTrackerNormalizeFilter({ needsHuman: 'yes' }).needsHuman, true);
 assert.strictEqual(stageTrackerNormalizeFilter({ onHold: 1 }).onHold, true);
 assert.strictEqual(stageTrackerLabelDialogData(stageTrackerLabelFacets(parked, F({ needsHuman: true, onHold: true }))).selected, 2);
+
+const owned = [
+  { kind: 'issue', repo: 'a/b', number: 40, stage: 40, ownership: { your_turn: true } },
+  { kind: 'issue', repo: 'a/b', number: 41, stage: 45, ownership: { your_turn: false } },
+  { kind: 'pr', repo: 'a/b', number: 42, stage: 80, modifiers: ['hold'], ownership: { waiting_elsewhere: true } },
+  { kind: 'pr', repo: 'a/b', number: 43, stage: 80, modifiers: ['hold'], ownership: { your_turn: true } },
+  { kind: 'issue', repo: 'a/b', number: 44, stage: 40, ownership: { waiting_elsewhere: true } },
+];
+fac = stageTrackerLabelFacets(owned, F());
+const humanRows = nums(stageTrackerVisible(owned, F({ needsHuman: true }), ctx));
+const heldRows = nums(stageTrackerVisible(owned, F({ onHold: true }), ctx));
+assert.deepStrictEqual(humanRows, [40, 43]);
+assert.deepStrictEqual(heldRows, [42]);
+assert.strictEqual(fac.needsHuman.count, humanRows.length);
+assert.strictEqual(fac.onHold.count, heldRows.length);
 `
 	cmd := exec.Command(node, "-e", script)
 	if out, err := cmd.CombinedOutput(); err != nil {
