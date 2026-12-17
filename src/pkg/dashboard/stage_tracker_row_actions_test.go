@@ -62,6 +62,7 @@ func stageTrackerRowActionsPreamble(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerItemByKey"),
 		jsFunc(t, html, "stageTrackerItemsForKeys"),
 		jsFunc(t, html, "stageTrackerPRParked"),
+		jsFunc(t, html, "stageTrackerOffersMerge"),
 		jsFunc(t, html, "stageTrackerParkedNestedPRs"),
 		jsFunc(t, html, "stageTrackerDecisionTarget"),
 		jsFunc(t, html, "stageTrackerDelegateTargets"),
