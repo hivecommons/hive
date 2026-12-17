@@ -2669,35 +2669,327 @@ function relayReadiness(hub) {
 // lines so a contributor never sees the bare, reasonless wait.
 let cliNotReadyReason = null;
 
-// ── Operator drain (hivecommons/hive#24535) ─────────────────────────────────
-// `hivectl relay drain <name>` asks a running relay to stop asking for new
-// work: the current task runs to completion and the relay stays connected and
-// idle until `hivectl relay resume` removes the request. The request is a file
+// ── Operator drain, pause and hand-back (hivecommons/hive#24535) ────────────
+// `hivectl relay drain|pause|hand-back <name>` ask a running relay to change
+// course; `hivectl relay resume` withdraws the request. The request is a file
 // the relay owns beside relay-status.json, not a signal, so it reaches native,
 // container and krun relays the same way. hivectl copies the pid and
 // started_at of the run it means from relay-status.json, so a request left
 // for an earlier run is never honoured by the next one.
+//
+//   - drain: the current task runs to completion; no new work.
+//   - pause: the current task's agent is frozen (SIGSTOP on the agent's
+//     processes) and reported as task_paused so the hub keeps the lease up to
+//     the hive's maximum hold. A hub-assigned task is paused only where its
+//     hub advertises task_pause_v1: a frozen agent sends no task_progress, so
+//     any other hub would reclaim the task as wedged and book a failure. The
+//     relay's own progress lease, stall clocks and wall-clock budgets (the
+//     absolute deadline, the headless child's ceiling and startup deadline)
+//     stop with it. No new work. resume thaws the agent and sends
+//     task_resumed. A request that could not be honoured is not retried.
+//   - hand_back: the current task goes back to the hub at once with
+//     task_release (task_release_v1, reason contributor_hand_back), the agent
+//     is stopped, and the relay stays connected but asks for no new work until
+//     resume. A request is acted on once (keyed by its requested_at).
+//
+// Every one of the three withholds `ready` (relayDrained).
+const RELAY_CONTROL_HOLDING = new Set(['drain', 'pause', 'hand_back']);
 let relayDrained = false;
+let relayControlDirective = null;
+// pausedTask is the task this relay froze: { task_id, task_gen, paused_at,
+// paused_at_ms, hold_deadline, pids, lease_armed }. It counts only while it
+// names currentTask.
+let pausedTask = null;
+// pauseError says why the last pause request could not freeze the agent:
+// agent_not_found, or unsupported (the task's hub does not take task_paused).
+// pauseFailedRequest is that request's requested_at: a failed request is not
+// retried, so it can never freeze the agent after hivectl reported failure.
+let pauseError = null;
+let pauseFailedRequest = null;
+// taskPausedTime is how long the task it names has spent paused, so the
+// relay's wall-clock budgets for it leave that time out: { task_id, task_gen, ms }.
+let taskPausedTime = null;
+// headlessTaskTimers are the running headless child's wall-clock budgets
+// (pausableTimer), stopped while its task is paused.
+let headlessTaskTimers = [];
 
-function readRelayControlDirective() {
+// pausableTimer runs fn once after ms of time not spent paused. unref'd, like
+// the headless timers it carries.
+function pausableTimer(fn, ms) {
+  let remaining = ms;
+  let armedAt = 0;
+  let handle = null;
+  let done = false;
+  const arm = () => {
+    armedAt = Date.now();
+    handle = setTimeout(() => { done = true; handle = null; fn(); }, remaining);
+    if (handle.unref) handle.unref();
+  };
+  arm();
+  return {
+    pause() {
+      if (done || !handle) return;
+      clearTimeout(handle);
+      handle = null;
+      remaining = Math.max(0, remaining - (Date.now() - armedAt));
+    },
+    resume() { if (!done && !handle) arm(); },
+    clear() { done = true; if (handle) clearTimeout(handle); handle = null; },
+  };
+}
+
+// taskPausedMs is the time the current task has spent paused.
+function taskPausedMs() {
+  if (!taskPausedTime || !currentTask || taskPausedTime.task_id !== currentTask.task_id ||
+    taskPausedTime.task_gen !== currentTask.task_gen) return 0;
+  return taskPausedTime.ms;
+}
+// relayHandBack is the last hand-back request this run acted on.
+let relayHandBack = null;
+
+function readRelayControlRequest() {
   let control;
   try { control = JSON.parse(fs.readFileSync(RELAY_CONTROL_FILE, 'utf8')); } catch (_) { return null; }
   if (!control || control.schema !== RELAY_CONTROL_SCHEMA) return null;
   if (control.pid !== process.pid || control.started_at !== relayStartedAt) return null;
-  return typeof control.directive === 'string' ? control.directive : null;
+  if (typeof control.directive !== 'string') return null;
+  return { directive: control.directive, requested_at: typeof control.requested_at === 'string' ? control.requested_at : '' };
+}
+
+function readRelayControlDirective() {
+  const request = readRelayControlRequest();
+  return request ? request.directive : null;
+}
+
+// agentProcessTree lists the pids of the running agent: the pane's (or the
+// headless child's) process and every descendant, leaves first, leaving out
+// the pane's login shell so the pane itself stays usable. Empty when the
+// agent cannot be found.
+function childPids(pid) {
+  const out = [];
+  try {
+    for (const tid of fs.readdirSync(`/proc/${pid}/task`)) {
+      let text = '';
+      try { text = fs.readFileSync(`/proc/${pid}/task/${tid}/children`, 'utf8'); } catch (_) {}
+      for (const p of text.split(/\s+/)) if (/^\d+$/.test(p)) out.push(Number(p));
+    }
+    return out;
+  } catch (_) {}
+  try {
+    const text = execFileSync('pgrep', ['-P', String(pid)], { encoding: 'utf8', timeout: 5000 });
+    for (const p of text.split(/\s+/)) if (/^\d+$/.test(p)) out.push(Number(p));
+  } catch (_) {}
+  return out;
+}
+
+function processComm(pid) {
+  try { return fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim(); } catch (_) {}
+  try { return execFileSync('ps', ['-o', 'comm=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000 }).trim(); } catch (_) {}
+  return '';
+}
+
+let agentRootPid = function agentRootPid() {
+  if (CONTRIBUTOR_MODE === MODE_HEADLESS) return headlessChild && headlessChild.pid ? headlessChild.pid : 0;
+  if (PANE_HOST === 'herdr') return 0;
+  try {
+    const out = execFileSync('tmux', ['display-message', '-p', '-t', TMUX_SESSION, '#{pane_pid}'],
+      { encoding: 'utf8', timeout: TMUX_COMMAND_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return /^\d+$/.test(out) ? Number(out) : 0;
+  } catch (_) { return 0; }
+};
+
+function agentProcessTree() {
+  const root = agentRootPid();
+  if (!root || root === process.pid) return [];
+  const seen = new Set([process.pid]);
+  const order = [];
+  const walk = (pid, depth) => {
+    if (seen.has(pid) || depth > 32) return;
+    seen.add(pid);
+    for (const child of childPids(pid)) walk(child, depth + 1);
+    order.push(pid);
+  };
+  walk(root, 0);
+  // The pane's own shell is not the agent; freezing it would only wedge the pane.
+  if (CONTRIBUTOR_MODE !== MODE_HEADLESS && PANE_SHELL_COMMANDS.has(path.basename(processComm(root)).replace(/^-/, ''))) {
+    order.pop();
+  }
+  return order;
+}
+
+let signalAgentProcess = (pid, signal) => { process.kill(pid, signal); };
+
+function signalAgentProcesses(pids, signal) {
+  let delivered = 0;
+  for (const pid of pids) {
+    try { signalAgentProcess(pid, signal); delivered++; } catch (_) {}
+  }
+  return delivered;
+}
+
+function hubAdvertises(hub, capability) {
+  return !!(hub && Array.isArray(hub.serverCapabilities) && hub.serverCapabilities.includes(capability));
+}
+
+function pausedTaskIsCurrent() {
+  return !!(pausedTask && currentTask && pausedTask.task_id === currentTask.task_id &&
+    pausedTask.task_gen === currentTask.task_gen);
+}
+
+// sendTaskPaused tells the task's hub the task is frozen, when it takes the frame.
+function sendTaskPaused(hub) {
+  if (!pausedTaskIsCurrent() || isLocalOnlyTask(currentTask) || !hubAdvertises(hub, 'task_pause_v1')) return;
+  sendTo(hub, { type: 'task_paused', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen });
+  if (Number.isSafeInteger(hub.taskPauseMaxHoldS) && hub.taskPauseMaxHoldS > 0) {
+    const deadline = new Date(Date.parse(pausedTask.paused_at) + hub.taskPauseMaxHoldS * 1000);
+    pausedTask.hold_deadline = Number.isFinite(deadline.getTime()) ? deadline.toISOString() : null;
+  }
+}
+
+// pauseCurrentTask freezes the agent and stops the relay's own clocks for it.
+// A hub-assigned task whose hub does not take task_paused is refused: frozen,
+// it would stop renewing the hub's lease and be reclaimed as a failure.
+function pauseCurrentTask() {
+  if (!currentTask.synthetic && !isLocalOnlyTask(currentTask) && !hubAdvertises(currentTaskHub(), 'task_pause_v1')) {
+    if (pauseError !== 'unsupported') console.warn(`Pause requested, but the hive for ${taskKey(currentTask)} does not take a paused task (task_pause_v1); the task keeps running.`);
+    pauseError = 'unsupported';
+    return false;
+  }
+  const pids = agentProcessTree();
+  if (pids.length === 0 || signalAgentProcesses(pids, 'SIGSTOP') === 0) {
+    if (pauseError !== 'agent_not_found') console.warn('Pause requested, but the agent process could not be found to freeze; the task keeps running.');
+    pauseError = 'agent_not_found';
+    return false;
+  }
+  pauseError = null;
+  const now = Date.now();
+  pausedTask = {
+    task_id: currentTask.task_id, task_gen: currentTask.task_gen,
+    paused_at: new Date(now).toISOString(), paused_at_ms: now, hold_deadline: null, pids,
+    // Re-armed on resume only when it ran before: the headless path has none.
+    lease_armed: !!taskTimeoutHandle,
+  };
+  if (taskTimeoutHandle) { clearTimeout(taskTimeoutHandle); taskTimeoutHandle = null; }
+  for (const timer of headlessTaskTimers) timer.pause();
+  sendTaskPaused(currentTaskHub());
+  console.log(`Paused ${taskKey(currentTask)}: agent frozen; taking no new work until \`hivectl relay resume\`.` +
+    (pausedTask.hold_deadline ? ` The hive releases it at ${pausedTask.hold_deadline}.` : ''));
+  return true;
+}
+
+// thawAgent continues every process the pause stopped, and any the agent has
+// since gained, books the time it spent frozen to its task and restarts the
+// headless child's budgets. It reports whether a pause was in force.
+function thawAgent() {
+  if (!pausedTask) return false;
+  const pids = new Set([...pausedTask.pids, ...agentProcessTree()]);
+  signalAgentProcesses([...pids].reverse(), 'SIGCONT');
+  const { task_id, task_gen } = pausedTask;
+  const prior = taskPausedTime && taskPausedTime.task_id === task_id && taskPausedTime.task_gen === task_gen ? taskPausedTime.ms : 0;
+  taskPausedTime = { task_id, task_gen, ms: prior + Math.max(0, Date.now() - pausedTask.paused_at_ms) };
+  for (const timer of headlessTaskTimers) timer.resume();
+  pausedTask = null;
+  return true;
+}
+
+// resumePausedTask ends a pause on the current task: thaw, tell the hub, and
+// restart the relay's own clocks from now.
+function resumePausedTask() {
+  const current = pausedTaskIsCurrent();
+  const leaseArmed = !!(pausedTask && pausedTask.lease_armed);
+  thawAgent();
+  if (!current) return;
+  const hub = currentTaskHub();
+  if (!isLocalOnlyTask(currentTask) && hubAdvertises(hub, 'task_pause_v1')) {
+    sendTo(hub, { type: 'task_resumed', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen });
+  }
+  resetPaneStallClock();
+  if (leaseArmed) armTaskProgressLease();
+  console.log(`Resumed ${taskKey(currentTask)}.`);
+}
+
+// handBackCurrentTask releases the current task to its hub (task_release_v1)
+// and stops the agent, as a revoke does, without booking a failure.
+function handBackCurrentTask(requestedAt) {
+  const task = currentTask;
+  const hub = task ? currentTaskHub() : null;
+  if (!task || task.synthetic || isLocalOnlyTask(task)) {
+    resumePausedTask();
+    relayHandBack = { requested_at: requestedAt, task_id: null, state: 'no_task', released_at: null };
+    return;
+  }
+  if (!hubAdvertises(hub, 'task_release_v1') || !hub.ws || hub.ws.readyState !== 1) {
+    resumePausedTask();
+    relayHandBack = { requested_at: requestedAt, task_id: task.task_id, state: 'unsupported', released_at: null };
+    console.warn(`Hand-back requested, but the hub for ${taskKey(task)} is not connected or does not take task_release; the task is kept.`);
+    return;
+  }
+  thawAgent();
+  sendTo(hub, { type: 'task_release', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, reason: 'contributor_hand_back' });
+  relayHandBack = { requested_at: requestedAt, task_id: task.task_id, state: 'sent', released_at: null };
+  console.log(`Handed ${taskKey(task)} back to the hive; taking no new work until \`hivectl relay resume\`.`);
+  discardPendingTask('the task was handed back');
+  recordCancelledActivity(task);
+  currentTask = null;
+  currentTaskStartedAt = null;
+  releaseQuotaPoolReservation();
+  taskAssignedAt = 0;
+  if (progressInterval) { clearInterval(progressInterval); progressInterval = null; }
+  if (taskTimeoutHandle) { clearTimeout(taskTimeoutHandle); taskTimeoutHandle = null; }
+  stopAgentForTaskExit({ reason: 'hand-back', task });
+}
+
+// noteTaskReleased records the hub's acknowledgement of a hand-back.
+function noteTaskReleased(taskID) {
+  if (!relayHandBack || relayHandBack.task_id !== taskID || relayHandBack.state !== 'sent') return;
+  relayHandBack.state = 'released';
+  relayHandBack.released_at = new Date().toISOString();
+  writeRelayStatus();
 }
 
 function checkRelayControl() {
-  const drained = readRelayControlDirective() === 'drain';
-  if (drained === relayDrained) return;
-  relayDrained = drained;
-  if (drained) {
-    console.log(currentTask
-      ? 'Drain requested: finishing the current task, then taking no new work until `hivectl relay resume`.'
-      : 'Drain requested: taking no new work until `hivectl relay resume`.');
-  } else {
-    console.log('Drain lifted: asking for work again.');
+  const request = readRelayControlRequest();
+  const directive = request && RELAY_CONTROL_HOLDING.has(request.directive) ? request.directive : null;
+  let changed = false;
+  // A pause outlives nothing: a task that ended or changed takes it along.
+  if (pausedTask && !pausedTaskIsCurrent()) { thawAgent(); changed = true; }
+  const drained = directive !== null;
+  if (drained !== relayDrained) {
+    relayDrained = drained;
+    changed = true;
+    if (directive === 'drain') {
+      console.log(currentTask
+        ? 'Drain requested: finishing the current task, then taking no new work until `hivectl relay resume`.'
+        : 'Drain requested: taking no new work until `hivectl relay resume`.');
+    } else if (!drained) {
+      console.log('Drain lifted: asking for work again.');
+    }
   }
+  if (directive !== relayControlDirective) {
+    relayControlDirective = directive;
+    changed = true;
+    if (directive !== 'pause') { pauseError = null; pauseFailedRequest = null; }
+  }
+  if (directive === 'pause') {
+    if (currentTask && !pausedTask && pauseFailedRequest !== request.requested_at) {
+      if (pauseCurrentTask()) {
+        pauseFailedRequest = null;
+      } else {
+        pauseFailedRequest = request.requested_at;
+      }
+      changed = true;
+    }
+  } else if (pausedTask && directive !== 'hand_back') {
+    // A hand-back thaws the agent itself; it must not report a resume first.
+    resumePausedTask();
+    changed = true;
+  }
+  if (directive === 'hand_back' && (!relayHandBack || relayHandBack.requested_at !== request.requested_at)) {
+    handBackCurrentTask(request.requested_at);
+    changed = true;
+  }
+  if (directive !== 'hand_back' && relayHandBack) { relayHandBack = null; changed = true; }
+  if (!changed) return;
   writeRelayStatus();
   if (!drained && !currentTask && !cliReadyFailed && !shuttingDown && hubs.length > 0) {
     requestWork(hubs[activeHubIndex] || hubs[0], 'relay_resumed');
@@ -2776,6 +3068,10 @@ function writeRelayStatus() {
           currentTask.task_id.length <= 256 && !/\s/.test(currentTask.task_id) ? currentTask.task_id : null,
         issue: Number.isSafeInteger(currentTask.number) ? currentTask.number : null,
         started_at: currentTaskStartedAt || now, draining,
+        // hivecommons/hive#24535: set while `hivectl relay pause` holds the
+        // agent frozen; hold_deadline when the hive told us its maximum hold.
+        paused_at: pausedTaskIsCurrent() ? pausedTask.paused_at : null,
+        hold_deadline: pausedTaskIsCurrent() ? pausedTask.hold_deadline : null,
       } : null,
       idle_reason: relayIdleReason(),
       quota_hold_reason: relayQuotaHeld() ? relayQuotaHoldReason() : null,
@@ -2784,6 +3080,9 @@ function writeRelayStatus() {
         since: new Date(aiLoginHoldActive() ? loginHoldSince : githubLoginHoldSince).toISOString(),
       } : null,
       drain: relayDrained,
+      control: relayControlDirective,
+      pause_error: pauseError,
+      hand_back: relayHandBack ? { ...relayHandBack } : null,
       cli_reason: cliNotReadyReason,
       queue_state: relayQueueState(),
     };
@@ -4014,6 +4313,15 @@ function requestWork(hub, trigger, expectedConnectGeneration = null) {
   }
   if (!hub.ws || hub.ws.readyState !== WebSocket.OPEN) {
     logSkippedWorkRequest(hub, trigger, 'hub socket is not open');
+    return false;
+  }
+  const modelInfo = refreshLiteLLMModelInfo();
+  if (modelInfo) {
+    const generation = hub.connectGeneration;
+    const active = activeHubIndex;
+    modelInfo.then(() => {
+      if (activeHubIndex === active) requestWork(hub, trigger, generation);
+    }).catch(() => debugLog('Could not resume work request after LiteLLM model info'));
     return false;
   }
   invalidateReadyRetry(hub, `superseded by ${trigger}`);
@@ -7822,11 +8130,10 @@ function reportedEffortSource() {
 // a provider the CLI ships with), configured (AGENT_MODEL or a config file
 // only, not evidence of the served model), router_alias (the selection
 // resolves through a user-defined provider or an inference route) or unknown.
-// resolved_model rides along only for a router_alias, and only when the CLI
-// recorded response metadata naming an upstream model other than the alias.
-// Whether a selection is routed is decided from the provider definition,
-// never from the alias name. Nothing but the model fields is read: no
-// prompts, completions, credentials or request bodies.
+// resolved_model rides along only for a router_alias, when response metadata,
+// a router request log, or unanimous LiteLLM deployment metadata names an
+// upstream. Whether a selection is routed is decided from the provider
+// definition, never from the alias name.
 const MODEL_SOURCE_OBSERVED = 'observed';
 const MODEL_SOURCE_CONFIGURED = 'configured';
 const MODEL_SOURCE_ROUTER_ALIAS = 'router_alias';
@@ -8068,6 +8375,59 @@ function litellmRecordedUpstream() {
   return none;
 }
 
+// Cache only alias/model pairs from the contributor's own LiteLLM proxy.
+// Limit: /model/info lists the alias's own deployments, not LiteLLM's
+// fallbacks, context_window_fallbacks or content_policy_fallbacks, which send
+// a failed request to a different model group. A task served by a fallback is
+// still credited to the primary upstream named here; only recorded response
+// metadata or the request log (preferred in modelSourceFields) can tell.
+const LITELLM_ENDPOINT = (process.env.HIVE_LITELLM_ENDPOINT || '').trim();
+const LITELLM_API_KEY = (process.env.HIVE_LITELLM_API_KEY || '').trim();
+const LITELLM_MODEL_INFO_TTL_MS = 60_000;
+const LITELLM_MODEL_INFO_TIMEOUT_MS = 3000;
+let liteLLMModelInfo = new Map();
+let liteLLMModelInfoExpiresAt = 0;
+let liteLLMModelInfoPending = null;
+
+function parseLiteLLMModelInfo(doc) {
+  const models = new Map();
+  if (!doc || !Array.isArray(doc.data)) return models;
+  for (const deployment of doc.data) {
+    if (!deployment || typeof deployment.model_name !== 'string') continue;
+    const alias = deployment.model_name;
+    const upstream = deployment.litellm_params && deployment.litellm_params.model;
+    // A missing, placeholder or conflicting deployment invalidates the whole
+    // alias. A later matching deployment cannot make it unambiguous again.
+    // Match the hub's 64-character capability limit so a model ID is never
+    // truncated into a different model during attribution.
+    const valid = typeof upstream === 'string' && /^[a-z0-9][a-z0-9._:/@+-]{0,63}$/i.test(upstream) &&
+      !upstream.endsWith('/') && (!LITELLM_API_KEY || upstream !== LITELLM_API_KEY);
+    if (!valid || (models.has(alias) && models.get(alias) !== upstream)) models.set(alias, '');
+    else models.set(alias, upstream);
+  }
+  return models;
+}
+
+// Refresh at authentication and at the work boundary, single-flight across
+// hubs. A failed lookup replaces the old result and is cached too, so a
+// proxy that denies model info cannot stall every idle poll.
+function refreshLiteLLMModelInfo() {
+  if (BACKEND !== 'litellm' || !LITELLM_ENDPOINT || Date.now() < liteLLMModelInfoExpiresAt) return null;
+  if (liteLLMModelInfoPending) return liteLLMModelInfoPending;
+  let url;
+  try { url = new URL(LITELLM_ENDPOINT); } catch (_) { return null; }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+  url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/v1$/, '') + '/model/info';
+  url.search = '';
+  url.hash = '';
+  const headers = LITELLM_API_KEY ? { Authorization: `Bearer ${LITELLM_API_KEY}` } : {};
+  liteLLMModelInfoPending = getRouterJSON(url, headers, { signal: AbortSignal.timeout(LITELLM_MODEL_INFO_TIMEOUT_MS) }).then(doc => {
+    liteLLMModelInfo = parseLiteLLMModelInfo(doc);
+    liteLLMModelInfoExpiresAt = Date.now() + LITELLM_MODEL_INFO_TTL_MS;
+  }).finally(() => { liteLLMModelInfoPending = null; });
+  return liteLLMModelInfoPending;
+}
+
 // reportedModelSource is the provenance of the model sent to the hub
 // (#23358): router_alias when the selection resolves through a user-defined
 // provider, else observed when the CLI's own records name it (a session
@@ -8091,22 +8451,26 @@ function reportedModelSource() {
   return MODEL_SOURCE_UNKNOWN;
 }
 
-// modelSourceFields returns model_source and, for a router alias whose
-// recorded response metadata names a different upstream model, resolved_model
-// (#23358). Both additive: an older hub ignores them, and resolved_model is
-// omitted whenever it is not known, never guessed from the alias.
+// modelSourceFields prefers recorded response evidence, then the request log,
+// then a LiteLLM alias's unanimous deployment model. A response echoing the
+// alias is not evidence, while a proxy can explicitly configure that same name.
+// The proxy_config answer is the configured primary: a request LiteLLM
+// rerouted through a fallback model group is not visible in /model/info.
 function modelSourceFields() {
   const source = reportedModelSource();
   const out = { model_source: source };
   if (source !== MODEL_SOURCE_ROUTER_ALIAS) return out;
   const model = effectiveModel();
   const up = detectedUpstream.model;
-  // #23795: with no recorded upstream, the opt-in router request log may
-  // name it; routerUsageResolvedFields is {} when that adapter is off.
-  if (!up || detectedUpstream.forModel !== model) return Object.assign(out, routerUsageResolvedFields(model));
   const slash = model.indexOf('/');
   const bare = slash > 0 ? model.slice(slash + 1) : model;
-  if (up !== model && up !== bare) out.resolved_model = up;
+  if (up && detectedUpstream.forModel === model && up !== model && up !== bare) {
+    return { ...out, resolved_model: up };
+  }
+  const recorded = routerUsageResolvedFields(model);
+  if (recorded.resolved_model) return { ...out, ...recorded };
+  const configured = liteLLMModelInfo.get(model);
+  if (configured) return { ...out, resolved_model: configured, resolved_model_source: 'proxy_config' };
   return out;
 }
 
@@ -8263,17 +8627,17 @@ function routerUsagePagination(adapter, doc) {
   } catch (_) { return null; }
 }
 
-// routerUsageGet fetches one log page as parsed JSON, or null on any failure:
+// getRouterJSON fetches proxy metadata as parsed JSON, or null on any failure:
 // a non-2xx answer, a redirect, a timeout, a body over ROUTER_USAGE_MAX_BYTES
 // or one that does not parse. The body is never logged.
-function routerUsageGet(url, headers) {
+function getRouterJSON(url, headers, requestOptions) {
   return new Promise((resolve) => {
     let done = false;
     const finish = (v) => { if (!done) { done = true; resolve(v); } };
     let req;
     try {
       const mod = url.protocol === 'https:' ? https : http;
-      req = mod.get(url, { headers: { Accept: 'application/json', ...headers }, timeout: ROUTER_USAGE_TIMEOUT_MS }, (res) => {
+      req = mod.get(url, { headers: { Accept: 'application/json', ...headers }, ...requestOptions }, (res) => {
         if (res.statusCode < 200 || res.statusCode >= 300) {
           res.resume();
           finish(null);
@@ -8290,6 +8654,7 @@ function routerUsageGet(url, headers) {
           try { finish(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch (_) { finish(null); }
         });
         res.on('error', () => finish(null));
+        res.on('aborted', () => finish(null));
       });
     } catch (_) { finish(null); return; }
     req.on('timeout', () => { req.destroy(); finish(null); });
@@ -8337,7 +8702,7 @@ function refreshRouterServedModel(model, { force = false } = {}) {
     for (let page = 1; page <= ROUTER_USAGE_MAX_PAGES; page++) {
       let url;
       try { url = routerUsageUrl(adapter, sinceIso, page); } catch (_) { return null; }
-      const doc = await routerUsageGet(url, headers);
+      const doc = await getRouterJSON(url, headers, { timeout: ROUTER_USAGE_TIMEOUT_MS });
       const got = routerUsageEntries(adapter, doc);
       if (!got) return null;
       entries.push(...got);
@@ -8720,6 +9085,9 @@ function taskDisplay(task) {
 function headlessProgressTick(task) {
   if (!currentTask || currentTask.task_id !== task.task_id || currentTask.task_gen !== task.task_gen) return;
   if (!headlessChild || headlessChild.killed) return;
+  // hivecommons/hive#24535: a paused task's child is frozen; the hub holds its
+  // lease on task_paused, as progressTick() leaves it for an interactive one.
+  if (pausedTaskIsCurrent()) return;
   send(headlessProgressFrame(task));
 }
 
@@ -9929,25 +10297,27 @@ function runHeadlessTask(task) {
   const output = createBoundedOutputCapture(HEADLESS_MAX_OUTPUT_BYTES);
   let timedOut = false;
   let spawnError = null;
-  const timeout = setTimeout(() => {
+  // Both budgets stop while `hivectl relay pause` holds the child frozen
+  // (#24535): pausableTimer, registered in headlessTaskTimers.
+  const timeout = pausableTimer(() => {
     timedOut = true;
     if (headlessChild && !headlessChild.killed) headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
   }, HEADLESS_TASK_TIMEOUT_MS);
-  if (timeout.unref) timeout.unref();
   // #24793: kill a child that prints nothing before the startup deadline.
   let startupTimedOut = false;
-  const startupTimer = HEADLESS_STREAMING_BACKENDS.has(BACKEND) ? setTimeout(() => {
+  const startupTimer = HEADLESS_STREAMING_BACKENDS.has(BACKEND) ? pausableTimer(() => {
     startupTimedOut = true;
     if (headlessChild && !headlessChild.killed) headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
   }, HEADLESS_STARTUP_DEADLINE_MS) : null;
-  if (startupTimer && startupTimer.unref) startupTimer.unref();
+  const clearStartupTimer = () => { if (startupTimer) startupTimer.clear(); };
+  headlessTaskTimers = startupTimer ? [timeout, startupTimer] : [timeout];
 
   headlessChild = spawn(bin, args, {
     stdio: ['pipe', 'pipe', 'pipe'],
     cwd: TASK_WORKSPACE_DIR,
     env: headlessChildEnv(task),
   });
-  const onHeadlessOutput = chunk => { clearTimeout(startupTimer); output.append(chunk); };
+  const onHeadlessOutput = chunk => { clearStartupTimer(); output.append(chunk); };
   if (headlessChild.stdout) headlessChild.stdout.on('data', onHeadlessOutput);
   if (headlessChild.stderr) headlessChild.stderr.on('data', onHeadlessOutput);
   headlessChild.on('error', err => { spawnError = err; });
@@ -9971,8 +10341,9 @@ function runHeadlessTask(task) {
   progressInterval = setInterval(() => headlessProgressTick(task), PROGRESS_REPORT_INTERVAL_MS);
   let routerFinalDone = false;
   const onHeadlessClose = (code, signal) => {
-    clearTimeout(timeout);
-    clearTimeout(startupTimer);
+    timeout.clear();
+    clearStartupTimer();
+    headlessTaskTimers = headlessTaskTimers.filter(t => t !== timeout && t !== startupTimer);
     // The child is gone: stop renewing the hub's lease for it (#7778). Cleared
     // here rather than only in the exit paths below because the revoked-task
     // return just under this must not leave a timer running either.
@@ -13190,6 +13561,9 @@ function stopAgentForTaskExit(opts) {
   const noRelaunch = !!(opts && opts.noRelaunch);
   const reason = (opts && opts.reason) || 'a task exit';
   const task = (opts && opts.task) || currentTask;
+  // A frozen agent can neither take an interrupt nor exit: thaw it first
+  // (hivecommons/hive#24535).
+  thawAgent();
   // Step 1, always — even when the pane is deliberately left alone. A task
   // that is no longer ours must not keep its credential under any branch.
   dropTaskCredential();
@@ -14813,7 +15187,8 @@ function paneTaskFinishedEvidence(paneScanLines) {
 function onTaskProgressLeaseExpired() {
   if (!currentTask) return;
   const now = Date.now();
-  const elapsed = taskAssignedAt ? now - taskAssignedAt : 0;
+  // Time spent paused by `hivectl relay pause` is not the task's (#24535).
+  const elapsed = taskAssignedAt ? now - taskAssignedAt - taskPausedMs() : 0;
 
   // Absolute backstop first: past this, no amount of output buys more time.
   if (elapsed >= ABSOLUTE_TASK_DEADLINE_MS) {
@@ -15256,6 +15631,10 @@ function progressTick() {
   // crashed relay's claim expires, but a long, healthy task must not let its
   // own lease lapse and let a peer double-book the reserve underneath it.
   refreshQuotaPoolReservation();
+
+  // hivecommons/hive#24535: a paused task's agent is frozen on purpose. No
+  // progress, stall or lease judgement applies until it is resumed.
+  if (pausedTaskIsCurrent()) return;
 
   // Surface the credential's remaining lifetime BEFORE the grace-period return
   // and before any of the pane judging below, so a token that is about to lapse
@@ -15828,6 +16207,49 @@ function declareStandby(hub) {
   });
 }
 
+function sendAuthResponse(hub) {
+  // Always replies on the SAME hub that challenged us, regardless of
+  // currentTask/activeHubIndex — send() would route elsewhere.
+  sendTo(hub, {
+    type: 'auth_response',
+    seq: nextSeq(),
+    registration_token: hub.regToken,
+    cli_backend: BACKEND,
+    // Pi/Cline derive this evidence from the canonical provider/model input. It
+    // remains advisory and is never used by the hub to route work.
+    provider: effectiveProvider() || undefined,
+    // #4117: AGENT_MODEL if set, else the model detected from the CLI's
+    // own session transcript, else '' (today's degrade for backends with
+    // no known transcript format).
+    model: refreshDetectedModel(),
+    // #21723: `default` when no effort is set or recorded by the CLI.
+    reasoning_effort: reportedReasoningEffort(),
+    ...fusionTierFields(),
+    // #22390: where that effort came from. Additive and optional; an
+    // older hub ignores it, an older relay omits it (read as unknown).
+    reasoning_effort_source: reportedEffortSource(),
+    // Additive provenance for the selected model and any resolved upstream.
+    ...modelSourceFields(),
+    // #7760: the second model that reviews this contributor's work, when
+    // its CLI runs one. Optional and additive; an older hub ignores it.
+    ...advisorFields(),
+    // #21253: omp prewalk's planner and executor, when prewalk is on.
+    ...prewalkFields(),
+    // #21934: explicit on/off for prewalk and the advisor, when known.
+    ...roleStateFields(),
+    role: AGENT_ROLE,
+    // Multi-session-per-account: additive, optional. An older hub ignores
+    // this unknown field and treats the relay as a single session.
+    session: AGENT_SESSION || undefined,
+    ...currentKnowledgeState(),
+    // #2547 declare half + #2567: additive, optional self-report of runtime
+    // posture and protocol version. An older hub ignores these unknown fields.
+    protocol_version: RELAY_PROTOCOL_VERSION,
+    capabilities: detectCapabilities(),
+    team: optInTeamMetadata(),
+  });
+}
+
 function handleMessage(data, hub) {
   // hub defaults to hubs[0] so existing single-hub callers (and the test
   // harness, which calls handleMessage(json) directly with no hub arg) keep
@@ -15837,49 +16259,20 @@ function handleMessage(data, hub) {
   try { msg = JSON.parse(data); } catch (_) { return; }
 
   switch (msg.type) {
-    case 'auth_challenge':
-      // Always replies on the SAME hub that challenged us, regardless of
-      // currentTask/activeHubIndex — send() would route elsewhere.
-      sendTo(hub, {
-        type: 'auth_response',
-        seq: nextSeq(),
-        registration_token: hub.regToken,
-        cli_backend: BACKEND,
-        // Pi/Cline derive this evidence from the canonical provider/model input. It
-        // remains advisory and is never used by the hub to route work.
-        provider: effectiveProvider() || undefined,
-        // #4117: AGENT_MODEL if set, else the model detected from the CLI's
-        // own session transcript, else '' (today's degrade for backends with
-        // no known transcript format).
-        model: refreshDetectedModel(),
-        // #21723: `default` when no effort is set or recorded by the CLI.
-        reasoning_effort: reportedReasoningEffort(),
-        ...fusionTierFields(),
-        // #22390: where that effort came from. Additive and optional; an
-        // older hub ignores it, an older relay omits it (read as unknown).
-        reasoning_effort_source: reportedEffortSource(),
-        // #23358: model_source, plus resolved_model for a router alias whose
-        // responses named an upstream model. Additive; older hubs ignore them.
-        ...modelSourceFields(),
-        // #7760: the second model that reviews this contributor's work, when
-        // its CLI runs one. Optional and additive; an older hub ignores it.
-        ...advisorFields(),
-        // #21253: omp prewalk's planner and executor, when prewalk is on.
-        ...prewalkFields(),
-        // #21934: explicit on/off for prewalk and the advisor, when known.
-        ...roleStateFields(),
-        role: AGENT_ROLE,
-        // Multi-session-per-account: additive, optional. An older hub ignores
-        // this unknown field and treats the relay as a single session.
-        session: AGENT_SESSION || undefined,
-        ...currentKnowledgeState(),
-        // #2547 declare half + #2567: additive, optional self-report of runtime
-        // posture and protocol version. An older hub ignores these unknown fields.
-        protocol_version: RELAY_PROTOCOL_VERSION,
-        capabilities: detectCapabilities(),
-        team: optInTeamMetadata(),
+    case 'auth_challenge': {
+      const modelInfo = refreshLiteLLMModelInfo();
+      if (!modelInfo) {
+        sendAuthResponse(hub);
+        break;
+      }
+      const socket = hub.ws;
+      const generation = hub.connectGeneration;
+      return modelInfo.then(() => {
+        if (hub.ws === socket && hub.connectGeneration === generation && !shuttingDown) {
+          inConsoleHub(hub, () => sendAuthResponse(hub));
+        }
       });
-      break;
+    }
 
     case 'auth_ok':
       // The hive names itself: its hostname is minted once at claim time and
@@ -15931,6 +16324,8 @@ function handleMessage(data, hub) {
       hub.refusedReason = '';
       hub.connectionId = msg.connection_id || '';
       hub.serverCapabilities = Array.isArray(msg.server_capabilities) ? msg.server_capabilities.slice() : [];
+      // hivecommons/hive#24535: the hive's maximum hold for a paused task.
+      hub.taskPauseMaxHoldS = Number.isSafeInteger(msg.task_pause_max_hold_s) ? msg.task_pause_max_hold_s : 0;
       // #22607: report this hive's console diagnostics sharing state and
       // replay what was buffered while disconnected, if the hub takes it.
       consoleOnAuthenticated(hub);
@@ -15979,7 +16374,14 @@ function handleMessage(data, hub) {
         console.log(`Reconnected while working on ${currentTask.repo}#${currentTask.number} — resuming`);
         sendTo(hub, { type: 'task_accepted', seq: nextSeq(), task_id: currentTask.task_id });
         sendTo(hub, { type: 'task_progress', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, kind: currentTask.kind, repo: currentTask.repo, number: currentTask.number, title: currentTask.title, status: 'working' });
-        startProgressReporting();
+        if (pausedTaskIsCurrent()) {
+          // hivecommons/hive#24535: still frozen. Re-state the pause so the
+          // hub keeps the first pause's hold, and leave the clocks stopped.
+          sendTaskPaused(hub);
+          writeRelayStatus();
+        } else {
+          startProgressReporting();
+        }
       } else if (STANDBY_MODE) {
         console.log('Authenticated in standby mode — staying connected without requesting ordinary work');
       } else if (!currentTask && hub === hubs[activeHubIndex]) {
@@ -16609,6 +17011,11 @@ function handleMessage(data, hub) {
       console.log(sanitizeHubText(msg.message) || sanitizeHubText(msg.reason) || 'Notice from hub');
       break;
 
+    case 'task_released':
+      // hivecommons/hive#24535: the hub's answer to a hand-back.
+      noteTaskReleased(msg.task_id);
+      break;
+
     case 'ping':
       sendTo(hub, { type: 'pong', seq: msg.seq });
       break;
@@ -16756,7 +17163,8 @@ function connectHub(hub) {
   hub.ws.on('message', (data) => {
     if (gen !== hub.connectGeneration) return;
     try {
-      inConsoleHub(hub, () => handleMessage(data.toString(), hub));
+      const pending = inConsoleHub(hub, () => handleMessage(data.toString(), hub));
+      if (pending) pending.catch(err => console.error('Error handling hub message:', err));
     } catch (err) {
       console.error('Error handling hub message:', err);
     }
@@ -17107,6 +17515,9 @@ if (CHECK_ADMISSION) {
     relayStartedAt,
     checkRelayControl,
     getRelayDrained: () => relayDrained,
+    getPausedTask: () => pausedTask,
+    getRelayHandBack: () => relayHandBack,
+    setAgentProcessSeams: (root, signal) => { agentRootPid = root; signalAgentProcess = signal; },
     setContributorQuotaStayPaused: (v) => { contributorQuotaStayPaused = !!v; },
     getContributorQuotaPaused: () => contributorQuotaPaused,
     paneShowsLoginRequiredError,

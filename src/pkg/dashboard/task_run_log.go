@@ -144,8 +144,9 @@ type TaskRunRecord struct {
 	// router_alias, the upstream model the CLI recorded (hivecommons/hive#23359).
 	// Empty on records written before the fields existed; resolved_model is
 	// kept only for router_alias.
-	ModelSource   string `json:"model_source,omitempty"`
-	ResolvedModel string `json:"resolved_model,omitempty"`
+	ModelSource         string `json:"model_source,omitempty"`
+	ResolvedModel       string `json:"resolved_model,omitempty"`
+	ResolvedModelSource string `json:"resolved_model_source,omitempty"`
 	// AdvisorModel / AdvisorEffort: the second model that reviewed the work
 	// and its effort (hivecommons/hive#7760), when the relay reported one.
 	AdvisorModel  string `json:"advisor_model,omitempty"`

@@ -1,0 +1,1 @@
+- A lane that files an issue while its fix is already on a pushed branch can now pass `ready_branch` (`hive-open-issue --ready-branch <branch>`): the issue is filed without the filed-for-help marker so the filer's own claim is admitted, and it is never given the good first issue and help wanted labels or the contributor prompt (#24890, #24891).

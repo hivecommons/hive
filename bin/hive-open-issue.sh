@@ -95,6 +95,11 @@
 # maintainer's ruling - is left alone unless your instruction is explicit;
 # the last marker on the root wins, so a maintainer can always re-rule.
 #
+# --ready-branch <branch> (issue only) says the fix is already on that pushed
+# branch (hivecommons/hive#24890): the issue is filed without the
+# filed-for-help marker, so your own claim to open the PR is admitted, and it
+# is never offered to outside contributors (hivecommons/hive#24891).
+#
 # --blocked-on-pr <n|owner/repo#n> (comment only) parks the issue on open PR
 # <n> in the same repo, or on owner/repo#n in another one
 # (hivecommons/hive#13093): use it when the code a finding names exists only
@@ -209,6 +214,7 @@ STEP_KIND=""; RELEASE_TAG=""; RELEASE_TARGET=""; STEP_REQUESTED=0
 BLOCKED_ON_PR=""
 BLOCKED_ON_PR_REPO=""
 NOT_AGENT_WORK=""
+READY_BRANCH=""
 NO_CONSOLIDATE=""
 NO_CONSOLIDATE_SET=0
 BUNDLE_DIRECTIVE=""
@@ -217,7 +223,7 @@ LABELS=()
 REMOVE_LABELS=()
 REVIEWERS=()
 TEAM_REVIEWERS=()
-SUPPORTED_FLAGS="--repo/-R, --title/-t, --body/-b, --body-file/-F, --label/-l, --remove-label, --reviewer, --team-reviewer, --number, --parent, --blocked-by, --close-on-merge, --needs-decision, --withdraw-decision, --no-consolidate, --blocked-on-pr, --not-agent-work, --bundle-directive, --step-kind, --release-tag, --release-target, --override-reason, --state-reason, --dry-run/-n (plus the ignored gh flags --assignee/-a, --milestone/-m, --project/-p, --template/-T, --web/-w, --editor/-e)"
+SUPPORTED_FLAGS="--repo/-R, --title/-t, --body/-b, --body-file/-F, --label/-l, --remove-label, --reviewer, --team-reviewer, --number, --parent, --blocked-by, --close-on-merge, --needs-decision, --withdraw-decision, --no-consolidate, --blocked-on-pr, --not-agent-work, --ready-branch, --bundle-directive, --step-kind, --release-tag, --release-target, --override-reason, --state-reason, --dry-run/-n (plus the ignored gh flags --assignee/-a, --milestone/-m, --project/-p, --template/-T, --web/-w, --editor/-e)"
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo|-R) REPO="$2"; shift 2;;
@@ -286,6 +292,8 @@ while [ $# -gt 0 ]; do
     --bundle-directive=*) BUNDLE_DIRECTIVE="${1#*=}"; shift;;
     --blocked-on-pr) BLOCKED_ON_PR="$2"; shift 2;;
     --blocked-on-pr=*) BLOCKED_ON_PR="${1#*=}"; shift;;
+    --ready-branch) READY_BRANCH="$2"; shift 2;;
+    --ready-branch=*) READY_BRANCH="${1#*=}"; shift;;
     --not-agent-work) NOT_AGENT_WORK="$2"; shift 2;;
     --not-agent-work=*) NOT_AGENT_WORK="${1#*=}"; shift;;
     --dry-run|-n) DRY_RUN=1; shift;;
@@ -372,6 +380,14 @@ if [ -n "${BUNDLE_DIRECTIVE:-}" ]; then
   fi
 fi
 
+if [ -n "${READY_BRANCH:-}" ] && [ "$KIND" != "issue" ]; then
+  echo "hive-open-issue: --ready-branch only applies to a new issue; nothing was written." >&2
+  exit 2
+fi
+if [ -n "${READY_BRANCH:-}" ] && ! [[ "$READY_BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]]; then
+  echo "hive-open-issue: --ready-branch needs a branch name; nothing was written." >&2
+  exit 2
+fi
 if [ -n "${BLOCKED_ON_PR:-}" ] && [ "$KIND" != "comment" ]; then
   echo "hive-open-issue: --blocked-on-pr only applies to a comment; nothing was written." >&2
   exit 2
@@ -520,7 +536,7 @@ REMOVE_LABELS_JSON="$(printf '%s\n' "${REMOVE_LABELS[@]:-}" | python3 -c 'import
 REVIEWERS_JSON="$(printf '%s\n' "${REVIEWERS[@]:-}" | python3 -c 'import json,sys; print(json.dumps([x.rstrip("\n") for x in sys.stdin if x.rstrip("\n")]))')"
 TEAM_REVIEWERS_JSON="$(printf '%s\n' "${TEAM_REVIEWERS[@]:-}" | python3 -c 'import json,sys; print(json.dumps([x.rstrip("\n") for x in sys.stdin if x.rstrip("\n")]))')"
 BLOCKED_BY_JSON="$(printf '%s\n' "${BLOCKED_BY[@]:-}" | python3 -c 'import json,sys; print(json.dumps([x.rstrip("\n") for x in sys.stdin if x.rstrip("\n")]))')"
-python3 - "$TEMP_FILE" "$REQ_FILE" "$KIND" "$REPO" "$TITLE" "${OVERRIDE_REASON:-$BODY}" "$AGENT" "$LABELS_JSON" "${NUMBER:-0}" "$DRY_RUN" "${PARENT:-0}" "$REMOVE_LABELS_JSON" "$REVIEWERS_JSON" "$TEAM_REVIEWERS_JSON" "$BLOCKED_BY_JSON" "$NEEDS_DECISION" "${BLOCKED_ON_PR:-0}" "$STEP_KIND" "$RELEASE_TAG" "$RELEASE_TARGET" "$STEP_REQUESTED" "$NO_CONSOLIDATE" "$WITHDRAW_DECISION" "$BLOCKED_ON_PR_REPO" "${NOT_AGENT_WORK:-}" "${BUNDLE_DIRECTIVE:-}" "$STATE_REASON" <<'PY'
+python3 - "$TEMP_FILE" "$REQ_FILE" "$KIND" "$REPO" "$TITLE" "${OVERRIDE_REASON:-$BODY}" "$AGENT" "$LABELS_JSON" "${NUMBER:-0}" "$DRY_RUN" "${PARENT:-0}" "$REMOVE_LABELS_JSON" "$REVIEWERS_JSON" "$TEAM_REVIEWERS_JSON" "$BLOCKED_BY_JSON" "$NEEDS_DECISION" "${BLOCKED_ON_PR:-0}" "$STEP_KIND" "$RELEASE_TAG" "$RELEASE_TARGET" "$STEP_REQUESTED" "$NO_CONSOLIDATE" "$WITHDRAW_DECISION" "$BLOCKED_ON_PR_REPO" "${NOT_AGENT_WORK:-}" "${BUNDLE_DIRECTIVE:-}" "$STATE_REASON" "${READY_BRANCH:-}" <<'PY'
 import json, os, re, sys
 temporary, path, kind, repo, title, body, agent, labels, number, dry_run, parent, remove_labels, reviewers, team_reviewers, blocked_by, needs_decision, blocked_on_pr = sys.argv[1:18]
 no_consolidate = sys.argv[22]
@@ -529,6 +545,7 @@ blocked_on_pr_repo = sys.argv[24].strip()
 not_agent_work = sys.argv[25]
 bundle_directive = sys.argv[26]
 state_reason = sys.argv[27]
+ready_branch = sys.argv[28].strip()
 labels = [part.strip() for value in json.loads(labels)
           for part in value.split(",") if part.strip()]
 remove_labels = [part.strip() for value in json.loads(remove_labels)
@@ -675,6 +692,11 @@ if kind == "comment" and int(blocked_on_pr) > 0:
     if blocked_on_pr_repo:
         # owner/repo#n: the PR lives in another repository.
         req["blocked_on_pr_repo"] = blocked_on_pr_repo
+if kind == "issue" and ready_branch:
+    # --ready-branch: the fix is already on this pushed branch, so the
+    # watcher files without the filed-for-help marker and stamps the
+    # ready-branch marker (hivecommons/hive#24890, #24891).
+    req["ready_branch"] = ready_branch
 if kind == "comment" and not_agent_work:
     # --not-agent-work: the watcher adds the marker and parks the issue on
     # needs-human itself (hivecommons/hive#18675).

@@ -196,6 +196,10 @@ type DispatchOptions struct {
 	// (hivecommons/hive#20677). A PR with no push-capable candidate is held
 	// for a human at once. Nil keeps the old selection.
 	FixerPushBlocked func(string) bool
+	// FixerExtraLanes are further push-capable agents tried after the built-in
+	// PushCapableFixerFallbacks when every configured fixer cannot push
+	// (hivecommons/hive#24923).
+	FixerExtraLanes []string
 	// FixerLanePushCapable admits a PushCapableFixerFallbacks lane. The lanes
 	// are tried only after a configured candidate was skipped as
 	// push-blocked, so a hive where nobody is blocked routes exactly as
@@ -2355,7 +2359,7 @@ func selectFixerAgent(pr PullRequest, opts DispatchOptions) string {
 	// Only a hive whose configured fixer cannot push falls back to the
 	// built-in builder lanes (#20677).
 	if blocked && opts.FixerLanePushCapable != nil {
-		for _, lane := range PushCapableFixerFallbacks {
+		for _, lane := range append(append([]string(nil), PushCapableFixerFallbacks...), opts.FixerExtraLanes...) {
 			if opts.FixerLanePushCapable(lane) && fixerUsable(lane, opts) {
 				return lane
 			}

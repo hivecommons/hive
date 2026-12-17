@@ -11,6 +11,35 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.272.0)
+
+### Added
+
+- Hive owners can describe what their hive works on during first-run setup. Hives listed publicly on a hub with a blank description also show owners a dashboard reminder that links directly to the Description setting ([#24810](https://github.com/hivecommons/hive/issues/24810)).
+- The contributor relay resolves LiteLLM aliases whose proxy deployments agree on an upstream model. Live Activity, the fleet card, and PR rankings can now show that model and its LiteLLM setup ([#24853](https://github.com/hivecommons/hive/issues/24853)).
+
+### Changed
+
+- "Your turn" is now one concept, one name and one number across the Overview tile, the topbar pill, the sidebar badge and the activity monitor chip ([#24141](https://github.com/hivecommons/hive/issues/24141)). All four read the server's single `your_turn` set (the same block as `waiting_on_human`) and open the same list, which now offers the sub-filters **All**, **Decisions**, **Triage**, **Review & merge** and **Release to agent**. The split names are retired: the "Waiting on you" wording and the 🙋 "Needs human" chip are gone (a stored needs-human filter or an old `am.needsHuman=1` link migrates to Your turn), and the sidebar label preset is renamed "Person-only labels" so it no longer looks like the same count. The Overview card's equation group keeps its own name, **Needs a person** — a different rule the legend and the equation still total, with its tooltip saying so — so the two counts never share a name. "Needs attention" stays the separate health concept for stalled, blocked and permission-failure rows.
+
+### Fixed
+
+- The Activity Monitor's foot pager is tappable on a phone again: the fixed chat button and bottom bar no longer cover the Next chip, the page reserves the whole bottom chrome band instead of the bar alone, and a reveal stops the pager above it ([#24831](https://github.com/hivecommons/hive/issues/24831)).
+- The fleet card no longer reports another contributor's live fix dispatch as "booked in flight on a dropped connection"; it now checks dispatches against fix tasks held by every live relay, and only a dispatch no connection holds reads as orphaned (#24835).
+- Consolidation now folds findings by component rather than by a shared command: findings that only share a generic command such as `scripts/coverage.sh` are filed as separate issues instead of being folded into one tracker. Fixes hivecommons/hive#24892.
+- Container-mode contributors now commit as the authenticated GitHub account's `<id>+<login>@users.noreply.github.com` identity, like local mode, instead of `unknown <unknown@users.noreply.github.com>` when registration supplied no username; with no real identity the entrypoint reports an environment error and git refuses to commit rather than crediting the work to an unrelated `unknown` account ([#24909](https://github.com/hivecommons/hive/issues/24909)).
+
+## 2026-12-17 (v6.271.0)
+
+### Added
+
+- OpenClaw is a registered contributor backend (`openclaw`, T3 headless-only, host-installed per the #23833 maintainer decision): the relay dispatches `openclaw agent exec --config-override '{"tools":{"exec":{"mode":"full"}}}' --model MODEL prompt`, a per-run posture overlay the CLI validates (an invalid value exits 1) that never persists and cannot be combined with `--auth-env-only`, so runs use ambient stored credentials; host approvals in `~/.openclaw/state/openclaw.sqlite` intersect the overlay and can only narrow it. Local mode refuses to launch without `HIVE_OPENCLAW_DANGEROUSLY_RUN_UNCONFINED=1`, container mode refuses up front (not in the contributor image), and openclaw joins the headless startup-deadline backends so a bad credential that retries silently fails as an environment failure instead of holding the contributor slot ([#24794](https://github.com/hivecommons/hive/issues/24794)).
+- The relay now also holds work and tells the hive (`login_hold` with `login: github`) when its own GitHub token is rejected with HTTP 401. It checks with `gh api /user` every `HIVE_GITHUB_LOGIN_CHECK_MS` (default 10 minutes, `0` is off) and on any 401 from the `gh api` calls it already makes, and releases the hold when GitHub accepts the token again. `hivectl relay status` reports `login: github`, advertised as `relay.login_hold_github` in `hivectl capabilities`. Follows hivecommons/hive#24538.
+
+### Fixed
+
+- An observe-mode watchdog no longer self-reports `agent_lifecycle_repeated` because several agents sit idle at a bare shell. Its "would restart dead agent" verdict is now logged at Info. The self-report feed counted that line by message alone, so one line per idle agent added up across the fleet. Each verdict is still written to the audit log and the agent's Ready condition. ([#24872](https://github.com/hivecommons/hive/issues/24872))
+
 ## 2026-12-17 (v6.270.0)
 
 ### Added

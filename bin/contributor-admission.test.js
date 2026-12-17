@@ -1,3 +1,5 @@
+// hivecommons/hive#24860: refuse inside an agent pane, isolate tmux.
+require('./lib/test-agent-pane-guard.js');
 const assert = require('node:assert/strict');
 const { execFile } = require('node:child_process');
 const fs = require('node:fs/promises');

@@ -50,7 +50,7 @@ func issueWritingWorkItem(req IssueRequest) bool {
 	if kind != "" && kind != "issue" {
 		return false
 	}
-	if strings.TrimSpace(req.Agent) == "" || req.NeedsDecision || req.OwnerStep != nil || req.Claim {
+	if strings.TrimSpace(req.Agent) == "" || req.NeedsDecision || req.OwnerStep != nil || req.Claim || gfi.ValidReadyBranch(strings.TrimSpace(req.ReadyBranch)) || gfi.ReadyBranch(req.Body) != "" {
 		return false
 	}
 	for _, label := range req.Labels {

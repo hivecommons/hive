@@ -48,6 +48,11 @@ const (
 
 	// openPRLinkListTimeout bounds one full open-PR listing for the guard.
 	openPRLinkListTimeout = 45 * time.Second
+	// openPRLinkListRetries is how many extra attempts the guard's listing
+	// gets after a transient transport failure before the guard fails open:
+	// one connection reset mid-read must not admit, for a whole failure
+	// window, claims whose fix PR is already open (hivecommons/hive#24857).
+	openPRLinkListRetries = 2
 	// openPRLinkFailureTTL is how long a failed listing answers the guard
 	// for its repo: a surge of claims fails open at once instead of each one
 	// re-running a listing that just timed out and re-logging the warning.
@@ -72,6 +77,23 @@ const (
 
 // errOpenPRListingBackedOff marks an error replayed from the failure cache.
 var errOpenPRListingBackedOff = errors.New("open-PR listing failed recently")
+
+// openPRLinkRetryBackoff is the pause before the guard's first listing
+// retry, doubling per attempt; a variable so tests shrink it.
+var openPRLinkRetryBackoff = 250 * time.Millisecond
+
+// openPRLinkRetrySleep waits d or until ctx ends; a variable so tests can
+// skip the pause.
+var openPRLinkRetrySleep = func(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
 
 type openPRLinkFailure struct {
 	err   error
@@ -211,7 +233,7 @@ func (c *Client) openPRIndexFor(ctx context.Context, repo string) (*openPRLinkIn
 	owner, repoName := c.splitRepo(repo)
 	listCtx, cancel := context.WithTimeout(WithRESTCaller(ctx, "hive:open_pr_links"), openPRLinkListTimeout)
 	defer cancel()
-	prs, err := c.listOpenPRsForSupersessionSweep(listCtx, owner, repoName)
+	prs, err := c.listOpenPRsForGuard(listCtx, owner, repoName)
 	if err != nil {
 		cache.mu.Lock()
 		cache.failures[repo] = openPRLinkFailure{err: err, until: cache.now().Add(openPRLinkFailureTTL)}
@@ -228,6 +250,45 @@ func (c *Client) openPRIndexFor(ctx context.Context, repo string) (*openPRLinkIn
 	delete(cache.failures, repo)
 	cache.mu.Unlock()
 	return idx, nil
+}
+
+// listOpenPRsForGuard lists a repo's open PRs for the guard, retrying a
+// transient transport failure (a connection reset mid-read, a 5xx, a
+// truncated response) after a bounded backoff before the guard fails open on
+// it (hivecommons/hive#24857). A quota refusal is not retried — it lifts in
+// minutes, not in the retry's seconds — and neither is a deadline: the
+// listing's own budget is already spent, so an immediate retry cannot
+// succeed. The retries share the caller's listing budget, so the guard's
+// worst case stays bounded.
+func (c *Client) listOpenPRsForGuard(ctx context.Context, owner, repo string) ([]*gh.PullRequest, error) {
+	var (
+		prs []*gh.PullRequest
+		err error
+	)
+	for attempt := 0; ; attempt++ {
+		prs, err = c.listOpenPRsForSupersessionSweep(ctx, owner, repo)
+		if err == nil {
+			return prs, nil
+		}
+		if attempt >= openPRLinkListRetries || !isRetryableGitHubError(err) ||
+			errors.Is(err, context.DeadlineExceeded) || openPRListingQuotaRefused(err) {
+			return nil, err
+		}
+		if c.logger != nil {
+			c.logger.Debug("open-PR guard: transient listing failure, retrying",
+				slog.String("repo", owner+"/"+repo), slog.Int("attempt", attempt+1), slog.String("error", err.Error()))
+		}
+		if serr := openPRLinkRetrySleep(ctx, time.Duration(1<<attempt)*openPRLinkRetryBackoff); serr != nil {
+			return nil, err
+		}
+	}
+}
+
+// openPRListingQuotaRefused reports whether err is GitHub refusing the
+// listing for quota (a primary or secondary rate limit, or a bare 429).
+func openPRListingQuotaRefused(err error) bool {
+	_, limited := RateLimitRetryDelay(err, time.Now())
+	return limited
 }
 
 // buildOpenPRLinkIndex indexes prs by the issues their title/body close.
@@ -290,10 +351,11 @@ func (c *Client) OpenPRLinkingIssue(ctx context.Context, repo string, number int
 // the issue HasOpenPRLabel when it does not carry it yet (label created on
 // first use) and logs `claim skipped: open PR already linked`. ok is false
 // when the guard is off (scanner.skip_issues_with_open_pr: false), no open
-// PR links the issue, or the listing failed — a failure fails OPEN with a
-// warning: the ledger-backed guards downstream still stand, and a flaky
-// listing must not stall every claim in the hive. labels are the issue's
-// current labels as the caller read them (nil when unknown).
+// PR links the issue, or the listing failed — a transient listing failure
+// is retried first (listOpenPRsForGuard), and what still fails fails OPEN
+// with a warning: the ledger-backed guards downstream still stand, and a
+// flaky listing must not stall every claim in the hive. labels are the
+// issue's current labels as the caller read them (nil when unknown).
 func (c *Client) OpenPRLinkGuard(ctx context.Context, repo string, number int, labels []string) (OpenPRLink, bool) {
 	if c == nil || !c.SkipIssuesWithOpenPR() {
 		return OpenPRLink{}, false

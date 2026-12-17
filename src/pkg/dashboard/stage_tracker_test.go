@@ -265,6 +265,47 @@ func TestStageTrackerManualMergeApproved(t *testing.T) {
 	}
 }
 
+// TestStageTrackerWaitingOnHumanNestedPairCountedOnce: an issue parked on
+// the operator and the PR that closes it, also waiting, are drawn as one
+// Your turn entry (the PR nested under the issue), so the block counts them
+// once. The PR keeps its own waiting_on_you flag (hivecommons/hive#24928).
+func TestStageTrackerWaitingOnHumanNestedPairCountedOnce(t *testing.T) {
+	now := time.Date(2026, 10, 27, 18, 0, 0, 0, time.UTC)
+	s, store := stageTrackerFixture(t, now)
+	s.statusMu.Lock()
+	s.status.Repos[0].ActionableIssues = append(s.status.Repos[0].ActionableIssues,
+		github.Issue{Number: 500, Title: "Pick a retry policy", Author: "pat", AuthorIsHuman: true, Labels: []string{"stage/045-needs-decision"}})
+	s.status.Repos[0].OpenPrs = append(s.status.Repos[0].OpenPrs,
+		FrontendPR{PullRequest: github.PullRequest{Number: 501, Title: "Retry with backoff", Author: "pat", Labels: []string{"stage/085-needs-decision"},
+			LinkedIssues: []github.PRLinkedIssue{{Number: 500}}}})
+	s.statusMu.Unlock()
+	resp := s.buildStageTracker(s.status, store, now)
+
+	issue := trackerItem(t, resp, "issue", 500)
+	pr := trackerItem(t, resp, "pr", 501)
+	if pr.NestedUnder != 500 {
+		t.Fatalf("PR #501 nested under %d, want 500", pr.NestedUnder)
+	}
+	if !issue.WaitingOnYou || !pr.WaitingOnYou {
+		t.Fatalf("waiting_on_you: issue %v pr %v, want both", issue.WaitingOnYou, pr.WaitingOnYou)
+	}
+	pair := 0
+	for _, w := range resp.WaitingOnHuman.Items {
+		if w.Repo == issue.Repo && (w.Number == 500 || w.Number == 501) {
+			if w.Number != 500 || w.Type != "issue" {
+				t.Errorf("pair listed as %s #%d, want issue #500", w.Type, w.Number)
+			}
+			pair++
+		}
+	}
+	if pair != 1 {
+		t.Fatalf("pair counted %d times, want 1: %+v", pair, resp.WaitingOnHuman.Items)
+	}
+	if resp.WaitingOnHuman.Count != len(resp.WaitingOnHuman.Items) || resp.YourTurn == nil || resp.YourTurn.Count != resp.WaitingOnHuman.Count {
+		t.Fatalf("count %d, items %d, your_turn %+v disagree", resp.WaitingOnHuman.Count, len(resp.WaitingOnHuman.Items), resp.YourTurn)
+	}
+}
+
 // TestStageTrackerHumanMergeReason: every 090 row names WHY a person and
 // not the hive merges it (hivecommons/hive#14658) — a compact code from the
 // lane reason already on the stage record plus a one-sentence tooltip; an
@@ -315,6 +356,13 @@ func TestStageTrackerHumanMergeReason(t *testing.T) {
 		t.Fatalf("PR 401 = reason %q text %q nested %d", pr401.HumanMergeReason, pr401.HumanMergeReasonText, pr401.NestedUnder)
 	}
 	issue400 := trackerItem(t, resp, "issue", 400)
+	// The pair is one Your turn entry: the nested PR counts itself unless
+	// its issue is counted (hivecommons/hive#24928).
+	if !pr401.WaitingOnYou || resp.YourTurn == nil || slices.ContainsFunc(resp.YourTurn.Items, func(item StageTrackerWaitingItem) bool {
+		return item.Type == "pr" && item.Number == 401
+	}) == issue400.WaitingOnYou {
+		t.Fatalf("nested PR #401 carries the merge gate and must stay in Your turn once (issue waiting %v): %+v", issue400.WaitingOnYou, resp.YourTurn)
+	}
 	if len(issue400.LinkedPRs) != 1 {
 		t.Fatalf("issue 400 linked_prs = %+v", issue400.LinkedPRs)
 	}

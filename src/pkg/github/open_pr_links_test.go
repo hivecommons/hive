@@ -24,7 +24,12 @@ type openPRGuardServer struct {
 	addedLabels []string
 	createdLbl  []string
 	failPulls   bool
-	labelCalls  int
+	// failPullsFirst, when > 0, fails only the first N pulls calls, so a
+	// test can ride out the guard's listing retries; the status is
+	// failPullsCode (502 when zero).
+	failPullsFirst int
+	failPullsCode  int
+	labelCalls     int
 	// failLabels, when non-zero, answers every label add with that status.
 	failLabels int
 }
@@ -40,10 +45,15 @@ func newOpenPRGuardServer(t *testing.T, prs []map[string]any, issueLabels []stri
 	mux.HandleFunc("/repos/o/r/pulls", func(w http.ResponseWriter, r *http.Request) {
 		obs.mu.Lock()
 		obs.pullsCalls++
-		fail := obs.failPulls
+		calls := obs.pullsCalls
+		fail := obs.failPulls || (obs.failPullsFirst > 0 && calls <= obs.failPullsFirst)
+		code := obs.failPullsCode
 		obs.mu.Unlock()
 		if fail {
-			w.WriteHeader(http.StatusBadGateway)
+			if code == 0 {
+				code = http.StatusBadGateway
+			}
+			w.WriteHeader(code)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(prs)
@@ -211,6 +221,7 @@ func TestOpenPRGuard_ConfigOffAdmitsWithoutListing(t *testing.T) {
 }
 
 func TestOpenPRGuard_ListingFailureFailsOpen(t *testing.T) {
+	shrinkOpenPRLinkRetry(t)
 	srv, obs := newOpenPRGuardServer(t, nil, nil)
 	defer srv.Close()
 	obs.failPulls = true
@@ -225,6 +236,7 @@ func TestOpenPRGuard_ListingFailureFailsOpen(t *testing.T) {
 }
 
 func TestOpenPRGuard_ListingFailureIsNotRetriedWithinWindow(t *testing.T) {
+	shrinkOpenPRLinkRetry(t)
 	srv, obs := newOpenPRGuardServer(t, nil, nil)
 	defer srv.Close()
 	obs.failPulls = true
@@ -233,8 +245,8 @@ func TestOpenPRGuard_ListingFailureIsNotRetriedWithinWindow(t *testing.T) {
 		t.Fatal("guard refused; want fail-open")
 	}
 	calls := obs.pullsCalls
-	if calls == 0 {
-		t.Fatal("first claim did not attempt a listing")
+	if calls != 1+openPRLinkListRetries {
+		t.Fatalf("listing attempts = %d, want %d: transient failures are retried once per window", calls, 1+openPRLinkListRetries)
 	}
 	for i := 0; i < 5; i++ {
 		if _, ok := c.OpenPRLinkGuard(context.Background(), "o/r", 42, nil); ok {
@@ -243,6 +255,93 @@ func TestOpenPRGuard_ListingFailureIsNotRetriedWithinWindow(t *testing.T) {
 	}
 	if obs.pullsCalls != calls {
 		t.Fatalf("listing attempts = %d, want %d: failure must be replayed within the window", obs.pullsCalls, calls)
+	}
+}
+
+// shrinkOpenPRLinkRetry collapses the guard's listing-retry backoff and sleep
+// for a test, restoring both on cleanup.
+func shrinkOpenPRLinkRetry(t *testing.T) {
+	t.Helper()
+	oldBackoff := openPRLinkRetryBackoff
+	oldSleep := openPRLinkRetrySleep
+	openPRLinkRetryBackoff = time.Millisecond
+	openPRLinkRetrySleep = func(context.Context, time.Duration) error { return nil }
+	t.Cleanup(func() {
+		openPRLinkRetryBackoff = oldBackoff
+		openPRLinkRetrySleep = oldSleep
+	})
+}
+
+// hivecommons/hive#24857: a transient transport failure of the guard's
+// open-PR listing is retried before the guard fails open, so one dropped
+// connection admits no claim whose fix PR is already open.
+func TestOpenPRGuard_TransientListingFailureIsRetriedUntilSuccess(t *testing.T) {
+	shrinkOpenPRLinkRetry(t)
+	srv, obs := newOpenPRGuardServer(t, linkedIssueFixture(), nil)
+	defer srv.Close()
+	obs.failPullsFirst = openPRLinkListRetries // every retry fails; the last attempt succeeds
+	c := newTestClient(t, srv, "o", []string{"r"})
+	logs := captureGuardLog(c)
+
+	link, ok := c.OpenPRLinkGuard(context.Background(), "o/r", 42, nil)
+	if !ok || link.PRNumber != 18587 {
+		t.Fatalf("guard = %+v, %v; want the linked PR found once the listing recovers", link, ok)
+	}
+	if obs.pullsCalls != 1+openPRLinkListRetries {
+		t.Fatalf("listing attempts = %d, want %d", obs.pullsCalls, 1+openPRLinkListRetries)
+	}
+	if strings.Contains(logs.String(), "could not list open PRs") {
+		t.Fatalf("a listing that recovered on retry must not warn:\n%s", logs.String())
+	}
+}
+
+// Exhausted retries still fail open, on the last error, and the failure
+// window still replay covers the claim surge behind it.
+func TestOpenPRGuard_ExhaustedListingRetriesFailOpen(t *testing.T) {
+	shrinkOpenPRLinkRetry(t)
+	srv, obs := newOpenPRGuardServer(t, nil, nil)
+	defer srv.Close()
+	obs.failPulls = true
+	c := newTestClient(t, srv, "o", []string{"r"})
+	if _, ok := c.OpenPRLinkGuard(context.Background(), "o/r", 42, nil); ok {
+		t.Fatal("guard refused; want fail-open after exhausted retries")
+	}
+	if obs.pullsCalls != 1+openPRLinkListRetries {
+		t.Fatalf("listing attempts = %d, want %d", obs.pullsCalls, 1+openPRLinkListRetries)
+	}
+}
+
+// A quota refusal lifts in minutes, not in the retry's seconds, so it is not
+// retried; the failure window answers the claims behind it.
+func TestOpenPRGuard_QuotaRefusedListingIsNotRetried(t *testing.T) {
+	shrinkOpenPRLinkRetry(t)
+	srv, obs := newOpenPRGuardServer(t, linkedIssueFixture(), nil)
+	defer srv.Close()
+	obs.failPullsFirst = 1
+	obs.failPullsCode = http.StatusTooManyRequests
+	c := newTestClient(t, srv, "o", []string{"r"})
+	if _, ok := c.OpenPRLinkGuard(context.Background(), "o/r", 42, nil); ok {
+		t.Fatal("guard refused; want fail-open on a quota refusal")
+	}
+	if obs.pullsCalls != 1 {
+		t.Fatalf("listing attempts = %d, want 1: a quota refusal is not retried", obs.pullsCalls)
+	}
+}
+
+// A refusal that says something about the repo (403, not a rate limit) is
+// not transient and is not retried either.
+func TestOpenPRGuard_NonTransientListingFailureIsNotRetried(t *testing.T) {
+	shrinkOpenPRLinkRetry(t)
+	srv, obs := newOpenPRGuardServer(t, nil, nil)
+	defer srv.Close()
+	obs.failPulls = true
+	obs.failPullsCode = http.StatusForbidden
+	c := newTestClient(t, srv, "o", []string{"r"})
+	if _, ok := c.OpenPRLinkGuard(context.Background(), "o/r", 42, nil); ok {
+		t.Fatal("guard refused; want fail-open on a non-transient failure")
+	}
+	if obs.pullsCalls != 1 {
+		t.Fatalf("listing attempts = %d, want 1: a non-transient failure is not retried", obs.pullsCalls)
 	}
 }
 
