@@ -2216,18 +2216,26 @@ The previews read the stored lists through
 `GET /api/contribute/queue?controls=1`, which answers owner and read-write
 only. A hive too old to answer it says so, and the preview is refused.
 
-`contribute.admission` changes the contributor model filter and reasoning
-effort floor (Governor → Hub) through the owner-only
-`PUT /api/config/governor/hub` the dashboard saves them with.
+`contribute.admission` changes the contributor model filter, model notice,
+and reasoning effort floor (Governor → Hub) through the owner-only
+`PUT /api/config/governor/hub` the dashboard uses.
 
 - Pass only what changes: `allow_models` (the whole new list of model
   patterns; `[]` clears it), `reject_unknown_models`, `min_reasoning_effort`
-  (a level on the effort ladder, or `""` for no floor) and
+  (a level on the effort ladder, or `""` for no floor), and
   `reject_unknown_effort`. Only changed fields are sent, as the
   `hub.contribute_*` keys.
+- Use `accepted_model_names` to replace the readable names shown to
+  contributors. Pass `[]` to return to the allowlist-derived notice. Use
+  `model_request_url` to set an absolute HTTP or HTTPS request link, or
+  pass `""` to restore the default link. Both settings affect the notice
+  only.
 - The preview reads `settings_read` section `governor` and shows each field
   before and after. It says when a change has no effect: an allowlist with
-  `reject_unknown_models` off rejects nobody.
+  `reject_unknown_models` off rejects nobody. It lists display names that
+  match no allowlist entry and entries that no name covers. It also warns
+  when an enforced regex allowlist needs display names to tell contributors
+  what is accepted.
 - When the model filter changes, the preview lists which models contributor
   runs reported in the last 30 days would be admitted and which rejected, so
   a pattern that locks out working relays shows before it is confirmed.

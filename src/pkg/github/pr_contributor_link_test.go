@@ -156,6 +156,22 @@ func TestLinkContributorPRToIssueLeavesClosingAndPartialBodiesAlone(t *testing.T
 	}
 }
 
+func TestLinkContributorPRToIssueKeepsPartialContributorDescriptions(t *testing.T) {
+	for name, body := range partialContributorDescriptions24605 {
+		t.Run(name, func(t *testing.T) {
+			f := &contributorPRLinkFixture{body: body, base: "v6", author: "karibhou"}
+			c := newContributorPRLinkClient(t, f)
+			got, err := c.LinkContributorPRToIssue(context.Background(), "hivecommons/hive", 1, 7, "karibhou")
+			if err != nil {
+				t.Fatalf("LinkContributorPRToIssue: %v", err)
+			}
+			if got.EditedBody || got.SidebarLinked || got.Skipped != "partial-reference" || f.patches.Load() != 0 || f.mutations.Load() != 0 {
+				t.Fatalf("result=%+v patches=%d mutations=%d, want partial-reference no-op", got, f.patches.Load(), f.mutations.Load())
+			}
+		})
+	}
+}
+
 func TestLinkContributorPRToIssueNeverEditsAnotherAuthorsPR(t *testing.T) {
 	f := &contributorPRLinkFixture{body: "", base: "v6", author: "someone-else"}
 	c := newContributorPRLinkClient(t, f)

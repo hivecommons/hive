@@ -297,7 +297,7 @@ func sweepRebaseLogged(t *testing.T, prs []github.PullRequest, now time.Time) ([
 	defer func() { mergeEligiblePath, ciFailingPath, rebaseAttemptNow = origMerge, origFail, origNow }()
 	var logs bytes.Buffer
 	actionable := &github.ActionableResult{PRs: github.PRResult{Items: prs}}
-	writeMergeEligible(actionable, github.HoldResult{}, "hivecommons", nil, false, nil, false, nil, nil, nil, slog.New(slog.NewTextHandler(&logs, nil)))
+	writeMergeEligible(t.Context(), actionable, github.HoldResult{}, "hivecommons", nil, false, nil, false, nil, nil, nil, slog.New(slog.NewTextHandler(&logs, nil)))
 	var payload struct {
 		CIFailing []failingEntry `json:"ci_failing"`
 	}

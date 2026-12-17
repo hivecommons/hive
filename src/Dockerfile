@@ -85,11 +85,12 @@ RUN --mount=type=cache,id=hive-go-build,target=/tmp/gobuild \
     GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -ldflags "-X main.gitHash=${GIT_HASH} -X main.gitShort=${GIT_SHORT} -X main.gitBranch=${GIT_BRANCH} ${VERSION_LDFLAG} ${BUILT_AT_LDFLAG}" -o /hive ./cmd/hive && \
     GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /bd ./cmd/bd && \
     GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /hive-backup ./cmd/hive-backup && \
-    GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /hivectl ./cmd/hivectl && \
+    GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -ldflags "-X github.com/hivecommons/hive/pkg/hivectl.buildVersion=${RESOLVED_VERSION} -X github.com/hivecommons/hive/pkg/hivectl.buildCommit=${GIT_HASH}" -o /hivectl ./cmd/hivectl && \
     GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -ldflags "-X main.gitHash=${GIT_HASH} -X main.gitShort=${GIT_SHORT} -X main.gitBranch=${GIT_BRANCH} ${VERSION_LDFLAG}" -o /hive-admin-mcp ./cmd/hive-admin-mcp && \
     GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /crux ./cmd/crux && \
     GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /hive-whisper ./cmd/hive-whisper && \
-    GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /hive-pdftext ./cmd/hive-pdftext
+    GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /hive-pdftext ./cmd/hive-pdftext && \
+    GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /hive-bob-guard ./cmd/hive-bob-guard
 
 
 # --- Go security scanners for the sec-check lane (#18192) ---
@@ -865,6 +866,8 @@ COPY --from=builder /hive-whisper /usr/local/bin/hive-whisper
 # Inbox PDF uploads are parsed out of process by the hive-pdftext sandbox
 # (pure Go, github.com/ledongthuc/pdf), as the same hive-transcribe uid.
 COPY --from=builder /hive-pdftext /usr/local/bin/hive-pdftext
+# Bob PreToolUse hook that enforces per-agent command deny rules (#24445).
+COPY --from=builder /hive-bob-guard /usr/local/bin/hive-bob-guard
 COPY --from=whisper-builder /opt/hive-whisper /opt/hive-whisper
 
 # Go security scanners for the sec-check lane (#18192); built in the
@@ -963,6 +966,7 @@ COPY bin/hive-clone.sh /usr/local/bin/hive-clone
 COPY bin/hive-status.sh /usr/local/bin/hive-status
 # Task workflow step reports, answered by the hive (#20642).
 COPY bin/hive-step-done.sh /usr/local/bin/hive-step-done
+COPY bin/hive-step-progress.sh /usr/local/bin/hive-step-progress
 COPY bin/hive-baseline-check.sh /usr/local/bin/hive-baseline-check.sh
 # issue-coauthor prints the Co-authored-by trailer that credits an issue's
 # author. Default policies tell agents to run `issue-coauthor --amend <n>`, and
@@ -980,7 +984,7 @@ COPY config/backends.conf /usr/local/etc/hive/backends.conf
 RUN chmod +x /usr/local/bin/ttyd-tmux.sh /usr/local/bin/hive-panes /usr/local/bin/gh-app-token.sh \
     /usr/local/bin/hive-config.sh /usr/local/bin/agent-launch.sh /usr/local/bin/gh /usr/local/go/bin/go \
     /usr/local/bin/git-credential-hive.sh /usr/local/bin/hive-open-pr /usr/local/bin/hive-open-issue /usr/local/bin/hive-merge /usr/local/bin/hive-review /usr/local/bin/hive-topic \
-    /usr/local/bin/hive-push-branch /usr/local/bin/hive-clone /usr/local/bin/hive-gh /usr/local/bin/hive-status /usr/local/bin/hive-step-done \
+    /usr/local/bin/hive-push-branch /usr/local/bin/hive-clone /usr/local/bin/hive-gh /usr/local/bin/hive-status /usr/local/bin/hive-step-done /usr/local/bin/hive-step-progress \
     /usr/local/bin/hive-baseline-check.sh /usr/local/bin/issue-coauthor
 
 # SECURITY (#4045): interactive-shell arm of the agent credential scrub.

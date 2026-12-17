@@ -177,3 +177,96 @@ func TestClaimOnStartRecordsPREvidence(t *testing.T) {
 		t.Fatalf("Lookup = %+v, %v", c, ok)
 	}
 }
+
+func TestEndKickReleasesOnlyItsUnclaimedListings(t *testing.T) {
+	l, now := newTestLedger(t, Hooks{})
+	kickAt := *now
+	l.MarkKickListed("o/r", 1, "scanner", kickAt)
+	l.MarkKickListed("o/r", 2, "scanner", kickAt)
+	l.MarkKickListed("o/r", 3, "quality", kickAt)
+	if res, started, err := l.ClaimOnStart("o/r", 1, "scanner", false); err != nil || !started || res.Outcome != OutcomeClaimed {
+		t.Fatalf("claim from live kick = %+v, %v, %v", res, started, err)
+	}
+
+	*now = now.Add(time.Minute)
+	endedAt := *now
+	*now = now.Add(time.Minute)
+	l.MarkKickListed("o/r", 4, "scanner", *now)
+	if err := l.EndKick("scanner", kickAt, endedAt); err != nil {
+		t.Fatal(err)
+	}
+	keys := l.HeldKeys("")
+	if !keys["o/r#1"] || keys["o/r#2"] || !keys["o/r#3"] || !keys["o/r#4"] {
+		t.Fatalf("holds after turn end = %v, want claim #1, other agent's #3 and newer kick's #4", keys)
+	}
+	reloaded, err := New(l.path, DefaultPolicy(), Hooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloaded.SetNow(func() time.Time { return *now })
+	if reloaded.HeldKeys("")["o/r#2"] {
+		t.Fatal("restarting restored the released listing hold")
+	}
+	if res, started, err := reloaded.ClaimOnStart("o/r", 2, "scanner", false); err != nil || !started || res.Outcome != OutcomeClaimed {
+		t.Fatalf("late start = %+v, %v, %v", res, started, err)
+	}
+}
+
+func TestEndKickBeforeListingsAreRecorded(t *testing.T) {
+	l, now := newTestLedger(t, Hooks{})
+	kickAt := *now
+	deliveredAt := kickAt.Add(time.Second)
+	*now = now.Add(time.Minute)
+	if err := l.EndKick("scanner", kickAt, *now); err != nil {
+		t.Fatal(err)
+	}
+	l.MarkKickListed("o/r", 1, "scanner", deliveredAt)
+	l.MarkKickListed("o/r", 2, "scanner", deliveredAt)
+	if keys := l.HeldKeys(""); len(keys) != 0 {
+		t.Fatalf("holds after a turn with no claims = %v", keys)
+	}
+	if res, started, err := l.ClaimOnStart("o/r", 1, "scanner", false); err != nil || !started || res.Outcome != OutcomeClaimed {
+		t.Fatalf("late start after delayed listing = %+v, %v, %v", res, started, err)
+	}
+}
+
+func TestLateStartBacksOffWhenContributorTakesReleasedIssue(t *testing.T) {
+	for _, duringAdmission := range []bool{false, true} {
+		name := "before admission"
+		if duringAdmission {
+			name = "during admission"
+		}
+		t.Run(name, func(t *testing.T) {
+			l, now := newTestLedger(t, Hooks{})
+			kickAt := *now
+			l.MarkKickListed("o/r", 1, "scanner", kickAt)
+			*now = now.Add(time.Minute)
+			if err := l.EndKick("scanner", kickAt, *now); err != nil {
+				t.Fatal(err)
+			}
+			claimForContributor := func() {
+				t.Helper()
+				res, err := l.Claim(Request{Repo: "o/r", Issue: 1, Holder: "worker", Kind: KindContributor})
+				if err != nil || res.Outcome != OutcomeClaimed {
+					t.Fatalf("contributor claim = %+v, %v", res, err)
+				}
+			}
+			if duringAdmission {
+				l.SetAdmissionCheck(func(req Request) (string, error) {
+					if req.Kind == KindAgent {
+						claimForContributor()
+					}
+					return "", nil
+				})
+			} else {
+				claimForContributor()
+			}
+			if res, _, err := l.ClaimOnStart("o/r", 1, "scanner", false); err != nil || res.Outcome.Changed() {
+				t.Fatalf("late start over a contributor = %+v, %v", res, err)
+			}
+			if c, ok := l.Lookup("o/r", 1); !ok || c.Kind != KindContributor {
+				t.Fatalf("claim = %+v (live %v), want contributor's claim", c, ok)
+			}
+		})
+	}
+}

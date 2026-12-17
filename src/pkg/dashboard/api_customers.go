@@ -17,16 +17,16 @@ import (
 // service below is installed by cmd/hive.
 //
 // Who may do what:
-//   - the verified owner and read-write users see every profile and every
-//     suggestion, and may add, edit, accept and dismiss;
-//   - only the verified owner may forget a person;
-//   - anyone else who is signed in sees only their own profile ("me") and
-//     may edit its name, identities, tags and goals, through
-//     POST /api/customers/me/edit and no other route. They may also query
-//     the read-only graph (POST /api/graph), where the same rule holds.
+//   - the verified owner, mergers and read-write users see every profile
+//     and every suggestion, and may add, edit, accept and dismiss;
+//   - only the verified owner may forget a person.
 //
-// The service enforces the same rules again on the viewer it is handed, so
-// a mistake here cannot widen what a read-only user reaches.
+// Everyone else, the read role included, gets nothing: no list, no names,
+// no counts, no hint answers, no graph nodes. Every route below, and the
+// graph and the widget panel beside them, fails closed below
+// RoleReadWrite through requireCustomersAccess. The service enforces the
+// same rules again on the viewer it is handed, so a mistake here cannot
+// widen what a read-only user reaches.
 
 // Service errors. The implementation wraps these so the handlers can pick a
 // status code.
@@ -43,13 +43,14 @@ var (
 const (
 	// customersMaxBody bounds a customers request body.
 	customersMaxBody = 16 << 10
-	// customersSelfEditPath is the one write a read-only user may make: an
-	// edit to their own profile. roleEnforcement lets exactly this through.
-	customersSelfEditPath = "/api/customers/me/edit"
 	// customersMeID is the id alias for the viewer's own profile.
 	customersMeID = "me"
 	// customersAuditIDMax bounds an id copied into an audit line.
 	customersAuditIDMax = 40
+	// customersAccessDenied is the one refusal every customers route below
+	// read-write answers with. It names no person, count or route, so the
+	// 403 bodies are indistinguishable across the surface.
+	customersAccessDenied = "owner or read-write access required"
 )
 
 // CustomersViewer is who is asking. Full is the owner and read-write view;
@@ -206,43 +207,47 @@ func (s *Server) registerCustomersRoutes() {
 	s.registerCustomersEnrichmentRoutes()
 }
 
-// readOnlySelfService reports whether a write from a read-only user is one
-// of the few a read-only user may make to their own data. It is consulted
-// by roleEnforcement, which refuses every other write from the read role.
-func readOnlySelfService(r *http.Request) bool {
-	if r.Method != http.MethodPost {
-		return false
+// customersRoleAllowed reports whether the requester's role may see any
+// customer information: a verified owner, a merger or a read-write user. An
+// owner role counts only when authenticate verified it (a client-supplied
+// X-Hive-Role alone must not pass), and any role at or below read, including
+// an unknown or missing one, is refused.
+func customersRoleAllowed(r *http.Request) bool {
+	role := r.Header.Get("X-Hive-Role")
+	if isOwnerRole(role) {
+		return r.Header.Get(ownerRoleVerifiedHeader) == "true"
 	}
-	// The graph endpoint is a POST that only reads: its schema has no
-	// mutations.
-	return r.URL.Path == customersSelfEditPath || r.URL.Path == customersGraphPath
+	return config.RoleAtLeast(role, config.RoleReadWrite)
 }
 
-// customersViewer works out who is asking. The owner role counts only when
-// authenticate verified it; a read-only viewer must be a named user, since
-// their profile is keyed on the name.
+// requireCustomersAccess is the one gate every customers route passes
+// through. It answers the refusal itself, with a body that names no person,
+// count or route, so a 403 leaks nothing about who is stored.
+func requireCustomersAccess(w http.ResponseWriter, r *http.Request) bool {
+	if customersRoleAllowed(r) {
+		return true
+	}
+	jsonError(w, customersAccessDenied, http.StatusForbidden)
+	return false
+}
+
+// customersViewer works out who is asking. Customer information is owner,
+// merger and read-write only; everyone else is refused here, before the
+// people store is consulted.
 func customersViewer(w http.ResponseWriter, r *http.Request) (CustomersViewer, bool) {
-	role := r.Header.Get("X-Hive-Role")
-	user := strings.TrimSpace(r.Header.Get("X-Hive-User"))
-	if isOwnerRole(role) {
-		if r.Header.Get(ownerRoleVerifiedHeader) != "true" {
-			jsonError(w, "sign in to see your customer profile", http.StatusForbidden)
-			return CustomersViewer{}, false
-		}
-		return CustomersViewer{User: requestUser(r), Full: true, Owner: true}, true
-	}
-	if config.RoleAtLeast(role, config.RoleReadWrite) {
-		return CustomersViewer{User: requestUser(r), Full: true}, true
-	}
-	if user == "" {
-		jsonError(w, "sign in to see your customer profile", http.StatusForbidden)
+	if !requireCustomersAccess(w, r) {
 		return CustomersViewer{}, false
 	}
-	return CustomersViewer{User: user}, true
+	if isOwnerRole(r.Header.Get("X-Hive-Role")) {
+		return CustomersViewer{User: requestUser(r), Full: true, Owner: true}, true
+	}
+	return CustomersViewer{User: requestUser(r), Full: true}, true
 }
 
-// customersFullViewer admits only the full view (verified owner or
-// read-write).
+// customersFullViewer admits only the full view (verified owner, merger or
+// read-write). customersViewer already refuses everyone else; the Full check
+// stays so the stricter semantics of these routes do not depend on that
+// alone.
 func customersFullViewer(w http.ResponseWriter, r *http.Request) (CustomersViewer, bool) {
 	v, ok := customersViewer(w, r)
 	if !ok {
@@ -295,16 +300,18 @@ func decodeCustomersBody(w http.ResponseWriter, r *http.Request, into any) bool 
 	return true
 }
 
-// handleCustomersList answers the Customers section. With the feature off
-// it says so with a 200, so the page can hide the section without an error.
+// handleCustomersList answers the Customers section. The role gate runs
+// first, so a role below read-write is refused even while the feature is
+// off; with the feature off an allowed viewer gets a 200 that says so, so
+// the page can hide the section without an error.
 func (s *Server) handleCustomersList(w http.ResponseWriter, r *http.Request) {
+	v, ok := customersViewer(w, r)
+	if !ok {
+		return
+	}
 	h := s.customers.Load()
 	if h == nil || h.svc == nil {
 		jsonResponse(w, map[string]any{"enabled": false})
-		return
-	}
-	v, ok := customersViewer(w, r)
-	if !ok {
 		return
 	}
 	out, err := h.svc.List(v)
@@ -378,9 +385,9 @@ func (s *Server) handleCustomersAdd(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, res.View)
 }
 
-// handleCustomersEdit applies one change to a profile. A read-only user
-// reaches it only as /api/customers/me/edit; the service then limits them
-// to their own name, identities, tags and goals.
+// handleCustomersEdit applies one change to a profile. Only the full view
+// (owner, merger, read-write) reaches it; the service still limits what a
+// non-owner may change.
 func (s *Server) handleCustomersEdit(w http.ResponseWriter, r *http.Request) {
 	v, ok := customersViewer(w, r)
 	if !ok {
@@ -388,9 +395,9 @@ func (s *Server) handleCustomersEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	if !v.Full && id != customersMeID {
-		// Never reached through roleEnforcement, which lets a read-only
-		// user post to the "me" path only. Kept so the rule does not
-		// depend on that middleware alone.
+		// Unreachable while customersViewer admits only the full view;
+		// kept so a future widening of the viewer cannot silently open
+		// other people's profiles to it.
 		jsonError(w, ErrCustomerNotFound.Error(), http.StatusNotFound)
 		return
 	}
@@ -414,11 +421,13 @@ func (s *Server) handleCustomersEdit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCustomersForget(w http.ResponseWriter, r *http.Request) {
-	if !requireOwnerRole(w, r) {
-		return
-	}
+	// The customers gate first, so every role below read-write gets the one
+	// uniform refusal; the owner-only rule answers the roles above it.
 	v, ok := customersViewer(w, r)
 	if !ok {
+		return
+	}
+	if !requireOwnerRole(w, r) {
 		return
 	}
 	svc, ok := s.customersService(w)
@@ -587,11 +596,13 @@ func (s *Server) handleCustomersSplit(w http.ResponseWriter, r *http.Request) {
 // handleCustomersExport gives the owner everything held about one person as
 // a JSON download. It is audited, since it moves personal data off the page.
 func (s *Server) handleCustomersExport(w http.ResponseWriter, r *http.Request) {
-	if !requireOwnerRole(w, r) {
-		return
-	}
+	// Same order as forget: the customers gate answers the roles below
+	// read-write with the one uniform refusal, the owner-only rule the rest.
 	v, ok := customersViewer(w, r)
 	if !ok {
+		return
+	}
+	if !requireOwnerRole(w, r) {
 		return
 	}
 	svc, ok := s.customersService(w)

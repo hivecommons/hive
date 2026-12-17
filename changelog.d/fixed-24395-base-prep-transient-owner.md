@@ -1,0 +1,1 @@
+- automerge: a PR that owns base preparation keeps its place in the base-refresh line when a sweep sees `mergeable-unknown` or `release-in-progress`, instead of going back in line and needing another base merge, CI run and review (#24395)

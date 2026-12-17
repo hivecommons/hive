@@ -124,7 +124,9 @@ func actionsOfGate(g *StageTrackerHumanGate) []StageTrackerDecisionOption {
 func TestStageTrackerDecisionOptionsCIGate(t *testing.T) {
 	now := time.Now()
 
-	// 085 decision, CI red: no approve, no merge, the delegate verb is the
+	// 085 decision, CI red: no approve, no merge. Needs-human rows always
+	// offer "Let hive decide" (invariant: hivecommons/hive#24311, #24406,
+	// #24389). The blocker explains the CI state; the delegate is not the
 	// author nudge.
 	red := stageTrackerDecisionNeededAt(ciStatePR("abc1234", "failing"), nil, "", now)
 	if red == nil {
@@ -136,8 +138,11 @@ func TestStageTrackerDecisionOptionsCIGate(t *testing.T) {
 		}
 	}
 	delegate := decisionOptionByAction(t, red, decisionActionDelegate)
-	if delegate.Label != decisionNudgeFixCILabel {
-		t.Fatalf("delegate label = %q, want %q", delegate.Label, decisionNudgeFixCILabel)
+	if delegate.Label != decisionDelegateLabel {
+		t.Fatalf("delegate label = %q, want %q", delegate.Label, decisionDelegateLabel)
+	}
+	if !containsText(red.Blocker, "failing") && !containsText(red.Blocker, "red") {
+		t.Fatalf("the reason line must name the failing CI, blocker = %q", red.Blocker)
 	}
 
 	// 085 decision, CI green: the present set stands.
@@ -149,7 +154,8 @@ func TestStageTrackerDecisionOptionsCIGate(t *testing.T) {
 		t.Fatalf("green delegate label = %q", got)
 	}
 
-	// 090 human merge, CI red: neither merge is offered.
+	// 090 human merge, CI red: neither merge is offered. Needs-human rows
+	// always offer "Let hive decide".
 	merge := ciStatePR("abc1234", "failing")
 	merge.Stage = 90
 	merge.Modifiers = nil
@@ -164,8 +170,11 @@ func TestStageTrackerDecisionOptionsCIGate(t *testing.T) {
 			t.Fatalf("red 090 offered %s: %v", action, optionActions(d.Options))
 		}
 	}
-	if got := decisionOptionByAction(t, d, decisionActionDelegate).Label; got != decisionNudgeFixCILabel {
+	if got := decisionOptionByAction(t, d, decisionActionDelegate).Label; got != decisionDelegateLabel {
 		t.Fatalf("090 delegate label = %q", got)
+	}
+	if !containsText(d.Blocker, "failing") && !containsText(d.Blocker, "red") {
+		t.Fatalf("the reason line must name the failing CI, blocker = %q", d.Blocker)
 	}
 
 	// 090, CI green: both merges stay, lead intact.

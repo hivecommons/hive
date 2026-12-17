@@ -155,6 +155,19 @@ func (c *Client) FetchWebhookItemSnapshot(ctx context.Context, repo string, numb
 	// carries its own re-read.
 	if snap.Open() && !snap.IsPR {
 		snap.Patch = c.classifyWebhookIssue(repo, issue, blockedBy, labels, now).withIssueChildren(children, nil)
+		// The issue payload only counts open blockers, so an actionable row
+		// reads the list behind the count, as the enumeration does
+		// (hivecommons/hive#24527). Without it the row replacing the
+		// enumerated one reads as ready work. An unreadable list fails the
+		// whole re-read: the row keeps its last known state, and an unlisted
+		// issue waits for the next enumeration.
+		if snap.Patch.Issue != nil && blockedBy > 0 {
+			deps, err := c.githubBlockedByDependencies(ctx, owner, repoName, repo, number)
+			if err != nil {
+				return WebhookItemSnapshot{}, fmt.Errorf("reading the blockers of %s#%d for webhook refresh: %w", repo, number, err)
+			}
+			snap.Patch.Issue.DependsOn = deps
+		}
 	}
 	return snap, nil
 }

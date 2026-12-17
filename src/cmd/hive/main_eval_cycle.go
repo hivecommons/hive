@@ -855,7 +855,14 @@ func runEvalCycle(
 	// The per-PR verdicts come back so the dashboard's PR pills can be
 	// painted from the sweep's own classification rather than a looser
 	// reading of GitHub's mergeable flag (hivecommons/hive#7478).
-	mergeVerdicts := writeMergeEligible(actionable, actionable.Hold, cfg.Project.Org, escalatedPRs, cfg.Intent.Enforce, intentVerdicts, cfg.Review.RequireApproval, requiredCheckSet, holdDriftPRs, cfg, logger)
+	mergeVerdicts := writeMergeEligible(ctx, actionable, actionable.Hold, cfg.Project.Org, escalatedPRs, cfg.Intent.Enforce, intentVerdicts, cfg.Review.RequireApproval, requiredCheckSet, holdDriftPRs, cfg, logger)
+	if ctx.Err() != nil {
+		// Shutdown began mid-pass (hivecommons/hive#24638): the verdicts are
+		// partial and the rest of the cycle would only make more GitHub calls
+		// for a process that is exiting. Leave the last complete set in place.
+		logger.Info("eval cycle abandoned after merge-eligible pass: context done", "error", ctx.Err())
+		return
+	}
 	// Kept for the snapshots refreshDashboard rebuilds between eval cycles
 	// (config reload, dashboard mutations, rescan), so a hand-merge PR's
 	// your-turn marker does not vanish until the next cycle (#12378).
@@ -1962,7 +1969,7 @@ func runEvalCycle(
 					// contributors and other agents back off while the kick is
 					// live; the claim itself is recorded on the agent's first
 					// start signal (recordAgentStart), not here.
-					recordAgentKickListings(dashSrv, cfg.Project.Org, msg.Agent, msg.IssueRefs, logger)
+					recordAgentKickListings(dashSrv, cfg.Project.Org, msg.Agent, msg.IssueRefs, deliveredAt, logger)
 				}
 
 				// #12128: record which issue/PR/head SHA this kick was launched

@@ -1602,6 +1602,10 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			continue
 		}
 		result.Items++
+		if c.archivedWrite(list[0].Owner+"/"+list[0].Repo, nil) {
+			result.Skipped++
+			continue
+		}
 		c.foldHumanReturnLabel(ctx, store, list)
 		c.foldObserveOnlyVerdict(list)
 		c.foldLaneNotedVerdict(list)
@@ -2309,6 +2313,11 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		add, remove := stagelabels.Plan(obs.Labels, want)
 		if len(add)+len(remove) > 0 {
 			if err := c.ensureStageLabels(ctx, obs.Owner, obs.Repo, tracker, policy.AuthorKindLabels); err != nil {
+				if c.archivedWrite(obs.Owner+"/"+obs.Repo, err) {
+					c.debug("stage labels: skipping archived repository", "repo", obs.Display, "error", err)
+					result.Skipped++
+					continue
+				}
 				c.warn("stage labels: provisioning failed", "repo", obs.Display, "error", err)
 				if firstErr == nil {
 					firstErr = err
@@ -2349,7 +2358,10 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		obs, key, role, want, tr := p.obs, p.key, p.role, p.want, p.tr
 		commentsBefore := result.Comments
 		out, err := transitions[i].Outcome, transitions[i].Err
-		if err != nil {
+		archived := (err != nil || out.Suppressed) && c.archivedWrite(obs.Owner+"/"+obs.Repo, err)
+		if err != nil && archived {
+			c.debug("stage labels: skipping archived repository", "repo", obs.Display, "error", err)
+		} else if err != nil {
 			c.warn("stage labels: write failed", "repo", obs.Display, "pr", obs.Number, "stage", want.Stage.String(), "error", err)
 			if firstErr == nil {
 				firstErr = err
@@ -2365,7 +2377,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				writtenStage = rec.Stage
 			}
 		}
-		if err == nil && p.owned {
+		if err == nil && !archived && p.owned {
 			tracker.noteOwner(key, stageOwner{Lane: obs.Lane, Head: obs.HeadSHA, Stage: writtenStage, At: now})
 		}
 		result.Writes += len(out.Removed)
@@ -2377,6 +2389,12 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		}
 		if out.Changed() {
 			c.info("stage labels reconciled", "repo", obs.Display, "pr", obs.Number, "stage", out.Stage.String(), "role", role.String(), "author_kind", obs.AuthorKind.String(), "added", out.Added, "removed", out.Removed, "healed", out.Healed, "clamped", out.Clamped, "wanted", out.Wanted.String(), "reason", obs.Reason, "lane", obs.Lane)
+		}
+		if archived {
+			// Keep any partial write counts, but do not post notes or
+			// dispatch rework against a repository that is read-only.
+			result.Skipped++
+			continue
 		}
 		// Clanker rework stats (hivecommons/hive#20604): the hub sees every
 		// observed head so it can count pushes after a red CI or a review

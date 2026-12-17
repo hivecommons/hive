@@ -890,7 +890,11 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 	}
 
 	b.ctx, cancel = context.WithCancel(context.Background())
-	b.cleanup.push(func() { cancel() })
+	var evalCancel context.CancelFunc
+	b.evalCtx, evalCancel = context.WithCancel(b.ctx)
+	// One cleanup for both: evalCtx is b.ctx's child, so they share a
+	// lifetime and the cleanup stack keeps its lock/cancel/tracing shape.
+	b.cleanup.push(func() { evalCancel(); cancel() })
 
 	// Runtime observability (#14681): GOMEMLIMIT from the cgroup limit, the
 	// loopback pprof listener and the 60 s `mem:` line. Before tracing so the
@@ -960,6 +964,10 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 	go func() {
 		sig := <-sigCh
 		b.logger.Info("received signal, shutting down", "signal", sig)
+		// Stop the eval cycle first: the hooks below can take most of the
+		// termination grace, and a cycle still evaluating PRs when the
+		// process is killed leaves no close record (hivecommons/hive#24638).
+		evalCancel()
 		b.preShutdownHooks.run()
 		cancel()
 	}()
@@ -1483,7 +1491,7 @@ func (b *boot) wireBootClosures() {
 				configureEscalationDispatcher(b.ctx, b.cfg, b.notifier, b.dashSrv.AgentAuditSink(), b.logger)
 			},
 			EnumerateFunc: func() {
-				runEvalCycle(b.ctx, b.cfg, b.ghClient, b.gov, b.sched, b.agentMgr, b.dashSrv, b.notifier, b.beadStores, b.tokenCollector, b.metricsCollector, b.nousState, &b.lastActionable, &b.lastMergeVerdicts, b.advisoryStore, b.advisoryIssues, nil, b.approvalDesk, evalSourceEnumerate, b.logger)
+				runEvalCycle(b.evalContext(), b.cfg, b.ghClient, b.gov, b.sched, b.agentMgr, b.dashSrv, b.notifier, b.beadStores, b.tokenCollector, b.metricsCollector, b.nousState, &b.lastActionable, &b.lastMergeVerdicts, b.advisoryStore, b.advisoryIssues, nil, b.approvalDesk, evalSourceEnumerate, b.logger)
 			},
 			// The REPOSITORIES "Rescan" button. Unlike EnumerateFunc above — which
 			// runs the WHOLE eval cycle, kicks included — this only refreshes what
@@ -2257,12 +2265,18 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	b.preShutdownHooks.add("archive-kick-logs", archiveOnShutdown)
 	b.agentMgr.SetSandboxConfig(b.cfg.AgentSandbox)
 	syncForgeCredentialEnv(b.cfg)
+	// Issue claims (hivecommons/hive#8380): who is working what, ranked so a
+	// human or hub agent can take an issue over from a relay contributor.
+	b.issueClaims = buildClaimsLedger(b.cfg, b.logger)
 	// #7421: the governor records a kick when it is dispatched; the manager
 	// tells it afterwards how the turn ENDED, so a kick that produced a
 	// clarifying question or a policy stand-down is not counted like one that
 	// produced work (and a question earns an early re-kick).
 	koStore := kickOutcomesFor(b.cfg, b.logger)
 	b.agentMgr.SetKickOutcomeObserver(func(agentName string, outcome crux.KickOutcome) {
+		if err := b.issueClaims.EndKick(agentName, outcome.KickAt, outcome.At); err != nil {
+			b.logger.Warn("issue-claims: could not persist released kick listings", "agent", agentName, "error", err)
+		}
 		b.gov.RecordKickOutcome(agentName, outcome.Kind, outcome.Reason, outcome.KickAt, outcome.At)
 		kickOutcomeTurnEnded(koStore, b.agentMgr.GetStatus, agentName, outcome)
 	})
@@ -2406,9 +2420,6 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// auto-merge sweep is started below, because the sweep is the one producer
 	// wired in this slice. Also handed to the dashboard for the Approvals panel.
 	b.approvalDesk, b.approvalInbox = buildApprovalDesk(b.cfg, b.logger)
-	// Issue claims (hivecommons/hive#8380): who is working what, ranked so a
-	// human or hub agent can take an issue over from a relay contributor.
-	b.issueClaims = buildClaimsLedger(b.cfg, b.logger)
 	// Create the agent-facing request queues REGARDLESS of App state. The
 	// watchers below stay gated (no App, no bot to author as), but the queues
 	// must exist either way or the "requests simply accumulate" behavior above
@@ -3700,6 +3711,8 @@ func (b *boot) bootKnowledgeWith(deps bootKnowledgeDeps) {
 	b.startAgentStatusRequests()
 	// Task workflows (#20642): off unless workflow.tasks.enabled.
 	b.taskEngine.Store(b.startTaskWorkflows())
+	// Skill bundle sources (#24446): off unless skills.sources is set.
+	b.startSkillSources()
 
 	// Generated repository code maps (#11106); opt-in, connects its vault
 	// before stores are registered with the primer below.

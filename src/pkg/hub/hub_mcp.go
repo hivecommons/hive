@@ -517,7 +517,11 @@ func (s *HubServer) hubMCPHives(actor string, user *SaaSUser, now time.Time) []h
 		if selfServiceOwns(h, actor) {
 			row := hubMCPHive{ID: h.ID, Name: h.ID, Type: SelfServiceHiveType}
 			if !h.LastAcceptedHeartbeatAt.IsZero() {
-				seconds := int64(max(0, now.Sub(h.LastAcceptedHeartbeatAt)) / time.Second)
+				age := now.Sub(h.LastAcceptedHeartbeatAt)
+				if age < 0 {
+					age = 0
+				}
+				seconds := int64(age / time.Second)
 				row.HeartbeatAgeSeconds = &seconds
 			}
 			visible[h.ID] = row

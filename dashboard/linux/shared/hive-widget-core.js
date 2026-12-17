@@ -368,11 +368,60 @@ var HiveWidgetCore = (function () {
   // Each parser takes the decoded panel response (or null) and returns a view
   // model whose online flag follows the macOS widget's rule.
 
+  // ---- activity wording ----
+  // The same words the macOS activity widget renders (its
+  // hive-widget-activity block), so the two desktops cannot disagree about
+  // what a number measures. Every count shares the trailing span the
+  // payload's windowHours carries; the populations differ:
+  //   merges - every merge observed in the repos the hive watches, by any
+  //            author (a hive path, a person, or another bot);
+  //   PRs    - pull requests the hive's agents opened;
+  //   issues - issues the hive filed (agents or the hive itself).
+  var ACTIVITY_LEGACY_RUNS_NOTE = "no recent runs";
+
+  // activityWindowSuffix renders the span a stat counts over, so a bare
+  // number is never read as all time. windowHours <= 0 (a payload that
+  // predates the field) renders no suffix rather than a wrong one.
+  function activityWindowSuffix(windowHours) {
+    return windowHours > 0 ? " · " + windowHours + "H" : "";
+  }
+
+  // activityStatTitles is each stat's population qualifier, carried on the
+  // stats block items for hosts that expose accessible names.
+  function activityStatTitles(windowHours) {
+    var windowText = windowHours > 0 ? " over the trailing " + windowHours + " hours" : "";
+    return {
+      merges: "Merges observed in the repos the hive watches" + windowText + ", by any author (hive, human or bot)",
+      prs: "Pull requests the hive's agents opened" + windowText,
+      issues: "Issues the hive filed (agents or the hive itself)" + windowText
+    };
+  }
+
+  // activitySparkTitle names the sparkline's series and counting span.
+  function activitySparkTitle(windowHours) {
+    return windowHours > 0
+      ? "Merges per hour over the trailing " + windowHours + " hours"
+      : "Merges per hour";
+  }
+
+  // activityRunsEmptyNote distinguishes the two ways the run list can be
+  // empty, so an absence of run history is never rendered as an absence of
+  // activity. runsKnown is false when the run-history source itself is
+  // absent, true when it projected and found no finished runs, and null on a
+  // payload from before the field, where the two cannot be told apart.
+  function activityRunsEmptyNote(runsKnown) {
+    if (runsKnown === true) return "no finished runs recorded";
+    if (runsKnown === false) return "run history unavailable";
+    return ACTIVITY_LEGACY_RUNS_NOTE;
+  }
+
   function parseActivity(d) {
     var online = !!d && d.available !== false;
     if (!online) return { online: false };
     return {
       online: true,
+      windowHours: num(d.windowHours),
+      runsKnown: d.runsKnown === undefined ? null : !!d.runsKnown,
       merged: num(d.merged), prsOpened: num(d.prsOpened), issuesCreated: num(d.issuesCreated),
       spark: sparkPoints(d.sparkline),
       runs: arr(d.recentRuns).map(function (r) {
@@ -637,17 +686,19 @@ var HiveWidgetCore = (function () {
       }
       case "activity": {
         out.compact = { text: vm.merged + " merged", color: C.ok };
+        var suffix = activityWindowSuffix(vm.windowHours);
+        var titles = activityStatTitles(vm.windowHours);
         b.push(block("stats", { items: [
-          { label: "MERGES", value: String(vm.merged), color: C.ok, labelColor: C.muted },
-          { label: "PRS", value: String(vm.prsOpened), color: C.info, labelColor: C.muted },
-          { label: "ISSUES", value: String(vm.issuesCreated), color: C.accent, labelColor: C.muted }
+          { label: "MERGES" + suffix, value: String(vm.merged), color: C.ok, labelColor: C.muted, title: titles.merges },
+          { label: "PRS OPENED" + suffix, value: String(vm.prsOpened), color: C.info, labelColor: C.muted, title: titles.prs },
+          { label: "ISSUES" + suffix, value: String(vm.issuesCreated), color: C.accent, labelColor: C.muted, title: titles.issues }
         ] }));
-        b.push(block("spark", { points: vm.spark, color: C.ok }));
+        b.push(block("spark", { points: vm.spark, color: C.ok, title: activitySparkTitle(vm.windowHours) }));
         b.push(block("divider", { color: C.border }));
         vm.runs.forEach(function (r) {
           b.push(block("item", { lead: "›", leadColor: color(r.status), text: r.title, textColor: C.muted, right: r.stage, rightColor: C.muted }));
         });
-        if (vm.runs.length === 0) b.push(block("note", { text: "no recent runs", color: C.muted }));
+        if (vm.runs.length === 0) b.push(block("note", { text: activityRunsEmptyNote(vm.runsKnown), color: C.muted }));
         break;
       }
       case "activity-detail": {
@@ -805,6 +856,12 @@ var HiveWidgetCore = (function () {
       usd: usd, ageWord: ageWord, time: time,
       sparkPoints: sparkPoints, sparkPointsMinMax: sparkPointsMinMax,
       usageArc: usageArc, cssColor: cssColor, qmlColor: qmlColor
+    },
+    labels: {
+      activityWindowSuffix: activityWindowSuffix,
+      activityStatTitles: activityStatTitles,
+      activitySparkTitle: activitySparkTitle,
+      activityRunsEmptyNote: activityRunsEmptyNote
     },
     view: { offline: viewOffline, refused: viewRefused },
     fetchState: fetchState,

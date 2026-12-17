@@ -81,6 +81,14 @@ const (
 	// issue for a parent whose earlier breakdown still has open children
 	// (hivecommons/hive#21062).
 	AuditActionAgentIssueRepeatBreakdownRefused = "agent_issue_repeat_breakdown_refused"
+	// AuditActionAgentIssueFolded: the issue-request watcher folded an agent
+	// finding into an open twin as a <!-- hive-finding-folded --> comment
+	// instead of filing it (hivecommons/hive#24287). Target is the twin;
+	// detail carries folded_title (quoted) and reason (subject, file_set or
+	// component:<path>). Recorded alongside agent_issue_created
+	// consolidated=true, and only when this request wrote the fold: a
+	// re-file that a marked human-filed twin absorbs silently records nothing.
+	AuditActionAgentIssueFolded = "agent_issue_folded"
 	// AuditActionHiveIssueCreated is the audit action recorded when the hive
 	// itself creates an issue (advisory issue, ACMM-gap issue).
 	AuditActionHiveIssueCreated = "hive_issue_created"

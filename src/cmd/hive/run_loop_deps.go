@@ -74,7 +74,7 @@ func defaultRunLoopDeps() runLoopDeps {
 			if b.evalLoop != nil {
 				b.evalLoop.noteCycle(source)
 			}
-			runEvalCycle(b.ctx, b.cfg, b.ghClient, b.gov, b.sched, b.agentMgr, b.dashSrv, b.notifier, b.beadStores,
+			runEvalCycle(b.evalContext(), b.cfg, b.ghClient, b.gov, b.sched, b.agentMgr, b.dashSrv, b.notifier, b.beadStores,
 				b.tokenCollector, b.metricsCollector, b.nousState, &b.lastActionable, &b.lastMergeVerdicts, b.advisoryStore, b.advisoryIssues, restarted, b.approvalDesk, source, b.logger)
 		},
 		runRotation: func(b *boot) {
