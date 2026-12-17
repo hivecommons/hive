@@ -69,10 +69,12 @@ const folderHarness = ({ cache = {}, role = 'owner', user = 'ana@example.com', s
     '\nreturn { ' + FOLDER_FNS.join(', ') + ', sel: () => _inboxFolderSel, drawer: () => _inboxFolderDrawerOpen, reading: () => _inboxReadingKey };')(
     cache, content, { _hiveRole: role, _hiveUser: user }, storage, document, fetch, escapeHtml,
     () => { calls.renders++; }, () => { calls.renders++; }, msg => { calls.toasts.push(msg); },
-    r => r === 'owner' || r === 'read-write', (s, i) => (cache.items || []).find(it => it.source === s && it.id === i),
+    // The page's admission (owner, merger, read-write - the same ranking the
+    // server's requireInboxAccess uses), faked for the sandbox.
+    r => r === 'owner' || r === 'merger' || r === 'read-write', (s, i) => (cache.items || []).find(it => it.source === s && it.id === i),
     it => '<div class="kb-fact-item inbox-item" data-inbox-key="' + escapeHtml(it.source + '/' + it.id) + '"></div>',
     () => 'Jan 1, 2026', () => 'Jan 1, 2026 09:00', t => ({ title: String(t || ''), id: '' }),
-    () => role === 'owner' || role === 'read-write', () => true, it => '/api/inbox/email/' + (it || {}).id + '/file',
+    () => role === 'owner' || role === 'merger' || role === 'read-write', () => true, it => '/api/inbox/email/' + (it || {}).id + '/file',
     (s, i) => { calls.loads.push(s + '/' + i); },
     async () => true, () => {}, () => {}, () => {}, calls);
   return { api, calls, storage };
@@ -162,6 +164,47 @@ test('a read-write viewer gets the folder write affordances; a read-only viewer 
   assert.strictEqual(folderHarness({ cache: cacheWithFolders(), role: 'read' }).api.inboxFoldersCanFile(), false);
   const render = fnSrc('renderInbox');
   assert.ok(render.includes('inboxRoleAllowed()'), 'renderInbox refuses roles below read-write');
+});
+
+// A merger is admitted by the same routes server-side (requireInboxAccess
+// ranks merger above read-write), so the page's own gates must not hide the
+// write controls from one: the page functions defer to the role ranking.
+test('a merger gets the folder write affordances, like the server admits', () => {
+  const { api } = folderHarness({ cache: cacheWithFolders(), role: 'merger' });
+  assert.strictEqual(api.inboxFoldersCanFile(), true);
+  const rail = api.inboxFoldersRailHtml();
+  assert.match(rail, /data-action="inboxFolderNew"/);
+  assert.match(rail, /data-action="inboxFolderMenu"/);
+  assert.match(api.inboxMoveButtonHtml({ source: 'plaud', id: 'a' }), /data-action="inboxMoveMenu"/);
+  // The page's own gates defer to the role ranking rather than listing
+  // roles by hand (which is how merger was left out).
+  assert.match(fnSrc('inboxCanShare'), /dashboardRoleAtLeast/, 'inboxCanShare uses the role ranking');
+  assert.match(fnSrc('inboxViewerCanPlay'), /dashboardRoleAtLeast/, 'inboxViewerCanPlay uses the role ranking');
+});
+
+// The reported bug: an identity with zero folders received no folders field
+// (the store returned nil, omitempty dropped it), so the client rendered no
+// rail at all - and with it no New folder control, so there was no way to
+// create the first folder. A "folders": [] payload must render the rail.
+test('a payload with zero folders still renders the rail with its New folder control', () => {
+  const { api } = folderHarness({ cache: { folders: [], items: [{ source: 'plaud', id: 'a', title: 'Only item', processed: false }] }, role: 'owner' });
+  assert.strictEqual(api.inboxFoldersEnabled(), true);
+  const rail = api.inboxFoldersRailHtml();
+  assert.match(rail, /class="inbox-folders-rail"/);
+  // The implicit Inbox row is there, as a drop target, with its count.
+  assert.match(rail, /data-inbox-drop=""/);
+  assert.match(rail, /📥<\/span><span class="inbox-folder-name">Inbox/);
+  assert.match(rail, /<span class="inbox-folder-count"><strong>1<\/strong>\/1/, 'the Inbox shows 1/1');
+  // And the create control: visible, named, keyboard reachable (a button),
+  // with the 44px minimum target in the shipped CSS.
+  assert.match(rail, /<button type="button" class="hv-btn btn-secondary btn-sm inbox-folder-new" data-action="inboxFolderNew" data-ux-tier="beginner" title="New folder" aria-label="New folder">＋<\/button>/);
+  assert.match(html, /\.inbox-folder-new \{[^}]*min-width: var\(--tap-target-touch\)[^}]*min-height: var\(--tap-target-touch\)/, 'the New folder button keeps the 44px minimum target');
+  const shell = api.inboxMailShellHtml('<div>list</div>');
+  assert.ok(!shell.includes('no-rail'), 'the rail column renders with zero folders');
+  assert.ok(shell.includes('inbox-folders-rail'));
+  // The empty-folder message points at the ways to file, and the empty
+  // Inbox still explains how items arrive.
+  assert.ok(!api.inboxEmptyMessage(0).includes('This folder is empty'), 'the Inbox empty state, not a folder one');
 });
 
 // ── Drag attributes and the Move to folder action ──
@@ -287,11 +330,40 @@ test('date groups merge items into Today, Yesterday, then the date; undated item
   assert.ok(!api.inboxGroupedItemsHtml(items).includes('inbox-date-group'));
 });
 
+// The oldest order comes from the server with the undated items still
+// pinned last (never first), so the client's groups derived from the same
+// timestamps can never contradict the order: "No date" closes the list in
+// both directions.
+test('the oldest order groups oldest-first and still closes with No date', () => {
+  const { api } = folderHarness({ cache: cacheWithFolders() });
+  const items = [
+    { source: 'upload', id: 'old', recorded_at: '2026-11-01T09:00:00Z', title: 'oldest' },
+    { source: 'plaud', id: 'mid', recorded_at: '2026-11-14T09:00:00Z', title: 'middle' },
+    { source: 'email', id: 'new', recorded_at: '2026-11-17T09:00:00Z', title: 'newest' },
+    { source: 'plaud', id: 'n', title: 'no date' },
+  ];
+  api.inboxSortPersist('oldest');
+  const grouped = api.inboxGroupedItemsHtml(items);
+  const labels = grouped.match(/<div class="inbox-date-group"[^>]*>([^<]+)<\/div>/g).map(s => s.replace(/<[^>]+>/g, ''));
+  // The stubbed formatDashboardDate renders every past date the same, so
+  // the three dated items share one header; what matters is that the
+  // header sequence follows the server order and No date closes it.
+  assert.deepStrictEqual(labels, ['Jan 1, 2026', 'No date']);
+  const keys = grouped.match(/data-inbox-key="[^"]+"/g).map(s => s.slice(s.indexOf('"') + 1, -1));
+  assert.deepStrictEqual(keys, ['upload/old', 'plaud/mid', 'email/new', 'plaud/n'], 'the server order is rendered as-is, undated last');
+  assert.ok(grouped.lastIndexOf('No date') > grouped.indexOf('email/new'), 'No date closes the list');
+});
+
 // ── Older hives: no folder fields in the payload, no folder UI ──
-test('nothing folder-related renders when the payload omits folders', () => {
+test('nothing folder-related renders when the payload omits folders (or sends null: no folder store)', () => {
   const noFolders = { items: [{ source: 'plaud', id: 'a', title: 'x', processed: false }] };
   const { api } = folderHarness({ cache: noFolders, role: 'owner' });
   assert.strictEqual(api.inboxFoldersEnabled(), false);
+  // A hive without the folder store sends "folders": null (the field is no
+  // longer omitempty, so the store-enabled case always carries an array);
+  // null is still the older-hive contract: no rail.
+  const nullFolders = folderHarness({ cache: { folders: null, items: noFolders.items }, role: 'owner' });
+  assert.strictEqual(nullFolders.api.inboxFoldersEnabled(), false);
   // The list still renders (with the sort control and date groups) but no
   // rail, no drawer button, no drop targets.
   const list = api.inboxListHtml(noFolders.items);

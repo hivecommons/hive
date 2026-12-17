@@ -54,6 +54,9 @@ function makeContext(role) {
     formatDashboardDateTime: (s) => String(s),
     escapeHtml: (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
     viewerIsOwner: () => role === 'owner',
+    // The page's role ranking (governor-view.js), faked for the sandbox:
+    // the page's own gates (inboxCanShare, inboxViewerCanPlay) defer to it.
+    dashboardRoleAtLeast: (r, tier) => (({ read: 1, 'read-write': 2, merger: 3, owner: 4 })[r] || 0) >= (({ read: 1, 'read-write': 2, merger: 3, owner: 4 })[tier] || 0),
     relativeTimeShort: () => '2h ago',
     Number,
     Math,
@@ -186,14 +189,26 @@ test('transcript disclosure loads on demand and escapes the text', () => {
   assert.match(html, /aria-expanded="true"/);
 });
 
-test('play control follows the role: owner and read-write only', () => {
-  for (const [role, want] of [['owner', true], ['read-write', true], ['read-only', false], [undefined, false]]) {
+test('play control follows the role: owner, merger and read-write, never read', () => {
+  for (const [role, want] of [['owner', true], ['merger', true], ['read-write', true], ['read-only', false], [undefined, false]]) {
     const ctx = makeContext(role);
     const html = vm.runInContext('inboxItemHtml(' + JSON.stringify(readyItem) + ')', ctx);
     assert.equal(/inboxPlay/.test(html), want, 'role ' + role);
   }
   const ctx = makeContext('owner');
   assert.equal(vm.runInContext('inboxApiPath("plaud", "a/b c", "audio")', ctx), '/api/inbox/plaud/a%2Fb%20c/audio');
+});
+
+test('an item whose source never provided a timestamp says "no date", never an empty space', () => {
+  const ctx = makeContext('owner');
+  const undated = vm.runInContext('inboxItemHtml(' + JSON.stringify({ source: 'plaud', id: 'f_3', title: 'Untitled note', duration_ms: 307100 }) + ')', ctx);
+  assert.match(undated, /<span class="inbox-no-date"[^>]*>no date<\/span>/);
+  assert.match(undated, /plaud · <span class="inbox-no-date"/, 'the marker sits where the date belongs');
+  assert.doesNotMatch(undated, /recorded /);
+  // A dated item keeps its relative age instead.
+  const dated = vm.runInContext('inboxItemHtml(' + JSON.stringify(pendingItem) + ')', ctx);
+  assert.match(dated, /recorded 2h ago/);
+  assert.doesNotMatch(dated, /inbox-no-date/);
 });
 
 test('File RFC route state: a failed hand-off shows its error inline, delegated names the agent', () => {

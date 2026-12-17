@@ -207,6 +207,8 @@ func (s *Server) inboxFolderWriteError(w http.ResponseWriter, err error) {
 		jsonError(w, err.Error(), http.StatusNotFound)
 	case errors.Is(err, inbox.ErrFolderNameRequired), errors.Is(err, inbox.ErrTooManyFolders), errors.Is(err, inbox.ErrMailboxUnknown):
 		jsonError(w, err.Error(), http.StatusBadRequest)
+	case errors.Is(err, inbox.ErrFolderDuplicateName):
+		jsonError(w, err.Error(), http.StatusConflict)
 	default:
 		jsonError(w, "folder action failed: "+err.Error(), http.StatusInternalServerError)
 	}
