@@ -31,7 +31,7 @@ func (f *fakeReadRelay) Enroll(agentName string) (string, []byte, func(), error)
 func TestSandboxReadEnvCarriesNoGitHubToken(t *testing.T) {
 	env := sandboxReadEnv("https://hive-sandbox:kickkey@hive.ns.svc:18445", "/workspace/.hive/github-read-ca.pem", []string{"internal.example"})
 	for k, v := range env {
-		if strings.Contains(v, relayTestGitHubToken) || strings.Contains(strings.ToUpper(k), "TOKEN") {
+		if strings.Contains(v, relayTestGitHubToken) || (strings.Contains(strings.ToUpper(k), "TOKEN") && !(k == "GH_TOKEN" && v == sandboxReadGHPlaceholder)) {
 			t.Errorf("env %s=%s looks like a GitHub credential", k, v)
 		}
 	}

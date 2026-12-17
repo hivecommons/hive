@@ -50,6 +50,10 @@ const (
 	sandboxReadCADirMode  = 0o755
 	// sandboxReadBaseNoProxy keeps cluster-local traffic off the relay.
 	sandboxReadBaseNoProxy = "localhost,127.0.0.1,::1,.svc,.cluster.local"
+	// sandboxReadGHPlaceholder only lets gh start: it refuses to run with no
+	// token. It is not a credential; the relay strips every Authorization header
+	// and attaches its own read token.
+	sandboxReadGHPlaceholder = "hive-relay-placeholder"
 
 	sandboxGitHubReadPrompt = `[hive:sandbox-github-reads]
 This Job is enrolled in Hive's GitHub read relay. Use any PR snapshot and checkout listed below first. For other GitHub reads, use REST GETs through the relay instead of the gh read commands in the task instructions. The relay uses the sandbox's HTTPS_PROXY and CA bundle and attaches read authentication when available. Do not log in to gh or supply an Authorization header.
@@ -59,7 +63,7 @@ Replace OWNER, REPO, NUMBER and the commit IDs with the assigned task's values:
   curl -fsS --proxy-cacert "$SSL_CERT_FILE" 'https://api.github.com/repos/OWNER/REPO/pulls/NUMBER/reviews?per_page=100'
   curl -fsS --proxy-cacert "$SSL_CERT_FILE" -H 'Accept: application/vnd.github.diff' 'https://api.github.com/repos/OWNER/REPO/compare/PREVIOUS...HEAD'
 
-Use pulls/NUMBER/comments for inline review comments, issues/NUMBER/comments for PR conversation comments, and contents/PATH?ref=HEAD for source at a specific commit. Follow GitHub's Link header for further pages. Use local git for commits and files already in the checkout. Use the task's Hive relay for any authorized write.
+The command gh api works for REST GETs through the same relay (for example gh api repos/OWNER/REPO/pulls/NUMBER), but gh pr view, gh pr list and other gh commands that use GraphQL are refused, so use gh api REST paths instead. Use pulls/NUMBER/comments for inline review comments, issues/NUMBER/comments for PR conversation comments, and contents/PATH?ref=HEAD for source at a specific commit. Follow GitHub's Link header for further pages. Use local git for commits and files already in the checkout. Use the task's Hive relay for any authorized write.
 ---
 `
 
@@ -117,6 +121,8 @@ func sandboxReadEnv(proxyURL, caPath string, extraNoProxy []string) map[string]s
 		"REQUESTS_CA_BUNDLE":  caPath,
 		"CURL_CA_BUNDLE":      caPath,
 		"NODE_EXTRA_CA_CERTS": caPath,
+		"GH_TOKEN":            sandboxReadGHPlaceholder,
+		"GH_PROMPT_DISABLED":  "1",
 		// libcurl (so git) verifies an https PROXY against its own CA setting,
 		// separate from the one for the origin server: GIT_SSL_CAINFO alone
 		// does not cover it. Git reads this entry from the environment.
