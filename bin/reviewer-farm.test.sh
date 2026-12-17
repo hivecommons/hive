@@ -61,6 +61,27 @@ fi
 rm -rf "$tmp/state/claims"
 mkdir -p "$tmp/state/claims"
 
+# ── 2b. renew refreshes a claim, and only its holder may renew ─────────────
+"$CLAIM" claim "acme/widget" 20 "worker-a" >/dev/null
+printf 'worker-a\n1\n' >"$tmp/state/claims/acme_widget_20/claim"
+if "$CLAIM" renew "acme/widget" 20 "worker-a"; then
+  renew_stamp="$(sed -n '2p' "$tmp/state/claims/acme_widget_20/claim")"
+  if [[ "$renew_stamp" =~ ^[0-9]+$ ]] && (( renew_stamp > 1 )); then
+    ok "renew refreshes the claim timestamp"
+  else
+    bad "renew did not refresh the claim timestamp"
+  fi
+else
+  bad "the claim holder could not renew"
+fi
+if "$CLAIM" renew "acme/widget" 20 "worker-b" 2>/dev/null; then
+  bad "a different worker renewed someone else's claim"
+else
+  ok "renew is refused for a worker that does not hold the claim"
+fi
+rm -rf "$tmp/state/claims"
+mkdir -p "$tmp/state/claims"
+
 # ── helpers for worker tests ────────────────────────────────────────────────
 stub_agent="$tmp/stub-agent.sh"
 cat >"$stub_agent" <<'STUB'
@@ -196,7 +217,13 @@ else
   kill "$stub_pid" 2>/dev/null || true
   wait "$stub_pid" 2>/dev/null || true
   stub_pid=""
-  if [[ "$rc" == "0" ]]; then ok "worker succeeds against a real HTTP gate and queue"; else bad "worker exited $rc against a real HTTP server"; fi
+  # rc alone is not enough: a gate refusal also exits 0 in one-shot mode.
+  # Require the positive completion log line plus the agent invocation.
+  if [[ "$rc" == "0" ]] && grep -q 'finished acme/widget#9' "$tmp/w6.log"; then
+    ok "worker succeeds against a real HTTP gate and queue"
+  else
+    bad "worker did not complete against a real HTTP server (rc=$rc)"
+  fi
   if [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]]; then ok "real-HTTP worker ran the reviewer agent once"; else bad "real-HTTP worker did not run the agent"; fi
   if grep -q '^Bearer file-token$' "$auth_file"; then ok "worker loaded the token from the 0600 file"; else bad "worker did not present the file token"; fi
 fi
@@ -271,6 +298,69 @@ PATH="$tmp/fakebin:$PATH" TMUX_LOG="$tmp/tmux-force.log" \
   HIVE_REVIEWER_FARM_GATE_FILE="$gate_allow" "$FARM" start --force --workers 2 >"$tmp/force.out" 2>&1
 forced="$(grep -c 'new-session' "$tmp/tmux-force.log" || true)"
 if [[ "$forced" == "2" ]]; then ok "start --force resumes a stopped farm"; else bad "start --force started $forced workers, want 2"; fi
+
+# ── 11. a failed start --force keeps the stop marker ───────────────────────
+forcefail_state="$tmp/forcefail"
+mkdir -p "$forcefail_state"
+date +%s >"$forcefail_state/stopped"
+: >"$tmp/tmux-forcefail.log"
+set +e
+PATH="$tmp/fakebin:$PATH" TMUX_LOG="$tmp/tmux-forcefail.log" \
+  HIVE_REVIEWER_FARM_STATE="$forcefail_state" \
+  HIVE_REVIEWER_FARM_GATE_FILE="$gate_deny" "$FARM" start --force --workers 2 >"$tmp/forcefail.out" 2>&1
+rc=$?
+set -e
+if [[ "$rc" != "0" && -f "$forcefail_state/stopped" ]]; then
+  ok "a failed start --force keeps the stopped marker"
+else
+  bad "a failed start --force removed the stopped marker"
+fi
+: >"$tmp/tmux-afterfail.log"
+PATH="$tmp/fakebin:$PATH" TMUX_LOG="$tmp/tmux-afterfail.log" \
+  HIVE_REVIEWER_FARM_STATE="$forcefail_state" \
+  HIVE_REVIEWER_FARM_GATE_FILE="$gate_allow" "$FARM" start --workers 2 >"$tmp/afterfail.out" 2>&1
+if [[ ! -s "$tmp/tmux-afterfail.log" ]]; then
+  ok "the LaunchAgent's next plain start still honours the stop"
+else
+  bad "a plain start resurrected the farm after a failed --force"
+fi
+
+# ── 12. stop reaches a hand-started worker and the signal exits ────────────
+hand_state="$tmp/handstate"
+HIVE_REVIEWER_FARM_STATE="$hand_state" \
+  HIVE_REVIEWER_FARM_POLL_SEC=5 \
+  HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-empty.json" \
+  HIVE_REVIEWER_FARM_GATE_FILE="$gate_allow" \
+  "$FARM" worker 7 >"$tmp/hand.log" 2>&1 &
+hand_pid=$!
+for _ in $(seq 1 50); do
+  [[ -s "$hand_state/pids/worker-7.pid" ]] && break
+  sleep 0.1
+done
+if [[ -s "$hand_state/pids/worker-7.pid" ]]; then
+  ok "a hand-started worker records its pid"
+else
+  bad "a hand-started worker did not record its pid"
+fi
+PATH="$tmp/fakebin:$PATH" TMUX_LOG="$tmp/tmux-hand.log" \
+  FAKE_HAS_SESSION_RC=1 FAKE_SESSIONS="" \
+  HIVE_REVIEWER_FARM_STATE="$hand_state" \
+  HIVE_REVIEWER_FARM_GATE_FILE="$gate_allow" "$FARM" stop >"$tmp/hand-stop.out" 2>&1
+for _ in $(seq 1 50); do
+  kill -0 "$hand_pid" 2>/dev/null || break
+  sleep 0.1
+done
+if ! kill -0 "$hand_pid" 2>/dev/null; then
+  ok "stop terminates a hand-started worker"
+else
+  kill -9 "$hand_pid" 2>/dev/null || true
+  bad "stop did not terminate a hand-started worker"
+fi
+if grep -q 'stopped worker pid' "$tmp/hand-stop.out"; then
+  ok "stop reports the hand-started worker it terminated"
+else
+  bad "stop did not report the hand-started worker"
+fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" == "0" ]]

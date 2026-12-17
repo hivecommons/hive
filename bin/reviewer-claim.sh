@@ -9,6 +9,7 @@
 #
 # Usage:
 #   reviewer-claim.sh claim <owner/repo> <number> <worker-id>
+#   reviewer-claim.sh renew <owner/repo> <number> <worker-id>
 #   reviewer-claim.sh release <owner/repo> <number> <worker-id>
 #   reviewer-claim.sh held <owner/repo> <number>
 #   reviewer-claim.sh prune <ttl-seconds>
@@ -48,6 +49,21 @@ case "$cmd" in
       exit 0
     fi
     exit 1
+    ;;
+  renew)
+    repo="${2:?repo required}"
+    number="${3:?number required}"
+    worker="${4:?worker id required}"
+    dir="$CLAIMS/$(claim_key "$repo" "$number")"
+    [[ -d "$dir" ]] || exit 1
+    holder="$(sed -n '1p' "$dir/claim" 2>/dev/null || true)"
+    [[ "$holder" == "$worker" ]] || exit 1
+    # Same atomic write as claim: a long reviewer turn must keep its stamp
+    # fresh so prune cannot expire a live claim and let another worker in.
+    tmp="$dir/.claim.$$"
+    printf '%s\n%s\n' "$worker" "$(date +%s)" >"$tmp"
+    mv -f "$tmp" "$dir/claim"
+    exit 0
     ;;
   release)
     repo="${2:?repo required}"
@@ -100,7 +116,7 @@ case "$cmd" in
     done
     ;;
   *)
-    echo "usage: reviewer-claim.sh {claim|release|held|prune|list} ..." >&2
+    echo "usage: reviewer-claim.sh {claim|renew|release|held|prune|list} ..." >&2
     exit 2
     ;;
 esac

@@ -63,8 +63,14 @@ ROLE="${HIVE_REVIEWER_FARM_ROLE:-reviewer}"
 STATE="${HIVE_REVIEWER_FARM_STATE:-$HOME/.local/state/hive/reviewer-farm}"
 STOP_MARKER="$STATE/stopped"
 SESSIONS_FILE="$STATE/sessions"
+PID_DIR="$STATE/pids"
 POLL_SEC="${HIVE_REVIEWER_FARM_POLL_SEC:-60}"
 CLAIM_TTL="${HIVE_REVIEWER_FARM_CLAIM_TTL:-1800}"
+# Renew a held claim at a third of its TTL while the reviewer turn runs, so a
+# long turn cannot be pruned and re-claimed by another worker. Never faster
+# than 30s, and only when a positive TTL is configured.
+RENEW_SEC="${HIVE_REVIEWER_FARM_RENEW_SEC:-$(( CLAIM_TTL / 3 ))}"
+(( RENEW_SEC < 30 )) && RENEW_SEC=30
 QUEUE_LIMIT="${HIVE_REVIEWER_FARM_QUEUE_LIMIT:-50}"
 WORKDIR="${HIVE_REVIEWER_FARM_WORKDIR:-$ROOT_DIR}"
 POLICY="${HIVE_REVIEWER_FARM_POLICY:-$ROOT_DIR/src/policies/reviewer-queue.md}"
@@ -219,7 +225,29 @@ worker_once() {
   CURRENT_REPO="$chosen_repo"
   CURRENT_NUMBER="$chosen_number"
   log "$wid claimed $chosen_repo#$chosen_number at ${chosen_sha:-unknown-head}"
-  if run_review "$chosen_repo" "$chosen_number" "$chosen_sha"; then
+
+  # Keep the claim fresh for the whole turn. Without this a review longer than
+  # CLAIM_TTL would be pruned and another worker could claim the same PR.
+  RENEW_PID=""
+  if (( CLAIM_TTL > 0 )); then
+    (
+      while sleep "$RENEW_SEC"; do
+        "$BIN_DIR/reviewer-claim.sh" renew "$chosen_repo" "$chosen_number" "$wid" >/dev/null 2>&1 || exit 0
+      done
+    ) &
+    RENEW_PID=$!
+  fi
+
+  local review_rc=0
+  run_review "$chosen_repo" "$chosen_number" "$chosen_sha" || review_rc=$?
+
+  if [[ -n "$RENEW_PID" ]]; then
+    kill "$RENEW_PID" 2>/dev/null || true
+    wait "$RENEW_PID" 2>/dev/null || true
+    RENEW_PID=""
+  fi
+
+  if [[ "$review_rc" == "0" ]]; then
     log "$wid finished $chosen_repo#$chosen_number"
     # Keep the claim in place until the queue reports the verdict or the TTL
     # expires, so a second worker cannot re-review before the verdict lands.
@@ -235,19 +263,36 @@ worker_once() {
   return 0
 }
 
-release_on_exit() {
+cleanup_worker() {
+  if [[ -n "${RENEW_PID:-}" ]]; then
+    kill "$RENEW_PID" 2>/dev/null || true
+    wait "$RENEW_PID" 2>/dev/null || true
+    RENEW_PID=""
+  fi
   if [[ -n "${CURRENT_REPO:-}" && -n "${CURRENT_NUMBER:-}" ]]; then
     "$BIN_DIR/reviewer-claim.sh" release "$CURRENT_REPO" "$CURRENT_NUMBER" "worker-${WORKER_ID:-unknown}" || true
   fi
+  rm -f "${WORKER_PID_FILE:-}" 2>/dev/null || true
+}
+
+# A signal must actually stop the worker. Releasing the claim without exiting
+# would leave the loop running after `stop`.
+on_worker_signal() {
+  cleanup_worker
+  exit 143
 }
 
 run_worker() {
   local id="$1" once="${2:-}"
   WORKER_ID="$id"
+  WORKER_PID_FILE="$PID_DIR/worker-$id.pid"
   CURRENT_REPO=""
   CURRENT_NUMBER=""
-  mkdir -p "$LOG_DIR"
-  trap release_on_exit EXIT INT TERM
+  RENEW_PID=""
+  mkdir -p "$LOG_DIR" "$PID_DIR"
+  printf '%s\n' "$$" >"$WORKER_PID_FILE"
+  trap cleanup_worker EXIT
+  trap on_worker_signal INT TERM
   log "worker $id starting (role=$ROLE, once=${once:-no})"
   while :; do
     # The token is read here, not only in start/gate: a worker started on its
@@ -274,7 +319,6 @@ start_farm() {
     echo "reviewer-farm: the farm is stopped ($STOP_MARKER); run 'start --force' to resume"
     return 0
   fi
-  rm -f "$STOP_MARKER"
   load_token || exit 1
   if ! gate_check; then
     echo "reviewer-farm: refusing to start: $GATE_REASON" >&2
@@ -295,6 +339,10 @@ start_farm() {
     tmux new-session -d -s "$sess" "exec '$SELF' worker '$i' >>'$log_file' 2>&1"
     echo "reviewer-farm: started worker $i (session $sess, log $log_file)"
   done
+  # Clear the durable stop only after the token and gate validated AND the
+  # workers started. A failed `start --force` must not resume the farm on the
+  # LaunchAgent's next plain start.
+  rm -f "$STOP_MARKER"
 }
 
 status_farm() {
@@ -347,15 +395,36 @@ stop_farm() {
   done < <(tmux list-sessions -F '#{session_name}' 2>/dev/null | grep '^reviewer-farm-' || true)
 
   local seen=" "
-  for sess in "${sessions[@]}"; do
-    [[ "$seen" == *" $sess "* ]] && continue
-    seen+="$sess "
-    if tmux has-session -t "$sess" 2>/dev/null; then
-      tmux kill-session -t "$sess" 2>/dev/null || true
-      echo "reviewer-farm: stopped $sess"
-    fi
-  done
+  # Guard the expansion: macOS ships bash 3.2, where "${arr[@]}" on an empty
+  # array under set -u is an unbound-variable error.
+  if (( ${#sessions[@]} > 0 )); then
+    for sess in "${sessions[@]}"; do
+      [[ "$seen" == *" $sess "* ]] && continue
+      seen+="$sess "
+      if tmux has-session -t "$sess" 2>/dev/null; then
+        tmux kill-session -t "$sess" 2>/dev/null || true
+        echo "reviewer-farm: stopped $sess"
+      fi
+    done
+  fi
   rm -f "$SESSIONS_FILE"
+
+  # A hand-started `worker <id>` is not in tmux and not in the sessions file.
+  # Every worker writes a PID file, so stop can reach those too.
+  local pid_file pid cmdline
+  shopt -s nullglob
+  for pid_file in "$PID_DIR"/*.pid; do
+    pid="$(tr -d '\r\n' <"$pid_file" 2>/dev/null || true)"
+    if [[ "$pid" =~ ^[0-9]+$ ]]; then
+      cmdline="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+      if [[ "$cmdline" == *"reviewer-farm.sh"* && "$cmdline" == *"worker"* ]]; then
+        kill -TERM "$pid" 2>/dev/null || true
+        echo "reviewer-farm: stopped worker pid $pid"
+      fi
+    fi
+    rm -f "$pid_file"
+  done
+
   # A durable stop: the LaunchAgent re-runs `start` on a timer, and start
   # honours this marker, so a stopped farm stays stopped until `start --force`.
   date +%s >"$STOP_MARKER"
