@@ -3,7 +3,6 @@ package dashboard
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
@@ -44,12 +43,10 @@ type externalVerdictHTTPRequest struct {
 // spoke.
 func (s *Server) resolveExternalReviewerIdentity(r *http.Request) string {
 	if sess := s.sessionFromRequest(r); sess != nil {
-		if login := sess.activeGitHubLogin(time.Now()); login != "" {
-			return login
-		}
-		if user := strings.TrimSpace(sess.Username); user != "" {
-			return user
-		}
+		// Only a proven GitHub login link counts. sess.Username is the forge
+		// or hub IdP display name, which need not be a GitHub login, and an
+		// account named like a granted reviewer must not inherit the grant.
+		return sess.activeGitHubLogin(time.Now())
 	}
 	token := registrationTokenFromAuthorization(r)
 	if token == "" {
@@ -83,11 +80,11 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 	// grant added or removed in the dashboard applies without a hive restart.
 	// A missing config fails closed.
 	cfg := s.deps.Config
-	s.deps.GHClient.SetExternalReviewerFunc(func(login string) (bool, string) {
+	s.deps.GHClient.SetExternalReviewerFunc(func(login, repo string) (bool, string) {
 		if cfg == nil {
 			return false, "no hive config loaded; external review verdicts are refused"
 		}
-		return cfg.Review.ExternalVerdicts.Allowed(login)
+		return cfg.Review.ExternalVerdicts.Allowed(login, repo)
 	})
 
 	out, _ := s.deps.GHClient.SubmitExternalVerdict(r.Context(), ghpkg.ExternalVerdictRequest{

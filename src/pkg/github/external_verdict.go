@@ -90,7 +90,7 @@ type ExternalVerdictResult struct {
 // numbers of the rest of the client; nil fails closed.
 type externalVerdictState struct {
 	mu       sync.RWMutex
-	reviewer func(login string) (bool, string)
+	reviewer func(login, repo string) (bool, string)
 	// post posts the comment-only review. Nil uses the hive's App identity.
 	// Tests replace it to capture the request without a forge.
 	post func(ctx context.Context, repo string, number int, review *gh.PullRequestReviewRequest) error
@@ -121,7 +121,7 @@ func (c *Client) externalVerdictState() *externalVerdictState {
 // SetExternalReviewerFunc installs the external verdict grant
 // (review.external_verdicts). nil fails closed: every external verdict is
 // refused. Safe to call while handlers read.
-func (c *Client) SetExternalReviewerFunc(fn func(login string) (bool, string)) {
+func (c *Client) SetExternalReviewerFunc(fn func(login, repo string) (bool, string)) {
 	state := c.externalVerdictState()
 	if state == nil {
 		return
@@ -131,7 +131,7 @@ func (c *Client) SetExternalReviewerFunc(fn func(login string) (bool, string)) {
 	state.mu.Unlock()
 }
 
-func (c *Client) externalReviewerAllowed(login string) (bool, string) {
+func (c *Client) externalReviewerAllowed(login, repo string) (bool, string) {
 	state := c.externalVerdictState()
 	if state == nil {
 		return false, "no external reviewer grant resolver (fail closed)"
@@ -142,15 +142,16 @@ func (c *Client) externalReviewerAllowed(login string) (bool, string) {
 	if fn == nil {
 		return false, "external review verdicts are not enabled on this hive (fail closed)"
 	}
-	return fn(login)
+	return fn(login, repo)
 }
 
 // externalReviewerGranted reports whether login holds the external reviewer
-// role. The resident verdict writer consults it in the advisory rule, so a
-// verdict admitted by the external route records exactly as a resident
-// reviewer's advisory verdict does, with no second marker on the report.
-func (c *Client) externalReviewerGranted(login string) bool {
-	ok, _ := c.externalReviewerAllowed(login)
+// role for repo. The resident verdict writer consults it in the advisory
+// rule, so a verdict admitted by the external route records exactly as a
+// resident reviewer's advisory verdict does, with no second marker on the
+// report.
+func (c *Client) externalReviewerGranted(login, repo string) bool {
+	ok, _ := c.externalReviewerAllowed(login, repo)
 	return ok
 }
 
@@ -160,11 +161,21 @@ func (c *Client) externalReviewerGranted(login string) bool {
 // with OK=false and a Status the caller can present.
 func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictRequest) (ExternalVerdictResult, error) {
 	login := strings.TrimSpace(req.Login)
+	repo := strings.TrimSpace(req.Repo)
 	result := func(status ExternalVerdictStatus, reason string) (ExternalVerdictResult, error) {
 		return ExternalVerdictResult{OK: false, Status: status, Reason: reason}, nil
 	}
 
-	if allowed, reason := c.externalReviewerAllowed(login); !allowed {
+	if login == "" {
+		return result(ExternalVerdictRefusedUnauthorized, "caller identity unknown")
+	}
+	if repo == "" || req.Number <= 0 {
+		return result(ExternalVerdictRefusedShape, "external verdict requires repo and number")
+	}
+	// The grant names both the login and the repositories it covers. A
+	// granted reviewer can therefore not review, or post an App-identity
+	// review on, a repository outside its grant.
+	if allowed, reason := c.externalReviewerAllowed(login, repo); !allowed {
 		return result(ExternalVerdictRefusedUnauthorized, reason)
 	}
 	state := c.externalVerdictState()
@@ -172,13 +183,6 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	// submissions racing must not both post and both record.
 	state.submitMu.Lock()
 	defer state.submitMu.Unlock()
-	repo := strings.TrimSpace(req.Repo)
-	if login == "" {
-		return result(ExternalVerdictRefusedUnauthorized, "caller identity unknown")
-	}
-	if repo == "" || req.Number <= 0 {
-		return result(ExternalVerdictRefusedShape, "external verdict requires repo and number")
-	}
 	raw := strings.TrimSpace(req.Report)
 	if raw == "" {
 		return result(ExternalVerdictRefusedShape, "external verdict requires a structured report")
@@ -210,12 +214,19 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	if author := strings.TrimSpace(pr.Author); author != "" && strings.EqualFold(author, login) {
 		return result(ExternalVerdictRefusedAuthor, "the reviewer authored this PR; a reviewer may not review its own work")
 	}
-	reportedHead := strings.TrimSpace(req.HeadSHA)
-	if reportedHead == "" {
-		return result(ExternalVerdictRefusedStaleHead, "head_sha is required so the verdict names the revision it judged")
+	// The head the verdict is recorded against must be the head the verdict
+	// itself judged. A separate request-level head_sha is never the source of
+	// truth: it may only confirm the report, so a caller cannot point the
+	// recorder at a newer commit than the one the reviewer read.
+	reportHead := strings.TrimSpace(report.HeadSHA)
+	if reportHead == "" {
+		return result(ExternalVerdictRefusedStaleHead, "the verdict report must carry head_sha so it names the revision it judged")
 	}
-	if !review.SameHeadSHA(reportedHead, currentHead) {
-		return result(ExternalVerdictRefusedStaleHead, fmt.Sprintf("stale head: reviewed %s but the PR is at %s; re-review the current head", reportedHead, currentHead))
+	if requestHead := strings.TrimSpace(req.HeadSHA); requestHead != "" && !review.SameHeadSHA(requestHead, reportHead) {
+		return result(ExternalVerdictRefusedShape, fmt.Sprintf("request head_sha %s does not match the verdict's head_sha %s", requestHead, reportHead))
+	}
+	if !review.SameHeadSHA(reportHead, currentHead) {
+		return result(ExternalVerdictRefusedStaleHead, fmt.Sprintf("stale head: the verdict judged %s but the PR is at %s; re-review the current head", reportHead, currentHead))
 	}
 
 	dir := review.ReportDir("")
@@ -237,9 +248,26 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		report.DecisionRequested = true
 		report.Verdict = review.VerdictRequiresHuman
 	}
-	// Bind the verdict to the head the PR is actually at, and to the
-	// request's spelling of the repo and number, so a downstream lookup
-	// finds it.
+	// redundant_of is a resident-relay close instruction, stamped from the
+	// review body after the relay resolved it. An external reviewer may not
+	// set it: doing so would let a granted login ask the hive to close an
+	// arbitrary PR.
+	if report.RedundantOf != 0 {
+		return result(ExternalVerdictRefusedShape, "redundant_of is set by the resident relay from a review body and may not be set by an external verdict")
+	}
+	// Every text field that can reach a posted comment, an evidence bundle
+	// or a status card is neutralised here, not only the free-form body: the
+	// summary, the decision question and each finding's title and summary
+	// are prose the reviewer supplied.
+	report.Summary = c.sanitizeExternalReviewText(login, report.Summary)
+	report.DecisionQuestion = c.sanitizeExternalReviewText(login, report.DecisionQuestion)
+	for i := range report.Findings {
+		report.Findings[i].Title = c.sanitizeExternalReviewText(login, report.Findings[i].Title)
+		report.Findings[i].Summary = c.sanitizeExternalReviewText(login, report.Findings[i].Summary)
+	}
+	// Bind the verdict to the head the PR is actually at, the head the report
+	// itself judged (proved equal above), and to the request's spelling of
+	// the repo and number, so a downstream lookup finds it.
 	report.Repo = repo
 	report.Number = req.Number
 	report.HeadSHA = currentHead
@@ -312,7 +340,17 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 func (c *Client) externalReviewBody(login, text string, report *review.PerspectiveReport) string {
 	body := c.sanitizeExternalReviewText(login, text)
 	if strings.TrimSpace(body) == "" {
+		// report.Summary was already neutralised alongside the other
+		// structured fields, so it is safe to carry into the comment.
+		body = strings.TrimSpace(report.Summary)
+	}
+	if strings.TrimSpace(body) == "" {
 		body = fmt.Sprintf("Reviewed by %s (%s).", login, report.Perspective)
+	}
+	if report.DecisionRequested {
+		if question := strings.TrimSpace(report.DecisionQuestion); question != "" {
+			body += "\n\n**Decision requested:** " + question
+		}
 	}
 	return body + fmt.Sprintf("\n\n---\nComment-only review submitted by %s through the hive's external reviewer route. It records the `%s` perspective verdict for this PR; it is not an approval and does not decide the merge.",
 		login, report.Perspective)

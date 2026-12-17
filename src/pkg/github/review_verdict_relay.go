@@ -1146,7 +1146,7 @@ func (c *Client) advisoryVerdictAuthorized(report review.PerspectiveReport, req 
 	if head == "" {
 		return verdictRefused("missing_head_sha_without_dispatch")
 	}
-	if !c.isReviewerAgent(req.Agent) && !c.externalReviewerGranted(req.Agent) {
+	if !c.isReviewerAgent(req.Agent) && !c.externalReviewerGranted(req.Agent, req.Repo) {
 		return verdictRefused("non_reviewer_without_dispatch")
 	}
 	if c.sameVerdictAuthor(verdictAuthorAgent("", report), req.Agent) {

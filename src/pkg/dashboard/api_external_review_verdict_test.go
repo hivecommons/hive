@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func externalVerdictBody() string {
@@ -37,6 +38,24 @@ func TestExternalReviewVerdictRejectsHeaderOnlyIdentity(t *testing.T) {
 
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("header-only identity status = %d, want %d; body=%s", w.Code, http.StatusUnauthorized, w.Body.String())
+	}
+}
+
+// A session's display name is the hub IdP name, not a proven GitHub login.
+// An account named like a granted reviewer must not inherit the grant.
+func TestExternalReviewVerdictRejectsUnlinkedSessionName(t *testing.T) {
+	srv := &Server{}
+	srv.userSessions = map[string]*userSession{
+		"session-1": {Username: "granted", ExpiresAt: time.Now().Add(time.Hour)},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/contribute/review-verdict", strings.NewReader(externalVerdictBody()))
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "session-1"})
+	w := httptest.NewRecorder()
+
+	srv.handleContributeReviewVerdict(w, req)
+
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("unlinked session status = %d, want %d; body=%s", w.Code, http.StatusUnauthorized, w.Body.String())
 	}
 }
 

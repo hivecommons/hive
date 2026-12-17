@@ -18,8 +18,9 @@
 #     [--head <sha>] --verdict-file <report.json> [--body-file <text>]
 #
 #   --verdict-file  one JSON verdict object (not an array) for one
-#                   perspective at the reviewed head. --head is read from the
-#                   report's head_sha when omitted.
+#                   perspective at the reviewed head. The head comes from the
+#                   report's own head_sha; --head, if given, is only a
+#                   confirmation and a mismatch is refused.
 #   --body-file     the review comment text. Defaults to the report summary.
 #                   The hive neutralises slash commands, the dashboard
 #                   approval shape and hive markers before posting, and posts
@@ -80,9 +81,17 @@ REPORT="$(cat "$VERDICT_FILE")"
 if ! printf '%s' "$REPORT" | jq -e 'type == "object"' >/dev/null 2>&1; then
   die "verdict file must hold one JSON object (one perspective), not an array or other JSON"
 fi
-if [ -z "$HEAD" ]; then
-  HEAD="$(printf '%s' "$REPORT" | jq -r '.head_sha // ""')"
+REPORT_HEAD="$(printf '%s' "$REPORT" | jq -r '.head_sha // ""')"
+[ -n "$REPORT_HEAD" ] || die "the verdict file has no head_sha; it must name the commit the review judged"
+# A --head the caller supplies may only confirm the report, never point the
+# recorder at a different commit than the one that was reviewed.
+if [ -n "$HEAD" ]; then
+  case "$REPORT_HEAD" in
+    "$HEAD"|"$HEAD"*) ;;
+    *) die "--head $HEAD does not match the report's head_sha $REPORT_HEAD" ;;
+  esac
 fi
+HEAD="$REPORT_HEAD"
 
 if [ -n "$BODY_FILE" ]; then
   if [ "$BODY_FILE" = "-" ]; then
