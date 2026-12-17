@@ -13,13 +13,15 @@ import (
 )
 
 // `hivectl relay` (#24535): read and control a saved relay with only the
-// installed hivectl — no hive checkout and no `just`. This first slice ships
-// status and stop; start, drain, pause, resume and hand-back follow.
+// installed hivectl — no hive checkout and no `just`. Status, stop, drain and
+// resume are here; start, pause and hand-back follow.
 
 // Seams for tests; production reads the real instance directory.
 var (
 	relayInstanceStatus = hivectl.InstanceRelayStatus
 	relayInstanceStop   = hivectl.StopRelayInstance
+	relayInstanceDrain  = hivectl.DrainRelayInstance
+	relayInstanceResume = hivectl.ResumeRelayInstance
 	relayWatchInterval  = time.Second
 )
 
@@ -31,13 +33,18 @@ func newRelayCommand(env *commandEnv) *cobra.Command {
 			"through the files it keeps in its instance directory, ~/.config/hive/instances/<name>, and the " +
 			"container runtime its PID record names. No hive checkout or just is needed.\n\n" +
 			"'-o json' prints the versioned status object (schema " + hivectl.RelayStatusSchemaV1 + "); readers must " +
-			"ignore fields they do not know.",
+			"ignore fields they do not know. stop, drain and resume print one " + resultSchema + " object with the " +
+			"relay's status as its data.",
 		Example: `  hivectl relay status acme-opus
   hivectl relay status acme-opus -o json --watch
+  hivectl relay drain acme-opus
+  hivectl relay resume acme-opus
   hivectl relay stop acme-opus -o json`,
 	}
 	cmd.AddCommand(newRelayStatusCommand(env))
-	cmd.AddCommand(newRelayStopCommand(env))
+	cmd.AddCommand(reportsResult(env, newRelayStopCommand(env)))
+	cmd.AddCommand(reportsResult(env, newRelayDrainCommand(env)))
+	cmd.AddCommand(reportsResult(env, newRelayResumeCommand(env)))
 	return cmd
 }
 
@@ -68,6 +75,33 @@ func newRelayStopCommand(env *commandEnv) *cobra.Command {
 		Args: argsExact(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return env.runRelayStop(cmd, args[0])
+		},
+	}
+}
+
+func newRelayDrainCommand(env *commandEnv) *cobra.Command {
+	return &cobra.Command{
+		Use:   "drain <name>",
+		Short: "Stop a relay asking for new work; its current task runs to completion",
+		Long: "Ask the running relay to stop asking for new work. Its current task runs to completion, then it " +
+			"stays connected and idle until 'hivectl relay resume'. The request is a file the relay owns in its " +
+			"instance directory, so it reaches native, container and krun relays alike, and it applies to this " +
+			"run of the relay only: a restarted relay is not drained. Draining a drained relay succeeds.",
+		Args: argsExact(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return env.runRelayControl(cmd, args[0], "drain", relayInstanceDrain)
+		},
+	}
+}
+
+func newRelayResumeCommand(env *commandEnv) *cobra.Command {
+	return &cobra.Command{
+		Use:   "resume <name>",
+		Short: "Undo a drain; the relay asks for work again",
+		Long:  "Withdraw a drain request, so the relay asks for work again. Resuming a relay that is not drained succeeds.",
+		Args:  argsExact(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return env.runRelayControl(cmd, args[0], "resume", relayInstanceResume)
 		},
 	}
 }
@@ -134,10 +168,41 @@ func (e *commandEnv) runRelayStop(cmd *cobra.Command, name string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if _, err := relayInstanceStop(ctx, instance); err != nil {
+	stopped, err := relayInstanceStop(ctx, instance)
+	if err != nil {
 		return fmt.Errorf("stop relay %s: %w", display, err)
 	}
-	return e.printRelayStatus(cmd, relayInstanceStatus(ctx, display, hive, instance))
+	e.noteChanged(stopped > 0)
+	return e.reportRelayStatus(cmd, relayInstanceStatus(ctx, display, hive, instance))
+}
+
+// runRelayControl runs drain or resume and reports the resulting status.
+func (e *commandEnv) runRelayControl(cmd *cobra.Command, name, verb string, act func(context.Context, *hivectl.ProfileStore) (bool, error)) error {
+	display, hive, instance, err := e.relayTarget(cmd, name)
+	if err != nil {
+		return err
+	}
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	changed, err := act(ctx, instance)
+	if err != nil {
+		return fmt.Errorf("%s relay %s: %w", verb, display, err)
+	}
+	e.noteChanged(changed)
+	return e.reportRelayStatus(cmd, relayInstanceStatus(ctx, display, hive, instance))
+}
+
+// reportRelayStatus prints a state-changing verb's resulting status: as the
+// result object's data in a structured format, as one line otherwise.
+func (e *commandEnv) reportRelayStatus(cmd *cobra.Command, status hivectl.RelayStatusV1) error {
+	if e.result != nil {
+		e.result.data = status
+		_, err := fmt.Fprintln(cmd.OutOrStdout(), relayStatusLine(status))
+		return err
+	}
+	return e.printRelayStatus(cmd, status)
 }
 
 func (e *commandEnv) printRelayStatus(cmd *cobra.Command, status hivectl.RelayStatusV1) error {

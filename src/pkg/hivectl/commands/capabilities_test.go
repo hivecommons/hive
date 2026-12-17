@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -68,5 +69,51 @@ func TestCapabilitiesCommandTableShowsOneRowPerField(t *testing.T) {
 	}
 	if _, ok := rows["hivectl_version"]; !ok {
 		t.Fatalf("no hivectl_version row in table output:\n%s", out.String())
+	}
+}
+
+// TestCapabilitiesAdvertiseOnlyCommandsThatExist maps each advertised feature
+// to the command that provides it, so a feature is never listed for a verb
+// this hivectl lacks (#24535, #24536).
+func TestCapabilitiesAdvertiseOnlyCommandsThatExist(t *testing.T) {
+	t.Setenv("HIVE_CONTRIBUTOR_CONFIG_DIR", t.TempDir())
+	t.Setenv("HIVE_RELAY_STATUS_FILE", "")
+	commandFor := map[string][]string{
+		hivectl.FeatureProfilesPreserveUnknown: {"hives", "list"},
+		hivectl.FeatureAILoginClaude:           {"ai-login", "claude"},
+		hivectl.FeatureGitHubSignInStdin:       {"contribute", "github-sign-in"},
+		hivectl.FeatureResult:                  {"hives", "use"},
+		hivectl.FeatureRelayStatus:             {"relay", "status"},
+		hivectl.FeatureRelayStop:               {"relay", "stop"},
+		hivectl.FeatureRelayDrain:              {"relay", "drain"},
+		hivectl.FeatureRelayResume:             {"relay", "resume"},
+	}
+	root := NewRootCommand(strings.NewReader(""), &strings.Builder{}, &strings.Builder{})
+	for _, feature := range hivectl.Features() {
+		path, ok := commandFor[feature]
+		if !ok {
+			t.Errorf("feature %q has no command mapped in this test; add it", feature)
+			continue
+		}
+		cmd, rest, err := root.Find(path)
+		if err != nil || len(rest) != 0 || cmd.Name() != path[len(path)-1] {
+			t.Errorf("feature %q: command %q not found (%v)", feature, strings.Join(path, " "), err)
+		}
+	}
+	for _, want := range []string{hivectl.FeatureResult, hivectl.FeatureRelayDrain, hivectl.FeatureRelayResume} {
+		found := false
+		for _, feature := range hivectl.Features() {
+			found = found || feature == want
+		}
+		if !found {
+			t.Errorf("features %v lack %s", hivectl.Features(), want)
+		}
+	}
+	schemas := hivectl.CurrentCapabilities(context.Background()).Schemas
+	if schemas[hivectl.ResultSchema] != 1 || schemas[hivectl.RelayStatusSchema] != 1 {
+		t.Fatalf("schemas = %v, want hive.result and hive.relay.status at 1", schemas)
+	}
+	if resultSchema != hivectl.ResultSchema+"/v1" || hivectl.RelayStatusSchemaV1 != hivectl.RelayStatusSchema+"/v1" {
+		t.Fatalf("advertised schema names drifted from the objects written")
 	}
 }

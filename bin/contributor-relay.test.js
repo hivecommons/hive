@@ -5080,6 +5080,39 @@ test('relay status records adoption, acknowledgement, draining and idle without 
   } finally { teardown(relay); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('hivectl relay drain withholds ready for this run only, and resume asks for work again (#24535)', () => {
+  const relay = loadRelay({ env: { HIVE_HUB: 'wss://hub.example/contribute', HIVE_REGISTRATION_TOKEN: 'tok' } });
+  const read = () => JSON.parse(fs.readFileSync(relay.RELAY_STATUS_FILE, 'utf8'));
+  const control = (fields) => fs.writeFileSync(relay.RELAY_CONTROL_FILE, JSON.stringify({
+    schema: relay.RELAY_CONTROL_SCHEMA, directive: 'drain', pid: process.pid, started_at: relay.relayStartedAt, ...fields }));
+  try {
+    assert.strictEqual(path.dirname(relay.RELAY_CONTROL_FILE), path.dirname(relay.RELAY_STATUS_FILE));
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+
+    // A request naming an earlier run of the relay is ignored.
+    control({ pid: process.pid + 1 });
+    relay.checkRelayControl();
+    assert.strictEqual(relay.getRelayDrained(), false);
+
+    control({});
+    relay.checkRelayControl();
+    assert.strictEqual(relay.getRelayDrained(), true);
+    assert.strictEqual(read().drain, true);
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor' }), hub);
+    relay.sendTo(hub, { type: 'ready' });
+    assert.ok(!sent.some(m => m.type === 'ready'), 'a drained relay must not ask for work');
+
+    fs.unlinkSync(relay.RELAY_CONTROL_FILE);
+    relay.checkRelayControl();
+    assert.strictEqual(relay.getRelayDrained(), false);
+    assert.strictEqual(read().drain, false);
+    assert.ok(sent.some(m => m.type === 'ready'), 'resume asks for work again');
+  } finally { teardown(relay); }
+});
+
 test('relay status distinguishes unsupported scope, quota hold and disabled subscription', () => {
   const relay = loadRelay({ env: { ...SCOPE_ENV,
     HIVE_REPO_SCOPE: 'github/github.com/org/a,github/github.com/org/b',
