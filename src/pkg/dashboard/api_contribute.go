@@ -849,6 +849,9 @@ func (s *Server) handleContributeStatus(w http.ResponseWriter, r *http.Request) 
 		// #13458: the relay audit level this hive asks contributors to share,
 		// shown on /contribute before setup. "" requests nothing.
 		"audit_share_requested": s.contributeAuditShareRequest(),
+		// #24543: the owner's project.description, "" when unset. A hive sends
+		// it with actionable_items to its hub's register/heartbeat.
+		"description": s.hiveDescription(),
 	})
 }
 

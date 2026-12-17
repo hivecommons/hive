@@ -85,6 +85,8 @@ just contribute-hive
 
 `contribute-setup` is one-time per hive: it registers you (your GitHub identity plus a registration token stored in `${HOME}/.config/hive/contributor.env`), authenticates `gh`, and verifies the CLI backend you chose. Every hive also serves a landing page at **`https://<hive-dashboard>/contribute`** with live queue stats and copy-paste setup commands tailored to the CLI you pick.
 
+Without `gh`, a client that ran GitHub's sign-in itself can pipe the token to `hivectl contribute github-sign-in --stdin`, then register with `hivectl hives add`. The container launch then mounts a read-only copy of that sign-in as the container's `~/.config/gh` instead of the host's; see [GitHub sign-in without the gh CLI](hivectl.md#github-sign-in-without-the-gh-cli).
+
 `contribute-hive` starts the relay in one of two modes:
 
 ```bash
@@ -1125,6 +1127,16 @@ The relay writes three non-secret control files beside the profiles (plus the ac
 The status file's `pid`, `started_at`, and per-start `session` match the PID record. `adopted_scope_version` and `adopted_at` change only after the relay successfully reads `contributor.env` on reload. Each `subscriptions` entry identifies its Hive by canonical HTTP origin and records `readiness` (`connected`, `scope-pending`, `scope-unsupported`, `quota-held`, `disabled`, or `discovery-unavailable`), `acknowledged_scope_version`, and `observed_at`. `current_task` has the Hive, canonical repository, issue and task identifiers, start time, and a `draining` flag when its target leaves the adopted scope; the existing lease can finish, but that target receives no new lease. `idle_reason` distinguishes an all-disabled set from a set with no selected repositories. `cli_reason` is a short string while the CLI is not ready for a known cause (for example `Claude exited at the permissions prompt; relaunching (1/3)`) and `null` otherwise, and `queue_state` is the contributor-facing queue state described under *What happens on a task*; both are additive and consumers that do not know them ignore them.
 
 `hivectl` treats a missing, malformed, dead-process, or mismatched-session status as unknown. A saved generation remains pending until its subscription acknowledges at least that version. The snapshot contains no prompt, task payload, token, credential, or log text.
+
+#### `profiles.yml` schema policy
+
+Several tools can save `profiles.yml` in turn: the CLI, the terminal UI and a desktop client may each drive a different hivectl release. The file's `version` key and these rules keep an older one from erasing what a newer one wrote ([#24540](https://github.com/hivecommons/hive/issues/24540)):
+
+1. **Additive changes keep the version.** A new optional field whose absence means the old behaviour (as `relays`, `selection` and `audit_level` were) does not change `version`.
+2. **Writers preserve unknown keys.** Every hivectl save keeps keys it does not recognise: at the top level, in each profile, relay, repository `selection`, tracked hub and preset. Their values are written back unchanged, including scalar quoting, so `'007'` stays a string. Unknown keys move after the known keys of their mapping. No `hivectl` listing prints them, and `Profile.Redacted` drops them, since a newer release may have added a secret.
+3. **Everything else bumps the version**: a renamed or removed field, a changed meaning, or a field whose absence an older reader would misread. A hivectl that finds a higher `version` than it understands refuses to load the file and asks you to upgrade instead of rewriting it.
+
+A client can check that the hivectl it drives follows rule 2 before sharing the file with another release: `hivectl capabilities -o json` lists `profiles.preserve_unknown` among its `features` and reports the profiles schema version as `schemas["hive.profiles"]`. A hivectl without that feature drops unknown keys on save.
 
 ### Concurrent isolated relays
 

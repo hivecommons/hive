@@ -53,6 +53,11 @@ import (
 //     reading Mixed only because its own sample is smaller.
 //   - Not enough data: below the hive's minimum sample, or no model recorded.
 //     Such a row is never Good or Poor.
+//   - Small denominators (#24701): a run factor is left out until its
+//     denominator reaches prModelSummaryMinRateDenominator, in the row and
+//     in the baseline alike (a row is compared with a baseline built from
+//     the same factors). A baseline whose low bound is still 0 is
+//     unavailable: no row is Good against it.
 
 const (
 	prModelsViewSummary = "summary"
@@ -71,6 +76,14 @@ const (
 	// prModelSummaryRunConcern is the run-rate share above which a reason
 	// names failed or empty runs: a quarter of runs is worth saying.
 	prModelSummaryRunConcern = 0.25
+
+	// prModelSummaryMinRateDenominator is the fewest runs (for the failure
+	// and nothing-to-ship factors) or rework runs with a known push (for the
+	// rework factor) a rate factor needs before it enters a score or the
+	// baseline. Below it the factor is left out: one rework run that pushed
+	// nothing made the pooled rework factor 0 and zeroed the baseline, so
+	// every row read Good and none could read Poor (#24701).
+	prModelSummaryMinRateDenominator = 10
 )
 
 // prModelVerdictOrder sorts the groups best first.
@@ -81,7 +94,7 @@ var prModelVerdictOrder = map[string]int{
 // prModelVerdictRule is the rule the summary applies, in plain words, served
 // with every summary so an operator or agent can read why a row got its
 // verdict.
-const prModelVerdictRule = "Each model (every harness, effort and setup that ran it, counted together) is compared with this hive's baseline: the pooled first-pass merge rate times the pooled merge rate over decided PRs times the share of runs that did not fail or ship nothing, over every attributed PR and run in the window. The first-pass and merge rates are taken per repo: a row is compared with the PRs of the repos it worked in, weighted by its own share of PRs in each, so a model used mostly in a strict repo is not judged against lenient ones. Both the row and the baseline put every rate at its 95% Wilson bound; the verdict compares the row's low bound with the baseline's low bound, not its point estimate. Good: the row's whole interval is above that baseline low bound. Poor: the row's whole interval is below it. Mixed: otherwise. A row that rests on one contributor (or mostly on one) says so and is never Good: it mostly measures that contributor. Not enough data: fewer merged PRs (or runs) than the hive's minimum sample, or no model recorded (every unknown or placeholder model is one \"model not recorded\" line); such a row is never Good or Poor. Rows without recorded runs are compared with the first-pass and merge factors of the baseline only."
+const prModelVerdictRule = "Each model (every harness, effort and setup that ran it, counted together) is compared with this hive's baseline: the pooled first-pass merge rate times the pooled merge rate over decided PRs times the share of runs that did not fail or ship nothing, over every attributed PR and run in the window. The first-pass and merge rates are taken per repo: a row is compared with the PRs of the repos it worked in, weighted by its own share of PRs in each, so a model used mostly in a strict repo is not judged against lenient ones. Both the row and the baseline put every rate at its 95% Wilson bound; the verdict compares the row's low bound with the baseline's low bound, not its point estimate. Good: the row's whole interval is above that baseline low bound. Poor: the row's whole interval is below it. Mixed: otherwise. A row that rests on one contributor (or mostly on one) says so and is never Good: it mostly measures that contributor. Not enough data: fewer merged PRs (or runs) than the hive's minimum sample, or no model recorded (every unknown or placeholder model is one \"model not recorded\" line); such a row is never Good or Poor. Rows without recorded runs are compared with the first-pass and merge factors of the baseline only. A run factor (failures and nothing to ship, or rework runs that pushed nothing) is left out of a row and of its baseline until it rests on at least 10 runs (rework runs with a known push), so one run cannot zero the baseline; while the baseline's low bound is 0 it is unavailable and no row is Good."
 
 type governorPRModelsSummary struct {
 	Window string `json:"window"`
@@ -105,6 +118,12 @@ type governorPRModelsSummary struct {
 	// the repos it worked in (its own baseline_interval), "pooled" when
 	// every row was compared with the hive-wide baseline above (#24043).
 	BaselineScope string `json:"baseline_scope"`
+	// BaselineCounts are the pooled counts the baseline rests on, so a low
+	// or zero baseline can be explained from the payload (#24701).
+	BaselineCounts governorPRModelSummaryBaselineCounts `json:"baseline_counts"`
+	// BaselineUnavailable is set when the hive-wide baseline interval's low
+	// bound is 0: nothing can be judged better than it, so no row is Good.
+	BaselineUnavailable bool `json:"baseline_unavailable,omitempty"`
 	// ConcentrationThreshold is the top-contributor share above which a row
 	// is concentrated; ContributorComparison puts each contributor's models
 	// side by side for every contributor who used more than one (#24043).
@@ -119,6 +138,21 @@ type governorPRModelsSummary struct {
 	// Counts is the number of rows per verdict.
 	Counts map[string]int              `json:"counts"`
 	Rows   []governorPRModelSummaryRow `json:"rows"`
+}
+
+// governorPRModelSummaryBaselineCounts are the pooled counts behind the
+// baseline. A run factor whose denominator (runs, or rework_known) is below
+// min_rate_denominator is left out of the baseline and of every row.
+type governorPRModelSummaryBaselineCounts struct {
+	Merged             int `json:"merged"`
+	FirstPass          int `json:"first_pass"`
+	Closed             int `json:"closed"`
+	Runs               int `json:"runs"`
+	Failed             int `json:"failed"`
+	Empty              int `json:"empty"`
+	ReworkKnown        int `json:"rework_known"`
+	ReworkNoPush       int `json:"rework_no_push"`
+	MinRateDenominator int `json:"min_rate_denominator"`
 }
 
 type governorPRModelSummaryRow struct {
@@ -170,6 +204,10 @@ type governorPRModelSummaryRow struct {
 	// BaselineInterval is the baseline interval this row was compared with:
 	// the per-repo one under baseline_scope "repo" (#24043).
 	BaselineInterval []float64 `json:"baseline_interval,omitempty"`
+	// BaselineFirstPassInterval is the Wilson interval for first-pass merges
+	// over merged PRs in this row's repo mix. It is omitted without repo
+	// evidence and is independent of the effectiveness verdict.
+	BaselineFirstPassInterval []float64 `json:"baseline_first_pass_interval,omitempty"`
 	// Contributors is the number of distinct contributors behind the row's
 	// PRs and TopContributorShare the largest one's share; Concentrated is
 	// set when one contributor, or a share above the threshold, produced it
@@ -235,6 +273,47 @@ func prModelSummaryCountsFor(eff *governorPRModelEffectiveness, merged, firstPas
 	return c
 }
 
+// hasRunFactors reports whether the failure and nothing-to-ship factors
+// rest on enough runs to enter the score (#24701).
+func (c prModelSummaryCounts) hasRunFactors() bool {
+	return c.runs >= prModelSummaryMinRateDenominator
+}
+
+// hasReworkFactor reports whether the rework no-push factor rests on enough
+// rework runs with a known push to enter the score (#24701).
+func (c prModelSummaryCounts) hasReworkFactor() bool {
+	return c.reworkKnown >= prModelSummaryMinRateDenominator
+}
+
+// like returns the baseline counts c with every run factor the row leaves
+// out also left out, so the row is compared with a baseline built from the
+// same factors as its own score.
+func (c prModelSummaryCounts) like(row prModelSummaryCounts) prModelSummaryCounts {
+	if !row.hasRunFactors() {
+		c.runs, c.failed, c.empty = 0, 0, 0
+	}
+	if !row.hasReworkFactor() {
+		c.reworkKnown, c.reworkNoPush = 0, 0
+	}
+	return c
+}
+
+// point is the point estimate of the effectiveness without the merge rate:
+// first pass times the run factors that rest on enough runs.
+func (c prModelSummaryCounts) point() float64 {
+	if c.merged == 0 {
+		return 0
+	}
+	v := float64(c.firstPass) / float64(c.merged)
+	if c.hasRunFactors() {
+		v *= math.Max(0, 1-float64(c.failed)/float64(c.runs)) * math.Max(0, 1-float64(c.empty)/float64(c.runs))
+	}
+	if c.hasReworkFactor() {
+		v *= math.Max(0, 1-float64(c.reworkNoPush)/float64(c.reworkKnown))
+	}
+	return v
+}
+
 // interval is the row's effectiveness interval at the 95% Wilson bounds.
 // The first-pass term is multiplied by the merge rate over decided PRs:
 // without it a model could merge 17% of the PRs it decides, do well on those
@@ -249,7 +328,10 @@ func (c prModelSummaryCounts) interval() (low, high float64, ok bool) {
 		return 0, 0, false
 	}
 	low, high = fpLow*mergeLow, fpHigh*mergeHigh
-	if c.runs > 0 {
+	// A run factor is left out until its denominator reaches
+	// prModelSummaryMinRateDenominator (#24701): with one run the Wilson
+	// upper bound of its rate is near 1, which zeroes the low end.
+	if c.hasRunFactors() {
 		failLow, failHigh, _ := wilsonInterval(c.failed, c.runs)
 		emptyLow, emptyHigh, _ := wilsonInterval(c.empty, c.runs)
 		low *= math.Max(0, 1-failHigh) * math.Max(0, 1-emptyHigh)
@@ -257,7 +339,7 @@ func (c prModelSummaryCounts) interval() (low, high float64, ok bool) {
 	}
 	// Rework runs that pushed nothing (#24302), over the rework runs whose
 	// push is known.
-	if c.reworkKnown > 0 {
+	if c.hasReworkFactor() {
 		rLow, rHigh, _ := wilsonInterval(c.reworkNoPush, c.reworkKnown)
 		low *= math.Max(0, 1-rHigh)
 		high *= math.Max(0, 1-rLow)
@@ -376,53 +458,50 @@ func buildGovernorPRModelsSummaryFacts(resp governorPRModelsResponse, facts *prM
 	// baseline's own 95% low bound, not its point estimate. A row can be
 	// better on every component and still have a low bound below the pooled
 	// point estimate; judging against the point made Mixed dominate.
-	var baselineLow, baselineFirstPassLow float64
+	out.BaselineCounts = governorPRModelSummaryBaselineCounts{
+		Merged: pool.merged, FirstPass: pool.firstPass, Closed: pool.closed,
+		Runs: pool.runs, Failed: pool.failed, Empty: pool.empty,
+		ReworkKnown: pool.reworkKnown, ReworkNoPush: pool.reworkNoPush,
+		MinRateDenominator: prModelSummaryMinRateDenominator,
+	}
 	if pool.merged > 0 {
 		out.BaselineFirstPass = float64(pool.firstPass) / float64(pool.merged)
-		out.Baseline = out.BaselineFirstPass
-		if pool.runs > 0 {
-			out.Baseline *= math.Max(0, 1-float64(pool.failed)/float64(pool.runs)) * math.Max(0, 1-float64(pool.empty)/float64(pool.runs))
-		}
-		if pool.reworkKnown > 0 {
-			out.Baseline *= math.Max(0, 1-float64(pool.reworkNoPush)/float64(pool.reworkKnown))
-		}
+		out.Baseline = pool.point()
 		if low, high, ok := pool.interval(); ok {
 			out.BaselineInterval = []float64{low, high}
-			baselineLow = low
+			out.BaselineUnavailable = low <= 0 && len(rows) > 0
 		}
 		if low, high, ok := pool.firstPassInterval(); ok {
 			out.BaselineFirstPassInterval = []float64{low, high}
-			baselineFirstPassLow = low
 		}
 	}
 	cols := map[string]bool{prModelSummaryColMergedPRs: true}
 	for i := range rows {
 		p := &rows[i]
-		demoted := false
+		base, hasRepoBaseline := facts.rowBaseline(p.key, pool)
+		if hasRepoBaseline && p.row.FirstPassRate != nil {
+			p.row.BaselineFirstPassInterval = wilsonCI(base.firstPass, base.merged)
+		}
+		demoted, unavailable := false, false
 		switch {
 		case !p.ok || !p.hasInt:
 			p.row.Verdict = prModelVerdictInsufficient
 		default:
 			// The row's own baseline: the pool of its repos when the PRs
-			// are known (#24043), else the hive-wide pool.
-			low, interval := baselineLow, out.BaselineInterval
-			if p.counts.runs == 0 {
-				low, interval = baselineFirstPassLow, out.BaselineFirstPassInterval
+			// are known (#24043), else the hive-wide pool, built from the
+			// same factors as the row's score: a row without enough runs
+			// for a run factor is compared without that factor (#24701).
+			bl, bh, bok := base.like(p.counts).interval()
+			if !bok {
+				bl, bh, _ = pool.like(p.counts).interval()
 			}
-			if base, ok := facts.rowBaseline(p.key, pool); ok {
-				var bl, bh float64
-				var bok bool
-				if p.counts.runs > 0 {
-					bl, bh, bok = base.interval()
-				} else {
-					bl, bh, bok = base.firstPassInterval()
-				}
-				if bok {
-					low, interval = bl, []float64{bl, bh}
-				}
+			p.row.BaselineInterval = []float64{bl, bh}
+			p.row.Verdict = prModelVerdictFor(p.low, p.high, bl)
+			// A baseline whose low bound is 0 compares nothing: a row is
+			// not Good only for being above 0 (#24701).
+			if bl <= 0 && p.row.Verdict == prModelVerdictGood {
+				p.row.Verdict, unavailable = prModelVerdictMixed, true
 			}
-			p.row.BaselineInterval = interval
-			p.row.Verdict = prModelVerdictFor(p.low, p.high, low)
 			// A concentrated row mostly measures one contributor: it is
 			// never listed as Good (#24043).
 			if p.row.Concentrated && p.row.Verdict == prModelVerdictGood {
@@ -430,6 +509,9 @@ func buildGovernorPRModelsSummaryFacts(resp governorPRModelsResponse, facts *prM
 			}
 		}
 		p.row.Reason = prModelSummaryReason(p.row, p.counts, sample, prModelSummaryPlaceholder(p.row.Model))
+		if unavailable {
+			p.row.Reason = "Baseline unavailable (its low bound is 0), so this model cannot be judged better than it; " + p.row.Reason
+		}
 		if p.row.Concentrated && p.row.Verdict != prModelVerdictInsufficient {
 			p.row.Reason = prModelSummaryConcentrationNote(p.row.Contributors, p.row.TopContributorShare, demoted) + "; " + p.row.Reason
 		}

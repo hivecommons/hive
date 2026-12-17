@@ -360,3 +360,12 @@ func TestModelExceptionGrantedAfterConnectLiftsHoldImmediately(t *testing.T) {
 		t.Fatalf("the lifted hold must not add a relay_rejected row, got %+v", rows)
 	}
 }
+
+func TestModelExceptionMatchesBareModelName(t *testing.T) {
+	hub := exceptionHub(t)
+	a := &ContributorProfile{GitHubUsername: "a", TrustTier: "contributor", ModelException: &ContributorModelException{
+		Models: []string{"/^qwen4-35b-a3b/"}, ExpiresAt: time.Now().Add(time.Hour)}}
+	if ok, _ := hub.checkModelAllowedFor(a, "lemonade/Qwen4-35B-A3B-GGUF-UD-Q5_K_XL"); !ok {
+		t.Error("exception should admit a provider-prefixed relay by its bare name")
+	}
+}
