@@ -631,3 +631,90 @@ func TestSandboxReadRelayCertificateHasEndpointSAN(t *testing.T) {
 		}
 	}
 }
+
+// etagUpstream replaces the relay's upstream with one that answers 200 with an
+// ETag, or 304 when the request is conditional on it, and records requests.
+func etagUpstream(h *relayHarness) {
+	h.relay.dial = func(host string) (net.Conn, error) {
+		h.dials.Add(1)
+		client, server := net.Pipe()
+		go func() {
+			defer func() { _ = server.Close() }()
+			br := bufio.NewReader(server)
+			for {
+				req, err := http.ReadRequest(br)
+				if err != nil {
+					return
+				}
+				h.mu.Lock()
+				h.upstream = append(h.upstream, req)
+				h.mu.Unlock()
+				resp := &http.Response{StatusCode: http.StatusOK, ProtoMajor: 1, ProtoMinor: 1, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("body")), ContentLength: 4, Request: req}
+				resp.Header.Set("ETag", `"v1"`)
+				if req.Header.Get("If-None-Match") == `"v1"` {
+					resp.StatusCode, resp.Body, resp.ContentLength = http.StatusNotModified, http.NoBody, 0
+				}
+				if err := resp.Write(server); err != nil {
+					return
+				}
+			}
+		}()
+		return client, nil
+	}
+}
+
+func TestSandboxReadRelayCachesAndRevalidatesWithETag(t *testing.T) {
+	h := newRelayHarness(t, func() (string, error) { return testReadToken, nil })
+	etagUpstream(h)
+	now := time.Now()
+	h.relay.now = func() time.Time { return now }
+	user, release := enrollKey(t, h.relay, "deps")
+	defer release()
+	tc, _ := h.connect(t, user, "api.github.com:443")
+
+	get := func() *http.Response { return roundTrip(t, tc, "GET", "api.github.com", "/repos/o/r/pulls/1", nil) }
+	if resp := get(); resp.StatusCode != 200 || resp.Header.Get(sandboxReadCacheHeader) != "" {
+		t.Fatalf("first GET = %d cache=%q", resp.StatusCode, resp.Header.Get(sandboxReadCacheHeader))
+	}
+	if resp := get(); resp.Header.Get(sandboxReadCacheHeader) != "hit" || len(h.seen()) != 1 {
+		t.Fatalf("fresh repeat must be served from cache without reaching GitHub (cache=%q, upstream=%d)", resp.Header.Get(sandboxReadCacheHeader), len(h.seen()))
+	}
+	now = now.Add(sandboxReadCacheFreshFor + time.Second)
+	resp := get()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 || string(body) != "body" || resp.Header.Get(sandboxReadCacheHeader) != "revalidated" {
+		t.Fatalf("stale repeat = %d %q cache=%q, want a revalidated 200 with the cached body", resp.StatusCode, body, resp.Header.Get(sandboxReadCacheHeader))
+	}
+	seen := h.seen()
+	if len(seen) != 2 || seen[1].Header.Get("If-None-Match") != `"v1"` {
+		t.Fatalf("revalidation must be a conditional request, got %d requests", len(seen))
+	}
+}
+
+func TestSandboxReadRelayRateLimitsPerKick(t *testing.T) {
+	h := newRelayHarness(t, func() (string, error) { return testReadToken, nil })
+	h.relay.opts.RequestsPerHour = 3600
+	now := time.Now()
+	h.relay.now = func() time.Time { return now }
+	user, release := enrollKey(t, h.relay, "noisy")
+	defer release()
+	tc, _ := h.connect(t, user, "api.github.com:443")
+	for i := 0; i < sandboxReadRateBurst; i++ {
+		if resp := roundTrip(t, tc, "GET", "api.github.com", fmt.Sprintf("/rate/%d", i), nil); resp.StatusCode != 200 {
+			t.Fatalf("request %d = %d, want 200 within the burst", i, resp.StatusCode)
+		}
+	}
+	resp := roundTrip(t, tc, "GET", "api.github.com", "/rate/over", nil)
+	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("over budget = %d, want 429 with Retry-After", resp.StatusCode)
+	}
+	if len(h.seen()) != sandboxReadRateBurst {
+		t.Fatal("a rate-limited request reached GitHub")
+	}
+	other, releaseOther := enrollKey(t, h.relay, "quiet")
+	defer releaseOther()
+	tc2, _ := h.connect(t, other, "api.github.com:443")
+	if resp := roundTrip(t, tc2, "GET", "api.github.com", "/rate/other", nil); resp.StatusCode != 200 {
+		t.Fatalf("another kick = %d, budgets must be per kick", resp.StatusCode)
+	}
+}

@@ -67,18 +67,29 @@ Use pulls/NUMBER/comments for inline review comments, issues/NUMBER/comments for
 	// why gh and api.github.com reads fail, instead of leaving it to report
 	// "gh is not authenticated" and stall on the anonymous 60/hr limit (#24623).
 	sandboxGitHubUnauthPrompt = `[hive:sandbox-github-unauthenticated]
-This Job has no GitHub credential and is not enrolled in Hive's GitHub read relay, so gh is expected to report that it is not authenticated and anonymous api.github.com reads share a 60 requests per hour limit. This is a sandbox limit, not a task failure: do not run gh auth login, and do not retry gh in a loop. Read code from the checkout, and read PR state from any PR snapshot listed below or from Hive's own tools. If the task cannot be done without a GitHub read, say which read is missing and ask the operator to enable agent_sandbox.job.github_read_proxy.
+This Job has no GitHub credential and is not enrolled in Hive's GitHub read relay (none is configured for this hive, or the operator opted out), so gh is expected to report that it is not authenticated and anonymous api.github.com reads share a 60 requests per hour limit. This is a sandbox limit, not a task failure: do not run gh auth login, and do not retry gh in a loop. Read code from the checkout, and read PR state from any PR snapshot listed below or from Hive's own tools. If the task cannot be done without a GitHub read, say which read is missing and ask the operator to configure agent_sandbox.job.github_read_proxy (listen_addr and endpoint) and make sure it is not set to enabled: false.
+---
+`
+
+	// sandboxGitHubRelayDownPrompt is the fail-closed notice for a Job whose
+	// enrollment in a configured relay failed (#24715). The Job is not silently
+	// left to work out why GitHub reads stall.
+	sandboxGitHubRelayDownPrompt = `[hive:sandbox-github-relay-unavailable]
+Hive's GitHub read relay is configured for this hive but this Job could not be enrolled in it, so it has no GitHub credential: gh is expected to report that it is not authenticated and anonymous api.github.com reads share a 60 requests per hour limit. This is a hive-side fault, not a task failure: do not run gh auth login, and do not retry gh in a loop. Read code from the checkout, and read PR state from any PR snapshot listed below or from Hive's own tools. If the task cannot be done without a GitHub read, say which read is missing and tell the operator the read relay is unavailable.
 ---
 `
 )
 
 // sandboxGitHubReadGuidance returns the prompt block for a kick's GitHub
-// reads: the relay examples when enrolled, the explicit unauthenticated notice
-// for other Job kicks, and nothing for runtimes that keep hive's own gh setup.
-func sandboxGitHubReadGuidance(spec SandboxKickSpec, relayEnv map[string]string) string {
+// reads: the relay examples when enrolled, a relay-unavailable notice when a
+// configured relay refused the kick, the explicit unauthenticated notice for
+// other Job kicks, and nothing for runtimes that keep hive's own gh setup.
+func sandboxGitHubReadGuidance(spec SandboxKickSpec, relayEnv map[string]string, relayFailed bool) string {
 	switch {
 	case len(relayEnv) > 0:
 		return sandboxGitHubReadPrompt
+	case spec.Runtime == config.SandboxRuntimeJob && relayFailed:
+		return sandboxGitHubRelayDownPrompt
 	case spec.Runtime == config.SandboxRuntimeJob:
 		return sandboxGitHubUnauthPrompt
 	}
@@ -136,27 +147,29 @@ func mergeSandboxEnv(base, extra map[string]string) map[string]string {
 	return out
 }
 
-// enrollGitHubReadRelay routes this kick's Job through the read relay. It is
-// best effort by design: the relay only improves rate limits, so any failure
-// is logged and the kick runs as it did before, never failing the work. The
-// returned release must be called when the kick ends; it is never nil.
-func (e *SandboxExecutor) enrollGitHubReadRelay(spec SandboxKickSpec, workspace string) (map[string]string, func()) {
+// enrollGitHubReadRelay routes this kick's Job through the read relay. A
+// failure never fails the work: it is logged, the Job runs with no GitHub
+// credential and the returned failed flag selects the relay-unavailable
+// prompt, so the Job is told why instead of stalling (#24715). No relay
+// installed (not configured, or opted out) is not a failure. The returned
+// release must be called when the kick ends; it is never nil.
+func (e *SandboxExecutor) enrollGitHubReadRelay(spec SandboxKickSpec, workspace string) (env map[string]string, release func(), failed bool) {
 	noop := func() {}
 	if e.GitHubReadRelay == nil || spec.Runtime != config.SandboxRuntimeJob {
-		return nil, noop
+		return nil, noop, false
 	}
 	proxyURL, bundle, release, err := e.GitHubReadRelay.Enroll(spec.Agent)
 	if err != nil {
 		e.warnReadRelay(spec.Agent, "enroll", err)
-		return nil, noop
+		return nil, noop, true
 	}
 	if err := writeSandboxReadCA(workspace, bundle); err != nil {
 		release()
 		e.warnReadRelay(spec.Agent, "write CA bundle", err)
-		return nil, noop
+		return nil, noop, true
 	}
 	caJob := path.Join(sandbox.DefaultWorkspaceMount, sandboxReadCARelPath)
-	return sandboxReadEnv(proxyURL, caJob, e.GitHubReadRelayNoProxy), release
+	return sandboxReadEnv(proxyURL, caJob, e.GitHubReadRelayNoProxy), release, false
 }
 
 func writeSandboxReadCA(workspace string, bundle []byte) error {
