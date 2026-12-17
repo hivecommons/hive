@@ -2,6 +2,9 @@ package github
 
 import (
 	"context"
+	"errors"
+	"io"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -187,9 +190,7 @@ func (c *Client) prefetchOpenPRDetailsGraphQL(ctx context.Context, owner, repoNa
 
 		if err := c.graphQL(WithRESTCaller(ctx, "hive:pr_batch"), graphQLPRBatchQuery, vars, &out); err != nil {
 			c.recordGraphQLPRBatchError()
-			if c.logger != nil {
-				c.logger.Warn("github GraphQL PR batch failed; falling back to REST enrichment", "repo", fullRepo, "error", err)
-			}
+			logGraphQLPRBatchFailure(c.logger, fullRepo, err)
 			return
 		}
 		pages++
@@ -208,6 +209,34 @@ func (c *Client) prefetchOpenPRDetailsGraphQL(ctx context.Context, owner, repoNa
 	}
 	c.recordGraphQLPRBatchSuccess(repoPRs, pages)
 	sharedWebhookTracker().clearDirtyRepoBefore(fullRepo, started)
+}
+
+// isTransientGraphQLPRBatchError reports a batch failure that says nothing
+// about the repository: a dropped or truncated response (a bare
+// "unexpected EOF" from decoding a cut-off body), a transport error, a
+// timeout, a rate limit or a 5xx. The next tick re-runs the batch.
+func isTransientGraphQLPRBatchError(err error) bool {
+	return IsRetryableError(err) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, io.EOF) ||
+		errors.Is(err, context.Canceled)
+}
+
+// logGraphQLPRBatchFailure logs a failed GraphQL PR batch. Enrichment falls
+// back to REST and the next tick retries the batch, so a transient GitHub
+// failure logs at INFO: a WARN on every blip was self-reported fleet-wide as
+// unclassified_error_repeated (hivecommons/hive#24651). Any other failure
+// (a GraphQL error, a decode error, a permission refusal) stays a WARN.
+func logGraphQLPRBatchFailure(logger *slog.Logger, repo string, err error) {
+	if logger == nil {
+		return
+	}
+	const msg = "github GraphQL PR batch failed; falling back to REST enrichment"
+	if isTransientGraphQLPRBatchError(err) {
+		logger.Info(msg, "repo", repo, "error", err, "transient", true)
+		return
+	}
+	logger.Warn(msg, "repo", repo, "error", err)
 }
 
 func (c *Client) hasGraphQLPRBatchRepo(repo string) bool {
