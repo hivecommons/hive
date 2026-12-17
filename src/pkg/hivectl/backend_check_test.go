@@ -36,3 +36,38 @@ func TestCheckBackendRecordsOnlyWhenFound(t *testing.T) {
 		t.Fatalf("unknown backend err = %v", err)
 	}
 }
+
+func TestListBackendsSortsCheckedFirst(t *testing.T) {
+	store := NewProfileStore(t.TempDir())
+	look := func(bin string) (string, error) {
+		if bin == "goose" {
+			return "/usr/bin/goose", nil
+		}
+		return "", errors.New("not found")
+	}
+	if _, err := store.CheckBackend("goose", true, look); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := store.ListBackends(look)
+	if err != nil || len(rows) != len(KnownBackends) {
+		t.Fatalf("rows = %d, %v", len(rows), err)
+	}
+	if rows[0].Backend != "goose" || !rows[0].Found || !rows[0].Checked || rows[1].Checked {
+		t.Fatalf("rows[0:2] = %+v %+v", rows[0], rows[1])
+	}
+	if _, err := store.ListBackends(nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCheckBackendRecordFailureIsReported(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "notadir")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := NewProfileStore(filepath.Join(file, "cfg"))
+	found := func(bin string) (string, error) { return "/usr/bin/" + bin, nil }
+	if _, err := store.CheckBackend("claude", true, found); err == nil {
+		t.Fatal("recording under a file must fail")
+	}
+}
