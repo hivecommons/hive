@@ -672,7 +672,7 @@ func TestDelegatedDecisionStuckIssueWording(t *testing.T) {
 			t.Fatalf("PR wording / repeated headline in issue outcome %q: %q", res.Outcome, bad)
 		}
 	}
-	for _, want := range []string{"Approved to proceed — an agent may claim it at 2026-10-28T", "stage/045-needs-decision is still on the issue"} {
+	for _, want := range []string{"Approved to proceed — an agent may claim it at 2026-10-28T", "waiting for your decision; the park label is still on the issue"} {
 		if !strings.Contains(res.Outcome, want) {
 			t.Fatalf("outcome %q missing %q", res.Outcome, want)
 		}

@@ -550,7 +550,7 @@ start-up script, its process launch, PIDs, signal handling and exit codes are un
 | repository pause / resume | `POST /api/repos/pause`, `/api/repos/resume` | `requireRepoPausePermission` → `canToggleRepoHold` |
 | repository auto-merge switch | `POST /api/repos/auto-merge` | on: `requireOwnerRole`; off: `requireRepoPausePermission`; the preview's read of `GET /api/config/auto-merge` (`repo_auto_merge`) is `requireOwnerRole`, so the op is owner only; refused for a repository not in `project.repos`, and switching on refused below L6 |
 | item hold | `POST /api/repos/{owner}/{repo}/items/{number}/hold` | `canToggleRepoHold` |
-| re-evaluate now | `POST /api/repos/rescan` | none beyond write access |
+| refresh from GitHub | `POST /api/repos/rescan` | none beyond write access |
 | accept triage | `POST /api/repos/{owner}/{repo}/items/{number}/accept-triage` | `canToggleRepoHold` |
 | mark needs-human | `POST /api/review/pipeline/{owner}/{repo}/{number}/send-to-human` | `requireMergerOrOwnerRole`; needs a user |
 | blocker re-check / hand-off / partial close | `POST /api/repos/{owner}/{repo}/items/{number}/blocker/{recheck,handoff,close-partial}` | `canToggleRepoHold`; needs a user |
