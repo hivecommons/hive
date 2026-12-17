@@ -1,1 +1,0 @@
-- My Hives now shows a self-hosted hive's running commit, version, release channel (or pinned tag), how far it is behind its channel, auto-upgrade, and upgrade state (upgrading, restart pending, or failed with its error) from its heartbeats, like hosted rows ([#24914](https://github.com/hivecommons/hive/issues/24914)).
