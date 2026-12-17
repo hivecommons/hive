@@ -178,9 +178,9 @@ type RegistryEntry struct {
 	// operator-editable SaaS record is authoritative and handleRenameHive
 	// persists changes to that record. The My Hives row renders the name
 	// as its top line; when empty, the client falls back to an org/repo
-	// label. Older spokes that omit the field retain their last reported
-	// name rather than clearing it on the next heartbeat.
+	// label. Omission by older spokes preserves the last reported name.
 	ProjectName string `json:"projectName,omitempty"`
+	Description string `json:"description,omitempty"`
 	// AIAuthor is the GitHub account this hive's agents open PRs as, as
 	// reported by the spoke. The hub needs it to echo project config back
 	// without blanking it, and it is the author the fleet-stats counts are
@@ -2223,6 +2223,7 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			}
 			return sanitizeProseField(strings.TrimSpace(*payload.ProjectName))
 		}(),
+		Description:       validatedHeartbeatDescription(payload.Description),
 		PrimaryRepo:       safePrimary,
 		AIAuthor:          sanitizeField(payload.AIAuthor),
 		AIAuthorEffective: sanitizeField(payload.AIAuthorEffective),
@@ -2979,6 +2980,11 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			// Older spokes omit this field; preserve the last reported name.
 			if !hasSaaSRecord && payload.ProjectName == nil {
 				entry.ProjectName = h.ProjectName
+			}
+			// Legacy and degraded beats can omit the field. An explicit empty
+			// string from a current spoke clears the stored description.
+			if payload.Description == nil {
+				entry.Description = h.Description
 			}
 			s.registry.Hives[i] = entry
 			found = true

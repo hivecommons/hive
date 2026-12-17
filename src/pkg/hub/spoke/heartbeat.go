@@ -683,6 +683,7 @@ type HeartbeatPayload struct {
 	Repos       []string `json:"repos"`
 	PrimaryRepo string   `json:"primary_repo"`
 	ProjectName string   `json:"project_name"`
+	Description *string  `json:"description,omitempty"`
 	// AIAuthor is the GitHub account this hive's agents open PRs as. Reported
 	// so the hub can echo it back in HeartbeatProjectConfig rather than
 	// blanking it, and so the registry knows each hive's author without any
@@ -1909,7 +1910,13 @@ func sendHeartbeat(ctx context.Context, hubURL string, collect StatusCollector, 
 }
 
 func overlayFreshStatsAfterCollectTimeout(ctx context.Context, payload *HeartbeatPayload, logger *slog.Logger, freshCollectors ...FreshStatusCollector) {
-	if payload == nil || len(freshCollectors) == 0 || freshCollectors[0] == nil {
+	if payload == nil {
+		return
+	}
+	// A cached beat may predate a Settings edit. Omit its description so the
+	// hub preserves the last value it received unless we can read fresh config.
+	payload.Description = nil
+	if len(freshCollectors) == 0 || freshCollectors[0] == nil {
 		return
 	}
 	fresh := collectFreshStatsWithTimeout(ctx, freshCollectors[0], heartbeatFreshStatsTimeout, logger)
@@ -1925,6 +1932,7 @@ func overlayFreshStatsAfterCollectTimeout(ctx context.Context, payload *Heartbea
 		payload.FreshAgentStats = true
 	}
 	payload.ACMMLevel = fresh.ACMMLevel
+	payload.Description = fresh.Description
 	if fresh.DashboardURL != "" {
 		payload.DashboardURL = fresh.DashboardURL
 	}

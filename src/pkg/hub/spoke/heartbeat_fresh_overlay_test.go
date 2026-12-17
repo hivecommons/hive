@@ -78,17 +78,20 @@ func TestOverlayFreshStatsIsInertWithoutACollector(t *testing.T) {
 	}
 }
 
-func TestOverlayFreshStatsLeavesPayloadUntouchedWhenCollectTimesOut(t *testing.T) {
+func TestOverlayFreshStatsOmitsCachedDescriptionWhenCollectTimesOut(t *testing.T) {
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
-	payload := &HeartbeatPayload{HiveID: "cached", DashboardURL: "https://cached"}
+	payload := &HeartbeatPayload{HiveID: "cached", DashboardURL: "https://cached", Description: new("Stale description")}
 	// Use the wedged collector; heartbeatFreshStatsTimeout bounds the wait.
 	overlayFreshStatsAfterCollectTimeout(context.Background(), payload, nil2Logger(), func() *HeartbeatPayload {
 		<-release
 		return &HeartbeatPayload{HiveID: "late"}
 	})
 	if payload.FreshAgentStats || payload.DashboardURL != "https://cached" {
-		t.Fatalf("payload = %+v, want untouched cached payload after overlay timeout", payload)
+		t.Fatalf("payload = %+v, want cached dashboard URL and stale stats after overlay timeout", payload)
+	}
+	if payload.Description != nil {
+		t.Fatal("timed-out collection must omit the cached description")
 	}
 }
 
@@ -101,6 +104,7 @@ func TestOverlayFreshStatsReplacesOnlyCarriedSections(t *testing.T) {
 			Agents:          []AgentSummary{{Name: "fresh-agent"}},
 			Health:          health,
 			ACMMLevel:       4,
+			Description:     new(""),
 			NoCadenceAgents: noCadence,
 		}
 	})
@@ -112,6 +116,9 @@ func TestOverlayFreshStatsReplacesOnlyCarriedSections(t *testing.T) {
 	}
 	if payload.Health == nil || payload.ACMMLevel != 4 {
 		t.Fatal("overlay must adopt the fresh health and ACMM level")
+	}
+	if payload.Description == nil || *payload.Description != "" {
+		t.Fatal("fresh collection must carry an explicit empty description to clear the registry")
 	}
 	if len(payload.NoCadenceAgents) != 1 || payload.NoCadenceAgents[0] != "agent-a" {
 		t.Fatalf("no-cadence agents = %+v, want the fresh list", payload.NoCadenceAgents)
