@@ -73,8 +73,11 @@ func TestSidebarHiveDoctorsSection(t *testing.T) {
 	if !(agentsAt < doctorAt && doctorAt < resourcesAt) {
 		t.Fatalf("Hive Doctors must sit after All agents and before Resources (agents=%d doctors=%d resources=%d)", agentsAt, doctorAt, resourcesAt)
 	}
-	if !strings.Contains(html, `<span class="oc-tree-label">Hive Doctors <span id="oc-doctor-tree-count"`) {
-		t.Fatal("the section title must read exactly Hive Doctors with a count")
+	if !strings.Contains(html, `<div class="oc-nav-label">Hive Doctors</div>`) {
+		t.Fatal("the section title must read exactly Hive Doctors")
+	}
+	if !strings.Contains(html, `id="oc-doctor-tree-count"`) {
+		t.Fatal("the doctors section needs a live count")
 	}
 
 	script := `
