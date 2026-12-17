@@ -151,8 +151,12 @@ func (q SearchQuery) Matches(it Item, fs *FolderStore, user string) bool {
 }
 
 // matchesFolder resolves in:<folder> by id, by name, or as "inbox" for
-// unfiled items.
+// unfiled items. A trashed item is in none of them: Trash is a mailbox,
+// not a folder, so it never matches an in: term.
 func (q SearchQuery) matchesFolder(it Item, fs *FolderStore, user string) bool {
+	if it.Mailbox == MailboxTrash {
+		return false
+	}
 	want := strings.ToLower(q.Folder)
 	if want == "inbox" {
 		return it.FolderID == ""

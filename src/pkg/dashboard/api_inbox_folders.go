@@ -205,7 +205,7 @@ func (s *Server) inboxFolderWriteError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, inbox.ErrFolderNotFound):
 		jsonError(w, err.Error(), http.StatusNotFound)
-	case errors.Is(err, inbox.ErrFolderNameRequired), errors.Is(err, inbox.ErrTooManyFolders):
+	case errors.Is(err, inbox.ErrFolderNameRequired), errors.Is(err, inbox.ErrTooManyFolders), errors.Is(err, inbox.ErrMailboxUnknown):
 		jsonError(w, err.Error(), http.StatusBadRequest)
 	default:
 		jsonError(w, "folder action failed: "+err.Error(), http.StatusInternalServerError)
