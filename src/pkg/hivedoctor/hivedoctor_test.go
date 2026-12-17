@@ -334,9 +334,10 @@ func TestAllowDispatchGapReasonIsHumanReadableAtEveryScale(t *testing.T) {
 		ago  time.Duration
 		want string
 	}{
-		{"seconds", 90 * time.Second, "90s"},
-		{"minutes", 90 * time.Minute, "90m"},
-		{"hours", 90 * time.Minute * 8, "12h0m"},
+		{"seconds", 45 * time.Second, " 45s ago"},
+		{"minutes", 30 * time.Minute, " 30m ago"},
+		{"hours", 90 * time.Minute, " 1h30m ago"},
+		{"just inside the gap", SignalRedispatchGap - time.Minute, " 11h59m ago"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
