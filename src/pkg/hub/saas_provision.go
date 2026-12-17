@@ -708,7 +708,8 @@ type SaaSHive struct {
 	// preferences, and persisting it means a hub restart at 17:03 cannot re-fire
 	// an upgrade that already went out at 17:01. Empty for instant-mode hives,
 	// which are never gated and never record a date.
-	AutoUpgradeLastFired string `json:"auto_upgrade_last_fired,omitempty"`
+	AutoUpgradeLastFired  string             `json:"auto_upgrade_last_fired,omitempty"`
+	AutoUpgradeReschedule *upgradeReschedule `json:"auto_upgrade_reschedule,omitempty"`
 	// AutoUpgradeLastAt is when an automatic upgrade last went out for this
 	// hive (any mode). Instant-mode hives are held until it is older than
 	// autoUpgradeCooldown() (#11825); persisted so a hub restart cannot reset
