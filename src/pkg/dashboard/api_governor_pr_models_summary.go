@@ -204,6 +204,10 @@ type governorPRModelSummaryRow struct {
 	// BaselineInterval is the baseline interval this row was compared with:
 	// the per-repo one under baseline_scope "repo" (#24043).
 	BaselineInterval []float64 `json:"baseline_interval,omitempty"`
+	// BaselineFirstPassInterval is the Wilson interval for first-pass merges
+	// over merged PRs in this row's repo mix. It is omitted without repo
+	// evidence and is independent of the effectiveness verdict.
+	BaselineFirstPassInterval []float64 `json:"baseline_first_pass_interval,omitempty"`
 	// Contributors is the number of distinct contributors behind the row's
 	// PRs and TopContributorShare the largest one's share; Concentrated is
 	// set when one contributor, or a share above the threshold, produced it
@@ -474,6 +478,10 @@ func buildGovernorPRModelsSummaryFacts(resp governorPRModelsResponse, facts *prM
 	cols := map[string]bool{prModelSummaryColMergedPRs: true}
 	for i := range rows {
 		p := &rows[i]
+		base, hasRepoBaseline := facts.rowBaseline(p.key, pool)
+		if hasRepoBaseline && p.row.FirstPassRate != nil {
+			p.row.BaselineFirstPassInterval = wilsonCI(base.firstPass, base.merged)
+		}
 		demoted, unavailable := false, false
 		switch {
 		case !p.ok || !p.hasInt:
@@ -483,7 +491,6 @@ func buildGovernorPRModelsSummaryFacts(resp governorPRModelsResponse, facts *prM
 			// are known (#24043), else the hive-wide pool, built from the
 			// same factors as the row's score: a row without enough runs
 			// for a run factor is compared without that factor (#24701).
-			base, _ := facts.rowBaseline(p.key, pool)
 			bl, bh, bok := base.like(p.counts).interval()
 			if !bok {
 				bl, bh, _ = pool.like(p.counts).interval()

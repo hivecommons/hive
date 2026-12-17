@@ -1,6 +1,7 @@
 package hivectl
 
 import (
+	"context"
 	"runtime/debug"
 	"sort"
 )
@@ -38,6 +39,9 @@ type Capabilities struct {
 	HivectlVersion string         `json:"hivectl_version" yaml:"hivectl_version"`
 	Schemas        map[string]int `json:"schemas" yaml:"schemas"`
 	Features       []string       `json:"features" yaml:"features"`
+	// ContributorProtocolVersion is read from the live local relay; nil
+	// (JSON null) means it is unknown, never a guess.
+	ContributorProtocolVersion *string `json:"contributor_protocol_version" yaml:"contributor_protocol_version"`
 }
 
 // Features lists the features this hivectl supports, sorted.
@@ -49,12 +53,14 @@ func Features() []string {
 
 // CurrentCapabilities reports this binary's version, the versions of the
 // schemas it writes, and its features.
-func CurrentCapabilities() Capabilities {
+func CurrentCapabilities(ctx context.Context) Capabilities {
 	return Capabilities{
 		Schema:         CapabilitiesSchema,
 		HivectlVersion: hivectlVersion(),
 		Schemas:        map[string]int{ProfilesSchema: ProfilesVersion},
 		Features:       Features(),
+
+		ContributorProtocolVersion: CurrentVersion(ctx).ContributorProtocolVersion,
 	}
 }
 

@@ -1,1 +1,0 @@
-- Contributor model exceptions and the `contribute.admission` preview now match a relay's bare model name (after the last `/`) as well as its full provider-prefixed name, like the hive-wide model filter, so prefixed relays are no longer refused or misreported as rejected.

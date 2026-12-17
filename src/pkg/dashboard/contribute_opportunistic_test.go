@@ -1,8 +1,26 @@
 package dashboard
 
 import (
+	"log/slog"
 	"testing"
 )
+
+func TestOpportunisticWorkExcludesQueueHolds(t *testing.T) {
+	setupContributeEnv(t)
+	s := NewServer(0, slog.Default())
+	s.RegisterAPI(testDeps(t))
+
+	s.statusMu.Lock()
+	s.status = seedActionable("acme/repo", 5)
+	s.statusMu.Unlock()
+	s.deps.Config.Hub.ContributeQueueHold = []string{"acme/repo#2"}
+
+	// Issues #1, #3, and #4 are up next. Only #5 is available for discovery.
+	items := s.contributeHub.OpportunisticWork(opportunisticDefaultLimit)
+	if len(items) != 1 || items[0].Number != 5 {
+		t.Fatalf("OpportunisticWork() = %+v, want only issue #5", items)
+	}
+}
 
 // ── opportunisticHeat ─────────────────────────────────────────────────────────
 

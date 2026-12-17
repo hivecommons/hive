@@ -36,17 +36,18 @@ func newCapabilitiesCommand(env *commandEnv) *cobra.Command {
 		Args:    argsNone(),
 		Example: "  hivectl capabilities --output json",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			report := hivectl.CurrentCapabilities()
+			report := hivectl.CurrentCapabilities(cmd.Context())
 			// The printer lays out a map[string]any as one key/value row
 			// per field in table output (a struct would print as a JSON
 			// blob), so the top level stays a map. The nested schemas and
 			// features print as JSON cells either way.
 			return env.print(cmd, map[string]any{
-				"schema":               report.Schema,
-				"hivectl_version":      report.HivectlVersion,
-				"schemas":              report.Schemas,
-				"features":             report.Features,
-				"feature_availability": featureAvailability(),
+				"schema":                       report.Schema,
+				"hivectl_version":              report.HivectlVersion,
+				"schemas":                      report.Schemas,
+				"features":                     report.Features,
+				"contributor_protocol_version": report.ContributorProtocolVersion,
+				"feature_availability":         featureAvailability(),
 			})
 		},
 	}

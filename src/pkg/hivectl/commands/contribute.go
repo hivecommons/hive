@@ -10,8 +10,8 @@ import (
 func newContributeCommand(env *commandEnv) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "contribute",
-		Short:   "Manage contributor registration tokens",
-		Example: "  hivectl contribute login\n  hivectl contribute tokens list\n  hivectl contribute tokens revoke alice",
+		Short:   "Manage contributor registration tokens and the GitHub sign-in",
+		Example: "  hivectl contribute login\n  hivectl contribute github-sign-in --stdin\n  hivectl contribute tokens list\n  hivectl contribute tokens revoke alice",
 	}
 	login := &cobra.Command{
 		Use:     "login [profile]",
@@ -75,6 +75,6 @@ func newContributeCommand(env *commandEnv) *cobra.Command {
 	revoke.Flags().BoolVar(&all, "all", false, "revoke all registration tokens (incident response)")
 	revoke.Flags().BoolVar(&yes, "yes", false, "confirm bulk revocation")
 	tokens.AddCommand(revoke)
-	cmd.AddCommand(login, tokens)
+	cmd.AddCommand(login, githubSignInCommand(env), githubSignOutCommand(env), tokens)
 	return cmd
 }

@@ -1,0 +1,1 @@
+- The Opportunistic Work panel and API omit issues on contributor queue hold ([#24533](https://github.com/hivecommons/hive/issues/24533)).

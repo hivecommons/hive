@@ -216,6 +216,12 @@ func ExitCode(err error) int {
 		}
 		return ExitAPI
 	}
+	// A GitHub sign-in GitHub refused, or one without the scopes the
+	// contributor flow needs (#24539), is an authentication failure.
+	var missingScopes *hivectl.MissingGitHubScopesError
+	if errors.Is(err, hivectl.ErrGitHubSignInRejected) || errors.As(err, &missingScopes) {
+		return ExitAuth
+	}
 	var connectionErr *hivectl.ConnectionError
 	if errors.As(err, &connectionErr) || errors.Is(err, context.DeadlineExceeded) {
 		return ExitConnection
