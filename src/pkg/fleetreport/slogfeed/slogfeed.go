@@ -142,8 +142,8 @@ func (h *Handler) feed(r slog.Record) {
 		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"stage labels github dns", r.Message, diagnostics(r, h.attrs))
 		return
 	}
-	if unparkListingGitHubDNSFailure(r, h.attrs) {
-		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"unpark listing github dns", r.Message, diagnostics(r, h.attrs))
+	if key := unparkListingGitHubFailureKey(r, h.attrs); key != "" {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+key, r.Message, diagnostics(r, h.attrs))
 		return
 	}
 	if contributorFetchTimeout(r) {
@@ -1235,30 +1235,40 @@ func stageLabelGitHubDNSFailure(r slog.Record, bound []slog.Attr) bool {
 	return githubDNSServerMisbehaving(r, bound)
 }
 
-// unparkListingGitHubDNSFailure classifies resolver SERVFAIL while the un-park
-// sweep lists one repository's open issues. The sweep continues with the next
-// repository and retries this one next pass, so a DNS blip is a transient
-// GitHub fetch, not an unclassified runtime error (hivecommons/hive#22042).
-// Any other listing failure stays reportable.
-func unparkListingGitHubDNSFailure(r slog.Record, bound []slog.Attr) bool {
+// The unpark sweep retries failed listings on its next pass. Resolver SERVFAIL
+// and TLS handshake timeouts are transient GitHub fetches (#22042, #24833).
+func unparkListingGitHubFailureKey(r slog.Record, bound []slog.Attr) string {
 	if strings.TrimSpace(r.Message) != "unpark sweep: listing open issues failed, continuing with the next repository" {
-		return false
+		return ""
 	}
-	return githubDNSServerMisbehaving(r, bound)
+	if githubDNSServerMisbehaving(r, bound) {
+		return "unpark listing github dns"
+	}
+	if githubRepoGETErrorMatches(r, bound, func(e string) bool {
+		return strings.HasSuffix(e, `": net/http: TLS handshake timeout`)
+	}) {
+		return "unpark listing github tls timeout"
+	}
+	return ""
 }
 
 // githubDNSServerMisbehaving reports whether the record's error attribute is a
 // GitHub REST GET that failed because the resolver answered SERVFAIL for
 // api.github.com ("server misbehaving"). Other DNS failures do not match.
 func githubDNSServerMisbehaving(r slog.Record, bound []slog.Attr) bool {
+	return githubRepoGETErrorMatches(r, bound, func(e string) bool {
+		return strings.Contains(e, "lookup api.github.com on ") &&
+			strings.HasSuffix(e, ": server misbehaving")
+	})
+}
+
+func githubRepoGETErrorMatches(r slog.Record, bound []slog.Attr, matches func(string) bool) bool {
 	check := func(a slog.Attr) bool {
 		if a.Key != "error" {
 			return false
 		}
 		e := a.Value.String()
-		return strings.Contains(e, `Get "https://api.github.com/repos/`) &&
-			strings.Contains(e, "lookup api.github.com on ") &&
-			strings.HasSuffix(e, ": server misbehaving")
+		return strings.Contains(e, `Get "https://api.github.com/repos/`) && matches(e)
 	}
 	for _, a := range bound {
 		if check(a) {

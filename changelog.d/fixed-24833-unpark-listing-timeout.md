@@ -1,0 +1,1 @@
+- TLS handshake timeouts while the unpark sweep lists open GitHub issues now count as transient GitHub fetch failures rather than unclassified runtime errors. The warning remains in local logs ([#24833](https://github.com/hivecommons/hive/issues/24833)).
