@@ -55,6 +55,10 @@ const (
 	// an older relay ignores the request, and the verb says so.
 	FeatureRelayPause    = "relay.pause"
 	FeatureRelayHandBack = "relay.hand_back"
+	// FeatureRelayPermit means `hivectl relay permit` lets a running relay
+	// take one more new task past HIVE_MAX_NEW_TASKS (#24846 H21), and `relay
+	// status` carries the cap as batch.
+	FeatureRelayPermit = "relay.permit"
 	// FeatureRelayLoginHold means `relay status` reports an expired login as
 	// state "held", reason "login_expired", with login "ai_tool" or "github"
 	// (#24538).
@@ -96,6 +100,11 @@ const (
 	AuditVersion  = 1
 	AuditSchemaV1 = "hive.audit/v1"
 
+	// FeatureHivesAuditCost means the terminal rows of `hivectl hives audit
+	// --json` carry cost_usd, cost_status (priced, estimated or unknown),
+	// cost_price_source and, when unknown, cost_reason (#24846 H18).
+	FeatureHivesAuditCost = "hives.audit_cost"
+
 	// ResultSchema is the schema name of the result object state-changing
 	// commands print; its version is ResultVersion.
 	ResultSchema  = "hive.result"
@@ -124,8 +133,8 @@ func Features() []string {
 		FeatureProfilesPreserveUnknown, FeatureAILoginClaude, FeatureGitHubSignInStdin, FeatureResult,
 		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume, FeatureRelayStatusQuota,
 		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable,
-		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit, FeatureHivesAuditJSON,
-		FeatureRelayPause, FeatureRelayHandBack,
+		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit, FeatureHivesAuditJSON, FeatureHivesAuditCost,
+		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit,
 	}
 	sort.Strings(features)
 	return features

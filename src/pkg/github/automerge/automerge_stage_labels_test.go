@@ -2640,6 +2640,85 @@ func TestDCOCommitStatsForHiveAuthorSignedAfterHiveRebase(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#24908: a maintainer's fix commit, authored and signed off
+// by the maintainer, on the contributor's PR. Not the hive's, not certified
+// by the PR author: a squash would misattribute it, so it counts as
+// squash-unsafe other-author (merge-commit material). A sign-off naming a
+// third person counts as mismatched instead — no merge method repairs it.
+func TestDCOCommitStatsForHiveMaintainerSelfSignedFix(t *testing.T) {
+	fixture := func(authorLogin, authorEmail, signoff string) *gh.RepositoryCommit {
+		return &gh.RepositoryCommit{
+			Author: &gh.User{Login: gh.Ptr(authorLogin)},
+			Commit: &gh.Commit{
+				Author:  &gh.CommitAuthor{Email: gh.Ptr(authorEmail)},
+				Message: gh.Ptr("fix: review finding\n\nSigned-off-by: " + signoff),
+			},
+			Parents: []*gh.Commit{{}},
+		}
+	}
+	for _, tc := range []struct {
+		name       string
+		commit     *gh.RepositoryCommit
+		selfSquash bool
+		wantOther  int
+		wantMis    int
+	}{
+		{"maintainer's self-signed fix", fixture("maintainer", "maintainer@example.com", "Maintainer <maintainer@example.com>"), false, 1, 0},
+		{"maintainer's own noreply sign-off", fixture("maintainer", "maintainer@example.com", "M <407614+maintainer@users.noreply.github.com>"), false, 1, 0},
+		{"signed off by a third person", fixture("maintainer", "maintainer@example.com", "Someone <someone@example.com>"), false, 0, 1},
+		{"the contributor's own commit", fixture("mallory", "mallory@example.com", "Mallory <mallory@example.com>"), false, 0, 0},
+		{"bot PR author: nothing squash-unsafe", fixture("maintainer", "maintainer@example.com", "Maintainer <maintainer@example.com>"), true, 0, 0},
+	} {
+		stats := dcoCommitStatsForHive([]*gh.RepositoryCommit{tc.commit}, testHiveAppBotLogin, "mallory", tc.selfSquash, nil)
+		if stats.unsigned != 0 || stats.squashUnsafeHive != 0 || stats.squashUnsafeOther != tc.wantOther || stats.mismatchedSignoff != tc.wantMis {
+			t.Errorf("%s: %+v, want squashUnsafeOther=%d mismatched=%d", tc.name, stats, tc.wantOther, tc.wantMis)
+		}
+	}
+}
+
+// The sign-off attribution split rides the DCO cache under its own head
+// marker: a record cached before the split existed (or for another head)
+// reads as unknown, so stageDCO re-reads the commits rather than silently
+// skipping the maintainer-fix election.
+func TestStageDCOSignoffSplitCachedPerHead(t *testing.T) {
+	api := &stageAPI{labels: map[string]string{}, commitDetails: map[int][]stageCommitFixture{
+		42: maintainerFixCommits,
+	}}
+	srv := newStageAPI(t, api)
+	defer srv.Close()
+	e, _, _ := newStageEngine(t, srv.URL, &contributorLaneClock{at: time.Now()})
+	store := stagelabels.NewStore(filepath.Join(t.TempDir(), "dco.json"), nil)
+	if err := store.Load(); err != nil {
+		t.Fatal(err)
+	}
+	key := stageKey("acme", "widget", 42)
+	store.Observe(key, stagelabels.ReviewPending, contributorLaneReasonNoVerdict)
+	obs := stageObservation{Owner: "acme", Repo: "widget", Number: 42, Author: "mallory", HeadSHA: "c1"}
+	stats, err := e.stageDCO(context.Background(), store, key, obs, StageLabelPolicy{})
+	if err != nil || stats.squashUnsafeOther != 1 || stats.mismatchedSignoff != 0 || api.commitReads != 1 {
+		t.Fatalf("fresh read: stats=%+v err=%v reads=%d, want squashUnsafeOther=1", stats, err, api.commitReads)
+	}
+	// A record cached before the split existed (DCO known, signoff not): the
+	// commits are read again — serving the DCO-only cache would report 0.
+	store.NoteDCO(key, "c1", stats.total, stats.unsigned, stats.unsignedHive, stats.squashUnsafeHive, false)
+	if stats, err = e.stageDCO(context.Background(), store, key, obs, StageLabelPolicy{}); err != nil || stats.squashUnsafeOther != 1 || api.commitReads != 2 {
+		t.Fatalf("re-read: stats=%+v err=%v reads=%d, want squashUnsafeOther=1 after a second read", stats, err, api.commitReads)
+	}
+	// The stage pass writes the split beside the DCO cache; from then on it
+	// is served without touching the commits API.
+	store.NoteDCOSignoff(key, "c1", stats.squashUnsafeOther, stats.mismatchedSignoff)
+	if stats, err = e.stageDCO(context.Background(), store, key, obs, StageLabelPolicy{}); err != nil || stats.squashUnsafeOther != 1 || stats.mismatchedSignoff != 0 || api.commitReads != 2 {
+		t.Fatalf("cached read: stats=%+v err=%v reads=%d, want the cache served", stats, err, api.commitReads)
+	}
+	// Another head reads as unknown again, never as the previous head's
+	// split: a pure contributor head under the same key reports 0.
+	obs.HeadSHA = "c2"
+	api.commitDetails[42] = maintainerFixCommits[:1]
+	if stats, err = e.stageDCO(context.Background(), store, key, obs, StageLabelPolicy{}); err != nil || stats.squashUnsafeOther != 0 || api.commitReads != 3 {
+		t.Fatalf("head change: stats=%+v err=%v reads=%d, want a fresh read reporting 0", stats, err, api.commitReads)
+	}
+}
+
 // hivecommons/hive#16701: a split cached before hive identities counted filed
 // a project.ai_author commit as "other"; stageDCO reads that head's commits
 // once more so the hive's own commit can be re-signed, then trusts the

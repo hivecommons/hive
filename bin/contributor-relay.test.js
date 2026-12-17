@@ -5680,6 +5680,22 @@ test('#13293 a completed task appends one success record; a replayed completion 
   } finally { console.log = log; teardown(relay); }
 });
 
+test('#24846 H18 the terminal row carries the frame\'s token counts and model, never a price', () => {
+  const relay = loadRelay({ env: MULTI_HUB_ENV });
+  const log = console.log; console.log = () => {};
+  try {
+    const { hubs } = attachHubSinks(relay);
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1' }), hubs[0]);
+    relay.handleMessage(JSON.stringify(ACTIVITY_TASK), hubs[0]);
+    relay.sendTo(hubs[0], { type: 'task_complete', task_id: 'act-1', task_gen: 3, result: 'completed', model: 'claude-opus-4-6', usage: { executor: { input_tokens: 10, output_tokens: 5 } } });
+    const [r] = readActivity(relay);
+    assert.strictEqual(r.model, 'claude-opus-4-6');
+    assert.deepStrictEqual(r.usage, { executor: { input_tokens: 10, output_tokens: 5 } });
+    assert.ok(!('cost_usd' in r) && !('cost' in r));
+  } finally { console.log = log; teardown(relay); }
+});
+
 test('#13293 activity never records prompts, tokens, reasons, summaries or pane text', () => {
   const relay = loadRelay({ env: MULTI_HUB_ENV });
   const log = console.log; console.log = () => {};
@@ -19868,6 +19884,27 @@ test('#22785 batch: task N switches to fix-only exactly once; PRs clear on merge
   }
   assert.strictEqual(prCleared({ state: 'OPEN', labels: [{ name: 'stage/072-returned-to-contributor' }] }), false);
   assert.strictEqual(prCleared(null), false, 'an unreadable PR still waits');
+});
+
+test('#24846 H21 batch: a permit lifts the cap by one task and the run hits it again', () => {
+  const b = contributorBatch.createBatch(contributorBatch.parseBatchConfig({ HIVE_MAX_NEW_TASKS: '1' }));
+  assert.strictEqual(b.noteNewTask(), true);
+  assert.strictEqual(b.fixOnly(), true);
+  assert.strictEqual(b.grantPermit(), true);
+  assert.strictEqual(b.fixOnly(), false, 'the permit lets the relay ask for work again');
+  assert.strictEqual(b.effectiveMax(), 2);
+  assert.strictEqual(b.noteNewTask(), true, 'the permitted task reaches the raised cap');
+  assert.strictEqual(b.fixOnly(), true);
+  assert.strictEqual(b.permitCount(), 1);
+
+  const fixOnly = contributorBatch.createBatch(contributorBatch.parseBatchConfig({ HIVE_FIX_ONLY: '1' }));
+  assert.strictEqual(fixOnly.grantPermit(), true);
+  assert.strictEqual(fixOnly.fixOnly(), false);
+  assert.strictEqual(fixOnly.noteNewTask(), true, 'a fix-only run takes exactly one task per permit');
+  assert.strictEqual(fixOnly.fixOnly(), true);
+
+  const unbounded = contributorBatch.createBatch(contributorBatch.parseBatchConfig({}));
+  assert.strictEqual(unbounded.grantPermit(), false, 'a run with no bound has nothing to lift');
 });
 
 test('#22785 relay: once the cap is reached no ready is sent, new work is declined, fix-pr rework is taken', () => {

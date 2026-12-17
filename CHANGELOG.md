@@ -11,6 +11,38 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.279.0)
+
+### Added
+
+- `hivectl hives audit` now shows each finished task's cost: terminal rows carry `cost_usd` with `cost_status` `priced` or `estimated`, or `cost_status: "unknown"` with a `cost_reason`, advertised as the `hives.audit_cost` feature. The relay records only token counts and the model on the row and hivectl prices them from the hub's list-price table, so a client such as Forager can show spend ([#24846](https://github.com/hivecommons/hive/issues/24846) H18).
+- `hivectl relay permit <name>` lets a relay that reached `HIVE_MAX_NEW_TASKS` (or started with `HIVE_FIX_ONLY`) take one more new task without a restart, and `relay status` reports the cap as `batch` (#24846 H21)
+
+### Fixed
+
+- The `Sign-off survives the squash` check now accepts, on a PR carrying `merge-method/merge`, any commit authored and signed off by its own author — not only bot-authored ones — and the hive's stage lane elects that label (and lands the PR with a merge commit) for a self-signed fix a trusted merger pushed onto someone else's PR, so a maintainer's review fix no longer strands the contributor's PR behind a permanently red required check (#24908).
+- Hub upgrade targets are now monotonic per release channel: a resolution that cannot prove a newer build (a rate-limited GHCR probe, a failed GitHub commit listing, a stale channel cache) falls back to the newest target the channel already offered instead of the channel tag's older commit, and an upgrade instruction whose target is not proven newer than the running build is withheld rather than delivered as a silent rollback.
+
+## 2026-12-17 (v6.278.0)
+
+### Added
+
+- `hivectl hives audit --json` now prints a versioned `hive.audit/v1` object, advertised as the `hives.audit_json` feature and a `hive.audit` schema version in `hivectl capabilities`, so a client such as Forager can read the audit rows without guessing at their shape ([#24846](https://github.com/hivecommons/hive/issues/24846) H16).
+
+### Fixed
+
+- The reviewer role is now authoritative after #24937: a configured non-reviewer role can no longer be made review-capable by a name, alias or keyword (so a `role: worker` agent named `reviewer` no longer receives review work while being refused the reviewer lane), the role is trimmed and lower-cased once for dispatch, the reviewer autoscaler, the token tier and dashboard validation, and the autoscaled lane stays with the agent keyed `reviewer` when a second reviewer is added.
+
+## 2026-12-17 (v6.277.1)
+
+### Fixed
+
+- The contributor relay now recovers when the tmux server is gone at a relaunch (for example after a task revoke): it hands the relaunch to the readiness poll, which recreates the session, starts the CLI and sends `ready` again, instead of sitting connected and idle until someone restarted it ([#24847](https://github.com/hivecommons/hive/issues/24847)).
+- Follow-up to the adopt offering gate (#24943): Adopt and Adopt now are no longer offered on a PR authored by any of the hive's own posting identities (the App bot or the configured ai_author, whatever the author label says), on a head whose CI has not settled even when a shard already failed, on a rework its lane holds (queued in its fix queue, claimed by its relay, or a new head up for re-review), or on a PR whose closing issue was closed as not planned, which now points at closing the PR instead (hivecommons/hive#24942, #24922, #24959, #24931).
+- CI now runs the `bin/lib` node suites (including the agent-pane guard's own test from #24886, which shipped unwired) and a guard that fails when any `bin/` node test is not run by a workflow; every guarded test binary also finishes the agent-pane guard from TestMain, so its private `TMUX_TMPDIR` is probed and removed instead of leaking on the runner (#24949).
+- The Inbox reading pane now starts level with the first item card instead of the Sort and Search controls row, so the list and reading columns line up at every width, including when the controls row wraps or the list has no date heading.
+- Fixed the My Hives page header so the intro paragraph and the Register your own hive / Request a hive buttons no longer collide: the copy and action columns are now separate flex tracks with a real gutter, and the buttons stack below the copy on narrow screens. Button labels are centered, including a wrapped second line, so the header reads cleanly at every width.
+
 ## 2026-12-17 (v6.277.0)
 
 ### Added

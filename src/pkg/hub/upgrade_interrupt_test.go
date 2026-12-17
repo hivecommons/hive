@@ -85,6 +85,9 @@ func TestHeartbeatCarriesUpgradeInterruptOnlyWithUpgradeTo(t *testing.T) {
 	resetCommitOrderState(t)
 	stubBranchHead(t, "v2", "526ef71")
 	stubChannelRevisions(t, map[string]string{"stable": "77ba848"})
+	// An upgrade instruction is gated on the channel's commit being proven newer
+	// than the running build, so seed the ancestry answer.
+	seedCommitOrder("old1111", "77ba848", false)
 	srv := newHubServerForTest(t)
 	srv.setHubSecret("")
 	now := time.Now()
