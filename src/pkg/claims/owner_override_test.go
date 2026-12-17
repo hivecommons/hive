@@ -17,12 +17,14 @@ func TestOwnerUnclaimReasonRoundTrips(t *testing.T) {
 	if !IsOwnerOverride(reason) {
 		t.Fatalf("OwnerUnclaimReason(andy) = %q, want an owner override", reason)
 	}
-	if login, ok := ParseOwnerUnclaimReason(reason); !ok || login != "andy" {
-		t.Fatalf("ParseOwnerUnclaimReason(%q) = %q, %v; want andy", reason, login, ok)
-	}
-	for _, other := range []string{"/unclaim comment by andy", "released by andy", OwnerOverrideReason("work merged in #24520"), ""} {
-		if login, ok := ParseOwnerUnclaimReason(other); ok {
-			t.Fatalf("ParseOwnerUnclaimReason(%q) = %q; want no owner /unclaim", other, login)
+	for in, want := range map[string]string{
+		reason: "/unclaim comment by andy",
+		"stale (owner override) (owner override)": "stale",
+		"released by andy":                        "released by andy",
+		"":                                        "",
+	} {
+		if got := StripOwnerOverride(in); got != want || IsOwnerOverride(got) {
+			t.Fatalf("StripOwnerOverride(%q) = %q, want %q", in, got, want)
 		}
 	}
 	if got := OwnerOverrideReason(OwnerOverrideReason("stale")); got != "stale (owner override)" {
@@ -62,9 +64,10 @@ func TestOwnerOverrideReleaseLedgerCommentCarriesReleaseMarker(t *testing.T) {
 // ForceReleaseClaim releases exactly the claim it was given: a renewal or a
 // takeover that landed after the owner's comment was read survives.
 func TestForceReleaseClaimOnlyReleasesTheSameClaim(t *testing.T) {
-	var released []string
+	var released, overrides []string
 	l, err := New(filepath.Join(t.TempDir(), "claims.json"), DefaultPolicy(), Hooks{
-		OnReleased: func(c Claim, reason string) { released = append(released, c.Holder+"|"+reason) },
+		OnReleased:      func(c Claim, reason string) { released = append(released, c.Holder+"|"+reason) },
+		OnOwnerOverride: func(c Claim, actor, _ string) { overrides = append(overrides, c.Holder+"|"+actor) },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -77,14 +80,14 @@ func TestForceReleaseClaimOnlyReleasesTheSameClaim(t *testing.T) {
 	if _, err := l.Claim(Request{Repo: "o/r", Issue: 7, Holder: "andy", Kind: KindHuman}); err != nil {
 		t.Fatal(err)
 	}
-	if l.ForceReleaseClaim(stale, OwnerUnclaimReason("andy")) {
+	if l.ForceReleaseClaim(stale, "andy", OwnerUnclaimReason("andy")) {
 		t.Fatal("ForceReleaseClaim released a claim that was taken over after the snapshot")
 	}
 	current, ok := l.Lookup("o/r", 7)
 	if !ok || current.Holder != "andy" {
 		t.Fatalf("takeover claim = %+v (held=%v), want andy's", current, ok)
 	}
-	if !l.ForceReleaseClaim(current, OwnerUnclaimReason("bob")) {
+	if !l.ForceReleaseClaim(current, "bob", OwnerUnclaimReason("bob")) {
 		t.Fatal("ForceReleaseClaim did not release the current claim")
 	}
 	if _, ok := l.Lookup("o/r", 7); ok {
@@ -92,5 +95,8 @@ func TestForceReleaseClaimOnlyReleasesTheSameClaim(t *testing.T) {
 	}
 	if len(released) != 1 || released[0] != "andy|"+OwnerUnclaimReason("bob") {
 		t.Fatalf("release hooks = %q", released)
+	}
+	if len(overrides) != 1 || overrides[0] != "andy|bob" {
+		t.Fatalf("owner override hooks = %q, want the actor passed in", overrides)
 	}
 }

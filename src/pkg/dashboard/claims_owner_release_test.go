@@ -81,7 +81,7 @@ func TestClaims_OwnerUnclaimCommentReleaseIsAudited(t *testing.T) {
 		t.Fatalf("contributor claim = %+v, %v", res, err)
 	}
 	c, _ := l.Lookup("o/r", 9)
-	if !l.ForceReleaseClaim(c, claims.OwnerUnclaimReason("andy")) {
+	if !l.ForceReleaseClaim(c, "andy", claims.OwnerUnclaimReason("andy")) {
 		t.Fatal("ForceReleaseClaim did not release the claim")
 	}
 	audits := s.audit.RecentWithPrefixSince(before, "claim_release")
@@ -92,10 +92,39 @@ func TestClaims_OwnerUnclaimCommentReleaseIsAudited(t *testing.T) {
 	if _, err := l.Claim(claims.Request{Repo: "o/r", Issue: 10, Holder: "kellyaa", HolderID: "c-1", Kind: claims.KindContributor}); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := l.Release("o/r", 10, "kellyaa", claims.KindContributor, "/unclaim comment by kellyaa"); !ok || err != nil {
+	if _, ok, err := l.Release("o/r", 10, "kellyaa", claims.KindContributor, claims.OwnerUnclaimReason("andy")); !ok || err != nil {
 		t.Fatalf("holder release ok=%v err=%v", ok, err)
 	}
 	if got := s.audit.RecentWithPrefixSince(before, "claim_release"); len(got) != 1 {
-		t.Fatalf("holder's own release was audited as an owner /unclaim: %+v", got)
+		t.Fatalf("a holder's release whose reason names an owner was audited as that owner: %+v", got)
+	}
+}
+
+// A holder releasing their own claim through the API cannot attribute the
+// release to an owner by writing an owner /unclaim reason: the one audit row
+// names the caller, and the server strips the owner-override marker.
+func TestClaims_SpoofedOwnerUnclaimReasonIsNotAttributed(t *testing.T) {
+	_, s, l := claimsHub(t)
+	before := time.Now().Add(-time.Second)
+	if res, err := l.Claim(claims.Request{Repo: "o/r", Issue: 11, Holder: "mallory", Kind: claims.KindHuman}); err != nil || res.Outcome != claims.OutcomeClaimed {
+		t.Fatalf("human claim = %+v, %v", res, err)
+	}
+	body, _ := json.Marshal(map[string]any{"reason": claims.OwnerUnclaimReason("andy")})
+	req := httptest.NewRequest(http.MethodDelete, "/api/claims/o/r/11", strings.NewReader(string(body)))
+	req.Header.Set("X-Hive-User", "mallory")
+	w := httptest.NewRecorder()
+	s.mux.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("holder release code=%d body=%s", w.Code, w.Body.String())
+	}
+	if _, held := l.Lookup("o/r", 11); held {
+		t.Fatal("holder's release did not drop the claim")
+	}
+	audits := s.audit.RecentWithPrefixSince(before, "claim_release")
+	if len(audits) != 1 || audits[0].User != "mallory" {
+		t.Fatalf("audit rows = %+v, want one row naming the caller", audits)
+	}
+	if strings.Contains(audits[0].Detail, "owner override") {
+		t.Fatalf("caller-supplied owner-override marker survived: %q", audits[0].Detail)
 	}
 }

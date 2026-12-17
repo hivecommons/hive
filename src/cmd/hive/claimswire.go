@@ -252,7 +252,7 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 			// keeps the claim.
 			if owner, oerr := gh.IssueOwnerUnclaimedSince(ctx, req.Repo, req.Issue, prev.ClaimedAt, hiveOwnerCheck(cfg)); oerr == nil && owner != "" && !strings.EqualFold(owner, prev.Holder) {
 				reason := claims.OwnerUnclaimReason(owner)
-				if ledger.ForceReleaseClaim(prev, reason) {
+				if ledger.ForceReleaseClaim(prev, owner, reason) {
 					slog.Info("[claims] owner /unclaim comment released the claim", "repo", req.Repo, "issue", req.Issue, "holder", prev.Holder, "kind", prev.Kind, "by", owner)
 				}
 				if strings.EqualFold(req.Holder, prev.Holder) && req.Kind == prev.Kind {

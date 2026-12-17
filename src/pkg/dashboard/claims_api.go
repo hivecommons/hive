@@ -68,7 +68,7 @@ func (s *Server) InstallClaimHooks(base claims.Hooks) {
 	}
 	l.SetCommitCheck(s.integrationClaimCommit)
 	prevTaken := base.OnTakenOver
-	prevClaimed, prevReleased := base.OnClaimed, base.OnReleased
+	prevClaimed, prevReleased, prevOverride := base.OnClaimed, base.OnReleased, base.OnOwnerOverride
 	base.OnClaimed = func(c claims.Claim, outcome claims.Outcome) {
 		s.integrationClaimObserved(c)
 		if prevClaimed != nil {
@@ -84,7 +84,12 @@ func (s *Server) InstallClaimHooks(base claims.Hooks) {
 			prevReleased(c, reason)
 		}
 		s.contributorReleasedForHumanClaim(c, reason)
-		s.auditOwnerUnclaim(c, reason)
+	}
+	base.OnOwnerOverride = func(c claims.Claim, actor, reason string) {
+		if prevOverride != nil {
+			prevOverride(c, actor, reason)
+		}
+		s.auditOwnerUnclaim(c, actor, reason)
 	}
 	base.OnTakenOver = func(now, previous claims.Claim) {
 		s.contributeHub.noteContributorClaimReleased(previous)
@@ -102,12 +107,14 @@ func (s *Server) InstallClaimHooks(base claims.Hooks) {
 // claim someone else held (hivecommons/hive#24823) as the same claim_release
 // audit row a dashboard or admin MCP release writes, with the owner as the
 // actor. Those releases audit in handleClaimRelease; this one has no request.
-func (s *Server) auditOwnerUnclaim(c claims.Claim, reason string) {
-	owner, ok := claims.ParseOwnerUnclaimReason(reason)
-	if !ok {
+// The actor arrives through the ledger's OnOwnerOverride hook from the caller
+// that read the owner's comment, never from the reason text, which a holder's
+// own release can set to anything.
+func (s *Server) auditOwnerUnclaim(c claims.Claim, actor, reason string) {
+	if actor == "" {
 		return
 	}
-	s.AuditLog(owner, "claim_release", claimReleaseAuditDetail(c, reason), "")
+	s.AuditLog(actor, "claim_release", claimReleaseAuditDetail(c, reason), "")
 }
 
 // preemptDisplacedHolder is the "stop work and move on" signal for a relay
@@ -748,6 +755,8 @@ func (s *Server) handleClaimRelease(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 	}
 	reason := strings.TrimSpace(body.Reason)
+	// Only the server marks a release as an owner override.
+	reason = claims.StripOwnerOverride(reason)
 	if reason == "" {
 		reason = "released by " + holder
 	}

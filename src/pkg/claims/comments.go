@@ -74,14 +74,15 @@ func OwnerUnclaimReason(owner string) string {
 
 const ownerUnclaimPrefix = "/unclaim comment by "
 
-// ParseOwnerUnclaimReason returns the owner an OwnerUnclaimReason names.
-func ParseOwnerUnclaimReason(reason string) (string, bool) {
+// StripOwnerOverride removes any owner-override marker a caller wrote into a
+// free-text release reason, so only the server marks a release as an owner
+// override.
+func StripOwnerOverride(reason string) string {
 	reason = strings.TrimSpace(reason)
-	if !IsOwnerOverride(reason) || !strings.HasPrefix(reason, ownerUnclaimPrefix) {
-		return "", false
+	for IsOwnerOverride(reason) {
+		reason = strings.TrimSpace(strings.TrimSuffix(reason, strings.TrimSpace(OwnerOverrideSuffix)))
 	}
-	login := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(reason, ownerUnclaimPrefix), strings.TrimSpace(OwnerOverrideSuffix)))
-	return login, login != ""
+	return reason
 }
 
 // PreemptedLabel is the label a displaced holder should watch for.
