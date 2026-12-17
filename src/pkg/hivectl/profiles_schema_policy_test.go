@@ -190,4 +190,11 @@ func TestCapabilitiesAdvertisePreserveUnknown(t *testing.T) {
 	if !found {
 		t.Fatalf("features %v lack %s", caps.Features, FeatureProfilesPreserveUnknown)
 	}
+	signIn := false
+	for _, feature := range caps.Features {
+		signIn = signIn || feature == "github.sign_in_stdin"
+	}
+	if !signIn {
+		t.Fatalf("features %v lack github.sign_in_stdin", caps.Features)
+	}
 }
