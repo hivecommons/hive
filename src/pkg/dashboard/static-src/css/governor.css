@@ -103,6 +103,9 @@
     .gov-pr-verdict-row:hover, .gov-pr-verdict-row:focus-visible { background:var(--bg); }
     .gov-pr-verdict-colhead { cursor:default; color:var(--muted); font-size:var(--fs-2xs); text-transform:uppercase; letter-spacing:0.06em; border-top:0; }
     .gov-pr-verdict-nums { display:grid; grid-auto-flow:column; grid-auto-columns:6.5rem; text-align:right; font-variant-numeric:tabular-nums; }
+    .gov-pr-verdict-secondary, .gov-pr-verdict-marker { font-size:var(--fs-xs); }
+    .gov-pr-verdict-low-sample { color:var(--muted); }
+    .gov-pr-verdict-sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
     .gov-pr-verdict-reason { white-space:normal; }
     @media (max-width: 620px) {
       .gov-pr-verdict-row { grid-template-columns:1fr; }
