@@ -1999,6 +1999,12 @@ governor:
   merge_gate_self_satisfy_stage_050: false # default off; true also labels stage/050-review-pending
 ```
 
+All four knobs are also editable from the dashboard (Settings → Features →
+Auto-merge → "Self-satisfied merge gate", owner only, `PATCH
+/api/config/governor` with `merge_gate_self_satisfy_*` fields): the change is
+saved to hive.yaml, audited and applied on the next sweep pass without a
+restart — no yaml edit and spoke restart needed.
+
 The audit record carries the PR's stage (`stage=...`), so a write the
 `stage_050` opt-in made is distinguishable from an 080/095/100 one.
 
