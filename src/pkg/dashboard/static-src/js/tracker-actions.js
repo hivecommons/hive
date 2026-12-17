@@ -277,10 +277,19 @@
       if (!item || item.kind === 'pr') return [];
       return (Array.isArray(item.linked_prs) ? item.linked_prs : []).filter(lp => lp && stageTrackerPRParked(lp) && (!!lp.superseded || stageTrackerLinkedPROpen(lp, item))).map(lp => stageTrackerLinkedPRItem(item, lp));
     }
+    // Pure: whether the server's decision_needed lists an enabled merge option.
+    function stageTrackerOffersMerge(it) {
+      const d = it && it.decision_needed;
+      return !!d && Array.isArray(d.options) && d.options.some(o => !!o && !!o.enabled && (o.action === 'decide:merge-now' || o.action === 'decide:queue-merge'));
+    }
     function stageTrackerDecisionTarget(item) {
       if (!item) return null;
       const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
-      if (item.kind === 'pr') return stageTrackerPRParked(item) ? item : null;
+      // A PR whose server decision_needed offers an enabled merge option is
+      // a decision target even when the client's park signals miss it, so the
+      // enabled Merge now click never answers "nothing to act on"
+      // (hivecommons/hive#24924).
+      if (item.kind === 'pr') return stageTrackerPRParked(item) || stageTrackerOffersMerge(item) ? item : null;
       // Exactly one parked nested PR: the issue row decides it. Two or more
       // is ambiguous — each sub-row has its own menu, and the issue row
       // offers "Let hive decide — all N PRs" (hivecommons/hive#15009).

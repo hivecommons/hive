@@ -37,6 +37,7 @@ const src = [
   fn('stageTrackerLinkedPROpen', 'lp, issue'),
   fn('stageTrackerNestedOpenPRs', 'issue'),
   fn('stageTrackerPRParked', 'it'),
+  fn('stageTrackerOffersMerge', 'it'),
   fn('stageTrackerParkedNestedPRs', 'item'),
   fn('stageTrackerDecisionTarget', 'item'),
   fn('stageTrackerDelegateTargets', 'item'),
@@ -162,4 +163,15 @@ test('hive#18889: mid-flight head — decision verbs disabled with the reason, r
   const held = Object.assign({}, ci, { modifiers: ['needs-decision', 'hold'], hold: { by: 'octocat' } });
   const heldRow = api.gateHtml(held, held, Date.now());
   assert.ok(verbsOf(heldRow).includes('release') && !disabledOf(heldRow).includes('release'), heldRow);
+});
+
+test('hive#24924: a PR whose server options offer Merge now is a decision target', () => {
+  // Not parked by any client signal (no needs-decision, stage outside the
+  // decision stages, no manual_merge), yet the server offers merge-now.
+  const pr = { kind: 'pr', number: 167, stage: 90, modifiers: [], head: 'ce9868f6',
+    decision_needed: { options: [{ action: 'decide:merge-now', label: 'Merge now as maintainer', enabled: true }] } };
+  assert.strictEqual(api.targets(pr, 'decide:merge-now').length, 1, 'the enabled merge click has a target');
+  assert.strictEqual(api.accepts(pr, 'decide:merge-now'), true);
+  const off = Object.assign({}, pr, { decision_needed: { options: [{ action: 'decide:merge-now', enabled: false }] } });
+  assert.strictEqual(api.targets(off, 'decide:merge-now').length, 0, 'a disabled option does not make the row a target');
 });
