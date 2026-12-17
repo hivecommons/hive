@@ -203,6 +203,14 @@ type ContributorConnection struct {
 	role         string      // empty = task-driven mode, "scanner"/"reviewer"/etc. = role mode
 	clientRole   string      // relay-requested HIVE_AGENT_ROLE; owner assignment may override it
 	assignedRole string      // owner-selected role; "none" forces general work
+	// clankerAgent is true only when THIS connection was admitted through the
+	// Clanker-run agent path (roleClaimAllowedForRunner with clankerAgent=true):
+	// the role was on hub.clanker_agent_roles and the authenticated profile
+	// held an explicit per-identity grant for it. It is the server's record of
+	// how the agent runs, never the relay's claim; the status payload's runner
+	// field is derived from it, and a relay that did not clear the grant gate
+	// never sets it (see ClankerAgentRoles).
+	clankerAgent bool
 	connectedAt  time.Time
 	currentTask  *WSTaskAssign
 	// fixTasks are the fix-pr tasks in flight on this connection, keyed by
@@ -944,7 +952,16 @@ type WSMessage struct {
 	HiveName  string                      `json:"hive_name,omitempty"`
 	HelpLinks []config.ContributeHelpLink `json:"help_links,omitempty"`
 	Role      string                      `json:"role,omitempty"`
-	Standby   *WSStandby                  `json:"standby,omitempty"`
+	// ClankerAgent is the relay's REQUEST, on auth_response, to run the role
+	// named by Role as a hive agent inside its Clanker rather than as an
+	// ordinary contributor task. It is a request, never an assertion: the hub
+	// admits it only when the role is on hub.clanker_agent_roles AND the
+	// authenticated profile holds an explicit hub.clanker_agent_grants entry
+	// for that role, and the resulting runner identity is recorded on the
+	// server side. A relay that sets it without a grant is refused; one that
+	// does not set it keeps the historical contributor-relay behavior.
+	ClankerAgent bool       `json:"clanker_agent,omitempty"`
+	Standby      *WSStandby `json:"standby,omitempty"`
 	// WorkbenchVersion and Incarnation are optional on auth_response for an
 	// external-execution workbench peer; ext_* frames below are routed to the
 	// attached peer after auth_ok.
@@ -4050,9 +4067,14 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	if hasOwnerAgentRoleAssignment(profile) {
 		requestedRole = effectiveAssignedAgentRole(assignedRole)
 	}
+	// clankerAgent is the relay's request to run this role as a hive agent in
+	// its Clanker. It only selects the stricter gate; admission and the runner
+	// identity that follows are decided here, on the server, from the
+	// authenticated profile and the live config.
+	clankerAgent := msg.ClankerAgent
 	probeContributor := &ContributorConnection{profile: profile}
-	if requestedRole != "" {
-		if ok, reason := h.roleClaimAllowed(probeContributor, requestedRole); !ok {
+	if requestedRole != "" || clankerAgent {
+		if ok, reason := h.roleClaimAllowedForRunner(probeContributor, requestedRole, clankerAgent); !ok {
 			_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: reason, Role: requestedRole})
 			h.logRoleClaimRejected(profile.GitHubUsername, profile.TrustTier, requestedRole, reason)
 			h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "role_claim_rejected")
@@ -4192,6 +4214,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		role:                  requestedRole,
 		clientRole:            clientRole,
 		assignedRole:          assignedRole,
+		clankerAgent:          clankerAgent,
 		connectedAt:           time.Now(),
 		lastPong:              time.Now(),
 		capabilities:          caps,
