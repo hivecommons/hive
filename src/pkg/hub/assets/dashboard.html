@@ -1034,6 +1034,8 @@
     .ss-badge { font-size: var(--fs-xs); padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); border: 1px solid var(--border); color: var(--muted); }
     .ss-badge.on { color: var(--green); border-color: var(--green); }
     .ss-badge.pending { color: var(--amber); border-color: var(--amber); }
+    .ss-badge.fail { color: var(--red); border-color: var(--red); }
+    .ss-hive-build { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
     @keyframes spin { to { transform: rotate(360deg); } }
     @keyframes toast-in { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
     .hive-confirm-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 150; display: flex; align-items: center; justify-content: center; }
@@ -1556,6 +1558,7 @@
 
     <!-- Self-hosted hives the signed-in user registered through the
          self-service form (#18145): online badge, last accepted heartbeat,
+         build line (commit, channel, N behind, upgrade state — #24914),
          owner action buttons (Upgrade, Restart, Pause, Resume — #24791) with
          pending/delivered state, Rotate key and Remove. Hidden unless
          /api/hub/selfservice/status says the feature is on; filled by
@@ -14950,6 +14953,7 @@
             createdAt: v.created_at || '',
             lastHeartbeatAt: v.last_accepted_heartbeat_at || '',
             online: !!v.online,
+            build: selfServiceBuild(v.build),
             pendingActions: (v.pending_actions || []).map(function(a) {
               return {
                 id: String(a.id || ''),
@@ -14993,6 +14997,46 @@
       }
       return bits.join(' ');
     }
+    /* Build and upgrade state from the hive's latest heartbeat (#24914),
+       normalised to camelCase; null for a hive that has not reported any. */
+    function selfServiceBuild(b) {
+      if (!b) return null;
+      return {
+        version: String(b.version || ''),
+        gitHash: String(b.git_hash || ''),
+        channel: String(b.channel || ''),
+        imageTag: String(b.image_tag || ''),
+        autoUpgrade: !!b.auto_upgrade,
+        commitsBehind: (typeof b.commits_behind === 'number') ? b.commits_behind : null,
+        behindRef: String(b.behind_ref || ''),
+        upgrading: !!b.upgrading,
+        upgradeTarget: String(b.upgrade_target || ''),
+        pendingRestart: !!b.upgrade_pending_restart,
+        restartReason: String(b.restart_reason || ''),
+        upgradeFailed: !!b.upgrade_failed,
+        upgradeError: String(b.upgrade_error || ''),
+        upgradeFailedAt: String(b.upgrade_failed_at || '')
+      };
+    }
+    /* One line like a hosted row's build cell: commit and version, channel
+       (or the pinned tag), up to date / N behind, auto-upgrade, and the
+       upgrade state. Parts the spoke did not report are left out. */
+    function selfServiceBuildLine(h) {
+      var b = h.build;
+      if (!b) return '';
+      var bits = [];
+      if (b.gitHash) bits.push('<code title="Running commit">' + esc(b.gitHash) + '</code>');
+      if (b.version) bits.push('<span title="Version">' + esc(b.version) + '</span>');
+      if (b.channel) bits.push('<span class="ss-badge" title="Release channel of the image this hive runs">' + esc(b.channel) + '</span>');
+      else if (b.imageTag) bits.push('<span class="ss-badge" title="Image tag; not a release channel">tag ' + esc(b.imageTag) + '</span>');
+      if (b.commitsBehind === 0) bits.push('<span class="ss-badge on" title="At ' + escAttr(b.behindRef) + '">up to date</span>');
+      else if (b.commitsBehind > 0) bits.push('<span class="ss-badge pending" title="Commits behind ' + escAttr(b.behindRef) + '">' + esc(String(b.commitsBehind)) + ' behind</span>');
+      bits.push('<span title="The spoke\'s own auto_upgrade setting">auto-upgrade ' + (b.autoUpgrade ? 'on' : 'off') + '</span>');
+      if (b.upgrading) bits.push('<span class="ss-badge pending">Upgrading' + (b.upgradeTarget ? ' to ' + esc(b.upgradeTarget) : '') + '</span>');
+      if (b.pendingRestart) bits.push('<span class="ss-badge pending" title="' + escAttr(b.restartReason) + '">restart pending</span>');
+      if (b.upgradeFailed) bits.push('<span class="ss-badge fail" title="' + escAttr(b.upgradeError) + '">upgrade failed' + (b.upgradeFailedAt ? ' ' + esc(selfServiceAgo(b.upgradeFailedAt)) : '') + '</span>' + (b.upgradeError ? ' <span>' + esc(b.upgradeError) + '</span>' : ''));
+      return '<div class="ss-hive-build">' + bits.join(' ') + '</div>';
+    }
     function renderSelfServiceList() {
       var section = document.getElementById('selfservice-section');
       var list = document.getElementById('selfservice-list');
@@ -15021,6 +15065,7 @@
             '<button type="button" class="hv-btn btn-primary btn-sm" onclick="rotateSelfServiceHive(' + jsArg(h.id) + ')" title="Issue a new heartbeat key; the current one keeps working for a short overlap">Rotate key</button>' +
             '<button type="button" class="hv-btn btn-danger btn-sm" onclick="removeSelfServiceHive(' + jsArg(h.id) + ')" title="Revoke the key and remove this hive from the hub">Remove</button>' +
           '</div>' +
+          selfServiceBuildLine(h) +
           '<div class="ss-hive-meta">' +
             selfServiceActionBadges(h) +
             (h.org ? 'org ' + esc(h.org) + ' · ' : '') +

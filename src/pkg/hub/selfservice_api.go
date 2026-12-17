@@ -291,6 +291,9 @@ type selfServiceHiveView struct {
 	// so My Hives can show what is waiting for the next heartbeat and what
 	// has already been delivered. Oldest first.
 	PendingActions []selfServiceOwnerActionView `json:"pending_actions,omitempty"`
+	// Build is what the hive's latest heartbeat says about the build it runs
+	// and its upgrade state (#24914); nil until the first heartbeat.
+	Build *selfServiceBuildView `json:"build,omitempty"`
 }
 
 // selfServiceOwnerActionView is what the API shows about one owner-queued
@@ -502,7 +505,9 @@ func (s *HubServer) handleSelfServiceList(w http.ResponseWriter, r *http.Request
 	views := make([]selfServiceHiveView, 0)
 	for _, h := range s.selfService.list() {
 		if selfServiceOwns(h, login) {
-			views = append(views, selfServiceView(h, s.selfServiceOnline(h.ID)))
+			v := selfServiceView(h, s.selfServiceOnline(h.ID))
+			v.Build = s.selfServiceBuild(h.ID)
+			views = append(views, v)
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
