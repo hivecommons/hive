@@ -563,9 +563,25 @@ detect_cli() {
       # with a fresh HOME: empty listing; OPENAI_API_KEY set:
       # `openai effective=env:...`). Its exit status is always 0, so the
       # listing is the signal, not the code.
+      #
+      # This passes when ANY provider has an effective credential, not
+      # necessarily the provider the configured --model routes to: the only
+      # verified output sample is the single `openai effective=env:...` line
+      # above, and how a --model value maps to a listed provider is not
+      # documented, so matching per provider would mean guessing the format.
+      # A wrong-provider setup still fails at run time, bounded by the relay
+      # startup deadline (HEADLESS_STREAMING_BACKENDS).
+      #
+      # The CLI is a Node program with a slow startup, so bound the probe
+      # (20 s) where `timeout` exists; a probe that times out has printed no
+      # effective= line and reports NOT_AUTHED.
+      local -a openclaw_status=(openclaw models status)
+      if command -v timeout &>/dev/null; then
+        openclaw_status=(timeout 20 openclaw models status)
+      fi
       if ! openclaw --version &>/dev/null; then
         echo "NOT_AUTHED"
-      elif openclaw models status </dev/null 2>/dev/null | grep -q 'effective='; then
+      elif "${openclaw_status[@]}" </dev/null 2>/dev/null | grep -q 'effective='; then
         echo "OK"
       else
         echo "NOT_AUTHED"
