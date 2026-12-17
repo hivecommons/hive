@@ -1,0 +1,1 @@
+- When a claim's stage write times out, the claim label it just applied is now rolled back instead of staying on an issue at `stage/010-actionable`: the rollback no longer reuses the already-expired request deadline ([#24534](https://github.com/hivecommons/hive/issues/24534)).

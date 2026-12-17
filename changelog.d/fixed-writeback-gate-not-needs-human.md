@@ -1,1 +1,0 @@
-- A PR whose stage label the write-back gate suppressed (backfill off, no opt-in label, repo not listed, etc.) is no longer classified as "needs human" (Decide band). It now appears as "Blocked by writeback gate" with the gate's specific refusal reason. The hive retries the write on every sweep; fixing the policy unblocks it.

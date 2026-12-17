@@ -53,7 +53,7 @@ const (
 	// sandboxReadGHPlaceholder only lets gh start: it refuses to run with no
 	// token. It is not a credential; the relay strips every Authorization header
 	// and attaches its own read token.
-	sandboxReadGHPlaceholder = "hive-relay-placeholder"
+	sandboxReadGHPlaceholder = sandbox.RelayGHTokenPlaceholder
 
 	sandboxGitHubReadPrompt = `[hive:sandbox-github-reads]
 This Job is enrolled in Hive's GitHub read relay. Use any PR snapshot and checkout listed below first. For other GitHub reads, use REST GETs through the relay instead of the gh read commands in the task instructions. The relay uses the sandbox's HTTPS_PROXY and CA bundle and attaches read authentication when available. Do not log in to gh or supply an Authorization header.

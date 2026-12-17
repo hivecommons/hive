@@ -45,7 +45,7 @@ func TestSendFixTask_QueueGatedBase(t *testing.T) {
 	}
 	c := &ContributorConnection{}
 
-	msg := hub.sendFixTask(c, "gate-user", &fixqueue.Dispatch{ID: "gated", Mode: fixqueue.ModeBoundary,
+	msg := hub.sendFixTask(c, &fixqueue.Dispatch{ID: "gated", Mode: fixqueue.ModeBoundary,
 		Items: []fixqueue.Item{{Repo: "queue-org/repo", Number: 1}}}, false)
 	if len(msg.FixPRs) != 1 || !msg.FixPRs[0].QueueGated || msg.FixPRs[0].BaseRef != "main" {
 		t.Fatalf("gated PR: fix_prs = %+v", msg.FixPRs)
@@ -54,7 +54,7 @@ func TestSendFixTask_QueueGatedBase(t *testing.T) {
 		t.Errorf("gated prompt missing the merge-queue note:\n%s", msg.Prompt)
 	}
 
-	msg = hub.sendFixTask(c, "gate-user", &fixqueue.Dispatch{ID: "ungated", Mode: fixqueue.ModeBoundary,
+	msg = hub.sendFixTask(c, &fixqueue.Dispatch{ID: "ungated", Mode: fixqueue.ModeBoundary,
 		Items: []fixqueue.Item{{Repo: "queue-org/repo", Number: 2}}}, false)
 	if len(msg.FixPRs) != 1 || msg.FixPRs[0].QueueGated {
 		t.Fatalf("ungated PR: fix_prs = %+v", msg.FixPRs)
@@ -73,7 +73,7 @@ func TestSendFixTask_NoQueueGateCheckSkipsBaseRead(t *testing.T) {
 		t.Error("the PR was read with no queue-gate check installed")
 		return nil, nil
 	}
-	msg := hub.sendFixTask(&ContributorConnection{}, "gate-user", &fixqueue.Dispatch{ID: "none", Mode: fixqueue.ModeBoundary,
+	msg := hub.sendFixTask(&ContributorConnection{}, &fixqueue.Dispatch{ID: "none", Mode: fixqueue.ModeBoundary,
 		Items: []fixqueue.Item{{Repo: "queue-org/repo", Number: 1, Title: "red", URL: "https://github.com/queue-org/repo/pull/1", HeadSHA: "abc123"}}}, false)
 	if msg.FixPRs[0].QueueGated || strings.Contains(msg.Prompt, "merge queue") {
 		t.Errorf("no check installed: fix_prs = %+v prompt:\n%s", msg.FixPRs, msg.Prompt)

@@ -25,6 +25,12 @@ const (
 	// profile, relay, repository selection, tracked hub and preset — so a
 	// client may share the file with a newer hivectl without losing fields.
 	FeatureProfilesPreserveUnknown = "profiles.preserve_unknown"
+
+	// FeatureAILoginClaude means this hivectl has `hivectl ai-login claude`
+	// (#24542): the Claude Code browser-link sign-in without a terminal.
+	// Whether the host can run it (the claude CLI must be on PATH) is
+	// reported separately by `hivectl capabilities` as feature availability.
+	FeatureAILoginClaude = "ai_login.claude"
 )
 
 // Capabilities is the `hivectl capabilities` report.
@@ -40,7 +46,7 @@ type Capabilities struct {
 
 // Features lists the features this hivectl supports, sorted.
 func Features() []string {
-	features := []string{FeatureProfilesPreserveUnknown}
+	features := []string{FeatureProfilesPreserveUnknown, FeatureAILoginClaude}
 	sort.Strings(features)
 	return features
 }

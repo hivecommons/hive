@@ -22,6 +22,11 @@ func TestByteBoundAdmissionPreservesCompletionAndRecoveryHeadroom(t *testing.T) 
 		c.Retention, c.AckRetention, c.Lease = byteCapacityRetention, byteCapacityRetention, MinLease
 		c.Dedup = MinDedup
 		c.RetryDelay, c.MaxRetryDelay = MinRetryDelay, MinRetryDelay
+		// Every receipt operation decodes and re-encodes a group state that sits
+		// within one delivery of maxStateBytes. Under -race on a loaded CI runner
+		// a single near-cap ACK has exceeded DefaultTimeout (#24768); this test
+		// checks byte admission, not latency, so give operations the max budget.
+		c.Timeout = MaxTimeout
 	})
 	ctx := context.Background()
 	clock := time.Now().UTC().Truncate(time.Second).Add(time.Second - time.Nanosecond)

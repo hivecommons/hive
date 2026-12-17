@@ -279,6 +279,10 @@ func (h *ContributeWSHub) requeueDirectedWork(user string, sched *fixqueue.Sched
 			Cause:                 fixqueue.Cause{Signature: authorDirectionReason},
 			Summary:               ask,
 			HumanChangesRequested: true,
+			// Bind the direction to its author so the global queue's
+			// dispatch filter offers it to the author's relay only
+			// (hivecommons/hive#24343).
+			Owner: user,
 		}
 		if !h.claimAuthorDirection(user, sched, ai.Key, head, item, now) {
 			continue

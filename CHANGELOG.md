@@ -11,6 +11,57 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.257.0)
+
+### Added
+
+- `hivectl ai-login claude` signs Claude Code in through a browser link without a terminal ([#24542](https://github.com/hivecommons/hive/issues/24542)): it runs Claude Code's own `claude auth login` with pipes instead of a TTY and streams the browser link as JSON lines (`open_url`, `need_code`, `done` with account and expiry, schema `hive.ai_login/v1`), reading the pasted code from stdin and never printing it. Credentials land in `~/.claude/.credentials.json`, the file the contributor relay launcher already stages from, so the existing access-token-only and re-stage rules hold unchanged. `--status` reports the login as signed_in, expiring, expired or signed_out as JSON, and `hivectl capabilities` lists the feature as `ai_login.claude` and reports, under `feature_availability`, whether the claude CLI is on this machine's PATH, for clients such as Forager.
+- Settings → General now has a one-line Description field where a hive owner sets, changes or clears `project.description`, the summary a hub lists next to the hive's name, so owners of hosted hives no longer have to edit the configuration file; a value with markup, a link, a second line or more than 200 characters is refused with the reason, and `governor.general_settings` in the admin MCP accepts the same field ([#24616](https://github.com/hivecommons/hive/issues/24616)).
+
+### Fixed
+
+- **Hub navbar overlap**: The avatar/flag cluster no longer overlaps the "Benchmarks" nav item at ~1280px. The nav's grid track now uses `minmax(0, max-content)` so it can shrink; the nav declares `min-width: 0; overflow: hidden` and its links `overflow: hidden; text-overflow: ellipsis` so items truncate with an ellipsis before anything can overlap. The avatar cluster stays in the nav's flex flow with `flex: none` and is never absolutely positioned.
+
+- **Beginner tier rebalance**: Beginner "My Hives" now shows one full-width row per hive with: hive name (unbroken, ellipsized if needed), plain state word ("Ready" / "Needs attention" / "Setting up"), the repo as `owner/name` linked to its forge, one honest activity line ("Last active 12 minutes ago" or "No activity yet" — never a fabricated relative time), and a single "Open your hive" primary action. A hive that went offline and was pruned from the registry reads "Needs attention" with "Last active …" from its offline record, never "Setting up" / "No activity yet" — only a hive the hub has truly never heard from is "Setting up". The page-level "N hives need attention. See what needs fixing." line remains as the only pointer into attention detail. Hidden in Beginner: Usage panel, fleet table and columns, GROUP BY, saved views, both search boxes, version SHA badge with behind/next-check/Upgrade, per-row toggles, SURGE, Iss/PRs/Ctr. Intermediate and Full tiers unchanged.
+
+## 2026-12-17 (v6.256.1)
+
+### Fixed
+
+- Delegated decisions that cannot be carried out (capability gaps, adoption
+  disabled, workflows permission missing) now return a distinguishable "stuck"
+  job status instead of silently appearing as "done". The job status endpoint
+  and operator action ledger record the plain-language reason.
+
+- Items with stuck delegated decisions due to hive capability gaps no longer
+  count as "your turn" human work. They are reclassified as health items
+  ("Hive cannot act: <reason>") so the aggregate your-turn count is honest.
+
+- The `/api/status` your-turn aggregate is now invalidated immediately when a
+  delegated decision completes, so the count reflects the decision on the next
+  read instead of surviving a stale snapshot.
+
+## 2026-12-17 (v6.256.0)
+
+### Added
+
+- hivectl commands that change state (`hives add/use/remove/set` and the other profile edits, `hives hub add/adopt/follow/refresh/remove`, `contribute login`, `contribute tokens revoke`) now print one `hive.result/v1` object on stdout with `-o json`, `yaml` or `jsonl`, reporting `ok`, `changed`, `warnings` and an `error` code that matches the exit code; their human text moves to stderr. `hivectl hives list -o json` now includes each hive's `relays` ([#24536](https://github.com/hivecommons/hive/issues/24536)).
+
+## 2026-12-17 (v6.255.0)
+
+### Added
+
+- The Prow merge-gate self-satisfaction knobs (`governor.merge_gate_self_satisfy_enabled`, `_soak`, `_max_per_pass`, `_stage_050`) are editable from the dashboard (Settings → Features → Auto-merge → Self-satisfied merge gate, owner-only `PATCH /api/config/governor`): saved to hive.yaml, audited and applied on the next sweep pass without a yaml edit and spoke restart ([#24363](https://github.com/hivecommons/hive/issues/24363)).
+
+## 2026-12-17 (v6.254.1)
+
+### Fixed
+
+- The read relay's placeholder `GH_TOKEN` (`hive-relay-placeholder`) now survives the sandbox env credential filter, so plain `gh` finally starts in enrolled Kubernetes Jobs; every other `GH_TOKEN` value and every other token name is still dropped ([#24623](https://github.com/hivecommons/hive/issues/24623), follow-up to [#24719](https://github.com/hivecommons/hive/pull/24719) and [#24772](https://github.com/hivecommons/hive/pull/24772)).
+- Plain `gh` now starts in enrolled sandbox Jobs: the agent env scrub no longer removes the non-secret read relay placeholder `GH_TOKEN`, and the relay's per-Job burst rises from 60 to 200 requests so a burst of `gh` reads does not hit 429 ([#24623](https://github.com/hivecommons/hive/issues/24623), follow-up to [#24719](https://github.com/hivecommons/hive/pull/24719)).
+- A contributor model exception granted or removed after a relay connected now reaches that live connection at once, instead of being ignored until the relay reconnects ([#24654](https://github.com/hivecommons/hive/issues/24654)). A connection kept the profile copy it took at connect, so turning on Reject Unknown Models held a relay whose exception had just been granted (`relay_rejected reason=model_not_accepted` on a connection the exception on disk admits), and a relay admitted only by its exception kept being served after the exception was removed. Granting or removing an exception now refreshes the profile on the contributor's live connections and re-runs the Model Filter on each, so a hold lifts or applies without a reconnect.
+- A PR whose stage label the write-back gate suppressed (backfill off, no opt-in label, repo not listed, etc.) is no longer classified as "needs human" (Decide band). It now appears as "Blocked by writeback gate" with the gate's specific refusal reason. The hive retries the write on every sweep; fixing the policy unblocks it.
+
 ## 2026-12-17 (v6.254.0)
 
 ### Added
