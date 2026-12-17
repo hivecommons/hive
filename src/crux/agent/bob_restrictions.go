@@ -380,7 +380,17 @@ func bobRestrictionFileCurrent(path string, want []byte, denied []string, hookCm
 	if hookCmd != "" {
 		merged = bobguard.WithGuardHook(merged, hookCmd)
 	}
-	return reflect.DeepEqual(cur, merged)
+	// The merge may add typed slices; round-trip through JSON so both sides
+	// hold the generic types json.Unmarshal produces before comparing.
+	raw, err := json.Marshal(merged)
+	if err != nil {
+		return false
+	}
+	var norm map[string]any
+	if json.Unmarshal(raw, &norm) != nil {
+		return false
+	}
+	return reflect.DeepEqual(cur, norm)
 }
 
 // applyBobAgentConfig is the launch hook for MCP connections and restrictions.
