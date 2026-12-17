@@ -449,6 +449,9 @@ func BuildFrontendStatus(
 	ghRateLimits := buildGHRateLimits(ghClient, ctx, cfg)
 
 	agents, hiddenAgents := buildAgentsWithHidden(agentStatuses, cfg, govState)
+	// Runner identity is the server's record of how each agent runs, stamped
+	// from the live admitted Clanker connections; unmarked stays in-hive.
+	annotateAgentRunners(agents, options.hub)
 	fleetRun := applyRunMeter(defaultRunMeter, agents, agentStatuses, tokenCollector, time.Now())
 	health := buildHealth(ghClient, ctx)
 	mergeAgentAuthHealth(health, agents)

@@ -8,6 +8,60 @@ import (
 	"github.com/hivecommons/hive/pkg/governor"
 )
 
+// agentRunnerClanker is the FrontendAgent.Runner value for an agent a
+// contributor relay is running in its Clanker. The empty value means the hive
+// itself, which is the default and must stay the safe assumption.
+const agentRunnerClanker = "clanker"
+
+// ClankerAgentRoles reports the agent roles a connected, admitted Clanker-run
+// agent is running RIGHT NOW. Only connections the hub admitted through the
+// Clanker grant path (c.clankerAgent) count: a relay admitted through the
+// ordinary contributor-relay role path is contributor work, not a hive agent
+// runner, and marking it would report a Clanker-run agent the hive never
+// permitted. Freshness follows RoleCoverage's heartbeat rule so an agent
+// whose Clanker vanished is reported in-hive again rather than stale.
+//
+// The answer is computed from the live connection set and the live config on
+// every call, so removing a grant or a role takes effect on the next
+// resolution without a restart.
+func (h *ContributeWSHub) ClankerAgentRoles(now time.Time) map[string]bool {
+	if h == nil {
+		return nil
+	}
+	roles := map[string]bool{}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, c := range h.connections {
+		if c == nil || !c.clankerAgent {
+			continue
+		}
+		c.mu.Lock()
+		role := normalizeAgentRole(c.role)
+		fresh := now.Sub(c.lastPong) <= wsHeartbeatTimeout
+		c.mu.Unlock()
+		if role == "" || !fresh {
+			continue
+		}
+		roles[role] = true
+	}
+	return roles
+}
+
+// annotateAgentRunners stamps each agent with the runner the SERVER knows.
+// It always assigns, so a vendored or cached copy cannot keep a stale
+// "clanker" label after the grant or the connection is gone: an agent the
+// live set does not name is explicitly in-hive (empty).
+func annotateAgentRunners(agents []FrontendAgent, hub *ContributeWSHub) {
+	roles := hub.ClankerAgentRoles(time.Now())
+	for i := range agents {
+		if roles[agents[i].Name] {
+			agents[i].Runner = agentRunnerClanker
+			continue
+		}
+		agents[i].Runner = ""
+	}
+}
+
 // RoleCoverage reports which connected contributor relays are acting as which
 // agent role right now, keyed by role, for the governor's contributor-first
 // gate (`agents.<name>.contributor_first`; see pkg/governor/contributor_first.go).

@@ -1249,10 +1249,17 @@ type FrontendAgent struct {
 	DisplayName string `json:"displayName,omitempty"`
 	Description string `json:"description,omitempty"`
 	Role        string `json:"role,omitempty"`
-	SortOrder   int    `json:"sortOrder"`
-	Emoji       string `json:"emoji,omitempty"`
-	Color       string `json:"color,omitempty"`
-	BeadRole    string `json:"beadRole,omitempty"`
+	// Runner says WHERE this agent is running: empty means in the hive, which
+	// is the default and the only value a hive that never enables Clanker-run
+	// agents produces. "clanker" means a contributor relay was admitted
+	// through the Clanker-run agent grant path for this role and is running
+	// it, as recorded by the server (see ContributeWSHub.ClankerAgentRoles).
+	// It is never sent by a client and never derived from a client claim.
+	Runner    string `json:"runner,omitempty"`
+	SortOrder int    `json:"sortOrder"`
+	Emoji     string `json:"emoji,omitempty"`
+	Color     string `json:"color,omitempty"`
+	BeadRole  string `json:"beadRole,omitempty"`
 	// Effect is the agent's queue effect (produces/resolves/gates), the class
 	// the auto-balancer and Drain mode act on (hivecommons/hive#22459). It
 	// honours a configured queue_effect (hivecommons/hive#22460).
@@ -4355,6 +4362,13 @@ func (s *Server) buildFrontendInception() *FrontendInception {
 // cadence. Skipped if a full status was broadcast within the last 5 seconds
 // to avoid redundant renders on the frontend.
 func (s *Server) BroadcastAgentStatus(payload *AgentStatusPayload) {
+	// The fast agent-only payload is built without the hub, so stamp the
+	// server's runner record here before it is cached or sent: an agent a
+	// live admitted Clanker is running reads as clanker, everything else as
+	// in-hive (see ClankerAgentRoles).
+	if payload != nil {
+		annotateAgentRunners(payload.Agents, s.contributeHub)
+	}
 	// Refresh the cached snapshot FIRST, ahead of the skip below: even when the
 	// SSE frame is redundant, /api/status and the SSE replay frame must not be
 	// left serving eval-cycle-old liveness (#7526).
@@ -4383,6 +4397,8 @@ func (s *Server) BroadcastAgentStatusNow(payload *AgentStatusPayload) {
 	if payload == nil {
 		return
 	}
+	// Same server-side runner stamp as BroadcastAgentStatus.
+	annotateAgentRunners(payload.Agents, s.contributeHub)
 	// Refresh the cached snapshot immediately so /api/status stays fresh.
 	s.RefreshAgentSnapshot(payload)
 

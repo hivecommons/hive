@@ -61,9 +61,35 @@ func hasAgentRoleGrant(profile *ContributorProfile, role string) bool {
 	return false
 }
 
+// roleClaimAllowed is the ordinary contributor-relay role claim: the role
+// must be one hub.contribute_delegatable_roles permits. It is the historical
+// path and is unchanged.
 func (h *ContributeWSHub) roleClaimAllowed(c *ContributorConnection, role string) (bool, string) {
+	return h.roleClaimAllowedForRunner(c, role, false)
+}
+
+// roleClaimAllowedForRunner decides one role claim. clankerAgent says the
+// relay asked to RUN this hive agent role in a Clanker (auth_response
+// clanker_agent), which is the stricter, default-deny path in
+// hub.clanker_agent_roles / hub.clanker_agent_grants. This function is the
+// ONE place the two paths diverge:
+//
+//   - an ordinary claim follows contribute_delegatable_roles exactly as
+//     before, including the per-role operator grant for privileged roles;
+//   - a Clanker claim must instead clear the Clanker allow-list AND hold an
+//     explicit per-identity grant for this role (config.ClankerAgentAllowed).
+//     The separate grant list replaces the privileged-role grant requirement
+//     because it is that path's explicit authorization.
+//
+// Everything else applies to both paths and is never bypassed: the role must
+// name a configured, enabled agent, and the contributor's trust tier must be
+// at least the role floor (unknown or revoked tiers fail closed).
+func (h *ContributeWSHub) roleClaimAllowedForRunner(c *ContributorConnection, role string, clankerAgent bool) (bool, string) {
 	role = normalizeAgentRole(role)
 	if role == "" {
+		if clankerAgent {
+			return false, "a Clanker-run hive agent must name a role"
+		}
 		return true, ""
 	}
 	if role == "supervisor" {
@@ -76,6 +102,10 @@ func (h *ContributeWSHub) roleClaimAllowed(c *ContributorConnection, role string
 		// Unit-test and legacy no-config hubs have no work-selector config to
 		// consult. Preserve their historical "role is a display label" behavior;
 		// real hives have Config and are gated below before any role-shaped task.
+		// A Clanker claim cannot be proven against nothing, so it fails closed.
+		if clankerAgent {
+			return false, "Clanker-run hive agents require a configured hive"
+		}
 		return true, ""
 	}
 	cfg := h.server.deps.Config
@@ -86,7 +116,11 @@ func (h *ContributeWSHub) roleClaimAllowed(c *ContributorConnection, role string
 	if !agent.Enabled {
 		return false, fmt.Sprintf("agent role %q is disabled", role)
 	}
-	if !cfg.Hub.IsContributeRoleDelegatable(role) {
+	if clankerAgent {
+		if ok, reason := cfg.Hub.ClankerAgentAllowed(c.profile.GitHubUsername, role); !ok {
+			return false, reason
+		}
+	} else if !cfg.Hub.IsContributeRoleDelegatable(role) {
 		return false, fmt.Sprintf("agent role %q is not enabled for contributor delegation", role)
 	}
 	tier := normalizeAgentRole(c.profile.TrustTier)
@@ -97,7 +131,7 @@ func (h *ContributeWSHub) roleClaimAllowed(c *ContributorConnection, role string
 	if trustTierRank[tier] < trustTierRank[minTier] {
 		return false, fmt.Sprintf("trust tier %q cannot claim agent role %q", tier, role)
 	}
-	if roleClaimNeedsGrant[role] && !hasAgentRoleGrant(c.profile, role) {
+	if !clankerAgent && roleClaimNeedsGrant[role] && !hasAgentRoleGrant(c.profile, role) {
 		return false, fmt.Sprintf("agent role %q requires an operator grant", role)
 	}
 	return true, ""
