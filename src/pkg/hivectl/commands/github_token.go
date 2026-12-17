@@ -72,12 +72,13 @@ func argsNoSecret(_ *cobra.Command, args []string) error {
 	return nil
 }
 
-// flagErrorNoSecret replaces pflag's parse errors for `github token set`.
+// flagErrorNoSecret replaces pflag's parse errors for the commands that read a
+// token (`github token set`, `contribute github-sign-in`).
 // Those errors quote the offending value ("invalid argument \"ghp_...\" for
 // --stdin", "unknown flag: --ghp_..."), and on this command any value may be
 // the token typed in the wrong place, so none of it is repeated.
-func flagErrorNoSecret(_ *cobra.Command, _ error) error {
-	return &usageError{message: "invalid flags for `hivectl github token set` (the value is not repeated in case it is a token); the only command flag is --stdin"}
+func flagErrorNoSecret(cmd *cobra.Command, _ error) error {
+	return &usageError{message: "invalid flags for `" + cmd.CommandPath() + "` (the value is not repeated in case it is a token); the only command flag is --stdin"}
 }
 
 // githubTokenSetCommand reads the new token from stdin or a hidden prompt,

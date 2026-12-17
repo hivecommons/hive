@@ -70,6 +70,7 @@ func NewRootCommand(in io.Reader, out, errOut io.Writer) *cobra.Command {
 	root.PersistentFlags().DurationVar(&options.timeout, "timeout", 30*time.Second, "request or stream timeout")
 	root.PersistentFlags().StringVarP(&options.output, "output", "o", "table", "output format: table, json, yaml, or jsonl")
 
+	root.AddCommand(newVersionCommand(env))
 	root.AddCommand(newSystemCommand(env))
 	root.AddCommand(newAgentCommand(env))
 	root.AddCommand(newKnowledgeCommand(env))
@@ -78,6 +79,7 @@ func NewRootCommand(in io.Reader, out, errOut io.Writer) *cobra.Command {
 	root.AddCommand(newObserveCommand(env))
 	root.AddCommand(newEnrollCommand(env))
 	root.AddCommand(newHivesCommand(env))
+	root.AddCommand(newRelayCommand(env))
 	root.AddCommand(newContributeCommand(env))
 	root.AddCommand(newOkToTestTemplateCommand(env))
 	root.AddCommand(newClaimCommand(env))
@@ -94,6 +96,7 @@ func NewRootCommand(in io.Reader, out, errOut io.Writer) *cobra.Command {
 	root.AddCommand(newLoginCommand(env))
 	root.AddCommand(newLogoutCommand(env))
 	root.AddCommand(newSkinsCommand(env))
+	root.AddCommand(newCapabilitiesCommand(env))
 	return root
 }
 
@@ -220,6 +223,12 @@ func ExitCode(err error) int {
 			return ExitAuth
 		}
 		return ExitAPI
+	}
+	// A GitHub sign-in GitHub refused, or one without the scopes the
+	// contributor flow needs (#24539), is an authentication failure.
+	var missingScopes *hivectl.MissingGitHubScopesError
+	if errors.Is(err, hivectl.ErrGitHubSignInRejected) || errors.As(err, &missingScopes) {
+		return ExitAuth
 	}
 	var connectionErr *hivectl.ConnectionError
 	if errors.As(err, &connectionErr) || errors.Is(err, context.DeadlineExceeded) {

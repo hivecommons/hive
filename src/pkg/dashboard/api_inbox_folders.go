@@ -1,0 +1,213 @@
+package dashboard
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/hivecommons/hive/pkg/inbox"
+)
+
+// Inbox folders, Apple Mail style (hivecommons/hive#24421): user-created
+// folders with a stable id and a display name, per-identity sidecar state
+// (pkg/inbox/folders.go), each item in at most one folder, unfiled items
+// being the Inbox. Folder writes are owner/read-write like the other Inbox
+// actions that change an item; a read-only viewer still sees folders and
+// items in GET /api/inbox. Deleting a folder returns its items to the Inbox
+// and deletes nothing.
+
+// maxInboxFolderMoveItems bounds one bulk move.
+const maxInboxFolderMoveItems = 500
+
+func (s *Server) registerInboxFolderRoutes() {
+	s.mux.HandleFunc("POST /api/inbox/folders", s.handleInboxFolderCreate)
+	s.mux.HandleFunc("POST /api/inbox/folders/{id}/rename", s.handleInboxFolderRename)
+	s.mux.HandleFunc("POST /api/inbox/folders/{id}/delete", s.handleInboxFolderDelete)
+	s.mux.HandleFunc("POST /api/inbox/folders/move", s.handleInboxFolderMove)
+}
+
+// inboxFolderStore returns the folder store, or refuses the request when
+// folders are not enabled on this hive.
+func (s *Server) inboxFolderStore(w http.ResponseWriter, svc *inbox.Service) (*inbox.FolderStore, bool) {
+	fs := svc.Folders()
+	if fs == nil {
+		jsonError(w, "folders are not available on this hive", http.StatusNotFound)
+		return nil, false
+	}
+	return fs, true
+}
+
+// InboxFolderResponse is POST /api/inbox/folders (create) and
+// POST /api/inbox/folders/{id}/rename.
+type InboxFolderResponse struct {
+	Folder inbox.Folder `json:"folder"`
+}
+
+// handleInboxFolderCreate (owner or read-write) adds a folder for the
+// requesting identity. Audited as inbox_folder_create.
+func (s *Server) handleInboxFolderCreate(w http.ResponseWriter, r *http.Request) {
+	if !requireInboxShareRole(w, r) {
+		return
+	}
+	svc, ok := s.inboxService(w)
+	if !ok {
+		return
+	}
+	fs, ok := s.inboxFolderStore(w, svc)
+	if !ok {
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := decodeBody(r, &req); err != nil {
+		jsonError(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	user := requestUser(r)
+	f, err := fs.CreateFolder(user, strings.TrimSpace(req.Name))
+	if err != nil {
+		s.inboxFolderWriteError(w, err)
+		return
+	}
+	s.auditFromRequest(r, "inbox_folder_create", auditDetail("folder", f.ID, "name", f.Name, "actor", user), "")
+	jsonStatusResponse(w, http.StatusCreated, InboxFolderResponse{Folder: f})
+}
+
+// handleInboxFolderRename (owner or read-write) changes a folder's display
+// name; the id, and so every membership, stays. Audited as
+// inbox_folder_rename.
+func (s *Server) handleInboxFolderRename(w http.ResponseWriter, r *http.Request) {
+	if !requireInboxShareRole(w, r) {
+		return
+	}
+	svc, ok := s.inboxService(w)
+	if !ok {
+		return
+	}
+	fs, ok := s.inboxFolderStore(w, svc)
+	if !ok {
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := decodeBody(r, &req); err != nil {
+		jsonError(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	user, id := requestUser(r), strings.TrimSpace(r.PathValue("id"))
+	if err := fs.RenameFolder(user, id, strings.TrimSpace(req.Name)); err != nil {
+		s.inboxFolderWriteError(w, err)
+		return
+	}
+	f, _ := fs.Folder(user, id)
+	s.auditFromRequest(r, "inbox_folder_rename", auditDetail("folder", id, "name", f.Name, "actor", user), "")
+	jsonResponse(w, InboxFolderResponse{Folder: f})
+}
+
+// InboxFolderDeleteResponse is POST /api/inbox/folders/{id}/delete.
+type InboxFolderDeleteResponse struct {
+	// Returned is how many items went back to the Inbox; nothing was
+	// deleted but the folder.
+	Returned int `json:"returned"`
+}
+
+// handleInboxFolderDelete (owner or read-write) removes a folder and returns
+// its items to the Inbox. No item is ever deleted. Audited as
+// inbox_folder_delete.
+func (s *Server) handleInboxFolderDelete(w http.ResponseWriter, r *http.Request) {
+	if !requireInboxShareRole(w, r) {
+		return
+	}
+	svc, ok := s.inboxService(w)
+	if !ok {
+		return
+	}
+	fs, ok := s.inboxFolderStore(w, svc)
+	if !ok {
+		return
+	}
+	user, id := requestUser(r), strings.TrimSpace(r.PathValue("id"))
+	returned, err := fs.DeleteFolder(user, id)
+	if err != nil {
+		s.inboxFolderWriteError(w, err)
+		return
+	}
+	s.auditFromRequest(r, "inbox_folder_delete", auditDetail("folder", id, "returned", strconv.Itoa(returned), "actor", user), "")
+	jsonResponse(w, InboxFolderDeleteResponse{Returned: returned})
+}
+
+type inboxFolderMoveRequest struct {
+	Items []struct {
+		Source string `json:"source"`
+		ItemID string `json:"item_id"`
+	} `json:"items"`
+	// FolderID is the target folder; empty returns the items to the Inbox.
+	FolderID string `json:"folder_id"`
+}
+
+// InboxFolderMoveResponse is POST /api/inbox/folders/move.
+type InboxFolderMoveResponse struct {
+	Moved    int    `json:"moved"`
+	FolderID string `json:"folder_id"`
+}
+
+// handleInboxFolderMove (owner or read-write) files items in a folder (or
+// back in the Inbox with an empty folder_id). Audited as inbox_folder_move.
+func (s *Server) handleInboxFolderMove(w http.ResponseWriter, r *http.Request) {
+	if !requireInboxShareRole(w, r) {
+		return
+	}
+	svc, ok := s.inboxService(w)
+	if !ok {
+		return
+	}
+	fs, ok := s.inboxFolderStore(w, svc)
+	if !ok {
+		return
+	}
+	var req inboxFolderMoveRequest
+	if err := decodeBody(r, &req); err != nil || len(req.Items) == 0 {
+		jsonError(w, "items[] is required", http.StatusBadRequest)
+		return
+	}
+	if len(req.Items) > maxInboxFolderMoveItems {
+		jsonError(w, "too many items in one move (at most "+strconv.Itoa(maxInboxFolderMoveItems)+")", http.StatusBadRequest)
+		return
+	}
+	user := requestUser(r)
+	folderID := strings.TrimSpace(req.FolderID)
+	if folderID != "" {
+		if _, found := fs.Folder(user, folderID); !found {
+			s.inboxFolderWriteError(w, inbox.ErrFolderNotFound)
+			return
+		}
+	}
+	moved := 0
+	for _, it := range req.Items {
+		if it.Source == "" || it.ItemID == "" {
+			continue
+		}
+		if err := fs.MoveItem(user, inbox.Key(it.Source, it.ItemID), folderID); err != nil {
+			s.inboxFolderWriteError(w, err)
+			return
+		}
+		moved++
+	}
+	s.auditFromRequest(r, "inbox_folder_move", auditDetail("folder", folderID, "count", strconv.Itoa(moved), "actor", user), "")
+	jsonResponse(w, InboxFolderMoveResponse{Moved: moved, FolderID: folderID})
+}
+
+// inboxFolderWriteError maps folder store errors to response codes.
+func (s *Server) inboxFolderWriteError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, inbox.ErrFolderNotFound):
+		jsonError(w, err.Error(), http.StatusNotFound)
+	case errors.Is(err, inbox.ErrFolderNameRequired), errors.Is(err, inbox.ErrTooManyFolders), errors.Is(err, inbox.ErrMailboxUnknown):
+		jsonError(w, err.Error(), http.StatusBadRequest)
+	default:
+		jsonError(w, "folder action failed: "+err.Error(), http.StatusInternalServerError)
+	}
+}

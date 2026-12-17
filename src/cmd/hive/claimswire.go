@@ -696,7 +696,7 @@ func composeInflight(lookups ...scheduler.InflightLookup) scheduler.InflightLook
 // Kick refs carry github.Issue.Repo, which is the bare project.repos entry on
 // a default config; the relay keys claims on owner/repo, so the repo is
 // qualified with org here or the two sides would never see each other.
-func recordAgentKickListings(dashSrv *dashboard.Server, org, agentName string, issueRefs []string, logger *slog.Logger) {
+func recordAgentKickListings(dashSrv *dashboard.Server, org, agentName string, issueRefs []string, deliveredAt time.Time, logger *slog.Logger) {
 	ledger := dashSrv.IssueClaims()
 	if ledger == nil || agentName == "" {
 		return
@@ -706,7 +706,7 @@ func recordAgentKickListings(dashSrv *dashboard.Server, org, agentName string, i
 		if !ok || !ref.IsGitHubIssue() {
 			continue
 		}
-		if _, listed := ledger.MarkListed(qualifyClaimRepo(org, ref.Repo), ref.Number, agentName); !listed && logger != nil {
+		if _, listed := ledger.MarkKickListed(qualifyClaimRepo(org, ref.Repo), ref.Number, agentName, deliveredAt); !listed && logger != nil {
 			logger.Debug("issue-claims: kick named an issue someone else holds; not listed", "agent", agentName, "issue", raw)
 		}
 	}

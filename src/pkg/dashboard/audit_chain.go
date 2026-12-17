@@ -27,7 +27,7 @@ const AuditActionChainGenesis = "audit_chain_genesis"
 // Bare struct literals in tests (logPath == "") have no lease and chain
 // whenever writer != nil. Callers must hold a.mu.
 func (a *AuditLog) shouldChainLocked() bool {
-	return a.writer != nil && (a.logPath == "" || a.owner)
+	return a.writer != nil && (a.logPath == "" || (a.owner && !a.spilling))
 }
 
 // startChain loads the chain head from the newest chained row in the audit

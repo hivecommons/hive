@@ -62,6 +62,7 @@ func TestDeriveScenario_Table(t *testing.T) {
 		// client-reported kind or signal.
 		{outcomeAbandoned, "", "", abandonCauseHandback, scenarioAbandonedHandback},
 		{outcomeAbandoned, "", "", abandonCauseDisconnect, scenarioAbandonedDisconnect},
+		{outcomeAbandoned, "", "", abandonCauseRelease, scenarioAbandonedRelease},
 		{outcomeAbandoned, "", "", "", scenarioAbandonedOther},
 		{outcomeAbandoned, "", "", "something-new", scenarioAbandonedOther},
 		// An abandonment carrying stray client fields must not be reclassified

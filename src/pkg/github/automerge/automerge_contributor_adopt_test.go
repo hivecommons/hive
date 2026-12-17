@@ -3025,6 +3025,22 @@ func TestAdoptionClosesCarriesRefs(t *testing.T) {
 	}
 }
 
+func TestAdoptionClosesCarriesRefsWithTrailingText(t *testing.T) {
+	body := "Refs #24407 (partial: items 1-3)\r\n" +
+		"Refs #21: follow-up\n" +
+		"Refs acme/other#32, partial coverage\n" +
+		"Refs #21 with more context\n" +
+		"Refs #34 with a note\n" +
+		"Closes #12\n" +
+		"See Refs #99 for background\n" +
+		"Refs #98abc\n" +
+		"Refs\n#97 with context\n"
+	want := []string{"Closes #12", "Refs #24407", "Refs #21", "Refs acme/other#32", "Refs #34"}
+	if got := adoptionCloses(body); !slices.Equal(got, want) {
+		t.Fatalf("adoptionCloses() = %q, want %q", got, want)
+	}
+}
+
 // A workflow-path refusal note GitHub answered with a 500 is posted on the
 // next sweep: the refusing path does not run again for the head, so the
 // held escalation retries it, once.

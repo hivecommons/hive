@@ -52,6 +52,17 @@ The rule:
   of first pass, upper bounds of the failure, nothing-to-ship and rework
   no-push rates); the high end swaps every bound. It is served as
   `score_interval`.
+- **Small run samples (#24701).** A run factor enters a score only once it
+  rests on at least 10 runs: the failure and nothing-to-ship factors on 10
+  model-attributable runs, the rework factor on 10 rework runs whose push is
+  known. Below that the factor is left out of the row and of the baseline it
+  is compared with, so one rework run that pushed nothing cannot zero the
+  baseline. The pooled counts behind the baseline are served as
+  `baseline_counts` (`merged`, `first_pass`, `closed`, `runs`, `failed`,
+  `empty`, `rework_known`, `rework_no_push`, `min_rate_denominator`). When a
+  baseline's low bound is still 0 it is unavailable (`baseline_unavailable`
+  for the hive-wide one): no row is Good against it, and the row's reason
+  says so.
 - **Good:** the whole interval is above the baseline. **Poor:** the whole
   interval is below it. **Mixed:** the interval includes the baseline (an
   end exactly on the baseline is Mixed).

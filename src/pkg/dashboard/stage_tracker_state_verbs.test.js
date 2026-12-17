@@ -5,9 +5,12 @@
 // shipped row-menu builder over the four states the matrix names, on the
 // dashboard's two verb surfaces:
 //
-//   CI red / inconclusive   no Approve as-is, no Merge; "Ask author to fix CI"
+//   CI red                  no Approve as-is, no Merge; "Ask author to fix CI"
+//   CI inconclusive         no Approve as-is, no Merge; "Let hive decide"
+//                           (nothing is failing, so nothing to repair)
 //   CI green, asking        Approve and Merge offered; "Let hive decide"
 //   needs-human, other cause  the present decision set, unchanged
+//   sentinel hold           "Confirm safe" and "Let hive decide", red or green
 //   hold                    hold / release as today
 //
 // and pins the CI-red nudge copy (the confirm dialog and the plan preview).
@@ -85,6 +88,7 @@ const src = [
     blocks: stageTrackerCIBlocksHead,
     allows: stageTrackerCIAllowsAction,
     nudgeLabel: () => STAGE_TRACKER_CI_NUDGE_LABEL,
+    ciWhyRed: stageTrackerCIWhyRed,
   };`,
 ].join('\n');
 const api = new Function(src)();
@@ -92,6 +96,10 @@ const api = new Function(src)();
 const verbsOf = h => Array.from(h.matchAll(/data-ham-act="([^"]*)"/g)).map(m => m[1]).filter((v, i, a) => a.indexOf(v) === i);
 const labelOf = (h, id) => {
   const m = new RegExp('data-ham-act="' + id + '"[^>]*>([^<]*)<').exec(h);
+  return m ? m[1] : '';
+};
+const titleOf = (h, id) => {
+  const m = new RegExp('data-ham-act="' + id + '"[^>]*title="([^"]*)"').exec(h);
   return m ? m[1] : '';
 };
 
@@ -133,6 +141,9 @@ test('CI red: no Approve as-is, no Merge, and the one verb is the author nudge',
   const delegate = opts.find(o => o.id === 'decide:delegate');
   assert.strictEqual(delegate.label, 'Ask author to fix CI');
   assert.match(delegate.consequence, /CI is red on this head/, 'the hover says why approve and merge are gone');
+  for (const check of ['lint', 'build']) {
+    assert.ok(delegate.consequence.includes(check), 'the nudge names the failing check ' + check + ': ' + delegate.consequence);
+  }
   // The other decision verbs that are neither approval nor merge stay.
   assert.ok(ids.indexOf('decide:direction') >= 0 && ids.indexOf('decide:close-superseded') >= 0);
 });
@@ -156,6 +167,23 @@ test('CI red: the nudge copy names one instruction, never a merge decision', () 
   assert.strictEqual(view.showMerge, false, 'no merge button on the nudge');
 });
 
+// ── 1b. The named-checks cap ────────────────────────────────────────────
+// The nudge names at most STAGE_TRACKER_CI_FAILING_NAMED (3) failing
+// checks, then "and N more". The server builds the same sentence from its
+// own cap (decisionCINudgeChecksNamed in stage_tracker_decision.go); the Go
+// twin of this test is TestDecisionCINudgeNamesCappedChecks
+// (stage_tracker_state_verbs_test.go). Change both caps together or the two
+// tests fail.
+test('CI red: the nudge names three failing checks, then "and N more"', () => {
+  const it = parkedPR('failing');
+  it.ci_activity.checks_failing = ['lint', 'build', 'test', 'pr-title', 'e2e'];
+  it.ci_activity.checks_failed = 5;
+  assert.strictEqual(
+    api.ciWhyRed(it),
+    'CI is red on this head (lint, build, test and 2 more), so nothing is approved or merged. '
+  );
+});
+
 // ── 2. CI inconclusive ──────────────────────────────────────────────────
 // No verdict blocks the merge and the approval, but it is not a failure:
 // with no failing blocking check the delegate keeps its plain label and the
@@ -169,8 +197,43 @@ test('CI inconclusive (no verdict): no approve or merge, but no author nudge eit
     assert.deepStrictEqual(verbsOf(row), BLOCKED_VERBS, state + ' gate verbs: ' + row);
     assert.strictEqual(labelOf(row, 'decide:delegate'), 'Let hive decide', state);
     assert.ok(!/Ask author to fix CI/.test(row), state + ' must not ask for a fix that is not there: ' + row);
-    const ids = api.decideOptions(it, { canHold: true, user: 'maintainer' }).map(o => o.id);
+    const opts = api.decideOptions(it, { canHold: true, user: 'maintainer' });
+    const ids = opts.map(o => o.id);
     assert.ok(ids.indexOf('decide:approve') < 0, state + ' no approve: ' + ids.join(','));
+    assert.ok(!opts.some(o => o.label === 'Ask author to fix CI'), state + ' menu never nudges: ' + ids.join(','));
+  }
+});
+
+// ── 2b. Sentinel holds ──────────────────────────────────────────────────
+// A sentinel alert is a maintainer confirmation, not a repair: its verbs are
+// Confirm safe and Let hive decide, red or green (hivecommons/hive#24344).
+// On a red head the verb keeps its decision reading but not the warning:
+// the hover, the menu consequence and the confirm still say CI is red.
+test('a sentinel hold offers Confirm safe and Let hive decide, never the CI nudge', () => {
+  for (const state of ['passing', 'unknown', 'failing']) {
+    const it = { repo: 'hivecommons/hive', number: 24344, kind: 'pr', stage: 90, head: 'abc1234', author_kind: 'clanker',
+      reason: 'sentinel-alert', human_merge_reason: 'sentinel-alert',
+      sentinel_alert: true, sentinel_reason: 'touch .github/workflows', ci_activity: { head: 'abc1234', state, checks_passed: 19, checks_total: 19, checks_failing: state === 'failing' ? ['lint'] : [] } };
+    const row = api.gateHtml(it, it, Date.now());
+    assert.deepStrictEqual(verbsOf(row), ['gate:confirm-sentinel', 'decide:delegate'], state + ' gate verbs: ' + row);
+    assert.strictEqual(labelOf(row, 'gate:confirm-sentinel'), 'Confirm safe', state);
+    assert.strictEqual(labelOf(row, 'decide:delegate'), 'Let hive decide', state);
+    assert.ok(!/Ask author to fix CI/.test(row), state + ' sentinel row never nudges: ' + row);
+    const hover = titleOf(row, 'decide:delegate');
+    if (state === 'failing') {
+      assert.ok(/CI is red on this head/.test(hover), state + ' delegate hover keeps the CI-red warning: ' + hover);
+      assert.ok(/lint/.test(hover), state + ' delegate hover names the failing check: ' + hover);
+      const opts = api.decideOptions(it, { canHold: true, user: 'maintainer' });
+      const delegate = opts.find(o => o.id === 'decide:delegate');
+      assert.ok(delegate, state + ' keeps the delegate option');
+      assert.ok(/CI is red on this head/.test(String(delegate.consequence || '')), state + ' delegate consequence keeps the CI-red warning: ' + JSON.stringify(delegate));
+      assert.ok(!/Ask author to fix CI/.test(delegate.label), state + ' delegate label stays a decision');
+      const confirm = api.confirm([it]);
+      assert.ok(/CI is red on this head/.test(confirm.message), state + ' delegate confirm keeps the CI-red warning: ' + confirm.message);
+      assert.strictEqual(confirm.title, 'Let hive decide', state + ' confirm title stays a decision');
+    } else {
+      assert.ok(!/CI is red on this head/.test(hover), state + ' delegate hover must not claim red CI: ' + hover);
+    }
   }
 });
 

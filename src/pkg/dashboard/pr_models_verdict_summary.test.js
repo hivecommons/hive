@@ -22,7 +22,7 @@ const src = [
   'const formatFixTime = m => m + "m";',
   pick(/    \/\/ PRs by model verdict summary \(#22628\)[\s\S]*?function governorPRModelsSummaryCounts\(\) \{[\s\S]*?\n    \}\n/, 'verdict summary'),
 ].join('\n');
-const lifted = new Function(src + '; return { set: d => { govPRModelsSummaryData = d; }, html: governorPRModelsSummaryHtml, counts: governorPRModelsSummaryCounts, detailed: () => govPRModelsDetailed };')();
+const lifted = new Function(src + '; return { set: d => { govPRModelsSummaryData = d; }, html: governorPRModelsSummaryHtml, counts: governorPRModelsSummaryCounts, detailed: () => govPRModelsDetailed, columns: GOV_PR_MODEL_SUMMARY_COLUMNS, escapeHtml };')();
 
 const summary = {
   window: '7d', view: 'summary', baseline: 0.42, baseline_first_pass: 0.6, min_merged_prs: 5, total: 20,
@@ -50,12 +50,34 @@ test('summary is the default view and groups rows best first', () => {
   assert.strictEqual(lifted.counts(), '1 good · 1 poor · 1 not enough data');
 });
 
-test('columns with no data in the window are hidden', () => {
-  lifted.set(summary);
+function assertColumnHelp(columns, labels) {
+  lifted.set({ ...summary, columns });
   const out = lifted.html();
-  assert.match(out, /Merge rate/);
-  assert.ok(!out.includes('Time to merge'), 'time to merge column shown without data');
-  assert.ok(!out.includes('Cost / merged PR'), 'cost column shown without data');
+  const [header] = out.split('<div class="gov-pr-verdict-group');
+  assert.doesNotMatch(header, /aria-hidden="true"/);
+  const headings = [...header.matchAll(/<div role="group" aria-label="([^"]+)" tabindex="0" title="([^"]+)">([^<]+)<\/div>/g)];
+  assert.deepStrictEqual(headings.map(m => m[3]), labels);
+
+  const expectedHelp = columns.map(c => lifted.columns[c].help);
+  assert.ok(expectedHelp.every(help => help.trim()), 'empty column help');
+  const escapedHelp = expectedHelp.map(lifted.escapeHtml);
+  assert.deepStrictEqual(headings.map(m => m[1]), labels);
+  assert.deepStrictEqual(headings.map(m => m[2]), escapedHelp);
+
+  const cells = [...out.matchAll(/<div data-label="([^"]+)"[^>]* title="([^"]+)">/g)];
+  assert.deepStrictEqual(cells.map(m => m[1]), summary.rows.flatMap(() => labels));
+  cells.forEach((cell, i) => assert.ok(cell[2].endsWith(escapedHelp[i % labels.length])));
+}
+
+test('all metric headers and cells show the column help', () => {
+  assertColumnHelp(
+    ['first_pass_rate', 'merged_prs', 'merge_rate', 'time_to_merge', 'cost_per_merged_pr'],
+    ['First pass', 'Merged PRs', 'Merge rate', 'Time to merge', 'Cost / merged PR'],
+  );
+});
+
+test('only server-listed columns and their help render, in server order', () => {
+  assertColumnHelp(['time_to_merge', 'merged_prs'], ['Time to merge', 'Merged PRs']);
 });
 
 test('a summary for another window is not shown', () => {
@@ -141,4 +163,62 @@ test('a model row lists its setups unranked under it', () => {
   assert.match(out, /&lt;b&gt;x&lt;\/b&gt; · solo — 1 PRs, merged 0 of 0 \(—\)/);
   assert.ok(!out.includes('luna · copilot'), 'single-setup row rendered a breakdown');
   assert.strictEqual((out.match(/<details class="gov-pr-verdict-breakdown">/g) || []).length, 1);
+});
+
+function metricCells(model) {
+  const row = lifted.html().split(`data-arg0="${model}"`)[1]?.split('</button>')[0] || '';
+  return [...row.matchAll(/<div data-label="([^"]+)"([^>]*)>(.*?)<\/div>/g)];
+}
+
+test('low samples mute rate and time figures with a readable explanation', () => {
+  const metrics = { first_pass_rate: 1, merge_rate: 1, median_time_to_merge_minutes: 40 };
+  lifted.set({
+    ...summary,
+    min_merged_prs: 10,
+    columns: [...summary.columns, 'time_to_merge', 'cost_per_merged_pr'],
+    rows: [
+      { ...metrics, model: 'small', verdict: 'not_enough_data', merged_prs: 5 },
+      { ...metrics, model: 'minimum', verdict: 'mixed', merged_prs: 10 },
+    ],
+  });
+
+  const lowSampleTip = 'Only 5 merged PRs. These numbers move a lot until 10.';
+  const low = metricCells('small');
+  const muted = low.filter(m => m[2].includes('gov-pr-verdict-low-sample'));
+  assert.deepStrictEqual(muted.map(m => m[1]), ['First pass', 'Merge rate', 'Time to merge']);
+  muted.forEach(m => assert.ok(m[2].includes(`title="${lowSampleTip} `)));
+  assert.ok(lifted.html().includes(`class="gov-pr-verdict-sr-only">${lowSampleTip}</span>`));
+
+  const normal = metricCells('minimum');
+  assert.ok(normal.every(m => !m[2].includes('gov-pr-verdict-low-sample')));
+  assert.deepStrictEqual(normal.filter(m => m[2].includes('gov-pr-verdict-secondary')).map(m => m[1]), ['Merge rate', 'Time to merge']);
+  assert.strictEqual(low.find(m => m[1] === 'Cost / merged PR')[3], '—');
+});
+
+test('First pass marks rates outside the row baseline interval only', () => {
+  const rows = [
+    { model: 'above', baseline_first_pass_interval: [0.1, 0.3] },
+    { model: 'below', baseline_first_pass_interval: [0.7, 0.9] },
+    { model: 'within', baseline_first_pass_interval: [0.3, 0.6] },
+    { model: 'missing' },
+    { model: 'no-rate', first_pass_rate: null, baseline_first_pass_interval: [0.7, 0.9] },
+  ].map(r => ({ verdict: 'mixed', merged_prs: 20, first_pass_rate: 0.6, ...r }));
+  lifted.set({
+    ...summary,
+    baseline: 0, baseline_interval: [0, 0], baseline_first_pass_interval: [0.8, 1],
+    rows,
+  });
+  const firstPass = model => metricCells(model).find(m => m[1] === 'First pass')[3];
+  assert.match(firstPass('above'), /class="gov-pr-verdict-sr-only"> Above the first-pass baseline for this row’s repos/);
+  assert.match(firstPass('below'), /class="gov-pr-verdict-sr-only"> Below the first-pass baseline for this row’s repos/);
+  assert.strictEqual(firstPass('within'), '60%');
+  assert.strictEqual(firstPass('missing'), '60%');
+  assert.strictEqual(firstPass('no-rate'), '—');
+});
+
+test('First pass leads the rendered numeric columns when present', () => {
+  lifted.set({ ...summary, columns: ['merge_rate', 'merged_prs', 'first_pass_rate'] });
+  const [header] = lifted.html().split('<div class="gov-pr-verdict-group');
+  assert.match(header, /First pass[\s\S]*Merge rate[\s\S]*Merged PRs/);
+  assert.deepStrictEqual(metricCells('opus').map(m => m[1]), ['First pass', 'Merge rate', 'Merged PRs']);
 });

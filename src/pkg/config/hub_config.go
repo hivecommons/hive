@@ -76,6 +76,36 @@ type ContributeConfig struct {
 	// task runs after resuming before the hive may preempt it again
 	// (default 30m). Only applies to relays without parallel sessions.
 	MinFocusWindow string `yaml:"min_focus_window,omitempty" json:"min_focus_window,omitempty"`
+	// PauseMaxHoldS is the longest, in seconds, a contributor relay may hold
+	// a paused task (capability task_pause_v1, hivecommons/hive#24537). While
+	// paused the hub keeps the task's lease, claim and issue hold; once the
+	// hold passes it releases the task as a hand-back, booking no failure.
+	// Unset = DefaultPauseMaxHold; 0 refuses pauses (the hub then does not
+	// advertise task_pause_v1); values above MaxPauseMaxHold are clamped.
+	PauseMaxHoldS *int `yaml:"pause_max_hold_s,omitempty" json:"pause_max_hold_s,omitempty"`
+}
+
+// DefaultPauseMaxHold is contribute.pause_max_hold_s's default.
+const DefaultPauseMaxHold = 60 * time.Minute
+
+// MaxPauseMaxHold bounds contribute.pause_max_hold_s (#24614): a paused relay
+// holds its issue no longer than a person's claim lasts by default (4h).
+const MaxPauseMaxHold = 4 * time.Hour
+
+// EffectivePauseMaxHold returns the longest hold a paused task keeps its
+// lease, or 0 when the hive refuses pauses.
+func (c ContributeConfig) EffectivePauseMaxHold() time.Duration {
+	if c.PauseMaxHoldS == nil {
+		return DefaultPauseMaxHold
+	}
+	if *c.PauseMaxHoldS <= 0 {
+		return 0
+	}
+	d := time.Duration(*c.PauseMaxHoldS) * time.Second
+	if d > MaxPauseMaxHold {
+		return MaxPauseMaxHold
+	}
+	return d
 }
 
 // DefaultMaxParallelFixes is contribute.max_parallel_fixes's default.
@@ -115,6 +145,13 @@ type HubConfig struct {
 	AutoUpgrade         bool   `yaml:"auto_upgrade"`
 	AutoUpgradeMode     string `yaml:"auto_upgrade_mode,omitempty"`
 	ContributeSuspended bool   `yaml:"contribute_suspended"`
+	// Tunnel opens one outbound, authenticated WebSocket to the hub so a
+	// self-hosted hive that is not publicly reachable (tailnet, NAT) still
+	// serves contributor relays. Off by default. See docs/register-self-hosted-hive.md.
+	Tunnel bool `yaml:"tunnel,omitempty" json:"tunnel,omitempty"`
+	// TunnelDashboard additionally lets the hub proxy the owner's dashboard
+	// over the tunnel. Needs Tunnel; off by default.
+	TunnelDashboard bool `yaml:"tunnel_dashboard,omitempty" json:"tunnel_dashboard,omitempty"`
 	// UpgradeDrainTimeoutS bounds how long a hub-instructed self-upgrade waits
 	// for in-flight agent kicks to finish. 0/unset uses the default; negative
 	// disables draining. Resolve with EffectiveUpgradeDrainTimeout.
@@ -222,8 +259,8 @@ type HubConfig struct {
 	// shown to contributors on /contribute and in the relay's rejection
 	// message, e.g. "Claude Opus 5" (hivecommons/hive#24110). Patterns cannot
 	// always be turned into names, so the owner enters them; when empty the
-	// notice shows non-regex patterns and points contributors to a maintainer
-	// if regexes are hidden. Display only: admission is decided by
+	// notice lists the patterns, with regexes spelled out as names, and points
+	// to a maintainer for the rest. Display only: admission is decided by
 	// ContributeAllowModels alone.
 	ContributeAcceptedModelNames []string `yaml:"contribute_accepted_model_names,omitempty"`
 	// ContributeModelRequestURL is where a contributor asks a maintainer to
@@ -342,6 +379,14 @@ type HubConfig struct {
 	// authenticated POST /api/contribute/queue/hold endpoint that maintains the set,
 	// and pruned to the held keys on every write so it never leaks stale reasons.
 	ContributeQueueHoldReasons map[string]string `yaml:"contribute_queue_hold_reasons,omitempty"`
+	// OwnerActions is the opt-in list of management actions the owner of a
+	// self-service (byo-) hive allows the hub to deliver via the heartbeat
+	// response. When empty (default), no owner actions are ever acted on.
+	// Valid values: "upgrade", "switch_channel", "restart", "breaker",
+	// "reset_agent_restarts". The spoke verifies the response signature,
+	// checks the kind is in this list, and confirms requested_by matches its
+	// registered owner in dashboard.authorized_users.
+	OwnerActions []string `yaml:"owner_actions,omitempty" json:"owner_actions,omitempty"`
 	// ContributeRequireExplicitAccept gates HOW a contributor's scoped GitHub
 	// credential is delivered relative to task acceptance (kubestellar/hive#2537).
 	// The credential is ALWAYS delivered only AFTER an acceptance decision — it no

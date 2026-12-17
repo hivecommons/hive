@@ -199,7 +199,7 @@ Full entry: [Search](dashboard-sections/workflow-and-agents.md#search).
 
 Voice recordings and dictations waiting for you to file them as an RFC or keep as knowledge.
 
-The top of the section shows the address to send things to, `hive@<dashboard host>`, with a Copy button; every item can be deleted with **🗑 Delete**, or several at once from **Hive (n) ▾ → Delete…**. Under the source chips, a quieter row lists input methods: **Works today** (dictation, gaze typing and switch access, through **＋ Add → Quick note**) and **Neural input (coming soon)**; those chips only explain and connect nothing ([Input methods and the Inbox](inbox-input-methods.md)). Full entry: [Inbox](dashboard-sections/workflow-and-agents.md#inbox).
+The top of the section shows the address to send things to, `hive@<dashboard host>`, with a Copy button; every item can be deleted with **🗑 Delete**, or several at once from **Hive (n) ▾ → Delete…**. Only the owner, mergers and read-write users see the Inbox at all. The list is a three-pane mail client: your folders on the left (drag an item onto one to file it, or use its **Move to folder** action), the message list with date groups in the middle (newest first, sortable, searchable), and a reading pane for the opened item on the right, with flags, archive and trash, and Apple Mail's keyboard shortcuts (? shows them). Under the source chips, a quieter row lists input methods: **Works today** (dictation, gaze typing and switch access, through **＋ Add → Quick note**) and **Neural input (coming soon)**; those chips only explain and connect nothing ([Input methods and the Inbox](inbox-input-methods.md)). Full entry: [Inbox](dashboard-sections/workflow-and-agents.md#inbox).
 
 ## Calendar
 

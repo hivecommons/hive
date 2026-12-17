@@ -14,7 +14,9 @@
 // chevron columns the Activity Monitor draws — Open → Actionable → Claimed →
 // PR in progress → CI / Review → Merge queue → Merged), every Activity Monitor
 // row as one compact line — chevrons, kind/number, an ellipsised title, an
-// inline PR chip when the row folds a PR, the lane and age, and the row's
+// inline PR chip when the row folds a PR, a small working chip naming who
+// holds the row's live claim (hive by default, a person or ClankeR glyph when
+// the holder is not the hive), the lane and age, and the row's
 // decision affordances as single letters (a approve, l let hive decide, m
 // merge, h hold) — and the rows parked on a person flagged NH and counted in
 // the header ("3 need you"). The queue count is the monitor's row count (a PR
@@ -960,6 +962,86 @@ const chevrons = (C, laneCount, lane) => {
   ));
 };
 
+// ── Who is working the row ──
+// A row held by a live claim draws one small chip naming its holder: the
+// hive by default — the most common holder, so an unremarkable hold reads as
+// hive work without extra chrome — and a distinct person or ClankeR (capital
+// R, user-facing; identifiers and JSON stay lowercase "clanker") glyph only
+// when the holder is not the hive. The payload's claimant facts come from
+// the same live-claim path the Activity Monitor renders
+// (stage_tracker_claimant.go): the row carries claimantKind / claimantName /
+// claimantAgeSeconds only while a live claim holds it, so a row with no live
+// claim draws nothing — never an inference from lane or age.
+// hive-widget-claimant:start
+const CLAIMANT_KIND_HIVE = "hive";
+const CLAIMANT_KIND_HUMAN = "human";
+const CLAIMANT_KIND_CLANKER = "clanker";
+// The fallback holder when a payload's claimant carries an empty or unknown
+// kind: hive is the common case, so it reads as hive work. One named
+// constant, so the assumption is changeable in one place.
+const CLAIMANT_KIND_DEFAULT = CLAIMANT_KIND_HIVE;
+// The plain-words name of each holder kind, as the tooltip and aria-label
+// spell it. ClankeR keeps its capital R.
+const CLAIMANT_KIND_NAMES = {
+  [CLAIMANT_KIND_HIVE]: "Hive",
+  [CLAIMANT_KIND_HUMAN]: "Human",
+  [CLAIMANT_KIND_CLANKER]: "ClankeR",
+};
+// The glyphs are the Activity Monitor's own actor icons (tracker-row.js
+// STAGE_TRACKER_ICONS): monochrome strokes over currentColor, so the three
+// kinds differ by shape, never by colour alone, in light and dark themes
+// alike.
+const CLAIMANT_ICON_PATHS = {
+  [CLAIMANT_KIND_HIVE]: '<path d="M8 1.5 13.6 4.75v6.5L8 14.5 2.4 11.25v-6.5z"/>',
+  [CLAIMANT_KIND_HUMAN]: '<circle cx="8" cy="5" r="3"/><path d="M2.5 14.5a5.5 5.5 0 0 1 11 0"/>',
+  [CLAIMANT_KIND_CLANKER]: '<rect x="3" y="5" width="10" height="8" rx="1.5"/><path d="M8 5V2M5 2h6"/><circle cx="6" cy="9" r="0.9"/><circle cx="10" cy="9" r="0.9"/>',
+};
+const CLAIMANT_ICON_SIZE = 12; // px, the glyph's square inside the chip
+const CLAIMANT_CHIP_PAD = 2; // px of chip padding around the glyph
+
+// Pure: the working chip one row draws, or null when no live claim holds it.
+// A row with neither a claimant kind nor a claimant name is unheld and draws
+// nothing; an empty or unknown kind falls back to CLAIMANT_KIND_DEFAULT
+// (hive). The tooltip names the state in plain words — kind, holder, claim
+// age — so the indicator is never colour- or shape-alone.
+function hiveWidgetClaimantSpec(it) {
+  if (!it) return null;
+  const kindRaw = String(it.claimantKind || "").trim();
+  const name = String(it.claimantName || "").trim();
+  if (!kindRaw && !name) return null;
+  const kind = (kindRaw === CLAIMANT_KIND_HIVE || kindRaw === CLAIMANT_KIND_HUMAN || kindRaw === CLAIMANT_KIND_CLANKER)
+    ? kindRaw
+    : CLAIMANT_KIND_DEFAULT;
+  const parts = [CLAIMANT_KIND_NAMES[kind] + " working"];
+  if (name) parts.push(name);
+  const age = Number(it.claimantAgeSeconds);
+  if (Number.isFinite(age) && age >= 0) parts.push("claimed " + ageWord(age) + " ago");
+  return { kind: kind, name: name, tooltip: parts.join(" · ") };
+}
+// hive-widget-claimant:end
+
+// The holder's glyph: the Activity Monitor's actor icon for the kind, a
+// 16-unit stroke SVG scaled into the chip. The stroke is currentColor, so the
+// chip's palette slot paints it in both themes; the shape (hive hexagon,
+// person, robot head) is what tells the kinds apart.
+function hiveWidgetClaimantIcon(kind) {
+  const path = CLAIMANT_ICON_PATHS[kind] || CLAIMANT_ICON_PATHS[CLAIMANT_KIND_DEFAULT];
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width={CLAIMANT_ICON_SIZE}
+      height={CLAIMANT_ICON_SIZE}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      dangerouslySetInnerHTML={{ __html: path }}
+    />
+  );
+}
+
 // ── Decision letters ──
 // Each decision affordance is one letter, matching the operator's key map, so
 // a row's actions read the same in the widget as on the keyboard: a approve,
@@ -990,17 +1072,24 @@ function hiveWidgetActionLetter(action) {
 
 // ── The CI gate on the letters ──
 // A row whose head's CI is red or inconclusive offers no approval and no
-// merge: `a` and `m` are not drawn, and `l` posts one instruction to the
-// author instead of deciding the merge. The row
-// carries the state as `ci` (green | red | inconclusive | running), the same
-// one the Activity Monitor reads from human_gate.ci; the server also narrows
-// the decisions list itself, and this keeps the letters honest on an older
+// merge: `a` and `m` are not drawn. Only a head with a check actually
+// failing renames `l` to the author nudge; an inconclusive head has nothing
+// for an author to fix, and a sentinel hold is a maintainer confirmation, so
+// both keep "Let hive decide" (hivecommons/hive#24344). The row carries the
+// state as `ci` (green | red | inconclusive | running), the same one the
+// Activity Monitor reads from human_gate.ci; the server also narrows the
+// decisions list itself, and this keeps the letters honest on an older
 // payload or a hand-built row.
 const CI_NUDGE_NAME = "Ask author to fix CI";
 const CI_BLOCKED_LETTERS = ["a", "m"];
 function hiveWidgetCIBlocks(it) {
   const ci = String((it && it.ci) || "");
   return ci === "red" || ci === "inconclusive";
+}
+// Pure: whether the decision letter is the author nudge on this row.
+function hiveWidgetCINudges(it) {
+  const ci = String((it && it.ci) || "");
+  return ci === "red" && !(it && it.sentinelAlert === true);
 }
 
 // Pure: the letter affordances one row shows, in the payload's order. One
@@ -1012,6 +1101,7 @@ function hiveWidgetCIBlocks(it) {
 function hiveWidgetRowActions(it) {
   const list = Array.isArray(it && it.decisions) ? it.decisions : [];
   const blocked = hiveWidgetCIBlocks(it);
+  const nudgeAllowed = hiveWidgetCINudges(it);
   const byLetter = {};
   const out = [];
   for (let i = 0; i < list.length; i++) {
@@ -1019,7 +1109,7 @@ function hiveWidgetRowActions(it) {
     const spec = hiveWidgetActionLetter(dec.action);
     if (!spec) continue;
     if (blocked && CI_BLOCKED_LETTERS.indexOf(spec.letter) >= 0) continue;
-    const nudge = blocked && String(dec.action || "") === "decide:delegate";
+    const nudge = nudgeAllowed && String(dec.action || "") === "decide:delegate";
     const entry = {
       letter: spec.letter,
       // The nudge's own name, never the generic "Let hive decide": on this
@@ -1194,6 +1284,18 @@ export const render = ({ output }) => {
     lineHeight: `${ROW_LINE_H - 6}px`,
   };
   const nhChip = { flex: "0 0 auto", fontSize: 8, fontWeight: 700, color: C.background, background: C.warn, borderRadius: 6, padding: "0 4px" };
+  // The working chip: the same filled-chip treatment h and NH use (a filled
+  // background, the glyph in the background colour) on the existing palette
+  // — ok reads as "moving", beside hold's info and NH's warn. It is a fixed
+  // square, never flexed to grow, so it fits ROW_LINE_H without wrapping and
+  // without pushing the title or the lane: a narrow card ellipsises the
+  // title instead. The kinds differ by glyph shape, not by colour.
+  const claimantChip = {
+    flex: "0 0 auto", display: "inline-flex", alignItems: "center", justifyContent: "center",
+    boxSizing: "border-box", width: CLAIMANT_ICON_SIZE + 2 * CLAIMANT_CHIP_PAD,
+    height: ROW_LINE_H - 6, borderRadius: 4, padding: CLAIMANT_CHIP_PAD,
+    color: C.background, background: C.ok, whiteSpace: "nowrap",
+  };
   const actionCluster = { display: "flex", alignItems: "center", gap: 3, flex: "0 0 auto" };
   const actionChip = (enabled) => ({
     flex: "0 0 auto", display: "inline-block", boxSizing: "border-box",
@@ -1309,6 +1411,9 @@ export const render = ({ output }) => {
               const paired = !!it.PR;
               const prLabel = it.prTitle || `PR #${it.PR}`;
               const actions = hiveWidgetRowActions(it);
+              // The row's holder, from the payload's live-claim facts; null
+              // on an unheld row, so no indicator is drawn.
+              const claimant = hiveWidgetClaimantSpec(it);
               // Needs-human rows open this exact item in the hive's activity
               // monitor where the decisions live; other rows open it on
               // GitHub. The widget token is read-only by design, so the widget
@@ -1356,6 +1461,18 @@ export const render = ({ output }) => {
                     >
                       PR #{it.PR}
                     </a>
+                  )}
+                  {claimant && (
+                    <span
+                      style={claimantChip}
+                      title={claimant.tooltip}
+                      role="img"
+                      aria-label={claimant.tooltip}
+                      data-hive-claimant={claimant.kind}
+                      data-hive-claimant-working
+                    >
+                      {hiveWidgetClaimantIcon(claimant.kind)}
+                    </span>
                   )}
                   {it.onHold && (
                     <span style={holdIndicator} title="On hold — paused on purpose" data-hive-hold-indicator>
