@@ -258,7 +258,7 @@ func (s *Server) handleGHUserAuthPoll(w http.ResponseWriter, r *http.Request) {
 	// rejected the request and the login page bounced forever (same failure
 	// handleSSO fixed). The session store is the authority on identity here and
 	// does not depend on a shared token existing.
-	sid := s.createUserSession(username, role)
+	sid := s.createGitHubUserSession(username, role)
 	if sid == "" {
 		jsonResponse(w, map[string]interface{}{"status": "error", "error": "failed to create session"})
 		return

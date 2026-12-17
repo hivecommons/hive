@@ -38,7 +38,16 @@ type userSession struct {
 	// existing sessions on their next SSO handoff.
 	GitHubLinkedAt  time.Time `json:",omitzero"`
 	GitHubLinkSetAt time.Time `json:",omitzero"`
+	// AuthSource records how the session was minted. Only
+	// sessionAuthSourceGitHub (the GitHub device flow) makes Username a
+	// GitHub login proven by this hive; hub SSO and other forge logins carry
+	// their own sign-in names. Sessions persisted before this field existed
+	// have it empty and are treated as unproven.
+	AuthSource string `json:",omitempty"`
 }
+
+// sessionAuthSourceGitHub marks a session minted by the GitHub device flow.
+const sessionAuthSourceGitHub = "github"
 
 // sessionIDBytes is the entropy of an opaque session id. 32 bytes (256 bits) is
 // well beyond guessing range and matches the dashboard auth token strength.
@@ -146,6 +155,22 @@ func (s *Server) createUserSession(username, role string) string {
 		ExpiresAt: now.Add(sessionTTL),
 	}
 	s.persistSessionsLocked()
+	s.sessionMu.Unlock()
+	return id
+}
+
+// createGitHubUserSession is createUserSession for the GitHub device flow,
+// whose Username is the GitHub login the flow just verified.
+func (s *Server) createGitHubUserSession(username, role string) string {
+	id := s.createUserSession(username, role)
+	if id == "" {
+		return id
+	}
+	s.sessionMu.Lock()
+	if sess := s.userSessions[id]; sess != nil {
+		sess.AuthSource = sessionAuthSourceGitHub
+		s.persistSessionsLocked()
+	}
 	s.sessionMu.Unlock()
 	return id
 }

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/scheduler"
@@ -242,5 +243,53 @@ func TestRoleTrustReportsRefusalWithoutIdentity(t *testing.T) {
 	reason, _ := body["reason"].(string)
 	if !strings.Contains(reason, "identity unknown") {
 		t.Fatalf("reason = %q, want an identity-unknown refusal", reason)
+	}
+}
+
+// A session's Username is a proven GitHub login only when the GitHub device
+// flow minted it. An SSO or other-forge sign-in name that happens to equal a
+// granted GitHub login must not inherit that grant, and neither may a session
+// whose hub-proven link has lapsed.
+func TestVerifiedIdentityTrustsOnlyGitHubSessionUsername(t *testing.T) {
+	s := localClankerTestServer(t)
+	writeContributorProfileForTest(t, &ContributorProfile{
+		GitHubUsername: "alice",
+		ContributorID:  "c-alice",
+		TrustTier:      "trusted",
+	})
+	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "reviewer"}}
+
+	withSession := func(id string) *http.Request {
+		req := httptest.NewRequest(http.MethodGet, "/api/contribute/role-trust?role=reviewer", nil)
+		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: id})
+		return req
+	}
+
+	sso := s.createUserSession("alice", config.RoleRead)
+	if got := s.resolveVerifiedContributorIdentity(withSession(sso)); got != "" {
+		t.Fatalf("SSO session named like a granted login resolved to %q, want refusal", got)
+	}
+
+	lapsed := s.createUserSessionWithGitHubLogin("alice", config.RoleRead, "alice", time.Now())
+	s.sessionMu.Lock()
+	s.userSessions[lapsed].GitHubLinkSetAt = time.Now().Add(-sessionGitHubLinkTTL - time.Minute)
+	s.sessionMu.Unlock()
+	if got := s.resolveVerifiedContributorIdentity(withSession(lapsed)); got != "" {
+		t.Fatalf("lapsed link fell back to session Username %q, want refusal", got)
+	}
+
+	rec := httptest.NewRecorder()
+	s.handleContributeRoleTrust(rec, withSession(sso))
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if body["allowed"] != false {
+		t.Fatalf("SSO session preflight allowed = %v, want false", body["allowed"])
+	}
+
+	device := s.createGitHubUserSession("alice", config.RoleRead)
+	if got := s.resolveVerifiedContributorIdentity(withSession(device)); got != "alice" {
+		t.Fatalf("device-flow session resolved to %q, want alice", got)
 	}
 }

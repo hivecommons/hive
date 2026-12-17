@@ -706,8 +706,9 @@ func (s *Server) resolveContributeCaller(r *http.Request) string {
 }
 
 // resolveVerifiedContributorIdentity resolves the caller's GitHub login from a
-// server-verified source only: an authenticated dashboard session or a GitHub
-// token validated against the API. Unlike resolveContributeCaller it never
+// server-verified source only: a dashboard session's live hub-proven GitHub
+// link, the login of a GitHub device-flow session, or a GitHub token validated
+// against the API. Unlike resolveContributeCaller it never
 // trusts an X-Hive-User header on its own, because the local-Clanker gate below
 // must not be spoofable by a caller that can set request headers.
 func (s *Server) resolveVerifiedContributorIdentity(r *http.Request) string {
@@ -715,9 +716,14 @@ func (s *Server) resolveVerifiedContributorIdentity(r *http.Request) string {
 		if login := sess.activeGitHubLogin(time.Now()); login != "" {
 			return login
 		}
-		if sess.Username != "" {
+		// Username is a GitHub login only when this hive's GitHub device flow
+		// minted the session. A hub SSO or other-forge session carries its own
+		// sign-in name, which may equal someone else's GitHub login, and a
+		// lapsed or revoked link must not fall back to that name.
+		if sess.AuthSource == sessionAuthSourceGitHub && sess.GitHubLogin == "" && sess.Username != "" {
 			return sess.Username
 		}
+		return ""
 	}
 	token := registrationTokenFromAuthorization(r)
 	if token == "" {
