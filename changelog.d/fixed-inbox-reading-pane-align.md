@@ -1,1 +1,0 @@
-- The Inbox reading pane now starts level with the first item card instead of the Sort and Search controls row, so the list and reading columns line up at every width, including when the controls row wraps or the list has no date heading.

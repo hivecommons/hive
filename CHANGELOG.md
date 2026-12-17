@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.277.1)
+
+### Fixed
+
+- The contributor relay now recovers when the tmux server is gone at a relaunch (for example after a task revoke): it hands the relaunch to the readiness poll, which recreates the session, starts the CLI and sends `ready` again, instead of sitting connected and idle until someone restarted it ([#24847](https://github.com/hivecommons/hive/issues/24847)).
+- Follow-up to the adopt offering gate (#24943): Adopt and Adopt now are no longer offered on a PR authored by any of the hive's own posting identities (the App bot or the configured ai_author, whatever the author label says), on a head whose CI has not settled even when a shard already failed, on a rework its lane holds (queued in its fix queue, claimed by its relay, or a new head up for re-review), or on a PR whose closing issue was closed as not planned, which now points at closing the PR instead (hivecommons/hive#24942, #24922, #24959, #24931).
+- CI now runs the `bin/lib` node suites (including the agent-pane guard's own test from #24886, which shipped unwired) and a guard that fails when any `bin/` node test is not run by a workflow; every guarded test binary also finishes the agent-pane guard from TestMain, so its private `TMUX_TMPDIR` is probed and removed instead of leaking on the runner (#24949).
+- The Inbox reading pane now starts level with the first item card instead of the Sort and Search controls row, so the list and reading columns line up at every width, including when the controls row wraps or the list has no date heading.
+- Fixed the My Hives page header so the intro paragraph and the Register your own hive / Request a hive buttons no longer collide: the copy and action columns are now separate flex tracks with a real gutter, and the buttons stack below the copy on narrow screens. Button labels are centered, including a wrapped second line, so the header reads cleanly at every width.
+
 ## 2026-12-17 (v6.277.0)
 
 ### Added
