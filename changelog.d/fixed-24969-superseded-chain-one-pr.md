@@ -1,0 +1,1 @@
+- PRs by model, the effective-model rankings and contributor PR outcomes now count an original PR and the replacement that supersedes it as one PR: the original keeps the outcome (merged, but not first pass) instead of counting as a closed loss, and the replacement no longer gets full credit for work it carried over.

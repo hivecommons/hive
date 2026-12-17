@@ -16,16 +16,21 @@ import (
 // prModelsAttributedPRs is the attributed-PR sample behind both cards and the
 // history's coverage. Coverage.Available is false without a GitHub client or
 // with no history store; the cards then rest on the live scan, as before.
+//
+// An original PR and the replacement that supersedes it are folded into one
+// PR here (hivecommons/hive#24969), so every reader of this sample (PRs by
+// model, the effective-model rankings and contributor PR outcomes) counts
+// them the same way.
 func (s *Server) prModelsAttributedPRs(actionable *ghpkg.ActionableResult) ([]ghpkg.PullRequest, ghpkg.AttributedPRCoverage) {
 	var live []ghpkg.PullRequest
 	if actionable != nil {
 		live = actionable.PRs.Attributed
 	}
 	if s == nil || s.deps == nil || s.deps.GHClient == nil {
-		return live, ghpkg.AttributedPRCoverage{}
+		return foldSupersededPRChains(live), ghpkg.AttributedPRCoverage{}
 	}
 	stored, cov := s.deps.GHClient.AttributedPRHistory()
-	return mergeAttributedPRHistory(live, stored), cov
+	return foldSupersededPRChains(mergeAttributedPRHistory(live, stored)), cov
 }
 
 // mergeAttributedPRHistory appends stored-only PRs and fills difficulty inputs
