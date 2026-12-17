@@ -1,0 +1,1 @@
+- Sandbox Jobs that are not enrolled in the GitHub read relay are now told at the top of their prompt why `gh` is unauthenticated and what to do instead (read the checkout and PR snapshot, name the missing read, ask for `agent_sandbox.job.github_read_proxy`), rather than looping on the anonymous rate limit ([#24623](https://github.com/hivecommons/hive/issues/24623)).
