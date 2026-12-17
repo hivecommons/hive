@@ -18316,6 +18316,31 @@ test('#6953 an override never bypasses an unknown/blind reading (fail closed)', 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('#24846 H10 HIVE_QUOTA_POOL_MAX_CONCURRENT lets a second relay run on one pool', () => {
+  const dir = poolDir6953();
+  const env = { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: dir, HIVE_CONTRIBUTOR_QUOTA_READING_JSON: HEALTHY_6953, HIVE_QUOTA_POOL_MAX_CONCURRENT: '2' };
+  const relayA = loadRelay({ backend: 'copilot', env });
+  relayA.reserveQuotaPool();
+  const relayB = loadRelay({ backend: 'copilot', env });
+  assert.strictEqual(relayB.evaluateContributorQuota({ title: 'x', complexity: 'medium' }).admit, true, 'one peer is under a cap of two');
+  relayB.reserveQuotaPool();
+  const relayC = loadRelay({ backend: 'copilot', env });
+  assert.strictEqual(relayC.evaluateContributorQuota({ title: 'x', complexity: 'medium' }).reason, 'pool_reserved', 'two peers reach the cap');
+  [relayA, relayB, relayC].forEach(teardown);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('#24846 H10 a per-hive reserve raises the reserve for that hive only', () => {
+  const reading = JSON.stringify({ state: 'available', limits: [{ id: 'w', kind: 'weekly', pct_remaining: 30 }] });
+  const relay = loadRelay({ env: { HIVE_CONTRIBUTOR_QUOTA_READING_JSON: reading, HIVE_CONTRIBUTOR_QUOTA_HIVE_RESERVES: '{"strict.example":50}' } });
+  const task = { title: 'x', complexity: 'medium' };
+  const strict = relay.evaluateContributorQuota(task, undefined, { hub: { url: 'wss://strict.example/api/contribute/ws' } });
+  assert.strictEqual(strict.admit, false);
+  assert.strictEqual(strict.required_reserve_pct, 50);
+  assert.strictEqual(relay.evaluateContributorQuota(task, undefined, { hub: { url: 'wss://other.example/api/contribute/ws' } }).admit, true);
+  teardown(relay);
+});
+
 test('#6953 two relays on one pool cannot independently oversubscribe the reserve', () => {
   const dir = poolDir6953();
   // Relay A takes a task and claims its share of the shared pool.
