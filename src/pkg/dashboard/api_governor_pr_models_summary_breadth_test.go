@@ -188,3 +188,26 @@ func TestPRModelSummaryContributorComparison(t *testing.T) {
 		t.Fatalf("model rates = %+v", c.Models)
 	}
 }
+
+// The first-pass marker uses the Wilson bounds of first-pass merges alone
+// in the row's repos, even when the row is below the verdict sample minimum.
+func TestPRModelSummaryFirstPassIntervalUsesRowsRepos(t *testing.T) {
+	now := time.Now().UTC()
+	authors := []string{"alice", "bob"}
+	prs := breadthPRs("small-model", "org/strict", 1, 4, 2, authors, now)
+	prs = append(prs, breadthPRs("other-model", "org/strict", 100, 16, 6, authors, now)...)
+	prs = append(prs, breadthPRs("lenient-model", "org/lenient", 1, 100, 95, authors, now)...)
+	got, pooled := breadthSummary(t, prs, now)
+
+	row := breadthRow(t, got, "small-model")
+	if row.Verdict != prModelVerdictInsufficient {
+		t.Fatalf("small sample verdict = %s", row.Verdict)
+	}
+	want := wilsonCI(8, 20)
+	if interval := row.BaselineFirstPassInterval; len(interval) != 2 || interval[0] != want[0] || interval[1] != want[1] {
+		t.Errorf("row first-pass baseline = %v, want %v", interval, want)
+	}
+	if interval := breadthRow(t, pooled, "small-model").BaselineFirstPassInterval; len(interval) != 0 {
+		t.Errorf("row without repo facts has a first-pass baseline: %v", interval)
+	}
+}

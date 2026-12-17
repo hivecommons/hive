@@ -54,15 +54,20 @@ type effectiveModelsSampleReport struct {
 // effectiveModelsSample resolves the minimums: the saved
 // dashboard.effective_models value, then the environment, then the default.
 func (s *Server) effectiveModelsSample() effectiveModelsSample {
-	sample := effectiveModelsSample{MinMergedPRs: effectiveModelsMinMergedPRs(), MinRuns: effectiveModelsMinRunsFromEnv()}
+	var saved config.DashboardEffectiveModelsConfig
 	if s != nil && s.deps != nil && s.deps.Config != nil {
-		saved := s.deps.Config.Dashboard.EffectiveModels
-		if saved.MinMergedPRs > 0 {
-			sample.MinMergedPRs = saved.MinMergedPRs
-		}
-		if saved.MinRuns > 0 {
-			sample.MinRuns = saved.MinRuns
-		}
+		saved = s.deps.Config.Dashboard.EffectiveModels
+	}
+	return effectiveModelsSampleFor(saved)
+}
+
+func effectiveModelsSampleFor(saved config.DashboardEffectiveModelsConfig) effectiveModelsSample {
+	sample := effectiveModelsSample{MinMergedPRs: saved.MinMergedPRs, MinRuns: saved.MinRuns}
+	if sample.MinMergedPRs <= 0 {
+		sample.MinMergedPRs = effectiveModelsMinMergedPRs()
+	}
+	if sample.MinRuns <= 0 {
+		sample.MinRuns = effectiveModelsMinRunsFromEnv()
 	}
 	return sample.normalized()
 }
@@ -177,8 +182,11 @@ type dashboardEffectiveModelsPayload struct {
 }
 
 func dashboardEffectiveModelsResponse(cfg *config.Config) dashboardEffectiveModelsPayload {
-	minMerged, minRuns, halfLife := cfg.Dashboard.EffectiveModels.MinMergedPRs, cfg.Dashboard.EffectiveModels.MinRuns, cfg.Dashboard.EffectiveModels.HalfLifeDays
-	return dashboardEffectiveModelsPayload{MinMergedPRs: &minMerged, MinRuns: &minRuns, HalfLifeDays: &halfLife}
+	return dashboardEffectiveModelsSaved(cfg.Dashboard.EffectiveModels)
+}
+
+func dashboardEffectiveModelsSaved(saved config.DashboardEffectiveModelsConfig) dashboardEffectiveModelsPayload {
+	return dashboardEffectiveModelsPayload{MinMergedPRs: &saved.MinMergedPRs, MinRuns: &saved.MinRuns, HalfLifeDays: &saved.HalfLifeDays}
 }
 
 // applyDashboardEffectiveModelsSettings copies the fields present in body onto

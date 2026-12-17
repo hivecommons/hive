@@ -142,6 +142,13 @@ jobs:
           # The guard copies any src/changelog.d/ fragments it rejected here so
           # the autofix and comment steps below can act on them (#11919).
           MISPLACED_OUT: ${{ runner.temp }}/changelog-misplaced.txt
+          # Used only to name the exact fragment file a failing PR should add
+          # (#24596); the guard writes that path to SUGGESTED_OUT, and only
+          # when the failure is "no fragment and no no-changelog label".
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          SUGGESTED_OUT: ${{ runner.temp }}/changelog-suggested.txt
         run: |
           set -euo pipefail
           src/scripts/check-changelog-fragment.sh "$BASE_REF"
@@ -180,6 +187,7 @@ jobs:
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          SUGGESTED_FILE: ${{ runner.temp }}/changelog-suggested.txt
           PR_AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
           PR_AUTHOR_ID: ${{ github.event.pull_request.user.id }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
@@ -208,9 +216,10 @@ jobs:
             exit 1
           fi
           # Only the "no fragment" failure is auto-fixable; a malformed
-          # fragment (wrong name / no bullet) is the author's to correct.
-          if [ -s fragments.txt ]; then
-            echo "PR already has a fragment that failed validation — not autofixing."
+          # fragment (wrong name / no bullet) is the author's to correct. The
+          # guard names the file to create only on the "no fragment" failure.
+          if [ ! -s "$SUGGESTED_FILE" ]; then
+            echo "The guard failed for a reason other than a missing fragment — not autofixing."
             exit 0
           fi
           # Sanitise the title: single line, printable ASCII/UTF-8 letters,
@@ -218,15 +227,8 @@ jobs:
           # any HTML-comment opener so the entry cannot smuggle a release marker.
           entry="$(printf '%s' "$PR_TITLE" | tr -d '\r\n' | tr -cd '[:print:]' | sed -E 's/^[^[:alnum:]]+//; s/<!--//g; s/-->//g; s/[[:space:]]+$//' | cut -c1-200)"
           [ -n "$entry" ] || entry="Change from PR #${PR_NUMBER}"
-          lower="$(printf '%s' "$PR_TITLE" | tr '[:upper:]' '[:lower:]')"
-          category=changed
-          case "$lower" in
-            *🐛*|fix*|bug*|*"fix("*|*"fix:"*)                 category=fixed ;;
-            *✨*|feat*|add*|*"feat("*|*"feat:"*)              category=added ;;
-            *🔒*|*security*|*"sec("*|*"sec:"*|*cve-*)         category=security ;;
-            *deprecat*)                                        category=deprecated ;;
-          esac
-          f="changelog.d/${category}-${PR_NUMBER}.md"
+          # The exact file the guard's failure message named (#24596).
+          f="$(cat "$SUGGESTED_FILE")"
           if [ -e "$f" ]; then
             echo "$f already exists on the branch — not overwriting."
             exit 0
@@ -276,6 +278,7 @@ jobs:
           AUTOFIX_PUSHED: ${{ steps.autofix.outputs.pushed }}
           AUTOFIX_FILE: ${{ steps.autofix.outputs.fragment }}
           MISPLACED_FILE: ${{ runner.temp }}/changelog-misplaced.txt
+          SUGGESTED_FILE: ${{ runner.temp }}/changelog-suggested.txt
         with:
           script: |
             const marker = '<!-- changelog-fragment-guard -->';
@@ -315,23 +318,27 @@ jobs:
               }
               return;
             }
+            // The guard names the exact file (#24596); it is absent only when
+            // the guard failed for another reason, e.g. a malformed fragment.
+            const suggested = fs.existsSync(process.env.SUGGESTED_FILE)
+              ? fs.readFileSync(process.env.SUGGESTED_FILE, 'utf8').trim() : '';
+            const file = suggested || 'changelog.d/<category>-' + number + '.md';
             const body = [
               marker,
               '### Changelog fragment needed',
               '',
-              'This PR changes code under `src/` but has no `changelog.d/` fragment and no `no-changelog` label, so the **changelog-fragment-guard** check fails.',
+              'This PR changes code under `src/` but has no valid `changelog.d/` fragment and no `no-changelog` label, so the **changelog-fragment-guard** check fails.',
               '',
               'Pick one:',
               '',
-              '**A. The change is user-visible** (feature, fix, new env var, behavior/security change) — add one file and push:',
+              '**A. The change is user-visible** (feature, fix, new env var, behavior/security change) — create `' + file + '` and push. Its content is one `- ` bullet of one or two sentences in the voice of `CHANGELOG.md`; the category prefix must be exactly one of `added` / `changed` / `deprecated` / `fixed` / `security`:',
               '',
               '```sh',
-              '# category: added | changed | deprecated | fixed | security',
-              "echo '- <one-line entry in the style of CHANGELOG.md>' > changelog.d/<category>-" + number + '.md',
-              'git add changelog.d && git commit -s -m "changelog: fragment for #' + number + '"',
+              "echo '- <one or two sentences: what changed for an operator, with the issue link>' > " + file,
+              'git add ' + file + ' && git commit -s -m "changelog: fragment for #' + number + '"',
               '```',
               '',
-              '**B. Not user-visible** (refactor, internal test plumbing, CI) — ask a maintainer to add the `no-changelog` label.',
+              '**B. Not user-visible** (refactor, internal test plumbing, CI) — the `no-changelog` label exempts it: `gh pr edit ' + number + ' --add-label no-changelog` (or ask a maintainer to add it).',
               '',
               'Do not edit `CHANGELOG.md` directly; the release compiler assembles it from fragments (see `changelog.d/README.md`, #5675). This comment is removed automatically once the check passes.',
             ].join('\n');

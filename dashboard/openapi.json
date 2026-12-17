@@ -26575,6 +26575,72 @@
       }
     },
     "/api/contributors/{id}/model-exception": {
+      "get": {
+        "tags": [
+          "Contributors"
+        ],
+        "summary": "Read a contributor's model exception",
+        "description": "Requires dashboard authentication and the owner role. Returns the stored exception and the revision to use as If-Match on an update or removal.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Contributor ID or GitHub username"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Contributor model exception settings",
+            "headers": {
+              "ETag": {
+                "description": "Current model exception revision",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "github_username",
+                    "trust_tier",
+                    "model_exception",
+                    "revision"
+                  ],
+                  "properties": {
+                    "github_username": {
+                      "type": "string"
+                    },
+                    "trust_tier": {
+                      "type": "string"
+                    },
+                    "model_exception": {
+                      "type": "object",
+                      "nullable": true,
+                      "description": "Stored exception, or null when none is set"
+                    },
+                    "revision": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "404": {
+            "description": "Contributor not found"
+          }
+        }
+      },
       "put": {
         "tags": [
           "Contributors"
@@ -46732,6 +46798,96 @@
           },
           "400": {
             "description": "Invalid dashboard settings"
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      }
+    },
+    "/api/config/dashboard/effective-models/preview": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Preview model ranking settings",
+        "description": "Owner-only preview of ranking verdict changes across the 7-day, 30-day, and all-time windows. Omitted parameters keep their saved values. The preview does not save changes.",
+        "parameters": [
+          {
+            "name": "min_merged_prs",
+            "in": "query",
+            "description": "Minimum merged PRs for ranking. Zero uses the environment or default.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            }
+          },
+          {
+            "name": "min_runs",
+            "in": "query",
+            "description": "Minimum contributor runs for ranking. Zero uses the environment or default.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            }
+          },
+          {
+            "name": "half_life_days",
+            "in": "query",
+            "description": "Recency half-life in days. Zero disables recency weighting.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 365
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved ranking settings and effects of the proposed changes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "effective_models",
+                    "effects"
+                  ],
+                  "properties": {
+                    "effective_models": {
+                      "type": "object",
+                      "required": [
+                        "min_merged_prs",
+                        "min_runs",
+                        "half_life_days"
+                      ],
+                      "properties": {
+                        "min_merged_prs": {
+                          "type": "integer"
+                        },
+                        "min_runs": {
+                          "type": "integer"
+                        },
+                        "half_life_days": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "effects": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown, repeated, or invalid preview parameter"
           },
           "403": {
             "description": "Owner access required"

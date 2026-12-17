@@ -145,6 +145,13 @@ type HubConfig struct {
 	AutoUpgrade         bool   `yaml:"auto_upgrade"`
 	AutoUpgradeMode     string `yaml:"auto_upgrade_mode,omitempty"`
 	ContributeSuspended bool   `yaml:"contribute_suspended"`
+	// Tunnel opens one outbound, authenticated WebSocket to the hub so a
+	// self-hosted hive that is not publicly reachable (tailnet, NAT) still
+	// serves contributor relays. Off by default. See docs/register-self-hosted-hive.md.
+	Tunnel bool `yaml:"tunnel,omitempty" json:"tunnel,omitempty"`
+	// TunnelDashboard additionally lets the hub proxy the owner's dashboard
+	// over the tunnel. Needs Tunnel; off by default.
+	TunnelDashboard bool `yaml:"tunnel_dashboard,omitempty" json:"tunnel_dashboard,omitempty"`
 	// UpgradeDrainTimeoutS bounds how long a hub-instructed self-upgrade waits
 	// for in-flight agent kicks to finish. 0/unset uses the default; negative
 	// disables draining. Resolve with EffectiveUpgradeDrainTimeout.
@@ -380,6 +387,14 @@ type HubConfig struct {
 	// authenticated POST /api/contribute/queue/hold endpoint that maintains the set,
 	// and pruned to the held keys on every write so it never leaks stale reasons.
 	ContributeQueueHoldReasons map[string]string `yaml:"contribute_queue_hold_reasons,omitempty"`
+	// OwnerActions is the opt-in list of management actions the owner of a
+	// self-service (byo-) hive allows the hub to deliver via the heartbeat
+	// response. When empty (default), no owner actions are ever acted on.
+	// Valid values: "upgrade", "switch_channel", "restart", "breaker",
+	// "reset_agent_restarts". The spoke verifies the response signature,
+	// checks the kind is in this list, and confirms requested_by matches its
+	// registered owner in dashboard.authorized_users.
+	OwnerActions []string `yaml:"owner_actions,omitempty" json:"owner_actions,omitempty"`
 	// ContributeRequireExplicitAccept gates HOW a contributor's scoped GitHub
 	// credential is delivered relative to task acceptance (kubestellar/hive#2537).
 	// The credential is ALWAYS delivered only AFTER an acceptance decision — it no

@@ -110,6 +110,21 @@ else
   fail "incident replay: 'Authorization: Bearer \$GITHUB_TOKEN' expands empty" "expansion was non-empty"
 fi
 
+# The sandbox read relay placeholder is not a credential and must survive so
+# plain gh starts; any other GH_TOKEN value must still be removed.
+result="$(env GH_TOKEN=hive-relay-placeholder BASH_ENV="$SCRUB" bash -c 'printf %s "${GH_TOKEN:-}"')"
+if [ "$result" = "hive-relay-placeholder" ]; then
+  pass "relay placeholder GH_TOKEN survives the scrub"
+else
+  fail "relay placeholder GH_TOKEN survives the scrub" "got: $result"
+fi
+result="$(env GH_TOKEN=hive-relay-placeholder-x BASH_ENV="$SCRUB" bash -c 'printf %s "${GH_TOKEN:-}"')"
+if [ -z "$result" ]; then
+  pass "a real-looking GH_TOKEN is still scrubbed"
+else
+  fail "a real-looking GH_TOKEN is still scrubbed" "token leaked"
+fi
+
 # Nested re-export: even a shell whose PARENT was scrubbed gets the token
 # re-injected by the CLI layer per spawn — each new bash must re-scrub because
 # BASH_ENV stays exported down the tree.

@@ -2,7 +2,7 @@
 """Route a workflow's HIVE_RUNNER_LABELS jobs through the LKE/OKE split.
 
 Rewrites every `fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]')` in
-the given workflow files to the split expression below. Idempotent. Run it on
+the given workflow files to the split expression below. Idempotent. Lines naming HIVE_ARM64_RUNNER are skipped. Run it on
 one workflow family at a time and let CI judge the result.
 
     python3 src/deploy/ci-runners/oke/apply-routing.py .github/workflows/v2-tests.yml
@@ -29,11 +29,18 @@ NEW = (
 
 def main(paths):
     for path in paths:
-        text = open(path, encoding="utf-8").read()
-        count = text.count(OLD)
+        lines = open(path, encoding="utf-8").read().splitlines(keepends=True)
+        count = 0
+        for index, line in enumerate(lines):
+            # The arm64 lane keeps its own labels (HIVE_ARM64_RUNNER) and its
+            # QEMU fallback stays on LKE.
+            if "HIVE_ARM64_RUNNER" in line:
+                continue
+            count += line.count(OLD)
+            lines[index] = line.replace(OLD, NEW)
         if count:
             with open(path, "w", encoding="utf-8") as handle:
-                handle.write(text.replace(OLD, NEW))
+                handle.write("".join(lines))
         print(f"{path}: {count} runs-on expression(s) rewritten")
 
 

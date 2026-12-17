@@ -63,7 +63,7 @@ func requiresHumanCandidates(items []StageTrackerItem, qualify func(string) stri
 		}
 		c := requiresHumanCandidate{
 			Repo: repo, Number: it.Number, Head: it.Head, Reason: it.Reason, Caption: it.Caption,
-			Labels: it.Labels, SentinelAlert: it.SentinelAlert && !it.SentinelNotice,
+			Labels: it.Labels, SentinelAlert: stageTrackerSentinelHeld(it),
 		}
 		if it.StageSince != nil {
 			c.StageSince = *it.StageSince
