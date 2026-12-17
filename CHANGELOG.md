@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.269.0)
+
+### Added
+
+- The Request-a-Hive wizard now asks what the hive works on, prefilled from the repository's GitHub description, and the provisioned hive starts with that text as its `project.description`, so contributors choosing a hive see more than a project name. The field follows the same 200-character plain-text rules as the dashboard's Settings field ([#24810](https://github.com/hivecommons/hive/issues/24810)).
+
+### Fixed
+
+- Inbox stars now stick, a starred item highlights its whole card, and the rename pencil sits on the title line beside the name it edits ([#24826](https://github.com/hivecommons/hive/pull/24826)). Flag, read and folder moves sent the item id under the wrong field name, so the server answered 200 with nothing changed and the star vanished on the next refresh; those writes now carry `item_id`, a write that addresses no item is refused, and the Inbox keeps each viewer's mail state across reloads.
+- The fix-pr lease sweep no longer re-arms an expired lease for a connected relay that has reported no `task_progress` since the lease was armed: the dispatch is revoked on that connection (`task_revoke`) and requeued with reason `relay-never-reported`, so a relay that has gone quiet no longer holds its rework — and every other relay's fix slot — until its socket drops. A relay that keeps reporting progress keeps its dispatch as before, and a fix running as the relay's primary task now renews its lease through its own progress reports. Fixes hivecommons/hive#24852.
+
 ## 2026-12-17 (v6.268.1)
 
 ### Fixed
