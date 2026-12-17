@@ -147,7 +147,7 @@ A maintainer can review and merge manually. A trusted merger can admit the curre
 
 
 ACTIONABLE ISSUES (3):
-Issue priority: human-filed and priority-labelled issues are listed first; work them before hive-filed.
+Issue priority: end-user customer issues are listed first, then human-filed and priority-labelled issues; work them before hive-filed.
   30m golden-org/console#11 [hive-filed] [kind/bug] nil pointer in the scheduler loop
   90m golden-org/console#12 [hive-filed] [test-coverage] missing test coverage for the API
   5m golden-org/docs#13 [hive-filed] [kind/docs] typo in the install guide
