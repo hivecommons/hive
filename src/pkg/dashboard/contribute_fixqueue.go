@@ -275,7 +275,14 @@ func (h *ContributeWSHub) maxParallelFixes() int {
 // as capacity 1 without parallel sessions (preempt mode).
 func (h *ContributeWSHub) fixCapacity(c *ContributorConnection) fixqueue.Capacity {
 	cap := fixqueue.Capacity{Max: 1}
-	if c == nil || c.capabilities == nil {
+	if c == nil {
+		return cap
+	}
+	// The queue is global; the slots are this contributor's own (#24841).
+	if c.profile != nil {
+		cap.Holder = strings.ToLower(c.profile.GitHubUsername)
+	}
+	if c.capabilities == nil {
 		return cap
 	}
 	if c.capabilities.DeclaresCapability(capParallelSessions) {
@@ -974,6 +981,11 @@ func (h *ContributeWSHub) selectFixTask(c *ContributorConnection) *WSMessage {
 		// push-held from. The fix stays queued and is tried again on the
 		// next ready; meanwhile the relay takes ordinary work rather than
 		// sitting idle. The worst case is a fix that starts a little late.
+		return nil
+	}
+	// Dispatches other relays hold do not fill this relay's slots
+	// (hivecommons/hive#24841): with a free slot it takes ordinary work.
+	if sched.HeldBy(strings.ToLower(user)) == 0 {
 		return nil
 	}
 	// Fixes are queued but every slot is busy: no new work until one
