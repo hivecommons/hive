@@ -6311,7 +6311,7 @@ function renderClankers(list){
     // #24203: support details that are rarely needed sit in a collapsed
     // "Relay details" disclosure, whose open state survives the fleet poll
     // through ccOpenPanes like the agent pane. Run history stays visible.
-    var relayBody=capsLine+knowLine+interestsLine+consLink;
+    var relayBody=clankerReworkDetailLine(c)+capsLine+knowLine+interestsLine+consLink;
     var relayKey=key+':relay';
     var relayBlock=relayBody?('<details class="clanker-relay" data-pane="'+esc(relayKey)+'"'+(ccOpenPanes[relayKey]?' open':'')+'><summary data-ux-tier="advanced">Relay details</summary><div class="clanker-relay-body">'+relayBody+'</div></details>'):'';
     var moreRow=(relayBlock||histLink)?('<div class="clanker-more">'+relayBlock+histLink+'</div>'):'';
@@ -6443,15 +6443,35 @@ function clankerPendingReworkLine(c){
     var open=ccOpenPanes[key]?' open':'';
     links+=', <details class="clanker-rework-more" data-pane="'+esc(key)+'"'+open+'><summary>show '+rest.length+' more</summary>'+rest.join(', ')+'</details>';
   }
-  var depth=c.fix_queue_depth|0;
-  // The server's own account of why the dispatcher is holding the fix
-  // (offline, no fix-pr capability, orphaned dispatch, backoff, focus
-  // window, waiting for the relay's next ready); older hubs send none.
   // #24203: a short headline, then the reason on one muted line.
-  var why=['<span class="clanker-rework-why">'+(c.pending_rework_blocked?('Not dispatched: '+esc(c.pending_rework_blocked)):'Not yet dispatched')+'</span>'];
-  if(depth>0)why.push('<span>fix queue '+depth+'</span>');
-  return '<div class="clanker-alert clanker-rework-pending" title="'+esc(prs)+'">&#9888; '+pend+' PR'+(pend===1?'':'s')+' waiting for rework'+(links?(': '+links):'')+
-    '<div class="clanker-alert-why cc-dots">'+why.join('')+'</div></div>';
+  // #24840: that line only when someone can act on the reason, in the
+  // hub's plain words; the dispatcher's own reason and the fix queue depth
+  // sit under Relay details (clankerReworkDetailLine).
+  var notice=clankerReworkNotice(c);
+  var why=notice?('<div class="clanker-alert-why cc-dots"><span class="clanker-rework-why">Not dispatched: '+esc(notice)+'</span></div>'):'';
+  return '<div class="clanker-alert clanker-rework-pending" title="'+esc(prs)+'">&#9888; '+pend+' PR'+(pend===1?'':'s')+' waiting for rework'+(links?(': '+links):'')+why+'</div>';
+}
+// clankerReworkNotice is the plain-language reason pending rework is held,
+// only when the contributor or an operator can act on it (#24840); its
+// "{at}" becomes pending_rework_notice_at in the viewer's time zone.
+function clankerReworkNotice(c){
+  if(!c||!c.pending_rework_blocked_actionable||!c.pending_rework_notice)return '';
+  var n=String(c.pending_rework_notice);
+  if(n.indexOf('{at}')<0)return n;
+  var d=c.pending_rework_notice_at?new Date(c.pending_rework_notice_at):null;
+  var at=(d&&!isNaN(d.getTime()))?d.toLocaleString():(c.pending_rework_notice_at||'an unknown time');
+  return n.split('{at}').join(at);
+}
+// clankerReworkDetailLine is the dispatcher's own account of held rework
+// for Relay details (#24840): the reason the card no longer shows when no
+// one can act on it, and the fix queue depth.
+function clankerReworkDetailLine(c){
+  if((c.pending_rework|0)<=0)return '';
+  var bits=[];
+  if(c.pending_rework_blocked)bits.push('<span class="clanker-rework-blocked">Dispatch: '+esc(c.pending_rework_blocked)+'</span>');
+  var depth=c.fix_queue_depth|0;
+  if(depth>0)bits.push('<span>fix queue '+depth+'</span>');
+  return bits.length?('<div class="clanker-sub clanker-rework-detail cc-dots">'+bits.join('')+'</div>'):'';
 }
 // #7317 item 3 helpers. Both return '' when there is nothing to show so a
 // healthy row is byte-for-byte what it was before.

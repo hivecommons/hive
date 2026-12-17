@@ -252,6 +252,14 @@ type dispatch struct {
 	items map[string]Item
 	at    time.Time
 	lease *Lease
+	// armedAt is when the lease was last set or re-armed; progressAt is when
+	// the relay last reported progress on this dispatch (RenewLease). The
+	// hub's expiry sweep re-arms an expired lease a live connection still
+	// holds only while progressAt stays ahead of armedAt, so a relay that
+	// has gone quiet cannot hold its dispatch forever
+	// (hivecommons/hive#24852).
+	armedAt    time.Time
+	progressAt time.Time
 }
 
 // LogFunc receives one line per enqueue/dispatch/dequeue/overflow.
@@ -817,14 +825,19 @@ func (s *Scheduler) SetLease(user, dispatchID, owner, relayID string, ttl time.D
 				RelayID:   relayID,
 				ExpiresAt: now.Add(ttl),
 			}
+			d.armedAt = now
 			return true
 		}
 	}
 	return false
 }
 
-// RenewLease renews the lease on a dispatch by extending its expiry.
-// Returns true if the dispatch was found and the lease was renewed.
+// RenewLease records progress on a dispatch and renews its lease by
+// extending its expiry. Returns true if the dispatch was found and the lease
+// was renewed. Progress is recorded even when the lease can no longer be
+// extended (expired or released): a report that raced the expiry is still
+// proof the relay is alive, which the hub's expiry sweep reads through
+// LeaseProgressSinceArm before re-arming (hivecommons/hive#24852).
 func (s *Scheduler) RenewLease(user, dispatchID string, ttl time.Duration) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -835,9 +848,30 @@ func (s *Scheduler) RenewLease(user, dispatchID string, ttl time.Duration) bool 
 		ttl = LeaseTTLMax
 	}
 	for _, d := range s.inflight {
-		if d.id == dispatchID && d.lease != nil && d.lease.IsActive(s.opts.Now()) {
+		if d.id != dispatchID {
+			continue
+		}
+		d.progressAt = s.opts.Now()
+		if d.lease != nil && d.lease.IsActive(s.opts.Now()) {
 			d.lease.ExpiresAt = s.opts.Now().Add(ttl)
 			return true
+		}
+		return false
+	}
+	return false
+}
+
+// LeaseProgressSinceArm reports whether the relay reported progress on
+// dispatchID since its lease was last set or re-armed. The hub's expiry
+// sweep re-arms an expired lease a live connection still holds only while
+// this stays true; a holder that has gone quiet is released instead of
+// re-armed forever (hivecommons/hive#24852).
+func (s *Scheduler) LeaseProgressSinceArm(user, dispatchID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, d := range s.inflight {
+		if d.id == dispatchID {
+			return d.progressAt.After(d.armedAt)
 		}
 	}
 	return false

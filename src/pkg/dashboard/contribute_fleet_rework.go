@@ -99,8 +99,46 @@ const (
 	// FleetReworkBlockedNotQueuedDue: the requeue budget is spent (or the
 	// relay gave up), so the stage engine's re-nudge takes over.
 	FleetReworkBlockedNotQueuedDue = "not in this hub's fix queue after repeated failed deliveries; queued when the stage engine re-nudges at %s, or sooner on a new push or an operator reroute"
+	// FleetReworkBlockedQuota: the relay's quota guard, or the hub's quota
+	// hold on this contributor, is holding all work (hivecommons/hive#24840).
+	FleetReworkBlockedQuota        = "relay held by its quota guard; it asks for no work until the hold ends"
 	fleetReworkBlockedIdleReasonFm = "%s; relay last reported idle: %s"
 )
+
+// Plain-language card text for the reasons someone can act on
+// (FleetRework.PendingReworkNotice, hivecommons/hive#24840). "{at}" stands
+// for PendingReworkNoticeAt, which the page writes in the viewer's zone.
+const (
+	fleetReworkNoticeOffline      = "Relay offline since {at}; the hive takes the PR over if it stays offline."
+	fleetReworkNoticeOfflineNoAt  = "Relay offline; the hive takes the PR over if it stays offline."
+	fleetReworkNoticeNoFixPR      = "Relay is too old to take rework; update it."
+	fleetReworkNoticeScope        = "Relay has not confirmed which repos it works on (%s)."
+	fleetReworkNoticeQuota        = "Relay paused by its quota guard since {at}."
+	fleetReworkNoticeQuotaNoAt    = "Relay paused by its quota guard."
+	fleetReworkNoticeNotQueuedDue = "Rework stopped after repeated failed attempts; the hive retries at {at}."
+)
+
+// fleetReworkBlock is fleetReworkBlockReason's answer: the dispatcher's own
+// reason, and, when the contributor or an operator can act on it, the
+// plain-language notice the fleet card shows (hivecommons/hive#24840).
+// Reasons that clear themselves (orphan, backoff, focus window, busy slots,
+// waiting for ready, lost delivery) are not actionable: the card keeps them
+// under Relay details.
+type fleetReworkBlock struct {
+	Reason     string
+	Actionable bool
+	Notice     string
+	At         time.Time
+}
+
+// actionableBlock builds an actionable fleetReworkBlock; notice may carry
+// "{at}", used only when at is set, else noAt is the text.
+func actionableBlock(reason, notice, noAt string, at time.Time) fleetReworkBlock {
+	if at.IsZero() {
+		return fleetReworkBlock{Reason: reason, Actionable: true, Notice: noAt}
+	}
+	return fleetReworkBlock{Reason: reason, Actionable: true, Notice: notice, At: at}
+}
 
 // FleetRework is the per-contributor rework view spliced onto FleetClanker.
 type FleetRework struct {
@@ -128,6 +166,17 @@ type FleetRework struct {
 	// PendingReworkBlocked says why the pending rework is not on its way to
 	// the relay right now (FleetReworkBlocked*); empty when nothing pends.
 	PendingReworkBlocked string `json:"pending_rework_blocked,omitempty"`
+	// PendingReworkBlockedActionable is true when the contributor or an
+	// operator can act on PendingReworkBlocked (relay offline, too old for
+	// fix-pr, scope unconfirmed, quota-held, or rework given up on after
+	// repeated failures). Only then does the card show a "Not dispatched"
+	// line, in PendingReworkNotice's words (hivecommons/hive#24840).
+	PendingReworkBlockedActionable bool `json:"pending_rework_blocked_actionable,omitempty"`
+	// PendingReworkNotice is the plain-language card text for an actionable
+	// reason; "{at}" in it stands for PendingReworkNoticeAt (RFC 3339), which
+	// the page renders in the viewer's time zone.
+	PendingReworkNotice   string `json:"pending_rework_notice,omitempty"`
+	PendingReworkNoticeAt string `json:"pending_rework_notice_at,omitempty"`
 }
 
 // reworkCandidateGone returns "" while a rework candidate is still an open
@@ -449,56 +498,89 @@ func (h *ContributeWSHub) fleetReworkFor(c *ContributorConnection, stale bool, o
 	}
 	out.PendingRework = len(out.PendingReworkPRs)
 	if out.PendingRework > 0 {
-		out.PendingReworkBlocked = h.fleetReworkBlockReason(c, stale, user, cap, sched, heldFixIDs, out.PendingReworkPRs, now)
+		b := h.fleetReworkBlockReason(c, stale, user, cap, sched, heldFixIDs, out.PendingReworkPRs, now)
+		out.PendingReworkBlocked = b.Reason
+		out.PendingReworkBlockedActionable = b.Actionable
+		out.PendingReworkNotice = b.Notice
+		if !b.At.IsZero() {
+			out.PendingReworkNoticeAt = b.At.UTC().Format(time.RFC3339)
+		}
 	}
 	return out
 }
 
 // fleetReworkBlockReason explains why user's pending rework is not on its
-// way to the relay, in the order the dispatcher itself refuses. Call with
-// c.mu held.
-func (h *ContributeWSHub) fleetReworkBlockReason(c *ContributorConnection, stale bool, user string, cap fixqueue.Capacity, sched *fixqueue.Scheduler, heldFixIDs map[string]bool, pending []FleetReworkPR, now time.Time) string {
+// way to the relay, in the order the dispatcher itself refuses, and whether
+// anyone can act on it. Call with c.mu held.
+func (h *ContributeWSHub) fleetReworkBlockReason(c *ContributorConnection, stale bool, user string, cap fixqueue.Capacity, sched *fixqueue.Scheduler, heldFixIDs map[string]bool, pending []FleetReworkPR, now time.Time) fleetReworkBlock {
 	reason := func(r string) string {
 		if c.currentTask == nil && c.lastIdleReason != "" {
 			return fmt.Sprintf(fleetReworkBlockedIdleReasonFm, r, c.lastIdleReason)
 		}
 		return r
 	}
+	passive := func(r string) fleetReworkBlock { return fleetReworkBlock{Reason: r} }
 	if stale {
-		return FleetReworkBlockedOffline
+		return actionableBlock(FleetReworkBlockedOffline, fleetReworkNoticeOffline, fleetReworkNoticeOfflineNoAt, c.lastPong)
 	}
 	if !relaySupportsFixPR(c) {
-		return FleetReworkBlockedNoFixPR
+		return actionableBlock(FleetReworkBlockedNoFixPR, fleetReworkNoticeNoFixPR, fleetReworkNoticeNoFixPR, time.Time{})
 	}
 	if gate := repoScopeGateReasonLocked(c); gate != "" {
-		return reason(fmt.Sprintf(FleetReworkBlockedScope, gate))
+		n := fmt.Sprintf(fleetReworkNoticeScope, gate)
+		return actionableBlock(reason(fmt.Sprintf(FleetReworkBlockedScope, gate)), n, n, time.Time{})
+	}
+	if held, since := h.fleetReworkQuotaHeld(c, now); held {
+		return actionableBlock(reason(FleetReworkBlockedQuota), fleetReworkNoticeQuota, fleetReworkNoticeQuotaNoAt, since)
 	}
 	queued := sched.Queued(user)
 	if len(queued) == 0 {
-		return reason(h.fleetReworkNotQueuedReason(pending))
+		r, due := h.fleetReworkNotQueuedReason(pending)
+		if !due.IsZero() {
+			return actionableBlock(reason(r), fleetReworkNoticeNotQueuedDue, fleetReworkNoticeNotQueuedDue, due)
+		}
+		return passive(reason(r))
 	}
 	inflight := sched.InFlight(user)
 	for _, d := range inflight {
 		if !heldFixIDs[d.ID] {
-			return reason(fmt.Sprintf(FleetReworkBlockedOrphan, d.ID))
+			return passive(reason(fmt.Sprintf(FleetReworkBlockedOrphan, d.ID)))
 		}
 	}
 	if head := queued[0]; now.Before(head.NotBefore) {
-		return reason(fmt.Sprintf(FleetReworkBlockedBackoff, head.NotBefore.UTC().Format(time.RFC3339), head.Attempts))
+		return passive(reason(fmt.Sprintf(FleetReworkBlockedBackoff, head.NotBefore.UTC().Format(time.RFC3339), head.Attempts)))
 	}
 	st := sched.Status(user, cap)
 	if c.currentTask != nil {
 		if st.FocusUntil != nil && now.Before(*st.FocusUntil) {
-			return fmt.Sprintf(FleetReworkBlockedFocus, st.FocusUntil.UTC().Format(time.RFC3339))
+			return passive(fmt.Sprintf(FleetReworkBlockedFocus, st.FocusUntil.UTC().Format(time.RFC3339)))
 		}
 		if len(inflight) >= cap.Slots() {
-			return fmt.Sprintf(FleetReworkBlockedSlotsBusy, cap.Slots())
+			return passive(fmt.Sprintf(FleetReworkBlockedSlotsBusy, cap.Slots()))
 		}
 	}
 	if len(inflight) >= cap.BoundarySlots() {
-		return reason(fmt.Sprintf(FleetReworkBlockedSlotsBusy, cap.BoundarySlots()))
+		return passive(reason(fmt.Sprintf(FleetReworkBlockedSlotsBusy, cap.BoundarySlots())))
 	}
-	return reason(FleetReworkBlockedAwaitReady)
+	return passive(reason(FleetReworkBlockedAwaitReady))
+}
+
+// fleetReworkQuotaHeld reports whether c is held for quota: by the relay's
+// own quota_hold report or by the hub's quota hold on its identity. since is
+// when the hold began, zero when unknown. Call with c.mu held; it takes only
+// the quota-hold ledger's own lock.
+func (h *ContributeWSHub) fleetReworkQuotaHeld(c *ContributorConnection, now time.Time) (bool, time.Time) {
+	if hold, ok := h.contributorQuotaHoldActive(identityOf(c), now); ok {
+		since := hold.HeldAt
+		if c.quotaHeld && !c.quotaHeldAt.IsZero() && c.quotaHeldAt.Before(since) {
+			since = c.quotaHeldAt
+		}
+		return true, since
+	}
+	if c.quotaHeld {
+		return true, c.quotaHeldAt
+	}
+	return false, time.Time{}
 }
 
 // splitStageKey inverts stagelabels.Key ("owner/repo#N").

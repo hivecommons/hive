@@ -47,6 +47,24 @@ const (
 	FeatureRelayStop   = "relay.stop"
 	FeatureRelayDrain  = "relay.drain"
 	FeatureRelayResume = "relay.resume"
+	// FeatureRelayStatusQuota means `relay status` carries the quota reading
+	// (quota.source, left_percent, reserve_percent) (#24846 H6).
+	FeatureRelayStatusQuota = "relay.status_quota"
+
+	// FeatureHivesShares means a hive profile has a share number
+	// (`hivectl hives set --shares`) and `hivectl hives strategy shares`
+	// splits a relay's tasks by it (#24846 H7). The relay advertises the same
+	// strategy as commons_strategy in its status file.
+	FeatureHivesShares = "hives.shares"
+
+	// FeatureHivesJSON means `hives repos` edits, `hives strategy` and
+	// `hives set` print one hive.result object with -o json, and
+	// `hives list -o json` includes each hive's relays (#24846 H8).
+	FeatureHivesJSON = "hives.json"
+
+	// FeatureHivesRelayEdit means `hivectl hives relay edit <relay>` changes
+	// a saved relay's model and effort (#24846 H11).
+	FeatureHivesRelayEdit = "hives.relay_edit"
 
 	// ResultSchema is the schema name of the result object state-changing
 	// commands print; its version is ResultVersion.
@@ -74,7 +92,8 @@ type Capabilities struct {
 func Features() []string {
 	features := []string{
 		FeatureProfilesPreserveUnknown, FeatureAILoginClaude, FeatureGitHubSignInStdin, FeatureResult,
-		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume,
+		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume, FeatureRelayStatusQuota,
+		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit,
 	}
 	sort.Strings(features)
 	return features

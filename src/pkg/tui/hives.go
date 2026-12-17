@@ -98,7 +98,7 @@ func defaultHivesEnv() hivesEnv {
 		},
 		login: hivectl.GitHubLogin,
 		register: func(ctx context.Context, base, user string) (hivectl.Registration, error) {
-			return hivectl.Register(ctx, base, user, 0)
+			return hivectl.Register(ctx, base, user, hivectl.RegistrationClient{Name: hivectl.ClientTerminalUI}, 0)
 		},
 		discoverTree: defaultHivesTreeDiscovery,
 	}

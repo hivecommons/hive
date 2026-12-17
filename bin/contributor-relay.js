@@ -143,7 +143,10 @@ const BACKEND = process.env.AGENT_BACKEND || 'claude';
 const COMMONS_STRATEGY_RANKED = 'ranked';
 const COMMONS_STRATEGY_SPREAD = 'spread';
 const COMMONS_STRATEGY_NEEDIEST = 'neediest';
-const COMMONS_STRATEGIES = new Set([COMMONS_STRATEGY_RANKED, COMMONS_STRATEGY_SPREAD, COMMONS_STRATEGY_NEEDIEST]);
+const COMMONS_STRATEGY_SHARES = 'shares';
+const COMMONS_STRATEGIES = new Set([COMMONS_STRATEGY_RANKED, COMMONS_STRATEGY_SPREAD, COMMONS_STRATEGY_NEEDIEST, COMMONS_STRATEGY_SHARES]);
+const HUB_SHARES_DEFAULT = 1;
+const HUB_SHARES_MAX = 1000;
 const COMMONS_NEEDIEST_REFRESH_MS = Number.parseInt(process.env.HIVE_COMMONS_NEEDIEST_REFRESH_MS || '60000', 10);
 const COMMONS_SPREAD_MIX_EVERY = Number.parseInt(process.env.HIVE_COMMONS_SPREAD_MIX_EVERY || '7', 10);
 function normalizeCommonsStrategy(value) {
@@ -1511,6 +1514,8 @@ function quotaWindowKindIsKnown(kind) {
   return QUOTA_SHORT_WINDOW_KINDS.includes(kind) || QUOTA_WEEKLY_WINDOW_KINDS.includes(kind);
 }
 
+const RELAY_QUOTA_STATUS_CACHE_MS = 5000;
+let relayQuotaStatusCache = null;
 function quotaWindowReserve(kind) {
   if (QUOTA_SHORT_WINDOW_KINDS.includes(kind) && QUOTA_GUARD_SHORT_RESERVE !== null) return QUOTA_GUARD_SHORT_RESERVE;
   if (QUOTA_WEEKLY_WINDOW_KINDS.includes(kind) && QUOTA_GUARD_WEEKLY_RESERVE !== null) return QUOTA_GUARD_WEEKLY_RESERVE;
@@ -2379,6 +2384,24 @@ function auditLevelsFromEnv(env, count) {
   return levels;
 }
 
+// One share number per hub for the `shares` strategy (#24846 H7). A bad entry
+// never stops the relay: that hub counts as the default share, with a warning.
+function hubSharesFromEnv(env, count) {
+  const raw = String(env.HIVE_HUB_SHARES || '').trim();
+  if (!raw) return Array(count).fill(HUB_SHARES_DEFAULT);
+  const entries = raw.split(',').map(s => s.trim());
+  if (entries.length !== count) {
+    console.error(`WARNING: HIVE_HUB_SHARES must contain one entry per HIVE_HUB entry; every hive counts as ${HUB_SHARES_DEFAULT} share`);
+    return Array(count).fill(HUB_SHARES_DEFAULT);
+  }
+  return entries.map(entry => {
+    const n = /^[0-9]+$/.test(entry) ? Number(entry) : NaN;
+    if (Number.isSafeInteger(n) && n >= 1 && n <= HUB_SHARES_MAX) return n;
+    console.error(`WARNING: HIVE_HUB_SHARES entry "${entry}" is not a whole number from 1 to ${HUB_SHARES_MAX}; counting it as ${HUB_SHARES_DEFAULT}`);
+    return HUB_SHARES_DEFAULT;
+  });
+}
+
 function disabledHubFlags(env, count) {
   const raw = String(env.HIVE_HUB_DISABLED || '').trim();
   if (!raw) return Array(count).fill(false); // legacy projections default to enabled
@@ -2483,6 +2506,9 @@ function makeHub(url, token, disabled = false, contributorId = '', repoScope = n
     scopeVersion,
     // #13456: this hive's local audit level (HIVE_RELAY_AUDIT_LEVEL).
     auditLevel: relayAudit.AUDIT_DEFAULT_LEVEL,
+    // #24846 H7: weight under the `shares` Commons strategy.
+    share: HUB_SHARES_DEFAULT,
+    shareCredit: 0,
     scopeAckVersion: null,
     scopePending: repoScope !== null,
     scopeUnsupported: false,
@@ -2562,6 +2588,7 @@ const initialRepoScopes = repoScopesFromEnv(process.env, rawHubList.length);
 const initialScopeVersion = repoScopeVersionFromEnv(process.env, initialRepoScopes);
 const hubs = rawHubList.map((url, i) => makeHub(url, rawTokenList[i] || rawTokenList[0], initiallyDisabledHubs[i], initialContributorIds[i] || '', initialRepoScopes[i], initialScopeVersion));
 auditLevelsFromEnv(process.env, hubs.length).forEach((level, i) => { hubs[i].auditLevel = level; });
+hubSharesFromEnv(process.env, hubs.length).forEach((share, i) => { hubs[i].share = share; });
 // Index into hubs[] of the hub we are currently soliciting work from (sent it
 // the last 'ready'), or that owns currentTask. Round-robins forward on an
 // explicit task_unavailable from the active hub; sticks with the same hub
@@ -2654,6 +2681,38 @@ function checkRelayControl() {
   }
 }
 
+// The quota reading the guard decides on, for the status file (#24846 H6):
+// source is `file` for an explicit reading, `automatic` for the published one
+// and `unprovisioned` when there is none; left_percent is the lowest remaining
+// window that applies to this model and reserve_percent that window's reserve,
+// both null unless the reading is fresh. Cached so status writes stay cheap.
+function relayQuotaStatus() {
+  const now = Date.now();
+  if (relayQuotaStatusCache && now - relayQuotaStatusCache.at < RELAY_QUOTA_STATUS_CACHE_MS) return relayQuotaStatusCache.value;
+  const value = { source: 'unprovisioned', left_percent: null, reserve_percent: null };
+  try {
+    if (QUOTA_GUARD_MODE !== 'off') {
+      const reading = readContributorQuotaReading();
+      if (reading && reading.state !== 'unprovisioned') {
+        value.source = (QUOTA_READING_JSON || QUOTA_READING_FILE) ? 'file' : 'automatic';
+        if (reading.state === 'available') {
+          for (const window of (reading.limits || [])) {
+            if (!quotaWindowAppliesToModel(window)) continue;
+            const remaining = Number(window.pct_remaining ?? window.remaining_pct);
+            if (!Number.isFinite(remaining)) continue;
+            if (value.left_percent === null || remaining < value.left_percent) {
+              value.left_percent = remaining;
+              value.reserve_percent = quotaWindowReserve((window.kind || '').toString());
+            }
+          }
+        }
+      }
+    }
+  } catch (_) { /* a status write must never fail on the reading */ }
+  relayQuotaStatusCache = { at: now, value };
+  return value;
+}
+
 function writeRelayStatus() {
   let temporary;
   try {
@@ -2666,6 +2725,8 @@ function writeRelayStatus() {
     const status = {
       pid: process.pid, started_at: relayStartedAt, session: relaySession,
       contributor_protocol_version: RELAY_PROTOCOL_VERSION,
+      quota: relayQuotaStatus(),
+      commons_strategy: commonsStrategy,
       adopted_scope_version: adoptedScopeVersion, adopted_at: adoptedAt,
       subscriptions: hubs.map(hub => {
         const readiness = relayReadiness(hub);
@@ -2683,6 +2744,7 @@ function writeRelayStatus() {
           queue_state: hubQueueState(hub),
           filtered: hub.noWorkState ? (hub.noWorkFiltered || null) : null,
           actionable_items: hubActionableItems(hub),
+          share: hub.share,
         };
       }),
       current_task: currentTask && !currentTask.synthetic ? {
@@ -4088,6 +4150,25 @@ function chooseSpreadHub() {
   return hubs[activeHubIndex];
 }
 
+// Smooth weighted round robin: each eligible hive earns its share as credit
+// every pick, the richest wins and pays the total, so tasks interleave in
+// proportion to shares (3:1 gives A A B A, not A A A B).
+function chooseSharesHub() {
+  const eligible = hubs.filter(hubHasSelectedWork);
+  if (eligible.length === 0) return null;
+  let total = 0;
+  let best = null;
+  for (const hub of eligible) {
+    const share = Number.isFinite(hub.share) && hub.share > 0 ? hub.share : HUB_SHARES_DEFAULT;
+    hub.shareCredit = (hub.shareCredit || 0) + share;
+    total += share;
+    if (!best || hub.shareCredit > best.shareCredit) best = hub;
+  }
+  best.shareCredit -= total;
+  activeHubIndex = hubs.indexOf(best);
+  return best;
+}
+
 function chooseNeediestHub() {
   let best = -1;
   let bestScore = -1;
@@ -4117,6 +4198,8 @@ function chooseHubForNextTask(reason) {
       return reason === 'unavailable' ? advanceActiveHub(hubs[activeHubIndex]) : chooseSpreadHub();
     case COMMONS_STRATEGY_NEEDIEST:
       return reason === 'unavailable' ? advanceActiveHub(hubs[activeHubIndex]) : chooseNeediestHub();
+    case COMMONS_STRATEGY_SHARES:
+      return reason === 'unavailable' ? advanceActiveHub(hubs[activeHubIndex]) : chooseSharesHub();
     case COMMONS_STRATEGY_RANKED:
     default:
       if (reason === 'unavailable') return advanceActiveHub(hubs[activeHubIndex]);
@@ -4254,7 +4337,8 @@ function hubListFromEnv(env) {
   const scopes = repoScopesFromEnv(env, hubList.length);
   const scopeVersion = repoScopeVersionFromEnv(env, scopes);
   const auditLevels = auditLevelsFromEnv(env, hubList.length);
-  return hubList.map((url, i) => ({ url, token: tokenList[i] || tokenList[0], disabled: disabled[i], contributorId: contributorIds[i] || '', repoScope: scopes[i], scopeVersion, auditLevel: auditLevels[i] }));
+  const shares = hubSharesFromEnv(env, hubList.length);
+  return hubList.map((url, i) => ({ share: shares[i], url, token: tokenList[i] || tokenList[0], disabled: disabled[i], contributorId: contributorIds[i] || '', repoScope: scopes[i], scopeVersion, auditLevel: auditLevels[i] }));
 }
 
 function stopHub(hub, reason) {
@@ -4319,6 +4403,7 @@ function reloadHubsFromProjection() {
       existing.disabled = entry.disabled;
       // A running task keeps the level it started with; this applies next task.
       existing.auditLevel = entry.auditLevel;
+      existing.share = entry.share;
       if (existing.disabled) invalidateReadyRetry(existing, 'hive disabled');
       const scopeChanged = JSON.stringify(existing.repoScope) !== JSON.stringify(entry.repoScope) || existing.scopeVersion !== entry.scopeVersion;
       existing.repoScope = entry.repoScope;
@@ -4345,6 +4430,7 @@ function reloadHubsFromProjection() {
     }
     const hub = makeHub(entry.url, entry.token, entry.disabled, entry.contributorId, entry.repoScope, entry.scopeVersion);
     hub.auditLevel = entry.auditLevel;
+    hub.share = entry.share;
     connectHub(hub);
     return hub;
   });

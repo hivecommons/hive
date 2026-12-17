@@ -185,8 +185,8 @@ func newRelayHarnessWithLogger(t *testing.T, token SandboxReadTokenFunc, logger 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	// The relay is only ever served over TLS, exactly as boot does it.
-	go func() { _ = relay.Serve(tls.NewListener(ln, relay.TLSConfig())) }()
+	// Served exactly as boot does it: TLS and plain-HTTP CONNECT on one port.
+	go func() { _ = relay.Serve(relay.ServingListener(ln)) }()
 	h.addr = ln.Addr().String()
 	return h
 }
@@ -645,10 +645,10 @@ func TestSandboxReadRelayFailedMintIsNotRetriedPerRequest(t *testing.T) {
 	}
 }
 
-// The listener serves TLS only. A plain-HTTP client, even one holding a live
-// key, gets no tunnel and no proxy handling, and the key it sent in the clear
-// is never logged.
-func TestSandboxReadRelayRefusesPlainHTTP(t *testing.T) {
+// The listener also serves plain-HTTP CONNECT (Python urllib). The key such a
+// client sends in the clear is never logged, and the CONNECT alone opens no
+// upstream connection.
+func TestSandboxReadRelayPlainHTTPNeverLogsKey(t *testing.T) {
 	var logs lockedBuffer
 	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	h := newRelayHarnessWithLogger(t, func() (string, error) { return testReadToken, nil }, logger)
@@ -665,11 +665,11 @@ func TestSandboxReadRelayRefusesPlainHTTP(t *testing.T) {
 	auth := base64.StdEncoding.EncodeToString([]byte(user))
 	_, _ = fmt.Fprintf(conn, "CONNECT api.github.com:443 HTTP/1.1\r\nHost: api.github.com:443\r\nProxy-Authorization: Basic %s\r\n\r\n", auth)
 	reply, _ := bufio.NewReader(conn).ReadString('\n')
-	if strings.Contains(reply, "200") || strings.Contains(reply, "407") {
-		t.Fatalf("plain HTTP reached the relay's proxy handler: %q", reply)
+	if !strings.Contains(reply, "200") {
+		t.Fatalf("plain CONNECT with a live key = %q, want 200", reply)
 	}
 	if h.dials.Load() != 0 || len(h.seen()) != 0 {
-		t.Fatal("a plain-HTTP request produced upstream traffic")
+		t.Fatal("a plain-HTTP CONNECT alone produced upstream traffic")
 	}
 	if strings.Contains(logs.String(), key) || strings.Contains(logs.String(), auth) {
 		t.Fatalf("the key sent over plain HTTP was logged:\n%s", logs.String())

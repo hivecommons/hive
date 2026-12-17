@@ -11,6 +11,39 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.268.0)
+
+### Added
+
+- `hivectl hives set --shares` and the `shares` Commons strategy split a relay's tasks between its hives by share, `hivectl hives relay edit` changes a saved relay's model and effort, and `hives repos` edits, `hives strategy` and `hives set` print `hive.result` objects with `-o json`; all three are advertised in `hivectl capabilities` ([#24846](https://github.com/hivecommons/hive/issues/24846), H7, H8, H11).
+- Contributor registration can name the client it came through (`client: {name, version}`); hivectl sends `hivectl` by default (override with `--client-name`/`--client-version` or `HIVE_CLIENT_NAME`/`HIVE_CLIENT_VERSION`), the terminal UI `terminal-ui`, the hivectl web page `web` and `just contribute-setup` `contribute-setup`. The hub keeps the first registration's client and the hive owner sees counts per client at `GET /api/contributors/registration-clients`.
+
+### Changed
+
+- The fleet card's "Not dispatched" line under a rework alert now appears only when the contributor or an operator can act on it (relay offline, too old for fix-pr, repo scope unconfirmed, quota-held, or rework given up after repeated failures), in plain words with times in the viewer's zone; self-clearing dispatcher reasons and the fix queue depth move under Relay details ([#24840](https://github.com/hivecommons/hive/issues/24840)).
+
+### Fixed
+
+- The sandbox GitHub read relay now accepts a plain-HTTP `CONNECT` on its port as well as TLS, so Python `urllib` and `http.client` (which cannot do TLS to a proxy) reach `api.github.com` through the relay instead of failing with "Remote end closed connection without response" (#24623).
+
+## 2026-12-17 (v6.267.0)
+
+### Added
+
+- `hivectl relay status` now reports the quota reading behind holds (`quota.source`, `left_percent`, `reserve_percent`), advertised as the `relay.status_quota` capability (#24846 H6).
+
+### Fixed
+
+- Expired contributor claims now release their GitHub ledger entry and clear the claim label, returning abandoned issues to the relay queue. Hive also repairs orphaned labels it can trace to an expired contributor claim. ([#24803](https://github.com/hivecommons/hive/issues/24803))
+
+## 2026-12-17 (v6.266.0)
+
+### Added
+
+- Review and fix kicks now carry the knowledge entries scoped to the files the PR changes, so a path-scoped entry reaches the agent even when its words do not match the file name; the first such entry tells hivecommons/forager reviewers to check every hivectl call against the real hivectl rather than the PR's test stand-in ([#24804](https://github.com/hivecommons/hive/issues/24804)).
+- New opt-in `decisions.fix_loop.stall_after` fix-loop stall detector: a red hive PR whose head has not moved for the window now raises a dashboard alert and a `fix_loop_stalled` audit event, so a lane whose agent died mid-CI-cycle is noticed even while comments on the PR stay active ([#24842](https://github.com/hivecommons/hive/issues/24842)).
+- The forge package gains a `QueueForge` interface and REST adapters for GitHub, GitLab, Gitea and Forgejo (`NewQueueForge`, `AsQueueForge`) so a merge queue can build temporary batch branches, read CI and fast-forward the base on any of them, with a pinned copy of buzzsaw's conformance suite running against all four ([hivecommons/buzzsaw#68](https://github.com/hivecommons/buzzsaw/issues/68)).
+
 ## 2026-12-17 (v6.265.0)
 
 ### Added

@@ -55,6 +55,7 @@ const (
 	CommonsStrategyRanked   = "ranked"
 	CommonsStrategySpread   = "spread"
 	CommonsStrategyNeediest = "neediest"
+	CommonsStrategyShares   = "shares"
 
 	profilesFileName       = "profiles.yml"
 	contributorEnvFileName = "contributor.env"
@@ -102,11 +103,14 @@ type Profile struct {
 	// (AGENT_REASONING_EFFORT). Two profiles may target the SAME hive as
 	// separate instances (different model or effort, same contributor), so this
 	// selection lives on the profile rather than in shared shell state.
-	Effort       string               `yaml:"effort,omitempty" json:"effort,omitempty"`
-	QuotaReserve QuotaReserve         `yaml:"quota_reserve,omitempty" json:"quota_reserve,omitzero"`
-	AuditLevel   string               `yaml:"audit_level,omitempty" json:"audit_level,omitempty"`
-	AddedAt      time.Time            `yaml:"added_at,omitempty" json:"added_at,omitempty"`
-	Selection    *RepositorySelection `yaml:"selection,omitempty" json:"-"`
+	Effort       string       `yaml:"effort,omitempty" json:"effort,omitempty"`
+	QuotaReserve QuotaReserve `yaml:"quota_reserve,omitempty" json:"quota_reserve,omitzero"`
+	AuditLevel   string       `yaml:"audit_level,omitempty" json:"audit_level,omitempty"`
+	// Shares is this hive's weight under the `shares` Commons strategy
+	// (#24846 H7); 0 means unset, which counts as DefaultHiveShares.
+	Shares    int                  `yaml:"shares,omitempty" json:"shares,omitempty"`
+	AddedAt   time.Time            `yaml:"added_at,omitempty" json:"added_at,omitempty"`
+	Selection *RepositorySelection `yaml:"selection,omitempty" json:"-"`
 	// Relays are extra named relays on this hive (#24315), each with its own
 	// backend, model and effort. They share this profile's registration and
 	// repository selection; see relays.go.
@@ -606,6 +610,9 @@ func (set *ProfileSet) Validate() error {
 				return fmt.Errorf("profile %q: %w", p.Name, err)
 			}
 		}
+		if err := ValidateHiveShares(p.Shares); err != nil {
+			return fmt.Errorf("profile %q: %w", p.Name, err)
+		}
 	}
 	// Relay names share the profiles' namespace: both name a directory under
 	// instances/, so a relay may not reuse a profile's or another relay's name.
@@ -665,10 +672,10 @@ func (set *ProfileSet) Validate() error {
 
 func ValidateCommonsStrategy(strategy string) error {
 	switch strings.ToLower(strings.TrimSpace(strategy)) {
-	case "", CommonsStrategyRanked, CommonsStrategySpread, CommonsStrategyNeediest:
+	case "", CommonsStrategyRanked, CommonsStrategySpread, CommonsStrategyNeediest, CommonsStrategyShares:
 		return nil
 	default:
-		return fmt.Errorf("commons strategy %q must be one of %s, %s or %s", strategy, CommonsStrategyRanked, CommonsStrategySpread, CommonsStrategyNeediest)
+		return fmt.Errorf("commons strategy %q must be one of %s, %s, %s or %s", strategy, CommonsStrategyRanked, CommonsStrategySpread, CommonsStrategyNeediest, CommonsStrategyShares)
 	}
 }
 
@@ -1007,6 +1014,7 @@ func (s *ProfileStore) WriteEnvProjection(set *ProfileSet) error {
 	}
 	env.set("HIVE_COMMONS_STRATEGY", set.EffectiveCommonsStrategy())
 	projectAuditLevels(env, ordered)
+	projectHiveShares(env, ordered)
 	scopes, err := set.RepositoryScopes()
 	if err != nil {
 		return err

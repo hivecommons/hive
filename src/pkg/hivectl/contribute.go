@@ -34,6 +34,50 @@ type Registration struct {
 	Message           string `json:"message"`
 }
 
+// RegistrationClient names the tool a registration is made through
+// (hivecommons/hive#24544). The hub stores the first registration's client on
+// the contributor record and shows the hive owner a count per client. It is
+// self-reported and only a measurement: it changes no trust or admission
+// decision, and a hub stores a malformed value as "unknown" rather than
+// refusing the registration.
+type RegistrationClient struct {
+	Name    string `json:"name"`
+	Version string `json:"version,omitempty"`
+}
+
+// Registration client names the hive's own surfaces send.
+const (
+	ClientHivectl    = "hivectl"
+	ClientTerminalUI = "terminal-ui"
+	ClientWeb        = "web"
+)
+
+// Environment variables an outside tool driving hivectl sets to name itself
+// instead of hivectl. A --client-name / --client-version flag wins over them.
+const (
+	ClientNameEnv    = "HIVE_CLIENT_NAME"
+	ClientVersionEnv = "HIVE_CLIENT_VERSION"
+)
+
+// ResolveRegistrationClient picks the client a registration names: the
+// explicit name/version (flags) first, then HIVE_CLIENT_NAME /
+// HIVE_CLIENT_VERSION, then fallback for the name. Each field resolves on its
+// own; the version stays empty when neither source sets it.
+func ResolveRegistrationClient(name, version, fallback string) RegistrationClient {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = strings.TrimSpace(os.Getenv(ClientNameEnv))
+	}
+	if name == "" {
+		name = fallback
+	}
+	version = strings.TrimSpace(version)
+	if version == "" {
+		version = strings.TrimSpace(os.Getenv(ClientVersionEnv))
+	}
+	return RegistrationClient{Name: name, Version: version}
+}
+
 // ErrContributorNotRegistered is returned by Reissue when the authenticated
 // GitHub identity does not have a contributor profile on that hub.
 var ErrContributorNotRegistered = errors.New("not registered as a contributor")
@@ -47,7 +91,8 @@ const defaultRegisterTimeout = 15 * time.Second
 const defaultProbeTimeout = 10 * time.Second
 
 // Register performs the registration half of `just contribute-setup`:
-// POST <hubHTTPBase>/api/contribute/register with a GitHub username.
+// POST <hubHTTPBase>/api/contribute/register with a GitHub username and the
+// client the registration is made through (a zero client sends "hivectl").
 //
 // SECURITY (#4408, H7/CWE-522): no Authorization header and no GitHub PAT is
 // sent. The hub URL can come from a registry entry, so forwarding a token here
@@ -60,14 +105,20 @@ const defaultProbeTimeout = 10 * time.Second
 // unauthenticated, so it must never hand an existing contributor's token to
 // whoever POSTs their username. Callers turn that into guidance; it is not an
 // error here because the hub's own message is part of the answer.
-func Register(ctx context.Context, hubHTTPBase, githubUser string, timeout time.Duration) (Registration, error) {
+func Register(ctx context.Context, hubHTTPBase, githubUser string, client RegistrationClient, timeout time.Duration) (Registration, error) {
 	if timeout <= 0 {
 		timeout = defaultRegisterTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	body, err := json.Marshal(map[string]string{"github_username": githubUser})
+	if strings.TrimSpace(client.Name) == "" {
+		client.Name = ClientHivectl
+	}
+	body, err := json.Marshal(struct {
+		GitHubUsername string             `json:"github_username"`
+		Client         RegistrationClient `json:"client"`
+	}{githubUser, client})
 	if err != nil {
 		return Registration{}, fmt.Errorf("encode registration request: %w", err)
 	}

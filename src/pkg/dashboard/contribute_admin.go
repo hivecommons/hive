@@ -98,6 +98,8 @@ func (s *Server) handleContributorsList(w http.ResponseWriter, r *http.Request) 
 		profiles[i].TokenRotationDue = policy.rotationDue(&profiles[i], time.Now().UTC())
 		profiles[i].TokenPlain = ""
 		profiles[i].RegistrationToken = ""
+		// Registration client is shown only as a per-client count (#24544).
+		profiles[i].RegisteredVia = nil
 		profiles[i].EligibleForTrusted = contributorEligibleForTrusted(&profiles[i])
 		if ls, ok := liveStates[profiles[i].ContributorID]; ok {
 			profiles[i].Active = ls.Active
@@ -154,6 +156,7 @@ func (s *Server) handleContributorGet(w http.ResponseWriter, r *http.Request) {
 	}
 	p.TokenRotationDue = policy.rotationDue(p, time.Now().UTC())
 	p.TokenPlain = ""
+	p.RegisteredVia = nil
 	p.RegistrationToken = ""
 	p.EligibleForTrusted = contributorEligibleForTrusted(p)
 	jsonResponse(w, p)

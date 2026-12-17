@@ -37,7 +37,7 @@ import (
 // POST <hub>/api/contribute/register with a GitHub username. Injected so tests
 // never reach the network.
 type hubRegistrar interface {
-	Register(ctx context.Context, hubHTTPBase, githubUser string) (hubRegistration, error)
+	Register(ctx context.Context, hubHTTPBase, githubUser string, client hivectl.RegistrationClient) (hubRegistration, error)
 }
 
 // hubReissuer performs the authenticated token rotation path:
@@ -98,7 +98,8 @@ func newHivesCommand(env *commandEnv) *cobra.Command {
   hivectl hives remove acme`,
 	}
 	cmd.AddCommand(newHivesListCommand(env))
-	cmd.AddCommand(newHivesReposCommand(env))
+	cmd.AddCommand(newHivesRelayCommand(env))
+	cmd.AddCommand(reportsResultWhen(env, newHivesReposCommand(env), changesRepoSelection))
 	cmd.AddCommand(newHivesActivityCommand(env))
 	cmd.AddCommand(newHivesAuditCommand(env))
 	cmd.AddCommand(newHivesTreeCommand(env))
@@ -112,7 +113,7 @@ func newHivesCommand(env *commandEnv) *cobra.Command {
 	cmd.AddCommand(newHivesImportCommand(env))
 	cmd.AddCommand(newHivesSessionCommand(env))
 	cmd.AddCommand(reportsResult(env, newHivesMoveCommand(env)))
-	cmd.AddCommand(newHivesStrategyCommand(env))
+	cmd.AddCommand(reportsResult(env, newHivesStrategyCommand(env)))
 	cmd.AddCommand(reportsResult(env, newHivesSetCommand(env)))
 	cmd.AddCommand(reportsResult(env, newHivesEnabledCommand(env, false)))
 	cmd.AddCommand(reportsResult(env, newHivesEnabledCommand(env, true)))
@@ -387,6 +388,15 @@ type hivesAddOptions struct {
 	tokenStdin    bool
 	activate      bool
 	relay         string
+	clientName    string
+	clientVersion string
+}
+
+// addRegistrationClientFlags registers --client-name / --client-version on a
+// command that registers with a hub (hivecommons/hive#24544).
+func addRegistrationClientFlags(cmd *cobra.Command, name, version *string) {
+	cmd.Flags().StringVar(name, "client-name", "", "client this registration is made through, recorded by the hub (default: $"+hivectl.ClientNameEnv+", else hivectl)")
+	cmd.Flags().StringVar(version, "client-version", "", "version of that client (default: $"+hivectl.ClientVersionEnv+")")
 }
 
 func newHivesAddCommand(env *commandEnv) *cobra.Command {
@@ -425,6 +435,7 @@ func newHivesAddCommand(env *commandEnv) *cobra.Command {
 	cmd.Flags().BoolVar(&opts.tokenStdin, "token-stdin", false, "read an existing registration token from stdin instead of registering")
 	cmd.Flags().BoolVar(&opts.activate, "activate", false, "make the new hive the active one")
 	cmd.Flags().StringVar(&opts.relay, "relay", "", "add a named relay to the existing hive <name> instead of a new hive (needs --backend and --model)")
+	addRegistrationClientFlags(cmd, &opts.clientName, &opts.clientVersion)
 	return cmd
 }
 
@@ -533,7 +544,8 @@ func (e *commandEnv) registerHive(cmd *cobra.Command, deps *hivesDeps, name stri
 	if err != nil {
 		return hivectl.Profile{}, &usageError{message: err.Error()}
 	}
-	reg, err := deps.registrar.Register(cmd.Context(), base, user)
+	client := hivectl.ResolveRegistrationClient(opts.clientName, opts.clientVersion, hivectl.ClientHivectl)
+	reg, err := deps.registrar.Register(cmd.Context(), base, user, client)
 	if err != nil {
 		return hivectl.Profile{}, err
 	}
@@ -1179,9 +1191,9 @@ func (e *commandEnv) runHivesMove(cmd *cobra.Command, name, direction string) er
 
 func newHivesStrategyCommand(env *commandEnv) *cobra.Command {
 	return &cobra.Command{
-		Use:   "strategy [ranked|spread|neediest]",
+		Use:   "strategy [ranked|spread|neediest|shares]",
 		Short: "Show or set The Commons routing strategy",
-		Long:  "Controls how the long-running contributor relay chooses the next hive between tasks: ranked (strict rank with fall-through), spread (weighted rotation), or neediest (prefer the hive reporting the most offerable work).",
+		Long:  "Controls how the long-running contributor relay chooses the next hive between tasks: ranked (strict rank with fall-through), spread (rotation weighted by rank), neediest (prefer the hive reporting the most offerable work), or shares (rotation weighted by each hive's share number, see `hivectl hives set --shares`).",
 		Args:  argsMax(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			strategy := ""
@@ -1203,6 +1215,8 @@ func (e *commandEnv) runHivesStrategy(cmd *cobra.Command, strategy string) error
 		return err
 	}
 	if strings.TrimSpace(strategy) == "" {
+		e.noteChanged(false)
+		e.noteData(map[string]string{"strategy": set.EffectiveCommonsStrategy()})
 		printCommonsStrategy(cmd.OutOrStdout(), set)
 		return nil
 	}
@@ -1216,6 +1230,7 @@ func (e *commandEnv) runHivesStrategy(cmd *cobra.Command, strategy string) error
 	if err != nil {
 		return err
 	}
+	e.noteData(map[string]string{"strategy": set.EffectiveCommonsStrategy()})
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "✓ The Commons strategy is now %s\n", set.EffectiveCommonsStrategy())
 	if switchResult.Running {
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  running relay signaled (%s); in-flight work finishes on its original hive\n", switchResult.Target)
@@ -1445,8 +1460,8 @@ type httpRegistrar struct {
 	timeout time.Duration
 }
 
-func (r httpRegistrar) Register(ctx context.Context, base, githubUser string) (hubRegistration, error) {
-	return hivectl.Register(ctx, base, githubUser, r.timeout)
+func (r httpRegistrar) Register(ctx context.Context, base, githubUser string, client hivectl.RegistrationClient) (hubRegistration, error) {
+	return hivectl.Register(ctx, base, githubUser, client, r.timeout)
 }
 
 // httpReissuer is the production hubReissuer: the timeout this command run

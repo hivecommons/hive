@@ -84,9 +84,13 @@ func TestCapabilitiesAdvertiseOnlyCommandsThatExist(t *testing.T) {
 		hivectl.FeatureGitHubSignInStdin:       {"contribute", "github-sign-in"},
 		hivectl.FeatureResult:                  {"hives", "use"},
 		hivectl.FeatureRelayStatus:             {"relay", "status"},
+		hivectl.FeatureRelayStatusQuota:        {"relay", "status"},
 		hivectl.FeatureRelayStop:               {"relay", "stop"},
 		hivectl.FeatureRelayDrain:              {"relay", "drain"},
 		hivectl.FeatureRelayResume:             {"relay", "resume"},
+		hivectl.FeatureHivesShares:             {"hives", "strategy"},
+		hivectl.FeatureHivesJSON:               {"hives", "repos"},
+		hivectl.FeatureHivesRelayEdit:          {"hives", "relay", "edit"},
 	}
 	root := NewRootCommand(strings.NewReader(""), &strings.Builder{}, &strings.Builder{})
 	for _, feature := range hivectl.Features() {
