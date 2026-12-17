@@ -42,7 +42,7 @@ func TestStageTrackerActionCtxWhileAuthPending(t *testing.T) {
 	runStageTrackerRowActionsScript(t, stageTrackerAuthPendingPreamble(t, html)+stageTrackerDecisionPopFixture+`
 const mergeDecision = { question: 'Ready for human merge', asked_by: 'the hive', since: '2026-10-27T10:30:00Z', options: [
   { action: 'decide:queue-merge', label: 'Approve and let hive merge', enabled: true },
-  { action: 'decide:merge-now', label: 'Merge now as maintainer', enabled: true },
+  { action: 'decide:merge-now', label: 'Merge PR…', enabled: true },
   { action: 'decide:delegate', label: 'Let hive decide', enabled: true },
 ] };
 const mergePR = Object.assign({}, pr, { number: 9, url: 'https://github.com/o/r/pull/9', manual_merge: true, decision_needed: mergeDecision });

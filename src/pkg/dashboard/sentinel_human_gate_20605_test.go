@@ -18,7 +18,7 @@ import (
 
 // hivecommons/hive#20605: on #20376 the "Let hive decide" dialog showed a
 // red "⚠ Sentinel" chip and proposed "Approve #20376 as it is and let the
-// merge queue merge it" with "Merge now as maintainer" on offer, while the
+// merge queue merge it" with "Merge PR…" on offer, while the
 // row showed no chip, only "sentinel" inside the amber gate pill's word.
 
 // The row and the dialog draw one chip through one helper, decided by one
@@ -210,7 +210,7 @@ func TestDelegatedDecisionOnSentinelPRLeavesTheLabel(t *testing.T) {
 	}
 }
 
-// Merge now as maintainer and Approve and let hive merge refuse a PR
+// Merge PR… and Approve and let hive merge refuse a PR
 // wearing the sentinel label, on a clean head and on one that needs a
 // rebase (whose arm used to take the label off), before anything is
 // admitted, commented or merged.

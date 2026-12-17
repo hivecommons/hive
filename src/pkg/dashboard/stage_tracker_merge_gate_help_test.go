@@ -10,7 +10,7 @@ import (
 // TestStageTrackerMergeGateLabelsHelpCoverage keeps the 090 merge-gate
 // labels identical across the server's decision options, the tracker's
 // JS label table and the help page, with "Approve and let hive merge"
-// as the lead and "Merge now as maintainer" secondary.
+// as the lead and "Merge PR…" secondary.
 func TestStageTrackerMergeGateLabelsHelpCoverage(t *testing.T) {
 	html := indexHTML(t)
 	labels := jsConstObject(t, html, "const STAGE_TRACKER_ACTION_LABELS")

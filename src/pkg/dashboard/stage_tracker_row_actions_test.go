@@ -592,7 +592,7 @@ let refreshed = 0; function stageTrackerAfterActions() { refreshed++; }
   const sum = stageTrackerActionSummary('Hold', [{ item: i1, ok: true }, { item: p2, ok: false, error: 'a' }, { item: i3, ok: false, error: 'b' }, { item: { repo: 'o/r', number: 4 }, ok: false, error: 'c' }, { item: { repo: 'o/r', number: 5 }, ok: false, error: 'd' }]);
   assert.strictEqual(sum.msg, 'Hold: 1/5 done. Failed: o/r#2 — a; o/x#3 — b; o/r#4 — c; +1 more');
   assert.strictEqual(stageTrackerActionSummary('Release hold', [{ item: i1, ok: true }]).type, 'success');
-  assert.ok(stageTrackerActionSummary('Re-evaluate now', [{ item: i1, ok: true, data: { status: 'debounced' } }]).msg.includes('already running'));
+  assert.ok(stageTrackerActionSummary('Refresh from GitHub', [{ item: i1, ok: true, data: { status: 'debounced' } }]).msg.includes('already running'));
 })().catch(e => { console.error(e); process.exit(1); });
 `)
 }
@@ -1128,7 +1128,7 @@ text = stageTrackerResultText({ action: 'approved', target, outcome: 'x', next: 
 assert.ok(text.warn.startsWith('⚠ hivecommons/dibs#510'), text.warn);
 assert.strictEqual(text.posted, '');
 // A human-merge lane: Next names who merges.
-text = stageTrackerResultText({ action: 'approved', target, outcome: 'Approved #510 as @clubanderson.', next: 'Hive cannot merge this one (trust or role blocks it): merge it on GitHub yourself, or use Merge now as maintainer.', posted: posted.slice(0, 2) }, { repo: 'hivecommons/dibs', kind: 'pr', number: 510, url: 'u510', stage: 90 }, { id: 'decide:approve' });
+text = stageTrackerResultText({ action: 'approved', target, outcome: 'Approved #510 as @clubanderson.', next: 'Hive cannot merge this one (trust or role blocks it): merge it on GitHub yourself, or use Merge PR….', posted: posted.slice(0, 2) }, { repo: 'hivecommons/dibs', kind: 'pr', number: 510, url: 'u510', stage: 90 }, { id: 'decide:approve' });
 assert.strictEqual(text.warn, '');
 assert.ok(text.next.startsWith('Hive cannot merge this one'), text.next);
 // A Prow-managed repo: the headline says recorded-in-hive, Next says who still approves.
@@ -1213,9 +1213,9 @@ assert.ok(!/contributor-offline|self-decision/.test(text.head + text.outcome + t
 // and a stuck 045 park label is named with the lift as the first option.
 const issueTarget = { repo: 'o/r', kind: 'issue', number: 15021, url: 'u15021' };
 const stuckIssue = { action: 'no-effect', rule: 'default-approve', why: 'park-label-stuck', target: issueTarget, applied_at: '2026-10-28T13:01:29Z',
-  outcome: "Approved to proceed — an agent may claim it at 2026-10-28T13:01:29Z, but it hasn't taken effect: stage/045-needs-decision is still on the issue; the scanner skips it until that label clears.",
-  next: 'Expected: the issue leaves Needs decision and an agent picks it up. Options: Lift the park (remove stage/045-needs-decision) · Re-evaluate now · Re-run decision · Give direction.',
-  options: [{ action: 'decide:approve', label: 'Lift the park (remove stage/045-needs-decision)', enabled: true }, { action: 'retry', label: 'Re-evaluate now', enabled: true }, { action: 'decide:delegate:rerun', label: 'Re-run decision', enabled: true }, { action: 'decide:direction', label: 'Give direction', enabled: true }] };
+  outcome: "Approved to proceed — an agent may claim it at 2026-10-28T13:01:29Z, but it hasn't taken effect: waiting for your decision; the park label is still on the issue.",
+  next: 'Expected: the issue leaves Needs decision and an agent picks it up. Options: Lift the park (remove stage/045-needs-decision) · Refresh from GitHub · Re-run decision · Give direction.',
+  options: [{ action: 'decide:approve', label: 'Lift the park (remove stage/045-needs-decision)', enabled: true }, { action: 'retry', label: 'Refresh from GitHub', enabled: true }, { action: 'decide:delegate:rerun', label: 'Re-run decision', enabled: true }, { action: 'decide:direction', label: 'Give direction', enabled: true }] };
 text = stageTrackerResultText(stuckIssue, Object.assign({}, issue, { kind: 'issue', number: 15021 }), { id: 'decide:delegate', rowRef: 'o/r#15021', nowMs: stuckNow });
 assert.strictEqual(text.head, 'Hive decided on o/r#15021: no effect yet (no special rule applies; the hive took its own recommendation)');
 assert.ok(text.outcome.indexOf('approved for merge') < 0, text.outcome);
@@ -1398,7 +1398,7 @@ const writer = { user: true, canHold: true, canHuman: false };
 const decision090 = { question: 'This PR is ready to merge, but the hive will not merge it by itself (untrusted author): @Karibhou is not a collaborator…', blocker: 'The hive never merges this unattended.', asked_by: 'the merge lane', since: '2026-10-28T12:00:00Z',
   options: [
     { action: 'decide:queue-merge', label: 'Approve and let hive merge', enabled: true, consequence: 'records your approval; hive merges #317 on its next merge pass once CI is green and the head has soaked' },
-    { action: 'decide:merge-now', label: 'Merge now as maintainer', enabled: true, consequence: 'merges #317 into main now via hive\'s identity, attributed to you' },
+    { action: 'decide:merge-now', label: 'Merge PR…', enabled: true, consequence: 'merges #317 into main now via hive\'s identity, attributed to you' },
     { action: 'decide:delegate', label: 'Let hive decide', enabled: true, consequence: 'the hive answers at once why it will not merge this itself and lists these options; it never merges it' },
     { action: 'decide:direction', label: 'Give direction', enabled: false, reason_if_disabled: 'The hive did not open this PR, so it cannot carry a direction to its author; leave a changes-requested review on GitHub' },
     { action: 'decide:close-superseded', label: 'Close as superseded', enabled: true, consequence: 'closes #317 unmerged, naming the PR that replaces it' },
@@ -1415,7 +1415,7 @@ const issue316 = { repo: 'hivecommons/hotshot', kind: 'issue', number: 316, titl
 let as = stageTrackerRowActions(pr317, merger);
 assert.deepStrictEqual(ids(as), ['decide:queue-merge', 'decide:merge-now', 'decide', 'hold', 'retry', 'needs-human', 'open:review', 'open', 'copy']);
 assert.strictEqual(as[0].label, 'Approve and let hive merge');
-assert.strictEqual(as[1].label, 'Merge now as maintainer');
+assert.strictEqual(as[1].label, 'Merge PR…');
 assert.strictEqual(as[1].hint, 'merges #317 into main now via hive\'s identity, attributed to you', 'the consequence rides as the hint');
 assert.ok(as[0].enabled && as[1].enabled, 'a merger may merge or queue');
 assert.ok(as[0].lead && as[1].lead);
@@ -1459,7 +1459,7 @@ assert.strictEqual(STAGE_TRACKER_ACTION_WORDS.merged, 'merged');
 assert.strictEqual(STAGE_TRACKER_ACTION_WORDS['queued-for-merge'], 'queued for merge — hive merges it on its next pass once CI is green');
 assert.strictEqual(STAGE_TRACKER_ACTING_CAPTIONS['decide:queue-merge'], 'Recording approval…');
 assert.strictEqual(STAGE_TRACKER_ACTION_LABELS['decide:queue-merge'], 'Approve and let hive merge');
-assert.strictEqual(STAGE_TRACKER_ACTION_LABELS['decide:merge-now'], 'Merge now as maintainer');
+assert.strictEqual(STAGE_TRACKER_ACTION_LABELS['decide:merge-now'], 'Merge PR…');
 assert.deepStrictEqual(STAGE_TRACKER_MERGE_ACTIONS, ['decide:queue-merge', 'decide:merge-now'], 'queue-merge is the lead merge answer');
 
 // A human-authored PR waiting on its author (072): no Decide… submenu. The
@@ -1535,7 +1535,7 @@ const merger = { user: true, canHold: true, canHuman: true };
 const decision090 = { question: 'This PR is ready to merge, but the hive will not merge it by itself (untrusted author).', blocker: 'The hive never merges this unattended.', asked_by: 'the merge lane', since: '2026-10-28T12:00:00Z',
   options: [
     { action: 'decide:queue-merge', label: 'Approve and let hive merge', enabled: true, consequence: 'records your approval; hive merges #317 on its next merge pass' },
-    { action: 'decide:merge-now', label: 'Merge now as maintainer', enabled: true, consequence: 'merges #317 into main now via hive\'s identity, attributed to you' },
+    { action: 'decide:merge-now', label: 'Merge PR…', enabled: true, consequence: 'merges #317 into main now via hive\'s identity, attributed to you' },
     { action: 'decide:delegate', label: 'Let hive decide', enabled: true, consequence: 'the hive answers at once why it will not merge this itself and lists these options; it never merges it' },
     { action: 'decide:close-superseded', label: 'Close as superseded', enabled: true, consequence: 'closes #317 unmerged, naming the PR that replaces it' },
     { action: 'decide:close-wontfix', label: "Close as won't fix", enabled: true, consequence: 'closes #317 unmerged' },
@@ -1548,7 +1548,7 @@ const as = stageTrackerRowActions(issue316, merger);
 const flat = stageTrackerFlatActions(as);
 assert.deepStrictEqual(ids(as).slice(0, 3), ['decide:queue-merge', 'decide:merge-now', 'decide'], 'issue row leads with the two merge answers, let-hive-merge first: ' + ids(as));
 assert.ok(flat['decide:queue-merge'] && flat['decide:queue-merge'].enabled, 'Approve and let hive merge present and enabled');
-assert.ok(flat['decide:merge-now'] && flat['decide:merge-now'].enabled, 'Merge now as maintainer present and enabled');
+assert.ok(flat['decide:merge-now'] && flat['decide:merge-now'].enabled, 'Merge PR… present and enabled');
 assert.ok(flat['decide:delegate'] && flat['decide:delegate'].enabled, 'Let hive decide present (in Decide PR #317…) and enabled');
 assert.strictEqual(as[2].label, 'Decide PR #317…');
 assert.strictEqual(as[2].submenu[0].id, 'decide:delegate', 'Let hive decide leads the Decide… group');
@@ -1590,7 +1590,7 @@ global.stageTrackerAdoptionTip = () => '';
 const merger = { user: true, canHold: true, canHuman: true };
 const options = [
   { action: 'decide:queue-merge', label: 'Approve and let hive merge', enabled: true, consequence: 'records your approval as the trust override for this head; hive merges #317 as-is on its next merge pass once CI is green and the head has soaked, and does not adopt it' },
-  { action: 'decide:merge-now', label: 'Merge now as maintainer', enabled: true, consequence: 'merges #317 into main now via hive\'s identity, attributed to you; 2 of 3 commits have no Signed-off-by, so GitHub refuses the merge where DCO is required' },
+  { action: 'decide:merge-now', label: 'Merge PR…', enabled: true, consequence: 'merges #317 into main now via hive\'s identity, attributed to you; 2 of 3 commits have no Signed-off-by, so GitHub refuses the merge where DCO is required' },
   { action: 'decide:adopt', label: 'Adopt as hive PR', enabled: true, consequence: 'the hive re-homes #317\'s commits on a hive-owned, signed-off branch and opens a superseding PR; #317 is closed when that one merges; nothing is merged as-is' },
   { action: 'decide:delegate', label: 'Let hive decide', enabled: true, consequence: 'the hive answers at once why it will not merge this itself and lists these options; it never merges it' },
   { action: 'decide:close-wontfix', label: "Close as won't fix", enabled: true, consequence: 'closes #317 unmerged' },
@@ -1631,7 +1631,7 @@ assert.strictEqual(stageTrackerDCOCaveat([]), '');
 (async () => {
   // Both Approve confirms warn BEFORE acting and say what approval means.
   await stageTrackerActionPayload([pr317], 'decide:merge-now');
-  assert.strictEqual(dialogs[0].cfg.title, 'Merge now as maintainer');
+  assert.strictEqual(dialogs[0].cfg.title, 'Merge PR…');
   assert.ok(dialogs[0].cfg.message.includes('lack a Signed-off-by'), dialogs[0].cfg.message);
   await stageTrackerActionPayload([pr317], 'decide:queue-merge');
   assert.strictEqual(dialogs[1].cfg.title, 'Approve and let hive merge');
@@ -1759,7 +1759,7 @@ assert.notStrictEqual(stageTrackerItemState(pr), stageTrackerItemState({ ...pr, 
 // finding, the rails and the ruled-out rungs sit under a collapsed
 // Details. The visible text for the #15332 case is ≤ 60 words and free of
 // hive vocabulary; the merge button — "Approve and let hive merge", or
-// "Merge now as maintainer" when the hive would approve anyway — appears
+// "Merge PR…" when the hive would approve anyway — appears
 // only when the plan says the head is mergeable as it is.
 func TestStageTrackerDelegatePlanDialogIsOneDecision(t *testing.T) {
 	html := indexHTML(t)
@@ -1838,10 +1838,10 @@ assert.strictEqual(view.decisions[0].sentence, 'Send #15332 back.');
 const green = { ref: 'o/r#8', number: 8, type: 'pr', title: 'fix typo', would: 'approve', rule: 'mergeable-as-is',
   summary: 'Approve #8 as it is and let the merge queue merge it.', why: 'Mergeable and green.', consequences: ['Hive approves the current commit.', '#8 merges once CI is green and it has soaked.'],
   ladder: { decision: 'mergeable-as-is', reason: 'mergeable and green; handed to the merge queue', ruled_out: ['already-fixed: no merged PR has closed this PR\'s issue'] },
-  mergeable_as_is: true, alternatives: [{ action: 'decide:merge-now', label: 'Merge now as maintainer', enabled: true }] };
+  mergeable_as_is: true, alternatives: [{ action: 'decide:merge-now', label: 'Merge PR…', enabled: true }] };
 view = stageTrackerDelegatePlanView([green], '');
 html = stageTrackerDelegatePlanHtml(view);
-assert.deepStrictEqual(buttons(html), ['Cancel', 'Merge now as maintainer', 'Let hive do that']);
+assert.deepStrictEqual(buttons(html), ['Cancel', 'Merge PR…', 'Let hive do that']);
 assert.strictEqual(view.mergeAction, 'decide:merge-now');
 assert.ok(!html.includes('ham-plan-chip') && html.includes('btn-primary hive-dialog-btn primary'), 'no sentinel: plain primary, no chip');
 assert.ok(!html.includes('aria-disabled'), 'enabled with merge rights');
@@ -1852,7 +1852,7 @@ assert.ok(html.includes('ham-plan-merge" aria-disabled="true" disabled title="Ne
 // merge" (queue-merge), even when merge-now is listed too; the click runs
 // queue-merge.
 const recommend = Object.assign({}, green, { would: 'recommend-only', summary: 'Recommend only: a maintainer merges #8.',
-  alternatives: [{ action: 'decide:queue-merge', label: 'Approve and let hive merge', enabled: true }, { action: 'decide:merge-now', label: 'Merge now as maintainer', enabled: true }] });
+  alternatives: [{ action: 'decide:queue-merge', label: 'Approve and let hive merge', enabled: true }, { action: 'decide:merge-now', label: 'Merge PR…', enabled: true }] });
 view = stageTrackerDelegatePlanView([recommend], '');
 html = stageTrackerDelegatePlanHtml(view);
 assert.deepStrictEqual(buttons(html), ['Cancel', 'Approve and let hive merge', 'Let hive do that']);
