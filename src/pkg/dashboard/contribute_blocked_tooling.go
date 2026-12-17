@@ -43,8 +43,23 @@ var blockedVerdictToolingFailurePattern = regexp.MustCompile(`(?i)(?:` +
 	`\bauthentication failed\b|` +
 	`\b(?:gh|go|git)[\s-]wrapper\b|` +
 	`\bfork(?:'s)?\b.{0,80}\b(?:behind|out[\s-]of[\s-]date|stale|sync(?:ed|ing)?|diverged)\b|` +
-	`\bsync(?:ing)?\b.{0,40}\bfork\b` +
+	`\bsync(?:ing)?\b.{0,40}\bfork\b|` +
+	// hivecommons/hive#24385: the contributor's own GitHub credential refused
+	// by policy ("GH_TOKEN fine-grained token lifetime exceeds 366 days",
+	// "org rejects PAT", "upstream PR could not be created because ... PAT").
+	// Each names the contributor's credential (contributorCredentialNoun),
+	// never a repository secret or setting, which stays an owner-action block.
+	contributorCredentialNoun + `.{0,120}\b(?:lifetime|expir(?:ed|es|y|ation)|revoked|rejected|refused|not (?:allowed|accepted|permitted)|forbidden|denied|invalid|disallow(?:s|ed)?|policy|exceeds?)\b|` +
+	`\b(?:org|organi[sz]ation)s?\b.{0,40}\b(?:rejects?|rejected|refuses?|refused|forbids?|forbidden|blocks?|blocked|disallows?|disallowed|does not (?:allow|accept)|doesn't (?:allow|accept))\b.{0,40}` + contributorCredentialNoun + `|` +
+	`(?:\b(?:cannot|can't|could not|couldn't|unable to|failed to)\s+(?:create|open)\b.{0,60}\b(?:PR|pull request)s?\b|\b(?:PR|pull request)s?\b.{0,60}\b(?:could not|couldn't|cannot|can't) be (?:created|opened)\b).{0,120}(?:` + contributorCredentialNoun + `|\bHTTP\s*40[13]\b|\b40[13]\b)` +
 	`)`)
+
+// contributorCredentialNoun names the contributor's own GitHub credential:
+// the GH_TOKEN the agent runs with, a personal access token, or "my token".
+// A bare "token" or GITHUB_TOKEN is left out on purpose: those are as often a
+// repository secret or the Actions token, whose fix is an owner's
+// (hivecommons/hive#24385).
+const contributorCredentialNoun = `(?:\bGH_TOKEN\b|\bPATs?\b|\bpersonal access tokens?\b|\bfine[\s-]grained (?:personal access )?tokens?\b|\b(?:my|the contributor'?s?|the task) (?:GitHub |gh |own )?(?:token|credentials?)\b)` // #nosec G101 -- a regex fragment that matches the words "token"/"credential" in text, not a credential value
 
 // toolingBlockedReleaseTimeout bounds the detached GitHub work the release
 // does: one label removal, one comment search, at most one comment.

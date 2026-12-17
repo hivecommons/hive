@@ -100,7 +100,7 @@ func TestWriteMergeEligible_TrustedBotHumanMergeIsHandMerge(t *testing.T) {
 	breaking := pr(42, "⚠️ chore(deps): update dependency base to v26")
 	plain := pr(43, "chore(deps): update dependency base to v25.1")
 	actionable := &github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{labelled, breaking, plain}}}
-	got := writeMergeEligible(actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, cfg, discardLogger())
+	got := writeMergeEligible(t.Context(), actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, cfg, discardLogger())
 
 	for _, p := range []github.PullRequest{labelled, breaking} {
 		v := got[github.MergeVerdictKey(p)]

@@ -113,9 +113,9 @@
     // the page's script.
     const SESSIONS_PUBLISH_HANDOVER_SCHEMA = '{"kind":"rfc","rfc":{"title":"RFC: Widget export","body":"The spec.\\n\\n\u003c!-- spek:publish name=widget-export artifact_id=hive/spec/widget-export target=github -->"},"plan":[{"id":"t1","title":"Add the export API","body":"Return the report as CSV.","acceptance":["the API returns CSV"]},{"id":"t2","title":"Add the export button","body":"Download the CSV from the report page.","depends_on":["t1"],"acceptance":["the button downloads the CSV"]}],"labels":["v6"]}';
     const SESSIONS_PUBLISH_HANDOVER_KIND = '"kind" is one string: "rfc" (the default) files an RFC for discussion, and the hive files its plan\'s tasks only after a maintainer approves it; "feature" releases the work at once and files a multi-task plan as ordered children. Keep the spec\'s spek:publish umbrella marker (target=github, no task=) in rfc.body, and make every depends_on name the id of another task in the same plan.';
-    const SESSIONS_PUBLISH_HANDOVER_LIMITS = '`plan`, `labels` and `children` with per-child `blocked_by` are optional; `plan` and `children` are mutually exclusive; at most 20 tasks, titles one line of at most 200 runes, bodies at most 48 KiB, the RFC body plus the embedded plan together at most 60 KiB, optional labels (spektacular\'s publish.github.labels, at most 10) applied when the repository has them, the file at most 1 MiB, and no other fields';
+    const SESSIONS_PUBLISH_HANDOVER_LIMITS = 'Use `plan` if the work must wait for RFC approval. Publishing an RFC files `children` immediately, without waiting for approval. Each child accepts only `title`, `body` and optional `blocked_by`; `blocked_by` uses 0-based positions in `children`, not IDs. `plan`, `labels` and `children` are optional; `plan` and `children` are mutually exclusive; at most 20 tasks, titles one line of at most 200 runes, bodies at most 48 KiB, the RFC body plus the embedded plan together at most 60 KiB, optional labels (spektacular\'s publish.github.labels, at most 10) applied when the repository has them, the file at most 1 MiB, and no other fields';
     const SESSIONS_PUBLISH_KINDS = [
-      { value: 'rfc', label: 'RFC (needs approval before work)' },
+      { value: 'rfc', label: 'RFC (plan waits for approval)' },
       { value: 'feature', label: 'Feature issue (worked once published)' }
     ];
     function sessionsPublishKind(kind) { return kind === 'feature' ? 'feature' : 'rfc'; }
@@ -1504,14 +1504,47 @@
       }
       const sessionKind = sessionsPublishKind(s.output);
       const titles = sessionsPublishRequestTitles(listed);
-      const choices = requests.map(function(n) { return { value: n, label: titles[n] ? titles[n] + ' (' + n + ')' : n }; });
+      const previews = listed.previews || {};
+      const previewFor = (name) => Object.hasOwn(previews, name) ? previews[name] : null;
+      const choices = requests.map(function(n) {
+        let label = titles[n] ? titles[n] + ' (' + n + ')' : n;
+        const preview = previewFor(n);
+        if (preview) {
+          const rfcCount = 1 + preview.children;
+          const featureCount = preview.tasks > 1 ? 1 + preview.tasks : 1;
+          label += ' — RFC: ' + rfcCount + (rfcCount === 1 ? ' issue' : ' issues') + ' now';
+          label += preview.children ? '; Feature: not supported with children'
+            : '; Feature: ' + featureCount + (featureCount === 1 ? ' issue' : ' issues') + ' now';
+        }
+        return { value: n, label: label };
+      });
       const answer = await hivePrompt({ title: 'Publish spec', label: 'Spec this session handed over (read-only; the title comes from the file). The hive pushes hive-session/' + s.id + ' and files the spec in ' + s.workspace_repo + '. To change the title, edit the issue after publishing, or ask the session to change it in the file and open Publish spec… again.', confirmLabel: 'Publish', choices: choices, select: { label: 'Publish as', value: sessionKind, options: SESSIONS_PUBLISH_KINDS }, validate: sessionsCheckPublishName });
       if (!answer) return;
       const name = typeof answer === 'string' ? answer : answer.value;
       const kind = (answer && typeof answer === 'object' && answer.select) ? sessionsPublishKind(answer.select) : sessionKind;
+      const preview = previewFor(name);
+      let immediate;
+      if (preview) {
+        if (kind === 'feature' && preview.children) {
+          await hiveAlert('This handover carries children and can only be published as an RFC.', 'Cannot publish as a feature');
+          return;
+        }
+        immediate = kind === 'rfc' ? 1 + preview.children : (preview.tasks > 1 ? 1 + preview.tasks : 1);
+        if (kind === 'rfc' && preview.children && !await hiveConfirm({
+          title: 'Publish RFC and child issues now?',
+          message: 'This will file ' + immediate + ' issues (the RFC and its child issues) now, before a maintainer approves the RFC. To wait for approval, cancel and ask the session to use a plan instead.',
+          confirmLabel: 'Publish now', cancelLabel: 'Cancel', danger: false
+        })) return;
+      } else if (listed.previews) {
+        // The listing could not read this handover. Do not publish it if it
+        // becomes readable between listing and the write.
+        immediate = 0;
+      }
       const attempt = sessionsPublishAttemptId();
       try {
-        const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-request', 'POST', { name: String(name).trim(), kind: kind, attempt: attempt });
+        const body = { name: String(name).trim(), kind: kind, attempt: attempt };
+        if (immediate !== undefined) body.immediate_issues = immediate;
+        const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-request', 'POST', body);
         sessionsPublishShow({ state: 'published', publish: data.publish || {} }, kind, '');
       } catch (e) {
         if (sessionsPublishDefinitive(e)) {

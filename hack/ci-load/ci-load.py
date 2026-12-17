@@ -11,6 +11,7 @@ Uses gh (GITHUB_TOKEN unset) and kubectl (context hive-ci). Branch prefix
 ci-load/ so cleanup is safe. Payload is one new Go file in a widely imported
 package, so reverse-dependency test selection fans out like a real PR.
 """
+import concurrent.futures as cf
 import argparse, base64, json, os, statistics as st, subprocess, sys, threading, time
 from datetime import datetime, timezone
 
@@ -76,6 +77,10 @@ def sampler(out, stop):
             n = sh(["kubectl", "--context", CTX, "get", "nodes", "--no-headers"])
             row["nodes"] = len([l for l in n.stdout.splitlines() if " Ready" in l])
             row["nodes_all"] = len(n.stdout.splitlines())
+            o = sh(["kubectl", "--context", "hive-oke", "get", "nodes", "-l", "hive-ci-pool=oke", "--no-headers"])
+            row["oke_nodes"] = len([l for l in o.stdout.splitlines() if " Ready" in l])
+            po = sh(["kubectl", "--context", "hive-oke", "-n", "arc-hive", "get", "pods", "--field-selector=status.phase=Pending", "--no-headers"])
+            row["oke_pending"] = len(po.stdout.splitlines())
             p = sh(["kubectl", "--context", CTX, "get", "pods", "-A", "--field-selector=status.phase=Pending", "--no-headers"])
             row["pending"] = len(p.stdout.splitlines())
             f.write(json.dumps(row) + "\n")
@@ -83,44 +88,76 @@ def sampler(out, stop):
             stop.wait(SAMPLE_SECS)
 
 
+OTHER_RUN_CAP = 120
+_JOBS = {}
+
+
+def run_jobs(r):
+    if r["id"] in _JOBS:
+        return _JOBS[r["id"]]
+    o = []
+    for pg in (1, 2, 3):
+        d = gh(f"repos/{REPO}/actions/runs/{r['id']}/jobs?per_page=100&page={pg}")
+        o += d["jobs"]
+        if len(d["jobs"]) < 100:
+            break
+    if r["status"] == "completed":
+        _JOBS[r["id"]] = o
+    return o
+
+
 def stats(out, since=None, only_load=True):
-    """Job metrics for load PRs (or for everything else in the window)."""
+    """Job metrics for load PRs (per-branch run lookup) or a recent sample of everyone else."""
     st_ = json.load(open(out + ".state.json"))
     load = set(st_["prs"])
     t0 = since or st_["start"]
-    runs = []
-    for page in (1, 2, 3, 4, 5):
-        d = gh(f"repos/{REPO}/actions/runs?event=pull_request&per_page=100&page={page}&created=>={datetime.fromtimestamp(t0, timezone.utc):%Y-%m-%dT%H:%M:%SZ}")
-        runs += d["workflow_runs"]
-        if len(d["workflow_runs"]) < 100:
-            break
-    q, wall, fails, jobs_n, mins = [], [], 0, 0, 0.0
+    if only_load:
+        with cf.ThreadPoolExecutor(4) as ex:
+            lists = list(ex.map(lambda b: gh(f"repos/{REPO}/actions/runs?branch={b}&event=pull_request&per_page=100")["workflow_runs"], st_["branches"]))
+        sel = [r for l in lists for r in l]
+    else:
+        d = gh(f"repos/{REPO}/actions/runs?event=pull_request&per_page=100&created=>={datetime.fromtimestamp(t0, timezone.utc):%Y-%m-%dT%H:%M:%SZ}")
+        sel = [r for r in d["workflow_runs"] if not any(p["number"] in load for p in r.get("pull_requests") or [])][:OTHER_RUN_CAP]
+    q, fails, jobs_n, mins = [], 0, 0, 0.0
+    pq = {}
     heads = {}
-    for r in runs:
-        mine = any(p["number"] in load for p in r.get("pull_requests") or [])
-        if mine != only_load:
-            continue
-        for pg in (1, 2, 3):
-            d = gh(f"repos/{REPO}/actions/runs/{r['id']}/jobs?per_page=100&page={pg}")
-            for j in d["jobs"]:
-                if j["conclusion"] == "skipped" or not j["started_at"] or not j["completed_at"]:
-                    continue
-                if j["name"] in SYNTHETIC_FAILS:  # fail by design on a synthetic do-not-merge PR without a changelog fragment
-                    continue
-                a, b = ts(j["started_at"]), ts(j["completed_at"])
-                q.append(max(0, a - ts(j["created_at"])))
-                jobs_n += 1
-                m = (b - a) / 60
-                mins += m
-                fails += j["conclusion"] == "failure"
-                h = heads.setdefault(r["head_sha"], [a, b])
-                h[0], h[1] = min(h[0], a), max(h[1], b)
-            if len(d["jobs"]) < 100:
-                break
+    with cf.ThreadPoolExecutor(4) as ex:
+        fetched = list(ex.map(run_jobs, sel))
+    for r, jl in zip(sel, fetched):
+        for j in jl:
+            if j["conclusion"] == "skipped" or not j["started_at"] or not j["completed_at"]:
+                continue
+            if j["name"] in SYNTHETIC_FAILS:  # fail by design on a synthetic do-not-merge PR without a changelog fragment
+                continue
+            a, b = ts(j["started_at"]), ts(j["completed_at"])
+            qv = max(0, a - ts(j["created_at"]))
+            q.append(qv)
+            labels = j.get("labels") or []
+            pool = "oke" if any("oke" in l for l in labels) else "lke" if any("lke" in l for l in labels) else "other"
+            pq.setdefault(pool, []).append((qv, j["conclusion"] == "failure"))
+            jobs_n += 1
+            mins += (b - a) / 60
+            fails += j["conclusion"] == "failure"
+            h = heads.setdefault(r["head_sha"], [a, b])
+            h[0], h[1] = min(h[0], a), max(h[1], b)
     w = [(b - a) / 60 for a, b in heads.values()]
-    return dict(heads=len(heads), jobs=jobs_n, q_p50=pct(q, .5), q_p90=pct(q, .9), q_max=max(q, default=0),
+    pools = {k: dict(jobs=len(v), q_p50=pct([x for x, _ in v], .5), q_p90=pct([x for x, _ in v], .9), fail_rate=sum(f for _, f in v) / len(v)) for k, v in pq.items()}
+    return dict(pools=pools, heads=len(heads), jobs=jobs_n, q_p50=pct(q, .5), q_p90=pct(q, .9), q_max=max(q, default=0),
                 wall_p50=pct(w, .5), wall_p90=pct(w, .9), min_per_head=mins / len(heads) if heads else 0,
                 fail_rate=fails / jobs_n if jobs_n else 0)
+
+
+def monitor(a, i, n, abort):
+    try:
+        s = stats(a.out)
+        o = stats(a.out, only_load=False)
+    except Exception as e:
+        print("monitor error", e, flush=True)
+        return
+    print(f"[{i}/{n}] load q90={s['q_p90']:.0f}s fail={s['fail_rate']:.3f} | other q90={o['q_p90']:.0f}s fail={o['fail_rate']:.3f} pools={o['pools']}", flush=True)
+    if o["q_p90"] > ABORT_QUEUE_P90_S or (o["jobs"] > 30 and o["fail_rate"] > ABORT_FAIL_RATE):
+        print("ABORT: other users impacted", flush=True)
+        abort.set()
 
 
 def cmd_run(a):
@@ -134,6 +171,8 @@ def cmd_run(a):
     threading.Thread(target=sampler, args=(a.out, stop), daemon=True).start()
     print(f"opening {n} PRs, one every {gap:.0f}s", flush=True)
     t_next = time.time()
+    abort = threading.Event()
+    mon = threading.Thread()
     for i in range(n):
         time.sleep(max(0, t_next - time.time()))
         t_next += gap
@@ -144,13 +183,11 @@ def cmd_run(a):
             json.dump(state, open(a.out + ".state.json", "w"))
         except Exception as e:  # keep pacing, record the error (e.g. rate limits)
             print("open failed", i, e, flush=True)
-        if i and i % 10 == 0:
-            s = stats(a.out)
-            o = stats(a.out, only_load=False)
-            print(f"[{i}/{n}] load q90={s['q_p90']:.0f}s fail={s['fail_rate']:.3f} | other q90={o['q_p90']:.0f}s fail={o['fail_rate']:.3f}", flush=True)
-            if o["q_p90"] > ABORT_QUEUE_P90_S or (o["jobs"] > 30 and o["fail_rate"] > ABORT_FAIL_RATE):
-                print("ABORT: other users impacted", flush=True)
-                break
+        if i and i % 5 == 0 and not mon.is_alive():
+            mon = threading.Thread(target=monitor, args=(a, i, n, abort), daemon=True)
+            mon.start()
+        if abort.is_set():
+            break
     if not a.no_drain:
         time.sleep(a.drain_minutes * 60)
     stop.set()

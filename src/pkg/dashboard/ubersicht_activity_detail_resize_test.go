@@ -424,6 +424,150 @@ assert.strictEqual(hiveWidgetActionLetter('decide:direction'), null);
 	}
 }
 
+// TestActivityDetailWidgetWorkingIndicator pins the working chip: a row held
+// by a live claim draws one small chip naming its holder — the hive hexagon
+// by default, a distinct person or ClankeR (capital R, user-facing) glyph when
+// the holder is not the hive — beside the h / NH indicators, inside the one
+// line, in the existing palette and chip treatment. The kinds differ by glyph
+// shape, never by colour alone, and the tooltip and aria-label name the state
+// in plain words. An unheld row draws nothing; an empty or unknown claimant
+// kind falls back to the hive default (CLAIMANT_KIND_DEFAULT, one named
+// constant); the row still measures one line.
+func TestActivityDetailWidgetWorkingIndicator(t *testing.T) {
+	source := activityDetailWidgetSource(t)
+
+	// The pure claimant block, lifted by its markers, and the named kinds and
+	// fallback. ClankeR keeps its capital R in user-facing words while the
+	// kind identifiers and JSON stay lowercase.
+	for _, want := range []string{
+		"// hive-widget-claimant:start",
+		"// hive-widget-claimant:end",
+		`const CLAIMANT_KIND_HIVE = "hive";`,
+		`const CLAIMANT_KIND_HUMAN = "human";`,
+		`const CLAIMANT_KIND_CLANKER = "clanker";`,
+		"const CLAIMANT_KIND_DEFAULT = CLAIMANT_KIND_HIVE;",
+		`[CLAIMANT_KIND_CLANKER]: "ClankeR"`,
+		"function hiveWidgetClaimantSpec",
+		"function hiveWidgetClaimantIcon",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail working indicator is missing %q", want)
+		}
+	}
+
+	// The chip is a fixed square in the row's indicator cluster: drawn from
+	// the payload's claimant facts, sized by named constants to fit
+	// ROW_LINE_H, never flexed to grow, and rendered before the hold chip and
+	// the action cluster so it reads as state, not as a letter affordance.
+	for _, want := range []string{
+		"const claimant = hiveWidgetClaimantSpec(it);",
+		"{claimant && (",
+		"style={claimantChip}",
+		"title={claimant.tooltip}",
+		"aria-label={claimant.tooltip}",
+		`role="img"`,
+		"data-hive-claimant={claimant.kind}",
+		"data-hive-claimant-working",
+		"{hiveWidgetClaimantIcon(claimant.kind)}",
+		"const CLAIMANT_ICON_SIZE = 12;",
+		"const CLAIMANT_CHIP_PAD = 2;",
+		"CLAIMANT_ICON_SIZE + 2 * CLAIMANT_CHIP_PAD",
+		"height: ROW_LINE_H - 6",
+		`whiteSpace: "nowrap"`,
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail working chip is missing %q", want)
+		}
+	}
+	claimantChip := strings.Index(source, "data-hive-claimant-working")
+	hold := strings.Index(source, "data-hive-hold-indicator")
+	cluster := strings.Index(source, "data-hive-row-actions")
+	if claimantChip < 0 || hold < 0 || cluster < 0 {
+		t.Fatal("activity-detail row lost the working chip, hold indicator or action cluster")
+	}
+	if claimantChip > hold || claimantChip > cluster {
+		t.Error("the working chip must render before the hold chip and the action cluster")
+	}
+
+	// One-line regression: the row keeps its fixed height and cannot wrap, and
+	// the chip is a non-growing fixed item inside it, so the indicator adds no
+	// second line and pushes neither the title nor the lane.
+	for _, want := range []string{
+		`const ROW_LINE_H = 18;`,
+		"height: ROW_LINE_H",
+		`flexWrap: "nowrap"`,
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail one-line row lost %q", want)
+		}
+	}
+	if !strings.Contains(source, `flex: "0 0 auto", display: "inline-flex", alignItems: "center", justifyContent: "center"`) {
+		t.Error("the working chip must be a fixed, non-growing inline-flex item")
+	}
+}
+
+// TestActivityDetailWidgetClaimantSpec runs the widget's pure claimant mapper
+// under node: a hive-held row renders the default hive treatment, a human row
+// the person glyph (never the clanker one), a clanker row the ClankeR glyph,
+// an unheld row nothing at all (never inferred from lane or age), and an
+// unknown or empty claimant kind falls back to the hive default — the
+// assumption pinned explicitly.
+func TestActivityDetailWidgetClaimantSpec(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not on PATH — activity-detail claimant spec was NOT executed by this run")
+	}
+	source := activityDetailWidgetSource(t)
+	block := activityDetailMarkerBlock(t, source, "// hive-widget-claimant:start", "// hive-widget-claimant:end")
+	script := "const assert = require('assert');\n" + `
+const AGE_MIN_UNIT = 60;
+const AGE_HOUR_UNIT = 3600;
+const AGE_DAY_UNIT = 86400;
+const ageWord = (sec) => {
+  const s = Number(sec) || 0;
+  if (s < AGE_MIN_UNIT) return Math.max(0, Math.round(s)) + 's';
+  if (s < AGE_HOUR_UNIT) return Math.floor(s / AGE_MIN_UNIT) + 'm';
+  if (s < AGE_DAY_UNIT) return Math.floor(s / AGE_HOUR_UNIT) + 'h';
+  return Math.floor(s / AGE_DAY_UNIT) + 'd';
+};
+` + block + `
+// A hive-held row: the default treatment, named in plain words.
+const hive = hiveWidgetClaimantSpec({ claimantKind: 'hive', claimantName: 'quality', claimantAgeSeconds: 720 });
+assert.strictEqual(hive.kind, 'hive');
+assert.strictEqual(hive.tooltip, 'Hive working · quality · claimed 12m ago');
+// A human-held row: the person glyph, never the clanker one.
+const human = hiveWidgetClaimantSpec({ claimantKind: 'human', claimantName: 'alice', claimantAgeSeconds: 720 });
+assert.strictEqual(human.kind, 'human');
+assert.strictEqual(human.tooltip, 'Human working · alice · claimed 12m ago');
+// A clanker-held row: ClankeR with the capital R.
+const clanker = hiveWidgetClaimantSpec({ claimantKind: 'clanker', claimantName: 'honeycomb', claimantAgeSeconds: 720 });
+assert.strictEqual(clanker.kind, 'clanker');
+assert.strictEqual(clanker.tooltip, 'ClankeR working · honeycomb · claimed 12m ago');
+// An unheld row draws nothing, whatever its lane or age say.
+assert.strictEqual(hiveWidgetClaimantSpec({}), null);
+assert.strictEqual(hiveWidgetClaimantSpec(null), null);
+assert.strictEqual(hiveWidgetClaimantSpec({ lane: 2, ageSeconds: 900 }), null);
+assert.strictEqual(hiveWidgetClaimantSpec({ claimantKind: '', claimantName: '' }), null);
+// An unknown or empty claimant kind falls back to the hive default — the
+// assumption, pinned: one named constant, and it is hive.
+const unknown = hiveWidgetClaimantSpec({ claimantKind: 'visitor', claimantName: 'who' });
+assert.strictEqual(unknown.kind, CLAIMANT_KIND_DEFAULT);
+assert.strictEqual(CLAIMANT_KIND_DEFAULT, 'hive');
+const unnamedKind = hiveWidgetClaimantSpec({ claimantName: 'who' });
+assert.strictEqual(unnamedKind.kind, CLAIMANT_KIND_DEFAULT);
+// The glyph table covers exactly the three kinds; the fallback picks hive.
+assert.ok(CLAIMANT_ICON_PATHS.hive && CLAIMANT_ICON_PATHS.human && CLAIMANT_ICON_PATHS.clanker);
+assert.strictEqual(Object.keys(CLAIMANT_ICON_PATHS).length, 3);
+// Name and age are optional; the tooltip still names the state.
+assert.strictEqual(hiveWidgetClaimantSpec({ claimantKind: 'hive' }).tooltip, 'Hive working');
+assert.strictEqual(hiveWidgetClaimantSpec({ claimantKind: 'human', claimantName: 'bob' }).tooltip, 'Human working · bob');
+`
+	cmd := exec.Command(node, "-e", script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("node activity-detail claimant fixture failed: %v\n%s", err, out)
+	}
+}
+
 // TestActivityDetailWidgetMergeToastAndCounter pins the merge celebration the
 // desktop card shares with the Activity Monitor: a compact all-time merged
 // counter in the header (rendered only when the payload carries the durable

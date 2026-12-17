@@ -121,6 +121,7 @@ func TestContributeAdmissionCheckMatchesHandshake(t *testing.T) {
 func TestContributeAdmissionRegexFallbackMatchesHandshake(t *testing.T) {
 	s, ts := admissionCheckServer(t)
 	s.deps.Config.Hub.ContributeAcceptedModelNames = nil
+	s.deps.Config.Hub.ContributeAllowModels = []string{`/^claude-(opus|sonnet)-\d+$/`}
 	token, _ := registerWSUser(t, s, "regex-guidance-user")
 	got := admissionCheck(t, s, "codex", "gpt-6.1-terra", "low", "")
 	msg := admissionHandshake(t, ts, "codex", "gpt-6.1-terra", "low", token)
