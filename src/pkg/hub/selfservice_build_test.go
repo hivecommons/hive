@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
 // seedSelfServiceRegistry puts the registry entry a self-hosted hive's
@@ -165,5 +167,50 @@ func TestSelfServiceUpgradeReportSurvivesMinimalHeartbeat(t *testing.T) {
 	beat(`"version":"old-spoke"`)
 	if b := listOneSelfServiceHive(t, env).Build; b == nil || b.UpgradeDetails != nil {
 		t.Fatalf("full older-spoke heartbeat should omit upgrade details, got %+v", b)
+	}
+}
+
+// A reported failed attempt keeps its history row but stops driving the
+// "upgrade failed" badge once the hive runs a different commit: an external
+// upgrade rewrites neither spoke record, so the row would otherwise stay red.
+func TestSelfServiceBuildReportedFailureClearsAfterRecovery(t *testing.T) {
+	s := &HubServer{logger: targetingLogger()}
+	failed := &spoke.UpgradeAttempt{Target: "bbbbbbb", From: "aaaaaaa", Outcome: "failed",
+		EndedAt: time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)}
+	report := &spoke.SelfServiceUpgradeReport{Runtime: "docker-compose", Schedule: "external", LastOutcome: failed}
+
+	b := s.selfServiceBuildFor(&RegistryEntry{GitHash: "aaaaaaa0123456789", SelfServiceUpgrade: report})
+	if b == nil || !b.UpgradeFailed {
+		t.Fatalf("still on the starting commit: want upgrade_failed, got %+v", b)
+	}
+	for name, running := range map[string]string{"moved externally": "ccccccc0123456789", "landed on target": "bbbbbbb0123456789"} {
+		b := s.selfServiceBuildFor(&RegistryEntry{GitHash: running, SelfServiceUpgrade: report})
+		if b == nil || b.UpgradeFailed || b.UpgradeFailedAt != nil {
+			t.Errorf("%s: a recovered hive still shows upgrade failed: %+v", name, b)
+		}
+		if b == nil || b.UpgradeDetails == nil || len(b.UpgradeDetails.History) != 1 || b.UpgradeDetails.History[0].Outcome != "failed" {
+			t.Errorf("%s: want the failed attempt kept in history, got %+v", name, b)
+		}
+	}
+}
+
+// The registry latch and a current reported failure are the same attempt:
+// one history row carrying the latch's cause, and the error is not blanked,
+// even though their timestamps come from different clocks.
+func TestSelfServiceBuildFailureListedOnce(t *testing.T) {
+	s := &HubServer{logger: targetingLogger()}
+	spokeEnded := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+	hubLatched := spokeEnded.Add(-3 * time.Second) // hub clock behind the spoke's
+	b := s.selfServiceBuildFor(&RegistryEntry{
+		GitHash: "aaaaaaa0123456789", UpgradeFailed: true, UpgradeError: "image pull failed", UpgradeFailedAt: hubLatched,
+		SelfServiceUpgrade: &spoke.SelfServiceUpgradeReport{LastOutcome: &spoke.UpgradeAttempt{
+			Target: "bbbbbbb", From: "aaaaaaa", Outcome: "failed", EndedAt: spokeEnded}},
+	})
+	if b == nil || !b.UpgradeFailed || b.UpgradeError != "image pull failed" {
+		t.Fatalf("want upgrade_failed with the registry cause kept, got %+v", b)
+	}
+	h := b.UpgradeDetails.History
+	if len(h) != 1 || h[0].Target != "bbbbbbb" || h[0].Reason != "image pull failed" {
+		t.Fatalf("want one failed row with target and cause, got %+v", h)
 	}
 }
