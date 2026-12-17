@@ -813,6 +813,15 @@ const ABSOLUTE_TASK_DEADLINE_MS = Number(process.env.HIVE_ABSOLUTE_TASK_DEADLINE
 // child mid-run. runHeadlessTask() now reports progress on the same cadence as
 // the interactive path for as long as its child is alive (headlessProgressTick).
 const HEADLESS_TASK_TIMEOUT_MS = Number(process.env.HIVE_HEADLESS_TASK_TIMEOUT_MS) || ABSOLUTE_TASK_DEADLINE_MS;
+
+// First-output deadline for a headless one-shot child (hivecommons/hive#24793).
+// The ceiling above is hours long, so a CLI that never starts working (a bad
+// credential or an unreachable provider route that it retries silently) would
+// hold the contributor slot for that whole time. A child that prints nothing on
+// stdout or stderr within this window is killed and the task fails as an
+// `environment` failure. Generous by default so slow-startup CLIs are not cut
+// off; HIVE_HEADLESS_STARTUP_DEADLINE_MS overrides it.
+const HEADLESS_STARTUP_DEADLINE_MS = Number(process.env.HIVE_HEADLESS_STARTUP_DEADLINE_MS) || 10 * 60 * 1000;
 const NETWORK_ERROR_RETRY_DELAY_MS = 5000;
 
 // ── Auto-update (contributor relay self-update) ────────────────────────────
@@ -9583,14 +9592,22 @@ function runHeadlessTask(task) {
     if (headlessChild && !headlessChild.killed) headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
   }, HEADLESS_TASK_TIMEOUT_MS);
   if (timeout.unref) timeout.unref();
+  // #24793: kill a child that prints nothing before the startup deadline.
+  let startupTimedOut = false;
+  const startupTimer = setTimeout(() => {
+    startupTimedOut = true;
+    if (headlessChild && !headlessChild.killed) headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+  }, HEADLESS_STARTUP_DEADLINE_MS);
+  if (startupTimer.unref) startupTimer.unref();
 
   headlessChild = spawn(bin, args, {
     stdio: ['pipe', 'pipe', 'pipe'],
     cwd: TASK_WORKSPACE_DIR,
     env: headlessChildEnv(task),
   });
-  if (headlessChild.stdout) headlessChild.stdout.on('data', chunk => output.append(chunk));
-  if (headlessChild.stderr) headlessChild.stderr.on('data', chunk => output.append(chunk));
+  const onHeadlessOutput = chunk => { clearTimeout(startupTimer); output.append(chunk); };
+  if (headlessChild.stdout) headlessChild.stdout.on('data', onHeadlessOutput);
+  if (headlessChild.stderr) headlessChild.stderr.on('data', onHeadlessOutput);
   headlessChild.on('error', err => { spawnError = err; });
   // codex exec prints "Reading additional input from stdin..." and then blocks
   // on stdin-EOF even with the prompt already passed as an argv element; with
@@ -9613,6 +9630,7 @@ function runHeadlessTask(task) {
   let routerFinalDone = false;
   const onHeadlessClose = (code, signal) => {
     clearTimeout(timeout);
+    clearTimeout(startupTimer);
     // The child is gone: stop renewing the hub's lease for it (#7778). Cleared
     // here rather than only in the exit paths below because the revoked-task
     // return just under this must not leave a timer running either.
@@ -9656,7 +9674,9 @@ function runHeadlessTask(task) {
       // rather than being flattened to an opaque exit code.
       const diagnostic = outTail.map(line => line.trim()).filter(Boolean).slice(-1)[0];
       const diagnosticSuffix = diagnostic ? `: ${diagnostic.slice(0, 500)}` : '';
-      const reason = wasTimedOut
+      const reason = startupTimedOut
+        ? `headless ${BACKEND} child printed no output within ${formatDuration(HEADLESS_STARTUP_DEADLINE_MS)} and was killed; likely a bad credential or an unreachable provider route`
+        : wasTimedOut
         ? `headless task exceeded ${HEADLESS_TASK_TIMEOUT_MS / 60000}min and was killed`
         : `headless CLI exited with error: ${code !== null && code !== undefined ? `code ${code}` : (spawnError ? spawnError.message : `signal ${signal}`)}${diagnosticSuffix}`;
       finish(() => {
@@ -9677,12 +9697,13 @@ function runHeadlessTask(task) {
         failCurrentTask(reason, {
           outputTail: outTail,
           permanent: false,
-          kind: (BACKEND === 'pi' || CLI_USAGE_ERROR_RE.test(diagnostic || '')) ? 'environment' : undefined,
+          kind: (startupTimedOut || BACKEND === 'pi' || CLI_USAGE_ERROR_RE.test(diagnostic || '')) ? 'environment' : undefined,
           // A CLI too old for the flags the backend table assumes repeats on
           // every task until it is upgraded: a toolchain failure (#22321). A
           // timeout kill with no completion is the idle timeout, and a spawn
           // error means the binary itself could not start.
-          failureReason: wasTimedOut ? 'idle_timeout'
+          failureReason: startupTimedOut ? 'missing_credentials'
+            : wasTimedOut ? 'idle_timeout'
             : spawnError ? 'container_or_toolchain'
             : (CLI_USAGE_ERROR_RE.test(diagnostic || '') ? 'container_or_toolchain' : undefined),
         });
@@ -16825,6 +16846,7 @@ if (CHECK_ADMISSION) {
     MAX_TASK_DURATION_MS,
     ABSOLUTE_TASK_DEADLINE_MS,
     HEADLESS_TASK_TIMEOUT_MS,
+    HEADLESS_STARTUP_DEADLINE_MS,
     DEFAULT_HEADLESS_MAX_OUTPUT_BYTES,
     HEADLESS_MAX_OUTPUT_BYTES,
     HEADLESS_MAX_OUTPUT_ENV,

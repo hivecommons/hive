@@ -11474,6 +11474,39 @@ test('#5321 the deadline timer is re-armed on progress, not left as a one-shot',
   } finally { teardown(relay); }
 });
 
+test('#24793 a headless child that prints nothing before the startup deadline is killed as an environment failure', async () => {
+  const relay = loadRelay({ backend: 'codex', mode: 'headless', execFileResult: { defer: true }, env: { HIVE_HEADLESS_STARTUP_DEADLINE_MS: '40' } });
+  const log = console.log; console.log = () => {};
+  const err = console.error; console.error = () => {};
+  try {
+    const task = { task_id: 'hl-24793-silent', task_gen: 1, kind: 'issue', repo: 'x/y', number: 1, title: 'silent' };
+    relay.setCurrentTask(task);
+    relay.runHeadlessTask(task);
+    const child = relay.getHeadlessChild();
+    await new Promise(r => setTimeout(r, 150));
+    assert.strictEqual(child.killed, true, 'a silent child must be killed at the startup deadline');
+    relay.__completeDeferredExecFile(Object.assign(new Error('killed'), { code: null, signal: 'SIGKILL' }), '', '');
+    const failed = relay.__sent.find(m => m.type === 'task_failed' && m.task_id === task.task_id);
+    assert.ok(failed, 'the silent child must be reported failed');
+    assert.strictEqual(failed.failure_kind, 'environment');
+    assert.ok(/codex/.test(failed.reason) && /credential/.test(failed.reason), 'reason names the backend and likely cause');
+  } finally { console.log = log; console.error = err; teardown(relay); }
+});
+
+test('#24793 a headless child that prints early is not killed by the startup deadline', async () => {
+  const relay = loadRelay({ backend: 'codex', mode: 'headless', execFileResult: { defer: true }, env: { HIVE_HEADLESS_STARTUP_DEADLINE_MS: '40' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const task = { task_id: 'hl-24793-chatty', task_gen: 2, kind: 'issue', repo: 'x/y', number: 2, title: 'chatty' };
+    relay.setCurrentTask(task);
+    relay.runHeadlessTask(task);
+    const child = relay.getHeadlessChild();
+    child.stderr.emit('data', Buffer.from('starting up\n'));
+    await new Promise(r => setTimeout(r, 150));
+    assert.strictEqual(child.killed, false, 'a child that has produced output must be left alone');
+  } finally { console.log = log; teardown(relay); }
+});
+
 test('#5321 a headless one-shot is no longer capped at the old 30-minute wall', () => {
   // The headless path has no pane to scrape, so it cannot use the lease; it
   // gets the absolute bound instead. Before the fix it aliased
