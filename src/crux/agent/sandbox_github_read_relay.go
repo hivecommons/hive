@@ -45,9 +45,14 @@ func (m *Manager) SetSandboxGitHubReadRelay(relay SandboxGitHubReadRelay, noProx
 const (
 	// sandboxReadCARelPath is where the trust bundle is written in the kick's
 	// workspace; the Job sees it under sandbox.DefaultWorkspaceMount.
-	sandboxReadCARelPath  = ".hive/github-read-ca.pem"
-	sandboxReadCAFileMode = 0o644
-	sandboxReadCADirMode  = 0o755
+	sandboxReadCARelPath = ".hive/github-read-ca.pem"
+	// sandboxReadCurlHomeRel holds a .curlrc that points curl at the bundle for
+	// its HTTPS proxy: curl verifies the proxy separately from the origin and
+	// ignores CURL_CA_BUNDLE and SSL_CERT_FILE for it, so without this a plain
+	// curl exits 60 against the relay's certificate (#24623).
+	sandboxReadCurlHomeRel = ".hive/curl"
+	sandboxReadCAFileMode  = 0o644
+	sandboxReadCADirMode   = 0o755
 	// sandboxReadBaseNoProxy keeps cluster-local traffic off the relay.
 	sandboxReadBaseNoProxy = "localhost,127.0.0.1,::1,.svc,.cluster.local"
 	// sandboxReadGHPlaceholder only lets gh start: it refuses to run with no
@@ -120,6 +125,7 @@ func sandboxReadEnv(proxyURL, caPath string, extraNoProxy []string) map[string]s
 		"GIT_SSL_CAINFO":      caPath,
 		"REQUESTS_CA_BUNDLE":  caPath,
 		"CURL_CA_BUNDLE":      caPath,
+		"CURL_HOME":           path.Join(path.Dir(caPath), "curl"),
 		"NODE_EXTRA_CA_CERTS": caPath,
 		"GH_TOKEN":            sandboxReadGHPlaceholder,
 		"GH_PROMPT_DISABLED":  "1",
@@ -198,7 +204,19 @@ func writeSandboxReadCA(workspace string, bundle []byte) error {
 	if err := root.MkdirAll(path.Dir(sandboxReadCARelPath), sandboxReadCADirMode); err != nil {
 		return err
 	}
-	return root.WriteFile(sandboxReadCARelPath, bundle, sandboxReadCAFileMode)
+	if err := root.WriteFile(sandboxReadCARelPath, bundle, sandboxReadCAFileMode); err != nil {
+		return err
+	}
+	if err := root.MkdirAll(sandboxReadCurlHomeRel, sandboxReadCADirMode); err != nil {
+		return err
+	}
+	return root.WriteFile(path.Join(sandboxReadCurlHomeRel, ".curlrc"), []byte(sandboxReadCurlrc()), sandboxReadCAFileMode)
+}
+
+// sandboxReadCurlrc is the .curlrc that makes plain curl trust the relay's
+// certificate for the HTTPS proxy leg. The path is quoted so it needs no escaping.
+func sandboxReadCurlrc() string {
+	return "proxy-cacert = \"" + path.Join(sandbox.DefaultWorkspaceMount, sandboxReadCARelPath) + "\"\n"
 }
 
 // sandboxSystemRootFiles are the usual system trust bundle locations, first

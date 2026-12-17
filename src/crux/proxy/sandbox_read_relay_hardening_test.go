@@ -161,6 +161,16 @@ func countPath(h *relayHarness, path string) int {
 	return n
 }
 
+func countConditional(h *relayHarness, path string) int {
+	n := 0
+	for _, r := range h.seen() {
+		if r.URL.Path == path && r.Header.Get("If-None-Match") != "" {
+			n++
+		}
+	}
+	return n
+}
+
 func TestSandboxReadPrivateCacheIsRevalidatedPublicIsNot(t *testing.T) {
 	h := newRelayHarness(t, func() (string, error) { return testReadToken, nil })
 	var revoked atomic.Bool
@@ -181,10 +191,36 @@ func TestSandboxReadPrivateCacheIsRevalidatedPublicIsNot(t *testing.T) {
 	if resp := roundTrip(t, tc, "GET", "api.github.com", "/repos/priv/a/issues/1", nil); resp.StatusCode != 200 {
 		t.Fatalf("private in-scope read = %d", resp.StatusCode)
 	}
-	resp := roundTrip(t, tc, "GET", "api.github.com", "/repos/priv/a/issues/1", nil)
-	if resp.StatusCode != 200 || countPath(h, "/repos/priv/a/issues/1") != 2 {
-		t.Fatalf("private repeat = %d with %d upstream calls, want 200 revalidated with GitHub", resp.StatusCode, countPath(h, "/repos/priv/a/issues/1"))
+	const privItem = "/repos/priv/a/issues/1"
+	if n := countPath(h, privItem); n != 1 {
+		t.Fatalf("first private read reached GitHub %d times, want 1", n)
 	}
+	resp := roundTrip(t, tc, "GET", "api.github.com", privItem, nil)
+	if resp.StatusCode != 200 || resp.Header.Get(sandboxReadCacheHeader) != "revalidated" {
+		t.Fatalf("private repeat = %d cache=%q, want 200 served from a 304 (revalidated)", resp.StatusCode, resp.Header.Get(sandboxReadCacheHeader))
+	}
+	if n := countPath(h, privItem); n != 2 {
+		t.Fatalf("private item reached GitHub %d times, want 2 (every read revalidates)", n)
+	}
+	if n := countConditional(h, privItem); n != 1 {
+		t.Fatalf("%d of the private reads carried If-None-Match, want exactly the second", n)
+	}
+
+	// A Job scoped to another repository is refused both times and never
+	// causes a request for the item.
+	otherUser, otherRelease := enrollScopedKey(t, h.relay, "priv/b")
+	defer otherRelease()
+	for i := 0; i < 2; i++ {
+		// A refusal closes the tunnel, so each read opens its own.
+		otherConn, _ := h.connect(t, otherUser, "api.github.com:443")
+		if r := roundTrip(t, otherConn, "GET", "api.github.com", privItem, nil); r.StatusCode != http.StatusForbidden {
+			t.Fatalf("other-scope read %d = %d, want 403", i+1, r.StatusCode)
+		}
+	}
+	if n := countPath(h, privItem); n != 2 {
+		t.Fatalf("other-scope Job caused upstream hits on the item: %d, want still 2", n)
+	}
+
 	revoked.Store(true) // access removed upstream inside the 30s freshness window
 	resp = roundTrip(t, tc, "GET", "api.github.com", "/repos/priv/a/issues/1", nil)
 	if resp.StatusCode != http.StatusNotFound {
