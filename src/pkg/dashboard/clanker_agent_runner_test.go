@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/fleetreport"
 )
 
 func clankerTestHub(t *testing.T) (*ContributeWSHub, *Server) {
@@ -197,5 +198,72 @@ func TestClankerAgentRolesSpoofIsInert(t *testing.T) {
 	hub.mu.Unlock()
 	if roles := hub.ClankerAgentRoles(time.Now()); roles["scanner"] {
 		t.Fatal("a connection not admitted through the Clanker gate must not report a Clanker runner")
+	}
+}
+
+func TestClankerDoctorsListPeopleNotAgentNames(t *testing.T) {
+	hub, _ := clankerTestHub(t)
+	now := time.Now()
+	doctor := &ContributorConnection{
+		profile:      &ContributorProfile{GitHubUsername: "alice", TrustTier: "trusted"},
+		role:         clankerDoctorRole,
+		clankerAgent: true,
+		lastPong:     now,
+		connectedAt:  now,
+	}
+	// The same person also running an ordinary agent role is an agent row,
+	// never a doctor row: the two lists do not bleed into each other.
+	runner := &ContributorConnection{
+		profile:      &ContributorProfile{GitHubUsername: "alice", TrustTier: "trusted"},
+		role:         "scanner",
+		clankerAgent: true,
+		lastPong:     now,
+	}
+	// A role claim that never cleared the Clanker gate cannot be a doctor.
+	legacy := &ContributorConnection{
+		profile:  &ContributorProfile{GitHubUsername: "bob", TrustTier: "trusted"},
+		role:     clankerDoctorRole,
+		lastPong: now,
+	}
+	hub.mu.Lock()
+	hub.connections["doctor"] = doctor
+	hub.connections["runner"] = runner
+	hub.connections["legacy"] = legacy
+	hub.mu.Unlock()
+
+	got := hub.ClankerDoctors(now)
+	if len(got) != 1 || got[0].Login != "alice" || got[0].Role != clankerDoctorRole {
+		t.Fatalf("ClankerDoctors = %+v, want exactly alice as %s", got, clankerDoctorRole)
+	}
+
+	hub.mu.Lock()
+	doctor.lastPong = now.Add(-2 * wsHeartbeatTimeout)
+	hub.mu.Unlock()
+	if got := hub.ClankerDoctors(now); len(got) != 0 {
+		t.Fatalf("stale doctor connection still listed: %+v", got)
+	}
+}
+
+func TestHiveDoctorIdentityRowsUseTheSelfReportFields(t *testing.T) {
+	_, s := clankerTestHub(t)
+	rows := s.hiveDoctorIdentityRows()
+	want := []string{
+		fleetreport.HiveField,
+		fleetreport.HiveNameField,
+		fleetreport.SpokeField,
+		fleetreport.AnonymousInstanceField,
+		fleetreport.OwnersField,
+		fleetreport.HiveVersionField,
+		fleetreport.HiveCommitField,
+		fleetreport.ClusterField,
+		fleetreport.ModeField,
+	}
+	if len(rows) != len(want) {
+		t.Fatalf("identity rows = %d, want %d: %+v", len(rows), len(want), rows)
+	}
+	for i, label := range want {
+		if rows[i].Label != label {
+			t.Fatalf("row %d label = %q, want %q", i, rows[i].Label, label)
+		}
 	}
 }

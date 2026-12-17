@@ -157,11 +157,11 @@
 
         <div class="config-field">
           <label>ClankeR-run hive agent roles ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR-run hive agent roles', `Which hive agent roles a contributor may run inside their ClankeR, so the hive reports that agent as running in the ClankeR rather than in the hive. This is a SEPARATE, STRICTER path than Contributor Agent Roles above: being delegatable to a contributor relay never makes a role runnable by a ClankeR, and scanner is refused here by default even though it is delegatable there. Both this list and the grants below ship EMPTY, so no contributor and no role is permitted until you tick one here and add a grant for that same role below. supervisor is never runnable by a ClankeR.`)}</label>
-          <div class="config-help" style="margin-bottom:var(--sp-3)">Empty is the safe default: nothing is permitted. Ticking a role makes it available, not granted. Agents not marked as ClankeR-run in the left menu run in the hive.</div>
-          <div style="display:flex;flex-direction:column;gap:var(--sp-3)" id="hub-clanker-agent-roles">
+          <div class="config-help clanker-help">Empty is the safe default: nothing is permitted. Ticking a role makes it available, not granted. Agents not marked as ClankeR-run in the left menu run in the hive.</div>
+          <div class="clanker-settings" id="hub-clanker-agent-roles">
             ${clankerAvailable.length === 0 ? '<span class="fs-xs text-muted">No selectable agent roles are configured.</span>' : clankerAvailable.map(function(r) {
               const checked = clankerRoles.includes(String(r).toLowerCase());
-              return '<label style="display:flex;align-items:center;gap:var(--sp-4);font-size:0.78rem"><input type="checkbox" ' + (checked ? 'checked ' : '') + 'data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span style="font-size:0.65rem;color:var(--muted)">may be run by a ClankeR (still needs a grant)</span></label>';
+              return '<label class="clanker-role-option"><input type="checkbox" ' + (checked ? 'checked ' : '') + 'data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">may be run by a ClankeR (still needs a grant)</span></label>';
             }).join('')}
           </div>
         </div>
@@ -169,15 +169,15 @@
         <div class="config-field">
           <label>ClankeR-run grants ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR-run grants', `An explicit permission for one contributor identity (GitHub login) to run one hive agent role in their ClankeR. Each grant is one identity and one role: a grant for scanner does not admit reviewer, and one contributor's grant says nothing about another. With no grant nobody may run any role, whatever the role list above says. Grants require the trusted trust tier or higher, like every role claim. Removing a grant or a role takes effect on the next resolution, without a restart.`)}</label>
           ${clankerGrants.length === 0
-            ? '<div class="config-help" style="color:var(--muted)">No grants. No contributor may run a hive agent in a ClankeR. This is the default.</div>'
-            : '<div style="display:flex;flex-direction:column;gap:var(--sp-2);margin-bottom:var(--sp-3)">' + clankerGrants.map(function(g) {
+            ? '<div class="config-help clanker-help">No grants. No contributor may run a hive agent in a ClankeR. This is the default.</div>'
+            : '<div class="clanker-grants">' + clankerGrants.map(function(g) {
                 const login = esc(String((g && g.login) || ''));
                 const role = esc(String((g && g.role) || ''));
-                return '<span style="display:inline-flex;align-items:center;gap:var(--sp-4);padding:var(--sp-1) var(--sp-4);border-radius:var(--r-pill);font-size:0.72rem;background:rgba(34,197,94,0.15);color:var(--green);border:1px solid rgba(34,197,94,0.3);align-self:flex-start">' + login + ' <span style="opacity:0.8">as</span> ' + role + ' <span data-action="removeClankerAgentGrant" data-arg0="' + login + '" data-arg1="' + role + '" style="cursor:pointer;opacity:0.7" role="button" tabindex="0" aria-label="Remove grant for ' + login + ' as ' + role + '">✕</span></span>';
+                return '<span class="clanker-grant-chip">' + login + ' <span class="clanker-grant-as">as</span> ' + role + ' <span class="clanker-grant-remove" data-action="removeClankerAgentGrant" data-arg0="' + login + '" data-arg1="' + role + '" role="button" tabindex="0" aria-label="Remove grant for ' + login + ' as ' + role + '">✕</span></span>';
               }).join('') + '</div>'}
           ${clankerRoles.length === 0
-            ? '<div class="config-help" style="color:var(--muted)">Tick at least one role above before adding a grant; a grant for a role that is not permitted could never take effect.</div>'
-            : '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2)"><input type="text" id="hub-clanker-grant-login" placeholder="GitHub login" aria-label="Contributor GitHub login for the grant" style="max-width:16rem"><select id="hub-clanker-grant-role" aria-label="Role for the grant">' + clankerRoles.map(function(r) { return '<option value="' + esc(r) + '">' + esc(r) + '</option>'; }).join('') + '</select><button class="hv-btn btn-secondary btn-sm" data-action="addClankerAgentGrant">Add grant</button></div>'}
+            ? '<div class="config-help clanker-help">Tick at least one role above before adding a grant; a grant for a role that is not permitted could never take effect.</div>'
+            : '<div class="clanker-grant-form"><input class="clanker-grant-login" type="text" id="hub-clanker-grant-login" placeholder="GitHub login" aria-label="Contributor GitHub login for the grant"><select id="hub-clanker-grant-role" aria-label="Role for the grant">' + clankerRoles.map(function(r) { return '<option value="' + esc(r) + '">' + esc(r) + '</option>'; }).join('') + '</select><button class="hv-btn btn-secondary btn-sm" data-action="addClankerAgentGrant">Add grant</button></div>'}
         </div>
 
         <div class="config-field">

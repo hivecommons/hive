@@ -170,6 +170,16 @@
        A visible word, not colour alone, so the distinction survives a
        colour-blind or monochrome reading; an unmarked row runs in the hive. */
     .oc-runner-badge { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); font-size: var(--fs-2xs); line-height: 1.4; border: 1px solid currentColor; color: var(--blue); }
+    /* Hive Doctors (#24939): a person's row, distinct from agent rows. The
+       detail is the hive's own self-report identity table. */
+    .oc-doctor-row { width: 100%; text-align: left; background: transparent; border: 0; cursor: pointer; font: inherit; }
+    .oc-doctor-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .oc-doctor-empty { padding: var(--sp-2) var(--sp-4); color: var(--muted); font-size: var(--fs-2xs); }
+    .oc-doctor-idle .oc-tree-label { opacity: 0.7; }
+    .oc-doctor-detail { padding: var(--sp-2) var(--sp-6) var(--sp-3); font-size: var(--fs-2xs); color: var(--text); }
+    .oc-doctor-identity { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-1) var(--sp-3); margin: var(--sp-0); }
+    .oc-doctor-identity dt { color: var(--muted); }
+    .oc-doctor-identity dd { margin: var(--sp-0); overflow-wrap: anywhere; }
     .oc-nav-item[hidden] { display: none; }
     /* "live" marker on the Inception (spek) entry while a jam session runs. It
        reuses the run-live-dot pulse; the badge is hidden when nothing is live. */

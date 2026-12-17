@@ -1243,6 +1243,16 @@ type InferenceBackend struct {
 	ModelsFallback bool `json:"models_fallback,omitempty"`
 }
 
+// FrontendDoctor is one connected hive doctor: a person running a Clanker as
+// the hive-doctor role. Login is the authenticated contributor's GitHub
+// login, never a client-supplied display name, so the row reads as the person
+// and not as a synthetic agent.
+type FrontendDoctor struct {
+	Login string `json:"login"`
+	Role  string `json:"role"`
+	Since string `json:"since,omitempty"`
+}
+
 type FrontendAgent struct {
 	Name        string `json:"name"`
 	ID          string `json:"id"`
@@ -2318,6 +2328,12 @@ func (s *Server) Start() error {
 	// or, on a hosted spoke, by the Ingress's 302 to the hub login, neither of
 	// which a browser will apply as CSS.
 	s.mux.HandleFunc("GET /branding/custom.css", s.handleBrandingCSS)
+
+	// Hive Doctors detail (hivecommons/hive#24939): the same self-report
+	// identity rows the hive files, fetched lazily when a doctor row is
+	// opened so the agent-status payload stays small. Authenticated like
+	// every other dashboard read.
+	s.mux.HandleFunc("GET /api/doctors/identity", s.handleDoctorIdentity)
 
 	s.mux.Handle("GET /", webstatic.FileServer(staticContent))
 
@@ -4368,6 +4384,7 @@ func (s *Server) BroadcastAgentStatus(payload *AgentStatusPayload) {
 	// in-hive (see ClankerAgentRoles).
 	if payload != nil {
 		annotateAgentRunners(payload.Agents, s.contributeHub)
+		payload.Doctors = s.contributeHub.ClankerDoctors(time.Now())
 	}
 	// Refresh the cached snapshot FIRST, ahead of the skip below: even when the
 	// SSE frame is redundant, /api/status and the SSE replay frame must not be
@@ -4397,8 +4414,9 @@ func (s *Server) BroadcastAgentStatusNow(payload *AgentStatusPayload) {
 	if payload == nil {
 		return
 	}
-	// Same server-side runner stamp as BroadcastAgentStatus.
+	// Same server-side runner stamp and doctor list as BroadcastAgentStatus.
 	annotateAgentRunners(payload.Agents, s.contributeHub)
+	payload.Doctors = s.contributeHub.ClankerDoctors(time.Now())
 	// Refresh the cached snapshot immediately so /api/status stays fresh.
 	s.RefreshAgentSnapshot(payload)
 

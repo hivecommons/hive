@@ -62,6 +62,16 @@
         </div>
       </div>
     </div>
+    <div class="oc-nav-group" id="oc-doctor-nav-group">
+      <div class="oc-tree-toggle" id="oc-doctor-tree-toggle" data-action="ocToggleDoctorTree" data-arg-types="t">
+        <span class="oc-tree-arrow" aria-hidden="true">▼</span> <span class="oc-tree-label">Hive Doctors <span id="oc-doctor-tree-count" class="oc-tree-count">(0)</span></span>
+      </div>
+      <div class="oc-tree-children" id="oc-doctor-tree-body">
+        <div id="oc-doctor-tree">
+          <!-- Doctor rows rendered dynamically by ocUpdateSidebarDoctors() -->
+        </div>
+      </div>
+    </div>
     <div class="oc-nav-group" id="resources-nav-group">
       <div class="oc-nav-label">Resources</div>
       <a class="oc-nav-item" data-section="repos-section" data-action="ocNavigate" data-arg0="repos-section"><span class="oc-nav-emoji">📦</span><span class="oc-nav-text">Projects</span><span id="repos-sidebar-badge" class="badge-count oc-nav-count" data-zero>0</span></a>

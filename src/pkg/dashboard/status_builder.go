@@ -336,7 +336,13 @@ type AgentStatusPayload struct {
 	Timestamp        string                    `json:"timestamp"`
 	Agents           []FrontendAgent           `json:"agents"`
 	ConfiguredAgents []FrontendConfiguredAgent `json:"configuredAgents"`
-	GovMode          string                    `json:"govMode"`
+	// Doctors lists the Clanker-run hive doctors currently connected. It is
+	// server-derived from admitted connections (see ContributeWSHub.ClankerDoctors)
+	// and is deliberately NOT filled by BuildAgentOnlyStatus, which has no hub:
+	// the broadcast paths stamp it. Each entry names the USER running the
+	// Clanker, not a synthetic agent name.
+	Doctors []FrontendDoctor `json:"doctors,omitempty"`
+	GovMode string           `json:"govMode"`
 	// HiddenAgents is diagnostic-only (#6581): runtime entries the manager
 	// reports that were left out of Agents, and why. See HiddenAgentInfo.
 	HiddenAgents []HiddenAgentInfo `json:"hiddenAgents,omitempty"`

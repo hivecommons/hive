@@ -47,6 +47,49 @@ func (h *ContributeWSHub) ClankerAgentRoles(now time.Time) map[string]bool {
 	return roles
 }
 
+// clankerDoctorRole is the role name a Clanker runs to appear as a hive
+// doctor (hivecommons/hive#24939). The section that lists doctors is
+// data-driven: it renders whoever the server reports, and this is the one
+// place the role name is decided.
+const clankerDoctorRole = "hive-doctor"
+
+// ClankerDoctors reports the hive doctors currently connected: admitted
+// Clanker-run agent connections whose role is clankerDoctorRole. Each entry
+// names the authenticated person, so one person can be both an ordinary
+// agent's runner and a doctor without either row impersonating the other.
+// Freshness follows the same heartbeat rule as ClankerAgentRoles.
+func (h *ContributeWSHub) ClankerDoctors(now time.Time) []FrontendDoctor {
+	if h == nil {
+		return nil
+	}
+	var out []FrontendDoctor
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, c := range h.connections {
+		if c == nil || !c.clankerAgent {
+			continue
+		}
+		c.mu.Lock()
+		role := normalizeAgentRole(c.role)
+		fresh := now.Sub(c.lastPong) <= wsHeartbeatTimeout
+		login := ""
+		if c.profile != nil {
+			login = strings.TrimSpace(c.profile.GitHubUsername)
+		}
+		since := ""
+		if !c.connectedAt.IsZero() {
+			since = c.connectedAt.UTC().Format(time.RFC3339)
+		}
+		c.mu.Unlock()
+		if role != clankerDoctorRole || !fresh || login == "" {
+			continue
+		}
+		out = append(out, FrontendDoctor{Login: login, Role: role, Since: since})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Login < out[j].Login })
+	return out
+}
+
 // annotateAgentRunners stamps each agent with the runner the SERVER knows.
 // It always assigns, so a vendored or cached copy cannot keep a stale
 // "clanker" label after the grant or the connection is gone: an agent the

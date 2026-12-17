@@ -744,3 +744,18 @@
     .hub-exc-intro { margin-bottom: var(--sp-2); }
     .hub-exc-check { display: flex; align-items: center; gap: var(--sp-2); font-weight: 400; margin-top: var(--sp-2); }
     .hub-exc-error { color: var(--red); }
+
+    /* Clanker-run hive agents (Settings -> Hub -> Contributor Relay). Two
+       dimensions of one permission: a per-role tick list and per-identity
+       grants. Class-based so the markup adds no inline styling. */
+    .clanker-help { margin-bottom: var(--sp-3); }
+    .clanker-settings { display: flex; flex-direction: column; gap: var(--sp-3); }
+    .clanker-role-option { display: flex; align-items: center; gap: var(--sp-4); font-size: var(--fs-sm); }
+    .clanker-role-note { font-size: var(--fs-2xs); color: var(--muted); }
+    .clanker-grants { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+    .clanker-grant-chip { display: inline-flex; align-items: center; gap: var(--sp-4); padding: var(--sp-1) var(--sp-4); border-radius: var(--r-pill); font-size: var(--fs-2xs); background: var(--bg-soft); color: var(--green); border: var(--line-width) solid var(--border); align-self: flex-start; }
+    .clanker-grant-as { opacity: 0.8; }
+    .clanker-grant-remove { cursor: pointer; opacity: 0.7; }
+    .clanker-grant-remove:hover, .clanker-grant-remove:focus-visible { opacity: 1; }
+    .clanker-grant-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+    .clanker-grant-login { max-width: 16rem; }
