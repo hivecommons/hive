@@ -381,7 +381,12 @@ func (h *ContributeWSHub) Nudge(_ context.Context, n automerge.ContributorNudge)
 		// External contributor: GitHub comment only.
 		return out
 	}
-	if hold, held := h.contributorRepoPushHeldLogin(author, nudgeFixRepo(n), now); held {
+	repo := h.canonicalRepoKey(nudgeFixRepo(n))
+	if _, held := h.contributorPushHeldLogin(author, repo, n.Number, now); held {
+		out.PRPushHeld = true
+		return out
+	}
+	if hold, held := h.contributorRepoPushHeldLogin(author, repo, now); held {
 		// hivecommons/hive#23927: the author's relay cannot push to this
 		// repository, so a fix-pr would only be refused again or worked
 		// around. Nothing is queued; the stage engine reads the same hold
@@ -573,6 +578,10 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 				// (withdrawPushHeldFixes), and the stage engine reads the
 				// same hold (PushHeld) and adopts the PR or hands it to a
 				// person when nobody can push it.
+				pushHeld = true
+				continue
+			}
+			if _, isHeld := h.contributorPushHeldLogin(target.profile.GitHubUsername, repo, it.Number, time.Now()); isHeld {
 				pushHeld = true
 				continue
 			}
@@ -1092,7 +1101,6 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 		return ok
 	}
 	user := c.profile.GitHubUsername
-	sched := h.fixQueue()
 	var prs []WSFixPR
 	if ok {
 		prs = assign.FixPRs
@@ -1111,17 +1119,24 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 		}
 	}
 	h.recordFixTaskFinished(c, taskID, prs, dispatchedAt)
-	h.recordFixTaskRun(c, taskID, prs, dispatchedAt, fixRunResult{
+	res := fixRunResult{
 		Outcome:          outcomeCompleted,
 		Push:             fixRunPushState(prs, msg.PRURL, msg.CompletionSignal),
 		CompletionSignal: msg.CompletionSignal,
 		Reason:           strings.TrimSpace(reason),
 		ModelVersion:     msg.ModelVersion,
-	})
-	for repo := range h.recordFixPushHold(c, taskID, prs, reason) {
-		h.withdrawPushHeldFixes(user, repo)
 	}
-	if sched.CompleteDispatch(user, taskID) {
+	blocked := res.Push != fixPushPushed && h.recordFixPRPushDenials(c, taskID, prs, reason)
+	if blocked {
+		res.Outcome, res.Push = outcomeBlocked, fixPushRefused
+	}
+	h.recordFixTaskRun(c, taskID, prs, dispatchedAt, res)
+	if !blocked {
+		for repo := range h.recordFixPushHold(c, taskID, prs, reason) {
+			h.withdrawPushHeldFixes(user, repo)
+		}
+	}
+	if h.fixQueue().CompleteDispatch(user, taskID) {
 		now := time.Now()
 		for _, pr := range prs {
 			h.forgetFixOwner(user, fixqueue.Key(pr.Repo, pr.Number))
@@ -1580,14 +1595,19 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 		failedPRs = assign.FixPRs
 	}
 	failureKind := recordedTaskFailureKind(msg)
-	h.recordFixTaskRun(c, msg.TaskID, failedPRs, dispatchedAt, fixRunResult{
+	res := fixRunResult{
 		Outcome:       outcomeFailed,
 		Push:          fixFailedPushState(failureKind),
 		FailureKind:   failureKind,
 		FailureReason: msg.FailureReason,
 		Reason:        reason,
 		ModelVersion:  msg.ModelVersion,
-	})
+	}
+	blocked := h.recordFixPRPushDenials(c, msg.TaskID, failedPRs, reason)
+	if blocked {
+		res.Outcome, res.Push = outcomeBlocked, fixPushRefused
+	}
+	h.recordFixTaskRun(c, msg.TaskID, failedPRs, dispatchedAt, res)
 	requeued := sched.Requeue(user, msg.TaskID, fixTaskRetryBackoff)
 	if len(requeued) == 0 {
 		h.logger.Info("[contribute-ws] fix-pr task failed", "username", user, "task", msg.TaskID, "reason", reason)
@@ -1595,11 +1615,10 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 	// hivecommons/hive#23927: a failure that says GitHub refused the push
 	// holds the contributor out of the repository, and its fixes leave the
 	// queue instead of coming back to a relay that cannot push them.
-	var prs []WSFixPR
-	if assign != nil {
-		prs = assign.FixPRs
+	var held map[string]bool
+	if !blocked {
+		held = h.recordFixPushHold(c, msg.TaskID, failedPRs, reason)
 	}
-	held := h.recordFixPushHold(c, msg.TaskID, prs, reason)
 	for repo := range held {
 		h.withdrawPushHeldFixes(user, repo)
 	}
@@ -1612,7 +1631,11 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 		giveUpLevel = slog.LevelInfo
 	}
 	for _, it := range requeued {
-		if held[h.canonicalRepoKey(it.Repo)] {
+		repo := h.canonicalRepoKey(it.Repo)
+		if held[repo] {
+			continue
+		}
+		if _, prHeld := h.contributorPushHeldLogin(user, repo, it.Number, time.Now()); prHeld {
 			continue
 		}
 		if it.Attempts >= fixTaskMaxAttempts {

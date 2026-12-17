@@ -1,0 +1,1 @@
+- Record GitHub write denials on contributor rework as blocked, and pause offers for that PR to the refused contributor without withholding other PRs in the repository. ([#24966](https://github.com/hivecommons/hive/issues/24966))

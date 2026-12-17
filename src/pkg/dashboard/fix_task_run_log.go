@@ -26,8 +26,9 @@ const (
 	// record. Empty is unknown: the relay sent no evidence either way (the
 	// parallel and preempt fix paths report only their exit), or the failure
 	// was not the model's (unspecified kind).
-	fixPushPushed = "pushed"
-	fixPushNone   = "not_pushed"
+	fixPushPushed  = "pushed"
+	fixPushNone    = "not_pushed"
+	fixPushRefused = "refused" // a permission denial, outside the model's push rate
 )
 
 // isFixTaskRun reports whether rec is a rework (fix-pr) record rather than a

@@ -6966,7 +6966,7 @@ function ccRenderRuns(user,data,target){
       taskHtml=taskURL?('<a href="'+esc(taskURL)+'" target="_blank" rel="noopener noreferrer">'+taskTxt+'</a>'):taskTxt;
     }
     var bits=[];
-    if(rework)bits.push(r.fix_push==='pushed'?'pushed':r.fix_push==='not_pushed'?'not pushed':'push unknown');
+    if(rework)bits.push(r.fix_push==='pushed'?'pushed':r.fix_push==='not_pushed'?'not pushed':r.fix_push==='refused'?'push refused':'push unknown');
     if(r.duration_s)bits.push(ccFmtDuration(r.duration_s));
     var rc=r.run_config;
     if(rc&&!rc.legacy&&rc.summary){

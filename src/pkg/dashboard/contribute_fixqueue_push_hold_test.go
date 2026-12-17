@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,70 @@ import (
 // push: git's own output, with no "push ... rejected" sentence of the
 // agent's around GitHub's refusal.
 const fixPushRefusal = "! [remote rejected] fix/563 -> fix/563 (refusing to allow a Personal Access Token to create or update workflow `.github/workflows/actionlint.yml` without `workflow` scope)"
+
+func TestFixPushHold_GitHubWriteDenialBlocksOnlyTheRefusedPR(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason string
+		failed       bool
+	}{
+		{"permission", "GitHub refused push: Permission to org/r.git denied to alice.", false},
+		{"403", "remote: Write access to repository not granted.\nfatal: unable to access 'https://github.com/org/r.git/': The requested URL returned error: 403", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub, _ := covK2Hub(t)
+			hub.taskRunLogFile = filepath.Join(t.TempDir(), taskRunLogFileName)
+			got := captureFixDispatch(hub)
+			hub.fixAckGrace = time.Millisecond
+			alice := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+			s := &wsSession{h: hub, contributor: alice}
+			n := fixNudge("r", 1, "build")
+			if out := hub.Nudge(context.Background(), n); out.Mode != string(fixqueue.ModeBoundary) {
+				t.Fatalf("setup: nudge = %+v, want a boundary dispatch", out)
+			}
+			taskID := (*got)[0].TaskID
+			if tc.failed {
+				s.handleTaskFailed(WSMessage{Type: "task_failed", TaskID: taskID, Reason: tc.reason})
+			} else {
+				s.handleTaskComplete(WSMessage{Type: "task_complete", TaskID: taskID, VerdictReason: tc.reason})
+			}
+			runs, _, err := readEffectiveModelRunsWithRework(hub.taskRunLogFile, 0)
+			if err != nil || len(runs) != 1 || runs[0].Outcome != "blocked" || runs[0].FixPush != "refused" || reworkPushKnown(runs[0]) {
+				t.Fatalf("runs = %+v, err = %v; want one blocked run outside the push rate", runs, err)
+			}
+			n.HeadSHA = "new-red-head"
+			if out := hub.Nudge(context.Background(), n); !out.PRPushHeld {
+				t.Fatalf("nudge for Alice's refused PR = %+v, want a push hold", out)
+			}
+			// A shared item can still enter the queue through another contributor.
+			bob := fixConn(hub, "bob", fixCaps(capFixPRInterrupt), time.Now().Add(-2*hub.presenceWindow()))
+			n.Author = "bob"
+			hub.Nudge(context.Background(), n)
+			if msg := hub.selectFixTask(alice); msg != nil {
+				t.Fatalf("Alice's next ready got the refused PR: %+v", msg)
+			}
+			if msg := hub.selectFixTask(bob); msg == nil || msg.Number != 1 {
+				t.Fatalf("Bob's ready = %+v, want the PR Alice cannot push", msg)
+			}
+			if out := hub.Nudge(context.Background(), fixNudge("r", 2, "lint")); out.Mode != string(fixqueue.ModeBoundary) {
+				t.Fatalf("Alice's other PR in the same repository = %+v, want a boundary dispatch", out)
+			}
+		})
+	}
+}
+
+func TestFixPushHold_Unrelated403DoesNotBlockRework(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	alice := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	prs := []WSFixPR{{Repo: "org/r", Number: 1}}
+	for _, reason := range []string{
+		"Permission to org/other.git denied to alice.",
+		"git fetch failed: fatal: unable to access 'https://github.com/org/r.git/': The requested URL returned error: 403",
+	} {
+		if hub.recordFixPRPushDenials(alice, "fix-test", prs, reason) {
+			t.Errorf("unrelated denial treated as a blocked push: %s", reason)
+		}
+	}
+}
 
 // A primary fix-pr run whose verdict reason carries GitHub's workflow-scope
 // refusal books the push hold for the PR's repository, so the next red head

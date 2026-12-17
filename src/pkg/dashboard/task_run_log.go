@@ -78,6 +78,7 @@ const (
 	outcomeCompleted = "completed"
 	outcomeFailed    = "failed"
 	outcomeAbandoned = "abandoned"
+	outcomeBlocked   = "blocked" // fix-pr: GitHub refused the relay's push
 )
 
 // Why a held task ended without a terminal report. Hub-OBSERVED, never client
@@ -287,6 +288,9 @@ func deriveScenario(outcome, completionSignal, failureKind, abandonCause string)
 		default:
 			return scenarioAbandonedOther
 		}
+	}
+	if outcome == outcomeBlocked {
+		return ""
 	}
 	if outcome == outcomeCompleted {
 		switch completionSignal {
