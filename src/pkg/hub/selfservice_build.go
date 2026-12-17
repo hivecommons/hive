@@ -1,6 +1,10 @@
 package hub
 
-import "time"
+import (
+	"time"
+
+	"github.com/hivecommons/hive/pkg/hub/spoke"
+)
 
 // selfServiceBuildView is the build and upgrade state of a self-hosted hive,
 // as its latest heartbeat reported it, for the owner's My Hives entry
@@ -28,11 +32,57 @@ type selfServiceBuildView struct {
 	UpgradeTarget string `json:"upgrade_target,omitempty"`
 	// UpgradePendingRestart is an upgrade the spoke could not patch in place
 	// and is finishing with a process restart; RestartReason says why.
-	UpgradePendingRestart bool       `json:"upgrade_pending_restart,omitempty"`
-	RestartReason         string     `json:"restart_reason,omitempty"`
-	UpgradeFailed         bool       `json:"upgrade_failed,omitempty"`
-	UpgradeError          string     `json:"upgrade_error,omitempty"`
-	UpgradeFailedAt       *time.Time `json:"upgrade_failed_at,omitempty"`
+	UpgradePendingRestart bool                       `json:"upgrade_pending_restart,omitempty"`
+	RestartReason         string                     `json:"restart_reason,omitempty"`
+	UpgradeFailed         bool                       `json:"upgrade_failed,omitempty"`
+	UpgradeError          string                     `json:"upgrade_error,omitempty"`
+	UpgradeFailedAt       *time.Time                 `json:"upgrade_failed_at,omitempty"`
+	UpgradeStartedAt      *time.Time                 `json:"upgrade_started_at,omitempty"`
+	UpgradeDrainUntil     *time.Time                 `json:"upgrade_drain_until,omitempty"`
+	UpgradeDetails        *selfServiceUpgradeDetails `json:"upgrade_details,omitempty"`
+}
+
+type selfServiceUpgradeDetails struct {
+	Runtime  string                 `json:"runtime,omitempty"`
+	Schedule string                 `json:"schedule,omitempty"`
+	History  []spoke.UpgradeAttempt `json:"history,omitempty"`
+}
+
+func sanitizeSelfServiceUpgrade(report *spoke.SelfServiceUpgradeReport) *spoke.SelfServiceUpgradeReport {
+	if report == nil {
+		return nil
+	}
+	var out spoke.SelfServiceUpgradeReport
+	switch report.Runtime {
+	case "kubernetes", "podman-quadlet", "docker-compose", "podman", "local":
+		out.Runtime = report.Runtime
+	}
+	switch report.Schedule {
+	case "manual", "external":
+		out.Schedule = report.Schedule
+	}
+	if a := report.LastOutcome; a != nil && !a.EndedAt.IsZero() && (a.Outcome == spoke.UpgradeOutcomeDone || a.Outcome == "failed") {
+		out.LastOutcome = &spoke.UpgradeAttempt{
+			Target: selfServiceHistoryRef(a.Target), From: selfServiceHistoryRef(a.From),
+			StartedAt: a.StartedAt.UTC(), EndedAt: a.EndedAt.UTC(), Outcome: a.Outcome,
+		}
+	}
+	if out == (spoke.SelfServiceUpgradeReport{}) {
+		return nil
+	}
+	return &out
+}
+
+func selfServiceHistoryRef(ref string) string {
+	if len(ref) >= StandardSHALen && len(ref) <= 40 && isHexString(ref) {
+		return shortSHA(ref)
+	}
+	switch ref {
+	case "stable", "candidate", "edge":
+		return ref
+	default:
+		return ""
+	}
 }
 
 // selfServiceBuild returns the build view for the registry entry of hive id,
@@ -75,9 +125,20 @@ func (s *HubServer) selfServiceBuildFor(e *RegistryEntry) *selfServiceBuildView 
 	}
 	if e.Upgrading {
 		v.UpgradeTarget = e.UpgradeTarget
+		if !e.UpgradeStartedAt.IsZero() {
+			at := e.UpgradeStartedAt.UTC()
+			v.UpgradeStartedAt = &at
+		}
 		if e.UpgradeRestartFallback != "" {
 			v.UpgradePendingRestart = true
 			v.RestartReason = e.UpgradeRestartFallback
+		}
+	}
+	if !e.UpgradeDrainUntil.IsZero() {
+		at := e.UpgradeDrainUntil.UTC()
+		v.UpgradeDrainUntil = &at
+		if v.UpgradeTarget == "" && e.UpgradeDrain != nil {
+			v.UpgradeTarget = selfServiceHistoryRef(e.UpgradeDrain.Target)
 		}
 	}
 	if e.UpgradeFailed {
@@ -85,6 +146,29 @@ func (s *HubServer) selfServiceBuildFor(e *RegistryEntry) *selfServiceBuildView 
 		if !e.UpgradeFailedAt.IsZero() {
 			at := e.UpgradeFailedAt.UTC()
 			v.UpgradeFailedAt = &at
+		}
+	}
+	if report := e.SelfServiceUpgrade; report != nil {
+		v.UpgradeDetails = &selfServiceUpgradeDetails{Runtime: report.Runtime, Schedule: report.Schedule}
+		if a := report.LastOutcome; a != nil {
+			v.UpgradeDetails.History = append(v.UpgradeDetails.History, *a)
+			if !v.Upgrading && a.Outcome == "failed" && (v.UpgradeFailedAt == nil || a.EndedAt.After(*v.UpgradeFailedAt)) {
+				v.UpgradeFailed = true
+				v.UpgradeFailedAt = &a.EndedAt
+				v.UpgradeError = ""
+			}
+		}
+	}
+	if e.UpgradeFailed && !e.UpgradeFailedAt.IsZero() && (e.SelfServiceUpgrade == nil || e.SelfServiceUpgrade.LastOutcome == nil ||
+		!e.SelfServiceUpgrade.LastOutcome.EndedAt.Equal(e.UpgradeFailedAt)) {
+		if v.UpgradeDetails == nil {
+			v.UpgradeDetails = &selfServiceUpgradeDetails{}
+		}
+		a := spoke.UpgradeAttempt{Outcome: "failed", EndedAt: e.UpgradeFailedAt.UTC(), Reason: e.UpgradeError}
+		if len(v.UpgradeDetails.History) > 0 && a.EndedAt.After(v.UpgradeDetails.History[0].EndedAt) {
+			v.UpgradeDetails.History = append([]spoke.UpgradeAttempt{a}, v.UpgradeDetails.History...)
+		} else {
+			v.UpgradeDetails.History = append(v.UpgradeDetails.History, a)
 		}
 	}
 	if e.GitHash != "" {

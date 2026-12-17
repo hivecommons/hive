@@ -12366,7 +12366,7 @@
       return head + parts.join(', ');
     }
 
-    function renderUpgradeHistory(h) {
+    function renderUpgradeHistory(h, asDetails) {
       var rows = (h && h.upgradeHistory) || [];
       if (!rows.length) return '';
       var succeededAt = rows.reduce(function(latest, a) {
@@ -12376,17 +12376,21 @@
         return a.outcome === 'missed' && a.trigger !== 'window' &&
           (Date.parse(a.endedAt || a.startedAt) || 0) > succeededAt;
       }).length;
-      if (!missed && !rows.some(function(a) { return a.startedBy; })) return '';
+      if (!asDetails && !missed && !rows.some(function(a) { return a.startedBy; })) return '';
       var lines = rows.slice(0, UPGRADE_HISTORY_MAX_ROWS).map(function(a) {
         var when = a.endedAt && a.endedAt !== '0001-01-01T00:00:00Z' ? a.endedAt : a.startedAt;
         var d = when ? new Date(when) : null;
         var ts = d && !isNaN(d.getTime()) ? d.toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : '?';
         var what = a.outcome ? upgradeProgressLabel(a.outcome) : 'In progress';
-        var to = a.target ? ' → ' + String(a.target).substring(0, 7) : '';
+        var to = a.target ? ' → ' + (asDetails ? a.target : String(a.target).substring(0, 7)) : '';
         var why = a.reason ? ' — ' + a.reason : '';
         var early = a.startedBy ? ' · started early by ' + a.startedBy : '';
         return ts + ': ' + what + to + (a.trigger ? ' (' + a.trigger + ')' : '') + early + why;
       });
+      if (asDetails) {
+        return '<details><summary class="upgrade-progress-pill upgrade-progress-history">history</summary><ul>' +
+          lines.map(function(line) { return '<li>' + esc(line) + '</li>'; }).join('') + '</ul></details>';
+      }
       var tip = 'Upgrade history (last ' + lines.length + ')\n' + lines.join('\n');
       return '<span class="upgrade-progress-pill upgrade-progress-history' + (missed ? ' has-missed' : '') + '" title="' + escAttr(tip) + '">history' + (missed ? ' · ' + missed + ' missed' : '') + '</span>';
     }
@@ -15027,7 +15031,10 @@
         restartReason: String(b.restart_reason || ''),
         upgradeFailed: !!b.upgrade_failed,
         upgradeError: String(b.upgrade_error || ''),
-        upgradeFailedAt: String(b.upgrade_failed_at || '')
+        upgradeFailedAt: String(b.upgrade_failed_at || ''),
+        upgradeStartedAt: String(b.upgrade_started_at || ''),
+        upgradeDrainUntil: String(b.upgrade_drain_until || ''),
+        upgradeDetails: b.upgrade_details || null
       };
     }
     /* One line like a hosted row's build cell: commit and version, channel
@@ -15044,10 +15051,39 @@
       if (b.commitsBehind === 0) bits.push('<span class="ss-badge on" title="At ' + escAttr(b.behindRef) + '">up to date</span>');
       else if (b.commitsBehind > 0) bits.push('<span class="ss-badge pending" title="Commits behind ' + escAttr(b.behindRef) + '">' + esc(String(b.commitsBehind)) + ' behind</span>');
       bits.push('<span title="The spoke\'s own auto_upgrade setting">auto-upgrade ' + (b.autoUpgrade ? 'on' : 'off') + '</span>');
-      if (b.upgrading) bits.push('<span class="ss-badge pending">Upgrading' + (b.upgradeTarget ? ' to ' + esc(b.upgradeTarget) : '') + '</span>');
+      if (!b.upgradeFailed && hiveUpgradeDraining(b)) {
+        bits.push('<span class="ss-badge pending" title="Waiting for active agent turns to finish before restarting">Delayed' + (b.upgradeTarget ? ' · ' + esc(b.upgradeTarget) : '') + '</span>');
+      } else if (b.upgrading) {
+        var elapsed = upgradeElapsedMs(b);
+        bits.push('<span class="ss-badge pending">Upgrading' + (elapsed === null ? '' : ' ' + esc(formatUpgradeElapsed(elapsed))) + (b.upgradeTarget ? ' to ' + esc(b.upgradeTarget) : '') + '</span>');
+      }
       if (b.pendingRestart) bits.push('<span class="ss-badge pending" title="' + escAttr(b.restartReason) + '">restart pending</span>');
       if (b.upgradeFailed) bits.push('<span class="ss-badge fail" title="' + escAttr(b.upgradeError) + '">upgrade failed' + (b.upgradeFailedAt ? ' ' + esc(selfServiceAgo(b.upgradeFailedAt)) : '') + '</span>' + (b.upgradeError ? ' <span>' + esc(b.upgradeError) + '</span>' : ''));
+      if (b.upgradeDetails) {
+        var d = b.upgradeDetails;
+        if (d.runtime) bits.push('<span title="Deployment runtime">' + esc(d.runtime) + '</span>');
+        bits.push(renderUpgradeHistory({upgradeHistory: d.history}, true));
+      }
       return '<div class="ss-hive-build">' + bits.join(' ') + '</div>';
+    }
+    function selfServiceUpgradeControls(h) {
+      if (!h.build || !h.build.upgradeDetails) return '';
+      var unavailable = 'Self-hosted hives have no hub-managed upgrade schedule. Manage any schedule on the deployment host.';
+      var approval = 'Remote upgrades and channel changes require independent owner approval, which is not available here. Use the hive dashboard or deployment host.';
+      var selected = h.build.channel;
+      var schedule = h.build.upgradeDetails.schedule;
+      return '<div class="ss-hive-build">' +
+        '<label>Channel <select disabled title="' + escAttr(approval) + '"><option value=""' + (!selected ? ' selected' : '') + '>' +
+        (h.build.imageTag ? 'Non-channel image tag' : 'Not reported') + '</option>' +
+        ['stable', 'candidate', 'edge'].map(function(channel) {
+          return '<option' + (selected === channel ? ' selected' : '') + '>' + channel + '</option>';
+        }).join('') + '</select></label>' +
+        '<label>Upgrade schedule <select disabled title="' + escAttr(unavailable) + '"><option>' +
+        (schedule === 'manual' ? 'Manual only in Hive' : schedule === 'external' ? 'Managed externally; window not reported' : 'Not reported') +
+        '</option></select></label>' +
+        '<button type="button" class="hv-btn btn-sm" disabled title="' + escAttr(unavailable) + '">Start now</button>' +
+        '<button type="button" class="hv-btn btn-sm" disabled title="' + escAttr(unavailable) + '">Move today&rsquo;s upgrade</button>' +
+        '<span class="ss-note">' + esc(approval) + ' ' + esc(unavailable) + '</span></div>';
     }
     function renderSelfServiceList() {
       var section = document.getElementById('selfservice-section');
@@ -15070,7 +15106,7 @@
             (h.dashboardUrl ? '<a class="text-accent" href="' + escAttr(h.dashboardUrl) + '" target="_blank" rel="noopener">dashboard</a>' : '') +
           '</div>' +
           '<div class="ss-hive-actions">' +
-            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="upgradeSelfServiceHive(' + jsArg(h.id) + ')" title="Queue an upgrade to a release channel or commit SHA; the hive takes it on its next heartbeat, and runs it only once its hub.owner_actions list includes upgrade and its spoke supports owner actions">Upgrade</button>' +
+            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="upgradeSelfServiceHive(' + jsArg(h.id) + ')" disabled title="Remote upgrades require independent owner approval. Use the hive dashboard or deployment host.">Upgrade now</button>' +
             '<button type="button" class="hv-btn btn-primary btn-sm" onclick="restartSelfServiceHive(' + jsArg(h.id) + ')" title="Queue a restart; the hive takes it on its next heartbeat, and runs it only once its hub.owner_actions list includes restart and its spoke supports owner actions">Restart</button>' +
             '<button type="button" class="hv-btn btn-primary btn-sm" onclick="breakerSelfServiceHive(' + jsArg(h.id) + ', \'engage\')" title="Queue a pause of every agent (fleet breaker); the hive takes it on its next heartbeat, and runs it only once its hub.owner_actions list includes breaker and its spoke supports owner actions">Pause</button>' +
             '<button type="button" class="hv-btn btn-primary btn-sm" onclick="breakerSelfServiceHive(' + jsArg(h.id) + ', \'release\')" title="Queue a resume of every agent (fleet breaker); the hive takes it on its next heartbeat, and runs it only once its hub.owner_actions list includes breaker and its spoke supports owner actions">Resume</button>' +
@@ -15078,6 +15114,7 @@
             '<button type="button" class="hv-btn btn-danger btn-sm" onclick="removeSelfServiceHive(' + jsArg(h.id) + ')" title="Revoke the key and remove this hive from the hub">Remove</button>' +
           '</div>' +
           selfServiceBuildLine(h) +
+          selfServiceUpgradeControls(h) +
           '<div class="ss-hive-meta">' +
             selfServiceActionBadges(h) +
             (h.org ? 'org ' + esc(h.org) + ' · ' : '') +

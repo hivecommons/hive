@@ -1,0 +1,1 @@
+- My Hives shows software upgrade history, drain delays, and schedule availability for self-hosted hives. Controls explain when upgrades and scheduling must be managed on the hive or its deployment host ([#24914](https://github.com/hivecommons/hive/issues/24914)).

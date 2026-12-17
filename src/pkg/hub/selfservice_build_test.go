@@ -1,6 +1,9 @@
 package hub
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -127,5 +130,38 @@ func TestSelfServiceListWithoutBuildFields(t *testing.T) {
 	}
 	if v.Build != nil {
 		t.Fatalf("an older spoke that reported no build fields shows a build: %+v", v.Build)
+	}
+}
+
+func TestSelfServiceUpgradeReportSurvivesMinimalHeartbeat(t *testing.T) {
+	env := newSelfServiceTestEnv(t)
+	id, _ := env.registerHappy(t)
+	env.s.setHubSecret("")
+	beat := func(fields string) {
+		t.Helper()
+		body := `{"hive_id":"` + id + `","org":"alice",` + fields + `}`
+		req := httptest.NewRequest(http.MethodPost, "/api/heartbeat", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		env.s.handleHeartbeat(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("heartbeat status %d: %s", w.Code, w.Body.String())
+		}
+	}
+	beat(`"self_service_upgrade":{"runtime":"podman-quadlet","schedule":"external","last_outcome":{"target":"1234567","outcome":"done","endedAt":"2026-12-17T12:00:00Z"}}`)
+	beat(`"stats_stale":true`)
+	b := listOneSelfServiceHive(t, env).Build
+	if b == nil || b.UpgradeDetails == nil || b.UpgradeDetails.Runtime != "podman-quadlet" || b.UpgradeDetails.Schedule != "external" {
+		t.Fatalf("want the reported runtime and schedule after a minimal heartbeat, got %+v", b)
+	}
+	if history := b.UpgradeDetails.History; len(history) != 1 || history[0].Target != "1234567" || history[0].Outcome != "done" {
+		t.Fatalf("want one successful upgrade in history, got %+v", history)
+	}
+	if views := decodeList(t, env.list(t, "bob")); len(views) != 0 {
+		t.Fatal("another user can see the self-hosted hive's upgrade report")
+	}
+	beat(`"version":"old-spoke"`)
+	if b := listOneSelfServiceHive(t, env).Build; b == nil || b.UpgradeDetails != nil {
+		t.Fatalf("full older-spoke heartbeat should omit upgrade details, got %+v", b)
 	}
 }
