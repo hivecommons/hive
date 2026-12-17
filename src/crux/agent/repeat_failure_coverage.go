@@ -82,6 +82,7 @@ var repeatFailureCoverageTable = []RepeatFailureCoverage{
 	{Backend: "kiro", Route: "none yet; planned: headless turn records", FollowUp: repeatFailureBackendRoutesIssue, Reason: "headless-only backend with no committed real-run harness evidence yet (C4)"},
 	{Backend: "grok", Route: "none yet; planned: headless turn records", FollowUp: repeatFailureBackendRoutesIssue, Reason: "headless-only backend with no committed real-run harness evidence yet (C4)"},
 	{Backend: "hermes", Route: "none yet; planned: headless turn records", FollowUp: repeatFailureBackendRoutesIssue, Reason: "headless-only backend with no committed real-run harness evidence yet (C4)"},
+	{Backend: "openclaw", Route: "none yet; planned: headless turn records", FollowUp: repeatFailureBackendRoutesIssue, Reason: "headless-only backend with no committed real-run harness evidence yet (C4)"},
 	{Backend: "vllm", Route: "follows `claude` (drives Claude Code)", FollowUp: repeatFailureBackendRoutesIssue, Reason: "follows `claude`, which is not covered"},
 	{Backend: "llm-d", Route: "follows `claude` (drives Claude Code)", FollowUp: repeatFailureBackendRoutesIssue, Reason: "follows `claude`, which is not covered"},
 	{Backend: "litellm", Route: "follows `claude` (drives Claude Code)", FollowUp: repeatFailureBackendRoutesIssue, Reason: "follows `claude`, which is not covered"},

@@ -425,7 +425,7 @@ const MODE_HEADLESS = 'headless';
 // interactive tmux launch never reads as ready and no task is ever sent. An
 // opencode contributor in local mode sat at "CLI is not ready yet —
 // withholding ready" in front of an idle opencode prompt.
-const HEADLESS_ONLY_BACKENDS = new Set(['cline', 'opencode', 'qwen', 'crush', 'droid', 'codewhale', 'kiro', 'grok', 'hermes']);
+const HEADLESS_ONLY_BACKENDS = new Set(['cline', 'opencode', 'qwen', 'crush', 'droid', 'codewhale', 'kiro', 'grok', 'hermes', 'openclaw']);
 const CONTRIBUTOR_MODE = HEADLESS_ONLY_BACKENDS.has(BACKEND) || process.env.CONTRIBUTOR_MODE === MODE_HEADLESS
   ? MODE_HEADLESS
   : MODE_INTERACTIVE;
@@ -833,7 +833,13 @@ const HEADLESS_STARTUP_DEADLINE_MS = Number(process.env.HIVE_HEADLESS_STARTUP_DE
 // Only backends whose headless invocation streams output while it works can be
 // judged by silence. `claude -p` (and litellm/copilot/agy) may print nothing
 // until the run completes, so a silent child there is normal, not stuck.
-const HEADLESS_STREAMING_BACKENDS = new Set(['codex', 'cline', 'pi']);
+// openclaw joins them for the failure mode #24793 exists for: a run with a bad
+// credential retries silently past any bounded time (RFC #23833
+// re-verification: a bogus OPENAI_API_KEY was still running, printing nothing,
+// after 150 s), while its runtime logs state transitions to stderr during a
+// live turn, so a working run is not silent. No end-to-end healthy task run is
+// claimed for openclaw on that evidence — same caveat as the slice-2 backends.
+const HEADLESS_STREAMING_BACKENDS = new Set(['codex', 'cline', 'pi', 'openclaw']);
 const NETWORK_ERROR_RETRY_DELAY_MS = 5000;
 
 // ── Auto-update (contributor relay self-update) ────────────────────────────
@@ -8427,6 +8433,22 @@ const HEADLESS_BACKENDS = {
   // which the generic argv builder appends last. Headless-only: hive has
   // no interactive-tmux wiring for hermes.
   hermes: { flag: '-z' },
+  // openclaw agent exec: OpenClaw's isolated headless turn ("Run one
+  // isolated headless embedded agent turn", openclaw agent exec --help).
+  // The unattended posture is the per-run --config-override overlay
+  // carried by backend_perm_flag, not a flag hive appends here:
+  // {"tools":{"exec":{"mode":"full"}}} requests full exec, the CLI
+  // validates the overlay (an invalid mode exits 1 listing
+  // deny|allowlist|ask|auto|full, verified against 2026.12.13), and it
+  // never persists. It cannot be combined with --auth-env-only (the pair
+  // exits 1), so a run uses ambient stored credentials; the host approvals
+  // policy in ~/.openclaw/state/openclaw.sqlite intersects the requested
+  // policy and can only narrow, never widen, the posture. flagsAfterCommand
+  // because `agent exec` owns --model and the overlay, and the prompt is
+  // the positional [message]. The generic headless spawn closes stdin,
+  // which is the /dev/null shape the CLI needs. Headless-only: hive has
+  // no interactive-tmux wiring for openclaw.
+  openclaw: { flag: ['agent', 'exec'], flagsAfterCommand: true },
 };
 // headlessSupportsBackend reports whether the configured backend has a known
 // one-shot invocation. Used to fail fast at startup and per task.

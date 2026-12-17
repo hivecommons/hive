@@ -552,6 +552,25 @@ detect_cli() {
         echo "NOT_AUTHED"
       fi
       ;;
+    openclaw)
+      # `openclaw --version` exits 0 with no credential, and a no-key
+      # `agent exec` run only fails after ~16-20 s, so neither is a probe.
+      # Ask the CLI's own credential resolver instead: `openclaw models
+      # status` (without --probe, so it stays a local read) lists every
+      # effective auth source — stored profiles and provider env keys alike
+      # — as `... effective=...` lines, and lists none when no
+      # route-compatible source is configured (verified against 2026.12.13
+      # with a fresh HOME: empty listing; OPENAI_API_KEY set:
+      # `openai effective=env:...`). Its exit status is always 0, so the
+      # listing is the signal, not the code.
+      if ! openclaw --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif openclaw models status </dev/null 2>/dev/null | grep -q 'effective='; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
     *)
       echo "UNKNOWN"
       ;;

@@ -609,6 +609,27 @@ test('hermes headless argv uses -z with yolo and model before the prompt flag', 
   } finally { teardown(relay); }
 });
 
+test('openclaw headless argv carries the exec-mode overlay after agent exec and never pins credentials to the environment', () => {
+  const relay = loadRelay({ backend: 'openclaw', backendPerm: '--config-override {"tools":{"exec":{"mode":"full"}}}', mode: 'interactive', model: 'openai/gpt-6-astra' });
+  try {
+    assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_HEADLESS);
+    assert.strictEqual(relay.headlessSupportsBackend(), true);
+    const built = relay.buildHeadlessArgv('fix the thing');
+    assert.strictEqual(built.bin, 'openclaw');
+    // The overlay arrives from backend_perm_flag as one whitespace-split
+    // word (the JSON carries no spaces), so the argv keeps it intact.
+    assert.deepStrictEqual(built.args, ['agent', 'exec', '--config-override', '{"tools":{"exec":{"mode":"full"}}}', '--model', 'openai/gpt-6-astra', 'fix the thing']);
+    // --config-override cannot be combined with --auth-env-only (the CLI
+    // rejects the pair, verified against 2026.12.13), so the relay must
+    // never add the env-pinning flag itself.
+    assert.ok(!built.args.includes('--auth-env-only'), `openclaw headless must not pin credentials to the environment: ${JSON.stringify(built.args)}`);
+    // A bogus overlay value would silently widen nothing and fail at the
+    // CLI; pin that the mode value hive requests is the validated "full".
+    const overlay = built.args[built.args.indexOf('--config-override') + 1];
+    assert.ok(overlay.includes('"mode":"full"'), `openclaw overlay must request full exec: ${overlay}`);
+  } finally { teardown(relay); }
+});
+
 test('herdr pane host: capture, foreground, liveness and enters go through herdr, not tmux', () => {
   const relay = loadRelay({ backend: 'claude', paneText: 'ready screen\n', env: { HERDR_ENV: '1', HERDR_PANE_ID: 'w1:p1' } });
   try {
@@ -11637,6 +11658,29 @@ test('#24793 a silent claude -p child (buffered output) is not killed by the sta
     await new Promise(r => setTimeout(r, 150));
     assert.strictEqual(child.killed, false, 'non-streaming backends may be silent until completion');
   } finally { console.log = log; teardown(relay); }
+});
+
+test('#24794 a silent openclaw child is killed by the startup deadline (a bad credential retries silently)', async () => {
+  // OpenClaw is the backend #24793's deadline was unblocked for: a run with a
+  // bogus provider key retries silently past any bounded time (RFC #23833
+  // re-verification: still running, printing nothing, after 150 s). Pin that
+  // it stays a streaming backend, so the deadline keeps bounding that hang.
+  const relay = loadRelay({ backend: 'openclaw', mode: 'headless', execFileResult: { defer: true }, env: { HIVE_HEADLESS_STARTUP_DEADLINE_MS: '40' } });
+  const log = console.log; console.log = () => {};
+  const err = console.error; console.error = () => {};
+  try {
+    const task = { task_id: 'hl-24794-silent', task_gen: 1, kind: 'issue', repo: 'x/y', number: 1, title: 'silent' };
+    relay.setCurrentTask(task);
+    relay.runHeadlessTask(task);
+    const child = relay.getHeadlessChild();
+    await new Promise(r => setTimeout(r, 150));
+    assert.strictEqual(child.killed, true, 'a silent openclaw child must be killed at the startup deadline');
+    relay.__completeDeferredExecFile(Object.assign(new Error('killed'), { code: null, signal: 'SIGKILL' }), '', '');
+    const failed = relay.__sent.find(m => m.type === 'task_failed' && m.task_id === task.task_id);
+    assert.ok(failed, 'the silent child must be reported failed');
+    assert.strictEqual(failed.failure_kind, 'environment');
+    assert.ok(/openclaw/.test(failed.reason) && /credential/.test(failed.reason), 'reason names the backend and likely cause');
+  } finally { console.log = log; console.error = err; teardown(relay); }
 });
 
 test('#24793 a headless child that prints early is not killed by the startup deadline', async () => {

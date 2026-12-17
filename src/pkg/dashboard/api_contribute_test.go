@@ -558,6 +558,7 @@ func TestContributeK8sHeadlessCapability(t *testing.T) {
 		{"kiro", false, "headless-capable on host (kiro-cli chat --no-interactive) but not installed in the pod image"},
 		{"grok", false, "headless-capable on host (grok -p) but not installed in the pod image"},
 		{"hermes", false, "headless-capable on host (hermes -z) but not installed in the pod image"},
+		{"openclaw", false, "headless-capable on host (openclaw agent exec) but not installed in the pod image"},
 	} {
 		// The capability map is emitted as a JS object literal keyed by backend.
 		present := strings.Contains(capabilityMap, tc.backend+":1")

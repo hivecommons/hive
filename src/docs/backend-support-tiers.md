@@ -22,7 +22,7 @@ fall into three classes that are enforced in code. This document names them.
 | --- | --- | --- | --- |
 | **T1 - core (headless-pod)** | Runs unattended in a TTY-less pod from staged or env-injected credentials | `claude`, `litellm`, `copilot`, `codex`, `goose` | `HEADLESS_BACKENDS` in the `Justfile` (`contribute-k8s`) and `K8S_HEADLESS_BACKENDS` in `src/pkg/dashboard/api_contribute.go` |
 | **T2 - supported (confined)** | Has a confinement floor hive can wire on the contributor local path: an OS sandbox, or at least a host-state deny-list | `claude`/`litellm`, `codex`, `copilot`, `muse` (sandboxed); `opencode` (deny-listed) | `backend_perm_flag` and the `*_local_perm_flag_shell` helpers in `config/backends.conf` |
-| **T3 - experimental (unconfined)** | No confinement hive can wire; local mode refuses to launch without a per-backend opt-in, container mode is the default | `goose`, `agy`, `bob` (T2 candidate, see below), `pi`, `aider`, `kilo`, `omp`, `openhands`, `omnigent`, `qwen` (headless-only, host), `crush` (headless-only, host), `droid` (headless-only, host), `codewhale` (headless-only, host), `kiro` (headless-only, host), `grok` (headless-only, host), `hermes` (headless-only, host) | `unconfined_local_perm_flag_shell` and `HIVE_<BACKEND>_DANGEROUSLY_RUN_UNCONFINED=1` (#4918) |
+| **T3 - experimental (unconfined)** | No confinement hive can wire; local mode refuses to launch without a per-backend opt-in, container mode is the default | `goose`, `agy`, `bob` (T2 candidate, see below), `pi`, `aider`, `kilo`, `omp`, `openhands`, `omnigent`, `qwen` (headless-only, host), `crush` (headless-only, host), `droid` (headless-only, host), `codewhale` (headless-only, host), `kiro` (headless-only, host), `grok` (headless-only, host), `hermes` (headless-only, host), `openclaw` (headless-only, host) | `unconfined_local_perm_flag_shell` and `HIVE_<BACKEND>_DANGEROUSLY_RUN_UNCONFINED=1` (#4918) |
 
 Tier assignment is per launch path. `goose` is T1 on the pod path (it has a
 one-shot `goose run` and an env-key credential) and T3 on the local path (no
@@ -547,6 +547,7 @@ agent spend, and the `advisor_records` admin MCP tool.
 | `kiro` | No | n/a | Nothing; reported not active |
 | `grok` | No | n/a | Nothing; reported not active |
 | `hermes` | No | n/a | Nothing; reported not active |
+| `openclaw` | No | n/a | Nothing; reported not active |
 | `vllm` | No: inference backend, no turn-end hook | n/a | Nothing; reported not active |
 | `llm-d` | No: inference backend, no turn-end hook | n/a | Nothing; reported not active |
 | `litellm` | No: inference backend, no turn-end hook | n/a | Nothing; reported not active |
@@ -602,6 +603,7 @@ row here differs from the code.
 | `kiro` | none yet; planned: headless turn records | Not covered: headless-only backend with no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
 | `grok` | none yet; planned: headless turn records | Not covered: headless-only backend with no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
 | `hermes` | none yet; planned: headless turn records | Not covered: headless-only backend with no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `openclaw` | none yet; planned: headless turn records | Not covered: headless-only backend with no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
 | `vllm` | follows `claude` (drives Claude Code) | Not covered: follows `claude`, which is not covered | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
 | `llm-d` | follows `claude` (drives Claude Code) | Not covered: follows `claude`, which is not covered | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
 | `litellm` | follows `claude` (drives Claude Code) | Not covered: follows `claude`, which is not covered | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |

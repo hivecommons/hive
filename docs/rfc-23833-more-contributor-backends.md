@@ -1,6 +1,6 @@
 # RFC #23833: More contributor CLI backends (headless-first)
 
-Status: slices 1 (qwen, crush; #23836) and 2 (droid, codewhale, kiro, grok, hermes; #23841) are merged on v6. All three maintainer decisions are resolved (see Decisions). Amp and OpenClaw were re-verified on 2026-12-17 and remain deferred (see Remaining candidates). Amp meets the posture condition and still needs a bounded failure on bad credentials (#24795). Nothing here changes assignment, trust, or tier enforcement beyond the new backends' own entries.
+Status: slices 1 (qwen, crush; #23836), 2 (droid, codewhale, kiro, grok, hermes; #23841), and 3 (openclaw; #24794) are merged on v6. All three maintainer decisions are resolved (see Decisions). Amp was re-verified on 2026-12-17 and remains deferred (see Remaining candidates). Amp meets the posture condition and still needs a bounded failure on bad credentials (#24795). Nothing here changes assignment, trust, or tier enforcement beyond the new backends' own entries.
 
 Scope: contributor relay backends only. Hub-agent launch paths, model capability tiers (RFC #6825), and provider placement (RFC #5698) are separate documents and are not changed.
 
@@ -43,7 +43,7 @@ Verified against installed binaries in a dev container (parse and auth-gate leve
 Amp was verified and deferred: its unattended flag `--dangerously-allow-all` is hidden from `--help`, the documented settings equivalent is deprecated past its removal date, and a no-credential `-x` run hangs in a device-login flow instead of failing fast. It needs a documented unattended flag before it meets the flag-honoring bar.
 Hermes Agent 0.19.0 was verified in the same pass and included: `hermes -z` is the one-shot mode (approvals auto-bypassed by design), `--yolo` is the explicit unattended flag and rejects invalid values with exit 2, `-m/--model` is top-level, and a no-credential `-z` run fails fast naming the missing provider configuration. Probe is a provider env key or `~/.hermes/.env` / `auth.json` (`hermes --version` exits 0 with nothing configured).
 
-OpenClaw was verified and deferred: `openclaw agent exec` is a genuine isolated headless turn, but there is no per-run permission flag — unattended posture requires mutating persistent user config via `openclaw exec-policy preset`, which is not a Hive-style per-invocation gated flag. It also needs stdin from /dev/null and slow-startup timeout headroom. Revisit once the per-run `--config-override` policy overlay is verified end to end.
+OpenClaw was verified and deferred: `openclaw agent exec` is a genuine isolated headless turn, but there is no per-run permission flag — unattended posture requires mutating persistent user config via `openclaw exec-policy preset`, which is not a Hive-style per-invocation gated flag. It also needs stdin from /dev/null and slow-startup timeout headroom. Revisit once the per-run `--config-override` policy overlay is verified end to end. (It was, on 2026-12-17 below, and openclaw is registered in slice 3.)
 
 ## Remaining candidates
 
@@ -58,7 +58,7 @@ Every phase-2 candidate from the original table is now either registered or defe
 | DeepSeek TUI | registered as `codewhale`, its new name (slice 2) |
 | Grok Build | registered as `grok` (slice 2) |
 | Amp | deferred, re-verified 2026-12-17 (below) |
-| OpenClaw | deferred, re-verified 2026-12-17 (below) |
+| OpenClaw | registered as `openclaw` (slice 3, #24794) |
 
 ### Amp re-verification (2026-12-17)
 
@@ -95,6 +95,19 @@ Checked against `openclaw` 2026.12.13 (f3484c0) with a fresh `HOME`.
 - With a bogus `OPENAI_API_KEY` and `--timeout 60`, the run was still going after 150 s, when the outer timeout killed it.
 
 OpenClaw stays deferred. A T3 slice could wire `agent exec --config-override '{"tools":{"exec":{"mode":"full"}}}' --model MODEL prompt` with stdin from /dev/null. First, a bad credential must fail within a bounded time, or the relay must enforce its own deadline. The PR must also state that host approvals can narrow the posture, which is safe because it only narrows it, and that ambient stored credentials are used.
+
+That slice has since landed: the relay startup deadline (#24793, merged as #24798) bounds the silent bad-credential retry, and openclaw is registered in slice 3 below.
+
+## Slice 3: openclaw (#24794)
+
+Registered as a T3, headless-only, host-installed backend per the re-verification above, once its two blockers cleared: the per-run `--config-override` overlay exists and is validated by the CLI, and the relay startup deadline (#24793 / #24798) bounds the silent bad-credential retry that previously hung past 150 s.
+
+- Argv: `openclaw agent exec --config-override '{"tools":{"exec":{"mode":"full"}}}' --model MODEL prompt`, stdin closed by the generic headless spawn (the /dev/null shape). The overlay value is validated by the CLI (invalid mode exits 1, re-confirmed against 2026.12.13), so it meets the flag-honoring bar.
+- The overlay is NOT combined with `--auth-env-only` (the CLI rejects the pair, re-confirmed: exit 1), so runs use ambient stored credentials. The PR states this explicitly, as the re-verification required.
+- Host approvals persisted in `~/.openclaw/state/openclaw.sqlite` intersect the requested `tools.exec` policy (`openclaw exec-policy show --json`: "Effective exec policy is the host approvals policy intersected with requested tools.exec policy"), so they can narrow, never widen, the per-run posture.
+- Credential probe is honest: `openclaw models status` lists every effective auth source (stored profiles and provider env keys alike) and lists none when no route-compatible source is configured; `openclaw --version` exits 0 unauthenticated and a no-key run takes ~16-20 s to fail, so neither is a probe.
+- Refusal gate: local mode refuses without `HIVE_OPENCLAW_DANGEROUSLY_RUN_UNCONFINED=1`; container mode refuses up front (not in the contributor image, not in K8S_HEADLESS_BACKENDS, per decision 1).
+- Openclaw joins HEADLESS_STREAMING_BACKENDS so the startup deadline bounds the silent bad-credential retry; no end-to-end healthy task run is claimed (no valid credential was available for one, same caveat as slices 1 and 2).
 
 ## Out of scope as backends
 
