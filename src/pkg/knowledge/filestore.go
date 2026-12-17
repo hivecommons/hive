@@ -545,6 +545,47 @@ func (s *FileStore) ReadPage(slug string) (*Fact, error) {
 	return &f, nil
 }
 
+// PathScopedFacts returns the pages whose scope.paths match one of paths,
+// whatever their search score (hivecommons/hive#24804). A path-scoped entry
+// says where it applies; when a kick touches that file the entry is the most
+// relevant one there is, so it must not depend on the file name sharing
+// words with the entry. Bodies are snippets, as Search returns them.
+func (s *FileStore) PathScopedFacts(paths []string) []Fact {
+	if len(paths) == 0 {
+		return nil
+	}
+	s.refreshIfStale()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	var facts []Fact
+	for _, p := range s.pages {
+		if p.Scope == nil || len(p.Scope.Paths) == 0 || !(&FactScope{Paths: p.Scope.Paths}).Admits(KickContext{Paths: paths}) {
+			continue
+		}
+		snippet := p.Body
+		const maxSnippetRunes = 200
+		if runes := []rune(snippet); len(runes) > maxSnippetRunes {
+			snippet = string(runes[:maxSnippetRunes]) + "…"
+		}
+		f := applyConfidence(Fact{
+			Slug:       p.Slug,
+			Title:      p.Title,
+			Type:       p.Type,
+			Body:       snippet,
+			Confidence: effectiveConfidence(p.Confidence),
+			Status:     p.Status,
+			Tags:       p.Tags,
+			Related:    p.Related,
+			Layer:      p.effectiveLayer(),
+		}, p.confidenceInput(s.accessCounts[p.Slug]))
+		p.applyLifecycle(&f)
+		facts = append(facts, f)
+	}
+	sort.Slice(facts, func(i, j int) bool { return facts[i].Slug < facts[j].Slug })
+	return facts
+}
+
 // ListPages returns all pages, optionally filtered by a tag.
 func (s *FileStore) ListPages(tagFilter string) []Fact {
 	s.refreshIfStale()

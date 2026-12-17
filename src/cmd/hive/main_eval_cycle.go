@@ -1293,6 +1293,7 @@ func runEvalCycle(
 
 	reconcilePlannedFixQueue(gov, cfg.Project.Org, actionable, reviewPlan.FixKicks)
 	reviewKickByMessage := map[string]review.DispatchKick{}
+	reviewKickFiles := reviewFixChangedFiles(ctx, reviewPlannerReadsFor(cfg, ghClient, logger))
 	for _, k := range append(reviewPlan.ReviewKicks, reviewPlan.FixKicks...) {
 		if !gov.AgentEligibleForCELKick(k.Agent) || agentMgr.IsPaused(k.Agent) {
 			logger.Info("review swarm kick suppressed by governor gate", "agent", k.Agent, "pr", k.PRRef)
@@ -1301,6 +1302,15 @@ func runEvalCycle(
 		// Advisory complexity delta for the head (hivecommons/hive#21516):
 		// both the reviewer and the author kick show it. Never blocks a kick.
 		k.Message = scheduler.PrimeComplexityDelta(k.Message, ghClient.ReviewComplexityDelta(k.Repo, k.Number, k.HeadSHA))
+		// Knowledge scoped to the files the PR changes (hivecommons/hive#24804),
+		// e.g. a repository's rule for checking calls against a real CLI.
+		// The changed files are read only when knowledge priming is on.
+		if reviewKickFiles != nil {
+			pr := review.PullRequest{Repo: k.Repo, Number: k.Number, HeadSHA: k.HeadSHA}
+			k.Message = sched.PrimeReviewKick(scheduler.KickMessage{Agent: k.Agent, Message: k.Message}, k.Repo, k.Number, func() ([]string, bool) {
+				return reviewKickFiles(pr)
+			}).Message
+		}
 		messages = append(messages, scheduler.KickMessage{Agent: k.Agent, Message: k.Message, IssueRefs: []string{k.PRRef}, HeadSHA: k.HeadSHA})
 		reviewKickByMessage[k.Agent+"\x00"+k.Message] = k
 	}
