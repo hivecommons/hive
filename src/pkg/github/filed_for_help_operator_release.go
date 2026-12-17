@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	gh "github.com/google/go-github/v72/github"
@@ -16,6 +17,31 @@ var ErrNotFiledForHelp = errors.New("issue carries no filed-for-help marker")
 // ErrFiledForHelpIssueClosed is returned when the issue to release is
 // closed: no agent claims a closed issue, so the release would change nothing.
 var ErrFiledForHelpIssueClosed = errors.New("issue is closed")
+
+// ErrFiledForHelpMarkerKept is returned when GitHub accepted the body edit
+// but the issue it echoes still carries the marker: the release did not take
+// effect, so the dashboard must say so rather than report a release.
+var ErrFiledForHelpMarkerKept = errors.New("GitHub accepted the edit but the issue still carries the filed-for-help marker")
+
+// readyBranchRe finds the branch a filer named in a comment such as "Tests
+// are ready on branch `quality/x`".
+var readyBranchRe = regexp.MustCompile("(?i)\\bbranch\\s+`([^`\\s]+)`")
+
+// filerReadyBranch returns the branch the latest comment that names one
+// points at ("" when none): the work the filer already pushed and could not
+// open a pull request for (hivecommons/hive#24893). Best effort.
+func (c *Client) filerReadyBranch(ctx context.Context, owner, name string, number int) string {
+	comments, _, err := c.client.Issues.ListComments(ctx, owner, name, number, &gh.IssueListCommentsOptions{ListOptions: gh.ListOptions{PerPage: 100}})
+	if err != nil {
+		return ""
+	}
+	for i := len(comments) - 1; i >= 0; i-- {
+		if m := readyBranchRe.FindStringSubmatch(comments[i].GetBody()); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
 
 // ReleaseFiledForHelpByOperator is a maintainer's "Let <filer> work on this"
 // from the dashboard (hivecommons/hive#24141): it posts one note naming the
@@ -55,12 +81,19 @@ func (c *Client) ReleaseFiledForHelpByOperator(ctx context.Context, repo string,
 		return "", ErrFiledForHelpIssueClosed
 	}
 	note := FiledForHelpOperatorReleaseNote(actor, filer, comment)
+	if branch := c.filerReadyBranch(ctx, owner, name, number); branch != "" {
+		note += fmt.Sprintf("\n\n`%s` already pushed its fix to branch `%s`: open the pull request from it on your next pass instead of redoing the work.", filer, branch)
+	}
 	if err := c.CreateIssueComment(ctx, owner+"/"+name, number, note); err != nil { // writeback:solicited a maintainer's dashboard release of this issue
 		return "", fmt.Errorf("posting the release note: %w", err)
 	}
 	body := stripFiledForHelpMarker(issue.GetBody())
-	if _, _, err := c.client.Issues.Edit(ctx, owner, name, number, &gh.IssueRequest{Body: gh.Ptr(body)}); err != nil { // writeback:solicited a maintainer's dashboard release of this issue
-		return "", fmt.Errorf("dropping the filed-for-help marker: %w", err)
+	edited, _, err := c.client.Issues.Edit(ctx, owner, name, number, &gh.IssueRequest{Body: gh.Ptr(body)}) // writeback:solicited a maintainer's dashboard release of this issue
+	if err != nil {
+		return "", fmt.Errorf("the release note is posted but dropping the filed-for-help marker failed: %w", err)
+	}
+	if ParseFiledForHelpMarker(edited.GetBody()) != "" {
+		return "", ErrFiledForHelpMarkerKept
 	}
 	return filer, nil
 }

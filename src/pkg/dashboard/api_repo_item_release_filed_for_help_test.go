@@ -128,3 +128,38 @@ func TestFiledForHelpOperatorReleaseNote(t *testing.T) {
 		t.Fatalf("anonymous note = %q", got)
 	}
 }
+
+// hivecommons/hive#24893: the filer's ready branch is named in the release
+// note so it opens the pull request instead of redoing the work.
+func TestRepoItemReleaseFiledForHelpNamesReadyBranch(t *testing.T) {
+	m := &repoItemDecisionMock{issueBody: releaseFiledForHelpBody, priorComments: []string{
+		"Tests are ready on branch `quality/cover-scripts` ... I could not open the pull request.", "unrelated"}}
+	s := newRepoItemDecisionServer(t, m)
+	w := postRepoItemDecision(t, s, 7, "writer", `{"decision":"release-filed-for-help","type":"issue"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("release: %d %s", w.Code, w.Body.String())
+	}
+	if len(m.comments) != 1 || !strings.Contains(m.comments[0], "already pushed its fix to branch `quality/cover-scripts`") {
+		t.Fatalf("release note: %v", m.comments)
+	}
+}
+
+// A refused body edit and an edit that leaves the marker are both reported,
+// never answered as a release.
+func TestRepoItemReleaseFiledForHelpReportsRefusedEdit(t *testing.T) {
+	for name, m := range map[string]*repoItemDecisionMock{
+		"edit refused": {issueBody: releaseFiledForHelpBody, editError: http.StatusForbidden},
+		"marker kept":  {issueBody: releaseFiledForHelpBody, editEcho: releaseFiledForHelpBody},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newRepoItemDecisionServer(t, m)
+			w := postRepoItemDecision(t, s, 7, "writer", `{"decision":"release-filed-for-help","type":"issue"}`)
+			if w.Code != http.StatusBadGateway || strings.Contains(w.Body.String(), `"status":"released"`) {
+				t.Fatalf("got %d: %s", w.Code, w.Body.String())
+			}
+			if s.filedForHelpReleasedSince("testorg/testrepo", 7, time.Time{}, time.Now()) {
+				t.Fatal("a failed release must not hide the marker from the tracker")
+			}
+		})
+	}
+}

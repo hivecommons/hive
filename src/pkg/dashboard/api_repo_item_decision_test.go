@@ -92,6 +92,8 @@ type repoItemDecisionMock struct {
 	commentStarted                       chan struct{}
 	// editPaths records each PATCH path alongside edits.
 	editPaths []string
+	// editEcho, when set, is the issue body PATCH /issues/N answers with.
+	editEcho string
 	// checkRunsFailures is how many GET /check-runs answer 500 before the
 	// mock recovers (api.github.com's intermittent 500 on a long head);
 	// checkRunsCalls counts every GET /check-runs.
@@ -309,7 +311,7 @@ func newRepoItemDecisionServer(t *testing.T, m *repoItemDecisionMock) *Server {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			m.edits = append(m.edits, body)
 			m.editPaths = append(m.editPaths, path)
-			_, _ = io.WriteString(w, `{}`)
+			_ = json.NewEncoder(w).Encode(map[string]any{"body": m.editEcho})
 		default:
 			t.Logf("unexpected GitHub API request: %s %s", r.Method, path)
 			http.NotFound(w, r)

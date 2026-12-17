@@ -1,0 +1,1 @@
+- The dashboard's "Let the filer work on it" release now reports a body edit GitHub refused or left unchanged instead of answering as released, and its note names the branch the filer already pushed so it opens the pull request rather than redoing the work (#24893, follow-up to #24141).
