@@ -63,6 +63,9 @@ type RelayStatusV1 struct {
 	// Hives lists each hive the relay serves with the longest it holds a
 	// paused task for this relay (#24846 H12).
 	Hives []RelayHiveV1 `json:"hives,omitempty" yaml:"hives,omitempty"`
+	// Intake is set while the relay takes no new tasks, rework included, from
+	// every hive or from the named ones (#24846 H9).
+	Intake *RelayIntakeV1 `json:"intake,omitempty" yaml:"intake,omitempty"`
 	// UpdatedAt is when the relay last wrote its status file, when known.
 	UpdatedAt string `json:"updated_at,omitempty" yaml:"updated_at,omitempty"`
 }
@@ -170,6 +173,12 @@ type relayStatusSnapshot struct {
 		PermitID             *string `json:"permit_id"`
 		FixOnly              bool    `json:"fix_only"`
 	} `json:"batch"`
+	// Intake is the runtime no-new-tasks state; ID names the last request taken.
+	Intake *struct {
+		ID    *string  `json:"id"`
+		All   bool     `json:"all"`
+		Hives []string `json:"hives"`
+	} `json:"intake"`
 	// PauseError says why the relay could not freeze its agent.
 	PauseError *string `json:"pause_error"`
 	HandBack   *struct {
@@ -230,6 +239,9 @@ func InstanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 		if sub.PauseMaxHoldS != nil {
 			status.Hives = append(status.Hives, RelayHiveV1{Hive: sub.Hive, PauseMaxHoldS: *sub.PauseMaxHoldS})
 		}
+	}
+	if in := snap.Intake; in != nil && (in.All || len(in.Hives) > 0) {
+		status.Intake = &RelayIntakeV1{All: in.All, Hives: in.Hives}
 	}
 	control := ""
 	if snap.Control != nil {

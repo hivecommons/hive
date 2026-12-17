@@ -25,6 +25,7 @@ var (
 	relayInstancePause    = hivectl.PauseRelayInstance
 	relayInstanceHandBack = hivectl.HandBackRelayInstance
 	relayInstancePermit   = hivectl.PermitRelayInstance
+	relayInstanceIntake   = hivectl.IntakeRelayInstance
 	relayWatchInterval    = time.Second
 )
 
@@ -53,6 +54,7 @@ func newRelayCommand(env *commandEnv) *cobra.Command {
 	cmd.AddCommand(reportsResult(env, newRelayHandBackCommand(env)))
 	cmd.AddCommand(reportsResult(env, newRelayResumeCommand(env)))
 	cmd.AddCommand(reportsResult(env, newRelayPermitCommand(env)))
+	cmd.AddCommand(reportsResult(env, newRelayIntakeCommand(env)))
 	return cmd
 }
 
@@ -71,6 +73,37 @@ func newRelayPermitCommand(env *commandEnv) *cobra.Command {
 			return env.runRelayControl(cmd, args[0], "permit", relayInstancePermit)
 		},
 	}
+}
+
+func newRelayIntakeCommand(env *commandEnv) *cobra.Command {
+	var stop, resume bool
+	var hives []string
+	cmd := &cobra.Command{
+		Use:   "intake <name> (--stop | --resume) [--hive <hive>]...",
+		Short: "Take no new tasks, rework included, from every hive or from named hives (#24846 H9)",
+		Long: "Stops a running relay taking new tasks without a restart and without touching profiles.yml. " +
+			"While stopped it asks the hive for nothing and declines what the hive pushes anyway, fix-pr rework " +
+			"included; a task already running continues. Without --hive it applies to every hive the relay " +
+			"serves; --hive (a host or hive URL, repeatable) limits it to those hives. --resume lifts it again, " +
+			"and a restart also takes work again. 'hivectl relay status' shows the stop as intake. Unlike drain, " +
+			"it can be set per hive and it refuses rework. The command returns once the relay reports it " +
+			"(within 15 seconds); a relay older than this hivectl ignores it.",
+		Example: "  hivectl relay intake acme-opus --stop\n  hivectl relay intake acme-opus --stop --hive hive.example\n  hivectl relay intake acme-opus --resume",
+		Args:    argsExact(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if stop == resume {
+				return &usageError{message: "pass exactly one of --stop or --resume"}
+			}
+			act := func(ctx context.Context, instance *hivectl.ProfileStore) (bool, error) {
+				return relayInstanceIntake(ctx, instance, stop, hives)
+			}
+			return env.runRelayControl(cmd, args[0], "intake", act)
+		},
+	}
+	cmd.Flags().BoolVar(&stop, "stop", false, "take no new tasks, rework included")
+	cmd.Flags().BoolVar(&resume, "resume", false, "take new tasks again")
+	cmd.Flags().StringArrayVar(&hives, "hive", nil, "limit to this hive (host or URL); repeatable")
+	return cmd
 }
 
 func newRelayStatusCommand(env *commandEnv) *cobra.Command {
