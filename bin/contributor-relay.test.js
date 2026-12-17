@@ -5241,10 +5241,12 @@ test('unsupported hand-back resumes a paused task even when the hub sends an out
       server_capabilities: ['task_pause_v1'], task_pause_max_hold_s: Number.MAX_SAFE_INTEGER }), hub);
     const task = { task_id: 'ct-1', task_gen: 3, repo: 'org/a', number: 7, kind: 'issue', _hub: hub };
     relay.setCurrentTask(task);
+    relay.armTaskProgressLease();
 
     control('pause');
     relay.checkRelayControl();
     assert.strictEqual(relay.getPausedTask().hold_deadline, null);
+    assert.strictEqual(relay.getTaskTimeoutHandle(), null, 'a paused task has no running progress lease');
     assert.deepStrictEqual(signals, [[4242, 'SIGSTOP']]);
 
     control('hand_back');
@@ -5252,7 +5254,7 @@ test('unsupported hand-back resumes a paused task even when the hub sends an out
     assert.deepStrictEqual(signals, [[4242, 'SIGSTOP'], [4242, 'SIGCONT']]);
     assert.strictEqual(relay.getPausedTask(), null);
     assert.strictEqual(relay.getCurrentTask(), task);
-    assert.ok(relay.getTaskTimeoutHandle(), 'the resumed task has a progress lease');
+    assert.ok(relay.getTaskTimeoutHandle(), 'the resumed task gets back the progress lease it had');
     assert.ok(sent.some(m => m.type === 'task_resumed' && m.task_id === 'ct-1' && m.task_gen === 3));
     assert.ok(!sent.some(m => m.type === 'task_release'));
     const status = JSON.parse(fs.readFileSync(relay.RELAY_STATUS_FILE, 'utf8'));
@@ -5261,6 +5263,128 @@ test('unsupported hand-back resumes a paused task even when the hub sends an out
   } finally {
     clearTimeout(relay.getTaskTimeoutHandle());
     teardown(relay);
+  }
+});
+
+function pauseTestRelay(opts = {}) {
+  const relay = loadRelay({ ...opts, env: { HIVE_HUB: 'wss://hub.example/contribute', HIVE_REGISTRATION_TOKEN: 'tok', ...(opts.env || {}) } });
+  const signals = [];
+  let root = 4242;
+  relay.setAgentProcessSeams(() => root, (pid, sig) => signals.push([pid, sig]));
+  const hub = relay.getHubs()[0];
+  const sent = [];
+  hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+  return {
+    relay, hub, sent, signals,
+    setRoot: pid => { root = pid; },
+    read: () => JSON.parse(fs.readFileSync(relay.RELAY_STATUS_FILE, 'utf8')),
+    control: (directive, requestedAt = '2026-12-17T10:00:00Z') => fs.writeFileSync(relay.RELAY_CONTROL_FILE, JSON.stringify({
+      schema: relay.RELAY_CONTROL_SCHEMA, directive, pid: process.pid, started_at: relay.relayStartedAt, requested_at: requestedAt })),
+    withdraw: () => fs.unlinkSync(relay.RELAY_CONTROL_FILE),
+    auth: caps => relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor',
+      server_capabilities: caps, task_pause_max_hold_s: 3600 }), hub),
+  };
+}
+
+test('pause is refused for a task whose hive does not take task_paused, and a failed pause is never retried (#24535)', () => {
+  const t = pauseTestRelay();
+  const warn = console.warn; console.warn = () => {};
+  try {
+    t.relay.setCliReady(true);
+    // contribute.pause_max_hold_s: 0, or a hub older than task_pause_v1.
+    t.auth(['task_release_v1']);
+    const task = { task_id: 'ct-2', task_gen: 1, repo: 'org/a', number: 8, kind: 'issue', _hub: t.hub };
+    t.relay.setCurrentTask(task);
+
+    t.control('pause');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.relay.getPausedTask(), null, 'a frozen agent would stop renewing a lease this hub never holds');
+    assert.deepStrictEqual(t.signals, []);
+    assert.ok(!t.sent.some(m => m.type === 'task_paused'));
+    assert.strictEqual(t.read().pause_error, 'unsupported');
+    t.relay.checkRelayControl();
+    assert.deepStrictEqual(t.signals, [], 'a refused pause is not retried');
+
+    // hivectl withdraws a request that failed: the relay takes work again.
+    t.withdraw();
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().pause_error, null);
+    assert.strictEqual(t.read().drain, false);
+
+    // An agent that cannot be found is not frozen later by the same request.
+    t.hub.serverCapabilities = ['task_pause_v1', 'task_release_v1'];
+    t.setRoot(0);
+    t.control('pause', '2026-12-17T10:05:00Z');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().pause_error, 'agent_not_found');
+    t.setRoot(4242);
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.relay.getPausedTask(), null);
+    assert.deepStrictEqual(t.signals, [], 'a pause reported failed must not freeze the agent afterwards');
+  } finally { console.warn = warn; teardown(t.relay); }
+});
+
+test('a paused headless task stops its wall-clock budgets and progress; resume arms no interactive lease (#24535)', async () => {
+  const t = pauseTestRelay({ backend: 'codex', mode: 'headless', execFileResult: { defer: true },
+    env: { HIVE_HEADLESS_STARTUP_DEADLINE_MS: '60' } });
+  const log = console.log; console.log = () => {};
+  const err = console.error; console.error = () => {};
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  try {
+    t.auth(['task_pause_v1', 'task_release_v1']);
+    const task = { task_id: 'hl-pause', task_gen: 4, kind: 'issue', repo: 'x/y', number: 4, title: 'pause', _hub: t.hub };
+    t.relay.setCurrentTask(task);
+    t.relay.runHeadlessTask(task);
+    const child = t.relay.getHeadlessChild();
+
+    t.control('pause');
+    t.relay.checkRelayControl();
+    assert.ok(t.relay.getPausedTask(), 'the headless child is frozen');
+    assert.ok(t.signals.some(([, sig]) => sig === 'SIGSTOP'));
+    const progress = () => t.sent.filter(m => m.type === 'task_progress' && m.task_id === task.task_id).length;
+    const before = progress();
+    t.relay.headlessProgressTick(task);
+    assert.strictEqual(progress(), before, 'a frozen child reports no progress; the hub holds the lease on task_paused');
+    await sleep(150);
+    assert.strictEqual(child.killed, false, 'the startup deadline must not run while the child is frozen');
+
+    t.withdraw();
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.relay.getPausedTask(), null);
+    assert.ok(t.sent.some(m => m.type === 'task_resumed' && m.task_id === task.task_id));
+    assert.strictEqual(t.relay.getTaskTimeoutHandle(), null,
+      'headless never had the 30-minute progress lease; resume must not arm one nothing renews');
+    t.relay.headlessProgressTick(task);
+    assert.strictEqual(progress(), before + 1, 'progress resumes with the child');
+    await sleep(150);
+    assert.strictEqual(child.killed, true, 'the startup deadline runs again, from where it stopped, after resume');
+  } finally { console.log = log; console.error = err; teardown(t.relay); }
+});
+
+test('time spent paused does not count against the absolute task deadline (#24535)', () => {
+  const t = pauseTestRelay();
+  const log = console.log; console.log = () => {};
+  try {
+    t.relay.setCliReady(true);
+    t.auth(['task_pause_v1', 'task_release_v1']);
+    const task = { task_id: 'ct-3', task_gen: 2, repo: 'org/a', number: 9, kind: 'issue', _hub: t.hub };
+    t.relay.setCurrentTask(task);
+    // Assigned just over the absolute deadline ago, two hours of it paused.
+    t.relay.setTaskAssignedAt(Date.now() - t.relay.ABSOLUTE_TASK_DEADLINE_MS - 60 * 1000);
+    t.relay.armTaskProgressLease();
+    t.control('pause');
+    t.relay.checkRelayControl();
+    t.relay.getPausedTask().paused_at_ms -= 2 * 60 * 60 * 1000;
+    t.withdraw();
+    t.relay.checkRelayControl();
+    assert.ok(t.relay.getTaskTimeoutHandle(), 'the interactive lease it had is re-armed');
+    t.relay.onTaskProgressLeaseExpired();
+    assert.ok(!t.sent.some(m => m.type === 'task_failed'), 'the paused hours are not the task\'s');
+    assert.strictEqual(t.relay.getCurrentTask(), task);
+  } finally {
+    console.log = log;
+    clearTimeout(t.relay.getTaskTimeoutHandle());
+    teardown(t.relay);
   }
 });
 

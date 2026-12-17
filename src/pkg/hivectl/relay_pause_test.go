@@ -74,16 +74,54 @@ func TestPauseRelayInstanceWaitsForTheFrozenAgent(t *testing.T) {
 	}
 }
 
+// noControlRequest fails unless the relay's control request was withdrawn.
+func noControlRequest(t *testing.T, dir string) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(dir, "relay-control.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("relay-control.json still stands after a failed verb (stat: %v); the relay would keep withholding work", err)
+	}
+}
+
 func TestPauseRelayInstanceReportsAnAgentItCouldNotFreeze(t *testing.T) {
 	withRelayControlClock(t)
-	_, instance := liveRelayDir(t, `{"pid":4242,"started_at":"2026-12-16T10:00:00Z","control":"pause","pause_error":"agent_not_found",`+
+	dir, instance := liveRelayDir(t, `{"pid":4242,"started_at":"2026-12-16T10:00:00Z","control":"pause","pause_error":"agent_not_found",`+
 		`"current_task":{"task_id":"ct-1","started_at":"x","paused_at":null}}`)
 	if _, err := PauseRelayInstance(context.Background(), instance); !errors.Is(err, ErrRelayPauseFailed) {
 		t.Fatalf("pause = %v, want ErrRelayPauseFailed", err)
 	}
+	noControlRequest(t, dir)
 	if got := InstanceRelayStatus(context.Background(), "acme", "", instance); got.State != RelayStateWorking || got.Reason != "pause_agent_not_found" {
 		t.Fatalf("status = %q (%q), want working (pause_agent_not_found)", got.State, got.Reason)
 	}
+}
+
+func TestPauseRelayInstanceRefusedByAHiveWithoutTaskPause(t *testing.T) {
+	withRelayControlClock(t)
+	dir, instance := liveRelayDir(t, `{"pid":4242,"started_at":"2026-12-16T10:00:00Z","control":"pause","pause_error":"unsupported",`+
+		`"current_task":{"task_id":"ct-1","started_at":"x","paused_at":null}}`)
+	if _, err := PauseRelayInstance(context.Background(), instance); !errors.Is(err, ErrRelayPauseUnsupported) {
+		t.Fatalf("pause = %v, want ErrRelayPauseUnsupported", err)
+	}
+	noControlRequest(t, dir)
+	if got := InstanceRelayStatus(context.Background(), "acme", "", instance); got.State != RelayStateWorking || got.Reason != "pause_unsupported" {
+		t.Fatalf("status = %q (%q), want working (pause_unsupported)", got.State, got.Reason)
+	}
+}
+
+func TestFailedVerbLeavesANewerRequestStanding(t *testing.T) {
+	withRelayControlClock(t)
+	dir, instance := liveRelayDir(t, liveStatus)
+	newer := relayControlFile{Schema: RelayControlSchemaV1, Directive: relayDirectivePause, PID: 4242,
+		StartedAt: "2026-12-16T10:00:00Z", RequestedAt: "2026-12-17T11:00:00Z"}
+	if err := writeRelayControl(filepath.Join(dir, relayControlFileName), newer); err != nil {
+		t.Fatal(err)
+	}
+	withdrawRelayControl(instance, relayDirectivePause, "2026-12-17T10:00:00Z")
+	if got := controlDirective(t, dir); got != "pause" {
+		t.Fatalf("directive = %q; a request another hivectl wrote since must stand", got)
+	}
+	withdrawRelayControl(instance, relayDirectivePause, newer.RequestedAt)
+	noControlRequest(t, dir)
 }
 
 func TestPauseRelayInstanceTimesOutOnARelayThatCannotPause(t *testing.T) {
@@ -115,11 +153,12 @@ func TestHandBackRelayInstanceWaitsForTheHub(t *testing.T) {
 
 func TestHandBackRelayInstanceWithoutHubSupportKeepsTheTask(t *testing.T) {
 	requestedAt := withRelayControlClock(t)
-	_, instance := liveRelayDir(t, `{"pid":4242,"started_at":"2026-12-16T10:00:00Z","drain":true,"control":"hand_back",`+
+	dir, instance := liveRelayDir(t, `{"pid":4242,"started_at":"2026-12-16T10:00:00Z","drain":true,"control":"hand_back",`+
 		`"current_task":{"task_id":"ct-1","started_at":"x"},"hand_back":{"requested_at":"`+requestedAt+`","task_id":"ct-1","state":"unsupported"}}`)
 	if _, err := HandBackRelayInstance(context.Background(), instance); !errors.Is(err, ErrRelayHandBackUnsupported) {
 		t.Fatalf("hand-back = %v, want ErrRelayHandBackUnsupported", err)
 	}
+	noControlRequest(t, dir)
 	if got := InstanceRelayStatus(context.Background(), "acme", "", instance); got.State != RelayStateWorking || got.Reason != "hand_back_unsupported" {
 		t.Fatalf("status = %q (%q), want working (hand_back_unsupported)", got.State, got.Reason)
 	}

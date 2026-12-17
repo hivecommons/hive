@@ -2679,10 +2679,14 @@ let cliNotReadyReason = null;
 //
 //   - drain: the current task runs to completion; no new work.
 //   - pause: the current task's agent is frozen (SIGSTOP on the agent's
-//     processes) and, where the hub advertises task_pause_v1, reported as
-//     task_paused so the hub keeps the lease up to the hive's maximum hold.
-//     The relay's own progress lease and stall clocks stop with it. No new
-//     work. resume thaws the agent and sends task_resumed.
+//     processes) and reported as task_paused so the hub keeps the lease up to
+//     the hive's maximum hold. A hub-assigned task is paused only where its
+//     hub advertises task_pause_v1: a frozen agent sends no task_progress, so
+//     any other hub would reclaim the task as wedged and book a failure. The
+//     relay's own progress lease, stall clocks and wall-clock budgets (the
+//     absolute deadline, the headless child's ceiling and startup deadline)
+//     stop with it. No new work. resume thaws the agent and sends
+//     task_resumed. A request that could not be honoured is not retried.
 //   - hand_back: the current task goes back to the hub at once with
 //     task_release (task_release_v1, reason contributor_hand_back), the agent
 //     is stopped, and the relay stays connected but asks for no new work until
@@ -2693,10 +2697,53 @@ const RELAY_CONTROL_HOLDING = new Set(['drain', 'pause', 'hand_back']);
 let relayDrained = false;
 let relayControlDirective = null;
 // pausedTask is the task this relay froze: { task_id, task_gen, paused_at,
-// hold_deadline, pids }. It counts only while it names currentTask.
+// paused_at_ms, hold_deadline, pids, lease_armed }. It counts only while it
+// names currentTask.
 let pausedTask = null;
-// pauseError says why the last pause request could not freeze the agent.
+// pauseError says why the last pause request could not freeze the agent:
+// agent_not_found, or unsupported (the task's hub does not take task_paused).
+// pauseFailedRequest is that request's requested_at: a failed request is not
+// retried, so it can never freeze the agent after hivectl reported failure.
 let pauseError = null;
+let pauseFailedRequest = null;
+// taskPausedTime is how long the task it names has spent paused, so the
+// relay's wall-clock budgets for it leave that time out: { task_id, task_gen, ms }.
+let taskPausedTime = null;
+// headlessTaskTimers are the running headless child's wall-clock budgets
+// (pausableTimer), stopped while its task is paused.
+let headlessTaskTimers = [];
+
+// pausableTimer runs fn once after ms of time not spent paused. unref'd, like
+// the headless timers it carries.
+function pausableTimer(fn, ms) {
+  let remaining = ms;
+  let armedAt = 0;
+  let handle = null;
+  let done = false;
+  const arm = () => {
+    armedAt = Date.now();
+    handle = setTimeout(() => { done = true; handle = null; fn(); }, remaining);
+    if (handle.unref) handle.unref();
+  };
+  arm();
+  return {
+    pause() {
+      if (done || !handle) return;
+      clearTimeout(handle);
+      handle = null;
+      remaining = Math.max(0, remaining - (Date.now() - armedAt));
+    },
+    resume() { if (!done && !handle) arm(); },
+    clear() { done = true; if (handle) clearTimeout(handle); handle = null; },
+  };
+}
+
+// taskPausedMs is the time the current task has spent paused.
+function taskPausedMs() {
+  if (!taskPausedTime || !currentTask || taskPausedTime.task_id !== currentTask.task_id ||
+    taskPausedTime.task_gen !== currentTask.task_gen) return 0;
+  return taskPausedTime.ms;
+}
 // relayHandBack is the last hand-back request this run acted on.
 let relayHandBack = null;
 
@@ -2800,7 +2847,14 @@ function sendTaskPaused(hub) {
 }
 
 // pauseCurrentTask freezes the agent and stops the relay's own clocks for it.
+// A hub-assigned task whose hub does not take task_paused is refused: frozen,
+// it would stop renewing the hub's lease and be reclaimed as a failure.
 function pauseCurrentTask() {
+  if (!currentTask.synthetic && !isLocalOnlyTask(currentTask) && !hubAdvertises(currentTaskHub(), 'task_pause_v1')) {
+    if (pauseError !== 'unsupported') console.warn(`Pause requested, but the hive for ${taskKey(currentTask)} does not take a paused task (task_pause_v1); the task keeps running.`);
+    pauseError = 'unsupported';
+    return false;
+  }
   const pids = agentProcessTree();
   if (pids.length === 0 || signalAgentProcesses(pids, 'SIGSTOP') === 0) {
     if (pauseError !== 'agent_not_found') console.warn('Pause requested, but the agent process could not be found to freeze; the task keeps running.');
@@ -2808,11 +2862,15 @@ function pauseCurrentTask() {
     return false;
   }
   pauseError = null;
+  const now = Date.now();
   pausedTask = {
     task_id: currentTask.task_id, task_gen: currentTask.task_gen,
-    paused_at: new Date().toISOString(), hold_deadline: null, pids,
+    paused_at: new Date(now).toISOString(), paused_at_ms: now, hold_deadline: null, pids,
+    // Re-armed on resume only when it ran before: the headless path has none.
+    lease_armed: !!taskTimeoutHandle,
   };
   if (taskTimeoutHandle) { clearTimeout(taskTimeoutHandle); taskTimeoutHandle = null; }
+  for (const timer of headlessTaskTimers) timer.pause();
   sendTaskPaused(currentTaskHub());
   console.log(`Paused ${taskKey(currentTask)}: agent frozen; taking no new work until \`hivectl relay resume\`.` +
     (pausedTask.hold_deadline ? ` The hive releases it at ${pausedTask.hold_deadline}.` : ''));
@@ -2820,11 +2878,16 @@ function pauseCurrentTask() {
 }
 
 // thawAgent continues every process the pause stopped, and any the agent has
-// since gained. It reports whether a pause was in force.
+// since gained, books the time it spent frozen to its task and restarts the
+// headless child's budgets. It reports whether a pause was in force.
 function thawAgent() {
   if (!pausedTask) return false;
   const pids = new Set([...pausedTask.pids, ...agentProcessTree()]);
   signalAgentProcesses([...pids].reverse(), 'SIGCONT');
+  const { task_id, task_gen } = pausedTask;
+  const prior = taskPausedTime && taskPausedTime.task_id === task_id && taskPausedTime.task_gen === task_gen ? taskPausedTime.ms : 0;
+  taskPausedTime = { task_id, task_gen, ms: prior + Math.max(0, Date.now() - pausedTask.paused_at_ms) };
+  for (const timer of headlessTaskTimers) timer.resume();
   pausedTask = null;
   return true;
 }
@@ -2833,6 +2896,7 @@ function thawAgent() {
 // restart the relay's own clocks from now.
 function resumePausedTask() {
   const current = pausedTaskIsCurrent();
+  const leaseArmed = !!(pausedTask && pausedTask.lease_armed);
   thawAgent();
   if (!current) return;
   const hub = currentTaskHub();
@@ -2840,7 +2904,7 @@ function resumePausedTask() {
     sendTo(hub, { type: 'task_resumed', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen });
   }
   resetPaneStallClock();
-  armTaskProgressLease();
+  if (leaseArmed) armTaskProgressLease();
   console.log(`Resumed ${taskKey(currentTask)}.`);
 }
 
@@ -2904,10 +2968,17 @@ function checkRelayControl() {
   if (directive !== relayControlDirective) {
     relayControlDirective = directive;
     changed = true;
-    if (directive !== 'pause') pauseError = null;
+    if (directive !== 'pause') { pauseError = null; pauseFailedRequest = null; }
   }
   if (directive === 'pause') {
-    if (currentTask && !pausedTask && pauseCurrentTask()) changed = true;
+    if (currentTask && !pausedTask && pauseFailedRequest !== request.requested_at) {
+      if (pauseCurrentTask()) {
+        pauseFailedRequest = null;
+      } else {
+        pauseFailedRequest = request.requested_at;
+      }
+      changed = true;
+    }
   } else if (pausedTask && directive !== 'hand_back') {
     // A hand-back thaws the agent itself; it must not report a resume first.
     resumePausedTask();
@@ -8948,6 +9019,9 @@ function taskDisplay(task) {
 function headlessProgressTick(task) {
   if (!currentTask || currentTask.task_id !== task.task_id || currentTask.task_gen !== task.task_gen) return;
   if (!headlessChild || headlessChild.killed) return;
+  // hivecommons/hive#24535: a paused task's child is frozen; the hub holds its
+  // lease on task_paused, as progressTick() leaves it for an interactive one.
+  if (pausedTaskIsCurrent()) return;
   send(headlessProgressFrame(task));
 }
 
@@ -10157,25 +10231,27 @@ function runHeadlessTask(task) {
   const output = createBoundedOutputCapture(HEADLESS_MAX_OUTPUT_BYTES);
   let timedOut = false;
   let spawnError = null;
-  const timeout = setTimeout(() => {
+  // Both budgets stop while `hivectl relay pause` holds the child frozen
+  // (#24535): pausableTimer, registered in headlessTaskTimers.
+  const timeout = pausableTimer(() => {
     timedOut = true;
     if (headlessChild && !headlessChild.killed) headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
   }, HEADLESS_TASK_TIMEOUT_MS);
-  if (timeout.unref) timeout.unref();
   // #24793: kill a child that prints nothing before the startup deadline.
   let startupTimedOut = false;
-  const startupTimer = HEADLESS_STREAMING_BACKENDS.has(BACKEND) ? setTimeout(() => {
+  const startupTimer = HEADLESS_STREAMING_BACKENDS.has(BACKEND) ? pausableTimer(() => {
     startupTimedOut = true;
     if (headlessChild && !headlessChild.killed) headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
   }, HEADLESS_STARTUP_DEADLINE_MS) : null;
-  if (startupTimer && startupTimer.unref) startupTimer.unref();
+  const clearStartupTimer = () => { if (startupTimer) startupTimer.clear(); };
+  headlessTaskTimers = startupTimer ? [timeout, startupTimer] : [timeout];
 
   headlessChild = spawn(bin, args, {
     stdio: ['pipe', 'pipe', 'pipe'],
     cwd: TASK_WORKSPACE_DIR,
     env: headlessChildEnv(task),
   });
-  const onHeadlessOutput = chunk => { clearTimeout(startupTimer); output.append(chunk); };
+  const onHeadlessOutput = chunk => { clearStartupTimer(); output.append(chunk); };
   if (headlessChild.stdout) headlessChild.stdout.on('data', onHeadlessOutput);
   if (headlessChild.stderr) headlessChild.stderr.on('data', onHeadlessOutput);
   headlessChild.on('error', err => { spawnError = err; });
@@ -10199,8 +10275,9 @@ function runHeadlessTask(task) {
   progressInterval = setInterval(() => headlessProgressTick(task), PROGRESS_REPORT_INTERVAL_MS);
   let routerFinalDone = false;
   const onHeadlessClose = (code, signal) => {
-    clearTimeout(timeout);
-    clearTimeout(startupTimer);
+    timeout.clear();
+    clearStartupTimer();
+    headlessTaskTimers = headlessTaskTimers.filter(t => t !== timeout && t !== startupTimer);
     // The child is gone: stop renewing the hub's lease for it (#7778). Cleared
     // here rather than only in the exit paths below because the revoked-task
     // return just under this must not leave a timer running either.
@@ -15044,7 +15121,8 @@ function paneTaskFinishedEvidence(paneScanLines) {
 function onTaskProgressLeaseExpired() {
   if (!currentTask) return;
   const now = Date.now();
-  const elapsed = taskAssignedAt ? now - taskAssignedAt : 0;
+  // Time spent paused by `hivectl relay pause` is not the task's (#24535).
+  const elapsed = taskAssignedAt ? now - taskAssignedAt - taskPausedMs() : 0;
 
   // Absolute backstop first: past this, no amount of output buys more time.
   if (elapsed >= ABSOLUTE_TASK_DEADLINE_MS) {
