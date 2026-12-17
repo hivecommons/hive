@@ -803,8 +803,14 @@ esac
 CRED
 chmod +x "$CRED_HELPER"
 git config --global credential.helper "$CRED_HELPER"
-git config --global user.email "${HIVE_CONTRIBUTOR_USERNAME:-contributor}@users.noreply.github.com"
-git config --global user.name "${HIVE_CONTRIBUTOR_USERNAME:-Hive Contributor}"
+# Commit identity: the authenticated account's GitHub noreply address, as in
+# local mode. Never the "unknown" placeholder above: GitHub credits that to an
+# unrelated real account, and the sign-off gate then fails the PR
+# (hivecommons/hive#24909). With no real identity the container still starts
+# (GH_TOKEN may legitimately be empty here), but git refuses to commit.
+# shellcheck source=lib/git-identity.sh
+source "${SCRIPT_DIR}/lib/git-identity.sh"
+configure_container_git_identity "${CONTRIBUTOR_USERNAME:-}" || true
 
 # Disable Claude auto-updates inside container (no npm write permission)
 if [[ "$AGENT_BACKEND" == "claude" ]] && [[ -f "${HOME}/.claude.json" ]]; then
