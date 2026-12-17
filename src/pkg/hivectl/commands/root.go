@@ -67,6 +67,7 @@ func NewRootCommand(in io.Reader, out, errOut io.Writer) *cobra.Command {
 	root.PersistentFlags().DurationVar(&options.timeout, "timeout", 30*time.Second, "request or stream timeout")
 	root.PersistentFlags().StringVarP(&options.output, "output", "o", "table", "output format: table, json, yaml, or jsonl")
 
+	root.AddCommand(newVersionCommand(env))
 	root.AddCommand(newSystemCommand(env))
 	root.AddCommand(newAgentCommand(env))
 	root.AddCommand(newKnowledgeCommand(env))
