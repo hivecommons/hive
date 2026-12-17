@@ -178,6 +178,8 @@
     }
     document.addEventListener('keydown', e => {
       if (e.key !== 'Escape' || !_inboxReadingKey) return;
+      // A field owns Esc while it is being edited (the inline rename).
+      if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
       // A modal or a pop menu owns Esc while it is open.
       const overlay = document.getElementById('kb-modal-overlay');
       if ((overlay && overlay.style.display !== 'none') || document.querySelector('.ham-menu')) return;
@@ -190,6 +192,7 @@
       let html = '';
       if (inboxViewerCanPlay() && inboxItemHasAudio(it) && !it.audio_expired) html += '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="inboxPlay" data-arg0="' + src + '" data-arg1="' + id + '" data-ux-tier="beginner" title="Play recording (streams through this hive)">▶ Play</button>';
       if (it.source === 'email' && inboxViewerCanPlay()) html += '<a class="hv-btn btn-secondary btn-sm" href="' + escapeHtml(inboxEmailFileUrl(it)) + '" target="_blank" rel="noopener noreferrer" data-ux-tier="beginner">Open file</a>';
+      if (typeof inboxRenameButtonHtml === 'function') html += inboxRenameButtonHtml(it);
       html += (typeof inboxMoveButtonHtml === 'function' ? inboxMoveButtonHtml(it) : '');
       return html ? '<div class="inbox-actions">' + html + '</div>' : '';
     }
@@ -204,7 +207,13 @@
         '<div class="muted-note inbox-reading-empty">Select an item to read it here.</div></aside>';
       const key = _inboxReadingKey;
       const c = (typeof _inboxContent !== 'undefined' && _inboxContent[key]) || {};
-      const tp = inboxTitleParts(it.title || it.id);
+      // A renamed item is titled with the name a person gave it; its
+      // source's own title stays on the meta line (inbox-rename.js).
+      const renamed = typeof inboxRenamed === 'function' && inboxRenamed(it);
+      const tp = renamed
+        ? { title: inboxRenameName(it), id: '', full: inboxRenameOriginal(it) }
+        : inboxTitleParts(it.title || it.id);
+      const originalMeta = renamed ? 'original: ' + escapeHtml(inboxRenameOriginal(it)) : '';
       const when = it.recorded_at && !String(it.recorded_at).startsWith('0001') ? formatDashboardDateTime(it.recorded_at) : 'no date';
       let body = '';
       if (c.error) body += '<div class="kc-error muted-xs" role="alert">' + escapeHtml(c.error) + '</div>';
@@ -217,7 +226,7 @@
       return '<aside class="inbox-reading" id="inbox-reading" aria-label="Reading pane">' + head +
         '<div class="inbox-reading-item">' +
         '<div class="kb-fact-title inbox-title">' + escapeHtml(tp.title) + '</div>' +
-        '<div class="muted-xs inbox-meta">' + [escapeHtml(it.source), when, it.sender ? 'from ' + escapeHtml(it.sender) : '', it.origin ? escapeHtml(it.origin) : ''].filter(Boolean).join(' · ') + '</div>' +
+        '<div class="muted-xs inbox-meta">' + [escapeHtml(it.source), when, it.sender ? 'from ' + escapeHtml(it.sender) : '', it.origin ? escapeHtml(it.origin) : '', originalMeta].filter(Boolean).join(' · ') + '</div>' +
         (it.excerpt && !c.summary && !c.transcript ? '<div class="kb-fact-snippet">' + escapeHtml(it.excerpt) + '</div>' : '') +
         '<div class="inbox-media" data-inbox-reading-media="' + escapeHtml(key) + '"></div>' +
         (it.source === 'email' && it.upload_kind === 'image' && inboxViewerCanPlay() ? '<img class="inbox-email-image" loading="lazy" src="' + escapeHtml(inboxEmailFileUrl(it)) + '" alt="' + escapeHtml(it.title || 'mailed-in image') + '">' : '') +

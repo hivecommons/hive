@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -15,6 +16,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -145,6 +147,10 @@ type SandboxReadRelayOptions struct {
 	// answers served from the relay's cache do not spend it. 0 uses
 	// SandboxReadDefaultRequestsPerHour; a negative value removes the limit.
 	RequestsPerHour int
+	// KeyStorePath, when set, persists each live kick's key digest, agent and
+	// repository scope so a hive restart does not revoke running Jobs' keys.
+	// Only hashes are written. Empty keeps keys in memory only.
+	KeyStorePath string
 }
 
 // SandboxReadRelay is the Job-facing read relay.
@@ -166,6 +172,8 @@ type SandboxReadRelay struct {
 	now        func() time.Time
 	// dial overrides the upstream TLS dial (tests).
 	dial func(host string) (net.Conn, error)
+	// resolve overrides name resolution for the chained-tunnel guard (tests).
+	resolve func(ctx context.Context, host string) ([]netip.Addr, error)
 }
 
 // sandboxReadKick is one enrolled kick. released is closed when its key is
@@ -176,6 +184,7 @@ type sandboxReadKick struct {
 	// owner/name) and public ones; unscoped kicks are not repo-limited.
 	scoped   bool
 	scope    map[string]bool
+	expires  time.Time // persisted records past this are dropped on load
 	released chan struct{}
 	once     sync.Once
 	budget   sandboxReadBudget
@@ -203,7 +212,9 @@ func NewSandboxReadRelay(p *GitHubProxy, opts SandboxReadRelayOptions) (*Sandbox
 	if err != nil || u.Hostname() == "" || u.Scheme != "https" || u.User != nil {
 		return nil, errors.New("sandbox read relay: endpoint must be an https://host:port URL without credentials")
 	}
-	return &SandboxReadRelay{p: p, opts: opts, endpoint: u, keys: map[[sha256.Size]byte]*sandboxReadKick{}, cache: newSandboxReadCache(), now: time.Now}, nil
+	r := &SandboxReadRelay{p: p, opts: opts, endpoint: u, keys: map[[sha256.Size]byte]*sandboxReadKick{}, cache: newSandboxReadCache(), now: time.Now}
+	r.loadKeys()
+	return r, nil
 }
 
 // TLSConfig is the server configuration for the relay's listener. The relay
@@ -248,12 +259,11 @@ func (r *SandboxReadRelay) enroll(agentName string, repos []string, scoped bool)
 	}
 	key := hex.EncodeToString(raw)
 	digest := sha256.Sum256([]byte(key))
-	kick := &sandboxReadKick{agent: agentName, scoped: scoped, scope: map[string]bool{}, released: make(chan struct{})}
-	for _, repo := range repos {
-		kick.scope[strings.ToLower(strings.TrimSpace(repo))] = true
-	}
+	kick := newSandboxReadKick(agentName, repos, scoped)
+	kick.expires = r.now().Add(sandboxReadKeyMaxAge)
 	r.keysMu.Lock()
 	r.keys[digest] = kick
+	r.saveKeysLocked()
 	r.keysMu.Unlock()
 
 	u := *r.endpoint
@@ -263,6 +273,7 @@ func (r *SandboxReadRelay) enroll(agentName string, repos []string, scoped bool)
 	return u.String(), bundle, func() {
 		r.keysMu.Lock()
 		delete(r.keys, digest)
+		r.saveKeysLocked()
 		r.keysMu.Unlock()
 		kick.release()
 	}, nil
@@ -387,6 +398,11 @@ func (r *SandboxReadRelay) handleConn(conn net.Conn) {
 func (r *SandboxReadRelay) tunnel(conn net.Conn, host string, kick *sandboxReadKick) {
 	agentName := kick.agent
 	const dialTimeout = 10 * time.Second
+	if err := r.guardChainedDestination(host); err != nil {
+		r.p.logger.Info("sandbox read relay: tunnel refused", "agent", agentName, "host", host, "error", err.Error())
+		writeRelayStatus(conn, http.StatusForbidden, "destination is not allowed: "+err.Error(), "")
+		return
+	}
 	upstream, err := r.p.dialUpstreamRaw(net.JoinHostPort(host, sandboxReadHTTPSPort), dialTimeout)
 	if err != nil {
 		r.p.logger.Debug("sandbox read relay: tunnel refused", "agent", agentName, "host", host, "error", err)
@@ -481,10 +497,13 @@ func (r *SandboxReadRelay) intercept(conn net.Conn, host string, kick *sandboxRe
 			writeRelayRefusal(client, d.Reason)
 			return
 		}
+		revalidate := false
 		if d.Inject {
 			// Scope is checked before the cache, so a cached private response is
 			// never served to a Job that could not have fetched it.
-			if reason, retry := r.scopeDecision(kick, host, req); reason != "" {
+			reason, retry, reval := r.scopeDecision(kick, host, req)
+			revalidate = reval
+			if reason != "" {
 				r.p.logger.Info("sandbox read relay: request outside repository scope", "agent", agentName, "host", host, "method", req.Method)
 				if retry {
 					writeRelayUnavailable(client, reason)
@@ -498,7 +517,7 @@ func (r *SandboxReadRelay) intercept(conn net.Conn, host string, kick *sandboxRe
 		var cached sandboxReadCacheEntry
 		haveCached := false
 		if cacheKey != "" {
-			if cached, haveCached = r.cache.get(cacheKey); haveCached && r.now().Sub(cached.stored) < sandboxReadCacheFreshFor {
+			if cached, haveCached = r.cache.get(cacheKey); haveCached && !revalidate && r.now().Sub(cached.stored) < sandboxReadCacheFreshFor {
 				if err := writeCachedResponse(&stallBoundedWriter{conn: client, idle: httpWriteTimeout}, req, cached, "hit"); err != nil || req.Close {
 					return
 				}

@@ -23,6 +23,11 @@ type entryState struct {
 	// (delete.go): its source may still list it, the Inbox never does.
 	DeletedAt *time.Time `json:"deleted_at,omitempty"`
 	DeletedBy string     `json:"deleted_by,omitempty"`
+	// Name is the display name a person gave the item from the dashboard
+	// (rename.go), hive-wide. The source's own title is never touched.
+	Name      string     `json:"name,omitempty"`
+	RenamedBy string     `json:"renamed_by,omitempty"`
+	RenamedAt *time.Time `json:"renamed_at,omitempty"`
 }
 
 // Store persists route states as one JSON file next to connector state.
@@ -108,6 +113,11 @@ func (s *Store) Apply(items []Item) {
 			continue
 		}
 		items[i].Dismissed = e.Dismissed
+		items[i].DisplayName = e.Name
+		items[i].RenamedBy = e.RenamedBy
+		if e.RenamedAt != nil {
+			items[i].RenamedAt = *e.RenamedAt
+		}
 		items[i].Routes = cloneRoutes(e.Routes)
 		items[i].ShareIntents = cloneIntents(e.Intents)
 		items[i].ShareHistory = cloneHistory(e.History)

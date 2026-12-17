@@ -1212,6 +1212,7 @@
       const applied = governorPRModelsAppliedSample(data);
       const rankRule = data?.sample_basis === 'runs' ? `${applied.min} runs` : `${data?.min_sample || minMerged} merged${minRuns ? ` and ${minRuns} runs` : ''}`;
       const summaryData = governorPRModelsSummaryCurrent();
+      const summaryBaseline = !govPRModelsDetailed && summaryData ? governorPRModelsSummaryBaselineHtml(summaryData) : '';
       const summarySubtitle = summaryData ? `${summaryData.total || 0} agent-authored PR${(summaryData.total || 0) === 1 ? '' : 's'} · good, mixed or poor against this hive's baseline` : 'Loading verdicts…';
       const subtitle = !govPRModelsDetailed ? summarySubtitle : `${total} agent-authored PR${total === 1 ? '' : 's'} · rank requires ${rankRule}${data?.sample_fallback ? ' (no runs recorded: counted on merged PRs)' : ''}${govPRModelsFailures === 'all' ? ' · charging all failures' : ' · model-attributable failures'}`;
       // Emit the saved collapse state in the markup itself. renderGovernor
@@ -1348,7 +1349,7 @@
       return `<div id="governor-pr-models-section" class="advisory-subsection governor-subsection${collapsedCls}">
         <div class="section-label section-header-toggle gov-pr-models-subheader" role="button" tabindex="0" aria-expanded="${collapsed ? 'false' : 'true'}" aria-controls="governor-pr-models-section-body" data-action="toggleSection" data-keydown-action="sectionHeaderKey" data-arg-types="e,s" data-arg0="governor-pr-models-section" data-arg1="governor-pr-models-section" data-keys="*">
           <span class="section-chevron${collapsedCls}" aria-hidden="true">▼</span>
-          <span>PRS BY MODEL${dashboardSectionHelpMark('governor-pr-models-section')}<span class="gov-pr-models-subtitle">${escapeHtml(subtitle)}</span></span>
+          <span>PRS BY MODEL${dashboardSectionHelpMark('governor-pr-models-section')}<span class="gov-pr-models-subtitle">${escapeHtml(subtitle)}</span>${summaryBaseline}</span>
           <span class="gov-pr-models-summary">${collapsedSummary}</span>
           <span class="gov-pr-models-toggle" data-stop="1">${buttons}${detailToggle}${govPRModelsDetailed ? failureButtons + sortButtons : ''}</span>
         </div>

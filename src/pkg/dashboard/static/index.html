@@ -5989,6 +5989,11 @@
     .inbox-icon { flex-shrink: 0; font-size: var(--fs-lg); line-height: 1; padding-top: var(--sp-1); }
     .inbox-title { margin-bottom: 0; }
     .inbox-meta { overflow-wrap: anywhere; }
+    .inbox-rename-edit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-1); }
+    .inbox-rename-input { flex: 1 1 14rem; min-width: 0; margin: var(--sp-0); min-height: var(--tap-target); }
+    .inbox-rename-hint { opacity: .8; }
+    .inbox-rename-original { font-style: italic; overflow-wrap: anywhere; }
+    .inbox-meta-original { font-style: italic; }
     .inbox-meta-id { font-family: var(--font-mono); font-size: var(--fs-2xs, var(--fs-xs)); color: var(--text-faint); }
     .inbox-meta-state { font-weight: var(--fw-semibold); color: var(--text-muted); }
     .inbox-meta-state[data-status="ok"] { color: var(--green); }
@@ -31003,8 +31008,33 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       renderStageTracker();
     }
 
+    // Paging keeps the monitor where the reader is. The pager they clicked is
+    // rebuilt with the rows (both ham-meta bars rewrite their innerHTML) and a
+    // shorter page pulls everything after it up: anchored to the document, the
+    // reader lands below the section and the monitor appears to jump off
+    // screen. Capture the clicked pager's viewport offset before the render
+    // and put it back after, so only the contents page.
+    const STAGE_TRACKER_PAGER_ANCHOR_MIN_PX = 1;
+    function stageTrackerPagerAnchor(btn) {
+      const host = btn && btn.closest ? btn.closest('.ham-meta') : null;
+      const pager = host ? host.querySelector('.ham-pager') : null;
+      if (!pager || typeof pager.getBoundingClientRect !== 'function') return null;
+      return { host, top: pager.getBoundingClientRect().top };
+    }
+    function stageTrackerPagerRestore(anchor) {
+      if (!anchor || !anchor.host) return;
+      const pager = anchor.host.querySelector('.ham-pager');
+      if (!pager) return;
+      const delta = pager.getBoundingClientRect().top - anchor.top;
+      if (Math.abs(delta) >= STAGE_TRACKER_PAGER_ANCHOR_MIN_PX) window.scrollBy(0, delta);
+    }
+
     function hamFilter(key, value) {
       const f = _stageTrackerFilter;
+      // Only a page change re-draws the same list under the reader; a filter
+      // change rebuilds a different list (and resets to page 1), so it keeps
+      // its plain render.
+      const pagerAnchor = key === 'page' ? stageTrackerPagerAnchor(this) : null;
       switch (key) {
         case 'kind': f.kind = value || 'all'; break;
         case 'repo': f.repo = value || ''; break;
@@ -31043,6 +31073,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
       stageTrackerSaveFilter();
       renderStageTracker();
+      if (pagerAnchor) stageTrackerPagerRestore(pagerAnchor);
     }
 
     function stageTrackerFiledByOptions(items, selected, viewerLogin) {
@@ -42765,7 +42796,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       },
       first_pass_rate: {
         label: 'First pass',
-        help: 'Share of merged PRs that needed no fix attempts, review rework or follow-up commits. This shows how much follow-up the model’s accepted work needs. Higher is better. Compare with the hive’s first-pass baseline.',
+        help: 'Share of merged PRs that needed no fix attempts, review rework or follow-up commits. This shows how much follow-up the model’s accepted work needs. Higher is better.',
       },
       time_to_merge: {
         label: 'Time to merge',
@@ -42817,12 +42848,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     window.openGovernorPRModelDetail = openGovernorPRModelDetail;
 
+    function governorPRModelSummaryPercent(rate) {
+      return Math.round((Number(rate) || 0) * 100);
+    }
+
     function governorPRModelSummaryValue(row, col) {
-      const pct = v => `${Math.round((Number(v) || 0) * 100)}%`;
       switch (col) {
         case 'merged_prs': return String(row.merged_prs || 0);
-        case 'merge_rate': return row.merge_rate == null ? '—' : pct(row.merge_rate);
-        case 'first_pass_rate': return row.first_pass_rate == null ? '—' : pct(row.first_pass_rate);
+        case 'merge_rate': return row.merge_rate == null ? '—' : `${governorPRModelSummaryPercent(row.merge_rate)}%`;
+        case 'first_pass_rate': return row.first_pass_rate == null ? '—' : `${governorPRModelSummaryPercent(row.first_pass_rate)}%`;
         case 'time_to_merge': return row.median_time_to_merge_minutes == null ? '—' : formatFixTime(row.median_time_to_merge_minutes);
         case 'cost_per_merged_pr': return row.cost_per_merged_pr_usd == null ? '—' : `$${Number(row.cost_per_merged_pr_usd).toFixed(2)}`;
       }
@@ -42832,9 +42866,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function governorPRModelFirstPassDirection(row) {
       const bounds = row.baseline_first_pass_interval;
       if (row.first_pass_rate == null || !Array.isArray(bounds) || bounds.length !== 2) return '';
-      if (row.first_pass_rate > bounds[1]) return 'Above';
-      if (row.first_pass_rate < bounds[0]) return 'Below';
-      return '';
+      if (row.first_pass_rate > bounds[1]) return 'above';
+      if (row.first_pass_rate < bounds[0]) return 'below';
+      return 'within';
     }
 
     function governorPRModelSummaryCell(row, col, sampleNote) {
@@ -42844,15 +42878,28 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const lowSample = sampleNote && (firstPass || secondary);
       const classes = [secondary ? 'gov-pr-verdict-secondary' : '', lowSample ? 'gov-pr-verdict-low-sample' : ''].filter(Boolean);
       const direction = firstPass ? governorPRModelFirstPassDirection(row) : '';
-      const comparison = direction ? `${direction} the first-pass baseline for this row’s repos` : '';
-      const title = [lowSample ? sampleNote : '', comparison ? `${comparison}.` : '', help].filter(Boolean).join(' ');
-      const marker = direction ? ` <span class="gov-pr-verdict-marker" aria-hidden="true">${direction === 'Above' ? '↑' : '↓'}</span><span class="gov-pr-verdict-sr-only"> ${comparison}</span>` : '';
-      return `<div data-label="${escapeHtml(label)}"${classes.length ? ` class="${classes.join(' ')}"` : ''} title="${escapeHtml(title)}">${escapeHtml(governorPRModelSummaryValue(row, col))}${marker}</div>`;
+      const value = governorPRModelSummaryValue(row, col);
+      const comparison = direction
+        ? `This row’s repos: ${row.baseline_first_pass_interval.map(governorPRModelSummaryPercent).join('–')}%, so ${direction} the first-pass baseline.`
+        : '';
+      const title = [lowSample ? sampleNote : '', comparison ? `${value} first pass. ${comparison}` : '', help].filter(Boolean).join(' ');
+      const arrow = direction === 'above' ? '↑' : direction === 'below' ? '↓' : '';
+      const marker = arrow ? ` <span class="gov-pr-verdict-marker" aria-hidden="true">${arrow}</span>` : '';
+      const accessibleComparison = comparison ? `<span class="gov-pr-verdict-sr-only"> ${escapeHtml(comparison)}</span>` : '';
+      return `<div data-label="${escapeHtml(label)}"${classes.length ? ` class="${classes.join(' ')}"` : ''} title="${escapeHtml(title)}">${escapeHtml(value)}${marker}${accessibleComparison}</div>`;
     }
 
     function governorPRModelsSummaryCurrent() {
       const d = govPRModelsSummaryData;
       return d && d.window === govPRModelsWindow ? d : null;
+    }
+
+    function governorPRModelsSummaryBaselineHtml(d) {
+      const perRepo = d.baseline_scope === 'repo' ? ' (comparisons per repo)' : '';
+      const baseline = d.baseline_unavailable || !(d.baseline_interval?.[0] > 0)
+        ? 'unavailable'
+        : `first pass ${governorPRModelSummaryPercent(d.baseline_first_pass)}% · effectiveness ${Number(d.baseline).toFixed(3)}${perRepo}`;
+      return `<span class="gov-pr-models-subtitle" title="${escapeHtml(d.rule || '')}">Baseline: ${baseline}</span>`;
     }
 
     function governorPRModelsSummaryHtml() {
@@ -42893,10 +42940,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         }).join('');
         return `<div class="gov-pr-verdict-group verdict-${verdict}"><div class="gov-pr-verdict-head" title="${escapeHtml(help)}">${escapeHtml(label)} · ${inGroup.length}</div>${items}</div>`;
       }).join('');
-      const perRepo = d.baseline_scope === 'repo' ? ' First pass and merge rate are compared per repo: each model against the repos it worked in.' : '';
-      const baseline = `Baseline: this hive's pooled effectiveness ${(Number(d.baseline) || 0).toFixed(3)} (first pass alone ${Math.round((Number(d.baseline_first_pass) || 0) * 100)}%).${perRepo} Each model is one row, whatever harness, effort or setup ran it; a model is judged once it has ${minMerged} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}; one that rests on a single contributor is never listed as Good.`;
+      const sampleRule = `Each model is one row, whatever harness, effort or setup ran it; a model is judged once it has ${minMerged} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}; one that rests on a single contributor is never listed as Good.`;
       return `<div class="gov-pr-verdicts">${head}${groups}${governorPRModelsContributorComparisonHtml(d)}
-        <div class="gov-pr-model-sub gov-pr-model-sub-spaced" title="${escapeHtml(d.rule || '')}">${escapeHtml(baseline)} Click a row for its detailed analysis. <a href="https://github.com/hivecommons/hive/blob/v6/docs/model-rankings.md#verdicts-good-mixed-poor-not-enough-data" target="_blank" rel="noopener">How verdicts work</a></div>
+        <div class="gov-pr-model-sub gov-pr-model-sub-spaced">${escapeHtml(sampleRule)} Click a row for its detailed analysis. <a href="https://github.com/hivecommons/hive/blob/v6/docs/model-rankings.md#verdicts-good-mixed-poor-not-enough-data" target="_blank" rel="noopener">How verdicts work</a></div>
       </div>`;
     }
 
@@ -44146,6 +44192,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const applied = governorPRModelsAppliedSample(data);
       const rankRule = data?.sample_basis === 'runs' ? `${applied.min} runs` : `${data?.min_sample || minMerged} merged${minRuns ? ` and ${minRuns} runs` : ''}`;
       const summaryData = governorPRModelsSummaryCurrent();
+      const summaryBaseline = !govPRModelsDetailed && summaryData ? governorPRModelsSummaryBaselineHtml(summaryData) : '';
       const summarySubtitle = summaryData ? `${summaryData.total || 0} agent-authored PR${(summaryData.total || 0) === 1 ? '' : 's'} · good, mixed or poor against this hive's baseline` : 'Loading verdicts…';
       const subtitle = !govPRModelsDetailed ? summarySubtitle : `${total} agent-authored PR${total === 1 ? '' : 's'} · rank requires ${rankRule}${data?.sample_fallback ? ' (no runs recorded: counted on merged PRs)' : ''}${govPRModelsFailures === 'all' ? ' · charging all failures' : ' · model-attributable failures'}`;
       // Emit the saved collapse state in the markup itself. renderGovernor
@@ -44282,7 +44329,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<div id="governor-pr-models-section" class="advisory-subsection governor-subsection${collapsedCls}">
         <div class="section-label section-header-toggle gov-pr-models-subheader" role="button" tabindex="0" aria-expanded="${collapsed ? 'false' : 'true'}" aria-controls="governor-pr-models-section-body" data-action="toggleSection" data-keydown-action="sectionHeaderKey" data-arg-types="e,s" data-arg0="governor-pr-models-section" data-arg1="governor-pr-models-section" data-keys="*">
           <span class="section-chevron${collapsedCls}" aria-hidden="true">▼</span>
-          <span>PRS BY MODEL${dashboardSectionHelpMark('governor-pr-models-section')}<span class="gov-pr-models-subtitle">${escapeHtml(subtitle)}</span></span>
+          <span>PRS BY MODEL${dashboardSectionHelpMark('governor-pr-models-section')}<span class="gov-pr-models-subtitle">${escapeHtml(subtitle)}</span>${summaryBaseline}</span>
           <span class="gov-pr-models-summary">${collapsedSummary}</span>
           <span class="gov-pr-models-toggle" data-stop="1">${buttons}${detailToggle}${govPRModelsDetailed ? failureButtons + sortButtons : ''}</span>
         </div>
@@ -61908,6 +61955,7 @@ function burnAreaChart() {
         'chevron-right': '<path d="M6 3.5 10.5 8 6 12.5"/>',
         'chevron-down': '<path d="M3.5 6 8 10.5 12.5 6"/>',
         file: '<path d="M10.5 5.5 6.2 9.8a1.5 1.5 0 0 0 2.1 2.1l4.6-4.6a3 3 0 0 0-4.2-4.2L4 7.8a4.2 4.2 0 0 0 6 6l3-3"/>',
+        rename: '<path d="M10.6 2.9a1.6 1.6 0 0 1 2.3 0l.2.2a1.6 1.6 0 0 1 0 2.3l-6.6 6.6-3 .7.7-3z"/><path d="M9.4 4.1l2.5 2.5"/>',
         trash: '<path d="M3 4.5h10"/><path d="M6.5 4.5V3h3v1.5"/><path d="M4.5 4.5l.6 8.2a1 1 0 0 0 1 .8h3.8a1 1 0 0 0 1-.8l.6-8.2"/>'
       };
       return '<svg class="inbox-ic" viewBox="0 0 16 16" aria-hidden="true" focusable="false">' + (paths[name] || '') + '</svg>';
@@ -62358,10 +62406,19 @@ function burnAreaChart() {
       // an action: it only opens the fact.
       const factLayer = it.fact_slug && inboxFactLayer(it);
       const factLink = factLayer ? '<a href="#" class="inbox-fact-link" data-action="inboxOpenFact" data-prevent="1" data-arg0="' + escapeHtml(it.fact_slug) + '" data-arg1="' + escapeHtml(factLayer) + '" title="Open this item\'s Knowledge fact">open in Knowledge</a>' : '';
-      // The title is shown without its trailing recording id; the id and the
-      // Knowledge state join the meta line, and the full title is the tooltip.
-      const tp = inboxTitleParts(it.title || it.id);
+      // A renamed item is listed under the name a person gave it
+      // (inbox-rename.js). Its source's own title stays on the meta line as
+      // "original: …", so the item still traces to its origin. Without a
+      // custom name the title is shown without its trailing recording id;
+      // the id and the Knowledge state join the meta line, and the full
+      // title is the tooltip.
+      const renamed = typeof inboxRenamed === 'function' && inboxRenamed(it);
+      const tp = renamed
+        ? { title: inboxRenameName(it), id: '', full: inboxRenameOriginal(it) }
+        : inboxTitleParts(it.title || it.id);
+      const titleTip = renamed ? escapeHtml(inboxRenameOriginal(it)) : (tp.id ? escapeHtml(tp.full) : '');
       const idMeta = tp.id ? '<span class="inbox-meta-id" title="Recording id">' + escapeHtml(tp.id) + '</span>' : '';
+      const originalMeta = renamed ? '<span class="inbox-meta-original" title="The source\'s own title, kept so a renamed item still traces to its origin">original: ' + escapeHtml(inboxRenameOriginal(it)) + '</span>' : '';
       const state = inboxFactStateHtml(it);
       // An item whose source never provided a timestamp says so in its row
       // (an explicit "no date" marker in the meta line), never an empty
@@ -62371,10 +62428,10 @@ function burnAreaChart() {
       // Files and links someone added show where they came from and who
       // added them ("upload · notes.md · added 2h ago by ana").
       const meta = it.source === 'upload'
-        ? [escapeHtml(it.origin || 'upload'), when ? 'added ' + when : noDate, it.added_by ? 'by ' + escapeHtml(it.added_by) : '', dur, idMeta, state, factLink].filter(Boolean).join(' · ')
+        ? [escapeHtml(it.origin || 'upload'), when ? 'added ' + when : noDate, it.added_by ? 'by ' + escapeHtml(it.added_by) : '', dur, originalMeta, idMeta, state, factLink].filter(Boolean).join(' · ')
         : it.source === 'email'
-          ? ['email', it.sender ? 'from ' + escapeHtml(it.sender) : '', when ? 'received ' + when : noDate, escapeHtml(it.upload_kind || ''), idMeta, state].filter(Boolean).join(' · ')
-          : [escapeHtml(it.source), when ? 'recorded ' + when : noDate, it.recorded_by ? 'by ' + escapeHtml(it.recorded_by) : '', dur, idMeta, state, factLink].filter(Boolean).join(' · ');
+          ? ['email', it.sender ? 'from ' + escapeHtml(it.sender) : '', when ? 'received ' + when : noDate, escapeHtml(it.upload_kind || ''), originalMeta, idMeta, state].filter(Boolean).join(' · ')
+          : [escapeHtml(it.source), when ? 'recorded ' + when : noDate, it.recorded_by ? 'by ' + escapeHtml(it.recorded_by) : '', dur, originalMeta, idMeta, state, factLink].filter(Boolean).join(' · ');
       const routes = it.routes || {};
       let pills = '';
       for (const d of Object.keys(routes)) pills += inboxStatePill(d, routes[d]) + ' ';
@@ -62410,6 +62467,10 @@ function burnAreaChart() {
       } else {
         actions += '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-share" data-action="inboxShare" data-arg0="' + src + '" data-arg1="' + id + '" aria-label="Share" title="Share: file this item in the hive, or copy a link to it (not the recording)" data-arg-types="s,s,t" aria-haspopup="menu" aria-expanded="false">' + inboxIconSvg('share') + '</button>';
       }
+      // ✏ Rename: every item kind has one (inbox-rename.js), so an item
+      // the source never named (a Plaud recording listed as its timestamp)
+      // can be given a name a person recognizes.
+      if (typeof inboxRenameButtonHtml === 'function') actions += inboxRenameButtonHtml(it);
       // Move to folder: the keyboard-accessible filing path, so drag and
       // drop is never the only way (inbox-folders.js).
       if (typeof inboxMoveButtonHtml === 'function') actions += inboxMoveButtonHtml(it);
@@ -62428,7 +62489,10 @@ function burnAreaChart() {
       return '<div class="kb-fact-item inbox-item' + (canFile ? ' inbox-item-draggable' : '') + (typeof _inboxReadingKey !== 'undefined' && _inboxReadingKey === key ? ' is-reading' : '') + (unread ? ' is-unread' : '') + (cursor ? ' is-cursor' : '') + '" data-inbox-key="' + escapeHtml(key) + '"' + (canFile ? ' draggable="true" data-inbox-drag="' + escapeHtml(key) + '"' : '') + (it.thread_id ? ' data-thread-id="' + escapeHtml(it.thread_id) + '"' : '') + '>' +
         (inboxCanShare(window._hiveRole) ? '<label class="inbox-check"><input type="checkbox" data-change-action="inboxToggleSelect" data-arg0="' + src + '" data-arg1="' + id + '"' + checked + ' aria-label="Select ' + escapeHtml(tp.title) + '"></label>' : '') +
         '<div class="inbox-icon" title="' + src + '">' + inboxSourceIcon(it.source) + (flagged ? '<span class="inbox-flag-mark" title="Flagged" aria-hidden="true">★</span>' : '') + '</div>' +
-        '<div class="kb-fact-body"><div class="kb-fact-title inbox-title' + (unread ? ' is-unread' : '') + '"' + (tp.id ? ' title="' + escapeHtml(tp.full) + '"' : '') + ' data-action="inboxOpenReading" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" data-keydown-action="inboxOpenReading" data-keys="Enter" role="button" tabindex="0" aria-label="Read ' + escapeHtml(tp.title) + ' in the reading pane">' + (unread ? '<span class="inbox-unread-dot" title="Unread" aria-hidden="true"></span>' : '') + escapeHtml(tp.title) + '</div>' +
+        '<div class="kb-fact-body">' +
+        (typeof inboxRenameEditing === 'function' && inboxRenameEditing(key)
+          ? inboxRenameEditorHtml(it)
+          : '<div class="kb-fact-title inbox-title' + (unread ? ' is-unread' : '') + '"' + (titleTip ? ' title="' + titleTip + '"' : '') + ' data-action="inboxOpenReading" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" data-keydown-action="inboxOpenReading" data-keys="Enter" role="button" tabindex="0" aria-label="Read ' + escapeHtml(tp.title) + ' in the reading pane">' + (unread ? '<span class="inbox-unread-dot" title="Unread" aria-hidden="true"></span>' : '') + escapeHtml(tp.title) + '</div>') +
         '<div class="muted-xs inbox-meta">' + meta + '</div>' +
         inboxSummaryHtml(it, key) +
         '<div class="inbox-media" data-inbox-media="' + escapeHtml(key) + '"></div>' +
@@ -62762,6 +62826,9 @@ function burnAreaChart() {
       const rules = Array.isArray(settings.rules) ? settings.rules.length : 0;
       if (_inboxFocusKey && items.some(it => it.processed && inboxItemKey(it) === _inboxFocusKey)) _inboxShowProcessed = true;
       let shown = inboxShownItems();
+      // An inline rename field whose item is no longer listed (deleted or
+      // filtered out) closes rather than linger on the next row.
+      if (typeof inboxRenamePrune === 'function') inboxRenamePrune(shown);
       // The date orders come back from the server; the presentational ones
       // (Title, Source) are applied here (inbox-folders.js).
       if (typeof inboxSortedItems === 'function') shown = inboxSortedItems(shown);
@@ -63854,6 +63921,8 @@ function burnAreaChart() {
     }
     document.addEventListener('keydown', e => {
       if (e.key !== 'Escape' || !_inboxReadingKey) return;
+      // A field owns Esc while it is being edited (the inline rename).
+      if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
       // A modal or a pop menu owns Esc while it is open.
       const overlay = document.getElementById('kb-modal-overlay');
       if ((overlay && overlay.style.display !== 'none') || document.querySelector('.ham-menu')) return;
@@ -63866,6 +63935,7 @@ function burnAreaChart() {
       let html = '';
       if (inboxViewerCanPlay() && inboxItemHasAudio(it) && !it.audio_expired) html += '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="inboxPlay" data-arg0="' + src + '" data-arg1="' + id + '" data-ux-tier="beginner" title="Play recording (streams through this hive)">▶ Play</button>';
       if (it.source === 'email' && inboxViewerCanPlay()) html += '<a class="hv-btn btn-secondary btn-sm" href="' + escapeHtml(inboxEmailFileUrl(it)) + '" target="_blank" rel="noopener noreferrer" data-ux-tier="beginner">Open file</a>';
+      if (typeof inboxRenameButtonHtml === 'function') html += inboxRenameButtonHtml(it);
       html += (typeof inboxMoveButtonHtml === 'function' ? inboxMoveButtonHtml(it) : '');
       return html ? '<div class="inbox-actions">' + html + '</div>' : '';
     }
@@ -63880,7 +63950,13 @@ function burnAreaChart() {
         '<div class="muted-note inbox-reading-empty">Select an item to read it here.</div></aside>';
       const key = _inboxReadingKey;
       const c = (typeof _inboxContent !== 'undefined' && _inboxContent[key]) || {};
-      const tp = inboxTitleParts(it.title || it.id);
+      // A renamed item is titled with the name a person gave it; its
+      // source's own title stays on the meta line (inbox-rename.js).
+      const renamed = typeof inboxRenamed === 'function' && inboxRenamed(it);
+      const tp = renamed
+        ? { title: inboxRenameName(it), id: '', full: inboxRenameOriginal(it) }
+        : inboxTitleParts(it.title || it.id);
+      const originalMeta = renamed ? 'original: ' + escapeHtml(inboxRenameOriginal(it)) : '';
       const when = it.recorded_at && !String(it.recorded_at).startsWith('0001') ? formatDashboardDateTime(it.recorded_at) : 'no date';
       let body = '';
       if (c.error) body += '<div class="kc-error muted-xs" role="alert">' + escapeHtml(c.error) + '</div>';
@@ -63893,7 +63969,7 @@ function burnAreaChart() {
       return '<aside class="inbox-reading" id="inbox-reading" aria-label="Reading pane">' + head +
         '<div class="inbox-reading-item">' +
         '<div class="kb-fact-title inbox-title">' + escapeHtml(tp.title) + '</div>' +
-        '<div class="muted-xs inbox-meta">' + [escapeHtml(it.source), when, it.sender ? 'from ' + escapeHtml(it.sender) : '', it.origin ? escapeHtml(it.origin) : ''].filter(Boolean).join(' · ') + '</div>' +
+        '<div class="muted-xs inbox-meta">' + [escapeHtml(it.source), when, it.sender ? 'from ' + escapeHtml(it.sender) : '', it.origin ? escapeHtml(it.origin) : '', originalMeta].filter(Boolean).join(' · ') + '</div>' +
         (it.excerpt && !c.summary && !c.transcript ? '<div class="kb-fact-snippet">' + escapeHtml(it.excerpt) + '</div>' : '') +
         '<div class="inbox-media" data-inbox-reading-media="' + escapeHtml(key) + '"></div>' +
         (it.source === 'email' && it.upload_kind === 'image' && inboxViewerCanPlay() ? '<img class="inbox-email-image" loading="lazy" src="' + escapeHtml(inboxEmailFileUrl(it)) + '" alt="' + escapeHtml(it.title || 'mailed-in image') + '">' : '') +
@@ -64225,7 +64301,7 @@ function burnAreaChart() {
     const INBOX_MAIL_VIEW_ICONS = { archive: '📦', trash: '🗑' };
     const INBOX_MAIL_VIEW_LABELS = { archive: 'Archive', trash: 'Trash' };
     // Keyboard shortcuts, Apple Mail's idiom. ? shows this list.
-    const INBOX_SHORTCUTS = [['j / ↓', 'next item'], ['k / ↑', 'previous item'], ['Enter', 'open in the reading pane'], ['e', 'archive'], ['#', 'move to Trash'], ['s', 'flag or unflag'], ['x', 'select'], ['/', 'search'], ['Esc', 'close the reading pane'], ['?', 'this list']];
+    const INBOX_SHORTCUTS = [['j / ↓', 'next item'], ['k / ↑', 'previous item'], ['Enter', 'open in the reading pane'], ['e', 'archive'], ['#', 'move to Trash'], ['s', 'flag or unflag'], ['r', 'rename'], ['x', 'select'], ['/', 'search'], ['Esc', 'close the reading pane'], ['?', 'this list']];
     // Selected system view ('' = the Inbox or a folder), the keyboard
     // cursor, the last checkbox ticked (for shift-click ranges), and the
     // active search and its results.
@@ -64479,6 +64555,7 @@ function burnAreaChart() {
         case 'e': if (it) { e.preventDefault(); inboxMailArchive(it.source, it.id); } break;
         case '#': if (it) { e.preventDefault(); inboxMailTrash(it.source, it.id); } break;
         case 's': if (it) { e.preventDefault(); inboxMailFlag(it.source, it.id); } break;
+        case 'r': if (it && typeof inboxRenameStart === 'function') { e.preventDefault(); inboxRenameStart(it.source, it.id); } break;
         case 'x': if (it) { e.preventDefault(); const k = inboxItemKey(it); if (_inboxSelected.has(k)) _inboxSelected.delete(k); else _inboxSelected.add(k); renderInbox(); } break;
         case '/': { e.preventDefault(); const box = document.getElementById('inbox-search-box'); if (box && box.focus) box.focus(); break; }
         case '?': e.preventDefault(); inboxShortcutsHelp(); break;
@@ -64643,6 +64720,162 @@ function burnAreaChart() {
       const allowed = picked.filter(inboxDeleteEligible);
       if (!allowed.length) { showToast(picked.length ? 'None of the selected items can be deleted by you right now' : 'Nothing selected', 'error'); return undefined; }
       return inboxDeleteRun(allowed, true);
+    }
+    // ── Inbox: rename any item ──
+    // ✏ Rename on every item, of every kind, through the inline field; POST
+    // /api/inbox/rename {source, item_id, name}. A name is hive-wide state
+    // (pkg/inbox/rename.go), so it survives a reload and every viewer of
+    // this hive sees it. The source's own title is never changed: a renamed
+    // item keeps it as secondary text ("original: …") and as its tooltip,
+    // so it still traces back to the file, mail or recording it came from.
+    // This is what makes an item the source never named useful: a Plaud
+    // recording listed as its timestamp can be given a name people know.
+    //
+    // Affordance: the ✏ button (owner or read-write), r on the keyboard
+    // cursor, or Enter in the field to save and Escape to cancel.
+    const INBOX_RENAME_MAX = 200; // mirrors inbox.MaxItemNameRunes
+    let _inboxRenameKey = '';
+    let _inboxRenameDraft = '';
+
+    function inboxRenameMax() { return INBOX_RENAME_MAX; }
+    // inboxCanRename: owner or read-write, the same role the other Inbox
+    // actions that change an item use. A rename changes nothing about the
+    // item itself, so it has no per-kind rule like delete has.
+    function inboxCanRename(it, role) {
+      if (!it) return false;
+      return typeof inboxCanShare === 'function' ? inboxCanShare(role) : (role === 'owner' || role === 'read-write');
+    }
+    // inboxRenameName is the name the list shows: the custom one when it is
+    // set, else the source's own title.
+    function inboxRenameName(it) {
+      const custom = String((it && it.display_name) || '').trim();
+      return custom || inboxRenameOriginal(it);
+    }
+    function inboxRenamed(it) { return !!(it && String(it.display_name || '').trim()); }
+    // inboxRenameOriginal is the source's own title, kept for provenance.
+    function inboxRenameOriginal(it) {
+      return String((it && (it.title || it.id)) || '');
+    }
+    // inboxRenameEditing reports whether the row is in its inline field.
+    function inboxRenameEditing(key) {
+      return typeof _inboxRenameKey !== 'undefined' && !!_inboxRenameKey && _inboxRenameKey === key;
+    }
+    function inboxRenameButtonHtml(it) {
+      if (!inboxCanRename(it, window._hiveRole)) return '';
+      return '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-rename" data-action="inboxRenameStart" data-ux-tier="beginner" data-arg0="' + escapeHtml(it.source) + '" data-arg1="' + escapeHtml(it.id) + '" aria-label="Rename" title="Rename this item (Enter saves, Esc cancels)">' + inboxIconSvg('rename') + '</button>';
+    }
+    // The inline field replaces the row's title while an item is renamed.
+    // The field and its two buttons carry the (source, id) pair; data-keys
+    // gives Enter to save and Escape to cancel.
+    function inboxRenameEditorHtml(it) {
+      const src = escapeHtml(it.source), id = escapeHtml(it.id);
+      const original = inboxRenameOriginal(it);
+      return '<div class="inbox-rename-edit">' +
+        '<input type="text" class="kb-search-box inbox-rename-input" value="' + escapeHtml(_inboxRenameDraft) + '" maxlength="' + INBOX_RENAME_MAX + '" autocomplete="off" spellcheck="false" aria-label="New name for this item" placeholder="A name for this item"' +
+        ' data-input-action="inboxRenameField" data-keydown-action="inboxRenameField" data-arg-types="s,s,v,e" data-keys="Enter,Escape"' +
+        ' data-arg0="' + src + '" data-arg1="' + id + '">' +
+        '<button type="button" class="hv-btn btn-primary btn-sm" data-action="inboxRenameSave" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" title="Save the new name (Enter)">Save</button>' +
+        '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="inboxRenameCancel" data-ux-tier="beginner" title="Keep the current name (Esc)">Cancel</button>' +
+        '<span class="muted-xs inbox-rename-hint">Enter saves · Esc cancels</span>' +
+        (original ? '<span class="muted-xs inbox-rename-original">Original: ' + escapeHtml(original) + '</span>' : '') +
+        '</div>';
+    }
+    // inboxRenameFocusRow puts focus back on the row's ✏ button after the
+    // field closed, so a keyboard user does not land at the top of the page.
+    function inboxRenameFocusRow(key) {
+      if (!key || typeof document === 'undefined' || !document.querySelector) return;
+      const i = key.indexOf('/');
+      if (i < 0) return;
+      const esc = s => String(s).replace(/["\\]/g, '\\$&');
+      let btn = null;
+      try {
+        btn = document.querySelector('.inbox-rename[data-arg0="' + esc(key.slice(0, i)) + '"][data-arg1="' + esc(key.slice(i + 1)) + '"]');
+      } catch (e) {
+        return; // an id the selector grammar cannot carry: focus stays where it is
+      }
+      if (btn && btn.focus) btn.focus();
+    }
+    function inboxRenameStart(src, id) {
+      const it = typeof inboxFind === 'function' ? inboxFind(src, id) : null;
+      if (!it || !inboxCanRename(it, window._hiveRole)) return;
+      _inboxRenameKey = src + '/' + id;
+      _inboxRenameDraft = inboxRenameName(it);
+      renderInbox();
+      const input = document.querySelector('.inbox-rename-input');
+      if (input && input.focus) {
+        input.focus();
+        if (input.select) input.select();
+      }
+    }
+    function inboxRenameCancel() {
+      if (!_inboxRenameKey) return;
+      const key = _inboxRenameKey;
+      _inboxRenameKey = '';
+      _inboxRenameDraft = '';
+      renderInbox();
+      inboxRenameFocusRow(key);
+    }
+    // inboxRenameField is the field's input and keydown handler in one: a
+    // keystroke records the draft, Enter saves it and Escape cancels.
+    function inboxRenameField(src, id, value, event) {
+      if (event && event.type === 'keydown') {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          inboxRenameCancel();
+          return;
+        }
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          event.stopPropagation();
+          inboxRenameSave(src, id);
+        }
+        return;
+      }
+      if (_inboxRenameKey === src + '/' + id) _inboxRenameDraft = value;
+    }
+    // inboxRenameSave validates the draft the same way the server does
+    // (trimmed, non-empty, at most INBOX_RENAME_MAX) and posts it. On a
+    // refusal the field stays open with the draft intact, so nothing typed
+    // is lost.
+    async function inboxRenameSave(src, id) {
+      const it = typeof inboxFind === 'function' ? inboxFind(src, id) : null;
+      if (!it || !inboxCanRename(it, window._hiveRole)) return;
+      const name = String(_inboxRenameDraft || '').trim();
+      if (!name) { showToast('A name is required', 'error'); return; }
+      if (Array.from(name).length > INBOX_RENAME_MAX) {
+        showToast('A name may be at most ' + INBOX_RENAME_MAX + ' characters', 'error');
+        return;
+      }
+      let saved;
+      try {
+        const r = await fetch('/api/inbox/rename', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ source: src, item_id: id, name: name }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+        saved = data.rename || {};
+      } catch (e) {
+        showToast('Could not rename: ' + e.message, 'error');
+        return;
+      }
+      _inboxRenameKey = '';
+      _inboxRenameDraft = '';
+      // Reflect the name now; the refetch below confirms it from the hive.
+      it.display_name = saved.display_name || name;
+      renderInbox();
+      showToast('Item renamed', 'success');
+      if (typeof fetchInbox === 'function') await fetchInbox();
+    }
+    // Drop the inline field when the item it was opened on is gone (deleted
+    // or filtered out between renders).
+    function inboxRenamePrune(items) {
+      if (!_inboxRenameKey) return;
+      const i = _inboxRenameKey.indexOf('/');
+      const still = (items || []).some(it => it.source === _inboxRenameKey.slice(0, i) && it.id === _inboxRenameKey.slice(i + 1));
+      if (!still) { _inboxRenameKey = ''; _inboxRenameDraft = ''; }
     }
     // ── Inbox: ● Record a meeting or note into the Inbox ──
     // The browser records with MediaRecorder and uploads one chunk every

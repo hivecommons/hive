@@ -236,3 +236,30 @@ func TestSandboxReadCABundleKeepsSystemRoots(t *testing.T) {
 		t.Fatalf("no system roots: bundle = %q, want the relay CA alone", got)
 	}
 }
+
+func TestSandboxReadPlainCurlTrustsRelayProxyWithoutFlags(t *testing.T) {
+	ws := t.TempDir()
+	if err := writeSandboxReadCA(ws, []byte("RELAY-CA\n")); err != nil {
+		t.Fatal(err)
+	}
+	rc, err := os.ReadFile(filepath.Join(ws, ".hive", "curl", ".curlrc"))
+	if err != nil {
+		t.Fatalf("no .curlrc for curl: %v", err)
+	}
+	if want := `proxy-cacert = "/workspace/.hive/github-read-ca.pem"`; !strings.Contains(string(rc), want) {
+		t.Fatalf(".curlrc = %q, want %s", rc, want)
+	}
+	env := sandboxReadEnv("https://u:k@h:1", "/workspace/.hive/github-read-ca.pem", nil)
+	if env["CURL_HOME"] != "/workspace/.hive/curl" {
+		t.Fatalf("CURL_HOME = %q, want the directory holding that .curlrc", env["CURL_HOME"])
+	}
+	bundle, _ := os.ReadFile(filepath.Join(ws, ".hive", "github-read-ca.pem"))
+	if !strings.HasPrefix(string(bundle), "RELAY-CA\n") {
+		t.Fatalf("bundle = %q, want the relay CA first", bundle)
+	}
+	for _, k := range []string{"SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "GIT_SSL_CAINFO", "NODE_EXTRA_CA_CERTS"} {
+		if env[k] != "/workspace/.hive/github-read-ca.pem" {
+			t.Errorf("%s = %q, want the bundle", k, env[k])
+		}
+	}
+}

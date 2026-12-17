@@ -391,22 +391,24 @@ func (v *sandboxReadVisibility) put(key string, e sandboxReadVisibilityEntry) {
 }
 
 // repoAllowed reports whether a scoped kick may read ref: it is in the kick's
-// scope or it is public. A lookup that cannot be answered is an error, never
-// an allow.
-func (r *SandboxReadRelay) repoAllowed(kick *sandboxReadKick, ref sandboxReadRepoRef) (bool, error) {
-	if ref.id == "" && kick.scope[ref.fullName()] {
-		return true, nil
-	}
+// scope or it is public. public is true only when the repository is known to
+// be public, so the caller can tell content that must be revalidated with
+// GitHub from content anyone may read. A lookup that cannot be answered is an
+// error, never an allow.
+func (r *SandboxReadRelay) repoAllowed(kick *sandboxReadKick, ref sandboxReadRepoRef) (allowed, public bool, err error) {
 	key := ref.apiPath()
+	if ref.id == "" && kick.scope[ref.fullName()] {
+		e, ok := r.visibility.get(key, r.now())
+		return true, ok && e.public, nil
+	}
 	e, ok := r.visibility.get(key, r.now())
 	if !ok {
-		var err error
 		if e, err = r.lookupVisibility(ref); err != nil {
-			return false, err
+			return false, false, err
 		}
 		r.visibility.put(key, e)
 	}
-	return e.public || kick.scope[e.fullName], nil
+	return e.public || kick.scope[e.fullName], e.public, nil
 }
 
 // lookupVisibility asks GitHub, with the read token, whether ref is public.
@@ -457,26 +459,37 @@ func (r *SandboxReadRelay) lookupVisibility(ref sandboxReadRepoRef) (sandboxRead
 	return e, nil
 }
 
+// sandboxReadSearchHint is the refusal text for requests that name no single
+// repository. Search results are not limited to the Job's repository: GitHub
+// ranks across every repository the shared read token can see, private
+// project repositories included, so search stays refused and the agent is
+// pointed at reads on a known repository.
+const sandboxReadSearchHint = "the sandbox read relay serves a scoped Job only requests that name one repository, so search, org listings and cross-repo GraphQL are refused because they could return private repositories outside this Job's scope; use `gh issue list -R OWNER/REPO`, `gh pr list -R OWNER/REPO`, `gh pr view N -R OWNER/REPO` or `gh api repos/OWNER/REPO/...` on a known repository, or grep the checkout"
+
 // scopeDecision applies a scoped kick's repository scope to an allowed,
 // credentialed request. It returns a refusal reason, or retry=true when the
-// answer could not be determined and the Job should try again.
-func (r *SandboxReadRelay) scopeDecision(kick *sandboxReadKick, host string, req *http.Request) (reason string, retry bool) {
+// answer could not be determined and the Job should try again. revalidate is
+// true when any named repository is not known to be public: a cached copy of
+// it must be checked with GitHub before it is served, so a revoked grant
+// cannot outlive the cache's freshness window.
+func (r *SandboxReadRelay) scopeDecision(kick *sandboxReadKick, host string, req *http.Request) (reason string, retry, revalidate bool) {
 	if !kick.scoped {
-		return "", false
+		return "", false, false
 	}
 	refs, err := sandboxReadScopeRefs(host, req)
 	if err != nil {
-		return "the sandbox read relay serves a scoped Job only requests that name one repository (/repos/OWNER/REPO, git, raw, or a GraphQL repository(owner:, name:) query)", false
+		return sandboxReadSearchHint, false, false
 	}
 	for _, ref := range refs {
-		ok, lerr := r.repoAllowed(kick, ref)
+		ok, public, lerr := r.repoAllowed(kick, ref)
 		if lerr != nil {
 			r.p.logger.Warn("sandbox read relay: cannot determine repository visibility", "agent", kick.agent, "error", lerr)
-			return "could not determine whether " + ref.String() + " is readable; retry shortly", true
+			return "could not determine whether " + ref.String() + " is readable; retry shortly", true, false
 		}
 		if !ok {
-			return ref.String() + " is outside this Job's repository scope and is not public", false
+			return ref.String() + " is outside this Job's repository scope and is not public", false, false
 		}
+		revalidate = revalidate || !public
 	}
-	return "", false
+	return "", false, revalidate
 }

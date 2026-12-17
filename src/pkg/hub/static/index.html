@@ -536,6 +536,7 @@
     .hive-table tr:hover td { background: rgba(244,199,95,0.04); }
     .ai-methods th, .ai-methods td { text-align: left; }
     .hive-name { font-weight: 600; color: var(--text); }
+    .hive-description { color: var(--muted); font-size: var(--fs-sm); max-width: 32ch; overflow-wrap: anywhere; }
     .hive-org { color: var(--muted); font-size: var(--fs-sm); }
     .acmm-badge { --component-status: var(--status-neutral); display: inline-block; padding: var(--badge-pad-y) var(--badge-pad-x); border-radius: var(--r-pill); font-size: var(--fs-xs); font-weight: 700; white-space: nowrap; cursor: help; background: color-mix(in srgb, var(--component-status) var(--component-tint), transparent); color: var(--component-status); border: var(--line-width) solid color-mix(in srgb, var(--component-status) var(--component-border), transparent); }
     .acmm-1 { --component-status: var(--acmm-level-1); }
@@ -1668,12 +1669,13 @@
         var repoPath = h.org && h.primaryRepo ? h.org + '/' + h.primaryRepo : h.primaryRepo || '';
         var repoLink = repoPath ? '<a href="https://github.com/' + esc(repoPath) + '" target="_blank" class="repo-link">' + esc(h.primaryRepo) + '</a>' : '';
         var repoCount = (h.repos || []).length;
+        var description = h.description ? '<div class="hive-description">' + esc(h.description) + '</div>' : '';
         var htype = (h.hiveType || 'local') === 'hosted'
           ? '<span class="chip-entity" style="display:inline-block" title="Hosted on hive.hivecommons.dev">hosted</span>'
           : '<span class="chip-entity" style="display:inline-block" title="Self-hosted by the owner">local</span>';
         return '<tr>' +
           '<td style="white-space:nowrap">' + contributeButton(h) + '</td>' +
-          '<td style="display:flex;align-items:center;gap:10px"><img src="https://github.com/' + esc(h.org) + '.png" style="width:36px;height:36px;border-radius:var(--r);flex-shrink:0" onerror="this.style.display=\'none\'">' + dot + '<div><span class="hive-name">' + esc(h.name || h.id) + '</span></div></td>' +
+          '<td style="display:flex;align-items:center;gap:10px"><img src="https://github.com/' + esc(h.org) + '.png" style="width:36px;height:36px;border-radius:var(--r);flex-shrink:0" onerror="this.style.display=\'none\'">' + dot + '<div><span class="hive-name">' + esc(h.name || h.id) + '</span>' + description + '</div></td>' +
           '<td>' + htype + '</td>' +
           '<td>' + repoLink + '</td>' +
           '<td>' + repoCount + '</td>' +

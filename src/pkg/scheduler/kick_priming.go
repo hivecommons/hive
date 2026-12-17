@@ -444,6 +444,34 @@ func (s *Scheduler) PrimeWorkflowDispatch(msg KickMessage, d github.WorkflowDisp
 	return msg
 }
 
+// PrimeReviewKick adds "# Relevant Knowledge" to a review swarm kick for
+// repo#number, matched on the files the PR changes (hivecommons/hive#24804):
+// an entry scoped to one of those paths is carried whatever its search
+// score, under the agent's knowledge.agent_scopes and the usual byte cap.
+// changedFiles is called only when a primer is set, so a hive without
+// knowledge never reads the PR's files. Like a contributor's task render it
+// records nothing for the resident kick. Without a primer or without known
+// paths the message is returned unchanged.
+func (s *Scheduler) PrimeReviewKick(msg KickMessage, repo string, number int, changedFiles func() ([]string, bool)) KickMessage {
+	s.mu.RLock()
+	primer := s.primer
+	cfg := s.cfg
+	s.mu.RUnlock()
+	if primer == nil || changedFiles == nil {
+		return msg
+	}
+	paths, known := changedFiles()
+	if !known || len(paths) == 0 {
+		return msg
+	}
+	inj, _ := s.renderKnowledgeAt(primer, cfg, msg.Agent, []github.Issue{{Repo: repo, Number: number}}, "", paths)
+	s.logKnowledgeInjection(msg.Agent, inj, 0, 0)
+	if inj.Section != "" {
+		msg.Message = inj.Section + "\n\n" + msg.Message
+	}
+	return msg
+}
+
 // PrimeComplexityDelta prepends the advisory complexity and static-warning
 // delta for the PR's head (hivecommons/hive#21516) to a reviewer or author
 // kick, so both sides see what the change did to the touched Go files. It
@@ -543,6 +571,13 @@ func (s *Scheduler) logTaskKnowledgeSource(agentName string, task github.Issue, 
 // rendered for a caller that records them. It writes no scheduler state other
 // than the cap-log dedupe key, which only picks the log level.
 func (s *Scheduler) renderKnowledge(primer *knowledge.Primer, cfg *config.Config, agentName string, issues []github.Issue, workflow string) (knowledgeInjection, []string) {
+	return s.renderKnowledgeAt(primer, cfg, agentName, issues, workflow, nil)
+}
+
+// renderKnowledgeAt is renderKnowledge for a caller that knows which files
+// the work touches: paths join the kick context, so path-scoped entries are
+// admitted, and feed the search query.
+func (s *Scheduler) renderKnowledgeAt(primer *knowledge.Primer, cfg *config.Config, agentName string, issues []github.Issue, workflow string, paths []string) (knowledgeInjection, []string) {
 	// Without issues or keywords there is nothing to rank, but pinned entries
 	// (reviewer-stated rules, #19094) load on scope alone, so the primer still
 	// runs when it has any; PrimeForKick then returns only those.
@@ -550,7 +585,7 @@ func (s *Scheduler) renderKnowledge(primer *knowledge.Primer, cfg *config.Config
 	if len(issues) > 0 {
 		keywords = extractKeywordsFor(cfg, issues)
 	}
-	if len(keywords) == 0 {
+	if len(keywords) == 0 && len(paths) == 0 {
 		if !primer.HasPinned() {
 			if len(issues) > 0 {
 				s.logger.Debug("knowledge primer: no keywords extracted from issues", "issue_count", len(issues))
@@ -571,6 +606,7 @@ func (s *Scheduler) renderKnowledge(primer *knowledge.Primer, cfg *config.Config
 	}
 	kc := kickContextFor(cfg, agentName, issues)
 	kc.Workflow = workflow
+	kc.Paths = paths
 	primed := primer.PrimeForKick(context.Background(), scope, kc, keywords)
 	// The issue's own terms matched nothing: search again with the terms
 	// earlier releases used, so leaving the hive's routing words out never
@@ -741,8 +777,8 @@ func (s *Scheduler) KickSummary(agentName string) (KickSummary, bool) {
 // kickContextFor is the kick context a scoped knowledge entry is matched
 // against (#17045): the base lane name (a replica resolves to the agent it
 // replicates) and the union of the primed issues' labels. File paths are not
-// known on the kick path, so entries scoped by paths alone wait for a caller
-// that has them.
+// known on the resident kick path; a caller that has them (PrimeReviewKick,
+// #24804) adds them through renderKnowledgeAt.
 func kickContextFor(cfg *config.Config, agentName string, issues []github.Issue) knowledge.KickContext {
 	kc := knowledge.KickContext{Lane: cfg.BaseAgentName(agentName)}
 	seen := make(map[string]bool)

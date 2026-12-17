@@ -35,6 +35,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -286,6 +287,24 @@ type selfServiceHiveView struct {
 	// Online mirrors the registry entry the hive's heartbeats create; false
 	// until the first accepted heartbeat.
 	Online bool `json:"online"`
+	// PendingActions summarizes the owner-queued management actions (#24791)
+	// so My Hives can show what is waiting for the next heartbeat and what
+	// has already been delivered. Oldest first.
+	PendingActions []selfServiceOwnerActionView `json:"pending_actions,omitempty"`
+}
+
+// selfServiceOwnerActionView is what the API shows about one owner-queued
+// management action. Built by hand like the rest of the view, so a future
+// field on the stored record can never leak by default.
+type selfServiceOwnerActionView struct {
+	ID          string          `json:"id"`
+	Kind        OwnerActionKind `json:"kind"`
+	RequestedBy string          `json:"requested_by"`
+	RequestedAt string          `json:"requested_at"`
+	// Acknowledged flips when the spoke's heartbeat has taken the action
+	// (delivery is at most once); it stays false while the action is queued
+	// and waiting.
+	Acknowledged bool `json:"acknowledged"`
 }
 
 // selfServiceKeySnippets are copy-paste deployment stubs for a self-hosted
@@ -331,7 +350,29 @@ func selfServiceView(h SelfServiceHive, online bool) selfServiceHiveView {
 		ID: h.ID, Owner: h.Owner, Org: h.Org, Repos: h.Repos, DashboardURL: h.DashboardURL, IsPublic: h.IsPublic,
 		CreatedAt: h.CreatedAt, OwnershipCheckedAt: h.OwnershipCheckedAt,
 		LastAcceptedHeartbeatAt: h.LastAcceptedHeartbeatAt, Online: online,
+		PendingActions: selfServiceOwnerActionViews(h.PendingOwnerActions),
 	}
+}
+
+// selfServiceOwnerActionViews projects the stored action map into the API
+// view, oldest first, so the UI can name the action the next heartbeat will
+// deliver. RequestedAt is RFC3339 UTC, which sorts chronologically as text;
+// a malformed stamp sorts last rather than blocking the projection.
+func selfServiceOwnerActionViews(m map[string]*PendingOwnerAction) []selfServiceOwnerActionView {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make([]selfServiceOwnerActionView, 0, len(m))
+	for _, a := range m {
+		if a == nil {
+			continue
+		}
+		out = append(out, selfServiceOwnerActionView{
+			ID: a.ID, Kind: a.Kind, RequestedBy: a.RequestedBy, RequestedAt: a.RequestedAt, Acknowledged: a.Acknowledged,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].RequestedAt < out[j].RequestedAt })
+	return out
 }
 
 // selfServiceOwns reports whether login is the owner of h. Both sides are
@@ -1013,10 +1054,10 @@ func (s *HubServer) pendingOwnerActionForHeartbeat(hiveID string) *OwnerAction {
 	}
 	s.logger.Info("heartbeat: delivering owner action", "hive_id", hiveID, "action_id", oldest.ID, "kind", oldest.Kind, "requested_by", oldest.RequestedBy)
 	return &OwnerAction{
-		ID:           oldest.ID,
-		Kind:         string(oldest.Kind),
-		Args:         oldest.Args,
-		RequestedBy:  oldest.RequestedBy,
-		RequestedAt:  oldest.RequestedAt,
+		ID:          oldest.ID,
+		Kind:        string(oldest.Kind),
+		Args:        oldest.Args,
+		RequestedBy: oldest.RequestedBy,
+		RequestedAt: oldest.RequestedAt,
 	}
 }

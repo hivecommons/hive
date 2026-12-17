@@ -173,6 +173,7 @@ js/inbox.js
 js/inbox-folders.js
 js/inbox-mail.js
 js/inbox-delete.js
+js/inbox-rename.js
 js/inbox-recorder.js
 js/inbox-mail-log.js
 js/inbox-note.js
