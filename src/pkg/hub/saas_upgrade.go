@@ -121,6 +121,41 @@ func stampObservedUpgrade(entry *RegistryEntry, prevStart time.Time) {
 	entry.UpgradeStartedAt = time.Now()
 }
 
+// runningBuildAheadOfTarget reports whether moving a hive from `running` to
+// `target` would be a ROLLBACK (target is the same commit or an ancestor of
+// what the hive already runs).
+//
+// It answers from the cached ancestry table first and only then resolves
+// inline, because its callers are operator-initiated requests rather than the
+// per-beat heartbeat path: one bounded compare-API call is cheap for a click and
+// is the difference between "we could not tell" and "we let it roll backwards".
+// A compare FAILURE is not evidence of a downgrade, so it is logged and treated
+// as "not ahead" rather than blocking a legitimate upgrade during an unrelated
+// GitHub outage.
+func (s *HubServer) runningBuildAheadOfTarget(running, target string) bool {
+	if running == "" || target == "" {
+		return false
+	}
+	if sameCommit(running, target) {
+		return true
+	}
+	atOrAhead, known := commitOrderKnown(running, target)
+	if !known {
+		var err error
+		atOrAhead, err = compareAncestry{logger: s.logger}.IsAncestor(target, running)
+		if err != nil {
+			s.logger.Warn("upgrade guard: could not verify the target is not older than the running build — GitHub compare failed; allowing the upgrade rather than blocking on an unrelated outage",
+				"running", running, "target", target, "error", err)
+			return false
+		}
+	}
+	if atOrAhead {
+		s.logger.Warn("upgrade refused: the resolved target is OLDER than the running build — a downgrade is never applied automatically",
+			"running", running, "target", target)
+	}
+	return atOrAhead
+}
+
 var hubAutoUpgradePath = "/data/saas/hub-auto-upgrade"
 
 // The hub's own auto-upgrade is deliberately NOT given the daily schedule that
@@ -635,11 +670,15 @@ func (s *HubServer) handleUpgradeHive(w http.ResponseWriter, r *http.Request) {
 	// commit, and stays "Upgrading" against a target it cannot reach (#6294).
 	// Resolved OUTSIDE s.mu: the channel lookup may consult GHCR.
 	s.mu.RLock()
-	var regBranch, regImageRef string
+	var regBranch, regImageRef, currentSHA, lastHeartbeat string
+	var found bool
 	for i := range s.registry.Hives {
 		if s.registry.Hives[i].ID == id {
+			found = true
 			regBranch = s.registry.Hives[i].GitBranch
 			regImageRef = s.registry.Hives[i].ImageRef
+			currentSHA = s.registry.Hives[i].GitHash
+			lastHeartbeat = s.registry.Hives[i].LastHeartbeat
 			break
 		}
 	}
@@ -653,18 +692,17 @@ func (s *HubServer) handleUpgradeHive(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "release channel " + reach.Channel + " did not resolve to a commit — try again shortly"})
 		return
 	}
+	// Monotonicity guard. The no-op test below must never be left to the
+	// cache-only ancestry helper: commitAtOrAheadOfTarget answers false both for
+	// "the target is newer" and for "not resolved yet", and a click that lands in
+	// the second window armed an upgrade to a commit that could be OLDER than the
+	// build the hive runs. That rollback was then only visible afterwards, as an
+	// "external" roll in the dashboard. A manual upgrade is a one-shot operator
+	// action, so it can afford the compare-API round-trip the heartbeat path
+	// cannot: decide it here.
+	runningAhead := s.runningBuildAheadOfTarget(currentSHA, reach.SHA)
 	s.mu.Lock()
-	var latestSHA, lastHeartbeat, currentSHA string
-	var found bool
-	for i := range s.registry.Hives {
-		if s.registry.Hives[i].ID == id {
-			found = true
-			lastHeartbeat = s.registry.Hives[i].LastHeartbeat
-			currentSHA = s.registry.Hives[i].GitHash
-			latestSHA = reach.SHA
-			break
-		}
-	}
+	latestSHA := reach.SHA
 	// A hive with no registry entry has never checked in at all, so it is
 	// uncollectible for exactly the reason the empty-heartbeat case is.
 	if !found || !upgradeCollectible(lastHeartbeat, time.Now()) {
@@ -680,7 +718,7 @@ func (s *HubServer) handleUpgradeHive(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": reason})
 		return
 	}
-	if currentSHA != "" && latestSHA != "" && (sameCommit(currentSHA, latestSHA) || commitAtOrAheadOfTarget(currentSHA, latestSHA, s.logger)) {
+	if currentSHA != "" && latestSHA != "" && (sameCommit(currentSHA, latestSHA) || runningAhead) {
 		s.mu.Unlock()
 		// Already at the reachable target is a clean NO-OP, not a refusal.
 		// This is the ordinary shape of an owner clicking Upgrade on a row
