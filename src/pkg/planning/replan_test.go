@@ -642,7 +642,7 @@ func TestReplanLane_ClosedIssueClearsAlert(t *testing.T) {
 	)
 
 	// First run: issue is active (in refs), alert is raised
-	lane.SetActiveIssueRefs(map[string]struct{}{"gh-acme/widgets#123": {}}, map[string]struct{}{"acme/widgets": {}})
+	lane.SetActiveIssueRefs(map[string]struct{}{"gh-acme/widgets#123": {}}, map[string]struct{}{"acme/widgets": {}}, "acme")
 	if n := lane.Run(context.Background()); n != 0 {
 		t.Fatalf("expected 0 replans at cap, got %d", n)
 	}
@@ -658,7 +658,7 @@ func TestReplanLane_ClosedIssueClearsAlert(t *testing.T) {
 		ReplanLaneConfig{IntervalS: 1, Stall: StallConfig{StallThreshold: time.Nanosecond, MaxReplans: 3}},
 		nil,
 	)
-	lane2.SetActiveIssueRefs(map[string]struct{}{"gh-acme/widgets#124": {}}, map[string]struct{}{"acme/widgets": {}})
+	lane2.SetActiveIssueRefs(map[string]struct{}{"gh-acme/widgets#124": {}}, map[string]struct{}{"acme/widgets": {}}, "acme")
 	if n := lane2.Run(context.Background()); n != 0 {
 		t.Fatalf("expected 0 replans for closed issue, got %d", n)
 	}
