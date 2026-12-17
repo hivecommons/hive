@@ -16,7 +16,8 @@
     "working": 2,
     "held": 1,
     "not-work": 1,
-    "unexplained": 1
+    "unexplained": 1,
+    "writeback-suppressed": 0
   },
   "prs": {
     "inspect": 1,
@@ -36,7 +37,8 @@
     "will-merge": 1,
     "held": 1,
     "draft": 3,
-    "unexplained": 1
+    "unexplained": 1,
+    "writeback-suppressed": 1
   },
   "groups": {
     "your-turn": {
@@ -53,7 +55,7 @@
     },
     "blocked": {
       "issues": 0,
-      "prs": 2
+      "prs": 3
     },
     "actionable-now": {
       "issues": 3,
@@ -68,7 +70,7 @@
     "your-turn": 13,
     "waiting-elsewhere": 5,
     "held": 2,
-    "blocked": 2,
+    "blocked": 3,
     "actionable-now": 5,
     "outside": 10
   },
