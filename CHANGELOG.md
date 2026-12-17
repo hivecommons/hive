@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.276.0)
+
+### Added
+
+- An operator can now add or convert an agent into the `reviewer` role under any name: the dashboard's role validation accepts `reviewer`, and the reviewer lane, the review swarm's admission rule and the reviewer autoscaler key on the configured Role instead of the agent's key. A name that carries `review` is still accepted, so pack-defined reviewers are unchanged.
+
+### Changed
+
+- The "Sign-off survives the squash" check and `native-queue-policy` now accept PRs with several authors: a commit passes when its Signed-off-by is from a human the squash represents (the PR author, a commit author, or a Co-authored-by human), an agent commit passes with its owning human's sign-off, and a bot sign-off or a sign-off tied to nobody in the PR still fails; the failure message and `CONTRIBUTING.md` explain the new rule (#24886).
+- `hive-baseline-check.sh` now tells an agent to merge the base only when a PR-local red sits on a branch at least `HIVE_BASELINE_MERGE_BASE_MIN_BEHIND` commits behind (default 10, `0` or `1` restores merge on any drift); a smaller drift returns `FIX_DIFF`. Every base merge is a new head and a full CI run, and agents were adding one to most red PRs that were only a few commits behind.
+- The push relay now paces pushes to an open PR branch: a second push less than `HIVE_PUSH_BRANCH_MIN_INTERVAL` (default 10 minutes, `0` turns it off) after the previous one is parked and goes out with any commits the agent added meanwhile, so several fix commits become one head and one CI run. Pushes that answer a failed required check or a review ask are not paced. Follows the in-flight-run parking of #22652.
+
+### Fixed
+
+- The dashboard's Adopt and Adopt now offerings no longer offer a takeover of work that is not take-over-able: the hive's own PRs (the adoption engine refuses to re-home its own branch, so the row now shows its owner and CI state instead) and any head whose CI or re-review is still running, which stays with its own lane until the run settles red or the review fails (hivecommons/hive#24899, hivecommons/hive#24915, hivecommons/hive#24917). The Adopt dialogs also no longer read "Have the hive adopt ... as <your login>": the takeover is the hive's, and only the decision is recorded as the operator's (hivecommons/hive#24888).
+- The sidebar version chip and menu now say when `/api/version` fails ("Not signed in: reload to sign in again" for 401/403, "Version check failed (HTTP N)" otherwise), keep the last good version marked stale, and no longer show "Version current" or a stuck "Checking…" button for a failed read ([#24916](https://github.com/hivecommons/hive/issues/24916)).
+- Self-report now covers sandbox Job deadline, verify and GitHub read relay (407, 403, 503) failures with a diagnostics bundle, and keeps reports that cannot be filed upstream in a local outbox shown at `/api/selfreport/outbox` and exported with `hivectl selfreport export`.
+
 ## 2026-12-17 (v6.275.0)
 
 ### Added
