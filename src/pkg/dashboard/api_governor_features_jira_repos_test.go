@@ -33,6 +33,9 @@ func TestValidateJiraRepoRules(t *testing.T) {
 		{config.JiraRepoRuleConfig{Label: "hive", Repo: "org/edge"}, true},
 		{config.JiraRepoRuleConfig{Repo: "org/edge"}, false},
 		{config.JiraRepoRuleConfig{Component: "Edge", Repo: "edge"}, false},
+		{config.JiraRepoRuleConfig{Component: "Edge", Repo: "../.."}, false},
+		{config.JiraRepoRuleConfig{Component: "Edge", Repo: "org/."}, false},
+		{config.JiraRepoRuleConfig{Component: "Edge", Repo: "org/.github"}, true},
 	}
 	for _, c := range cases {
 		if got := validateJiraRepoRules([]config.JiraRepoRuleConfig{c.rule}) == ""; got != c.ok {

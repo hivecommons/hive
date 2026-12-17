@@ -1902,11 +1902,22 @@ func validateJiraRepoRules(rules []config.JiraRepoRuleConfig) string {
 		if r.Component == "" && r.Label == "" {
 			return fmt.Sprintf("jira repos[%d] needs a component or a label", i)
 		}
-		if !dashboardOwnerRepoPattern.MatchString(r.Repo) {
+		if !dashboardOwnerRepoPattern.MatchString(r.Repo) || hasDotSegment(r.Repo) {
 			return fmt.Sprintf("jira repos[%d] repo must use owner/name", i)
 		}
 	}
 	return ""
+}
+
+// hasDotSegment reports a "." or ".." path segment, which the owner/name
+// pattern alone accepts.
+func hasDotSegment(repo string) bool {
+	for _, seg := range strings.Split(repo, "/") {
+		if seg == "." || seg == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 var dashboardSecretRefPattern = regexp.MustCompile(`^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))$`)
