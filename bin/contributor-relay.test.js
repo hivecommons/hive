@@ -20499,6 +20499,34 @@ test('#24847 when the session cannot be recreated either, the poll keeps retryin
   } finally { console.error = realErr; teardown(relay); }
 });
 
+// #24851 review: a task exit that still holds currentTask (failCurrentTask from
+// the idle-timeout or prompt-lost path) must not have the readiness poll's
+// synchronous first check fail the same task again from inside the relaunch.
+test('#24851 failCurrentTask with tmux gone and unrecoverable fails the task once and does not recurse', async () => {
+  let gone = false;
+  const relay = loadRelay({ backend: 'claude', paneText: '⏵⏵ bypass permissions on (shift+tab to cycle)\n',
+    sessionMissing: () => gone, newSessionFails: true });
+  await drainMicrotasks();
+  relay.getHubs()[0].authenticated = true;
+  relay.setCliReady(true);
+  assignTask(relay, 't-24851');
+  gone = true;
+  relay.__sent.length = 0;
+  const realErr = console.error; const realLog = console.log;
+  console.error = () => {}; console.log = () => {};
+  let timers;
+  try {
+    timers = withCapturedTimers24847(() => {
+      relay.failCurrentTask('agent idle past the limit', { kind: 'agent' });
+    });
+    assert.strictEqual(relay.getCurrentTask(), null, 'the failed task must be released');
+    const failed = relay.__sent.filter(m => m.type === 'task_failed');
+    assert.strictEqual(failed.length, 1, `expected one task_failed, got ${JSON.stringify(failed)}`);
+    assert.strictEqual(failed[0].task_id, 't-24851');
+    assert.ok(readinessPolls24847(timers).length >= 1, 'no readiness poll was armed after the relaunch');
+  } finally { console.error = realErr; console.log = realLog; teardown(relay); }
+});
+
 // --- #7861: both HIVE_VERDICT lines on the pane ------------------------------
 
 test('#7861 a no_work_needed followed by a narrated PR-less complete keeps no_work_needed and its reason', () => {
