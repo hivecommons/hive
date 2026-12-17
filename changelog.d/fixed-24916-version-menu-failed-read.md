@@ -1,1 +1,0 @@
-- The sidebar version chip and menu now say when `/api/version` fails ("Not signed in: reload to sign in again" for 401/403, "Version check failed (HTTP N)" otherwise), keep the last good version marked stale, and no longer show "Version current" or a stuck "Checking…" button for a failed read ([#24916](https://github.com/hivecommons/hive/issues/24916)).
