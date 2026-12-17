@@ -68,7 +68,7 @@ Checked against `@ampcode/cli` 0.0.1797465653-g86823f. The npm package `@sourceg
 - The unattended flag `--dangerously-allow-all` is still absent from `--help`. The CLI does parse it: `--dangerously-allow-all=banana` exits 1 with `unknown option`. Unknown flags such as `--totally-bogus` are also rejected with exit 1.
 - Without credentials, `-x` now fails on its own: it tries a login flow, prints `Login failed: The operation timed out.` and exits 1 after about 10 s. The hang recorded in slice 2 no longer happens in this case.
 - With a bogus `AMP_API_KEY`, `-x` still produced nothing after 30 s, when the outer timeout killed it.
-- Tool permissions are now set by rules (`amp permissions`), and a run can be given its own settings with `--settings-file`. That route could become a per-run control. It has not been tested here.
+- Tool permissions are now set by rules (`amp permissions`), and a run can be given its own settings with `--settings-file`. The second pass below tests this route.
 
 Amp stays deferred. It needs two things before a slice: a documented unattended flag, or a verified `--settings-file` permission-rule posture, and a run with a bad credential that fails within a bounded time.
 
