@@ -200,6 +200,14 @@ worker_once() {
     return 0
   fi
 
+  # Re-check immediately before the review turn: a grant revoked between the
+  # cycle's first check and the claim must not get one more review.
+  if ! gate_check; then
+    log "$wid refused after claim: $GATE_REASON; releasing $chosen_repo#$chosen_number"
+    "$BIN_DIR/reviewer-claim.sh" release "$chosen_repo" "$chosen_number" "$wid" || true
+    return 0
+  fi
+
   CURRENT_REPO="$chosen_repo"
   CURRENT_NUMBER="$chosen_number"
   log "$wid claimed $chosen_repo#$chosen_number at ${chosen_sha:-unknown-head}"
