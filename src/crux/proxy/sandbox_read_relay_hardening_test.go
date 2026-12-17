@@ -3,6 +3,7 @@ package proxy
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net"
@@ -29,7 +30,7 @@ func relayKeyFrom(t *testing.T, user string) string {
 
 func authReq(user string) *http.Request {
 	req, _ := http.NewRequest(http.MethodConnect, "https://api.github.com:443", nil)
-	req.SetBasicAuth(SandboxReadProxyUser, strings.TrimPrefix(user, SandboxReadProxyUser+":"))
+	req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(user)))
 	return req
 }
 
