@@ -3376,7 +3376,15 @@ contribute-hive-instance profile backend="" mode="docker":
       fi
       _env_tmp="$(mktemp "${INSTANCE_DIR}/contributor.env.XXXXXX")"
       chmod 600 "$_env_tmp"
-      grep -v '^HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT=' "${INSTANCE_DIR}/contributor.env" > "$_env_tmp" || true
+      # grep exits 1 when no line is left (nothing to keep); 2 is a read error,
+      # which must not install a contributor.env holding only the reserve.
+      _grep_rc=0
+      grep -v '^HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT=' "${INSTANCE_DIR}/contributor.env" > "$_env_tmp" || _grep_rc=$?
+      if (( _grep_rc > 1 )); then
+        rm -f -- "$_env_tmp"
+        echo "ERROR: could not read ${INSTANCE_DIR}/contributor.env to apply HIVE_RELAY_QUOTA_RESERVE_PCT." >&2
+        exit 1
+      fi
       printf 'HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT=%s\n' "$((10#$_reserve))" >> "$_env_tmp"
       mv -- "$_env_tmp" "${INSTANCE_DIR}/contributor.env"
     fi

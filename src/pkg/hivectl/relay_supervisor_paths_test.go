@@ -215,7 +215,7 @@ func TestSuperviseRelayReportsALauncherThatCannotStart(t *testing.T) {
 	}
 }
 
-func TestSuperviseRelayStopsTheLauncherWhenItCannotRecordItself(t *testing.T) {
+func TestSuperviseRelayDoesNotLaunchWhenItCannotRecordItself(t *testing.T) {
 	dir := t.TempDir()
 	withSupervisorSeams(t, alivePIDs())
 	// The instance dir sits under a regular file, so the record cannot be written.
@@ -226,8 +226,9 @@ func TestSuperviseRelayStopsTheLauncherWhenItCannotRecordItself(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "record relay supervisor") {
 		t.Fatalf("supervise = %v", err)
 	}
-	if launcher.ProcessState == nil {
-		t.Fatal("the launcher must be stopped and reaped")
+	// The claim comes before the launch, so nothing was started to clean up.
+	if launcher.Process != nil {
+		t.Fatal("the launcher must not start before the supervisor has claimed the instance")
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -26,6 +27,14 @@ import (
 
 const (
 	relaySupervisorFileName = "relay-supervisor.json"
+	// relaySupervisorLockFileName is flocked by the one process allowed to
+	// launch the instance: `relay start` while it spawns the supervisor, then
+	// the supervisor (which inherits it) for its whole run. The kernel drops
+	// the lock when the holder dies, so a crash never leaves it stale.
+	relaySupervisorLockFileName = "relay-supervisor.lock"
+	// relaySupervisorLockFDEnv names the descriptor through which `relay
+	// start` hands its held lock to the supervisor it spawns.
+	relaySupervisorLockFDEnv = "HIVECTL_RELAY_SUPERVISOR_LOCK_FD"
 	// RelayLaunchLogFileName is where the supervisor and its launcher write
 	// their output; the TUI's launcher writes the same file.
 	RelayLaunchLogFileName = "relay-launch.log"
@@ -110,14 +119,103 @@ func removeRelaySupervisor(instance *ProfileStore, pid int) {
 	}
 }
 
-// relaySupervisorAlive reports whether rec's process is still a relay
-// supervisor; a recycled PID running anything else counts as dead.
-func relaySupervisorAlive(ctx context.Context, rec *relaySupervisorRecord) bool {
-	if rec == nil || rec.PID <= 0 || signalRelayPID(rec.PID, 0) != nil {
-		return false
+type relaySupervisorLiveness int
+
+const (
+	relaySupervisorGone relaySupervisorLiveness = iota
+	relaySupervisorLive
+	// relaySupervisorUnknown: the PID exists but its command line could not
+	// be read, so it may well be the supervisor. It is neither signalled nor
+	// reported dead, and its record is kept.
+	relaySupervisorUnknown
+)
+
+// probeRelaySupervisor tells whether rec's process is still a relay
+// supervisor. Only a PID that is gone (ESRCH) or positively runs another
+// program counts as dead; a failed liveness or command-line read is unknown.
+func probeRelaySupervisor(ctx context.Context, rec *relaySupervisorRecord) relaySupervisorLiveness {
+	if rec == nil || rec.PID <= 0 {
+		return relaySupervisorGone
+	}
+	if err := signalRelayPID(rec.PID, 0); err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			return relaySupervisorGone
+		}
+		if !errors.Is(err, syscall.EPERM) {
+			return relaySupervisorUnknown
+		}
 	}
 	args, err := relayProcessArgs(ctx, rec.PID)
-	return err == nil && strings.Contains(args, "relay supervise")
+	switch {
+	case err != nil:
+		return relaySupervisorUnknown
+	case strings.Contains(args, "relay supervise"):
+		return relaySupervisorLive
+	default:
+		return relaySupervisorGone
+	}
+}
+
+// relaySupervisorMayBeAlive is true unless rec's process is positively not a
+// running relay supervisor.
+func relaySupervisorMayBeAlive(ctx context.Context, rec *relaySupervisorRecord) bool {
+	return probeRelaySupervisor(ctx, rec) != relaySupervisorGone
+}
+
+// errRelaySupervisorLocked means another process holds the instance's launch
+// lock: a supervisor is running or `relay start` is spawning one.
+var errRelaySupervisorLocked = errors.New("relay supervisor lock is held")
+
+// lockRelaySupervisor takes the instance's launch lock without waiting.
+func lockRelaySupervisor(instance *ProfileStore) (*os.File, error) {
+	if err := os.MkdirAll(instance.dir, 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(instance.dir, relaySupervisorLockFileName), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, errRelaySupervisorLocked
+		}
+		return nil, err
+	}
+	return f, nil
+}
+
+// inheritedRelaySupervisorLock returns the launch lock `relay start` passed
+// down, when the descriptor it names is this instance's lock file. The
+// descriptor is marked close-on-exec so the launcher does not inherit it.
+func inheritedRelaySupervisorLock(instance *ProfileStore) *os.File {
+	raw := os.Getenv(relaySupervisorLockFDEnv)
+	if raw == "" {
+		return nil
+	}
+	_ = os.Unsetenv(relaySupervisorLockFDEnv)
+	fd, err := strconv.Atoi(raw)
+	if err != nil || fd < 3 {
+		return nil
+	}
+	f := os.NewFile(uintptr(fd), relaySupervisorLockFileName)
+	if f == nil {
+		return nil
+	}
+	held, err := f.Stat()
+	want, werr := os.Stat(filepath.Join(instance.dir, relaySupervisorLockFileName))
+	if err != nil || werr != nil || !os.SameFile(held, want) {
+		_ = f.Close()
+		return nil
+	}
+	syscall.CloseOnExec(fd)
+	// Same open file description as the parent's lock: this succeeds at once
+	// and confirms the lock is still held.
+	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		return nil
+	}
+	return f
 }
 
 // relaySupervisorState is the supervisor half of the status; nil when there
@@ -128,7 +226,7 @@ func relaySupervisorState(ctx context.Context, instance *ProfileStore) *RelaySup
 		return nil
 	}
 	state := RelaySupervisorDead
-	if relaySupervisorAlive(ctx, rec) {
+	if relaySupervisorMayBeAlive(ctx, rec) {
 		state = RelaySupervisorRunning
 	}
 	return &RelaySupervisorV1{PID: rec.PID, State: state}
@@ -157,18 +255,36 @@ func withSupervisor(ctx context.Context, status RelayStatusV1, instance *Profile
 // so the launcher's own cleanup (stopping the container, deleting its staging
 // dirs, syncing credentials back) runs before the supervisor exits.
 func SuperviseRelay(ctx context.Context, instance *ProfileStore, launcher *exec.Cmd, stop <-chan os.Signal) error {
-	if live, _ := readRelaySupervisor(instance); live != nil && live.PID != os.Getpid() && relaySupervisorAlive(ctx, live) {
+	// Claim the instance before launching anything: the lock makes a second
+	// supervisor fail here deterministically instead of racing the record.
+	lock := inheritedRelaySupervisorLock(instance)
+	if lock == nil {
+		var err error
+		if lock, err = lockRelaySupervisor(instance); errors.Is(err, errRelaySupervisorLocked) {
+			return fmt.Errorf("relay already has a supervisor")
+		} else if err != nil {
+			return fmt.Errorf("record relay supervisor: %w", err)
+		}
+	}
+	defer func() { _ = lock.Close() }()
+	if live, _ := readRelaySupervisor(instance); live != nil && live.PID != os.Getpid() && relaySupervisorMayBeAlive(ctx, live) {
 		return fmt.Errorf("relay already has a supervisor (pid %d)", live.PID)
+	}
+	self := os.Getpid()
+	rec := relaySupervisorRecord{PID: self, StartedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	if err := writeRelaySupervisor(instance, rec); err != nil {
+		return fmt.Errorf("record relay supervisor: %w", err)
 	}
 	launcher.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := launcher.Start(); err != nil {
+		removeRelaySupervisor(instance, self)
 		return fmt.Errorf("start relay launcher: %w", err)
 	}
-	self := os.Getpid()
-	rec := relaySupervisorRecord{PID: self, LauncherPID: launcher.Process.Pid, StartedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	rec.LauncherPID = launcher.Process.Pid
 	if err := writeRelaySupervisor(instance, rec); err != nil {
 		_ = syscall.Kill(-launcher.Process.Pid, syscall.SIGTERM)
 		_ = launcher.Wait()
+		removeRelaySupervisor(instance, self)
 		return fmt.Errorf("record relay supervisor: %w", err)
 	}
 	defer removeRelaySupervisor(instance, self)
@@ -197,8 +313,13 @@ func StopRelaySupervisor(ctx context.Context, instance *ProfileStore) (bool, err
 	if err != nil || rec == nil {
 		return false, err
 	}
-	if !relaySupervisorAlive(ctx, rec) {
+	switch probeRelaySupervisor(ctx, rec) {
+	case relaySupervisorGone:
 		_ = os.Remove(instance.RelaySupervisorPath())
+		return false, nil
+	case relaySupervisorUnknown:
+		// Cannot tell it is still the supervisor: leave it and its record
+		// alone, as stopNativeRelay does, and stop the relay by its PID record.
 		return false, nil
 	}
 	if err := signalRelayPID(rec.PID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
@@ -265,6 +386,8 @@ type RelayStartOptions struct {
 	QuotaReserve string
 	// Wait bounds how long start waits for the relay's first status.
 	Wait time.Duration
+	// lock is the held launch lock the supervisor inherits.
+	lock *os.File
 }
 
 // RelayStartError is a start that did not reach a first status. Log names the
@@ -298,9 +421,19 @@ func StartRelayInstance(ctx context.Context, opts RelayStartOptions) (RelayStatu
 	if err != nil {
 		return status(), false, err
 	}
-	if relaySupervisorAlive(ctx, rec) {
+	if relaySupervisorMayBeAlive(ctx, rec) {
 		return waitRelayStarted(ctx, opts, nil, false)
 	}
+	// Hold the launch lock from here until the supervisor has it: a second
+	// `relay start` in this window finds it held and waits for this start
+	// instead of truncating its log and launching the same instance again.
+	lock, err := lockRelaySupervisor(opts.Instance)
+	if errors.Is(err, errRelaySupervisorLocked) {
+		return waitRelayStarted(ctx, opts, nil, false)
+	} else if err != nil {
+		return status(), false, fmt.Errorf("lock relay instance: %w", err)
+	}
+	defer func() { _ = lock.Close() }()
 	if rec != nil {
 		_ = os.Remove(opts.Instance.RelaySupervisorPath())
 	}
@@ -312,10 +445,13 @@ func StartRelayInstance(ctx context.Context, opts RelayStartOptions) (RelayStatu
 	// The status file and PID record of a previous run must not read as
 	// this run's first status.
 	_ = os.Remove(filepath.Join(opts.Instance.dir, "relay-status.json"))
+	opts.lock = lock
 	exited, err := spawnRelaySupervisor(opts)
 	if err != nil {
 		return status(), false, err
 	}
+	// The supervisor now holds the lock through the inherited descriptor;
+	// closing ours (deferred) leaves it held for the supervisor's run.
 	return waitRelayStarted(ctx, opts, exited, true)
 }
 
@@ -386,6 +522,11 @@ func startSupervisorProcess(opts RelayStartOptions) (<-chan error, error) {
 	cmd.Env = append(os.Environ(), RelayLauncherEnv+"="+opts.Launcher, "HIVECTL="+opts.Executable)
 	if opts.QuotaReserve != "" {
 		cmd.Env = append(cmd.Env, RelayQuotaReserveEnv+"="+opts.QuotaReserve)
+	}
+	if opts.lock != nil {
+		// ExtraFiles[0] is descriptor 3 in the supervisor.
+		cmd.ExtraFiles = []*os.File{opts.lock}
+		cmd.Env = append(cmd.Env, relaySupervisorLockFDEnv+"=3")
 	}
 	cmd.Dir = filepath.Dir(opts.Launcher)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
