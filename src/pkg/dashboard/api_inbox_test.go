@@ -102,7 +102,7 @@ func TestInboxFactLinkUsesConnectedVault(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rec := doGet(s, "/api/inbox")
+	rec := doGetInbox(s, "/api/inbox")
 	resp := decodeInboxList(t, rec.Body.Bytes())
 	if rec.Code != http.StatusOK || len(resp.Items) != 1 || resp.Items[0].FactSourceLayer == "" {
 		t.Fatalf("inbox response = %d: %+v", rec.Code, resp)
@@ -119,7 +119,7 @@ func TestInboxEndpoints(t *testing.T) {
 	s, deps := apiServer(t)
 	// No service: still 200 with an empty list so the panel renders its
 	// empty state instead of "Loading inbox…" forever (#17918).
-	rec0 := doGet(s, "/api/inbox")
+	rec0 := doGetInbox(s, "/api/inbox")
 	if rec0.Code != http.StatusOK {
 		t.Fatalf("inbox without service = %d, want 200: %s", rec0.Code, rec0.Body.String())
 	}
@@ -129,7 +129,7 @@ func TestInboxEndpoints(t *testing.T) {
 	// The input-method catalogue is static: it is listed with or without
 	// a service, and never as a source (#18747).
 	assertInboxInputMethods(t, rec0.Body.Bytes())
-	if rec := doGet(s, "/api/inbox/settings"); rec.Code != http.StatusNotFound {
+	if rec := doGetInbox(s, "/api/inbox/settings"); rec.Code != http.StatusNotFound {
 		t.Fatalf("settings without service = %d, want 404", rec.Code)
 	}
 	spek := &inboxTestDest{name: inbox.DestSpekRFC}
@@ -138,7 +138,7 @@ func TestInboxEndpoints(t *testing.T) {
 	deps.Inbox = newInboxTestService(t, deps.Config.Inbox, spek, dibs)
 	deps.KnowledgeConnectors = newTestConnectorSyncer(t, &authConn{state: connector.AuthState{Connected: true, Account: "andy@example.com"}})
 
-	rec := doGet(s, "/api/inbox")
+	rec := doGetInbox(s, "/api/inbox")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -173,7 +173,7 @@ func TestInboxEndpoints(t *testing.T) {
 	if len(spek.got) != 1 || spek.got[0].Repo != "myorg/rfcs" {
 		t.Fatalf("spek requests = %+v (default repo must apply)", spek.got)
 	}
-	resp = decodeInboxList(t, doGet(s, "/api/inbox").Body.Bytes())
+	resp = decodeInboxList(t, doGetInbox(s, "/api/inbox").Body.Bytes())
 	r := resp.Items[0].Routes[inbox.DestSpekRFC]
 	if r == nil || r.Status != inbox.StatusFiled || r.URL != "https://github.com/o/r/issues/1" || len(r.Children) != 1 || resp.Unprocessed != 0 {
 		t.Fatalf("spek route = %+v unprocessed=%d", r, resp.Unprocessed)
@@ -182,7 +182,7 @@ func TestInboxEndpoints(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("dibs route = %d: %s", rec.Code, rec.Body.String())
 	}
-	resp = decodeInboxList(t, doGet(s, "/api/inbox").Body.Bytes())
+	resp = decodeInboxList(t, doGetInbox(s, "/api/inbox").Body.Bytes())
 	if d := resp.Items[0].Routes[inbox.DestDibs]; d == nil || d.Status != inbox.StatusFailed || d.Error != "dibs down" {
 		t.Fatalf("dibs route = %+v", d)
 	}
@@ -191,7 +191,7 @@ func TestInboxEndpoints(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("dismiss = %d: %s", rec.Code, rec.Body.String())
 	}
-	resp = decodeInboxList(t, doGet(s, "/api/inbox").Body.Bytes())
+	resp = decodeInboxList(t, doGetInbox(s, "/api/inbox").Body.Bytes())
 	if !resp.Items[0].Dismissed {
 		t.Fatalf("item not dismissed: %+v", resp.Items[0])
 	}
@@ -224,7 +224,7 @@ func TestInboxSettingsPersistRules(t *testing.T) {
 	if deps.Config.Inbox.Spek.Repo != "o/r" || len(deps.Config.Inbox.Rules) != 1 || deps.Inbox.Config().Spek.Repo != "o/r" {
 		t.Fatalf("config not updated: %+v", deps.Config.Inbox)
 	}
-	if rec := doGet(s, "/api/inbox/settings"); rec.Code != http.StatusOK {
+	if rec := doGetInbox(s, "/api/inbox/settings"); rec.Code != http.StatusOK {
 		t.Fatalf("settings get = %d", rec.Code)
 	}
 }
@@ -282,6 +282,13 @@ func (f *inboxAudioSource) Fetch(_ context.Context, it inbox.Item) (inbox.Conten
 func (f *inboxAudioSource) AudioLink(context.Context, inbox.Item) (inbox.AudioLink, error) {
 	f.links++
 	return f.link, nil
+}
+
+// doGetInbox reads an inbox endpoint as a read-write session: every inbox
+// route is gated to owner, merger and read-write, so tests that are not
+// about the gate itself read through that role.
+func doGetInbox(s *Server, path string) *httptest.ResponseRecorder {
+	return doGetRole(s, path, config.RoleReadWrite, false)
 }
 
 func doGetRole(s *Server, path, role string, verified bool) *httptest.ResponseRecorder {
@@ -350,13 +357,13 @@ func TestInboxAudioAndContentEndpoints(t *testing.T) {
 	if data, err := os.ReadFile(statePath); err != nil || bytes.Contains(data, []byte("cdn.plaud.example")) {
 		t.Fatalf("state file leaks the audio link (err %v): %s", err, data)
 	}
-	list := decodeInboxList(t, doGet(s, "/api/inbox").Body.Bytes())
+	list := decodeInboxList(t, doGetInbox(s, "/api/inbox").Body.Bytes())
 	if !list.Items[0].Pending || list.Items[0].DurationMS != 307100 {
 		t.Fatalf("list item = %+v", list.Items[0])
 	}
 
 	// Content is readable with the listing's auth and carries every section.
-	rec := doGetRole(s, "/api/inbox/plaud/rec-1/content", "", false)
+	rec := doGetRole(s, "/api/inbox/plaud/rec-1/content", config.RoleReadWrite, false)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("content = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -367,7 +374,7 @@ func TestInboxAudioAndContentEndpoints(t *testing.T) {
 	if content.Summary != "the memo" || content.Transcript != "[00:01] A: words" || content.Highlights != "- 05:03" || content.ItemID != "rec-1" {
 		t.Fatalf("content = %+v", content)
 	}
-	if rec := doGetRole(s, "/api/inbox/plaud/nope/content", "", false); rec.Code != http.StatusNotFound {
+	if rec := doGetRole(s, "/api/inbox/plaud/nope/content", config.RoleReadWrite, false); rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown content = %d", rec.Code)
 	}
 }

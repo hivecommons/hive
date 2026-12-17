@@ -30,8 +30,9 @@ const inboxRFCCheckInterval = 10 * time.Minute
 // plaud/wisprflow); with none configured the service still exists and lists
 // nothing, so the dashboard shows the empty state. Items are read from the connector vaults under <baseDir>/connectors;
 // route state persists at <baseDir>/connector-state/_inbox.json (connector
-// names cannot start with "_", so it never collides with a connector), and
-// machine transcripts under <baseDir>/connector-state/transcripts.
+// names cannot start with "_", so it never collides with a connector),
+// per-identity folder state at <baseDir>/connector-state/_inbox-folders.json,
+// and machine transcripts under <baseDir>/connector-state/transcripts.
 func (b *boot) bootInbox(baseDir string) {
 	srcs := b.inboxSources(baseDir, b.cfg.Knowledge.Connectors, b.knowledgeConnectors)
 	kick := func(agent, prompt string) error {
@@ -49,6 +50,10 @@ func (b *boot) bootInbox(baseDir string) {
 	}
 	store := inbox.NewStore(filepath.Join(baseDir, "connector-state", "_inbox.json"))
 	svc := inbox.NewService(b.cfg.Inbox, store, srcs, dashboard.NewInboxDestinations(b.cfg, kick), b.logger)
+	// User-created folders are per-identity sidecar state (folders.go):
+	// folder definitions and (Source, ID) memberships only, no item
+	// content, scoped to the dashboard user.
+	svc.EnableFolders(inbox.NewFolderStore(filepath.Join(baseDir, "connector-state", "_inbox-folders.json")))
 	svc.SetReadiness(dashboard.InboxReadiness(b.cfg))
 	// Machine transcripts stay on this spoke's own data volume; runs only
 	// happen once inbox.transcription is enabled and consented to.
