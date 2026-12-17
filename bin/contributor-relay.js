@@ -1511,6 +1511,8 @@ function quotaWindowKindIsKnown(kind) {
   return QUOTA_SHORT_WINDOW_KINDS.includes(kind) || QUOTA_WEEKLY_WINDOW_KINDS.includes(kind);
 }
 
+const RELAY_QUOTA_STATUS_CACHE_MS = 5000;
+let relayQuotaStatusCache = null;
 function quotaWindowReserve(kind) {
   if (QUOTA_SHORT_WINDOW_KINDS.includes(kind) && QUOTA_GUARD_SHORT_RESERVE !== null) return QUOTA_GUARD_SHORT_RESERVE;
   if (QUOTA_WEEKLY_WINDOW_KINDS.includes(kind) && QUOTA_GUARD_WEEKLY_RESERVE !== null) return QUOTA_GUARD_WEEKLY_RESERVE;
@@ -2654,6 +2656,38 @@ function checkRelayControl() {
   }
 }
 
+// The quota reading the guard decides on, for the status file (#24846 H6):
+// source is `file` for an explicit reading, `automatic` for the published one
+// and `unprovisioned` when there is none; left_percent is the lowest remaining
+// window that applies to this model and reserve_percent that window's reserve,
+// both null unless the reading is fresh. Cached so status writes stay cheap.
+function relayQuotaStatus() {
+  const now = Date.now();
+  if (relayQuotaStatusCache && now - relayQuotaStatusCache.at < RELAY_QUOTA_STATUS_CACHE_MS) return relayQuotaStatusCache.value;
+  const value = { source: 'unprovisioned', left_percent: null, reserve_percent: null };
+  try {
+    if (QUOTA_GUARD_MODE !== 'off') {
+      const reading = readContributorQuotaReading();
+      if (reading && reading.state !== 'unprovisioned') {
+        value.source = (QUOTA_READING_JSON || QUOTA_READING_FILE) ? 'file' : 'automatic';
+        if (reading.state === 'available') {
+          for (const window of (reading.limits || [])) {
+            if (!quotaWindowAppliesToModel(window)) continue;
+            const remaining = Number(window.pct_remaining ?? window.remaining_pct);
+            if (!Number.isFinite(remaining)) continue;
+            if (value.left_percent === null || remaining < value.left_percent) {
+              value.left_percent = remaining;
+              value.reserve_percent = quotaWindowReserve((window.kind || '').toString());
+            }
+          }
+        }
+      }
+    }
+  } catch (_) { /* a status write must never fail on the reading */ }
+  relayQuotaStatusCache = { at: now, value };
+  return value;
+}
+
 function writeRelayStatus() {
   let temporary;
   try {
@@ -2666,6 +2700,7 @@ function writeRelayStatus() {
     const status = {
       pid: process.pid, started_at: relayStartedAt, session: relaySession,
       contributor_protocol_version: RELAY_PROTOCOL_VERSION,
+      quota: relayQuotaStatus(),
       adopted_scope_version: adoptedScopeVersion, adopted_at: adoptedAt,
       subscriptions: hubs.map(hub => {
         const readiness = relayReadiness(hub);

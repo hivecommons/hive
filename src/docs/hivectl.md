@@ -2189,6 +2189,7 @@ With `-o json` (or `yaml`, `jsonl`), `stop`, `drain` and `resume` print one [res
 | `reason` | Why, when the state has one: `no_work`, `quota_held`, `cli_not_ready`, `drained` (idle after `relay drain`), `drain_requested` (draining after `relay drain`), `all_subscriptions_disabled`, `no_repositories_selected`; for `error`, `pid_record_unreadable`, `status_unavailable` (not written yet, or written to a rootless-Docker staging copy), `status_unreadable` or `status_stale` (left by an earlier run). |
 | `isolation` | `runtime` is `docker`, `podman` or `native`; `mode` is the launcher's recorded mode (`krun`, `headless`, …) when it recorded one. |
 | `task` | The current task, or `null`: `id`, `repo` (`owner/repo` on GitHub, else the relay's canonical repository ID), `number` and `started_at`, each omitted when the relay did not report it. |
+| `quota` | The reading behind quota holds: `source` (`automatic`, `file` or `unprovisioned`), `left_percent` (the tightest remaining window) and `reserve_percent` (the reserve that triggers a hold). The percentages are `null` when there is no fresh reading. Omitted by relays that predate it; advertised as `relay.status_quota`. |
 
 `relay start`, `pause` and `hand-back` are not available yet; start a relay with `just contribute-hive-instance <name>` until they land.
 
