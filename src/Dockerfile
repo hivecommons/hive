@@ -660,6 +660,15 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
 # Instead, fetch the exact per-arch artifact and SHA-256 from the release
 # manifest, the same posture as the agy layer above:
 #   https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=${MUSE_VERSION}&file=manifest.json
+# The SHA-256 ARGs below are that manifest's own published checksums
+# (artifacts.x86_linux.checksum / artifacts.aarch64_linux.checksum), not
+# digests computed from our own download: cli-pin-bump.sh resolves the channel
+# manifest (api.meta.ai/muse-code/channels/muse-stable), follows its
+# manifest_url to this release manifest, and refuses to emit a pin unless the
+# downloaded artifact's SHA-256 equals the manifest value — so a pin can only
+# land when the download and the vendor-published checksum agree. Re-verify
+# any pin straight against the vendor, no repo tooling needed:
+#   curl -fsSL '<manifest URL above>' | jq -r '.artifacts | to_entries[] | "\(.key) \(.value.checksum)"'
 #
 # SIZE: this is a ~250-265 MB static binary per arch — by far the largest CLI
 # layer in this image. That cost is deliberate and worth stating: muse is the
@@ -671,9 +680,9 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
 # credential at $HOME/.config/muse/auth.json seeded by an operator
 # (`muse login` / `muse auth set --api-key-stdin`). The image supplies only the
 # binary, exactly as the agy layer does for Google OAuth.
-ARG MUSE_VERSION=1.4.1-R4503.1
-ARG MUSE_SHA256_AMD64=8b53c9cdbc025bc2d9068bc7016e2c1e51c3a0c608821da17528ad23be900a12
-ARG MUSE_SHA256_ARM64=a6d46239975adac282aa829d2a5bd1cd3119334c18ecfa776d4377daebddb595
+ARG MUSE_VERSION=1.5.0-R11039.1
+ARG MUSE_SHA256_AMD64=7dba01d1065a465f30db9a2042cc257cfd754975f34313e26f4ae8ab5240428d
+ARG MUSE_SHA256_ARM64=f93d50f77f28344fe3ca10d15cd31114088e41d269e5b03a89d5362af1698666
 RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
     case "$ARCH" in \
       amd64|x86_64) MUSE_FILE=muse-x86-linux; MUSE_SHA256="$MUSE_SHA256_AMD64" ;; \
