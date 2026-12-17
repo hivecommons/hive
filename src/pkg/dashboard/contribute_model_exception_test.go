@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/agentaudit"
 )
 
 func exceptionHub(t *testing.T) *ContributeWSHub {
@@ -233,5 +235,119 @@ func TestGovernorHubModelExceptionPanelWiring(t *testing.T) {
 	}
 	if !strings.Contains(string(bundle), "hub-model-exceptions") {
 		t.Error("the shipped dashboard bundle lacks the exception panel; run make dashboard-gen")
+	}
+}
+
+// hivecommons/hive#24654: an exception granted or removed after a relay
+// connected must reach that live connection, not only the profile on disk. A
+// connection keeps the profile copy it took at connect, so without a refresh
+// the recheck a tightened filter runs (#24278) holds a relay whose exception
+// was granted afterwards, and keeps serving one whose exception was removed,
+// until the relay reconnects.
+
+// exceptionRelayServer wires an apiServer (whose contributeHub is live) with a
+// connected relay for contributor alice holding the given exception and the
+// given model on record, plus an owner-authenticated do() for the exception
+// routes.
+func exceptionRelayServer(t *testing.T, rejectUnknown bool, ex *ContributorModelException, model string) (*Server, *ContributeWSHub, *ContributorConnection, func(method, body string) *httptest.ResponseRecorder) {
+	t.Helper()
+	setupContributeEnv(t)
+	if err := saveContributorProfile(&ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "contributor", ModelException: ex}); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := apiServer(t)
+	s.deps.Config.Hub.ContributeAllowModels = []string{"anthropic/*"}
+	s.deps.Config.Hub.ContributeRejectUnknownModels = rejectUnknown
+	hub := s.contributeHub
+	c := fixConn(hub, "alice", nil, time.Now())
+	c.mu.Lock()
+	c.profile.ContributorID = "c-alice"
+	c.cliBackend = "omp"
+	c.model = model
+	c.mu.Unlock()
+	do := func(method, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/api/contributors/c-alice/model-exception", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Hive-Role", "owner")
+		req.Header.Set(ownerRoleVerifiedHeader, "true")
+		rec := httptest.NewRecorder()
+		s.mux.ServeHTTP(rec, req)
+		return rec
+	}
+	return s, hub, c, do
+}
+
+func exceptionConnProfile(c *ContributorConnection) *ContributorModelException {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.profile.ModelException
+}
+
+// Issue scenario 1: a relay connects with model M while no exception exists,
+// the owner grants an exception covering M, then turns on Reject Unknown
+// Models. The recheck on the relay's next model-less ready leaves it unheld
+// and writes no relay_rejected row.
+func TestModelExceptionGrantedAfterConnectSurvivesTightenedFilter(t *testing.T) {
+	s, hub, c, do := exceptionRelayServer(t, false, nil, recheckUnlistedModel)
+	if rec := do(http.MethodPut, `{"models":["`+recheckUnlistedModel+`"],"no_expiry":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("owner grant got %d: %s", rec.Code, rec.Body.String())
+	}
+	if ex := exceptionConnProfile(c); ex == nil || len(ex.Models) != 1 || ex.Models[0] != recheckUnlistedModel {
+		t.Fatalf("the live connection's profile must carry the granted exception, got %+v", ex)
+	}
+	s.deps.Config.Hub.ContributeRejectUnknownModels = true
+	(&wsSession{h: hub, contributor: c}).recheckReportedModel(WSMessage{Type: "ready"})
+	if gate := hub.modelHoldGate(c); gate != nil {
+		t.Fatalf("a model the granted exception admits must not be held, got %+v", gate)
+	}
+	if rows := relayAuditEntries(t, hub, agentaudit.AuditRelayRejected); len(rows) != 0 {
+		t.Fatalf("no relay_rejected row expected, got %+v", rows)
+	}
+}
+
+// Issue scenario 2: a relay is connected and admitted only by its exception.
+// The owner removes the exception; the recheck on the relay's next model-less
+// ready holds it and records the hold.
+func TestModelExceptionRemovedAfterConnectHoldsAdmittedRelay(t *testing.T) {
+	_, hub, c, do := exceptionRelayServer(t, true, &ContributorModelException{Models: []string{recheckUnlistedModel}}, recheckUnlistedModel)
+	if ex := exceptionConnProfile(c); ex == nil {
+		t.Fatal("precondition: the connection must start with the exception")
+	}
+	if rec := do(http.MethodDelete, ""); rec.Code != http.StatusOK {
+		t.Fatalf("owner delete got %d: %s", rec.Code, rec.Body.String())
+	}
+	if ex := exceptionConnProfile(c); ex != nil {
+		t.Fatalf("the live connection's profile must drop the removed exception, got %+v", ex)
+	}
+	(&wsSession{h: hub, contributor: c}).recheckReportedModel(WSMessage{Type: "ready"})
+	if gate := hub.modelHoldGate(c); gate == nil || gate.Reason != taskUnavailableModelNotAccepted {
+		t.Fatalf("removing the only admitting exception must hold the relay, got %+v", gate)
+	}
+	rows := relayAuditEntries(t, hub, agentaudit.AuditRelayRejected)
+	if len(rows) != 1 || !strings.Contains(rows[0].Detail, "reason="+taskUnavailableModelNotAccepted) {
+		t.Fatalf("want one relay_rejected row for the hold, got %+v", rows)
+	}
+}
+
+// Issue scenario 3: a relay is held for model M. The owner grants an exception
+// covering M. The hold lifts at once, with no further frame from the relay.
+func TestModelExceptionGrantedAfterConnectLiftsHoldImmediately(t *testing.T) {
+	_, hub, c, do := exceptionRelayServer(t, true, nil, recheckUnlistedModel)
+	sess := &wsSession{h: hub, contributor: c}
+	sess.recheckReportedModel(WSMessage{Type: "ready"})
+	if gate := hub.modelHoldGate(c); gate == nil || gate.Reason != taskUnavailableModelNotAccepted {
+		t.Fatalf("precondition: the relay must be held for the unlisted model, got %+v", gate)
+	}
+	if rows := relayAuditEntries(t, hub, agentaudit.AuditRelayRejected); len(rows) != 1 {
+		t.Fatalf("precondition: want one relay_rejected row, got %+v", rows)
+	}
+	if rec := do(http.MethodPut, `{"models":["`+recheckUnlistedModel+`"],"no_expiry":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("owner grant got %d: %s", rec.Code, rec.Body.String())
+	}
+	if gate := hub.modelHoldGate(c); gate != nil {
+		t.Fatalf("granting the exception must lift the hold without a reconnect, got %+v", gate)
+	}
+	if rows := relayAuditEntries(t, hub, agentaudit.AuditRelayRejected); len(rows) != 1 {
+		t.Fatalf("the lifted hold must not add a relay_rejected row, got %+v", rows)
 	}
 }
