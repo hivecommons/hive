@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -17,6 +18,19 @@ import (
 var ErrOwnerActionKubernetes = errors.New("kubernetes deployment: use the in-cluster self-patch path")
 
 const ownerActionImageRepo = "ghcr.io/hivecommons/hive:"
+
+var (
+	// ownerUpgradeInFlight keeps a second owner-approved Compose upgrade from
+	// starting while the helper is still running the first.
+	ownerUpgradeInFlight atomic.Bool
+	// runOwnerUpgradeInBackground runs a Compose upgrade off the heartbeat
+	// goroutine; tests replace it to wait for the result.
+	runOwnerUpgradeInBackground = func(f func()) { go f() }
+)
+
+// HiveRestartAudit is the audit action every restart path writes, so the
+// in-cluster owner-action restart lands in the same audit trail.
+const HiveRestartAudit = hiveRestartAudit
 
 // OwnerActionImageRef resolves an approved upgrade or switch_channel action's
 // arguments to the Hive image ref to roll onto: a release channel tag, or a
@@ -77,18 +91,51 @@ func (s *Server) RunOwnerLifecycleAction(kind string, args map[string]string, re
 		if !deployment.UpgradeSupported {
 			return fmt.Errorf("%s", deployment.Reason)
 		}
-		if err := s.runStandaloneUpgradeRef(ref, requester, deployment); err != nil {
-			s.rememberDashboardUpgradeState(dashboardUpgradeState{State: dashboardUpgradeStateFailed, UpdatedAt: time.Now().UTC(), Reason: err.Error()})
-			return err
+		if deployment.Runtime == deploymentRuntimePodmanQuadlet {
+			// Writes a request for the host bridge and returns at once.
+			if err := s.runStandaloneUpgradeRef(ref, requester, deployment); err != nil {
+				s.rememberOwnerUpgradeFailed(err)
+				return err
+			}
+			s.rememberOwnerUpgradeStarted(ref, requester, deployment)
+			return nil
 		}
-		now := time.Now().UTC()
-		s.rememberDashboardUpgradeState(dashboardUpgradeState{
-			State: dashboardUpgradeStateStarted, Target: ref, StartedFrom: versionHash,
-			StartedAt: now, UpdatedAt: now, Action: deployment.UpgradeAction,
+		// The Compose helper runs for up to standaloneUpgradeTimeout, longer
+		// than livezHeartbeatStallMax, and this is called on the heartbeat
+		// goroutine. Check what can fail fast here, then run the helper in the
+		// background so the heartbeat loop keeps beating; the upgrade's outcome
+		// is reported through the dashboard upgrade state, like the button's.
+		if standaloneUpgradeHelper(s.deps.Config) == "" {
+			return fmt.Errorf("standalone upgrade helper is not configured or executable")
+		}
+		if !ownerUpgradeInFlight.CompareAndSwap(false, true) {
+			return fmt.Errorf("an owner-approved upgrade is already running")
+		}
+		s.rememberOwnerUpgradeStarted(ref, requester, deployment)
+		runOwnerUpgradeInBackground(func() {
+			defer ownerUpgradeInFlight.Store(false)
+			if err := s.runStandaloneUpgradeRef(ref, requester, deployment); err != nil {
+				s.rememberOwnerUpgradeFailed(err)
+				if s.logger != nil {
+					s.logger.Error("owner-approved upgrade failed", "runtime", deployment.Runtime, "ref", ref, "requested_by", requester, "error", err)
+				}
+			}
 		})
-		s.AuditLog(requester, "self_upgrade", deployment.Runtime+" owner action "+ref, "")
 		return nil
 	default:
 		return fmt.Errorf("owner action %q is not a lifecycle action", kind)
 	}
+}
+
+func (s *Server) rememberOwnerUpgradeStarted(ref, requester string, deployment deploymentInfo) {
+	now := time.Now().UTC()
+	s.rememberDashboardUpgradeState(dashboardUpgradeState{
+		State: dashboardUpgradeStateStarted, Target: ref, StartedFrom: versionHash,
+		StartedAt: now, UpdatedAt: now, Action: deployment.UpgradeAction,
+	})
+	s.AuditLog(requester, "self_upgrade", deployment.Runtime+" owner action "+ref, "")
+}
+
+func (s *Server) rememberOwnerUpgradeFailed(err error) {
+	s.rememberDashboardUpgradeState(dashboardUpgradeState{State: dashboardUpgradeStateFailed, UpdatedAt: time.Now().UTC(), Reason: err.Error()})
 }

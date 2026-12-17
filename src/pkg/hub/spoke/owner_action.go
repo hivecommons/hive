@@ -66,7 +66,12 @@ func (p *OwnerActionPolicy) dispatch(resp *HeartbeatResponse, callback OwnerActi
 	if callback == nil {
 		return ownerActionAck{ID: a.ID, Result: "failed: this spoke cannot run owner actions"}
 	}
-	p.load(logger)
+	if err := p.load(); err != nil {
+		// An unreadable or corrupt record cannot prove an approval has not
+		// already run, so fail closed, as an unwritable one does below.
+		logger.Error("owner action not run: replay record unusable", "action_id", a.ID, "kind", a.Kind, "path", p.consumedPath(), "error", err)
+		return ownerActionAck{ID: a.ID, Result: ownerActionFailure(fmt.Errorf("replay record unusable: %w", err))}
+	}
 	for id, expiresAt := range p.consumed {
 		if expiresAt <= now.Unix() {
 			delete(p.consumed, id)
@@ -104,26 +109,30 @@ func (p *OwnerActionPolicy) consumedPath() string {
 	return filepath.Join(spokeVerifierStateDir, ownerActionConsumedFile)
 }
 
-func (p *OwnerActionPolicy) load(logger *slog.Logger) {
+// load reads the persisted replay record once. A missing record is an empty
+// one; any other read or parse error is returned and load retries on the next
+// dispatch, so the policy stays closed until the record is readable again.
+func (p *OwnerActionPolicy) load() error {
 	if p.loaded {
-		return
+		return nil
 	}
-	p.loaded = true
 	raw, err := os.ReadFile(p.consumedPath())
 	if err != nil {
-		if !os.IsNotExist(err) {
-			logger.Warn("owner action replay record unreadable", "path", p.consumedPath(), "error", err)
+		if os.IsNotExist(err) {
+			p.loaded = true
+			return nil
 		}
-		return
+		return err
 	}
 	var stored map[string]int64
 	if err := json.Unmarshal(raw, &stored); err != nil {
-		logger.Warn("owner action replay record corrupt", "path", p.consumedPath(), "error", err)
-		return
+		return fmt.Errorf("corrupt: %w", err)
 	}
 	for id, exp := range stored {
 		p.consumed[id] = exp
 	}
+	p.loaded = true
+	return nil
 }
 
 func (p *OwnerActionPolicy) save() error {

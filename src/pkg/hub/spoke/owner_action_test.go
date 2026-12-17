@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -161,6 +162,36 @@ func TestOwnerActionRequiresIndependentApproval(t *testing.T) {
 		ack := policy.dispatch(send(a, true), func(*OwnerAction) error { return errors.New("bridge\nnot mounted") }, now, logger)
 		if ack != (ownerActionAck{ID: a.ID, Result: "failed: bridge not mounted"}) {
 			t.Fatalf("ack = %+v", ack)
+		}
+	})
+
+	t.Run("corrupt replay record is not run", func(t *testing.T) {
+		a, approval := action, *action.Approval
+		a.ID, a.Approval = "oa-owner-corrupt-record", &approval
+		sign(&a, hiveID, ownerPriv)
+		stateDir := spokeVerifierStateDir
+		spokeVerifierStateDir = t.TempDir()
+		defer func() { spokeVerifierStateDir = stateDir }()
+		path := filepath.Join(spokeVerifierStateDir, ownerActionConsumedFile)
+		if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		policy := NewOwnerActionPolicy(hiveID, cfg, dashboard)
+		calls := 0
+		callback := func(*OwnerAction) error { calls++; return nil }
+		ack := policy.dispatch(send(a, true), callback, now, logger)
+		if calls != 0 || ack.ID != a.ID || !strings.HasPrefix(ack.Result, "failed: replay record unusable") {
+			t.Fatalf("calls = %d, ack = %+v", calls, ack)
+		}
+		if raw, _ := os.ReadFile(path); string(raw) != "{not json" {
+			t.Fatalf("corrupt record was overwritten: %q", raw)
+		}
+		// Once the record is readable again the same policy runs the action.
+		if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if ack := policy.dispatch(send(a, true), callback, now, logger); calls != 1 || ack.Result != OwnerActionResultOK {
+			t.Fatalf("after repair: calls = %d, ack = %+v", calls, ack)
 		}
 	})
 

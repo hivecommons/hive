@@ -63,7 +63,11 @@ func (b *boot) runOwnerAction(a *spoke.OwnerAction) error {
 			return err
 		}
 		if a.Kind == "restart" {
-			return spoke.RolloutRestartSelf(b.logger)
+			if err := spoke.RolloutRestartSelf(b.logger); err != nil {
+				return err
+			}
+			b.dashSrv.AuditLog(actor, dashboard.HiveRestartAudit, "kubernetes owner action", "")
+			return nil
 		}
 		image, err := dashboard.OwnerActionImageRef(a.Kind, a.Args)
 		if err != nil {
