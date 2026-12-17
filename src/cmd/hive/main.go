@@ -6173,6 +6173,25 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						)
 					}
 					ignoredWedged := wedgedKickAgents(wedged)
+					kickTimes := agentKickTimes(statuses, inFlight)
+					// Inception (spek) sessions whose agent is mid-turn hold the
+					// drain like a kicked turn: the restart replaces the pod and
+					// ends every session, losing the turn in progress (#24513).
+					// A session idle at its prompt is not counted, however long
+					// it has been open.
+					var overdueSessionTurns int
+					if b.dashSrv != nil {
+						now := selfUpgradeDrainNow()
+						names, since, overdue := sessionTurnsInFlight(b.dashSrv.SessionTurnsInFlight(now), now, sessionTurnMaxHold)
+						overdueSessionTurns = overdue
+						inFlight = append(inFlight, names...)
+						for name, at := range since {
+							if kickTimes == nil {
+								kickTimes = make(map[string]time.Time)
+							}
+							kickTimes[name] = at
+						}
+					}
 					drainTimeout := b.cfg.Hub.EffectiveUpgradeDrainTimeout()
 					if spoke.UpgradeInterruptRequested() && drainTimeout > 0 && len(inFlight) > 0 {
 						// The owner chose "Upgrade now (interrupt turns)" on the
@@ -6182,10 +6201,17 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						drainTimeout = 0
 					}
 					dec := selfUpgradeDrain.decide(targetSHA, inFlight, drainTimeout, selfUpgradeDrainNow())
-					selfUpgradeDrain.setKickTimes(agentKickTimes(statuses, inFlight))
+					selfUpgradeDrain.setKickTimes(kickTimes)
+					if dec.Proceed && overdueSessionTurns > 0 {
+						b.logger.Warn("self-upgrade drain: proceeding past Inception sessions mid-turn longer than the hold limit",
+							"target", targetSHA,
+							"sessions", overdueSessionTurns,
+							"max_hold", sessionTurnMaxHold,
+						)
+					}
 					switch {
 					case !dec.Proceed:
-						b.logger.Info("self-upgrade deferred: draining in-flight agent kicks",
+						b.logger.Info("self-upgrade deferred: draining in-flight agent kicks and mid-turn sessions",
 							"target", targetSHA,
 							"current", gitShort,
 							"in_flight", dec.InFlight,
