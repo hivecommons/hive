@@ -732,3 +732,33 @@ func TestFixTaskSchedulerOnlySettlesWithDispatchPRs(t *testing.T) {
 		}
 	}
 }
+
+// hivecommons/hive#24841: the queue is global but the slots are per relay. A
+// fix held by one relay must not fill another single-slot relay's slot.
+func TestFixQueueOtherRelaysFixDoesNotFillMySlot(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	now := time.Now()
+	a := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), now)
+	b := fixConn(hub, "bob", fixCaps(capFixPRInterrupt), now)
+	hub.fixQueue().Enqueue("", fixqueue.Item{Repo: "org/r", Number: 1, Title: "one", Cause: fixqueue.Cause{Signature: "check-failing:a"}})
+	if msg := hub.selectFixTask(a); msg == nil || msg.Kind != taskKindFixPR {
+		t.Fatalf("alice should take the first fix: %+v", msg)
+	}
+
+	// Empty queue: bob takes ordinary work, not fix_pr_in_flight.
+	if msg := hub.selectFixTask(b); msg != nil {
+		t.Fatalf("bob with nothing queued should fall through to issues: %+v", msg)
+	}
+
+	hub.fixQueue().Enqueue("", fixqueue.Item{Repo: "org/r", Number: 2, Title: "two", Cause: fixqueue.Cause{Signature: "check-failing:b"}})
+	msg := hub.selectFixTask(b)
+	if msg == nil || msg.Kind != taskKindFixPR || msg.Number != 2 {
+		t.Fatalf("bob should be assigned the queued fix: %+v", msg)
+	}
+
+	// A relay that holds a fix in its only slot still waits (#22181).
+	hub.fixQueue().Enqueue("", fixqueue.Item{Repo: "org/r", Number: 3, Title: "three", Cause: fixqueue.Cause{Signature: "check-failing:c"}})
+	if msg := hub.selectFixTask(a); msg == nil || msg.Reason != taskUnavailableFixInFlight {
+		t.Fatalf("alice holds her slot, new work must wait: %+v", msg)
+	}
+}

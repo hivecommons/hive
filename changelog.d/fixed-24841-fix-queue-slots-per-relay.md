@@ -1,0 +1,1 @@
+- A fix held by one relay no longer fills the slots of every other relay. The fix queue stays global, but each relay's slots count only the fixes it holds, so an idle relay gets queued rework or ordinary issues instead of `fix_pr_in_flight`. ([#24841](https://github.com/hivecommons/hive/issues/24841))

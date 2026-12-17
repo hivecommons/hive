@@ -881,3 +881,25 @@ func TestDeclinedFixLeaseReleased(t *testing.T) {
 		t.Fatalf("items should NOT be requeued for Drop: %v", queued)
 	}
 }
+
+// hivecommons/hive#24841: a dispatch held by one relay does not count against
+// another relay's slots.
+func TestBoundarySlotsAreCountedPerRelay(t *testing.T) {
+	c := newClock()
+	s := newSched(c)
+	s.Enqueue("", red(1, time.Hour, c))
+	s.Enqueue("", red(2, time.Hour, c))
+	a, b := Capacity{Max: 1, Relay: "relay-a"}, Capacity{Max: 1, Relay: "relay-b"}
+	if d := s.DispatchAtBoundary("", a); d == nil || d.Items[0].Number != 1 {
+		t.Fatalf("relay A dispatch = %+v", d)
+	}
+	if s.DispatchAtBoundary("", a) != nil {
+		t.Fatal("relay A exceeded its own slot")
+	}
+	if d := s.DispatchAtBoundary("", b); d == nil || d.Items[0].Number != 2 {
+		t.Fatalf("relay B should not be blocked by relay A's fix: %+v", d)
+	}
+	if s.HeldBy("relay-a") != 1 || s.HeldBy("relay-b") != 1 {
+		t.Fatalf("held = %d/%d, want 1/1", s.HeldBy("relay-a"), s.HeldBy("relay-b"))
+	}
+}
