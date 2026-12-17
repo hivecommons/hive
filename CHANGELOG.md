@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.257.0)
+
+### Added
+
+- `hivectl ai-login claude` signs Claude Code in through a browser link without a terminal ([#24542](https://github.com/hivecommons/hive/issues/24542)): it runs Claude Code's own `claude auth login` with pipes instead of a TTY and streams the browser link as JSON lines (`open_url`, `need_code`, `done` with account and expiry, schema `hive.ai_login/v1`), reading the pasted code from stdin and never printing it. Credentials land in `~/.claude/.credentials.json`, the file the contributor relay launcher already stages from, so the existing access-token-only and re-stage rules hold unchanged. `--status` reports the login as signed_in, expiring, expired or signed_out as JSON, and `hivectl capabilities` lists the feature as `ai_login.claude` and reports, under `feature_availability`, whether the claude CLI is on this machine's PATH, for clients such as Forager.
+- Settings → General now has a one-line Description field where a hive owner sets, changes or clears `project.description`, the summary a hub lists next to the hive's name, so owners of hosted hives no longer have to edit the configuration file; a value with markup, a link, a second line or more than 200 characters is refused with the reason, and `governor.general_settings` in the admin MCP accepts the same field ([#24616](https://github.com/hivecommons/hive/issues/24616)).
+
+### Fixed
+
+- **Hub navbar overlap**: The avatar/flag cluster no longer overlaps the "Benchmarks" nav item at ~1280px. The nav's grid track now uses `minmax(0, max-content)` so it can shrink; the nav declares `min-width: 0; overflow: hidden` and its links `overflow: hidden; text-overflow: ellipsis` so items truncate with an ellipsis before anything can overlap. The avatar cluster stays in the nav's flex flow with `flex: none` and is never absolutely positioned.
+
+- **Beginner tier rebalance**: Beginner "My Hives" now shows one full-width row per hive with: hive name (unbroken, ellipsized if needed), plain state word ("Ready" / "Needs attention" / "Setting up"), the repo as `owner/name` linked to its forge, one honest activity line ("Last active 12 minutes ago" or "No activity yet" — never a fabricated relative time), and a single "Open your hive" primary action. A hive that went offline and was pruned from the registry reads "Needs attention" with "Last active …" from its offline record, never "Setting up" / "No activity yet" — only a hive the hub has truly never heard from is "Setting up". The page-level "N hives need attention. See what needs fixing." line remains as the only pointer into attention detail. Hidden in Beginner: Usage panel, fleet table and columns, GROUP BY, saved views, both search boxes, version SHA badge with behind/next-check/Upgrade, per-row toggles, SURGE, Iss/PRs/Ctr. Intermediate and Full tiers unchanged.
+
 ## 2026-12-17 (v6.256.1)
 
 ### Fixed
