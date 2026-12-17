@@ -10568,6 +10568,7 @@ function waitForCLI() {
   let unrecognisedDialogTicks = 0;
   return new Promise((resolve, reject) => {
     const start = Date.now();
+    // Tests find this poll by its name (readinessPolls24847); keep it `check`.
     const check = () => {
       // #7863: a missing SESSION is a hard condition, not `starting`. Handle it
       // before classifying the (necessarily empty) capture.
@@ -12899,14 +12900,9 @@ function relaunchCLI() {
   try {
     launchCmd = typeLaunchCommand();
   } catch (e) {
-    // hivecommons/hive#24847: when the tmux server is gone the send-keys
-    // above throws, and before this the throw skipped armCLIReadyWait() —
-    // the only place the #7863 recovery (recreate the session, type the
-    // launch) lives. The relay then stayed connected with no CLI, no poll and
-    // no `ready` until a person restarted it. Arm the poll on EVERY failure
-    // so something is always working towards a ready CLI; when the session is
-    // the reason, its first (synchronous) check recreates it and relaunches,
-    // so this relaunch has not failed and must not throw.
+    // #24847: a throw here (tmux server gone) must still arm the readiness
+    // poll, which holds the #7863 session recovery. Check the session first:
+    // the poll's first, synchronous check recreates it and relaunches.
     const sessionGone = tmuxSessionMissing();
     if (sessionGone) {
       console.error(`tmux session '${TMUX_SESSION}' is gone at relaunch: handing the relaunch to the readiness poll, which recreates it (#7863, #24847).`);

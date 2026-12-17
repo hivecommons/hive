@@ -20410,6 +20410,8 @@ function withCapturedTimers24847(fn) {
   return captured;
 }
 // The readiness poll's own tick is the closure waitForCLI() names `check`.
+// It is matched by that name, so renaming the closure leaves these tests with
+// no polls to drive; the callers assert they found at least one.
 const readinessPolls24847 = timers => timers.filter(cb => cb.name === 'check');
 
 async function revokeWithTmuxGone24847(newSessionFails) {
