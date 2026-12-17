@@ -135,13 +135,15 @@ func TestSelfServiceListWithoutBuildFields(t *testing.T) {
 
 func TestSelfServiceUpgradeReportSurvivesMinimalHeartbeat(t *testing.T) {
 	env := newSelfServiceTestEnv(t)
-	id, _ := env.registerHappy(t)
-	env.s.setHubSecret("")
+	// Authenticate with the hive's own key: blanking the hub secret instead
+	// would also invalidate the owner's session cookie the list call uses.
+	id, key := env.registerHappy(t)
 	beat := func(fields string) {
 		t.Helper()
 		body := `{"hive_id":"` + id + `","org":"alice",` + fields + `}`
 		req := httptest.NewRequest(http.MethodPost, "/api/heartbeat", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+key)
 		w := httptest.NewRecorder()
 		env.s.handleHeartbeat(w, req)
 		if w.Code != http.StatusOK {

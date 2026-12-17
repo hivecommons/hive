@@ -2,6 +2,7 @@ package hub
 
 import (
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -17,8 +18,13 @@ func TestSelfServiceUpgradeDetailsRendering(t *testing.T) {
 		"function escAttr(s) { return esc(s); }",
 		"Date.now = () => Date.parse('2026-12-17T12:02:00Z');",
 	}
-	for _, name := range []string{"UPGRADE_PROGRESS_LABELS", "UPGRADE_HISTORY_MAX_ROWS", "UPGRADE_STARTED_MIN_SANE_MS", "UPGRADE_ELAPSED_SKEW_TOLERANCE_MS"} {
+	for _, name := range []string{"UPGRADE_PROGRESS_LABELS", "UPGRADE_HISTORY_MAX_ROWS"} {
 		parts = append(parts, extractHubJSVar(t, dashboardHTML, name)+";")
+	}
+	// These two declarations end in "; // comment", which extractHubJSVar
+	// (it cuts at ";\n") would run past into the next function's header.
+	for _, name := range []string{"UPGRADE_STARTED_MIN_SANE_MS", "UPGRADE_ELAPSED_SKEW_TOLERANCE_MS"} {
+		parts = append(parts, oneLineHubJSVar(t, name))
 	}
 	for _, name := range []string{"selfServiceBuild", "selfServiceBuildLine", "selfServiceUpgradeControls", "selfServiceAgo", "hiveUpgradeDraining", "upgradeElapsedMs", "formatUpgradeElapsed", "upgradeProgressLabel", "renderUpgradeHistory"} {
 		parts = append(parts, jsFunc(t, name))
@@ -82,4 +88,15 @@ assert.match(renderUpgradeHistory({upgradeHistory: [failed]}), /ErrImagePull/);
 	if out, err := exec.Command(node, "-e", strings.Join(parts, "\n")).CombinedOutput(); err != nil {
 		t.Fatalf("upgrade delay rendering failed: %v\n%s", err, out)
 	}
+}
+
+// oneLineHubJSVar returns the single-line top-level declaration of name,
+// through its terminating semicolon, ignoring any trailing comment.
+func oneLineHubJSVar(t *testing.T, name string) string {
+	t.Helper()
+	m := regexp.MustCompile(`(?m)^ {4}var ` + regexp.QuoteMeta(name) + ` = [^;\n]*;`).FindString(dashboardHTML)
+	if m == "" {
+		t.Fatalf("single-line var %s not found in dashboard.html", name)
+	}
+	return strings.TrimSpace(m)
 }
