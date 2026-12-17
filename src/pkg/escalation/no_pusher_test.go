@@ -48,3 +48,23 @@ func TestCommentBody_NoPusherWording(t *testing.T) {
 		t.Fatalf("no-pusher comment must not claim fix attempts were spent:\n%s", body)
 	}
 }
+
+// hivecommons/hive#24923: the escalation names the owner and its mode, the
+// exact keys to set, and offers another agent's draft branch ready to apply.
+func TestCommentBody_NoPusherActionable(t *testing.T) {
+	body := CommentBody(Evidence{
+		NoPusher: true,
+		NoPusherDetail: &NoPusherDetail{
+			Owner:      "reviewer",
+			OwnerMode:  "ADVISORY",
+			Candidates: []FixerCandidate{{Name: "scanner", Mode: "ISSUES_ONLY", Reason: "its credential cannot push contents in this mode"}, {Name: "quality", Reason: "not configured in this hive"}},
+			Suggested:  "scanner", SuggestedMode: "ISSUES_AND_PRS",
+		},
+		DraftFixes: []DraftFix{{Branch: "ci/2111-xfail"}},
+	})
+	for _, want := range []string{"`reviewer`", "`ADVISORY`", "fixer_agent: scanner", "mode: ISSUES_AND_PRS", "not configured in this hive", "git fetch origin ci/2111-xfail"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body lacks %q:\n%s", want, body)
+		}
+	}
+}

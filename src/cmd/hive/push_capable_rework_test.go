@@ -301,3 +301,28 @@ func TestRoutePushCapableRepair(t *testing.T) {
 		t.Fatalf("nil config must not route: (%q, %q)", agent, from)
 	}
 }
+
+// hivecommons/hive#24923: a custom push-capable builder is a last-resort
+// fixer, and a hive with none is warned about at startup.
+func TestResolveRedPRFixerFallsBackToCustomPushCapableAgent(t *testing.T) {
+	cfg := pushTestConfig("scanner", "deps")
+	cfg.Agents["deps"] = config.AgentConfig{Enabled: true, Mode: "ISSUES_AND_PRS"}
+	if got := resolveRedPRFixer(cfg, "scanner", alwaysAvailable); got != "deps" {
+		t.Fatalf("fixer = %q, want custom push-capable deps", got)
+	}
+	if w := fixerConfigWarnings(cfg); len(w) != 0 {
+		t.Fatalf("unexpected warnings: %v", w)
+	}
+}
+
+func TestFixerConfigWarningsAndDetail(t *testing.T) {
+	cfg := pushTestConfig("scanner", "guide")
+	w := fixerConfigWarnings(cfg)
+	if len(w) == 0 || !strings.Contains(w[0], "review.fixer_agent") {
+		t.Fatalf("warnings = %v, want a review.fixer_agent hint", w)
+	}
+	d := noPusherDetail(cfg, "scanner")
+	if d == nil || d.Owner != "scanner" || len(d.Candidates) == 0 {
+		t.Fatalf("detail = %+v", d)
+	}
+}
