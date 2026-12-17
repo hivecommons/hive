@@ -1,1 +1,0 @@
-- `hivectl capabilities -o json` now reports `contributor_protocol_version`, read from the live local relay and `null` when it is unknown, matching `hivectl version` ([#24613](https://github.com/hivecommons/hive/issues/24613)).

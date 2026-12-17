@@ -118,6 +118,33 @@ func TestCovGov_Features(t *testing.T) {
 		t.Errorf("plan_from_label pointer after false = %v (want explicit false)", cfg.Planning.PlanFromLabel)
 	}
 
+	// The plan-child routing tri-state (#24362) behaves the same way. The PUT
+	// response is the features payload, so it doubles as the GET check: it
+	// reports the tri-state plus the effective value the Features toggle
+	// renders.
+	routingRec := doPut(s, "/api/config/governor/features", map[string]any{
+		"childRouting": false,
+	})
+	if routingRec.Code != http.StatusOK {
+		t.Fatalf("child routing false ok: %d", routingRec.Code)
+	}
+	if cfg.Planning.ChildRouting == nil || *cfg.Planning.ChildRouting != false {
+		t.Fatalf("planning.child_routing pointer = %v (want explicit false)", cfg.Planning.ChildRouting)
+	}
+	var routingPayload struct {
+		ChildRouting          *bool `json:"childRouting"`
+		ChildRoutingEffective bool   `json:"childRoutingEffective"`
+	}
+	if err := json.NewDecoder(routingRec.Body).Decode(&routingPayload); err != nil {
+		t.Fatalf("decode features payload: %v", err)
+	}
+	if routingPayload.ChildRouting == nil || *routingPayload.ChildRouting != false {
+		t.Errorf("features childRouting = %v (want explicit false)", routingPayload.ChildRouting)
+	}
+	if routingPayload.ChildRoutingEffective {
+		t.Errorf("features childRoutingEffective = true (want false while explicitly disabled)")
+	}
+
 	// An absent field leaves prior values unchanged (only ioscan sent here).
 	if rec := doPut(s, "/api/config/governor/features", map[string]any{
 		"ioscanEnabled": false,

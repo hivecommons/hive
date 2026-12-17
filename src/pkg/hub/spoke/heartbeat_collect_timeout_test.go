@@ -316,7 +316,7 @@ func TestSendHeartbeat_BlockedCollectStillAdvancesAttemptAndReturns(t *testing.T
 
 	done := make(chan *HeartbeatResponse, 1)
 	go func() {
-		done <- sendHeartbeat(context.Background(), "http://127.0.0.1:1", blocked, nil2Logger())
+		done <- sendHeartbeat(context.Background(), "http://127.0.0.1:1", blocked, nil2Logger(), nil)
 	}()
 
 	select {

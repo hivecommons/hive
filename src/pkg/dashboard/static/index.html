@@ -3626,6 +3626,7 @@
     .overview-card-issue-not-work, .overview-card-pr-not-work { --slice-c: var(--card-band-not-work); }
     .overview-card-issue-draft, .overview-card-pr-draft { --slice-c: var(--card-band-draft); }
     .overview-card-issue-held, .overview-card-pr-held { --slice-c: var(--card-band-held); }
+    .overview-card-issue-writeback-suppressed, .overview-card-pr-writeback-suppressed { --slice-c: var(--card-band-held); }
     .overview-card-group-your-turn { --slice-c: var(--band-needs-human); }
     .overview-card-group-waiting-elsewhere { --slice-c: var(--card-band-waiting-group); }
     .overview-card-group-blocked { --slice-c: var(--band-blocked); }
@@ -82943,7 +82944,7 @@ function burnAreaChart() {
       { tab: 'Features', section: 'Review gate', label: 'Benchmarks', key: 'benchmarks.publish', text: 'benchmarks leaderboard publish anonymized hive hash repo consent benchmarks.publish benchmarks.repo_consent hivecommons.dev/benchmarks' },
       { tab: 'Features', section: 'Integrations & observability', label: 'GitLab, Gitea and Forgejo forges', key: 'gitlab.gitlab_url', text: 'gitlab gitea forgejo codeberg forge instance url token env token file gitlab.gitlab_url gitlab.token_env gitlab.token_file gitea.gitea_url gitea.token_env gitea.token_file forgejo.forgejo_url forgejo.token_env forgejo.token_file' },
       { tab: 'Features', section: 'Agents & tooling', label: 'Token mint key and TTL', key: 'mint.max_ttl_seconds', text: 'token mint signing key path max ttl lifetime jwt mint.key_path mint.max_ttl_seconds' },
-      { tab: 'Features', section: 'Autonomy & ACMM', label: 'Design-first planning', key: 'planning.design_approved_label', text: 'planning design approved label architect revisions concurrent designs plan from label planning.design_approved_label planning.max_concurrent_designs planning.max_design_revisions planning.plan_from_label' },
+      { tab: 'Features', section: 'Autonomy & ACMM', label: 'Design-first planning', key: 'planning.design_approved_label', text: 'planning design approved label architect revisions concurrent designs plan from label child routing route children workers planning.design_approved_label planning.max_concurrent_designs planning.max_design_revisions planning.plan_from_label planning.child_routing' },
       { tab: 'Features', section: 'Autonomy & ACMM', label: 'Write-back containment', key: 'writeback.unsolicited.min_level', text: 'write-back writeback containment unsolicited comments labels sentinel hold-gate stage labels opt-in label backfill per repo mode suppressed acmm level duplicate dedupe burst rate cap hourly writeback.unsolicited.min_level writeback.unsolicited.require_labels writeback.unsolicited.backfill writeback.per_repo writeback.kinds unlabeled_min_level own_only without label hive-authored only writeback.dedupe.enabled writeback.dedupe.same_item_ttl writeback.dedupe.burst_items writeback.dedupe.burst_window writeback.dedupe.hourly_cap' },
       { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Superseded PR grace period', key: 'supersession_sweep.grace_period', text: 'supersession superseded grace period close contributor pr supersession_sweep.grace_period' },
       { tab: 'Features', section: 'Quality loops & release health', label: 'Shared-CI recovery', key: 'shared_ci_rerun.enabled', text: 'shared ci rerun re-run failed jobs incident recovery tracking issue outage actions write shared_ci_rerun.enabled' },
@@ -101520,6 +101521,9 @@ function burnAreaChart() {
       const integrationExecutionProfile = Object.assign({}, integrationExecution);
       delete integrationExecutionProfile.mode;
       const planOn = f.planFromLabel === true;
+      // Plan-child routing (#24362) defaults ON at ACMM L5+, so the toggle
+      // shows the effective value; flipping it saves an explicit override.
+      const childRoutingOn = f.childRoutingEffective === true;
       const formalAvailable = f.formalAvailable === true;
       const formalMinACMMLevel = f.formalMinACMMLevel || 5;
       const checkpointImplementAvailable = f.checkpointImplementAvailable === true;
@@ -102290,6 +102294,10 @@ function burnAreaChart() {
             <span class="config-toggle-label">Auto-plan from label ${yamlHint('planning.plan_from_label')} ${settingHelpMark('settings', 'features', 'Auto-plan from label', `When on, an actionable issue carrying the plan/epic label auto-mints an epic and requests decomposition — no per-kick review. Opt-in for safety.`)}</span>
           </div>
           <p style="font-size:0.72rem;color:var(--muted);margin:var(--sp-3) var(--sp-0) var(--sp-0)">Auto-plan issues carrying the plan/epic label — L5+ only.</p>
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${childRoutingOn ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-section="features" data-key="childRouting"></div>
+            <span class="config-toggle-label">Route plan children to workers ${yamlHint('planning.child_routing')} ${settingHelpMark('settings', 'features', 'Route plan children to workers', `When on, each eval cycle copies approved, dependency-ready agent-suitable plan children from the architect&apos;s ledger into an eligible worker&apos;s, so that worker&apos;s own claim flow can pick them up. On by default at L5+; off keeps children in the architect&apos;s ledger only.`)}</span>
+          </div>
         </div>
 
         <div class="settings-subsection">

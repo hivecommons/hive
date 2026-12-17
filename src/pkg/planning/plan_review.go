@@ -46,6 +46,13 @@ type PlanChild struct {
 	// LandingGap is non-empty when the step is closed but nothing shows it
 	// landed: LandingGapNoPR or LandingGapNoVerify (hivecommons/hive#21369).
 	LandingGap string `json:"landingGap,omitempty"`
+	// RoutedTo is the agent this child was routed to (its bead store holds the
+	// claimable copy), or "" when the child has not been routed
+	// (hivecommons/hive#24362).
+	RoutedTo string `json:"routedTo,omitempty"`
+	// RoutedStatus is the routed copy's status in the target store. It is the
+	// step's real progress after routing; empty when not routed.
+	RoutedStatus beads.Status `json:"routedStatus,omitempty"`
 }
 
 // Landing gaps reported on a closed plan step (hivecommons/hive#21369). A step
@@ -324,4 +331,46 @@ func verifyChild(store *beads.Store, epicID, childID string) error {
 		return fmt.Errorf("planning: bead %s is not a child of epic %s", childID, epicID)
 	}
 	return nil
+}
+
+// GetPlanTreeAcross is GetPlanTree for a dashboard that holds every agent's
+// bead store. It augments each child with the state of its routed copy in the
+// claimant's store (hivecommons/hive#24362): after routing, the origin child
+// stays open in the architect's store, so the review view would otherwise
+// never show a plan step being worked or completed. It returns the same error
+// as GetPlanTree when no store holds the epic.
+func GetPlanTreeAcross(stores map[string]*beads.Store, epicID string) (*PlanTree, error) {
+	store, _ := FindEpicStore(stores, epicID)
+	if store == nil {
+		return nil, fmt.Errorf("planning: epic %s not found in any bead store", epicID)
+	}
+	tree, err := GetPlanTree(store, epicID)
+	if err != nil {
+		return nil, err
+	}
+	// Index routed copies by the origin child they link to. Reads happen under
+	// each store's lock; only copied scalars escape the callback.
+	statusByOrigin := make(map[string]beads.Status)
+	for _, s := range stores {
+		if s == nil {
+			continue
+		}
+		s.ReadEach(beads.ListFilter{}, func(b *beads.Bead) {
+			if originID := b.Meta(MetaOriginBead); originID != "" {
+				statusByOrigin[originID] = b.Status
+			}
+		})
+	}
+	for i := range tree.Children {
+		child := &tree.Children[i]
+		if child.RoutedTo == "" {
+			if origin, err := store.Get(child.ID); err == nil {
+				child.RoutedTo = origin.Meta(MetaRoutedTo)
+			}
+		}
+		if status, ok := statusByOrigin[child.ID]; ok {
+			child.RoutedStatus = status
+		}
+	}
+	return tree, nil
 }

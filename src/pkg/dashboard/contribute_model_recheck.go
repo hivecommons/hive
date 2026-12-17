@@ -107,32 +107,38 @@ func (s *wsSession) recheckReportedModel(msg WSMessage) {
 	if c == nil {
 		return
 	}
-	h := s.h
 	c.mu.Lock()
-	pending, profile, backend, prev := c.modelPendingLocked(), c.profile, c.cliBackend, c.modelHold
-	recordedModel, recordedEffort := c.model, c.reasoningEffort
-	c.mu.Unlock()
-	if pending {
-		return
-	}
+	pending := c.modelPendingLocked()
 	model, effort := msg.Model, msg.ReasoningEffort
 	if model == "" && effort == "" {
-		if prev != nil {
+		if c.modelHold != nil {
 			// No new report: check what the hold was set on against the
 			// filter as it stands now.
-			model, effort = prev.Model, prev.Effort
+			model, effort = c.modelHold.Model, c.modelHold.Effort
 		} else {
 			// #24278: no new report and no hold: check the model and effort
 			// on record for this connection, so a filter the owner has since
 			// tightened (Reject Unknown Models turned on, an allowlist
 			// narrowed, an effort floor raised, a model exception removed)
 			// holds a relay that never names its model on ready.
-			model, effort = recordedModel, recordedEffort
-			if model == "" && effort == "" {
-				return
-			}
+			model, effort = c.model, c.reasoningEffort
 		}
 	}
+	c.mu.Unlock()
+	if pending || (model == "" && effort == "") {
+		return
+	}
+	s.h.applyModelHold(c, model, effort)
+}
+
+// applyModelHold checks the named model and effort against the Model Filter
+// and effort floor as they stand, with the connection's current profile, and
+// sets or clears its hold. A hold re-set to the same model and reason as
+// before is neither re-logged nor re-audited.
+func (h *ContributeWSHub) applyModelHold(c *ContributorConnection, model, effort string) {
+	c.mu.Lock()
+	profile, backend, prev := c.profile, c.cliBackend, c.modelHold
+	c.mu.Unlock()
 	var hold *modelHold
 	if model != "" {
 		if ok, _ := h.checkModelAllowedFor(profile, model); !ok {
@@ -155,6 +161,29 @@ func (s *wsSession) recheckReportedModel(msg WSMessage) {
 		h.auditRelay(c, agentaudit.AuditRelayRejected, nil, "reason", hold.Reason, "model", auditRelayText(hold.Model))
 	case hold == nil && prev != nil:
 		h.logger.Info("[contribute-ws] held relay reported an accepted model; work resumes",
-			"username", user, "model", msg.Model)
+			"username", user, "model", model)
 	}
+}
+
+// recheckConnectionModel re-runs the Model Filter and effort floor against
+// what a connected relay has on record — the hold's model and effort when one
+// is set, else the ones from connect — without waiting for its next report.
+// It is the empty-report case of recheckReportedModel, used when an owner
+// changes the contributor's model exception so a hold lifts or applies at
+// once (#24654) instead of when the relay happens to reconnect.
+func (h *ContributeWSHub) recheckConnectionModel(c *ContributorConnection) {
+	if h == nil || c == nil {
+		return
+	}
+	c.mu.Lock()
+	pending := c.modelPendingLocked()
+	model, effort := c.model, c.reasoningEffort
+	if c.modelHold != nil {
+		model, effort = c.modelHold.Model, c.modelHold.Effort
+	}
+	c.mu.Unlock()
+	if pending || (model == "" && effort == "") {
+		return
+	}
+	h.applyModelHold(c, model, effort)
 }

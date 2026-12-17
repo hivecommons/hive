@@ -1036,6 +1036,11 @@ governor:
 # the decomposing architect only has a cadence at L5+.
 # planning:
 #   plan_from_label: false
+#   # Route approved plan children into worker stores so their own `bd ready`
+#   # can claim them (the plan-child governor sweep). ON at ACMM L5+; setting
+#   # this to false is the durable kill switch (HIVE_PLAN_CHILD_ROUTING=off is
+#   # the no-config-write emergency lever).
+#   child_routing: true
 
 # Optional formal-verification capability for the quality lane. OFF by default
 # and effective only at ACMM L5/L6. When enabled, quality may author

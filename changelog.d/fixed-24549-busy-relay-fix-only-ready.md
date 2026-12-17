@@ -1,1 +1,0 @@
-- A busy contributor relay can now send a fix-only ready without the hub releasing the task it holds, so queued rework reaches it before the task ends ([#24549](https://github.com/hivecommons/hive/issues/24549)).
