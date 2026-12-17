@@ -135,6 +135,8 @@ wait_state() {
 # The live-relay state vars are unset first: on a contributor machine (a host
 # running a real relay) they point at that relay's config dir and PID record,
 # and the relay under test would refuse to start beside it.
+# The fake hub supplies no quota reading; without the opt-out the relay holds
+# every task as quota_unmeasurable (#24882), as in test_backend_smoke.sh.
 run_relay_fixture() {
   local home="$1" name="$2"
   RELAY_LOG="$WORK/relay-$name.log"
@@ -150,6 +152,7 @@ run_relay_fixture() {
     HIVE_CONTRIBUTOR_INSTANCE="fakehub-$name" \
     AGENT_BACKEND=fakeclaude \
     CONTRIBUTOR_MODE=headless \
+    HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit \
     HIVE_HUB="ws://127.0.0.1:$HUB_PORT/contribute" \
     HIVE_REGISTRATION_TOKEN=fake-registration-token \
     HIVE_WORKSPACE_DIR="$WORK/ws-$name" \
