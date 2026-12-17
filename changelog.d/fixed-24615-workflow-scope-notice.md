@@ -1,0 +1,1 @@
+- Contributor push hold notices now identify GitHub’s workflow scope requirement and explain how to refresh a sign-in obtained through another client ([#24615](https://github.com/hivecommons/hive/issues/24615)).

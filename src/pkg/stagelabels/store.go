@@ -655,6 +655,13 @@ type Record struct {
 	// hivecommons/hive#24092). omitzero, so a PR never requeued persists
 	// exactly the bytes it did before.
 	ReworkRequeue ReworkRequeue `json:"rework_requeue,omitzero"`
+	// AuthorDirection is the hub's budget for handing a recorded author
+	// direction to the author's relay while the PR is parked at
+	// 085-needs-decision (SetAuthorDirection, hivecommons/hive#24343). It is
+	// what stops a healthy relay from being handed the same direction twice
+	// and what bounds a relay that keeps coming back. omitzero, so a PR with
+	// no direction persists exactly the bytes it did before.
+	AuthorDirection AuthorDirection `json:"author_direction,omitzero"`
 }
 
 // Activity is what the reconciler observed this cycle that a person (or

@@ -63,7 +63,7 @@ const SEED = {
     usage: [{ provider: 'claude', pctLeft: 80 }, { provider: 'codex', pctLeft: 20 }, { provider: 'gemini', pctLeft: 5 }],
   },
   [P.activity]: {
-    available: true, windowHours: 24, prsOpened: 7, issuesCreated: 3, merged: 5, closed: 1, bucketSeconds: 3600,
+    available: true, windowHours: 24, runsKnown: true, prsOpened: 7, issuesCreated: 3, merged: 5, closed: 1, bucketSeconds: 3600,
     sparkline: [0, 1, 4, 2], recentRuns: [{ title: 'fix: a very long run title that will be clipped somewhere', stage: 'review', outcome: 'merged' }, { repo: 'hive', stage: 'build' }],
   },
   [P.detail]: {
@@ -325,6 +325,12 @@ test('activity detail: BP split, single-backlog fallback, chevrons, NH chips and
 test('activity, contributors and customers mirror the macOS readouts', () => {
   const act = Core.card('activity', seeded('activity'), null, true, 'css');
   assert.deepEqual(blocks(act, 'stats')[0].items.map((i) => i.value), ['5', '7', '3']);
+  // Each label carries the shared window and each item the population
+  // qualifier, the same wording the macOS widget renders.
+  assert.deepEqual(blocks(act, 'stats')[0].items.map((i) => i.label), ['MERGES · 24H', 'PRS OPENED · 24H', 'ISSUES · 24H']);
+  assert.match(blocks(act, 'stats')[0].items[0].title, /any author/);
+  assert.match(blocks(act, 'stats')[0].items[1].title, /hive's agents opened/);
+  assert.equal(blocks(act, 'spark')[0].title, 'Merges per hour over the trailing 24 hours');
   const runs = blocks(act, 'item');
   assert.equal(runs[0].text.length, 34);
   assert.equal(runs[0].leadColor, act.palette.ok);
@@ -344,6 +350,39 @@ test('activity, contributors and customers mirror the macOS readouts', () => {
   assert.equal(cus.badge.text, 'DERIVED');
   assert.deepEqual(blocks(cus, 'item').map((i) => i.right), ['20', '10', '2', '0']);
   assert.match(texts(cus), /aggregates only/);
+});
+
+test('activity: the two empty run states render distinctly, never as silence', () => {
+  const quiet = SEED[P.activity];
+  // noteFor takes the payload as-is (no re-merge from the seed): the legacy
+  // case must be able to drop runsKnown entirely, which a seed merge would
+  // reinstate.
+  const noteFor = (payload) => blocks(Core.card('activity', { [P.activity]: ok(payload) }, null, true, 'css'), 'note')
+    .map((n) => n.text).find((t) => t.indexOf('run') >= 0);
+  const note = (over) => noteFor(Object.assign({}, quiet, over));
+  // A missing run-history source says the history is unavailable; a present
+  // but quiet one says what is absent; neither reads as "nothing happened".
+  assert.equal(note({ recentRuns: [], runsKnown: false }), 'run history unavailable');
+  assert.equal(note({ recentRuns: [], runsKnown: true }), 'no finished runs recorded');
+  assert.notEqual(note({ recentRuns: [], runsKnown: false }), note({ recentRuns: [], runsKnown: true }));
+  // A payload from before runsKnown keeps the legacy wording.
+  const legacy = Object.assign({}, quiet, { recentRuns: [] });
+  delete legacy.runsKnown;
+  assert.equal(noteFor(legacy), 'no recent runs');
+});
+
+test('activity: the window suffix and population titles match the macOS words', () => {
+  assert.equal(Core.labels.activityWindowSuffix(24), ' · 24H');
+  assert.equal(Core.labels.activityWindowSuffix(0), '');
+  const titles = Core.labels.activityStatTitles(24);
+  assert.match(titles.merges, /any author/);
+  assert.match(titles.merges, /trailing 24 hours/);
+  assert.match(titles.prs, /hive's agents opened/);
+  assert.match(titles.issues, /hive filed/);
+  assert.equal(Core.labels.activitySparkTitle(24), 'Merges per hour over the trailing 24 hours');
+  // A payload without the window renders no suffix rather than a wrong one.
+  const bare = Core.card('activity', { [P.activity]: ok(Object.assign({}, SEED[P.activity], { windowHours: 0 })) }, null, true, 'css');
+  assert.deepEqual(blocks(bare, 'stats')[0].items.map((i) => i.label), ['MERGES', 'PRS OPENED', 'ISSUES']);
 });
 
 test('hive status uses only the summary and governor panels', () => {

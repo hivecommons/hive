@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -54,6 +55,10 @@ const (
 	// scenarioAbandonedDisconnect: the socket dropped while a task was held and
 	// no live connection re-adopted it. Same invisibility as above.
 	scenarioAbandonedDisconnect = "abandoned_disconnect"
+	// scenarioAbandonedRelease: the relay handed the task back explicitly
+	// (task_release), or its pause outlived the hive's maximum hold
+	// (hivecommons/hive#24537). A release, not a failure of the work.
+	scenarioAbandonedRelease = "abandoned_release"
 	// scenarioAbandonedOther: defensive backstop for an abandonment cause this
 	// file does not know. Unreachable from the two call sites today; here so an
 	// unrecognized cause is visible as itself rather than silently filed as one
@@ -83,6 +88,9 @@ const (
 	abandonCauseHandback = "handback"
 	// abandonCauseDisconnect: the read loop ended with the task still held.
 	abandonCauseDisconnect = "disconnect"
+	// abandonCauseRelease: a task_release arrived, or a pause passed
+	// contribute.pause_max_hold_s (hivecommons/hive#24537).
+	abandonCauseRelease = "release"
 )
 
 // RunTokenUsage is the per-role token usage a relay reported for one run
@@ -273,6 +281,8 @@ func deriveScenario(outcome, completionSignal, failureKind, abandonCause string)
 			return scenarioAbandonedHandback
 		case abandonCauseDisconnect:
 			return scenarioAbandonedDisconnect
+		case abandonCauseRelease:
+			return scenarioAbandonedRelease
 		default:
 			return scenarioAbandonedOther
 		}
@@ -548,8 +558,13 @@ func (s *Server) handleContributeRunStats(w http.ResponseWriter, r *http.Request
 // bounds the RESPONSE, which is what an operator's browser has to render.
 const taskRunsMaxLimit = 500
 
-// readTaskRunsForUser returns one user's runs from the live log, newest first,
-// at most limit of them.
+// readTaskRunsForUser returns one user's issue runs from the live issue log.
+func readTaskRunsForUser(path, username string, window time.Duration, limit int) ([]TaskRunRecord, error) {
+	return readUserRunLogs(username, window, limit, path)
+}
+
+// readUserRunLogs returns one user's runs across the given live logs, newest
+// first, at most limit of them.
 //
 // Same live-log-only scope as readTaskRunStats (the endpoint answers
 // "recently", the files answer "ever") and the same torn-line tolerance: a
@@ -559,48 +574,51 @@ const taskRunsMaxLimit = 500
 // The username match is exact and case-insensitive: GitHub logins are
 // case-preserving but case-insensitive, and an operator pasting a login from
 // the activity rail should not get an empty answer over capitalization.
-func readTaskRunsForUser(path, username string, window time.Duration, limit int) ([]TaskRunRecord, error) {
-	taskRunMu.Lock()
-	data, err := os.ReadFile(path)
-	taskRunMu.Unlock()
-	if err != nil {
-		if os.IsNotExist(err) {
-			return []TaskRunRecord{}, nil
-		}
-		return nil, err
-	}
+func readUserRunLogs(username string, window time.Duration, limit int, paths ...string) ([]TaskRunRecord, error) {
 	cutoff := ""
 	if window > 0 {
 		cutoff = time.Now().UTC().Add(-window).Format(time.RFC3339)
 	}
-	want := strings.ToLower(strings.TrimSpace(username))
+	want := strings.TrimSpace(username)
 	out := []TaskRunRecord{}
-	for _, line := range strings.Split(string(data), "\n") {
-		if strings.TrimSpace(line) == "" {
+	for _, path := range paths {
+		taskRunMu.Lock()
+		data, err := os.ReadFile(path)
+		taskRunMu.Unlock()
+		if os.IsNotExist(err) {
 			continue
 		}
-		var rec TaskRunRecord
-		if err := json.Unmarshal([]byte(line), &rec); err != nil {
-			continue
+		if err != nil {
+			return nil, err
 		}
-		if cutoff != "" && rec.TS < cutoff { // RFC3339 is lexically sortable
-			continue
+		for line := range bytes.SplitSeq(data, []byte("\n")) {
+			if len(bytes.TrimSpace(line)) == 0 {
+				continue
+			}
+			var rec TaskRunRecord
+			if err := json.Unmarshal(line, &rec); err != nil {
+				continue
+			}
+			if cutoff != "" && rec.TS < cutoff { // RFC3339 is lexically sortable
+				continue
+			}
+			if want != "" && !strings.EqualFold(rec.Username, want) {
+				continue
+			}
+			out = append(out, rec)
 		}
-		if want != "" && strings.ToLower(rec.Username) != want {
-			continue
-		}
-		rc := rec.EffectiveRunConfig()
-		rec.RunConfig = &rc
-		// #21933: the readable configuration line, so the run detail names
-		// every role and effort without decoding the identity.
-		rec.RunConfig.Summary = rec.RunConfig.Label()
-		out = append(out, rec)
 	}
 	// Newest first: an operator opening this is asking "what just happened",
 	// and the answer is at the end of an append-only file.
 	sort.SliceStable(out, func(i, j int) bool { return out[i].TS > out[j].TS })
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
+	}
+	for i := range out {
+		rc := out[i].EffectiveRunConfig()
+		// #21933: name every role and effort without decoding the identity.
+		rc.Summary = rc.Label()
+		out[i].RunConfig = &rc
 	}
 	return out, nil
 }
@@ -686,31 +704,14 @@ func countPriorTaskRunsForIssue(path, repo string, number int) int {
 }
 
 // handleContributeRuns serves GET /api/contribute/runs?username=<u>&days=N&limit=N:
-// the per-run history behind the aggregates in run-stats (#7317).
+// the combined per-contributor history of issue and rework runs.
 //
-// This is the read path task_run_log.go was missing. Every field it returns was
-// already being written to the log on every terminal report; there was simply
-// no endpoint that served a single record, so the `reason` on a failure — the
-// one string that says WHY a contributor is struggling — was reachable only by
-// reading the file on the hub host. That is precisely the access a hosted-hive
-// operator does not have.
-//
-// Public read-only like the sibling /api/contribute* GETs. That posture is
-// inherited rather than chosen: the username is already public on
-// /api/contribute/activity and the leaderboard, and `reason` is already served
-// on /api/contribute/fleet's last_failure for a CONNECTED contributor.
-// What changes here is durability, not audience — the same text, still readable
-// after the socket drops.
-//
-// That last sentence only holds because appendTaskRun redacts and bounds
-// `reason` and `verdict_reason` on the way in. An earlier revision of this
-// comment claimed the fleet view served `reason` "as-is"; it does not — it
-// redacts and truncates at its read boundary, and this log used to skip that
-// while being MORE exposed (public, durable, per-username, year-long window).
-// That gap was #7334. Durability without the redaction is not the same
-// posture, it is a weaker one. No token, no field that is not already on one of
-// those two endpoints — with one gated exception: pane_tail (#7317 item 3) is
-// served only to an owner/read-write viewer, see below.
+// Public read-only like the sibling /api/contribute* GETs: contributor names
+// and live failure reasons are already public, and #7317 keeps that context
+// available after disconnect. Both log writers redact and bound reason and
+// verdict_reason before storage so durable history does not weaken that
+// boundary (#7334). The handler strips pane_tail unless the viewer can read
+// terminal output.
 func (s *Server) handleContributeRuns(w http.ResponseWriter, r *http.Request) {
 	username := strings.TrimSpace(r.URL.Query().Get("username"))
 	days := 7
@@ -725,7 +726,8 @@ func (s *Server) handleContributeRuns(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	runs, err := readTaskRunsForUser(taskRunLogPath, username, time.Duration(days)*24*time.Hour, limit)
+	path := s.contributeHub.taskRunLogPath()
+	runs, err := readUserRunLogs(username, time.Duration(days)*24*time.Hour, limit, path, fixTaskRunLogPathBeside(path))
 	if err != nil {
 		http.Error(w, "task-run log unreadable", http.StatusInternalServerError)
 		return

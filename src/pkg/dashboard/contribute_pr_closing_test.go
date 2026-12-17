@@ -63,7 +63,7 @@ func TestContributorPRClosingInstructionNamesClosingKeyword(t *testing.T) {
 	if !containsIssueClosingKeyword(got, "#10816") {
 		t.Fatalf("instruction lost closing keyword: %q", got)
 	}
-	for _, want := range []string{"Fixes #10816", "Refs #10816", "default branch"} {
+	for _, want := range []string{"Fixes #10816", "Refs #10816 (partial)", "same line", "default branch"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("instruction missing %q: %q", want, got)
 		}

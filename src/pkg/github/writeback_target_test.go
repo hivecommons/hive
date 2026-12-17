@@ -51,7 +51,7 @@ func TestIncomingIssueWritesRespectContainment(t *testing.T) {
 			client.SetWritebackGate(gate)
 			var err error
 			if operation == "fold" {
-				err = client.commentOnHumanFiledTwin(context.Background(), "org", "repo", &gh.Issue{Number: gh.Ptr(42), User: &gh.User{Login: gh.Ptr("visitor")}}, "new finding")
+				_, err = client.commentOnHumanFiledTwin(context.Background(), "org", "repo", &gh.Issue{Number: gh.Ptr(42), User: &gh.User{Login: gh.Ptr("visitor")}}, "new finding")
 			} else {
 				_, err = client.RecordVerdictBlocker(context.Background(), "org/repo", 42, VerdictBlocker{Repo: "org/repo", Number: 43})
 			}

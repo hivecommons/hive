@@ -1325,6 +1325,16 @@ func (s *Server) executeDelegatedDecision(ctx context.Context, in delegatedecisi
 						notes = append(notes, "direction recorded for the author agent")
 					}
 				}
+			} else if d.Verdict == delegatedecision.VerdictDirection && in.Kind == delegatedecision.KindPR && in.PersonAuthored() {
+				// A person's or owner's PR has no contributor hive to carry
+				// the direction to, and the hive does not adopt it
+				// (hivecommons/hive#15202). Keep the direction on the stage
+				// record so the author's own relay can claim it on its next
+				// ready instead of the row staying parked with nobody
+				// assigned (hivecommons/hive#24343).
+				if s.recordAuthorDirection(repoFull, number, in.HeadSHA, d.Text, user) {
+					notes = append(notes, "direction recorded for the author's relay")
+				}
 			}
 		case delegatedecision.ActionApproveReview:
 			if in.Kind != delegatedecision.KindPR {

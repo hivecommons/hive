@@ -143,7 +143,14 @@ func selfServiceMaxRepos() int {
 // selfServiceRequestBodyLimit bounds a registration body so the largest legal
 // body at the configured repo cap still fits.
 func selfServiceRequestBodyLimit() int64 {
-	return max(int64(selfServiceMaxRequestBody), int64(selfServiceMaxRepos())*selfServiceRequestBodyPerRepo+selfServiceMaxRequestBody)
+	floor := int64(selfServiceMaxRequestBody)
+	perRepo := int64(selfServiceRequestBodyPerRepo)
+	maxRepos := int64(selfServiceMaxRepos())
+	limit := maxRepos*perRepo + floor
+	if limit < floor {
+		limit = floor
+	}
+	return limit
 }
 
 // selfServiceOwnershipChecker asks GitHub whether a token's user administers
@@ -680,6 +687,7 @@ func (s *HubServer) selfServiceRegisterCore(w http.ResponseWriter, r *http.Reque
 // with the user's OWN stored GitHub token. When that token cannot see the role
 // (private or org-restricted repo), the account it belongs to is checked
 // through a hub GitHub App installed on the repo (selfservice_app_proof.go).
+// If GitHub rejects the token itself, the user must sign in again.
 // Every call is a read and nothing else. It writes the refusal and returns
 // false when any repo fails; true means every repo passed.
 func (s *HubServer) selfServiceProveOwnership(w http.ResponseWriter, r *http.Request, login, id string, user *SaaSUser, repos []string) bool {
@@ -711,7 +719,7 @@ func (s *HubServer) selfServiceProveOwnership(w http.ResponseWriter, r *http.Req
 		if res.admin {
 			continue
 		}
-		if !appProofTried {
+		if res.status != http.StatusUnauthorized && !appProofTried {
 			appProof, appProofTried = s.newSelfServiceAppProof(checker, token), true
 		}
 		// Installing the App only helps when this hub holds an App key to check
@@ -739,13 +747,19 @@ func (s *HubServer) selfServiceProveOwnership(w http.ResponseWriter, r *http.Req
 			}
 		}
 		auditReason := selfServiceRefusedNotAdmin
-		if reason == selfServiceReasonUnverifiable {
+		switch reason {
+		case selfServiceReasonUnverifiable:
 			auditReason = selfServiceRefusedUnverifiable
+		case selfServiceReasonSignInRejected:
+			auditReason = selfServiceReasonSignInRejected
 		}
 		s.auditSelfServiceRefused(login, id, auditReason, "repo", repo, "github_status", res.status)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
-		body := map[string]string{"error": msg, "repo": repo, "reason": reason}
+		body := map[string]string{"error": msg, "reason": reason}
+		if reason != selfServiceReasonSignInRejected {
+			body["repo"] = repo
+		}
 		if installURL != "" {
 			body["install_url"] = installURL
 		}
@@ -756,18 +770,10 @@ func (s *HubServer) selfServiceProveOwnership(w http.ResponseWriter, r *http.Req
 }
 
 const (
-	selfServiceReasonNotAdmin     = "not_admin"
-	selfServiceReasonUnverifiable = "admin_unverifiable"
+	selfServiceReasonNotAdmin       = "not_admin"
+	selfServiceReasonUnverifiable   = "admin_unverifiable"
+	selfServiceReasonSignInRejected = "github_sign_in_rejected"
 )
-
-// selfServiceStoredTokenRefusal separates "GitHub says you are not an admin"
-// from "GitHub would not show us your role". The sign-in token carries no
-// scopes, so for a private or org-restricted repo GitHub answers 404 or omits
-// permissions; that proves nothing about the user's role and must not read as
-// a verdict.
-func selfServiceStoredTokenRefusal(repo string, res selfServiceRepoAdminResult) (reason, msg string) {
-	return selfServiceStoredTokenRefusalFor(repo, res, "", true)
-}
 
 // selfServiceAppInstallURL is the install page of the hub's own github.com App:
 // the slug of the first App key the hub holds, else the public default.
@@ -781,11 +787,13 @@ func (s *HubServer) selfServiceAppInstallURL(keys []fleetAppKey) string {
 	return config.DefaultGitHubBaseURL + "/apps/" + url.PathEscape(slug) + "/installations/new"
 }
 
-// selfServiceStoredTokenRefusalFor is selfServiceStoredTokenRefusal with the
-// App advice made honest: installURL (when set) is spelled out so a user need
-// not search GitHub for the App, and appCheck=false (the hub holds no App key)
-// drops the advice to install an App that could not change the outcome.
+// selfServiceStoredTokenRefusalFor distinguishes a rejected sign-in, a
+// negative admin verdict, and a role GitHub won't show. It only suggests
+// installing the App when the hub can use it to check the role.
 func selfServiceStoredTokenRefusalFor(repo string, res selfServiceRepoAdminResult, installURL string, appCheck bool) (reason, msg string) {
+	if res.status == http.StatusUnauthorized {
+		return selfServiceReasonSignInRejected, "Your GitHub sign-in on this hub has expired or was revoked. Sign out and sign in again, then retry."
+	}
 	if res.status == http.StatusOK && res.permissionsReported {
 		return selfServiceReasonNotAdmin, fmt.Sprintf("your GitHub account is not an admin of %s", repo)
 	}

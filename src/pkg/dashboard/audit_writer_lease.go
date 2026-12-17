@@ -268,8 +268,28 @@ func (a *AuditLog) leaseTick() {
 			slog.Warn("audit writer lease taken over by another pod; spilling", "holder", cur.Holder)
 			a.owner = false
 			a.chain = auditchain.Link{}
+			a.spilling = false
 			a.switchWriterLocked(auditSpillPath(a.logPath, a.writerID), false)
 			return
+		}
+		if a.spilling {
+			// Attempt to switch back to the canonical log.
+			a.switchWriterLocked(a.logPath, true)
+			// Test write to verify space is available.
+			if _, err := a.writer.Write([]byte{}); err != nil {
+				if isDiskPressureError(err) {
+					// Still no space; revert to spill and retry next tick.
+					a.switchWriterLocked(auditSpillPath(a.logPath, a.writerID), false)
+					slog.Warn("audit log still full; continuing to spill", "error", err)
+					return
+				}
+				// Other error; log but keep canonical writer.
+				slog.Error("audit log test write failed", "error", err)
+			}
+			// Space recovered; merge spills and clear spilling flag.
+			a.spilling = false
+			a.mergeSpillsLocked()
+			slog.Info("audit log disk pressure recovered; merged spilled entries", "path", a.logPath)
 		}
 		if err := writeAuditLease(path, a.writerID, time.Now()); err != nil {
 			slog.Warn("audit writer lease renew failed", "path", path, "error", err)
@@ -279,6 +299,7 @@ func (a *AuditLog) leaseTick() {
 	}
 	if a.tryAcquireLeaseLocked() {
 		a.owner = true
+		a.spilling = false
 		a.switchWriterLocked(a.logPath, true)
 		a.reloadChainHeadLocked()
 		a.mergeSpillsLocked()

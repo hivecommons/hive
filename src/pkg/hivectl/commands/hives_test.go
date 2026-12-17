@@ -501,7 +501,8 @@ func TestHivesAddRegistersAndAppends(t *testing.T) {
 	h := newHivesHarness(t)
 	h.seed(t, twoHives())
 
-	if err := h.run(t, "", "hives", "add", "third", "--hub", "wss://third.example/contribute"); err != nil {
+	if err := h.run(t, "", "hives", "add", "third", "--hub", "wss://third.example/contribute",
+		"--quota-reserve", "10", "--quota-reserve-weekly", "25"); err != nil {
 		t.Fatalf("hives add: %v", err)
 	}
 	if len(h.reg.calls) != 1 || h.reg.calls[0] != "https://third.example octocat" {
@@ -514,6 +515,9 @@ func TestHivesAddRegistersAndAppends(t *testing.T) {
 	added, _ := set.Find("third")
 	if added == nil || added.RegistrationToken != "new-token" || added.ContributorID != "contrib_new" {
 		t.Fatalf("added profile = %+v", added)
+	}
+	if added.QuotaReserve != (hivectl.QuotaReserve{MinRemainingPct: "10", WeeklyMinRemainingPct: "25"}) {
+		t.Errorf("profile quota reserve = %+v", added.QuotaReserve)
 	}
 	// Adding does not steal the active slot from a hive already in use.
 	if set.Active != "acme" {
@@ -608,6 +612,8 @@ func TestHivesAddValidation(t *testing.T) {
 		args  []string
 		want  string
 	}{
+		{name: "quota reserve outside range", args: []string{"hives", "add", "x", "--hub", "wss://x.example/contribute", "--quota-reserve", "101"}, want: "0 to 100"},
+		{name: "fractional relay reserve", args: []string{"hives", "add", "x", "--relay", "x-codex", "--quota-reserve-short", "10.5"}, want: "0 to 100"},
 		{name: "hub required", args: []string{"hives", "add", "x"}, want: "--hub is required"},
 		{name: "hub scheme", args: []string{"hives", "add", "x", "--hub", "ftp://x.example"}, want: "must use ws://"},
 		{name: "hub with a comma", args: []string{"hives", "add", "x", "--hub", "wss://a.example/contribute,wss://b.example/contribute"}, want: "comma"},
