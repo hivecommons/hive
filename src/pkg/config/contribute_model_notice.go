@@ -138,6 +138,19 @@ func (h HubConfig) ContributeModelNotice(primaryRepo string) ContributeModelNoti
 	return n
 }
 
+// ContributeAllowlistNames is the readable form of the stored allowlist,
+// enforced or not: the owner's display names when set, else the names the
+// entries spell out (each /regex/ replaced by the names it lists). The
+// Operations row shows it to an owner while Reject Unknown Models is off
+// (hivecommons/hive#24637), so a loaded but unenforced allowlist reads as names.
+func (h HubConfig) ContributeAllowlistNames() []string {
+	if names := NormalizeContributeAcceptedModelNames(h.ContributeAcceptedModelNames); len(names) > 0 {
+		return names
+	}
+	models, _, _ := h.contributeListedModels()
+	return models
+}
+
 // ContributeDisplayModelPatterns returns the allowlist entries that can be
 // shown to contributors as written. Provider-prefixed model IDs are not regexes.
 func (h HubConfig) ContributeDisplayModelPatterns() []string {

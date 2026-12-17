@@ -817,11 +817,12 @@ var stageTrackerNeedsHumanAuthorStages = []int{stagelabels.NeedsAuthor.Number(),
 // needs-rebase and draft are the hive's or nobody's to move.
 var stageTrackerNeedsHumanMods = []string{modNeedsHuman, modNeedsDecision, modUnauthorized}
 
-// stageTrackerNeedsHuman is the ONE definition of "Needs human" behind the
-// payload's per-item flag, its count and the SPA's chip + filter
-// (dashboard stageTrackerItemNeedsHuman mirrors it): a human decision or
-// action is the only thing that advances the item. A hold wins: a held
-// item is paused, not waiting on a person (hivecommons/hive#15008).
+// stageTrackerNeedsHuman is the stage/modifier fallback for "Needs human" —
+// the payload's per-item flag and count read it only for rows without an
+// ownership decision (stageTrackerHumanCounts), as does the SPA's mirror
+// (dashboard stageTrackerItemNeedsHuman): a human decision or action is the
+// only thing that advances the item. A hold wins: a held item is paused, not
+// waiting on a person (hivecommons/hive#15008).
 func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 	// An advisory waits on nobody: reading and closing it is a courtesy,
 	// not a decision the pipeline is parked on (hivecommons/hive#15381).
@@ -847,20 +848,48 @@ func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 	return slices.Contains(stageTrackerNeedsHumanAuthorStages, it.Stage) && humanOwner && !stageTrackerPushPending(it)
 }
 
-// stageTrackerOnHold mirrors the dashboard's stageTrackerItemOnHold: the
-// row wears the hold pill.
+// stageTrackerOnHold is the hold-pill fallback, read for rows without an
+// ownership decision (stageTrackerHumanCounts); it mirrors the dashboard's
+// stageTrackerItemOnHold fallback: the row wears the hold pill.
 func stageTrackerOnHold(it StageTrackerItem) bool {
 	return slices.Contains(it.Modifiers, modHold)
 }
 
 // stageTrackerHumanCounts sets every item's NeedsHuman / OnHold / WaitingOnPR
-// flag and returns the three totals for the payload header.
+// flag and returns the three totals for the payload header. When a row carries
+// the ownership decision (stageTrackerSetFinisher), that decision alone
+// decides NeedsHuman / OnHold — the same field the SPA's chip and filter read
+// (dashboard stageTrackerItemNeedsHuman / stageTrackerItemOnHold) — so the
+// per-item flags, the payload totals and the chips cannot disagree. A held
+// row that is not the operator's turn counts as on hold whether or not it is
+// waiting on someone else: no row wearing the hold pill drops out of both
+// chips. A held your-turn row is therefore NeedsHuman, not OnHold, so a
+// caller that must skip every held row (the automated pickers) checks the
+// hold pill itself (stageTrackerOnHold), never OnHold alone. An advisory is
+// never NeedsHuman, and a row that is not NeedsHuman carries no
+// NeedsHumanWhy. Rows without a decision keep the stage/modifier predicates
+// below.
 func stageTrackerHumanCounts(items []StageTrackerItem) (needsHuman, onHold, waitingOnPR int) {
 	for i := range items {
 		items[i].NeedsHumanWhy = stageTrackerNeedsHumanWhyFor(items[i])
 		items[i].WaitingOnPR = stageTrackerIssueWaitingOnCoveringPR(items[i])
-		items[i].NeedsHuman = stageTrackerNeedsHuman(items[i]) || items[i].NeedsHumanWhy != nil
-		items[i].OnHold = stageTrackerOnHold(items[i])
+		if o := items[i].Ownership; o != nil {
+			// An advisory waits on nobody whatever the decision says: the
+			// SPA's stageTrackerItemNeedsHuman checks item.advisory first
+			// (hivecommons/hive#15381).
+			items[i].NeedsHuman = o.YourTurn && items[i].Advisory == nil
+			items[i].OnHold = stageTrackerOnHold(items[i]) && !o.YourTurn
+			if !items[i].NeedsHuman {
+				// The reason rides only a row that needs a human: the SPA
+				// shows it on needs_human rows alone, so a reason on a row
+				// the decision says is not the operator's turn would claim
+				// a wait the flag denies.
+				items[i].NeedsHumanWhy = nil
+			}
+		} else {
+			items[i].NeedsHuman = stageTrackerNeedsHuman(items[i]) || items[i].NeedsHumanWhy != nil
+			items[i].OnHold = stageTrackerOnHold(items[i])
+		}
 		if items[i].NeedsHuman {
 			needsHuman++
 		}

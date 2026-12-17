@@ -475,6 +475,9 @@ governor.work_source.jira.jql # TODO #11854
 governor.work_source.jira.password # TODO #11854
 governor.work_source.jira.project_keys[] # TODO #11854
 governor.work_source.jira.repo # TODO #11854
+governor.work_source.jira.repos[].component # TODO #11854
+governor.work_source.jira.repos[].label # TODO #11854
+governor.work_source.jira.repos[].repo # TODO #11854
 governor.work_source.jira.username # TODO #11854
 governor.work_source.linear.api_key # TODO #11854
 governor.work_source.linear.assigned_only # TODO #11854

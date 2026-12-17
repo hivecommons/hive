@@ -1,0 +1,1 @@
+- **Jira work sources can feed several repositories.** The new `work_source.jira.repos` list routes each issue to a GitHub repo by Jira component or label (first match wins, `repo` stays the fallback), so one Jira project no longer sends every ticket to a single repo. The dashboard's work-source API reads and saves it.

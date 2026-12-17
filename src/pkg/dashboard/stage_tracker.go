@@ -76,11 +76,10 @@ type StageTrackerResponse struct {
 	// tracker's own "Needs human" chip no longer reads it: it counts
 	// StageTrackerItem.NeedsHuman (hivecommons/hive#15008).
 	NeedsHumanLabels []string `json:"needs_human_labels,omitempty"`
-	// NeedsHuman counts Items whose NeedsHuman flag is set — the number the
-	// SPA's "Needs human" chip shows; OnHold likewise for the "On hold"
-	// chip. Both come from the same predicates the per-item flags do
-	// (stageTrackerNeedsHuman / stageTrackerOnHold), so chip, count and
-	// filter cannot disagree.
+	// NeedsHuman and OnHold count the corresponding per-item tracker flags,
+	// which read each row's ownership decision when it carries one — the same
+	// decision the SPA's chip and filter use — so the totals and the chips
+	// cannot disagree.
 	NeedsHuman int `json:"needs_human"`
 	OnHold     int `json:"on_hold"`
 	// WaitingOnPR counts Items whose only blocker is the open PR covering
@@ -474,6 +473,10 @@ type StageTrackerItem struct {
 	Reason  string `json:"reason,omitempty"`
 	Caption string `json:"caption"`
 	Actor   string `json:"actor,omitempty"`
+	// Ownership is the decision used by the status overview for this row; it
+	// also decides the row's NeedsHuman / OnHold flags and the SPA's
+	// "Needs human" / "On hold" chips and filters (your_turn / hold pill).
+	Ownership *Ownership `json:"ownership,omitempty"`
 	// Finisher says whether the hive can take the item to the end on its
 	// own, from the status refresh's your-turn decision (#11507) rather
 	// than the current step, so a gate a person owns further on (a required
@@ -513,13 +516,16 @@ type StageTrackerItem struct {
 	// Open chevron's word; the row never counts as stalled or attention.
 	Advisory *StageTrackerAdvisory `json:"advisory,omitempty"`
 	// NeedsHuman is true when a person's decision or action is the ONLY
-	// thing that advances the item (stageTrackerNeedsHuman): stages 015
-	// triage-needed, 045/085 needs-decision, 071/072 needs-author /
-	// returned-to-contributor with a human author, 090 ready-for-human-
-	// merge, or a needs-human / needs-decision / unauthorized pill. A
-	// hold is NOT this (OnHold): the owner chose to pause it. Neither are
-	// stalled, a handled regression, blocked-on-pr, 040 covered or a PR
-	// ready for auto-merge — the hive advances those (hivecommons/hive#15008).
+	// thing that advances the item. A row carrying an ownership decision
+	// (Ownership) reads that decision alone — your_turn — the same field the
+	// SPA's chip and filter use. Otherwise the stage/modifier fallback
+	// (stageTrackerNeedsHuman) decides: stages 015 triage-needed, 045/085
+	// needs-decision, 071/072 needs-author / returned-to-contributor with a
+	// human author, 090 ready-for-human-merge, or a needs-human /
+	// needs-decision / unauthorized pill. A hold is NOT this (OnHold): the
+	// owner chose to pause it. Neither are stalled, a handled regression,
+	// blocked-on-pr, 040 covered or a PR ready for auto-merge — the hive
+	// advances those (hivecommons/hive#15008).
 	NeedsHuman bool `json:"needs_human,omitempty"`
 	// WaitingOnPR is true on an issue whose only blocker is the open PR
 	// that covers it (stageTrackerIssueWaitingOnCoveringPR): the row rides
@@ -536,8 +542,10 @@ type StageTrackerItem struct {
 	// row a person must move (filed-for-help when no other claimer exists,
 	// blocked-on-owner, decision-pending, level-gate, hive-hold,
 	// needs-approval, triage, author, needs-human); NeedsHuman is true whenever
-	// it is set. FiledForHelp is the agent named by the issue body's
-	// filed-for-help marker: that agent is never handed the issue back unless
+	// it is set. A row whose ownership decision says it is not the operator's
+	// turn is not NeedsHuman and so carries no reason (stageTrackerHumanCounts).
+	// FiledForHelp is the agent named by the issue body's filed-for-help
+	// marker: that agent is never handed the issue back unless
 	// project.filed_for_help_release_after releases it.
 	NeedsHumanWhy           *StageTrackerNeedsHumanWhy `json:"needs_human_why,omitempty"`
 	FiledForHelp            string                     `json:"filed_for_help,omitempty"`
@@ -558,8 +566,13 @@ type StageTrackerItem struct {
 	filedForHelpReleaseAfter  string
 	filedForHelpReleaseAt     time.Time
 	filedForHelpReleased      bool
-	// OnHold is true when the item wears a hold pill: paused on purpose,
-	// waiting on nobody.
+	// OnHold is true when the item wears a hold pill and, when it carries an
+	// ownership decision, that decision does not say your_turn (a held
+	// your-turn row is a needs-human row — the hold is the operator's to
+	// release): paused on purpose, not the operator's move. Without a
+	// decision the hold pill alone decides. OnHold false does NOT mean the
+	// row is unheld: code that must skip every held row reads the hold pill
+	// (stageTrackerOnHold) too.
 	OnHold bool `json:"on_hold,omitempty"`
 	// WaitingOnYou is true when the item is parked on the signed-in
 	// operator / maintainers (stage_tracker_waiting.go); WaitKind names
@@ -1136,8 +1149,7 @@ const (
 	finisherElsewhere = "elsewhere"
 )
 
-func stageTrackerFinisher(decisions map[string]Ownership, kind string, number int) (finisher, verb, reason string) {
-	o := ownershipFor(decisions, kind, number)
+func stageTrackerFinisher(o *Ownership) (finisher, verb, reason string) {
 	switch {
 	case o == nil:
 		return "", "", ""
@@ -1150,7 +1162,8 @@ func stageTrackerFinisher(decisions map[string]Ownership, kind string, number in
 }
 
 func stageTrackerSetFinisher(it *StageTrackerItem, decisions map[string]Ownership, draft bool) {
-	it.Finisher, it.FinisherVerb, it.FinisherReason = stageTrackerFinisher(decisions, it.Kind, it.Number)
+	it.Ownership = ownershipFor(decisions, it.Kind, it.Number)
+	it.Finisher, it.FinisherVerb, it.FinisherReason = stageTrackerFinisher(it.Ownership)
 	if it.Finisher != finisherHive {
 		return
 	}

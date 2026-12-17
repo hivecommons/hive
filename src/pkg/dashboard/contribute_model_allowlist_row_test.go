@@ -142,3 +142,68 @@ assert.equal(ccModelAllowlistCell(full, false), 'strict &middot; claude-opus-5')
 		t.Fatalf("Model allowlist row check failed: %v\n%s", err, strings.TrimSpace(string(out)))
 	}
 }
+
+// TestModelAllowlistRowUnenforced is the #24637 regression: with a stored
+// /regex/ allowlist and Reject Unknown Models off, the owner's row said nothing
+// about enforcement and printed every raw pattern inline.
+func TestModelAllowlistRowUnenforced(t *testing.T) {
+	srv := newFullServer(t)
+	srv.authToken = "dashboard-secret"
+	hub := &srv.deps.Config.Hub
+	hub.ContributeRejectUnknownModels = false
+	hub.ContributeAllowModels = []string{`/(claude-(opus|sonnet)-5|gpt-6(\.\d+)?-sol)/`, `/^deepseek-v\d+$/`}
+
+	policyFor := func(role string) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/contribute/fleet", nil)
+		if role != "" {
+			req.Header.Set("X-Hive-Role", role)
+		}
+		rec := httptest.NewRecorder()
+		srv.handleContributeFleet(rec, req)
+		var resp struct {
+			Policy json.RawMessage `json:"policy"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("role %q: %v", role, err)
+		}
+		return string(resp.Policy)
+	}
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed: ccModelAllowlistCell was not executed")
+	}
+	ownerSpelled := policyFor(config.RoleOwner)
+	readerPolicy := policyFor("")
+	hub.ContributeAcceptedModelNames = []string{"Claude Opus 5", "DeepSeek V4"}
+	ownerNamed := policyFor(config.RoleOwner)
+
+	page := renderContributePage(t)
+	script := `
+const assert = require('node:assert/strict');
+` + extractJSFunc(t, page, "function esc(s){") + "\n" +
+		jsFunc(t, page, "ccModelAllowlistCell") + `
+// Text outside the collapsed "Show patterns" element.
+function inline(html){return html.replace(/<details class="ops-model-patterns">[\s\S]*?<\/details>/g, '');}
+const off = 'not enforced (Reject Unknown Models is off)';
+
+const owner = ccModelAllowlistCell(` + ownerSpelled + `, true);
+assert.ok(owner.startsWith(off), owner);
+assert.ok(!owner.startsWith('strict'), owner);
+assert.ok(owner.includes('<details class="ops-model-patterns"><summary class="ops-note">Show patterns</summary>'), owner);
+assert.ok(owner.includes('deepseek-v'), owner);
+assert.ok(!inline(owner).includes('/'), owner);
+assert.ok(inline(owner).includes('claude-opus-5, claude-sonnet-5, gpt-6-sol'), owner);
+
+const named = ccModelAllowlistCell(` + ownerNamed + `, true);
+assert.ok(named.startsWith(off), named);
+assert.ok(inline(named).includes('Claude Opus 5, DeepSeek V4'), named);
+assert.ok(!inline(named).includes('/'), named);
+assert.ok(named.includes('Show patterns'), named);
+
+const reader = ccModelAllowlistCell(` + readerPolicy + `, false);
+assert.equal(reader, '&mdash;');
+`
+	if out, err := exec.Command("node", "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("unenforced Model allowlist row check failed: %v\n%s", err, strings.TrimSpace(string(out)))
+	}
+}

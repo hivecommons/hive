@@ -55,7 +55,9 @@ const (
 // (StageTrackerResponse.NeedsHumanLabels) for the Projects preset, but the
 // Hive activity monitor's own "Needs human" chip no longer reads it —
 // labels such as needs-signal or hold put rows nobody waits on under the
-// chip (hivecommons/hive#15008); it uses stageTrackerNeedsHuman instead.
+// chip (hivecommons/hive#15008); it uses the row's ownership decision
+// (your_turn) instead, with stageTrackerNeedsHuman as the fallback for rows
+// without one.
 //
 // "blocked" is deliberately absent: the codebase treats it as a contributor
 // skip marker and a PR mergeability state, not as a parked-on-a-person label.

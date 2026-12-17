@@ -63,6 +63,14 @@ func TestStageTrackerSaysWhoFinishesEachRow(t *testing.T) {
 			continue
 		}
 		seen++
+		ownership, hasOwnership := repo.Ownership[key]
+		if hasOwnership {
+			if it.Ownership == nil || it.Ownership.YourTurn != ownership.YourTurn || it.Ownership.WaitingElsewhere != ownership.WaitingElsewhere {
+				t.Errorf("%s: ownership = %+v, want %+v", key, it.Ownership, ownership)
+			}
+		} else if it.Ownership != nil {
+			t.Errorf("%s: unexpected ownership %+v", key, it.Ownership)
+		}
 		if got := (want{it.Finisher, it.FinisherVerb, it.FinisherReason}); got != w {
 			t.Errorf("%s: finisher = %+v, want %+v", key, got, w)
 		}
