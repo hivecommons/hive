@@ -1840,7 +1840,7 @@ Relays also report the hive release version they run (`relay_version` on `auth_r
 
 | Control | Config key | Behavior |
 |---|---|---|
-| **Relay version floor** | `contribute_min_relay_version` | Minimum hive release version (e.g. `v6.242.0`) a relay must run. **Empty = no floor.** A relay that reports an older version at connect time is admitted but warned on `auth_ok` with a plain-language message naming the floor and its own version, so its contributor knows to update. This is a warning, not a rejection: the connection is never dropped for the version alone. A relay reporting an empty or unparseable version (running outside a checkout) is treated as unknown, which is never below the floor. |
+| **Relay version floor** | `contribute_min_relay_version` | Minimum hive release version (e.g. `v6.242.0`) a relay must run. **Empty = no floor.** A relay that reports an older version at connect time is admitted but warned on `auth_ok` with a plain-language message naming the floor and its own version, so its contributor knows to update. This is a warning, not a rejection: the connection is never dropped for the version alone. A relay reporting an empty or unparseable version (running outside a checkout) is treated as unknown, which is never below the floor; a pre-release tag of the floor's own release (`v6.242.0-rc1`) compares as equal to it and is never below it either. |
 
 ```yaml
 hub:

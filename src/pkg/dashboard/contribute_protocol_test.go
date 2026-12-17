@@ -924,6 +924,13 @@ func TestRelayVersionCompare(t *testing.T) {
 		{"extra parts a newer", "v6.242.0.1", "v6.242.0", 1},
 		{"extra parts a older", "v6.242.0", "v6.242.0.1", -1},
 		{"trailing zeros equal", "v6.242.0", "v6.242", 0},
+		// Pre-release suffixes make the dotted part non-numeric, so the pair
+		// compares equal — see the RelayVersionCompare doc comment. Relays only
+		// report clean release tags (git describe --tags --abbrev=0), so this is
+		// defensive; pinned here because the #24713 review asked for a decision.
+		{"pre-release a equals release", "v6.242.0-rc1", "v6.242.0", 0},
+		{"pre-release b equals release", "v6.242.0", "v6.242.0-rc1", 0},
+		{"pre-release vs older release", "v6.242.0-rc1", "v6.241.0", 1},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -951,6 +958,11 @@ func TestRelayVersionBelowFloor(t *testing.T) {
 		{"both empty", "", "", false},
 		{"malformed relay", "v6", "v6.242.0", false},
 		{"malformed floor", "v6.240.0", "v6", false},
+		// A pre-release of the floor's own release is never below it (equal);
+		// one from an older release still is — the suffix only poisons its own
+		// dotted part, and the minor comparison settles it first.
+		{"pre-release of floor", "v6.242.0-rc1", "v6.242.0", false},
+		{"pre-release below floor", "v6.241.0-rc1", "v6.242.0", true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
