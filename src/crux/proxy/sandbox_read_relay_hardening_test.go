@@ -210,8 +210,9 @@ func TestSandboxReadPrivateCacheIsRevalidatedPublicIsNot(t *testing.T) {
 	// causes a request for the item.
 	otherUser, otherRelease := enrollScopedKey(t, h.relay, "priv/b")
 	defer otherRelease()
-	otherConn, _ := h.connect(t, otherUser, "api.github.com:443")
 	for i := 0; i < 2; i++ {
+		// A refusal closes the tunnel, so each read opens its own.
+		otherConn, _ := h.connect(t, otherUser, "api.github.com:443")
 		if r := roundTrip(t, otherConn, "GET", "api.github.com", privItem, nil); r.StatusCode != http.StatusForbidden {
 			t.Fatalf("other-scope read %d = %d, want 403", i+1, r.StatusCode)
 		}
