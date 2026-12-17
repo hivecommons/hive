@@ -6780,6 +6780,9 @@ function renderWork(list){
 // /api/role reported owner or read-write). With no readable names the row lists
 // the names the server read out of the patterns (#24561). The server sends a
 // /regex/ and model_names_warning only to a viewer who can edit the settings.
+// #24637: a stored allowlist that is not enforced (Reject Unknown Models off)
+// says so; an editor sees its readable names (allow_model_names) with the
+// patterns behind the same collapsed toggle, never a raw /regex/ inline.
 function ccModelAllowlistCell(p,canEdit){
   function list(a){return (a&&a.length)?a.map(esc).join(', '):'&mdash;';}
   var strict=p.reject_unknown_models?'strict &middot; ':'';
@@ -6796,6 +6799,11 @@ function ccModelAllowlistCell(p,canEdit){
   }
   if(n&&n.models_enforced&&n.models&&n.models.length){
     return strict+list(n.models)+(list(n.models)===list(p.allow_models)?'':stored)+warning;
+  }
+  if(p.allow_models&&p.allow_models.length&&!(n&&n.models_enforced)){
+    var off='not enforced (Reject Unknown Models is off)';
+    if(!canEdit)return off+': '+list(p.allow_models);
+    return off+(p.allow_model_names&&p.allow_model_names.length?': '+list(p.allow_model_names):'')+stored;
   }
   return strict+list(p.allow_models);
 }
