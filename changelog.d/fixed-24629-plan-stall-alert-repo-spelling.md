@@ -1,1 +1,0 @@
-- A plan whose source issue has closed no longer re-raises its "hit the replan cap" stall alert every replan run when the plan's issue ref and the hive's configured repo names spell the repository differently (`owner/repo` vs a bare name). ([#24629](https://github.com/hivecommons/hive/issues/24629))

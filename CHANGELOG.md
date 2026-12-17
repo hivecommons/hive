@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.262.0)
+
+### Added
+
+- Contributor relays now report their hive release version (e.g. "v6.242.0") at handshake and in each `ready` message, resolved from the `HIVE_RELAY_VERSION` env var or the nearest release tag in the relay's checkout. The hub stores this per relay instance with a last-seen timestamp, surfaces it in the fleet view and `/api/contributors` listing, and supports a configurable minimum version floor (`contribute_min_relay_version`) that warns relays below the floor at connect time without hard-rejecting them. ([#24713](https://github.com/hivecommons/hive/pull/24713))
+- **My Hives** on the hub now shows owner-action buttons — **Upgrade**, **Restart**, **Pause** and **Resume** — on every self-hosted hive you registered, with amber `pending` and `delivered` badges tracking each queued action from the button click to the heartbeat that takes it ([#24791](https://github.com/hivecommons/hive/issues/24791)). The spoke still decides what runs: an action only executes when its `hub.owner_actions` list names the kind, now documented in the hosted-hub onboarding guide.
+
+### Changed
+
+- Live Activity now shows the "opened PR" line of a completed run, and its link, in the hive's success green, so runs that produced a pull request stand out from the accent-blue issue link above them ([#24813](https://github.com/hivecommons/hive/issues/24813)).
+
+### Fixed
+
+- A plan whose source issue has closed no longer re-raises its "hit the replan cap" stall alert every replan run when the plan's issue ref and the hive's configured repo names spell the repository differently (`owner/repo` vs a bare name). ([#24629](https://github.com/hivecommons/hive/issues/24629))
+- **Publish spec…** keeps the dropdown arrow visible even with long titles, gives titles more room on desktop, and says how many specs are available when there is a choice ([#24633](https://github.com/hivecommons/hive/issues/24633)).
+
 ## 2026-12-17 (v6.261.3)
 
 ### Fixed
