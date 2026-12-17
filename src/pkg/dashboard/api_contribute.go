@@ -466,6 +466,12 @@ func (s *Server) registerContributeRoutes() {
 	// Register the admission preview at the tail to preserve API reference citations.
 	s.mux.HandleFunc("GET /api/contribute/check", s.handleContributeCheck)
 	s.mux.HandleFunc("GET /api/contributors/{id}/model-exception", s.handleContributorModelExceptionGet)
+	// Local Clanker gate and gated review queue. Tail-registered for the same
+	// file:line reason as the routes above. Both resolve identity server-side
+	// and enforce the explicit Clanker role grant; being on the public
+	// /api/contribute prefix only skips the dashboard login page, not this gate.
+	s.mux.HandleFunc("GET /api/contribute/role-trust", s.handleContributeRoleTrust)
+	s.mux.HandleFunc("GET /api/contribute/review-queue", s.handleContributeReviewQueue)
 }
 
 // handleAuthReturn bounces a freshly signed-in visitor back to the same-origin
@@ -697,6 +703,107 @@ func (s *Server) resolveContributeCaller(r *http.Request) string {
 		return ""
 	}
 	return validateGitHubToken(token, s.deps.Config.GitHub.OAuthAPIURL())
+}
+
+// resolveVerifiedContributorIdentity resolves the caller's GitHub login from a
+// server-verified source only: an authenticated dashboard session or a GitHub
+// token validated against the API. Unlike resolveContributeCaller it never
+// trusts an X-Hive-User header on its own, because the local-Clanker gate below
+// must not be spoofable by a caller that can set request headers.
+func (s *Server) resolveVerifiedContributorIdentity(r *http.Request) string {
+	if sess := s.sessionFromRequest(r); sess != nil {
+		if login := sess.activeGitHubLogin(time.Now()); login != "" {
+			return login
+		}
+		if sess.Username != "" {
+			return sess.Username
+		}
+	}
+	token := registrationTokenFromAuthorization(r)
+	if token == "" {
+		return ""
+	}
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return ""
+	}
+	return validateGitHubToken(token, s.deps.Config.GitHub.OAuthAPIURL())
+}
+
+// localClankerGate resolves the caller's permission to run a hive agent role in
+// a local Clanker from the persisted contributor profile and the live hive
+// config on every call. It delegates to the same role admission the contributor
+// relay uses, with the stricter Clanker flag set: the role must be permitted in
+// hub.clanker_agent_roles and the identity must hold an explicit grant in
+// hub.clanker_agent_grants. An unknown profile or config fails closed. Reading
+// the profile from disk on each call is what makes a grant removed in the
+// dashboard take effect on the next resolution without a hive restart.
+func (s *Server) localClankerGate(username, role string) (bool, string) {
+	if strings.TrimSpace(username) == "" {
+		return false, "caller identity unknown: refusing"
+	}
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return false, "hive configuration unavailable: trust state unknown"
+	}
+	profile := findContributor(username)
+	if profile == nil {
+		return false, fmt.Sprintf("no contributor profile for %q: trust state unknown", username)
+	}
+	// A hub value is only a carrier for the server's config here; the
+	// constructor is deliberately not used, so no background goroutines or
+	// contributor ledgers are created per request.
+	h := &ContributeWSHub{server: s, logger: s.logger}
+	return h.roleClaimAllowedForRunner(&ContributorConnection{profile: profile}, role, true)
+}
+
+// handleContributeRoleTrust serves GET /api/contribute/role-trust?role=<role>: a
+// preflight a local Clanker runner makes BEFORE starting any worker. It answers
+// the stricter Clanker question (hub.clanker_agent_roles plus an explicit
+// hub.clanker_agent_grants entry, at or above the role's trust tier) from the
+// live contributor store. It is a status read, so it returns 200 with
+// allowed=false plus a reason rather than a 403 that a hosted ingress
+// custom-error page could swallow; the runner must treat anything but
+// allowed=true as a refusal.
+func (s *Server) handleContributeRoleTrust(w http.ResponseWriter, r *http.Request) {
+	role := normalizeAgentRole(r.URL.Query().Get("role"))
+	resp := map[string]any{
+		"role":    role,
+		"allowed": false,
+	}
+	username := s.resolveVerifiedContributorIdentity(r)
+	if username == "" {
+		resp["reason"] = "caller identity unknown: sign in or present a GitHub token; refusing"
+		jsonResponse(w, resp)
+		return
+	}
+	resp["github_username"] = username
+	if profile := findContributor(username); profile != nil {
+		resp["trust_tier"] = profile.TrustTier
+	}
+	allowed, reason := s.localClankerGate(username, role)
+	resp["allowed"] = allowed
+	if !allowed {
+		resp["reason"] = reason
+	}
+	jsonResponse(w, resp)
+}
+
+// handleContributeReviewQueue serves GET /api/contribute/review-queue: the same
+// ranked review queue as GET /api/review/queue, but reachable by a local
+// Clanker runner that authenticates with a GitHub token instead of a dashboard
+// session. The hive refuses the queue to any identity without an explicit
+// Clanker grant for the reviewer role, so an untrusted runner cannot obtain
+// work even though the /api/contribute prefix is public at the middleware.
+func (s *Server) handleContributeReviewQueue(w http.ResponseWriter, r *http.Request) {
+	username := s.resolveVerifiedContributorIdentity(r)
+	if username == "" {
+		jsonError(w, "GitHub identity required to read the reviewer queue", http.StatusUnauthorized)
+		return
+	}
+	if allowed, reason := s.localClankerGate(username, "reviewer"); !allowed {
+		jsonError(w, "reviewer role not permitted: "+reason, http.StatusForbidden)
+		return
+	}
+	s.handleReviewQueue(w, r)
 }
 
 // handleContributeInvite mints a trusted, attributed invite link (issue #2598).
