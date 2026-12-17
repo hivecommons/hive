@@ -356,9 +356,14 @@ type InboxListResponse struct {
 	Settings inbox.Settings `json:"settings"`
 	Error    string         `json:"error,omitempty"`
 	// Folders are the requesting identity's user-created folders
-	// (api_inbox_folders.go); nil on a hive without the folder store, which
-	// the client renders as the single implicit Inbox with no folder UI.
-	Folders []inbox.Folder `json:"folders,omitempty"`
+	// (api_inbox_folders.go). An identity with no folders yet gets an empty
+	// list, never a missing field: the client keys the whole folder rail
+	// (including its New folder control) on this field being an array, so a
+	// fresh user must still receive "folders": [] or there is no way to
+	// create the first folder. Nil (a hive without the folder store) is sent
+	// as null, which the older-hive client renders as the single implicit
+	// Inbox with no folder UI.
+	Folders []inbox.Folder `json:"folders"`
 	// Sort is the order the items are returned in: newest (the default
 	// total order) or oldest (its reverse).
 	Sort string `json:"sort"`
@@ -409,9 +414,7 @@ func (s *Server) handleInboxList(w http.ResponseWriter, r *http.Request) {
 	order := inboxSortNewest
 	if strings.TrimSpace(r.URL.Query().Get("sort")) == inboxSortOldest {
 		order = inboxSortOldest
-		for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
-			items[i], items[j] = items[j], items[i]
-		}
+		inbox.ReverseOldest(items)
 	}
 	resp := InboxListResponse{
 		Items:       items,

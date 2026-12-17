@@ -177,7 +177,10 @@
     .inbox-folders-head { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--tap-target); padding: var(--sp-0) var(--sp-1); border: 0; background: none; color: var(--text-muted); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; cursor: pointer; }
     .inbox-folders-head:hover, .inbox-folders-head:focus-visible { color: var(--text); }
     .inbox-folder-chevron { width: 1em; text-align: center; }
-    .inbox-folder-new { flex: none; }
+    /* The New folder control keeps the 44px minimum target everywhere (it
+       is the only way to create the first folder, so it must be easy to
+       hit and to find). */
+    .inbox-folder-new { flex: none; min-width: var(--tap-target-touch); min-height: var(--tap-target-touch); }
     .inbox-folders-list { display: flex; flex-direction: column; gap: var(--sp-1); }
     .inbox-folder-row { display: flex; align-items: center; gap: var(--sp-1); border-radius: var(--r); }
     .inbox-folder-row.is-selected { background: var(--bg-soft); box-shadow: inset 2px 0 0 var(--accent); }
