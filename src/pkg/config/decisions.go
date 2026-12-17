@@ -25,6 +25,34 @@ type DecisionsConfig struct {
 	// /retest for a head whose every red CI triage diagnosed as
 	// infrastructure (hivecommons/hive#24307, RFC #24265). Default off.
 	InfraRetest InfraRetestConfig `yaml:"infra_retest,omitempty" json:"infra_retest,omitempty"`
+	// FixLoop (`decisions.fix_loop:`) gates the fix-loop stall detector
+	// (hivecommons/hive#24842, RFC #24265). Default off.
+	FixLoop FixLoopDecisionsConfig `yaml:"fix_loop,omitempty" json:"fix_loop,omitempty"`
+}
+
+// FixLoopDecisionsConfig (`decisions.fix_loop:`) gates the fix-loop stall
+// detector (hivecommons/hive#24842): a hive PR whose CI is red and whose head
+// has not moved for stall_after has a dead fix loop (the lane's agent died
+// mid-cycle), even while the hive's comment stream on it stays active. Past
+// stall_after the detector raises one operator-visible dashboard alert per
+// PR and records one audit event per stalled head. It never pushes, comments,
+// labels or releases a claim.
+type FixLoopDecisionsConfig struct {
+	// StallAfter (`decisions.fix_loop.stall_after`) is how long a red hive PR
+	// may keep the same head before it is reported as stalled. A Go duration
+	// string. Default "" keeps the detector OFF (opt-in, #24842); "2h" is the
+	// suggested setting and "0" also disables it.
+	StallAfter string `yaml:"stall_after,omitempty" json:"stall_after,omitempty"`
+}
+
+// StallAfterDuration parses StallAfter. Unset, unparsable, zero and negative
+// values all mean disabled, so a bad value cannot turn the detector on.
+func (c FixLoopDecisionsConfig) StallAfterDuration() time.Duration {
+	d, err := time.ParseDuration(strings.TrimSpace(c.StallAfter))
+	if err != nil || d <= 0 {
+		return 0
+	}
+	return d
 }
 
 // FiledForHelpDecisionsConfig (`decisions.filed_for_help:`) gates the sweep

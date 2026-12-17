@@ -883,7 +883,8 @@
     "delegate": {},
     "gate_proposal": {},
     "filed_for_help": {},
-    "infra_retest": {}
+    "infra_retest": {},
+    "fix_loop": {}
   },
   "writeback": {
     "unsolicited": {}

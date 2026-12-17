@@ -1,0 +1,1 @@
+- New opt-in `decisions.fix_loop.stall_after` fix-loop stall detector: a red hive PR whose head has not moved for the window now raises a dashboard alert and a `fix_loop_stalled` audit event, so a lane whose agent died mid-CI-cycle is noticed even while comments on the PR stay active ([#24842](https://github.com/hivecommons/hive/issues/24842)).
