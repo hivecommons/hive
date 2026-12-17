@@ -619,6 +619,43 @@ func TestFleetReworkOrphanedDispatchIsNamedAndReleasedAtReady(t *testing.T) {
 	}
 }
 
+// A fix dispatch held by another contributor's live relay is not an orphan:
+// the fix queue is global, so alice's card must not blame it on a dropped
+// connection (hivecommons/hive#24835). Held by no connection, it still is.
+func TestFleetReworkDispatchHeldByOtherContributorIsNotOrphan(t *testing.T) {
+	hub, _, store := reworkHub(t)
+	got := captureFixDispatch(hub)
+	now := time.Now()
+	bob := fixConn(hub, "bob", fixCaps(capFixPRInterrupt), now)
+	store.Observe(stagelabels.Key("org/r", 1), stagelabels.ReturnedToContributor, "check-failing:build")
+	store.NoteAuthor(stagelabels.Key("org/r", 1), "bob")
+	hub.Nudge(context.Background(), fixNudge("r", 1, "build"))
+	if len(*got) != 1 {
+		t.Fatalf("dispatch to bob expected, got %d", len(*got))
+	}
+	store.Observe(stagelabels.Key("org/r", 2), stagelabels.ReturnedToContributor, "check-failing:lint")
+	store.NoteAuthor(stagelabels.Key("org/r", 2), "alice")
+	hub.Nudge(context.Background(), fixNudge("r", 2, "lint"))
+	fixConn(hub, "alice", fixCaps(capFixPRInterrupt), now)
+
+	fc := snapshotFor(t, hub, "alice")
+	if fc.PendingRework == 0 {
+		t.Fatalf("alice should have pending rework: %+v", fc.FleetRework)
+	}
+	if strings.Contains(fc.PendingReworkBlocked, "dropped connection") {
+		t.Fatalf("live dispatch held by bob reported as orphan: %q", fc.PendingReworkBlocked)
+	}
+
+	// Bob's socket goes away: nobody holds the dispatch any more.
+	hub.mu.Lock()
+	delete(hub.connections, bob.connID)
+	hub.mu.Unlock()
+	fc = snapshotFor(t, hub, "alice")
+	if !strings.Contains(fc.PendingReworkBlocked, "dropped connection") {
+		t.Fatalf("dispatch held by no connection must read as orphan: %q", fc.PendingReworkBlocked)
+	}
+}
+
 // A relay that finished a fix handed out on an earlier socket reports
 // task_complete on the new one; the scheduler settles it all the same.
 func TestFleetReworkCompleteFixOnReconnectedSocket(t *testing.T) {

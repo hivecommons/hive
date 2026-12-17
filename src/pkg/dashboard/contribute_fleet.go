@@ -382,20 +382,16 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 	// One Fleet work row per contributor and target, however many sockets or
 	// in-flight entries name it (hivecommons/hive#22588).
 	seenWork := map[string]bool{}
-	// Fix-pr task IDs held per contributor across all their live sockets,
-	// gathered before any row lock is taken so no two connections are ever
-	// locked at once (fleetReworkFor names a dispatch nobody holds).
-	heldFix := map[string]map[string]bool{}
+	// Fix-pr task IDs held by every live socket in the hive, gathered before
+	// any row lock is taken so no two connections are ever locked at once.
+	// The fix queue is global, so a dispatch held by another contributor's
+	// relay is live, not orphaned (hivecommons/hive#24835); this is the same
+	// set releaseOrphanedFixes uses (heldFixTaskIDs).
+	heldFix := map[string]bool{}
 	for _, c := range h.connections {
 		c.mu.Lock()
-		if c.profile != nil && len(c.fixTasks) > 0 {
-			user := strings.ToLower(c.profile.GitHubUsername)
-			if heldFix[user] == nil {
-				heldFix[user] = map[string]bool{}
-			}
-			for id := range c.fixTasks {
-				heldFix[user][id] = true
-			}
+		for id := range c.fixTasks {
+			heldFix[id] = true
 		}
 		c.mu.Unlock()
 	}
@@ -507,11 +503,7 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 		if task == nil {
 			fc.IdleReason = c.lastIdleReason
 		}
-		var held map[string]bool
-		if c.profile != nil {
-			held = heldFix[strings.ToLower(c.profile.GitHubUsername)]
-		}
-		fc.FleetRework = h.fleetReworkFor(c, fc.Stale, openPRs, held)
+		fc.FleetRework = h.fleetReworkFor(c, fc.Stale, openPRs, heldFix)
 		c.mu.Unlock()
 		fc.CurrentTask = task
 		fc.PromptPreview = promptPreview
