@@ -148,7 +148,7 @@ func TestHubExperienceTierSplit(t *testing.T) {
 		{"welcome-banners", "intermediate"},
 		{"page-subtitle", "intermediate"},
 		{"skin-spotlight", "intermediate"},
-		{"spoke-pointer", "intermediate"},
+		{"spoke-pointer", "beginner"},
 		{"selfservice-list", "intermediate"},
 		{"bulk-column", "advanced"},
 		{"version-detail", "advanced"},
@@ -192,6 +192,7 @@ func TestHubExperienceTierSplit(t *testing.T) {
 		{"welcome-banners", "intermediate"},
 		{"welcome-line", "beginner"},
 		{"beginner-intro", "beginner"},
+		{"spoke-pointer", "beginner"},
 	}
 	for _, m := range markupPairs {
 		want := `data-experience-control="` + m.id + `" data-ux-tier="` + m.tier + `"`
@@ -340,6 +341,47 @@ func TestHubExperienceTierAlertsPanelSummary(t *testing.T) {
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("beginner alerts summary logic missing %q", want)
+		}
+	}
+}
+
+// TestHubSpokePointerGuidanceIsBeginner: the "Your hive ... is ready" callout
+// and its "Use the row menu to manage permissions, pause, funding or delete"
+// line are written for someone who has never seen a hive, so they belong to
+// the Beginner tier. They previously sat behind an intermediate gate, which
+// hid them from exactly the readers they address. Both the markup attribute
+// and the control map must say beginner; an intermediate gate left anywhere
+// would hide the guidance from Beginner again.
+func TestHubSpokePointerGuidanceIsBeginner(t *testing.T) {
+	html := dashScript(t)
+
+	want := `data-experience-control="spoke-pointer" data-ux-tier="beginner"`
+	if !strings.Contains(html, want) {
+		t.Errorf("#spoke-pointer must carry %q", want)
+	}
+	if strings.Contains(html, `data-experience-control="spoke-pointer" data-ux-tier="intermediate"`) {
+		t.Error("#spoke-pointer must not stay gated to intermediate: Beginner never sees it there")
+	}
+
+	idx := strings.Index(html, `'spoke-pointer':`)
+	if idx < 0 {
+		t.Fatal("HUB_EXPERIENCE_CONTROLS has no spoke-pointer entry")
+	}
+	if window := html[idx : idx+120]; !strings.Contains(window, `tier: 'beginner'`) {
+		t.Errorf("HUB_EXPERIENCE_CONTROLS['spoke-pointer'] must set tier 'beginner'; got:%s", window)
+	}
+
+	// The guidance itself, both lines, must still be rendered by the callout.
+	for _, want := range []string{
+		`SPOKE_POINTER_MENU_LINE`,
+		`on your hive’s row to manage`,
+		`permissions`,
+		`pause`,
+		`funding`,
+		`delete`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("the row-menu guidance must stay in the shipped callout (%q missing)", want)
 		}
 	}
 }

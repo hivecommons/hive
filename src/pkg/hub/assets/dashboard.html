@@ -361,6 +361,24 @@
     .hub-beginner-open { margin-left: auto; flex: none; }
     .hub-beginner-facts { font-size: var(--fs-sm); color: var(--muted); display: flex; align-items: baseline; gap: var(--sp-2) var(--sp-6); flex-wrap: wrap; }
     .hub-beginner-facts a { color: var(--blue); font-weight: 600; }
+    /* The row's people strip: one linked face per person, owner first, each
+       with their country flag beside it when their record carries one. flex:
+       none so the strip keeps its width while the hive name ellipsizes. */
+    .hub-beginner-people { display: inline-flex; align-items: center; gap: var(--sp-2); flex: none; }
+    .hub-beginner-person { display: inline-flex; align-items: center; line-height: 0; }
+    /* Wrapper for a member face that has no profile anchor (a non-GitHub
+       identity): keeps the face inline without the anchor's baseline gap. A
+       class, not an inline style, so the style ratchet stays flat. */
+    .hub-beginner-person-face { display: inline-block; line-height: 0; }
+    .hub-beginner-people-more { font-size: var(--fs-2xs); color: var(--muted); font-weight: 700; white-space: nowrap; }
+    /* The hive's outcome so far (PRs merged / not merged / open) and the models
+       its agents run on: the fleet table's numbers, in plain words. */
+    .hub-beginner-outcome { font-size: var(--fs-sm); color: var(--muted); display: flex; align-items: baseline; gap: var(--sp-2) var(--sp-6); flex-wrap: wrap; }
+    .hub-beginner-outcome b { color: var(--hub-dashboard-text); font-weight: 700; }
+    /* The newest activity, clipped to one line so one long event cannot push
+       the row's other facts off the line. */
+    .hub-beginner-recent { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hub-beginner-recent-kind { color: var(--hub-dashboard-text); font-weight: 700; }
     .hub-beginner-quiet { margin-top: var(--sp-3); font-size: var(--fs-sm); color: var(--muted); }
 
     /* ── Light mode (settings popover dark-mode toggle) ──
@@ -572,6 +590,13 @@
        only the rail; the tray overhangs it. */
     :root { --facet-rail-w: 34px; --facet-tray-w: 240px; }
     .hive-layout { display: grid; grid-template-columns: var(--facet-rail-w) minmax(0, 1fr); gap: var(--sp-5); align-items: start; }
+    /* The first track is reserved for the facet rail. When a tier hides the
+       rail (Beginner gates it to intermediate+), auto-placement would drop the
+       remaining content column into that narrow first track - the Beginner
+       cards then laid themselves out in a ~34px column and overflowed it,
+       leaving the page's right two thirds empty. With the rail gone the
+       content takes BOTH tracks. */
+    .facet-shell.xp-tier-hidden + div { grid-column: 1 / -1; }
     /* The tray's positioning context. position:relative only — no overflow
        clipping, so the table's own hover panels are never cut off by it. */
     .facet-shell { position: relative; min-width: 0; }
@@ -1441,8 +1466,11 @@
 
     <!-- Spoke pointer: "Your hive X is ready → Open your hive". Sits ABOVE
          usage/attention/the list so it is the first thing a new owner reads,
-         and tells them the hub is not their hive. See renderSpokePointer(). -->
-    <div id="spoke-pointer" data-experience-control="spoke-pointer" data-ux-tier="intermediate" hidden aria-live="polite"></div>
+         and tells them the hub is not their hive. Beginner-only (#24723
+         follow-up): the guidance is written for someone who has never seen a
+         hive, which is exactly the Beginner audience, and it was previously
+         hidden from them by an intermediate gate. See renderSpokePointer(). -->
+    <div id="spoke-pointer" data-experience-control="spoke-pointer" data-ux-tier="beginner" hidden aria-live="polite"></div>
     <!-- Usage renders ABOVE the attention strip on purpose: the strip's drift
          pills filter the hive list, so the strip and the list it narrows must
          sit directly adjacent with no unrelated card between them. -->
@@ -1793,7 +1821,7 @@
       'welcome-banners':        { tier: 'intermediate' }, // The two welcome banner rows (intermediate+)
       'page-subtitle':        { tier: 'intermediate' }, // Operator subtitle under the h1 (intermediate+)
       'skin-spotlight':        { tier: 'intermediate' }, // Skin Jam + Skin of the Week banners (intermediate+)
-      'spoke-pointer':        { tier: 'intermediate' }, // "Your hive is ready" callout; beginner cards replace it (intermediate+)
+      'spoke-pointer':        { tier: 'beginner' },     // "Your hive is ready" callout + the row-menu line (beginner only)
       'selfservice-list':        { tier: 'intermediate' }, // Self-hosted hives section (intermediate+)
       'bulk-column':        { tier: 'advanced' },     // Per-row select toggles / select-all column (Full only)
       'version-detail':        { tier: 'advanced' },     // Version SHA badge, behind count, next check, Upgrade now, auto-upgrade select (Full only)
@@ -10292,6 +10320,155 @@
       if (!href) return '<span>' + esc(path) + '</span>';
       return '<a href="' + escAttr(href) + '" target="_blank" rel="noopener" title="Open the repository">' + esc(path) + '</a>';
     }
+    /* ---- Beginner row enrichment -------------------------------------
+       The row's identity and outcome facts, all read from the My Hives payload
+       the page already holds: h.access (the member list, populated only for
+       rows the caller owns or for the hub admin), h.prsMerged90d /
+       h.prsRejected90d / h.openPRs (the same counts the fleet table's activity
+       cells read), h.agents[].model and h.recentEvents (owner/admin-only).
+       Every helper renders NOTHING when its field is absent: absence must look
+       like absence, never like a zero or a placeholder we invented. */
+
+    /* Faces shown on a Beginner row. The row is a summary, not a roster: the
+       owner plus the next few people answer "whose hive is this?", and the
+       complete list stays available in the fleet table and its hover. Four
+       20px faces fit on the head line beside the name without crowding it. */
+    var BEGINNER_PEOPLE_MAX = 4;
+    var BEGINNER_PEOPLE_PX = 20;
+
+    /* Models named on the outcome line. A hive runs a handful of models; the
+       line names the first few alphabetically and counts the rest, so it stays
+       one readable clause rather than one entry per agent. */
+    var BEGINNER_MODEL_MAX = 3;
+
+    /* One recent-activity sentence is clipped to this many characters: the line
+       is a summary and one long event must not push the other facts away. */
+    var BEGINNER_RECENT_DETAIL_MAXLEN = 72;
+
+    /* beginnerPeople: the hive's people, owner first, then everyone else with
+       access, de-duplicated case-insensitively (GitHub logins are). The owner
+       can legitimately be missing from h.access - an owner absent from their
+       own Hives map cannot sign in - so the row falls back to a synthesised
+       owner entry built from h.owner/h.ownerName rather than dropping the one
+       face that matters most. */
+    function beginnerPeople(h) {
+      var out = [];
+      var seen = {};
+      var list = h.access || [];
+      var ownerKey = String(h.owner || '').toLowerCase();
+      function take(a) {
+        var uname = String((a && a.username) || '');
+        if (!uname) return;
+        var key = uname.toLowerCase();
+        if (seen[key]) return;
+        seen[key] = true;
+        out.push(a);
+      }
+      for (var i = 0; i < list.length; i++) {
+        if (ownerKey && String((list[i] || {}).username || '').toLowerCase() === ownerKey) take(list[i]);
+      }
+      if (!out.length && h.owner) {
+        take({
+          username: h.owner,
+          display_label: h.ownerName || '',
+          role: 'owner',
+          provider: identityProviderFromKey(h.owner)
+        });
+      }
+      for (var j = 0; j < list.length; j++) take(list[j]);
+      return out;
+    }
+
+    /* beginnerPersonHTML: one face for the row's people strip. GitHub members
+       go through accessFace -> linkedAvatar -> avatarProfileLink, so the face
+       links to their profile; a non-GitHub (OIDC) member gets the
+       provider-stored avatar or initials, wrapped so the tooltip survives. The
+       country flag sits beside the face and renders not at all when the member
+       has no country on file. */
+    function beginnerPersonHTML(a) {
+      var uname = String((a && a.username) || '');
+      var role = String((a && a.role) || '');
+      var label = String((a && a.display_label) || (a && a.full_name) || uname);
+      var title = label + (role ? ' — ' + role : '');
+      var face = accessFace(a, BEGINNER_PEOPLE_PX, title,
+        'border:1px solid ' + accessRoleColor(role) + ';background:var(--surface);flex:0 0 auto');
+      if ((a.provider || identityProviderFromKey(uname)) !== 'github') {
+        face = '<span class="hub-beginner-person-face" title="' + escAttr(title) + '">' + face + '</span>';
+      }
+      return '<span class="hub-beginner-person">' + face + countryFlagHTML(a.country) + '</span>';
+    }
+
+    function beginnerPeopleHTML(h) {
+      var people = beginnerPeople(h);
+      if (!people.length) return '';
+      var shown = people.slice(0, BEGINNER_PEOPLE_MAX);
+      var faces = '';
+      for (var i = 0; i < shown.length; i++) faces += beginnerPersonHTML(shown[i]);
+      var overflow = people.length - shown.length;
+      if (overflow > 0) faces += '<span class="hub-beginner-people-more" title="' +
+        escAttr(people.slice(BEGINNER_PEOPLE_MAX).map(function (p) {
+          return String(p.display_label || p.username || '');
+        }).join(', ')) + '">+' + overflow + '</span>';
+      var label = people.length === 1 ? '1 person on this hive' : people.length + ' people on this hive';
+      return '<span class="hub-beginner-people" aria-label="' + escAttr(label) + '">' + faces + '</span>';
+    }
+
+    /* hubBeginnerOutcomeFacts: the hive's results so far in plain words - the
+       pull requests its agents got merged in the last 90 days, how many were
+       not merged, and how many are open now. Same payload counts as the fleet
+       table's activity columns, so the two views can never disagree. */
+    function hubBeginnerOutcomeFacts(h) {
+      var merged = Number(h.prsMerged90d) || 0;
+      var rejected = Number(h.prsRejected90d) || 0;
+      var open = Number(h.openPRs) || 0;
+      var parts = [];
+      if (merged || rejected) {
+        parts.push('<b>' + merged + '</b> ' + (merged === 1 ? 'PR merged' : 'PRs merged') +
+          (rejected ? ' · <b>' + rejected + '</b> not merged' : '') + ' in the last 90 days');
+      }
+      if (open) {
+        parts.push('<b>' + open + '</b> open ' + (open === 1 ? 'PR' : 'PRs') + ' now');
+      }
+      return parts;
+    }
+
+    /* hubBeginnerModels: the distinct models this hive's agents run on, from
+       the same h.agents[].model the fleet table reads, alphabetised so the
+       line reads as the hive's toolkit rather than one entry per agent. */
+    function hubBeginnerModels(h) {
+      var seen = {};
+      var out = [];
+      (h.agents || []).forEach(function (a) {
+        var m = String((a && a.model) || '').trim();
+        if (!m) return;
+        var key = m.toLowerCase();
+        if (seen[key]) return;
+        seen[key] = true;
+        out.push(m);
+      });
+      out.sort(function (x, y) { return x.toLowerCase().localeCompare(y.toLowerCase()); });
+      return out;
+    }
+
+    /* hubBeginnerRecentHTML: the newest thing that happened on the hive, in the
+       dashboard's own timeline vocabulary. h.recentEvents rides the payload for
+       owner/admin rows only, so a delegated row shows nothing here - the
+       last-active fact above it already covers silence honestly. */
+    function hubBeginnerRecentHTML(h) {
+      var ev = (h.recentEvents || [])[0];
+      if (!ev) return '';
+      var kind = (TIMELINE_KINDS[ev.kind] || {}).label || ev.kind || 'Update';
+      var detail = String(ev.detail || '');
+      if (detail.length > BEGINNER_RECENT_DETAIL_MAXLEN) {
+        detail = detail.substring(0, BEGINNER_RECENT_DETAIL_MAXLEN - 1) + '…';
+      }
+      var ago = ev.ts ? timelineAgo(ev.ts) : '';
+      return '<div class="hub-beginner-recent">' +
+        '<span class="hub-beginner-recent-kind">' + esc(kind) + '</span> ' + esc(detail) +
+        (ago ? ' <span class="hub-beginner-recent-ago">· ' + esc(ago) + '</span>' : '') +
+        '</div>';
+    }
+
     function renderBeginnerHives(assignedHives) {
       var out = '';
       (assignedHives || []).forEach(function (h) {
@@ -10301,8 +10478,20 @@
         if (!open) return; /* no usable link: nothing to open, nothing to say */
         var state = hiveBeginnerState(h);
         var repoFact = hubBeginnerRepoFact(h, label);
+        var people = beginnerPeopleHTML(h);
+        var outcome = hubBeginnerOutcomeFacts(h);
+        var models = hubBeginnerModels(h);
+        if (models.length) {
+          var shownModels = models.slice(0, BEGINNER_MODEL_MAX).map(function (m) { return '<b>' + esc(m) + '</b>'; });
+          var extraModels = models.length - BEGINNER_MODEL_MAX;
+          outcome.push('Runs on ' + shownModels.join(', ') + (extraModels > 0 ? ' +' + extraModels : ''));
+        }
+        var outcomeHTML = outcome.length
+          ? '<div class="hub-beginner-outcome">' + outcome.map(function (p) { return '<span>' + p + '</span>'; }).join('') + '</div>'
+          : '';
         out += '<div class="hub-beginner-card">' +
           '<div class="hub-beginner-card-head">' +
+            (people ? people : '') +
             '<span class="hub-beginner-name">' + esc(label.line1) + '</span>' +
             '<span class="hub-beginner-state ' + state.cls + '">' + state.word + '</span>' +
             open +
@@ -10311,6 +10500,8 @@
             (repoFact ? '<span>Works on ' + repoFact + '</span>' : '') +
             '<span>' + hubBeginnerLastActive(h) + '</span>' +
           '</div>' +
+          outcomeHTML +
+          hubBeginnerRecentHTML(h) +
         '</div>';
       });
       return out ? '<div class="hub-beginner-cards">' + out + '</div>' : '';
