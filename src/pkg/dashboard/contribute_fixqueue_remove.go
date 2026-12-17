@@ -98,7 +98,7 @@ func (h *ContributeWSHub) retryReturnedFixAfter(user string, backoff time.Durati
 			}
 		}
 		if conns, online := h.liveConnectionsFor(user, time.Now()); online {
-			h.dispatchFixes(user, conns, false)
+			h.dispatchFixes(conns, false)
 		}
 	})
 }

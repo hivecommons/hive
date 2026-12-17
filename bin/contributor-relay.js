@@ -2046,6 +2046,28 @@ const REWORK_MAX_SUBAGENTS = Math.max(0, Math.min(16, Number(process.env.HIVE_MA
 const REWORK_MAX_PER_TASK = Math.max(0, Math.min(16, Number(process.env.HIVE_MAX_REWORK_PER_TASK || 3) || 0));
 // Active fan-out subagents: task_id → { task, hub, worktree, branch, startedAt }
 const activeReworkSubagents = new Map();
+
+// ── Dispatcher mode (hivecommons/hive#24600) ──────────────────────────────────
+// When enabled, the relay operates as a pure orchestrator: every task is
+// dispatched to a background subagent in its own worktree and branch, and the
+// main turn ends immediately without waiting. The relay tracks live subagents
+// via HIVE_REWORK_DONE / HIVE_REWORK_FAILED markers.
+// HIVE_RELAY_DISPATCHER_MODE=1 enables the feature (default off).
+// HIVE_MAX_REWORK_SUBAGENTS caps concurrent subagents per relay (reused from fan-out, default 4).
+// HIVE_MAX_REWORK_PER_TASK caps subagents per task (reused from fan-out, default 3).
+// DISPATCHER_MAX_TASKS_PER_SESSION caps total tasks a session may orchestrate
+// before the CLI is recycled (default 10). 0 = no limit.
+// DISPATCHER_LAUNCH_TIMEOUT_MS caps how long to wait for a subagent launch to
+// produce its first marker before falling back to single-task behaviour (default 30s).
+const DISPATCHER_MODE_ENABLED = (process.env.HIVE_RELAY_DISPATCHER_MODE || '').trim() === '1';
+const DISPATCHER_MAX_TASKS_PER_SESSION = Math.max(0, Math.min(100, Number(process.env.HIVE_DISPATCHER_MAX_TASKS || 10) || 0));
+const DISPATCHER_LAUNCH_TIMEOUT_MS = Number(process.env.HIVE_DISPATCHER_LAUNCH_TIMEOUT_MS || 30 * 1000);
+// Active dispatcher subagents: task_id → { task, hub, worktree, branch, startedAt, launchTimer, fallbackLogged }
+const activeDispatcherSubagents = new Map();
+// Total tasks orchestrated in this session (for recycle threshold)
+let dispatcherTaskCount = 0;
+// Whether we've logged the fallback for the current task (prevents duplicate logs)
+let dispatcherFallbackLogged = false;
 // The fix currently preempting the interactive primary (at most one).
 let preemptingFix = null;
 // Fix tasks for a PR that already has an active fix worker (parallel child or
@@ -3674,7 +3696,9 @@ function requestWork(hub, trigger, expectedConnectGeneration = null) {
     logSkippedWorkRequest(hub, trigger, `stale connection generation (expected ${expectedConnectGeneration}, current ${hub.connectGeneration})`);
     return false;
   }
-  if (currentTask) {
+  // In dispatcher mode, busy means "live subagents" not "in a turn".
+  // currentTask no longer blocks requestWork; instead we check active subagent slots.
+  if (!DISPATCHER_MODE_ENABLED && currentTask) {
     logSkippedWorkRequest(hub, trigger, `already working on ${currentTask.task_id || taskKey(currentTask)}`);
     return false;
   }
@@ -3684,6 +3708,11 @@ function requestWork(hub, trigger, expectedConnectGeneration = null) {
   // subagents are active, do not ask for new work.
   if (REWORK_FANOUT_ENABLED && activeReworkSubagents.size > 0) {
     logSkippedWorkRequest(hub, trigger, `rework fan-out in progress (${activeReworkSubagents.size} subagent(s) active)`);
+    return false;
+  }
+  // Dispatcher mode: check active dispatcher subagents against cap
+  if (DISPATCHER_MODE_ENABLED && activeDispatcherSubagents.size >= REWORK_MAX_SUBAGENTS) {
+    logSkippedWorkRequest(hub, trigger, `dispatcher at capacity (${activeDispatcherSubagents.size}/${REWORK_MAX_SUBAGENTS} subagent(s) active)`);
     return false;
   }
   if (REWORK_FANOUT_ENABLED && deferredFixes.length > 0 && cliReady) {
@@ -8867,6 +8896,67 @@ function settleReworkSubagent(taskId, ok, resultOrReason) {
   }
 }
 
+// scanPaneForDispatcherMarkers settles dispatcher mode subagents when the agent
+// prints their done/failed markers.
+function scanPaneForDispatcherMarkers(lines) {
+  if (!DISPATCHER_MODE_ENABLED || activeDispatcherSubagents.size === 0 || !Array.isArray(lines)) return;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = String(lines[i] || '');
+    // Skip the echoed instruction.
+    if (/print exactly/.test(line)) continue;
+    // HIVE_REWORK_DONE <task_id> <one-line-result>
+    const doneMatch = line.match(new RegExp(`^${REWORK_DONE_MARKER}\\s+(\\S+)\\s+(.+)$`));
+    if (doneMatch) {
+      const taskId = doneMatch[1];
+      const result = doneMatch[2].trim().slice(0, 300);
+      settleDispatcherSubagent(taskId, true, result);
+      continue;
+    }
+    // HIVE_REWORK_FAILED <task_id> <short-reason>
+    const failedMatch = line.match(new RegExp(`^${REWORK_FAILED_MARKER}\\s+(\\S+)\\s+(.*)$`));
+    if (failedMatch) {
+      const taskId = failedMatch[1];
+      const reason = (failedMatch[2] || 'agent reported failure').trim().slice(0, 300);
+      settleDispatcherSubagent(taskId, false, reason);
+      continue
+    }
+  }
+}
+
+function settleDispatcherSubagent(taskId, ok, resultOrReason) {
+  const entry = activeDispatcherSubagents.get(taskId);
+  if (!entry) return;
+  const { task, hub, worktree, branch, startedAt, launchTimer } = entry;
+  if (launchTimer) clearTimeout(launchTimer);
+  activeDispatcherSubagents.delete(taskId);
+  const durationMs = Date.now() - startedAt;
+  const durationStr = durationMs < 60000 ? `${Math.round(durationMs / 1000)}s` : `${Math.round(durationMs / 60000)}m`;
+  if (ok) {
+    console.log(`Dispatcher: subagent for ${task.task_id || taskKey(task)} (${taskId}) completed in ${durationStr}: ${resultOrReason}`);
+    sendTo(hub, { type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: `dispatcher subagent completed — ${resultOrReason}` });
+  } else {
+    console.log(`Dispatcher: subagent for ${task.task_id || taskKey(task)} (${taskId}) failed after ${durationStr}: ${resultOrReason}`);
+    sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, reason: resultOrReason, failure_kind: 'task' });
+  }
+  // If all dispatcher subagents done, we can request new work
+  if (activeDispatcherSubagents.size === 0) {
+    console.log('Dispatcher: all subagents settled');
+    // Check session recycle threshold
+    if (DISPATCHER_MAX_TASKS_PER_SESSION > 0 && dispatcherTaskCount >= DISPATCHER_MAX_TASKS_PER_SESSION) {
+      console.log(`Dispatcher: session recycle threshold reached (${dispatcherTaskCount}/${DISPATCHER_MAX_TASKS_PER_SESSION}), restarting CLI`);
+      dispatcherTaskCount = 0;
+      // Reset fallback logging state for new session
+      dispatcherFallbackLogged = false;
+      // Restart the CLI to prevent context growth
+      try {
+        console.log(`Relaunching ${BACKEND} for dispatcher session recycle: ${relaunchCLI()}`);
+      } catch (e) {
+        console.error('Failed to restart CLI for dispatcher recycle:', e.message);
+      }
+    }
+  }
+}
+
 function settlePreemptingFix(ok, reason) {
   const fix = preemptingFix;
   if (!fix) return;
@@ -9003,6 +9093,91 @@ function startReworkFanout(hub, trigger) {
   return true;
 }
 
+// startDispatcherTask launches a task as a background subagent in its own
+// worktree and branch. The main turn ends immediately after dispatching.
+// Returns true when dispatch started, false when it fell back to single-task.
+function startDispatcherTask(msg, hub) {
+  if (!DISPATCHER_MODE_ENABLED) return false;
+  // In dispatcher mode, currentTask is intentionally set for hub tracking.
+  // Check if we already have a dispatcher subagent for this task_id.
+  if (activeDispatcherSubagents.has(msg.task_id)) return false;
+  if (activeDispatcherSubagents.size >= REWORK_MAX_SUBAGENTS) {
+    console.log(`Dispatcher: at capacity (${activeDispatcherSubagents.size}/${REWORK_MAX_SUBAGENTS}), falling back to single-task`);
+    return false;
+  }
+
+  const taskId = msg.task_id || `unknown-${Date.now()}`;
+  const repo = msg.repo || 'unknown/repo';
+  const prNumber = msg.number || 0;
+  const safeRepo = repo.replace('/', '-');
+  const worktreePath = `/tmp/hive-dispatcher/${safeRepo}-${prNumber}-${taskId}`;
+  const branchName = `dispatcher/${safeRepo}-${prNumber}-${taskId}`;
+
+  // Build the orchestrator prompt
+  const promptParts = [
+    'DISPATCHER MODE: You are the orchestrator. Launch the work as a background subagent.',
+    '',
+    `Task: ${msg.kind} ${repo}#${prNumber} (task_id: ${taskId})`,
+    `Worktree: ${worktreePath}`,
+    `Branch: ${branchName}`,
+    '',
+    'Instructions:',
+    '1. Create the worktree: `git worktree add ' + worktreePath + ' -b ' + branchName + ' origin/main`',
+    '2. Launch a subagent in that worktree to complete the task.',
+    '3. The subagent should work the issue, commit with `git commit -s`, and push.',
+    '4. When the subagent completes, it will print exactly: `HIVE_REWORK_DONE ' + taskId + ' <one-line-result>`',
+    '5. If the subagent cannot complete the work, print exactly: `HIVE_REWORK_FAILED ' + taskId + ' <short-reason>`',
+    '6. IMPORTANT: End YOUR turn immediately after launching the subagent. Do not wait for it.',
+    '7. The relay will track the subagent via the markers and report completion.',
+    '',
+    'The relay will track the subagent and report when it completes.',
+  ];
+
+  const orchestratorPrompt = promptParts.join('\n');
+
+  // Track this dispatcher subagent
+  const entry = {
+    task: msg,
+    hub,
+    worktree: worktreePath,
+    branch: branchName,
+    startedAt: Date.now(),
+    launchTimer: null,
+    fallbackLogged: false,
+  };
+
+  // Set up launch timeout - if no marker appears within timeout, fall back
+  entry.launchTimer = setTimeout(() => {
+    const currentEntry = activeDispatcherSubagents.get(taskId);
+    if (currentEntry && !currentEntry.fallbackLogged) {
+      currentEntry.fallbackLogged = true;
+      console.log(`Dispatcher: subagent for ${taskId} did not report a marker within ${DISPATCHER_LAUNCH_TIMEOUT_MS}ms, falling back to single-task mode`);
+      // Clean up and fall back
+      activeDispatcherSubagents.delete(taskId);
+      // Re-dispatch this task in single-task mode by re-invoking handleMessage
+      // The task will go through the normal interactive path since currentTask is still set
+      if (currentTask && currentTask.task_id === msg.task_id) {
+        console.log(`Dispatcher: re-dispatching ${taskId} in single-task fallback mode`);
+        let taskPrompt = resolveTaskPrompt(msg);
+        if (msg.kind === FIX_PR_KIND) taskPrompt = `${taskPrompt}\n\n${FIX_PR_PRIMARY_VERDICT_REQUIREMENT}`;
+        tmuxSendKeys(taskPrompt);
+        startProgressReporting();
+      }
+    }
+  }, DISPATCHER_LAUNCH_TIMEOUT_MS);
+  if (entry.launchTimer.unref) entry.launchTimer.unref();
+
+  activeDispatcherSubagents.set(taskId, entry);
+  dispatcherTaskCount++;
+
+  console.log(`Dispatcher: dispatched task ${taskId} to subagent (worktree: ${worktreePath}, branch: ${branchName}) - session task count: ${dispatcherTaskCount}`);
+
+  // Send the orchestrator prompt to the main CLI
+  tmuxSendKeys(orchestratorPrompt);
+
+  return true;
+}
+
 // ── Bounded batch (hivecommons/hive#22785) ──────────────────────────────────
 
 function batchFixOnlyReason() {
@@ -9053,6 +9228,10 @@ function logBatchConfig() {
 }
 
 function batchRelayIdle() {
+  // In dispatcher mode, busy means live subagents, not currentTask
+  if (DISPATCHER_MODE_ENABLED) {
+    return activeDispatcherSubagents.size === 0 && parallelFixes.size === 0 && deferredFixes.length === 0 && heldFixes.length === 0 && !preemptingFix;
+  }
   return !currentTask && parallelFixes.size === 0 && deferredFixes.length === 0 && heldFixes.length === 0 && !preemptingFix;
 }
 
@@ -14995,6 +15174,7 @@ function progressTick() {
   const tmuxLines = paneScanLines.slice(-TMUX_TAIL_LINES);
   scanPaneForFixMarkers(paneScanLines);
   if (REWORK_FANOUT_ENABLED) scanPaneForReworkMarkers(paneScanLines);
+  if (DISPATCHER_MODE_ENABLED) scanPaneForDispatcherMarkers(paneScanLines);
 
   // #5321: forward progress renews the max-duration lease. Recorded here,
   // before any branch below can return, so EVERY pane state gets the credit —
@@ -15994,6 +16174,21 @@ function handleMessage(data, hub) {
           // invocation and report completion/failure from its exit status — no
           // tmux, no pane scraping, no watchdog waiting on an invisible prompt.
           runHeadlessTask(msg);
+        } else if (DISPATCHER_MODE_ENABLED) {
+          // Dispatcher mode: launch as background subagent, end turn immediately
+          const dispatched = startDispatcherTask(msg, hub);
+          if (!dispatched) {
+            // Fallback to single-task behavior (could be capacity, recycle threshold, or launch failure)
+            console.log(`Dispatcher: falling back to single-task mode for ${msg.task_id}`);
+            let taskPrompt = resolveTaskPrompt(msg);
+            if (msg.kind === FIX_PR_KIND) taskPrompt = `${taskPrompt}\n\n${FIX_PR_PRIMARY_VERDICT_REQUIREMENT}`;
+            tmuxSendKeys(taskPrompt);
+            startProgressReporting();
+          }
+          // In dispatcher mode, the main turn ends here - we do NOT set up progress
+          // reporting for the primary task because the subagent owns the work.
+          // currentTask stays set so the hub knows we're "busy" but requestWork
+          // checks activeDispatcherSubagents instead.
         } else {
           let taskPrompt = resolveTaskPrompt(msg);
           if (msg.kind === FIX_PR_KIND) taskPrompt = `${taskPrompt}\n\n${FIX_PR_PRIMARY_VERDICT_REQUIREMENT}`;
@@ -16960,6 +17155,15 @@ if (CHECK_ADMISSION) {
     activeReworkSubagents,
     deferredFixes,
     scanPaneForReworkMarkers,
+    // Dispatcher mode (hivecommons/hive#24600).
+    DISPATCHER_MODE_ENABLED,
+    DISPATCHER_MAX_TASKS_PER_SESSION,
+    DISPATCHER_LAUNCH_TIMEOUT_MS,
+    activeDispatcherSubagents,
+    getDispatcherTaskCount: () => dispatcherTaskCount,
+    scanPaneForDispatcherMarkers,
+    settleDispatcherSubagent,
+    startDispatcherTask,
     relaySupportsParallelFixes,
     fixPRIdentity,
     blockingPromptKey,
