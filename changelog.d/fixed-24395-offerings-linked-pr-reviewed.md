@@ -1,1 +1,0 @@
-- Issue rows with a linked PR at review-approved (stage 60) or ready-for-human-merge (stage 90) that is green and approved now offer the next step (Merge now, Queue merge, Let hive decide) instead of being silently empty. Neighboring states (needs-rebase, waiting on checks, PR merged/closed) also offer truthful actions. Refs #24395
