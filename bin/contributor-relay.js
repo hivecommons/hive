@@ -341,6 +341,11 @@ const HUBS_SEEN_FILE = process.env.HIVE_HUBS_SEEN_FILE || path.join(CONTRIBUTOR_
 const RELAY_STATUS_FILE = process.env.HIVE_RELAY_STATUS_FILE || path.join(CONTRIBUTOR_CONFIG_DIR, 'relay-status.json');
 const relaySession = randomUUID();
 const relayStartedAt = new Date().toISOString();
+// `hivectl relay drain|resume` (hivecommons/hive#24535) write this file beside
+// the status file; see checkRelayControl.
+const RELAY_CONTROL_FILE = process.env.HIVE_RELAY_CONTROL_FILE || path.join(path.dirname(RELAY_STATUS_FILE), 'relay-control.json');
+const RELAY_CONTROL_SCHEMA = 'hive.relay.control/v1';
+const RELAY_CONTROL_POLL_MS = 2000;
 const HUBS_SEEN_MIN_WRITE_MS = 60000;
 let hubsSeenWriteTimer = null;
 let hubsSeenDirty = false;
@@ -813,6 +818,19 @@ const ABSOLUTE_TASK_DEADLINE_MS = Number(process.env.HIVE_ABSOLUTE_TASK_DEADLINE
 // child mid-run. runHeadlessTask() now reports progress on the same cadence as
 // the interactive path for as long as its child is alive (headlessProgressTick).
 const HEADLESS_TASK_TIMEOUT_MS = Number(process.env.HIVE_HEADLESS_TASK_TIMEOUT_MS) || ABSOLUTE_TASK_DEADLINE_MS;
+
+// First-output deadline for a headless one-shot child (hivecommons/hive#24793).
+// The ceiling above is hours long, so a CLI that never starts working (a bad
+// credential or an unreachable provider route that it retries silently) would
+// hold the contributor slot for that whole time. A child that prints nothing on
+// stdout or stderr within this window is killed and the task fails as an
+// `environment` failure. Generous by default so slow-startup CLIs are not cut
+// off; HIVE_HEADLESS_STARTUP_DEADLINE_MS overrides it.
+const HEADLESS_STARTUP_DEADLINE_MS = Number(process.env.HIVE_HEADLESS_STARTUP_DEADLINE_MS) || 10 * 60 * 1000;
+// Only backends whose headless invocation streams output while it works can be
+// judged by silence. `claude -p` (and litellm/copilot/agy) may print nothing
+// until the run completes, so a silent child there is normal, not stuck.
+const HEADLESS_STREAMING_BACKENDS = new Set(['codex', 'cline', 'pi']);
 const NETWORK_ERROR_RETRY_DELAY_MS = 5000;
 
 // ── Auto-update (contributor relay self-update) ────────────────────────────
@@ -2565,6 +2583,41 @@ function relayReadiness(hub) {
 // lines so a contributor never sees the bare, reasonless wait.
 let cliNotReadyReason = null;
 
+// ── Operator drain (hivecommons/hive#24535) ─────────────────────────────────
+// `hivectl relay drain <name>` asks a running relay to stop asking for new
+// work: the current task runs to completion and the relay stays connected and
+// idle until `hivectl relay resume` removes the request. The request is a file
+// the relay owns beside relay-status.json, not a signal, so it reaches native,
+// container and krun relays the same way. hivectl copies the pid and
+// started_at of the run it means from relay-status.json, so a request left
+// for an earlier run is never honoured by the next one.
+let relayDrained = false;
+
+function readRelayControlDirective() {
+  let control;
+  try { control = JSON.parse(fs.readFileSync(RELAY_CONTROL_FILE, 'utf8')); } catch (_) { return null; }
+  if (!control || control.schema !== RELAY_CONTROL_SCHEMA) return null;
+  if (control.pid !== process.pid || control.started_at !== relayStartedAt) return null;
+  return typeof control.directive === 'string' ? control.directive : null;
+}
+
+function checkRelayControl() {
+  const drained = readRelayControlDirective() === 'drain';
+  if (drained === relayDrained) return;
+  relayDrained = drained;
+  if (drained) {
+    console.log(currentTask
+      ? 'Drain requested: finishing the current task, then taking no new work until `hivectl relay resume`.'
+      : 'Drain requested: taking no new work until `hivectl relay resume`.');
+  } else {
+    console.log('Drain lifted: asking for work again.');
+  }
+  writeRelayStatus();
+  if (!drained && !currentTask && !cliReadyFailed && !shuttingDown && hubs.length > 0) {
+    requestWork(hubs[activeHubIndex] || hubs[0], 'relay_resumed');
+  }
+}
+
 function writeRelayStatus() {
   let temporary;
   try {
@@ -2604,6 +2657,7 @@ function writeRelayStatus() {
         started_at: currentTaskStartedAt || now, draining,
       } : null,
       idle_reason: relayIdleReason(),
+      drain: relayDrained,
       cli_reason: cliNotReadyReason,
       queue_state: relayQueueState(),
     };
@@ -3842,6 +3896,9 @@ function sendTo(hub, msg) {
     if (hub.repoScope !== null || hub.scopeSent) msg = { ...msg, scope_version: hub.scopeVersion };
   }
   if (msg && msg.type === 'ready' && quotaHoldActive()) return;
+  // hivecommons/hive#24535: a drained relay asks for no new work, whichever
+  // call site built the `ready`.
+  if (msg && msg.type === 'ready' && relayDrained) return;
   // A relay on its way out must not ask for work it will never run.
   if (msg && msg.type === 'ready' && shuttingDown) return;
   // hivecommons/hive#22785: a fix-only relay never asks for new work, whichever
@@ -3951,6 +4008,10 @@ function broadcastKnowledgeStateIfChanged() {
 
 let knowledgeStateTimer = setInterval(broadcastKnowledgeStateIfChanged, KNOWLEDGE_STATE_POLL_MS);
 if (typeof knowledgeStateTimer.unref === 'function') knowledgeStateTimer.unref();
+let relayControlTimer = setInterval(() => {
+  try { checkRelayControl(); } catch (err) { console.error('Error reading relay control:', err); }
+}, RELAY_CONTROL_POLL_MS);
+if (typeof relayControlTimer.unref === 'function') relayControlTimer.unref();
 let commonsStatusTimer = null;
 
 function refreshCommonsStatusTimer() {
@@ -9583,14 +9644,22 @@ function runHeadlessTask(task) {
     if (headlessChild && !headlessChild.killed) headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
   }, HEADLESS_TASK_TIMEOUT_MS);
   if (timeout.unref) timeout.unref();
+  // #24793: kill a child that prints nothing before the startup deadline.
+  let startupTimedOut = false;
+  const startupTimer = HEADLESS_STREAMING_BACKENDS.has(BACKEND) ? setTimeout(() => {
+    startupTimedOut = true;
+    if (headlessChild && !headlessChild.killed) headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+  }, HEADLESS_STARTUP_DEADLINE_MS) : null;
+  if (startupTimer && startupTimer.unref) startupTimer.unref();
 
   headlessChild = spawn(bin, args, {
     stdio: ['pipe', 'pipe', 'pipe'],
     cwd: TASK_WORKSPACE_DIR,
     env: headlessChildEnv(task),
   });
-  if (headlessChild.stdout) headlessChild.stdout.on('data', chunk => output.append(chunk));
-  if (headlessChild.stderr) headlessChild.stderr.on('data', chunk => output.append(chunk));
+  const onHeadlessOutput = chunk => { clearTimeout(startupTimer); output.append(chunk); };
+  if (headlessChild.stdout) headlessChild.stdout.on('data', onHeadlessOutput);
+  if (headlessChild.stderr) headlessChild.stderr.on('data', onHeadlessOutput);
   headlessChild.on('error', err => { spawnError = err; });
   // codex exec prints "Reading additional input from stdin..." and then blocks
   // on stdin-EOF even with the prompt already passed as an argv element; with
@@ -9613,6 +9682,7 @@ function runHeadlessTask(task) {
   let routerFinalDone = false;
   const onHeadlessClose = (code, signal) => {
     clearTimeout(timeout);
+    clearTimeout(startupTimer);
     // The child is gone: stop renewing the hub's lease for it (#7778). Cleared
     // here rather than only in the exit paths below because the revoked-task
     // return just under this must not leave a timer running either.
@@ -9656,7 +9726,9 @@ function runHeadlessTask(task) {
       // rather than being flattened to an opaque exit code.
       const diagnostic = outTail.map(line => line.trim()).filter(Boolean).slice(-1)[0];
       const diagnosticSuffix = diagnostic ? `: ${diagnostic.slice(0, 500)}` : '';
-      const reason = wasTimedOut
+      const reason = startupTimedOut
+        ? `headless ${BACKEND} child printed no output within ${formatDuration(HEADLESS_STARTUP_DEADLINE_MS)} and was killed; likely a bad credential or an unreachable provider route`
+        : wasTimedOut
         ? `headless task exceeded ${HEADLESS_TASK_TIMEOUT_MS / 60000}min and was killed`
         : `headless CLI exited with error: ${code !== null && code !== undefined ? `code ${code}` : (spawnError ? spawnError.message : `signal ${signal}`)}${diagnosticSuffix}`;
       finish(() => {
@@ -9677,12 +9749,14 @@ function runHeadlessTask(task) {
         failCurrentTask(reason, {
           outputTail: outTail,
           permanent: false,
-          kind: (BACKEND === 'pi' || CLI_USAGE_ERROR_RE.test(diagnostic || '')) ? 'environment' : undefined,
+          kind: (startupTimedOut || BACKEND === 'pi' || CLI_USAGE_ERROR_RE.test(diagnostic || '')) ? 'environment' : undefined,
           // A CLI too old for the flags the backend table assumes repeats on
           // every task until it is upgraded: a toolchain failure (#22321). A
           // timeout kill with no completion is the idle timeout, and a spawn
           // error means the binary itself could not start.
-          failureReason: wasTimedOut ? 'idle_timeout'
+          // A startup-deadline kill leaves failureReason unset: its cause is unknown.
+          failureReason: startupTimedOut ? undefined
+            : wasTimedOut ? 'idle_timeout'
             : spawnError ? 'container_or_toolchain'
             : (CLI_USAGE_ERROR_RE.test(diagnostic || '') ? 'container_or_toolchain' : undefined),
         });
@@ -16463,6 +16537,7 @@ function cleanup() {
   });
   if (progressInterval) { clearInterval(progressInterval); progressInterval = null; }
   if (knowledgeStateTimer) { clearInterval(knowledgeStateTimer); knowledgeStateTimer = null; }
+  if (relayControlTimer) { clearInterval(relayControlTimer); relayControlTimer = null; }
   if (commonsStatusTimer) { clearInterval(commonsStatusTimer); commonsStatusTimer = null; }
   stopVerdictWatch();
   disarmAutoUpdatePeriodicCheck();
@@ -16715,6 +16790,12 @@ if (CHECK_ADMISSION) {
     QUOTA_POOL_KEY: quotaPool ? quotaPool.poolKey : null,
     quotaPoolStore,
     setContributorQuotaPaused: (v) => { contributorQuotaPaused = !!v; },
+    // Operator drain (hivecommons/hive#24535).
+    RELAY_CONTROL_FILE,
+    RELAY_CONTROL_SCHEMA,
+    relayStartedAt,
+    checkRelayControl,
+    getRelayDrained: () => relayDrained,
     setContributorQuotaStayPaused: (v) => { contributorQuotaStayPaused = !!v; },
     getContributorQuotaPaused: () => contributorQuotaPaused,
     paneShowsLoginRequiredError,
@@ -16825,6 +16906,7 @@ if (CHECK_ADMISSION) {
     MAX_TASK_DURATION_MS,
     ABSOLUTE_TASK_DEADLINE_MS,
     HEADLESS_TASK_TIMEOUT_MS,
+    HEADLESS_STARTUP_DEADLINE_MS,
     DEFAULT_HEADLESS_MAX_OUTPUT_BYTES,
     HEADLESS_MAX_OUTPUT_BYTES,
     HEADLESS_MAX_OUTPUT_ENV,

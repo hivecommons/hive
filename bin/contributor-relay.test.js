@@ -5080,6 +5080,39 @@ test('relay status records adoption, acknowledgement, draining and idle without 
   } finally { teardown(relay); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('hivectl relay drain withholds ready for this run only, and resume asks for work again (#24535)', () => {
+  const relay = loadRelay({ env: { HIVE_HUB: 'wss://hub.example/contribute', HIVE_REGISTRATION_TOKEN: 'tok' } });
+  const read = () => JSON.parse(fs.readFileSync(relay.RELAY_STATUS_FILE, 'utf8'));
+  const control = (fields) => fs.writeFileSync(relay.RELAY_CONTROL_FILE, JSON.stringify({
+    schema: relay.RELAY_CONTROL_SCHEMA, directive: 'drain', pid: process.pid, started_at: relay.relayStartedAt, ...fields }));
+  try {
+    assert.strictEqual(path.dirname(relay.RELAY_CONTROL_FILE), path.dirname(relay.RELAY_STATUS_FILE));
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+
+    // A request naming an earlier run of the relay is ignored.
+    control({ pid: process.pid + 1 });
+    relay.checkRelayControl();
+    assert.strictEqual(relay.getRelayDrained(), false);
+
+    control({});
+    relay.checkRelayControl();
+    assert.strictEqual(relay.getRelayDrained(), true);
+    assert.strictEqual(read().drain, true);
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor' }), hub);
+    relay.sendTo(hub, { type: 'ready' });
+    assert.ok(!sent.some(m => m.type === 'ready'), 'a drained relay must not ask for work');
+
+    fs.unlinkSync(relay.RELAY_CONTROL_FILE);
+    relay.checkRelayControl();
+    assert.strictEqual(relay.getRelayDrained(), false);
+    assert.strictEqual(read().drain, false);
+    assert.ok(sent.some(m => m.type === 'ready'), 'resume asks for work again');
+  } finally { teardown(relay); }
+});
+
 test('relay status distinguishes unsupported scope, quota hold and disabled subscription', () => {
   const relay = loadRelay({ env: { ...SCOPE_ENV,
     HIVE_REPO_SCOPE: 'github/github.com/org/a,github/github.com/org/b',
@@ -11472,6 +11505,53 @@ test('#5321 the deadline timer is re-armed on progress, not left as a one-shot',
       'a tick that observed new pane output must have re-armed the deadline — ' +
       'an unchanged handle is the #5321 one-shot timer');
   } finally { teardown(relay); }
+});
+
+test('#24793 a headless child that prints nothing before the startup deadline is killed as an environment failure', async () => {
+  const relay = loadRelay({ backend: 'codex', mode: 'headless', execFileResult: { defer: true }, env: { HIVE_HEADLESS_STARTUP_DEADLINE_MS: '40' } });
+  const log = console.log; console.log = () => {};
+  const err = console.error; console.error = () => {};
+  try {
+    const task = { task_id: 'hl-24793-silent', task_gen: 1, kind: 'issue', repo: 'x/y', number: 1, title: 'silent' };
+    relay.setCurrentTask(task);
+    relay.runHeadlessTask(task);
+    const child = relay.getHeadlessChild();
+    await new Promise(r => setTimeout(r, 150));
+    assert.strictEqual(child.killed, true, 'a silent child must be killed at the startup deadline');
+    relay.__completeDeferredExecFile(Object.assign(new Error('killed'), { code: null, signal: 'SIGKILL' }), '', '');
+    const failed = relay.__sent.find(m => m.type === 'task_failed' && m.task_id === task.task_id);
+    assert.ok(failed, 'the silent child must be reported failed');
+    assert.strictEqual(failed.failure_kind, 'environment');
+    assert.notStrictEqual(failed.failure_reason, 'missing_credentials', 'cause is unknown; do not assert a specific reason');
+    assert.ok(/codex/.test(failed.reason) && /credential/.test(failed.reason), 'reason names the backend and likely cause');
+  } finally { console.log = log; console.error = err; teardown(relay); }
+});
+
+test('#24793 a silent claude -p child (buffered output) is not killed by the startup deadline', async () => {
+  const relay = loadRelay({ backend: 'claude', mode: 'headless', execFileResult: { defer: true }, env: { HIVE_HEADLESS_STARTUP_DEADLINE_MS: '40' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const task = { task_id: 'hl-24793-claude', task_gen: 3, kind: 'issue', repo: 'x/y', number: 3, title: 'buffered' };
+    relay.setCurrentTask(task);
+    relay.runHeadlessTask(task);
+    const child = relay.getHeadlessChild();
+    await new Promise(r => setTimeout(r, 150));
+    assert.strictEqual(child.killed, false, 'non-streaming backends may be silent until completion');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#24793 a headless child that prints early is not killed by the startup deadline', async () => {
+  const relay = loadRelay({ backend: 'codex', mode: 'headless', execFileResult: { defer: true }, env: { HIVE_HEADLESS_STARTUP_DEADLINE_MS: '40' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const task = { task_id: 'hl-24793-chatty', task_gen: 2, kind: 'issue', repo: 'x/y', number: 2, title: 'chatty' };
+    relay.setCurrentTask(task);
+    relay.runHeadlessTask(task);
+    const child = relay.getHeadlessChild();
+    child.stderr.emit('data', Buffer.from('starting up\n'));
+    await new Promise(r => setTimeout(r, 150));
+    assert.strictEqual(child.killed, false, 'a child that has produced output must be left alone');
+  } finally { console.log = log; teardown(relay); }
 });
 
 test('#5321 a headless one-shot is no longer capped at the old 30-minute wall', () => {

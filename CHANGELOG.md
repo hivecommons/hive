@@ -11,6 +11,32 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.261.1)
+
+### Fixed
+
+- The contributor relay now kills a streaming-backend (codex, cline, pi) headless one-shot child that prints nothing within `HIVE_HEADLESS_STARTUP_DEADLINE_MS` (default 10 minutes) and fails the task as an environment failure, so a bad credential or provider route no longer holds the contributor slot for hours ([#24793](https://github.com/hivecommons/hive/issues/24793)).
+
+## 2026-12-17 (v6.261.0)
+
+### Added
+
+- `hivectl relay drain` and `hivectl relay resume` let a contributor stop a running relay from taking new work (its current task finishes) and start it again, through a control file in the relay's instance directory that native, container and krun relays all read; `relay stop`, `drain` and `resume` now print the `hive.result/v1` object with `-o json`, and `hivectl capabilities` lists the relay verbs, `output.result` and the `hive.result` and `hive.relay.status` schemas ([#24535](https://github.com/hivecommons/hive/issues/24535), [#24536](https://github.com/hivecommons/hive/issues/24536)).
+
+## 2026-12-17 (v6.260.4)
+
+### Fixed
+
+- The folder rail now renders even when the user has zero folders, showing the "New folder" control so the first folder can be created. Previously the rail was absent entirely for fresh users because the API omitted the `folders` field (nil with `omitempty`).
+- Duplicate folder names are rejected with a clear error (409 Conflict) both client-side and server-side, on create and rename.
+- The "New folder" button meets the 44px minimum touch target.
+- Role gating for folder write actions (create, rename, delete, move) now matches the server's `requireInboxAccess`: owner, merger, and read-write are admitted; read-only and view-only get 403 with no data in the body.
+- A Plaud note whose title is a timestamp (e.g. `2026-12-02 12:02:14`) but whose MCP payload carries no time fields now uses that name timestamp as its `RecordedAt`. The fallback chain is: `start_at` → `created_at` → `modified_at` → name timestamp. A note with no real timestamp anywhere remains undated (`NO DATE`).
+- The fact's `UpdatedAt` follows the same real time so the fact's synthesized time is never the sync time.
+- All Inbox sources (Plaud, uploads, facts, email, meetings) now form one total order by `RecordedAt` in both Newest and Oldest directions. Undated items are pinned last in both directions — "No date" never opens the list.
+- The server-side `ReverseOldest` reverses only the dated prefix; the undated tail stays pinned. The client's date groups derive from the same `RecordedAt` that drove the sort, so a row never appears in a date group that contradicts its position.
+- Tests assert the exact Newest and Oldest sequences for a mixed-source fixture, and that each item's position is consistent with its own timestamp.
+
 ## 2026-12-17 (v6.260.3)
 
 ### Fixed
