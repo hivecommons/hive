@@ -1259,6 +1259,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Review settings              | `review.settings`                                                                                                                                                                                                                       |
 | Scanner settings             | `scanner.settings` |
 | Session publishing           | `sessions.publish` |
+| Model effectiveness rank     | `dashboard.effective_models` |
 | Advisor lane                 | `advisor.settings`, `advisor.agent`, `advisor.roles`                                                                                                                                                                                    |
 | Repositories                 | `repository.pause`, `repository.resume`, `repository.auto_merge`, `repository.item_hold`                                                                                                                                                |
 | Clanker-requested policy     | `repository.clanker_requested`, `repository.clanker_requested_backlog` (see [Clanker-requested policy](#clanker-requested-policy)) |
@@ -2245,6 +2246,42 @@ and reasoning effort floor (Governor → Hub) through the owner-only
   lowering the effort floor is disclosed as widening.
 - `write_confirm` refuses if a named field changed after the preview, then
   reads the settings back.
+
+### Per-contributor model exceptions
+
+`contributor.model_exception` grants or replaces an exception for one
+contributor. Pass their GitHub login or profile ID as `contributor_id` and
+supply `models`, `min_reasoning_effort`, or both. Model patterns must name a
+model. An effort of `none` waives the hive floor for the contributor. Grants
+expire 14 days after confirmation by default. Set `expires_in_days` to a value
+from 1 to 365, or set `no_expiry: true`. Use `note` to record the reason.
+
+The preview shows the existing exception and the replacement, including its
+expiry. It discloses widening and checks up to 100 of the contributor's
+runs from the last 30 days for models the exception would admit past the
+hive-wide model filter. It explains when model rejection is off or when
+the filter already admits matching models.
+
+`contributor.model_exception_clear` takes only `contributor_id` and restores
+the hive-wide rules for that contributor's next connection. Both operations
+require the owner role and use the same endpoint as the Governor’s Hub
+panel. Confirmation refuses if the stored exception changed and reads back
+the saved state after a successful write.
+
+### Model effectiveness rank
+
+`dashboard.effective_models` changes **Settings → Dashboard → Model effectiveness
+rank** through the owner-only `PUT /api/config/dashboard`. Pass one or more of
+`min_merged_prs` and `min_runs` (0–1000), or `half_life_days` (0–365). Only named
+fields are saved. Zero uses the environment or default for the minimums and
+disables recency weighting for detailed ranking scores.
+
+The preview shows the saved settings and verdict changes on the same data for
+the 7-day, 30-day and all-time windows. A positive effective `min_runs` keeps
+hive-agent-only rows unranked because they have no contributor runs. Changing
+`half_life_days` affects detailed scores, not the Good/Mixed/Poor verdicts.
+`write_confirm` refuses if the ranking settings changed after the preview,
+then reads back the saved values.
 
 ### Activity monitor row actions
 

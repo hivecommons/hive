@@ -67,6 +67,8 @@ func TestWithoutGitHubTokenEmptyEnv(t *testing.T) {
 }
 
 func TestGitHubLogin(t *testing.T) {
+	// No stored sign-in (#24539): gh answers, exactly as before.
+	t.Setenv("HIVE_CONTRIBUTOR_CONFIG_DIR", t.TempDir())
 	old := RunGH
 	t.Cleanup(func() { RunGH = old })
 
@@ -92,6 +94,7 @@ func TestGitHubLogin(t *testing.T) {
 }
 
 func TestGitHubToken(t *testing.T) {
+	t.Setenv("HIVE_CONTRIBUTOR_CONFIG_DIR", t.TempDir())
 	old := RunGH
 	t.Cleanup(func() { RunGH = old })
 

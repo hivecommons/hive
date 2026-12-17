@@ -53,7 +53,7 @@ func cardPartitionStatus() *StatusPayload {
 		Timestamp: cardTestNow.Format(time.RFC3339),
 		Repos: []FrontendRepo{{
 			Name: "demo", Full: cardTestRepo,
-			Issues: 20, PRs: 17,
+			Issues: 20, PRs: 18,
 			ActionableIssues: []any{
 				issue(1, "agent/strategist"), issue(2, ownershipLabelAlreadyDone), issue(3), assigned, issue(5), issue(13),
 			},
@@ -87,6 +87,10 @@ func cardPartitionStatus() *StatusPayload {
 				FrontendPR{PullRequest: draft},
 				FrontendPR{PullRequest: hive},
 				FrontendPR{PullRequest: pr(26, "alice", "stage/085-needs-decision")},
+				// #35 is a person's PR parked at 085 whose stage label the
+				// write-back gate kept off GitHub (hivecommons/hive#22488): the
+				// snapshot stamps the record's stage beside the gate's refusal.
+				FrontendPR{PullRequest: pr(35, "alice", "dco-signoff: yes"), SuppressedStage: "stage/085-needs-decision", SuppressedStageReason: "the repo carries none of the opt-in labels"},
 				FrontendPR{PullRequest: staleDraft},
 				FrontendPR{PullRequest: pr(31, "alice")},
 				FrontendPR{PullRequest: pr(32, "alice")},
@@ -141,6 +145,7 @@ var cardPartitionWant = map[string]string{
 	"pr#20": cardBandReview, "pr#21": cardBandWillMerge, "pr#22": cardBandAuthorUpdate, "pr#23": cardBandBotRebase,
 	"pr#24": cardBandDraft, "pr#25": cardBandWorking, "pr#26": cardBandUnexplained, "pr#27": cardBandHeld, "pr#28": cardBandDraft,
 	"pr#30": cardBandDraft, "pr#31": cardBandInspect, "pr#32": cardBandApprove, "pr#33": cardBandHandMerge, "pr#34": cardBandTurnOther,
+	"pr#35": cardBandWritebackSuppressed,
 }
 
 // cardPartitionNotRows are fixture rows the card leaves to the remainder.

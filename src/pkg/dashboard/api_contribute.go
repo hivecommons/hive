@@ -465,6 +465,7 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("GET /auth/return", s.handleAuthReturn)
 	// Register the admission preview at the tail to preserve API reference citations.
 	s.mux.HandleFunc("GET /api/contribute/check", s.handleContributeCheck)
+	s.mux.HandleFunc("GET /api/contributors/{id}/model-exception", s.handleContributorModelExceptionGet)
 }
 
 // handleAuthReturn bounces a freshly signed-in visitor back to the same-origin
@@ -855,6 +856,9 @@ func (s *Server) handleContributeStatus(w http.ResponseWriter, r *http.Request) 
 		// #13458: the relay audit level this hive asks contributors to share,
 		// shown on /contribute before setup. "" requests nothing.
 		"audit_share_requested": s.contributeAuditShareRequest(),
+		// #24543: the owner's project.description, "" when unset. A hive sends
+		// it with actionable_items to its hub's register/heartbeat.
+		"description": s.hiveDescription(),
 	})
 }
 

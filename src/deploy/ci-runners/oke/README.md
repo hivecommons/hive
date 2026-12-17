@@ -33,7 +33,9 @@ unset GITHUB_TOKEN && src/deploy/ci-runners/oke/set-share.sh 100  # everything o
 ```
 
 `apply-routing.py` converts a workflow's `HIVE_RUNNER_LABELS` expressions to the
-split expression, one family at a time. `v2-tests.yml` is converted.
+split expression, one family at a time. `v2-tests.yml`, `v2-ci.yml`,
+`docker.yml`, `go-security-analysis.yml` and `coverage-hourly.yml` are converted;
+lines naming `HIVE_ARM64_RUNNER` (the arm64 QEMU lane) are skipped and stay on LKE.
 
 ## Node setup
 

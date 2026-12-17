@@ -1,6 +1,7 @@
 package hivectl
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"reflect"
@@ -175,7 +176,7 @@ func TestRedactedDropsUnknownKeys(t *testing.T) {
 }
 
 func TestCapabilitiesAdvertisePreserveUnknown(t *testing.T) {
-	caps := CurrentCapabilities()
+	caps := CurrentCapabilities(context.Background())
 	if caps.Schema != CapabilitiesSchema || caps.HivectlVersion == "" {
 		t.Fatalf("capabilities header: %#v", caps)
 	}
