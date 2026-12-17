@@ -751,20 +751,27 @@ func (s *Server) handleClaimRelease(w http.ResponseWriter, r *http.Request) {
 	if reason == "" {
 		reason = "released by " + holder
 	}
-	c, ok, rerr := l.Release(repo, number, holder, claims.KindHuman, reason)
-	override := false
-	if !ok && rerr != nil && body.Force {
+	// Releasing another person's claim is an owner override
+	// (hivecommons/hive#24823). Authorize it before touching the ledger: a
+	// human's plain release already drops a contributor's claim, so a
+	// non-owner's request must be refused before that release can happen,
+	// and an owner goes straight to the override instead of through it.
+	var (
+		c        claims.Claim
+		ok       bool
+		rerr     error
+		override bool
+	)
+	if cur, held := l.Lookup(repo, number); held && cur.Holder != holder && body.Force {
 		if !owner {
-			// Releasing another person's claim is an owner override
-			// (hivecommons/hive#24823): refuse it plainly rather than with
-			// the same-rank conflict a holder's own release would get.
-			writeClaimsJSON(w, http.StatusForbidden, map[string]any{"released": false, "claim": c, "error": claimOwnerOnlyRelease})
+			writeClaimsJSON(w, http.StatusForbidden, map[string]any{"released": false, "claim": cur, "error": claimOwnerOnlyRelease})
 			return
 		}
 		reason = claims.OwnerOverrideReason(reason)
 		c, ok = l.ForceRelease(repo, number, reason)
-		rerr = nil
 		override = ok
+	} else {
+		c, ok, rerr = l.Release(repo, number, holder, claims.KindHuman, reason)
 	}
 	switch {
 	case rerr != nil:
