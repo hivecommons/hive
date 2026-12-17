@@ -938,10 +938,10 @@ func TestRelayVersionCompare(t *testing.T) {
 // TestRelayVersionBelowFloor tests the floor check for relay versions.
 func TestRelayVersionBelowFloor(t *testing.T) {
 	tests := []struct {
-		name           string
-		relayVersion   string
-		floorVersion   string
-		expectedBelow  bool
+		name          string
+		relayVersion  string
+		floorVersion  string
+		expectedBelow bool
 	}{
 		{"below floor", "v6.240.0", "v6.242.0", true},
 		{"at floor", "v6.242.0", "v6.242.0", false},
@@ -963,7 +963,7 @@ func TestRelayVersionBelowFloor(t *testing.T) {
 }
 
 // TestWS_RelayVersionFloorWarning asserts that when a hub has a minimum
-// relay version floor configured (contribute.min_relay_version), a relay
+// relay version floor configured (contribute_min_relay_version), a relay
 // that reports an older version receives a plain-language warning in auth_ok
 // naming the floor and the relay's version. The connection is still admitted
 // (not hard-rejected).

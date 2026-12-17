@@ -111,9 +111,9 @@ func (s *Server) handleContributorsList(w http.ResponseWriter, r *http.Request) 
 		profiles[i].CredentialProblem = credentialProblems[profiles[i].ContributorID]
 	}
 	jsonResponse(w, map[string]any{
-		"contributors":     profiles,
-		"contributorPool":  s.contributorPoolStatus(profiles, window),
-		"relay_instances":  relayInstances,
+		"contributors":    profiles,
+		"contributorPool": s.contributorPoolStatus(profiles, window),
+		"relay_instances": relayInstances,
 		// Per-clanker MTTR / rework with each clanker's recent PRs, keyed
 		// by lowercased username (hivecommons/hive#20604).
 		"clanker_stats": s.clankerStatsEntries(profiles, now),

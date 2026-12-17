@@ -439,7 +439,7 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 			fc.Capabilities = &capsCopy
 		}
 		// Relay version from this connection (hive release version, e.g. "v6.242.0").
-		// Surfaced read-only for version tracking and floor enforcement visibility.
+		// Surfaced read-only for version tracking and floor warning visibility.
 		fc.RelayVersion = c.relayVersion
 		if !c.relayVersionLastSeen.IsZero() {
 			fc.RelayVersionLastSeen = c.relayVersionLastSeen.UTC().Format(time.RFC3339)

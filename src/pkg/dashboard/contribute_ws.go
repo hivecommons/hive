@@ -312,7 +312,7 @@ type ContributorConnection struct {
 	capabilities *ContributorCapabilities
 	// relayVersion is the hive release version this connection's relay reported
 	// in its auth_response and ready messages (e.g. "v6.242.0"). Optional; empty
-	// for older relays. Used for version floor enforcement and display.
+	// for older relays. Used for the version floor warning and display.
 	relayVersion string
 	// relayVersionLastSeen is when this connection last reported its relay
 	// version (in a ready message). Updated on each ready; used to show when
@@ -846,9 +846,10 @@ type WSMessage struct {
 	// records the last-seen time per relay instance for version tracking.
 	RelayVersion string `json:"relay_version,omitempty"`
 	// RelayVersionFloorWarning is a plain-language warning sent on auth_ok when
-	// the hub has a minimum relay version floor (contribute.min_relay_version)
-	// and the connecting relay's version is below it. It names the floor and the
-	// relay's version. Empty when no floor is set or the relay meets it.
+	// the hub has a minimum relay version floor (HubConfig key
+	// contribute_min_relay_version) and the connecting relay's version is
+	// below it. It names the floor and the relay's version. Empty when no
+	// floor is set or the relay meets it.
 	// Additive and advisory: an older relay ignores it, and the connection is
 	// still admitted (not hard-rejected).
 	RelayVersionFloorWarning string `json:"relay_version_floor_warning,omitempty"`
@@ -4250,11 +4251,11 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		// #2567: advertise the protocol version and the server capability
 		// set so a client can learn what this deployed hub supports without
 		// probing. Additive — an existing client ignores these unknown fields.
-		ProtocolVersion:            contributorProtocolVersion,
-		ServerCapabilities:         h.advertisedServerCapabilities(),
-		TaskPauseMaxHoldS:          int(h.taskPauseMaxHold() / time.Second),
-		ConnectionID:               s.connID,
-		RelayVersionFloorWarning:   relayVersionFloorWarning,
+		ProtocolVersion:          contributorProtocolVersion,
+		ServerCapabilities:       h.advertisedServerCapabilities(),
+		TaskPauseMaxHoldS:        int(h.taskPauseMaxHold() / time.Second),
+		ConnectionID:             s.connID,
+		RelayVersionFloorWarning: relayVersionFloorWarning,
 		// #7932: state the read limit rather than enforcing it silently.
 		MaxMessageBytes:              wsMaxMessageSize,
 		Announcement:                 announcement,

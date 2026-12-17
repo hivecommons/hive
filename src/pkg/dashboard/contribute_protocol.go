@@ -483,23 +483,23 @@ func (c ContributorCapabilities) Sanitized() ContributorCapabilities {
 		parallel = 64
 	}
 	return ContributorCapabilities{
-		ParallelSessions:      parallel,
-		ContainerRuntime:      sanitizeCapabilityField(c.ContainerRuntime),
-		OS:                    sanitizeCapabilityField(c.OS),
-		Arch:                  sanitizeCapabilityField(c.Arch),
-		AgentCLIVersion:       sanitizeCapabilityField(c.AgentCLIVersion),
-		RelayProtocolVersion:  sanitizeCapabilityField(c.RelayProtocolVersion),
-		RelayVersion:          sanitizeCapabilityField(c.RelayVersion),
-		RelayCapabilities:     sanitizeCapabilityTokens(c.RelayCapabilities),
-		CredentialType:        sanitizeCapabilityField(c.CredentialType),
-		IsolationClass:        sanitizeCapabilityField(c.IsolationClass),
-		PiBinary:              sanitizeCapabilityField(c.PiBinary),
-		PiConfiguration:       sanitizeCapabilityField(c.PiConfiguration),
-		PiAuthentication:      sanitizeCapabilityField(c.PiAuthentication),
-		PiInvocation:          sanitizeCapabilityField(c.PiInvocation),
-		MaxParallelFixes:      clampMaxParallelFixes(c.MaxParallelFixes),
-		Eval:                  sanitizedEvalDeclaration(c.Eval),
-		CanUpdateWorkflows:    copyBoolPtr(c.CanUpdateWorkflows),
+		ParallelSessions:     parallel,
+		ContainerRuntime:     sanitizeCapabilityField(c.ContainerRuntime),
+		OS:                   sanitizeCapabilityField(c.OS),
+		Arch:                 sanitizeCapabilityField(c.Arch),
+		AgentCLIVersion:      sanitizeCapabilityField(c.AgentCLIVersion),
+		RelayProtocolVersion: sanitizeCapabilityField(c.RelayProtocolVersion),
+		RelayVersion:         sanitizeCapabilityField(c.RelayVersion),
+		RelayCapabilities:    sanitizeCapabilityTokens(c.RelayCapabilities),
+		CredentialType:       sanitizeCapabilityField(c.CredentialType),
+		IsolationClass:       sanitizeCapabilityField(c.IsolationClass),
+		PiBinary:             sanitizeCapabilityField(c.PiBinary),
+		PiConfiguration:      sanitizeCapabilityField(c.PiConfiguration),
+		PiAuthentication:     sanitizeCapabilityField(c.PiAuthentication),
+		PiInvocation:         sanitizeCapabilityField(c.PiInvocation),
+		MaxParallelFixes:     clampMaxParallelFixes(c.MaxParallelFixes),
+		Eval:                 sanitizedEvalDeclaration(c.Eval),
+		CanUpdateWorkflows:   copyBoolPtr(c.CanUpdateWorkflows),
 	}
 }
 
@@ -877,6 +877,11 @@ func sanitizeCapabilityTokens(in []string) []string {
 // Returns -1 if a < b, 0 if a == b, 1 if a > b.
 // Versions are expected to be in "vX.Y.Z" format (semantic versioning with v prefix).
 // If either version is empty or cannot be parsed, returns 0 (unknown, treat as equal).
+// A pre-release suffix ("v6.242.0-rc1") makes the dotted part non-numeric, so
+// such a version compares as equal to everything: it is never below a floor
+// (advisory-only, so a release candidate is admitted rather than warned about)
+// and never above one. Floors are therefore only meaningful against clean
+// release tags, which is what relays report (git describe --tags --abbrev=0).
 func RelayVersionCompare(a, b string) int {
 	a = strings.TrimSpace(strings.TrimPrefix(a, "v"))
 	b = strings.TrimSpace(strings.TrimPrefix(b, "v"))
