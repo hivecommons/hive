@@ -654,6 +654,13 @@ func cardActionableIssueBand(row cardIssueRow, in cardInputs) OverviewCardBand {
 var cardNotARow = OverviewCardBand{}
 
 func cardIssueWaitingBand(row cardIssueRow, o *Ownership, in cardInputs) OverviewCardBand {
+	if o.ReasonCode == OwnershipReasonHiveCapabilityGap {
+		// A stuck delegated decision: a health item, not human work. The
+		// row cannot tell this wait apart from a decision park, so the
+		// stored decision's code places it (the card must not call the
+		// operator-action store under statusMu).
+		return cardBand(cardBandWaitingOnItem, "wait:"+o.ReasonCode, nonEmpty(o.Reason, "The hive cannot carry out the delegated decision."))
+	}
 	cause := cardIssueWaitingCause(row, cardIssueParking(row, in.cfg), in)
 	code := "wait:" + cause
 	switch cause {
@@ -1221,6 +1228,11 @@ func cardStageCode(stage int, what string) string {
 }
 
 func cardPRWaitingBand(row cardPRRow, o *Ownership) OverviewCardBand {
+	if o.ReasonCode == OwnershipReasonHiveCapabilityGap {
+		// A stuck delegated decision: a health item, not human work (see
+		// cardIssueWaitingBand).
+		return cardBand(cardBandWaitingOnItem, "wait:"+o.ReasonCode, nonEmpty(o.Reason, "The hive cannot carry out the delegated decision."))
+	}
 	if o.ReasonCode == OwnershipReasonHandMergeNotMergeable {
 		// A hand merge GitHub refuses for a cause its author fixes (a
 		// conflict, a failing required check): the author updates it

@@ -234,6 +234,14 @@ func waitingElsewhereFor(reason string) Ownership {
 	return Ownership{WaitingElsewhere: true, Reason: reason}
 }
 
+// waitingElsewhereCode is waitingElsewhere with a reason code, for a wait
+// the row alone cannot place: the overview card reads the code from the
+// stored decision instead of recomputing the cause (the hand-merge blocks
+// do the same), so it never lands on wait:unmatched.
+func waitingElsewhereCode(reasonCode, reason string) Ownership {
+	return Ownership{WaitingElsewhere: true, ReasonCode: reasonCode, Reason: reason}
+}
+
 // adjudicatorWaitReason says who a hive needs-human PR within the adjudicator
 // wait is waiting on and when it becomes your turn. A zero escalation time
 // (not yet recorded) names the adjudicator only.
@@ -713,10 +721,11 @@ func decideIssueOwnership(in issueOwnershipInput, env ownershipEnv) Ownership {
 		}
 		// If a delegated decision is stuck due to a hive capability gap
 		// (workflows permission missing, adoption disabled, etc.), this is a
-		// health item, not human work. Do not count it as your turn.
+		// health item, not human work. Do not count it as your turn. The
+		// return carries its reason code so the card can place it.
 		if parking == config.DefaultNeedsDecisionLabel && env.stuckDelegatedDecision != nil {
 			if reason, stuck := env.stuckDelegatedDecision(in.repo, in.number); stuck {
-				return waitingElsewhereFor(fmt.Sprintf("Hive cannot act: %s", reason))
+				return waitingElsewhereCode(OwnershipReasonHiveCapabilityGap, fmt.Sprintf("Hive cannot act: %s", reason))
 			}
 		}
 		return parkedOwnership(parking)
@@ -971,10 +980,11 @@ func decidePROwnership(pr github.PullRequest, held bool, env ownershipEnv) Owner
 	if held {
 		if decisionGate {
 			// If a delegated decision is stuck due to a hive capability gap,
-			// this is a health item, not human work.
+			// this is a health item, not human work. The return carries its
+			// reason code so the card can place it.
 			if env.stuckDelegatedDecision != nil {
 				if reason, stuck := env.stuckDelegatedDecision(pr.Repo, pr.Number); stuck {
-					return waitingElsewhereFor(fmt.Sprintf("Hive cannot act: %s", reason))
+					return waitingElsewhereCode(OwnershipReasonHiveCapabilityGap, fmt.Sprintf("Hive cannot act: %s", reason))
 				}
 			}
 			return parkedOwnership(config.DefaultNeedsDecisionLabel)
