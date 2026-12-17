@@ -20374,9 +20374,8 @@ function withCapturedTimers24847(fn) {
 }
 // The readiness poll's own tick is the closure waitForCLI() names `check`.
 const readinessPolls24847 = timers => timers.filter(cb => cb.name === 'check');
-const flushMicrotasks24847 = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
 
-function revokeWithTmuxGone24847(newSessionFails) {
+async function revokeWithTmuxGone24847(newSessionFails) {
   let gone = false;
   let goneAt = 0;
   let relay = null;
@@ -20384,7 +20383,10 @@ function revokeWithTmuxGone24847(newSessionFails) {
   // (never, with newSessionFails) or the test brings it back by hand.
   const sessionMissing = () => gone && (newSessionFails
     || !relay.__commands.slice(goneAt).some(c => /tmux new-session/.test(c)));
-  relay = loadRelay({ backend: 'claude', cliStates: ['ready'], sessionMissing, newSessionFails });
+  // The default 'ready' fixture renders a Copilot prompt; Claude needs its own footer.
+  relay = loadRelay({ backend: 'claude', paneText: '⏵⏵ bypass permissions on (shift+tab to cycle)\n',
+    sessionMissing, newSessionFails });
+  await drainMicrotasks();
   const hub = relay.getHubs()[0];
   hub.authenticated = true;
   relay.setCliReady(true);
@@ -20406,7 +20408,7 @@ function revokeWithTmuxGone24847(newSessionFails) {
 }
 
 test('#24847 a task revoke with the tmux server gone recreates the session, relaunches, and advertises ready', async () => {
-  const { relay, hub, timers, errors, goneAt } = revokeWithTmuxGone24847(false);
+  const { relay, hub, timers, errors, goneAt } = await revokeWithTmuxGone24847(false);
   try {
     assert.ok(!errors.some(l => /Failed to stop and relaunch/.test(l)),
       `the relaunch must not be reported as failed: ${JSON.stringify(errors)}`);
@@ -20421,7 +20423,7 @@ test('#24847 a task revoke with the tmux server gone recreates the session, rela
     // The next poll tick sees the CLI at its prompt: the relay advertises.
     hub.readyOutstanding = false;
     withCapturedTimers24847(() => polls.forEach(cb => cb()));
-    await flushMicrotasks24847();
+    await drainMicrotasks();
     assert.strictEqual(relay.getCliReady(), true, 'readiness was confirmed but cliReady stayed false');
     assert.strictEqual(relay.getCliReadyFailed(), false, 'cliReadyFailed must not outlive a confirmed-ready CLI');
     assert.ok(relay.__sent.some(m => m.type === 'ready'),
@@ -20430,7 +20432,7 @@ test('#24847 a task revoke with the tmux server gone recreates the session, rela
 });
 
 test('#24847 when the session cannot be recreated either, the poll keeps retrying and picks up a session recreated by hand', async () => {
-  const { relay, hub, timers, goneAt, bringBack } = revokeWithTmuxGone24847(true);
+  const { relay, hub, timers, goneAt, bringBack } = await revokeWithTmuxGone24847(true);
   const realErr = console.error; console.error = () => {};
   try {
     assert.ok(relay.__commands.slice(goneAt).some(c => /tmux new-session/.test(c)),
@@ -20450,7 +20452,7 @@ test('#24847 when the session cannot be recreated either, the poll keeps retryin
     bringBack();
     hub.readyOutstanding = false;
     withCapturedTimers24847(() => polls.forEach(cb => cb()));
-    await flushMicrotasks24847();
+    await drainMicrotasks();
     assert.strictEqual(relay.getCliReady(), true);
     assert.strictEqual(relay.getCliReadyFailed(), false);
     assert.ok(relay.__sent.some(m => m.type === 'ready'),
