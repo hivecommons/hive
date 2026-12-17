@@ -125,8 +125,10 @@ func actionsOfGate(g *StageTrackerHumanGate) []StageTrackerDecisionOption {
 func TestStageTrackerDecisionOptionsCIGate(t *testing.T) {
 	now := time.Now()
 
-	// 085 decision, CI red: no approve, no merge, the delegate verb is the
-	// author nudge, and the reason names the failing check.
+	// 085 decision, CI red: no approve, no merge. Needs-human rows always
+	// offer "Let hive decide" (hivecommons/hive#24524); the CI state rides
+	// the reason line, which names the failing checks with the same cap as
+	// the nudge.
 	redItem := ciStatePR("abc1234", "failing")
 	redItem.CIActivity.ChecksFailed = 2
 	redItem.CIActivity.ChecksFailing = []string{"lint", "build"}
@@ -140,12 +142,12 @@ func TestStageTrackerDecisionOptionsCIGate(t *testing.T) {
 		}
 	}
 	delegate := decisionOptionByAction(t, red, decisionActionDelegate)
-	if delegate.Label != decisionNudgeFixCILabel {
-		t.Fatalf("delegate label = %q, want %q", delegate.Label, decisionNudgeFixCILabel)
+	if delegate.Label != decisionDelegateLabel {
+		t.Fatalf("delegate label = %q, want %q", delegate.Label, decisionDelegateLabel)
 	}
 	for _, check := range []string{"lint", "build"} {
-		if !strings.Contains(delegate.Consequence, check) {
-			t.Fatalf("the nudge must name the failing check %q: %q", check, delegate.Consequence)
+		if !strings.Contains(red.Blocker, check) {
+			t.Fatalf("the reason line must name the failing check %q: %q", check, red.Blocker)
 		}
 	}
 
@@ -206,7 +208,9 @@ func TestStageTrackerDecisionOptionsCIGate(t *testing.T) {
 		t.Fatalf("green delegate label = %q", got)
 	}
 
-	// 090 human merge, CI red: neither merge is offered.
+	// 090 human merge, CI red: neither merge is offered. A needs-human row
+	// offers "Let hive decide" here too (hivecommons/hive#24524); the
+	// reason line carries the CI state.
 	merge := ciStatePR("abc1234", "failing")
 	merge.Stage = 90
 	merge.Modifiers = nil
@@ -221,8 +225,11 @@ func TestStageTrackerDecisionOptionsCIGate(t *testing.T) {
 			t.Fatalf("red 090 offered %s: %v", action, optionActions(d.Options))
 		}
 	}
-	if got := decisionOptionByAction(t, d, decisionActionDelegate).Label; got != decisionNudgeFixCILabel {
+	if got := decisionOptionByAction(t, d, decisionActionDelegate).Label; got != decisionDelegateLabel {
 		t.Fatalf("090 delegate label = %q", got)
+	}
+	if !strings.Contains(d.Blocker, "CI is red on this head") {
+		t.Fatalf("090 reason line lost the CI-red warning: %q", d.Blocker)
 	}
 
 	// 090, CI green: both merges stay, lead intact.
@@ -242,7 +249,9 @@ func TestStageTrackerDecisionOptionsCIGate(t *testing.T) {
 }
 
 // The nudge names at most decisionCINudgeChecksNamed failing checks, then
-// "and N more". The SPA builds the same sentence from its own cap
+// "and N more". Needs-human rows carry the sentence on the reason line
+// instead of the delegate verb (hivecommons/hive#24524), so that is where
+// the cap is pinned here. The SPA builds the same sentence from its own cap
 // (STAGE_TRACKER_CI_FAILING_NAMED in tracker-gate-truth.js); the JS twin of
 // this test is "CI red: the nudge names three failing checks, then 'and N
 // more'" in stage_tracker_state_verbs.test.js. Change both caps together or
@@ -256,12 +265,29 @@ func TestDecisionCINudgeNamesCappedChecks(t *testing.T) {
 		t.Fatal("no decision on the parked red row")
 	}
 	delegate := decisionOptionByAction(t, d, decisionActionDelegate)
-	want := "CI is red on this head (lint, build, test and 2 more), so nothing is approved or merged. "
-	if !strings.Contains(delegate.Consequence, want) {
-		t.Fatalf("delegate consequence = %q, want the capped sentence %q", delegate.Consequence, want)
+	if delegate.Label != decisionDelegateLabel {
+		t.Fatalf("delegate label = %q, want %q", delegate.Label, decisionDelegateLabel)
 	}
-	if strings.Count(delegate.Consequence, " and 2 more") != 1 {
-		t.Fatalf("the nudge must summarize the unnamed checks once: %q", delegate.Consequence)
+	want := "CI is red on this head (lint, build, test and 2 more), so nothing is approved or merged."
+	if !strings.Contains(d.Blocker, want) {
+		t.Fatalf("reason line = %q, want the capped sentence %q", d.Blocker, want)
+	}
+	if strings.Count(d.Blocker, " and 2 more") != 1 {
+		t.Fatalf("the reason line must summarize the unnamed checks once: %q", d.Blocker)
+	}
+	// A sentinel-held red row still carries the same capped sentence on the
+	// delegate's consequence, where the warning lives for held verbs.
+	many.SentinelAlert = true
+	held := stageTrackerDecisionNeededAt(many, nil, "", time.Now())
+	if held == nil {
+		t.Fatal("no decision on the sentinel-held red row")
+	}
+	heldDelegate := decisionOptionByAction(t, held, decisionActionDelegate)
+	if !strings.Contains(heldDelegate.Consequence, want) {
+		t.Fatalf("sentinel-held delegate consequence = %q, want the capped sentence %q", heldDelegate.Consequence, want)
+	}
+	if strings.Count(heldDelegate.Consequence, " and 2 more") != 1 {
+		t.Fatalf("the held consequence must summarize the unnamed checks once: %q", heldDelegate.Consequence)
 	}
 }
 

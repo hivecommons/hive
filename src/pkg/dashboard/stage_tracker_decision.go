@@ -173,10 +173,13 @@ func decisionCINudgeWhyRedFor(it StageTrackerItem) string {
 
 // decisionCINoVerdictBlocker says why an approval and a merge are absent
 // when the head's CI has not decided. It is the row's reason line, so the
-// reason never names a CI failure the checks do not show.
-func decisionCINoVerdictBlocker(state string) string {
+// reason never names a CI failure the checks do not show; on a red head it
+// names the failing checks with the same cap as the nudge, since
+// hivecommons/hive#24524 moved the CI state here from the delegate verb
+// (the JS twin is stageTrackerCIBlockReason in tracker-gate-truth.js).
+func decisionCINoVerdictBlocker(it StageTrackerItem, state string) string {
 	if state == gateCIRed {
-		return strings.TrimSpace(decisionCINudgeWhyRed)
+		return strings.TrimSpace(decisionCINudgeWhyRedFor(it))
 	}
 	return strings.TrimSpace(decisionCINudgeWhyInconclusive)
 }
@@ -338,7 +341,7 @@ func stageTrackerDecisionNeededWith(it StageTrackerItem, verdict *review.Aggrega
 		if state == gateCIRed || state == gateCIInconclusive {
 			// The reason line owns the same fact the options do: an approval
 			// and a merge are absent because CI has no passing verdict.
-			d.Blocker = strings.TrimSpace(strings.TrimSpace(d.Blocker) + " " + decisionCINoVerdictBlocker(state))
+			d.Blocker = strings.TrimSpace(strings.TrimSpace(d.Blocker) + " " + decisionCINoVerdictBlocker(it, state))
 			if it.Stage == stagelabels.ReadyForHumanMerge.Number() {
 				d.Question = decisionCIAdjustedQuestion(state, d.Question)
 			}
