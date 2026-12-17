@@ -1009,6 +1009,13 @@ func runEvalCycle(
 		// on their own next pass. Never un-parks a PR, labels or closes.
 		runFiledForHelpCloseReleaseSweep(github.WithRESTCaller(ctx, "hive:filed_for_help_close_release"), cfg, ghClient, logger)
 	}
+	// Fix-loop stall detector (hivecommons/hive#24842), opt-in via
+	// decisions.fix_loop.stall_after (default off): a red hive PR whose head
+	// has not moved past the window gets a dashboard alert and one audit
+	// event. Reads the snapshot only; no GitHub calls, so it runs every cycle.
+	if dashSrv != nil {
+		runFixLoopStallDetector(cfg, actionable, dashSrv, fixLoopStalls, time.Now(), logger)
+	}
 
 	// Refresh budget spend from lifetime token totals before Evaluate so
 	// the kick gate sees current-window numbers. The banner itself is

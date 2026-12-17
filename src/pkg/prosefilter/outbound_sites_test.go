@@ -115,6 +115,7 @@ var outboundSites = map[string]outboundSite{
 	// Hive-rendered text under the emit ratchet.
 	"hub.postHubGitHubIssueComment":      template("pkg/fleetreport", reasonFleetReport),
 	"hub.patchHubGitHubJSON":             template("pkg/fleetreport", reasonFleetReport),
+	"forge.(*queueREST).do":              template("pkg/forge", "merge queue ref, scratch PR and comment writes; comment text is a hive template"),
 	"forge.(*gitLabForge).doWrite":       template("pkg/forge", reasonForgeWrite),
 	"forge.(*giteaForge).doWrite":        template("pkg/forge", reasonForgeWrite),
 	"forge.(*giteaForge).doWriteJSON":    template("pkg/forge", reasonForgeWrite),
