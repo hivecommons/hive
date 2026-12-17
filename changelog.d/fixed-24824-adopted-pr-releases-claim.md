@@ -1,0 +1,1 @@
+- Adopting a contributor's PR now releases the contributor's claim pinned to that PR, so the issue is no longer held for up to 24 hours after the hive supersedes the PR (#24824).
