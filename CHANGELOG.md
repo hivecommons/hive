@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.255.0)
+
+### Added
+
+- The Prow merge-gate self-satisfaction knobs (`governor.merge_gate_self_satisfy_enabled`, `_soak`, `_max_per_pass`, `_stage_050`) are editable from the dashboard (Settings → Features → Auto-merge → Self-satisfied merge gate, owner-only `PATCH /api/config/governor`): saved to hive.yaml, audited and applied on the next sweep pass without a yaml edit and spoke restart ([#24363](https://github.com/hivecommons/hive/issues/24363)).
+
 ## 2026-12-17 (v6.254.1)
 
 ### Fixed
