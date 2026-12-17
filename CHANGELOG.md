@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.252.1)
+
+### Changed
+
+- Extended the LKE/OKE CI runner split to the other heavy workflows: `v2-ci.yml`, `docker.yml`, `go-security-analysis.yml` and `coverage-hourly.yml` now pick a pool per run from `vars.HIVE_RUNNER_OKE_SHARE` like `v2-tests.yml`. Fork PRs stay on `ubuntu-latest`, the arm64 lane keeps its labels, and nothing changes while the share is 0 or `HIVE_RUNNER_LABELS_OKE` is unset.
+
+### Fixed
+
+- Issue rows with a linked PR at review-approved (stage 60) or ready-for-human-merge (stage 90) that is green and approved now offer the next step (Merge now, Queue merge, Let hive decide) instead of being silently empty. Neighboring states (needs-rebase, waiting on checks, PR merged/closed) also offer truthful actions. Refs #24395
+- fix(dashboard): offer next step for issue with linked PR at review-approved (#24515)
+- Contributor model exceptions and the `contribute.admission` preview now match a relay's bare model name (after the last `/`) as well as its full provider-prefixed name, like the hive-wide model filter, so prefixed relays are no longer refused or misreported as rejected.
+
 ## 2026-12-17 (v6.252.0)
 
 ### Added
