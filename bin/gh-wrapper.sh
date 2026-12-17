@@ -975,12 +975,19 @@ if closing.search(body):
 # (projectbluefin/testsuite#1057: "Refs #1023 — partial … remain open", then
 # the appended "Closes #1023"). A bare "Refs #N" still gets one (#10826).
 num = re.escape(str(issue))
+# Keep these phrases in sync with partialWorkPhrases in pkg/github/pr_issue_link.go.
+# Use horizontal whitespace so a note on the next line cannot qualify the ref.
+partial_work_phrases = (
+    r"still[ \t]+(?:open|to[ \t]+(?:do|come))|first[ \t]+(?:slice|part|step)"
+    r"|to[ \t]+do[ \t]+next|the[ \t]+rest[ \t]+of"
+)
 stays_open = re.compile(
     r"(?im)(?:#" + num + r"\b[^\n]*\b(?:remains?|stays?)\s+open"
     + r"|\b(?:leaves?|leaving|leave)\s+#" + num + r"\s+open"
     + r"|\b(?:does\s*n[o']t|do\s+not|not)\s+close\s+#" + num + r"\b"
     + r"|^[^\n]*\b(?:refs?|references?|part\s+of)\b[^\n]*#" + num
-    + r"\b[^\n]*\b(?:partial(?:ly)?|remains?|remaining|left\s+open|deferred|follow-?up|not\s+(?:yet\s+)?addressed))"
+    + r"\b[^\n]*\b(?:partial(?:ly)?|remains?|remaining|left\s+open|deferred|follow-?up|not\s+(?:yet\s+)?addressed|"
+    + r"(?:" + partial_work_phrases + r")\b))"
 )
 if stays_open.search(body):
     print(body, end="")

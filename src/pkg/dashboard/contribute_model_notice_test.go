@@ -69,7 +69,7 @@ func TestContributeOnboardingShowsAcceptedModels(t *testing.T) {
 }
 
 func TestContributeNoticesHideRegexWithoutReadableNames(t *testing.T) {
-	const pattern = `/^claude-(opus|sonnet)-5$/`
+	const pattern = `/^claude-(opus|sonnet)-\d+$/`
 	page, onboarding := renderContributeLandingWithHub(t, func(h *config.HubConfig) {
 		h.ContributeAllowModels = []string{pattern}
 		h.ContributeRejectUnknownModels = true
@@ -101,11 +101,12 @@ func TestModelFilterSettingsWarnAboutHiddenRegex(t *testing.T) {
 		names         []string
 		warn          bool
 	}{
-		{"enforced regex without names", ` /^claude-(opus|sonnet)-5$/ `, true, nil, true},
-		{"blank names", `/claude/`, true, []string{" \t"}, true},
-		{"rejection off", `/claude/`, false, nil, false},
+		{"enforced regex without names", ` /^claude-(opus|sonnet)-\d+$/ `, true, nil, true},
+		{"blank names", `/claude-\d+/`, true, []string{" \t"}, true},
+		{"rejection off", `/claude-\d+/`, false, nil, false},
+		{"regex listed in full", `/^claude-(opus|sonnet)-5$/`, true, nil, false},
 		{"simple pattern", "anthropic/claude-opus-5*", true, nil, false},
-		{"readable name", `/claude/`, true, []string{"Claude Opus 5"}, false},
+		{"readable name", `/claude-\w+-\d+/`, true, []string{"Claude Opus 5"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hub.ContributeAllowModels = []string{tc.pattern}

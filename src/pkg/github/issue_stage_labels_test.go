@@ -507,6 +507,17 @@ func TestIssueStageFor(t *testing.T) {
 		covered bool
 	}{
 		{"actionable", IssueStageInput{}, stagelabels.Actionable, false},
+		// Actionable issue with a live human claim (no bucket set, as in enumeration)
+		{"actionable with live human claim", IssueStageInput{ClaimedBy: "alice", ClaimKind: "human"}, stagelabels.Claimed, false},
+		{"actionable with live contributor claim", IssueStageInput{ClaimedBy: "bob", ClaimKind: "contributor"}, stagelabels.Claimed, false},
+		{"actionable with live agent claim", IssueStageInput{ClaimedBy: "scanner", ClaimKind: string(claims.KindAgent)}, stagelabels.Claimed, false},
+		{"actionable with live agent claim and PR started", IssueStageInput{ClaimedBy: "scanner", ClaimKind: string(claims.KindAgent), PRStarted: true}, stagelabels.PRInProgress, false},
+		// A live claim outranks a discussion label: claimed, not open-for-discussion
+		{"actionable with human claim and discussion label", IssueStageInput{ClaimedBy: "alice", ClaimKind: "human", Labels: []string{"proposal"}}, stagelabels.Claimed, false},
+		{"actionable with human claim and RFC title", IssueStageInput{ClaimedBy: "alice", ClaimKind: "human", Title: "[RFC] something"}, stagelabels.Claimed, false},
+		// Unclaimed actionable issue with discussion label still derives 018
+		{"actionable with discussion label unclaimed", IssueStageInput{Labels: []string{"proposal"}}, stagelabels.OpenForDiscussion, false},
+		{"actionable with RFC title unclaimed", IssueStageInput{Title: "[RFC] something"}, stagelabels.OpenForDiscussion, false},
 		{"live human claim", IssueStageInput{Bucket: workBucketClaimed, ClaimKind: "human"}, stagelabels.Claimed, false},
 		{"live contributor claim", IssueStageInput{Bucket: workBucketClaimed, ClaimKind: "contributor"}, stagelabels.Claimed, false},
 		// hivecommons/hive#13069: an agent claim is 020 until it carries PR
@@ -1643,6 +1654,16 @@ func TestNoteArchivedWrite(t *testing.T) {
 	}
 	if c.noteArchivedWrite("acme/widgets", &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotFound}, Message: "Repository was archived so is read-only."}) {
 		t.Fatal("non-403 treated as archived")
+	}
+	req, err := http.NewRequest(http.MethodDelete, "https://api.github.com/repos/acme/archived/issues/7/labels/bug", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.noteArchivedWrite("acme/archived", &gh.ErrorResponse{
+		Response: &http.Response{StatusCode: http.StatusForbidden, Request: req},
+		Message:  "Resource not accessible by integration",
+	}) {
+		t.Fatal("archive in the request path is not evidence of an archived repository")
 	}
 	if c.stageArchived.has("acme/widgets") {
 		t.Fatal("repo memoised without an archived refusal")

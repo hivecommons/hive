@@ -20,7 +20,7 @@ import (
 //
 // A relay is a named extra contributor relay on a hive the contributor has
 // already registered with. It carries only what makes it different from its
-// siblings — a backend, a model and an effort — and borrows the hive's
+// siblings — backend, model, effort and quota reserve — and borrows the hive's
 // registration token and repository selection, so adding a second relay never
 // registers again. Its name is an instance name: `just contribute-hive-instance
 // <name>` projects it into instances/<lowercased name>, so relay names share
@@ -32,7 +32,8 @@ type Relay struct {
 	Backend string `yaml:"backend" json:"backend"`
 	Model   string `yaml:"model" json:"model"`
 	// Effort is AGENT_REASONING_EFFORT; empty runs the backend's default.
-	Effort string `yaml:"effort,omitempty" json:"effort,omitempty"`
+	Effort       string       `yaml:"effort,omitempty" json:"effort,omitempty"`
+	QuotaReserve QuotaReserve `yaml:"quota_reserve,omitempty" json:"quota_reserve,omitzero"`
 }
 
 // ErrRelayNotFound reports that no relay carries the requested name.
@@ -99,6 +100,9 @@ func ValidateRelay(r Relay) error {
 	if err := ValidateReasoningEffort(r.Effort); err != nil {
 		return fmt.Errorf("relay %q: %w", r.Name, err)
 	}
+	if err := r.QuotaReserve.Validate(); err != nil {
+		return fmt.Errorf("relay %q: %w", r.Name, err)
+	}
 	return nil
 }
 
@@ -143,14 +147,13 @@ func (set *ProfileSet) AddRelay(hive string, relay Relay) error {
 	return nil
 }
 
-// UpdateRelay replaces a relay's backend, model and effort. The name, and so
-// the instance directory, is unchanged.
-func (set *ProfileSet) UpdateRelay(name, backend, model, effort string) (Relay, error) {
+// UpdateRelay replaces a relay's settings while preserving its name and instance directory.
+func (set *ProfileSet) UpdateRelay(name string, next Relay) (Relay, error) {
 	_, relay := set.FindRelay(name)
 	if relay == nil {
 		return Relay{}, fmt.Errorf("%w: %q", ErrRelayNotFound, name)
 	}
-	next := Relay{Name: relay.Name, Backend: backend, Model: model, Effort: effort}
+	next.Name = relay.Name
 	if err := ValidateRelay(next); err != nil {
 		return Relay{}, err
 	}

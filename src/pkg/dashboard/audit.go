@@ -232,6 +232,11 @@ type AuditLog struct {
 	// row_hash of the newest row written. Zero until the first chained row;
 	// only advanced when a write succeeds. Meaningless when writer is nil.
 	chain auditchain.Link
+	// spilling is true when the lease holder encountered ENOSPC/EDQUOT on
+	// the canonical audit log and temporarily switched to its spill file.
+	// The lease is still held; on the next lease tick we attempt to switch
+	// back and merge the spill.
+	spilling bool
 }
 
 // SetPRMergedHook installs the pr_merged observer; nil removes it.
@@ -282,6 +287,17 @@ func parseAuditLine(line []byte) (AuditEntry, bool) {
 		return AuditEntry{}, false
 	}
 	return entry, true
+}
+
+// isDiskPressureError reports whether err indicates a full disk or exceeded
+// quota (ENOSPC/EDQUOT), matching the same strings the slog feed uses to
+// classify data_disk_pressure (pkg/fleetreport/slogfeed/slogfeed.go).
+func isDiskPressureError(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "no space left on device") || strings.Contains(s, "disk quota exceeded")
 }
 
 func (a *AuditLog) loadFromDiskPath(path string) {
@@ -359,7 +375,17 @@ func (a *AuditLog) logRecordAt(timestamp, user, action, detail, agent, repo stri
 
 	if data != nil {
 		if _, err := a.writer.Write(append(data, '\n')); err != nil {
-			slog.Error("audit log write failed", "error", err)
+			if a.owner && !a.spilling && isDiskPressureError(err) {
+				a.spilling = true
+				a.switchWriterLocked(auditSpillPath(a.logPath, a.writerID), false)
+				slog.Warn("audit log write failed with disk pressure; spilling to per-pod file", "error", err, "spill", a.writer.Filename)
+				// Retry the write to the spill file (unchained).
+				if _, err := a.writer.Write(append(data, '\n')); err != nil {
+					slog.Error("audit log spill write failed", "error", err)
+				}
+			} else {
+				slog.Error("audit log write failed", "error", err)
+			}
 		} else if chained && entry.RowHash != "" {
 			a.chain = auditchain.Link{Seq: entry.Seq, Hash: entry.RowHash}
 		}
