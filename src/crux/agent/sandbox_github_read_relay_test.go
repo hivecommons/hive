@@ -221,3 +221,18 @@ func TestSandboxReadScopeReposIsTheKicksOwnRepoOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestSandboxReadCABundleKeepsSystemRoots(t *testing.T) {
+	dir := t.TempDir()
+	roots := filepath.Join(dir, "roots.pem")
+	if err := os.WriteFile(roots, []byte("SYSTEM-ROOTS\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := string(sandboxReadCABundle([]byte("RELAY-CA"), []string{filepath.Join(dir, "missing.pem"), roots}))
+	if got != "RELAY-CA\nSYSTEM-ROOTS\n" {
+		t.Fatalf("bundle = %q, want relay CA then system roots", got)
+	}
+	if got := string(sandboxReadCABundle([]byte("RELAY-CA"), nil)); got != "RELAY-CA" {
+		t.Fatalf("no system roots: bundle = %q, want the relay CA alone", got)
+	}
+}

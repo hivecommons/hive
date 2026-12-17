@@ -189,6 +189,7 @@ func sandboxReadScopeRepos(spec SandboxKickSpec) []string {
 }
 
 func writeSandboxReadCA(workspace string, bundle []byte) error {
+	bundle = sandboxReadCABundle(bundle, sandboxSystemRootFiles)
 	root, err := os.OpenRoot(workspace)
 	if err != nil {
 		return err
@@ -198,6 +199,33 @@ func writeSandboxReadCA(workspace string, bundle []byte) error {
 		return err
 	}
 	return root.WriteFile(sandboxReadCARelPath, bundle, sandboxReadCAFileMode)
+}
+
+// sandboxSystemRootFiles are the usual system trust bundle locations, first
+// readable one wins.
+var sandboxSystemRootFiles = []string{
+	"/etc/ssl/certs/ca-certificates.crt",
+	"/etc/pki/tls/certs/ca-bundle.crt",
+	"/etc/ssl/cert.pem",
+}
+
+// sandboxReadCABundle appends the system roots to the relay CA. SSL_CERT_FILE,
+// CURL_CA_BUNDLE and the like replace a client's whole trust store, so a bundle
+// holding only the relay CA makes every non-GitHub HTTPS host (Artifactory,
+// PyPI) fail as a self-signed certificate. The relay CA stays first.
+func sandboxReadCABundle(relayPEM []byte, rootFiles []string) []byte {
+	for _, f := range rootFiles {
+		roots, err := os.ReadFile(f)
+		if err != nil || len(roots) == 0 {
+			continue
+		}
+		out := append([]byte{}, relayPEM...)
+		if len(out) > 0 && out[len(out)-1] != '\n' {
+			out = append(out, '\n')
+		}
+		return append(out, roots...)
+	}
+	return relayPEM
 }
 
 func (e *SandboxExecutor) warnReadRelay(agentName, step string, err error) {
