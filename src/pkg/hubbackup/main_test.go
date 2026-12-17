@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 // TestMain isolates the hubbackup test suite from real clusters and the real
@@ -59,7 +61,10 @@ func TestMain(m *testing.M) {
 	http.DefaultTransport = guarded
 	http.DefaultClient.Transport = guarded
 
-	os.Exit(m.Run())
+	code := m.Run()
+	// Finish the agent-pane guard: probe the run and remove its private
+	// TMUX_TMPDIR (hivecommons/hive#24949).
+	os.Exit(testutil.FinishTmuxProbe(code))
 }
 
 // fakeKubectl installs a stub for execCommandContext that routes every kubectl
