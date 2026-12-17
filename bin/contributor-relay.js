@@ -17034,6 +17034,10 @@ if (CHECK_ADMISSION) {
     // relay-side half of "both sides can detect an incompatible peer" is tested
     // behaviourally here, not just asserted to exist from the Go side.
     RELAY_PROTOCOL_VERSION,
+    // Hive release version this relay runs (#24713). Exported so the
+    // relay-side declaration (ready frames, auth_response capabilities) is
+    // tested behaviourally here, not just asserted to exist from the Go side.
+    RELAY_VERSION,
     // Outbound negotiated capability set (kubestellar/hive#6954). Exported so a
     // test can assert the relay advertises quota_preflight_v1 rather than the hub
     // inferring it from the protocol version.

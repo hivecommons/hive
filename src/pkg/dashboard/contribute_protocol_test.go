@@ -1114,8 +1114,9 @@ func TestContributorsListIncludesRelayInstances(t *testing.T) {
 		t.Fatalf("expected auth_ok, got %s: %s", authOK.Type, authOK.Reason)
 	}
 
-	// Wait for the connection to be registered.
-	time.Sleep(100 * time.Millisecond)
+	// The connection is registered in h.connections before auth_ok is sent,
+	// so reading it here means RelayInstances() already sees this relay — no
+	// wait is needed.
 
 	// Call the contributors list API.
 	req := httptest.NewRequest(http.MethodGet, "/api/contributors", nil)
@@ -1181,8 +1182,9 @@ func TestFleetSnapshotIncludesRelayVersion(t *testing.T) {
 		t.Fatalf("expected auth_ok, got %s: %s", authOK.Type, authOK.Reason)
 	}
 
-	// Wait for the connection to be registered.
-	time.Sleep(100 * time.Millisecond)
+	// The connection is registered in h.connections before auth_ok is sent,
+	// so reading it here means FleetSnapshot() already sees this relay — no
+	// wait is needed.
 
 	// Get the fleet snapshot.
 	snap := s.contributeHub.FleetSnapshot()
@@ -1206,6 +1208,32 @@ func TestFleetSnapshotIncludesRelayVersion(t *testing.T) {
 	if fc.RelayVersionLastSeen == "" {
 		t.Error("RelayVersionLastSeen should be set")
 	}
+}
+
+// relayVersionLastSeen reads the raw last-seen time for a contributor's live
+// connection, bypassing FleetSnapshot's RFC3339 string: that format truncates
+// to whole seconds, so a ready processed in the same second as the auth that
+// set the initial value is indistinguishable from no update at the string
+// level. The time.Time underneath has nanosecond precision, which makes the
+// comparison deterministic without sleeping past a second boundary.
+func relayVersionLastSeen(t *testing.T, s *Server, cid string) time.Time {
+	t.Helper()
+	h := s.contributeHub
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, c := range h.connections {
+		c.mu.Lock()
+		id := ""
+		if c.profile != nil {
+			id = c.profile.ContributorID
+		}
+		seen := c.relayVersionLastSeen
+		c.mu.Unlock()
+		if id == cid {
+			return seen
+		}
+	}
+	return time.Time{}
 }
 
 // TestRelayReadyUpdatesLastSeen asserts that each ready message updates the
@@ -1239,50 +1267,23 @@ func TestRelayReadyUpdatesLastSeen(t *testing.T) {
 		t.Fatalf("expected auth_ok, got %s: %s", authOK.Type, authOK.Reason)
 	}
 
-	// Wait for the connection to be registered.
-	time.Sleep(100 * time.Millisecond)
-
-	// Wait until the next second boundary to ensure initial last-seen is in a
-	// different second than the ready that will be sent later.
-	time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
-
-	// Get initial last-seen.
-	snap1 := s.contributeHub.FleetSnapshot()
-	var fc1 *FleetClanker
-	for i := range snap1.Clankers {
-		if snap1.Clankers[i].ContributorID == cid {
-			fc1 = &snap1.Clankers[i]
-			break
-		}
-	}
-	if fc1 == nil || fc1.RelayVersionLastSeen == "" {
+	// The connection is registered before auth_ok is sent, so the initial
+	// last-seen (set at auth) is already readable.
+	initial := relayVersionLastSeen(t, s, cid)
+	if initial.IsZero() {
 		t.Fatal("initial last-seen not set")
 	}
-	initialLastSeen := fc1.RelayVersionLastSeen
 
 	// Send a ready message (with relay_version) - this should update last-seen.
 	conn.WriteJSON(WSMessage{Type: "ready", RelayVersion: "v6.242.0"})
 
-	// Read the task_unavailable response to ensure the ready was processed.
+	// Read the ready's reply (task_unavailable here — the hub has no work) to
+	// confirm the ready was processed. handleReady records the new last-seen
+	// before replying, so no wait is needed after this read.
 	readMsg(t, conn)
 
-	// Wait a bit for the ready to be processed (need >1s for RFC3339 second granularity).
-	time.Sleep(2100 * time.Millisecond)
-
-	// Get updated last-seen.
-	snap2 := s.contributeHub.FleetSnapshot()
-	var fc2 *FleetClanker
-	for i := range snap2.Clankers {
-		if snap2.Clankers[i].ContributorID == cid {
-			fc2 = &snap2.Clankers[i]
-			break
-		}
-	}
-	if fc2 == nil {
-		t.Fatal("clanker not found after ready")
-	}
-	t.Logf("initialLastSeen=%q, updatedLastSeen=%q", initialLastSeen, fc2.RelayVersionLastSeen)
-	if fc2.RelayVersionLastSeen == initialLastSeen {
-		t.Error("RelayVersionLastSeen should have been updated after ready")
+	updated := relayVersionLastSeen(t, s, cid)
+	if !updated.After(initial) {
+		t.Errorf("RelayVersionLastSeen should have been updated after ready: initial=%v updated=%v", initial, updated)
 	}
 }
