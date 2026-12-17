@@ -251,14 +251,14 @@ func TestDashboardSpokePointer(t *testing.T) {
 		"LS_SPOKE_POINTER_PREFIX",
 		"localStorage.setItem(spokePointerKey(",
 		// The callout's hive link reuses the row's href decision (hiveOpenURL).
-		"ssoDisplayLink(dh, openUrl && rb ? rb : '', text, cls)",
+		"ssoDisplayLink(dh, openUrl && rb ? rb : '', text, cls, extraCls)",
 		// Row affordances: the ↗ glyph on the bold hive-name link, and the
 		// ⋮ hint naming what the row menu manages.
 		`class="open-glyph"`,
 		"Manage: permissions, pause, funding, delete…",
 		`title="' + HIVE_MENU_HINT + '"`,
 		// Copy the incident turned on: where the Guide actually is.
-		"live inside the hive",
+		"needs fixing inside your hive:",
 		"Install the Forge App",
 	} {
 		if !strings.Contains(html, want) {
