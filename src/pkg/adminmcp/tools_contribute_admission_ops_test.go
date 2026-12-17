@@ -21,6 +21,8 @@ func newAdmissionProvider() *admissionProvider {
 	return &admissionProvider{
 		hub: map[string]any{
 			"contribute_allow_models":          []any{},
+			"contribute_accepted_model_names":  nil,
+			"contribute_model_request_url":     "",
 			"contribute_reject_unknown_models": false,
 			"contribute_min_reasoning_effort":  "",
 			"contribute_reject_unknown_effort": false,
@@ -169,6 +171,11 @@ func TestContributeAdmissionRefusesBadAndNoOpAndStale(t *testing.T) {
 		{},
 		{"min_reasoning_effort": "extreme"},
 		{"allow_models": "claude"},
+		{"accepted_model_names": "Claude Opus 5"},
+		{"accepted_model_names": []any{5}},
+		{"model_request_url": false},
+		{"model_request_url": "/requests"},
+		{"model_request_url": "ftp://example.com/requests"},
 		{"suspended": true},
 		{"reject_unknown_models": false},
 	} {
@@ -192,5 +199,28 @@ func TestContributeAdmissionUnreadableStatsStillPreviews(t *testing.T) {
 	preview, _ := admissionPreview(t, admissionHandler(p), map[string]any{"reject_unknown_models": true, "allow_models": []any{"gpt-*"}})
 	if !strings.Contains(strings.Join(preview.Effects, "\n"), "could not be read") {
 		t.Fatalf("effects = %v", preview.Effects)
+	}
+}
+
+func TestContributeAdmissionRefusesStaleModelNoticeSettings(t *testing.T) {
+	for _, tc := range []struct {
+		arg, key      string
+		want, changed any
+	}{
+		{"accepted_model_names", "contribute_accepted_model_names", []any{"Claude Opus 5"}, []any{"GPT 5"}},
+		{"model_request_url", "contribute_model_request_url", "https://example.com/models", "https://example.org/models"},
+	} {
+		t.Run(tc.arg, func(t *testing.T) {
+			p := newAdmissionProvider()
+			h := admissionHandler(p)
+			_, id := admissionPreview(t, h, map[string]any{tc.arg: tc.want})
+			p.hub[tc.key] = tc.changed
+			if _, err := h.ConfirmWrite(context.Background(), map[string]any{"confirmation_id": id}); !errors.Is(err, ErrConfirmationStale) {
+				t.Fatalf("confirm error = %v", err)
+			}
+			if len(p.requests) != 0 {
+				t.Fatal("stale confirmation wrote settings")
+			}
+		})
 	}
 }

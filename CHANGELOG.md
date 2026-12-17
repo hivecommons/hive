@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.249.0)
+
+### Added
+
+- The activity-detail desktop widget now draws a small working chip on a row held by a live claim, naming who is working it: the hive hexagon by default, a distinct person or ClankeR glyph when the holder is not the hive, with the holder, kind and claim age in the tooltip and aria-label. The facts come from the same live-claim record the Activity Monitor renders, an expired claim draws nothing, and an unheld row is unchanged ([#24551](https://github.com/hivecommons/hive/issues/24551)).
+
 ## 2026-12-17 (v6.248.2)
 
 ### Fixed
