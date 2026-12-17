@@ -32,7 +32,7 @@ func useRebaseMergeStore(t *testing.T) *rebasemerge.Store {
 	return store
 }
 
-// "Merge now as maintainer" on a PR GitHub reports dirty is not a
+// "Merge PR…" on a PR GitHub reports dirty is not a
 // 405: the approval is recorded first (/lgtm + /approve), the
 // follow-through is armed, the rebase note is left, nothing is merged, and
 // the answer is 202 rebase-queued (hivecommons/hive#14822).
@@ -189,7 +189,7 @@ func TestRebaseMergeRowCaptionFollowedAndOptions(t *testing.T) {
 		t.Fatalf("090 queue offer = %+v, want greyed on a conflicting branch", q)
 	}
 	hmPlain := decisionForHumanMerge(StageTrackerItem{Repo: "o/r", Number: 7, Kind: "pr", Stage: 90, BaseRef: "v5"}, false)
-	if hmPlain.Options[1].Label != "Merge now as maintainer" {
+	if hmPlain.Options[1].Label != "Merge PR…" {
 		t.Fatalf("090 plain option = %+v", hmPlain.Options[1])
 	}
 	// Settled: the caption is the lane's again; a stale record is dropped.

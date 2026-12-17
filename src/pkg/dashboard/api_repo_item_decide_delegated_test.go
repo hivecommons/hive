@@ -514,7 +514,7 @@ func TestDelegatedDecisionStuckReportsNoEffect(t *testing.T) {
 		t.Fatalf("why = %q", res.Why)
 	}
 	labels := optionLabels(res.Options)
-	for _, want := range []string{"Merge now as maintainer", "Re-run decision", "Close as superseded", "Leave a changes-requested review on GitHub"} {
+	for _, want := range []string{"Merge PR…", "Re-run decision", "Close as superseded", "Leave a changes-requested review on GitHub"} {
 		if !strings.Contains(strings.Join(labels, "|"), want) || !strings.Contains(res.Next, want) {
 			t.Fatalf("options %v / next %q missing %q", labels, res.Next, want)
 		}
@@ -813,7 +813,7 @@ func TestDelegatedDecisionReadyForHumanMergeAnswersWithMergeOptions(t *testing.T
 	if res.Why != delegatedecision.GlossaryHumanMerge || res.Rule != delegatedHumanMergeRule {
 		t.Errorf("why=%q rule=%q", res.Why, res.Rule)
 	}
-	if !strings.Contains(res.Next, "Approve and let hive merge · Merge now as maintainer") || !strings.Contains(res.Next, "promote the author to trusted") {
+	if !strings.Contains(res.Next, "Approve and let hive merge · Merge PR…") || !strings.Contains(res.Next, "promote the author to trusted") {
 		t.Errorf("next = %q", res.Next)
 	}
 	if len(res.Options) < 2 || res.Options[0].Action != decisionActionQueueMerge || !res.Options[0].Enabled || res.Options[1].Action != decisionActionMergeNow || !res.Options[1].Enabled {

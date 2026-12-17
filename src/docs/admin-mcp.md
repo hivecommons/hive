@@ -2292,7 +2292,7 @@ The Activity monitor's row actions:
 
 | Operation                               | Button                                                                                                                     |
 | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `repository.rescan`                     | Re-evaluate now                                                                                                            |
+| `repository.rescan`                     | Refresh from GitHub                                                                                                            |
 | `repository.item_accept_triage`         | Accept triage                                                                                                              |
 | `repository.item_needs_human`           | Mark needs-human                                                                                                           |
 | `repository.item_blocker_recheck`       | Re-check permissions                                                                                                       |

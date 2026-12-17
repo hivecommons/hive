@@ -767,7 +767,7 @@ The Activity monitor's row actions are registered as the `repository.rescan` and
 `repository.item_*` operations, each sending the request the dashboard's button sends
 (`stageTrackerActionRequest` in `tracker-actions.js`):
 
-- `repository.rescan` ("Re-evaluate now"), `repository.item_accept_triage`,
+- `repository.rescan` ("Refresh from GitHub"), `repository.item_accept_triage`,
   `repository.item_needs_human` (a reason is required),
   `repository.item_blocker_recheck`, `repository.item_blocker_handoff` and
   `repository.item_blocker_close_partial`. Item hold is the existing
@@ -988,7 +988,7 @@ explicitly not to.
   request, merged, now". Worth revisiting if a preview can be made to show the diff and the
   checks being merged.
 - **POST /api/repos/{owner}/{repo}/items/{number}/decision with merge-now or queue-merge.**
-  The Activity monitor's "Merge now as maintainer" and "Approve and let hive merge" answers are
+  The Activity monitor's "Merge PR…" and "Approve and let hive merge" answers are
   the queue-automerge exclusion in another form: one merges at once, the other queues the
   merge. repository.item_decision refuses both, and repository.item_delegate sends no_merge so
   a delegated approval never queues one either.
