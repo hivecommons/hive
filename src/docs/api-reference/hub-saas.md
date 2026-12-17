@@ -21,9 +21,9 @@ Part of the [Dashboard REST API reference](../api-reference.md); see that page f
 | `POST` | `/api/saas/hives/{id}/switch-branch` | Hub auth | Switch Branch | `pkg/hub/saas.go:444` |
 | `PUT` | `/api/saas/hives/{id}/visibility` | Hub auth | Toggle Visibility: body `{is_public}`. Owner only (`403` otherwise). Also accepts a self-service `byo-` hive ID, where it sets the owner's choice on the self-service record | `pkg/hub/saas.go:451` |
 | `PUT` | `/api/saas/hives/{id}/auto-upgrade` | Hub auth | Toggle Auto Upgrade | `pkg/hub/saas.go:452` |
-| `POST` | `/api/saas/hives/{id}/upgrade-schedule/start` | Hub auth (owner or admin) | Start the open scheduled upgrade without bypassing rollout gates. Returns `409` if blocked. | `pkg/hub/saas.go:453` |
-| `PUT` | `/api/saas/hives/{id}/upgrade-schedule` | Hub auth (owner or admin) | Move today's unspent upgrade to a later Eastern time (`{"at":"YYYY-MM-DDTHH:MM"}`) without changing the recurring schedule. | `pkg/hub/saas.go:454` |
-| `DELETE` | `/api/saas/hives/{id}/upgrade-schedule` | Hub auth (owner or admin) | Clear the one-off time and restore the normal schedule. | `pkg/hub/saas.go:455` |
+| `POST` | `/api/saas/hives/{id}/upgrade-schedule/start` | Hub auth (owner or admin) | Start the open scheduled upgrade without bypassing rollout gates. Returns `409` if blocked, `403` if the caller is not the owner or a hub admin, `404` for an unknown hive. Body: `{"status","message"}`. | `pkg/hub/saas.go:453` |
+| `PUT` | `/api/saas/hives/{id}/upgrade-schedule` | Hub auth (owner or admin) | Move today's unspent upgrade to a later Eastern time (`{"at":"YYYY-MM-DDTHH:MM"}`) without changing the recurring schedule. Returns `400` for an invalid or non-today `at`, `409` when no window is left to move today, `403` if the caller is not the owner or a hub admin, `404` for an unknown hive, `503` when Eastern time is unavailable. Body: `{"status","message"}`. | `pkg/hub/saas.go:454` |
+| `DELETE` | `/api/saas/hives/{id}/upgrade-schedule` | Hub auth (owner or admin) | Clear the one-off time and restore the normal schedule. Returns `403` if the caller is not the owner or a hub admin, `404` for an unknown hive. Body: `{"status","message"}`. | `pkg/hub/saas.go:455` |
 | `PUT` | `/api/saas/hives/{id}/name` | Hub auth | Rename Hive | `pkg/hub/saas.go:459` |
 | `POST` | `/api/saas/hives/{id}/forge` | Hub auth | Switch Forge | `pkg/hub/saas.go:464` |
 | `POST` | `/api/saas/hives/{id}/reset-app` | Hub auth | Reset App | `pkg/hub/saas.go:465` |
