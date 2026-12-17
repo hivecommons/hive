@@ -1,0 +1,1 @@
+- **Activity Monitor paging** keeps the monitor anchored: Prev / Next hold the pager you clicked at the same screen position, so a shorter page no longer drops you onto the panels below the monitor ([#24831](https://github.com/hivecommons/hive/pull/24831)).
