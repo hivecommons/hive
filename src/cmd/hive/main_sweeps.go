@@ -3264,6 +3264,12 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	candidates := make([]github.PullRequest, 0, len(actionable.PRs.Items)+len(actionable.PRs.Held))
 	seenPRs := map[string]bool{}
 	labelGated := 0
+	// Only skip on a readable artifact: an unread one cannot show the swarm
+	// has no blocking verdict on the head.
+	var approvalStandsIn automerge.MergerAuthorizer
+	if err == nil || os.IsNotExist(err) {
+		approvalStandsIn = trustedApprovalSatisfiesMerger(cfg)
+	}
 	addCandidates := func(items []github.PullRequest) {
 		for _, pr := range items {
 			fullRepo := fullRepoName(pr.Repo, cfg.Project.Org)
@@ -3279,6 +3285,15 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 			// PR: spend no review work on it until it is closed or
 			// released (hivecommons/hive#23935).
 			if reviewClankerBlocked(fullRepo, pr.Number, pr.Labels) {
+				continue
+			}
+			// review.trusted_approval_satisfies: a trusted merger already
+			// approved this head and that approval is its review of
+			// record, so no reviewer is asked about it
+			// (hivecommons/hive#24888). A new push needs a new approval
+			// and brings the head back here. A maintainer's recorded
+			// answer on the head still reaches the planner for its fix kick.
+			if _, ok := trustedApprovalStandsIn(artifact, fullRepo, pr, approvalStandsIn); ok && !answered(fullRepo, pr) {
 				continue
 			}
 			// review.require_labels: an unlabelled PR is never dispatched
