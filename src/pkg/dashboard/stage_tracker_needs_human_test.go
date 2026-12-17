@@ -91,3 +91,38 @@ func TestStageTrackerHumanCountsOwnership(t *testing.T) {
 		}
 	}
 }
+
+// PR #24822 review: on a row carrying an ownership decision an advisory is
+// still never NeedsHuman (the SPA's stageTrackerItemNeedsHuman checks
+// item.advisory first), and NeedsHumanWhy rides only a NeedsHuman row: the
+// SPA shows the reason on needs_human rows alone, so a reason on a row the
+// decision says is not the operator's turn would be silently dropped.
+func TestStageTrackerHumanCountsOwnershipAdvisoryAndWhy(t *testing.T) {
+	const blocker = "needs an owner action: rotate the deploy key"
+	items := []StageTrackerItem{
+		// an advisory the decision calls your turn: still waits on nobody
+		{Kind: "issue", Stage: 15, Advisory: &StageTrackerAdvisory{Kind: "note"}, Ownership: &Ownership{YourTurn: true}},
+		// a reason-bearing row the decision says is not your turn: no reason
+		{Kind: "issue", Stage: 40, BlockedOwnerReason: blocker, Ownership: &Ownership{WaitingElsewhere: true}},
+		// the same row on your turn keeps its reason
+		{Kind: "issue", Stage: 40, BlockedOwnerReason: blocker, Ownership: &Ownership{YourTurn: true}},
+	}
+	nh, _, _ := stageTrackerHumanCounts(items)
+	if nh != 1 {
+		t.Fatalf("needs human = %d, want 1", nh)
+	}
+	if items[0].NeedsHuman {
+		t.Errorf("advisory row: NeedsHuman must be false")
+	}
+	if items[1].NeedsHuman || items[1].NeedsHumanWhy != nil {
+		t.Errorf("not-your-turn row: NeedsHuman=%v why=%+v, want false and no reason", items[1].NeedsHuman, items[1].NeedsHumanWhy)
+	}
+	if !items[2].NeedsHuman || items[2].NeedsHumanWhy == nil || items[2].NeedsHumanWhy.Reason != blocker {
+		t.Errorf("your-turn row: NeedsHuman=%v why=%+v, want true with the blocker reason", items[2].NeedsHuman, items[2].NeedsHumanWhy)
+	}
+	for i, it := range items {
+		if it.NeedsHumanWhy != nil && !it.NeedsHuman {
+			t.Errorf("item %d: reason set on a row that is not NeedsHuman", i)
+		}
+	}
+}

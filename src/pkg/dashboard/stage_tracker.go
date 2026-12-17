@@ -542,10 +542,10 @@ type StageTrackerItem struct {
 	// row a person must move (filed-for-help when no other claimer exists,
 	// blocked-on-owner, decision-pending, level-gate, hive-hold,
 	// needs-approval, triage, author, needs-human); NeedsHuman is true whenever
-	// it is set, unless the row's ownership decision says otherwise (that
-	// decision alone decides the flag). FiledForHelp is the agent named by the
-	// issue body's filed-for-help marker: that agent is never handed the issue
-	// back unless
+	// it is set. A row whose ownership decision says it is not the operator's
+	// turn is not NeedsHuman and so carries no reason (stageTrackerHumanCounts).
+	// FiledForHelp is the agent named by the issue body's filed-for-help
+	// marker: that agent is never handed the issue back unless
 	// project.filed_for_help_release_after releases it.
 	NeedsHumanWhy           *StageTrackerNeedsHumanWhy `json:"needs_human_why,omitempty"`
 	FiledForHelp            string                     `json:"filed_for_help,omitempty"`
@@ -570,7 +570,9 @@ type StageTrackerItem struct {
 	// ownership decision, that decision does not say your_turn (a held
 	// your-turn row is a needs-human row — the hold is the operator's to
 	// release): paused on purpose, not the operator's move. Without a
-	// decision the hold pill alone decides.
+	// decision the hold pill alone decides. OnHold false does NOT mean the
+	// row is unheld: code that must skip every held row reads the hold pill
+	// (stageTrackerOnHold) too.
 	OnHold bool `json:"on_hold,omitempty"`
 	// WaitingOnYou is true when the item is parked on the signed-in
 	// operator / maintainers (stage_tracker_waiting.go); WaitKind names

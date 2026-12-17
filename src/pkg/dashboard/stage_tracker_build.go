@@ -858,14 +858,29 @@ func stageTrackerOnHold(it StageTrackerItem) bool {
 // per-item flags, the payload totals and the chips cannot disagree. A held
 // row that is not the operator's turn counts as on hold whether or not it is
 // waiting on someone else: no row wearing the hold pill drops out of both
-// chips. Rows without a decision keep the stage/modifier predicates below.
+// chips. A held your-turn row is therefore NeedsHuman, not OnHold, so a
+// caller that must skip every held row (the automated pickers) checks the
+// hold pill itself (stageTrackerOnHold), never OnHold alone. An advisory is
+// never NeedsHuman, and a row that is not NeedsHuman carries no
+// NeedsHumanWhy. Rows without a decision keep the stage/modifier predicates
+// below.
 func stageTrackerHumanCounts(items []StageTrackerItem) (needsHuman, onHold, waitingOnPR int) {
 	for i := range items {
 		items[i].NeedsHumanWhy = stageTrackerNeedsHumanWhyFor(items[i])
 		items[i].WaitingOnPR = stageTrackerIssueWaitingOnCoveringPR(items[i])
-		if items[i].Ownership != nil {
-			items[i].NeedsHuman = items[i].Ownership.YourTurn
-			items[i].OnHold = slices.Contains(items[i].Modifiers, modHold) && !items[i].Ownership.YourTurn
+		if o := items[i].Ownership; o != nil {
+			// An advisory waits on nobody whatever the decision says: the
+			// SPA's stageTrackerItemNeedsHuman checks item.advisory first
+			// (hivecommons/hive#15381).
+			items[i].NeedsHuman = o.YourTurn && items[i].Advisory == nil
+			items[i].OnHold = stageTrackerOnHold(items[i]) && !o.YourTurn
+			if !items[i].NeedsHuman {
+				// The reason rides only a row that needs a human: the SPA
+				// shows it on needs_human rows alone, so a reason on a row
+				// the decision says is not the operator's turn would claim
+				// a wait the flag denies.
+				items[i].NeedsHumanWhy = nil
+			}
 		} else {
 			items[i].NeedsHuman = stageTrackerNeedsHuman(items[i]) || items[i].NeedsHumanWhy != nil
 			items[i].OnHold = stageTrackerOnHold(items[i])
