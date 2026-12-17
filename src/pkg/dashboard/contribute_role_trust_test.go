@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/scheduler"
@@ -199,6 +200,37 @@ func TestLocalClankerGateRejectsContributorIDLoginCollision(t *testing.T) {
 	}
 	if !strings.Contains(reason, "no contributor profile") {
 		t.Fatalf("collision refusal reason = %q, want no contributor profile", reason)
+	}
+}
+
+// A Clanker whose grant is removed must stop covering its lane on the next
+// coverage sample, not only after the next heartbeat closes the connection.
+func TestRoleCoverageDropsRevokedClanker(t *testing.T) {
+	hub, s := covK2Hub(t)
+	cfg := s.deps.Config
+	cfg.Agents["reviewer"] = config.AgentConfig{Role: "reviewer", Enabled: true}
+	cfg.Hub.ClankerAgentRoles = []string{"reviewer"}
+	cfg.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "reviewer"}}
+
+	now := time.Now()
+	conn := &ContributorConnection{
+		profile:      &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted"},
+		role:         "reviewer",
+		assignedRole: "reviewer",
+		lastPong:     now,
+		clankerAgent: true,
+	}
+	hub.mu.Lock()
+	hub.connections["alice"] = conn
+	hub.mu.Unlock()
+
+	if got := hub.RoleCoverage(now); got["reviewer"].Contributors == nil {
+		t.Fatalf("a granted Clanker should cover reviewer, got %+v", got)
+	}
+
+	cfg.Hub.ClankerAgentGrants = nil
+	if got := hub.RoleCoverage(now); len(got["reviewer"].Contributors) != 0 {
+		t.Fatalf("a revoked Clanker must not cover reviewer, got %+v", got)
 	}
 }
 
