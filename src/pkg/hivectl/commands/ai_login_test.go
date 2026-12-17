@@ -288,3 +288,51 @@ func TestCapabilitiesAdvertisesAILoginClaude(t *testing.T) {
 		t.Errorf("capabilities does not report ai_login.claude unavailable: %s", stdout)
 	})
 }
+
+// TestAILoginClaudeStatusTable pins the human rendering of every state a
+// first-run check can meet: --status -o table prints one fixed line per
+// state, never JSON.
+func TestAILoginClaudeStatusTable(t *testing.T) {
+	server := httptest.NewServer(nil)
+	defer server.Close()
+
+	now := int64(1_700_000_000_000)
+	cases := []struct {
+		name  string
+		creds string
+		want  string
+	}{
+		{"signed out", "", "Claude Code: not signed in; run 'hivectl ai-login claude -o json' to sign in through a browser link"},
+		{"signed in", `{"claudeAiOauth":{"accessToken":"a","expiresAt":1700000600000}}`, "Claude Code: signed in as unknown (expires "},
+		{"signed in no expiry", `{"claudeAiOauth":{"accessToken":"a","expiresAt":0}}`, "Claude Code: signed in as unknown (no recorded expiry)"},
+		{"expiring", `{"claudeAiOauth":{"accessToken":"a","expiresAt":1700000030000}}`, "Claude Code: signed in as unknown, expiring at "},
+		{"expired", `{"claudeAiOauth":{"accessToken":"a","expiresAt":1699999000000}}`, "Claude Code: login expired at "},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			creds := filepath.Join(dir, "credentials.json")
+			if tc.creds != "" {
+				if err := os.WriteFile(creds, []byte(tc.creds), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			newClaudeLogin = func() (*ailogin.ClaudeLogin, error) {
+				return &ailogin.ClaudeLogin{
+					CredentialsPath: creds,
+					AccountPath:     filepath.Join(dir, "claude.json"),
+					Now:             func() time.Time { return time.UnixMilli(now) },
+				}, nil
+			}
+			t.Cleanup(func() { newClaudeLogin = defaultNewClaudeLogin })
+
+			stdout, _, err := execute(t, server, "", "ai-login", "claude", "--status", "-o", "table")
+			if err != nil {
+				t.Fatalf("ai-login claude --status -o table = %v", err)
+			}
+			if !strings.Contains(stdout, tc.want) {
+				t.Errorf("table output = %q, want it to contain %q", stdout, tc.want)
+			}
+		})
+	}
+}

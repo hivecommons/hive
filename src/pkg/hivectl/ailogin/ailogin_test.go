@@ -333,3 +333,129 @@ func TestStatusRefreshableAndExpiry(t *testing.T) {
 		t.Errorf("ExpiresAt = %q, want %q", status.ExpiresAt, want)
 	}
 }
+
+// TestLoginErrorMessage pins both renderings of a LoginError: the bare
+// summary when no detail was collected, summary plus detail otherwise.
+func TestLoginErrorMessage(t *testing.T) {
+	if got := (&LoginError{Summary: "no detail"}).Error(); got != "no detail" {
+		t.Errorf("Error() without detail = %q, want the bare summary", got)
+	}
+	if got := (&LoginError{Summary: "s", Detail: "d"}).Error(); got != "s: d" {
+		t.Errorf("Error() with detail = %q, want summary plus detail", got)
+	}
+}
+
+// TestDefaultClaudeLogin checks the zero-config constructor fills the host's
+// real Claude Code config paths.
+func TestDefaultClaudeLogin(t *testing.T) {
+	login, err := DefaultClaudeLogin()
+	if err != nil {
+		t.Fatalf("DefaultClaudeLogin() = %v", err)
+	}
+	if login == nil || login.CredentialsPath == "" || login.AccountPath == "" {
+		t.Fatalf("DefaultClaudeLogin() = %+v, want both config paths filled", login)
+	}
+}
+
+// TestStatusUsesWallClockWhenNowNil covers the wall-clock fallback: a login
+// without an injected clock still classifies a future expiry as signed in.
+func TestStatusUsesWallClockWhenNowNil(t *testing.T) {
+	dir := t.TempDir()
+	creds := filepath.Join(dir, "credentials.json")
+	expires := time.Now().Add(2 * time.Hour).UnixMilli()
+	body := fmt.Sprintf(`{"claudeAiOauth":{"accessToken":"a","expiresAt":%d}}`, expires)
+	if err := os.WriteFile(creds, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	login := &ClaudeLogin{CredentialsPath: creds, AccountPath: filepath.Join(dir, "claude.json")}
+	status := login.Status()
+	if status.State != StateSignedIn || !status.SignedIn {
+		t.Errorf("Status() with a future expiry and no clock = %+v, want signed_in", status)
+	}
+}
+
+// TestRunBinaryLookupFails covers the zero-value Binary: with no claude on
+// PATH the run fails closed with the fixed install hint.
+func TestRunBinaryLookupFails(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	login := &ClaudeLogin{Binary: ""}
+	var stream collectEvents
+	_, err := login.Run(context.Background(), strings.NewReader("any\n"), stream.emit)
+	if err == nil {
+		t.Fatal("Run() with no claude on PATH = nil error, want failure")
+	}
+	var loginErr *LoginError
+	if !errors.As(err, &loginErr) || !strings.Contains(loginErr.Summary, "not found on PATH") {
+		t.Fatalf("Run() error = %v, want the not-on-PATH LoginError", err)
+	}
+}
+
+// TestRunEmitFailsClosed checks both stream-write failure paths: a client
+// that stops reading fails the run with the fixed summary, on either event.
+func TestRunEmitFailsClosed(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		failOn string
+	}{
+		{"open_url", EventOpenURL},
+		{"need_code", EventNeedCode},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			login := fakeClaudeLogin(t, dir, "https://claude.ai/oauth/authorize?z-emit", "right", 0, "user@example.com")
+			emit := func(event Event) error {
+				if event.Event == tc.failOn {
+					return errors.New("client stopped reading")
+				}
+				return nil
+			}
+			_, err := login.Run(context.Background(), strings.NewReader("right\n"), emit)
+			if err == nil {
+				t.Fatal("Run() with a failing emit = nil error, want failure")
+			}
+			var loginErr *LoginError
+			if !errors.As(err, &loginErr) || loginErr.Summary != "could not write the sign-in event stream" {
+				t.Fatalf("Run() error = %v, want the stream-write LoginError", err)
+			}
+		})
+	}
+}
+
+// TestTailBufferKeepsLastBytes pins the stderr tail's bounds directly: a
+// write larger than the buffer keeps only the final stderrTailLen bytes,
+// and a later small write shifts the tail without dropping recent bytes.
+func TestTailBufferKeepsLastBytes(t *testing.T) {
+	var tail tailBuffer
+	big := make([]byte, stderrTailLen+64)
+	for i := range big {
+		big[i] = byte('a' + i%26)
+	}
+	if n, err := tail.Write(big); n != len(big) || err != nil {
+		t.Fatalf("Write(big) = %d, %v", n, err)
+	}
+	if got, want := tail.suffix(), string(big[len(big)-stderrTailLen:]); got != want {
+		t.Errorf("suffix() after the big write kept the wrong %d bytes", len(got))
+	}
+	small := []byte("tail-end")
+	if n, err := tail.Write(small); n != len(small) || err != nil {
+		t.Fatalf("Write(small) = %d, %v", n, err)
+	}
+	want := string(big[len(big)-stderrTailLen+len(small):]) + string(small)
+	if got := tail.suffix(); got != want {
+		t.Errorf("suffix() after the small write = %q, want the shifted tail", got)
+	}
+}
+
+// TestReadAccountInvalidJSON: an unparsable account file yields no account
+// rather than an error — the login still succeeds without it.
+func TestReadAccountInvalidJSON(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "claude.json")
+	if err := os.WriteFile(path, []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	login := &ClaudeLogin{AccountPath: path}
+	if got := login.readAccount(); got != "" {
+		t.Errorf("readAccount() on invalid JSON = %q, want empty", got)
+	}
+}
