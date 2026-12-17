@@ -209,7 +209,7 @@ func (m *qcGiteaMock) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "POST" && merge.MatchString(p):
 		pr := m.pulls[num(merge)]
 		head, _ := m.f.RefSHA(pr.head)
-		ok := true
+		var ok bool
 		if s("Do") == "fast-forward-only" {
 			ok = m.f.FastForward(context.Background(), pr.base, head) == nil
 		} else {
