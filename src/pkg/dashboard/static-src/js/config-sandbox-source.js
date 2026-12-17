@@ -644,7 +644,7 @@
         const rp = { enabled: !!read('rpEnabled') };
         let ok = take('rpListenAddr', sandboxParseListenAddr(read('rpListenAddr')), v => { rp.listenAddr = v; });
         ok = take('rpEndpoint', sandboxParseEndpoint(read('rpEndpoint')), v => { rp.endpoint = v; }) && ok;
-        ok = take('rpRequestsPerHour', sandboxParseSeconds(read('rpRequestsPerHour')), v => { rp.requestsPerHour = v; }) && ok;
+        ok = take('rpRequestsPerHour', sandboxParseSeconds(read('rpRequestsPerHour')), v => { if (v) rp.requestsPerHour = v; }) && ok;
         ok = take('rpNoProxy', { value: String(read('rpNoProxy') || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean), errors: [] }, v => { rp.noProxy = v; }) && ok;
         if (rp.enabled && (!rp.listenAddr || !rp.endpoint)) {
           sandboxSchedShowErrors(scope, 'rpEnabled', ['the relay needs a listen address and an endpoint']);
