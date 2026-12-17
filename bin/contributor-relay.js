@@ -1980,6 +1980,13 @@ const QUOTA_HOLD_RECHECK_MS = RELAY_TEST_TIMING ? 50 : 5 * 60 * 1000;
 // TestRelayProtocolVersionMatchesHub, which fails the build on the next drift.
 const RELAY_PROTOCOL_VERSION = '1.4';
 
+// RELAY_VERSION is the hive release version this relay is built from (e.g. "v6.242.0").
+// It is DECLARED to the hub in auth_response and in each ready so the hub can
+// report which release each contributor is running. Optional — an older hub
+// simply ignores it. This value is injected at build time via the release process.
+// If not injected, it falls back to "unknown" so the relay still authenticates.
+const RELAY_VERSION = 'unknown';
+
 // RELAY_CAPABILITIES is this relay's OUTBOUND capability set — the mirror of the
 // hub's server_capabilities (kubestellar/hive#6954). It is DECLARED to the hub in
 // auth_response so the hub gates on what the relay ADVERTISES, not on a
@@ -3718,7 +3725,7 @@ function requestWork(hub, trigger, expectedConnectGeneration = null) {
   // A retry is the same question asked again; only the first ask per trigger is
   // worth a line, and it names the hive so several connections can be told apart.
   (/_retry$/.test(trigger) ? debugLog : console.log)(`Requesting work from ${hiveShortName(hub)} (trigger=${trigger}, conn=${conn}, request=${request})`);
-  sendTo(hub, { type: 'ready', seq: nextSeq() });
+  sendTo(hub, { type: 'ready', seq: nextSeq(), relay_version: RELAY_VERSION });
   return hub.readyOutstanding;
 }
 
@@ -5205,6 +5212,7 @@ function detectCapabilities() {
     os: process.platform,
     arch: process.arch,
     relay_protocol_version: RELAY_PROTOCOL_VERSION,
+    relay_version: RELAY_VERSION,
     // Outbound negotiated capability set: names the features this relay
     // implements so the hub gates on the advertised token, not a version proxy
     // (kubestellar/hive#6954). Copied so a caller cannot mutate the constant.
@@ -15545,6 +15553,13 @@ function handleMessage(data, hub) {
       // itself on a version mismatch would strand its own contributor for a
       // difference that is, by the additive-versioning rule, usually harmless.
       warnOnProtocolDrift(hub, msg.protocol_version);
+      // Relay version floor warning (clanker relay version reporting):
+      // If the hub has a minimum relay version floor and this relay is below it,
+      // the hub sends a plain-language warning naming the floor and the relay's
+      // version. We surface it to the contributor so they know to update.
+      if (msg.relay_version_floor_warning) {
+        console.warn(`RELAY VERSION FLOOR: ${msg.relay_version_floor_warning}`);
+      }
       printHubAnnouncementOnce(hub, msg.announcement);
       printHelpLinksOnce(hub, msg.help_links);
       printOperatorMessageOnce(hub, msg.operator_message);

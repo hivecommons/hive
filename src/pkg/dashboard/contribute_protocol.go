@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -366,6 +367,10 @@ type ContributorCapabilities struct {
 	// It lets the hub see, read-only, which protocol level a connected client is
 	// on (the mirror of the version the hub advertises on auth_ok).
 	RelayProtocolVersion string `json:"relay_protocol_version,omitempty"`
+	// RelayVersion is the hive release version the relay is running (e.g. "v6.242.0").
+	// It is distinct from the protocol version and lets the hub see which release
+	// a connected client is on. Optional; an older relay omits it.
+	RelayVersion string `json:"relay_version,omitempty"`
 	// RelayCapabilities is the relay's OUTBOUND capability set — the mirror of the
 	// hub's server_capabilities (serverCapabilities()), letting a relay name the
 	// negotiated features it actually implements rather than the hub inferring
@@ -440,7 +445,7 @@ const (
 // empty struct.
 func (c ContributorCapabilities) IsZero() bool {
 	return c.ContainerRuntime == "" && c.OS == "" && c.Arch == "" &&
-		c.AgentCLIVersion == "" && c.RelayProtocolVersion == "" && c.CredentialType == "" &&
+		c.AgentCLIVersion == "" && c.RelayProtocolVersion == "" && c.RelayVersion == "" && c.CredentialType == "" &&
 		c.IsolationClass == "" && len(c.RelayCapabilities) == 0 && c.MaxParallelFixes == 0 &&
 		c.PiBinary == "" && c.PiConfiguration == "" && c.PiAuthentication == "" && c.PiInvocation == "" &&
 		c.Eval == nil && c.CanUpdateWorkflows == nil
@@ -478,22 +483,23 @@ func (c ContributorCapabilities) Sanitized() ContributorCapabilities {
 		parallel = 64
 	}
 	return ContributorCapabilities{
-		ParallelSessions:     parallel,
-		ContainerRuntime:     sanitizeCapabilityField(c.ContainerRuntime),
-		OS:                   sanitizeCapabilityField(c.OS),
-		Arch:                 sanitizeCapabilityField(c.Arch),
-		AgentCLIVersion:      sanitizeCapabilityField(c.AgentCLIVersion),
-		RelayProtocolVersion: sanitizeCapabilityField(c.RelayProtocolVersion),
-		RelayCapabilities:    sanitizeCapabilityTokens(c.RelayCapabilities),
-		CredentialType:       sanitizeCapabilityField(c.CredentialType),
-		IsolationClass:       sanitizeCapabilityField(c.IsolationClass),
-		PiBinary:             sanitizeCapabilityField(c.PiBinary),
-		PiConfiguration:      sanitizeCapabilityField(c.PiConfiguration),
-		PiAuthentication:     sanitizeCapabilityField(c.PiAuthentication),
-		PiInvocation:         sanitizeCapabilityField(c.PiInvocation),
-		MaxParallelFixes:     clampMaxParallelFixes(c.MaxParallelFixes),
-		Eval:                 sanitizedEvalDeclaration(c.Eval),
-		CanUpdateWorkflows:   copyBoolPtr(c.CanUpdateWorkflows),
+		ParallelSessions:      parallel,
+		ContainerRuntime:      sanitizeCapabilityField(c.ContainerRuntime),
+		OS:                    sanitizeCapabilityField(c.OS),
+		Arch:                  sanitizeCapabilityField(c.Arch),
+		AgentCLIVersion:       sanitizeCapabilityField(c.AgentCLIVersion),
+		RelayProtocolVersion:  sanitizeCapabilityField(c.RelayProtocolVersion),
+		RelayVersion:          sanitizeCapabilityField(c.RelayVersion),
+		RelayCapabilities:     sanitizeCapabilityTokens(c.RelayCapabilities),
+		CredentialType:        sanitizeCapabilityField(c.CredentialType),
+		IsolationClass:        sanitizeCapabilityField(c.IsolationClass),
+		PiBinary:              sanitizeCapabilityField(c.PiBinary),
+		PiConfiguration:       sanitizeCapabilityField(c.PiConfiguration),
+		PiAuthentication:      sanitizeCapabilityField(c.PiAuthentication),
+		PiInvocation:          sanitizeCapabilityField(c.PiInvocation),
+		MaxParallelFixes:      clampMaxParallelFixes(c.MaxParallelFixes),
+		Eval:                  sanitizedEvalDeclaration(c.Eval),
+		CanUpdateWorkflows:    copyBoolPtr(c.CanUpdateWorkflows),
 	}
 }
 
@@ -865,4 +871,70 @@ func sanitizeCapabilityTokens(in []string) []string {
 		return nil
 	}
 	return out
+}
+
+// RelayVersionCompare compares two hive release versions (e.g. "v6.242.0").
+// Returns -1 if a < b, 0 if a == b, 1 if a > b.
+// Versions are expected to be in "vX.Y.Z" format (semantic versioning with v prefix).
+// If either version is empty or cannot be parsed, returns 0 (unknown, treat as equal).
+func RelayVersionCompare(a, b string) int {
+	a = strings.TrimSpace(strings.TrimPrefix(a, "v"))
+	b = strings.TrimSpace(strings.TrimPrefix(b, "v"))
+	if a == "" || b == "" {
+		return 0
+	}
+	aParts := strings.Split(a, ".")
+	bParts := strings.Split(b, ".")
+	if len(aParts) < 2 || len(bParts) < 2 {
+		return 0
+	}
+	for i := 0; i < len(aParts) && i < len(bParts); i++ {
+		aNum, aErr := strconv.Atoi(aParts[i])
+		bNum, bErr := strconv.Atoi(bParts[i])
+		if aErr != nil || bErr != nil {
+			return 0
+		}
+		if aNum < bNum {
+			return -1
+		}
+		if aNum > bNum {
+			return 1
+		}
+	}
+	// If we reach here, all compared parts are equal.
+	// The version with more parts is considered newer (e.g., 6.242.0 > 6.242).
+	if len(aParts) < len(bParts) {
+		// Check if remaining parts in b are all zeros
+		for i := len(aParts); i < len(bParts); i++ {
+			if n, _ := strconv.Atoi(bParts[i]); n > 0 {
+				return -1
+			}
+		}
+		return 0
+	}
+	if len(aParts) > len(bParts) {
+		for i := len(bParts); i < len(aParts); i++ {
+			if n, _ := strconv.Atoi(aParts[i]); n > 0 {
+				return 1
+			}
+		}
+		return 0
+	}
+	return 0
+}
+
+// RelayVersionBelowFloor checks if a relay version is below the configured floor.
+// Returns true if relayVersion < floorVersion (meaning it's below the floor).
+// If floorVersion is empty, returns false (no floor).
+// If relayVersion is empty or cannot be parsed, returns false (unknown, not below floor).
+func RelayVersionBelowFloor(relayVersion, floorVersion string) bool {
+	floorVersion = strings.TrimSpace(floorVersion)
+	if floorVersion == "" {
+		return false
+	}
+	relayVersion = strings.TrimSpace(relayVersion)
+	if relayVersion == "" {
+		return false
+	}
+	return RelayVersionCompare(relayVersion, floorVersion) < 0
 }

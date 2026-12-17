@@ -267,6 +267,14 @@ type HubConfig struct {
 	// per-backend (ReasoningEffortMeetsFloor), so a floor above a backend's
 	// highest level is satisfied by that backend's highest level.
 	ContributeMinReasoningEffort string `yaml:"contribute_min_reasoning_effort,omitempty"`
+	// ContributeMinRelayVersion is the minimum hive release version a
+	// contributor relay must run to be admitted without warning. When set
+	// (e.g. "v6.242.0"), a relay that reports an older version at handshake
+	// is told it is below the floor, in plain language naming the floor and
+	// the relay's version. The connection is still admitted (not hard-rejected);
+	// the condition is visible in the contributor listing and fleet view.
+	// Empty (default) means no floor.
+	ContributeMinRelayVersion string `yaml:"contribute_min_relay_version,omitempty"`
 	// ContributeRejectUnknownEffort decides how a relay whose effort cannot be
 	// ranked (empty, unrecognised, or invalid for its backend) is treated when
 	// a floor is set: rejected when true, admitted when false — the effort

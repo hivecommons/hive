@@ -898,3 +898,391 @@ func TestOpsPage_DeclaredCapabilitiesLabeledSelfReported(t *testing.T) {
 		t.Error("renderClankers no longer renders capabilityLine(c.capabilities) — the declared posture is stored but not displayed")
 	}
 }
+
+// TestRelayVersionCompare tests the semantic version comparison for relay
+// versions (e.g. "v6.242.0").
+func TestRelayVersionCompare(t *testing.T) {
+	tests := []struct {
+		name     string
+		a, b     string
+		expected int
+	}{
+		{"equal versions", "v6.242.0", "v6.242.0", 0},
+		{"a newer minor", "v6.243.0", "v6.242.0", 1},
+		{"a older minor", "v6.241.0", "v6.242.0", -1},
+		{"a newer patch", "v6.242.1", "v6.242.0", 1},
+		{"a older patch", "v6.242.0", "v6.242.1", -1},
+		{"a newer major", "v7.0.0", "v6.242.0", 1},
+		{"a older major", "v5.0.0", "v6.242.0", -1},
+		{"without v prefix", "6.242.0", "v6.242.0", 0},
+		{"both without v prefix", "6.242.0", "6.241.0", 1},
+		{"empty a", "", "v6.242.0", 0},
+		{"empty b", "v6.242.0", "", 0},
+		{"both empty", "", "", 0},
+		{"malformed a", "v6", "v6.242.0", 0},
+		{"malformed b", "v6.242.0", "v6", 0},
+		{"extra parts a newer", "v6.242.0.1", "v6.242.0", 1},
+		{"extra parts a older", "v6.242.0", "v6.242.0.1", -1},
+		{"trailing zeros equal", "v6.242.0", "v6.242", 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RelayVersionCompare(tc.a, tc.b)
+			if got != tc.expected {
+				t.Errorf("RelayVersionCompare(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.expected)
+			}
+		})
+	}
+}
+
+// TestRelayVersionBelowFloor tests the floor check for relay versions.
+func TestRelayVersionBelowFloor(t *testing.T) {
+	tests := []struct {
+		name           string
+		relayVersion   string
+		floorVersion   string
+		expectedBelow  bool
+	}{
+		{"below floor", "v6.240.0", "v6.242.0", true},
+		{"at floor", "v6.242.0", "v6.242.0", false},
+		{"above floor", "v6.243.0", "v6.242.0", false},
+		{"no floor", "v6.240.0", "", false},
+		{"no relay version", "", "v6.242.0", false},
+		{"both empty", "", "", false},
+		{"malformed relay", "v6", "v6.242.0", false},
+		{"malformed floor", "v6.240.0", "v6", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RelayVersionBelowFloor(tc.relayVersion, tc.floorVersion)
+			if got != tc.expectedBelow {
+				t.Errorf("RelayVersionBelowFloor(%q, %q) = %v, want %v", tc.relayVersion, tc.floorVersion, got, tc.expectedBelow)
+			}
+		})
+	}
+}
+
+// TestWS_RelayVersionFloorWarning asserts that when a hub has a minimum
+// relay version floor configured (contribute.min_relay_version), a relay
+// that reports an older version receives a plain-language warning in auth_ok
+// naming the floor and the relay's version. The connection is still admitted
+// (not hard-rejected).
+func TestWS_RelayVersionFloorWarning(t *testing.T) {
+	s, ts := setupWSTest(t)
+	defer ts.Close()
+
+	// Initialize config for the test.
+	s.deps = &Dependencies{Config: &config.Config{}}
+
+	// Set a version floor on the hub.
+	s.deps.Config.Hub.ContributeMinRelayVersion = "v6.242.0"
+
+	token, _ := registerWSUser(t, s, "floor-user")
+
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL(ts), nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+
+	readMsg(t, conn) // challenge
+	// Send auth_response with an old relay version.
+	conn.WriteJSON(WSMessage{
+		Type:              "auth_response",
+		RegistrationToken: token,
+		CLIBackend:        "claude",
+		Capabilities: &ContributorCapabilities{
+			RelayVersion: "v6.240.0", // Below floor
+		},
+	})
+	authOK := readMsg(t, conn)
+	if authOK.Type != "auth_ok" {
+		t.Fatalf("expected auth_ok, got %s: %s", authOK.Type, authOK.Reason)
+	}
+	// The floor warning should be present in auth_ok.
+	if authOK.RelayVersionFloorWarning == "" {
+		t.Fatal("expected RelayVersionFloorWarning in auth_ok for relay below floor")
+	}
+	if !strings.Contains(authOK.RelayVersionFloorWarning, "v6.240.0") ||
+		!strings.Contains(authOK.RelayVersionFloorWarning, "v6.242.0") {
+		t.Errorf("floor warning missing version info: %q", authOK.RelayVersionFloorWarning)
+	}
+}
+
+// TestWS_RelayVersionNoFloorWarning asserts that when no floor is configured,
+// no warning is sent even for old relay versions.
+func TestWS_RelayVersionNoFloorWarning(t *testing.T) {
+	s, ts := setupWSTest(t)
+	defer ts.Close()
+
+	// Initialize config for the test.
+	s.deps = &Dependencies{Config: &config.Config{}}
+
+	// No version floor configured.
+	token, _ := registerWSUser(t, s, "no-floor-user")
+
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL(ts), nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+
+	readMsg(t, conn) // challenge
+	conn.WriteJSON(WSMessage{
+		Type:              "auth_response",
+		RegistrationToken: token,
+		CLIBackend:        "claude",
+		Capabilities: &ContributorCapabilities{
+			RelayVersion: "v1.0.0", // Very old, but no floor set
+		},
+	})
+	authOK := readMsg(t, conn)
+	if authOK.Type != "auth_ok" {
+		t.Fatalf("expected auth_ok, got %s: %s", authOK.Type, authOK.Reason)
+	}
+	if authOK.RelayVersionFloorWarning != "" {
+		t.Errorf("unexpected floor warning when no floor configured: %q", authOK.RelayVersionFloorWarning)
+	}
+}
+
+// TestWS_RelayVersionAtFloorNoWarning asserts that a relay at the floor
+// version does not receive a warning.
+func TestWS_RelayVersionAtFloorNoWarning(t *testing.T) {
+	s, ts := setupWSTest(t)
+	defer ts.Close()
+
+	// Initialize config for the test.
+	s.deps = &Dependencies{Config: &config.Config{}}
+
+	s.deps.Config.Hub.ContributeMinRelayVersion = "v6.242.0"
+
+	token, _ := registerWSUser(t, s, "at-floor-user")
+
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL(ts), nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+
+	readMsg(t, conn) // challenge
+	conn.WriteJSON(WSMessage{
+		Type:              "auth_response",
+		RegistrationToken: token,
+		CLIBackend:        "claude",
+		Capabilities: &ContributorCapabilities{
+			RelayVersion: "v6.242.0", // Exactly at floor
+		},
+	})
+	authOK := readMsg(t, conn)
+	if authOK.Type != "auth_ok" {
+		t.Fatalf("expected auth_ok, got %s: %s", authOK.Type, authOK.Reason)
+	}
+	if authOK.RelayVersionFloorWarning != "" {
+		t.Errorf("unexpected floor warning for relay at floor: %q", authOK.RelayVersionFloorWarning)
+	}
+}
+
+// TestContributorsListIncludesRelayInstances asserts that the /api/contributors
+// endpoint returns relay_instances with version and last-seen info for each
+// connected relay instance.
+func TestContributorsListIncludesRelayInstances(t *testing.T) {
+	s, ts := setupWSTest(t)
+	defer ts.Close()
+
+	// Initialize config for the test.
+	s.deps = &Dependencies{Config: &config.Config{}}
+
+	token, cid := registerWSUser(t, s, "instances-user")
+
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL(ts), nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+
+	readMsg(t, conn) // challenge
+	conn.WriteJSON(WSMessage{
+		Type:              "auth_response",
+		RegistrationToken: token,
+		CLIBackend:        "claude",
+		Capabilities: &ContributorCapabilities{
+			RelayVersion: "v6.242.0",
+		},
+	})
+	authOK := readMsg(t, conn)
+	if authOK.Type != "auth_ok" {
+		t.Fatalf("expected auth_ok, got %s: %s", authOK.Type, authOK.Reason)
+	}
+
+	// Wait for the connection to be registered.
+	time.Sleep(100 * time.Millisecond)
+
+	// Call the contributors list API.
+	req := httptest.NewRequest(http.MethodGet, "/api/contributors", nil)
+	w := httptest.NewRecorder()
+	s.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("contributors list returned %d: %s", w.Code, w.Body.String())
+	}
+
+	var resp map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+
+	relayInstances, ok := resp["relay_instances"].(map[string]any)
+	if !ok {
+		t.Fatal("relay_instances not found in response")
+	}
+
+	instances, ok := relayInstances[cid].([]any)
+	if !ok || len(instances) == 0 {
+		t.Fatalf("no relay instances for contributor %s", cid)
+	}
+
+	instance := instances[0].(map[string]any)
+	if instance["relay_version"] != "v6.242.0" {
+		t.Errorf("expected relay_version v6.242.0, got %v", instance["relay_version"])
+	}
+	if instance["relay_version_last_seen"] == "" {
+		t.Error("relay_version_last_seen should be set")
+	}
+}
+
+// TestFleetSnapshotIncludesRelayVersion asserts that the fleet snapshot
+// (FleetClanker) includes the relay version and last-seen time.
+func TestFleetSnapshotIncludesRelayVersion(t *testing.T) {
+	s, ts := setupWSTest(t)
+	defer ts.Close()
+
+	// Initialize config for the test.
+	s.deps = &Dependencies{Config: &config.Config{}}
+
+	token, cid := registerWSUser(t, s, "fleet-version-user")
+
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL(ts), nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+
+	readMsg(t, conn) // challenge
+	conn.WriteJSON(WSMessage{
+		Type:              "auth_response",
+		RegistrationToken: token,
+		CLIBackend:        "claude",
+		Capabilities: &ContributorCapabilities{
+			RelayVersion: "v6.242.0",
+		},
+	})
+	authOK := readMsg(t, conn)
+	if authOK.Type != "auth_ok" {
+		t.Fatalf("expected auth_ok, got %s: %s", authOK.Type, authOK.Reason)
+	}
+
+	// Wait for the connection to be registered.
+	time.Sleep(100 * time.Millisecond)
+
+	// Get the fleet snapshot.
+	snap := s.contributeHub.FleetSnapshot()
+	if len(snap.Clankers) == 0 {
+		t.Fatal("no clankers in fleet snapshot")
+	}
+
+	var fc *FleetClanker
+	for i := range snap.Clankers {
+		if snap.Clankers[i].ContributorID == cid {
+			fc = &snap.Clankers[i]
+			break
+		}
+	}
+	if fc == nil {
+		t.Fatal("clanker not found in fleet snapshot")
+	}
+	if fc.RelayVersion != "v6.242.0" {
+		t.Errorf("expected RelayVersion v6.242.0, got %q", fc.RelayVersion)
+	}
+	if fc.RelayVersionLastSeen == "" {
+		t.Error("RelayVersionLastSeen should be set")
+	}
+}
+
+// TestRelayReadyUpdatesLastSeen asserts that each ready message updates the
+// relay version last-seen timestamp.
+func TestRelayReadyUpdatesLastSeen(t *testing.T) {
+	s, ts := setupWSTest(t)
+	defer ts.Close()
+
+	// Initialize config for the test.
+	s.deps = &Dependencies{Config: &config.Config{}}
+
+	token, cid := registerWSUser(t, s, "ready-update-user")
+
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL(ts), nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+
+	readMsg(t, conn) // challenge
+	conn.WriteJSON(WSMessage{
+		Type:              "auth_response",
+		RegistrationToken: token,
+		CLIBackend:        "claude",
+		Capabilities: &ContributorCapabilities{
+			RelayVersion: "v6.242.0",
+		},
+	})
+	authOK := readMsg(t, conn)
+	if authOK.Type != "auth_ok" {
+		t.Fatalf("expected auth_ok, got %s: %s", authOK.Type, authOK.Reason)
+	}
+
+	// Wait for the connection to be registered.
+	time.Sleep(100 * time.Millisecond)
+
+	// Wait until the next second boundary to ensure initial last-seen is in a
+	// different second than the ready that will be sent later.
+	time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
+
+	// Get initial last-seen.
+	snap1 := s.contributeHub.FleetSnapshot()
+	var fc1 *FleetClanker
+	for i := range snap1.Clankers {
+		if snap1.Clankers[i].ContributorID == cid {
+			fc1 = &snap1.Clankers[i]
+			break
+		}
+	}
+	if fc1 == nil || fc1.RelayVersionLastSeen == "" {
+		t.Fatal("initial last-seen not set")
+	}
+	initialLastSeen := fc1.RelayVersionLastSeen
+
+	// Send a ready message (with relay_version) - this should update last-seen.
+	conn.WriteJSON(WSMessage{Type: "ready", RelayVersion: "v6.242.0"})
+
+	// Read the task_unavailable response to ensure the ready was processed.
+	readMsg(t, conn)
+
+	// Wait a bit for the ready to be processed (need >1s for RFC3339 second granularity).
+	time.Sleep(2100 * time.Millisecond)
+
+	// Get updated last-seen.
+	snap2 := s.contributeHub.FleetSnapshot()
+	var fc2 *FleetClanker
+	for i := range snap2.Clankers {
+		if snap2.Clankers[i].ContributorID == cid {
+			fc2 = &snap2.Clankers[i]
+			break
+		}
+	}
+	if fc2 == nil {
+		t.Fatal("clanker not found after ready")
+	}
+	t.Logf("initialLastSeen=%q, updatedLastSeen=%q", initialLastSeen, fc2.RelayVersionLastSeen)
+	if fc2.RelayVersionLastSeen == initialLastSeen {
+		t.Error("RelayVersionLastSeen should have been updated after ready")
+	}
+}
