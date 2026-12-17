@@ -6827,8 +6827,7 @@
     .nous-config-pill { background: color-mix(in srgb, var(--brand) 8%, transparent); border-color: color-mix(in srgb, var(--brand) 35%, transparent); color: var(--brand); cursor: pointer; }
     .oc-nav-count { margin-left: auto; flex: none; order: 1; }
     .oc-nav-count[hidden] { display: none; }
-    .oc-nav-item > a.oc-nav-text { color: inherit; text-decoration: none; }
-    button.oc-nav-count--waiting { cursor: pointer; }
+    .oc-nav-count--waiting[data-action] { cursor: pointer; }
     .oc-nav-count--waiting:not([data-zero]) + .oc-nav-count { margin-left: var(--sp-1); }
     .oc-nav-count--waiting:not([data-zero]) { --component-status: var(--status-attention); background: color-mix(in srgb, var(--component-status) 16%, transparent); border-color: color-mix(in srgb, var(--component-status) 50%, transparent); color: var(--component-status); }
     .oc-nav-count--waiting[data-zero] { display: none; }
@@ -11054,7 +11053,7 @@ html[data-ff="phone"] .hive-row-menu {
     <div class="oc-nav-group" id="dashboard-section-nav-group">
       <div class="oc-nav-label">Dashboard</div>
       <a class="oc-nav-item" data-ux-tier="beginner" data-section="overview-section" data-action="ocNavigate" data-arg0="overview-section"><span class="oc-nav-emoji">🍩</span><span class="oc-nav-text">Overview</span><span id="overview-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>BP = 0/0</span></a>
-      <div class="oc-nav-item" data-ux-tier="beginner" data-section="activity-monitor-section" data-action="ocNavigate" data-arg0="activity-monitor-section" data-prevent="1"><span class="oc-nav-emoji">📍</span><a class="oc-nav-text" href="#activity-monitor-section">Hive activity monitor</a><button type="button" id="activity-monitor-waiting-badge" class="badge-count oc-nav-count oc-nav-count--waiting" data-action="showYourTurnSection" data-stop="1" data-zero title="Nothing is in your turn" aria-label="0 in your turn">0</button><span id="activity-monitor-sidebar-badge" class="badge-count oc-nav-count" data-zero>0</span></div>
+      <a class="oc-nav-item" data-ux-tier="beginner" data-section="activity-monitor-section" data-action="ocNavigate" data-arg0="activity-monitor-section"><span class="oc-nav-emoji">📍</span><span class="oc-nav-text">Hive activity monitor</span><span id="activity-monitor-waiting-badge" class="badge-count oc-nav-count oc-nav-count--waiting" data-zero role="button" tabindex="0" data-ux-tier="beginner" data-action="showYourTurnSection" data-keydown-action="showYourTurnSection" data-keys="Enter, " data-prevent="1" data-stop="1" title="Nothing is in your turn" aria-label="0 in your turn">0</span><span id="activity-monitor-sidebar-badge" class="badge-count oc-nav-count" data-zero>0</span></a>
       <a class="oc-nav-item active" data-section="governor" data-action="ocNavigate" data-arg0="governor"><span class="oc-nav-emoji">🚦</span><span class="oc-nav-text">Governor</span><span id="governor-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0/0</span></a>
       <a class="oc-nav-item" data-section="runs-section" data-action="ocNavigate" data-arg0="runs-section"><span class="oc-nav-emoji">🏃</span><span class="oc-nav-text">Runs</span><span id="runs-sidebar-badge" class="oc-nav-count" style="display:none"></span></a>
       <a class="oc-nav-item" data-ux-tier="beginner" data-section="pr-throughput-section" data-action="ocNavigate" data-arg0="pr-throughput-section"><span class="oc-nav-emoji">📈</span><span class="oc-nav-text">Throughput</span></a>
@@ -48240,7 +48239,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (snapshotComplete) overviewKPIRecordLocal(overviewKPICurrentSample(coverageCard ? cards.concat([coverageCard]) : cards));
       // The hive-wide tracker count is not part of the selected repos' equation.
       const yourTurnCount = (typeof _stageTracker !== 'undefined' && typeof stageTrackerYourTurn === 'function') ? stageTrackerYourTurn(_stageTracker).count : null;
-      const yourTurnTile = `<button type="button" class="overview-kpi overview-kpi-your-turn" data-action="showYourTurn" data-arg0="all"><span class="overview-kpi-value" id="overview-tile-your-turn-count">${yourTurnCount ?? '—'}</span><span class="overview-kpi-label">Your turn</span><small class="overview-kpi-subline">All repositories</small></button>`;
+      const yourTurnTile = `<button type="button" class="overview-kpi overview-kpi-your-turn" data-action="showYourTurn" data-ux-tier="beginner" data-arg0="all"><span class="overview-kpi-value" id="overview-tile-your-turn-count">${yourTurnCount ?? '—'}</span><span class="overview-kpi-label">Your turn</span><small class="overview-kpi-subline">All repositories</small></button>`;
       const staleBadge = staleText ? `<span class="overview-kpi-stale" role="status" title="${esc(staleText.title)}">${esc(staleText.icon)} ${esc(staleText.text)}</span>` : '';
       const unlistedBadge = unlisted.issues + unlisted.prs > 0 ? `<span class="overview-kpi-stale" role="status" title="${esc(overviewUnlistedNote(unlisted))}">+${unlisted.issues + unlisted.prs} not yet listed</span>` : '';
       // A repo listing open PRs but no issues while its issue side is

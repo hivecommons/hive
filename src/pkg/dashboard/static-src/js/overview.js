@@ -1885,7 +1885,7 @@
       if (snapshotComplete) overviewKPIRecordLocal(overviewKPICurrentSample(coverageCard ? cards.concat([coverageCard]) : cards));
       // The hive-wide tracker count is not part of the selected repos' equation.
       const yourTurnCount = (typeof _stageTracker !== 'undefined' && typeof stageTrackerYourTurn === 'function') ? stageTrackerYourTurn(_stageTracker).count : null;
-      const yourTurnTile = `<button type="button" class="overview-kpi overview-kpi-your-turn" data-action="showYourTurn" data-arg0="all"><span class="overview-kpi-value" id="overview-tile-your-turn-count">${yourTurnCount ?? '—'}</span><span class="overview-kpi-label">Your turn</span><small class="overview-kpi-subline">All repositories</small></button>`;
+      const yourTurnTile = `<button type="button" class="overview-kpi overview-kpi-your-turn" data-action="showYourTurn" data-ux-tier="beginner" data-arg0="all"><span class="overview-kpi-value" id="overview-tile-your-turn-count">${yourTurnCount ?? '—'}</span><span class="overview-kpi-label">Your turn</span><small class="overview-kpi-subline">All repositories</small></button>`;
       const staleBadge = staleText ? `<span class="overview-kpi-stale" role="status" title="${esc(staleText.title)}">${esc(staleText.icon)} ${esc(staleText.text)}</span>` : '';
       const unlistedBadge = unlisted.issues + unlisted.prs > 0 ? `<span class="overview-kpi-stale" role="status" title="${esc(overviewUnlistedNote(unlisted))}">+${unlisted.issues + unlisted.prs} not yet listed</span>` : '';
       // A repo listing open PRs but no issues while its issue side is
