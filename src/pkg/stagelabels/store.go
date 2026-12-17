@@ -212,6 +212,17 @@ type Record struct {
 	// identities (project.ai_author) counted as the hive's; records cached
 	// before that (hivecommons/hive#16701) lack it and are read again once.
 	DCOSplitHiveIdentity bool `json:"dco_split_hive_identity,omitempty"`
+	// DCOSignoffHead, DCOSquashUnsafeOther and DCOMismatchedSignoff cache
+	// the sign-off attribution split for one head (hivecommons/hive#24908):
+	// how many signed commits are self-signed by an author other than the
+	// PR author (a maintainer's fix on someone else's PR — merge-commit
+	// material), and how many are signed by neither the PR author nor their
+	// own author (no merge method repairs those). Carried under its own head
+	// marker so records cached before the split existed read as unknown,
+	// never as zero, and the commits are read again once.
+	DCOSignoffHead       string `json:"dco_signoff_head,omitempty"`
+	DCOSquashUnsafeOther int    `json:"dco_squash_unsafe_other,omitempty"`
+	DCOMismatchedSignoff int    `json:"dco_mismatched_signoff,omitempty"`
 	// EntryCommented records that the stage's entry comment (085 "needs a
 	// decision", 090 "ready for a human merge") was posted for the current
 	// stage visit; reset on every stage change so each transition explains
@@ -758,6 +769,17 @@ func (r Record) DCOFor(head string) (total, unsigned int, ok bool) {
 		return 0, 0, false
 	}
 	return r.DCOTotal, r.DCOUnsigned, true
+}
+
+// DCOSignoffFor returns the cached sign-off attribution split for head: how
+// many signed commits are self-signed by an author other than the PR author,
+// how many are signed by neither the PR author nor their own author, and
+// whether the cache is for this head at all.
+func (r Record) DCOSignoffFor(head string) (squashUnsafeOther, mismatched int, ok bool) {
+	if head == "" || r.DCOSignoffHead != head {
+		return 0, 0, false
+	}
+	return r.DCOSquashUnsafeOther, r.DCOMismatchedSignoff, true
 }
 
 // DCOSplitKnown reports whether the cached commit check for head carries
@@ -3740,6 +3762,28 @@ func (s *Store) NoteDCO(key, head string, total, unsigned, unsignedHive, squashU
 	if headChanged || hiveIdentity {
 		r.DCOSplitHiveIdentity = hiveIdentity
 	}
+	s.items[key] = r
+	s.dirty = true
+}
+
+// NoteDCOSignoff caches the sign-off attribution split for head on an
+// existing record (see Record.DCOSignoffHead): squashUnsafeOther commits
+// self-signed by an author other than the PR author, mismatched commits
+// signed by neither the PR author nor their own author. Written beside
+// NoteDCO in the same pass; the head marker keeps a record cached before
+// the split existed unknown rather than wrong.
+func (s *Store) NoteDCOSignoff(key, head string, squashUnsafeOther, mismatched int) {
+	if head == "" {
+		return
+	}
+	squashUnsafeOther, mismatched = max(0, squashUnsafeOther), max(0, mismatched)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || (r.DCOSignoffHead == head && r.DCOSquashUnsafeOther == squashUnsafeOther && r.DCOMismatchedSignoff == mismatched) {
+		return
+	}
+	r.DCOSignoffHead, r.DCOSquashUnsafeOther, r.DCOMismatchedSignoff = head, squashUnsafeOther, mismatched
 	s.items[key] = r
 	s.dirty = true
 }

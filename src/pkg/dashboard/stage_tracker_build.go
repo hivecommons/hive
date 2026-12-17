@@ -534,6 +534,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.ReviewConversationBlocker = pr.ReviewConversationBlockReason()
 		it.ciRed = strings.EqualFold(pr.CIStatus, "failure") || len(pr.FailingChecks) > 0
 		it.ciChecking = it.Head != "" && !it.ciRed && strings.EqualFold(pr.CIStatus, "pending") && pr.CIChecksRunning
+		it.ciUnsettled = it.Head != "" && pr.CIChecksRunning
+		it.hiveAuthored = pr.AppAuthored || (s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.IsHiveAuthorLogin(pr.Author))
+		it.linkedIssueNotPlanned = stageTrackerPRLinkedIssueNotPlanned(pr)
 		it.AuthorKind, it.AuthorKindSource = stageTrackerAuthorKind(pr.Labels, pr.Author, pr.AppAuthored, pr.HiveAttributed)
 		it.attrAgent, it.attrBackend, it.attrModel = pr.HiveAgent, pr.HiveBackend, pr.HiveModel
 		it.AuthorKind, it.AuthorKindSource = stageTrackerRegistryAuthorKind(it.AuthorKind, it.AuthorKindSource, it.Author, isClankerOwner)

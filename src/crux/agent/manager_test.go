@@ -14,6 +14,7 @@ import (
 
 	"github.com/hivecommons/hive/crux/agentlimits"
 	"github.com/hivecommons/hive/crux/config"
+	"github.com/hivecommons/hive/crux/internal/testutil"
 )
 
 var stubBinDir string
@@ -64,18 +65,17 @@ func TestMain(m *testing.M) {
 	// the stub dir above: sockets are bound at TMUX_TMPDIR/tmux-<uid>/<name>,
 	// and sun_path caps the whole path at ~108 bytes. Deep checkout paths can
 	// push the socket path past the limit and fail every tmux-backed test with
-	// "error connecting ... (File name too long)" (#9673).
-	tmuxDir, err := os.MkdirTemp("", ".hive-agent-tmux-*")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "TestMain: tmux MkdirTemp: %v\n", err)
+	// "error connecting ... (File name too long)" (#9673). The agent-pane
+	// guard's init already pointed TMUX_TMPDIR at a private ht-* directory
+	// under the system temp dir, which satisfies that; reuse it as this
+	// suite's socket dir instead of creating (and, before #24949, abandoning)
+	// a second one.
+	tmuxDir := os.Getenv("TMUX_TMPDIR")
+	if tmuxDir == "" {
+		// Unreachable while agentpane_guard_test.go's init runs in this
+		// package; fail loudly if that wiring ever changes.
+		fmt.Fprintf(os.Stderr, "TestMain: no private TMUX_TMPDIR from the agent-pane guard\n")
 		_ = os.RemoveAll(dir)
-		os.Exit(1)
-	}
-	tmuxDir, err = filepath.Abs(tmuxDir)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "TestMain: tmux Abs: %v\n", err)
-		_ = os.RemoveAll(dir)
-		_ = os.RemoveAll(tmuxDir)
 		os.Exit(1)
 	}
 
@@ -96,11 +96,7 @@ func TestMain(m *testing.M) {
 	}
 
 	originalPath := os.Getenv("PATH")
-	originalTMUX := os.Getenv("TMUX")
-	originalTMUXTmpDir := os.Getenv("TMUX_TMPDIR")
 	os.Setenv("PATH", dir+":"+originalPath)
-	os.Unsetenv("TMUX")
-	os.Setenv("TMUX_TMPDIR", tmuxDir)
 
 	// Hermeticity seams (#4693/#4685): never read or touch host state.
 	//
@@ -208,20 +204,15 @@ func TestMain(m *testing.M) {
 	}
 
 	os.Setenv("PATH", originalPath)
-	if originalTMUX == "" {
-		os.Unsetenv("TMUX")
-	} else {
-		os.Setenv("TMUX", originalTMUX)
-	}
-	if originalTMUXTmpDir == "" {
-		os.Unsetenv("TMUX_TMPDIR")
-	} else {
-		os.Setenv("TMUX_TMPDIR", originalTMUXTmpDir)
-	}
 	_ = os.RemoveAll(dir)
-	_ = os.RemoveAll(tmuxDir)
 
-	os.Exit(code)
+	// Finish the agent-pane guard: probe that nothing reached the caller's
+	// tmux server, and remove the private TMUX_TMPDIR the guard's init
+	// created — which is this suite's tmuxDir — instead of leaking it
+	// (hivecommons/hive#24949). TMUX/TMUX_TMPDIR are deliberately not
+	// restored first: the process exits right after, and the probe must see
+	// the private values IsolateTmux set.
+	os.Exit(testutil.FinishTmuxProbe(code))
 }
 
 func discardLogger() *slog.Logger {

@@ -24,6 +24,7 @@ var (
 	relayInstanceResume   = hivectl.ResumeRelayInstance
 	relayInstancePause    = hivectl.PauseRelayInstance
 	relayInstanceHandBack = hivectl.HandBackRelayInstance
+	relayInstancePermit   = hivectl.PermitRelayInstance
 	relayWatchInterval    = time.Second
 )
 
@@ -51,7 +52,25 @@ func newRelayCommand(env *commandEnv) *cobra.Command {
 	cmd.AddCommand(reportsResult(env, newRelayPauseCommand(env)))
 	cmd.AddCommand(reportsResult(env, newRelayHandBackCommand(env)))
 	cmd.AddCommand(reportsResult(env, newRelayResumeCommand(env)))
+	cmd.AddCommand(reportsResult(env, newRelayPermitCommand(env)))
 	return cmd
+}
+
+func newRelayPermitCommand(env *commandEnv) *cobra.Command {
+	return &cobra.Command{
+		Use:   "permit <name>",
+		Short: "Let a running relay take one more new task past its cap",
+		Long: "A relay started with HIVE_MAX_NEW_TASKS stops asking for work after that many new tasks, and " +
+			"HIVE_FIX_ONLY starts it in that state; 'hivectl relay status' shows the cap as batch. Permit lets the " +
+			"running relay take one more new task without a restart: it asks for work again, and returns once the " +
+			"relay has taken the permit (within 15 seconds). Each permit allows one task, and permits do not carry " +
+			"over a restart. A relay with no cap has nothing to permit, and permit says so. A drain, pause or " +
+			"hand-back in force still holds the relay.",
+		Args: argsExact(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return env.runRelayControl(cmd, args[0], "permit", relayInstancePermit)
+		},
+	}
 }
 
 func newRelayStatusCommand(env *commandEnv) *cobra.Command {

@@ -386,3 +386,116 @@ func TestMergeMethodHonoursMergeCommitLabel(t *testing.T) {
 		t.Fatal("empty reason recorded")
 	}
 }
+
+// hivecommons/hive#24908: a maintainer's own signed-off fix on someone
+// else's PR. The exemption's trust is the lane's (role/trusted, or a trusted
+// human's approval of exactly this head) — never the commit's author login,
+// which is contributor-controlled.
+
+func TestMergerCommitElection(t *testing.T) {
+	squashOnly := StageLabelPolicy{SquashOnly: func(string) bool { return true }}
+	tests := []struct {
+		name     string
+		stats    dcoStats
+		role     stagelabels.Role
+		approved bool
+		policy   StageLabelPolicy
+		want     mergeCommitDecision
+	}{
+		{"no other-author commits: nothing to elect", dcoStats{total: 2}, stagelabels.RoleTrusted, false, StageLabelPolicy{}, mergeCommitDecision{}},
+		{"maintainer fix, trusted", dcoStats{total: 2, squashUnsafeOther: 1}, stagelabels.RoleTrusted, false, StageLabelPolicy{}, mergeCommitDecision{Elected: true}},
+		{"maintainer fix, contributor role, trusted human approved the head", dcoStats{total: 2, squashUnsafeOther: 1}, stagelabels.RoleContributor, true, StageLabelPolicy{}, mergeCommitDecision{Elected: true}},
+		{"maintainer fix, contributor role, no approval", dcoStats{total: 2, squashUnsafeOther: 1}, stagelabels.RoleContributor, false, StageLabelPolicy{}, mergeCommitDecision{Refused: mergeCommitRefusedRole}},
+		{"a third person's sign-off beside the fix", dcoStats{total: 2, squashUnsafeOther: 1, mismatchedSignoff: 1}, stagelabels.RoleTrusted, false, StageLabelPolicy{}, mergeCommitDecision{Refused: mergeCommitRefusedMismatched}},
+		{"an unsigned commit beside the fix", dcoStats{total: 3, unsigned: 1, squashUnsafeOther: 1}, stagelabels.RoleTrusted, false, StageLabelPolicy{}, mergeCommitDecision{Refused: mergeCommitRefusedUnsigned}},
+		{"squash-only repo", dcoStats{total: 2, squashUnsafeOther: 1}, stagelabels.RoleTrusted, false, squashOnly, mergeCommitDecision{Refused: mergeCommitRefusedSquashOnly}},
+		{"approved head in a squash-only repo", dcoStats{total: 2, squashUnsafeOther: 1}, stagelabels.RoleContributor, true, squashOnly, mergeCommitDecision{Refused: mergeCommitRefusedSquashOnly}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := mergerCommitElection(tt.stats, tt.role, tt.approved, tt.policy, "acme/widget"); got != tt.want {
+				t.Fatalf("mergerCommitElection = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+// maintainerFixCommits is the #24822 head shape: the contributor's signed
+// commit plus a maintainer's review fix authored and signed off by the
+// maintainer themselves.
+var maintainerFixCommits = []stageCommitFixture{
+	{message: "feat: widget\n\nSigned-off-by: Mallory <mallory@example.com>", authorLogin: "mallory", authorName: "Mallory", authorEmail: "mallory@example.com"},
+	{message: "fix: review finding\n\nSigned-off-by: Maintainer <maintainer@example.com>", authorLogin: "maintainer", authorName: "Maintainer", authorEmail: "maintainer@example.com"},
+}
+
+// #24908 as it should go: a trusted merger pushed a self-signed fix onto a
+// contributor's PR, the head is role/trusted. The lane elects a merge
+// commit (`merge-method/merge` goes on, one note explains it) and the PR
+// stays in its lane — no 085 park, nothing sent back to the contributor.
+func TestMergerSelfSignedFixElectsMergeCommit(t *testing.T) {
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, adoptPolicy())
+	defer done()
+	h.api.commitDetails = map[int][]stageCommitFixture{7: maintainerFixCommits}
+	key := stageKey("acme", "widget", 7)
+
+	h.observeTrusted(adoptPR(7, "b1f2c3d", "stage/050-review-pending", "role/trusted", "author/clanker"), contributorLaneReasonNoVerdict)
+	if added := h.addedLabels(); !containsLabel(added, stagelabels.MergeCommitLabel) || containsLabel(added, stagelabels.NeedsDecision.Label()) {
+		t.Fatalf("labels: added=%v removed=%v", h.api.added, h.api.removed)
+	}
+	notes := mergeCommitComments(h.api)
+	if len(notes) != 1 {
+		t.Fatalf("merge-commit note: %v", h.api.comments)
+	}
+	for _, want := range []string{"head=b1f2c3d", "1 of 2 commits", "another author's own fixes", "@mallory", "cannot re-sign", "**merge commit**", stagelabels.MergeCommitLabel, "--merge"} {
+		if !strings.Contains(notes[0], want) {
+			t.Fatalf("note missing %q:\n%s", want, notes[0])
+		}
+	}
+	rec, ok := h.e.stageStoreOrShared().Get(key)
+	if !ok || rec.Stage == stagelabels.NeedsDecision || rec.Reason == stagelabels.LaneReasonHiveSignoffAttribution || !rec.MergeCommitNoted("b1f2c3d") {
+		t.Fatalf("record: %+v", rec)
+	}
+
+	// Next sweep, label on: nothing new.
+	h.api.reset()
+	h.clock.advance(time.Minute)
+	labelled := []string{"stage/050-review-pending", "role/trusted", "author/clanker", stagelabels.MergeCommitLabel, stagelabels.DCOYes.Label()}
+	h.observeTrusted(adoptPR(7, "b1f2c3d", labelled...), contributorLaneReasonNoVerdict)
+	if h.api.writes() != 0 {
+		t.Fatalf("second sweep wrote: added=%v removed=%v comments=%v", h.api.added, h.api.removed, h.api.comments)
+	}
+}
+
+// The same head on a plain contributor PR with no approval and no trusted
+// role: the election is refused and the lane changes nothing — no label of
+// its own, no park, no note. A `merge-method/merge` a maintainer added by
+// hand is kept (the head still needs it), not stripped as a stale election.
+func TestMergerSelfSignedFixContributorRoleStaysInLane(t *testing.T) {
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, adoptPolicy())
+	defer done()
+	h.api.commitDetails = map[int][]stageCommitFixture{7: maintainerFixCommits}
+	key := stageKey("acme", "widget", 7)
+
+	h.observe(adoptPR(7, "b1f2c3d", "stage/050-review-pending", "role/contributor", "author/clanker"), contributorLaneReasonNoVerdict)
+	if containsLabel(h.addedLabels(), stagelabels.MergeCommitLabel) || containsLabel(h.addedLabels(), stagelabels.NeedsDecision.Label()) || len(mergeCommitComments(h.api)) != 0 {
+		t.Fatalf("unapproved head was acted on: added=%v removed=%v comments=%v", h.api.added, h.api.removed, h.api.comments)
+	}
+	rec, ok := h.e.stageStoreOrShared().Get(key)
+	if !ok || rec.Stage == stagelabels.NeedsDecision || rec.Reason == stagelabels.LaneReasonHiveSignoffAttribution {
+		t.Fatalf("record: %+v", rec)
+	}
+
+	// A maintainer added the label by hand: the refused election keeps it.
+	h.api.reset()
+	h.clock.advance(time.Minute)
+	labelled := []string{"stage/050-review-pending", "role/contributor", "author/clanker", stagelabels.MergeCommitLabel, stagelabels.DCOYes.Label()}
+	h.observe(adoptPR(7, "b1f2c3d", labelled...), contributorLaneReasonNoVerdict)
+	for _, removed := range h.api.removed {
+		if removed == stagelabels.MergeCommitLabel {
+			t.Fatalf("manually-added merge-method label stripped: removed=%v", h.api.removed)
+		}
+	}
+	if len(mergeCommitComments(h.api)) != 0 {
+		t.Fatalf("note posted for a refused election: %v", h.api.comments)
+	}
+}

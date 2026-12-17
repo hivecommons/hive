@@ -101,9 +101,11 @@ func (s *Scheduler) agentRole(agentName string) string {
 		agentCfg, ok = s.cfg.Agents[baseName]
 	}
 	if ok && agentCfg.Role != "" {
-		return agentCfg.Role
+		// Normalize so lane routing, review admission and token tiers agree on
+		// one spelling; a mixed-case role must not route here yet miss its tier.
+		return strings.ToLower(strings.TrimSpace(agentCfg.Role))
 	}
-	return baseName
+	return strings.ToLower(strings.TrimSpace(baseName))
 }
 
 // Idle reasons for a reviewer-lane kick that has nothing to do. They are the
