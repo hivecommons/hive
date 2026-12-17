@@ -345,7 +345,8 @@ func TestReplanLane_SourceIssueMatchesAcrossRepoSpellings(t *testing.T) {
 				ReplanLaneConfig{IntervalS: 1, Stall: StallConfig{StallThreshold: time.Nanosecond, MaxReplans: 3}}, nil)
 			lane.SetActiveIssueRefs(tc.refs, tc.covered, "hivecommons")
 
-			time.Sleep(2 * time.Millisecond)
+			// A nanosecond threshold makes the just-created child stalled
+			// without a sleep, as in TestReplanLane_ClosedIssueClearsAlert.
 			lane.Run(context.Background())
 			if len(s.alerts) != tc.wantAlerts {
 				t.Fatalf("alerts = %+v, want %d", s.alerts, tc.wantAlerts)
