@@ -1,1 +1,0 @@
-- Operations now explains whether a relay is fixing a PR as its main task, in a second session, or while its main task is paused. When the main task is known, the repair label links to it ([#24877](https://github.com/hivecommons/hive/issues/24877)).

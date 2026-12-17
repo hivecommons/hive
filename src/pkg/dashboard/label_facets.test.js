@@ -36,9 +36,9 @@ const src = [
   pick('label facet helpers begin', 'label facet helpers end'),
   pick('label facet model begin', 'label facet model end'),
 ].join('\n');
-const h = new Function(src + '; return { STAGE_TRACKER_LABEL_CHIP_LIMIT, stageTrackerDefaultFilter, stageTrackerItemOnHold, stageTrackerItemNeedsHuman, stageTrackerLabelCompare, stageTrackerLabelFacets, stageTrackerLabelDialogData };')();
+const h = new Function(src + '; return { STAGE_TRACKER_LABEL_CHIP_LIMIT, stageTrackerDefaultFilter, stageTrackerNormalizeFilter, stageTrackerItemOnHold, stageTrackerItemNeedsHuman, stageTrackerLabelCompare, stageTrackerLabelFacets, stageTrackerLabelDialogData };')();
 const F = over => Object.assign(h.stageTrackerDefaultFilter(), over);
-const item = (n, labels) => ({ kind: 'issue', repo: 'a/b', number: n, labels });
+const item = (n, labels, ownership) => ({ kind: 'issue', repo: 'a/b', number: n, labels, ownership });
 
 test('comparator: stage/NNN numerically first, then alphabetical case-insensitive', () => {
   const labels = ['needs-kind', 'stage/100-merge-queue', 'Bug', 'stage/045-needs-decision', 'hold', 'stage/010-actionable', 'author/human', 'stage/085-needs-decision', 'needs-human'];
@@ -88,22 +88,36 @@ test('needs-human: stage/modifier predicate, labels alone never qualify (hivecom
   assert.strictEqual(h.stageTrackerItemNeedsHuman(null), false);
 });
 
-test('needs-human / on-hold facets: count equals what the filter predicate accepts', () => {
-  const it = (n, stage, mods, extra) => Object.assign({ kind: 'issue', repo: 'a/b', number: n, stage, modifiers: mods, labels: [] }, extra || {});
-  const items = [it(1, 45, []), it(2, 20, ['needs-human']), it(3, 71, [], { author_kind: 'human' }), it(4, 10, []), it(5, 80, ['hold']), it(6, 45, ['hold'])];
+test('your-turn counts server-marked rows and on-hold respects the ownership decision', () => {
+  const yourTurn = (n) => item(n, [], { your_turn: true, reason_code: 'parked_needs_decision' });
+  const waitingElsewhereHold = (n) => ({ ...item(n, [], { waiting_elsewhere: true }), modifiers: ['hold'] });
+  const waitingElsewhereOther = (n) => item(n, [], { your_turn: false, waiting_elsewhere: true, reason_code: 'adjudicator_wait' });
+  const notYourTurn = (n) => ({ ...item(n, [], {}), stage: 45 });
+  // A hold pill on a row whose decision is neither your_turn nor
+  // waiting_elsewhere (the hive's turn): still on hold — the pill must not
+  // drop the row out of both chips.
+  const heldHiveTurn = (n) => ({ ...item(n, [], { your_turn: false }), modifiers: ['hold'] });
+  const items = [yourTurn(1), yourTurn(2), waitingElsewhereHold(3), waitingElsewhereOther(4), notYourTurn(5), heldHiveTurn(6), { ...item(7, []), waiting_on_you: true }];
   const fac = h.stageTrackerLabelFacets(items, F());
-  assert.deepStrictEqual([fac.needsHuman.count, fac.needsHuman.on, fac.onHold.count, fac.onHold.on], [3, false, 2, false]);
-  assert.strictEqual(fac.needsHuman.count, items.filter(h.stageTrackerItemNeedsHuman).length);
-  assert.deepStrictEqual(h.stageTrackerLabelFacets(items, F({ needsHuman: true })).needsHuman.on, true);
+  assert.deepStrictEqual(items.filter(h.stageTrackerItemNeedsHuman).map(it => it.number), [1, 2]);
+  assert.deepStrictEqual(items.filter(h.stageTrackerItemOnHold).map(it => it.number), [3, 6]);
+  // The Your turn facet counts the server's waiting_on_you set (#24141).
+  assert.deepStrictEqual([fac.yourTurn.count, fac.yourTurn.on], [1, false]);
+  assert.strictEqual(fac.needsHuman, undefined, 'the needs-human facet is retired');
+  assert.deepStrictEqual([fac.onHold.count, fac.onHold.on], [2, false]);
+  assert.deepStrictEqual(h.stageTrackerLabelFacets(items, F({ waitingOnYou: true })).yourTurn.on, true);
   assert.deepStrictEqual(h.stageTrackerLabelFacets(items, F({ onHold: true })).onHold.on, true);
-  assert.deepStrictEqual([h.stageTrackerLabelFacets([], F()).needsHuman.count, h.stageTrackerLabelFacets([], F()).onHold.count], [0, 0], 'chips always exist');
-  assert.strictEqual(h.stageTrackerLabelDialogData(h.stageTrackerLabelFacets(items, F({ needsHuman: true, onHold: true })), '').selected, 2);
+  assert.deepStrictEqual([h.stageTrackerLabelFacets([], F()).yourTurn.count, h.stageTrackerLabelFacets([], F()).onHold.count], [0, 0], 'chips always exist');
+  assert.strictEqual(h.stageTrackerLabelDialogData(h.stageTrackerLabelFacets(items, F({ waitingOnYou: true, onHold: true })), '').selected, 2);
+  // A legacy needsHuman filter migrates to Your turn (stageTrackerNormalizeFilter).
+  const mig = h.stageTrackerNormalizeFilter(F({ needsHuman: true }));
+  assert.deepStrictEqual([mig.needsHuman, mig.waitingOnYou], [false, true]);
 });
 
 test('a standing meta issue (bot Dependency Dashboard, Hive Advisory Report) offers no chips and no facet counts', () => {
-  const deps = Object.assign(item(52, ['needs-kind', 'triage/accepted']), { bucket: 'dependency_dashboard', stage: 85 });
-  const advisory = Object.assign(item(53, ['hive/advisory']), { bucket: 'hive_advisory' });
+  const deps = Object.assign(item(52, ['needs-kind', 'triage/accepted']), { bucket: 'dependency_dashboard', stage: 85, ownership: { your_turn: false } });
+  const advisory = Object.assign(item(53, ['hive/advisory']), { bucket: 'hive_advisory', ownership: { your_turn: false } });
   const fac = h.stageTrackerLabelFacets([item(1, ['bug']), deps, advisory], F());
   assert.deepStrictEqual(fac.all.map(x => x.label), ['bug']);
-  assert.strictEqual(fac.needsHuman.count, 0, 'a dashboard parked at 085 is not a needs-human row');
+  assert.strictEqual(fac.yourTurn.count, 0, 'a dashboard parked at 085 is not in your turn');
 });

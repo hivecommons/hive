@@ -131,6 +131,12 @@ type OnboardingStatus struct {
 	// BudgetPresets drives the OPTIONAL budget step. It is separate from
 	// Steps on purpose: nothing here can hold the gate up.
 	BudgetPresets []BudgetPreset `json:"budget_presets,omitempty"`
+	// DescriptionMissing drives the optional description prompts. PublicHive
+	// is true only when a hub actually lists this hive (it heartbeats to the
+	// hub and is public); the owner reminder needs it, the first-run prompt
+	// does not.
+	DescriptionMissing bool `json:"description_missing,omitempty"`
+	PublicHive         bool `json:"public_hive,omitempty"`
 }
 
 // onboardingStatusFor derives the required getting-started steps from a
@@ -140,6 +146,12 @@ type OnboardingStatus struct {
 // provisioner's env stamp.
 func onboardingStatusFor(status *StatusPayload, cfg *config.Config) *OnboardingStatus {
 	out := &OnboardingStatus{}
+	if cfg != nil {
+		out.DescriptionMissing = strings.TrimSpace(cfg.Project.Description) == ""
+		// Same env-applied view as boot: a hosted spoke is enabled by
+		// HIVE_HUB_URL, not hive.yaml.
+		out.PublicHive = cfg.Hub.WithEnv(os.Getenv(config.HubURLEnvVar)).ListedPubliclyOnHub()
+	}
 	if cfg != nil && !cfg.Dashboard.Onboarding.GateEnabled() {
 		// The gate is off: nothing is required, so the dashboard opens and
 		// the first-time skin is never selected.

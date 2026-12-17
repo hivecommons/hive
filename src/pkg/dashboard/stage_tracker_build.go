@@ -392,6 +392,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		} else if strings.HasSuffix(strings.ToLower(issue.Author), botLoginSuffix) {
 			it.AuthorKind, it.AuthorKindSource = authorKindHive, authorKindSrcInfer
 		}
+		// The enumeration stamps EndUser from the customers store
+		// (github.EndUserAuthor); only an issue carries the mark.
+		it.EndUserIssue = issue.EndUser
 		it.AuthorKind, it.AuthorKindSource = stageTrackerRegistryAuthorKind(it.AuthorKind, it.AuthorKindSource, it.Author, isClankerOwner)
 		if l, ok := config.FirstOriginLabel(issue.Labels); ok {
 			it.Origin = config.OriginSourceOf(l)
@@ -681,7 +684,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 				// The enumeration's sidelined issues: parked in a work-detail
 				// bucket, the open items the first tracker never showed.
 				w := it.WorkIssue
-				addIssue(repoName, repo.Ownership, github.Issue{Repo: w.Repo, Number: w.Number, Title: w.Title, Author: w.Author, AuthorIsHuman: w.AuthorIsHuman, AuthorTrusted: w.AuthorTrusted, Labels: w.Labels, Assignees: w.Assignees,
+				addIssue(repoName, repo.Ownership, github.Issue{Repo: w.Repo, Number: w.Number, Title: w.Title, Author: w.Author, AuthorIsHuman: w.AuthorIsHuman, AuthorTrusted: w.AuthorTrusted, EndUser: w.EndUser, Labels: w.Labels, Assignees: w.Assignees,
 					CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt, URL: w.URL, ClaimKind: w.ClaimKind, ClaimedBy: w.ClaimedBy, ClaimHive: w.ClaimHive, LinkedPRs: w.LinkedPRs, ClaimContext: w.ClaimContext, IsTracker: w.IsTracker, Children: w.Children}, w.Bucket, w.Reason, w.TrackerProgress, w.Advisory)
 			default:
 				w := it.WorkPR
@@ -743,7 +746,6 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	}
 	stageTrackerApplyReauthor(resp.Items, store, status.GitHubBaseURL, now)
 	resp.NeedsHuman, resp.OnHold, resp.WaitingOnPR = stageTrackerHumanCounts(resp.Items)
-	resp.WaitingOnHuman = stageTrackerWaitingOnHuman(resp.Items)
 	resp.IntegrationQueues = s.stageTrackerNativeQueues(now)
 	resp.IntegrationExecution = s.stageTrackerIntegrationExecution()
 	preparationState := s.stageTrackerPRStateResolver(nil, resp.Merged24h)
@@ -767,6 +769,11 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerResolveLinkedPRs(resp.Items, func(repo string, number int) bool {
 		return prOpen(repo, number) || unclaimedPRs[repo+"#"+strconv.Itoa(number)]
 	})
+	// After link resolution: the block skips a nested PR whose issue is
+	// counted, and NestedUnder is only known from here on.
+	resp.WaitingOnHuman = stageTrackerWaitingOnHuman(resp.Items)
+	yourTurn := resp.WaitingOnHuman
+	resp.YourTurn = &yourTurn
 	stageTrackerApplyTriagePR(resp.Items)
 	stageTrackerMarkClosedBy(resp.Items, s.mergedLedger().ClosedBy)
 	stageTrackerResolveActors(resp.Items)
@@ -817,11 +824,12 @@ var stageTrackerNeedsHumanAuthorStages = []int{stagelabels.NeedsAuthor.Number(),
 // needs-rebase and draft are the hive's or nobody's to move.
 var stageTrackerNeedsHumanMods = []string{modNeedsHuman, modNeedsDecision, modUnauthorized}
 
-// stageTrackerNeedsHuman is the ONE definition of "Needs human" behind the
-// payload's per-item flag, its count and the SPA's chip + filter
-// (dashboard stageTrackerItemNeedsHuman mirrors it): a human decision or
-// action is the only thing that advances the item. A hold wins: a held
-// item is paused, not waiting on a person (hivecommons/hive#15008).
+// stageTrackerNeedsHuman is the stage/modifier fallback for "Needs human" —
+// the payload's per-item flag and count read it only for rows without an
+// ownership decision (stageTrackerHumanCounts), as does the SPA's mirror
+// (dashboard stageTrackerItemNeedsHuman): a human decision or action is the
+// only thing that advances the item. A hold wins: a held item is paused, not
+// waiting on a person (hivecommons/hive#15008).
 func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 	// An advisory waits on nobody: reading and closing it is a courtesy,
 	// not a decision the pipeline is parked on (hivecommons/hive#15381).
@@ -847,20 +855,48 @@ func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 	return slices.Contains(stageTrackerNeedsHumanAuthorStages, it.Stage) && humanOwner && !stageTrackerPushPending(it)
 }
 
-// stageTrackerOnHold mirrors the dashboard's stageTrackerItemOnHold: the
-// row wears the hold pill.
+// stageTrackerOnHold is the hold-pill fallback, read for rows without an
+// ownership decision (stageTrackerHumanCounts); it mirrors the dashboard's
+// stageTrackerItemOnHold fallback: the row wears the hold pill.
 func stageTrackerOnHold(it StageTrackerItem) bool {
 	return slices.Contains(it.Modifiers, modHold)
 }
 
 // stageTrackerHumanCounts sets every item's NeedsHuman / OnHold / WaitingOnPR
-// flag and returns the three totals for the payload header.
+// flag and returns the three totals for the payload header. When a row carries
+// the ownership decision (stageTrackerSetFinisher), that decision alone
+// decides NeedsHuman / OnHold — the same field the SPA's chip and filter read
+// (dashboard stageTrackerItemNeedsHuman / stageTrackerItemOnHold) — so the
+// per-item flags, the payload totals and the chips cannot disagree. A held
+// row that is not the operator's turn counts as on hold whether or not it is
+// waiting on someone else: no row wearing the hold pill drops out of both
+// chips. A held your-turn row is therefore NeedsHuman, not OnHold, so a
+// caller that must skip every held row (the automated pickers) checks the
+// hold pill itself (stageTrackerOnHold), never OnHold alone. An advisory is
+// never NeedsHuman, and a row that is not NeedsHuman carries no
+// NeedsHumanWhy. Rows without a decision keep the stage/modifier predicates
+// below.
 func stageTrackerHumanCounts(items []StageTrackerItem) (needsHuman, onHold, waitingOnPR int) {
 	for i := range items {
 		items[i].NeedsHumanWhy = stageTrackerNeedsHumanWhyFor(items[i])
 		items[i].WaitingOnPR = stageTrackerIssueWaitingOnCoveringPR(items[i])
-		items[i].NeedsHuman = stageTrackerNeedsHuman(items[i]) || items[i].NeedsHumanWhy != nil
-		items[i].OnHold = stageTrackerOnHold(items[i])
+		if o := items[i].Ownership; o != nil {
+			// An advisory waits on nobody whatever the decision says: the
+			// SPA's stageTrackerItemNeedsHuman checks item.advisory first
+			// (hivecommons/hive#15381).
+			items[i].NeedsHuman = o.YourTurn && items[i].Advisory == nil
+			items[i].OnHold = stageTrackerOnHold(items[i]) && !o.YourTurn
+			if !items[i].NeedsHuman {
+				// The reason rides only a row that needs a human: the SPA
+				// shows it on needs_human rows alone, so a reason on a row
+				// the decision says is not the operator's turn would claim
+				// a wait the flag denies.
+				items[i].NeedsHumanWhy = nil
+			}
+		} else {
+			items[i].NeedsHuman = stageTrackerNeedsHuman(items[i]) || items[i].NeedsHumanWhy != nil
+			items[i].OnHold = stageTrackerOnHold(items[i])
+		}
 		if items[i].NeedsHuman {
 			needsHuman++
 		}
@@ -929,6 +965,14 @@ func stageTrackerLess(items []StageTrackerItem) func(i, j int) bool {
 		}
 		if ta, tb := stageTrackerAttentionTier(a), stageTrackerAttentionTier(b); ta != tb {
 			return ta < tb
+		}
+		// Within a stage and tier an end-user customer's issue leads: the
+		// person the hive is built for, and the one whose report has no other
+		// route in. The attention tier still wins above it (needs-human and
+		// the other person-parked rows), and age-first still decides among
+		// end-user issues and among everything else.
+		if a.EndUserIssue != b.EndUserIssue {
+			return a.EndUserIssue
 		}
 		// Within a tier the item that has waited longest comes first: it is
 		// the one most likely to need a human.

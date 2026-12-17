@@ -1,0 +1,10 @@
+{
+  "name": "hive-cline-lock",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pinned cline dependency tree for the hive and contributor images (hivecommons/hive#24912). npm ci installs from this lockfile so a fresh publish of a cline dependency cannot break image builds.",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "cline": "3.0.74"
+  }
+}

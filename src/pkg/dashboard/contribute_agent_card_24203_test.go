@@ -63,6 +63,8 @@ function clankerAgentRoleGrantControl() { return ''; }
 		jsFunc(t, body, "ccConsoleLinks") + "\n" +
 		jsFunc(t, body, "clankerFailureLine") + "\n" +
 		jsFunc(t, body, "ccPersonName") + "\n" +
+		jsFunc(t, body, "clankerBodySections") + "\n" +
+		jsFunc(t, body, "clankerCardHTML") + "\n" +
 		jsFunc(t, body, "renderClankers") + `
 function toggle(cls, key, open) {
   handlers['clanker-list:toggle']({target: {open, classList: {contains(c) { return c === cls; }},

@@ -126,6 +126,21 @@ the two percentages. `columns` lists only the numbers some row has data for
 in the window; the dashboard hides the rest instead of showing a dash on
 every row.
 
+Each row also carries `verdict_why` (#24950): the rule that decided its
+verdict, as a plain sentence (`text`) and the numbers behind it (`data`).
+`code` is the deciding rule and `codes` every rule that applies, in this
+order: `good` (even its lowest likely score is above the baseline's lowest),
+`mixed_overlap` (its range overlaps the baseline's), `mixed_concentrated`
+(most of its PRs come from one contributor, so it cannot be Good;
+`would_be_good` is set when its numbers alone would be), `poor` (even its
+highest likely score is below the baseline's lowest), `not_enough_data`
+(below the minimum sample, a probable duplicate, or no model recorded) and
+`baseline_unavailable` (the baseline's low bound is 0). It also carries the
+`score_interval` and `baseline_interval` it compared, and the contributor
+share or sample counts when they decided. The dashboard row's tooltip and
+screen-reader text show it before the `reason`, and MCP `pr_models_read`
+returns it unchanged.
+
 ### Same contributor, different models
 
 The verdicts compare rows made by different people on different work. The

@@ -275,6 +275,42 @@ func TestModelStatsRouterAliasesStayOutOfConcreteRankings(t *testing.T) {
 	}
 }
 
+func TestLiteLLMProxyConfigCountsInPRStatsAndRankings(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	var prs []ghpkg.PullRequest
+	var runs []TaskRunRecord
+	for n := 1; n <= 2; n++ {
+		prs = append(prs, ghpkg.PullRequest{
+			Repo: "org/repo", Number: n, HiveAttributed: true, HiveBackend: "litellm",
+			HiveModel: "team/glm", CreatedAt: now, MergedAt: now,
+		})
+		runs = append(runs, TaskRunRecord{
+			Backend: "litellm", Model: "team/glm", ModelSource: modelSourceRouterAlias,
+			TS: now.Format(time.RFC3339), DurationS: 60, Outcome: outcomeCompleted,
+			PRVerified: true, PRURL: fmt.Sprintf("https://github.com/org/repo/pull/%d", n),
+		})
+	}
+	runs[0].ResolvedModel, runs[0].ResolvedModelSource = "openai/glm-5.3", "proxy_config"
+
+	projectedPRs, projectedRuns := (*Server)(nil).modelStatsEfforts(prs, runs)
+	buckets := aggregateGovernorPRModels(projectedPRs, "30d", now).Buckets
+	counts := map[string]int{}
+	for _, bucket := range buckets {
+		if bucket.Backend != "litellm" {
+			t.Errorf("attribution lost LiteLLM setup: %+v", bucket)
+		}
+		counts[bucket.Model] += bucket.PRs
+	}
+	if len(counts) != 2 || counts["glm-5.3"] != 1 || counts[modelStatsUnresolvedAlias] != 1 {
+		t.Fatalf("PRs by model = %v, want one GLM PR and one unresolved PR", counts)
+	}
+
+	ranking := aggregateContributeEffectiveModels(projectedPRs, projectedRuns, "30d", "", 1, now)
+	if len(ranking.Ranked) != 1 || ranking.Ranked[0].Model != "glm-5.3" || ranking.Ranked[0].MergedPRs != 1 {
+		t.Fatalf("ranked = %+v, want a GLM row for the one resolved PR", ranking.Ranked)
+	}
+}
+
 // TestModelStatsUnknownSourceStaysOutOfConcreteRankings: a run whose relay
 // sent no recognized model_source is stored as unknown and counts in its own
 // unattributed bucket, never under the reported name (hivecommons/hive#23794).

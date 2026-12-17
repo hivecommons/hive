@@ -26,29 +26,37 @@ import (
 // fields they do not know; fields are only ever added within a major version.
 const RelayStatusSchemaV1 = "hive.relay.status/v1"
 
-// Relay states. The issue's full set also names "paused"; that state needs the
-// relay-owned control channel and is not reported yet.
+// Relay states.
 const (
 	RelayStateWorking  = "working"
 	RelayStateIdle     = "idle"
 	RelayStateDraining = "draining"
-	RelayStateHeld     = "held"
-	RelayStateStopped  = "stopped"
-	RelayStateError    = "error"
+	// RelayStatePaused is a relay `hivectl relay pause` holds: its task's
+	// agent is frozen, or it holds no task, and it takes no new work.
+	RelayStatePaused  = "paused"
+	RelayStateHeld    = "held"
+	RelayStateStopped = "stopped"
+	RelayStateError   = "error"
 )
 
 // RelayStatusV1 is the machine-readable, credential-free status of one relay.
 type RelayStatusV1 struct {
-	Schema    string            `json:"schema" yaml:"schema"`
-	Name      string            `json:"name" yaml:"name"`
-	Hive      string            `json:"hive,omitempty" yaml:"hive,omitempty"`
-	State     string            `json:"state" yaml:"state"`
-	Reason    string            `json:"reason,omitempty" yaml:"reason,omitempty"`
+	Schema string `json:"schema" yaml:"schema"`
+	Name   string `json:"name" yaml:"name"`
+	Hive   string `json:"hive,omitempty" yaml:"hive,omitempty"`
+	State  string `json:"state" yaml:"state"`
+	Reason string `json:"reason,omitempty" yaml:"reason,omitempty"`
+	// Login names the expired sign-in ("ai_tool" or "github") while Reason is
+	// "login_expired" (#24538).
+	Login     string            `json:"login,omitempty" yaml:"login,omitempty"`
 	Isolation *RelayIsolationV1 `json:"isolation,omitempty" yaml:"isolation,omitempty"`
 	Task      *RelayTaskV1      `json:"task" yaml:"task"`
 	// Quota is the reading the relay's quota guard decides on (#24846 H6).
 	// Absent when the relay predates it.
 	Quota *RelayQuotaV1 `json:"quota,omitempty" yaml:"quota,omitempty"`
+	// HandBack is the relay's last `hivectl relay hand-back`, while that
+	// request stands.
+	HandBack *RelayHandBackV1 `json:"hand_back,omitempty" yaml:"hand_back,omitempty"`
 	// UpdatedAt is when the relay last wrote its status file, when known.
 	UpdatedAt string `json:"updated_at,omitempty" yaml:"updated_at,omitempty"`
 }
@@ -75,6 +83,20 @@ type RelayTaskV1 struct {
 	Repo      string `json:"repo,omitempty" yaml:"repo,omitempty"`
 	Number    *int   `json:"number,omitempty" yaml:"number,omitempty"`
 	StartedAt string `json:"started_at,omitempty" yaml:"started_at,omitempty"`
+	// PausedAt is when the relay froze the task's agent; HoldDeadline is when
+	// the hive releases a task paused that long, when the hive said.
+	PausedAt     string `json:"paused_at,omitempty" yaml:"paused_at,omitempty"`
+	HoldDeadline string `json:"hold_deadline,omitempty" yaml:"hold_deadline,omitempty"`
+}
+
+// RelayHandBackV1 is where a hand-back stands: "sent" (the relay released the
+// task and stopped its agent; the hub has not answered yet), "released" (the
+// hub acknowledged), "no_task" (there was nothing to hand back) or
+// "unsupported" (the hub is not connected or does not take the frame).
+type RelayHandBackV1 struct {
+	TaskID     string `json:"task_id,omitempty" yaml:"task_id,omitempty"`
+	State      string `json:"state" yaml:"state"`
+	ReleasedAt string `json:"released_at,omitempty" yaml:"released_at,omitempty"`
 }
 
 // relayStatusSnapshot is the subset of relay-status.json the v1 projection
@@ -87,17 +109,38 @@ type relayStatusSnapshot struct {
 		Readiness string `json:"readiness"`
 	} `json:"subscriptions"`
 	CurrentTask *struct {
-		Repository *string `json:"repository"`
-		TaskID     *string `json:"task_id"`
-		Issue      *int    `json:"issue"`
-		StartedAt  string  `json:"started_at"`
-		Draining   bool    `json:"draining"`
+		Repository   *string `json:"repository"`
+		TaskID       *string `json:"task_id"`
+		Issue        *int    `json:"issue"`
+		StartedAt    string  `json:"started_at"`
+		Draining     bool    `json:"draining"`
+		PausedAt     *string `json:"paused_at"`
+		HoldDeadline *string `json:"hold_deadline"`
 	} `json:"current_task"`
-	Quota      *RelayQuotaV1 `json:"quota"`
-	IdleReason *string       `json:"idle_reason"`
-	CLIReason  *string       `json:"cli_reason"`
+	Quota *RelayQuotaV1 `json:"quota"`
+	// QuotaHoldReason is the relay's own name for why its quota guard holds,
+	// e.g. "quota_unmeasurable" when no reading is available.
+	QuotaHoldReason *string `json:"quota_hold_reason"`
+	// LoginHold is set while an expired login holds the relay.
+	LoginHold *struct {
+		Reason string `json:"reason"`
+		Login  string `json:"login"`
+	} `json:"login_hold"`
+	IdleReason *string `json:"idle_reason"`
+	CLIReason  *string `json:"cli_reason"`
 	// Drain is true while the relay honours a `hivectl relay drain` request.
 	Drain bool `json:"drain"`
+	// Control is the directive the relay honours ("drain", "pause",
+	// "hand_back"); relays older than pause do not write it.
+	Control *string `json:"control"`
+	// PauseError says why the relay could not freeze its agent.
+	PauseError *string `json:"pause_error"`
+	HandBack   *struct {
+		RequestedAt string  `json:"requested_at"`
+		TaskID      *string `json:"task_id"`
+		State       string  `json:"state"`
+		ReleasedAt  *string `json:"released_at"`
+	} `json:"hand_back"`
 }
 
 // InstanceRelayStatus reports the v1 status of the relay whose instance
@@ -142,6 +185,19 @@ func InstanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 		status.UpdatedAt = info.ModTime().UTC().Format(time.RFC3339)
 	}
 	status.Quota = snap.Quota
+	control := ""
+	if snap.Control != nil {
+		control = *snap.Control
+	}
+	if hb := snap.HandBack; hb != nil && control == relayDirectiveHandBack {
+		status.HandBack = &RelayHandBackV1{State: hb.State}
+		if hb.TaskID != nil {
+			status.HandBack.TaskID = *hb.TaskID
+		}
+		if hb.ReleasedAt != nil {
+			status.HandBack.ReleasedAt = *hb.ReleasedAt
+		}
+	}
 	if task := snap.CurrentTask; task != nil {
 		status.Task = &RelayTaskV1{Number: task.Issue, StartedAt: task.StartedAt}
 		if task.TaskID != nil {
@@ -150,8 +206,26 @@ func InstanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 		if task.Repository != nil {
 			status.Task.Repo = shortRepository(*task.Repository)
 		}
+		if task.PausedAt != nil {
+			status.Task.PausedAt = *task.PausedAt
+		}
+		if task.HoldDeadline != nil {
+			status.Task.HoldDeadline = *task.HoldDeadline
+		}
 		status.State = RelayStateWorking
 		switch {
+		case control == relayDirectivePause && task.PausedAt != nil:
+			status.State, status.Reason = RelayStatePaused, "pause_requested"
+		case control == relayDirectivePause:
+			status.Reason = "pause_pending"
+			if snap.PauseError != nil && *snap.PauseError != "" {
+				status.Reason = "pause_" + *snap.PauseError
+			}
+		case control == relayDirectiveHandBack:
+			status.Reason = "hand_back_pending"
+			if status.HandBack != nil && status.HandBack.State == "unsupported" {
+				status.Reason = "hand_back_unsupported"
+			}
 		case snap.Drain:
 			status.State, status.Reason = RelayStateDraining, "drain_requested"
 		case task.Draining:
@@ -159,13 +233,28 @@ func InstanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 		}
 		return status
 	}
-	if snap.Drain {
+	switch {
+	case control == relayDirectivePause:
+		status.State, status.Reason = RelayStatePaused, "pause_requested"
+		return status
+	case control == relayDirectiveHandBack:
+		status.State, status.Reason = RelayStateIdle, "handed_back"
+		return status
+	case snap.Drain:
 		status.State, status.Reason = RelayStateIdle, "drained"
+		return status
+	}
+	if snap.LoginHold != nil {
+		status.State, status.Reason = RelayStateHeld, "login_expired"
+		status.Login = snap.LoginHold.Login
 		return status
 	}
 	for _, sub := range snap.Subscriptions {
 		if sub.Readiness == "quota-held" {
 			status.State, status.Reason = RelayStateHeld, "quota_held"
+			if snap.QuotaHoldReason != nil && *snap.QuotaHoldReason == "quota_unmeasurable" {
+				status.Reason = "quota_unmeasurable"
+			}
 			return status
 		}
 	}

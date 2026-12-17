@@ -11,7 +11,7 @@ import (
 // same verdict; logging and auditing it each sweep wrote 79 WARNs in 10m for
 // one agent stuck on a modal overlay and self-reported that as a fleet
 // defect. An hour keeps a persistent verdict visible in the log and audit
-// ring while staying below the self-report repeat threshold (5 in 10m).
+// ring without repeating it every sweep.
 const observeDecisionRelogInterval = time.Hour
 
 // observeDecisionLog records when each observe-mode decision (action +
@@ -65,11 +65,20 @@ func (r *Reconciler) reportObservePauseLocked(name string, rec *agentRecord, cls
 
 // reportObserveRestartLocked logs and audits an observe-mode would-restart
 // verdict, at most once per observeDecisionRelogInterval. Caller holds r.mu.
+//
+// The line is Info, not Warn (hivecommons/hive#24872). The self-report feed
+// keys a log-fed condition by message alone, so the per-agent window above
+// does not bound the fleet-wide count: a hive with five or more idle agents
+// at a bare shell logs one line each in a single sweep and crosses the
+// agent_lifecycle_repeated threshold on what observe mode is supposed to
+// say. The verdict is a dry run with no action taken; the audit entry and
+// the Ready=False condition are its durable record, and the manager's crash
+// loop, which owns recovery in observe mode, logs its own failures.
 func (r *Reconciler) reportObserveRestartLocked(name string, rec *agentRecord, cls Classification, now time.Time) {
 	if !shouldReportObserveDecisionLocked(rec, auditActionRestart, cls.Class, now) {
 		return
 	}
-	r.logger.Warn("watchdog: would restart dead agent (observe mode; no action taken)",
+	r.logger.Info("watchdog: would restart dead agent (observe mode; no action taken)",
 		"agent", name, "class", string(cls.Class), "reason", cls.Reason, "mode", string(r.settings.Mode))
 	r.audit(auditActionFor(auditActionRestart, false),
 		fmt.Sprintf("would restart: class=%s reason=%s", cls.Class, cls.Reason), name)

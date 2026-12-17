@@ -58,11 +58,8 @@ type hubTarget struct {
 // hosted spoke is pointed at its hub by environment, never by hive.yaml.
 // HIVE_CLUSTER_ID only overrides the cluster id when set.
 func resolveHubTarget(hub config.HubConfig, envHubURL, envClusterID string) hubTarget {
-	t := hubTarget{url: hub.URL, enabled: hub.Enabled, clusterID: hub.ClusterID}
-	if envHubURL != "" {
-		t.url = envHubURL
-		t.enabled = true
-	}
+	eff := hub.WithEnv(envHubURL)
+	t := hubTarget{url: eff.URL, enabled: eff.Enabled, clusterID: hub.ClusterID}
 	if envClusterID != "" {
 		t.clusterID = envClusterID
 	}
@@ -72,7 +69,7 @@ func resolveHubTarget(hub config.HubConfig, envHubURL, envClusterID string) hubT
 // heartbeatsToHub reports whether main() should start the hub heartbeat: the
 // hub must be enabled AND reachable by URL.
 func (t hubTarget) heartbeatsToHub() bool {
-	return t.enabled && t.url != ""
+	return config.HubConfig{Enabled: t.enabled, URL: t.url}.HeartbeatsToHub()
 }
 
 func shouldCollectHeartbeatClusterHealth(clusterID string) bool {

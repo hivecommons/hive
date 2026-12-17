@@ -663,6 +663,16 @@
     .table-wrap { overflow: visible; margin: 0 auto; position: relative; }
     .hive-menu-cell:hover .hive-menu-dropdown,
     .hive-menu-cell:focus-within .hive-menu-dropdown { display: block !important; }
+    /* Shared ⋯ trigger, used by the fleet table and the Beginner card. */
+    .hive-menu-trigger { background: none; border: none; padding: var(--sp-1) var(--sp-2); color: var(--muted); font: inherit; font-size: var(--fs-lg); line-height: 1; cursor: pointer; user-select: none; border-radius: var(--r-sm); }
+    .hive-menu-trigger:hover, .hive-menu-trigger[aria-expanded="true"] { color: var(--text); background: color-mix(in srgb,var(--hub-dashboard-accent) 8%,transparent); }
+    .hive-menu-trigger:focus-visible { outline: 2px solid var(--hub-dashboard-accent); outline-offset: 2px; }
+    /* the dropdown opens when the trigger reports expanded (click/keyboard) */
+    .hive-menu-trigger[aria-expanded="true"] + .hive-menu-dropdown { display: block !important; }
+    /* Beginner card: the ⋯ sits in the action area beside "Open your hive". */
+    .hive-menu-card { position: relative; display: inline-flex; align-items: center; flex: none; }
+    .hive-menu-card:focus-within .hive-menu-dropdown { display: block !important; }
+    .hive-menu-item--disabled { opacity: 0.45; cursor: not-allowed; }
     .hive-menu-item { display: block; padding: var(--sp-3) var(--sp-5); color: var(--text); text-decoration: none; font-size: var(--fs-sm); cursor: pointer; }
     .hive-menu-sep { border-top: 1px solid var(--hub-dashboard-line); margin: var(--sp-2) var(--sp-0); }
     .hive-menu-dropdown a:hover, .hive-menu-dropdown div[onclick]:hover { background: color-mix(in srgb,var(--hub-dashboard-accent) 8%,transparent); border-radius: var(--r-sm); }
@@ -1024,6 +1034,8 @@
     .ss-badge { font-size: var(--fs-xs); padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); border: 1px solid var(--border); color: var(--muted); }
     .ss-badge.on { color: var(--green); border-color: var(--green); }
     .ss-badge.pending { color: var(--amber); border-color: var(--amber); }
+    .ss-badge.fail { color: var(--red); border-color: var(--red); }
+    .ss-hive-build { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
     @keyframes spin { to { transform: rotate(360deg); } }
     @keyframes toast-in { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
     .hive-confirm-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 150; display: flex; align-items: center; justify-content: center; }
@@ -1546,6 +1558,7 @@
 
     <!-- Self-hosted hives the signed-in user registered through the
          self-service form (#18145): online badge, last accepted heartbeat,
+         build line (commit, channel, N behind, upgrade state — #24914),
          owner action buttons (Upgrade, Restart, Pause, Resume — #24791) with
          pending/delivered state, Rotate key and Remove. Hidden unless
          /api/hub/selfservice/status says the feature is on; filled by
@@ -10102,7 +10115,12 @@
        any guide or setting option" — because this is the hub. The callout
        names the owner's hive, links it with the SAME href the row's hive-name
        cell uses, and points at the row's ⋯ menu where permissions, pause,
-       funding and delete live.
+       funding and delete live. A Beginner card carries that SAME menu (one
+       implementation: hiveMenuEntries/hiveMenuHTML), so the line names an
+       affordance the tier actually renders. Entries the viewer's role cannot
+       use are greyed with the reason, never dropped silently, and every
+       write still goes to the same server-side role check and the same
+       confirmation as the fleet table's menu.
 
        Dismissal is per viewer + hive in localStorage, storing the sorted list
        of attention kinds (drift signals + live fleet alerts) visible at
@@ -10116,20 +10134,136 @@
        banners. */
     var SPOKE_POINTER_MAX_FULL = 2;
     var HIVE_MENU_HINT = 'Manage: permissions, pause, funding, delete…';
-    /* The ⋮ glyph is focusable and the dropdown opens on :focus-within, so a
-       keyboard user already sees the menu on Tab. Enter/Space/ArrowDown move
-       focus into the first item (the dropdown items are anchors / onclick
-       divs, so they need tabindex to take focus); Escape returns to the glyph. */
+    /* The Beginner card advertises exactly the actions its guidance line
+       names. Selecting by entry id keeps ONE item builder for every surface:
+       the card filters hiveMenuEntries() to this set instead of copying the
+       table's markup. Any change here must keep SPOKE_POINTER_MENU_LINE in
+       step (the guard test asserts it). */
+    var BEGINNER_MENU_IDS = ['permissions', 'pause', 'funding', 'delete'];
+    /* hiveMenuEntries builds the management menu ONCE for the fleet table's ⋯
+       cell and the Beginner card. The handlers, permission gates and
+       confirmations are identical on both surfaces, and each handler POSTs to
+       an endpoint that re-checks the role server-side - there is no
+       beginner-specific write path. opts.showDisabled renders an entry the
+       viewer may not use as a greyed item whose title says why, so a surface
+       that advertises a fixed action set never promises something silently
+       missing. The table keeps its historical behaviour (unusable entries
+       absent) because it advertises no fixed set. */
+    function hiveMenuEntries(h, opts) {
+      opts = opts || {};
+      var isHosted = h.hiveType === 'hosted' || (h.id && (h.id.indexOf('hosted-') === 0 || h.id.indexOf('saas-') === 0));
+      var isLocal = !isHosted;
+      var canConvert = isLocal && h.role === 'owner' && (_userQuota < 0 || _userQuota > _userUsed);
+      var canBreaker = isHosted && (h.role === 'owner' || _isAdmin);
+      var rb = resolvedBase(h);
+      var contributeUrl = rb ? rb + '/contribute' : '';
+      var apiBase = rb ? esc(rb) : '';
+      var entries = [];
+      function add(id, allowed, html, label, reason) {
+        if (allowed) { entries.push({id: id, html: html}); return; }
+        if (opts.showDisabled && label) {
+          entries.push({id: id, html: '<div class="hive-menu-item hive-menu-item--disabled" aria-disabled="true" aria-label="' + escAttr(label + ': ' + reason) + '" title="' + escAttr(reason) + '">' + label + '</div>'});
+        }
+      }
+      if (_profileShareHiveIDs.has(h.id)) entries.push({id: 'profile-share', html: '<a href="/profile-share?hive=' + encodeURIComponent(h.id) + '" class="hive-menu-item">Profile sharing</a>'});
+      if (_isAdmin && h.provStatus === 'available' && !h.assigning) entries.push({id: 'assign-claim', html: '<div onclick="openAssignModal(\'' + esc(h.id) + '\')" class="hive-menu-item" style="color:var(--green);font-weight:600">Assign / Claim</div><div class="hive-menu-sep"></div>'});
+      /* Reset assignment: escape hatch for a placeholder wedged at
+         assigned && !claim_delivered (assignedUnclaimed) — its spoke never
+         reported the project back, so it can be neither re-approved (needs a
+         pending request) nor re-assigned (needs an available slot). This
+         returns the slot to the pool so it can be re-armed. Admin-only,
+         mirroring the endpoint's own guard. */
+      if (_isAdmin && h.assignedUnclaimed) entries.push({id: 'reset-assignment', html: '<div onclick="resetAssignment(\'' + esc(h.id) + '\',\'' + esc(h.name || h.id) + '\')" class="hive-menu-item" style="color:#d29922;font-weight:600">Reset assignment</div><div class="hive-menu-sep"></div>'});
+      if (contributeUrl) entries.push({id: 'contribute', html: '<a href="' + contributeUrl + '" target="_blank" class="hive-menu-item">Contribute</a>'});
+      if (h.snapshotUrl) entries.push({id: 'preview', html: '<a href="' + esc(h.snapshotUrl) + '" target="_blank" class="hive-menu-item">Preview</a>'});
+      if (apiBase) entries.push({id: 'api-docs', html: '<a href="' + apiBase + '/api/docs" target="_blank" class="hive-menu-item">API Docs</a>'});
+      if (entries.length > 0 && (canConvert || isHosted || isLocal)) entries.push({id: 'sep-1', html: '<div class="hive-menu-sep"></div>'});
+      if (canConvert) entries.push({id: 'convert', html: '<div onclick="openConvert(this)" data-hive-id="' + esc(h.id) + '" data-dash-url="' + esc(h.dashboardUrl||'') + '" data-org="' + esc(h.org) + '" data-repos="' + esc((h.repos||[]).join(', ')) + '" data-primary="' + esc(h.primaryRepo) + '" data-level="' + (h.acmmLevel||1) + '" data-name="' + esc(h.name||'') + '" class="hive-menu-item">Convert to Hosted</div>'});
+      add('permissions', canManageAccess(h),
+        '<div onclick="openAccessModal(\'' + esc(h.id) + '\',\'' + esc(h.dashboardUrl || '') + '\')" class="hive-menu-item">Permissions</div>',
+        'Permissions', 'Needs read-write or higher on this hive');
+      /* Timeline is owner-or-admin, matching the API's authorization. */
+      if (isHosted && (h.role === 'owner' || _isAdmin)) entries.push({id: 'timeline', html: '<div onclick="openTimelineModal(\'' + esc(h.id) + '\',\'' + esc(h.name || h.id) + '\')" class="hive-menu-item">Activity Timeline</div>'});
+      /* Pause/Resume hive (#15092): the spoke's own top-bar "running ⏸"
+         fleet breaker, reachable without opening its dashboard. */
+      var breakerOn = hiveBreakerAgents(h).length > 0;
+      var breakerLabel = breakerOn ? '▶︎ Resume hive' : '⏸︎ Pause hive';
+      add('pause', canBreaker,
+        '<div onclick="setHiveBreaker(\'' + esc(h.id) + '\',\'' + esc(h.name || h.id) + '\',' + (!breakerOn) + ')" class="hive-menu-item">' + breakerLabel + '</div>',
+        breakerLabel, isHosted ? 'Only the hive owner or a hub admin can pause this hive' : 'Only hosted hives can be paused from the hub');
+      add('funding', roleAtLeast(h.role, 'read-write') || _isAdmin,
+        '<div onclick="openOpenRouterFundModal(\'' + esc(h.id) + '\',\'' + esc(h.name || h.id) + '\')" class="hive-menu-item">⚡ Fund with OpenRouter</div>',
+        '⚡ Fund with OpenRouter', 'Needs read-write or higher on this hive');
+      if (_isAdmin && isHosted) entries.push({id: 'banner', html: '<div onclick="openBannerForHive(\'' + esc(h.id) + '\',\'' + esc(h.name || h.id) + '\')" class="hive-menu-item">Send Banner</div>'});
+      /* Reset App clears ONLY the spoke's installation_id, which makes
+         HasUsableApp() false and prompts the owner to install the App again.
+         Admin-only and hosted-only, matching the endpoint's own guard. The
+         case it exists for: a hive provisioned with its own GitHub App keeps
+         that App's installation_id after its identity is moved to the fleet
+         App, so every field reads correct while freshly minted tokens 404. */
+      if (_isAdmin && isHosted) entries.push({id: 'reset-app', html: '<div onclick="resetHiveApp(\'' + esc(h.id) + '\',\'' + esc(h.name || h.id) + '\')" class="hive-menu-item">Reset Forge App</div>'});
+      /* Restart Spoke rolling-restarts every instance reporting as this
+         hive. The case it exists for: two instances alternating as one hive
+         (conflictingReporters drift) on a cluster the hub cannot reach —
+         the heartbeat is the only channel, and a restart sheds the stale
+         instance while costing the healthy one a single rolling restart. */
+      if (_isAdmin && isHosted) entries.push({id: 'restart-spoke', html: '<div onclick="restartHiveSpoke(\'' + esc(h.id) + '\',\'' + esc(h.name || h.id) + '\')" class="hive-menu-item">Restart Spoke</div>'});
+      if (isLocal && h.role === 'owner') entries.push({id: 'remove', html: '<div onclick="removeLocalHive(\'' + esc(h.id) + '\')" class="hive-menu-item">Remove</div>'});
+      add('delete', isHosted && h.role === 'owner',
+        '<div class="hive-menu-sep"></div><div onclick="deleteHive(\'' + esc(h.id) + '\')" class="hive-menu-item" style="color:#f85149">Delete</div>',
+        'Delete', isHosted ? 'Only the hive owner can delete this hive' : 'Only hosted hives can be deleted from the hub');
+      return entries;
+    }
+    /* hiveMenuHTML renders the shared trigger + dropdown. The trigger is a
+       real button carrying aria-haspopup/aria-expanded; toggleHiveMenu keeps
+       the attribute in step, Escape closes the menu and returns focus to the
+       trigger, and Enter/Space/ArrowDown move focus into the first item (the
+       items are anchors / onclick divs, so they need tabindex to take focus).
+       opts: id (unique menu id), only (entry-id allowlist), showDisabled,
+       badge (extra markup beside the trigger), align ('right' for cards). */
+    function hiveMenuHTML(h, opts) {
+      opts = opts || {};
+      var entries = hiveMenuEntries(h, opts);
+      if (opts.only) entries = entries.filter(function(e) { return opts.only.indexOf(e.id) >= 0; });
+      if (!entries.length) return '';
+      var menuId = opts.id || ('hive-menu-card-' + String(h.id || '').replace(/[^A-Za-z0-9_-]/g, '-'));
+      var items = entries.map(function(e) { return e.html; }).join('');
+      var pos = opts.align === 'right' ? 'left:auto;right:0' : 'left:0;bottom:auto';
+      return '<button type="button" class="hive-menu-trigger" aria-haspopup="menu" aria-expanded="false" aria-label="Manage hive" title="' + HIVE_MENU_HINT + '" onclick="toggleHiveMenu(' + jsArg(menuId) + ',this)" onkeydown="hiveMenuKey(event)">&#8942;</button>' +
+        (opts.badge || '') +
+        '<div class="hive-menu-dropdown" id="' + escAttr(menuId) + '" onkeydown="hiveMenuKey(event)" style="display:none;position:absolute;' + pos + ';background:var(--hub-dashboard-surface);border:1px solid var(--hub-dashboard-line);border-radius:8px;min-width:160px;padding:var(--sp-2) var(--sp-0);z-index:1000;box-shadow:0 8px 24px rgba(0,0,0,0.5)">' + items + '</div>';
+    }
+    function hiveMenuTriggerCell(trigger) {
+      if (!trigger) return null;
+      return trigger.closest('.hive-menu-cell') || trigger.closest('.hive-menu-card');
+    }
+    function hiveMenuClose(cell, focusTrigger) {
+      if (!cell) return;
+      var menu = cell.querySelector('.hive-menu-dropdown');
+      if (menu) menu.style.display = 'none';
+      var trigger = cell.querySelector('.hive-menu-trigger');
+      if (trigger) {
+        trigger.setAttribute('aria-expanded', 'false');
+        if (focusTrigger) trigger.focus();
+      }
+    }
     function hiveMenuKey(ev) {
-      var cell = ev.currentTarget.closest('.hive-menu-cell');
+      var cell = hiveMenuTriggerCell(ev.currentTarget);
       if (!cell) return;
       if (ev.key === 'Enter' || ev.key === ' ' || ev.key === 'ArrowDown') {
         ev.preventDefault();
+        var menu = cell.querySelector('.hive-menu-dropdown');
+        if (menu) menu.style.display = 'block';
+        /* currentTarget is the trigger when it is focused, but the dropdown
+           also carries this handler so Escape works from inside an item;
+           aria-expanded belongs on the trigger in either case. */
+        var trigger = cell.querySelector('.hive-menu-trigger');
+        if (trigger) trigger.setAttribute('aria-expanded', 'true');
         var items = cell.querySelectorAll('.hive-menu-dropdown a, .hive-menu-dropdown [onclick]');
         items.forEach(function(it) { if (!it.hasAttribute('tabindex')) it.setAttribute('tabindex', '0'); });
         if (items.length) items[0].focus();
       } else if (ev.key === 'Escape') {
-        ev.currentTarget.blur();
+        hiveMenuClose(cell, true);
       }
     }
     var _spokePointerHives = [];
@@ -10212,6 +10346,10 @@
         '<span class="spoke-callout-crumb"><span>Open it</span> &rarr; <span>&#129517; Guide</span> &rarr; <span>Install the Forge App</span></span></div>';
     }
 
+    /* The Beginner card renders the same ⋯ menu this line points at (see
+       BEGINNER_MENU_IDS), so the sentence names controls that exist at the
+       tier that shows it. Keep the two in step: the menu guard test asserts
+       every action named here is offered by the card's menu. */
     var SPOKE_POINTER_MENU_LINE = '<div class="spoke-callout-line">Use <span class="spoke-kbd-dots" aria-label="the row menu">&#8942;</span> on your hive’s row to manage <b>permissions</b>, <b>pause</b>, <b>funding</b> or <b>delete</b>.</div>';
 
     function spokeDismissButton(idsCsv) {
@@ -10543,6 +10681,7 @@
             beginnerNameHTML(h, label.line1) +
             '<span class="hub-beginner-state ' + state.cls + '">' + state.word + '</span>' +
             open +
+            '<span class="hive-menu-card">' + hiveMenuHTML(h, {only: BEGINNER_MENU_IDS, showDisabled: true, align: 'right'}) + '</span>' +
           '</div>' +
           '<div class="hub-beginner-facts">' +
             (repoFact ? '<span>Works on ' + repoFact + '</span>' : '') +
@@ -10751,7 +10890,6 @@
         /* A paused hive says so in the row, next to its mode (#19778). */
         modeCell += hivePausedPill(h, canBreaker);
         var rb = resolvedBase(h);
-        var contributeUrl = rb ? rb + '/contribute' : '';
         var actions = '';
         if (canConvert) {
           actions = '<button class="hv-btn btn-primary btn-sm" onclick="openConvert(this)" data-hive-id="' + esc(h.id) + '" data-dash-url="' + esc(h.dashboardUrl||'') + '" data-org="' + esc(h.org) + '" data-repos="' + esc((h.repos||[]).join(', ')) + '" data-primary="' + esc(h.primaryRepo) + '" data-level="' + (h.acmmLevel||1) + '" data-name="' + esc(h.name||'') + '">Convert to Hosted</button>';
@@ -10768,48 +10906,6 @@
         var dashUrl = dashboardLink(h);
         var snapUrl = snapshotLink(h);
         var apiUrl = apiLink(h);
-        var menuItems = [];
-        if (_profileShareHiveIDs.has(h.id)) menuItems.push('<a href="/profile-share?hive=' + encodeURIComponent(h.id) + '" class="hive-menu-item">Profile sharing</a>');
-        if (_isAdmin && h.provStatus === 'available' && !h.assigning) menuItems.push('<div onclick="openAssignModal(\'' + esc(h.id) + '\')" class="hive-menu-item" style="color:var(--green);font-weight:600">Assign / Claim</div><div class="hive-menu-sep"></div>');
-        /* Reset assignment: escape hatch for a placeholder wedged at
-           assigned && !claim_delivered (assignedUnclaimed) — its spoke never
-           reported the project back, so it can be neither re-approved (needs a
-           pending request) nor re-assigned (needs an available slot). This
-           returns the slot to the pool so it can be re-armed. Admin-only,
-           mirroring the endpoint's own guard. */
-        if (_isAdmin && h.assignedUnclaimed) menuItems.push('<div onclick="resetAssignment(\'' + esc(h.id) + '\',\'' + esc(h.name || h.id) + '\')" class="hive-menu-item" style="color:#d29922;font-weight:600">Reset assignment</div><div class="hive-menu-sep"></div>');
-        if (contributeUrl) menuItems.push('<a href="' + contributeUrl + '" target="_blank" class="hive-menu-item">Contribute</a>');
-        if (h.snapshotUrl) menuItems.push('<a href="' + esc(h.snapshotUrl) + '" target="_blank" class="hive-menu-item">Preview</a>');
-        var apiBase = rb ? esc(rb) : '';
-        if (apiBase) menuItems.push('<a href="' + apiBase + '/api/docs" target="_blank" class="hive-menu-item">API Docs</a>');
-        if (menuItems.length > 0 && (canConvert || isHosted || isLocal)) menuItems.push('<div class="hive-menu-sep"></div>');
-        if (canConvert) menuItems.push('<div onclick="openConvert(this)" data-hive-id="' + esc(h.id) + '" data-dash-url="' + esc(h.dashboardUrl||'') + '" data-org="' + esc(h.org) + '" data-repos="' + esc((h.repos||[]).join(', ')) + '" data-primary="' + esc(h.primaryRepo) + '" data-level="' + (h.acmmLevel||1) + '" data-name="' + esc(h.name||'') + '" class="hive-menu-item">Convert to Hosted</div>');
-        if (canManageAccess(h)) menuItems.push('<div onclick="openAccessModal(\'' + esc(h.id) + '\',\'' + esc(h.dashboardUrl || '') + '\')" class="hive-menu-item">Permissions</div>');
-        /* Timeline is owner-or-admin, matching the API's authorization. */
-        if (isHosted && (h.role === 'owner' || _isAdmin)) menuItems.push('<div onclick="openTimelineModal(\'' + esc(h.id) + '\',\'' + esc(h.name || h.id) + '\')" class="hive-menu-item">Activity Timeline</div>');
-        /* Pause/Resume hive (#15092): the spoke's own top-bar "running ⏸"
-           fleet breaker, reachable without opening its dashboard. */
-        if (canBreaker) {
-          var breakerOn = hiveBreakerAgents(h).length > 0;
-          menuItems.push('<div onclick="setHiveBreaker(\'' + esc(h.id) + '\',\'' + esc(h.name || h.id) + '\',' + (!breakerOn) + ')" class="hive-menu-item">' + (breakerOn ? '▶︎ Resume hive' : '⏸︎ Pause hive') + '</div>');
-        }
-        if (roleAtLeast(h.role, 'read-write') || _isAdmin) menuItems.push('<div onclick="openOpenRouterFundModal(\'' + esc(h.id) + '\',\'' + esc(h.name || h.id) + '\')" class="hive-menu-item">⚡ Fund with OpenRouter</div>');
-        if (_isAdmin && isHosted) menuItems.push('<div onclick="openBannerForHive(\'' + esc(h.id) + '\',\'' + esc(h.name || h.id) + '\')" class="hive-menu-item">Send Banner</div>');
-        /* Reset App clears ONLY the spoke's installation_id, which makes
-           HasUsableApp() false and prompts the owner to install the App again.
-           Admin-only and hosted-only, matching the endpoint's own guard. The
-           case it exists for: a hive provisioned with its own GitHub App keeps
-           that App's installation_id after its identity is moved to the fleet
-           App, so every field reads correct while freshly minted tokens 404. */
-        if (_isAdmin && isHosted) menuItems.push('<div onclick="resetHiveApp(\'' + esc(h.id) + '\',\'' + esc(h.name || h.id) + '\')" class="hive-menu-item">Reset Forge App</div>');
-        /* Restart Spoke rolling-restarts every instance reporting as this
-           hive. The case it exists for: two instances alternating as one hive
-           (conflictingReporters drift) on a cluster the hub cannot reach —
-           the heartbeat is the only channel, and a restart sheds the stale
-           instance while costing the healthy one a single rolling restart. */
-        if (_isAdmin && isHosted) menuItems.push('<div onclick="restartHiveSpoke(\'' + esc(h.id) + '\',\'' + esc(h.name || h.id) + '\')" class="hive-menu-item">Restart Spoke</div>');
-        if (isLocal && h.role === 'owner') menuItems.push('<div onclick="removeLocalHive(\'' + esc(h.id) + '\')" class="hive-menu-item">Remove</div>');
-        if (isHosted && h.role === 'owner') menuItems.push('<div class="hive-menu-sep"></div><div onclick="deleteHive(\'' + esc(h.id) + '\')" class="hive-menu-item" style="color:#f85149">Delete</div>');
         var sha = h.gitHash || '';
         /* Drift folded ONTO Version: config drift is overwhelmingly "this hive's
            version/branch differs from the fleet", so the drift indicator reads as
@@ -11357,7 +11453,7 @@
            is unique across both the assigned and unassigned sections. */
         return '<tr id="' + escAttr(hiveRowDomId(h.id)) + '"' + ((i % 2 === 1) ? ' class="hive-row-alt"' : '') + '>' +
           bulkCheckboxCell(h, section || 'all') +
-          '<td class="hive-menu-cell" style="position:relative;width:30px;text-align:center;overflow:visible">' + ('<span role="button" tabindex="0" aria-haspopup="menu" aria-label="Manage hive" title="' + HIVE_MENU_HINT + '" onkeydown="hiveMenuKey(event)" style="cursor:pointer;font-size:var(--fs-lg);color:var(--muted);user-select:none">⋮</span>' + pendingBadge + '<div class="hive-menu-dropdown" style="display:none;position:absolute;left:0;bottom:auto;background:var(--hub-dashboard-surface);border:1px solid var(--hub-dashboard-line);border-radius:8px;min-width:160px;padding:var(--sp-2) var(--sp-0);z-index:1000;box-shadow:0 8px 24px rgba(0,0,0,0.5)">' + menuItems.join('') + '</div>') + '</td>' +
+          '<td class="hive-menu-cell" style="position:relative;width:30px;text-align:center;overflow:visible">' + hiveMenuHTML(h, {id: menuId, badge: pendingBadge}) + '</td>' +
           '<td style="text-align:left;line-height:1.4">' + (function() { var openUrl = hiveOpenURL(h); var dh = openUrl || (rb ? esc(rb) : ''); /* Label derived from the PROJECT (org + primary repo), not by splitting h.name — see hiveLabel. */ var label = hiveLabel(h); var orgName = label.line1; var repoName = label.line2; /* rp is the repo path shown in the GitHub-icon tooltip; use the same doubling-safe path the label shows (repoDisplayLine / hiveLabel), never org + '/' + primaryRepo which doubles the owner on a github.io/GHE hive whose primaryRepo is already 'owner/repo'. */ var rp = repoName || ''; /* The icon href must resolve to a real GitHub path. When primaryRepo already carries 'owner/repo', that pair IS the owner/repo the URL needs (not org, which may be a mis-parsed host); otherwise fall back to org + primaryRepo. */ var hasRepoPath = h.primaryRepo && h.primaryRepo.indexOf('/') !== -1; var rpOwner = hasRepoPath ? h.primaryRepo.split('/')[0] : h.org; var rpName = hasRepoPath ? h.primaryRepo.split('/').slice(1).join('/') : h.primaryRepo; var rpHref = hiveRepoURL(h, rpOwner, rpName); var ghIcon = (rp && rpHref) ? '<a href="' + rpHref + '" target="_blank" style="opacity:0.5;vertical-align:middle" title="' + esc(rp) + '">' + hiveRepoIconSVG(h) + '</a>' : (rp ? '<span style="opacity:0.5;vertical-align:middle" title="' + esc(rp) + '">' + hiveRepoIconSVG(h) + '</span>' : ''); /* vanityDisplay is the friendly host shown in the status bar on hover. rb is resolvedBase(h), which the hub has already overlaid with the claimed vanity_url; it is only a DISPLAY url here, never the click target — see ssoDisplayLink. Empty for a row with no vanity host, which falls back to today's /open href. Only set on rows hiveOpenURL routes through /open: a direct row's dh IS rb already. */ var vanityDisplay = openUrl && rb ? rb : ''; var link = function(text, bold) { if (dh) { return ssoDisplayLink(dh, vanityDisplay, text, bold ? 'hive-name-link' : 'hive-sub-link'); } var s = bold ? 'font-weight:700;color:inherit' : 'color:var(--muted);font-weight:400'; return '<span style="' + s + '">' + esc(text) + '</span>'; }; /* repoLink wraps the second line (the org/repo) in a link to the ACTUAL FORGE REPO (github.com / GHE host), NOT the spoke dashboard: the top line already opens the dashboard, so the repo path should take an operator to the code. rpHref is the same doubling-safe forge URL the repo icon uses (hiveRepoURL(h, rpOwner, rpName)); when it is empty (BYO/mis-parsed host) fall back to plain non-link text, never to the dashboard. */ var repoLink = function(text) { if (rpHref) { return '<a href="' + rpHref + '" target="_blank" rel="noopener" class="hive-sub-link" title="Open repository on ' + escAttr((hiveForgeHost(h) || 'github.com')) + '">' + esc(text) + '</a>'; } return '<span style="color:var(--muted);font-weight:400">' + esc(text) + '</span>'; }; var line1 = dot + ' ' + link(orgName, true) + heartbeatHeart(h) + nameEditAffordance(h); var fcPill = h.online ? failingCheckSummary(h) : ''; /* Forge egress broken, pod healthy: the labelled pill replaces the stale-advisory pill and the github_auth entry (failingChecks already drops it), but any other failing check still renders beside it. Not re-gated on h.online here because the hub already blanks forgeUnreachableLabel for offline hives (forgeUnreachableLabel in Go), so the rule cannot drift between the API and this row. */ var fuPill = forgeUnreachableSummary(h); /* Advisory-staleness pill sits right beside the failing-check pill: both are "something is quietly wrong with this working hive" signals, and advisoryStaleSummary already self-suppresses (empty string) unless the hub flagged the digest stale, so unaffected rows are pixel-identical. */ var advPill = h.online && !fuPill ? advisoryStaleSummary(h) : ''; /* Advisory finding-count pill rides beside the staleness pill and carries the "(top N)" marker when the spoke capped its digest. */ var advCountPill = h.online ? advisoryFindingsSummary(h) : ''; /* Dead-link pill is deliberately NOT gated on h.online: the entire point is a hive that IS online and heartbeating while its public URL is broken, so gating it the way the other pills are gated would hide exactly the case it exists to surface. */ var dlPill = deadLinkSummary(h); var privatePill = privateURLSummary(h); /* Inference-auth pill: like the dead-link pill it is NOT gated on h.online, because the hive being online while every inference call 401s is exactly the case it surfaces. */ var iaPill = inferenceAuthSummary(h); var rsPill = restartStormSummary(h); /* Inline access faces sit on the name cell's second line, immediately after this row's own role badge: the badge already answers "what am I on this hive", so the co-members read as the natural continuation of the same thought, in the one cell that is left-aligned and has room to grow. It also keeps them out of the 16 dense metric columns, none of which is about people. Empty string when the viewer is the only member, so those rows are pixel-identical to today. */ var accessFaces = hiveAccessAvatars(h); /* Keyed off repoName, not orgName: line 1 now always carries SOME identity, so the presence of a second line is decided purely by whether there is a repo to put on it. Without a repo the row still shows the GitHub icon, role badge, faces and failing-check pill on the compact variant. */ var line2 = repoName ? '<div style="padding-left:18px;font-size:var(--fs-base)">' + repoLink(repoName) + ' ' + ghIcon + ' ' + roleBadge(h.role) + accessFaces + fuPill + fcPill + advPill + advCountPill + dlPill + privatePill + iaPill + rsPill + '</div>' : '<div style="padding-left:18px">' + ghIcon + ' ' + roleBadge(h.role) + accessFaces + fuPill + fcPill + advPill + advCountPill + dlPill + privatePill + iaPill + rsPill + '</div>'; var line3 = pendingPill ? '<div style="margin-top:var(--sp-2);padding-left:18px">' + pendingPill + '</div>' : ''; return line1 + line2 + line3; })() + '</td>' +
           '<td>' + locationCell + '</td>' +
           '<td style="white-space:nowrap">' + uptimeCell(h) + '</td>' +
@@ -14857,6 +14953,7 @@
             createdAt: v.created_at || '',
             lastHeartbeatAt: v.last_accepted_heartbeat_at || '',
             online: !!v.online,
+            build: selfServiceBuild(v.build),
             pendingActions: (v.pending_actions || []).map(function(a) {
               return {
                 id: String(a.id || ''),
@@ -14900,6 +14997,46 @@
       }
       return bits.join(' ');
     }
+    /* Build and upgrade state from the hive's latest heartbeat (#24914),
+       normalised to camelCase; null for a hive that has not reported any. */
+    function selfServiceBuild(b) {
+      if (!b) return null;
+      return {
+        version: String(b.version || ''),
+        gitHash: String(b.git_hash || ''),
+        channel: String(b.channel || ''),
+        imageTag: String(b.image_tag || ''),
+        autoUpgrade: !!b.auto_upgrade,
+        commitsBehind: (typeof b.commits_behind === 'number') ? b.commits_behind : null,
+        behindRef: String(b.behind_ref || ''),
+        upgrading: !!b.upgrading,
+        upgradeTarget: String(b.upgrade_target || ''),
+        pendingRestart: !!b.upgrade_pending_restart,
+        restartReason: String(b.restart_reason || ''),
+        upgradeFailed: !!b.upgrade_failed,
+        upgradeError: String(b.upgrade_error || ''),
+        upgradeFailedAt: String(b.upgrade_failed_at || '')
+      };
+    }
+    /* One line like a hosted row's build cell: commit and version, channel
+       (or the pinned tag), up to date / N behind, auto-upgrade, and the
+       upgrade state. Parts the spoke did not report are left out. */
+    function selfServiceBuildLine(h) {
+      var b = h.build;
+      if (!b) return '';
+      var bits = [];
+      if (b.gitHash) bits.push('<code title="Running commit">' + esc(b.gitHash) + '</code>');
+      if (b.version) bits.push('<span title="Version">' + esc(b.version) + '</span>');
+      if (b.channel) bits.push('<span class="ss-badge" title="Release channel of the image this hive runs">' + esc(b.channel) + '</span>');
+      else if (b.imageTag) bits.push('<span class="ss-badge" title="Image tag; not a release channel">tag ' + esc(b.imageTag) + '</span>');
+      if (b.commitsBehind === 0) bits.push('<span class="ss-badge on" title="At ' + escAttr(b.behindRef) + '">up to date</span>');
+      else if (b.commitsBehind > 0) bits.push('<span class="ss-badge pending" title="Commits behind ' + escAttr(b.behindRef) + '">' + esc(String(b.commitsBehind)) + ' behind</span>');
+      bits.push('<span title="The spoke\'s own auto_upgrade setting">auto-upgrade ' + (b.autoUpgrade ? 'on' : 'off') + '</span>');
+      if (b.upgrading) bits.push('<span class="ss-badge pending">Upgrading' + (b.upgradeTarget ? ' to ' + esc(b.upgradeTarget) : '') + '</span>');
+      if (b.pendingRestart) bits.push('<span class="ss-badge pending" title="' + escAttr(b.restartReason) + '">restart pending</span>');
+      if (b.upgradeFailed) bits.push('<span class="ss-badge fail" title="' + escAttr(b.upgradeError) + '">upgrade failed' + (b.upgradeFailedAt ? ' ' + esc(selfServiceAgo(b.upgradeFailedAt)) : '') + '</span>' + (b.upgradeError ? ' <span>' + esc(b.upgradeError) + '</span>' : ''));
+      return '<div class="ss-hive-build">' + bits.join(' ') + '</div>';
+    }
     function renderSelfServiceList() {
       var section = document.getElementById('selfservice-section');
       var list = document.getElementById('selfservice-list');
@@ -14928,6 +15065,7 @@
             '<button type="button" class="hv-btn btn-primary btn-sm" onclick="rotateSelfServiceHive(' + jsArg(h.id) + ')" title="Issue a new heartbeat key; the current one keeps working for a short overlap">Rotate key</button>' +
             '<button type="button" class="hv-btn btn-danger btn-sm" onclick="removeSelfServiceHive(' + jsArg(h.id) + ')" title="Revoke the key and remove this hive from the hub">Remove</button>' +
           '</div>' +
+          selfServiceBuildLine(h) +
           '<div class="ss-hive-meta">' +
             selfServiceActionBadges(h) +
             (h.org ? 'org ' + esc(h.org) + ' · ' : '') +
@@ -17026,15 +17164,24 @@
       finally { btns.forEach(function(b) { b.disabled = false; b.textContent = 'Delete'; b.style.opacity = '1'; }); }
     }
 
-    function toggleHiveMenu(menuId) {
+    function toggleHiveMenu(menuId, trigger) {
       var menu = document.getElementById(menuId);
+      if (!menu) return;
       var wasOpen = menu.style.display !== 'none';
       document.querySelectorAll('[id^="hive-menu-"]').forEach(function(m) { m.style.display = 'none'; });
-      if (!wasOpen) menu.style.display = 'block';
+      document.querySelectorAll('.hive-menu-trigger').forEach(function(t) { t.setAttribute('aria-expanded', 'false'); });
+      if (!wasOpen) {
+        menu.style.display = 'block';
+        if (trigger) trigger.setAttribute('aria-expanded', 'true');
+      } else if (trigger) {
+        /* Second click on the open trigger closes the menu and keeps focus. */
+        trigger.focus();
+      }
     }
     document.addEventListener('click', function(e) {
       if (!e.target.closest('[id^="hive-menu-"]') && !e.target.closest('[onclick*="toggleHiveMenu"]')) {
         document.querySelectorAll('[id^="hive-menu-"]').forEach(function(m) { m.style.display = 'none'; });
+        document.querySelectorAll('.hive-menu-trigger[aria-expanded="true"]').forEach(function(t) { t.setAttribute('aria-expanded', 'false'); });
       }
     });
 

@@ -11,6 +11,104 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.274.0)
+
+### Added
+
+- My Hives now shows a self-hosted hive's running commit, version, release channel (or pinned tag), how far it is behind its channel, auto-upgrade, and upgrade state (upgrading, restart pending, or failed with its error) from its heartbeats, like hosted rows ([#24914](https://github.com/hivecommons/hive/issues/24914)).
+
+### Fixed
+
+- TLS handshake timeouts while the unpark sweep lists open GitHub issues now count as transient GitHub fetch failures rather than unclassified runtime errors. The warning remains in local logs ([#24833](https://github.com/hivecommons/hive/issues/24833)).
+- Image builds no longer fail when a cline dependency publishes: the hive and contributor images install cline from a committed lockfile (`src/deploy/cline/package-lock.json`) with `npm ci`, so npm's brief advertise-before-replicas-serve window for a freshly published transitive dependency (which outlasted the retry window from #16666 twice on 2026-12-17) can no longer redden unrelated PR builds; bumping cline is now an explicit lockfile + `CLINE_VERSION` change with a drift check that fails the build if the two diverge ([#24912](https://github.com/hivecommons/hive/issues/24912)).
+- The "no agent can push a fix" escalation now names the PR owner and its mode, shows the exact `review.fixer_agent` YAML to set, and offers another agent's draft fix branch ready to apply; the hive also falls back to any configured push-capable agent and warns at startup when a hive has none (#24923).
+
+## 2026-12-17 (v6.273.0)
+
+### Added
+
+- `hivectl relay pause <name>` freezes a running relay's current agent and reports the task paused to the hive, so it keeps the task up to its maximum hold. `hivectl relay hand-back <name>` gives the task back at once without booking a failure and keeps the relay connected. `relay resume` undoes either. `relay status` now reports `paused` with `paused_at` and `hold_deadline`, and `hivectl capabilities` lists `relay.pause` and `relay.hand_back`, all without a hive checkout ([#24535](https://github.com/hivecommons/hive/issues/24535)).
+- New opt-in setting `review.trusted_approval_satisfies` (off by default): with `review.require_approval` on, a trusted merger's APPROVED review on a PR's current head now stands in for a review swarm verdict that has not been written yet (none, or incomplete) in both the merge-eligibility classifier and the contributor lane, and the review planner stops asking reviewers about that head, so a PR a maintainer already reviewed no longer waits on a swarm that is short of inference or needs a hand merge that skips the lane's gates. The author's own approval never counts, a swarm `changes_requested`, `reject` or `requires_human` on the head still decides, and every other merge gate still applies ([#24888](https://github.com/hivecommons/hive/issues/24888)).
+
+### Changed
+
+- The Warning-budget ratchet job now skips its test, staticcheck install and comparison on a refresh-only head (a verified hive App merge of the base that leaves the PR diff unchanged), the same rule FOSSA and Mutation already use (`src/docs/ci-refresh-only-heads.md`). It still reports success on every head. This trims about 6.8 runner-minutes from each base refresh of a pull request.
+
+### Fixed
+
+- Beginner hive cards now carry the same ⋯ management menu as the fleet table, offering permissions, pause, funding and delete behind the existing role gates and confirmations, so the "Your hive is ready" guidance points at a control the beginner view actually renders and delete is never a one-click action ([#24829](https://github.com/hivecommons/hive/pull/24829)).
+- The open-PR guard now retries a transient GitHub listing failure (a connection reset mid-read, a 5xx) twice with backoff before failing open, so one dropped connection no longer admits claims whose fix PR is already open for a whole failure window; a quota refusal is still not retried ([#24857](https://github.com/hivecommons/hive/issues/24857)).
+- Hive's test binaries that can reach tmux or agent sessions now refuse to start inside a relay or agent pane, with a message naming the rule, and use a private tmux directory. Set `HIVE_ALLOW_LOCAL_GO_TEST=1` to override. ([#24860](https://github.com/hivecommons/hive/issues/24860))
+- A lane that files an issue while its fix is already on a pushed branch can now pass `ready_branch` (`hive-open-issue --ready-branch <branch>`): the issue is filed without the filed-for-help marker so the filer's own claim is admitted, and it is never given the good first issue and help wanted labels or the contributor prompt (#24890, #24891).
+- The stage tracker's Your turn count no longer counts one decision twice: a waiting PR drawn under an issue that is itself waiting is counted once, as the issue, while still wearing its own waiting flag; a waiting PR under an issue that is not waiting still counts ([#24928](https://github.com/hivecommons/hive/issues/24928)).
+
+## 2026-12-17 (v6.272.0)
+
+### Added
+
+- Hive owners can describe what their hive works on during first-run setup. Hives listed publicly on a hub with a blank description also show owners a dashboard reminder that links directly to the Description setting ([#24810](https://github.com/hivecommons/hive/issues/24810)).
+- The contributor relay resolves LiteLLM aliases whose proxy deployments agree on an upstream model. Live Activity, the fleet card, and PR rankings can now show that model and its LiteLLM setup ([#24853](https://github.com/hivecommons/hive/issues/24853)).
+
+### Changed
+
+- "Your turn" is now one concept, one name and one number across the Overview tile, the topbar pill, the sidebar badge and the activity monitor chip ([#24141](https://github.com/hivecommons/hive/issues/24141)). All four read the server's single `your_turn` set (the same block as `waiting_on_human`) and open the same list, which now offers the sub-filters **All**, **Decisions**, **Triage**, **Review & merge** and **Release to agent**. The split names are retired: the "Waiting on you" wording and the 🙋 "Needs human" chip are gone (a stored needs-human filter or an old `am.needsHuman=1` link migrates to Your turn), and the sidebar label preset is renamed "Person-only labels" so it no longer looks like the same count. The Overview card's equation group keeps its own name, **Needs a person** — a different rule the legend and the equation still total, with its tooltip saying so — so the two counts never share a name. "Needs attention" stays the separate health concept for stalled, blocked and permission-failure rows.
+
+### Fixed
+
+- The Activity Monitor's foot pager is tappable on a phone again: the fixed chat button and bottom bar no longer cover the Next chip, the page reserves the whole bottom chrome band instead of the bar alone, and a reveal stops the pager above it ([#24831](https://github.com/hivecommons/hive/issues/24831)).
+- The fleet card no longer reports another contributor's live fix dispatch as "booked in flight on a dropped connection"; it now checks dispatches against fix tasks held by every live relay, and only a dispatch no connection holds reads as orphaned (#24835).
+- Consolidation now folds findings by component rather than by a shared command: findings that only share a generic command such as `scripts/coverage.sh` are filed as separate issues instead of being folded into one tracker. Fixes hivecommons/hive#24892.
+- Container-mode contributors now commit as the authenticated GitHub account's `<id>+<login>@users.noreply.github.com` identity, like local mode, instead of `unknown <unknown@users.noreply.github.com>` when registration supplied no username; with no real identity the entrypoint reports an environment error and git refuses to commit rather than crediting the work to an unrelated `unknown` account ([#24909](https://github.com/hivecommons/hive/issues/24909)).
+
+## 2026-12-17 (v6.271.0)
+
+### Added
+
+- OpenClaw is a registered contributor backend (`openclaw`, T3 headless-only, host-installed per the #23833 maintainer decision): the relay dispatches `openclaw agent exec --config-override '{"tools":{"exec":{"mode":"full"}}}' --model MODEL prompt`, a per-run posture overlay the CLI validates (an invalid value exits 1) that never persists and cannot be combined with `--auth-env-only`, so runs use ambient stored credentials; host approvals in `~/.openclaw/state/openclaw.sqlite` intersect the overlay and can only narrow it. Local mode refuses to launch without `HIVE_OPENCLAW_DANGEROUSLY_RUN_UNCONFINED=1`, container mode refuses up front (not in the contributor image), and openclaw joins the headless startup-deadline backends so a bad credential that retries silently fails as an environment failure instead of holding the contributor slot ([#24794](https://github.com/hivecommons/hive/issues/24794)).
+- The relay now also holds work and tells the hive (`login_hold` with `login: github`) when its own GitHub token is rejected with HTTP 401. It checks with `gh api /user` every `HIVE_GITHUB_LOGIN_CHECK_MS` (default 10 minutes, `0` is off) and on any 401 from the `gh api` calls it already makes, and releases the hold when GitHub accepts the token again. `hivectl relay status` reports `login: github`, advertised as `relay.login_hold_github` in `hivectl capabilities`. Follows hivecommons/hive#24538.
+
+### Fixed
+
+- An observe-mode watchdog no longer self-reports `agent_lifecycle_repeated` because several agents sit idle at a bare shell. Its "would restart dead agent" verdict is now logged at Info. The self-report feed counted that line by message alone, so one line per idle agent added up across the fleet. Each verdict is still written to the audit log and the agent's Ready condition. ([#24872](https://github.com/hivecommons/hive/issues/24872))
+
+## 2026-12-17 (v6.270.0)
+
+### Added
+
+- The relay now tells the hub when its CLI login has expired (`login_hold`, capability `login_hold_v1`): the hub stops counting that relay as contributor-first cover until it is released, `relay-status.json` and `hivectl relay status` name the expired login (`login_expired`, `login`), and `hivectl capabilities` lists `relay.login_hold`. A relay with no usable route to a quota reading (`unprovisioned`) now holds work by default as `quota_unmeasurable` (`relay.quota_unmeasurable`); set `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit` to run unprotected. Fixes hivecommons/hive#24538.
+- **Jira work sources can feed several repositories.** The new `work_source.jira.repos` list routes each issue to a GitHub repo by Jira component or label (first match wins, `repo` stays the fallback), so one Jira project no longer sends every ticket to a single repo. The dashboard's work-source API reads and saves it.
+
+### Changed
+
+- The Operations fleet card now separates its body blocks with a thin divider — the status/work block (the rework alert with its PR links, or the current task), the loadout line and the Relay details / run history row each sit in their own section, so at the card's small font sizes one block no longer reads as a continuation of the previous one; inside the rework alert the "Not dispatched" reason sits a small gap below the PR links instead of running straight on from them, and a card without a block renders no empty section (#24839).
+
+### Fixed
+
+- Operations: the Model allowlist row now says when a stored allowlist is not enforced (Reject Unknown Models is off) and shows an owner its readable model names, with the raw `/regex/` patterns behind the collapsed **Show patterns** instead of inline (#24637).
+- The Activity Monitor’s “Needs human” count, filter and the API’s per-item flag and totals now read the ownership decision from the status overview, so the chip no longer counts rows the ownership engine says are not the operator’s turn. The “On hold” count and filter agree on every row wearing the hold pill that is not the operator’s turn, so a held row can no longer drop out of both chips ([#24869](https://github.com/hivecommons/hive/issues/24869)).
+
+## 2026-12-17 (v6.269.2)
+
+### Changed
+
+- Operations now explains whether a relay is fixing a PR as its main task, in a second session, or while its main task is paused. When the main task is known, the repair label links to it ([#24877](https://github.com/hivecommons/hive/issues/24877)).
+
+### Fixed
+
+- A fix held by one contributor no longer fills the slots of every other contributor's relays. The fix queue stays global, but slots count only the fixes the asking contributor holds, so an idle relay gets queued rework or ordinary issues instead of `fix_pr_in_flight`. ([#24841](https://github.com/hivecommons/hive/issues/24841))
+- The dashboard test suite no longer kills the tmux session of the relay pane it runs in. Tests now drop the inherited agent session and tmux variables and use a private tmux directory. ([#24860](https://github.com/hivecommons/hive/issues/24860))
+- The Prow merge-gate self-satisfaction pass now reports itself at INFO — one line per enabled pass with seen/skipped/applied counts, the repos swept and the stage-050 knob state, plus each otherwise-eligible PR's skip reason once per head — and the governor PATCH readback names the repositories the hive watches, so a knob enabled on a hive that does not watch the target repository is visible immediately ([#24861](https://github.com/hivecommons/hive/issues/24861)).
+
+## 2026-12-17 (v6.269.1)
+
+### Changed
+
+- The hub My Hives page now names the hive list "Your Hives", shows each beginner hive name as an underlined outbound link with the usual arrow, drops the country flags from the row faces, and removes the redundant "N hives need attention" beginner strip whose count reported alerts rather than hives. The "Hub Admin - Users" and "Hub Banner" sections are now hidden from non-admins (including a read-only "View as" session) and from the Beginner tier.
+
+### Fixed
+
+- Fix-loop stall alerts now use the same head age across CI reruns, so a rerun without a push cannot postpone escalation or produce a duplicate audit event ([#24842](https://github.com/hivecommons/hive/issues/24842)).
+
 ## 2026-12-17 (v6.269.0)
 
 ### Added

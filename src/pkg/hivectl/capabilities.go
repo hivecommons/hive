@@ -50,6 +50,25 @@ const (
 	// FeatureRelayStatusQuota means `relay status` carries the quota reading
 	// (quota.source, left_percent, reserve_percent) (#24846 H6).
 	FeatureRelayStatusQuota = "relay.status_quota"
+	// relay.pause and relay.hand_back mean this hivectl has the verbs
+	// (#24535). The relay acts on them only from the release that added them;
+	// an older relay ignores the request, and the verb says so.
+	FeatureRelayPause    = "relay.pause"
+	FeatureRelayHandBack = "relay.hand_back"
+	// FeatureRelayLoginHold means `relay status` reports an expired login as
+	// state "held", reason "login_expired", with login "ai_tool" or "github"
+	// (#24538).
+	FeatureRelayLoginHold = "relay.login_hold"
+	// FeatureRelayLoginHoldGitHub means the relay also holds on an expired
+	// GitHub token (an HTTP 401 from GitHub) and `relay status` then reports
+	// login "github"; a client that sees only relay.login_hold must expect
+	// "ai_tool" alone.
+	FeatureRelayLoginHoldGitHub = "relay.login_hold_github"
+	// FeatureRelayQuotaUnmeasurable means `relay status` reports a relay held
+	// because no quota reading is available as reason "quota_unmeasurable";
+	// the relay holds by default and runs unprotected only with
+	// HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit (#24538).
+	FeatureRelayQuotaUnmeasurable = "relay.quota_unmeasurable"
 
 	// FeatureHivesShares means a hive profile has a share number
 	// (`hivectl hives set --shares`) and `hivectl hives strategy shares`
@@ -93,7 +112,9 @@ func Features() []string {
 	features := []string{
 		FeatureProfilesPreserveUnknown, FeatureAILoginClaude, FeatureGitHubSignInStdin, FeatureResult,
 		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume, FeatureRelayStatusQuota,
+		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable,
 		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit,
+		FeatureRelayPause, FeatureRelayHandBack,
 	}
 	sort.Strings(features)
 	return features

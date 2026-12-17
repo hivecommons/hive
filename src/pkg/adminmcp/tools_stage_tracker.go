@@ -79,7 +79,7 @@ func stageTrackerReadSchema() map[string]any {
 		"stage":          map[string]any{"type": "integer", "minimum": 0, "description": "Only items at this stage number (stages[] lists them)."},
 		"needs_human":    map[string]any{"type": "boolean"},
 		"on_hold":        map[string]any{"type": "boolean"},
-		"waiting_on_you": map[string]any{"type": "boolean", "description": "Items parked on the operator or maintainers (a decision, a human merge, an approval), as the monitor's \"waiting on you\" view; wait_kind says which."},
+		"waiting_on_you": map[string]any{"type": "boolean", "description": "Items parked on the operator or maintainers (a decision, a human merge, an approval), as in the monitor's Your turn view; wait_kind says which."},
 		"view":           map[string]any{"type": "string", "enum": []string{stageTrackerViewSummary, stageTrackerViewFull}, "description": "summary (default) keeps the row's fields; full keeps every field, history and activity included."},
 		"recent":         map[string]any{"type": "boolean", "description": "Also return recently_merged and recently_closed: the PRs merged or closed in the last 30 minutes, capped by limit. For merges over a longer window use merged_prs_read."},
 	}

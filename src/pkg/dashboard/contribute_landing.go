@@ -482,8 +482,21 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .clanker-work .work-head .work-kind{margin-right:var(--sp-2)}
 .clanker-work .work-title{color:var(--text);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
 .clanker-work .work-meta,.clanker-idle,.clanker-alert-why{font-size:var(--fs-sm);color:var(--text-muted)}
+/* #24839: inside the rework alert, the reason sits a small gap under the
+   wrapped PR links so "Not dispatched: …" never reads as one more item in
+   the list. */
+.clanker-alert-why{margin-top:var(--sp-1)}
 .cc-dots>*+*:not(.clanker-alert-more)::before{content:" \00B7\00A0";color:var(--text-faint)}
 .clanker-setup{margin-top:var(--sp-2)}
+/* #24839: every block of the card body (current work or the rework alert,
+   the loadout line, the relay details / run history row) sits in its own
+   section, and every section after the first carries the divider, so at the
+   card's small font sizes the blocks never run together. A card missing a
+   block renders no empty section and no divider before its first block. The
+   first child of a divided section drops its own top margin: the section's
+   margin and padding already set the gap. */
+.clanker-section-div{margin-top:var(--sp-2);padding-top:var(--sp-2);border-top:1px solid var(--line-subtle)}
+.clanker-section-div>:first-child{margin-top:0}
 .clanker-alert{margin-top:var(--sp-2);font-size:var(--fs-sm);color:var(--status-attention);overflow-wrap:anywhere}
 .clanker-alert>summary{cursor:pointer;list-style:none}
 .clanker-alert>summary::-webkit-details-marker{display:none}
@@ -6247,139 +6260,160 @@ function renderClankers(list){
   ccDeferredClankers=null;
   if(!list.length){el.innerHTML='<div class="ops-empty">No contributor agents connected right now.</div>';return;}
   var paneScrolls=ccPaneScrollsRead(el);
-  el.innerHTML=list.map(function(c){
-    var user=c.github_username||c.contributor_id||'contributor agent';
-    // Row key: the data-clanker attribute and the pane's open-state key. Declared
-    // first because the pane block below reads it; a later var left it undefined
-    // there, so an open pane closed on every 4-second poll.
-    var key=(c.github_username||c.contributor_id||'').toLowerCase();
-    var av=c.github_username?'<img class="clanker-av" src="https://avatars.githubusercontent.com/'+esc(c.github_username)+'" alt="">':'<span class="clanker-av"></span>';
-    // Trust tier is now surfaced as a compact medallion beside the identity (below),
-    // so drop it from the middot sub-line to avoid duplicating the same string.
-    // #21934: with prewalk, the running model (and its phase) and the whole
-    // planner/executor pair are shown side by side: the handoff moves the
-    // former and never hides the planner.
-    var pwLabel=ccPrewalkLabel(c);
-    // #22390: the model line carries the effort WITH its provenance
-    // ("high · observed", or default-legacy for a pre-provenance relay).
-    // #24203: the card shows the effort value; its provenance label
-    // (observed, default-legacy, ...) moves into the tooltip.
-    var modelBit='';
-    if(!pwLabel&&c.model){
-      var efSrc=ccEffortWithSource(c),efVal=String(c.reasoning_effort||'').trim();
-      modelBit=ccModelWithSource(c)+(efSrc?(' (<span title="'+'reasoning effort: '+efSrc+'. observed, explicit_override and inferred_default describe where the reasoning effort came from, not the identity of the model'+'">'+(efVal?esc(efVal):efSrc)+'</span>)'):'');
-    }
-    var sub=[c.cli_backend?esc(c.cli_backend):'',modelBit].filter(Boolean).concat(pwLabel?[ccPrewalkActiveLabel(c),pwLabel].filter(Boolean):[]).concat(ccAdvisorLabel(c)?[ccAdvisorLabel(c)]:[]).concat(c.role?[esc(c.role)]:[]).join(' &middot; ');
-    // Small tier badge from this clanker's REAL trust_tier (defaults to newcomer).
-    var tierPill=tierBadge(c.trust_tier,'tier-inline');
-    var trustedBadge=c.eligible_for_trusted?'<span class="clanker-status reviewing" title="20+ PR tasks; use the tier dropdown to grant trusted">eligible for trusted</span>':'';
-    // #12502: capacity, every in-flight item tagged NEW/REWORK, and the
-    // contributor's returned PRs that have not been dispatched to them. The
-    // in-flight list supersedes the single "on repo#N" line; the idle line
-    // is suppressed while rework is waiting (the pending-rework line right
-    // after it carries the count); otherwise it reads "idle: ..." as before.
-    // #24203: these make up the card's "Now" block, in the body font; the
-    // capacity moves onto the one setup line below.
-    var task=clankerInFlightLines(c)+clankerIdleLine(c)+clankerPendingReworkLine(c);
-    var nowBlock=task?('<div class="clanker-now">'+task+'</div>'):'';
-    var capBit=clankerCapacityLine(c);
-    var setup=[sub,capBit].filter(Boolean).join(' &middot; ');
-    // #2547 (DECLARE half): the client-declared runtime posture, surfaced READ-ONLY
-    // exactly like cli_backend/model/role above. It is a self-report and is NEVER
-    // used to route or gate work — see capabilityLine() for the "self-declared" note
-    // that keeps that visible at the point of use (per the issue's risk section).
-    var capsLine=capabilityLine(c.capabilities);
-    // #2547 (peer-compatibility): the declared protocol version above is only
-    // meaningful next to the hub's own. Renders nothing when they agree or when
-    // the client declared none, so this is silent for a healthy fleet.
-    var protoLine=protocolLine(c.protocol);
-    var knowLine=knowledgeLine(c);
-    // #2677: this contributor's own label interests, read-only, so the operator
-    // gets a fleet-wide view of who prefers what without cross-referencing each
-    // profile separately (the data already travels in this same fleet snapshot).
-    var interestsLine=clankerInterestsLine(c.label_interests);
-    // #7317 item 3: the most recent failure this connection reported, in the
-    // operator's terms (kind, reason, when, which task) — it has travelled on
-    // this snapshot since #2547 and was never drawn. Plus a link that fills the
-    // run-history lookup below with this login, which is where the record of
-    // EVERY run (not just the last failure) lives.
-    var failLine=clankerFailureLine(c.last_failure,key);
-    var histLink=c.github_username?('<button type="button" class="clanker-link" data-role="runs" data-ux-tier="beginner" data-user="'+esc(c.github_username)+'">run history &rarr;</button>'):'';
-    // #22612: console history stays reachable after a handoff, revocation or
-    // reconnect; the read itself is read-write/owner gated server-side.
-    var consLink=(adminEnabled&&c.github_username)?('<div class="clanker-sub">'+ccConsoleLinks(c.github_username,'')+'</div>'):'';
-    // #24203: support details that are rarely needed sit in a collapsed
-    // "Relay details" disclosure, whose open state survives the fleet poll
-    // through ccOpenPanes like the agent pane. Run history stays visible.
-    var relayBody=clankerReworkDetailLine(c)+capsLine+knowLine+interestsLine+consLink;
-    var relayKey=key+':relay';
-    var relayBlock=relayBody?('<details class="clanker-relay" data-pane="'+esc(relayKey)+'"'+(ccOpenPanes[relayKey]?' open':'')+'><summary data-ux-tier="advanced">Relay details</summary><div class="clanker-relay-body">'+relayBody+'</div></details>'):'';
-    var moreRow=(relayBlock||histLink)?('<div class="clanker-more">'+relayBlock+histLink+'</div>'):'';
-    // The agent's terminal, as the relay last reported it, while a task is in
-    // flight. Server-gated: the field is absent for a viewer the hub does not
-    // admit, and then nothing renders — no "sign in" nag on every row.
-    var paneBlock=clankerPaneBlock(c.pane_tail,key);
-    // #2534: owner/read-write get per-contributor admin actions wired to the
-    // EXISTING endpoints — set trust tier / promote (PUT /api/contributors/{id}/trust),
-    // revoke (POST .../revoke), remove (DELETE .../{id}). Hidden for read viewers.
-    // The contributor id (not the username) keys those endpoints.
-    var actions='';
-    if(adminEnabled&&c.contributor_id){
-      var cid=esc(c.contributor_id);
-      var tier=c.trust_tier||'newcomer';
-      var opts=['newcomer','contributor','trusted','merger','advisor'].map(function(t){
-        return '<option value="'+t+'"'+(t===tier?' selected':'')+'>'+t+'</option>';
-      }).join('');
-      // Reassign (kubestellar/hive#2568 + follow-up) is only meaningful while the clanker
-      // is HOLDING a task — an operator moves work they can see is wedged. Hidden when
-      // idle. It reuses the existing requeue endpoint/role; its handler now releases the
-      // task AND immediately reassigns this clanker its next-priority item. An ⓘ marker
-      // (same info-btn affordance as the cooldown explainer) states the outcome on hover,
-      // so the operator understands it WITHOUT opening the confirm dialog.
-      var reassignInfo='Reassign takes this contributor agent off its current task and immediately hands it the next-priority item, so it keeps working. The released task goes back to the ready queue for another contributor, and isn&rsquo;t re-offered to this agent for a short window.';
-      var requeueBtn=c.current_task
-        ?('<span class="info-affordance"><button type="button" class="hv-btn btn-secondary btn-sm admin-act" title="'+reassignInfo+'" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="requeue">Reassign</button>'+
-          '<button type="button" class="hv-btn btn-icon btn-sm info-btn" tabindex="-1" aria-label="What does Reassign do?" title="'+reassignInfo+'">&#9432;</button></span>')
-        :'';
-      // #24203: Message plus compact Tier / Acting as dropdowns; the rarer
-      // Reassign, Revoke and Remove sit behind a "⋯" menu (same buttons, same
-      // confirm dialogs), whose open state survives the poll.
-      var menuKey=key+':menu';
-      var menu='<details class="clanker-menu" data-pane="'+esc(menuKey)+'"'+(ccOpenPanes[menuKey]?' open':'')+'>'+
-        '<summary class="hv-btn btn-secondary btn-sm admin-act" data-ux-tier="advanced" aria-label="More actions for '+esc(user)+'" title="More actions">&#8943;</summary>'+
-        '<div class="clanker-menu-items">'+requeueBtn+
-        '<button type="button" class="hv-btn btn-danger btn-sm admin-act danger" data-ux-tier="advanced" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="revoke">Revoke</button>'+
-        '<button type="button" class="hv-btn btn-danger btn-sm admin-act danger" data-ux-tier="advanced" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="remove">Remove</button>'+
-        '</div></details>';
-      actions='<div class="admin-actions" data-role-grants-cid="'+cid+'">'+
-        ccOperatorMessageStatus(c)+
-        '<button type="button" class="hv-btn btn-secondary btn-sm admin-act" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="message">Message</button>'+
-        '<label class="clanker-act-as">Tier <select class="hv-btn btn-secondary btn-sm admin-act" title="Set trust tier (maintainer voucher)" data-ux-tier="advanced" data-cid="'+cid+'" data-role="tier">'+opts+'</select></label>'+
-        '<label class="clanker-act-as">Acting as '+clankerActingAsControl(c,cid)+'</label>'+
-        menu+
-        clankerAgentRoleGrantControl(c,cid)+
-        '</div>';
-    }
-    // #command-center: at-a-glance status pill (working / reviewing / idle) and a
-    // stable data-clanker key so the travel animation can target this row. "review"
-    // is inferred when the in-flight task carries a review-ish signal; otherwise a
-    // task in flight is "working" and no task is "idle".
-    var busy=c.current_task||(c.in_flight&&c.in_flight.length);
-    var st=busy?'working':'idle';
-    if(c.current_task&&/review|lgtm|approve/i.test((c.current_task.kind||'')+' '+(c.current_task.title||'')))st='reviewing';
-    var statusText=st;
-    if(busy&&c.role)statusText=st+' &middot; as '+esc(c.role);
-    var statusPill='<span class="clanker-status '+st+'">'+statusText+'</span>';
-    // Enter pop-in for a clanker we haven't seen in the previous render (army framing).
-    var isNew=key&&!ccKnownClankers[key];
-    var rowCls='clanker-row'+(isNew?' cc-enter':'');
-    var rowTitle=c.role_mismatch?(' title="'+esc(c.role_mismatch)+'"'):'';
-    return '<div class="'+rowCls+'" data-clanker="'+esc(key)+'"'+rowTitle+'><span class="clanker-dot'+(c.stale?' stale':'')+'"></span>'+av+
-      '<div class="clanker-main"><div class="clanker-user">'+(c.github_username?ccPersonName(user):esc(user))+statusPill+tierPill+trustedBadge+'</div>'+
-      nowBlock+'<div class="clanker-sub clanker-setup">'+(setup||'&mdash;')+'</div>'+failLine+protoLine+paneBlock+moreRow+'</div>'+
-      (actions||('<span class="feed-time">'+esc(rel(c.connected_at))+'</span>'))+'</div>';
-  }).join('');
+  el.innerHTML=list.map(function(c){return clankerCardHTML(c);}).join('');
   ccPaneScrollsRestore(el,paneScrolls);
+}
+// #24839: the card body's blocks (current work or the rework alert, the
+// loadout line, the relay details / run history row) each sit in their own
+// section, and every section after the first carries the divider class so
+// the reader can tell where one block ends and the next begins. Blocks that
+// render nothing ('') are skipped, so a card missing a block gets no empty
+// section and no divider before its first block.
+function clankerBodySections(blocks){
+  var out='',seen=0;
+  for(var i=0;i<(blocks||[]).length;i++){
+    var b=blocks[i];
+    if(!b)continue;
+    out+='<div class="clanker-section'+(seen>0?' clanker-section-div':'')+'">'+b+'</div>';
+    seen++;
+  }
+  return out;
+}
+// One fleet card (a row of the clanker-list), extracted from renderClankers
+// so the node render tests exercise the exact markup the fleet poll draws
+// (#24839). Reads the page globals adminEnabled, ccKnownClankers and
+// ccOpenPanes exactly as the inline code did.
+function clankerCardHTML(c){
+  var user=c.github_username||c.contributor_id||'contributor agent';
+  // Row key: the data-clanker attribute and the pane's open-state key. Declared
+  // first because the pane block below reads it; a later var left it undefined
+  // there, so an open pane closed on every 4-second poll.
+  var key=(c.github_username||c.contributor_id||'').toLowerCase();
+  var av=c.github_username?'<img class="clanker-av" src="https://avatars.githubusercontent.com/'+esc(c.github_username)+'" alt="">':'<span class="clanker-av"></span>';
+  // Trust tier is now surfaced as a compact medallion beside the identity (below),
+  // so drop it from the middot sub-line to avoid duplicating the same string.
+  // #21934: with prewalk, the running model (and its phase) and the whole
+  // planner/executor pair are shown side by side: the handoff moves the
+  // former and never hides the planner.
+  var pwLabel=ccPrewalkLabel(c);
+  // #22390: the model line carries the effort WITH its provenance
+  // ("high · observed", or default-legacy for a pre-provenance relay).
+  // #24203: the card shows the effort value; its provenance label
+  // (observed, default-legacy, ...) moves into the tooltip.
+  var modelBit='';
+  if(!pwLabel&&c.model){
+    var efSrc=ccEffortWithSource(c),efVal=String(c.reasoning_effort||'').trim();
+    modelBit=ccModelWithSource(c)+(efSrc?(' (<span title="'+'reasoning effort: '+efSrc+'. observed, explicit_override and inferred_default describe where the reasoning effort came from, not the identity of the model'+'">'+(efVal?esc(efVal):efSrc)+'</span>)'):'');
+  }
+  var sub=[c.cli_backend&&!(modelBit&&c.resolved_model_source==='proxy_config')?esc(c.cli_backend):'',modelBit].filter(Boolean).concat(pwLabel?[ccPrewalkActiveLabel(c),pwLabel].filter(Boolean):[]).concat(ccAdvisorLabel(c)?[ccAdvisorLabel(c)]:[]).concat(c.role?[esc(c.role)]:[]).join(' &middot; ');
+  // Small tier badge from this clanker's REAL trust_tier (defaults to newcomer).
+  var tierPill=tierBadge(c.trust_tier,'tier-inline');
+  var trustedBadge=c.eligible_for_trusted?'<span class="clanker-status reviewing" title="20+ PR tasks; use the tier dropdown to grant trusted">eligible for trusted</span>':'';
+  // #12502: capacity, every in-flight item tagged NEW/REWORK, and the
+  // contributor's returned PRs that have not been dispatched to them. The
+  // in-flight list supersedes the single "on repo#N" line; the idle line
+  // is suppressed while rework is waiting (the pending-rework line right
+  // after it carries the count); otherwise it reads "idle: ..." as before.
+  // #24203: these make up the card's "Now" block, in the body font; the
+  // capacity moves onto the one setup line below.
+  var task=clankerInFlightLines(c)+clankerIdleLine(c)+clankerPendingReworkLine(c);
+  var nowBlock=task?('<div class="clanker-now">'+task+'</div>'):'';
+  var capBit=clankerCapacityLine(c);
+  var setup=[sub,capBit].filter(Boolean).join(' &middot; ');
+  // #2547 (DECLARE half): the client-declared runtime posture, surfaced READ-ONLY
+  // exactly like cli_backend/model/role above. It is a self-report and is NEVER
+  // used to route or gate work — see capabilityLine() for the "self-declared" note
+  // that keeps that visible at the point of use (per the issue's risk section).
+  var capsLine=capabilityLine(c.capabilities);
+  // #2547 (peer-compatibility): the declared protocol version above is only
+  // meaningful next to the hub's own. Renders nothing when they agree or when
+  // the client declared none, so this is silent for a healthy fleet.
+  var protoLine=protocolLine(c.protocol);
+  var knowLine=knowledgeLine(c);
+  // #2677: this contributor's own label interests, read-only, so the operator
+  // gets a fleet-wide view of who prefers what without cross-referencing each
+  // profile separately (the data already travels in this same fleet snapshot).
+  var interestsLine=clankerInterestsLine(c.label_interests);
+  // #7317 item 3: the most recent failure this connection reported, in the
+  // operator's terms (kind, reason, when, which task) — it has travelled on
+  // this snapshot since #2547 and was never drawn. Plus a link that fills the
+  // run-history lookup below with this login, which is where the record of
+  // EVERY run (not just the last failure) lives.
+  var failLine=clankerFailureLine(c.last_failure,key);
+  var histLink=c.github_username?('<button type="button" class="clanker-link" data-role="runs" data-ux-tier="beginner" data-user="'+esc(c.github_username)+'">run history &rarr;</button>'):'';
+  // #22612: console history stays reachable after a handoff, revocation or
+  // reconnect; the read itself is read-write/owner gated server-side.
+  var consLink=(adminEnabled&&c.github_username)?('<div class="clanker-sub">'+ccConsoleLinks(c.github_username,'')+'</div>'):'';
+  // #24203: support details that are rarely needed sit in a collapsed
+  // "Relay details" disclosure, whose open state survives the fleet poll
+  // through ccOpenPanes like the agent pane. Run history stays visible.
+  var relayBody=clankerReworkDetailLine(c)+capsLine+knowLine+interestsLine+consLink;
+  var relayKey=key+':relay';
+  var relayBlock=relayBody?('<details class="clanker-relay" data-pane="'+esc(relayKey)+'"'+(ccOpenPanes[relayKey]?' open':'')+'><summary data-ux-tier="advanced">Relay details</summary><div class="clanker-relay-body">'+relayBody+'</div></details>'):'';
+  var moreRow=(relayBlock||histLink)?('<div class="clanker-more">'+relayBlock+histLink+'</div>'):'';
+  // The agent's terminal, as the relay last reported it, while a task is in
+  // flight. Server-gated: the field is absent for a viewer the hub does not
+  // admit, and then nothing renders — no "sign in" nag on every row.
+  var paneBlock=clankerPaneBlock(c.pane_tail,key);
+  // #2534: owner/read-write get per-contributor admin actions wired to the
+  // EXISTING endpoints — set trust tier / promote (PUT /api/contributors/{id}/trust),
+  // revoke (POST .../revoke), remove (DELETE .../{id}). Hidden for read viewers.
+  // The contributor id (not the username) keys those endpoints.
+  var actions='';
+  if(adminEnabled&&c.contributor_id){
+    var cid=esc(c.contributor_id);
+    var tier=c.trust_tier||'newcomer';
+    var opts=['newcomer','contributor','trusted','merger','advisor'].map(function(t){
+      return '<option value="'+t+'"'+(t===tier?' selected':'')+'>'+t+'</option>';
+    }).join('');
+    // Reassign (kubestellar/hive#2568 + follow-up) is only meaningful while the clanker
+    // is HOLDING a task — an operator moves work they can see is wedged. Hidden when
+    // idle. It reuses the existing requeue endpoint/role; its handler now releases the
+    // task AND immediately reassigns this clanker its next-priority item. An ⓘ marker
+    // (same info-btn affordance as the cooldown explainer) states the outcome on hover,
+    // so the operator understands it WITHOUT opening the confirm dialog.
+    var reassignInfo='Reassign takes this contributor agent off its current task and immediately hands it the next-priority item, so it keeps working. The released task goes back to the ready queue for another contributor, and isn&rsquo;t re-offered to this agent for a short window.';
+    var requeueBtn=c.current_task
+      ?('<span class="info-affordance"><button type="button" class="hv-btn btn-secondary btn-sm admin-act" title="'+reassignInfo+'" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="requeue">Reassign</button>'+
+        '<button type="button" class="hv-btn btn-icon btn-sm info-btn" tabindex="-1" aria-label="What does Reassign do?" title="'+reassignInfo+'">&#9432;</button></span>')
+      :'';
+    // #24203: Message plus compact Tier / Acting as dropdowns; the rarer
+    // Reassign, Revoke and Remove sit behind a "⋯" menu (same buttons, same
+    // confirm dialogs), whose open state survives the poll.
+    var menuKey=key+':menu';
+    var menu='<details class="clanker-menu" data-pane="'+esc(menuKey)+'"'+(ccOpenPanes[menuKey]?' open':'')+'>'+
+      '<summary class="hv-btn btn-secondary btn-sm admin-act" data-ux-tier="advanced" aria-label="More actions for '+esc(user)+'" title="More actions">&#8943;</summary>'+
+      '<div class="clanker-menu-items">'+requeueBtn+
+      '<button type="button" class="hv-btn btn-danger btn-sm admin-act danger" data-ux-tier="advanced" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="revoke">Revoke</button>'+
+      '<button type="button" class="hv-btn btn-danger btn-sm admin-act danger" data-ux-tier="advanced" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="remove">Remove</button>'+
+      '</div></details>';
+    actions='<div class="admin-actions" data-role-grants-cid="'+cid+'">'+
+      ccOperatorMessageStatus(c)+
+      '<button type="button" class="hv-btn btn-secondary btn-sm admin-act" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="message">Message</button>'+
+      '<label class="clanker-act-as">Tier <select class="hv-btn btn-secondary btn-sm admin-act" title="Set trust tier (maintainer voucher)" data-ux-tier="advanced" data-cid="'+cid+'" data-role="tier">'+opts+'</select></label>'+
+      '<label class="clanker-act-as">Acting as '+clankerActingAsControl(c,cid)+'</label>'+
+      menu+
+      clankerAgentRoleGrantControl(c,cid)+
+      '</div>';
+  }
+  // #command-center: at-a-glance status pill (working / reviewing / idle) and a
+  // stable data-clanker key so the travel animation can target this row. "review"
+  // is inferred when the in-flight task carries a review-ish signal; otherwise a
+  // task in flight is "working" and no task is "idle".
+  var busy=c.current_task||(c.in_flight&&c.in_flight.length);
+  var st=busy?'working':'idle';
+  if(c.current_task&&/review|lgtm|approve/i.test((c.current_task.kind||'')+' '+(c.current_task.title||'')))st='reviewing';
+  var statusText=st;
+  if(busy&&c.role)statusText=st+' &middot; as '+esc(c.role);
+  var statusPill='<span class="clanker-status '+st+'">'+statusText+'</span>';
+  // Enter pop-in for a clanker we haven't seen in the previous render (army framing).
+  var isNew=key&&!ccKnownClankers[key];
+  var rowCls='clanker-row'+(isNew?' cc-enter':'');
+  var rowTitle=c.role_mismatch?(' title="'+esc(c.role_mismatch)+'"'):'';
+  return '<div class="'+rowCls+'" data-clanker="'+esc(key)+'"'+rowTitle+'><span class="clanker-dot'+(c.stale?' stale':'')+'"></span>'+av+
+    '<div class="clanker-main"><div class="clanker-user">'+(c.github_username?ccPersonName(user):esc(user))+statusPill+tierPill+trustedBadge+'</div>'+
+    clankerBodySections([nowBlock,'<div class="clanker-sub clanker-setup">'+(setup||'&mdash;')+'</div>'+failLine+protoLine+paneBlock,moreRow])+'</div>'+
+    (actions||('<span class="feed-time">'+esc(rel(c.connected_at))+'</span>'))+'</div>';
 }
 // #12502 helpers: capacity / in-flight / idle / awaiting-rework lines. Each
 // returns '' when there is nothing to show.
@@ -6780,6 +6814,9 @@ function renderWork(list){
 // /api/role reported owner or read-write). With no readable names the row lists
 // the names the server read out of the patterns (#24561). The server sends a
 // /regex/ and model_names_warning only to a viewer who can edit the settings.
+// #24637: a stored allowlist that is not enforced (Reject Unknown Models off)
+// says so; an editor sees its readable names (allow_model_names) with the
+// patterns behind the same collapsed toggle, never a raw /regex/ inline.
 function ccModelAllowlistCell(p,canEdit){
   function list(a){return (a&&a.length)?a.map(esc).join(', '):'&mdash;';}
   var strict=p.reject_unknown_models?'strict &middot; ':'';
@@ -6796,6 +6833,11 @@ function ccModelAllowlistCell(p,canEdit){
   }
   if(n&&n.models_enforced&&n.models&&n.models.length){
     return strict+list(n.models)+(list(n.models)===list(p.allow_models)?'':stored)+warning;
+  }
+  if(p.allow_models&&p.allow_models.length&&!(n&&n.models_enforced)){
+    var off='not enforced (Reject Unknown Models is off)';
+    if(!canEdit)return off+': '+list(p.allow_models);
+    return off+(p.allow_model_names&&p.allow_model_names.length?': '+list(p.allow_model_names):'')+stored;
   }
   return strict+list(p.allow_models);
 }
@@ -8459,6 +8501,15 @@ function ccModelWithSource(o,model){
   if(src&&src!=='observed'&&src!=='configured'&&src!=='router_alias')return esc(m)+' &middot; model source unknown';
   if(src!=='router_alias')return esc(m);
   var rm=String(o.resolved_model||'').trim();
+  if(rm&&o.resolved_model_source==='proxy_config'){
+    // Dashed version numbers read as dotted (claude-opus-4-5 -> 4.5); only a
+    // 1-2 digit pair joins, and a date stamp (2024-08-06, 20250929) is
+    // matched first and kept whole. The configured alias and the backend the
+    // card and feed line no longer print stay in the tooltip.
+    var upstream=rm.split('/').pop().replace(/\d{4}-\d{2}-\d{2}|\d{8}|(^|\D)(\d{1,2})-(?=\d{1,2}(?!\d))/g,function(s,pre,ver){return ver===undefined?s:pre+ver+'.';});
+    var be=String(o.cli_backend||o.cli||o.backend||'').trim();
+    return '<span title="LiteLLM alias '+esc(m)+', resolved to '+esc(rm)+' from the proxy configuration'+(be?' (backend '+esc(be)+')':'')+'">'+esc(upstream)+' via LiteLLM</span>';
+  }
   if(rm)return esc(m)+' &rarr; '+esc(rm);
   return esc(m)+' &middot; router alias (upstream unknown)';
 }
@@ -8476,7 +8527,7 @@ function ccFormatLoadout(e,cls){
   var pw=ccPrewalkLabel(e);
   if(pw)text+=' with '+pw;
   else{
-    if(m)text+=' with '+m;
+    if(m)text=e.resolved_model_source==='proxy_config'?m:text+' with '+m;
     if(ef)text+=' ('+ef+')';
   }
   // #7760: the reviewing model, when the CLI ran one, after the primary.

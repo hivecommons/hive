@@ -552,6 +552,41 @@ detect_cli() {
         echo "NOT_AUTHED"
       fi
       ;;
+    openclaw)
+      # `openclaw --version` exits 0 with no credential, and a no-key
+      # `agent exec` run only fails after ~16-20 s, so neither is a probe.
+      # Ask the CLI's own credential resolver instead: `openclaw models
+      # status` (without --probe, so it stays a local read) lists every
+      # effective auth source — stored profiles and provider env keys alike
+      # — as `... effective=...` lines, and lists none when no
+      # route-compatible source is configured (verified against 2026.12.13
+      # with a fresh HOME: empty listing; OPENAI_API_KEY set:
+      # `openai effective=env:...`). Its exit status is always 0, so the
+      # listing is the signal, not the code.
+      #
+      # This passes when ANY provider has an effective credential, not
+      # necessarily the provider the configured --model routes to: the only
+      # verified output sample is the single `openai effective=env:...` line
+      # above, and how a --model value maps to a listed provider is not
+      # documented, so matching per provider would mean guessing the format.
+      # A wrong-provider setup still fails at run time, bounded by the relay
+      # startup deadline (HEADLESS_STREAMING_BACKENDS).
+      #
+      # The CLI is a Node program with a slow startup, so bound the probe
+      # (20 s) where `timeout` exists; a probe that times out has printed no
+      # effective= line and reports NOT_AUTHED.
+      local -a openclaw_status=(openclaw models status)
+      if command -v timeout &>/dev/null; then
+        openclaw_status=(timeout 20 openclaw models status)
+      fi
+      if ! openclaw --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif "${openclaw_status[@]}" </dev/null 2>/dev/null | grep -q 'effective='; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
     *)
       echo "UNKNOWN"
       ;;
@@ -803,8 +838,14 @@ esac
 CRED
 chmod +x "$CRED_HELPER"
 git config --global credential.helper "$CRED_HELPER"
-git config --global user.email "${HIVE_CONTRIBUTOR_USERNAME:-contributor}@users.noreply.github.com"
-git config --global user.name "${HIVE_CONTRIBUTOR_USERNAME:-Hive Contributor}"
+# Commit identity: the authenticated account's GitHub noreply address, as in
+# local mode. Never the "unknown" placeholder above: GitHub credits that to an
+# unrelated real account, and the sign-off gate then fails the PR
+# (hivecommons/hive#24909). With no real identity the container still starts
+# (GH_TOKEN may legitimately be empty here), but git refuses to commit.
+# shellcheck source=lib/git-identity.sh
+source "${SCRIPT_DIR}/lib/git-identity.sh"
+configure_container_git_identity "${CONTRIBUTOR_USERNAME:-}" || true
 
 # Disable Claude auto-updates inside container (no npm write permission)
 if [[ "$AGENT_BACKEND" == "claude" ]] && [[ -f "${HOME}/.claude.json" ]]; then

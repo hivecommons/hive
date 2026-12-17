@@ -318,6 +318,8 @@ function ccIssueLinkHTML(item, label, extra) { var u = ccIssueURL(item); return 
 		jsFunc(t, body, "clankerReworkNotice") + "\n" +
 		jsFunc(t, body, "clankerReworkDetailLine") + "\n" +
 		jsFunc(t, body, "ccPersonName") + "\n" +
+		jsFunc(t, body, "clankerBodySections") + "\n" +
+		jsFunc(t, body, "clankerCardHTML") + "\n" +
 		jsFunc(t, body, "renderClankers") + `
 // Capacity 3, primary issue + two spawned fixes, nothing pending.
 renderClankers([{github_username: 'bob', trust_tier: 'contributor', parallel_capacity: 3, fix_mode: 'spawn',
@@ -624,6 +626,55 @@ func TestFleetReworkOrphanedDispatchIsNamedAndReleasedAtReady(t *testing.T) {
 		if it.Attempts != 0 {
 			t.Fatalf("release must not count an attempt: %+v", it)
 		}
+	}
+}
+
+// A fix dispatch held by another contributor's live relay is not an orphan:
+// the fix queue is global, so alice's card must not blame it on a dropped
+// connection (hivecommons/hive#24835). Held by no connection, it still is.
+func TestFleetReworkDispatchHeldByOtherContributorIsNotOrphan(t *testing.T) {
+	hub, _, store := reworkHub(t)
+	got := captureFixDispatch(hub)
+	now := time.Now()
+	bob := fixConn(hub, "bob", fixCaps(capFixPRInterrupt), now)
+	store.Observe(stagelabels.Key("org/r", 1), stagelabels.ReturnedToContributor, "check-failing:build")
+	store.NoteAuthor(stagelabels.Key("org/r", 1), "bob")
+	bobNudge := fixNudge("r", 1, "build")
+	bobNudge.Author = "bob" // fixNudge defaults to alice, who is not connected yet
+	hub.Nudge(context.Background(), bobNudge)
+	if len(*got) != 1 {
+		t.Fatalf("dispatch to bob expected, got %d", len(*got))
+	}
+	store.Observe(stagelabels.Key("org/r", 2), stagelabels.ReturnedToContributor, "check-failing:lint")
+	store.NoteAuthor(stagelabels.Key("org/r", 2), "alice")
+	// Queue alice's PR directly: with no contributor profile on disk and no
+	// live socket yet, Nudge would treat her as external and only comment.
+	lint := fixNudge("r", 2, "lint")
+	item := fixqueue.Item{
+		Repo: nudgeFixRepo(lint), Number: lint.Number, HeadSHA: lint.HeadSHA, Title: lint.Title, URL: lint.URL,
+		OpenedAt: lint.OpenedAt, Cause: fixqueue.Cause{Check: "lint", Signature: lint.Reason}, Summary: "lint",
+	}
+	if !hub.fixQueue().Enqueue("alice", item) {
+		t.Fatal("alice's PR was not queued")
+	}
+	hub.rememberFixOwner("alice", item.Key())
+	fixConn(hub, "alice", fixCaps(capFixPRInterrupt), now)
+
+	fc := snapshotFor(t, hub, "alice")
+	if fc.PendingRework == 0 {
+		t.Fatalf("alice should have pending rework: %+v", fc.FleetRework)
+	}
+	if fc.PendingReworkBlocked == FleetReworkBlockedLostDelivery {
+		t.Fatalf("live dispatch held by bob reported as orphan: %q", fc.PendingReworkBlocked)
+	}
+
+	// Bob's socket goes away: nobody holds the dispatch any more.
+	hub.mu.Lock()
+	delete(hub.connections, bob.connID)
+	hub.mu.Unlock()
+	fc = snapshotFor(t, hub, "alice")
+	if want := fmt.Sprintf(FleetReworkBlockedOrphan, (*got)[0].TaskID); !strings.HasPrefix(fc.PendingReworkBlocked, want) {
+		t.Fatalf("dispatch held by no connection must read as orphan: got %q, want prefix %q", fc.PendingReworkBlocked, want)
 	}
 }
 

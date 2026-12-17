@@ -50,14 +50,8 @@ func TestMain(m *testing.M) {
 	}
 
 	// Keep any real tmux call off the caller's server (hivecommons/hive#24860).
-	for _, v := range []string{"TMUX", "TMUX_PANE", "HIVE_AGENT_SESSION"} {
-		os.Unsetenv(v)
-	}
-	tmuxDir, tmuxErr := os.MkdirTemp("", "dashboard-test-tmux-")
-	if tmuxErr != nil {
-		panic("dashboard TestMain: cannot create temp tmux dir: " + tmuxErr.Error())
-	}
-	os.Setenv("TMUX_TMPDIR", tmuxDir)
+	os.Unsetenv("HIVE_AGENT_SESSION")
+	testutil.IsolateTmux()
 
 	tr, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
@@ -133,7 +127,7 @@ func TestMain(m *testing.M) {
 
 	code := m.Run()
 	os.RemoveAll(testDataDir)
-	os.Exit(code)
+	os.Exit(testutil.FinishTmuxProbe(code))
 }
 
 // isLoopbackAddr reports whether a dial target is a loopback host, i.e. an

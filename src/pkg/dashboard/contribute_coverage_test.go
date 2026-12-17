@@ -177,6 +177,38 @@ func TestRoleCoverage_QuotaHeldRelayDoesNotCover(t *testing.T) {
 	}
 }
 
+// An expired login holds `ready` the same way (hivecommons/hive#24538): the
+// hub stops counting the relay as cover until it reports the hold released.
+func TestRoleCoverage_LoginHeldRelayDoesNotCover(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	now := time.Now()
+	relay := coverageConn("Danathar", "scanner", now)
+	hub.mu.Lock()
+	hub.connections["relay"] = relay
+	hub.mu.Unlock()
+	session := &wsSession{h: hub, contributor: relay}
+
+	want := map[string]governor.ContributorCoverage{"scanner": {Contributors: []string{"Danathar"}}}
+	session.handleLoginHold(WSMessage{Type: "login_hold", State: "held", Login: "ai_tool"})
+	if got := hub.RoleCoverage(now); got != nil {
+		t.Fatalf("login-held relay counted as cover: RoleCoverage = %+v, want nil", got)
+	}
+	if relay.loginHeldLogin != "ai_tool" {
+		t.Fatalf("loginHeldLogin = %q, want ai_tool", relay.loginHeldLogin)
+	}
+
+	session.handleLoginHold(WSMessage{Type: "login_hold", State: "released"})
+	if got := hub.RoleCoverage(now); !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the hold was released: RoleCoverage = %+v, want %+v", got, want)
+	}
+}
+
+func TestServerCapabilities_AdvertisesLoginHold(t *testing.T) {
+	if !testContainsString(serverCapabilities(), capLoginHoldV1) {
+		t.Fatalf("serverCapabilities() = %v, missing %q", serverCapabilities(), capLoginHoldV1)
+	}
+}
+
 // The relay sends quota_hold only to a hub that advertises the token, so the
 // hub must advertise it or the fix never reaches the wire.
 func TestServerCapabilities_AdvertisesQuotaHold(t *testing.T) {
