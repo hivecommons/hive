@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.266.0)
+
+### Added
+
+- Review and fix kicks now carry the knowledge entries scoped to the files the PR changes, so a path-scoped entry reaches the agent even when its words do not match the file name; the first such entry tells hivecommons/forager reviewers to check every hivectl call against the real hivectl rather than the PR's test stand-in ([#24804](https://github.com/hivecommons/hive/issues/24804)).
+- New opt-in `decisions.fix_loop.stall_after` fix-loop stall detector: a red hive PR whose head has not moved for the window now raises a dashboard alert and a `fix_loop_stalled` audit event, so a lane whose agent died mid-CI-cycle is noticed even while comments on the PR stay active ([#24842](https://github.com/hivecommons/hive/issues/24842)).
+- The forge package gains a `QueueForge` interface and REST adapters for GitHub, GitLab, Gitea and Forgejo (`NewQueueForge`, `AsQueueForge`) so a merge queue can build temporary batch branches, read CI and fast-forward the base on any of them, with a pinned copy of buzzsaw's conformance suite running against all four ([hivecommons/buzzsaw#68](https://github.com/hivecommons/buzzsaw/issues/68)).
+
 ## 2026-12-17 (v6.265.0)
 
 ### Added
