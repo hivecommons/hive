@@ -5224,6 +5224,46 @@ test('hivectl relay pause freezes the agent and reports task_paused; resume thaw
   } finally { teardown(relay); }
 });
 
+test('unsupported hand-back resumes a paused task even when the hub sends an out-of-range hold duration (#24535)', () => {
+  const relay = loadRelay({ env: { HIVE_HUB: 'wss://hub.example/contribute', HIVE_REGISTRATION_TOKEN: 'tok' } });
+  const signals = [];
+  relay.setAgentProcessSeams(() => 4242, (pid, sig) => signals.push([pid, sig]));
+  const control = directive => fs.writeFileSync(relay.RELAY_CONTROL_FILE, JSON.stringify({
+    schema: relay.RELAY_CONTROL_SCHEMA, directive, pid: process.pid, started_at: relay.relayStartedAt,
+    requested_at: '2026-12-17T10:00:00Z',
+  }));
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor',
+      server_capabilities: ['task_pause_v1'], task_pause_max_hold_s: Number.MAX_SAFE_INTEGER }), hub);
+    const task = { task_id: 'ct-1', task_gen: 3, repo: 'org/a', number: 7, kind: 'issue', _hub: hub };
+    relay.setCurrentTask(task);
+
+    control('pause');
+    relay.checkRelayControl();
+    assert.strictEqual(relay.getPausedTask().hold_deadline, null);
+    assert.deepStrictEqual(signals, [[4242, 'SIGSTOP']]);
+
+    control('hand_back');
+    relay.checkRelayControl();
+    assert.deepStrictEqual(signals, [[4242, 'SIGSTOP'], [4242, 'SIGCONT']]);
+    assert.strictEqual(relay.getPausedTask(), null);
+    assert.strictEqual(relay.getCurrentTask(), task);
+    assert.ok(relay.getTaskTimeoutHandle(), 'the resumed task has a progress lease');
+    assert.ok(sent.some(m => m.type === 'task_resumed' && m.task_id === 'ct-1' && m.task_gen === 3));
+    assert.ok(!sent.some(m => m.type === 'task_release'));
+    const status = JSON.parse(fs.readFileSync(relay.RELAY_STATUS_FILE, 'utf8'));
+    assert.strictEqual(status.hand_back.state, 'unsupported');
+    assert.strictEqual(status.current_task.paused_at, null);
+  } finally {
+    clearTimeout(relay.getTaskTimeoutHandle());
+    teardown(relay);
+  }
+});
+
 test('relay status distinguishes unsupported scope, quota hold and disabled subscription', () => {
   const relay = loadRelay({ env: { ...SCOPE_ENV,
     HIVE_REPO_SCOPE: 'github/github.com/org/a,github/github.com/org/b',

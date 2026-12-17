@@ -2794,7 +2794,8 @@ function sendTaskPaused(hub) {
   if (!pausedTaskIsCurrent() || isLocalOnlyTask(currentTask) || !hubAdvertises(hub, 'task_pause_v1')) return;
   sendTo(hub, { type: 'task_paused', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen });
   if (Number.isSafeInteger(hub.taskPauseMaxHoldS) && hub.taskPauseMaxHoldS > 0) {
-    pausedTask.hold_deadline = new Date(Date.parse(pausedTask.paused_at) + hub.taskPauseMaxHoldS * 1000).toISOString();
+    const deadline = new Date(Date.parse(pausedTask.paused_at) + hub.taskPauseMaxHoldS * 1000);
+    pausedTask.hold_deadline = Number.isFinite(deadline.getTime()) ? deadline.toISOString() : null;
   }
 }
 
@@ -2849,10 +2850,12 @@ function handBackCurrentTask(requestedAt) {
   const task = currentTask;
   const hub = task ? currentTaskHub() : null;
   if (!task || task.synthetic || isLocalOnlyTask(task)) {
+    resumePausedTask();
     relayHandBack = { requested_at: requestedAt, task_id: null, state: 'no_task', released_at: null };
     return;
   }
   if (!hubAdvertises(hub, 'task_release_v1') || !hub.ws || hub.ws.readyState !== 1) {
+    resumePausedTask();
     relayHandBack = { requested_at: requestedAt, task_id: task.task_id, state: 'unsupported', released_at: null };
     console.warn(`Hand-back requested, but the hub for ${taskKey(task)} is not connected or does not take task_release; the task is kept.`);
     return;
