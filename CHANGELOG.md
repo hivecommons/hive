@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.253.1)
+
+### Fixed
+
+- Approved plans now actually reach the fleet. A new governor sweep routes each approved, dependency-ready `agent_suitable` plan child from the architect's bead store into an eligible worker's store, so that worker's own `bd ready` can claim it ([#24362](https://github.com/hivecommons/hive/issues/24362)). Previously children stayed only in the architect's ledger and `/api/plan` reported "executing 0/N" forever. Routing is idempotent, is audited per route, is re-gated if the plan is rejected, and `/api/plans` counts routed copies across stores without double-counting. It is on at ACMM L5+, configurable with `planning.child_routing`, and can be killed with `HIVE_PLAN_CHILD_ROUTING=off`.
+- A routed copy that finishes now closes its origin child (`plan_child_completed` audit record), so dependent plan steps unblock — `depends_on` resolves only against the origin store, and without the propagation the plan stalled after its first wave. A rejected plan now stops work outright: an open or in-progress copy is closed (retried every cycle until it succeeds), and the origin's routing markers are cleared once the copy can no longer be claimed, so a plan that is rejected and later re-approved routes the step again. The plan gate also requires a routed copy's full marker set (`plan_route` plus `origin_bead`/`origin_store`): a bare `plan_route`/`parent_epic` pair written through another metadata path can no longer release a draft or rejected plan's child.
+- Sandbox Jobs are now enrolled in the GitHub read relay by default wherever one is configured (`agent_sandbox.job.github_read_proxy` with `listen_addr` and `endpoint`; `enabled: false` opts out), a Job whose configured relay refuses it gets a clear `[hive:sandbox-github-relay-unavailable]` notice, and the relay now caches reads, revalidates with ETags and rate limits each Job (`requests_per_hour`) so many agents do not burn the shared REST limit ([#24715](https://github.com/hivecommons/hive/issues/24715), follow-up to [#24623](https://github.com/hivecommons/hive/issues/24623), [#24626](https://github.com/hivecommons/hive/pull/24626), [#24711](https://github.com/hivecommons/hive/pull/24711)).
+
 ## 2026-12-17 (v6.253.0)
 
 ### Added
