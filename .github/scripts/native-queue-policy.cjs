@@ -117,9 +117,22 @@ class ProviderUnavailable extends Error {
 const PROVIDER_VERDICT_NOTE =
   'per-PR provider verdict, not a shared CI incident: fix it on this PR; the next push re-evaluates';
 
+// The DCO rules for multi-author and agent PRs live in one place
+// (src/scripts/check-squash-signoff-attribution.sh, documented in
+// src/docs/dco-multi-author-signoff.md). This gate does not re-derive them: it
+// requires the exact-head verdict of the two sign-off providers and, when one
+// is red, points at the rule so a pusher fixes the sign-off rather than
+// squashing a legitimate multi-author PR into a single author.
+const SIGNOFF_PROVIDERS = new Set(['DCO', 'Sign-off survives the squash']);
+const SIGNOFF_RULE_HINT =
+  'sign-off rule for multi-author and agent PRs: every commit needs a human Signed-off-by who is the PR ' +
+  'author, a commit author or a Co-authored-by human in this PR (an agent commit needs its owning human\'s ' +
+  'sign-off; a bot sign-off never counts); see src/docs/dco-multi-author-signoff.md';
+
 class ProviderVerdict extends Error {
   constructor(provider, conclusion, head) {
-    super(`${provider}: ${conclusion} on ${head} (${PROVIDER_VERDICT_NOTE})`);
+    super(`${provider}: ${conclusion} on ${head} (${PROVIDER_VERDICT_NOTE})` +
+      (SIGNOFF_PROVIDERS.has(provider) ? `; ${SIGNOFF_RULE_HINT}` : ''));
     this.provider = provider;
     this.conclusion = conclusion;
   }
@@ -702,7 +715,7 @@ module.exports = {
   PR_EVENTS, LEGACY_VERIFIER_EVENTS, HIVE_STATUS_CHECKS, HIVE_CREATOR_ENV, POLICY_CHECK_SOURCE,
   HIVE_GATE_CONFIG_ENV, HIVE_GATE_CONFIG_DEFAULT, hiveGateConfigPath, hiveCreatorLoginFromConfig,
   hiveCreatorLogin, assertHiveStatus, assertEvidence,
-  ProviderUnavailable, ProviderVerdict, PROVIDER_VERDICT_NOTE, FORWARD_MERGE, FORWARD_MERGE_HEAD, PROW,
+  ProviderUnavailable, ProviderVerdict, PROVIDER_VERDICT_NOTE, SIGNOFF_RULE_HINT, FORWARD_MERGE, FORWARD_MERGE_HEAD, PROW,
   DCO_ENUMERATION_SUMMARY_PREFIX, DCO_ENUMERATION_SUMMARY_FALLBACK,
   DCO_PROVIDER_UNAVAILABLE_TEXT, DCO_PROVIDER_RUNBOOK,
 };

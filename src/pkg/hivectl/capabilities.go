@@ -85,6 +85,17 @@ const (
 	// a saved relay's model and effort (#24846 H11).
 	FeatureHivesRelayEdit = "hives.relay_edit"
 
+	// FeatureHivesAuditJSON means `hivectl hives audit --json` prints a
+	// versioned object: schema "hive.audit/v1" beside available, path,
+	// retention and rows (#24846 H16).
+	FeatureHivesAuditJSON = "hives.audit_json"
+
+	// AuditSchema is the schema name of `hivectl hives audit --json`; its
+	// version is AuditVersion (AuditSchemaV1 spells both).
+	AuditSchema   = "hive.audit"
+	AuditVersion  = 1
+	AuditSchemaV1 = "hive.audit/v1"
+
 	// ResultSchema is the schema name of the result object state-changing
 	// commands print; its version is ResultVersion.
 	ResultSchema  = "hive.result"
@@ -113,7 +124,7 @@ func Features() []string {
 		FeatureProfilesPreserveUnknown, FeatureAILoginClaude, FeatureGitHubSignInStdin, FeatureResult,
 		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume, FeatureRelayStatusQuota,
 		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable,
-		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit,
+		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit, FeatureHivesAuditJSON,
 		FeatureRelayPause, FeatureRelayHandBack,
 	}
 	sort.Strings(features)
@@ -130,6 +141,7 @@ func CurrentCapabilities(ctx context.Context) Capabilities {
 			ProfilesSchema:    ProfilesVersion,
 			ResultSchema:      ResultVersion,
 			RelayStatusSchema: RelayStatusVersion,
+			AuditSchema:       AuditVersion,
 		},
 		Features: Features(),
 

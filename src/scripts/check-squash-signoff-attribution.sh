@@ -31,6 +31,26 @@
 # is now the general one: at least one Signed-off-by must name the author. The
 # branch is still writable at PR time, which is the only moment it can be fixed.
 #
+# MULTI-AUTHOR PRS AND AGENT COMMITS
+#
+# Several humans (and hive agents) may push to one PR. GitHub's squash merge
+# attributes the result to the PR author and adds a `Co-authored-by` trailer
+# for every other commit author, so every human who pushed is represented in
+# the landed commit. The rule is therefore identity based, not "must be the PR
+# author":
+#
+#   * A commit passes when it carries a Signed-off-by from a HUMAN identity
+#     (not a bot/app, not actions-user) that is represented in the squash: the
+#     PR author, the author of any non-bot commit in the PR, or a human named
+#     in a Co-authored-by trailer anywhere in the PR.
+#   * A commit authored by an agent (bot identity) passes the same way: it
+#     needs a represented human's Signed-off-by (the owner/dispatcher); an
+#     Assisted-by or Co-authored-by agent trailer is allowed and never read as
+#     a sign-off.
+#   * Still rejected: a bot's own Signed-off-by standing in for a human, and a
+#     sign-off whose address is tied to no commit author, PR author or
+#     co-author of the PR (impersonation guard).
+#
 # Usage: check-squash-signoff-attribution.sh <base-ref> <head-ref> [pr-author-login]
 #
 # Environment:
@@ -93,12 +113,87 @@ lower() { tr '[:upper:]' '[:lower:]'; }
 is_bot_identity() {
   case "$(printf '%s' "$1" | lower)" in
     *'[bot]'*|*copilot@users.noreply.github.com|*'+copilot@users.noreply.github.com'| \
-    *github-actions*|*'hive-release-bot'*|actions@github.com|actions-user|*noreply@anthropic.com| \
+    *github-actions*|*'hive-release-bot'*|actions@github.com|*actions-user*|*noreply@anthropic.com| \
     hive-release@hive.kubestellar.io)
       return 0
       ;;
     *) return 1 ;;
   esac
+}
+
+# is_bot_person <name> <email>: either half naming automation makes it a bot.
+is_bot_person() {
+  is_bot_identity "$1" || is_bot_identity "$2" || is_bot_identity "$1 $2"
+}
+
+# Pass 1 state: the humans the squash will represent. Newline-delimited,
+# lower-cased; grep -x membership keeps this portable to bash 3.2.
+rep_emails=''
+rep_logins=''
+login_cache=''
+
+add_rep_email() { [ -n "$1" ] && rep_emails="${rep_emails}${1}
+"; return 0; }
+add_rep_login() { [ -n "$1" ] && rep_logins="${rep_logins}${1}
+"; return 0; }
+
+# add_rep_identity <name> <email>: represent a human by address and, when the
+# address is a GitHub noreply, by account. Bots are never represented.
+add_rep_identity() {
+  ri_email=$(printf '%s' "$2" | lower)
+  is_bot_person "$1" "$ri_email" && return 0
+  add_rep_email "$ri_email"
+  add_rep_login "$(github_noreply_login "$ri_email" 2>/dev/null || true)"
+  return 0
+}
+
+# A plain-address sign-off by a represented ACCOUNT (an agent commit signed by
+# its owner, who authored nothing in the PR) cannot be tied to that account
+# from the PR alone. Learn the account's addresses from commits it already
+# authored in this repository, the same evidence the post-merge monitor trusts,
+# once and only when a sign-off needs it. A failed lookup adds nothing.
+history_emails_loaded=0
+load_history_emails() {
+  [ "$history_emails_loaded" -eq 0 ] || return 0
+  history_emails_loaded=1
+  he_repo=$(github_repository)
+  [ -n "$he_repo" ] || return 0
+  he_logins=$(printf '%s' "$rep_logins" | sort -u)
+  while IFS= read -r he_login; do
+    [ -n "$he_login" ] || continue
+    he_json=$(github_api_get "repos/${he_repo}/commits?author=${he_login}&per_page=10" || true)
+    [ -n "$he_json" ] || continue
+    he_found=$(printf '%s' "$he_json" | python3 -c 'import json,sys
+want = sys.argv[1]
+try:
+    for c in json.load(sys.stdin):
+        if ((c.get("author") or {}).get("login") or "").lower() == want:
+            print(((c.get("commit") or {}).get("author") or {}).get("email", "").lower())
+except Exception:
+    pass
+' "$he_login" 2>/dev/null || true)
+    while IFS= read -r he_email; do
+      [ -n "$he_email" ] || continue
+      is_bot_identity "$he_email" || add_rep_email "$he_email"
+    done <<EOF_HE
+$he_found
+EOF_HE
+  done <<EOF_HL
+$he_logins
+EOF_HL
+}
+
+# signoff_is_represented <signoff-email-lc>
+signoff_is_represented() {
+  so_email="$1"
+  printf '%s' "$rep_emails" | grep -qxF "$so_email" && return 0
+  so_login=$(github_noreply_login "$so_email" 2>/dev/null || true)
+  [ -n "$so_login" ] && printf '%s' "$rep_logins" | grep -qxF "$so_login" && return 0
+  if [ -z "$so_login" ]; then
+    load_history_emails
+    printf '%s' "$rep_emails" | grep -qxF "$so_email" && return 0
+  fi
+  return 1
 }
 
 if [ -n "$pr_author" ] && is_bot_identity "$pr_author"; then
@@ -151,6 +246,41 @@ for landed_ref in ${LANDED_REFS:-origin/v4 v4}; do
     landed_excludes+=("^${landed_ref}")
   fi
 done
+
+# Pass 1: who will the squash represent? The PR author, every non-bot commit
+# author (GitHub adds a Co-authored-by trailer for each), and every human a
+# Co-authored-by trailer names. Landed commits are excluded here too: they are
+# not part of this PR's squash.
+pr_author_lc=$(printf '%s' "$pr_author" | lower)
+if [ -n "$pr_author_lc" ]; then
+  add_rep_login "$pr_author_lc"
+fi
+while IFS= read -r sha; do
+  [ -n "$sha" ] || continue
+  if [ "$(git rev-list --parents -n 1 "$sha" | awk '{print NF-1}')" -gt 1 ]; then
+    continue
+  fi
+  p1_name=$(git log -1 --format=%an "$sha")
+  p1_email=$(git log -1 --format=%ae "$sha")
+  if ! is_bot_person "$p1_name" "$p1_email"; then
+    p1_login=$(author_login_for_commit "$sha")
+    login_cache="${login_cache}${sha}=${p1_login}
+"
+    if [ -n "$p1_login" ] && ! is_bot_identity "$p1_login"; then
+      add_rep_login "$p1_login"
+    fi
+    add_rep_identity "$p1_name" "$p1_email"
+  fi
+  p1_trailers=$(git log -1 --format=%B "$sha" | awk 'tolower($0) ~ /^co-authored-by:[[:space:]]*/ { line=$0; sub(/^[^:]+:[[:space:]]*/, "", line); if (match(line, /<[^<>[:space:]]+@[^<>[:space:]]+>/)) print line }')
+  while IFS= read -r p1_trailer; do
+    [ -n "$p1_trailer" ] || continue
+    p1_co_name=${p1_trailer%% <*}
+    p1_co_email=${p1_trailer##*<}
+    add_rep_identity "$p1_co_name" "${p1_co_email%>}"
+  done <<EOF
+$p1_trailers
+EOF
+done < <(git rev-list "${base_ref}..${head_ref}" ${landed_excludes[@]+"${landed_excludes[@]}"})
 
 failures=''
 checked=0
@@ -215,88 +345,53 @@ while IFS= read -r sha; do
     continue
   fi
 
-  # The landing squash commit is attributed to the PULL REQUEST author, so the
-  # question this gate answers is: does a sign-off certify THAT person? We need
-  # the commit author's GitHub login to tell "the author is the PR author and
-  # signed with their own address" from "someone else's address rode in on this
-  # commit". author_login_for_commit resolves it from DCO_AUTHOR_LOGIN_MAP
-  # (tests/offline) or the GitHub commits API (CI), the same source the
-  # post-merge monitor trusts.
-  author_login=$(author_login_for_commit "$sha")
-  pr_author_lc=$(printf '%s' "$pr_author" | lower)
-
-  # A sign-off certifies the PR author when it is that account's GitHub
-  # noreply, or when the COMMIT author is the PR author and the sign-off is
-  # that author's own git email or noreply. The second clause is what accepts
-  # the ordinary "I authored and signed off on my own commit" case, including
-  # the "signed off as my own GitHub noreply" shape the monitor already allows.
-  signoff_is_pr_author() {
-    candidate="$1"
-    if [ -n "$pr_author_lc" ] && github_noreply_matches_login "$candidate" "$pr_author_lc"; then
-      return 0
-    fi
-    if [ -n "$author_login" ] && [ "$author_login" = "$pr_author_lc" ]; then
-      if [ "$candidate" = "$author_lc" ]; then
-        return 0
-      fi
-      if github_noreply_matches_login "$candidate" "$author_login"; then
-        return 0
-      fi
-    fi
-    return 1
-  }
-
-  author_signed=0
+  # A sign-off certifies origin, so it has to name a HUMAN the squash will
+  # represent (see the header): the PR author, a commit author in this PR, or a
+  # Co-authored-by human. A bot's sign-off never counts, even on a commit the
+  # bot authored; an agent commit needs its owning human's sign-off.
+  author_login=$(printf '%s' "$login_cache" | awk -F= -v s="$sha" '$1 == s { print substr($0, length(s) + 2); exit }')
+  human_signed=0
   any_bot=0
   rendered=""
   while IFS= read -r signoff_email; do
     [ -n "$signoff_email" ] || continue
     rendered="${rendered:+${rendered},}${signoff_email}"
-    if signoff_is_pr_author "$signoff_email"; then
-      author_signed=1
-    elif is_bot_identity "$signoff_email"; then
-      any_bot=1
     # A bot signing off as its own author address is a bot sign-off even when
     # the address itself is unfamiliar: the author NAME (`foo[bot]`) is what
-    # identifies it. Only the sign-off that IS the author's email is read this
-    # way, so a human's sign-off on a bot-authored commit is unaffected.
-    elif [ "$signoff_email" = "$author_lc" ] && is_bot_identity "$author_name"; then
+    # identifies it.
+    if is_bot_identity "$signoff_email" ||
+       { [ "$signoff_email" = "$author_lc" ] && is_bot_identity "$author_name"; }; then
       any_bot=1
+    elif signoff_is_represented "$signoff_email"; then
+      human_signed=1
     fi
   done <<EOF
 $signoff_emails
 EOF
 
-  # Degrade safely when the commit author's login could NOT be resolved (an API
-  # hiccup, or a run with neither token nor map). Without it we cannot tell a
-  # legitimate self-sign from a different-person sign-off, so we must not block
-  # a contributor on a guess: fall back to the original, narrower rule — fail
-  # only an unambiguous BOT sign-off. The post-merge monitor remains the
-  # backstop for the different-human case if this degradation ever hides one.
-  if [ -z "$author_login" ]; then
-    if [ "$author_signed" -ne 1 ] && [ "$any_bot" -eq 1 ]; then
+  if [ "$human_signed" -eq 1 ]; then
+    continue
+  fi
+
+  # Degrade safely when a human author's login could NOT be resolved (an API
+  # hiccup, or a run with neither token nor map): the author may have signed
+  # with a noreply the address comparison cannot tie to them, so do not block a
+  # contributor on a guess. Only an unambiguous BOT sign-off fails then; the
+  # post-merge monitor remains the backstop.
+  if [ -z "$author_login" ] && ! is_bot_person "$author_name" "$author_lc"; then
+    if [ "$any_bot" -eq 1 ]; then
       failures="${failures}FAIL ${sha} bot-signoff signed-off-by=${rendered} subject=${subject}
 "
     fi
     continue
   fi
 
-  # PASS as soon as the PR author's own sign-off is present: genuine co-signing
-  # (author + a second Signed-off-by) is fine because the certification the
-  # contributor owes is satisfied. FAIL only when NONE of the sign-offs name
-  # the person the squash will attribute this commit to — the shape that lands
-  # as a mismatched-signoff on protected history. A bot sign-off (#6798,
-  # d8f376e8) is one instance; a DIFFERENT HUMAN's sign-off (#6971, 01bd2469:
-  # danathar's noreply under Andy's commit) is the other, and until now this
-  # gate only saw the first.
-  if [ "$author_signed" -ne 1 ]; then
-    if [ "$any_bot" -eq 1 ]; then
-      failures="${failures}FAIL ${sha} bot-signoff signed-off-by=${rendered} subject=${subject}
+  if [ "$any_bot" -eq 1 ]; then
+    failures="${failures}FAIL ${sha} bot-signoff signed-off-by=${rendered} subject=${subject}
 "
-    else
-      failures="${failures}FAIL ${sha} foreign-signoff author=${author_name} <${author_email}> signed-off-by=${rendered} subject=${subject}
+  else
+    failures="${failures}FAIL ${sha} foreign-signoff author=${author_name} <${author_email}> signed-off-by=${rendered} subject=${subject}
 "
-    fi
   fi
 done < <(git rev-list "${base_ref}..${head_ref}" ${landed_excludes[@]+"${landed_excludes[@]}"})
 
@@ -317,22 +412,26 @@ if [ -n "$failures" ]; then
   printf '%s' "$failures"
   cat >&2 <<'EXPLAIN'
 
-These commits carry a Signed-off-by that names someone OTHER than the commit
-author - a bot, or a different person. GitHub's squash merge writes the
-resulting commit with the PULL REQUEST's author and keeps this message, so what
-lands on the protected branch is a commit whose author and sign-off disagree: a
-mismatched-signoff that cannot be repaired afterwards, because the branch is
-protected (see #6798 for the bot shape, #6971 for the different-human shape).
+Every commit needs a Signed-off-by from a HUMAN who is represented in the
+squash commit: the PR author, the author of any commit in this PR (GitHub adds
+a Co-authored-by trailer for each), or a human named in a Co-authored-by
+trailer. These commits have a sign-off that is a bot's (bot-signoff) or that is
+tied to nobody in this PR (foreign-signoff, the impersonation guard).
 
-Fix it now, while the branch is still writable: re-sign the commit as the
-person who is contributing it, and credit anyone else with Co-authored-by.
+Fix it now, while the branch is still writable:
 
-    git commit --amend -s --no-edit     # sign off as yourself
-    git push --force-with-lease
+  * Your own commit: sign off as yourself.
+        git commit --amend -s --no-edit
+        git push --force-with-lease
+  * A commit an agent authored for you: add YOUR Signed-off-by (the human who
+    owns or dispatched it); keep any Assisted-by or Co-authored-by agent trailer.
+  * A collaborator's commit: they sign it themselves, or add a
+    `Co-authored-by: Name <email>` trailer for them so the squash represents
+    them. Never sign off for someone else, and never add a bot Signed-off-by.
 
-Co-authored-by is the correct way to credit an agent or a collaborator.
-Signed-off-by is a certification of origin under the DCO and has to name the
-person contributing the commit.
+Signed-off-by is a certification of origin under the DCO. See
+CONTRIBUTING.md ("Multi-author and agent PRs") and
+src/docs/dco-multi-author-signoff.md.
 EXPLAIN
   exit 1
 fi

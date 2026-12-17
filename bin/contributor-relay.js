@@ -10866,21 +10866,27 @@ function renderBoxedBanner(lines) {
 // here is reported and retried on the next poll rather than thrown.
 const TMUX_SESSION_GEOMETRY = '-x 200 -y 50';
 
-function tmuxSessionMissing() {
+// 'present', 'gone', or 'unresponsive' (the probe itself timed out, so a
+// hung tmux server cannot be told apart from a dead one by its exit status).
+function probeTmuxSession() {
   if (PANE_HOST === 'herdr') {
     try {
       herdrPaneExec(['get', herdrPaneId()]);
-      return false;
+      return 'present';
     } catch (_) {
-      return true;
+      return 'gone';
     }
   }
   try {
     execSync(`tmux has-session -t ${TMUX_SESSION} 2>/dev/null`, { timeout: TMUX_COMMAND_TIMEOUT_MS });
-    return false;
-  } catch (_) {
-    return true;
+    return 'present';
+  } catch (e) {
+    return (e && (e.code === 'ETIMEDOUT' || e.signal === 'SIGTERM')) ? 'unresponsive' : 'gone';
   }
+}
+
+function tmuxSessionMissing() {
+  return probeTmuxSession() !== 'present';
 }
 
 function recreateTmuxSession() {
@@ -11048,6 +11054,11 @@ function handleClaudeExitedAtConsent() {
   return 'relaunched';
 }
 
+// >0 while stopAgentForTaskExit() is on the stack: the caller owns the task
+// exit, so the readiness poll's synchronous first check must not fail the task
+// itself (#24851).
+let taskExitDepth = 0;
+
 function waitForCLI() {
   let loginMessageShown = false;
   let dismissAttempts = 0;
@@ -11056,6 +11067,7 @@ function waitForCLI() {
   let unrecognisedDialogTicks = 0;
   return new Promise((resolve, reject) => {
     const start = Date.now();
+    // Tests find this poll by its name (readinessPolls24847); keep it `check`.
     const check = () => {
       // #7863: a missing SESSION is a hard condition, not `starting`. Handle it
       // before classifying the (necessarily empty) capture.
@@ -11068,7 +11080,14 @@ function waitForCLI() {
           } catch (e) {
             console.error(`Recreated tmux session '${TMUX_SESSION}' but could not type the ${BACKEND} launch: ${e && e.message ? e.message : e}`);
           }
-        } else if (currentTask) {
+        } else if (currentTask && taskExitDepth === 0) {
+          // taskExitDepth: when this check runs synchronously from inside a
+          // task exit (relaunchCLI() arming the poll from stopAgentForTaskExit),
+          // that exit already owns the task. Failing it here would re-enter
+          // failCurrentTask() with currentTask still set and recurse without
+          // bound, or null currentTask under finishCurrentTask() (#24851).
+          // The next tick runs after the exit has unwound.
+          //
           // The task cannot be worked on this host right now; hand it back at
           // once instead of holding its lease for CLI_READY_TIMEOUT_MS. The
           // poll keeps going so a session an operator recreates by hand — or
@@ -13379,11 +13398,31 @@ function relaunchCLI() {
   // The pane may be wedged in bash PS2 continuation; clear it or the relaunch
   // command is swallowed as more continuation text and never runs.
   recoverWedgedShell();
-  const launchCmd = typeLaunchCommand();
   // The CLI is NOT up yet. cliReady must stay false until the readiness
   // classifier positively confirms it, or a task prompt sent in the meantime
   // is typed as literal keystrokes into a bare shell (issue #2203, bug 2).
   cliReady = false;
+  let launchCmd;
+  try {
+    launchCmd = typeLaunchCommand();
+  } catch (e) {
+    // #24847: a throw here (tmux server gone) must still arm the readiness
+    // poll, which holds the #7863 session recovery. Check the session first:
+    // the poll's first, synchronous check recreates it and relaunches.
+    const probe = probeTmuxSession();
+    const sessionGone = probe === 'gone';
+    if (sessionGone) {
+      console.error(`tmux session '${TMUX_SESSION}' is gone at relaunch: handing the relaunch to the readiness poll, which recreates it (#7863, #24847).`);
+    } else if (probe === 'unresponsive') {
+      // Not reported as gone: a hung server is a failure the operator must see.
+      console.error(`tmux server is unresponsive at relaunch (has-session timed out); the readiness poll keeps retrying (#24847).`);
+    }
+    armCLIReadyWait();
+    if (sessionGone) {
+      return `(tmux session '${TMUX_SESSION}' was gone; the readiness poll recreates it and launches ${BACKEND})`;
+    }
+    throw e;
+  }
   // Same recovery contract as the startup path: a relaunch that never reaches
   // a prompt must hand its task back rather than sit on it silently.
   armCLIReadyWait();
@@ -13557,6 +13596,15 @@ function preserveTaskLeftovers(task, reason) {
 // exit path, and a relaunch that lands badly is recovered by the
 // armCLIReadyWait() contract.
 function stopAgentForTaskExit(opts) {
+  taskExitDepth++;
+  try {
+    stopAgentForTaskExitInner(opts);
+  } finally {
+    taskExitDepth--;
+  }
+}
+
+function stopAgentForTaskExitInner(opts) {
   const skipCLI = !!(opts && opts.skipCLI);
   const noRelaunch = !!(opts && opts.noRelaunch);
   const reason = (opts && opts.reason) || 'a task exit';
@@ -13598,6 +13646,8 @@ function stopAgentForTaskExit(opts) {
   try {
     console.log(`Relaunching ${BACKEND} after ${reason}: ${relaunchCLI()}`);
   } catch (e) {
+    // Not permanent: relaunchCLI() arms the readiness poll even when it
+    // throws (#24847), and that poll clears cliReadyFailed once the CLI is up.
     cliReadyFailed = true;
     console.error(`Failed to stop and relaunch ${BACKEND} after ${reason}: ${e.message}`);
   }

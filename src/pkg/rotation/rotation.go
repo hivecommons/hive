@@ -2579,6 +2579,28 @@ type HeadroomResponse struct {
 	Readings  bool       `json:"readings"`
 }
 
+// LowestPctRemaining is the smallest remaining quota across providers with a
+// reading, and false when none has one. A failed probe is no reading: its
+// PctRemaining is 0 but it means "could not measure", never "exhausted", so it
+// must not trip the provider floor. A stale last-good reading kept through a
+// rate limit still counts. The reviewer lane's provider guard and
+// GET /api/review/capacity both read it, so they cannot drift.
+func (r HeadroomResponse) LowestPctRemaining() (float64, bool) {
+	lowest, found := 0.0, false
+	for _, h := range r.Providers {
+		if h.CapturedAt.IsZero() && !h.Available {
+			continue
+		}
+		if h.ProbeErr != nil && !h.Stale {
+			continue
+		}
+		if pct := float64(h.PctRemaining); !found || pct < lowest {
+			lowest, found = pct, true
+		}
+	}
+	return lowest, found
+}
+
 // HeadroomResponse snapshots the last known headroom for every provider.
 func (m *Manager) HeadroomResponse() HeadroomResponse {
 	m.mu.RLock()

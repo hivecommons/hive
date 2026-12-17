@@ -13,6 +13,7 @@ import (
 
 // relayAuditView is the --json shape of `hivectl hives audit`.
 type relayAuditView struct {
+	Schema    string                     `json:"schema" yaml:"schema"`
 	Available bool                       `json:"available" yaml:"available"`
 	Path      string                     `json:"path" yaml:"path"`
 	Retention string                     `json:"retention" yaml:"retention"`
@@ -74,7 +75,7 @@ func newHivesAuditCommand(env *commandEnv) *cobra.Command {
 				}
 				filter.Since = t
 			}
-			view := relayAuditView{Path: deps.store.RelayActivityPath(), Retention: hivectl.RelayActivityRetention(), Rows: []hivectl.RelayAuditRecord{}}
+			view := relayAuditView{Schema: hivectl.AuditSchemaV1, Path: deps.store.RelayActivityPath(), Retention: hivectl.RelayActivityRetention(), Rows: []hivectl.RelayAuditRecord{}}
 			records, skipped, err := deps.store.LoadRelayAudit()
 			if errors.Is(err, hivectl.ErrRelayActivityUnavailable) {
 				if format != "table" {

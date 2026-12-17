@@ -1,1 +1,0 @@
-- Beginner hive cards now carry the same ⋯ management menu as the fleet table, offering permissions, pause, funding and delete behind the existing role gates and confirmations, so the "Your hive is ready" guidance points at a control the beginner view actually renders and delete is never a one-click action ([#24829](https://github.com/hivecommons/hive/pull/24829)).

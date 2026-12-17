@@ -1,1 +1,0 @@
-- The contributor relay resolves LiteLLM aliases whose proxy deployments agree on an upstream model. Live Activity, the fleet card, and PR rankings can now show that model and its LiteLLM setup ([#24853](https://github.com/hivecommons/hive/issues/24853)).

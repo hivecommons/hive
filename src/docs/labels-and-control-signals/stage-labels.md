@@ -578,8 +578,9 @@ it (see [Sandbox isolation](../sandbox-isolation.md)).
 On a **person's PR** (GitHub author not the hive App and not a bot) an agent
 pushes no commit of its own and never re-signs the person's commits, unless the
 PR carries `merge-method/merge`. The squash lands every commit under the PR
-author, and the attribution check counts no `Co-authored-by`, so an agent's
-self-signed follow-up (a test fix or refreshed citations after a rebase, a
+author, and the attribution check accepts only a human sign-off represented in
+the squash (see [sign-off and authorship on multi-author and agent PRs](../dco-multi-author-signoff.md)),
+so an agent's self-signed follow-up (a test fix or refreshed citations after a rebase, a
 coverage fix) fails it just like a re-signed commit
 ([#19110](https://github.com/hivecommons/hive/pull/19110),
 [#19102](https://github.com/hivecommons/hive/pull/19102),

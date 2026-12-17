@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 // TestMain makes the whole package hermetic against live hive state.
@@ -35,7 +37,9 @@ func TestMain(m *testing.M) {
 
 	code := m.Run()
 	os.RemoveAll(dir)
-	os.Exit(code)
+	// Finish the agent-pane guard: probe the run and remove its private
+	// TMUX_TMPDIR (hivecommons/hive#24949).
+	os.Exit(testutil.FinishTmuxProbe(code))
 }
 
 // breakPVCLayers points RuntimeConfigFile and DashboardOverlayFile at paths
