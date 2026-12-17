@@ -629,7 +629,9 @@ func TestFleetReworkDispatchHeldByOtherContributorIsNotOrphan(t *testing.T) {
 	bob := fixConn(hub, "bob", fixCaps(capFixPRInterrupt), now)
 	store.Observe(stagelabels.Key("org/r", 1), stagelabels.ReturnedToContributor, "check-failing:build")
 	store.NoteAuthor(stagelabels.Key("org/r", 1), "bob")
-	hub.Nudge(context.Background(), fixNudge("r", 1, "build"))
+	bobNudge := fixNudge("r", 1, "build")
+	bobNudge.Author = "bob" // fixNudge defaults to alice, who is not connected yet
+	hub.Nudge(context.Background(), bobNudge)
 	if len(*got) != 1 {
 		t.Fatalf("dispatch to bob expected, got %d", len(*got))
 	}
