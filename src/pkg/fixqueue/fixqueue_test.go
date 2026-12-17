@@ -903,3 +903,57 @@ func TestBoundarySlotsAreCountedPerContributor(t *testing.T) {
 		t.Fatalf("held = %d/%d, want 1/1", s.HeldBy("alice"), s.HeldBy("bob"))
 	}
 }
+
+// hivecommons/hive#24852: RenewLease records progress on the dispatch even
+// when the lease can no longer be extended, and LeaseProgressSinceArm flips
+// only for progress reported after the last arm — the two facts the hub's
+// expiry sweep gates its re-arm on.
+func TestLeaseProgressSinceArm(t *testing.T) {
+	c := newClock()
+	s := newSched(c)
+	s.Enqueue("lena", red(1, time.Hour, c))
+	d := s.DispatchAtBoundary("any", Capacity{Parallel: true, Max: 3})
+	if d == nil {
+		t.Fatal("no dispatch")
+	}
+	s.SetLease("", d.ID, "lena", "relay-1", DefaultLeaseTTL)
+
+	// No progress since the arm.
+	if s.LeaseProgressSinceArm("", d.ID) {
+		t.Fatal("no task_progress since the arm must read as no progress")
+	}
+
+	// Progress inside the window renews the lease and reads as progress.
+	c.advance(5 * time.Minute)
+	if !s.RenewLease("", d.ID, DefaultLeaseTTL) {
+		t.Fatal("RenewLease failed on an active lease")
+	}
+	if !s.LeaseProgressSinceArm("", d.ID) {
+		t.Fatal("task_progress since the arm must read as progress")
+	}
+
+	// A re-arm resets the baseline: progress from before it no longer
+	// counts, so a relay that goes quiet is not re-armed forever.
+	c.advance(DefaultLeaseTTL + time.Minute) // past the renewed expiry
+	if !s.SetLease("", d.ID, "lena", "relay-1", DefaultLeaseTTL) {
+		t.Fatal("re-arm failed")
+	}
+	if s.LeaseProgressSinceArm("", d.ID) {
+		t.Fatal("progress older than the re-arm must not count")
+	}
+
+	// Progress that raced the expiry cannot extend the lease but is still
+	// recorded, so the sweep re-arms a relay that is demonstrably alive.
+	c.advance(DefaultLeaseTTL + time.Minute)
+	if s.RenewLease("", d.ID, DefaultLeaseTTL) {
+		t.Fatal("RenewLease should fail on an expired lease")
+	}
+	if !s.LeaseProgressSinceArm("", d.ID) {
+		t.Fatal("progress reported after the expiry must still be recorded")
+	}
+
+	// An unknown dispatch reads as no progress.
+	if s.LeaseProgressSinceArm("", "fix-none") {
+		t.Fatal("unknown dispatch must read as no progress")
+	}
+}

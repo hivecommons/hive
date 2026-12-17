@@ -6188,6 +6188,21 @@ test('spread Commons routing rotates through subscribed hives with rank weights'
   } finally { teardown(relay); }
 });
 
+test('shares Commons routing splits tasks in proportion to each hive share', () => {
+  const relay = loadRelay({ env: { ...MULTI_HUB_ENV, HIVE_COMMONS_STRATEGY: 'shares', HIVE_HUB_SHARES: '1,3' } });
+  try {
+    const { hubs, sentA, sentB } = attachHubSinks(relay);
+    for (let i = 0; i < 4; i++) {
+      relay.sendReadyForNextTask('task_complete');
+      for (const hub of hubs) hub.readyOutstanding = false;
+    }
+
+    assert.strictEqual(sentA.filter(m => m.type === 'ready').length, 1);
+    assert.strictEqual(sentB.filter(m => m.type === 'ready').length, 3,
+      'a hive with three shares must receive three of four tasks');
+  } finally { teardown(relay); }
+});
+
 test('neediest Commons routing prefers the subscribed hive with the most actionable work', () => {
   const relay = loadRelay({ env: { ...MULTI_HUB_ENV, HIVE_COMMONS_STRATEGY: 'neediest', HIVE_COMMONS_NEEDIEST_REFRESH_MS: '0' } });
   try {

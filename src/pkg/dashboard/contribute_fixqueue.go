@@ -1411,25 +1411,37 @@ func (h *ContributeWSHub) heldFixTaskIDs() map[string]bool {
 // "lease-expired", releaser "scheduler", ReleasedAt) and requeues the items
 // with the standard retry backoff.
 //
-// A dispatch a live connection still holds is NOT released, even though its
-// lease expired: the relay may be running a long fix that has not reported
-// progress, and requeueing it mid-run would offer the same PRs to a second
-// relay (#24787 review). Its lease is re-armed instead, so the task_progress
-// renewal path (RenewLease, which only extends an active lease) keeps it
-// alive; once the holder's connection drops, heldFixTaskIDs no longer
-// contains the dispatch and the next sweep releases it.
+// A dispatch a live connection still holds is NOT released outright when its
+// lease expires: the relay may be running a long fix, and requeueing it
+// mid-run would offer the same PRs to a second relay (#24787 review). Its
+// lease is re-armed instead, so the task_progress renewal path (RenewLease,
+// which only extends an active lease) keeps it alive; once the holder's
+// connection drops, heldFixTaskIDs no longer contains the dispatch and the
+// next sweep releases it. But the re-arm is progress-gated
+// (hivecommons/hive#24852): a live connection alone is not proof of life, and
+// re-arming unconditionally let a relay that had gone quiet hold its dispatch
+// — and, with every relay's in-flight fixes counting against every other
+// relay's slots, stall rework across the hive — until its socket dropped. A
+// dispatch whose holder reported no task_progress since the lease was last
+// armed is revoked on that connection and released the way a dropped socket
+// releases it (reason relay-never-reported); one whose holder did report
+// progress keeps its re-arm.
 func (h *ContributeWSHub) sweepExpiredFixLeases(sched *fixqueue.Scheduler) {
 	held := h.heldFixTaskIDs()
 	for _, d := range sched.ExpiredLeases("") {
 		if !held[d.ID] {
 			continue
 		}
-		if sched.SetLease("", d.ID, d.Lease.Owner, d.Lease.RelayID, fixqueue.DefaultLeaseTTL) {
-			h.logger.Info("[contribute-ws] fix-pr lease expired but a live relay still holds the task; re-armed",
-				"task", d.ID,
-				"owner", d.Lease.Owner,
-				"relay", d.Lease.RelayID)
+		if sched.LeaseProgressSinceArm("", d.ID) {
+			if sched.SetLease("", d.ID, d.Lease.Owner, d.Lease.RelayID, fixqueue.DefaultLeaseTTL) {
+				h.logger.Info("[contribute-ws] fix-pr lease expired but the relay reported progress since the last arm; re-armed",
+					"task", d.ID,
+					"owner", d.Lease.Owner,
+					"relay", d.Lease.RelayID)
+			}
+			continue
 		}
+		h.revokeQuietFixLease(d)
 	}
 	released := sched.ReleaseExpiredLeases("")
 	for _, lease := range released {
@@ -1440,6 +1452,50 @@ func (h *ContributeWSHub) sweepExpiredFixLeases(sched *fixqueue.Scheduler) {
 			"released_by", lease.ReleasedBy,
 			"released_at", lease.ReleasedAt.UTC().Format(time.RFC3339))
 	}
+}
+
+// fixTaskHolder returns the live connection that holds fix-pr task taskID,
+// or nil when no connection lists it. It reads the same per-connection
+// fixTasks records heldFixTaskIDs does, one dispatch at a time.
+func (h *ContributeWSHub) fixTaskHolder(taskID string) *ContributorConnection {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, c := range h.connections {
+		c.mu.Lock()
+		_, ok := c.fixTasks[taskID]
+		c.mu.Unlock()
+		if ok {
+			return c
+		}
+	}
+	return nil
+}
+
+// revokeQuietFixLease settles an expired fix dispatch whose live holder has
+// reported no task_progress since the lease was armed
+// (hivecommons/hive#24852): the relay is told to stop (task_revoke, so it
+// drops the credential) and the dispatch is released the way a dropped
+// socket releases it — reason relay-never-reported, no attempt counted, no
+// backoff — so the PRs return to the global queue for the next relay that
+// goes ready instead of waiting for the holder's socket to drop.
+func (h *ContributeWSHub) revokeQuietFixLease(d *fixqueue.Dispatch) {
+	holder := h.fixTaskHolder(d.ID)
+	if holder == nil {
+		// The holder's connection dropped between the held-task read and
+		// here; ReleaseExpiredLeases in the sweep requeues the dispatch as
+		// lease-expired.
+		return
+	}
+	h.revokeFixTask(holder, d.ID)
+	if holder.ws != nil {
+		// Best-effort stop notice, so the relay drops the credential
+		// instead of running the fix on to its own completion.
+		_ = holder.send(WSMessage{Type: "task_revoke", Seq: h.nextSeq(), TaskID: d.ID, Reason: "fix lease expired with no progress reported"})
+	}
+	h.logger.Warn("[contribute-ws] fix-pr lease expired with no progress from the relay; revoked and requeued",
+		"task", d.ID,
+		"owner", d.Lease.Owner,
+		"relay", d.Lease.RelayID)
 }
 
 // releaseOrphanedFixes returns to the global queue every dispatch the scheduler
