@@ -59,6 +59,7 @@ const (
 	delegatedJobStatusRunning = "running"
 	delegatedJobStatusDone    = "done"
 	delegatedJobStatusFailed  = "failed"
+	delegatedJobStatusStuck   = "stuck"
 
 	delegatedLabelColorNeedsOwner = "b60205"
 	delegatedLabelColorFlaky      = "fbca04"
@@ -306,6 +307,11 @@ func (s *Server) delegatedJobFromLedger(repoFull string, number int) (delegatedD
 	case operatorActionOutcomeFailed:
 		job.Status = delegatedJobStatusFailed
 		job.Error = a.Detail
+	case operatorActionOutcomeNoEffect, operatorActionOutcomeBlocked:
+		job.Status = delegatedJobStatusStuck
+		if a.Detail != "" {
+			job.Notes = []string{a.Detail}
+		}
 	default:
 		job.Status = delegatedJobStatusDone
 		if a.Detail != "" {
@@ -421,7 +427,23 @@ func (s *Server) runDelegatedDecision(ctx context.Context, key, repoFull string,
 			j.Error = out.Err.Error()
 			return
 		}
-		j.Status = delegatedJobStatusDone
+		if out.Result != nil && out.Result.Action == rowActionNoEffect {
+			// Mid-flight deferrals are not "stuck" — they are expected to resolve
+			// when CI/review finishes.
+			if out.Result.Rule == delegatedecision.RuleMidFlight {
+				j.Status = delegatedJobStatusDone
+			} else if out.Decision != nil && delegatedDecisionResolves(out.Decision.Verdict) {
+				// The verdict was meant to resolve the park (approve, direction,
+				// adopt, close) but the effect hasn't happened: this is stuck.
+				j.Status = delegatedJobStatusStuck
+			} else {
+				// Verdicts that intentionally keep the park (recommend-only,
+				// refused, operator-action) are not stuck.
+				j.Status = delegatedJobStatusDone
+			}
+		} else {
+			j.Status = delegatedJobStatusDone
+		}
 	})
 	s.settleDelegatedJob(key, repoFull, number)
 }
@@ -438,6 +460,11 @@ func (s *Server) settleDelegatedJob(key, repoFull string, number int) {
 			s.logger.Info("delegated decision ended", "repo", repoFull, "number", number, "job", done.ID, "status", done.Status, "verdict", verdict, "error", done.Error)
 		}
 		s.settleOperatorAction(repoFull, number, &done)
+		// Invalidate the status cache so the your-turn aggregate reflects
+		// the decision immediately on the next read.
+		s.statusMu.Lock()
+		s.statusMutationEpoch++
+		s.statusMu.Unlock()
 	}
 }
 
@@ -472,6 +499,22 @@ func (s *Server) runDelegatedDecisionPerPR(ctx context.Context, key, repoFull st
 		if out.Err != nil {
 			item.Status = delegatedJobStatusFailed
 			item.Error = out.Err.Error()
+		} else if out.Result != nil && out.Result.Action == rowActionNoEffect {
+			// Mid-flight deferrals are not "stuck" — they are expected to resolve
+			// when CI/review finishes.
+			if out.Result.Rule == delegatedecision.RuleMidFlight {
+				item.Status = delegatedJobStatusDone
+			} else if out.Decision != nil && delegatedDecisionResolves(out.Decision.Verdict) {
+				// The verdict was meant to resolve the park (approve, direction,
+				// adopt, close) but the effect hasn't happened: this is stuck.
+				item.Status = delegatedJobStatusStuck
+			} else {
+				// Verdicts that intentionally keep the park (recommend-only,
+				// refused, operator-action) are not stuck.
+				item.Status = delegatedJobStatusDone
+			}
+		} else {
+			item.Status = delegatedJobStatusDone
 		}
 		s.delegatedJobs.finish(prKey, func(j *delegatedDecisionJob) {
 			j.Decision, j.Notes, j.Result, j.Status, j.Error = item.Decision, item.Notes, item.Result, item.Status, item.Error
@@ -485,6 +528,7 @@ func (s *Server) runDelegatedDecisionPerPR(ctx context.Context, key, repoFull st
 		j.Result = &result
 		j.Status = delegatedJobStatusDone
 		failed := 0
+		stuck := 0
 		for _, it := range items {
 			if it.Error != "" {
 				failed++
@@ -492,10 +536,15 @@ func (s *Server) runDelegatedDecisionPerPR(ctx context.Context, key, repoFull st
 					j.Error = fmt.Sprintf("#%d: %s", it.Number, it.Error)
 				}
 			}
+			if it.Status == delegatedJobStatusStuck {
+				stuck++
+			}
 			j.Notes = append(j.Notes, fmt.Sprintf("#%d: %s", it.Number, delegatedItemWord(it)))
 		}
 		if failed == len(items) {
 			j.Status = delegatedJobStatusFailed
+		} else if stuck > 0 {
+			j.Status = delegatedJobStatusStuck
 		} else {
 			j.Error = ""
 		}

@@ -120,6 +120,34 @@ Results go to stdout, errors to stderr. Exit codes:
 | 4 | Connection or timeout failure |
 | 5 | Hive API/server-side error |
 
+### Result object for commands that change state
+
+With `-o json` (or `yaml`, `jsonl`), a command that changes state prints
+exactly one result object on stdout, on success and on failure alike. The
+text it prints in table mode, prompts included, goes to stderr instead:
+
+```json
+{ "schema": "hive.result/v1", "ok": true, "command": "hives use", "target": "acme",
+  "changed": true, "warnings": [], "error": null }
+```
+
+- `changed` is `false` when the command found nothing to do (the hive was
+  already active, the hub already followed that mode, a confirmation was
+  declined).
+- `warnings` lists the warnings the command also wrote to stderr.
+- On failure `ok` is `false` and `error` is `{ "code": "...", "message": "..." }`;
+  `code` is `usage`, `auth`, `connection`, `api` or `failure`, matching exit
+  code 2, 3, 4, 5 or 1. A failed `hives hub adopt` or `refresh` can still
+  report `changed: true` when it enrolled some Hives before another failed.
+- `data`, when present, is the command's own payload: the server's answer to
+  `contribute tokens revoke`, the per-Hive rows of `hives hub adopt` and
+  `hives hub refresh`.
+
+The commands are `hives add`, `reissue`, `use`, `move`, `set`, `enable`,
+`disable`, `rename` and `remove`; `hives hub add`, `adopt`, `follow`,
+`refresh` and `remove`; `contribute login`; and `contribute tokens revoke`.
+Fields are only ever added; readers ignore fields they do not know.
+
 ## Commands
 
 Use these groups as reference after connecting successfully. Before changing an agent, inspect its current state; after a write, read it back. Server-side role and policy checks still apply.
@@ -169,7 +197,14 @@ hivectl capabilities -o json
 ```json
 {
   "contributor_protocol_version": null,
-  "features": ["profiles.preserve_unknown"],
+  "features": ["ai_login.claude", "profiles.preserve_unknown"],
+  "feature_availability": [
+    {
+      "name": "ai_login.claude",
+      "available": true,
+      "detail": "claude CLI at /usr/local/bin/claude"
+    }
+  ],
   "hivectl_version": "(devel)",
   "schema": "hive.capabilities/v1",
   "schemas": { "hive.profiles": 1 }
@@ -178,7 +213,7 @@ hivectl capabilities -o json
 
 `contributor_protocol_version` is read the same way as in [`hivectl version`](#version--local-client-and-relay): from the live local relay's status snapshot, and `null` when it cannot be known.
 
-Feature names are only ever added; removing one bumps the `schema` major version. Readers ignore features and fields they do not know. `profiles.preserve_unknown` means a save of `~/.config/hive/profiles.yml` keeps keys this hivectl does not recognise; see the [`profiles.yml` schema policy](contributor-relay.md#profilesyml-schema-policy).
+Feature names are only ever added; removing one bumps the `schema` major version. Readers ignore features and fields they do not know. `profiles.preserve_unknown` means a save of `~/.config/hive/profiles.yml` keeps keys this hivectl does not recognise; see the [`profiles.yml` schema policy](contributor-relay.md#profilesyml-schema-policy). `ai_login.claude` means this build has `hivectl ai-login claude`; because that flow drives the claude CLI, `feature_availability` reports whether the CLI is on this machine's PATH, so a client such as Forager can check before driving the command.
 
 ### agent — manage and operate agents
 
@@ -622,6 +657,53 @@ Details worth knowing:
 - `hivectl logout` ends the session server-side via the existing endpoint and
   removes the cached credential; the cache is cleared even when the hive is
   unreachable.
+
+### ai-login — sign Claude Code in through a browser link, without a terminal
+
+```bash
+hivectl ai-login claude -o json            # run the sign-in flow
+hivectl ai-login claude --status -o json   # check the current sign-in state
+```
+
+Signing Claude Code in normally means running `claude` in a terminal and
+typing `/login` there. A contributor who drives their relays from a desktop
+app such as [Forager](https://github.com/hivecommons/forager) has no terminal
+to type into, so `hivectl ai-login claude`
+([#24542](https://github.com/hivecommons/hive/issues/24542)) runs Claude
+Code's own sign-in (`claude auth login`) with pipes instead of a TTY and
+reports the browser link as JSON lines (schema `hive.ai_login/v1`):
+
+```jsonc
+{"schema":"hive.ai_login/v1","event":"open_url","url":"https://claude.ai/oauth/authorize?..."}
+{"event":"need_code"}
+{"event":"done","ok":true,"account":"user@example.com","expires_at":"2026-12-17T12:00:00Z"}
+```
+
+The client opens the `open_url` link in a browser, and when the stream emits
+`need_code`, pipes the code the browser shows into the command's stdin. The
+code is forwarded to Claude Code and never printed, logged or put on a
+command line. The command requires `--output json` (or `jsonl`), runs until
+the sign-in completes or is interrupted (the root `--timeout` does not apply
+to the browser round-trip), and ends every run with a `done` event —
+`ok:false` and a fixed error summary when the flow failed.
+
+Details worth knowing:
+
+- **Credentials land where the relay launcher stages from.** Claude Code
+  writes the login to `~/.claude/.credentials.json` itself; the launcher's
+  existing rules hold unchanged — the container receives the access token
+  only, never a refresh token, and the host-side re-stage keeps it current.
+- **`--status` reads that same file** and reports `signed_in`, `expiring`
+  (within 10 minutes of expiry, the launcher's warning window), `expired` or
+  `signed_out`, with the account and expiry, without starting a flow. This
+  is the file a relay can actually run with; a login held only in a macOS
+  Keychain cannot be staged and reads as `signed_out`.
+- **`--relay <name>` is informational.** The login is shared by every relay
+  on the machine; the flag exists so clients can pass the relay they are
+  signing in for without hivectl rejecting it.
+- **The flow needs the claude CLI on this machine** (`npm i -g
+  @anthropic-ai/claude-code`); `hivectl capabilities` reports whether
+  `ai_login.claude` is available.
 
 ### tui — live terminal dashboard
 
@@ -1379,7 +1461,7 @@ hivectl hives use acme
 hivectl hives repos acme
 ```
 
-Use the exact saved name from `list` in place of `acme`. The active Hive is marked `*`. `use` saves the choice and signals a managed running relay; the current task keeps its original Hive and lease, and the next solicitation uses the new choice. If no managed relay is found, the change applies on next start. A saved change or reload signal is not remote acknowledgement.
+Use the exact saved name from `list` in place of `acme`. The active Hive is marked `*`. With `-o json`, each Hive row carries `relays`: the hive's named relays as `{name, backend, model, effort}`, empty when it has none; the table lists them below the rows. `use` saves the choice and signals a managed running relay; the current task keeps its original Hive and lease, and the next solicitation uses the new choice. If no managed relay is found, the change applies on next start. A saved change or reload signal is not remote acknowledgement.
 
 | Your task | Next step |
 | --- | --- |

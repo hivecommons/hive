@@ -415,6 +415,12 @@ func (o statusOptions) ownershipEnvAdjust(env *ownershipEnv) {
 	env.mergeLaneTakesAuthor = o.mergeLaneTakesAuthor
 	env.trustedBotReviewAdvisory = o.trustedBotReviewAdvisory
 	env.supersededPR = o.supersededPR
+	if o.hub != nil && o.hub.server != nil {
+		server := o.hub.server
+		env.stuckDelegatedDecision = func(repo string, number int) (string, bool) {
+			return checkStuckDelegatedDecision(server, repo, number)
+		}
+	}
 }
 
 func BuildFrontendStatus(

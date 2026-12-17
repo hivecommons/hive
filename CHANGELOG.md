@@ -11,6 +11,44 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.256.1)
+
+### Fixed
+
+- Delegated decisions that cannot be carried out (capability gaps, adoption
+  disabled, workflows permission missing) now return a distinguishable "stuck"
+  job status instead of silently appearing as "done". The job status endpoint
+  and operator action ledger record the plain-language reason.
+
+- Items with stuck delegated decisions due to hive capability gaps no longer
+  count as "your turn" human work. They are reclassified as health items
+  ("Hive cannot act: <reason>") so the aggregate your-turn count is honest.
+
+- The `/api/status` your-turn aggregate is now invalidated immediately when a
+  delegated decision completes, so the count reflects the decision on the next
+  read instead of surviving a stale snapshot.
+
+## 2026-12-17 (v6.256.0)
+
+### Added
+
+- hivectl commands that change state (`hives add/use/remove/set` and the other profile edits, `hives hub add/adopt/follow/refresh/remove`, `contribute login`, `contribute tokens revoke`) now print one `hive.result/v1` object on stdout with `-o json`, `yaml` or `jsonl`, reporting `ok`, `changed`, `warnings` and an `error` code that matches the exit code; their human text moves to stderr. `hivectl hives list -o json` now includes each hive's `relays` ([#24536](https://github.com/hivecommons/hive/issues/24536)).
+
+## 2026-12-17 (v6.255.0)
+
+### Added
+
+- The Prow merge-gate self-satisfaction knobs (`governor.merge_gate_self_satisfy_enabled`, `_soak`, `_max_per_pass`, `_stage_050`) are editable from the dashboard (Settings → Features → Auto-merge → Self-satisfied merge gate, owner-only `PATCH /api/config/governor`): saved to hive.yaml, audited and applied on the next sweep pass without a yaml edit and spoke restart ([#24363](https://github.com/hivecommons/hive/issues/24363)).
+
+## 2026-12-17 (v6.254.1)
+
+### Fixed
+
+- The read relay's placeholder `GH_TOKEN` (`hive-relay-placeholder`) now survives the sandbox env credential filter, so plain `gh` finally starts in enrolled Kubernetes Jobs; every other `GH_TOKEN` value and every other token name is still dropped ([#24623](https://github.com/hivecommons/hive/issues/24623), follow-up to [#24719](https://github.com/hivecommons/hive/pull/24719) and [#24772](https://github.com/hivecommons/hive/pull/24772)).
+- Plain `gh` now starts in enrolled sandbox Jobs: the agent env scrub no longer removes the non-secret read relay placeholder `GH_TOKEN`, and the relay's per-Job burst rises from 60 to 200 requests so a burst of `gh` reads does not hit 429 ([#24623](https://github.com/hivecommons/hive/issues/24623), follow-up to [#24719](https://github.com/hivecommons/hive/pull/24719)).
+- A contributor model exception granted or removed after a relay connected now reaches that live connection at once, instead of being ignored until the relay reconnects ([#24654](https://github.com/hivecommons/hive/issues/24654)). A connection kept the profile copy it took at connect, so turning on Reject Unknown Models held a relay whose exception had just been granted (`relay_rejected reason=model_not_accepted` on a connection the exception on disk admits), and a relay admitted only by its exception kept being served after the exception was removed. Granting or removing an exception now refreshes the profile on the contributor's live connections and re-runs the Model Filter on each, so a hold lifts or applies without a reconnect.
+- A PR whose stage label the write-back gate suppressed (backfill off, no opt-in label, repo not listed, etc.) is no longer classified as "needs human" (Decide band). It now appears as "Blocked by writeback gate" with the gate's specific refusal reason. The hive retries the write on every sweep; fixing the policy unblocks it.
+
 ## 2026-12-17 (v6.254.0)
 
 ### Added
