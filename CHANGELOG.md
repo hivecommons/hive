@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.252.0)
+
+### Added
+
+- hub: a self-hosted hive can set `hub.tunnel: true` to open an outbound tunnel to the hub, which carries contributor-relay requests (and, with `hub.tunnel_dashboard`, owner dashboard requests) to a hive behind a tailnet or NAT (#24407)
+- A hub-instructed self-upgrade now waits for Inception (spek) sessions whose agent is mid-turn (busy, or stopped at a question form or permission dialog), alongside in-flight agent kicks ([#24513](https://github.com/hivecommons/hive/issues/24513)). A session idle at its prompt never holds the upgrade. A turn that just ended holds for 60 s more, and one turn holds for at most 60 minutes before the drain proceeds with a warning. The hub sees the sessions only as numbered entries (`inception-session-1`) with their turn's age, never by name.
+- `hivectl` now keeps keys it does not recognise in `~/.config/hive/profiles.yml` (at the top level and in each profile, relay, repository selection, tracked hub and preset) when it saves the file, so an older hivectl or terminal UI no longer silently drops a field a newer one added; the schema policy is documented, and a new `hivectl capabilities` command reports `profiles.preserve_unknown` ([#24540](https://github.com/hivecommons/hive/issues/24540)).
+- Governor’s PRs by model summary explains what each metric counts, why it matters, and how to compare models when you hover over a column header or value ([#24704](https://github.com/hivecommons/hive/issues/24704)).
+
+### Fixed
+
+- An Activity Monitor row held by a sentinel alert on a head whose checks had all passed offered **Ask author to fix CI**, an action for a repair nobody needed ([#24344](https://github.com/hivecommons/hive/issues/24344)). The nudge now belongs to a red head alone and names the failing checks, while an inconclusive head and a sentinel hold keep **Let hive decide** (a held red head still carries the CI-red warning), the same rule on the row menu, the decide dialog, the plan preview and the activity-detail widget's letters.
+- On a needs-human row with red CI the reason line now names the failing checks with the same three-name cap as the nudge, so moving the CI state off the delegate verb ([#24524](https://github.com/hivecommons/hive/pull/24524)) keeps the row saying what to fix.
+- Older hosted hives on nginx now return JSON `401 Unauthorized` for API requests that require sign-in, so redirect-following monitors can detect missing credentials ([#24695](https://github.com/hivecommons/hive/issues/24695)).
+- Governor → PRs by model: a run factor (failures and nothing to ship, or rework runs that pushed nothing) now enters a model's score and the baseline only once it rests on at least 10 runs, so a single rework run that pushed nothing can no longer zero the baseline and make every model read Good and none Poor. The summary also serves the pooled counts behind the baseline (`baseline_counts`), and a baseline whose low bound is 0 is reported unavailable (`baseline_unavailable`) instead of awarding Good ([#24701](https://github.com/hivecommons/hive/issues/24701)).
+- Fixed contributor relay exiting after a no-work response instead of scheduling a retry and staying connected. The relay now handles unhandled promise rejections gracefully and wraps all timer callbacks in try/catch to prevent uncaught exceptions from crashing the process.
+
 ## 2026-12-17 (v6.251.1)
 
 ### Fixed
