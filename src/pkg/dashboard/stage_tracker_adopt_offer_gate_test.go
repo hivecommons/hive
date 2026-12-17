@@ -99,26 +99,50 @@ func TestStageTrackerAdoptNowHeldWhileCIOnPushedHead(t *testing.T) {
 }
 
 // A clanker's PR at 072 with CI running holds both takeover offerings: no
-// Adopt now and no Reroute to another clanker mid-run.
+// Adopt now and no Reroute to another clanker mid-run. The re-review shape
+// (#24917: a pushed head queued for the hive reviewer's re-review) and the
+// same-head checks-running shape (#24915: ciChecking with no push pill)
+// hold the same way.
 func TestStageTrackerRerouteHeldWhileCIOnPushedHead(t *testing.T) {
 	now := adoptOfferGateNow()
-	it := StageTrackerItem{
+	base := StageTrackerItem{
 		Kind: "pr", Repo: "hivecommons/hive", Number: 24916, Author: "thatguywob",
 		AuthorKind: authorKindClanker, Head: "beef5678", Stage: trackerNumberReturned,
-		Push: &StageTrackerPush{State: pushStateChecking, Login: "thatguywob", Sha: "beef5678"},
 	}
 	candidates := func(string) []RerouteCandidate {
 		return []RerouteCandidate{{Login: "bee2", Capable: true}}
 	}
-	tk := stageTrackerTakeover(it, stagelabels.Record{}, false, nil, candidates, stageTrackerAdoptionClock{Enabled: true}, now)
-	if tk == nil {
-		t.Fatal("takeover block missing")
-	}
-	if tk.AdoptNow || tk.AdoptNowReason != stageTrackerAdoptHeldCI {
-		t.Fatalf("Adopt now must be held while CI runs: %+v", tk)
-	}
-	if tk.Reroute || tk.RerouteReason != stageTrackerAdoptHeldCI {
-		t.Fatalf("Reroute must be held while CI runs: %+v", tk)
+	clock := stageTrackerAdoptionClock{Enabled: true}
+	for name, it := range map[string]StageTrackerItem{
+		"same-head checks running again": func() StageTrackerItem {
+			i := base
+			i.Push = &StageTrackerPush{State: pushStateChecking, Login: "thatguywob", Sha: "beef5678"}
+			return i
+		}(),
+		"pushed head queued for re-review": func() StageTrackerItem {
+			i := base
+			i.Push = &StageTrackerPush{State: pushStatePushed, Login: "thatguywob", Sha: "beef5678", Next: pushNextReReview}
+			return i
+		}(),
+		"checks running with no push pill": func() StageTrackerItem {
+			i := base
+			i.ciChecking = true
+			return i
+		}(),
+	} {
+		tk := stageTrackerTakeover(it, stagelabels.Record{}, false, nil, candidates, clock, now)
+		if tk == nil {
+			t.Fatalf("%s: takeover block missing", name)
+		}
+		if tk.AdoptNow || tk.AdoptNowReason != stageTrackerAdoptHeldCI {
+			t.Fatalf("%s: Adopt now must be held while CI runs: %+v", name, tk)
+		}
+		if tk.Reroute || tk.RerouteReason != stageTrackerAdoptHeldCI {
+			t.Fatalf("%s: Reroute must be held while CI runs: %+v", name, tk)
+		}
+		if got := stageTrackerAdoptRowOffer(it, stagelabels.Record{}, false, adoptOfferGatePresence(), clock, config.AdoptionMaintainerPolicyAdopt, now); got != nil {
+			t.Fatalf("%s: a row with CI running must not offer adopt, got %+v", name, got)
+		}
 	}
 }
 
@@ -147,7 +171,7 @@ func TestStageTrackerAdoptDialogsDoNotNameTheOperator(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{
 		"The hive takes the PR over, not you; only the decision is recorded as yours on the PR.",
-		"'Have the hive adopt ' + refs + '?'",
+		"'Have the hive adopt ' + refs + '? The author\\'s commits",
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html lacks %q", want)
@@ -162,7 +186,6 @@ func TestStageTrackerAdoptDialogsDoNotNameTheOperator(t *testing.T) {
 		}
 	}
 	runStageTrackerRowActionsScript(t, stageTrackerRowActionsPreamble(t, html)+`
-const assert = require('assert');
 const c = stageTrackerAdoptNowConfirm('hivecommons/hive#24915', false, '');
 assert.strictEqual(c.title, 'Adopt now');
 assert.ok(c.message.indexOf('Have the hive adopt hivecommons/hive#24915 now, without waiting') === 0, 'leads with the hive adopting: ' + c.message);

@@ -278,10 +278,11 @@ const (
 	// (hivecommons/hive#24899).
 	stageTrackerAdoptHeldSelf = "the hive's own PR: its own lanes carry it, so there is nothing to take over"
 	// stageTrackerAdoptHeldCI: a pushed head whose CI or re-review is still
-	// running (stageTrackerPushPending). An item is ready to be taken over
-	// only once the run settles red or the review fails; while checks run,
-	// its own lane holds it and neither the hive, another clanker, nor a
-	// person may take it (hivecommons/hive#24915).
+	// running (stageTrackerPushPending), or checks observed running on the
+	// current head with none failing (ciChecking). An item is ready to be
+	// taken over only once the run settles red or the review fails; while
+	// checks run, its own lane holds it and neither the hive, another
+	// clanker, nor a person may take it (hivecommons/hive#24915, #24917).
 	stageTrackerAdoptHeldCI = "CI is still running on the pushed head: its own lane holds it until the run settles red or the review fails"
 )
 
@@ -299,7 +300,7 @@ func stageTrackerAdoptOfferHeld(it StageTrackerItem) string {
 	if it.AuthorKind == authorKindHive {
 		return stageTrackerAdoptHeldSelf
 	}
-	if stageTrackerPushPending(it) {
+	if stageTrackerPushPending(it) || it.ciChecking {
 		return stageTrackerAdoptHeldCI
 	}
 	return ""
