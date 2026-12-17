@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.259.0)
+
+### Added
+
+- Hive owners and hub admins can start a delayed scheduled upgrade or move it to another time today in Eastern time. **Upgrade now** and bulk **Upgrade** during an open window count toward the daily or weekly schedule, preventing a second scheduled restart when the release channel advances ([#24507](https://github.com/hivecommons/hive/issues/24507)).
+
 ## 2026-12-17 (v6.258.0)
 
 ### Added

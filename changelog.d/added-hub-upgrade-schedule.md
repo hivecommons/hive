@@ -1,1 +1,0 @@
-- Hive owners and hub admins can start a delayed scheduled upgrade or move it to another time today in Eastern time. **Upgrade now** and bulk **Upgrade** during an open window count toward the daily or weekly schedule, preventing a second scheduled restart when the release channel advances ([#24507](https://github.com/hivecommons/hive/issues/24507)).
