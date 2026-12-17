@@ -45,6 +45,18 @@ type HubHive struct {
 	Org          string `json:"org,omitempty" yaml:"org,omitempty"`
 	HubURL       string `json:"hub_url" yaml:"hub_url"`
 	DashboardURL string `json:"dashboard_url,omitempty" yaml:"dashboard_url,omitempty"`
+	// Description is the hive owner's plain-text summary, if the hub lists
+	// one (hivecommons/hive#24543). Display it as text only.
+	Description string `json:"description,omitempty" yaml:"description,omitempty"`
+	// OpenWork is the hub's recent count of work the hive would offer a
+	// contributor; nil when the hub has no recent figure.
+	OpenWork *HubOpenWork `json:"open_work,omitempty" yaml:"open_work,omitempty"`
+}
+
+// HubOpenWork is a hive's open contributor work as listed by its hub.
+type HubOpenWork struct {
+	Count int    `json:"count" yaml:"count"`
+	AsOf  string `json:"as_of" yaml:"as_of"`
 }
 
 // DiscoverHubHives reads GET HUB/api/hives (the federation registry) as data.
@@ -92,11 +104,13 @@ func DiscoverHubHives(ctx context.Context, client *http.Client, hubURL string) (
 		return nil, unavailable("malformed registry", errors.New("registry omitted hives"))
 	}
 	var entries []struct {
-		ID           string `json:"id"`
-		ProjectName  string `json:"project_name"`
-		Org          string `json:"org"`
-		HubURL       string `json:"hub_url"`
-		DashboardURL string `json:"dashboard_url"`
+		ID           string       `json:"id"`
+		ProjectName  string       `json:"project_name"`
+		Org          string       `json:"org"`
+		HubURL       string       `json:"hub_url"`
+		DashboardURL string       `json:"dashboard_url"`
+		Description  string       `json:"description"`
+		OpenWork     *HubOpenWork `json:"open_work"`
 	}
 	if err := json.Unmarshal(payload.Hives, &entries); err != nil {
 		return nil, unavailable("malformed registry", err)
@@ -109,6 +123,9 @@ func DiscoverHubHives(ctx context.Context, client *http.Client, hubURL string) (
 			continue
 		}
 		seen[id] = true
+		if entry.OpenWork != nil && entry.OpenWork.Count < 0 {
+			entry.OpenWork = nil
+		}
 		hives = append(hives, HubHive{
 			ID:           id,
 			RegistryID:   entry.ID,
@@ -116,6 +133,8 @@ func DiscoverHubHives(ctx context.Context, client *http.Client, hubURL string) (
 			Org:          entry.Org,
 			HubURL:       entry.HubURL,
 			DashboardURL: entry.DashboardURL,
+			Description:  entry.Description,
+			OpenWork:     entry.OpenWork,
 		})
 	}
 	return hives, nil

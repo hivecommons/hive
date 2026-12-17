@@ -182,6 +182,13 @@ type ProjectConfig struct {
 	// Empty (the default) keeps Hive from removing any park label it did not
 	// add. Per-repo override: repo_policies[].label_driven_supersede_park_actors.
 	LabelDrivenSupersedeParkActors []string `yaml:"label_driven_supersede_park_actors,omitempty" json:"label_driven_supersede_park_actors,omitempty"`
+	// Description is the owner's one-line, plain-text summary of what this
+	// hive works on (hivecommons/hive#24543): at most 200 characters, no
+	// markup or links. The hive serves it as `description` on
+	// GET /api/contribute/status, and a hub lists it on GET /api/hives once
+	// the hive sends it on register or heartbeat. Empty means none. See
+	// ValidateHiveDescription.
+	Description string `yaml:"description,omitempty" json:"description,omitempty"`
 }
 
 const (
