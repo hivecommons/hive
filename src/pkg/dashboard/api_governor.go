@@ -412,6 +412,13 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 			"contribute_max_parallel_fixes": cfg.Contribute.EffectiveMaxParallelFixes(),
 			"contribute_min_focus_window":   cfg.Contribute.MinFocusWindow,
 			"contribute_delegatable_roles":  normalizeContributeDelegatableRoles(cfg.Hub.ContributeDelegatableRoles),
+			// Clanker-run hive agents: a SEPARATE, stricter path that ships
+			// empty. clanker_agent_roles_available is every configured agent
+			// role an operator may choose (supervisor excluded), so the
+			// contributor relay section can offer the full set as ticks.
+			"clanker_agent_roles":           normalizeClankerAgentRoles(cfg.Hub.ClankerAgentRoles),
+			"clanker_agent_grants":          normalizeClankerAgentGrants(cfg.Hub.ClankerAgentGrants),
+			"clanker_agent_roles_available": clankerAgentRoleChoices(cfg),
 			"contribute_announcement":       s.activeContributeAnnouncement(),
 			"contribute_help_links":         s.contributeHelpLinks(),
 			"disabled_repos":                s.normalizedHubDisabledRepos(),
@@ -1836,6 +1843,76 @@ func (s *Server) handleGovernorAttribution(w http.ResponseWriter, r *http.Reques
 	okResponse(w, map[string]string{"status": "updated"})
 }
 
+// normalizeClankerAgentRoles cleans hub.clanker_agent_roles for storage: lower
+// case, trimmed, deduplicated, with supervisor always dropped. It does NOT add
+// any default; an empty input stays empty, which means "no role may be run by
+// a Clanker".
+func normalizeClankerAgentRoles(roles []string) []string {
+	seen := map[string]bool{}
+	for _, role := range roles {
+		role = normalizeAgentRole(role)
+		if role == "" || role == config.ClankerRoleSupervisor {
+			continue
+		}
+		seen[role] = true
+	}
+	out := make([]string, 0, len(seen))
+	for role := range seen {
+		out = append(out, role)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// normalizeClankerAgentGrants cleans hub.clanker_agent_grants for storage.
+// Each grant keeps its identity and its one role; anything without both is
+// dropped rather than stored inert, and duplicates collapse.
+func normalizeClankerAgentGrants(grants []config.ClankerAgentGrant) []config.ClankerAgentGrant {
+	seen := map[string]bool{}
+	out := make([]config.ClankerAgentGrant, 0, len(grants))
+	for _, grant := range grants {
+		login := strings.ToLower(strings.TrimSpace(grant.Login))
+		role := normalizeAgentRole(grant.Role)
+		if login == "" || role == "" || role == config.ClankerRoleSupervisor {
+			continue
+		}
+		key := login + "\x00" + role
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, config.ClankerAgentGrant{Login: login, Role: role})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Role != out[j].Role {
+			return out[i].Role < out[j].Role
+		}
+		return out[i].Login < out[j].Login
+	})
+	return out
+}
+
+// clankerAgentRoleChoices is the full set of role names the contributor relay
+// section offers for the Clanker path: every configured and enabled agent
+// except supervisor, with replica overlays removed so a replica's base is the
+// one choice. Disabled agents are left out because admission refuses them, so
+// a tick for one could never take effect. It is a CHOICE list only; nothing
+// here is permitted until saved.
+func clankerAgentRoleChoices(cfg *config.Config) []string {
+	if cfg == nil {
+		return nil
+	}
+	out := make([]string, 0, len(cfg.Agents))
+	for name, agent := range cfg.Agents {
+		if name == "" || name == config.ClankerRoleSupervisor || agent.ReplicaOf != "" || !agent.Enabled {
+			continue
+		}
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
 func normalizeContributeDelegatableRoles(roles []string) []string {
 	seen := map[string]bool{}
 	for _, role := range []string{"scanner", "quality", "outreach"} {
@@ -1909,6 +1986,8 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 		ContributeMaxParallelFixes     *int                                   `json:"contribute_max_parallel_fixes"`
 		ContributeMinFocusWindow       *string                                `json:"contribute_min_focus_window"`
 		ContributeDelegatableRoles     []string                               `json:"contribute_delegatable_roles"`
+		ClankerAgentRoles              []string                               `json:"clanker_agent_roles"`
+		ClankerAgentGrants             []config.ClankerAgentGrant             `json:"clanker_agent_grants"`
 		ContributeAnnouncement         *config.ContributeAnnouncement         `json:"contribute_announcement"`
 		ContributeHelpLinks            []config.ContributeHelpLink            `json:"contribute_help_links"`
 		DisabledRepos                  []string                               `json:"disabled_repos"`
@@ -2102,6 +2181,29 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 	if body.ContributeDelegatableRoles != nil {
 		cfg.Hub.ContributeDelegatableRoles = normalizeContributeDelegatableRoles(body.ContributeDelegatableRoles)
 	}
+	// Clanker-run hive agents. Both dimensions are saved independently and
+	// neither defaults to anything: an operator who clears every tick or
+	// removes every grant gets the deny-all path, not the delegatable-role
+	// defaults. A grant for a role the same save does not permit is dropped
+	// here rather than persisted inert.
+	if body.ClankerAgentRoles != nil || body.ClankerAgentGrants != nil {
+		roles := cfg.Hub.ClankerAgentRoles
+		if body.ClankerAgentRoles != nil {
+			roles = normalizeClankerAgentRoles(body.ClankerAgentRoles)
+			cfg.Hub.ClankerAgentRoles = roles
+		}
+		if body.ClankerAgentGrants != nil {
+			allowed := config.HubConfig{ClankerAgentRoles: roles}.ClankerAgentRoleSet()
+			grants := normalizeClankerAgentGrants(body.ClankerAgentGrants)
+			kept := grants[:0]
+			for _, grant := range grants {
+				if allowed[normalizeAgentRole(grant.Role)] {
+					kept = append(kept, grant)
+				}
+			}
+			cfg.Hub.ClankerAgentGrants = kept
+		}
+	}
 	oldAnnouncement := s.activeContributeAnnouncement()
 	announcementTouched := body.ContributeAnnouncement != nil
 	if body.ContributeAnnouncement != nil {
@@ -2141,6 +2243,12 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 	applyHubSettings(&cfg.Hub)
 	s.auditFromRequest(r, "config_governor_hub", auditDetail("section", "hub"), "")
 	s.refreshAndPersist()
+	// Removing a Clanker role or grant takes effect NOW: every live Clanker
+	// whose grant the saved config no longer allows is closed. The heartbeat
+	// re-check covers changes made outside this endpoint.
+	if s.contributeHub != nil {
+		s.contributeHub.RevalidateClankerAgents()
+	}
 	if announcementTouched {
 		newAnnouncement := s.activeContributeAnnouncement()
 		if !sameContributeAnnouncement(oldAnnouncement, newAnnouncement) {
