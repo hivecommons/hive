@@ -1,5 +1,3 @@
-### Fixed
-
 - Delegated decisions that cannot be carried out (capability gaps, adoption
   disabled, workflows permission missing) now return a distinguishable "stuck"
   job status instead of silently appearing as "done". The job status endpoint
