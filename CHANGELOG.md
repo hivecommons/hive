@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.256.0)
+
+### Added
+
+- hivectl commands that change state (`hives add/use/remove/set` and the other profile edits, `hives hub add/adopt/follow/refresh/remove`, `contribute login`, `contribute tokens revoke`) now print one `hive.result/v1` object on stdout with `-o json`, `yaml` or `jsonl`, reporting `ok`, `changed`, `warnings` and an `error` code that matches the exit code; their human text moves to stderr. `hivectl hives list -o json` now includes each hive's `relays` ([#24536](https://github.com/hivecommons/hive/issues/24536)).
+
 ## 2026-12-17 (v6.255.0)
 
 ### Added
