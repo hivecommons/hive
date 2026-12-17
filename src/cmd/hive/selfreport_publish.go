@@ -165,18 +165,20 @@ type selfReportRelayResponse struct {
 }
 
 type selfReportPublishDeps struct {
-	dryRun       bool
-	gh           selfReportWriter
-	relay        selfReportRelay
-	repo         string
-	hiveSlug     string
-	version      string
-	cluster      string
-	limits       fleetreport.FilingLimits
-	now          func() time.Time
-	tracker      *fleetreport.RuntimeTracker
-	budgetOK     func() bool
-	hubLinked    bool
+	dryRun    bool
+	gh        selfReportWriter
+	relay     selfReportRelay
+	repo      string
+	hiveSlug  string
+	version   string
+	cluster   string
+	limits    fleetreport.FilingLimits
+	now       func() time.Time
+	tracker   *fleetreport.RuntimeTracker
+	budgetOK  func() bool
+	hubLinked bool
+	// outbox queues reports no writer could deliver; nil disables it.
+	outbox       *fleetreport.Outbox
 	observations *nous.ObservationLedger
 }
 
@@ -191,6 +193,7 @@ func newSelfReportPublishDeps(cfg *config.Config, ghClient *github.Client, dashS
 		version:      version,
 		cluster:      os.Getenv("HIVE_CLUSTER_ID"),
 		observations: nous.NewObservationLedger(nous.DefaultObservationLedgerPath),
+		outbox:       fleetreport.NewOutbox(""),
 	}
 	if ghClient != nil {
 		d.gh = ghClient
@@ -388,9 +391,11 @@ func publishFleetReportsWith(ctx context.Context, logger *slog.Logger, dashSrv *
 		}
 		if err != nil {
 			recordSelfReportWriteFailure(logger, dashSrv, report, err, now)
+			queueSelfReportOutbox(logger, deps.outbox, report, err, now)
 			continue
 		}
 		clearSelfReportFailure(selfReportWriteFailedMsg, report.Fingerprint)
+		dequeueSelfReportOutbox(logger, deps.outbox, report.Fingerprint)
 		if !write.ClosedAt.IsZero() {
 			logger.Info("fleet report: fingerprint closed upstream; not re-filing", "fingerprint", report.Fingerprint, "issue", write.Number, "closed_at", write.ClosedAt)
 			dashSrv.UpdateFleetReportState(func(st *fleetreport.State) {
@@ -640,6 +645,28 @@ func recordSelfReportWriteFailure(logger *slog.Logger, dashSrv *dashboard.Server
 	})
 	logSelfReportFailure(logger, selfReportWriteFailedMsg, report.Fingerprint, err,
 		"class", report.Class, "attempt", attempts, "next_attempt", next)
+}
+
+// queueSelfReportOutbox keeps a report no writer could deliver (the fail-open
+// path): it stays on disk for the dashboard and `hivectl selfreport export`
+// while the publisher keeps retrying with backoff.
+func queueSelfReportOutbox(logger *slog.Logger, outbox *fleetreport.Outbox, report fleetreport.Report, cause error, now time.Time) {
+	if outbox == nil {
+		return
+	}
+	if err := outbox.Add(report, cause, now); err != nil {
+		logger.Debug("fleet report: outbox write failed", "fingerprint", report.Fingerprint, "error", err)
+	}
+}
+
+// dequeueSelfReportOutbox drops a delivered report from the outbox.
+func dequeueSelfReportOutbox(logger *slog.Logger, outbox *fleetreport.Outbox, fingerprint string) {
+	if outbox == nil {
+		return
+	}
+	if err := outbox.Remove(fingerprint); err != nil {
+		logger.Debug("fleet report: outbox cleanup failed", "fingerprint", fingerprint, "error", err)
+	}
 }
 
 // recordSelfReportClearedFailure persists a failed cleared comment in the

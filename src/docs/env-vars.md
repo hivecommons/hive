@@ -266,6 +266,7 @@ behavior. [Maintenance limitations](#keeping-this-reference-current) still apply
 | `HIVE_ADMIN_MCP_PENDING_FILE` | No | `/data/admin-mcp-pending-confirmations.json` | Where pending admin MCP write confirmations are stored, so a restart keeps an unexpired confirmation. |
 | `HIVE_MUTATION_STATE_DIR` | No | `/data/convergence/mutation` | Directory the mutation-wire keeps its per-key state under. |
 | `HIVE_AGENT_CACHE_DIR` | No | `<nous root>/cache/deps` | Agent cache root that Nous dependency setup reuses, so a prepared dependency tree survives a relaunch. |
+| `HIVE_PUSH_BRANCH_MIN_INTERVAL` | No | `10m` | Least time between two push-relay pushes to the same open PR branch (a Go duration). A second push inside the window is parked and goes out with the commits added meanwhile, so fix commits share one head and one CI run. `0` turns pacing off. Pushes that answer a failed required check or a review ask are never paced. |
 
 ## Crux durable lanes
 

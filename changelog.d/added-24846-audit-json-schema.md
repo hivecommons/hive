@@ -1,0 +1,1 @@
+- `hivectl hives audit --json` now prints a versioned `hive.audit/v1` object, advertised as the `hives.audit_json` feature and a `hive.audit` schema version in `hivectl capabilities`, so a client such as Forager can read the audit rows without guessing at their shape ([#24846](https://github.com/hivecommons/hive/issues/24846) H16).

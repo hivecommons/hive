@@ -565,6 +565,15 @@ func issueUpdatedAtFromMap(issue map[string]any) time.Time {
 	return t
 }
 
+// issueEndUserFromMap reads the enumerated issue's end_user flag: the
+// author is a person the hive classifies as an end user (the customers
+// `end-user` tag, stamped by the enumeration). Absent or non-bool reads
+// false, so an older snapshot offers the issue as ordinary work.
+func issueEndUserFromMap(issue map[string]any) bool {
+	endUser, _ := issue["end_user"].(bool)
+	return endUser
+}
+
 // issueAuthorTrustedFromMap reads the enumerated issue's author_trusted
 // (github.Issue.AuthorTrusted). Absent or malformed reads as false: an
 // unknown author is not trusted, so the reporter-trust awaiting label keeps

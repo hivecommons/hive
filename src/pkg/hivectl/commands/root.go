@@ -91,6 +91,7 @@ func NewRootCommand(in io.Reader, out, errOut io.Writer) *cobra.Command {
 	root.AddCommand(newSearchCommand(env))
 	root.AddCommand(newRepoCommand(env))
 	root.AddCommand(newBenchmarksCommand(env))
+	root.AddCommand(newSelfReportCommand(env))
 	root.AddCommand(newTUICommand(env))
 	root.AddCommand(newGitHubCommand(env))
 	root.AddCommand(newLoginCommand(env))

@@ -1,0 +1,1 @@
+- The contributor relay now recovers when the tmux server is gone at a relaunch (for example after a task revoke): it hands the relaunch to the readiness poll, which recreates the session, starts the CLI and sends `ready` again, instead of sitting connected and idle until someone restarted it ([#24847](https://github.com/hivecommons/hive/issues/24847)).

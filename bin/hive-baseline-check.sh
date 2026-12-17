@@ -78,7 +78,10 @@ Actions (also in --json as "action"):
   DEFER_TO_INCIDENT  shared: one repository incident, not one failure per PR
   DEFER_EXTERNAL     red upstream too: nothing in this repository can fix it;
                      comment once with the evidence and the external_marker
-  MERGE_BASE         the branch is behind the default branch; merge it first
+  MERGE_BASE         the branch is far behind the default branch (at least
+                     HIVE_BASELINE_MERGE_BASE_MIN_BEHIND commits, default 10,
+                     for a PR-local red); merge it first. A smaller drift is
+                     FIX_DIFF: do not merge base just to retry
   BOT_REBASE         behind, but a dependency bot owns the branch and rebases
                      it itself; never merge the default branch in or push,
                      leave the rebase to the bot (if the branch stalls the
@@ -187,6 +190,11 @@ fi
 # the default branch. A PR on another release line compared with the default
 # branch reads hundreds of commits behind and gets MERGE_BASE, which would
 # push a cross-line merge. With no PR given, the default branch is the base.
+# An isolated red on a PR behind base by fewer commits than this is the PR's
+# own (FIX_DIFF); merging base would only restart CI. 0 or 1 merges on any
+# drift, as before.
+MERGE_BASE_MIN_BEHIND="${HIVE_BASELINE_MERGE_BASE_MIN_BEHIND:-10}"
+[[ "$MERGE_BASE_MIN_BEHIND" =~ ^[0-9]+$ ]] || MERGE_BASE_MIN_BEHIND=10
 PR_FORK=false
 PR_DEPENDENCY_BOT=false
 PR_BEHIND_BY="unknown"
@@ -482,8 +490,14 @@ if [[ "$EXIT" -eq 1 && -n "$PR_NUMBER" ]]; then
   if [[ "$PR_FORK" == true ]]; then
     ACTION="NOT_REACHABLE_FORK"
   elif [[ "$PR_BEHIND_BY" != "unknown" && "$PR_BEHIND_BY" != "0" ]]; then
-    ACTION="MERGE_BASE"
-    [[ "$REASON" == "isolated" ]] && REASON="stale-branch"
+    if [[ "$REASON" == "isolated" && "$PR_BEHIND_BY" =~ ^[0-9]+$ ]] && (( PR_BEHIND_BY < MERGE_BASE_MIN_BEHIND )); then
+      # Every base merge is a new head and a full CI run: a branch only a few
+      # commits behind keeps its own red as its own.
+      ACTION="FIX_DIFF"
+    else
+      ACTION="MERGE_BASE"
+      [[ "$REASON" == "isolated" ]] && REASON="stale-branch"
+    fi
   elif [[ "$REASON" == "no-baseline" && "$PR_BEHIND_BY" == "0" ]]; then
     # Already up to date with base: merging it changes nothing, the red is
     # this PR's own.

@@ -1,0 +1,1 @@
+- Fixed the My Hives page header so the intro paragraph and the Register your own hive / Request a hive buttons no longer collide: the copy and action columns are now separate flex tracks with a real gutter, and the buttons stack below the copy on narrow screens. Button labels are centered, including a wrapped second line, so the header reads cleanly at every width.
