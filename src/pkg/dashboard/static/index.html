@@ -6934,6 +6934,7 @@
       #activity-monitor-section { --ham-sticky-bar-h: calc(var(--tap-target) + 2 * var(--sp-1)); }
       #activity-monitor-section .section-body > .ham-toolbar, #activity-monitor-section .section-body > .ham-labels { display: none; }
       #activity-monitor-meta > :not(.ham-count) { display: none; }
+      #activity-monitor-section .ham-meta-foot { flex-direction: column; align-items: flex-start; gap: var(--sp-2); scroll-margin-bottom: var(--sp-4); }
       #activity-monitor-section .dash-card-body { overflow: clip; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
       .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel, .ham-sticky .ham-merged-proj, .ham-sticky .ham-merged-spark { display: none; }
@@ -7682,6 +7683,7 @@
       #activity-monitor-section { --ham-sticky-bar-h: calc(var(--tap-target) + 2 * var(--sp-1)); }
       #activity-monitor-section .section-body > .ham-toolbar, #activity-monitor-section .section-body > .ham-labels { display: none; }
       #activity-monitor-meta > :not(.ham-count) { display: none; }
+      #activity-monitor-section .ham-meta-foot { flex-direction: column; align-items: flex-start; gap: var(--sp-2); scroll-margin-bottom: var(--sp-4); }
       #activity-monitor-section .dash-card-body { overflow: clip; }
       #activity-monitor-panel .ham-cols { display: none; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
@@ -9528,11 +9530,18 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
 
     html[data-ff="phone"] {
       --bottom-bar-h: calc(var(--tap-target-touch) + var(--sp-2) + var(--safe-area-bottom));
+      --chat-fab-size: 48px;
+      --bottom-chrome-h: calc(var(--bottom-bar-h) + var(--sp-5) + var(--chat-fab-size) + var(--sp-4));
+      scroll-padding-bottom: var(--bottom-chrome-h);
     }
     html[data-ff="phone"] body {
-      padding-bottom: calc(var(--bottom-bar-h) + var(--sp-5));
+      padding-bottom: var(--bottom-chrome-h);
       min-height: 100vh;
       min-height: 100dvh;
+    }
+    html[data-ff="phone"] .hive-chat-fab {
+      width: var(--chat-fab-size);
+      height: var(--chat-fab-size);
     }
     .oc-bottom-bar {
       display: none;
