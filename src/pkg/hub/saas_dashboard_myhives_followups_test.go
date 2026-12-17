@@ -109,11 +109,14 @@ func TestHubSkinControlLivesInNavbar(t *testing.T) {
 		t.Fatal("dashboard is missing the site header")
 	}
 	header := html[headerStart : headerStart+headerEnd]
-	if !strings.Contains(header, `id="hub-skin-card"`) {
-		t.Error("skin control must live inside the site header navbar")
+	// The skin control now lives inside the single settings popover in the
+	// navbar (one gear button, one entry point), not as its own chip row.
+	if !strings.Contains(header, `id="hub-skins-section"`) {
+		t.Error("skins section must live inside the navbar settings popover")
 	}
 	for _, want := range []string{
-		`id="hub-skin-change" aria-expanded="false" aria-controls="hub-skin-picker"`,
+		`id="hub-skin-change"`,
+		`aria-expanded="false" aria-controls="hub-skin-picker"`,
 		`id="hub-skin-picker" class="hub-skin-picker" hidden`,
 	} {
 		if !strings.Contains(header, want) {
@@ -121,23 +124,25 @@ func TestHubSkinControlLivesInNavbar(t *testing.T) {
 		}
 	}
 	// No duplicate control row left in the My Hives body.
-	if body := myHivesSectionMarkup(t); strings.Contains(body, `hub-skin-card`) {
-		t.Error("skin control still renders in the My Hives body; the navbar copy must be the only one")
+	if body := myHivesSectionMarkup(t); strings.Contains(body, `hub-skins-section`) {
+		t.Error("skin control still renders in the My Hives body; the settings popover copy must be the only one")
 	}
-	// Storage key and keyboard operation preserved.
+	// Storage key and keyboard operation preserved. Escape is handled by the
+	// settings popover's keydown handler, which unwinds the skins sub-picker
+	// first and then the popover itself.
 	for _, want := range []string{
 		`'hive.skin.selected.hub'`,
-		`if (ev.key === 'Escape') hubSkinTogglePicker(false);`,
+		`hubSkinTogglePicker(false);`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("skin control wiring missing %q", want)
 		}
 	}
-	// Phone width: the control collapses into the existing header chip
-	// group instead of adding a second row.
-	collapse := `.header-right .hub-skin-dots, .header-right .hub-skin-name, .header-right .hub-skin-gallery { display: none; }`
+	// Phone width: the gear drops its word and the chip group wraps instead
+	// of adding a second row; the popover is viewport-clamped.
+	collapse := `.hub-settings-btn span:last-child { display: none; }`
 	if !strings.Contains(html, collapse) {
-		t.Error("skin control must collapse to the Change chip at phone width")
+		t.Error("settings button must collapse to the gear glyph at phone width")
 	}
 }
 

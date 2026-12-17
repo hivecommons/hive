@@ -174,6 +174,20 @@ func (c *Client) SweepSupersededOpenPRs(ctx context.Context, opts SupersessionSw
 				}
 				continue
 			}
+			if IsBaseRefreshAwaitingAdmission(err) {
+				// The base refresh is owned by the automerge preparation
+				// front (or the PR is a native-stack layer): a deliberate
+				// deferral that recurs every pass by design, not a failure.
+				// Ending the pass here stopped every later PR and repo from
+				// being swept (hivecommons/hive#24640). The PR is looked at
+				// again once its head moves or its base catches up.
+				result.Skipped++
+				if c.logger != nil {
+					c.logger.Debug("supersession sweep: skipped PR whose base refresh is deferred",
+						slog.String("repo", repo), slog.Int("pr", pr.GetNumber()), slog.String("reason", err.Error()))
+				}
+				continue
+			}
 			if err != nil {
 				return result, err
 			}

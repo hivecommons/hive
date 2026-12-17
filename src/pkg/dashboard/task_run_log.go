@@ -55,6 +55,10 @@ const (
 	// scenarioAbandonedDisconnect: the socket dropped while a task was held and
 	// no live connection re-adopted it. Same invisibility as above.
 	scenarioAbandonedDisconnect = "abandoned_disconnect"
+	// scenarioAbandonedRelease: the relay handed the task back explicitly
+	// (task_release), or its pause outlived the hive's maximum hold
+	// (hivecommons/hive#24537). A release, not a failure of the work.
+	scenarioAbandonedRelease = "abandoned_release"
 	// scenarioAbandonedOther: defensive backstop for an abandonment cause this
 	// file does not know. Unreachable from the two call sites today; here so an
 	// unrecognized cause is visible as itself rather than silently filed as one
@@ -84,6 +88,9 @@ const (
 	abandonCauseHandback = "handback"
 	// abandonCauseDisconnect: the read loop ended with the task still held.
 	abandonCauseDisconnect = "disconnect"
+	// abandonCauseRelease: a task_release arrived, or a pause passed
+	// contribute.pause_max_hold_s (hivecommons/hive#24537).
+	abandonCauseRelease = "release"
 )
 
 // RunTokenUsage is the per-role token usage a relay reported for one run
@@ -274,6 +281,8 @@ func deriveScenario(outcome, completionSignal, failureKind, abandonCause string)
 			return scenarioAbandonedHandback
 		case abandonCauseDisconnect:
 			return scenarioAbandonedDisconnect
+		case abandonCauseRelease:
+			return scenarioAbandonedRelease
 		default:
 			return scenarioAbandonedOther
 		}

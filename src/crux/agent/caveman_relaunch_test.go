@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,9 +14,10 @@ import (
 	"github.com/hivecommons/hive/crux/config"
 )
 
-// Tests for #24347: the caveman repair must leave a registration that is still
-// healthy at the next launch, and a repair whose reinstall installed nothing
-// must not be reported healthy.
+// Tests for #24347 and #24554: the caveman repair must leave a registration
+// that is still healthy at the next launch, even when the user-scope install
+// cannot write the hive-owned shared settings, and a repair whose reinstall
+// installed nothing must not be reported healthy.
 //
 // The launch tests run the launch's own caveman steps (installCavemanForLaunch,
 // then checkCavemanForLaunch, then the condition clear launchInTmux does once
@@ -75,29 +77,43 @@ func cavemanCacheDir(home, version string) string {
 	return filepath.Join(home, ".claude", "plugins", "cache", "caveman", "caveman", version)
 }
 
-// fakeCavemanInstaller models the pinned installer (bin/install.js at
-// 0d95a81, installClaude): unforced, it skips the plugin install when
-// `claude plugin list` mentions caveman, which it does when the registry or
-// the settings name caveman@caveman. Otherwise `claude plugin install`
-// installs version into the plugin cache and registers it at user scope,
-// unless registers is false (an install that fails to register).
+// fakeCavemanInstaller models the two install paths. The normal install is
+// the pinned installer (bin/install.js at 0d95a81, installClaude): it skips
+// the plugin install when `claude plugin list` mentions caveman, which it
+// does when the registry or the settings name caveman@caveman; otherwise its
+// `claude plugin install` registers version at user scope, unless
+// userScopeFails (the shared settings.json is hive-owned, so the CLI's
+// settings write fails before it registers, #24554). The repair is
+// cavemanRepairArgv's local-scope `claude plugin install`, which registers
+// version for its working directory. registers false fails both.
 type fakeCavemanInstaller struct {
-	t         *testing.T
-	home      string
-	version   string
-	registers bool
-	calls     [][]string
+	t              *testing.T
+	home           string
+	version        string
+	registers      bool
+	userScopeFails bool
+	calls          [][]string
+	envs           [][]string
 }
 
 func (f *fakeCavemanInstaller) run(cmd *exec.Cmd) ([]byte, error) {
 	f.calls = append(f.calls, cmd.Args)
-	if !slices.Contains(cmd.Args, "--force") && f.pluginListMentionsCaveman() {
+	f.envs = append(f.envs, cmd.Env)
+	installPath := cavemanCacheDir(f.home, f.version)
+	if slices.Contains(cmd.Args, cavemanLocalInstallScript) {
+		if !f.registers {
+			return []byte("✘ Failed to install plugin \"caveman@caveman\""), errors.New("exit status 1")
+		}
+		writeCavemanTracker(f.t, installPath)
+		writeCavemanRegistry(f.t, f.home, map[string]any{"scope": "local", "version": f.version, "installPath": installPath, "projectPath": cmd.Dir})
+		return []byte("✔ Successfully installed plugin: caveman@caveman (scope: local)"), nil
+	}
+	if f.pluginListMentionsCaveman() {
 		return []byte("caveman plugin already installed (use --force to reinstall)"), nil
 	}
-	if !f.registers {
+	if !f.registers || f.userScopeFails {
 		return []byte("claude plugin install failed"), nil
 	}
-	installPath := cavemanCacheDir(f.home, f.version)
 	writeCavemanTracker(f.t, installPath)
 	writeCavemanRegistry(f.t, f.home, map[string]any{"scope": "user", "version": f.version, "installPath": installPath})
 	return []byte("installed: claude"), nil
@@ -115,11 +131,11 @@ func (f *fakeCavemanInstaller) pluginListMentionsCaveman() bool {
 	return false
 }
 
-// forced returns, for each installer call, whether it was the forced repair.
-func (f *fakeCavemanInstaller) forced() []bool {
+// repairs returns, for each installer call, whether it was the repair.
+func (f *fakeCavemanInstaller) repairs() []bool {
 	out := make([]bool, len(f.calls))
 	for i, args := range f.calls {
-		out[i] = slices.Contains(args, "--force")
+		out[i] = slices.Contains(args, cavemanLocalInstallScript)
 	}
 	return out
 }
@@ -174,8 +190,8 @@ func TestCavemanLaunchKeepsHealthyRegistration(t *testing.T) {
 			t.Fatalf("launch %d: verdict %v repaired %v, want healthy with no repair", launch, verdict, repaired)
 		}
 	}
-	if got, want := installer.forced(), []bool{false, false}; !slices.Equal(got, want) {
-		t.Fatalf("installer calls forced = %v, want %v (one normal install per launch); calls %v", got, want, installer.calls)
+	if got, want := installer.repairs(), []bool{false, false}; !slices.Equal(got, want) {
+		t.Fatalf("installer calls repair = %v, want %v (one normal install per launch); calls %v", got, want, installer.calls)
 	}
 	after, err := os.ReadFile(registry)
 	if err != nil {
@@ -189,30 +205,32 @@ func TestCavemanLaunchKeepsHealthyRegistration(t *testing.T) {
 	}
 }
 
-// Issue tests 2 and 3, and the #24347 recurrence: the registration points at
-// an older version directory that is gone while the shared settings still
-// enable caveman. The launch's unforced install skips; the probe reports the
-// hook missing; the repair drops the entry and its forced reinstall registers
-// the current version. The next launch is healthy, runs no repair and raises
-// nothing.
+// Issue tests 2 and 3, and the #24347 and #24554 recurrences: the
+// registration points at an older version directory that is gone while the
+// shared settings still enable caveman, and a user-scope install cannot write
+// those settings. The launch's install skips; the probe reports the hook
+// missing; the repair drops the entry and its local-scope reinstall registers
+// the current version for the agent's workdir. The next launch is healthy,
+// runs no repair and raises nothing.
 func TestCavemanLaunchRepairOfStaleVersionStaysHealthy(t *testing.T) {
 	m, agent, rec, installer := newCavemanLaunchManager(t, "full")
+	installer.userScopeFails = true
 	home := installer.home
 	stale := cavemanCacheDir(home, "4.1.0")
 	writeCavemanTracker(t, cavemanCacheDir(home, "4.2.0"))
 	writeCavemanEnabledSettings(t, home)
 	writeCavemanRegistry(t, home, map[string]any{"scope": "user", "version": "4.1.0", "installPath": stale})
+	workdir := filepath.Join(m.workDir, agent.Name)
 
 	verdict, repaired := runCavemanLaunch(m, agent)
 	if verdict != cavemanVerdictHealthy || !repaired {
 		t.Fatalf("launch 1: verdict %v repaired %v, want healthy after a repair", verdict, repaired)
 	}
-	if got, want := installer.forced(), []bool{false, true}; !slices.Equal(got, want) {
-		t.Fatalf("launch 1: installer calls forced = %v, want %v; calls %v", got, want, installer.calls)
+	if got, want := installer.repairs(), []bool{false, true}; !slices.Equal(got, want) {
+		t.Fatalf("launch 1: installer calls repair = %v, want %v; calls %v", got, want, installer.calls)
 	}
-	repairArgs := installer.calls[1]
-	if !slices.Contains(repairArgs, "--minimal") || slices.Contains(repairArgs, "--all") {
-		t.Fatalf("repair reinstall must force only the plugin install (--minimal, no --all): %v", repairArgs)
+	if tmp := "TMPDIR=" + filepath.Join(home, ".claude", "tmp"); !slices.Contains(installer.envs[1], tmp) {
+		t.Fatalf("repair env lacks %s (EXDEV workaround): %v", tmp, installer.envs[1])
 	}
 	if obs := rec.observations(crux.ClassCavemanPluginMissing); len(obs) != 1 {
 		t.Fatalf("launch 1: want the missing hook observed once, got %+v", obs)
@@ -225,25 +243,29 @@ func TestCavemanLaunchRepairOfStaleVersionStaysHealthy(t *testing.T) {
 	if verdict != cavemanVerdictHealthy || repaired {
 		t.Fatalf("launch 2: verdict %v repaired %v, want healthy with no repair", verdict, repaired)
 	}
-	if got, want := installer.forced(), []bool{false, true, false}; !slices.Equal(got, want) {
-		t.Fatalf("launch 2: installer calls forced = %v, want %v", got, want)
+	if got, want := installer.repairs(), []bool{false, true, false}; !slices.Equal(got, want) {
+		t.Fatalf("launch 2: installer calls repair = %v, want %v", got, want)
 	}
 	if obs := rec.observations(crux.ClassCavemanPluginMissing); len(obs) != 1 {
 		t.Fatalf("launch 2 raised caveman_plugin_missing again: %+v", obs)
 	}
-	result, err := inspectCavemanHooks(home, filepath.Join(m.workDir, agent.Name), "")
+	result, err := inspectCavemanHooks(home, workdir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Entries) != 1 || result.Entries[0].Version != "4.2.0" || !result.Entries[0].Exists {
-		t.Fatalf("registry after relaunch = %+v, want the repaired 4.2.0 entry", result.Entries)
+	if len(result.Entries) != 1 || result.Entries[0].Version != "4.2.0" || result.Entries[0].Scope != "local" || !result.Entries[0].Exists {
+		t.Fatalf("registry after relaunch = %+v, want the repaired local 4.2.0 entry", result.Entries)
+	}
+	// A local registration applies to the agent's workdir only.
+	if other, err := inspectCavemanHooks(home, t.TempDir(), ""); err != nil || len(other.Entries) != 0 {
+		t.Fatalf("local registration applied outside the workdir: %+v, %v", other, err)
 	}
 }
 
 // A repair whose reinstall registers nothing is not healthy: the condition
 // stays raised with the unregistered text, and every later launch tries the
-// forced reinstall again instead of leaving it there. Once an install
-// registers the plugin, the launch clears the condition.
+// reinstall again instead of leaving it there. Once an install registers the
+// plugin, the launch clears the condition.
 func TestCavemanLaunchUnregisteredIsRepairedEachLaunch(t *testing.T) {
 	m, agent, rec, installer := newCavemanLaunchManager(t, "full")
 	home := installer.home
@@ -261,8 +283,8 @@ func TestCavemanLaunchUnregisteredIsRepairedEachLaunch(t *testing.T) {
 			t.Fatalf("launch %d: want the unregistered condition raised, got %+v", launch, active)
 		}
 	}
-	if got, want := installer.forced(), []bool{false, true, false, true}; !slices.Equal(got, want) {
-		t.Fatalf("installer calls forced = %v, want %v (a forced reinstall every launch)", got, want)
+	if got, want := installer.repairs(), []bool{false, true, false, true}; !slices.Equal(got, want) {
+		t.Fatalf("installer calls repair = %v, want %v (a reinstall every launch)", got, want)
 	}
 
 	installer.registers = true
@@ -331,26 +353,28 @@ func TestInspectCavemanHooksReportsDisabled(t *testing.T) {
 	}
 }
 
-// The repair reinstall forces only the Claude Code plugin install: --force
-// with --minimal, so the installer's init does not overwrite rule files.
-// The normal install never forces.
+// The repair reinstall runs as the agent and registers the plugin at local
+// scope, so it never writes the hive-owned shared user settings (#24554).
+// No install forces.
 func TestCavemanRepairArgv(t *testing.T) {
 	argv := cavemanRepairArgv("hive-scanner")
 	if len(argv) < 2 || argv[0] != "su-exec" || argv[1] != "hive-scanner" {
 		t.Fatalf("repair must run as the agent user: %v", argv)
 	}
-	for _, want := range []string{cavemanInstallerRef, "claude", "--minimal", "--force"} {
-		if !slices.Contains(argv, want) {
-			t.Errorf("repair argv lacks %q: %v", want, argv)
+	script := argv[len(argv)-1]
+	for _, want := range []string{
+		"claude plugin marketplace add --scope local " + cavemanMarketplaceRepo,
+		"claude plugin install caveman@caveman --scope local",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("repair script lacks %q: %s", want, script)
 		}
 	}
-	for _, unwanted := range []string{"--all", "--with-init"} {
-		if slices.Contains(argv, unwanted) {
-			t.Errorf("repair argv must not carry %q: %v", unwanted, argv)
-		}
+	if strings.Contains(script, "--force") || strings.Contains(script, "--scope user") {
+		t.Errorf("repair script must not force or install at user scope: %s", script)
 	}
-	if argv := cavemanRepairArgv(""); argv[0] != "npx" {
-		t.Errorf("shared-UID repair must invoke npx directly: %v", argv)
+	if argv := cavemanRepairArgv(""); argv[0] != "sh" {
+		t.Errorf("shared-UID repair must invoke sh directly: %v", argv)
 	}
 	for _, backend := range []string{"claude", "copilot", "gemini", "goose", "codex", "aider"} {
 		if argv := cavemanInstallArgv(backend, "full", "hive-scanner"); slices.Contains(argv, "--force") {

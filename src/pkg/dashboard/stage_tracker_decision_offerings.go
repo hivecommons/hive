@@ -32,8 +32,14 @@ func decisionOfferRefusal(it StageTrackerItem, o StageTrackerDecisionOption) str
 	// The delegate label is the exception, since it is the row's word for
 	// the ask even when the viewer cannot press it.
 	if o.Action == decisionActionDelegate {
-		if o.Label == decisionNudgeFixCILabel && !decisionCINudgeWarranted(it) {
-			return "no failing blocking check to fix"
+		if o.Label == decisionNudgeFixCILabel {
+			// The author nudge is never the delegate verb on a needs-human
+			// row: the invariant (hivecommons/hive#24311, #24406, #24389) is
+			// that every needs-human row offers "Let hive decide". Repair it
+			// via the prune step even when CI is red.
+			if !decisionCINudgeWarranted(it) || stageTrackerNeedsHuman(it) {
+				return "needs-human row offers Let hive decide"
+			}
 		}
 		return ""
 	}
@@ -46,7 +52,7 @@ func decisionOfferRefusal(it StageTrackerItem, o StageTrackerDecisionOption) str
 	switch o.Action {
 	case decisionActionApprove, decisionActionMergeNow, decisionActionQueueMerge:
 		if state == gateCIRed || state == gateCIInconclusive {
-			return decisionCINoVerdictBlocker(state)
+			return decisionCINoVerdictBlocker(it, state)
 		}
 		if o.Action == decisionActionQueueMerge && stageTrackerNeedsRebase(it) {
 			return decisionWhyConflictingQueue
@@ -59,7 +65,9 @@ func decisionOfferRefusal(it StageTrackerItem, o StageTrackerDecisionOption) str
 // state cannot honour. An approval or a merge is removed (a greyed one still
 // reads as a decision); a conflicting merge-queue offer is disabled
 // with its reason; the delegate stays but loses the CI-failure words when no
-// blocking check is failing.
+// blocking check is failing. On a needs-human row the delegate is always
+// "Let hive decide" with a generic consequence (hivecommons/hive#24311,
+// #24406, #24389).
 func decisionPruneUnsatisfiableOffers(it StageTrackerItem, d *StageTrackerDecision) *StageTrackerDecision {
 	if d == nil || len(d.Options) == 0 {
 		return d
@@ -72,7 +80,13 @@ func decisionPruneUnsatisfiableOffers(it StageTrackerItem, d *StageTrackerDecisi
 			out = append(out, o)
 		case o.Action == decisionActionDelegate:
 			o.Label = decisionDelegateLabel
-			o.Consequence = strings.TrimSpace(stageTrackerDropCIWords(o.Consequence))
+			// For needs-human rows, use a generic delegate consequence
+			// instead of the cleaned nudge text.
+			if stageTrackerNeedsHuman(it) {
+				o.Consequence = "Hive decides the next step"
+			} else {
+				o.Consequence = strings.TrimSpace(stageTrackerDropCIWords(o.Consequence))
+			}
 			out = append(out, o)
 		case o.Action == decisionActionQueueMerge:
 			out = append(out, decisionOption(o.Action, o.Label, false, refusal))

@@ -133,6 +133,34 @@ func TestDiscoverHubHivesParsesRegistry(t *testing.T) {
 	}
 }
 
+func TestDiscoverHubHivesCarriesDescriptionAndOpenWork(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"hives":[
+			{"id":"h1","project_name":"Forager","org":"hivecommons","hub_url":"https://f.example","description":"Desktop app for lending your AI tool to a hive.","open_work":{"count":14,"as_of":"2026-12-16T19:40:00Z"}},
+			{"id":"h2","project_name":"Old","org":"hivecommons","hub_url":"https://old.example"},
+			{"id":"h3","project_name":"Neg","org":"hivecommons","hub_url":"https://neg.example","open_work":{"count":-1,"as_of":"2026-12-16T19:40:00Z"}}
+		]}`))
+	}))
+	defer server.Close()
+	hives, err := DiscoverHubHives(context.Background(), server.Client(), server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hives) != 3 {
+		t.Fatalf("hives = %+v", hives)
+	}
+	if hives[0].Description != "Desktop app for lending your AI tool to a hive." || hives[0].OpenWork == nil ||
+		hives[0].OpenWork.Count != 14 || hives[0].OpenWork.AsOf != "2026-12-16T19:40:00Z" {
+		t.Fatalf("forager = %+v open_work %+v", hives[0], hives[0].OpenWork)
+	}
+	if hives[1].Description != "" || hives[1].OpenWork != nil {
+		t.Fatalf("entry without the fields = %+v", hives[1])
+	}
+	if hives[2].OpenWork != nil {
+		t.Fatalf("negative open_work kept: %+v", hives[2].OpenWork)
+	}
+}
+
 func TestDiscoverHubHivesEmptyRegistryIsNotAnError(t *testing.T) {
 	for _, body := range []string{`{"hives":[]}`, `{"hives":null}`} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) }))

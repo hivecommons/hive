@@ -89,8 +89,13 @@ if [[ -z "${HIVE_AGENT_TOKEN_CACHE:-}" && -n "${HIVE_GITHUB_TOKEN:-}" ]] && comm
   unset _gh_auth_args
 fi
 
+# Keep the sandbox read relay placeholder (not a credential) so plain gh starts.
+_keep_gh_placeholder=""
+[[ "${GH_TOKEN:-}" == hive-relay-placeholder ]] && _keep_gh_placeholder=1
 unset GH_TOKEN
 unset HIVE_GITHUB_TOKEN
+[[ -n "$_keep_gh_placeholder" ]] && export GH_TOKEN=hive-relay-placeholder
+unset _keep_gh_placeholder
 
 # Export agent identity so the gh wrapper can load per-agent restrictions.
 # AGENT_SESSION_NAME is set by the supervisor from the agent's .env file.

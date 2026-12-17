@@ -17,7 +17,8 @@ import (
 // "blocked" with no reason and your_turn=false
 // (projectbluefin/fsdk-containers#491, projectbluefin/utah-packages#812,
 // which still wore a stale stage/074). The record now stands in for the
-// label it could not write: band and ownership match the written label.
+// label it could not write: a suppressed stage is writeback-suppressed (blocked)
+// rather than your-turn/decide.
 func TestSuppressedStageDrivesBandAndOwnership(t *testing.T) {
 	now := ownershipNow11565
 	mk := func(labels ...string) FrontendPR {
@@ -31,10 +32,15 @@ func TestSuppressedStageDrivesBandAndOwnership(t *testing.T) {
 		decideRepoOwnership(repos, config.DashboardIssueBandsConfig{}, ownershipEnv11565(5))
 		o := repos[0].Ownership[ownershipKey(ownershipKindPR, 812)]
 		entry, _ := frontendPullRequest(repos[0].OpenPrs[0])
-		return o, prBand(entry.pr, entry.verdict, false, config.DashboardIssueBandsConfig{}, now, github.AutoMergeQueuedLabel, "").Band
+		// Use card classification for band (prBand uses GitHub labels, not suppressed stage)
+		stash := &cardStash{stages: map[string]cardStageFacts{cardStashKey("projectbluefin/utah-packages", 812): {Stage: stagelabels.NeedsDecision, LabelsSuppressed: true, LabelsSuppressedReason: "needs-opt-in-label"}}}
+		in := cardTestInputs(nil)
+		in.stash = stash
+		band := decidePRCard(cardPRRow{repoFull: "projectbluefin/utah-packages", pr: entry.pr}, in)
+		return o, band.Key
 	}
 
-	written, writtenBand := decide(mk("role/trusted", stagelabels.NeedsDecision.Label()))
+	written, _ := decide(mk("role/trusted", stagelabels.NeedsDecision.Label()))
 	if !written.YourTurn || written.ReasonCode != OwnershipReasonParkedNeedsDecision {
 		t.Fatalf("fixture: written 085 = %+v, want your turn, parked_needs_decision", written)
 	}
@@ -54,14 +60,15 @@ func TestSuppressedStageDrivesBandAndOwnership(t *testing.T) {
 	}
 
 	got, gotBand := decide(fp)
-	if !got.YourTurn || got.ReasonCode != written.ReasonCode || got.Verb != written.Verb {
-		t.Fatalf("suppressed 085 = %+v, want the written label's decision %+v", got, written)
+	// Suppressed stage should be writeback-suppressed (blocked), not your-turn
+	if got.YourTurn || got.ReasonCode != "writeback_suppressed" {
+		t.Fatalf("suppressed 085 = %+v, want not your turn, writeback_suppressed", got)
 	}
-	if !strings.HasPrefix(got.Reason, written.Reason) || !strings.Contains(got.Reason, "kept the label off GitHub") {
-		t.Fatalf("reason = %q, want %q plus why GitHub shows no label", got.Reason, written.Reason)
+	if !strings.Contains(got.Reason, "needs-opt-in-label") {
+		t.Fatalf("reason = %q, want the gate's refusal reason", got.Reason)
 	}
-	if gotBand != writtenBand || gotBand != "waiting" {
-		t.Fatalf("band = %q, written label gives %q; want both waiting", gotBand, writtenBand)
+	if gotBand != cardBandWritebackSuppressed {
+		t.Fatalf("band = %q, want %s", gotBand, cardBandWritebackSuppressed)
 	}
 
 	// The same record with its write landed (labels carry the stage) or no
@@ -80,8 +87,8 @@ func TestSuppressedStageDrivesBandAndOwnership(t *testing.T) {
 // The same PR in production order: cmd/hive builds the snapshot with
 // BuildFrontendStatus (the your-turn decision runs inside it) and then
 // publishes it, and the publish used to be the first place the record was
-// stamped. Ownership never saw the recorded 085, so the PR stayed out of
-// the inbox while the card and bands read the stage.
+// stamped. A suppressed stage is writeback-suppressed (blocked) not
+// your-turn/parked_needs_decision.
 func TestBuildFrontendStatusOwnershipSeesSuppressedStage(t *testing.T) {
 	now := time.Now()
 	cfg := &config.Config{Project: config.ProjectConfig{Org: "projectbluefin", Repos: []string{"utah-packages"}}}
@@ -116,11 +123,12 @@ func TestBuildFrontendStatusOwnershipSeesSuppressedStage(t *testing.T) {
 	store.Observe(key, stagelabels.NeedsDecision, "adoption-stalled:reviewer-verdict:changes_requested")
 	store.NoteLabelsSuppressed(key, true, "needs-opt-in-label: #812 carries none of hive-review")
 	payload, got := build(mk("role/trusted", stagelabels.AdoptedByHive.Label()))
-	if !got.YourTurn || got.ReasonCode != written.ReasonCode || got.Verb != written.Verb {
-		t.Fatalf("suppressed 085 built for publish = %+v, want the written label's decision %+v", got, written)
+	// Suppressed stage should be writeback-suppressed (blocked), not your-turn
+	if got.YourTurn || got.ReasonCode != "writeback_suppressed" {
+		t.Fatalf("suppressed 085 built for publish = %+v, want not your turn, writeback_suppressed", got)
 	}
-	if !strings.HasPrefix(got.Reason, written.Reason) || !strings.Contains(got.Reason, "kept the label off GitHub") {
-		t.Fatalf("reason = %q, want %q plus why GitHub shows no label", got.Reason, written.Reason)
+	if !strings.Contains(got.Reason, "needs-opt-in-label") {
+		t.Fatalf("reason = %q, want the gate's refusal reason", got.Reason)
 	}
 
 	srv.UpdateStatus(payload)
@@ -131,8 +139,9 @@ func TestBuildFrontendStatusOwnershipSeesSuppressedStage(t *testing.T) {
 	if !ok || fp.SuppressedStage != stagelabels.NeedsDecision.Label() {
 		t.Fatalf("published PR = %#v, want the recorded 085 attached", published.Repos[0].OpenPrs[0])
 	}
-	if o := published.Repos[0].Ownership[ownershipKey(ownershipKindPR, 812)]; o.ReasonCode != OwnershipReasonParkedNeedsDecision {
-		t.Fatalf("published ownership = %+v, want parked_needs_decision", o)
+	// Published ownership should also be writeback-suppressed
+	if o := published.Repos[0].Ownership[ownershipKey(ownershipKindPR, 812)]; o.ReasonCode != "writeback_suppressed" {
+		t.Fatalf("published ownership = %+v, want writeback_suppressed", o)
 	}
 }
 

@@ -40,6 +40,9 @@ const (
 //     read-only by featuresPlatformResponse and never written here, and the
 //     key's contents are never read)
 //   - plan_from_label   (Config.Planning.PlanFromLabel, a *bool tri-state)
+//   - planning.child_routing (Config.Planning.ChildRouting, a *bool tri-state:
+//     the plan-child governor sweep of hivecommons/hive#24362, default on at
+//     ACMM L5+)
 //   - quality.formal    (Config.Quality.Formal opt-in, ACMM L5+ effective gate)
 //   - review.plan_match (Config.Review.PlanMatch.Enabled, the plan_match
 //     review perspective, hivecommons/hive#8317)
@@ -111,6 +114,10 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 		MintIssuer  *string `json:"mintIssuer"`
 
 		PlanFromLabel *bool `json:"planFromLabel"`
+		// ChildRouting is the plan-child governor sweep's *bool tri-state
+		// (hivecommons/hive#24362): absent leaves the config untouched,
+		// explicit true/false wins at every ACMM level.
+		ChildRouting *bool `json:"childRouting"`
 
 		FormalEnabled *bool `json:"formalEnabled"`
 
@@ -536,6 +543,10 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 		v := *body.PlanFromLabel
 		cfg.Planning.PlanFromLabel = &v
 	}
+	if body.ChildRouting != nil {
+		v := *body.ChildRouting
+		cfg.Planning.ChildRouting = &v
+	}
 	if body.FormalEnabled != nil {
 		cfg.Quality.Formal = *body.FormalEnabled
 	}
@@ -863,6 +874,14 @@ func featuresSectionResponse(cfg *config.Config) map[string]interface{} {
 	if cfg.Planning.PlanFromLabel != nil {
 		planFromLabel = *cfg.Planning.PlanFromLabel
 	}
+	// childRouting is the same tri-state: null when the key is unset (falls
+	// back to the ACMM-level gate), otherwise the explicit override. The
+	// effective value is reported separately so the toggle can show what the
+	// sweep will actually do at this hive's level.
+	var childRouting interface{}
+	if cfg.Planning.ChildRouting != nil {
+		childRouting = *cfg.Planning.ChildRouting
+	}
 	otelCfg := cfg.EffectiveOTel()
 	acmmLevel := cfg.ACMMLevelOrZero()
 	rotationCfg := cfg.Governor.Rotation
@@ -888,6 +907,8 @@ func featuresSectionResponse(cfg *config.Config) map[string]interface{} {
 		"mintEnabled":                         cfg.Mint.Enabled,
 		"mintIssuer":                          cfg.Mint.Issuer,
 		"planFromLabel":                       planFromLabel,
+		"childRouting":                        childRouting,
+		"childRoutingEffective":               cfg.Planning.ChildRoutingEnabled(acmmLevel),
 		"formalEnabled":                       cfg.Quality.Formal,
 		"planMatchEnabled":                    cfg.Review.PlanMatch.Enabled,
 		"finalReviewEnabled":                  cfg.Review.FinalReview.Enabled,

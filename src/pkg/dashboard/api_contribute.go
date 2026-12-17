@@ -322,6 +322,7 @@ func (s *Server) registerContributeRoutes() {
 	// username parameter, so this endpoint can only ever answer for its caller
 	// (an anonymous caller gets 401, not someone else's numbers). GET only.
 	s.mux.HandleFunc("GET /api/contribute/me", s.handleContributeMe)
+	s.mux.HandleFunc("GET /api/contribute/contributor", s.handleContributeContributor)
 	// Read-only streamable-HTTP MCP endpoint for hub-launched contributor
 	// agents. It stays under /api/contribute/ so it inherits the same gateway
 	// identity path as the rest of the contributor API.
@@ -463,6 +464,7 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("GET /auth/return", s.handleAuthReturn)
 	// Register the admission preview at the tail to preserve API reference citations.
 	s.mux.HandleFunc("GET /api/contribute/check", s.handleContributeCheck)
+	s.mux.HandleFunc("GET /api/contributors/{id}/model-exception", s.handleContributorModelExceptionGet)
 }
 
 // handleAuthReturn bounces a freshly signed-in visitor back to the same-origin
@@ -848,6 +850,9 @@ func (s *Server) handleContributeStatus(w http.ResponseWriter, r *http.Request) 
 		// #13458: the relay audit level this hive asks contributors to share,
 		// shown on /contribute before setup. "" requests nothing.
 		"audit_share_requested": s.contributeAuditShareRequest(),
+		// #24543: the owner's project.description, "" when unset. A hive sends
+		// it with actionable_items to its hub's register/heartbeat.
+		"description": s.hiveDescription(),
 	})
 }
 
@@ -1463,6 +1468,15 @@ func (s *Server) handleContributeMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	jsonResponse(w, s.contributorSummary(profile, username))
+}
+
+// contributorSummary builds the contribution figures for one registered
+// contributor: what GET /api/contribute/me serves its owner and, for any login,
+// GET /api/contribute/contributor serves the person panel (#24414). One builder
+// serves both so the two can never disagree about the same person. username is
+// the caller's spelling, used only when the profile stores none.
+func (s *Server) contributorSummary(profile *ContributorProfile, username string) map[string]any {
 	// The metrics rings are keyed on the profile's STORED github_username, which
 	// is the case GitHub first registered. A session can hand us a different case
 	// (see findContributor), so key the lookup off the profile, never the caller
@@ -1532,7 +1546,13 @@ func (s *Server) handleContributeMe(w http.ResponseWriter, r *http.Request) {
 		}(),
 		"pr_history_available": prKnown,
 	}
-	jsonResponse(w, resp)
+	// #24414: the PR-less tile reads the verdict split, never the bare
+	// "N shipped no PR" figure that counted runs which found nothing to do, or
+	// asked a person, as failures (#24302).
+	if split, ok := readNoPRVerdictSplit(s.taskRunLogPathOrDefault(), seriesKey); ok {
+		resp["no_pr_split"] = split
+	}
+	return resp
 }
 
 func (s *Server) handleContributeInterests(w http.ResponseWriter, r *http.Request) {

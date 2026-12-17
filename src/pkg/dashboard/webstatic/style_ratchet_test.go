@@ -48,8 +48,10 @@ var styleRatchetBaselines = map[string]styleRatchetCounts{
 		// typography/color token sweep replaced raw literals with --fs-* /
 		// --hub-* tokens, and the new markup's repeated inline styles moved
 		// to classes (hive-menu-sep, access-note, alert-panel helpers) so
-		// the style= count stays under the old baseline too.
-		inlineStyles:   924,
+		// the style= count stays under the old baseline too. Lowered again
+		// with the settings popover + Beginner trim (#24595): the popover
+		// markup is class-based, so two inline styles went away.
+		inlineStyles:   922,
 		rawColors:      389,
 		rawFontSizes:   344,
 		rawPadding:     160,

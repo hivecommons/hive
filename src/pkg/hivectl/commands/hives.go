@@ -368,6 +368,7 @@ type hivesAddOptions struct {
 	backend       string
 	model         string
 	effort        string
+	quotaReserve  hivectl.QuotaReserve
 	contributorID string
 	tokenStdin    bool
 	activate      bool
@@ -403,6 +404,9 @@ func newHivesAddCommand(env *commandEnv) *cobra.Command {
 	cmd.Flags().StringVar(&opts.backend, "backend", "", "backend default recorded on the profile")
 	cmd.Flags().StringVar(&opts.model, "model", "", "model default recorded on the profile")
 	cmd.Flags().StringVar(&opts.effort, "effort", "", "reasoning-effort default recorded on the profile, or on the --relay (AGENT_REASONING_EFFORT; default: the backend's own)")
+	cmd.Flags().StringVar(&opts.quotaReserve.MinRemainingPct, "quota-reserve", "", "minimum remaining quota percent (0–100) for this profile or relay")
+	cmd.Flags().StringVar(&opts.quotaReserve.ShortMinRemainingPct, "quota-reserve-short", "", "minimum remaining quota percent for the short window")
+	cmd.Flags().StringVar(&opts.quotaReserve.WeeklyMinRemainingPct, "quota-reserve-weekly", "", "minimum remaining quota percent for the weekly window")
 	cmd.Flags().StringVar(&opts.contributorID, "contributor-id", "", "existing contributor id, with --token-stdin")
 	cmd.Flags().BoolVar(&opts.tokenStdin, "token-stdin", false, "read an existing registration token from stdin instead of registering")
 	cmd.Flags().BoolVar(&opts.activate, "activate", false, "make the new hive the active one")
@@ -411,6 +415,9 @@ func newHivesAddCommand(env *commandEnv) *cobra.Command {
 }
 
 func (e *commandEnv) runHivesAdd(cmd *cobra.Command, name string, opts *hivesAddOptions) error {
+	if err := opts.quotaReserve.Validate(); err != nil {
+		return &usageError{message: err.Error()}
+	}
 	if opts.relay != "" {
 		return e.runHivesAddRelay(cmd, name, opts)
 	}
@@ -486,6 +493,7 @@ func (e *commandEnv) registerHive(cmd *cobra.Command, deps *hivesDeps, name stri
 		Backend:       strings.TrimSpace(opts.backend),
 		Model:         strings.TrimSpace(opts.model),
 		Effort:        strings.TrimSpace(opts.effort),
+		QuotaReserve:  opts.quotaReserve,
 		ContributorID: strings.TrimSpace(opts.contributorID),
 		AddedAt:       deps.now().UTC().Truncate(time.Second),
 	}
@@ -817,7 +825,13 @@ func (e *commandEnv) runHivesAddRelay(cmd *cobra.Command, hive string, opts *hiv
 	if opts.hub != "" || opts.tokenStdin || opts.contributorID != "" || opts.session != "" || opts.githubUser != "" || opts.activate {
 		return &usageError{message: "--relay adds a relay to an existing hive: --hub, --token-stdin, --contributor-id, --session, --github-user and --activate do not apply"}
 	}
-	relay := hivectl.Relay{Name: opts.relay, Backend: strings.TrimSpace(opts.backend), Model: strings.TrimSpace(opts.model), Effort: strings.TrimSpace(opts.effort)}
+	relay := hivectl.Relay{
+		Name:         opts.relay,
+		Backend:      strings.TrimSpace(opts.backend),
+		Model:        strings.TrimSpace(opts.model),
+		Effort:       strings.TrimSpace(opts.effort),
+		QuotaReserve: opts.quotaReserve,
+	}
 	if err := hivectl.ValidateRelay(relay); err != nil {
 		return &usageError{message: err.Error()}
 	}

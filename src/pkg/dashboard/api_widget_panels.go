@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
@@ -600,9 +601,14 @@ type widgetActivityDetailItem struct {
 	// CI is the row's head state the decision letters depend on:
 	// "green", "red", "inconclusive", "running", or "" when unknown. On a
 	// red or inconclusive head the widget hides the approve and merge
-	// letters and names the delegate letter "Ask author to fix CI", the
-	// same matrix as the Activity Monitor (human_gate.ci).
+	// letters; only a head with a check actually failing names the delegate
+	// letter "Ask author to fix CI", the same matrix as the Activity Monitor
+	// (human_gate.ci).
 	CI string `json:"ci,omitempty"`
+	// SentinelAlert is true when a sentinel alert is open on the row's head.
+	// A sentinel hold is a maintainer confirmation, so its delegate letter
+	// stays "Let hive decide" even on a red head (hivecommons/hive#24344).
+	SentinelAlert bool `json:"sentinelAlert,omitempty"`
 	// Decisions are the row's human-decision verbs as the Activity Monitor
 	// offers them, in the server's order: the parked row's own options
 	// (Let hive decide, Approve, Accept triage) followed by the hold control
@@ -611,6 +617,16 @@ type widgetActivityDetailItem struct {
 	// the dashboard, where the action executes under the operator's session.
 	// Empty when the row offers none (a merged row, or a row nobody parked).
 	Decisions []widgetActivityDetailDecision `json:"decisions,omitempty"`
+	// ClaimantKind is who holds the row's live claim, in the tracker's author
+	// kinds (hive / clanker / human) — the same claim record the Activity
+	// Monitor's chevron suffix renders (stage_tracker_claimant.go), never
+	// inferred from lane or age. ClaimantName is the compact holder identity
+	// (the agent lane, the login, or the foreign hive) and ClaimantAgeSeconds
+	// how long they have held the row. All three are omitempty, so an unheld
+	// row's payload is unchanged and the widget draws no indicator.
+	ClaimantKind       string `json:"claimantKind,omitempty"`
+	ClaimantName       string `json:"claimantName,omitempty"`
+	ClaimantAgeSeconds int64  `json:"claimantAgeSeconds,omitempty"`
 }
 
 // widgetActivityDetailDecision is one decision affordance on a widget row. It
@@ -1012,17 +1028,18 @@ func widgetActivityDetailRows(tr *StageTrackerResponse, now time.Time) []widgetA
 		}
 		merged := stageTrackerItemColumn(lead) == trackerColumnMerged
 		out := widgetActivityDetailItem{
-			Repo:       it.Repo,
-			Number:     it.Number,
-			Kind:       it.Kind,
-			Title:      widgetActivityDetailTitle(it.Title),
-			Stage:      lead.Stage,
-			Lane:       laneIdx,
-			LaneName:   widgetActivityDetailLaneName(column),
-			NeedsHuman: needsHuman,
-			OnHold:     it.OnHold,
-			CI:         stageTrackerHumanGateCIState(*lead),
-			Decisions:  widgetActivityDetailDecisions(it.OnHold, merged, decision),
+			Repo:          it.Repo,
+			Number:        it.Number,
+			Kind:          it.Kind,
+			Title:         widgetActivityDetailTitle(it.Title),
+			Stage:         lead.Stage,
+			Lane:          laneIdx,
+			LaneName:      widgetActivityDetailLaneName(column),
+			NeedsHuman:    needsHuman,
+			OnHold:        it.OnHold,
+			CI:            stageTrackerHumanGateCIState(*lead),
+			SentinelAlert: stageTrackerSentinelHeld(*lead),
+			Decisions:     widgetActivityDetailDecisions(it.OnHold, merged, decision),
 		}
 		if lead != it {
 			out.PR = lead.Number
@@ -1034,6 +1051,22 @@ func widgetActivityDetailRows(tr *StageTrackerResponse, now time.Time) []widgetA
 		}
 		if since != nil && now.After(*since) {
 			out.AgeSeconds = int64(now.Sub(*since) / time.Second)
+		}
+		// The row's holder rides along the same way the decision does: the
+		// issue's own live claim first, else the paired PR whose work the row
+		// is showing. The claimant comes from the tracker's claim record, so
+		// precedence matches the dashboard's (worker ledger, then the claim
+		// marker, then an assignee, then the busy agent — resolved inside
+		// stageTrackerIssueClaimant / stageTrackerPRClaimant before the
+		// payload is built); an expired claim carries nothing.
+		claimant := it.Claimant
+		if claimant == nil {
+			claimant = lead.Claimant
+		}
+		if kind, name, age := widgetActivityDetailClaimant(claimant, now); kind != "" || name != "" {
+			out.ClaimantKind = kind
+			out.ClaimantName = name
+			out.ClaimantAgeSeconds = age
 		}
 		if why != nil {
 			out.NeedsHumanReason = why.Reason
@@ -1050,6 +1083,55 @@ func widgetActivityDetailRows(tr *StageTrackerResponse, now time.Time) []widgetA
 		return b.Lane - a.Lane
 	})
 	return items
+}
+
+// widgetActivityDetailClaimantKind maps the claimant record's kind onto the
+// tracker's author kinds the widget renders (hive / clanker / human), so the
+// row payload speaks the same vocabulary as claimant_kind on the tracker item.
+// "" when the record carries a kind the widget does not name; the widget then
+// falls back to its default holder treatment, never to a wrong name.
+func widgetActivityDetailClaimantKind(kind string) string {
+	switch kind {
+	case claimantKindHiveAgent:
+		return authorKindHive
+	case claimantKindClanker:
+		return authorKindClanker
+	case claimantKindPerson:
+		return authorKindHuman
+	}
+	return ""
+}
+
+// widgetActivityDetailClaimant carries the row's live claim: the holder's
+// kind (hive / clanker / human), compact name and claim age. The claim record
+// is the one the Activity Monitor renders (stageTrackerIssueClaimant /
+// stageTrackerPRClaimant, fed by stageTrackerLiveIssueClaim), so the widget
+// and the dashboard agree on who holds a row by construction — the widget
+// never infers a holder from lane or age. An expired claim is not "working":
+// a claim past its expiry (or a record that names neither a kind nor a
+// holder) carries nothing, and the row draws no indicator rather than one
+// the server would not consider live.
+func widgetActivityDetailClaimant(c *StageTrackerClaimant, now time.Time) (kind, name string, age int64) {
+	if c == nil {
+		return "", "", 0
+	}
+	if c.ExpiresAt != nil && !now.Before(*c.ExpiresAt) {
+		return "", "", 0
+	}
+	kind = widgetActivityDetailClaimantKind(c.Kind)
+	for _, n := range []string{c.Agent, c.Login, c.Hive} {
+		if n = strings.TrimSpace(n); n != "" {
+			name = n
+			break
+		}
+	}
+	if kind == "" && name == "" {
+		return "", "", 0
+	}
+	if c.Since != nil && now.After(*c.Since) {
+		age = int64(now.Sub(*c.Since) / time.Second)
+	}
+	return kind, name, age
 }
 
 // widgetActivityDetailTitle trims a title to widgetActivityDetailTitleMax on a
