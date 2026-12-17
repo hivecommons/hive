@@ -442,7 +442,7 @@ Operators can publish a short **Help & community** list with `contribute.help_li
 
 ### ClankeR-run hive agents
 
-A contributor's ClankeR can run a hive agent role itself, so the hive reports that agent as running in the ClankeR (`runner: clanker`) rather than in the hive. This is a separate, stricter path than `hub.contribute_delegatable_roles`: a role being delegatable to a contributor relay never makes it runnable by a ClankeR, and neither list inherits from the other. Two settings in the contributor relay section of the Settings dialog control it, and both ship empty, so nothing is permitted until an operator writes it down:
+A contributor's ClankeR can run a hive agent role itself, so the hive reports that role as running in the ClankeR, as its own row naming the role and the person, rather than relabelling the hive's own agent of that role. This is a separate, stricter path than `hub.contribute_delegatable_roles`: a role being delegatable to a contributor relay never makes it runnable by a ClankeR, and neither list inherits from the other. Two settings in the contributor relay section of the Settings dialog control it, and both ship empty, so nothing is permitted until an operator writes it down:
 
 - `hub.clanker_agent_roles` lists the roles a ClankeR may run at all. `supervisor` is never runnable and is dropped if listed.
 - `hub.clanker_agent_grants` lists explicit grants, each one contributor `login` and one `role`. A grant for one role does not admit another, and one login's grant says nothing about another's. A grant for a role that `hub.clanker_agent_roles` does not list is refused at load, because it could never take effect.
