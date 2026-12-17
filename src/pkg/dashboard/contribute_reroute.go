@@ -191,7 +191,7 @@ func (h *ContributeWSHub) Reroute(req RerouteRequest) (RerouteOutcome, error) {
 	if online {
 		failed := h.beginFixWait()
 		defer h.endFixWait()
-		if msg := h.dispatchFixes(target, conns, false); msg != nil {
+		if msg := h.dispatchFixes(conns, false); msg != nil {
 			out.Mode = msg.Mode
 			if reason, refused := h.awaitFixTaskRefusal(msg.TaskID, failed); refused {
 				out.Mode = "queued"

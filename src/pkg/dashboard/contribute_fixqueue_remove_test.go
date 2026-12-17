@@ -222,12 +222,12 @@ func TestFixQueueRemoveLogsEachCallersCause(t *testing.T) {
 		}
 		return fixPRStateOpen, "", nil
 	}
-	hub.dispatchFixes("alice", []*ContributorConnection{c}, false)
+	hub.dispatchFixes([]*ContributorConnection{c}, false)
 
 	// The relay failed the fix for the last allowed time.
 	queue(3, fixTaskMaxAttempts-1)
 	got := captureFixDispatch(hub)
-	hub.dispatchFixes("alice", []*ContributorConnection{c}, false)
+	hub.dispatchFixes([]*ContributorConnection{c}, false)
 	if len(*got) != 1 {
 		t.Fatalf("dispatches = %d, want #3 handed out", len(*got))
 	}
@@ -271,7 +271,7 @@ func TestFixQueueReturnedFixIsOfferedAgainWhenBackoffEnds(t *testing.T) {
 	got := captureFixDispatch(hub)
 	hub.fixQueue().Enqueue("alice", fixqueue.Item{Repo: "org/r", Number: 1, Title: "red"})
 	hub.rememberFixOwner("alice", "org/r#1")
-	hub.dispatchFixes("alice", []*ContributorConnection{c}, false)
+	hub.dispatchFixes([]*ContributorConnection{c}, false)
 	if len(*got) != 1 {
 		t.Fatalf("dispatches = %d, want the interrupt", len(*got))
 	}
