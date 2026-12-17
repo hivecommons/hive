@@ -11,6 +11,15 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.254.1)
+
+### Fixed
+
+- The read relay's placeholder `GH_TOKEN` (`hive-relay-placeholder`) now survives the sandbox env credential filter, so plain `gh` finally starts in enrolled Kubernetes Jobs; every other `GH_TOKEN` value and every other token name is still dropped ([#24623](https://github.com/hivecommons/hive/issues/24623), follow-up to [#24719](https://github.com/hivecommons/hive/pull/24719) and [#24772](https://github.com/hivecommons/hive/pull/24772)).
+- Plain `gh` now starts in enrolled sandbox Jobs: the agent env scrub no longer removes the non-secret read relay placeholder `GH_TOKEN`, and the relay's per-Job burst rises from 60 to 200 requests so a burst of `gh` reads does not hit 429 ([#24623](https://github.com/hivecommons/hive/issues/24623), follow-up to [#24719](https://github.com/hivecommons/hive/pull/24719)).
+- A contributor model exception granted or removed after a relay connected now reaches that live connection at once, instead of being ignored until the relay reconnects ([#24654](https://github.com/hivecommons/hive/issues/24654)). A connection kept the profile copy it took at connect, so turning on Reject Unknown Models held a relay whose exception had just been granted (`relay_rejected reason=model_not_accepted` on a connection the exception on disk admits), and a relay admitted only by its exception kept being served after the exception was removed. Granting or removing an exception now refreshes the profile on the contributor's live connections and re-runs the Model Filter on each, so a hold lifts or applies without a reconnect.
+- A PR whose stage label the write-back gate suppressed (backfill off, no opt-in label, repo not listed, etc.) is no longer classified as "needs human" (Decide band). It now appears as "Blocked by writeback gate" with the gate's specific refusal reason. The hive retries the write on every sweep; fixing the policy unblocks it.
+
 ## 2026-12-17 (v6.254.0)
 
 ### Added
