@@ -125,6 +125,56 @@ func (h *ContributeWSHub) LiveStates() map[string]ContributorLiveState {
 	return out
 }
 
+// RelayInstanceView is a per-connection relay instance summary for the
+// contributor listing. It carries the hive release version the relay reported
+// and when it was last seen (via a ready message).
+type RelayInstanceView struct {
+	RelayVersion         string `json:"relay_version,omitempty"`
+	RelayVersionLastSeen string `json:"relay_version_last_seen,omitempty"`
+	Session              string `json:"session,omitempty"`
+	Role                 string `json:"role,omitempty"`
+	ConnectedAt          string `json:"connected_at,omitempty"`
+	Stale                bool   `json:"stale,omitempty"`
+}
+
+// RelayInstances returns a map of contributor ID to their live relay instances
+// with version and last-seen info. Used by the contributor listing to show
+// which release each relay instance is running.
+func (h *ContributeWSHub) RelayInstances() map[string][]RelayInstanceView {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	out := make(map[string][]RelayInstanceView)
+	for _, c := range h.connections {
+		c.mu.Lock()
+		cid := ""
+		if c.profile != nil {
+			cid = c.profile.ContributorID
+		}
+		session := c.session
+		role := c.role
+		relayVersion := c.relayVersion
+		relayVersionLastSeen := c.relayVersionLastSeen
+		connectedAt := c.connectedAt
+		stale := time.Since(c.lastPong) > wsHeartbeatTimeout
+		c.mu.Unlock()
+		if cid != "" && !stale {
+			var lastSeen string
+			if !relayVersionLastSeen.IsZero() {
+				lastSeen = relayVersionLastSeen.UTC().Format(time.RFC3339)
+			}
+			out[cid] = append(out[cid], RelayInstanceView{
+				RelayVersion:         relayVersion,
+				RelayVersionLastSeen: lastSeen,
+				Session:              session,
+				Role:                 role,
+				ConnectedAt:          connectedAt.UTC().Format(time.RFC3339),
+				Stale:                stale,
+			})
+		}
+	}
+	return out
+}
+
 // RoleBreakdown returns a count of active connections grouped by role.
 // Connections without a role (task-driven mode) are counted under "task-driven".
 func (h *ContributeWSHub) RoleBreakdown() map[string]int {
@@ -215,6 +265,13 @@ type FleetClanker struct {
 	// Surfaced read-only exactly like CLIBackend/Model/Role so the Operations tab
 	// COULD display it; it is NEVER used to route or gate work.
 	Capabilities *ContributorCapabilities `json:"capabilities,omitempty"`
+	// RelayVersion is the hive release version this relay instance reported
+	// (e.g. "v6.242.0"). Optional; empty for older relays. Surfaced read-only
+	// so the Operations tab can show which release each contributor runs.
+	RelayVersion string `json:"relay_version,omitempty"`
+	// RelayVersionLastSeen is when this relay instance last reported its
+	// version (in a ready message). Optional; zero if never reported.
+	RelayVersionLastSeen string `json:"relay_version_last_seen,omitempty"`
 	// LastFailure is the most recent task failure this clanker reported (#2547),
 	// surfaced read-only so an operator can attribute a run of failures instead
 	// of inferring the cause from a tmux tail. Its Kind is SELF-REPORTED by the
@@ -380,6 +437,12 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 		if c.capabilities != nil {
 			capsCopy := *c.capabilities
 			fc.Capabilities = &capsCopy
+		}
+		// Relay version from this connection (hive release version, e.g. "v6.242.0").
+		// Surfaced read-only for version tracking and floor enforcement visibility.
+		fc.RelayVersion = c.relayVersion
+		if !c.relayVersionLastSeen.IsZero() {
+			fc.RelayVersionLastSeen = c.relayVersionLastSeen.UTC().Format(time.RFC3339)
 		}
 		// #2547 peer-compatibility: derive the hub-vs-client protocol comparison
 		// from the version already declared above. Always present so the operator
