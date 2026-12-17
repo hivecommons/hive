@@ -508,6 +508,12 @@ type ContributorProfile struct {
 	// pure attribution: it never affects TrustTier (an invitee always joins as
 	// "newcomer"). Empty for self-registered contributors.
 	InvitedBy string `json:"invited_by,omitempty"`
+	// RegisteredVia is the client the first registration named
+	// (hivecommons/hive#24544): self-reported, set once at registration and
+	// never overwritten. A measurement only — no trust, tier or admission
+	// decision reads it — and served to the owner only as a count per client
+	// (handleContributorRegistrationClients), never per person.
+	RegisteredVia *ContributorRegistrationClient `json:"registered_via,omitempty"`
 	// GitHubVerifiedAt is when the contributor last proved they own
 	// GitHubUsername by presenting a GitHub token for that login
 	// (POST /api/contribute/reissue-token). Registration alone is

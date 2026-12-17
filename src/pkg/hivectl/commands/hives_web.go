@@ -330,7 +330,7 @@ func (s *commonsWebServer) handleSubscribe(w http.ResponseWriter, r *http.Reques
 		writeCommonsError(w, err)
 		return
 	}
-	reg, err := s.deps.registrar.Register(r.Context(), base, user)
+	reg, err := s.deps.registrar.Register(r.Context(), base, user, hivectl.RegistrationClient{Name: hivectl.ClientWeb})
 	if err != nil {
 		writeCommonsError(w, err)
 		return
