@@ -50,10 +50,11 @@
     const details = dialog.querySelector('.ham-decision-details');
     assert(!!details?.querySelector('summary'), mode + ': full overflow details have a keyboard-accessible disclosure');
     const fullTip = trigger.dataset.hamTip || '';
-    // The existing dialog deduplicates sentences and normalizes separators.
-    const words = fullTip.toLowerCase().match(/[\p{L}\p{N}_@/#-]+/gu) || [];
-    const dialogWords = new Set(dialog.textContent.toLowerCase().match(/[\p{L}\p{N}_@/#-]+/gu) || []);
-    assert(words.length > 0 && words.every(word => dialogWords.has(word)), mode + ': unclamped caption/head/reasons survive in the sole dialog');
+    // Compare a detail value, not the dialog's flattened textContent:
+    // adjacent terms and values are concatenated without a word boundary.
+    const policyValues = details?.querySelectorAll('.ham-decision-facts > dd') || [];
+    assert(fullTip.trim() !== '' && Array.from(policyValues).some(value => value.textContent === fullTip),
+      mode + ': unclamped caption/head/reasons survive together in Details');
     return dialog;
   };
   try {

@@ -12,9 +12,14 @@ import (
 
 // Regression for #20123: once the journal index bound was reached every
 // per-key release was refused, so reservations were never released and the
-// "index bound reached" error repeated on every claim release.
+// "index bound reached" error repeated on every claim release. Compaction
+// (#24590) normally keeps the journal below the bound, so this test makes
+// compaction fail in order to reach it.
 func TestReleasePassesJournalIndexBound(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ledger.jsonl")
+	if err := os.MkdirAll(filepath.Join(path+".compact", "blocker"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	now := epoch.Add(time.Hour)
 	f, err := os.Create(path)
 	if err != nil {
@@ -50,6 +55,9 @@ func TestReleasePassesJournalIndexBound(t *testing.T) {
 	}
 	if len(s.Snapshot(now).Reservations) != 2 {
 		t.Fatal("reservations not replayed")
+	}
+	if status := s.JournalStatus(); status.CompactionError == "" || status.Warning == "" {
+		t.Fatalf("failed compaction of a full journal not reported: %+v", status)
 	}
 	c := Coverage{Repo: "o/r", Base: "v5", From: now.Add(-time.Hour), Through: now, Complete: true, Source: "github-actions"}
 	if err := s.Append(Event{Version: SchemaVersion, ID: "coverage/over", At: now, Coverage: &c}); err == nil {
