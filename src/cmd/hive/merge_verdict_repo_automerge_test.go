@@ -78,7 +78,7 @@ func TestWriteMergeEligible_RepoAutoMergeSwitchDrivesVerdict(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := pr("repo", 7)
 			actionable := &github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{p}}}
-			got := writeMergeEligible(actionable, github.HoldResult{}, "org", nil, false, nil, false, nil,
+			got := writeMergeEligible(t.Context(), actionable, github.HoldResult{}, "org", nil, false, nil, false, nil,
 				nil, tc.cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 			v := got[github.MergeVerdictKey(p)]
 			if v.HandMerge != tc.wantHand {
@@ -182,7 +182,7 @@ func TestWriteMergeEligible_RepoAutoMergeOffUnknownIsHandMerge(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	off := &config.Config{ACMMLevel: &l5, Project: config.ProjectConfig{Org: "org"}}
-	v := writeMergeEligible(actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, off, logger)[github.MergeVerdictKey(p)]
+	v := writeMergeEligible(t.Context(), actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, off, logger)[github.MergeVerdictKey(p)]
 	if v.State != github.MergeVerdictUnknown || !v.HandMerge {
 		t.Fatalf("auto-merge off: verdict = %+v, want unknown with HandMerge", v)
 	}
@@ -191,7 +191,7 @@ func TestWriteMergeEligible_RepoAutoMergeOffUnknownIsHandMerge(t *testing.T) {
 	}
 
 	on := &config.Config{ACMMLevel: &l6, Project: config.ProjectConfig{Org: "org"}}
-	v = writeMergeEligible(actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, on, logger)[github.MergeVerdictKey(p)]
+	v = writeMergeEligible(t.Context(), actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, on, logger)[github.MergeVerdictKey(p)]
 	if v.State != github.MergeVerdictUnknown || v.HandMerge {
 		t.Errorf("auto-merge on: verdict = %+v, want unknown without HandMerge", v)
 	}
@@ -220,7 +220,7 @@ func TestWriteMergeEligible_RepoAutoMergeOffBlockedOnPendingCIIsHandMerge(t *tes
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	off := &config.Config{ACMMLevel: &l5, Project: config.ProjectConfig{Org: "org"}}
-	v := writeMergeEligible(actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, off, logger)[github.MergeVerdictKey(p)]
+	v := writeMergeEligible(t.Context(), actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, off, logger)[github.MergeVerdictKey(p)]
 	if v.State != github.MergeVerdictBlocked || !strings.HasPrefix(v.Reason, github.MergeReasonBlockedCIPending) {
 		t.Fatalf("auto-merge off: verdict = %+v, want %q", v, github.MergeReasonBlockedCIPending)
 	}
@@ -229,7 +229,7 @@ func TestWriteMergeEligible_RepoAutoMergeOffBlockedOnPendingCIIsHandMerge(t *tes
 	}
 
 	on := &config.Config{ACMMLevel: &l6, Project: config.ProjectConfig{Org: "org"}}
-	v = writeMergeEligible(actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, on, logger)[github.MergeVerdictKey(p)]
+	v = writeMergeEligible(t.Context(), actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, on, logger)[github.MergeVerdictKey(p)]
 	if v.State != github.MergeVerdictBlocked || v.HandMerge {
 		t.Errorf("auto-merge on: verdict = %+v, want blocked without HandMerge", v)
 	}
@@ -240,7 +240,7 @@ func TestWriteMergeEligible_RepoAutoMergeOffBlockedOnPendingCIIsHandMerge(t *tes
 	red := p
 	red.CIStatus, red.FailingChecks = "failure", []string{"Canary"}
 	red.Protection = &github.ProtectionFacts{RequiredChecksKnown: true, FailingRequiredChecks: []string{"Canary"}}
-	v = writeMergeEligible(&github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{red}}},
+	v = writeMergeEligible(t.Context(), &github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{red}}},
 		github.HoldResult{}, "org", nil, false, nil, false, nil, nil, off, logger)[github.MergeVerdictKey(red)]
 	if v.HandMerge || v.State != github.MergeVerdictBlocked || !strings.Contains(v.Reason, "Canary") {
 		t.Errorf("red required check in an off repo: verdict = %+v, want blocked without HandMerge", v)
@@ -397,7 +397,7 @@ func TestWriteMergeEligible_LaneRefusalKeepsHandMerge(t *testing.T) {
 	cfg := &config.Config{ACMMLevel: &l5, Project: config.ProjectConfig{Org: "org"}}
 	p := github.PullRequest{Repo: "repo", Number: 1668, Author: "github-actions[bot]", Mergeable: github.MergeableYes, MergeableState: "clean", CIStatus: "success", HeadSHA: "abc"}
 	actionable := &github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{p}}}
-	got := writeMergeEligible(actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	got := writeMergeEligible(t.Context(), actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	v := got[github.MergeVerdictKey(p)]
 	if !v.HandMerge || v.State != github.MergeVerdictOutstanding || !strings.Contains(v.Reason, "no-linked-issue") || !strings.Contains(v.Reason, "auto-merge is off") {
 		t.Fatalf("verdict = %+v, want an outstanding hand merge naming the refusal and the switch", v)

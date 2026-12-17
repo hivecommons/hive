@@ -696,7 +696,7 @@ Important environment variables:
 | `HIVE_OPENCODE_DANGEROUSLY_ALLOW_HOST_STATE` | unset | Drops opencode's host-state command deny-list (`permission.bash`). opencode has no filesystem sandbox to fall back to either way — this only removes the command-name floor. |
 | `HIVE_GOOSE_DANGEROUSLY_RUN_UNCONFINED` | unset | **Required** for `just contribute-hive goose local` to launch at all. goose has no sandbox, filesystem allowlist, or command deny-list hive can wire; local mode refuses to launch without this. |
 | `HIVE_AGY_DANGEROUSLY_RUN_UNCONFINED` | unset | **Required** for `just contribute-hive agy local` to launch at all. Same reasoning as goose above — agy's execution modes govern approval only, not filesystem confinement. Container mode (the default) needs no such flag: it now ships the `agy` binary and runs it inside the container boundary. |
-| `HIVE_BOB_DANGEROUSLY_RUN_UNCONFINED` | unset | **Required** for `just contribute-hive bob local` to launch at all. Bob Shell documents no sandbox or path-restriction mechanism of any kind. |
+| `HIVE_BOB_DANGEROUSLY_ALLOW_HOST_STATE` | unset | `1` skips Bob's host-state command deny-list on `just contribute-hive bob local` and in the Bob container. By default Hive writes `deniedCommands` and a `PreToolUse` guard hook (`hive-bob-guard`) into the workspace `.bob/settings.json`, and refuses to launch if that cannot be done. Provisional, pending live validation: see [Bob guard validation](bob-guard-validation.md). |
 | `HIVE_PI_DANGEROUSLY_RUN_UNCONFINED` | unset | **Required** for `just contribute-hive pi local` to launch at all. pi ships with no sandbox by default; directory confinement exists only via a third-party extension hive does not depend on. |
 | `HIVE_AIDER_DANGEROUSLY_RUN_UNCONFINED` | unset | **Required** for `just contribute-hive aider local` to launch at all. aider has no sandbox or OS isolation option of any kind. |
 | `HIVE_KILO_DANGEROUSLY_RUN_UNCONFINED` | unset | **Required** for `just contribute-hive kilo local` to launch at all. kilo's `--auto` is an unattended auto-approve flag, not a boundary; kilo has no verified sandbox, filesystem allowlist, or command deny-list hive can wire. |
@@ -2361,7 +2361,7 @@ The agent can now say it explicitly, the same way it says `no_work_needed`:
 - **Relay: a person, not an item.** A `blocked` whose reason says a *person* must act — an org admin must restore an app installation, a maintainer has to apply a change, only an owner can grant access, a manual step — is not waiting on another item ([#12376](https://github.com/hivecommons/hive/issues/12376)). The relay (`isPersonBlockedReason`) labels it `needs-human` instead of `blocked`, so the issue is that person's turn on the dashboard and the un-park sweep posts its "What to reply" notice. A reason that also names another issue or PR (`owner/repo#N`, `#N`), an upstream, a release or a publish keeps `blocked`: it waits on that item. Tooling failures are classified first and never reach this check.
 - **Prompt: the comment.** The assignment prompt now asks the agent, before printing either `no_work_needed` or `blocked`, to leave one comment on the issue naming exactly what covers or blocks it — the open or merged PR, the commit, or the external dependency — signed with the same `-- hive: …` attribution line as a PR body. That comment is what puts the finding on GitHub rather than only in this hub's ledger: it creates the PR→issue cross-reference nobody had made (fsdk-containers#299 was correctly `no_work_needed` for open PR #289 with no text ref, no sidebar link and an empty cross-reference timeline, so the merge could not close it and the next cycle had to re-verify), and it tells a human why the `blocked` label appeared. The prompt also fixes a boundary: the agent must never edit someone else's PR body to add `Fixes #N` — if that PR's merge should close the issue, it says so in a comment on the PR, noting that only a maintainer editing the body makes the merge close it.
 - **Prompt: the marker.** When the agent prints `blocked` and what it waits on is a GitHub issue, the prompt asks it to put `<!-- hive:blocked-on issue=<owner>/<repo>#<number> -->` (or `pr=` for an open PR) on the first line of that comment. The blocked sweep reads the newest such marker from the comments, keeps `blocked` while the named issue is open and lifts it with one `<!-- hive:unblocked -->` note once it closes; the relay still never removes the label itself. Without a marker, a `blocked` the hive's own identity applied is lifted as marker-less, which is what sent projectbluefin/utah#10 and #855 back to triage, where contributor after contributor re-verified "still blocked" and re-applied it.
-- **Not blocked: the contributor's own tooling.** A `blocked` whose reason describes the *contributor's* environment failing — the push to the fork rejected, a token without the `workflow` scope, a credential or permission error, the `gh`/`git` wrappers, a stale fork — is not blocked on anything outside the repository ([#11775](https://github.com/hivecommons/hive/issues/11775), [#11776](https://github.com/hivecommons/hive/issues/11776): two issues sat `blocked` fleet-wide with no PR after exactly that). The relay demotes it (`isToolingFailureBlockedReason`): no label, and the wire carries the `verdict_reason` but no verdict, so the hub books an idle completion on the short cooldown and re-offers the issue (when the reason also books a push hold for that contributor, the issue gets the ten-minute release cooldown instead; see **The report that books the hold releases its issue** below). The hub applies the same classifier to what it receives (`reclassifyToolingBlockedVerdict`, for relays older than this), and when it demotes one it removes the `blocked` label the relay applied and leaves a single `<!-- hive:blocked-released kind=tooling -->` comment saying why. The prompt also tells the agent outright that its own environment failing is never a `blocked` issue.
+- **Not blocked: the contributor's own tooling.** A `blocked` whose reason describes the *contributor's* environment failing — the push to the fork rejected, a token without the `workflow` scope, a credential or permission error, the `gh`/`git` wrappers, a stale fork — is not blocked on anything outside the repository ([#11775](https://github.com/hivecommons/hive/issues/11775), [#11776](https://github.com/hivecommons/hive/issues/11776): two issues sat `blocked` fleet-wide with no PR after exactly that). The relay demotes it (`isToolingFailureBlockedReason`): no label, and the wire carries the `verdict_reason` but no verdict, so the hub books an idle completion on the short cooldown and re-offers the issue (when the reason also books a push hold for that contributor, the issue gets the ten-minute release cooldown instead; see **The report that books the hold releases its issue** below). The hub applies the same classifier to what it receives (`reclassifyToolingBlockedVerdict`, for relays older than this), and when it demotes one it removes the `blocked` label the relay applied and leaves a single `<!-- hive:blocked-released kind=tooling -->` comment saying why. The prompt also tells the agent outright that its own environment failing is never a `blocked` issue. The contributor's own GitHub credential refused by policy counts too ([#24385](https://github.com/hivecommons/hive/issues/24385)): a reason that names `GH_TOKEN`, a PAT, a fine-grained or personal access token, or "my token" together with a lifetime, expiry, rejection or policy ("GH_TOKEN fine-grained token lifetime exceeds 366 days"), an organization that rejects or forbids PATs, or a pull request that could not be opened because of the contributor's token. A reason about a repository secret (`NPM_TOKEN`, `CODECOV_TOKEN`), the Actions `GITHUB_TOKEN` or a repository setting is the issue's and keeps its owner-action block. The hub then also records the report against the contributor: it shows on their row of the dashboard's Contributors card ("Token or tooling problem", the reported reason in the tooltip) and as `credential_problem` on `GET /api/contributors`, for 72 hours or until that contributor's next verified pull request.
 - **Held: that repository, for that contributor.** The reclassification above protects the *issue*. It does nothing for the contributor, who would be handed the next issue in the same repository and fail the same way: a fork far behind upstream plus a token without the `workflow` scope means GitHub rejects every push of a branch based on current upstream, whatever the issue. So when a task ends with a reason that says the push to the contributor's fork was refused, the hub books a **push hold** for that contributor and that repository (`contribute_repo_push_hold.go`). It reads the reason on both ways such a task ends: a `task_failed` (the relay's `failure_kind: environment` report), and a `task_complete` booked idle with no pull request. How fast the hold is booked depends on what the reason shows. **At once:** a failed push together with workflow-scope evidence (the `workflow` scope named, or GitHub's own "create or update workflow" refusal), which is the fault this hold exists for. **On the second report within 24 hours:** one clause saying a push to the fork was refused or could not be made ("push to fork owner/repo rejected", "could not push to my fork") with no scope evidence. Text alone cannot tell GitHub's refusal from "I ran out of time before pushing", so the first such report is only remembered (an Info log line says no hold was booked yet) and the contributor keeps getting that repository; a second for the same contributor and repository inside 24 hours books the hold, and a later one starts over. **Never:** the scope merely being mentioned ("the token already has the workflow scope"), a failed push and the word fork in different parts of the text ("pushed to my fork, but `gh pr create` failed"), a stale fork alone, or a push the upstream repository's branch protection refused. When the reason names a fork as `owner/repo`, the repository name must be the task's; the fork of some other repository the agent tried to patch books nothing (a git ref such as `origin/main` is not read as a fork name). While the hold stands, `selectTask` skips that repository for that contributor (log line `skip: contributor-repo-push-hold`, once per hold) and standby dispatch does not pick them for an item there. Other contributors are still offered its issues, the held contributor is still offered every other repository, and nothing is booked against the issues the hold withholds. The hold belongs to the contributor account, not to one relay session: a stale fork is the account's, so every session of that contributor shares the hold and a renamed session does not escape it. The first hold lasts 6 hours, the second 24, every later one 72. When it ends the contributor is offered the repository once more: a pull request the hub verifies there clears the hold, its count and any remembered first report, another failed push books the next one. A count with no new failure for 14 days after its hold ended is forgotten. Holds are kept in `contributor-repo-push-holds.json` beside the no-PR streak ledger, so a hub restart keeps them. There is no setting and no operator action that lifts one early.
 
   **The report that books the hold releases its issue.** That agent usually made the fix and lost it at the push, so nothing is wrong with the issue, and the hold already keeps the contributor off the whole repository. The issue therefore gets the ten-minute release cooldown, the same stamp a provider-quota failure or a dropped socket books, and is offered to another contributor once those ten minutes have passed. On a `task_complete` booked idle this replaces the no-PR completion cooldown (four hours): no completion cooldown and no step on the no-PR streak are booked, the issue's failure history is left as it was, and the idle reason is still recorded. On a `task_failed` it replaces the failure: no failure count, no step toward quarantine (a permanent failure included) and no reclaim cooldown for that contributor. Everything else about the report is recorded as before: the run log, the Live Activity entry, the contributor's counters and "last failure", and the failure streak. The hub log line for the booked hold carries `issue_released=true`, and the decision ring entry ends "the issue was released for other contributors". A report that arrives while the account's hold on that repository already stands (a task that was in flight on another session when the hold was booked) releases its issue the same way, without extending or escalating the hold and without a second notice; an Info log line says the issue was released inside a standing hold. A report that books no hold (no evidence, or a first report with no scope evidence) leaves its issue booked exactly as before, so a first report's issue keeps its completion or failure cooldown even after a later report confirms the hold. Before this, one contributor's refused pushes left five issues in the four-hour completion cooldown each, with nobody else able to pick them up. With the completion cooldown switched off (`contribute_cooldown_enabled: false`) a released issue still waits its ten minutes, as a quota failure's does, because the release cooldown is the failure ledger's stamp, not a completion cooldown. Nothing new is persisted: the release cooldown is kept in the failure ledger and the idle reason in its own ledger, as before, so a hub restart keeps both.
@@ -2970,6 +2970,74 @@ Every other hub that advertises `busy_elsewhere_v1` in
   is exactly what it was before.
 
 The local PR-review cycle belongs to no hive and is not reported.
+
+### Pausing a task and handing it back (`task_pause_v1`, `task_release_v1`)
+
+A contributor who steps away can freeze their agent without losing the task,
+and one who stops can give the task back at once instead of stranding the issue
+until the lease runs out
+([#24537](https://github.com/hivecommons/hive/issues/24537)). Both are
+negotiated: a relay or a hub without them behaves exactly as before.
+
+`auth_ok` advertises the tokens and the hive's maximum hold:
+
+```jsonc
+{ "server_capabilities": [..., "task_release_v1", "task_pause_v1"], "task_pause_max_hold_s": 3600 }
+```
+
+**Pause.** The relay reports a frozen task, and that it is running again:
+
+```jsonc
+{ "type": "task_paused",  "task_id": "ct-...", "task_gen": 7 }
+{ "type": "task_resumed", "task_id": "ct-...", "task_gen": 7 }
+```
+
+- While paused the hub keeps the lease, the issue claim and the issue hold,
+  and the wedged-task backstop leaves the task alone. The lease runs to
+  `paused_at + task_pause_max_hold_s` instead of the progress-renewed 30
+  minutes, and the hub renews the issue claim itself every ten minutes in place
+  of the `task_progress` renewals a frozen agent no longer sends.
+- `task_resumed` puts the task back on the ordinary progress lease, renewed
+  from that moment.
+- When the hold passes the hub releases the task as a hand-back (below, no
+  failure booked) and sends `task_revoke` with reason `pause_hold_expired`.
+- `paused_at` is stored on the lease, so a pause survives a reconnect and a hub
+  restart without its clock restarting: the relay re-states `task_paused`
+  after it re-adopts the task, and the hold still ends at the first pause's
+  deadline.
+- A frame for a task the connection does not hold, or under a stale
+  `task_gen`, is ignored, as is any pause on a hive that refuses them.
+- The maximum is `contribute.pause_max_hold_s` (seconds; default 3600, capped
+  at 14400, i.e. 4 hours). `0` refuses pauses: the hub then omits `task_pause_v1` and
+  `task_pause_max_hold_s`.
+- The relay is expected to stop its own progress watchdog while paused and
+  restart it on resume, send no `ready`, and decline pushed assignments.
+
+**Hand-back.** The relay gives a running task back on purpose:
+
+```jsonc
+// relay -> hub
+{ "type": "task_release", "task_id": "ct-...", "task_gen": 7,
+  "reason": "contributor_paused_too_long | contributor_quit | contributor_hand_back" }
+// hub -> relay
+{ "type": "task_released", "task_id": "ct-..." }
+```
+
+- The hub revokes the lease, releases the issue claim (with the forge release
+  marker, as for every other release; a claim kept for a covering PR stays) and
+  the issue hold, bumps the generation, and books no failure, no quarantine
+  step and no reclaim cooldown. The issue can go to another contributor on the
+  next selection.
+- Any other `reason` reads as `contributor_hand_back`.
+- The hub always answers `task_released`, also for a task it no longer holds
+  against that connection, so a stopping relay is never left waiting.
+- The run log records the task as `abandoned` with scenario
+  `abandoned_release`, and the Operations tab's decisions as `handed_back`;
+  neither counts as a failure.
+
+Compare an unsolicited `ready` while holding a task, which the hub still books
+as `abandoned_handback` with a failure cooldown, and `task_failed`, which counts
+toward the issue's quarantine.
 
 ### Provider adapter sources
 

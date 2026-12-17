@@ -83,7 +83,7 @@ func TestWriteMergeEligible_MergeQueueRequiredBase(t *testing.T) {
 	otherBase := pr("bling", "testing", 114)
 	otherRepo := pr("demo", "main", 7)
 	actionable := &github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{queued, otherBase, otherRepo}}}
-	got := writeMergeEligible(actionable, github.HoldResult{}, "org", nil, false, nil, false, nil,
+	got := writeMergeEligible(t.Context(), actionable, github.HoldResult{}, "org", nil, false, nil, false, nil,
 		nil, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	if v := got[github.MergeVerdictKey(queued)]; !v.HandMerge || v.State != github.MergeVerdictOutstanding || !strings.Contains(v.Reason, "merge-queue-required") {
