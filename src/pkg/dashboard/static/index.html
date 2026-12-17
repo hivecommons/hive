@@ -2589,6 +2589,9 @@
     .gov-pr-verdict-row:hover, .gov-pr-verdict-row:focus-visible { background:var(--bg); }
     .gov-pr-verdict-colhead { cursor:default; color:var(--muted); font-size:var(--fs-2xs); text-transform:uppercase; letter-spacing:0.06em; border-top:0; }
     .gov-pr-verdict-nums { display:grid; grid-auto-flow:column; grid-auto-columns:6.5rem; text-align:right; font-variant-numeric:tabular-nums; }
+    .gov-pr-verdict-secondary, .gov-pr-verdict-marker { font-size:var(--fs-xs); }
+    .gov-pr-verdict-low-sample { color:var(--muted); }
+    .gov-pr-verdict-sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
     .gov-pr-verdict-reason { white-space:normal; }
     @media (max-width: 620px) {
       .gov-pr-verdict-row { grid-template-columns:1fr; }
@@ -3623,6 +3626,7 @@
     .overview-card-issue-not-work, .overview-card-pr-not-work { --slice-c: var(--card-band-not-work); }
     .overview-card-issue-draft, .overview-card-pr-draft { --slice-c: var(--card-band-draft); }
     .overview-card-issue-held, .overview-card-pr-held { --slice-c: var(--card-band-held); }
+    .overview-card-issue-writeback-suppressed, .overview-card-pr-writeback-suppressed { --slice-c: var(--card-band-held); }
     .overview-card-group-your-turn { --slice-c: var(--band-needs-human); }
     .overview-card-group-waiting-elsewhere { --slice-c: var(--card-band-waiting-group); }
     .overview-card-group-blocked { --slice-c: var(--band-blocked); }
@@ -42818,6 +42822,27 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return '—';
     }
 
+    function governorPRModelFirstPassDirection(row) {
+      const bounds = row.baseline_first_pass_interval;
+      if (row.first_pass_rate == null || !Array.isArray(bounds) || bounds.length !== 2) return '';
+      if (row.first_pass_rate > bounds[1]) return 'Above';
+      if (row.first_pass_rate < bounds[0]) return 'Below';
+      return '';
+    }
+
+    function governorPRModelSummaryCell(row, col, sampleNote) {
+      const { label, help } = GOV_PR_MODEL_SUMMARY_COLUMNS[col];
+      const secondary = col === 'merge_rate' || col === 'time_to_merge';
+      const firstPass = col === 'first_pass_rate';
+      const lowSample = sampleNote && (firstPass || secondary);
+      const classes = [secondary ? 'gov-pr-verdict-secondary' : '', lowSample ? 'gov-pr-verdict-low-sample' : ''].filter(Boolean);
+      const direction = firstPass ? governorPRModelFirstPassDirection(row) : '';
+      const comparison = direction ? `${direction} the first-pass baseline for this row’s repos` : '';
+      const title = [lowSample ? sampleNote : '', comparison ? `${comparison}.` : '', help].filter(Boolean).join(' ');
+      const marker = direction ? ` <span class="gov-pr-verdict-marker" aria-hidden="true">${direction === 'Above' ? '↑' : '↓'}</span><span class="gov-pr-verdict-sr-only"> ${comparison}</span>` : '';
+      return `<div data-label="${escapeHtml(label)}"${classes.length ? ` class="${classes.join(' ')}"` : ''} title="${escapeHtml(title)}">${escapeHtml(governorPRModelSummaryValue(row, col))}${marker}</div>`;
+    }
+
     function governorPRModelsSummaryCurrent() {
       const d = govPRModelsSummaryData;
       return d && d.window === govPRModelsWindow ? d : null;
@@ -42829,10 +42854,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const rows = Array.isArray(d.rows) ? d.rows : [];
       if (!rows.length) return '<div class="gov-pr-models-empty">No agent-authored PRs in window.</div>';
       // Only the columns some row has data for (the server lists them).
-      const cols = (Array.isArray(d.columns) && d.columns.length ? d.columns : ['merged_prs'])
-        .filter(key => Object.hasOwn(GOV_PR_MODEL_SUMMARY_COLUMNS, key))
-        .map(key => ({ key, ...GOV_PR_MODEL_SUMMARY_COLUMNS[key] }));
-      const helpHeaders = cols.map(({ label, help }) => {
+      const columns = Array.isArray(d.columns) && d.columns.length ? d.columns : ['merged_prs'];
+      const cols = columns.filter(key => Object.hasOwn(GOV_PR_MODEL_SUMMARY_COLUMNS, key) && key !== 'first_pass_rate');
+      if (columns.includes('first_pass_rate')) cols.unshift('first_pass_rate');
+      const minMerged = Number(d.min_merged_prs) || 5;
+      const helpHeaders = cols.map(key => {
+        const { label, help } = GOV_PR_MODEL_SUMMARY_COLUMNS[key];
         const name = escapeHtml(label);
         return `<div role="group" aria-label="${name}" tabindex="0" title="${escapeHtml(help)}">${name}</div>`;
       }).join('');
@@ -42849,15 +42876,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const seen = Array.isArray(r.model_spellings) && r.model_spellings.length > 1 ? `\nseen as: ${r.model_spellings.join(', ')}` : '';
           const interval = Array.isArray(r.score_interval) && r.score_interval.length === 2 ? ` · score interval ${(Number(r.score_interval[0]) || 0).toFixed(3)}–${(Number(r.score_interval[1]) || 0).toFixed(3)}` : '';
           const tip = `${heading} · ${r.setup || 'unknown'}\n${r.configuration || ''}${seen}\n${label}: ${r.reason || ''}${interval}\n\nClick for the detailed analysis of this model.`;
+          const merged = Number(r.merged_prs) || 0;
+          const sampleNote = merged < minMerged ? `Only ${merged} merged ${merged === 1 ? 'PR' : 'PRs'}. These numbers move a lot until ${minMerged}.` : '';
           return `<button type="button" class="gov-pr-verdict-row verdict-${verdict}" data-action="openGovernorPRModelDetail" data-arg0="${escapeHtml(model)}" title="${escapeHtml(tip)}">
             <div><div class="gov-pr-model-name"><b>${escapeHtml(heading)}</b><span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div><div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div><div class="gov-pr-model-sub gov-pr-verdict-reason">${escapeHtml(r.reason || '')}</div></div>
-            <div class="gov-pr-verdict-nums">${cols.map(({ key, label, help }) => `<div data-label="${escapeHtml(label)}" title="${escapeHtml(help)}">${escapeHtml(governorPRModelSummaryValue(r, key))}</div>`).join('')}</div>
+            <div class="gov-pr-verdict-nums">${cols.map(c => governorPRModelSummaryCell(r, c, sampleNote)).join('')}</div>
+            ${sampleNote ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(sampleNote)}</span>` : ''}
           </button>${governorPRModelSummaryBreakdownHtml(r)}`;
         }).join('');
         return `<div class="gov-pr-verdict-group verdict-${verdict}"><div class="gov-pr-verdict-head" title="${escapeHtml(help)}">${escapeHtml(label)} · ${inGroup.length}</div>${items}</div>`;
       }).join('');
       const perRepo = d.baseline_scope === 'repo' ? ' First pass and merge rate are compared per repo: each model against the repos it worked in.' : '';
-      const baseline = `Baseline: this hive's pooled effectiveness ${(Number(d.baseline) || 0).toFixed(3)} (first pass alone ${Math.round((Number(d.baseline_first_pass) || 0) * 100)}%).${perRepo} Each model is one row, whatever harness, effort or setup ran it; a model is judged once it has ${d.min_merged_prs || 5} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}; one that rests on a single contributor is never listed as Good.`;
+      const baseline = `Baseline: this hive's pooled effectiveness ${(Number(d.baseline) || 0).toFixed(3)} (first pass alone ${Math.round((Number(d.baseline_first_pass) || 0) * 100)}%).${perRepo} Each model is one row, whatever harness, effort or setup ran it; a model is judged once it has ${minMerged} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}; one that rests on a single contributor is never listed as Good.`;
       return `<div class="gov-pr-verdicts">${head}${groups}${governorPRModelsContributorComparisonHtml(d)}
         <div class="gov-pr-model-sub gov-pr-model-sub-spaced" title="${escapeHtml(d.rule || '')}">${escapeHtml(baseline)} Click a row for its detailed analysis. <a href="https://github.com/hivecommons/hive/blob/v6/docs/model-rankings.md#verdicts-good-mixed-poor-not-enough-data" target="_blank" rel="noopener">How verdicts work</a></div>
       </div>`;
@@ -82914,7 +82944,7 @@ function burnAreaChart() {
       { tab: 'Features', section: 'Review gate', label: 'Benchmarks', key: 'benchmarks.publish', text: 'benchmarks leaderboard publish anonymized hive hash repo consent benchmarks.publish benchmarks.repo_consent hivecommons.dev/benchmarks' },
       { tab: 'Features', section: 'Integrations & observability', label: 'GitLab, Gitea and Forgejo forges', key: 'gitlab.gitlab_url', text: 'gitlab gitea forgejo codeberg forge instance url token env token file gitlab.gitlab_url gitlab.token_env gitlab.token_file gitea.gitea_url gitea.token_env gitea.token_file forgejo.forgejo_url forgejo.token_env forgejo.token_file' },
       { tab: 'Features', section: 'Agents & tooling', label: 'Token mint key and TTL', key: 'mint.max_ttl_seconds', text: 'token mint signing key path max ttl lifetime jwt mint.key_path mint.max_ttl_seconds' },
-      { tab: 'Features', section: 'Autonomy & ACMM', label: 'Design-first planning', key: 'planning.design_approved_label', text: 'planning design approved label architect revisions concurrent designs plan from label planning.design_approved_label planning.max_concurrent_designs planning.max_design_revisions planning.plan_from_label' },
+      { tab: 'Features', section: 'Autonomy & ACMM', label: 'Design-first planning', key: 'planning.design_approved_label', text: 'planning design approved label architect revisions concurrent designs plan from label child routing route children workers planning.design_approved_label planning.max_concurrent_designs planning.max_design_revisions planning.plan_from_label planning.child_routing' },
       { tab: 'Features', section: 'Autonomy & ACMM', label: 'Write-back containment', key: 'writeback.unsolicited.min_level', text: 'write-back writeback containment unsolicited comments labels sentinel hold-gate stage labels opt-in label backfill per repo mode suppressed acmm level duplicate dedupe burst rate cap hourly writeback.unsolicited.min_level writeback.unsolicited.require_labels writeback.unsolicited.backfill writeback.per_repo writeback.kinds unlabeled_min_level own_only without label hive-authored only writeback.dedupe.enabled writeback.dedupe.same_item_ttl writeback.dedupe.burst_items writeback.dedupe.burst_window writeback.dedupe.hourly_cap' },
       { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Superseded PR grace period', key: 'supersession_sweep.grace_period', text: 'supersession superseded grace period close contributor pr supersession_sweep.grace_period' },
       { tab: 'Features', section: 'Quality loops & release health', label: 'Shared-CI recovery', key: 'shared_ci_rerun.enabled', text: 'shared ci rerun re-run failed jobs incident recovery tracking issue outage actions write shared_ci_rerun.enabled' },
@@ -101491,6 +101521,9 @@ function burnAreaChart() {
       const integrationExecutionProfile = Object.assign({}, integrationExecution);
       delete integrationExecutionProfile.mode;
       const planOn = f.planFromLabel === true;
+      // Plan-child routing (#24362) defaults ON at ACMM L5+, so the toggle
+      // shows the effective value; flipping it saves an explicit override.
+      const childRoutingOn = f.childRoutingEffective === true;
       const formalAvailable = f.formalAvailable === true;
       const formalMinACMMLevel = f.formalMinACMMLevel || 5;
       const checkpointImplementAvailable = f.checkpointImplementAvailable === true;
@@ -102242,6 +102275,10 @@ function burnAreaChart() {
             <span class="config-toggle-label">Auto-plan from label ${yamlHint('planning.plan_from_label')} ${settingHelpMark('settings', 'features', 'Auto-plan from label', `When on, an actionable issue carrying the plan/epic label auto-mints an epic and requests decomposition — no per-kick review. Opt-in for safety.`)}</span>
           </div>
           <p style="font-size:0.72rem;color:var(--muted);margin:var(--sp-3) var(--sp-0) var(--sp-0)">Auto-plan issues carrying the plan/epic label — L5+ only.</p>
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${childRoutingOn ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-section="features" data-key="childRouting"></div>
+            <span class="config-toggle-label">Route plan children to workers ${yamlHint('planning.child_routing')} ${settingHelpMark('settings', 'features', 'Route plan children to workers', `When on, each eval cycle copies approved, dependency-ready agent-suitable plan children from the architect&apos;s ledger into an eligible worker&apos;s, so that worker&apos;s own claim flow can pick them up. On by default at L5+; off keeps children in the architect&apos;s ledger only.`)}</span>
+          </div>
         </div>
 
         <div class="settings-subsection">
@@ -103777,10 +103814,11 @@ function burnAreaChart() {
       if (!agent) {
         const rp = d.agentSandboxJobGithubReadProxy || {};
         html += `<div class="settings-subsection-title mt-4">GitHub read relay</div>
-          <p class="config-help">Off by default. When on, hive serves a TLS relay that adds a read-only, repo-scoped GitHub token to each Job's GitHub reads; writes are refused and the token never enters the Job. Hive-wide only: an agent's Job block cannot change it. Takes effect when hive restarts. You expose the listener to the Job pods yourself (a Service and a NetworkPolicy).</p>
+          <p class="config-help">On by default once a listen address and an https endpoint are set; untick it to opt Jobs out. When on, hive serves a TLS relay that adds a read-only, repo-scoped GitHub token to each Job's GitHub reads; writes are refused and the token never enters the Job. Hive-wide only: an agent's Job block cannot change it. Takes effect when hive restarts. You expose the listener to the Job pods yourself (a Service and a NetworkPolicy).</p>
           ${sandboxSchedCheckbox(scope, 'rpEnabled', 'Enable the GitHub read relay', 'agent_sandbox.job.github_read_proxy.enabled', !!rp.enabled, 'Needs a listen address and an https endpoint.')}
           ${sandboxSchedInput(scope, 'rpListenAddr', 'Listen address', 'agent_sandbox.job.github_read_proxy.listen_addr', rp.listenAddr || '', ':8443', 'The host:port hive binds. There is no default, so hive never opens a port you did not name.')}
           ${sandboxSchedInput(scope, 'rpEndpoint', 'Endpoint', 'agent_sandbox.job.github_read_proxy.endpoint', rp.endpoint || '', 'https://hive-read-relay:8443', 'The <code>https://host:port</code> Job pods use to reach the relay, for example the in-namespace Service. No user or password: hive adds a per-kick key itself.')}
+          ${sandboxSchedInput(scope, 'rpRequestsPerHour', 'Requests per hour per Job', 'agent_sandbox.job.github_read_proxy.requests_per_hour', rp.requestsPerHour || '', '600', 'Each Job\'s budget of requests that reach api.github.com, so one Job cannot drain the shared limit. Cached answers do not count. 0 or empty uses 600.', 'number')}
           ${sandboxSchedTextarea(scope, 'rpNoProxy', 'Bypass hosts', 'agent_sandbox.job.github_read_proxy.no_proxy[]', (rp.noProxy || []).join('\n'), 'registry.internal', 'Extra hosts or domains a Job reaches directly, one per line, on top of localhost, .svc and .cluster.local.', 2)}`;
       }
       return html;
@@ -103868,6 +103906,7 @@ function burnAreaChart() {
         const rp = { enabled: !!read('rpEnabled') };
         let ok = take('rpListenAddr', sandboxParseListenAddr(read('rpListenAddr')), v => { rp.listenAddr = v; });
         ok = take('rpEndpoint', sandboxParseEndpoint(read('rpEndpoint')), v => { rp.endpoint = v; }) && ok;
+        ok = take('rpRequestsPerHour', sandboxParseSeconds(read('rpRequestsPerHour')), v => { if (v) rp.requestsPerHour = v; }) && ok;
         ok = take('rpNoProxy', { value: String(read('rpNoProxy') || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean), errors: [] }, v => { rp.noProxy = v; }) && ok;
         if (rp.enabled && (!rp.listenAddr || !rp.endpoint)) {
           sandboxSchedShowErrors(scope, 'rpEnabled', ['the relay needs a listen address and an endpoint']);

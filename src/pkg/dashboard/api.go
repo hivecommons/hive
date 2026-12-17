@@ -242,7 +242,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("PUT /api/config/agent/{name}/tools", s.handleAgentConfigTools)
 	s.mux.HandleFunc("PUT /api/config/agent/{name}/connections", s.handleAgentConfigConnections)
 	s.mux.HandleFunc("GET /api/config/stat-sources", s.handleStatSources)
-
+	s.mux.HandleFunc("GET /api/config/dashboard/effective-models/preview", s.handleEffectiveModelsSettingsPreview)
 	s.mux.HandleFunc("GET /api/config/governor", s.handleGovernorConfigGet)
 	s.mux.HandleFunc("PATCH /api/config/governor", s.handleGovernorMergeTrainPatch)
 	s.mux.HandleFunc("GET /api/config/dashboard", s.handleDashboardSettingsGet)

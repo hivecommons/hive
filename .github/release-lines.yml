@@ -159,8 +159,9 @@ pinned:
   # PRs; v4 is feature-frozen and does not carry the rules.
   static-security.yml: []
   testutil-guard.yml: []
-  v2-ci.yml: []
-  v2-tests.yml: []
+  # The merge queue validates each batch on a disposable buzzsaw/queue/** branch, so both also push-trigger there.
+  v2-ci.yml: ['buzzsaw/queue/**']
+  v2-tests.yml: ['buzzsaw/queue/**']
   # Automated v4 -> v5 forward-merge cadence (#7297). Its only branch filter is
   # the `workflow_run` trigger, which names the line whose RELEASES it reacts
   # to — v4, the source of every top-up. v2 is sunset and cuts no releases to

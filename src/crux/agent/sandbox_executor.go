@@ -327,9 +327,9 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 			}
 		}()
 	}
-	relayEnv, releaseRelay := e.enrollGitHubReadRelay(spec, workspace)
+	relayEnv, releaseRelay, relayFailed := e.enrollGitHubReadRelay(spec, workspace)
 	defer releaseRelay()
-	spec.Message = sandboxGitHubReadGuidance(spec, relayEnv) + spec.Message
+	spec.Message = sandboxGitHubReadGuidance(spec, relayEnv, relayFailed) + spec.Message
 	// Prepended after workspace prep, so it opens the prompt ahead of any
 	// review or target-PR section.
 	spec.Message = sandboxEnvironmentPromptSection(spec.Environment) + spec.Message

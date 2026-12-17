@@ -203,13 +203,29 @@ func withoutGitHubToken(env []string) []string {
 	return out
 }
 
-// GitHubLogin asks the already-installed gh CLI who is signed in.
+// GitHubLogin names the signed-in GitHub user.
 //
-// The contributor flow requires gh anyway (contribute-setup signs in with it),
-// so this reuses that identity instead of asking the operator to retype it.
-// Both failure paths name the way forward, because "could not determine your
+// A sign-in stored by `hivectl contribute github-sign-in` (#24539) wins and is
+// re-verified with GitHub, so an expired or revoked one surfaces here as the
+// GitHub login hold rather than later as a confusing hub error. Without one,
+// it asks the already-installed gh CLI, as contribute-setup does. Every
+// failure path names the way forward, because "could not determine your
 // GitHub login" on its own leaves an operator with nothing to do about it.
 func GitHubLogin(ctx context.Context) (string, error) {
+	stored, err := storedGitHubSignIn()
+	if err != nil {
+		return "", err
+	}
+	if stored != nil {
+		signIn, err := VerifyGitHubToken(ctx, stored.Token)
+		if errors.Is(err, ErrGitHubSignInRejected) {
+			return "", githubSignInHold(err)
+		}
+		if err != nil {
+			return "", err
+		}
+		return signIn.Login, nil
+	}
 	out, err := RunGH(ctx, "api", "user", "--jq", ".login")
 	if err != nil {
 		return "", fmt.Errorf("could not determine your GitHub login from 'gh' (%w)\n  pass --github-user <login>, or sign in with: gh auth login --web --scopes repo,read:org", err)
@@ -221,9 +237,16 @@ func GitHubLogin(ctx context.Context) (string, error) {
 	return user, nil
 }
 
-// GitHubToken returns the operator's GitHub token from gh, matching the
-// identity source used by GitHubLogin and contribute-setup.
+// GitHubToken returns the operator's GitHub token: the stored sign-in when
+// there is one, else gh's — the same identity source as GitHubLogin.
 func GitHubToken(ctx context.Context) (string, error) {
+	stored, err := storedGitHubSignIn()
+	if err != nil {
+		return "", err
+	}
+	if stored != nil {
+		return stored.Token, nil
+	}
 	out, err := RunGH(ctx, "auth", "token")
 	if err != nil {
 		return "", fmt.Errorf("could not read your GitHub token from 'gh' (%w)\n  sign in with: gh auth login --web --scopes repo,read:org", err)

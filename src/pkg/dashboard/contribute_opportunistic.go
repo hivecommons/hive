@@ -3,6 +3,7 @@ package dashboard
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -64,10 +65,11 @@ func (h *ContributeWSHub) OpportunisticWork(limit int) []OpportunisticItem {
 		return out
 	}
 
-	// Start from the admissible ready set (a generous slice so we can rank a real
-	// pool, then trim). Reusing ReadyQueue guarantees identical admission semantics
-	// — nothing appears here that would not appear as ready work.
-	ready := h.ReadyQueue(readyQueueDefaultLimit)
+	// ReadyQueue includes held rows for the operator's queue card. Remove them
+	// before identifying the offerable issues that are already up next.
+	ready := slices.DeleteFunc(h.ReadyQueue(readyQueueDefaultLimit), func(it ReadyQueueItem) bool {
+		return it.Held
+	})
 	if len(ready) == 0 {
 		return out
 	}

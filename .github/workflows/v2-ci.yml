@@ -10,7 +10,8 @@ on:
   merge_group:
     types: [checks_requested]
   push:
-    branches: [v5, v6, v7]
+    # buzzsaw/queue/** are the merge queue's disposable batch branches; they need the same CI as v6.
+    branches: [v5, v6, v7, 'buzzsaw/queue/**']
     # bin/** is in scope because the gh wrapper is a SECURITY boundary (it is the
     # merge gate behind the proxy hard-deny) and previously matched no path
     # filter at all — a change to it triggered no CI whatsoever.
@@ -25,7 +26,7 @@ on:
     # release PRs touch only these; the required contexts must report — #10795
     paths: ['CHANGELOG.md', 'changelog.d/**', 'src/**', 'bin/**', 'config/**', 'README.md', 'docs/**', '.github/scripts/**', '.github/workflows/**', '.github/integration-candidate.template.yml']
   pull_request:
-    branches: [v5, v6, v7]
+    branches: [v5, v6, v7, 'buzzsaw/queue/**']
     # Required contexts from this workflow must appear on every PR head. Keep
     # the trigger unfiltered and let required-context-scope below skip the
     # expensive build for out-of-scope diffs.
@@ -569,6 +570,14 @@ jobs:
       # derive-release-version.sh from no-release to a minor release.
       - name: Changelog fragment compiler properties (#5675)
         run: bash scripts/test-compile-changelog.sh
+
+      # #24596: changelog-fragment-guard.yml's autofix creates exactly the file
+      # the guard names from the PR title and branch, so pin the naming (title,
+      # then branch, then `changed`), the slug sanitising that keeps a hostile
+      # branch inside changelog.d/, and that only a missing fragment produces a
+      # suggestion.
+      - name: Changelog fragment guard names the fragment (#24596)
+        run: bash scripts/test-check-changelog-fragment.sh
 
       # #5934: a hand-rescued v4.8.0 tag had no GitHub Release, and v4.9.0's
       # dated changelog heading was empty while generated release notes still
@@ -1671,15 +1680,21 @@ jobs:
           - name: hive
             file: src/Dockerfile
             smoke: "true"
+            cache_from: |
+              type=gha,scope=tmux-linux-amd64
+              type=registry,ref=ghcr.io/${{ github.repository_owner }}/hive-buildcache:whisper-linux-amd64
           - name: hub
             file: src/Dockerfile.hub
             smoke: "false"
+            cache_from: ""
           - name: contributor
             file: src/Dockerfile.contributor
             smoke: "false"
+            cache_from: type=gha,scope=contributor-linux-amd64
           - name: mx
             file: src/Dockerfile.mx
             smoke: "false"
+            cache_from: ""
     steps:
       # Non-code diff classification: when a PR's every changed path is
       # provably outside the Go and runtime surface (.github/scripts/
@@ -1745,9 +1760,44 @@ jobs:
         if: env.skip != 'true' && steps.select.outputs.run == 'true'
         uses: ./.github/actions/docker-base-registry
 
+      # Read-only layer caches, same refs overlayfs-exec-guard and docker.yml
+      # use: contributor reads docker.yml's push-written gha scope, hive reads
+      # the tmux gha scope and the whisper registry cache. A miss just builds
+      # the layer; nothing is exported from a pull request.
       - name: Build Docker image
+        id: build
         if: env.skip != 'true' && steps.select.outputs.run == 'true'
-        run: python3 .github/scripts/docker_base_registry_retry.py run -- docker buildx build --load --network host --build-arg BASE_REGISTRY="$BASE_REGISTRY" -f "${{ matrix.file }}" -t "hive-ci-${{ matrix.name }}:test" .
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          load: true
+          network: host
+          tags: hive-ci-${{ matrix.name }}:test
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+          cache-from: ${{ matrix.cache_from }}
+
+      # #20622: a mirror.gcr.io 429 after the registry probe fails the build's
+      # own GET; rebuild once with docker.io, any other failure fails the job.
+      - name: Retry decision (mirror.gcr.io 429 falls back to docker.io)
+        id: build_mirror_retry
+        if: steps.build.outcome == 'failure'
+        run: python3 .github/scripts/docker_base_registry_retry.py buildx-history
+
+      - name: Build Docker image (docker.io retry)
+        if: steps.build_mirror_retry.outputs.retry == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          load: true
+          network: host
+          tags: hive-ci-${{ matrix.name }}:test
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+          cache-from: ${{ matrix.cache_from }}
 
       - name: Smoke test
         if: env.skip != 'true' && steps.select.outputs.run == 'true' && matrix.smoke == 'true'
