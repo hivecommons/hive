@@ -166,6 +166,10 @@
     .qe-resolves { color: var(--green); }
     .qe-gates { color: var(--blue); }
     .qe-paused, .qe-none { color: var(--muted); }
+    /* Runner marker: a hive agent the server reports as running in a ClankeR.
+       A visible word, not colour alone, so the distinction survives a
+       colour-blind or monochrome reading; an unmarked row runs in the hive. */
+    .oc-runner-badge { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); font-size: var(--fs-2xs); line-height: 1.4; border: 1px solid currentColor; color: var(--blue); }
     .oc-nav-item[hidden] { display: none; }
     /* "live" marker on the Inception (spek) entry while a jam session runs. It
        reuses the run-live-dot pulse; the badge is hidden when nothing is live. */
