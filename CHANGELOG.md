@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.261.0)
+
+### Added
+
+- `hivectl relay drain` and `hivectl relay resume` let a contributor stop a running relay from taking new work (its current task finishes) and start it again, through a control file in the relay's instance directory that native, container and krun relays all read; `relay stop`, `drain` and `resume` now print the `hive.result/v1` object with `-o json`, and `hivectl capabilities` lists the relay verbs, `output.result` and the `hive.result` and `hive.relay.status` schemas ([#24535](https://github.com/hivecommons/hive/issues/24535), [#24536](https://github.com/hivecommons/hive/issues/24536)).
+
 ## 2026-12-17 (v6.260.4)
 
 ### Fixed
