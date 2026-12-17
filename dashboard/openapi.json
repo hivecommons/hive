@@ -35376,10 +35376,22 @@
                     "has_more": {
                       "type": "boolean"
                     },
+                    "capacity": {
+                      "$ref": "#/components/schemas/ReviewCapacity"
+                    },
                     "items": {
                       "type": "array",
+                      "description": "Each item also carries required_reviews_satisfied (every required review recorded for head_sha) and restack_bound (head is about to be superseded).",
                       "items": {
-                        "type": "object"
+                        "type": "object",
+                        "properties": {
+                          "required_reviews_satisfied": {
+                            "type": "boolean"
+                          },
+                          "restack_bound": {
+                            "type": "boolean"
+                          }
+                        }
                       }
                     }
                   }
@@ -35392,6 +35404,30 @@
           },
           "500": {
             "description": "Review verdicts unreadable"
+          }
+        }
+      }
+    },
+    "/api/review/capacity": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Reviewer headroom and throttle state",
+        "description": "Read-only, aggregates only. The lowest provider headroom against the 10% dispatch floor, whether new reviews are throttled and why, and the free reviewer slots. The same object is served as capacity on GET /api/review/queue. Never calls GitHub or a provider.",
+        "responses": {
+          "200": {
+            "description": "Reviewer capacity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewCapacity"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Review dispatch state unreadable"
           }
         }
       }
@@ -61755,6 +61791,71 @@
   },
   "components": {
     "schemas": {
+      "ReviewCapacity": {
+        "type": "object",
+        "description": "Reviewer headroom and throttle state (hivecommons/hive#24895). Aggregates only: no provider account, token or per-user data.",
+        "properties": {
+          "headroom_pct": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Lowest remaining provider quota with a reading; null when no provider has one."
+          },
+          "headroom_floor_pct": {
+            "type": "number",
+            "description": "autoscale.MinProviderHeadroomPct (10): below it no new reviews are dispatched."
+          },
+          "throttled": {
+            "type": "boolean"
+          },
+          "throttle_reason": {
+            "type": "string",
+            "description": "provider-headroom or provider-budget while throttled, else empty."
+          },
+          "total_reviewer_slots": {
+            "type": "integer",
+            "description": "review.max_parallel_reviews (default 5)."
+          },
+          "free_reviewer_slots": {
+            "type": "integer",
+            "description": "total_reviewer_slots minus in_flight_reviews, never negative."
+          },
+          "in_flight_reviews": {
+            "type": "integer",
+            "description": "PR heads with a review dispatched and not yet settled."
+          },
+          "perspectives_per_head": {
+            "type": "integer",
+            "description": "Perspectives a head needs (default 5)."
+          },
+          "reviewer_autoscale": {
+            "type": "object",
+            "description": "Reviewer lane replica band; absent when the autoscaler is off.",
+            "properties": {
+              "min": {
+                "type": "integer"
+              },
+              "max": {
+                "type": "integer"
+              },
+              "current": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "required": [
+          "headroom_pct",
+          "headroom_floor_pct",
+          "throttled",
+          "throttle_reason",
+          "total_reviewer_slots",
+          "free_reviewer_slots",
+          "in_flight_reviews",
+          "perspectives_per_head"
+        ]
+      },
       "WidgetPalette": {
         "type": "object",
         "description": "Flat colour slots for one mode, resolved from a skin's theme tokens (RFC #22969 S-51). Values are literal CSS colours, never token references, so a widget outside the browser can inline them.",

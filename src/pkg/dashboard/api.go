@@ -768,6 +768,8 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// Security advisory counts for the account menu (#24076): counts by
 	// state only, cached 15 minutes in the GitHub client.
 	s.mux.HandleFunc("GET /api/security-advisories", s.handleSecurityAdvisories)
+	// Reviewer headroom and throttle state (#24895): read-only, aggregates only.
+	s.mux.HandleFunc("GET /api/review/capacity", s.handleReviewCapacity)
 }
 
 var (
