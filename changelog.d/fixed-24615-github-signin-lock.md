@@ -1,0 +1,1 @@
+- `hivectl contribute github-sign-in` and `github-sign-out` now hold the profile lock while they save or remove the two GitHub credential files, so concurrent runs cannot leave them mismatched ([#24615](https://github.com/hivecommons/hive/issues/24615)).
