@@ -1,6 +1,6 @@
 # RFC #23833: More contributor CLI backends (headless-first)
 
-Status: slices 1 (qwen, crush; #23836) and 2 (droid, codewhale, kiro, grok, hermes; #23841) are merged on v6. All three maintainer decisions are resolved (see Decisions). Amp and OpenClaw were re-verified on 2026-12-17 and remain deferred (see Remaining candidates). Amp meets the posture condition and still needs a bounded failure on bad credentials (#24795). Nothing here changes assignment, trust, or tier enforcement beyond the new backends' own entries.
+Status: slices 1 (qwen, crush; #23836) and 2 (droid, codewhale, kiro, grok, hermes; #23841) are merged on v6. All three maintainer decisions are resolved (see Decisions). Amp and OpenClaw were re-verified on 2026-12-17 and remain deferred (see Remaining candidates). A third Amp pass found that neither of its gates holds yet: the only validated posture route uses permission rules that Amp itself announces as removed, and the relay startup deadline does not bound its bad-credential hang (#24795). Nothing here changes assignment, trust, or tier enforcement beyond the new backends' own entries.
 
 Scope: contributor relay backends only. Hub-agent launch paths, model capability tiers (RFC #6825), and provider placement (RFC #5698) are separate documents and are not changed.
 
@@ -82,6 +82,18 @@ Checked against `@ampcode/cli` 0.0.1797494452-g419e3d (released 2026-12-17T08:00
 - With a bogus `AMP_API_KEY`, `-x` (stdin from /dev/null, the allow-all settings file) printed nothing and was killed by the outer timeout at 60 s. **Condition 2 is not met.**
 
 Amp stays deferred until a bad credential fails within a bounded time, or the relay enforces a deadline for Amp. The startup deadline added by #24798 covers codex, cline, and pi. Once Amp has a bounded failure path, the slice can wire `amp --settings-file <hive-written file with an allow-all permission rule> -x PROMPT` with stdin from /dev/null, following #23841, and its probe must be `AMP_API_KEY` or a stored login, since `amp --version` succeeds unauthenticated.
+
+#### Third pass, same day (#24795)
+
+Checked against `@ampcode/cli` 0.0.1797523251-g6f595b (released 2026-12-17T16:00Z) with a fresh `HOME`, after the relay startup deadline (#24793, PR #24798) merged.
+
+- The second pass's posture check still holds: an invalid rule `action` exits 1 listing `allow|reject|ask|delegate`, and an allow-all rule passed with `--settings-file` answers `action: allow`, `source: user`.
+- But every `-x` run that uses such a file now prints this to stderr first: `Warning: Permission rules (amp.permissions, amp.guardedFiles.allowlist, and amp.dangerouslyAllowAll: false) are deprecated and will be removed on December 4, 2026. Use a plugin to control tool use instead`. That date has passed, so this route can disappear in any release. A slice wired to it would not meet the flag-honoring bar for long.
+- The other routes do not grant the posture. The hidden `--dangerously-allow-all` flag still parses (`=banana` is an unknown option, exit 1), but with it `amp permissions test Bash` still answers `action: ask` from the built-in rule. A settings file with `"amp.dangerouslyAllowAll": true` gets the same answer.
+- With a bogus `AMP_API_KEY`, `-x` still hangs: plain, `--stream-json`, and `--timings` runs were all killed by a 40 s outer timeout with nothing on stdout. Without a key, `-x` still exits 1 after about 13 s (`Login failed: The operation timed out.`).
+- The startup deadline from #24793 does not cover this hang. It is cleared by the first byte on stdout **or stderr**, and the deprecation warning arrives on stderr before Amp hangs. Plain `-x` also prints the answer only at the end, so a healthy run would be silent until it finishes. That rules plain `-x` out of `HEADLESS_STREAMING_BACKENDS` in any case.
+
+Amp stays deferred, and the next step depends on upstream Amp. A slice needs a per-run unattended posture that is both validated and not deprecated, for example a documented `--dangerously-allow-all` that `amp permissions test` reflects, or a verified plugin-based equivalent. It also needs a bad credential to fail within a bounded time. Teaching the relay to skip Amp's warning when it applies the deadline would fix only the second gate. It would also tie the relay to wording that Amp calls temporary.
 
 ### OpenClaw re-verification (2026-12-17)
 
