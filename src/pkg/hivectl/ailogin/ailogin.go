@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -72,8 +73,11 @@ const claudeCodePrompt = "Paste code here"
 // The URL appears twice — once as the parameter of the OSC-8 hyperlink
 // escape (terminated by BEL, 0x07) and once as its visible text (terminated
 // by the closing ESC) — so the character class excludes all C0 controls and
-// DEL and both occurrences yield the same string. Only the URL is captured;
-// it is the browser link the contract asks for, not a credential.
+// DEL and both occurrences yield the same string. Every match is therefore
+// followed by a control byte; Run requires that terminator before emitting,
+// because a match ending at the read buffer's edge may be cut mid-URL. Only
+// the URL is captured; it is the browser link the contract asks for, not a
+// credential.
 var claudeAuthorizeURL = regexp.MustCompile(`https://claude\.ai/oauth/authorize\?[^\x00-\x1f\x7f\s]+`)
 
 // Event is one JSON line of the ai-login stream. The schema field rides on
@@ -122,14 +126,35 @@ const redactedCode = "[REDACTED]"
 
 // scrubCode removes the pasted sign-in code from child-output detail. The
 // child may echo a rejected code on its stderr, and the caller's
-// RedactTokens matches token shapes, not OAuth codes, so Run scrubs the exact
-// value it forwarded before any Detail leaves this package. The contract —
-// the pasted code is never printed — holds for stderr as well as the stream.
+// RedactTokens matches token shapes, not OAuth codes, so Run scrubs the value
+// it forwarded before any Detail leaves this package. The contract — the
+// pasted code is never printed — holds for stderr as well as the stream.
+//
+// Exact matching alone is not enough, so three forms are scrubbed:
+//   - the exact value, wherever it appears;
+//   - a percent-encoded echo (the child may print the code URL-escaped);
+//   - a code cut by the stderr tail's bounded window: tailBuffer keeps only
+//     the last stderrTailLen bytes, so a code straddling the cut survives as
+//     a suffix of itself at the very start of the detail.
+//
+// Detail reaches only the operator's terminal, so over-scrubbing a partial
+// prefix is safe; leaving one is not.
 func scrubCode(detail, code string) string {
 	if code == "" {
 		return detail
 	}
-	return strings.ReplaceAll(detail, code, redactedCode)
+	detail = strings.ReplaceAll(detail, code, redactedCode)
+	if escaped := url.QueryEscape(code); escaped != code {
+		detail = strings.ReplaceAll(detail, escaped, redactedCode)
+	}
+	// The tail window can only cut at the detail's start: try the code's
+	// proper suffixes as prefixes of the detail, longest first.
+	for i := 1; i < len(code); i++ {
+		if strings.HasPrefix(detail, code[i:]) {
+			return redactedCode + detail[len(code)-i:]
+		}
+	}
+	return detail
 }
 
 func (e *LoginError) Error() string {
@@ -264,11 +289,24 @@ func (c *ClaudeLogin) Run(ctx context.Context, codeIn io.Reader, emit func(Event
 	buffer := make([]byte, 4096)
 	for {
 		n, readErr := childStdout.Read(buffer)
-		if n > 0 {
+		// Once both markers are seen the buffer has no further use and
+		// stops growing: the rest of the flow is drained unread, so a chatty
+		// child cannot grow it without bound. Before that, nothing is
+		// trimmed — a cut through a marker would lose it, and
+		// `claude auth login` prints both within its first bytes.
+		if n > 0 && !(sentURL && sentNeedCode) {
 			scan = append(scan, buffer[:n]...)
 			if !sentURL {
-				if match := claudeAuthorizeURL.Find(scan); match != nil {
-					urlFound = string(match)
+				// The URL is emitted only once its terminator has arrived.
+				// The regex's character class stops at controls and
+				// whitespace, so a match ending before the end of the buffer
+				// is followed by its terminator (the OSC-8 pair's BEL or
+				// closing ESC); a match running to the buffer's end may be
+				// cut mid-URL by the read boundary, so it waits for more
+				// output — except on the stream's final read, where what is
+				// buffered is all there will ever be.
+				if loc := claudeAuthorizeURL.FindIndex(scan); loc != nil && (loc[1] < len(scan) || readErr != nil) {
+					urlFound = string(scan[loc[0]:loc[1]])
 					sentURL = true
 					if err := emit(Event{Event: EventOpenURL, URL: urlFound}); err != nil {
 						return fail("could not write the sign-in event stream", err.Error())
@@ -280,12 +318,34 @@ func (c *ClaudeLogin) Run(ctx context.Context, codeIn io.Reader, emit func(Event
 				if err := emit(Event{Event: EventNeedCode}); err != nil {
 					return fail("could not write the sign-in event stream", err.Error())
 				}
-				// Read one line from the client and hand it to the child.
-				// The code is forwarded and dropped; it never reaches an
-				// event, a log line or a command line.
-				code, codeErr := readCodeLine(codeIn)
-				if codeErr != nil || code == "" {
-					return fail("the sign-in code was not provided on stdin after need_code", "")
+				// Read one line from the client and hand it to the child,
+				// while the human is away at the browser: the read runs in
+				// its own goroutine so an interrupt (ctx done) kills the
+				// child instead of blocking on stdin. The code is forwarded
+				// and dropped; it never reaches an event, a log line or a
+				// command line.
+				type codeLine struct {
+					code string
+					err  error
+				}
+				codeCh := make(chan codeLine, 1)
+				go func() {
+					code, err := readCodeLine(codeIn)
+					codeCh <- codeLine{code: code, err: err}
+				}()
+				var code string
+				select {
+				case line := <-codeCh:
+					if line.err != nil || line.code == "" {
+						return fail("the sign-in code was not provided on stdin after need_code", "")
+					}
+					code = line.code
+				case <-ctx.Done():
+					if command.Process != nil && command.ProcessState == nil {
+						_ = command.Process.Kill()
+					}
+					_ = wait()
+					return ClaudeLoginResult{}, ctx.Err()
 				}
 				forwardedCode = code
 				if _, err := io.WriteString(childStdin, code+"\n"); err != nil {
@@ -293,10 +353,6 @@ func (c *ClaudeLogin) Run(ctx context.Context, codeIn io.Reader, emit func(Event
 				}
 				_ = childStdin.Close()
 			}
-			// Once both markers are seen the buffer has no further use:
-			// drain the rest of the flow without parsing it. Before that,
-			// nothing is trimmed — a cut through a marker would lose it,
-			// and `claude auth login` prints both within its first bytes.
 		}
 		if readErr != nil {
 			break
@@ -307,16 +363,31 @@ func (c *ClaudeLogin) Run(ctx context.Context, codeIn io.Reader, emit func(Event
 	if ctx.Err() != nil {
 		return ClaudeLoginResult{}, ctx.Err()
 	}
+	// The tail is scrubbed on its own, before joining: the 512-byte window
+	// can cut into a code echo, and the cut suffix must be scrubbed at the
+	// tail's start, not wherever the join happens to place it.
+	scrubbedTail := scrubCode(stderrTail.suffix(), forwardedCode)
 	if waitErr != nil {
 		return ClaudeLoginResult{}, &LoginError{
 			Summary: "claude auth login did not complete",
-			Detail:  scrubCode(joinDetail(waitErr.Error(), stderrTail.suffix()), forwardedCode),
+			Detail:  joinDetail(waitErr.Error(), scrubbedTail),
 		}
 	}
 	if !sentURL {
 		return ClaudeLoginResult{}, &LoginError{
 			Summary: "the login flow finished without printing a sign-in URL",
-			Detail:  scrubCode(stderrTail.suffix(), forwardedCode),
+			Detail:  scrubbedTail,
+		}
+	}
+	// A green exit from the child is not yet a login the relay can stage:
+	// confirm the host-side credential exists — the same check --status
+	// makes — so done ok:true is never emitted without it. Otherwise a
+	// Keychain-only host would read signed_out right after a run that
+	// claimed success.
+	if st := c.Status(); !st.SignedIn {
+		return ClaudeLoginResult{}, &LoginError{
+			Summary: "claude auth login completed but left no host credentials file the relay launcher can stage",
+			Detail:  scrubbedTail,
 		}
 	}
 

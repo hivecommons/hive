@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -457,5 +458,193 @@ func TestReadAccountInvalidJSON(t *testing.T) {
 	login := &ClaudeLogin{AccountPath: path}
 	if got := login.readAccount(); got != "" {
 		t.Errorf("readAccount() on invalid JSON = %q, want empty", got)
+	}
+}
+
+// writeFakeCLIScript writes a claude CLI stand-in from a shell body and
+// returns the ClaudeLogin pointing at it.
+func writeFakeCLIScript(t *testing.T, body string) (*ClaudeLogin, string) {
+	t.Helper()
+	dir := t.TempDir()
+	script := filepath.Join(dir, "claude")
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return &ClaudeLogin{
+		Binary:          script,
+		CredentialsPath: filepath.Join(dir, "credentials.json"),
+		AccountPath:     filepath.Join(dir, "claude.json"),
+		Now:             func() time.Time { return time.UnixMilli(1_700_000_000_000) },
+	}, dir
+}
+
+// TestRunSplitWriteEmitsFullURL pins the truncated-URL guard: the child's
+// output can be split across reads mid-URL, and the first chunk ends inside
+// the OAuth URL with no terminator behind it. open_url must wait for the
+// terminator and then carry the whole URL, never the cut prefix.
+func TestRunSplitWriteEmitsFullURL(t *testing.T) {
+	const full = "https://claude.ai/oauth/authorize?z-splitwrite"
+	login, _ := writeFakeCLIScript(t, `#!/bin/sh
+printf 'If the browser didn'"'"'t open, visit:\n'
+printf '\033]8;;https://claude.ai/oauth/authorize?z-split'
+sleep 0.3
+printf 'write\007'
+printf 'https://claude.ai/oauth/authorize?z-splitwrite\033]8;;\007\n'
+printf 'Paste code here if prompted > '
+read code
+exit 0
+`)
+
+	var stream collectEvents
+	_, err := login.Run(context.Background(), strings.NewReader("any\n"), stream.emit)
+	if err == nil {
+		t.Fatal("Run() against a flow that stages no credential = nil error, want failure")
+	}
+	if len(stream.events) == 0 || stream.events[0].Event != EventOpenURL {
+		t.Fatalf("first event = %+v, want open_url (stream %v)", stream.events, stream.lines)
+	}
+	if stream.events[0].URL != full {
+		t.Errorf("open_url = %q, want the full URL %q (a read split mid-URL must not truncate it)", stream.events[0].URL, full)
+	}
+	if strings.HasSuffix(stream.events[0].URL, "z-split") {
+		t.Errorf("open_url = %q leaks the cut prefix", stream.events[0].URL)
+	}
+}
+
+// TestRunNoCredentialStagedFails pins the ok:true guard: the child exits 0
+// and prints its URL, but never writes the host credentials file the relay
+// launcher stages from — a Keychain-only login. Run must fail closed
+// instead of letting the caller emit done ok:true.
+func TestRunNoCredentialStagedFails(t *testing.T) {
+	login, _ := writeFakeCLIScript(t, `#!/bin/sh
+printf '\033]8;;https://claude.ai/oauth/authorize?z-nostage\007https://claude.ai/oauth/authorize?z-nostage\033]8;;\007\n'
+printf 'Paste code here if prompted > '
+read code
+printf 'Signed in\n'
+exit 0
+`)
+
+	var stream collectEvents
+	result, err := login.Run(context.Background(), strings.NewReader("any\n"), stream.emit)
+	if err == nil {
+		t.Fatalf("Run() with no staged credential = nil error (result %+v), want failure", result)
+	}
+	var loginErr *LoginError
+	if !errors.As(err, &loginErr) || !strings.Contains(loginErr.Summary, "left no host credentials file") {
+		t.Fatalf("Run() error = %v, want the no-staged-credential LoginError", err)
+	}
+	if result.OK {
+		t.Errorf("result.OK = true, want false")
+	}
+}
+
+// blockingReader blocks every Read until its channel closes, standing in
+// for a client that has not pasted the code yet.
+type blockingReader struct {
+	unblock <-chan struct{}
+}
+
+func (b blockingReader) Read(p []byte) (int, error) {
+	<-b.unblock
+	return 0, io.EOF
+}
+
+// TestRunCancelWhileWaitingForCode pins the cancellation contract: while Run
+// waits for the pasted code — the human is away at the browser — a cancelled
+// context must kill the child and return instead of blocking on stdin.
+func TestRunCancelWhileWaitingForCode(t *testing.T) {
+	login, _ := writeFakeCLIScript(t, `#!/bin/sh
+printf '\033]8;;https://claude.ai/oauth/authorize?z-cancel\007https://claude.ai/oauth/authorize?z-cancel\033]8;;\007\n'
+printf 'Paste code here if prompted > '
+read code
+exit 0
+`)
+
+	unblock := make(chan struct{})
+	defer close(unblock)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	emit := func(event Event) error {
+		if event.Event == EventNeedCode {
+			cancel() // the interrupt lands while the human is at the browser
+		}
+		return nil
+	}
+	result, err := login.Run(ctx, blockingReader{unblock: unblock}, emit)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run() error = %v, want context.Canceled", err)
+	}
+	if result.OK {
+		t.Errorf("result.OK = true, want false")
+	}
+}
+
+// TestRunDrainsAfterMarkers exercises the bounded scan buffer: once both
+// markers are seen the child's remaining output is drained unread, and a
+// child that spews after the prompt neither breaks the flow nor grows the
+// buffer.
+func TestRunDrainsAfterMarkers(t *testing.T) {
+	dir := t.TempDir()
+	creds := filepath.Join(dir, "credentials.json")
+	script := filepath.Join(dir, "claude")
+	body := fmt.Sprintf(`#!/bin/sh
+printf '\033]8;;https://claude.ai/oauth/authorize?z-drain\007https://claude.ai/oauth/authorize?z-drain\033]8;;\007\n'
+printf 'Paste code here if prompted > '
+read code
+head -c 262144 /dev/zero
+printf '{"claudeAiOauth":{"accessToken":"a","expiresAt":1700000600000}}' > %q
+printf '{"oauthAccount":{"emailAddress":"user@example.com"}}' > %q
+exit 0
+`, creds, filepath.Join(dir, "claude.json"))
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	login := &ClaudeLogin{
+		Binary:          script,
+		CredentialsPath: creds,
+		AccountPath:     filepath.Join(dir, "claude.json"),
+		Now:             func() time.Time { return time.UnixMilli(1_700_000_000_000) },
+	}
+
+	var stream collectEvents
+	result, err := login.Run(context.Background(), strings.NewReader("any\n"), stream.emit)
+	if err != nil {
+		t.Fatalf("Run() with a chatty child after the markers = %v (stream %v)", err, stream.lines)
+	}
+	if !result.OK {
+		t.Errorf("result.OK = false, want true")
+	}
+	if len(stream.events) != 2 {
+		t.Fatalf("emitted %d events, want open_url and need_code only: %v", len(stream.events), stream.lines)
+	}
+}
+
+// TestScrubCodeForms pins every echo form scrubCode must catch: the exact
+// value, a percent-encoded echo, and a code cut by the stderr tail's bounded
+// window, which leaves a suffix of the code at the very start of the detail.
+func TestScrubCodeForms(t *testing.T) {
+	const code = "AB/CD=EF"
+	cases := []struct {
+		name   string
+		detail string
+		want   string
+	}{
+		{"exact value", `rejected: "AB/CD=EF"`, `rejected: "[REDACTED]"`},
+		{"percent-encoded echo", "code=AB%2FCD%3DEF rejected", "code=[REDACTED] rejected"},
+		{"tail-cut suffix at the start", "CD=EF: rejected", "[REDACTED]: rejected"},
+		{"tail-cut whole suffix", "AB/CD=EF", "[REDACTED]"},
+		{"no code present", "ordinary failure detail", "ordinary failure detail"},
+		{"empty code is a no-op", "AB/CD=EF", "AB/CD=EF"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			code := code
+			if tc.name == "empty code is a no-op" {
+				code = ""
+			}
+			if got := scrubCode(tc.detail, code); got != tc.want {
+				t.Errorf("scrubCode(%q, %q) = %q, want %q", tc.detail, code, got, tc.want)
+			}
+		})
 	}
 }
