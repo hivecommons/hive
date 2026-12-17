@@ -36,7 +36,8 @@ on:
   # to bypass missing green evidence. The paths filter mirrors pull_request, so
   # this adds a run only where the suite is relevant.
   push:
-    branches: [v5, v6, v7]
+    # buzzsaw/queue/** are the merge queue's disposable batch branches; they need the same CI as v6.
+    branches: [v5, v6, v7, 'buzzsaw/queue/**']
     paths:
       - 'src/**'
       - 'bin/**'
