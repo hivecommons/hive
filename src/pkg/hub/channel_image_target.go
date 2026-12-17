@@ -296,6 +296,19 @@ func channelCommitIndex(commits []branchSHAInfo, sha string) int {
 //     listing, a target at a larger index — keeps the floor. Silence is not
 //     evidence that a build is newer, and offering an older one is the failure
 //     this function exists to prevent.
+//
+// The whole decision is one critical section, because this runs concurrently
+// from heartbeat handlers: a read-decide-write spread over two lock acquisitions
+// lets a goroutine that read a lower floor write it back after a newer one
+// landed, which is the exact regression the floor exists to stop.
+//
+// A HOLD writes nothing. The stored entry keeps the floating commit and the
+// timestamp it was recorded with, on purpose: overwriting `floating` would
+// destroy the evidence the rollback branch above needs (a channel tag re-pointed
+// backwards while the listing happened to be failing would look like a tag that
+// never moved), and refreshing `at` would make the floor immortal, so a
+// withdrawn build would be offered until the hub restarted. A confirmed or
+// advanced target is written and does refresh `at`.
 func applyChannelTargetFloor(branch, channel string, t behindTarget, commits []branchSHAInfo, logger *slog.Logger) behindTarget {
 	if channel == "" || t.FloatingSHA == "" {
 		return t
@@ -304,8 +317,9 @@ func applyChannelTargetFloor(branch, channel string, t behindTarget, commits []b
 	now := time.Now()
 
 	channelTargetFloorMu.Lock()
+	defer channelTargetFloorMu.Unlock()
+
 	prev, had := channelTargetFloor[key]
-	channelTargetFloorMu.Unlock()
 	if had && now.Sub(prev.at) > channelTargetFloorTTL {
 		had = false
 	}
@@ -325,18 +339,18 @@ func applyChannelTargetFloor(branch, channel string, t behindTarget, commits []b
 	}
 
 	if !had {
-		recordChannelTargetFloor(key, t, now)
+		channelTargetFloor[key] = channelTargetFloorEntry{floating: t.FloatingSHA, target: t.SHA, at: now}
 		return t
 	}
 	if t.SHA != "" && sameCommit(t.SHA, prev.target) {
-		recordChannelTargetFloor(key, t, now)
+		channelTargetFloor[key] = channelTargetFloorEntry{floating: t.FloatingSHA, target: t.SHA, at: now}
 		return t
 	}
 
 	newIdx := channelCommitIndex(commits, t.SHA)
 	floorIdx := channelCommitIndex(commits, prev.target)
 	if t.SHA != "" && newIdx >= 0 && (floorIdx < 0 || newIdx < floorIdx) {
-		recordChannelTargetFloor(key, t, now)
+		channelTargetFloor[key] = channelTargetFloorEntry{floating: t.FloatingSHA, target: t.SHA, at: now}
 		return t
 	}
 
@@ -347,25 +361,13 @@ func applyChannelTargetFloor(branch, channel string, t behindTarget, commits []b
 			"floating", t.FloatingSHA, "verification_unavailable", t.VerificationUnavailable,
 			"reason", "the new answer is not provably newer (unverified fallback to the channel tag, or an older commit in the branch window)")
 	}
-	held := behindTarget{
+	return behindTarget{
 		SHA:                     prev.target,
 		Ref:                     t.Ref,
 		Channel:                 true,
 		FloatingSHA:             t.FloatingSHA,
 		VerificationUnavailable: t.VerificationUnavailable,
 	}
-	// Refresh the timestamp on a HOLD too: the floor must last as long as the
-	// condition that produced it, not expire after an hour of the resolver
-	// repeatedly refusing the same weaker answer. A channel tag that moves
-	// backwards still clears it immediately (above).
-	recordChannelTargetFloor(key, held, now)
-	return held
-}
-
-func recordChannelTargetFloor(key string, t behindTarget, now time.Time) {
-	channelTargetFloorMu.Lock()
-	channelTargetFloor[key] = channelTargetFloorEntry{floating: t.FloatingSHA, target: t.SHA, at: now}
-	channelTargetFloorMu.Unlock()
 }
 
 // channelPublishedImageTarget resolves the newest build a channel can reach, and

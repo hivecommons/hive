@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -421,5 +422,156 @@ func TestForwardUpgradeIsNeverReadAsADowngrade(t *testing.T) {
 	}
 	if commitOrderProvenNewer("bbbbbbb", "aaaaaaa", targetingLogger()) {
 		t.Error("a rollback must not read as proven newer")
+	}
+}
+
+// The floor has to survive the CALLER, not just the resolver. reachableUpgradeTarget
+// used to replace the resolved target with the channel tag's own commit whenever
+// verification was unavailable, which is precisely the rate-limited-GHCR or
+// failed-listing case the floor exists for: the resolver held the floor and the
+// caller threw it away, so the 6507313 -> 4cc2e77 drift still reached every
+// upgrade decision.
+func TestReachableTargetKeepsTheFloorWhenVerificationUnavailable(t *testing.T) {
+	resetCommitOrderState(t)
+	stubChannelRevisions(t, map[string]string{ReleaseChannelCandidate: "old1111"})
+	commits := []branchSHAInfo{{SHA: "new7777"}, {SHA: "mid6666"}, {SHA: "old1111"}}
+	exists := map[string]bool{"new7777": true, "mid6666": true, "old1111": true}
+	verified := true
+	stubChannelImageProbe(t, &commits, &exists, &verified)
+	s := &HubServer{logger: targetingLogger()}
+
+	first := s.reachableUpgradeTarget("v6", "ghcr.io/hivecommons/hive:candidate", ReleaseChannelCandidate)
+	if first.SHA != "new7777" || first.ChannelSHA != "old1111" || !first.Resolved {
+		t.Fatalf("verified reachable target = %+v, want SHA new7777, channel commit old1111, resolved", first)
+	}
+
+	// GHCR now rate-limits every per-SHA probe. The channel tag still carries
+	// old1111, two commits behind the newest build the hub already resolved.
+	verified = false
+	second := s.reachableUpgradeTarget("v6", "ghcr.io/hivecommons/hive:candidate", ReleaseChannelCandidate)
+	if second.SHA != "new7777" {
+		t.Fatalf("unverified reachable target = %+v, want the floored new7777, not the older channel commit old1111", second)
+	}
+	if second.ChannelSHA != "old1111" {
+		t.Errorf("ChannelSHA = %q, want old1111 so the caller still knows the tag lags the target", second.ChannelSHA)
+	}
+	if !second.Resolved {
+		t.Error("a floored answer is a real target and must stay Resolved")
+	}
+	// The channel tag does not carry the target, so the hub must pin the SHA
+	// rather than instructing a re-pull of :candidate.
+	if tag := channelTagCarryingTarget(second, second.SHA, targetingLogger()); tag != "" {
+		t.Errorf("channelTagCarryingTarget = %q, want empty — the tag lags the floored target", tag)
+	}
+}
+
+// A deliberate channel rollback that happens to coincide with a failed listing
+// must still be honoured once the listing recovers. A hold therefore may not
+// overwrite the stored floating commit, or the evidence that the tag moved
+// backwards is gone and the withdrawn build is offered until the hub restarts.
+func TestChannelTargetFloorKeepsRollbackEvidenceThroughAFailedListing(t *testing.T) {
+	commits := []branchSHAInfo{{SHA: "ccc3333"}, {SHA: "bbb2222"}, {SHA: "aaa1111"}}
+	exists := map[string]bool{"ccc3333": true, "bbb2222": true, "aaa1111": true}
+	verified := true
+	stubChannelImageProbe(t, &commits, &exists, &verified)
+
+	first := channelPublishedImageTarget("v6", ReleaseChannelCandidate, "ccc3333", targetingLogger())
+	if first.SHA != "ccc3333" {
+		t.Fatalf("first resolution = %+v, want ccc3333", first)
+	}
+
+	// The release manager re-points :candidate back at aaa1111, and the listing
+	// fails in the same window.
+	verified = false
+	held := channelPublishedImageTarget("v6", ReleaseChannelCandidate, "aaa1111", targetingLogger())
+	if held.SHA != "ccc3333" {
+		t.Fatalf("resolution during the failed listing = %+v, want the floor ccc3333", held)
+	}
+
+	// The listing recovers and shows the re-point: only aaa1111 is still
+	// published. The rollback is genuine and must win.
+	verified = true
+	exists = map[string]bool{"aaa1111": true}
+	rolled := channelPublishedImageTarget("v6", ReleaseChannelCandidate, "aaa1111", targetingLogger())
+	if rolled.SHA != "aaa1111" {
+		t.Fatalf("resolution after the listing recovered = %+v, want the channel's rollback target aaa1111", rolled)
+	}
+}
+
+// A hold must not refresh the floor's timestamp, or a withdrawn build is offered
+// for ever instead of ageing out per channelTargetFloorTTL.
+func TestChannelTargetFloorHoldDoesNotRefreshTheTTL(t *testing.T) {
+	commits := []branchSHAInfo{{SHA: "new7777"}, {SHA: "old1111"}}
+	exists := map[string]bool{"new7777": true, "old1111": true}
+	verified := true
+	stubChannelImageProbe(t, &commits, &exists, &verified)
+
+	if got := channelPublishedImageTarget("v6", ReleaseChannelCandidate, "old1111", targetingLogger()); got.SHA != "new7777" {
+		t.Fatalf("first resolution = %+v, want new7777", got)
+	}
+	// Age the floor to just inside its TTL, then hold repeatedly.
+	channelTargetFloorMu.Lock()
+	entry := channelTargetFloor[channelTargetFloorKey("v6", ReleaseChannelCandidate)]
+	entry.at = time.Now().Add(-channelTargetFloorTTL + time.Minute)
+	channelTargetFloor[channelTargetFloorKey("v6", ReleaseChannelCandidate)] = entry
+	channelTargetFloorMu.Unlock()
+
+	verified = false
+	for i := 0; i < 3; i++ {
+		if got := channelPublishedImageTarget("v6", ReleaseChannelCandidate, "old1111", targetingLogger()); got.SHA != "new7777" {
+			t.Fatalf("hold %d = %+v, want the floor new7777", i, got)
+		}
+	}
+	channelTargetFloorMu.Lock()
+	aged := channelTargetFloor[channelTargetFloorKey("v6", ReleaseChannelCandidate)].at
+	channelTargetFloorMu.Unlock()
+	if time.Since(aged) < channelTargetFloorTTL-time.Minute {
+		t.Error("a hold refreshed the floor timestamp; the floor would never age out")
+	}
+}
+
+// The floor decision is read-decide-write under one lock because heartbeat
+// handlers resolve concurrently. Split across two lock acquisitions, a goroutine
+// that read the floor before a newer target landed could write an older target
+// back afterwards, transiently lowering it.
+func TestChannelTargetFloorConcurrentUpdatesCannotLowerIt(t *testing.T) {
+	resetChannelTargetFloorsForTest()
+	commits := []branchSHAInfo{
+		{SHA: "eee5555"}, {SHA: "ddd4444"}, {SHA: "ccc3333"}, {SHA: "bbb2222"}, {SHA: "aaa1111"},
+	}
+	const channel = ReleaseChannelCandidate
+	// Every concurrent resolution reports the SAME floating commit, so the
+	// deliberate-rollback branch cannot fire and the only thing under test is
+	// whether a weaker answer can overwrite a stronger one.
+	resolve := func(sha string) behindTarget {
+		return applyChannelTargetFloor("v6", channel,
+			behindTarget{SHA: sha, Ref: ":" + channel, Channel: true, FloatingSHA: "ccc3333"}, commits, nil)
+	}
+	if got := resolve("ccc3333"); got.SHA != "ccc3333" {
+		t.Fatalf("floor established at %q, want ccc3333", got.SHA)
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 200; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if i%2 == 0 {
+				resolve("eee5555") // the newest reachable build
+				return
+			}
+			resolve("bbb2222") // an older build, e.g. from a partial listing
+		}(i)
+	}
+	wg.Wait()
+
+	if got := resolve("aaa1111"); got.SHA != "eee5555" {
+		t.Fatalf("floor after concurrent updates = %q, want the newest eee5555 (a weaker answer lowered it)", got.SHA)
+	}
+	channelTargetFloorMu.Lock()
+	stored := channelTargetFloor[channelTargetFloorKey("v6", channel)].target
+	channelTargetFloorMu.Unlock()
+	if stored != "eee5555" {
+		t.Fatalf("stored floor = %q, want eee5555", stored)
 	}
 }
