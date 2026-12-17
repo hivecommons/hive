@@ -598,25 +598,35 @@ jobs:
             src="ghcr.io/${NATIVE_ORG}/${image}:${short}"
             dst="ghcr.io/${NATIVE_ORG}/${image}:v${VERSION}"
             if ! docker buildx imagetools inspect "$src" >/dev/null 2>&1; then
-              if [ "$image" = "hive-fakehub" ]; then
-                # The fixture image is younger than the core images, and a
-                # release may legitimately name a commit older than it: this
-                # workflow's copy is read from the branch tip while the
-                # released SHA is docker.yml's newest BUILT ancestor, so a
-                # release whose built commit predates #24541 has no
-                # hive-fakehub:<short> to retag (the build_fakehub=false
-                # gates in docker.yml are pull_request-event-only and never
-                # reach a publishing run). A pre-fixture commit has no
-                # fixture image by definition — skip it and release the core
-                # images rather than blocking them on an image that cannot
-                # exist; the next release from a post-fixture build tags it.
+              # The fixture image is younger than the core images, and a
+              # release may legitimately name a commit older than it: this
+              # workflow's copy is read from the branch tip while the
+              # released SHA is docker.yml's newest BUILT ancestor, so a
+              # release whose built commit predates #24541 has no
+              # hive-fakehub:<short> to retag (the build_fakehub=false
+              # gates in docker.yml are pull_request-event-only and never
+              # reach a publishing run). But "inspect failed" alone proves
+              # nothing — a GHCR hiccup or a skipped build fails it just the
+              # same — so the pre-fixture case is PROVEN from the tree of
+              # the released SHA itself (checked out above, full history):
+              # a commit whose tree lacks src/Dockerfile.fakehub predates
+              # #24541 and has no fixture image by definition, while every
+              # publishing docker.yml run at or after it builds the fixture
+              # unconditionally. Only that proven-absent case is skipped;
+              # any other missing source tag fails loudly below.
+              if [ "$image" = "hive-fakehub" ] &&
+                 ! git cat-file -e "${SHA}:src/Dockerfile.fakehub" 2>/dev/null; then
                 echo "::warning::${src} was never published (the released commit predates the fakehub fixture, #24541); skipping its v${VERSION} tag."
                 continue
               fi
               # Core images are built by every publishing docker.yml run
-              # regardless of diff content, so a missing source tag here is
-              # a real anomaly, not a version-skew window — fail loudly with
-              # the cause instead of letting imagetools create surface it.
+              # regardless of diff content, and hive-fakehub likewise
+              # whenever the released SHA carries the fixture, so a missing
+              # source tag here is a real anomaly (or a transient registry
+              # error worth a re-run), not a version-skew window — fail
+              # loudly with the cause instead of letting imagetools create
+              # surface it, and never silently drop a v${VERSION} tag that
+              # clients pin against.
               echo "::error::${src} missing; docker.yml did not publish ${image} for this commit" >&2
               exit 1
             fi
