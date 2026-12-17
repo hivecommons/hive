@@ -146,6 +146,166 @@ func TestHubBeginnerRowSinglePrimaryAction(t *testing.T) {
 	}
 }
 
+// TestHubBeginnerRowIdentity: a Beginner row must answer "whose hive is this?"
+// with the people on it, not just a bare name. The row renders the owner and
+// the other members as small linked faces (accessFace -> linkedAvatar ->
+// avatarProfileLink, so a GitHub face links to the profile), each with the
+// country flag beside it when the member's record carries one. All of it reads
+// the payload's own h.access / h.owner / h.ownerName; a missing list renders no
+// strip rather than a guessed face.
+func TestHubBeginnerRowIdentity(t *testing.T) {
+	html := dashScript(t)
+
+	for _, want := range []string{
+		`function beginnerPeople(`,
+		`function beginnerPersonHTML(`,
+		`function beginnerPeopleHTML(`,
+		// identity order: owner first, then the rest of h.access
+		`h.owner`,
+		`h.ownerName`,
+		`identityProviderFromKey(h.owner)`,
+		// faces go through the existing helper chain, not a new avatar builder
+		`accessFace(a, BEGINNER_PEOPLE_PX`,
+		`hub-beginner-people`,
+		`hub-beginner-person`,
+		// the no-profile wrapper is a class, not an inline style: the style
+		// ratchet in pkg/dashboard/webstatic may not grow
+		`hub-beginner-person-face`,
+		// the existing flag helper, unset country renders nothing
+		`countryFlagHTML(a.country)`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("beginner row identity missing %q", want)
+		}
+	}
+
+	// The strip must be built from the payload's member list, never fabricated.
+	start := strings.Index(html, "function beginnerPeople(")
+	if start < 0 {
+		t.Fatal("beginnerPeople not found")
+	}
+	window := html[start : start+1200]
+	if !strings.Contains(window, `h.access || []`) {
+		t.Errorf("beginnerPeople must read the payload's own h.access list; got:%s", window)
+	}
+	// The rows themselves must place the strip in the head line.
+	render := html[strings.Index(html, "function renderBeginnerHives("):]
+	if !strings.Contains(render, "beginnerPeopleHTML(h)") {
+		t.Error("renderBeginnerHives must render the people strip")
+	}
+}
+
+// TestHubBeginnerRowOutcome: the row's outcome line uses the counts the fleet
+// table already reads (prsMerged90d / prsRejected90d / openPRs) and the models
+// its agents run on (h.agents[].model). It renders nothing when those fields
+// are absent - no invented zeros - and the copy stays plain words, not the
+// operator vocabulary the Beginner tier exists to hide.
+func TestHubBeginnerRowOutcome(t *testing.T) {
+	html := dashScript(t)
+
+	for _, want := range []string{
+		`function hubBeginnerOutcomeFacts(`,
+		`h.prsMerged90d`,
+		`h.prsRejected90d`,
+		`h.openPRs`,
+		`hub-beginner-outcome`,
+		`in the last 90 days`,
+		`function hubBeginnerModels(`,
+		`h.agents || []`,
+		`.model`,
+		`Runs on `,
+		`BEGINNER_MODEL_MAX`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("beginner row outcome missing %q", want)
+		}
+	}
+
+	// Every part is guarded: no merged and no rejected PRs means no sentence,
+	// not "0 PRs merged".
+	start := strings.Index(html, "function hubBeginnerOutcomeFacts(")
+	if start < 0 {
+		t.Fatal("hubBeginnerOutcomeFacts not found")
+	}
+	window := html[start : start+900]
+	if !strings.Contains(window, `if (merged || rejected)`) {
+		t.Errorf("the merged/rejected sentence must be conditional on a non-zero count; got:%s", window)
+	}
+	if !strings.Contains(window, `if (open)`) {
+		t.Errorf("the open-PR sentence must be conditional on a non-zero count; got:%s", window)
+	}
+}
+
+// TestHubBeginnerRowRecentActivity: the newest activity on the hive is shown
+// in the dashboard's own timeline vocabulary, clipped to one line. It reads
+// h.recentEvents, which the server only sends on owner/admin rows, and renders
+// nothing when the list is absent.
+func TestHubBeginnerRowRecentActivity(t *testing.T) {
+	html := dashScript(t)
+
+	for _, want := range []string{
+		`function hubBeginnerRecentHTML(`,
+		`h.recentEvents || []`,
+		`TIMELINE_KINDS[ev.kind]`,
+		`BEGINNER_RECENT_DETAIL_MAXLEN`,
+		`hub-beginner-recent`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("beginner row recent activity missing %q", want)
+		}
+	}
+	start := strings.Index(html, "function hubBeginnerRecentHTML(")
+	if start < 0 {
+		t.Fatal("hubBeginnerRecentHTML not found")
+	}
+	window := html[start : start+900]
+	if !strings.Contains(window, `if (!ev) return ''`) {
+		t.Errorf("hubBeginnerRecentHTML must render nothing when there is no event; got:%s", window)
+	}
+	// The event detail is server-reported, so it must be escaped before it
+	// reaches the row's HTML.
+	if !strings.Contains(window, `esc(detail)`) {
+		t.Errorf("hubBeginnerRecentHTML must escape the event detail; got:%s", window)
+	}
+}
+
+// TestHubBeginnerRowEnrichmentCSS pins the new row parts' layout: the people
+// strip keeps its width while the name ellipsizes, and the outcome and recent
+// lines wrap/clip instead of widening the row.
+func TestHubBeginnerRowEnrichmentCSS(t *testing.T) {
+	people := cssRuleBody(t, ".hub-beginner-people")
+	for _, want := range []string{"display: inline-flex", "align-items: center", "flex: none"} {
+		if !strings.Contains(people, want) {
+			t.Errorf(".hub-beginner-people must declare %q; got:%s", want, people)
+		}
+	}
+	outcome := cssRuleBody(t, ".hub-beginner-outcome")
+	for _, want := range []string{"display: flex", "flex-wrap: wrap"} {
+		if !strings.Contains(outcome, want) {
+			t.Errorf(".hub-beginner-outcome must declare %q; got:%s", want, outcome)
+		}
+	}
+	recent := cssRuleBody(t, ".hub-beginner-recent")
+	for _, want := range []string{"white-space: nowrap", "text-overflow: ellipsis", "overflow: hidden"} {
+		if !strings.Contains(recent, want) {
+			t.Errorf(".hub-beginner-recent must declare %q so one long event stays on one line; got:%s", want, recent)
+		}
+	}
+}
+
+// TestHubBeginnerContentSpansHiddenFacetRail guards the layout that made the
+// Beginner rows unreadable: .hive-layout's first grid track is reserved for
+// the facet rail, and Beginner hides that rail, so the remaining content
+// column was auto-placed into the narrow first track and the cards overflowed
+// a ~34px column. The content column must span both tracks whenever the rail
+// is tier-hidden.
+func TestHubBeginnerContentSpansHiddenFacetRail(t *testing.T) {
+	html := dashScript(t)
+	if !strings.Contains(html, ".facet-shell.xp-tier-hidden + div { grid-column: 1 / -1; }") {
+		t.Error("the hive-layout content column must span both tracks when the facet rail is tier-hidden (grid-column: 1 / -1); without it Beginner cards lay out in the rail's narrow first track")
+	}
+}
+
 // TestHubBeginnerRowLayout: rows are full-width, one hive per line. The head
 // line holds name, state and action in one flex row (wrapping only when it
 // genuinely cannot fit); the name truncates with an ellipsis rather than

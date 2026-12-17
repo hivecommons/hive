@@ -95,6 +95,36 @@ func TestAccessForHiveContactMetadata(t *testing.T) {
 	})
 }
 
+// TestAccessForHiveCarriesCountry covers the Beginner row's flag: each member
+// entry carries the country from their stored user record, so the row can draw
+// the same flag glyph the viewer sees for themselves in the navbar. The field
+// is identity metadata on the same always-visible gate as FullName/SlackID, and
+// an unset country stays empty (omitempty) so the UI draws no flag rather than
+// a placeholder.
+func TestAccessForHiveCarriesCountry(t *testing.T) {
+	users := []SaaSUser{
+		{GitHubUsername: "ada", Hives: map[string]string{"h1": "owner"}, Country: "GB"},
+		{GitHubUsername: "noor", Hives: map[string]string{"h1": "read"}},
+	}
+
+	got := accessForHive("h1", users, false)
+	if len(got) != 2 {
+		t.Fatalf("want 2 entries, got %d", len(got))
+	}
+	if got[0].Username != "ada" || got[0].Country != "GB" {
+		t.Errorf("owner entry = (%q, country %q), want (ada, GB)", got[0].Username, got[0].Country)
+	}
+	if got[1].Username != "noor" || got[1].Country != "" {
+		t.Errorf("member with no country = (%q, country %q), want (noor, \"\")", got[1].Username, got[1].Country)
+	}
+
+	// A country of the owner must ride even for a non-admin viewer: it is the
+	// same contact-metadata gate as FullName/SlackID, not the admin-only gate.
+	if admin := accessForHive("h1", users, true); admin[0].Country != "GB" {
+		t.Errorf("admin view lost the country: %+v", admin[0])
+	}
+}
+
 // TestAccessAvatarTitleCarriesStats pins that the co-member face's NATIVE tooltip
 // (accessAvatarTitle) carries the engagement info — logins, time, task activity,
 // verdict — reusing the admin-card helpers, and stays a native title (no custom
