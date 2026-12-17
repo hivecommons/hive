@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/beads"
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // This file implements Phase 3 bounded replanning and the eval-loop lane that
@@ -111,10 +112,14 @@ type ReplanLane struct {
 	// activeIssueRefs, when known, contains issue-sourced plan refs that were
 	// still present in the current work snapshot (for example
 	// "gh-owner/repo#123"). Closed/superseded/untracked issues are absent, so
-	// their plan-stall banners are not reasserted.
+	// their plan-stall banners are not reasserted. Both sets are keyed on the
+	// normalised "owner/repo" spelling (issueRefKey/issueRepoKey), because a
+	// plan's ref and the enumeration may spell the same repo differently.
 	activeIssueRefs      map[string]struct{}
 	activeIssueRepos     map[string]struct{}
 	activeIssueRefsKnown bool
+	// activeIssueOrg qualifies bare repo names ("hive") to "owner/repo".
+	activeIssueOrg string
 	// notified records, per alert ID, the action whose notification was last
 	// sent. The lane reasserts an alert every cycle and its message carries a
 	// growing stall duration, so notifying per cycle would page the operator
@@ -156,13 +161,33 @@ func NewReplanLane(stores map[string]*beads.Store, kicker Kicker, recorder KickR
 // governor calls this immediately before Run from the same eval tick that
 // enumerated GitHub/work-source issues, so stale issue-sourced plans can stop
 // reasserting "needs human" banners without adding per-plan GitHub calls.
-func (l *ReplanLane) SetActiveIssueRefs(refs, coveredRepos map[string]struct{}) {
+//
+// org is the hive's project org. The enumeration keys repos by the configured
+// name, which is bare ("hive") in a single-org hive, while a plan minted from
+// the dashboard or a design carries "gh-owner/repo#N"; every repo is
+// normalised to "owner/repo" with org so the two spellings match (#24629).
+func (l *ReplanLane) SetActiveIssueRefs(refs, coveredRepos map[string]struct{}, org string) {
 	if l == nil {
 		return
 	}
-	l.activeIssueRefs = refs
-	l.activeIssueRepos = coveredRepos
 	l.activeIssueRefsKnown = refs != nil && coveredRepos != nil
+	if !l.activeIssueRefsKnown {
+		l.activeIssueRefs, l.activeIssueRepos, l.activeIssueOrg = nil, nil, ""
+		return
+	}
+	l.activeIssueOrg = org
+	l.activeIssueRefs = make(map[string]struct{}, len(refs))
+	for ref := range refs {
+		if key := issueRefKey(org, ref); key != "" {
+			l.activeIssueRefs[key] = struct{}{}
+		}
+	}
+	l.activeIssueRepos = make(map[string]struct{}, len(coveredRepos))
+	for repo := range coveredRepos {
+		if key := issueRepoKey(org, repo); key != "" {
+			l.activeIssueRepos[key] = struct{}{}
+		}
+	}
 }
 
 // Due reports whether enough time has elapsed since the last run for the lane to
@@ -225,27 +250,49 @@ func (l *ReplanLane) Run(ctx context.Context) int {
 }
 
 func (l *ReplanLane) issueSourceInactive(sp StalledPlan) bool {
-	if !l.activeIssueRefsKnown || !strings.HasPrefix(sp.EpicExternalRef, externalRefPrefix) {
+	if !l.activeIssueRefsKnown {
 		return false
 	}
-	repo := issueRepoFromRef(sp.EpicExternalRef)
+	repo, number := splitIssueRef(sp.EpicExternalRef)
 	if repo == "" {
 		return false
 	}
+	repo = issueRepoKey(l.activeIssueOrg, repo)
 	if _, covered := l.activeIssueRepos[repo]; !covered {
 		return false
 	}
-	_, ok := l.activeIssueRefs[sp.EpicExternalRef]
+	_, ok := l.activeIssueRefs[repo+"#"+number]
 	return !ok
 }
 
-func issueRepoFromRef(ref string) string {
-	trimmed := strings.TrimPrefix(ref, externalRefPrefix)
+// splitIssueRef splits an issue ref "gh-<repo>#<num>" into its repo and
+// number. Anything else (a work-source or URL ref) yields "", "".
+func splitIssueRef(ref string) (repo, number string) {
+	trimmed, ok := strings.CutPrefix(ref, externalRefPrefix)
+	if !ok {
+		return "", ""
+	}
 	idx := strings.LastIndex(trimmed, "#")
-	if idx <= 0 {
+	if idx <= 0 || idx == len(trimmed)-1 {
+		return "", ""
+	}
+	return trimmed[:idx], trimmed[idx+1:]
+}
+
+// issueRepoKey is repo as a lower-cased "owner/repo": a bare name is qualified
+// with org, and GitHub owner/repo names are case-insensitive.
+func issueRepoKey(org, repo string) string {
+	return strings.ToLower(config.QualifyRepo(org, repo))
+}
+
+// issueRefKey is the normalised "owner/repo#num" key of an issue ref, or ""
+// when ref is not an issue ref.
+func issueRefKey(org, ref string) string {
+	repo, number := splitIssueRef(ref)
+	if repo == "" {
 		return ""
 	}
-	return trimmed[:idx]
+	return issueRepoKey(org, repo) + "#" + number
 }
 
 // handleStall applies the bounded-replan decision to one stalled plan. Returns

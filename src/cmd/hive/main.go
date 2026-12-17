@@ -7478,7 +7478,7 @@ func (b *boot) runLoopWith(deps runLoopDeps) {
 		// out-of-band SendKick path as the eval cycle above.
 		if b.replanLane != nil && b.replanLane.Due(time.Now()) {
 			refs, coveredRepos := activeIssueRefsFromLastActionable(b.lastActionable.Load())
-			b.replanLane.SetActiveIssueRefs(refs, coveredRepos)
+			b.replanLane.SetActiveIssueRefs(refs, coveredRepos, b.cfg.Project.Org)
 			if n := b.replanLane.Run(b.ctx); n > 0 {
 				b.logger.Info("stall-replan lane re-kicked stalled plans", "replans", n)
 			}
