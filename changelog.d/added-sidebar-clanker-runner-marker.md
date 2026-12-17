@@ -1,0 +1,1 @@
+- The left menu's hive agents section now marks an agent the server reports as running in a ClankeR (a contributor relay) with a visible "ClankeR" label and the accessible name "Runs in a ClankeR". Both kinds stay in the one list, and an unmarked agent still reads as running in the hive, so a reader can tell them apart without hovering.
