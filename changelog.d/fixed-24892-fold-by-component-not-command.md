@@ -1,1 +1,1 @@
-- Consolidation now folds findings by component rather than by a shared command: findings that only share a generic command such as `scripts/coverage.sh` or a `Makefile` are filed as separate issues instead of being folded into one tracker. Fixes hivecommons/hive#24892.
+- Consolidation now folds findings by component rather than by a shared command: findings that only share a generic command such as `scripts/coverage.sh` are filed as separate issues instead of being folded into one tracker. Fixes hivecommons/hive#24892.

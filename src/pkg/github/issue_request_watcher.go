@@ -2911,7 +2911,7 @@ var sharedCommandExts = map[string]bool{".sh": true, ".bash": true, ".py": true}
 
 func isUbiquitousFileRef(p string) bool {
 	base := p[strings.LastIndex(p, "/")+1:]
-	if ubiquitousFileRefs[base] || base == "Makefile" || base == "justfile" {
+	if ubiquitousFileRefs[base] {
 		return true
 	}
 	if i := strings.LastIndex(base, "."); i > 0 {
