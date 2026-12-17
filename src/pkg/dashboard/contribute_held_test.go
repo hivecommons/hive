@@ -191,3 +191,26 @@ func TestIssueHolds_QueueNamesKickListing(t *testing.T) {
 		t.Fatalf("assignment after turn end = %+v, want issue #1", msg)
 	}
 }
+
+func TestContributorIssueActive(t *testing.T) {
+	hub := &ContributeWSHub{
+		connections: make(map[string]*ContributorConnection),
+		leases:      make(map[string]*taskLease),
+	}
+	now := time.Now()
+	const repo = "myorg/repo1"
+	conn := heldTestConn(hub)
+	conn.mu.Lock()
+	conn.currentTask = &WSTaskAssign{Repo: repo, Number: 1, BundleKeys: []string{claims.Key(repo, 2)}}
+	conn.mu.Unlock()
+	hub.leaseMu.Lock()
+	hub.leases["live"] = &taskLease{key: claims.Key(repo, 3), identity: "relay", expiresAt: now.Add(time.Minute)}
+	hub.leases["expired"] = &taskLease{key: claims.Key(repo, 4), identity: "relay", expiresAt: now.Add(-time.Minute)}
+	hub.leaseMu.Unlock()
+
+	for issue, want := range map[int]bool{1: true, 2: true, 3: true, 4: false, 5: false} {
+		if got := hub.ContributorIssueActive(repo, issue, now); got != want {
+			t.Errorf("issue #%d active = %v, want %v", issue, got, want)
+		}
+	}
+}

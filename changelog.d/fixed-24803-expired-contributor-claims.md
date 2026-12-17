@@ -1,0 +1,1 @@
+- Expired contributor claims now release their GitHub ledger entry and clear the claim label, returning abandoned issues to the relay queue. Hive also repairs orphaned labels it can trace to an expired contributor claim. ([#24803](https://github.com/hivecommons/hive/issues/24803))

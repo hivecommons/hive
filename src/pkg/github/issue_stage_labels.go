@@ -132,7 +132,7 @@ type IssueStageResult struct {
 	// `hive/claimed-by-*` labels rewritten to the holder's label (see
 	// healBackendClaimedByLabels).
 	ClaimedByHealed int
-	// ClaimedByLapsed counts this hive's agent `hive/claimed-by-<agent>`
+	// ClaimedByLapsed counts this hive's agent and contributor
 	// labels removed from issues with no live claim (see
 	// removeLapsedClaimedByLabels).
 	ClaimedByLapsed int
@@ -722,6 +722,10 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 			in.Labels = removeIssueLabel(in.Labels, LikelyDoneLabel)
 		}
 		res.ClaimedByLapsed += removeLapsedClaimedByLabels(ctx, client, in, policy.AgentNames, now, logger)
+		if client.reconcileExpiredContributorClaim(ctx, in, now, logger) {
+			res.ClaimedByLapsed++
+			in.Labels = removeIssueLabel(in.Labels, claimedByHumanLabel)
+		}
 		// A decomposed parent is waiting on its children, not on itself
 		// (hivecommons/hive#12857): all closed → close it; any open → it
 		// keeps its stage but is never marked stalled.
