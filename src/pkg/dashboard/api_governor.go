@@ -168,6 +168,13 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 	// Build notifications — mask sensitive values like the old hive does.
 	notifications := s.governorNotificationsPayload()
 
+	// governor.merge_gate_self_satisfy_* (hivecommons/hive#24363): the
+	// EFFECTIVE values so the Settings fields never render empty. The kill
+	// switch is shown as its own state (default on): a soak of 0 disables
+	// the pass and stays visible in the soak field beside it.
+	selfSatisfyKillSwitch := cfg.Governor.MergeGateSelfSatisfyEnabled == nil || *cfg.Governor.MergeGateSelfSatisfyEnabled
+	_, selfSatisfySoak, selfSatisfyMaxPerPass := cfg.MergeGateSelfSatisfy()
+
 	primaryRepo := cfg.Project.PrimaryRepo
 	if primaryRepo != "" && org != "" && !strings.Contains(primaryRepo, "/") {
 		primaryRepo = org + "/" + primaryRepo
@@ -293,31 +300,37 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 			"ttlSeconds":         cfg.Governor.Sensing.TTLSeconds,
 			"pullbackSeconds":    cfg.Governor.Sensing.PullbackSeconds,
 		},
-		"merge_train_stall_warn_s":  int(cfg.MergeTrainStallWarn() / time.Second),
-		"logging":                   loggingSectionResponse(cfg),
-		"dashboard":                 dashboardSettingsResponse(cfg),
-		"backends":                  backendsPolicyResponse(cfg),
-		"litellm":                   litellmSectionResponse(&cfg.Governor.LiteLLM),
-		"trajectory":                trajectorySectionResponse(&cfg.Governor),
-		"classifier":                classifierSectionResponse(cfg),
-		"features":                  s.featuresSectionWithLinked(cfg),
-		"review":                    reviewSectionResponse(cfg),
-		"scanner":                   scannerSectionResponse(cfg),
-		"review_bots":               reviewBotsSectionResponse(cfg),
-		"auto_merge":                s.autoMergeSectionResponseWithBots(cfg),
-		"convergence":               s.convergenceSectionResponse(cfg),
-		"sla":                       slaSectionResponse(cfg),
-		"advisory":                  advisorySectionResponse(cfg),
-		"project_observability":     s.projectObservabilityResponse(cfg),
-		"replan":                    replanSectionResponse(cfg),
-		"decisions_delegate":        decisionsDelegateSectionResponse(cfg),
-		"code_scanning":             s.codeScanningSectionResponse(cfg),
-		"question_autoclose":        questionAutocloseSectionResponse(cfg),
-		"fleet_report":              s.fleetReportSectionResponse(cfg),
-		"release_sentinel":          releaseSentinelSectionResponse(cfg),
-		"work_source":               s.workSourceSectionResponse(cfg),
-		"security":                  securitySectionResponse(cfg),
-		"integration_orchestration": s.integrationConfig(),
+		"merge_train_stall_warn_s": int(cfg.MergeTrainStallWarn() / time.Second),
+		// governor.merge_gate_self_satisfy_* (hivecommons/hive#24363),
+		// editable in Settings → Features → Auto-merge.
+		"merge_gate_self_satisfy_enabled":      selfSatisfyKillSwitch,
+		"merge_gate_self_satisfy_stage_050":    cfg.MergeGateSelfSatisfyStage050(),
+		"merge_gate_self_satisfy_soak_s":       int(selfSatisfySoak / time.Second),
+		"merge_gate_self_satisfy_max_per_pass": selfSatisfyMaxPerPass,
+		"logging":                              loggingSectionResponse(cfg),
+		"dashboard":                            dashboardSettingsResponse(cfg),
+		"backends":                             backendsPolicyResponse(cfg),
+		"litellm":                              litellmSectionResponse(&cfg.Governor.LiteLLM),
+		"trajectory":                           trajectorySectionResponse(&cfg.Governor),
+		"classifier":                           classifierSectionResponse(cfg),
+		"features":                             s.featuresSectionWithLinked(cfg),
+		"review":                               reviewSectionResponse(cfg),
+		"scanner":                              scannerSectionResponse(cfg),
+		"review_bots":                          reviewBotsSectionResponse(cfg),
+		"auto_merge":                           s.autoMergeSectionResponseWithBots(cfg),
+		"convergence":                          s.convergenceSectionResponse(cfg),
+		"sla":                                  slaSectionResponse(cfg),
+		"advisory":                             advisorySectionResponse(cfg),
+		"project_observability":                s.projectObservabilityResponse(cfg),
+		"replan":                               replanSectionResponse(cfg),
+		"decisions_delegate":                   decisionsDelegateSectionResponse(cfg),
+		"code_scanning":                        s.codeScanningSectionResponse(cfg),
+		"question_autoclose":                   questionAutocloseSectionResponse(cfg),
+		"fleet_report":                         s.fleetReportSectionResponse(cfg),
+		"release_sentinel":                     releaseSentinelSectionResponse(cfg),
+		"work_source":                          s.workSourceSectionResponse(cfg),
+		"security":                             securitySectionResponse(cfg),
+		"integration_orchestration":            s.integrationConfig(),
 		"attribution": map[string]interface{}{
 			// Effective value (default ON when unset) — the UI renders the
 			// switch from this, so an untouched hive shows it on.
