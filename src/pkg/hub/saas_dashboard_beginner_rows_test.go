@@ -42,7 +42,10 @@ func TestHubBeginnerRowContents(t *testing.T) {
 // is "Setting up", a different sentence from "something is broken"; once any
 // heartbeat has landed, offline hives and hives with drift signals or
 // unacknowledged alerts are "Needs attention"; everything else is "Ready".
-// No lane numbers, ACMM levels, hashes or percentages may leak in.
+// A hive whose registry entry was pruned after going silent keeps an
+// offlineSince record: it went DOWN, it did not just appear, so it must read
+// "Needs attention", never "Setting up". No lane numbers, ACMM levels,
+// hashes or percentages may leak in.
 func TestHubBeginnerRowStateVocabulary(t *testing.T) {
 	html := dashScript(t)
 	start := strings.Index(html, "function hiveBeginnerState(")
@@ -51,7 +54,7 @@ func TestHubBeginnerRowStateVocabulary(t *testing.T) {
 	}
 	window := html[start : start+900]
 	for _, want := range []string{
-		`!h.lastHeartbeat`,
+		`!h.lastHeartbeat && !h.offlineSince`,
 		`Setting up`,
 		`hiveBeginnerNeedsAttention(h)`,
 		`Needs attention`,
@@ -68,11 +71,12 @@ func TestHubBeginnerRowStateVocabulary(t *testing.T) {
 	}
 }
 
-// TestHubBeginnerRowActivityHonesty: the activity line's only source is the
-// payload's lastHeartbeat. With none, the row says "No activity yet" - it
-// must never fabricate a relative time from now() or the page load. Ages are
-// computed from the payload's own timestamp, spelled out in words because
-// this row is the reader's first hive.
+// TestHubBeginnerRowActivityHonesty: the activity line's sources are the
+// payload's own timestamps - lastHeartbeat, or offlineSince for a
+// pruned-offline hive whose heartbeat is gone. With neither, the row says
+// "No activity yet" - it must never fabricate a relative time from now() or
+// the page load. Ages are computed from the payload's own timestamp, spelled
+// out in words because this row is the reader's first hive.
 func TestHubBeginnerRowActivityHonesty(t *testing.T) {
 	html := dashScript(t)
 	start := strings.Index(html, "function hubBeginnerLastActive(")
@@ -81,7 +85,7 @@ func TestHubBeginnerRowActivityHonesty(t *testing.T) {
 	}
 	window := html[start : start+1200]
 	for _, want := range []string{
-		`h.lastHeartbeat ? Date.parse(h.lastHeartbeat) : NaN`,
+		`(h.lastHeartbeat || h.offlineSince)`,
 		`isNaN(t)`,
 		`return 'No activity yet'`,
 		`TIMELINE_MS_PER_MIN`,

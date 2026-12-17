@@ -10225,13 +10225,17 @@
       return spokeAttentionKinds(h).length > 0;
     }
     /* hiveBeginnerState: the row's plain state word. A hive the hub has
-       NEVER heard from (no heartbeat at all) is "Setting up" - it exists,
-       the spoke just has not checked in yet, and that is a different
-       sentence from "something is broken". Once any heartbeat has landed,
-       offline hives and hives with drift signals or unacknowledged fleet
-       alerts are "Needs attention"; everything else is "Ready". */
+       NEVER heard from (no heartbeat and no offline record) is "Setting up"
+       - it exists, the spoke just has not checked in yet, and that is a
+       different sentence from "something is broken". A hive whose registry
+       entry was pruned after going silent is NOT one of those: it has no
+       heartbeat left, but the hub still sends offlineSince (the persisted
+       timeline's record of when it went offline), so it is "Needs
+       attention", never "Setting up". Once any heartbeat has landed, offline
+       hives and hives with drift signals or unacknowledged fleet alerts are
+       "Needs attention"; everything else is "Ready". */
     function hiveBeginnerState(h) {
-      if (!h || !h.lastHeartbeat) {
+      if (!h || (!h.lastHeartbeat && !h.offlineSince)) {
         return { word: 'Setting up', cls: 'hub-beginner-state--setup' };
       }
       if (hiveBeginnerNeedsAttention(h)) {
@@ -10240,13 +10244,17 @@
       return { word: 'Ready', cls: 'hub-beginner-state--ready' };
     }
     /* hubBeginnerLastActive: the row's ONE activity line, honest by
-       construction. The only activity evidence the payload carries is the
-       spoke's last heartbeat; when there is none the line says "No activity
-       yet" - never a relative time fabricated from now() or the page load.
-       Ages are computed from the payload's own timestamp, like timelineAgo,
-       but spelled out in words because this row is the reader's first hive. */
+       construction. The activity evidence the payload carries is the
+       spoke's last heartbeat - or, for a pruned-offline hive whose
+       heartbeat is gone, offlineSince, the persisted timeline's record of
+       when the hub last heard from it. When neither exists the line says
+       "No activity yet" - never a relative time fabricated from now() or
+       the page load. Ages are computed from the payload's own timestamp,
+       like timelineAgo, but spelled out in words because this row is the
+       reader's first hive. */
     function hubBeginnerLastActive(h) {
-      var t = h && h.lastHeartbeat ? Date.parse(h.lastHeartbeat) : NaN;
+      var ts = h ? (h.lastHeartbeat || h.offlineSince) : '';
+      var t = ts ? Date.parse(ts) : NaN;
       if (isNaN(t)) return 'No activity yet';
       var mins = Math.floor((Date.now() - t) / TIMELINE_MS_PER_MIN);
       if (mins < 1) return 'Last active just now';
