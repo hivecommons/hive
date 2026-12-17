@@ -8,65 +8,22 @@ import (
 	"github.com/hivecommons/hive/pkg/governor"
 )
 
-// agentRunnerClanker is the FrontendAgent.Runner value for an agent a
-// contributor relay is running in its Clanker. The empty value means the hive
-// itself, which is the default and must stay the safe assumption.
-const agentRunnerClanker = "clanker"
-
-// ClankerAgentRoles reports the agent roles a connected, admitted Clanker-run
-// agent is running RIGHT NOW. Only connections the hub admitted through the
-// Clanker grant path (c.clankerAgent) count: a relay admitted through the
-// ordinary contributor-relay role path is contributor work, not a hive agent
-// runner, and marking it would report a Clanker-run agent the hive never
-// permitted. Freshness follows RoleCoverage's heartbeat rule so an agent
-// whose Clanker vanished is reported in-hive again rather than stale.
-//
-// The answer is computed from the live connection set and the live config on
-// every call, so removing a grant or a role takes effect on the next
-// resolution without a restart.
-func (h *ContributeWSHub) ClankerAgentRoles(now time.Time) map[string]bool {
-	if h == nil {
-		return nil
-	}
-	roles := map[string]bool{}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for _, c := range h.connections {
-		if c == nil || !c.clankerAgent {
-			continue
-		}
-		c.mu.Lock()
-		role := normalizeAgentRole(c.role)
-		fresh := now.Sub(c.lastPong) <= wsHeartbeatTimeout
-		c.mu.Unlock()
-		if role == "" || !fresh {
-			continue
-		}
-		roles[role] = true
-	}
-	return roles
-}
-
 // clankerDoctorRole is the role name a Clanker runs to appear as a hive
 // doctor (hivecommons/hive#24939). The section that lists doctors is
 // data-driven: it renders whoever the server reports, and this is the one
 // place the role name is decided.
 const clankerDoctorRole = "hive-doctor"
 
-// ClankerDoctors reports the hive doctors currently connected: admitted
-// Clanker-run agent connections whose role is clankerDoctorRole. Each entry
-// names the authenticated person, so one person can be both an ordinary
-// agent's runner and a doctor without either row impersonating the other.
-// Freshness follows the same heartbeat rule as ClankerAgentRoles.
-func (h *ContributeWSHub) ClankerDoctors(now time.Time) []FrontendDoctor {
-	if h == nil {
-		return nil
-	}
-	var out []FrontendDoctor
-	h.mu.RLock()
-	defer h.mu.RUnlock()
+// clankerAgentRunsLocked lists the live Clanker-run agents. Caller holds
+// h.mu.RLock. Each entry is a CONNECTION (login plus role), never a role name:
+// the hive's own in-process agent of that role is a different runner and must
+// not inherit the label. A connection counts only while its heartbeat is
+// fresh AND the live config still allows the grant, so revocation stops the
+// row on the next build, not at the relay's next reconnect.
+func (h *ContributeWSHub) clankerAgentRunsLocked(now time.Time) []FrontendClankerAgent {
+	var out []FrontendClankerAgent
 	for _, c := range h.connections {
-		if c == nil || !c.clankerAgent {
+		if c == nil {
 			continue
 		}
 		c.mu.Lock()
@@ -80,29 +37,54 @@ func (h *ContributeWSHub) ClankerDoctors(now time.Time) []FrontendDoctor {
 		if !c.connectedAt.IsZero() {
 			since = c.connectedAt.UTC().Format(time.RFC3339)
 		}
+		clanker := c.clankerAgent
 		c.mu.Unlock()
-		if role != clankerDoctorRole || !fresh || login == "" {
+		if !clanker || role == "" || !fresh || login == "" {
 			continue
 		}
-		out = append(out, FrontendDoctor{Login: login, Role: role, Since: since})
+		if ok, _ := h.clankerAgentStillAllowed(c); !ok {
+			continue
+		}
+		out = append(out, FrontendClankerAgent{Login: login, Role: role, Since: since})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Login < out[j].Login })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Role != out[j].Role {
+			return out[i].Role < out[j].Role
+		}
+		return out[i].Login < out[j].Login
+	})
 	return out
 }
 
-// annotateAgentRunners stamps each agent with the runner the SERVER knows.
-// It always assigns, so a vendored or cached copy cannot keep a stale
-// "clanker" label after the grant or the connection is gone: an agent the
-// live set does not name is explicitly in-hive (empty).
-func annotateAgentRunners(agents []FrontendAgent, hub *ContributeWSHub) {
-	roles := hub.ClankerAgentRoles(time.Now())
-	for i := range agents {
-		if roles[agents[i].Name] {
-			agents[i].Runner = agentRunnerClanker
+// ClankerAgents reports the live Clanker-run agents, keyed by connection.
+func (h *ContributeWSHub) ClankerAgents(now time.Time) []FrontendClankerAgent {
+	if h == nil {
+		return nil
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.clankerAgentRunsLocked(now)
+}
+
+// ClankerDoctors reports the hive doctors currently connected: live
+// Clanker-run agents whose role is clankerDoctorRole. Each entry names the
+// authenticated person, so one person can be both an ordinary agent's runner
+// and a doctor without either row impersonating the other.
+func (h *ContributeWSHub) ClankerDoctors(now time.Time) []FrontendDoctor {
+	if h == nil {
+		return nil
+	}
+	h.mu.RLock()
+	runs := h.clankerAgentRunsLocked(now)
+	h.mu.RUnlock()
+	out := make([]FrontendDoctor, 0, len(runs))
+	for _, run := range runs {
+		if run.Role != clankerDoctorRole {
 			continue
 		}
-		agents[i].Runner = ""
+		out = append(out, FrontendDoctor{Login: run.Login, Role: run.Role, Since: run.Since})
 	}
+	return out
 }
 
 // RoleCoverage reports which connected contributor relays are acting as which

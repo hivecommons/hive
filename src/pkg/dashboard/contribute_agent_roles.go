@@ -137,6 +137,75 @@ func (h *ContributeWSHub) roleClaimAllowedForRunner(c *ContributorConnection, ro
 	return true, ""
 }
 
+// clankerAgentStillAllowed re-runs the Clanker admission against the LIVE
+// config for an already-connected agent. The flag c.clankerAgent records how
+// the connection was admitted; it is not evidence that the grant still
+// exists. Every reader that reports or serves a Clanker-run agent calls this,
+// so removing a role or a grant takes effect on the next heartbeat, task
+// request, status build or config save rather than at the relay's next
+// reconnect.
+func (h *ContributeWSHub) clankerAgentStillAllowed(c *ContributorConnection) (bool, string) {
+	if c == nil {
+		return false, "missing contributor connection"
+	}
+	c.mu.Lock()
+	role := normalizeAgentRole(c.role)
+	clanker := c.clankerAgent
+	c.mu.Unlock()
+	if !clanker {
+		return true, ""
+	}
+	return h.roleClaimAllowedForRunner(c, role, true)
+}
+
+// RevalidateClankerAgents drops every live Clanker-run connection whose grant
+// or role the current config no longer allows. It is called after a dashboard
+// save that touches either list, so the operator sees the revocation at once;
+// the heartbeat re-check covers changes made outside the dashboard. Closing
+// (rather than silently demoting) is deliberate: a demoted connection would
+// keep a role that the ordinary contributor-relay path may not permit, and a
+// Clanker must never keep working under a grant that is gone.
+func (h *ContributeWSHub) RevalidateClankerAgents() {
+	if h == nil {
+		return
+	}
+	var revoked []*ContributorConnection
+	var reasons []string
+	h.mu.RLock()
+	for _, c := range h.connections {
+		if c == nil {
+			continue
+		}
+		c.mu.Lock()
+		clanker := c.clankerAgent
+		c.mu.Unlock()
+		if !clanker {
+			continue
+		}
+		if ok, reason := h.clankerAgentStillAllowed(c); !ok {
+			revoked = append(revoked, c)
+			reasons = append(reasons, reason)
+		}
+	}
+	h.mu.RUnlock()
+	for i, c := range revoked {
+		reason := reasons[i]
+		h.logger.Info("[contribute-ws] Clanker grant revoked; closing",
+			"id", c.connID, "username", identityOf(c), "reason", reason)
+		c.setAuditCloseReason("clanker_grant_revoked")
+		if c.ws != nil {
+			_ = c.send(WSMessage{Type: "auth_failed", Reason: "Clanker grant revoked: " + reason})
+		}
+		closeWithReason(c.ws, websocket.ClosePolicyViolation, "Clanker grant revoked")
+		// Demote immediately as well as closing: between the close and the read
+		// loop's cleanup the socket is still registered, and nothing may keep
+		// reporting or serving it as Clanker-run in that window.
+		c.mu.Lock()
+		c.clankerAgent = false
+		c.mu.Unlock()
+	}
+}
+
 // roleKickPrompt is the role's GUIDANCE for a contributor taking it on: the
 // policy, house style, lane rules and repository instructions, never the
 // resident agent's work lists, merge sweep, sub-agent dispatch, App-token

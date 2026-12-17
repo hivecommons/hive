@@ -127,6 +127,7 @@
           noteAgentNowUpdate(payload.timestamp);
           window._lastAgents = payload.agents || [];
           window._lastDoctors = payload.doctors || [];
+          window._lastClankerAgents = payload.clankerAgents || [];
           window._configuredAgents = payload.configuredAgents || window._configuredAgents || [];
           if (window._lastStatus) {
             window._lastStatus.agents = payload.agents || [];

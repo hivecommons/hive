@@ -336,6 +336,10 @@ type AgentStatusPayload struct {
 	Timestamp        string                    `json:"timestamp"`
 	Agents           []FrontendAgent           `json:"agents"`
 	ConfiguredAgents []FrontendConfiguredAgent `json:"configuredAgents"`
+	// ClankerAgents lists the hive agents currently being run by a Clanker,
+	// keyed by connection so the hive's own agent of the same role is never
+	// relabelled. Server-derived; the broadcast paths stamp it.
+	ClankerAgents []FrontendClankerAgent `json:"clankerAgents,omitempty"`
 	// Doctors lists the Clanker-run hive doctors currently connected. It is
 	// server-derived from admitted connections (see ContributeWSHub.ClankerDoctors)
 	// and is deliberately NOT filled by BuildAgentOnlyStatus, which has no hub:
@@ -455,9 +459,6 @@ func BuildFrontendStatus(
 	ghRateLimits := buildGHRateLimits(ghClient, ctx, cfg)
 
 	agents, hiddenAgents := buildAgentsWithHidden(agentStatuses, cfg, govState)
-	// Runner identity is the server's record of how each agent runs, stamped
-	// from the live admitted Clanker connections; unmarked stays in-hive.
-	annotateAgentRunners(agents, options.hub)
 	fleetRun := applyRunMeter(defaultRunMeter, agents, agentStatuses, tokenCollector, time.Now())
 	health := buildHealth(ghClient, ctx)
 	mergeAgentAuthHealth(health, agents)

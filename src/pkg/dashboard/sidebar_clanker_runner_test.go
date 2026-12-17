@@ -29,12 +29,11 @@ function _agentNeedsLogin() { return false; }
 function agentOffTitle() { return ''; }
 ` + jsFunc(t, html, "_sidebarRenderAgent") + `
 const inHive = _sidebarRenderAgent({ name: 'scanner', enabled: true, state: 'running', busy: 'idle' });
-const clanker = _sidebarRenderAgent({ name: 'reviewer', enabled: true, state: 'running', busy: 'idle', runner: 'clanker' });
+const clanker = _sidebarRenderAgent({ name: 'reviewer', enabled: true, state: 'running', busy: 'idle' });
 if (!inHive.includes('scanner')) throw new Error('in-hive agent row did not render its name: ' + inHive);
-if (!clanker.includes('reviewer')) throw new Error('clanker agent row did not render its name: ' + clanker);
+if (!clanker.includes('reviewer')) throw new Error('agent row did not render its name: ' + clanker);
 if (inHive.includes('ClankeR')) throw new Error('an unmarked in-hive agent must not carry a ClankeR marker: ' + inHive);
-if (!clanker.includes('aria-label="Runs in a ClankeR"')) throw new Error('clanker row is missing the accessible runner name: ' + clanker);
-if (!clanker.includes('>ClankeR<')) throw new Error('clanker row needs a visible label, not colour alone: ' + clanker);
+if (clanker.includes('ClankeR')) throw new Error('an agent row must never carry the ClankeR marker; Clanker runs are connection-keyed rows: ' + clanker);
 `
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -47,14 +46,16 @@ if (!clanker.includes('>ClankeR<')) throw new Error('clanker row needs a visible
 		}
 	}
 
-	// The section lists every agent it is given; nothing filters on runner, so
-	// a Clanker-run agent and an in-hive agent land in the same list.
+	// The section lists every in-hive agent it is given AND appends the
+	// connection-keyed Clanker rows; neither kind is filtered out.
 	body := jsFunc(t, html, "ocUpdateSidebarAgents")
-	if strings.Contains(body, "runner") {
-		t.Fatal("ocUpdateSidebarAgents must not filter or special-case on runner; both kinds belong in the one list")
-	}
 	if !strings.Contains(body, "validAgents.map(n => _sidebarRenderAgent(agentMap[n]))") {
 		t.Fatal("ocUpdateSidebarAgents no longer renders every valid agent through _sidebarRenderAgent")
+	}
+	for _, want := range []string{"_lastClankerAgents", "oc-clanker-agent", `aria-label="Runs in a ClankeR"`, "data-clanker-agent"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("ocUpdateSidebarAgents missing the connection-keyed Clanker row piece %q", want)
+		}
 	}
 }
 

@@ -3389,9 +3389,24 @@ func (h *ContributeWSHub) SetAssignedAgentRole(contributorID, assignedRole strin
 			c.profile.AssignedAgentRole = assignedRole
 			c.profile.AgentRoleGrants = append([]string(nil), grants...)
 		}
+		wasClanker := c.clankerAgent
+		oldRole := c.role
 		c.assignedRole = assignedRole
 		c.role = effectiveRole
 		c.mu.Unlock()
+		// A live Clanker cannot be re-pointed at a role its grant does not
+		// name: the admission gate runs again for the NEW role, and a refusal
+		// leaves the connection on the role it was admitted for.
+		if wasClanker {
+			if ok, reason := h.roleClaimAllowedForRunner(c, effectiveRole, true); !ok {
+				c.mu.Lock()
+				c.role = oldRole
+				c.mu.Unlock()
+				h.logger.Warn("[contribute-ws] refusing live Clanker role change",
+					"id", c.connID, "username", identityOf(c), "role", effectiveRole, "reason", reason)
+				continue
+			}
+		}
 		label := effectiveRole
 		if label == "" {
 			label = "general work"
@@ -7016,6 +7031,17 @@ func (h *ContributeWSHub) heartbeatLoopWithTicks(c *ContributorConnection, ticks
 		if !h.registrationTokenSessionValid(c) {
 			_ = c.send(WSMessage{Type: "auth_failed", Reason: contributorTokenExpired})
 			closeWithReason(c.ws, websocket.ClosePolicyViolation, "registration token expired or revoked")
+			return
+		}
+		// Re-apply the Clanker grant against the live config on every heartbeat:
+		// a role or grant removed outside the dashboard (or by a save that raced
+		// this connection) must stop the Clanker within one heartbeat window.
+		if ok, reason := h.clankerAgentStillAllowed(c); !ok {
+			h.logger.Info("[contribute-ws] Clanker grant revoked; closing",
+				"id", c.connID, "username", identityOf(c), "reason", reason)
+			c.setAuditCloseReason("clanker_grant_revoked")
+			_ = c.send(WSMessage{Type: "auth_failed", Reason: "Clanker grant revoked: " + reason})
+			closeWithReason(c.ws, websocket.ClosePolicyViolation, "Clanker grant revoked")
 			return
 		}
 		h.maybeRefreshToken(c)

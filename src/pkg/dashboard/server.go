@@ -1253,23 +1253,26 @@ type FrontendDoctor struct {
 	Since string `json:"since,omitempty"`
 }
 
+// FrontendClankerAgent is one live hive agent a contributor is running in a
+// ClankeR. It is keyed by CONNECTION, so it never merges with or relabels the
+// hive's own in-process agent of the same role. Login is the authenticated
+// contributor; Role is the hive agent role the connection was admitted for.
+type FrontendClankerAgent struct {
+	Login string `json:"login"`
+	Role  string `json:"role"`
+	Since string `json:"since,omitempty"`
+}
+
 type FrontendAgent struct {
 	Name        string `json:"name"`
 	ID          string `json:"id"`
 	DisplayName string `json:"displayName,omitempty"`
 	Description string `json:"description,omitempty"`
 	Role        string `json:"role,omitempty"`
-	// Runner says WHERE this agent is running: empty means in the hive, which
-	// is the default and the only value a hive that never enables Clanker-run
-	// agents produces. "clanker" means a contributor relay was admitted
-	// through the Clanker-run agent grant path for this role and is running
-	// it, as recorded by the server (see ContributeWSHub.ClankerAgentRoles).
-	// It is never sent by a client and never derived from a client claim.
-	Runner    string `json:"runner,omitempty"`
-	SortOrder int    `json:"sortOrder"`
-	Emoji     string `json:"emoji,omitempty"`
-	Color     string `json:"color,omitempty"`
-	BeadRole  string `json:"beadRole,omitempty"`
+	SortOrder   int    `json:"sortOrder"`
+	Emoji       string `json:"emoji,omitempty"`
+	Color       string `json:"color,omitempty"`
+	BeadRole    string `json:"beadRole,omitempty"`
 	// Effect is the agent's queue effect (produces/resolves/gates), the class
 	// the auto-balancer and Drain mode act on (hivecommons/hive#22459). It
 	// honours a configured queue_effect (hivecommons/hive#22460).
@@ -4383,8 +4386,9 @@ func (s *Server) BroadcastAgentStatus(payload *AgentStatusPayload) {
 	// live admitted Clanker is running reads as clanker, everything else as
 	// in-hive (see ClankerAgentRoles).
 	if payload != nil {
-		annotateAgentRunners(payload.Agents, s.contributeHub)
-		payload.Doctors = s.contributeHub.ClankerDoctors(time.Now())
+		now := time.Now()
+		payload.ClankerAgents = s.contributeHub.ClankerAgents(now)
+		payload.Doctors = s.contributeHub.ClankerDoctors(now)
 	}
 	// Refresh the cached snapshot FIRST, ahead of the skip below: even when the
 	// SSE frame is redundant, /api/status and the SSE replay frame must not be
@@ -4414,9 +4418,10 @@ func (s *Server) BroadcastAgentStatusNow(payload *AgentStatusPayload) {
 	if payload == nil {
 		return
 	}
-	// Same server-side runner stamp and doctor list as BroadcastAgentStatus.
-	annotateAgentRunners(payload.Agents, s.contributeHub)
-	payload.Doctors = s.contributeHub.ClankerDoctors(time.Now())
+	// Same server-derived Clanker runs and doctor list as BroadcastAgentStatus.
+	now := time.Now()
+	payload.ClankerAgents = s.contributeHub.ClankerAgents(now)
+	payload.Doctors = s.contributeHub.ClankerDoctors(now)
 	// Refresh the cached snapshot immediately so /api/status stays fresh.
 	s.RefreshAgentSnapshot(payload)
 

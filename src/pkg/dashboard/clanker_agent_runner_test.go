@@ -1,11 +1,15 @@
 package dashboard
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/fleetreport"
+	"github.com/hivecommons/hive/pkg/governor"
 )
 
 func clankerTestHub(t *testing.T) (*ContributeWSHub, *Server) {
@@ -121,25 +125,10 @@ func TestClankerAgentRequiresNamedRole(t *testing.T) {
 	}
 }
 
-func TestAnnotateAgentRunnersDefaultsToInHive(t *testing.T) {
-	agents := []FrontendAgent{{Name: "scanner"}, {Name: "reviewer"}}
-	annotateAgentRunners(agents, nil)
-	for _, a := range agents {
-		if a.Runner != "" {
-			t.Fatalf("%s runner = %q, want empty (in-hive)", a.Name, a.Runner)
-		}
-	}
-	hub, _ := clankerTestHub(t)
-	annotateAgentRunners(agents, hub)
-	for _, a := range agents {
-		if a.Runner != "" {
-			t.Fatalf("%s runner = %q with no admitted Clanker, want empty (in-hive)", a.Name, a.Runner)
-		}
-	}
-}
-
-func TestAnnotateAgentRunnersMarksOnlyAdmittedClankerConnections(t *testing.T) {
-	hub, _ := clankerTestHub(t)
+func TestClankerAgentsAreConnectionKeyedNotRoleNamed(t *testing.T) {
+	hub, s := clankerTestHub(t)
+	s.deps.Config.Hub.ClankerAgentRoles = []string{"scanner"}
+	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "scanner"}}
 	now := time.Now()
 	admitted := &ContributorConnection{
 		profile:      &ContributorProfile{GitHubUsername: "alice", TrustTier: "trusted"},
@@ -147,11 +136,11 @@ func TestAnnotateAgentRunnersMarksOnlyAdmittedClankerConnections(t *testing.T) {
 		clankerAgent: true,
 		lastPong:     now,
 	}
-	// A legacy contributor-relay role claim: same role, but NOT admitted
-	// through the Clanker grant path, so it must never mark the agent.
+	// A legacy contributor-relay role claim is contributor work, not a
+	// Clanker-run hive agent.
 	legacy := &ContributorConnection{
 		profile:  &ContributorProfile{GitHubUsername: "bob", TrustTier: "contributor"},
-		role:     "reviewer",
+		role:     "scanner",
 		lastPong: now,
 	}
 	hub.mu.Lock()
@@ -159,36 +148,140 @@ func TestAnnotateAgentRunnersMarksOnlyAdmittedClankerConnections(t *testing.T) {
 	hub.connections["c-bob"] = legacy
 	hub.mu.Unlock()
 
-	agents := []FrontendAgent{{Name: "scanner"}, {Name: "reviewer"}, {Name: "quality"}}
-	annotateAgentRunners(agents, hub)
-	if agents[0].Runner != agentRunnerClanker {
-		t.Fatalf("scanner runner = %q, want %q", agents[0].Runner, agentRunnerClanker)
-	}
-	if agents[1].Runner != "" {
-		t.Fatalf("reviewer runner = %q; a legacy relay role claim must not mark a Clanker agent", agents[1].Runner)
-	}
-	if agents[2].Runner != "" {
-		t.Fatalf("quality runner = %q, want empty", agents[2].Runner)
+	runs := hub.ClankerAgents(now)
+	if len(runs) != 1 || runs[0].Login != "alice" || runs[0].Role != "scanner" {
+		t.Fatalf("ClankerAgents = %+v, want exactly alice/scanner", runs)
 	}
 
-	// A stale connection (dead socket) is not a runner any more, and the
-	// stale label is cleared rather than kept.
-	hub.mu.Lock()
-	admitted.lastPong = now.Add(-2 * wsHeartbeatTimeout)
-	hub.mu.Unlock()
-	annotateAgentRunners(agents, hub)
-	if agents[0].Runner != "" {
-		t.Fatalf("scanner runner = %q after its Clanker went stale, want empty", agents[0].Runner)
+	// The hive's own in-process scanner is a different runner. Building the
+	// agent list does not look at Clanker connections at all, so that agent
+	// carries no runner marker and the connection is reported only in the
+	// separate, connection-keyed list.
+	payload := BuildAgentOnlyStatus(governor.State{Mode: "IDLE"}, map[string]*crux.Process{
+		"scanner": {State: crux.StateRunning},
+	}, s.deps.Config)
+	if len(payload.ClankerAgents) != 0 {
+		t.Fatalf("an agent-only payload must not invent Clanker runs; got %+v", payload.ClankerAgents)
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+	if strings.Contains(string(raw), `"runner"`) {
+		t.Fatalf("an in-hive agent must never carry a runner label: %s", raw)
 	}
 }
 
-func TestClankerAgentRolesSpoofIsInert(t *testing.T) {
+func TestClankerRevocationDropsLiveConnection(t *testing.T) {
+	hub, s := clankerTestHub(t)
+	s.deps.Config.Hub.ClankerAgentRoles = []string{"scanner"}
+	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "scanner"}}
+	now := time.Now()
+	conn := &ContributorConnection{
+		profile:      &ContributorProfile{GitHubUsername: "alice", TrustTier: "trusted"},
+		role:         "scanner",
+		clankerAgent: true,
+		lastPong:     now,
+	}
+	hub.mu.Lock()
+	hub.connections["c-alice"] = conn
+	hub.mu.Unlock()
+	if got := hub.ClankerAgents(now); len(got) != 1 {
+		t.Fatalf("precondition: ClankerAgents = %+v, want alice", got)
+	}
+
+	s.deps.Config.Hub.ClankerAgentGrants = nil
+	// Live resolution stops reporting immediately.
+	if got := hub.ClankerAgents(now); len(got) != 0 {
+		t.Fatalf("revoked grant still reported: %+v", got)
+	}
+	// The heartbeat helper refuses, and the save path drops the connection.
+	if ok, _ := hub.clankerAgentStillAllowed(conn); ok {
+		t.Fatal("revoked grant still admits on live re-check")
+	}
+	hub.RevalidateClankerAgents()
+	conn.mu.Lock()
+	still := conn.clankerAgent
+	conn.mu.Unlock()
+	if still {
+		t.Fatal("RevalidateClankerAgents left the connection marked Clanker-run")
+	}
+}
+
+func TestGrantedReviewerClankerReceivesReviewerWork(t *testing.T) {
+	hub, s := clankerTestHub(t)
+	cfg := s.deps.Config
+	cfg.Agents["reviewer"] = config.AgentConfig{Role: "reviewer", Enabled: true, LaneKeywords: []string{"review"}}
+	cfg.Hub.ClankerAgentRoles = []string{"reviewer"}
+	cfg.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "reviewer"}}
+	setStatusIssues(s,
+		map[string]any{"number": float64(1), "title": "ordinary bug", "author": "bob"},
+		map[string]any{"number": float64(2), "title": "review the API change", "author": "bob"},
+	)
+	conn := &ContributorConnection{
+		profile:      &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted"},
+		role:         "reviewer",
+		clankerAgent: true,
+		lastPong:     time.Now(),
+	}
+	msg := hub.selectTask(conn)
+	if msg == nil || msg.Type != "task_assign" {
+		t.Fatalf("granted reviewer Clanker received no work: %+v", msg)
+	}
+	if msg.Number != 2 {
+		t.Fatalf("reviewer Clanker should receive reviewer-shaped work (#2), got #%d", msg.Number)
+	}
+	if msg.Role != "reviewer" {
+		t.Fatalf("task payload role = %q, want reviewer", msg.Role)
+	}
+}
+
+func TestLiveClankerRoleChangeRerunsAdmission(t *testing.T) {
+	hub, s := clankerTestHub(t)
+	s.deps.Config.Hub.ClankerAgentRoles = []string{"scanner", "reviewer"}
+	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "scanner"}}
+	conn := &ContributorConnection{
+		profile:      &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted"},
+		role:         "scanner",
+		clankerAgent: true,
+		lastPong:     time.Now(),
+	}
+	hub.mu.Lock()
+	hub.connections["c-alice"] = conn
+	hub.mu.Unlock()
+
+	// The grant names scanner only, so a live move to reviewer is refused and
+	// the connection keeps the role it was admitted for.
+	hub.SetAssignedAgentRole("c-alice", "reviewer", nil)
+	conn.mu.Lock()
+	role := conn.role
+	conn.mu.Unlock()
+	if role != "scanner" {
+		t.Fatalf("live Clanker role changed to %q without a grant", role)
+	}
+
+	// Add the grant and the move applies.
+	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{
+		{Login: "alice", Role: "scanner"},
+		{Login: "alice", Role: "reviewer"},
+	}
+	hub.SetAssignedAgentRole("c-alice", "reviewer", nil)
+	conn.mu.Lock()
+	role = conn.role
+	conn.mu.Unlock()
+	if role != "reviewer" {
+		t.Fatalf("live Clanker role change to granted reviewer left role %q", role)
+	}
+}
+
+func TestClankerAgentSpoofIsInert(t *testing.T) {
 	// A connection can only become a Clanker-run agent by being admitted
 	// through the grant gate; flipping the wire request on a refused claim
 	// never produces a connection, and a connection that was not admitted
-	// has clankerAgent false. Here we prove the reporting side: a connection
-	// whose clankerAgent flag is false contributes nothing, whatever its role.
-	hub, _ := clankerTestHub(t)
+	// has clankerAgent false. Its role claim contributes nothing.
+	hub, s := clankerTestHub(t)
+	s.deps.Config.Hub.ClankerAgentRoles = []string{"scanner"}
+	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "scanner"}}
 	hub.mu.Lock()
 	hub.connections["c-x"] = &ContributorConnection{
 		profile:  &ContributorProfile{GitHubUsername: "alice", TrustTier: "trusted"},
@@ -196,13 +289,16 @@ func TestClankerAgentRolesSpoofIsInert(t *testing.T) {
 		lastPong: time.Now(),
 	}
 	hub.mu.Unlock()
-	if roles := hub.ClankerAgentRoles(time.Now()); roles["scanner"] {
-		t.Fatal("a connection not admitted through the Clanker gate must not report a Clanker runner")
+	if got := hub.ClankerAgents(time.Now()); len(got) != 0 {
+		t.Fatalf("a connection not admitted through the Clanker gate reported a runner: %+v", got)
 	}
 }
 
 func TestClankerDoctorsListPeopleNotAgentNames(t *testing.T) {
-	hub, _ := clankerTestHub(t)
+	hub, s := clankerTestHub(t)
+	s.deps.Config.Agents["hive-doctor"] = config.AgentConfig{Role: "hive-doctor", Enabled: true}
+	s.deps.Config.Hub.ClankerAgentRoles = []string{clankerDoctorRole}
+	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: clankerDoctorRole}}
 	now := time.Now()
 	doctor := &ContributorConnection{
 		profile:      &ContributorProfile{GitHubUsername: "alice", TrustTier: "trusted"},

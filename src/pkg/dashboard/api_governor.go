@@ -2243,6 +2243,12 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 	applyHubSettings(&cfg.Hub)
 	s.auditFromRequest(r, "config_governor_hub", auditDetail("section", "hub"), "")
 	s.refreshAndPersist()
+	// Removing a Clanker role or grant takes effect NOW: every live Clanker
+	// whose grant the saved config no longer allows is closed. The heartbeat
+	// re-check covers changes made outside this endpoint.
+	if s.contributeHub != nil {
+		s.contributeHub.RevalidateClankerAgents()
+	}
 	if announcementTouched {
 		newAnnouncement := s.activeContributeAnnouncement()
 		if !sameContributeAnnouncement(oldAnnouncement, newAnnouncement) {
