@@ -327,7 +327,7 @@ test('activity, contributors and customers mirror the macOS readouts', () => {
   assert.deepEqual(blocks(act, 'stats')[0].items.map((i) => i.value), ['5', '7', '3']);
   // Each label carries the shared window and each item the population
   // qualifier, the same wording the macOS widget renders.
-  assert.deepEqual(blocks(act, 'stats')[0].items.map((i) => i.label), ['MERGES · 24H', 'PRS OPENED · 24H', 'ISSUES · 24H']);
+  assert.deepEqual(blocks(act, 'stats')[0].items.map((i) => i.label), ['MERGES · 24h', 'PRS OPENED · 24h', 'ISSUES · 24h']);
   assert.match(blocks(act, 'stats')[0].items[0].title, /any author/);
   assert.match(blocks(act, 'stats')[0].items[1].title, /hive's agents opened/);
   assert.equal(blocks(act, 'spark')[0].title, 'Merges per hour over the trailing 24 hours');
@@ -363,7 +363,7 @@ test('activity: the two empty run states render distinctly, never as silence', (
   // A missing run-history source says the history is unavailable; a present
   // but quiet one says what is absent; neither reads as "nothing happened".
   assert.equal(note({ recentRuns: [], runsKnown: false }), 'run history unavailable');
-  assert.equal(note({ recentRuns: [], runsKnown: true }), 'no finished runs recorded');
+  assert.equal(note({ recentRuns: [], runsKnown: true }), 'no agent runs in this window');
   assert.notEqual(note({ recentRuns: [], runsKnown: false }), note({ recentRuns: [], runsKnown: true }));
   // A payload from before runsKnown keeps the legacy wording.
   const legacy = Object.assign({}, quiet, { recentRuns: [] });
@@ -372,7 +372,7 @@ test('activity: the two empty run states render distinctly, never as silence', (
 });
 
 test('activity: the window suffix and population titles match the macOS words', () => {
-  assert.equal(Core.labels.activityWindowSuffix(24), ' · 24H');
+  assert.equal(Core.labels.activityWindowSuffix(24), ' · 24h');
   assert.equal(Core.labels.activityWindowSuffix(0), '');
   const titles = Core.labels.activityStatTitles(24);
   assert.match(titles.merges, /any author/);

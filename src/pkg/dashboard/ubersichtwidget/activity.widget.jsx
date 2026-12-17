@@ -321,6 +321,22 @@ function hiveActivitySparklineLabel(windowHours) {
     : "Merges per hour";
 }
 
+// hiveActivitySparklineCaption is the visible caption under the sparkline,
+// tying it to merges and the window.
+function hiveActivitySparklineCaption(windowHours) {
+  return windowHours > 0
+    ? "merges per hour · " + windowHours + "h"
+    : "merges per hour";
+}
+
+// hiveActivitySubtitle is the one-line explanation of the three headline
+// figures, shown above the grid when there is room.
+function hiveActivitySubtitle(windowHours) {
+  return windowHours > 0
+    ? "hive activity in the last " + windowHours + "h"
+    : "hive activity";
+}
+
 // hiveActivityRunsEmptyNote distinguishes the two ways the run list can be
 // empty, so an absence of run history is never rendered as an absence of
 // activity. runsKnown is false when the run-history source itself is absent
@@ -328,7 +344,7 @@ function hiveActivitySparklineLabel(windowHours) {
 // found no finished runs; undefined on a payload from before the field, where
 // the two cannot be told apart and the legacy wording stays.
 function hiveActivityRunsEmptyNote(runsKnown) {
-  if (runsKnown === true) return "no finished runs recorded";
+  if (runsKnown === true) return "no agent runs in this window";
   if (runsKnown === false) return "run history unavailable";
   return HIVE_ACTIVITY_LEGACY_RUNS_NOTE;
 }
@@ -385,6 +401,9 @@ export const render = ({ output }) => {
         <div style={{ color: C.muted, fontSize: 11 }}>no data</div>
       ) : (
         <div>
+          <div style={{ fontSize: 8, color: C.muted, marginBottom: 4 }}>
+            {hiveActivitySubtitle(statHours)}
+          </div>
           <div style={grid}>
             {stat(C, "merges" + statSuffix, d.merged || 0, C.ok, statTitles.merges)}
             {stat(C, "PRs opened" + statSuffix, d.prsOpened || 0, C.info, statTitles.prs)}
@@ -397,11 +416,14 @@ export const render = ({ output }) => {
             preserveAspectRatio="none"
             role="img"
             aria-label={hiveActivitySparklineLabel(d.windowHours || 0)}
-            style={{ display: "block", marginBottom: 8 }}
+            style={{ display: "block", marginBottom: 2 }}
           >
             <title>{hiveActivitySparklineLabel(d.windowHours || 0)}</title>
             <polyline fill="none" stroke={C.ok} strokeWidth="1.5" points={sparkPoints(d.sparkline, SPARK_W, SPARK_H)} />
           </svg>
+          <div style={{ fontSize: 7, color: C.muted, marginBottom: 8, textAlign: "center" }}>
+            {hiveActivitySparklineCaption(statHours)}
+          </div>
           <div style={{ borderTop: `1px solid ${C.border}`, paddingTop: 6 }}>
             {(d.recentRuns || []).map((r, i) => (
               <div key={i} style={runRow}>
