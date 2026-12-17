@@ -54,6 +54,8 @@ function harness() {
     'onboarding-gate-steps': element('onboarding-gate-steps'),
     'onboarding-gate-reclaim': element('onboarding-gate-reclaim'),
     'onboarding-gate-optional': element('onboarding-gate-optional'),
+    'onboarding-description-prompt': element('onboarding-description-prompt'),
+    'hive-description-reminder': element('hive-description-reminder'),
     'skin-coach-overlay': element('skin-coach-overlay'),
     'skin-coach-body': element('skin-coach-body'),
     'skin-coach-close': element('skin-coach-close'),
@@ -508,6 +510,46 @@ test('auto-switch to the beginner tier happens once and never overrides a person
   h2.ctx.hiveFirstRunMarkCompleted(h2.window._lastStatus);
   assert.equal(h2.ctx.hiveFirstRunShouldSwitch('device', h2.window._lastStatus), false);
   assert.equal(await h2.ctx.hiveFirstRunAutoSwitch(h2.window._lastStatus), false);
+});
+
+test('description prompts follow the viewer role, setup state and current description', () => {
+  const h = harness();
+  const firstRun = h.elements['onboarding-description-prompt'];
+  const reminder = h.elements['hive-description-reminder'];
+  const status = { done: false, steps: [], description_missing: true };
+
+  h.window._hiveRole = 'read-write';
+  h.ctx.hiveApplyOnboardingGate(status);
+  assert.equal(firstRun.hidden, true);
+  assert.equal(reminder.hidden, true);
+
+  h.window._hiveRole = 'owner';
+  assert.equal(h.ctx.hiveApplyOnboardingGate(status), 'gated');
+  assert.equal(firstRun.hidden, false, 'private self-hosted setup prompts the owner');
+  assert.equal(reminder.hidden, true);
+
+  assert.equal(h.ctx.hiveApplyOnboardingGate({ ...status, done: true }), 'open');
+  assert.equal(firstRun.hidden, true);
+  assert.equal(reminder.hidden, true, 'private hives only prompt during setup');
+
+  const publicStatus = { ...status, done: true, public_hive: true };
+  h.ctx.hiveApplyOnboardingGate(publicStatus);
+  assert.equal(reminder.hidden, false);
+  h.ctx.hiveApplyOnboardingGate({ ...publicStatus, description_missing: false });
+  assert.equal(reminder.hidden, true, 'saving a description hides the reminder');
+  h.ctx.hiveApplyOnboardingGate(publicStatus);
+  assert.equal(reminder.hidden, false, 'clearing a description brings the reminder back');
+
+  h.window._hiveRole = 'read';
+  h.ctx.hiveApplyOnboardingGate(publicStatus);
+  assert.equal(reminder.hidden, true);
+});
+
+test('both description prompts link directly to the Description setting', () => {
+  for (const file of ['root-notices.html', 'onboarding-gate.html']) {
+    const html = fs.readFileSync(path.join(__dirname, 'static-src/html', file), 'utf8');
+    assert.match(html, /href="#settings\/project\.description"[^>]*>Describe this hive for contributors<\/a>/);
+  }
 });
 
 test('the optional budget step is never part of the required steps', () => {
