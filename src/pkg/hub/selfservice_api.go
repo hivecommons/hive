@@ -1098,7 +1098,7 @@ func (s *HubServer) pendingOwnerActionForHeartbeat(hiveID string) *OwnerAction {
 
 // recordOwnerActionResult stores what the spoke reported for a delivered owner
 // action, so My Hives can show whether it ran, failed or was refused.
-func (s *Server) recordOwnerActionResult(hiveID, actionID, result string) {
+func (s *HubServer) recordOwnerActionResult(hiveID, actionID, result string) {
 	if s.selfService == nil {
 		return
 	}
