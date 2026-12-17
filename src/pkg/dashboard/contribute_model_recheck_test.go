@@ -38,7 +38,7 @@ func TestModelRecheckReadyOnUnlistedModelGetsNoWork(t *testing.T) {
 func TestModelHoldHidesRegexWithoutReadableNames(t *testing.T) {
 	srv := newFullServer(t)
 	hub := &srv.deps.Config.Hub
-	const pattern = `/^claude-(opus|sonnet)-5$/`
+	const pattern = `/^claude-(opus|sonnet)-\d+$/`
 	hub.ContributeAllowModels = []string{pattern}
 	hub.ContributeRejectUnknownModels = true
 	c := &ContributorConnection{

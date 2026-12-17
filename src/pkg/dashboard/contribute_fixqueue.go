@@ -717,7 +717,7 @@ func (h *ContributeWSHub) fixPRStateOf(ctx context.Context, it fixqueue.Item) (f
 	client := h.server.deps.GHClient
 	ctx, cancel := context.WithTimeout(github.WithRESTCaller(ctx, fixPRStateRESTCaller), fixPRStateTimeout)
 	defer cancel()
-	verifyHead := it.HeadSHA != "" && (it.Cause.Check != "" || stagelabels.NudgeReasonSlug(it.Cause.Signature) == stagelabels.NudgeReasonCIFailure)
+	verifyHead := it.HeadSHA != "" && (it.Cause.Check != "" || stagelabels.NudgeReasonSlug(it.Cause.Signature) == stagelabels.NudgeReasonCIFailure || it.Cause.Signature == authorDirectionReason)
 	if view := client.ForgeStateView(); !verifyHead && view != nil {
 		if _, held := view.Snapshot(repo); held {
 			_, open, err := view.ReadThrough(ctx, repo, forgestate.KindPR, number, 0)
@@ -1056,6 +1056,7 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 		for _, pr := range prs {
 			h.forgetFixOwner(user, fixqueue.Key(pr.Repo, pr.Number))
 			h.holdFixRecovery(fixqueue.Key(pr.Repo, pr.Number), now)
+			h.holdAuthorDirection(fixqueue.Key(pr.Repo, pr.Number), now)
 		}
 		// Refill the freed slot with the next queued fix.
 		if conns, online := h.liveConnectionsFor(user, time.Now()); online {
@@ -1300,6 +1301,7 @@ func (h *ContributeWSHub) declineFixTask(c *ContributorConnection, msg WSMessage
 			// A ready may arrive before the stage pass sees the fix. Do not
 			// immediately rebuild the assignment the relay just handed back.
 			h.holdFixRecovery(it.Key(), time.Now())
+			h.holdAuthorDirection(it.Key(), time.Now())
 		}
 	}
 	h.logger.Info("[contribute-ws] fix-pr task declined by relay",
@@ -1450,6 +1452,7 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 			sched.RemoveFor(user, it.Repo, it.Number, fixRemoveRelayGaveUp)
 			h.forgetFixOwner(user, it.Key())
 			h.exhaustFixRecovery(it.Key(), it.HeadSHA, time.Now())
+			h.holdAuthorDirection(it.Key(), time.Now())
 			h.logger.Log(context.Background(), giveUpLevel, "[contribute-ws] fix-pr task failed; giving up on relay delivery", "username", user, "task", msg.TaskID, "pr", it.Key(), "attempts", it.Attempts, "reason", reason)
 			continue
 		}

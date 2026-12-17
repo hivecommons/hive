@@ -36,7 +36,7 @@ func TestKickClaimsRespectNeedsHumanAndReleaseOnTick(t *testing.T) {
 	srv.RegisterAPI(&dashboard.Dependencies{Config: &config.Config{}, IssueClaims: ledger})
 	t.Cleanup(srv.CloseContributeHub)
 
-	recordAgentKickListings(srv, "o", "scanner", []string{"r#1"}, logger)
+	recordAgentKickListings(srv, "o", "scanner", []string{"r#1"}, time.Time{}, logger)
 	if _, listed := ledger.Listed("o/r", 1); !listed {
 		t.Fatal("kick did not record listing")
 	}

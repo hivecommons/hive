@@ -123,6 +123,7 @@ is a parse error, so a typo such as `dependsOn` is caught instead of silently dr
 | `spec.pools` | Pool name → list of agent names | none |
 | `spec.concurrency` | Steps of one run that may run at once, 1 to 50 | 4 |
 | `spec.timeout` | Whole-run timeout, a Go duration such as `6h`, at most 7 days | none |
+| `spec.max_active_runs` | Runs of this workflow that may be active at once, 1 to 256; the hive-wide `workflow.tasks.max_active_runs` still applies | 1 |
 | `spec.schedule` | `cron` (five fields), `tz` (required) and `params` | none |
 | `spec.notify` | `url` and `events` (`run`, `step`; empty means both) | none |
 | `spec.steps` | The steps, at least one | required |
@@ -135,7 +136,7 @@ is a parse error, so a typo such as `dependsOn` is caught instead of silently dr
 | `agent` | One agent by name | set exactly one of `agent` and `pool` |
 | `pool` | A pool name from `spec.pools`; any free member may run the step | set exactly one of `agent` and `pool` |
 | `prompt` | The step's instructions, a template (below), at most 8,000 characters | required |
-| `depends_on` | Step ids that must all have **succeeded** before this step starts | none |
+| `depends_on` | Step ids that must all have **succeeded** before this step starts (all be terminal for a `run: always` step) | none |
 | `retry.max_attempts` | Total attempts including the first, 1 to 10 | 1 |
 | `retry.backoff` | Wait before the second attempt (Go duration) | `1m` |
 | `retry.factor` | Multiplier applied to the wait after each further attempt, 1 to 10 | 2 |
@@ -143,6 +144,8 @@ is a parse error, so a typo such as `dependsOn` is caught instead of silently dr
 | `timeout` | Per-attempt timeout, from the moment the kick is delivered, 1m to 24h | `workflow.tasks.default_step_timeout` (60m) |
 | `on_failure` | `stop` or `continue`, applied once the step has used all its attempts | `stop` |
 | `approval` | `required` holds the step for an owner before it is kicked | none |
+| `run` | `always` starts the step once every dependency is terminal (succeeded, failed, skipped or cancelled), see [Always-run steps](#always-run-steps); needs `depends_on` | start after success |
+| `wait` | `callback` makes a step with no agent that an external system completes, see [Callback steps](#callback-steps) | agent step |
 
 The wait before attempt *n* is `backoff × factor^(n−2)`, capped at `max_backoff`: with the
 defaults, 1 minute before attempt 2, 2 minutes before attempt 3, 4 before attempt 4.
@@ -180,17 +183,25 @@ Params are the run's inputs:
 | `description` | Shown as a hint on the dashboard's run form |
 | `required` | A run must supply it, unless it has a `default` |
 | `default` | Used when a run does not supply the param |
+| `enum` | Optional list of allowed values (at most 64). The dashboard's Run now form shows a select |
+| `pattern` | Optional RE2 expression the value must match. It is not anchored: write `^...$` to constrain the whole value |
 
 At most 32 params. When a run starts, unknown params are refused, a required param with no
 value and no default is refused, and defaults fill the rest. Each value is at most 4 KiB of
-valid UTF-8 with no control or format characters other than newline and tab.
+valid UTF-8 with no control or format characters other than newline and tab. A value outside
+`enum` or not matching `pattern` is refused when the run starts, from the dashboard, the REST
+API (`400`) and run-trigger tokens, with an error that names the param, for example
+`param "env" must be one of staging, prod, got "dev"`. A `default` that breaks its own
+constraints is a validation error.
 
 A prompt may reference:
 
 | Reference | Value |
 |---|---|
 | `{{params.<name>}}` | The run's value for a declared param |
-| `{{steps.<id>.result}}` | The reported result of a step this step depends on, directly or transitively |
+| `{{steps.<id>.result}}` | The reported result of a step this step depends on, directly or transitively. Only a `run: always` step may read the result of a step that did not succeed |
+| `{{steps.<id>.result.<path>}}` | A field of a JSON result. The path walks object keys and array indexes with dots, for example `{{steps.build.result.image.digest}}` or `{{steps.plan.result.targets.0}}`. Strings and numbers are inserted as plain text, objects and arrays as compact JSON. A result that is not JSON or lacks the field fails the attempt's render with a message naming it |
+| `{{steps.<id>.status}}`, `{{steps.<id>.reason}}` | The terminal status (`succeeded`, `failed`, `skipped`, `cancelled`) and reason of a step this step depends on, for example `dependency flows failed` |
 | `{{run.id}}`, `{{step.id}}`, `{{step.attempt}}`, `{{workflow.name}}` | Identity of the current attempt |
 
 Templates are plain substitution: no conditionals, loops or functions, and values are inserted
@@ -257,7 +268,7 @@ Limits:
 
 A run is a copy of the workflow as it was saved when the run started: editing the workflow never
 changes a run in flight, and **Re-run** starts a new run of the current spec with the same
-params. The runner is one loop in the hive process that ticks every 2 seconds and is the only
+params. To continue a failed run instead of repeating it, see [Resume a failed run](#resume-a-failed-run). The runner is one loop in the hive process that ticks every 2 seconds and is the only
 writer of run state, which is saved after every change and reloaded on restart.
 
 ### Ready steps
@@ -325,6 +336,58 @@ the hive.
 Each attempt records its agent, when it was delivered, when the agent's turn ended, its status
 (`dispatching`, `running`, `succeeded`, `failed`, `cancelled`), result and failure reason.
 
+### Structured results and artifacts
+
+Results stay plain strings, so existing workflows are unchanged. A step that wants typed output
+adds `result_schema`, a JSON Schema subset, and reports a JSON object:
+
+```yaml
+- id: build
+  agent: builder
+  prompt: Build the connector and report JSON with the image and its digest.
+  result_schema:
+    type: object
+    required: [image, digest]
+    properties:
+      image: { type: string }
+      digest: { type: string }
+      tests: { type: integer, minimum: 0 }
+```
+
+Supported keywords are `type` (`object`, `array`, `string`, `number`, `integer`, `boolean`,
+`null`), `properties`, `required`, `items`, `enum`, `minimum`, `maximum` and
+`additionalProperties` (true or false), nested at most 8 levels; others are a validation error.
+`hive-step-done --status succeeded` is refused when the result is not valid JSON or does not
+match, and the step stays running so the agent can correct the result and report again. A failed
+report is never checked. A schema-checked result must fit the 16 KiB result limit. Callback steps
+are checked the same way, and the callback answers `400` on a mismatch.
+
+Large outputs do not belong in a result. Store them and report an artifact reference, by
+convention an object with a URL and a checksum so the next step can verify what it fetched:
+
+```json
+{"artifacts": [{"name": "report", "url": "https://store.example/runs/r-1/report.tgz", "sha256": "9f86d081..."}]}
+```
+
+Read one with `{{steps.build.result.artifacts.0.url}}` and `{{steps.build.result.artifacts.0.sha256}}`.
+Hive does not fetch or store artifacts.
+
+### Step progress
+
+A long step can publish where it is while it runs:
+
+```text
+hive-step-progress --run <run-id> --step <step-id> --attempt <n> --message "installing" --percent 40 --log-url https://ci.example/job/12
+```
+
+At least one of `--message` (500 bytes, one line), `--percent` (0 to 100) and `--log-url`
+(`http` or `https`, 2048 bytes) is required; a field left out keeps its previous value. Hive
+accepts one report every 2 seconds per attempt (a faster one is refused) and only from the agent
+and attempt that a `hive-step-done` would be accepted from. Progress is stored on the attempt as
+`progress` (`message`, `percent`, `log_url`, `at`), returned by `GET .../runs/<run-id>` and shown
+on the run page, which refreshes every few seconds. It does not change the step's status or
+extend its timeout. It works in a sandbox through the same signed spool as `hive-step-done`.
+
 ### Reporting completion
 
 The framed prompt tells the agent to finish with exactly one of:
@@ -385,11 +448,97 @@ while the run is paused for budget.
 ends the run `cancelled`. An agent already working is not interrupted; its late report is
 refused.
 
+## Always-run steps
+
+A step with `run: always` is the "finally" step. It waits until every step it depends on is
+terminal, whatever the outcome, instead of being skipped when one of them failed. It runs after
+success, after a failure and after a skip, and its prompt can report on all of them:
+
+```yaml
+- id: report
+  agent: reporter
+  run: always
+  depends_on: [install, flows, playwright]
+  prompt: |
+    install: {{steps.install.status}}
+    flows: {{steps.flows.status}} ({{steps.flows.reason}}) {{steps.flows.result}}
+    playwright: {{steps.playwright.status}} ({{steps.playwright.reason}})
+```
+
+Only an always step may read `{{steps.<id>.result}}` of a step that did not succeed; for a
+failed step that is the result its last attempt reported. The run's final status still reflects
+the failure: the run is `failed` when any step did not succeed, the always step included. An
+always step keeps its retries and timeout, and is not stopped by `on_failure: stop`. It does not
+run when the run is **cancelled** (every unfinished step is cancelled, the always step too) or
+when `spec.timeout` passes (unfinished steps end with `run-timeout`).
+
+## Callback steps
+
+A step with `wait: callback` has no agent, prompt, approval or retry. Once its dependencies
+succeeded it waits for an external system, such as a Jenkins or Tekton build that takes 30 to 40
+minutes, to report in, instead of an agent polling every few minutes. It fails with reason
+`timeout` when its `timeout` (default `workflow.tasks.default_step_timeout`) passes first.
+
+```yaml
+- id: start-build
+  agent: bob-1
+  prompt: Start the Jenkins job with RUN_ID={{run.id}} and CALLBACK_STEP=build.
+- id: build
+  wait: callback
+  timeout: 2h
+  depends_on: [start-build]
+- id: verify
+  agent: bob-1
+  depends_on: [build]
+  prompt: The build finished with {{steps.build.result}}. Run the tests.
+```
+
+The run-trigger token for the workflow (see
+[Trigger runs from an external scheduler](../task-workflows.md#trigger-runs-from-an-external-scheduler))
+completes the step:
+
+```bash
+curl --fail-with-body --request POST \
+  "https://hive.example.com/api/task-workflows/hooks/ace-e2e/runs/$RUN_ID/steps/build/complete" \
+  --header "Authorization: Bearer $HIVE_TRIGGER_TOKEN" --header 'Content-Type: application/json' \
+  --data "{\"status\":\"succeeded\",\"result\":\"Jenkins #$BUILD_NUMBER $BUILD_URL\"}"
+# => 200 {"ok":true,"replayed":false}
+```
+
+`status` is `succeeded` or `failed`; `result` is the step's result, capped like any result. The
+first call decides the step. Repeating the same call, as a retried webhook does, answers `200`
+with `"replayed":true` and changes nothing; a call with the other status, or for a step that is
+not a waiting callback step, is refused with `409`. Token use and refusals are audited like the
+other hook routes.
+
+## Resume a failed run
+
+**Re-run** repeats every step. **Resume** continues a `failed` or `cancelled` run as a new run
+linked by `resumed_from`:
+
+```bash
+curl --request POST https://hive.example.com/api/task-workflows/regression/runs/<run-id>/resume \
+  --header "Authorization: Bearer $HIVE_TOKEN"
+# => 202 {"ok":true,"run_id":"r-...","resumed_from":"<run-id>","status":"running"}
+```
+
+Steps that succeeded are carried over, marked `reused`, with the original result, so
+`{{steps.X.result}}` in later prompts is identical to the first run and the step does not run
+again (a 20 minute install is not repeated). The failed step, the steps skipped or cancelled
+behind it and every `run: always` step start again with fresh attempts. A step is reused only
+when everything it depends on is reused too. Resume uses the original run's params and spec, and
+is refused with `409` when the run is still active or succeeded, or when the workflow was saved
+again since the run (start a new run instead, because reused results belong to the old spec). It
+needs the merger or owner role and counts against the workflow's `max_active_runs`.
+
 ## Starting runs
 
 Every trigger starts the same thing: a run of a saved, **enabled** workflow with a params map,
-checked against `spec.params`. A start while the workflow already has an active run is refused
-with `409`, and past `workflow.tasks.max_active_runs` with `429`.
+checked against `spec.params`. A start while the workflow already has `spec.max_active_runs` active runs
+(one unless the spec raises it) is refused with `409`, and past the hive-wide
+`workflow.tasks.max_active_runs` with `429`. With `max_active_runs: 3`, three runs with different
+params, for example one per connector, are active at once and the fourth start gets `409`; the
+workflow list shows them under `active_runs`.
 
 - **Dashboard and API.** **Run now** on the workflow's page, or
   `POST /api/task-workflows/{name}/runs` with `{"params": {...}}`, which answers `202` with the
@@ -402,8 +551,10 @@ with `409`, and past `workflow.tasks.max_active_runs` with `429`.
   [Schedule runs](../task-workflows.md#schedule-runs).
 - **External triggers.** An owner creates a run-trigger token scoped to one workflow; an
   external scheduler or CI system presents it on `POST /api/task-workflows/hooks/{name}/runs`
-  to start a run and on `GET /api/task-workflows/hooks/{name}/runs/{run}` to poll its status,
-  and can do nothing else. See
+  to start a run, on `GET /api/task-workflows/hooks/{name}/runs/{run}` to poll its status and,
+  for a [callback step](#callback-steps), on
+  `POST /api/task-workflows/hooks/{name}/runs/{run}/steps/{step}/complete`, and can do nothing
+  else. See
   [Trigger runs from an external scheduler](../task-workflows.md#trigger-runs-from-an-external-scheduler).
 - **Notifications.** With `spec.notify`, the hive switch `workflow.tasks.notify.enabled` and a
   signing secret, hive emits a step event when each step reaches a terminal state, including
@@ -436,7 +587,8 @@ still apply.
   later stage the steps whose dependencies are all in earlier ones), each coloured by state;
   every attempt with its agent (linked to that agent's kicks), status, duration, failure reason
   and result, and **Kick log** for the redacted record of that kick. **Cancel run**, **Re-run**
-  and **Approve** on held steps. An active run refreshes itself every few seconds; secret-shaped
+  and **Approve** on held steps; resume is `POST .../runs/{run}/resume` until the page gets a
+  **Resume** button. An active run refreshes itself every few seconds; secret-shaped
   text in results and reasons is masked.
 - **Settings**: every `workflow.tasks` knob, listed in
   [the user guide](../task-workflows.md#settings).

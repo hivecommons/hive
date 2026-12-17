@@ -134,8 +134,14 @@ func TestDecisionOfferingsMatchState(t *testing.T) {
 			present: []string{decisionActionDelegate, decisionActionDirection, decisionActionCloseSuperseded, decisionActionCloseWontfix, decisionActionHold},
 			enabled: []string{decisionActionDelegate, decisionActionDirection, decisionActionCloseSuperseded, decisionActionCloseWontfix, decisionActionHold},
 			check: func(t *testing.T, d *StageTrackerDecision) {
-				if got := decisionOptionByAction(t, d, decisionActionDelegate).Label; got != decisionNudgeFixCILabel {
-					t.Fatalf("a failing blocking check must offer the author nudge, label = %q", got)
+				// Needs-human rows always offer "Let hive decide" (invariant:
+				// hivecommons/hive#24311, #24406, #24389). The blocker explains
+				// the CI state; the delegate is not the author nudge.
+				if got := decisionOptionByAction(t, d, decisionActionDelegate).Label; got != decisionDelegateLabel {
+					t.Fatalf("needs-human row on red CI must offer Let hive decide, label = %q", got)
+				}
+				if !containsText(d.Blocker, "failing") && !containsText(d.Blocker, "red") {
+					t.Fatalf("the reason line must name the failing CI, blocker = %q", d.Blocker)
 				}
 			}},
 		{name: "red only on an advisory (required set known)", it: advisoryRed,
@@ -216,6 +222,51 @@ func TestDecisionOfferingsMatchState(t *testing.T) {
 			enabled: []string{decisionActionApprove, decisionActionCloseSuperseded, decisionActionHold}},
 		{name: "merged but not deployed", it: merged, wantNil: true},
 		{name: "closed without merge", it: StageTrackerItem{Repo: "acme/api", Number: 24344, Kind: "pr", Stage: stageTrackerHumanGateTerminal}, wantNil: true},
+		// Defect scenarios from hivecommons/hive#24311, #24406, #24389
+		{name: "fork PR at ready for human merge with green CI",
+			it: func() StageTrackerItem {
+				it := green(offeringsPR(stagelabels.ReadyForHumanMerge))
+				it.FromFork = true
+				it.Reason = "fork-non-member"
+				return it
+			}(),
+			present: []string{decisionActionQueueMerge, decisionActionMergeNow, decisionActionDelegate, decisionActionDirection, decisionActionCloseSuperseded, decisionActionCloseWontfix, decisionActionHold},
+			enabled: []string{decisionActionQueueMerge, decisionActionMergeNow, decisionActionDelegate, decisionActionDirection, decisionActionCloseSuperseded, decisionActionCloseWontfix, decisionActionHold},
+			check: func(t *testing.T, d *StageTrackerDecision) {
+				if got := decisionOptionByAction(t, d, decisionActionDelegate).Label; got != decisionDelegateLabel {
+					t.Fatalf("fork PR with green CI must offer plain delegate, label = %q", got)
+				}
+			}},
+		{name: "PR with closed linked issue at ready for human merge with green CI",
+			it: func() StageTrackerItem {
+				it := green(offeringsPR(stagelabels.ReadyForHumanMerge))
+				it.ClosedIssue = &StageTrackerLinkedIssue{Number: 24287, State: "closed"}
+				it.Reason = "untrusted-author"
+				return it
+			}(),
+			present: []string{decisionActionQueueMerge, decisionActionMergeNow, decisionActionDelegate, decisionActionDirection, decisionActionCloseSuperseded, decisionActionCloseWontfix, decisionActionHold},
+			enabled: []string{decisionActionQueueMerge, decisionActionMergeNow, decisionActionDelegate, decisionActionDirection, decisionActionCloseSuperseded, decisionActionCloseWontfix, decisionActionHold},
+			check: func(t *testing.T, d *StageTrackerDecision) {
+				if got := decisionOptionByAction(t, d, decisionActionDelegate).Label; got != decisionDelegateLabel {
+					t.Fatalf("PR with closed linked issue and green CI must offer plain delegate, label = %q", got)
+				}
+			}},
+		{name: "PR at review park (needs-decision) with green CI",
+			it: func() StageTrackerItem {
+				it := green(offeringsPR(stagelabels.NeedsDecision, modNeedsDecision))
+				it.Reason = "reviewer-verdict:request_changes"
+				return it
+			}(),
+			present: []string{decisionActionDelegate, decisionActionApprove, decisionActionDirection, decisionActionCloseSuperseded, decisionActionCloseWontfix, decisionActionHold},
+			enabled: []string{decisionActionDelegate, decisionActionDirection, decisionActionCloseSuperseded, decisionActionCloseWontfix, decisionActionHold},
+			check: func(t *testing.T, d *StageTrackerDecision) {
+				if got := decisionOptionByAction(t, d, decisionActionDelegate).Label; got != decisionDelegateLabel {
+					t.Fatalf("PR at review park with green CI must offer plain delegate, label = %q", got)
+				}
+				if got := decisionOptionByAction(t, d, decisionActionApprove); got.Enabled {
+					t.Fatalf("approve cannot clear a change request: %+v", got)
+				}
+			}},
 	}
 
 	for _, tc := range cases {

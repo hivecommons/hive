@@ -415,6 +415,9 @@ jobs:
     - name: hive-step-done helper tests
       working-directory: .
       run: bash bin/test_hive_step_done.sh
+    - name: hive-step-progress helper tests
+      working-directory: .
+      run: bash bin/test_hive_step_progress.sh
     - name: Shared CI baseline classifier tests
       working-directory: .
       run: bash bin/test_hive_baseline_check.sh

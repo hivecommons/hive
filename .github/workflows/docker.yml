@@ -266,6 +266,7 @@ jobs:
             .github/scripts/refresh-only-head.sh
             .github/scripts/non-code-diff.sh
             .github/scripts/docker-affected-images.py
+            .github/scripts/docker-multiarch-needed.py
             /src/Dockerfile*
             /src/**/*.go
             /src/**/go.mod
@@ -285,13 +286,30 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           SELECTION_SWITCH: ${{ vars.HIVE_AFFECTED_TEST_SELECTION }}
+          # Set to `off` to build every PR image again (kill switch for the
+          # multi-arch gate below only).
+          MULTIARCH_GATE: ${{ vars.HIVE_DOCKER_PR_MULTIARCH_GATE }}
         run: |
           set -euo pipefail
           [ "${SELECTION_SWITCH:-}" != off ] || exit 0
-          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename' > changed-files.txt
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[] | {filename, patch}' > patches.jsonl
+          jq -r .filename patches.jsonl > changed-files.txt
           if [ "$(bash .refresh-check/.github/scripts/non-code-diff.sh < changed-files.txt)" = non-code ]; then
             echo "non_code=true" >> "$GITHUB_OUTPUT"
             echo "Diff touches only non-code paths; the image builds are skipped."
+            exit 0
+          fi
+          # Multi-arch gate: v2-ci.yml's `docker` and `overlayfs-exec-guard`
+          # already build these Dockerfiles on amd64 for every code diff, and
+          # every push to a long-lived branch still builds and publishes all
+          # images, so a pull request pays for the amd64+arm64 build here only
+          # when the diff can differ between architectures or change the image
+          # recipe (docker-multiarch-needed.py; anything unprovable, any error
+          # and any non-pull-request event builds).
+          if [ "${MULTIARCH_GATE:-}" != off ] &&
+             [ "$(cd .refresh-check && DIFF_PATCHES="$GITHUB_WORKSPACE/patches.jsonl" python3 .github/scripts/docker-multiarch-needed.py < "$GITHUB_WORKSPACE/changed-files.txt")" = skip ]; then
+            for i in hive hub contributor mx relays; do echo "build_$i=false" >> "$GITHUB_OUTPUT"; done
+            echo "Diff cannot change either architecture's image (amd64 is built by v2-ci.yml; pushes build all); the multi-arch builds are skipped."
             exit 0
           fi
           # Go-only diffs: skip each image whose Dockerfile build targets do
@@ -373,7 +391,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         if: needs.gate.outputs.push == 'true'
@@ -557,7 +581,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       # Also logs in on same-repo PR builds so the whisper-builder warm step
       # can READ the GHCR registry cache below. Fork PRs never reach this job
@@ -884,7 +914,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -1043,7 +1079,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         if: needs.gate.outputs.push == 'true'
@@ -1157,7 +1199,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -1321,7 +1369,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         if: needs.gate.outputs.push == 'true'
@@ -1446,7 +1500,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -1615,7 +1675,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         if: needs.gate.outputs.push == 'true'
@@ -1737,7 +1803,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0

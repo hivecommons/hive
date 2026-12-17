@@ -41,21 +41,25 @@ const (
 
 // Limits (src/docs/design/task-workflows.md, "Limits").
 const (
-	MaxSteps          = 50
-	MaxParams         = 32
-	MaxDependsOn      = 50
-	MaxPromptLen      = 8000
-	MaxAttemptsLimit  = 10
-	MinStepTimeout    = time.Minute
-	MaxStepTimeout    = 24 * time.Hour
-	MaxRunTimeout     = 7 * 24 * time.Hour
-	MaxPoolMembers    = 16
-	MaxConcurrency    = 50
-	MaxResultBytes    = 16 * 1024
-	MaxNameLen        = 63
-	MaxDescriptionLen = 1000
-	MaxBackoffLimit   = 24 * time.Hour
-	MaxBackoffFactor  = 10.0
+	MaxSteps         = 50
+	MaxParams        = 32
+	MaxDependsOn     = 50
+	MaxPromptLen     = 8000
+	MaxAttemptsLimit = 10
+	MinStepTimeout   = time.Minute
+	MaxStepTimeout   = 24 * time.Hour
+	MaxRunTimeout    = 7 * 24 * time.Hour
+	MaxPoolMembers   = 16
+	MaxConcurrency   = 50
+	// MaxActiveRunsPerWorkflow matches the hive-wide cap's ceiling
+	// (config.MaxWorkflowTasksMaxActiveRuns); the engine applies the
+	// configured hive cap on top.
+	MaxActiveRunsPerWorkflow = 256
+	MaxResultBytes           = 16 * 1024
+	MaxNameLen               = 63
+	MaxDescriptionLen        = 1000
+	MaxBackoffLimit          = 24 * time.Hour
+	MaxBackoffFactor         = 10.0
 )
 
 var idRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
@@ -167,9 +171,45 @@ func (v *validator) checkParams() map[string]Param {
 			v.errorf(CodeDuplicateParam, "params."+p.Name, "param %q is declared twice", p.Name)
 			continue
 		}
+		v.checkParamConstraints(p)
 		out[p.Name] = p
 	}
 	return out
+}
+
+// MaxParamEnum and MaxParamPatternLen bound a param's constraints.
+const (
+	MaxParamEnum       = 64
+	MaxParamPatternLen = 512
+)
+
+func (v *validator) checkParamConstraints(p Param) {
+	subject := "params." + p.Name
+	if len(p.Enum) > MaxParamEnum {
+		v.errorf(CodeLimit, subject, "param %q has %d enum values, at most %d", p.Name, len(p.Enum), MaxParamEnum)
+	}
+	seen := map[string]bool{}
+	for _, e := range p.Enum {
+		if seen[e] {
+			v.errorf(CodeBadField, subject, "param %q lists enum value %q twice", p.Name, e)
+		}
+		seen[e] = true
+	}
+	if len(p.Pattern) > MaxParamPatternLen {
+		v.errorf(CodeLimit, subject, "param %q pattern is longer than %d characters", p.Name, MaxParamPatternLen)
+		return
+	}
+	if p.Pattern != "" {
+		if _, err := regexp.Compile(p.Pattern); err != nil {
+			v.errorf(CodeBadField, subject, "param %q pattern is not a valid expression: %v", p.Name, err)
+			return
+		}
+	}
+	if p.Default != "" {
+		if err := p.checkConstraints(p.Default); err != nil {
+			v.errorf(CodeBadField, subject, "default does not satisfy the constraints: %v", err)
+		}
+	}
 }
 
 func (v *validator) checkPools() {
@@ -220,6 +260,9 @@ func (v *validator) checkSpecFields() {
 	if s.Concurrency < 0 || s.Concurrency > MaxConcurrency {
 		v.errorf(CodeLimit, "spec.concurrency", "concurrency must be between 1 and %d (0 means %d)", MaxConcurrency, DefaultConcurrency)
 	}
+	if s.MaxActiveRuns < 0 || s.MaxActiveRuns > MaxActiveRunsPerWorkflow {
+		v.errorf(CodeLimit, "spec.max_active_runs", "max_active_runs must be between 1 and %d (0 means 1)", MaxActiveRunsPerWorkflow)
+	}
 	if strings.TrimSpace(s.Timeout) != "" {
 		d, err := time.ParseDuration(strings.TrimSpace(s.Timeout))
 		switch {
@@ -253,20 +296,27 @@ func (v *validator) checkSteps() map[string]*Step {
 			continue
 		}
 		byID[st.ID] = st
-		switch {
-		case st.Agent == "" && st.Pool == "":
-			v.errorf(CodeNoAgent, subject, "step %q needs an agent or a pool", st.ID)
-		case st.Agent != "" && st.Pool != "":
-			v.errorf(CodeNoAgent, subject, "step %q sets both agent and pool; set one", st.ID)
-		case st.Agent != "":
-			v.checkAgent(subject, st.Agent)
-		default:
-			if _, ok := v.w.Spec.Pools[st.Pool]; !ok {
-				v.errorf(CodeUnknownPool, subject, "step %q uses pool %q, which spec.pools does not declare", st.ID, st.Pool)
+		switch st.Run {
+		case "":
+		case RunAlways:
+			if len(st.DependsOn) == 0 {
+				v.errorf(CodeBadField, subject, "step %q sets run: %s but has no depends_on; an always step needs dependencies to wait for", st.ID, RunAlways)
 			}
+		default:
+			v.errorf(CodeBadField, subject, "step %q run %q must be empty or %q", st.ID, st.Run, RunAlways)
 		}
-		if strings.TrimSpace(st.Prompt) == "" {
-			v.errorf(CodeInvalid, subject, "step %q has no prompt", st.ID)
+		switch st.Wait {
+		case "":
+			v.checkAgentSteps(subject, st)
+		case WaitCallback:
+			v.checkWaitStep(subject, st)
+		default:
+			v.errorf(CodeBadField, subject, "step %q wait %q must be empty or %q", st.ID, st.Wait, WaitCallback)
+		}
+		if len(st.ResultSchema) > 0 {
+			if why := checkSchema(st.ResultSchema, 0); why != "" {
+				v.errorf(CodeBadField, subject, "step %q result_schema is not usable: %s", st.ID, why)
+			}
 		}
 		if utf8.RuneCountInString(st.Prompt) > MaxPromptLen {
 			v.errorf(CodeLimit, subject, "step %q prompt is longer than %d characters", st.ID, MaxPromptLen)
@@ -296,6 +346,36 @@ func (v *validator) checkSteps() map[string]*Step {
 		v.checkRetry(subject, st)
 	}
 	return byID
+}
+
+// checkAgentSteps checks the agent, pool and prompt of an agent step.
+func (v *validator) checkAgentSteps(subject string, st *Step) {
+	switch {
+	case st.Agent == "" && st.Pool == "":
+		v.errorf(CodeNoAgent, subject, "step %q needs an agent or a pool", st.ID)
+	case st.Agent != "" && st.Pool != "":
+		v.errorf(CodeNoAgent, subject, "step %q sets both agent and pool; set one", st.ID)
+	case st.Agent != "":
+		v.checkAgent(subject, st.Agent)
+	default:
+		if _, ok := v.w.Spec.Pools[st.Pool]; !ok {
+			v.errorf(CodeUnknownPool, subject, "step %q uses pool %q, which spec.pools does not declare", st.ID, st.Pool)
+		}
+	}
+	if strings.TrimSpace(st.Prompt) == "" {
+		v.errorf(CodeInvalid, subject, "step %q has no prompt", st.ID)
+	}
+}
+
+// checkWaitStep refuses the fields a callback step cannot use: it runs on
+// no agent, so it has no prompt, approval or retry.
+func (v *validator) checkWaitStep(subject string, st *Step) {
+	if st.Agent != "" || st.Pool != "" || strings.TrimSpace(st.Prompt) != "" {
+		v.errorf(CodeBadField, subject, "step %q waits for a callback, so it takes no agent, pool or prompt", st.ID)
+	}
+	if st.Approval != "" || st.Retry != nil {
+		v.errorf(CodeBadField, subject, "step %q waits for a callback, so it takes no approval or retry", st.ID)
+	}
 }
 
 func (v *validator) checkRetry(subject string, st *Step) {

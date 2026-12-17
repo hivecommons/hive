@@ -852,6 +852,17 @@
        the element's hidden attribute, so nothing shifts until a value
        arrives. */
     .ham-merged-count .ham-merged-vel { color: var(--text-faint); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); white-space: nowrap; }
+
+    /* Projections: week/year extrapolations from the hourly velocity.
+       Same visual treatment as velocity -- faint, tabular, separated by a hairline.
+       Hidden when velocity is null (older hive); shown (including 0) when present. */
+    .ham-merged-count .ham-merged-proj { color: var(--text-faint); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); white-space: nowrap; }
+
+    /* Sparkline: inline 24-hour merge velocity trend.
+       Uses the existing .spark vocabulary; minimal height to fit in the chip.
+       Hidden when no series exists (older hive or no data in window). */
+    .ham-merged-count .ham-merged-spark { display: inline-flex; align-items: center; padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); vertical-align: middle; }
+    .ham-merged-count .ham-merged-spark svg { height: 14px; width: 60px; }
     .ham-merged-count.cue-tick { animation: cue-count-pop 320ms ease-out; }
     .ham-merged-count .ham-merged-n, .ham-merged-count .ham-merged-sub { position: relative; display: inline-flex; align-items: center; }
     /* The drum: one wrap of columns per counter, laid out inline (it is the

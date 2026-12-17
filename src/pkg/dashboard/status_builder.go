@@ -505,6 +505,7 @@ func BuildFrontendStatus(
 		Platform:              buildPlatform(cfg),
 		Security:              buildSecurity(cfg),
 		ReleaseLineLag:        buildReleaseLineLag(),
+		RequestWatcher:        buildRequestWatcher(ghClient),
 		Providers:             buildProviderStatus(agents, cfg),
 	}
 	payload.ListedAt = statusListedAt(actionable)
@@ -3024,6 +3025,15 @@ func copyHealthMap(m map[string]any) map[string]any {
 		out[k] = v
 	}
 	return out
+}
+
+// buildRequestWatcher reads the issue-request watcher's fold counter; nil
+// without a GitHub client, where no watcher runs.
+func buildRequestWatcher(ghClient *github.Client) *FrontendRequestWatcher {
+	if ghClient == nil {
+		return nil
+	}
+	return &FrontendRequestWatcher{Consolidated: ghClient.IssueFoldCount()}
 }
 
 func buildHealth(ghClient *github.Client, ctx context.Context) map[string]any {

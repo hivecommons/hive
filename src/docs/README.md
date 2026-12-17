@@ -41,6 +41,9 @@ A terminal agent is a power tool: you hold it, aim it, and it stops when you sto
 - [Hub login token](hub-login-token.md) — who consumes the stored GitHub user token from the Hub's browser sign-in, its lifetime, and the empty-scope caveat.
 - [Self-hosted hub deployment](hub-deployment.md) — `HIVE_MODE=hub`, hub storage, heartbeat secrets, and SaaS spoke registration.
 - [`CAP_NET_ADMIN` and self-hosted spokes](net-admin-requirement.md) — the container runs with or without `NET_ADMIN`; granting it (`--cap-add NET_ADMIN` / `securityContext.capabilities.add`) enables the full forced-proxy-egress gate, and what the degraded best-effort mode means without it.
+- [Task workflows on OpenShift with Bob](task-workflows-openshift.md) — which SCC, overlay, UID and sandbox Job choices let `hive-step-done` reports succeed, with each claim marked verified in code or not verified on a cluster.
+- [Secrets for task workflows](workflow-secrets.md) — Bob API key, Jenkins and OpenShift tokens through Kubernetes Secrets, External Secrets Operator and Vault, rotation, and what is not supported.
+- [App Connect pilot pack](appconnect-pilot.md) — idempotent CI triggers with `{{run.id}}`, ACMM permissions for workflow agents, the zero-GitHub boot check and the pilot walkthrough.
 - [Config layering](config-layering.md) — how ConfigMap seed, PVC dashboard overlay, and runtime config interact.
 - [Operator reference](operator-reference.md) — top-level config blocks, hive flags/env, GitHub token scopes, and image provenance.
 - [Token mint](token-mint.md) — the opt-in `mint:` block (`pkg/mint`): what a minted token grants, key lifecycle, and the trust boundary an operator must get right before enabling it. Companion to [ADR-0007](adr/0007-token-mint.md).
