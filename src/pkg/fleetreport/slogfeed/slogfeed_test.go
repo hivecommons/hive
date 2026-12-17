@@ -1754,6 +1754,33 @@ func TestSentinelListingTransportDropFeedClass(t *testing.T) {
 	}
 }
 
+func TestPRBatchGraphQLTransportDropFeedClass(t *testing.T) {
+	const msg = "github GraphQL PR batch failed; falling back to REST enrichment"
+	const eof = `Post "https://api.github.com/graphql": unexpected EOF`
+	for _, tc := range []struct {
+		name, msg, err, class string
+	}{
+		{"unexpected eof", msg, eof, fleetreport.ClassGitHubFetchTransient},
+		{"bare unexpected eof", msg, "unexpected EOF", fleetreport.ClassGitHubFetchTransient},
+		{"eof", msg, `Post "https://api.github.com/graphql": EOF`, fleetreport.ClassGitHubFetchTransient},
+		{"connection reset", msg, `Post "https://api.github.com/graphql": read tcp 10.0.0.2:5555->140.82.112.6:443: read: connection reset by peer`, fleetreport.ClassGitHubFetchTransient},
+		{"graphql error", msg, "graphql: Something went wrong while executing your query", fleetreport.ClassUnclassifiedRepeated},
+		{"decode failure", msg, "decoding graphql data: invalid character", fleetreport.ClassUnclassifiedRepeated},
+		{"other message", "other failure", eof, fleetreport.ClassUnclassifiedRepeated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, seen, out := newFeed(t)
+			logger.Warn(tc.msg, "repo", "o/r", "error", tc.err)
+			if len(*seen) != 1 || (*seen)[0].class != tc.class {
+				t.Fatalf("observations = %+v, want class %s", *seen, tc.class)
+			}
+			if !strings.Contains(out.String(), tc.msg) || !strings.Contains((*seen)[0].diagnostics, tc.err) {
+				t.Fatalf("lost detail: log=%s observation=%+v", out.String(), (*seen)[0])
+			}
+		})
+	}
+}
+
 func TestOpenPRGuardTransportDropFeedClass(t *testing.T) {
 	const msg = "open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone"
 	for _, tc := range []struct {
