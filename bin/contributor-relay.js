@@ -3728,23 +3728,27 @@ function scheduleReadyRetry(hub, trigger, delayMs = TASK_UNAVAILABLE_RETRY_MS) {
   const retryGeneration = hub.readyRetryGeneration;
   const connectGeneration = hub.connectGeneration;
   hub.readyRetryTimer = setTimeout(() => {
-    if (hub.readyRetryGeneration !== retryGeneration) {
-      logSkippedWorkRequest(hub, `${trigger}_retry`, 'stale retry generation');
-      return;
+    try {
+      if (hub.readyRetryGeneration !== retryGeneration) {
+        logSkippedWorkRequest(hub, `${trigger}_retry`, 'stale retry generation');
+        return;
+      }
+      if (hub.connectGeneration !== connectGeneration) {
+        logSkippedWorkRequest(hub, `${trigger}_retry`, `stale connection generation (expected ${connectGeneration}, current ${hub.connectGeneration})`);
+        return;
+      }
+      hub.readyRetryTimer = null;
+      hub.readyRetryGeneration++;
+      if (currentTask) {
+        logSkippedWorkRequest(hub, `${trigger}_retry`, `already working on ${currentTask.task_id || taskKey(currentTask)}`);
+        return;
+      }
+      if (hubs.length > 1 && hub === hubs[activeHubIndex]) chooseHubForNextTask('unavailable');
+      const next = hubs[activeHubIndex];
+      requestWork(next, `${trigger}_retry`, next ? next.connectGeneration : null);
+    } catch (err) {
+      console.error(`Error in ready retry (${trigger}):`, err);
     }
-    if (hub.connectGeneration !== connectGeneration) {
-      logSkippedWorkRequest(hub, `${trigger}_retry`, `stale connection generation (expected ${connectGeneration}, current ${hub.connectGeneration})`);
-      return;
-    }
-    hub.readyRetryTimer = null;
-    hub.readyRetryGeneration++;
-    if (currentTask) {
-      logSkippedWorkRequest(hub, `${trigger}_retry`, `already working on ${currentTask.task_id || taskKey(currentTask)}`);
-      return;
-    }
-    if (hubs.length > 1 && hub === hubs[activeHubIndex]) chooseHubForNextTask('unavailable');
-    const next = hubs[activeHubIndex];
-    requestWork(next, `${trigger}_retry`, next ? next.connectGeneration : null);
   }, delayMs);
 }
 
@@ -4979,7 +4983,9 @@ function beginCommandAudit(facts) {
     return;
   }
   if (auditDrainTimer) clearInterval(auditDrainTimer);
-  auditDrainTimer = setInterval(() => drainCommandSpool(facts), RELAY_AUDIT_DRAIN_MS);
+  auditDrainTimer = setInterval(() => {
+      try { drainCommandSpool(facts); } catch (err) { console.error('Error in audit drain:', err); }
+    }, RELAY_AUDIT_DRAIN_MS);
   if (typeof auditDrainTimer.unref === 'function') auditDrainTimer.unref();
 }
 
@@ -16342,30 +16348,38 @@ function connectHub(hub) {
     hub.connectionId = '';
 
     hub.heartbeatInterval = setInterval(() => {
-      if (gen !== hub.connectGeneration) { clearInterval(hub.heartbeatInterval); return; }
-      if (Date.now() - hub.lastPong > HEARTBEAT_TIMEOUT_MS) {
-        console.error(`Heartbeat timeout on ${hub.url} (${wsCloseCorrelation(hub)}) — reconnecting`);
-        hub.ws.terminate();
-        return;
+      try {
+        if (gen !== hub.connectGeneration) { clearInterval(hub.heartbeatInterval); return; }
+        if (Date.now() - hub.lastPong > HEARTBEAT_TIMEOUT_MS) {
+          console.error(`Heartbeat timeout on ${hub.url} (${wsCloseCorrelation(hub)}) — reconnecting`);
+          hub.ws.terminate();
+          return;
+        }
+        hub.lastPingSentAt = Date.now();
+        sendTo(hub, { type: 'ping', seq: nextSeq() });
+        // Also emit a PROTOCOL-level Ping control frame (kubestellar/hive#5090).
+        // The JSON ping above is an ordinary text frame; an L7 proxy that scores
+        // tunnel idleness on control-frame traffic does not count it, so a
+        // connection heartbeating every 30s was still reaped as idle — the
+        // frameless-1006 flap this issue measured. `ws` answers an inbound Ping
+        // with a Pong automatically, so the hub needs nothing extra to see this.
+        // Wrapped because ping() throws if the socket left OPEN between the
+        // readyState check and the call; the heartbeat-timeout check above stays
+        // the authority on when to give up.
+        try { hub.ws.ping(); } catch { /* socket already closing; close handler reconnects */ }
+      } catch (err) {
+        console.error('Error in heartbeat interval:', err);
       }
-      hub.lastPingSentAt = Date.now();
-      sendTo(hub, { type: 'ping', seq: nextSeq() });
-      // Also emit a PROTOCOL-level Ping control frame (kubestellar/hive#5090).
-      // The JSON ping above is an ordinary text frame; an L7 proxy that scores
-      // tunnel idleness on control-frame traffic does not count it, so a
-      // connection heartbeating every 30s was still reaped as idle — the
-      // frameless-1006 flap this issue measured. `ws` answers an inbound Ping
-      // with a Pong automatically, so the hub needs nothing extra to see this.
-      // Wrapped because ping() throws if the socket left OPEN between the
-      // readyState check and the call; the heartbeat-timeout check above stays
-      // the authority on when to give up.
-      try { hub.ws.ping(); } catch { /* socket already closing; close handler reconnects */ }
     }, HEARTBEAT_INTERVAL_MS);
   });
 
   hub.ws.on('message', (data) => {
     if (gen !== hub.connectGeneration) return;
-    inConsoleHub(hub, () => handleMessage(data.toString(), hub));
+    try {
+      inConsoleHub(hub, () => handleMessage(data.toString(), hub));
+    } catch (err) {
+      console.error('Error handling hub message:', err);
+    }
   });
 
   // A PROTOCOL-level Pong counts as liveness exactly as the JSON 'pong' does
@@ -16508,6 +16522,16 @@ if (!CHECK_ADMISSION) {
   process.on('SIGTERM', () => handleShutdownSignal('SIGTERM'));
   process.on('SIGINT', () => handleShutdownSignal('SIGINT'));
   process.on('SIGUSR1', handleProfileSwitchSignal);
+  // Guard against unhandled promise rejections (Node 17+ exits on them by default).
+  // Log the rejection and continue; a fatal error should use a synchronous throw
+  // or call exitProcess with a non-zero code.
+  process.on('unhandledRejection', (reason, promise) => {
+    console.error('Unhandled promise rejection:', reason);
+    // The stack is the clue the original exit log lacked: without it the
+    // rejection is a message and a dead process, nothing more.
+    if (reason && reason.stack) console.error(reason.stack);
+    console.error('Promise:', promise);
+  });
 
 // Last-resort backstop (kubestellar/hive#5655): the scoped token must never
 // outlive the process, however it exits. 'exit' fires on a normal return, on
