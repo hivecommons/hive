@@ -1190,6 +1190,15 @@ const QUOTA_GUARD_WEEKLY_RESERVE = parseOptionalQuotaPctEnv('HIVE_CONTRIBUTOR_QU
 // but above 0%, admit while a fresh reading shows a provider reset credit.
 // Read only from the local env; hub prompts and assignments cannot enable it.
 const QUOTA_AUTO_USE_BANKED_RESET = parseQuotaBoolEnv('HIVE_CODEX_AUTO_USE_BANKED_RESET');
+// Per-hive reserves (hivecommons/hive#24846 H10): a JSON object of hive host or
+// public URL to a percentage, raising the reserve for tasks from that hive. It
+// can only raise the window reserve, never lower it, so one hive cannot spend
+// into the margin another hive's contributor configured.
+const QUOTA_HIVE_RESERVES = parseHiveReservesEnv('HIVE_CONTRIBUTOR_QUOTA_HIVE_RESERVES');
+// How many relays may hold a reservation on one shared pool at once. 1 is the
+// historical rule: any peer reservation holds. Higher values let tasks run
+// concurrently while the reading stays above the reserve.
+const QUOTA_POOL_MAX_CONCURRENT = parsePoolMaxConcurrentEnv('HIVE_QUOTA_POOL_MAX_CONCURRENT');
 const QUOTA_GUARD_TIER_RESERVES = {
   simple: parseOptionalQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_SIMPLE_MIN_REMAINING_PCT'),
   medium: parseOptionalQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_MEDIUM_MIN_REMAINING_PCT'),
@@ -1475,7 +1484,7 @@ function releaseQuotaPoolReservation() {
 
 function quotaPoolHasPeerReservation() {
   if (!quotaPoolActive()) return false;
-  return quotaPoolStore.activePeerReservations(quotaPool, QUOTA_RELAY_ID).length > 0;
+  return quotaPoolStore.activePeerReservations(quotaPool, QUOTA_RELAY_ID).length >= QUOTA_POOL_MAX_CONCURRENT;
 }
 
 
@@ -1492,6 +1501,45 @@ function parseQuotaPctEnv(name, fallback) {
     process.exit(1);
   }
   return n;
+}
+
+function parseHiveReservesEnv(name) {
+  const raw = (process.env[name] || '').trim();
+  if (raw === '') return {};
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch (_) { parsed = null; }
+  const ok = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+    && Object.values(parsed).every((v) => Number.isInteger(v) && v >= 0 && v <= 100);
+  if (!ok) {
+    console.error(`FATAL: ${name} must be a JSON object of hive host or URL to a percentage from 0 to 100`);
+    process.exit(1);
+  }
+  const out = {};
+  for (const [k, v] of Object.entries(parsed)) out[k.trim().toLowerCase().replace(/\/+$/, '')] = v;
+  return out;
+}
+
+function parsePoolMaxConcurrentEnv(name) {
+  const raw = (process.env[name] || '').trim();
+  if (raw === '') return 1;
+  if (!/^[1-9]\d{0,2}$/.test(raw)) {
+    console.error(`FATAL: ${name} must be a positive whole number (got ${JSON.stringify(process.env[name])})`);
+    process.exit(1);
+  }
+  return Number(raw);
+}
+
+// hiveQuotaReserve is the extra reserve configured for the hive a task came
+// from, or null. A hive matches by host or by its public URL.
+function hiveQuotaReserve(hub) {
+  if (!hub || Object.keys(QUOTA_HIVE_RESERVES).length === 0) return null;
+  const raw = hub.sourceURL || hub.url;
+  if (!raw) return null;
+  const keys = [];
+  try { keys.push(new URL(raw).host.toLowerCase()); } catch (_) {}
+  try { keys.push(hubPublicURL(raw).toLowerCase().replace(/\/+$/, '')); } catch (_) {}
+  for (const k of keys) if (Object.prototype.hasOwnProperty.call(QUOTA_HIVE_RESERVES, k)) return QUOTA_HIVE_RESERVES[k];
+  return null;
 }
 
 function parseQuotaBoolEnv(name) {
@@ -1775,7 +1823,9 @@ function evaluateContributorQuota(task, reading = readContributorQuotaReading(),
     // this cannot cause spurious pauses.
     const remaining = Number(window.pct_remaining ?? window.remaining_pct);
     if (!Number.isFinite(remaining)) return { admit: false, wait: true, reason: 'unknown' };
-    const required = opts.baseReserveOnly ? quotaWindowReserve(kind) : quotaRequiredReserve(window, complexity);
+    let required = opts.baseReserveOnly ? quotaWindowReserve(kind) : quotaRequiredReserve(window, complexity);
+    const hiveReserve = hiveQuotaReserve(opts.hub);
+    if (hiveReserve !== null) required = Math.max(required, hiveReserve);
     if (remaining <= required) {
       // Relaxes the weekly reserve only; 0% weekly still holds, and short-term
       // windows are never relaxed.
@@ -16610,7 +16660,7 @@ function handleMessage(data, hub) {
         sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'eval_daily_cap' });
         break;
       }
-      if (quotaHoldActive() || loginHoldActive() || !evaluateContributorQuota(msg).admit) {
+      if (quotaHoldActive() || loginHoldActive() || !evaluateContributorQuota(msg, undefined, { hub }).admit) {
         console.log(`Declining eval task ${taskKey(msg)} - local capacity guard (quota or login hold)`);
         sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'eval_local_hold' });
         break;
@@ -16771,7 +16821,7 @@ function handleMessage(data, hub) {
         break;
       }
       loginWallTicks = 0;
-      const quotaDecision = evaluateContributorQuota(msg);
+      const quotaDecision = evaluateContributorQuota(msg, undefined, { hub });
       if (!quotaDecision.admit) {
         logContributorQuotaDecision(msg, quotaDecision);
         if (hubSupportsQuotaPreflight(hub)) {
