@@ -156,6 +156,8 @@ type SandboxReadRelay struct {
 	keysMu sync.RWMutex
 	keys   map[[sha256.Size]byte]*sandboxReadKick // sha256(key) -> kick
 	cache  *sandboxReadCache
+	// visibility caches whether a repository is public, for scoped kicks.
+	visibility sandboxReadVisibility
 
 	tokMu      sync.Mutex
 	tok        string
@@ -169,7 +171,11 @@ type SandboxReadRelay struct {
 // sandboxReadKick is one enrolled kick. released is closed when its key is
 // revoked, so connections authenticated at CONNECT stop serving (#18895).
 type sandboxReadKick struct {
-	agent    string
+	agent string
+	// scoped kicks may read only the repositories in scope (lower-case
+	// owner/name) and public ones; unscoped kicks are not repo-limited.
+	scoped   bool
+	scope    map[string]bool
 	released chan struct{}
 	once     sync.Once
 	budget   sandboxReadBudget
@@ -224,13 +230,28 @@ func (r *SandboxReadRelay) TLSConfig() *tls.Config {
 // URL the Job should use, the CA bundle it must trust and a release func that
 // revokes the key. The key authenticates the Job to this listener only.
 func (r *SandboxReadRelay) Enroll(agentName string) (proxyURL string, caBundlePEM []byte, release func(), err error) {
+	return r.enroll(agentName, nil, false)
+}
+
+// EnrollScoped is Enroll for a kick limited to repos (owner/name) plus public
+// repositories. An empty repos list means public repositories only. Hive's
+// Jobs always enroll this way so one Job cannot read another repository's
+// private content through the shared read token.
+func (r *SandboxReadRelay) EnrollScoped(agentName string, repos []string) (proxyURL string, caBundlePEM []byte, release func(), err error) {
+	return r.enroll(agentName, repos, true)
+}
+
+func (r *SandboxReadRelay) enroll(agentName string, repos []string, scoped bool) (proxyURL string, caBundlePEM []byte, release func(), err error) {
 	raw := make([]byte, sandboxReadKeyBytes)
 	if _, err := rand.Read(raw); err != nil {
 		return "", nil, nil, fmt.Errorf("sandbox read relay: minting kick key: %w", err)
 	}
 	key := hex.EncodeToString(raw)
 	digest := sha256.Sum256([]byte(key))
-	kick := &sandboxReadKick{agent: agentName, released: make(chan struct{})}
+	kick := &sandboxReadKick{agent: agentName, scoped: scoped, scope: map[string]bool{}, released: make(chan struct{})}
+	for _, repo := range repos {
+		kick.scope[strings.ToLower(strings.TrimSpace(repo))] = true
+	}
 	r.keysMu.Lock()
 	r.keys[digest] = kick
 	r.keysMu.Unlock()
@@ -459,6 +480,19 @@ func (r *SandboxReadRelay) intercept(conn net.Conn, host string, kick *sandboxRe
 			r.p.logger.Info("sandbox read relay: request refused", "agent", agentName, "host", host, "method", req.Method)
 			writeRelayRefusal(client, d.Reason)
 			return
+		}
+		if d.Inject {
+			// Scope is checked before the cache, so a cached private response is
+			// never served to a Job that could not have fetched it.
+			if reason, retry := r.scopeDecision(kick, host, req); reason != "" {
+				r.p.logger.Info("sandbox read relay: request outside repository scope", "agent", agentName, "host", host, "method", req.Method)
+				if retry {
+					writeRelayUnavailable(client, reason)
+				} else {
+					writeRelayRefusal(client, reason)
+				}
+				return
+			}
 		}
 		cacheKey := sandboxReadCacheKey(host, req, d)
 		var cached sandboxReadCacheEntry

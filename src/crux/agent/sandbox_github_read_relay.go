@@ -164,7 +164,7 @@ func (e *SandboxExecutor) enrollGitHubReadRelay(spec SandboxKickSpec, workspace 
 	if e.GitHubReadRelay == nil || spec.Runtime != config.SandboxRuntimeJob {
 		return nil, noop, false
 	}
-	proxyURL, bundle, release, err := e.GitHubReadRelay.Enroll(spec.Agent)
+	proxyURL, bundle, release, err := e.GitHubReadRelay.EnrollScoped(spec.Agent, sandboxReadScopeRepos(spec))
 	if err != nil {
 		e.warnReadRelay(spec.Agent, "enroll", err)
 		return nil, noop, true
@@ -176,6 +176,16 @@ func (e *SandboxExecutor) enrollGitHubReadRelay(spec SandboxKickSpec, workspace 
 	}
 	caJob := path.Join(sandbox.DefaultWorkspaceMount, sandboxReadCARelPath)
 	return sandboxReadEnv(proxyURL, caJob, e.GitHubReadRelayNoProxy), release, false
+}
+
+// sandboxReadScopeRepos is the one repository a kick's Job may read privately:
+// the repo the kick works on. Public repositories need no scope. A kick on
+// another forge, or with no repo, gets no private scope at all.
+func sandboxReadScopeRepos(spec SandboxKickSpec) []string {
+	if spec.ForgeBaseURL != "" || spec.Org == "" || spec.Repo == "" {
+		return nil
+	}
+	return []string{spec.Org + "/" + spec.Repo}
 }
 
 func writeSandboxReadCA(workspace string, bundle []byte) error {
