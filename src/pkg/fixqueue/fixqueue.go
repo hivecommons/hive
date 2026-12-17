@@ -241,11 +241,11 @@ func (l *Lease) IsActive(now time.Time) bool {
 }
 
 type dispatch struct {
-	id    string
-	mode  Mode
-	items map[string]Item
-	at    time.Time
-	lease *Lease
+	id     string
+	mode   Mode
+	items  map[string]Item
+	at     time.Time
+	lease  *Lease
 }
 
 // LogFunc receives one line per enqueue/dispatch/dequeue/overflow.
