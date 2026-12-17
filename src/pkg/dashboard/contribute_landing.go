@@ -550,7 +550,7 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .run-task a:hover{text-decoration:underline}
 /* #24967: whose PR a rework run was for, after the PR link — muted, so it
    reads as context for the link and not a second subject. */
-.run-pr-author{color:var(--text-muted);font-weight:400;font-size:.72rem}
+.run-pr-author{color:var(--text-muted);font-weight:400;font-size:var(--fs-xs)}
 .run-pr-author a{color:inherit;text-decoration:none}
 .run-pr-author a:hover{text-decoration:underline}
 .run-meta{margin-left:auto;color:var(--text-muted);font-size:.72rem;overflow-wrap:anywhere;max-width:100%%}

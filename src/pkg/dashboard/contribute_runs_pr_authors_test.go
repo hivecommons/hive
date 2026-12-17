@@ -24,14 +24,9 @@ func TestContributeRunsPRAuthors(t *testing.T) {
 	alice := &ContributorConnection{profile: &ContributorProfile{GitHubUsername: "alice"}}
 	now := time.Now()
 
-	// A rework run by alice on bob's PR, and one on alice's own PR, both
-	// through the recording path a settled fix-pr dispatch takes.
-	hub.recordFixTaskRun(alice, "fix-bobs", []WSFixPR{{Repo: "org/one", Number: 10, Author: "bob"}},
-		now.Add(-time.Hour), fixRunResult{Outcome: outcomeCompleted, Push: fixPushPushed})
-	hub.recordFixTaskRun(alice, "fix-own", []WSFixPR{{Repo: "org/one", Number: 30, Author: "Alice"}},
-		now.Add(-2*time.Hour), fixRunResult{Outcome: outcomeCompleted, Push: fixPushNone})
 	// An older rework record without the field: the reader must not invent
-	// authors for it.
+	// authors for it. Seeded first: WriteFile replaces the log, so the
+	// recorded runs below must append after it.
 	old := TaskRunRecord{TaskID: "fix-old", Kind: taskKindFixPR, Username: "alice",
 		TS: now.Add(-3 * time.Hour).UTC().Format(time.RFC3339), Outcome: outcomeFailed, FixPRs: []string{"org/one#40"}}
 	line, err := json.Marshal(old)
@@ -41,6 +36,12 @@ func TestContributeRunsPRAuthors(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, fixTaskRunLogFileName), append(line, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// A rework run by alice on bob's PR, and one on alice's own PR, both
+	// through the recording path a settled fix-pr dispatch takes.
+	hub.recordFixTaskRun(alice, "fix-bobs", []WSFixPR{{Repo: "org/one", Number: 10, Author: "bob"}},
+		now.Add(-time.Hour), fixRunResult{Outcome: outcomeCompleted, Push: fixPushPushed})
+	hub.recordFixTaskRun(alice, "fix-own", []WSFixPR{{Repo: "org/one", Number: 30, Author: "Alice"}},
+		now.Add(-2*time.Hour), fixRunResult{Outcome: outcomeCompleted, Push: fixPushNone})
 
 	req := httptest.NewRequest(http.MethodGet, "/api/contribute/runs?username=alice", nil)
 	w := httptest.NewRecorder()
