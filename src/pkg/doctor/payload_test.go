@@ -79,3 +79,19 @@ func TestSourceSignalsAreClosedAndReal(t *testing.T) {
 		}
 	}
 }
+
+func TestSignalTitleMatches(t *testing.T) {
+	payload := validPayload("relay-state")
+	if !SignalTitleMatches(payload.Title(), "relay-state") {
+		t.Errorf("title %q must match its signal", payload.Title())
+	}
+	if SignalTitleMatches(payload.Title(), "health") {
+		t.Error("a title for one signal must not match another")
+	}
+	if !strings.Contains(ActionList(), "file-issue") || !strings.Contains(ActionList(), "diagnose") {
+		t.Errorf("ActionList = %q, want the declared actions", ActionList())
+	}
+	if _, refused := Refusal("teleport"); refused {
+		t.Error("an unknown action is not a declared refusal")
+	}
+}

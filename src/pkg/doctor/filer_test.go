@@ -291,6 +291,9 @@ func TestFilerDailyCapSurvivesRestartWithLedger(t *testing.T) {
 	if outcome.Kind != OutcomeRefused {
 		t.Fatalf("a fresh process must inherit the day's budget; outcome = %q", outcome.Kind)
 	}
+	if second.WritesToday() != MaxWritesPerDay {
+		t.Errorf("WritesToday = %d, want %d from the ledger", second.WritesToday(), MaxWritesPerDay)
+	}
 	if !strings.Contains(outcome.Reason, "writes per day") {
 		t.Errorf("refusal = %q, want the daily cap", outcome.Reason)
 	}
