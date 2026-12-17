@@ -73,10 +73,45 @@ func TestHubAdminSectionsHiddenForNonAdminAndBeginner(t *testing.T) {
 		t.Error("loadAdminUsers must hide the sections through hubApplyAdminSectionVisibility")
 	}
 
+	/* The resolver owns the element ids; the applier owns the branch. Anchor
+	   each half on the code that actually carries it, so moving a lookup into
+	   the resolver (or a hide into the branch) never reads as a regression. */
+	nodes := adminSectionWindow(t, html, "function hubAdminSectionNodes(")
+	for _, mapping := range [][2]string{
+		{"nps:", "'nps-section'"},
+		{"users:", "'admin-section'"},
+		{"banner:", "'hub-banner-section'"},
+		{"sendBanner:", "'btn-send-banner-top'"},
+	} {
+		key, id := mapping[0], mapping[1]
+		idx := strings.Index(nodes, key)
+		end := idx + 120
+		if end > len(nodes) {
+			end = len(nodes)
+		}
+		if idx < 0 || !strings.Contains(nodes[idx:end], "document.getElementById("+id+")") {
+			t.Errorf("hubAdminSectionNodes must map %s to getElementById(%s); got:%s", key, id, nodes)
+		}
+	}
+
 	apply := adminSectionWindow(t, html, "function hubApplyAdminSectionVisibility(")
-	for _, id := range []string{"nps-section", "admin-section", "hub-banner-section", "btn-send-banner-top"} {
-		if !strings.Contains(apply, "'"+id+"'") {
-			t.Errorf("hubApplyAdminSectionVisibility must hide #%s; got:%s", id, apply)
+	// The not-allowed branch must hide every node the resolver returns.
+	denyAt := strings.Index(apply, "if (!allowed) {")
+	if denyAt < 0 {
+		t.Fatalf("hubApplyAdminSectionVisibility must have a not-allowed branch; got:%s", apply)
+	}
+	denied := apply[denyAt:]
+	if end := strings.Index(denied, "\n      }"); end > 0 {
+		denied = denied[:end]
+	}
+	for _, hide := range []string{
+		"nodes.nps.hidden = true",
+		"nodes.users.style.display = 'none'",
+		"nodes.banner.style.display = 'none'",
+		"nodes.sendBanner.style.display = 'none'",
+	} {
+		if !strings.Contains(denied, hide) {
+			t.Errorf("hubApplyAdminSectionVisibility's not-allowed branch must hide each node (%q missing); got:%s", hide, denied)
 		}
 	}
 
