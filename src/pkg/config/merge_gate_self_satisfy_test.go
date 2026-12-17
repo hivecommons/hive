@@ -85,3 +85,39 @@ func TestMergeGateSelfSatisfyStage050DefaultsOff(t *testing.T) {
 		t.Fatal("a nil config must not enable the stage 050 opt-in")
 	}
 }
+
+// The dashboard setters (PATCH /api/config/governor,
+// hivecommons/hive#24363) record the operator's explicit values so a
+// save-and-reload round-trips them verbatim.
+func TestSetMergeGateSelfSatisfyKnobs(t *testing.T) {
+	var cfg Config
+	cfg.SetMergeGateSelfSatisfyEnabled(false)
+	cfg.SetMergeGateSelfSatisfyStage050(true)
+	cfg.SetMergeGateSelfSatisfySoak(45 * time.Minute)
+	cfg.SetMergeGateSelfSatisfyMaxPerPass(6)
+
+	if cfg.Governor.MergeGateSelfSatisfyEnabled == nil || *cfg.Governor.MergeGateSelfSatisfyEnabled {
+		t.Fatal("SetMergeGateSelfSatisfyEnabled(false) must record an explicit false")
+	}
+	if !cfg.MergeGateSelfSatisfyStage050() {
+		t.Fatal("SetMergeGateSelfSatisfyStage050(true) must record the opt-in")
+	}
+	enabled, soak, maxPerPass := cfg.MergeGateSelfSatisfy()
+	if enabled || soak != 45*time.Minute || maxPerPass != 6 {
+		t.Fatalf("MergeGateSelfSatisfy() = (%v, %s, %d), want (false, 45m, 6)", enabled, soak, maxPerPass)
+	}
+
+	// Explicit zeros: a zero soak disables the pass; a zero cap restores the
+	// default (3).
+	cfg.SetMergeGateSelfSatisfySoak(0)
+	cfg.SetMergeGateSelfSatisfyMaxPerPass(0)
+	cfg.SetMergeGateSelfSatisfyEnabled(true)
+	cfg.SetMergeGateSelfSatisfyStage050(false)
+	enabled, soak, maxPerPass = cfg.MergeGateSelfSatisfy()
+	if enabled || soak != 0 || maxPerPass != DefaultMergeGateSelfSatisfyMaxPerPass {
+		t.Fatalf("MergeGateSelfSatisfy() = (%v, %s, %d), want (false, 0s, %d)", enabled, soak, maxPerPass, DefaultMergeGateSelfSatisfyMaxPerPass)
+	}
+	if cfg.MergeGateSelfSatisfyStage050() {
+		t.Fatal("SetMergeGateSelfSatisfyStage050(false) must clear the opt-in")
+	}
+}
