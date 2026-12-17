@@ -36,7 +36,8 @@ on:
   # to bypass missing green evidence. The paths filter mirrors pull_request, so
   # this adds a run only where the suite is relevant.
   push:
-    branches: [v5, v6, v7]
+    # buzzsaw/queue/** are the merge queue's disposable batch branches; they need the same CI as v6.
+    branches: [v5, v6, v7, 'buzzsaw/queue/**']
     paths:
       - 'src/**'
       - 'bin/**'
@@ -49,7 +50,7 @@ on:
       - '.github/workflows/**'
       - '.github/scripts/**'
   pull_request:
-    branches: [v5, v6, v7]
+    branches: [v5, v6, v7, 'buzzsaw/queue/**']
     # Required contexts from this workflow must appear on every PR head. Keep
     # the trigger unfiltered and let required-context-scope below decide whether
     # to run the expensive shards or report success for out-of-scope diffs.
