@@ -2118,6 +2118,8 @@ func newSelfAuthoredAutoMergeAPI(t *testing.T, prs []selfAuthoredPR, merged *[]i
 			json.NewEncoder(w).Encode(map[string]any{"total_count": count, "jobs": jobs})
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/branches/main":
 			json.NewEncoder(w).Encode(map[string]any{"commit": map[string]string{"sha": "basesha"}})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/rules/branches/main":
+			json.NewEncoder(w).Encode([]any{})
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/branches/main/protection/required_status_checks":
 			json.NewEncoder(w).Encode(map[string]any{
 				"strict":   true,
