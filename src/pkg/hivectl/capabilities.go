@@ -47,6 +47,9 @@ const (
 	FeatureRelayStop   = "relay.stop"
 	FeatureRelayDrain  = "relay.drain"
 	FeatureRelayResume = "relay.resume"
+	// FeatureRelayStatusQuota means `relay status` carries the quota reading
+	// (quota.source, left_percent, reserve_percent) (#24846 H6).
+	FeatureRelayStatusQuota = "relay.status_quota"
 
 	// ResultSchema is the schema name of the result object state-changing
 	// commands print; its version is ResultVersion.
@@ -74,7 +77,7 @@ type Capabilities struct {
 func Features() []string {
 	features := []string{
 		FeatureProfilesPreserveUnknown, FeatureAILoginClaude, FeatureGitHubSignInStdin, FeatureResult,
-		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume,
+		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume, FeatureRelayStatusQuota,
 	}
 	sort.Strings(features)
 	return features

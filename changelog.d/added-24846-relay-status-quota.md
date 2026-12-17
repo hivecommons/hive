@@ -1,0 +1,1 @@
+- `hivectl relay status` now reports the quota reading behind holds (`quota.source`, `left_percent`, `reserve_percent`), advertised as the `relay.status_quota` capability (#24846 H6).

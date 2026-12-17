@@ -46,6 +46,9 @@ type RelayStatusV1 struct {
 	Reason    string            `json:"reason,omitempty" yaml:"reason,omitempty"`
 	Isolation *RelayIsolationV1 `json:"isolation,omitempty" yaml:"isolation,omitempty"`
 	Task      *RelayTaskV1      `json:"task" yaml:"task"`
+	// Quota is the reading the relay's quota guard decides on (#24846 H6).
+	// Absent when the relay predates it.
+	Quota *RelayQuotaV1 `json:"quota,omitempty" yaml:"quota,omitempty"`
 	// UpdatedAt is when the relay last wrote its status file, when known.
 	UpdatedAt string `json:"updated_at,omitempty" yaml:"updated_at,omitempty"`
 }
@@ -55,6 +58,15 @@ type RelayStatusV1 struct {
 type RelayIsolationV1 struct {
 	Runtime string `json:"runtime" yaml:"runtime"`
 	Mode    string `json:"mode,omitempty" yaml:"mode,omitempty"`
+}
+
+// RelayQuotaV1 is the quota reading behind a relay's holds. Source is
+// "automatic", "file" or "unprovisioned"; the percentages are null while there
+// is no fresh reading.
+type RelayQuotaV1 struct {
+	Source         string   `json:"source" yaml:"source"`
+	LeftPercent    *float64 `json:"left_percent" yaml:"left_percent"`
+	ReservePercent *float64 `json:"reserve_percent" yaml:"reserve_percent"`
 }
 
 // RelayTaskV1 is the task the relay currently holds.
@@ -81,8 +93,9 @@ type relayStatusSnapshot struct {
 		StartedAt  string  `json:"started_at"`
 		Draining   bool    `json:"draining"`
 	} `json:"current_task"`
-	IdleReason *string `json:"idle_reason"`
-	CLIReason  *string `json:"cli_reason"`
+	Quota      *RelayQuotaV1 `json:"quota"`
+	IdleReason *string       `json:"idle_reason"`
+	CLIReason  *string       `json:"cli_reason"`
 	// Drain is true while the relay honours a `hivectl relay drain` request.
 	Drain bool `json:"drain"`
 }
@@ -128,6 +141,7 @@ func InstanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 	if info, err := os.Stat(path); err == nil {
 		status.UpdatedAt = info.ModTime().UTC().Format(time.RFC3339)
 	}
+	status.Quota = snap.Quota
 	if task := snap.CurrentTask; task != nil {
 		status.Task = &RelayTaskV1{Number: task.Issue, StartedAt: task.StartedAt}
 		if task.TaskID != nil {

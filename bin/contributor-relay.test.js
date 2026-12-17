@@ -5121,6 +5121,25 @@ test('hivectl relay drain withholds ready for this run only, and resume asks for
   } finally { teardown(relay); }
 });
 
+test('relay status carries the quota reading with its source and reserve', () => {
+  const reading = { state: 'available', limits: [
+    { id: 'five_hour', kind: 'five_hour', pct_remaining: 70 },
+    { id: 'weekly', kind: 'weekly', pct_remaining: 42 },
+  ] };
+  const relay = loadRelay({ env: { HIVE_CONTRIBUTOR_QUOTA_READING_JSON: JSON.stringify(reading), HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT: '25' } });
+  try {
+    relay.writeRelayStatus();
+    const status = JSON.parse(fs.readFileSync(relay.RELAY_STATUS_FILE, 'utf8'));
+    assert.deepStrictEqual(status.quota, { source: 'file', left_percent: 42, reserve_percent: 25 });
+  } finally { teardown(relay); }
+  const bare = loadRelay({ env: { HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  try {
+    bare.writeRelayStatus();
+    const status = JSON.parse(fs.readFileSync(bare.RELAY_STATUS_FILE, 'utf8'));
+    assert.deepStrictEqual(status.quota, { source: 'unprovisioned', left_percent: null, reserve_percent: null });
+  } finally { teardown(bare); }
+});
+
 test('relay status distinguishes unsupported scope, quota hold and disabled subscription', () => {
   const relay = loadRelay({ env: { ...SCOPE_ENV,
     HIVE_REPO_SCOPE: 'github/github.com/org/a,github/github.com/org/b',
