@@ -22,7 +22,7 @@ import (
 	"github.com/hivecommons/hive/pkg/github"
 )
 
-func TestClaimHooksRemoveLabelAfterSecondClaimExpires(t *testing.T) {
+func TestClaimHooksReleaseContributorAfterSecondClaimExpires(t *testing.T) {
 	var mu sync.Mutex
 	// A small label store: the hooks also write the hive/claimed-by-<who>
 	// modifier (the generic `human` for a human principal, never the login)
@@ -30,10 +30,31 @@ func TestClaimHooksRemoveLabelAfterSecondClaimExpires(t *testing.T) {
 	// stage/020-claimed add/remove is counted here.
 	labels := map[string]bool{}
 	adds, removes := 0, 0
+	var ledgerBody string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/comments") {
+			if r.Method == http.MethodGet {
+				comments := []map[string]any{}
+				if ledgerBody != "" {
+					comments = append(comments, map[string]any{"id": 1, "body": ledgerBody, "user": map[string]string{"login": "hive[bot]"}})
+				}
+				_ = json.NewEncoder(w).Encode(comments)
+				return
+			}
+		}
+		if strings.Contains(r.URL.Path, "/comments") {
+			var body struct{ Body string }
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			ledgerBody = body.Body
+			if r.Method == http.MethodPost {
+				w.WriteHeader(http.StatusCreated)
+			}
+			_, _ = w.Write([]byte(`{"id":1}`))
+			return
+		}
 		switch r.Method {
 		case http.MethodGet:
 			out := []map[string]string{}
@@ -66,6 +87,7 @@ func TestClaimHooksRemoveLabelAfterSecondClaimExpires(t *testing.T) {
 	defer srv.Close()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	c := github.NewClientForTest(srv.URL, "o", nil, logger)
+	c.SetAppBotLogin("hive[bot]")
 	dir := t.TempDir()
 	ml, err := mutation.OpenLedger(filepath.Join(dir, "mutations.json"), 1)
 	if err != nil {
@@ -77,8 +99,7 @@ func TestClaimHooksRemoveLabelAfterSecondClaimExpires(t *testing.T) {
 	}
 	c.SetMutationBoundary(&mutation.Boundary{Executor: mutation.Executor{Ledger: ml, Journal: journal, Mode: "enforce"}, Holder: "test"})
 	cfg := &config.Config{}
-	no := false
-	cfg.Governor.Claims.Comment = &no
+	cfg.Governor.Claims.Comment = boolPtr(true)
 	queue := &claimEffectQueue{}
 	hooks := githubClaimHooksOn(queue, context.Background(), cfg, func() *github.Client { return c }, logger)
 	l, err := claims.New(filepath.Join(dir, "claims.json"), claims.DefaultPolicy(), hooks)
@@ -98,6 +119,7 @@ func TestClaimHooksRemoveLabelAfterSecondClaimExpires(t *testing.T) {
 			mu.Lock()
 			a, r := adds, removes
 			claimedBy := labels[claims.ClaimedByHumanLabel]
+			body := ledgerBody
 			mu.Unlock()
 			if a != wantAdds || r != wantRemoves {
 				return false
@@ -107,6 +129,13 @@ func TestClaimHooksRemoveLabelAfterSecondClaimExpires(t *testing.T) {
 			if claimedBy != (wantAdds > wantRemoves) {
 				return false
 			}
+			marker := "hive:claim who=alice kind=contributor"
+			if wantAdds == wantRemoves {
+				marker = "hive:release who=alice kind=contributor reason=expired at="
+			}
+			if !strings.Contains(body, marker) {
+				return false
+			}
 			// Wait until the boundary has durably acknowledged the HTTP response
 			// and released the writer before starting the next hook.
 			entry, ok := ml.Get(key)
@@ -114,11 +143,11 @@ func TestClaimHooksRemoveLabelAfterSecondClaimExpires(t *testing.T) {
 		}, func() string {
 			mu.Lock()
 			defer mu.Unlock()
-			return fmt.Sprintf("hooks did not complete: want adds=%d removes=%d (adds=%d removes=%d labels=%v)", wantAdds, wantRemoves, adds, removes, labels)
+			return fmt.Sprintf("hooks did not complete: want adds=%d removes=%d (adds=%d removes=%d labels=%v ledger=%q)", wantAdds, wantRemoves, adds, removes, labels, ledgerBody)
 		})
 	}
 	for cycle := 1; cycle <= 2; cycle++ {
-		if _, err := l.Claim(claims.Request{Repo: "o/r", Issue: 63, Holder: "alice", Kind: claims.KindHuman, TTL: time.Minute}); err != nil {
+		if _, err := l.Claim(claims.Request{Repo: "o/r", Issue: 63, Holder: "alice", Kind: claims.KindContributor, TTL: time.Minute}); err != nil {
 			t.Fatal(err)
 		}
 		wait(cycle, cycle-1)

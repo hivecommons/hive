@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -159,4 +160,25 @@ func (h *ContributeWSHub) recordRefusedHumanClaim(repoFull string, number int, r
 		h.logger.Warn("[claims] human claim not recorded after refusing a contributor",
 			"repo", repoFull, "number", number, "by", login, "error", err)
 	}
+}
+
+// ContributorIssueActive reports a connected task or resumable lease, including
+// bundle members. The forge's claim marker can expire before these holds do.
+func (h *ContributeWSHub) ContributorIssueActive(repo string, number int, now time.Time) bool {
+	if h == nil {
+		return false
+	}
+	key := claims.Key(h.canonicalRepoKey(repo), number)
+	h.mu.RLock()
+	for _, conn := range h.connections {
+		conn.mu.Lock()
+		held := slices.Contains(conn.currentTask.heldKeys(), key)
+		conn.mu.Unlock()
+		if held {
+			h.mu.RUnlock()
+			return true
+		}
+	}
+	h.mu.RUnlock()
+	return h.leasedIssueKeys("", now)[key]
 }
