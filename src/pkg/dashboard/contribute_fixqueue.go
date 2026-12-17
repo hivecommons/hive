@@ -499,7 +499,10 @@ func (h *ContributeWSHub) dispatchFixes(conns []*ContributorConnection, boundary
 }
 
 // dispatchFixesHeld is dispatchFixes that also reports whether dispatch
-// stopped because a queued PR's state could not be read (dropClosedFixes).
+// stopped without serving anything the target can take: a queued PR's state
+// could not be read (dropClosedFixes), or every queued fix is offerable to
+// another relay only (an author's recorded direction, a repository the
+// target is push-held from).
 func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boundary bool) (*WSMessage, bool) {
 	var target *ContributorConnection
 	var targetPong time.Time
@@ -542,7 +545,6 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		}
 		// Filter out fixes this target cannot take.
 		var filtered []fixqueue.Item
-		authorHeld := false
 		pushHeld := false
 		for _, it := range next {
 			repo := h.canonicalRepoKey(it.Repo)
@@ -553,7 +555,6 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 				// other contributor's ready from taking it while it waits
 				// for the author. The item stays queued; it is not dropped,
 				// and the relay takes ordinary work rather than idling.
-				authorHeld = true
 				continue
 			}
 			if _, isHeld := h.contributorRepoPushHeldLogin(target.profile.GitHubUsername, repo, time.Now()); isHeld {
@@ -571,16 +572,15 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 			filtered = append(filtered, it)
 		}
 		if len(filtered) == 0 || pushHeld {
-			if authorHeld || pushHeld {
-				// Everything queued right now is another contributor's
-				// recorded direction, or lives in a repository this target
-				// is push-held from: report it like a hold so the relay
-				// takes ordinary work and the fixes wait for a relay that
-				// can push them. A coalesced partner being push-held holds
-				// the whole set too: the scheduler's preview check compares
-				// against the unfiltered queue, so a partial dispatch would
-				// be refused and retried without end.
-			}
+			// Everything queued right now is another contributor's
+			// recorded direction, or lives in a repository this target
+			// is push-held from: report it like a hold so the relay
+			// takes ordinary work and the fixes wait for a relay that
+			// can push them. A coalesced partner being push-held holds
+			// the whole set too: the scheduler's preview check compares
+			// against the unfiltered queue, so a partial dispatch would
+			// be refused and retried without end.
+			held = true
 			break
 		}
 		next = filtered
@@ -969,7 +969,9 @@ func (h *ContributeWSHub) selectFixTask(c *ContributorConnection) *WSMessage {
 	}
 	if held {
 		// A queued PR's state could not be read this tick (GitHub trouble or
-		// a low API budget). The fix stays queued and is tried again on the
+		// a low API budget), or every queued fix is another contributor's
+		// recorded direction or a fix in a repository this relay is
+		// push-held from. The fix stays queued and is tried again on the
 		// next ready; meanwhile the relay takes ordinary work rather than
 		// sitting idle. The worst case is a fix that starts a little late.
 		return nil
