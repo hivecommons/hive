@@ -1,1 +1,0 @@
-- CI now runs the `bin/lib` node suites (including the agent-pane guard's own test from #24886, which shipped unwired) and a guard that fails when any `bin/` node test is not run by a workflow; every guarded test binary also finishes the agent-pane guard from TestMain, so its private `TMUX_TMPDIR` is probed and removed instead of leaking on the runner (#24949).
