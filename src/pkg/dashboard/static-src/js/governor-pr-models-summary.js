@@ -16,11 +16,26 @@
       ['not_enough_data', 'Not enough data', 'Below the minimum sample: never judged Good or Poor'],
     ];
     const GOV_PR_MODEL_SUMMARY_COLUMNS = {
-      merged_prs: 'Merged PRs',
-      merge_rate: 'Merge rate',
-      first_pass_rate: 'First pass',
-      time_to_merge: 'Time to merge',
-      cost_per_merged_pr: 'Cost / merged PR',
+      merged_prs: {
+        label: 'Merged PRs',
+        help: 'Of this model’s PRs in the selected window, how many merged. This is the sample size. Below the minimum in Settings → Dashboard → Model effectiveness rank, the row is unranked. Give small samples less weight.',
+      },
+      merge_rate: {
+        label: 'Merge rate',
+        help: 'Merged PRs divided by all decided PRs (merged or closed without merging). This shows how often the model’s work is accepted. Higher is better. Give small gaps less weight, especially with few decided PRs.',
+      },
+      first_pass_rate: {
+        label: 'First pass',
+        help: 'Share of merged PRs that needed no fix attempts, review rework or follow-up commits. This shows how much follow-up the model’s accepted work needs. Higher is better. Compare with the hive’s first-pass baseline.',
+      },
+      time_to_merge: {
+        label: 'Time to merge',
+        help: 'Median time from opening a PR to merging it. This reflects both rework and review waits. Lower is better. Compare within the same repos to account for differences in review practices.',
+      },
+      cost_per_merged_pr: {
+        label: 'Cost / merged PR',
+        help: 'Estimated cost from reported token usage divided by merged PRs. This measures the cost of getting work merged. A dash means no estimate is available. Lower is better at similar first-pass and merge rates.',
+      },
     };
 
     async function loadGovernorPRModelsSummary(force, windowName = govPRModelsWindow) {
@@ -86,8 +101,14 @@
       const rows = Array.isArray(d.rows) ? d.rows : [];
       if (!rows.length) return '<div class="gov-pr-models-empty">No agent-authored PRs in window.</div>';
       // Only the columns some row has data for (the server lists them).
-      const cols = (Array.isArray(d.columns) && d.columns.length ? d.columns : ['merged_prs']).filter(c => GOV_PR_MODEL_SUMMARY_COLUMNS[c]);
-      const head = `<div class="gov-pr-verdict-row gov-pr-verdict-colhead" aria-hidden="true"><div>Model</div><div class="gov-pr-verdict-nums">${cols.map(c => `<div>${escapeHtml(GOV_PR_MODEL_SUMMARY_COLUMNS[c])}</div>`).join('')}</div></div>`;
+      const cols = (Array.isArray(d.columns) && d.columns.length ? d.columns : ['merged_prs'])
+        .filter(key => Object.hasOwn(GOV_PR_MODEL_SUMMARY_COLUMNS, key))
+        .map(key => ({ key, ...GOV_PR_MODEL_SUMMARY_COLUMNS[key] }));
+      const helpHeaders = cols.map(({ label, help }) => {
+        const name = escapeHtml(label);
+        return `<div role="group" aria-label="${name}" tabindex="0" title="${escapeHtml(help)}">${name}</div>`;
+      }).join('');
+      const head = `<div class="gov-pr-verdict-row gov-pr-verdict-colhead"><div>Model</div><div class="gov-pr-verdict-nums">${helpHeaders}</div></div>`;
       const groups = GOV_PR_MODEL_VERDICTS.map(([verdict, label, help]) => {
         const inGroup = rows.filter(r => r.verdict === verdict);
         if (!inGroup.length) return '';
@@ -102,7 +123,7 @@
           const tip = `${heading} · ${r.setup || 'unknown'}\n${r.configuration || ''}${seen}\n${label}: ${r.reason || ''}${interval}\n\nClick for the detailed analysis of this model.`;
           return `<button type="button" class="gov-pr-verdict-row verdict-${verdict}" data-action="openGovernorPRModelDetail" data-arg0="${escapeHtml(model)}" title="${escapeHtml(tip)}">
             <div><div class="gov-pr-model-name"><b>${escapeHtml(heading)}</b><span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div><div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div><div class="gov-pr-model-sub gov-pr-verdict-reason">${escapeHtml(r.reason || '')}</div></div>
-            <div class="gov-pr-verdict-nums">${cols.map(c => `<div data-label="${escapeHtml(GOV_PR_MODEL_SUMMARY_COLUMNS[c])}">${escapeHtml(governorPRModelSummaryValue(r, c))}</div>`).join('')}</div>
+            <div class="gov-pr-verdict-nums">${cols.map(({ key, label, help }) => `<div data-label="${escapeHtml(label)}" title="${escapeHtml(help)}">${escapeHtml(governorPRModelSummaryValue(r, key))}</div>`).join('')}</div>
           </button>${governorPRModelSummaryBreakdownHtml(r)}`;
         }).join('');
         return `<div class="gov-pr-verdict-group verdict-${verdict}"><div class="gov-pr-verdict-head" title="${escapeHtml(help)}">${escapeHtml(label)} · ${inGroup.length}</div>${items}</div>`;

@@ -1,0 +1,62 @@
+package hivectl
+
+import (
+	"runtime/debug"
+	"sort"
+)
+
+// What `hivectl capabilities` reports (#24536, #24540): a client that drives
+// hivectl — a desktop app, a script, the terminal UI of another release —
+// asks which features this binary has instead of guessing from its version
+// string. Feature names are only ever added; a removed feature is a major bump
+// of CapabilitiesSchema. Readers ignore features and fields they do not know.
+
+const (
+	// CapabilitiesSchema names the shape of the capabilities report.
+	CapabilitiesSchema = "hive.capabilities/v1"
+
+	// ProfilesSchema is the schema name profiles.yml is reported under; its
+	// version is ProfilesVersion.
+	ProfilesSchema = "hive.profiles"
+
+	// FeatureProfilesPreserveUnknown means every save of profiles.yml keeps
+	// keys this hivectl does not recognise — at the top level, in each
+	// profile, relay, repository selection, tracked hub and preset — so a
+	// client may share the file with a newer hivectl without losing fields.
+	FeatureProfilesPreserveUnknown = "profiles.preserve_unknown"
+)
+
+// Capabilities is the `hivectl capabilities` report.
+type Capabilities struct {
+	Schema         string         `json:"schema" yaml:"schema"`
+	HivectlVersion string         `json:"hivectl_version" yaml:"hivectl_version"`
+	Schemas        map[string]int `json:"schemas" yaml:"schemas"`
+	Features       []string       `json:"features" yaml:"features"`
+}
+
+// Features lists the features this hivectl supports, sorted.
+func Features() []string {
+	features := []string{FeatureProfilesPreserveUnknown}
+	sort.Strings(features)
+	return features
+}
+
+// CurrentCapabilities reports this binary's version, the versions of the
+// schemas it writes, and its features.
+func CurrentCapabilities() Capabilities {
+	return Capabilities{
+		Schema:         CapabilitiesSchema,
+		HivectlVersion: hivectlVersion(),
+		Schemas:        map[string]int{ProfilesSchema: ProfilesVersion},
+		Features:       Features(),
+	}
+}
+
+// hivectlVersion is the module version the binary was built from, or
+// "(devel)" for a source build.
+func hivectlVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+		return info.Main.Version
+	}
+	return "(devel)"
+}
