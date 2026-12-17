@@ -1896,28 +1896,12 @@ func applyJiraWorkSourcePatch(j *config.JiraSourceConfig, patch *workSourceJiraP
 }
 
 // validateJiraRepoRules reports the first rule without a selector or without an
-// owner/name repo.
+// owner/name repo, using the same check the Jira source build applies.
 func validateJiraRepoRules(rules []config.JiraRepoRuleConfig) string {
-	for i, r := range rules {
-		if r.Component == "" && r.Label == "" {
-			return fmt.Sprintf("jira repos[%d] needs a component or a label", i)
-		}
-		if !dashboardOwnerRepoPattern.MatchString(r.Repo) || hasDotSegment(r.Repo) {
-			return fmt.Sprintf("jira repos[%d] repo must use owner/name", i)
-		}
+	if err := config.ValidateJiraRepoRules(rules); err != nil {
+		return err.Error()
 	}
 	return ""
-}
-
-// hasDotSegment reports a "." or ".." path segment, which the owner/name
-// pattern alone accepts.
-func hasDotSegment(repo string) bool {
-	for _, seg := range strings.Split(repo, "/") {
-		if seg == "." || seg == ".." {
-			return true
-		}
-	}
-	return false
 }
 
 var dashboardSecretRefPattern = regexp.MustCompile(`^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))$`)

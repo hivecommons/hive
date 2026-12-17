@@ -176,6 +176,13 @@ func buildLinearSource(cfg config.WorkSourceConfig, deps PrimaryDeps) (WorkSourc
 
 func buildJiraSource(cfg config.WorkSourceConfig, deps PrimaryDeps) (WorkSource, error) {
 	c := cfg.Jira
+	// Repos rules are validated here as well as on the dashboard PUT, so a
+	// rule written straight into hive.yaml cannot be silently ignored (no
+	// selector) or send a malformed repo into Issue.Repo: like a bad TLS
+	// setting, it is a construction error and the cycle fails closed.
+	if err := config.ValidateJiraRepoRules(c.Repos); err != nil {
+		return nil, fmt.Errorf("work_source.jira: %w", err)
+	}
 	apiToken, err := resolveSecretRef("work_source.jira.api_token", c.APIToken)
 	if err != nil {
 		return nil, err

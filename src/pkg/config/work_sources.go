@@ -171,6 +171,37 @@ type JiraRepoRuleConfig struct {
 	Repo      string `yaml:"repo" json:"repo"`
 }
 
+// jiraRepoRuleRepoPattern is the owner/name spelling a repos rule must use.
+var jiraRepoRuleRepoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
+// ValidateJiraRepoRules reports the first repos rule without a component or
+// label selector, or whose repo is not a plain owner/name. The dashboard PUT
+// and the Jira source build share it, so a rule written straight into
+// hive.yaml is refused the same way one sent through the dashboard is.
+func ValidateJiraRepoRules(rules []JiraRepoRuleConfig) error {
+	for i, r := range rules {
+		if strings.TrimSpace(r.Component) == "" && strings.TrimSpace(r.Label) == "" {
+			return fmt.Errorf("jira repos[%d] needs a component or a label", i)
+		}
+		repo := strings.TrimSpace(r.Repo)
+		if !jiraRepoRuleRepoPattern.MatchString(repo) || hasDotSegment(repo) {
+			return fmt.Errorf("jira repos[%d] repo must use owner/name", i)
+		}
+	}
+	return nil
+}
+
+// hasDotSegment reports a "." or ".." path segment, which the owner/name
+// pattern alone accepts.
+func hasDotSegment(repo string) bool {
+	for _, seg := range strings.Split(repo, "/") {
+		if seg == "." || seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 // ForgeWorkRepoSourceConfig maps one forge project/repository to the repository
 // Hive agents should clone. WorkRepo defaults to Repo.
 type ForgeWorkRepoSourceConfig struct {
