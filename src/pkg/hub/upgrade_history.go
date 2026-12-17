@@ -95,6 +95,10 @@ func (u *upgradeHistoryStore) open(hiveID string) (spoke.UpgradeAttempt, bool) {
 // (the channel moved mid-attempt) is still the same attempt — the target is
 // updated so the row names what finally landed.
 func (u *upgradeHistoryStore) start(hiveID, from, target, trigger string, at time.Time) {
+	u.startWithActor(hiveID, from, target, trigger, "", at)
+}
+
+func (u *upgradeHistoryStore) startWithActor(hiveID, from, target, trigger, actor string, at time.Time) {
 	if u == nil || hiveID == "" {
 		return
 	}
@@ -102,7 +106,7 @@ func (u *upgradeHistoryStore) start(hiveID, from, target, trigger string, at tim
 	defer u.mu.Unlock()
 	list := u.byID[hiveID]
 	if n := len(list); n > 0 && list[n-1].Open() {
-		if at.Sub(list[n-1].StartedAt) < upgradeHistoryRecentFor {
+		if actor == "" && at.Sub(list[n-1].StartedAt) < upgradeHistoryRecentFor {
 			if target != "" {
 				list[n-1].Target = target
 			}
@@ -124,6 +128,7 @@ func (u *upgradeHistoryStore) start(hiveID, from, target, trigger string, at tim
 		Target:    target,
 		From:      from,
 		Trigger:   trigger,
+		StartedBy: actor,
 		StartedAt: at.UTC(),
 	})
 	u.byID[hiveID] = trimUpgradeHistory(list, upgradeHistoryMax())
