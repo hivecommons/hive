@@ -5528,6 +5528,8 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			if _, fix := s.contributor.fixTasks[msg.TaskID]; fix {
 				if fixGenerationAccepted(msg.TaskGen, s.contributor.fixTaskGens[msg.TaskID]) {
 					s.contributor.noteFixReportedLocked(msg.TaskID)
+					// Renew the fix task lease on progress.
+					h.fixQueue().RenewLease(s.contributor.profile.GitHubUsername, msg.TaskID, fixqueue.DefaultLeaseTTL)
 					s.contributor.mu.Unlock()
 					return
 				}

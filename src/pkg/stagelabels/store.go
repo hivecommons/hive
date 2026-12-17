@@ -3764,6 +3764,22 @@ func (s *Store) ByAuthor(login string, stage Stage) []AuthorItem {
 	return out
 }
 
+// ByStage returns every record in the given stage, regardless of author,
+// sorted by key so the dashboard view is stable across polls.
+func (s *Store) ByStage(stage Stage) []AuthorItem {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []AuthorItem
+	for k, r := range s.items {
+		if stage != None && r.Stage != stage {
+			continue
+		}
+		out = append(out, AuthorItem{Key: k, Record: r})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}
+
 // Dwell resolves the stalled threshold for stage: the override for its
 // slug when set, else the table default. 0 means never stalled.
 func Dwell(stage Stage, overrides map[string]time.Duration) time.Duration {

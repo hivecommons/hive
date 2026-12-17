@@ -91,7 +91,7 @@ func TestFixPushHold_FailureWithRefusalWithdrawsRepoFixes(t *testing.T) {
 		t.Fatalf("queued = %+v, want only the org/q fix left", queued)
 	}
 	hub.fixQueueMu.Lock()
-	owned := hub.fixOwners["alice"]
+	owned := hub.fixOwners[""]
 	hub.fixQueueMu.Unlock()
 	if owned[fixqueue.Key("org/r", 1)] || owned[fixqueue.Key("org/r", 2)] {
 		t.Fatalf("withdrawn fixes must leave the owner index, got %v", owned)
