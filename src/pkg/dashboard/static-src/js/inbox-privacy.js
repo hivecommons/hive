@@ -12,7 +12,37 @@
 
     let _inboxPrivacyPending = null;
     function inboxPrivacyPeople() { return ((_inboxCache || {}).access_people) || []; }
-    function inboxPrivacyCanEdit() { return typeof inboxFoldersCanFile === 'function' && inboxFoldersCanFile(); }
+    // Item and folder privacy is owner-only on the server. Do not render a
+    // lock that would answer 403 to a read-writer.
+    function inboxPrivacyCanEdit() {
+      return typeof inboxFoldersCanFile === 'function' && inboxFoldersCanFile() &&
+        typeof viewerIsOwner === 'function' && viewerIsOwner();
+    }
+    // Folder lifecycle (rename, delete, privacy) is owner-only; filing into
+    // and out of public folders stays available to read-writers.
+    function inboxFolderLifecycleCanEdit() { return inboxPrivacyCanEdit(); }
+    // A private folder is not a move destination for a non-owner, and an item
+    // inside one cannot be moved out by a non-owner. The server enforces the
+    // same rule; this keeps the rail and picker from offering a 403.
+    function inboxFolderIsPrivate(id) {
+      const sid = id || 'inbox';
+      const systems = (_inboxCache || {}).system_folders;
+      if (Array.isArray(systems)) {
+        const sf = systems.find(f => f.id === sid || (sid === 'inbox' && f.kind === 'root'));
+        if (sf) return !!sf.private;
+      }
+      const cf = (((_inboxCache || {}).folders) || []).find(f => f.id === id);
+      return !!(cf && cf.private);
+    }
+    function inboxFolderDropAllowed(id) {
+      if (inboxFolderLifecycleCanEdit()) return true;
+      return !inboxFolderIsPrivate(id);
+    }
+    function inboxItemMoveAllowed(it) {
+      if (!it) return true;
+      if (inboxFolderLifecycleCanEdit()) return true;
+      return !inboxFolderIsPrivate(it.folder_id || '');
+    }
     function inboxPersonLabel(p) { return p && (p.name || p.identity) || 'unknown'; }
 
     function inboxPrivacyPeopleHtml(selected, fieldPrefix) {

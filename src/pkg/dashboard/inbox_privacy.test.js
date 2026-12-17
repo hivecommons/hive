@@ -62,6 +62,15 @@ test('an empty access list renders the explicit nobody message', () => {
   assert.doesNotMatch(out, /type="checkbox"/);
 });
 
+test('the privacy lock is owner-only, matching the server gate', () => {
+  const src = [fnSrc('inboxPrivacyCanEdit'), 'return inboxPrivacyCanEdit();'].join('\n');
+  // eslint-disable-next-line no-new-func
+  const canEdit = (canFile, owner) => new Function('inboxFoldersCanFile', 'viewerIsOwner', src)(canFile, owner);
+  assert.equal(canEdit(() => true, () => true), true, 'owner should see the lock');
+  assert.equal(canEdit(() => true, () => false), false, 'read-writer must not see a lock that 403s');
+  assert.equal(canEdit(() => false, () => true), false, 'a viewer who cannot file must not see the lock');
+});
+
 test('a hostile folder name renders inert text in the dialog title', () => {
   const src = [fnSrc('inboxFolderPrivacyTitle'), "return inboxFolderPrivacyTitle('<img src=x onerror=alert(1)>');"].join('\n');
   // eslint-disable-next-line no-new-func

@@ -128,7 +128,10 @@
       const open = inboxFolderGroupOpen();
       const row = (id, icon, name, extra) => {
         const sel = (_inboxFolderSel || '') === id;
-        return '<div class="inbox-folder-row' + (sel ? ' is-selected' : '') + '" data-inbox-drop="' + escapeHtml(id) + '">' +
+        // A private folder is not a drop target for a non-owner: the server
+        // refuses that move, so do not offer it.
+        const droppable = typeof inboxFolderDropAllowed === 'function' ? inboxFolderDropAllowed(id) : true;
+        return '<div class="inbox-folder-row' + (sel ? ' is-selected' : '') + '"' + (droppable ? ' data-inbox-drop="' + escapeHtml(id) + '"' : '') + '>' +
           '<button type="button" class="inbox-folder-select" data-action="inboxFolderSelect" data-ux-tier="beginner" data-arg0="' + escapeHtml(id) + '"' + (sel ? ' aria-current="true"' : '') + ' title="' + escapeHtml(name) + '">' +
           '<span class="inbox-folder-icon" aria-hidden="true">' + icon + '</span><span class="inbox-folder-name">' + escapeHtml(name) + '</span></button>' +
           inboxFolderCountHtml(counts[id]) + (extra || '') + '</div>';
@@ -143,6 +146,9 @@
       const systems = (_inboxCache || {}).system_folders;
       const hasRoot = Array.isArray(systems) ? systems.some(f => f.kind === 'root') : true;
       const privacyBtn = typeof inboxFolderPrivacyButtonHtml === 'function' ? inboxFolderPrivacyButtonHtml : () => '';
+      // Rename and delete are owner-only now; do not show the menu to a
+      // read-writer who would get 403.
+      const canManage = typeof inboxFolderLifecycleCanEdit === 'function' ? inboxFolderLifecycleCanEdit() : canFile;
       return '<nav class="inbox-folders-rail" id="inbox-folders-rail" aria-label="Mailboxes">' +
         '<div class="inbox-folders-head-row">' +
         '<button type="button" class="inbox-folders-head" data-action="inboxFolderToggleGroup" data-ux-tier="beginner" aria-expanded="' + (open ? 'true' : 'false') + '" title="' + (open ? 'Collapse' : 'Expand') + ' the folder list"><span class="inbox-folder-chevron" aria-hidden="true">' + (open ? '▾' : '▸') + '</span> Folders</button>' +
@@ -150,7 +156,7 @@
         '</div>' +
         '<div class="inbox-folders-list"' + (open ? '' : ' hidden') + '>' +
         (hasRoot ? row('', '📥', 'Inbox', privacyBtn('inbox', 'Inbox')) : '') +
-        folders.map(f => row(f.id, '📁', f.name, (canFile ? editBtn(f) : '') + privacyBtn(f.id, f.name))).join('') +
+        folders.map(f => row(f.id, '📁', f.name, (canManage ? editBtn(f) : '') + privacyBtn(f.id, f.name))).join('') +
         '</div>' +
         // The system views (Archive, Trash) sit in their own group.
         (typeof inboxMailRailHtml === 'function' ? inboxMailRailHtml() : '') +
@@ -441,14 +447,18 @@
       // visible, then the visible folders. A hidden folder is not offered.
       const systems = (_inboxCache || {}).system_folders;
       const hasRoot = Array.isArray(systems) ? systems.some(f => f.kind === 'root') : true;
-      const entries = (hasRoot ? [{ id: '', label: '📥 Inbox', run: () => inboxMoveItems([src + '/' + id], '') }] : [])
-        .concat(folders.map(f => ({ id: f.id, label: '📁 ' + f.name, run: () => inboxMoveItems([src + '/' + id], f.id) })));
+      const dropAllowed = fId => (typeof inboxFolderDropAllowed === 'function' ? inboxFolderDropAllowed(fId) : true);
+      const entries = (hasRoot && dropAllowed('inbox') ? [{ id: '', label: '📥 Inbox', run: () => inboxMoveItems([src + '/' + id], '') }] : [])
+        .concat(folders.filter(f => dropAllowed(f.id)).map(f => ({ id: f.id, label: '📁 ' + f.name, run: () => inboxMoveItems([src + '/' + id], f.id) })));
       inboxPopMenu(btn, '<div class="ham-menu inbox-share-menu" role="menu" aria-label="Move to folder" tabindex="-1">' + entries.map(a =>
         '<button type="button" role="menuitem" class="ham-menu-item' + (a.id === cur ? ' ham-menu-item-hinted' : '') + '" tabindex="-1" data-inbox-move-dest="' + escapeHtml(a.id) + '"' + (a.id === cur ? ' aria-disabled="true"' : '') + '><span>' + escapeHtml(a.label) + (a.id === cur ? ' (current)' : '') + '</span></button>').join('') + '</div>',
         d => { const a = entries.find(x => x.id === d.inboxMoveDest); if (a && a.id !== cur) a.run(); });
     }
     function inboxMoveButtonHtml(it) {
       if (!inboxFoldersCanFile()) return '';
+      // A non-owner cannot move an item out of a private folder: do not show
+      // the control that would 403.
+      if (typeof inboxItemMoveAllowed === 'function' && !inboxItemMoveAllowed(it)) return '';
       return '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-move" data-action="inboxMoveMenu" data-ux-tier="beginner" data-arg0="' + escapeHtml(it.source) + '" data-arg1="' + escapeHtml(it.id) + '" data-arg-types="s,s,t" aria-haspopup="menu" aria-expanded="false" aria-label="Move to folder" title="Move to folder (or drag the item onto a folder)">📁</button>';
     }
 

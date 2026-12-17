@@ -167,12 +167,18 @@ type InboxItemPrivacyResponse struct {
 	Access  []string `json:"access"`
 }
 
-// handleInboxItemPrivacy (owner or read-write) sets one item's privacy. The
-// caller must already be able to see the item: an unknown item and one the
-// caller cannot see answer the same 404, so this action never reveals an
-// item's existence. Audited as inbox_item_privacy.
+// handleInboxItemPrivacy (owner only) sets one item's privacy. The owner may
+// change the privacy of an item that is currently hidden from them, which is
+// the path back from an access list that omitted them; a read-writer cannot
+// hide an item from the owner. Audited as inbox_item_privacy.
 func (s *Server) handleInboxItemPrivacy(w http.ResponseWriter, r *http.Request) {
 	if !requireInboxShareRole(w, r) {
+		return
+	}
+	// Item privacy is lifecycle like folder privacy: owner only, so a listed
+	// read-writer cannot hide an item from the owner.
+	if !isOwnerRole(r.Header.Get("X-Hive-Role")) {
+		jsonError(w, "owner access required", http.StatusForbidden)
 		return
 	}
 	svc, ok := s.inboxService(w)
@@ -189,11 +195,18 @@ func (s *Server) handleInboxItemPrivacy(w http.ResponseWriter, r *http.Request) 
 		jsonError(w, "source and item_id are required", http.StatusBadRequest)
 		return
 	}
-	if !s.inboxItemVisibleToRequest(r, svc, source, id) {
+	// The owner may change the privacy of an item they can no longer see:
+	// that is the path back from an access list that omitted them. Existence
+	// is checked without the visibility gate, and an unknown key is a 404.
+	if _, found, _ := svc.Find(r.Context(), source, id); !found {
 		jsonError(w, "unknown inbox item", http.StatusNotFound)
 		return
 	}
 	access := s.inboxEffectiveAccess(req.Access)
+	if req.Private && len(access) == 0 {
+		jsonError(w, "a private item needs at least one person with hive access", http.StatusBadRequest)
+		return
+	}
 	key := inbox.Key(source, id)
 	if err := s.inboxSetItemPrivacy(svc, key, inbox.Privacy{Private: req.Private, Access: access}); err != nil {
 		jsonError(w, "could not save item privacy: "+err.Error(), http.StatusInternalServerError)
@@ -219,9 +232,10 @@ type InboxFolderPrivacyResponse struct {
 	Access   []string `json:"access"`
 }
 
-// handleInboxFolderPrivacy (owner or read-write) sets one folder's privacy,
-// including the Inbox root and the Archive and Trash mailboxes. A folder the
-// caller cannot see answers the same 404 as an unknown one. Audited as
+// handleInboxFolderPrivacy (owner only) sets one folder's privacy, including
+// the Inbox root and the Archive and Trash mailboxes. The owner may change
+// the privacy of a folder that is currently hidden from them, which is the
+// path back from an access list that omitted them. Audited as
 // inbox_folder_privacy.
 func (s *Server) handleInboxFolderPrivacy(w http.ResponseWriter, r *http.Request) {
 	if !requireInboxShareRole(w, r) {
@@ -257,18 +271,18 @@ func (s *Server) handleInboxFolderPrivacy(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	// A caller who cannot see the folder must not learn it exists.
-	v := s.inboxViewer(r)
-	f, found := fs.Folder("", id)
-	if !found {
-		jsonError(w, "no such folder", http.StatusNotFound)
-		return
-	}
-	if !v.CanSeeFolder(f.Kind, inbox.Privacy{Private: f.Private, Access: f.Access}) {
+	// The owner may change the privacy of a folder they can no longer see:
+	// that is the path back from an access list that omitted them. Existence
+	// is checked without the visibility gate; an unknown id is a 404.
+	if _, found := fs.Folder("", id); !found {
 		jsonError(w, "no such folder", http.StatusNotFound)
 		return
 	}
 	access := s.inboxEffectiveAccess(req.Access)
+	if req.Private && len(access) == 0 {
+		jsonError(w, "a private folder needs at least one person with hive access", http.StatusBadRequest)
+		return
+	}
 	if err := s.inboxSetFolderPrivacy(svc, id, inbox.Privacy{Private: req.Private, Access: access}); err != nil {
 		jsonError(w, "could not save folder privacy: "+err.Error(), http.StatusInternalServerError)
 		return
