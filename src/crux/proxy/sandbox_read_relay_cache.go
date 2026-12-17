@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -79,7 +80,7 @@ func (c *sandboxReadCache) get(key string) (sandboxReadCacheEntry, bool) {
 
 func (c *sandboxReadCache) put(key string, header http.Header, body []byte, now time.Time) {
 	etag, lastMod := header.Get("ETag"), header.Get("Last-Modified")
-	if etag == "" && lastMod == "" {
+	if (etag == "" && lastMod == "") || strings.Contains(strings.ToLower(header.Get("Cache-Control")), "no-store") {
 		return
 	}
 	c.mu.Lock()
@@ -119,6 +120,12 @@ func sandboxReadCacheKey(host string, req *http.Request, d SandboxReadDecision) 
 		return ""
 	}
 	if host != sandboxReadAPIHost && host != sandboxReadRawHost {
+		return ""
+	}
+	// Only repository content is cached. Account-scoped and volatile API paths
+	// (/user, /notifications, /rate_limit, /installation, /search ...) are never
+	// stored or served from the cache.
+	if host == sandboxReadAPIHost && !strings.HasPrefix(req.URL.Path, "/repos/") {
 		return ""
 	}
 	for _, h := range []string{"If-None-Match", "If-Modified-Since", "If-Match", "If-Unmodified-Since", "If-Range", "Range"} {

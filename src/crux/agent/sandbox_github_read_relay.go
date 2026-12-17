@@ -63,7 +63,7 @@ Replace OWNER, REPO, NUMBER and the commit IDs with the assigned task's values:
   curl -fsS --proxy-cacert "$SSL_CERT_FILE" 'https://api.github.com/repos/OWNER/REPO/pulls/NUMBER/reviews?per_page=100'
   curl -fsS --proxy-cacert "$SSL_CERT_FILE" -H 'Accept: application/vnd.github.diff' 'https://api.github.com/repos/OWNER/REPO/compare/PREVIOUS...HEAD'
 
-The command gh api works for REST GETs through the same relay (for example gh api repos/OWNER/REPO/pulls/NUMBER), but gh pr view, gh pr list and other gh commands that use GraphQL are refused, so use gh api REST paths instead. Use pulls/NUMBER/comments for inline review comments, issues/NUMBER/comments for PR conversation comments, and contents/PATH?ref=HEAD for source at a specific commit. Follow GitHub's Link header for further pages. Use local git for commits and files already in the checkout. Use the task's Hive relay for any authorized write.
+Plain gh works read-only through the relay, including gh pr view and gh pr list (GraphQL queries are forwarded; mutations are refused). gh api REST GETs also work (for example gh api repos/OWNER/REPO/pulls/NUMBER). Use pulls/NUMBER/comments for inline review comments, issues/NUMBER/comments for PR conversation comments, and contents/PATH?ref=HEAD for source at a specific commit. Follow GitHub's Link header for further pages. Use local git for commits and files already in the checkout. Use the task's Hive relay for any authorized write.
 ---
 `
 

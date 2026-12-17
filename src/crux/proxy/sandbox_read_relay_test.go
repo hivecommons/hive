@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -401,14 +402,88 @@ func TestSandboxReadRelayRefusesNon443Connect(t *testing.T) {
 	}
 }
 
-func TestSandboxReadRelayNoTokenForwardsAnonymously(t *testing.T) {
+func TestSandboxReadRelayNoTokenFailsClosed(t *testing.T) {
 	h := newRelayHarness(t, func() (string, error) { return "", fmt.Errorf("mint failed") })
 	user, release := enrollKey(t, h.relay, "deps")
 	defer release()
 	tc, _ := h.connect(t, user, "api.github.com:443")
-	_ = roundTrip(t, tc, "GET", "api.github.com", "/rate_limit", map[string]string{"Authorization": "token AGENT_SUPPLIED"})
-	if got := h.seen()[0].Header.Get("Authorization"); got != "" {
-		t.Fatalf("upstream Authorization = %q, want none: the agent's header must not ride through", got)
+	resp := roundTrip(t, tc, "GET", "api.github.com", "/repos/o/r", map[string]string{"Authorization": "token AGENT_SUPPLIED"})
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503 rather than an anonymous downgrade", resp.StatusCode)
+	}
+	if len(h.seen()) != 0 {
+		t.Fatal("nothing may reach GitHub without the read credential")
+	}
+}
+
+func TestSandboxReadGraphQLReadOnly(t *testing.T) {
+	q := func(s string) []byte {
+		b, _ := json.Marshal(map[string]any{"query": s, "variables": map[string]any{}})
+		return b
+	}
+	ok := []string{
+		`query PullRequestByNumber($n: Int!) { repository(owner: "o", name: "r") { pullRequest(number: $n) { title body } } }`,
+		`{ viewer { login } }`,
+		"query PRList($q: String!) { search(query: $q, type: ISSUE, first: 30) { nodes { ...F } } }\nfragment F on PullRequest { number title }",
+		`query { a(s: "mutation { x }") } # mutation`,
+	}
+	for _, d := range ok {
+		if err := sandboxReadGraphQLReadOnly(q(d)); err != nil {
+			t.Errorf("read-only query refused: %v\n%s", err, d)
+		}
+	}
+	bad := [][]byte{
+		q(`mutation { addStar(input:{starrableId:"x"}) { clientMutationId } }`),
+		q(`subscription { x }`),
+		q(`query A { a } query B { b }`),
+		q(`query A { a } mutation M { m }`),
+		q(`query { a`),
+		q(`query { a }}`),
+		q(`fragment F on T { a }`),
+		q(`query { a(s: "unterminated) }`),
+		q(``),
+		[]byte(`[{"query":"query { a }"}]`),
+		[]byte(`{"variables":{}}`),
+		[]byte(`not json`),
+		[]byte(`{"query":"query { a }"}{"query":"mutation { m }"}`),
+	}
+	for _, b := range bad {
+		if sandboxReadGraphQLReadOnly(b) == nil {
+			t.Errorf("must be refused: %s", b)
+		}
+	}
+}
+
+func TestSandboxReadRelayForwardsOnlyReadOnlyGraphQL(t *testing.T) {
+	h := newRelayHarness(t, func() (string, error) { return testReadToken, nil })
+	user, release := enrollKey(t, h.relay, "deps")
+	defer release()
+	tc, _ := h.connect(t, user, "api.github.com:443")
+	post := func(query string) int {
+		body, _ := json.Marshal(map[string]any{"query": query})
+		req, _ := http.NewRequest("POST", "https://api.github.com/graphql", bytes.NewReader(body))
+		if err := req.Write(tc); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(tc), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if got := post(`query { viewer { login } }`); got != http.StatusOK {
+		t.Fatalf("read-only query status = %d", got)
+	}
+	if got := h.seen()[0].Header.Get("Authorization"); !strings.Contains(got, testReadToken) {
+		t.Fatalf("query must carry the relay credential, got %q", got)
+	}
+	if got := post(`mutation { addStar(input:{starrableId:"x"}) { clientMutationId } }`); got != http.StatusForbidden {
+		t.Fatalf("mutation status = %d, want 403", got)
+	}
+	if len(h.seen()) != 1 {
+		t.Fatal("a refused mutation must not reach GitHub")
 	}
 }
 

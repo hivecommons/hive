@@ -435,6 +435,15 @@ func (r *SandboxReadRelay) intercept(conn net.Conn, host string, kick *sandboxRe
 			return
 		}
 		d := SandboxReadPolicy(host, req.Method, req.URL.Path, req.URL.RawQuery)
+		if sandboxReadIsGraphQL(host, req) {
+			// The method policy refuses every API POST; the one it admits is a
+			// GraphQL document proven to be a single read-only query.
+			if gerr := sandboxReadGraphQLBody(req); gerr != nil {
+				d = SandboxReadDecision{Reason: gerr.Error()}
+			} else {
+				d = SandboxReadDecision{Allowed: true, Inject: true}
+			}
+		}
 		if d.Allowed && !sandboxReadRequestTargetsHost(req, host) {
 			// The policy and the credential decision were made for the CONNECT
 			// host; a request naming a different Host or an absolute URL for
@@ -483,6 +492,14 @@ func (r *SandboxReadRelay) intercept(conn net.Conn, host string, kick *sandboxRe
 		token := ""
 		if d.Inject {
 			token = r.readToken()
+		}
+		if d.Inject && token == "" && r.opts.Token != nil {
+			// Fail closed: a read token that cannot be minted must not
+			// downgrade the Job to anonymous requests that burn the shared
+			// per-IP limit; the Job gets an explicit, retryable error.
+			r.p.logger.Warn("sandbox read relay: refusing request, no read credential available", "agent", agentName, "host", host)
+			writeRelayUnavailable(client, "the GitHub read credential is unavailable; retry shortly")
+			return
 		}
 		applySandboxReadAuth(req, d, token)
 		if haveCached {
@@ -574,6 +591,11 @@ func (r *SandboxReadRelay) dialUpstream(host string) (net.Conn, error) {
 
 func writeRelayStatus(conn net.Conn, status int, msg, extraHeaders string) {
 	_, _ = fmt.Fprintf(conn, "HTTP/1.1 %d %s\r\n%sContent-Length: %d\r\nConnection: close\r\n\r\n%s", status, http.StatusText(status), extraHeaders, len(msg), msg)
+}
+
+func writeRelayUnavailable(w net.Conn, reason string) {
+	body, _ := json.Marshal(map[string]string{"message": "blocked by hive: " + reason})
+	_, _ = fmt.Fprintf(w, "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nRetry-After: 30\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
 }
 
 func writeRelayRefusal(w net.Conn, reason string) {
