@@ -209,3 +209,145 @@ func TestRecordDispatchPrunesAndCounts(t *testing.T) {
 		t.Fatalf("SignalAt = %v, want the latest dispatch", st.SignalAt[ClassHealth])
 	}
 }
+
+func TestRecordDispatchNilStateIsANoOp(t *testing.T) {
+	RecordDispatch(nil, Signal{Key: ClassHealth}, time.Now())
+}
+
+func TestDispatchesInWindowSkipsZeroAndCountsFuture(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	dispatches := []time.Time{
+		time.Time{},               // zero: never counted
+		now.Add(-time.Hour),       // in window
+		now.Add(-25 * time.Hour),  // aged out
+		now.Add(10 * time.Minute), // future: counts, failing closed on skew
+	}
+	if got := DispatchesInWindow(dispatches, now); got != 2 {
+		t.Fatalf("in-window dispatches = %d, want 2 (skip zero, count future, drop aged)", got)
+	}
+}
+
+func TestSnapshotSummariesCoverEveryShape(t *testing.T) {
+	t.Run("health degraded without failing checks", func(t *testing.T) {
+		snap := healthySnapshot()
+		snap.HealthOK = false
+		snap.HealthFailing = nil
+		if got := snap.healthSummary(); got != "degraded" {
+			t.Fatalf("healthSummary = %q, want %q", got, "degraded")
+		}
+	})
+	t.Run("provider quota detail while not exhausted", func(t *testing.T) {
+		snap := healthySnapshot()
+		snap.ProviderQuota = "claude: 80% of daily spend"
+		if got := snap.providerSummary(); got != "claude: 80% of daily spend" {
+			t.Fatalf("providerSummary = %q, want the detail passed through", got)
+		}
+	})
+	t.Run("provider quota exhausted without detail", func(t *testing.T) {
+		snap := healthySnapshot()
+		snap.ProviderQuotaExhausted = true
+		if got := snap.providerSummary(); got != "exhausted" {
+			t.Fatalf("providerSummary = %q, want %q", got, "exhausted")
+		}
+	})
+	t.Run("queue depth empty", func(t *testing.T) {
+		snap := healthySnapshot()
+		snap.LaneQueueDepths = nil
+		if got := snap.queueSummary(); got != "empty" {
+			t.Fatalf("queueSummary = %q, want %q", got, "empty")
+		}
+	})
+	t.Run("ci state settled but last failure retained", func(t *testing.T) {
+		snap := healthySnapshot()
+		snap.LastCIFailure = "org/repo#9 check lint"
+		if got := snap.ciSummary(); got != "org/repo#9 check lint" {
+			t.Fatalf("ciSummary = %q, want the last failure passed through", got)
+		}
+	})
+	t.Run("ci failures without a last failure", func(t *testing.T) {
+		snap := healthySnapshot()
+		snap.CIFailures = 2
+		if got := snap.ciSummary(); got != "2 recent failure signal(s)" {
+			t.Fatalf("ciSummary = %q, want the count without a last", got)
+		}
+	})
+}
+
+func TestSnapshotTableSkipsEmptyValues(t *testing.T) {
+	snap := Snapshot{HiveID: "hive-1", HealthOK: true}
+	rows := snap.Table()
+	byField := map[string]string{}
+	for _, r := range rows {
+		byField[r.Field] = r.Value
+	}
+	if _, ok := byField["Version"]; ok {
+		t.Fatal("table kept the empty Version row, want it skipped")
+	}
+	if _, ok := byField["Commit"]; ok {
+		t.Fatal("table kept the empty Commit row, want it skipped")
+	}
+	if byField["Health"] != "ok" || byField["Relay state"] != "0 online" {
+		t.Fatalf("table dropped a non-empty row: %+v", byField)
+	}
+}
+
+func TestDeriveSignalsDefaultsWhenDetailIsMissing(t *testing.T) {
+	t.Run("health without failing checks names the checks run", func(t *testing.T) {
+		snap := healthySnapshot()
+		snap.HealthOK = false
+		got := DeriveSignals(snap)
+		if len(got) != 1 || got[0].Checked != "deep health checks" {
+			t.Fatalf("signals = %+v, want one health signal checked against the deep checks", got)
+		}
+	})
+	t.Run("provider quota exhausted without detail", func(t *testing.T) {
+		snap := healthySnapshot()
+		snap.ProviderQuotaExhausted = true
+		got := DeriveSignals(snap)
+		if len(got) != 1 || got[0].Checked != "providers report quota exhaustion" {
+			t.Fatalf("signals = %+v, want the provider default detail", got)
+		}
+	})
+	t.Run("github unreachable without detail", func(t *testing.T) {
+		snap := healthySnapshot()
+		snap.GitHubUnreachable = true
+		got := DeriveSignals(snap)
+		if len(got) != 1 || got[0].Checked != "consecutive governor ticks could not reach GitHub" {
+			t.Fatalf("signals = %+v, want the reachability default detail", got)
+		}
+	})
+	t.Run("ci failures without a last failure", func(t *testing.T) {
+		snap := healthySnapshot()
+		snap.CIFailures = 4
+		got := DeriveSignals(snap)
+		if len(got) != 1 || got[0].Checked != "4 CI failure signal(s) retained" {
+			t.Fatalf("signals = %+v, want the CI count without a last", got)
+		}
+	})
+}
+
+func TestAllowDispatchGapReasonIsHumanReadableAtEveryScale(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	sig := Signal{Key: ClassHealth}
+	cases := []struct {
+		name string
+		ago  time.Duration
+		want string
+	}{
+		{"seconds", 90 * time.Second, "90s"},
+		{"minutes", 90 * time.Minute, "90m"},
+		{"hours", 90 * time.Minute * 8, "12h0m"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := DispatchState{SignalAt: map[string]time.Time{ClassHealth: now.Add(-tc.ago)}}
+			ok, reason := AllowDispatch(st, sig, 0, now)
+			if ok {
+				t.Fatal("allowed inside the signal gap")
+			}
+			if !strings.Contains(reason, tc.want) {
+				t.Fatalf("reason = %q, want it to carry %q", reason, tc.want)
+			}
+		})
+	}
+}
