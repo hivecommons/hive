@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.269.1)
+
+### Changed
+
+- The hub My Hives page now names the hive list "Your Hives", shows each beginner hive name as an underlined outbound link with the usual arrow, drops the country flags from the row faces, and removes the redundant "N hives need attention" beginner strip whose count reported alerts rather than hives. The "Hub Admin - Users" and "Hub Banner" sections are now hidden from non-admins (including a read-only "View as" session) and from the Beginner tier.
+
+### Fixed
+
+- Fix-loop stall alerts now use the same head age across CI reruns, so a rerun without a push cannot postpone escalation or produce a duplicate audit event ([#24842](https://github.com/hivecommons/hive/issues/24842)).
+
 ## 2026-12-17 (v6.269.0)
 
 ### Added
