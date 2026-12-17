@@ -37,7 +37,7 @@ const (
 	// SandboxReadDefaultRequestsPerHour is the per-kick budget of requests that
 	// reach api.github.com when SandboxReadRelayOptions.RequestsPerHour is 0.
 	SandboxReadDefaultRequestsPerHour = 600
-	sandboxReadRateBurst              = 60
+	sandboxReadRateBurst              = 200
 	secondsPerHour                    = 3600.0
 
 	sandboxReadCacheHeader = "X-Hive-Relay-Cache"
