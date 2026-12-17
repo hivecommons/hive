@@ -220,6 +220,11 @@ type Ownership struct {
 
 func notYourTurn() Ownership { return Ownership{} }
 
+// notYourTurnWithReason is a not-your-turn decision with a display reason.
+func notYourTurnWithReason(reasonCode, reason string) Ownership {
+	return Ownership{ReasonCode: reasonCode, Reason: reason}
+}
+
 // waitingElsewhere is the not-your-turn decision for an item gated on someone
 // other than the operator.
 func waitingElsewhere() Ownership { return Ownership{WaitingElsewhere: true} }
@@ -1224,7 +1229,16 @@ func decideRepoOwnership(repos []FrontendRepo, cfg config.DashboardIssueBandsCon
 				}
 				pr := entry.pr
 				pr.Repo = nonEmpty(pr.Repo, repoName)
-				record(ownershipKindPR, pr.Number, pr.URL, withSuppressedStageNote(decidePROwnershipGated(pr, entry.verdict, held, cfg, env), entry.wire.SuppressedStage), pr.CreatedAt, pr.UpdatedAt)
+				decision := decidePROwnershipGated(pr, entry.verdict, held, cfg, env)
+				// If the stage label was suppressed by the write-back gate, this is
+				// not a human decision — it's a policy/configuration issue. Do not
+				// make it "your turn"; instead mark it as blocked by writeback gate.
+				if entry.wire.SuppressedStage != "" {
+					decision = notYourTurnWithReason("writeback_suppressed", "Stage label suppressed by write-back gate: "+entry.wire.SuppressedStageReason)
+				} else {
+					decision = withSuppressedStageNote(decision, entry.wire.SuppressedStage)
+				}
+				record(ownershipKindPR, pr.Number, pr.URL, decision, pr.CreatedAt, pr.UpdatedAt)
 			}
 		}
 		prRows(repo.OpenPrs, false)
