@@ -1388,6 +1388,48 @@ func (h *ContributeWSHub) heldFixTaskIDs() map[string]bool {
 	return held
 }
 
+// sweepExpiredFixLeases releases every expired fix dispatch lease whose task
+// no live connection holds, and requeues its PRs (hivecommons/hive#24607).
+// It is the hub-owned backstop for the contributor lane being absent:
+// releaseOrphanedFixes runs the release only when a fix-capable relay hits a
+// task boundary, so a lease whose relay went offline with no successor ready
+// would otherwise stay booked in flight forever — holding its slot and
+// keeping its PRs out of the global queue another relay or the hive
+// adoption lane reads. ReleaseExpiredLeases records the release (reason
+// "lease-expired", releaser "scheduler", ReleasedAt) and requeues the items
+// with the standard retry backoff.
+//
+// A dispatch a live connection still holds is NOT released, even though its
+// lease expired: the relay may be running a long fix that has not reported
+// progress, and requeueing it mid-run would offer the same PRs to a second
+// relay (#24787 review). Its lease is re-armed instead, so the task_progress
+// renewal path (RenewLease, which only extends an active lease) keeps it
+// alive; once the holder's connection drops, heldFixTaskIDs no longer
+// contains the dispatch and the next sweep releases it.
+func (h *ContributeWSHub) sweepExpiredFixLeases(sched *fixqueue.Scheduler) {
+	held := h.heldFixTaskIDs()
+	for _, d := range sched.ExpiredLeases("") {
+		if !held[d.ID] {
+			continue
+		}
+		if sched.SetLease("", d.ID, d.Lease.Owner, d.Lease.RelayID, fixqueue.DefaultLeaseTTL) {
+			h.logger.Info("[contribute-ws] fix-pr lease expired but a live relay still holds the task; re-armed",
+				"task", d.ID,
+				"owner", d.Lease.Owner,
+				"relay", d.Lease.RelayID)
+		}
+	}
+	released := sched.ReleaseExpiredLeases("")
+	for _, lease := range released {
+		h.logger.Warn("[contribute-ws] fix-pr lease expired; requeued",
+			"owner", lease.Owner,
+			"relay", lease.RelayID,
+			"reason", lease.Reason,
+			"released_by", lease.ReleasedBy,
+			"released_at", lease.ReleasedAt.UTC().Format(time.RFC3339))
+	}
+}
+
 // releaseOrphanedFixes returns to the global queue every dispatch the scheduler
 // books in flight that no live connection holds. Called at a task boundary,
 // when the relay has just said it is running nothing.
@@ -1401,10 +1443,7 @@ func (h *ContributeWSHub) heldFixTaskIDs() map[string]bool {
 // sees it unless that connection has gone.
 func (h *ContributeWSHub) releaseOrphanedFixes(sched *fixqueue.Scheduler) {
 	// First, release any expired leases.
-	released := sched.ReleaseExpiredLeases("")
-	for _, lease := range released {
-		h.logger.Warn("[contribute-ws] fix-pr lease expired; requeued", "relay", lease.RelayID, "reason", lease.Reason)
-	}
+	h.sweepExpiredFixLeases(sched)
 
 	// Then, release any orphaned dispatches (no live connection holds them).
 	h.fixSendMu.Lock()
