@@ -14,6 +14,7 @@
       const plainFooterOn = genAdv.plain_text_agent_footer === true; // default off
       const evalInterval = genAdv.eval_interval_s || 0;
       const explainMode = genAdv.explain_mode || '';
+      const descriptionOwner = dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
       return `
         <h3 style="margin:var(--sp-0) var(--sp-0) var(--sp-2);font-size:0.9rem;color:var(--text)">Governor</h3>
         <p style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:14px">General hive instance settings. The governor's controls — agents, thresholds, budget, notifications, and more — live in the tabs above.</p>
@@ -24,6 +25,14 @@
             ${hiveIdEditable ? '<button class="hv-btn btn-primary btn-sm" data-action="saveHiveId">Save</button>' : '<span style="font-size:0.7rem;color:var(--muted);white-space:nowrap">&#128274; Hub-managed</span>'}
           </div>
           <span style="font-size:0.65rem;color:var(--muted);margin-top:var(--sp-2);display:block">${hiveIdEditable ? 'Format: hive-adjective-noun (e.g. hive-bold-hawk). Lowercase letters, digits and hyphens only. Changes take effect immediately.' : esc(hiveIdLockReason)}</span>
+        </div>
+        <div class="config-field" data-setting-key="project.description">
+          <label for="cfg-hive-description">Description ${yamlHint('project.description')} ${settingHelpMark('settings', 'general', 'Description', `One line of plain text that a hub lists next to this hive's name, so contributors can see what it works on. At most 200 characters, no markup or links. Clear the field and save to remove it from the listing. Owner only.`)}</label>
+          <div style="display:flex;gap:var(--sp-4);align-items:center">
+            <input type="text" id="cfg-hive-description" value="${esc(genAdv.description || '')}" maxlength="200" placeholder="What this hive works on" style="flex:1" ${descriptionOwner ? '' : 'readonly disabled'}>
+            ${descriptionOwner ? '<button class="hv-btn btn-primary btn-sm" data-action="saveHiveDescription">Save</button>' : '<span style="font-size:0.7rem;color:var(--muted);white-space:nowrap">&#128274; Owner only</span>'}
+          </div>
+          <span id="cfg-hive-description-error" role="alert" style="font-size:0.65rem;color:var(--red);margin-top:var(--sp-2);display:block" hidden></span>
         </div>
         <div class="config-field" data-setting-key="acmm_level">
           <label>Maturity Level ${settingHelpMark('agent-configuration', 'acmm-levels-agent-rosters-as-packs', 'Maturity Level', `ACMM (AI Codebase Maturity Model) level — controls which agents run and how autonomous they are, from advisory-only (L1) to autonomous (L6).`)}</label>
@@ -309,6 +318,33 @@
         showToast('Trajectory review updated — effective on next restart');
       } catch (err) {
         showToast('Failed to update trajectory review: ' + err.message, 'error');
+      }
+    }
+
+    // saveHiveDescription stores project.description (#24616) through the
+    // general-advanced PUT. The server checks it with ValidateHiveDescription;
+    // a refusal is shown under the field with the server's reason. Empty
+    // clears it, which removes the description from the hub's listing.
+    async function saveHiveDescription() {
+      const input = document.getElementById('cfg-hive-description');
+      const errEl = document.getElementById('cfg-hive-description-error');
+      if (!input) return;
+      const value = input.value.trim();
+      if (errEl) { errEl.textContent = ''; errEl.hidden = true; }
+      try {
+        const res = await fetch('/api/config/governor/general-advanced', {
+          method: 'PUT',
+          headers: _inceptionAuthHeaders(),
+          body: JSON.stringify({ description: value }),
+        });
+        if (!res.ok) throw new Error(await saveErrorMessage(res));
+        const data = await res.json();
+        _configState.data.general_advanced = data;
+        input.value = data.description || '';
+        showToast(value ? 'Description saved' : 'Description removed');
+      } catch (err) {
+        if (errEl) { errEl.textContent = err.message; errEl.hidden = false; }
+        showToast('Description not saved: ' + err.message, 'error');
       }
     }
 
