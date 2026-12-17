@@ -20933,6 +20933,24 @@ test('#11775 isToolingFailureBlockedReason separates push/token/credential failu
   } finally { teardown(relay); }
 });
 
+test('#24385 a blocked reason about the contributor\'s own GitHub token is tooling, a repository secret or setting is not', () => {
+  const relay = loadRelay({});
+  try {
+    for (const r of [
+      'GH_TOKEN fine-grained token lifetime exceeds 366 days, preventing required GitHub actions.',
+      'code fix committed and pushed as repires:fix/source-pipeline-timeout (a2bf5b21); upstream PR to projectbluefin/utah-packages could not be created because org rejects PAT',
+      'could not open the pull request: my token was rejected by the organization',
+      'the organization forbids fine-grained personal access tokens with no expiry',
+    ]) assert.ok(relay.isToolingFailureBlockedReason(r), `contributor credential: ${r}`);
+    for (const r of [
+      'the repository is missing the NPM_TOKEN org secret the release workflow needs',
+      'waiting on the org to add the CODECOV_TOKEN secret',
+      "a maintainer must enable 'Allow GitHub Actions to create pull requests' in the repository settings",
+      'the e2e path to the fixture was rejected by the test harness',
+    ]) assert.ok(!relay.isToolingFailureBlockedReason(r), `issue-scoped: ${r}`);
+  } finally { teardown(relay); }
+});
+
 test('#11775 a tooling-failure blocked verdict is detected as blocked but flagged, and verdictWireFields drops the verdict', () => {
   const relay = loadRelay({});
   try {

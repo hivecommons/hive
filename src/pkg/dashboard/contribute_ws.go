@@ -2039,6 +2039,11 @@ type ContributeWSHub struct {
 	// contribute_blocked_tooling.go); nil means use GHClient. Tests substitute
 	// a fake.
 	toolingBlockedReleaser func(ctx context.Context, repo string, number int, reporter, reason string) error
+	// credentialProblems is the latest tooling-blocked verdict each
+	// contributor reported, shown on their Operations row
+	// (contribute_credential_problem.go, hivecommons/hive#24385).
+	credentialProblemsMu sync.Mutex
+	credentialProblems   map[string]ContributorCredentialProblemView
 	// gateParkReleaser is the seam for lifting the decision label a relay
 	// applied on a needs-decision verdict that cites only the target repo's
 	// own confirmation gate (contribute_gate_park.go); nil means use
@@ -6136,6 +6141,12 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				if completedTask != nil {
 					go h.releaseToolingBlockedIssue(completedTask, s.contributor.profile.GitHubUsername, verdictReason)
 				}
+				// The failure is the contributor's, not the issue's: put it on
+				// their Operations row so they can fix their token
+				// (hivecommons/hive#24385).
+				if !blockedWithoutReason {
+					h.recordContributorCredentialProblem(contributorFlapIdentity(s.contributor), completedTask, verdictReason, time.Now())
+				}
 			}
 			// A blocked verdict that names its blocker (owner/repo#N, #N, an
 			// issue or PR URL) is recorded as a native "blocked by" link or a
@@ -6244,6 +6255,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				switch {
 				case verifiedPR != "":
 					h.clearContributorRepoPushHold(contributorFlapIdentity(s.contributor), completedTask.Repo)
+					h.clearContributorCredentialProblem(contributorFlapIdentity(s.contributor))
 				case verdict == completionVerdictIdle:
 					h.announceRepoPushHold(s.contributor, completedTask, verdictReason, pushHold)
 				}
