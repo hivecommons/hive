@@ -537,13 +537,11 @@ func TestRun(t *testing.T) {
 		done2 <- Run(ctx2, []string{"-hub", l.URL(), "-identity", "dropped", "-workflow", workflowDir}, &out2, &errOut)
 	}()
 	// Drop the link only once Run has finished starting; closing the peer
-	// mid-handshake makes Start fail and Run exit early.
-	testutil.Eventually(t, settle, func() bool { return strings.Contains(out2.String(), AddrLinePrefix) }, "Run never printed its address")
+	// mid-handshake makes Start fail and Run exit early. The broker registers
+	// the peer before Run has read hello_ok, but Run prints its address line
+	// (to out2) only once Start has completed, so wait for that.
+	testutil.Eventually(t, settle, func() bool { return strings.Contains(out2.String(), AddrLinePrefix) }, "second Run never printed its address")
 	p2 := peerFor(t, b, "dropped")
-	// The broker registers the peer before Run has read hello_ok; dropping the
-	// link earlier makes Start fail and Run return 1. Wait for the second
-	// address line, which Run prints only once Start has completed.
-	testutil.Eventually(t, settle, func() bool { return strings.Count(out.String(), AddrLinePrefix) >= 2 }, "second Run never printed its address")
 	_ = p2.Close()
 	select {
 	case <-done2:
