@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.267.0)
+
+### Added
+
+- `hivectl relay status` now reports the quota reading behind holds (`quota.source`, `left_percent`, `reserve_percent`), advertised as the `relay.status_quota` capability (#24846 H6).
+
+### Fixed
+
+- Expired contributor claims now release their GitHub ledger entry and clear the claim label, returning abandoned issues to the relay queue. Hive also repairs orphaned labels it can trace to an expired contributor claim. ([#24803](https://github.com/hivecommons/hive/issues/24803))
+
 ## 2026-12-17 (v6.266.0)
 
 ### Added
