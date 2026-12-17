@@ -6057,6 +6057,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 			}
 
 		}, heartbeatSendInterval, b.logger,
+			spoke.NewOwnerActionPolicy(b.cfg.HiveID, b.cfg.Hub, b.cfg.Dashboard),
 			spoke.RestartSpokeCallback(func() {
 				if up := time.Since(b.processStartedAt); up < spokeRestartMinUptime {
 					b.logger.Info("hub requested a spoke restart; ignoring — this process just started",

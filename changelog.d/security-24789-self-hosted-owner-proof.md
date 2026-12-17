@@ -1,0 +1,1 @@
+- Self-hosted hive owner requests now require separate, expiring approval from a key enrolled on the spoke; a hub-signed heartbeat alone cannot authorize an action. Lifecycle execution remains unwired. ([#24789](https://github.com/hivecommons/hive/issues/24789))

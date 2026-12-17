@@ -914,6 +914,25 @@ func TestSelfServiceAPIOwnerActionOnlyOwner(t *testing.T) {
 	}
 }
 
+func TestSelfServiceAPICarriesOwnerApproval(t *testing.T) {
+	env := newSelfServiceTestEnv(t)
+	id, _ := env.registerHappy(t)
+	expiry := time.Now().Add(time.Minute).Unix()
+	signature := strings.Repeat("A", 86) // A well-formed signature; only the spoke can authenticate it.
+	body := fmt.Sprintf(`{"id":"oa-owner-nonce","kind":"restart","approval":{"expires_at":%d,"signature":%q}}`, expiry, signature)
+	if rec := env.action(t, selfServiceTestUser, id, body); rec.Code != http.StatusOK {
+		t.Fatalf("signed action: status %d body %s", rec.Code, rec.Body.String())
+	}
+	if rec := env.action(t, selfServiceTestUser, id, body); rec.Code != http.StatusConflict {
+		t.Fatalf("duplicate signed action: status %d body %s", rec.Code, rec.Body.String())
+	}
+	got := env.s.pendingOwnerActionForHeartbeat(id)
+	if got == nil || got.ID != "oa-owner-nonce" || got.Approval == nil ||
+		got.Approval.ExpiresAt != expiry || got.Approval.Signature != signature {
+		t.Fatalf("heartbeat did not preserve the owner proof: %+v", got)
+	}
+}
+
 // TestSelfServiceAPIOwnerActionDeliveredOnce pins the heartbeat delivery
 // contract the My Hives badges render: a queued action is handed over exactly
 // once, the record flips to acknowledged, and the list shows it as delivered

@@ -250,7 +250,7 @@ open **📡 Fleet activity** (next to **🔬 Evidence**) or
 every 15 seconds and says which hives are stale or not reporting. See
 [Hub Fleet activity page](hub-fleet-activity.md).
 
-## 5. Run owner actions on a self-hosted hive
+## 5. Queue owner requests for a self-hosted hive
 
 If you registered your own hive through the self-service form, the
 **Self-hosted hives** list on **My Hives** has an owner-action button row on
@@ -265,21 +265,23 @@ sees them; a hub admin cannot queue an action for someone else's hive.
 - **Pause** and **Resume** engage and release the fleet breaker, the same
   mechanism as the pause button on the hive's own dashboard.
 
-Clicking a button does not run anything at once. The hub queues the action,
-and the hive picks it up in the reply to the heartbeat it already sends every
-couple of minutes. This needs no inbound connection, so it works for a hive
-behind a tailnet or NAT. The list shows what is queued: an amber
-`pending <kind>` badge while the action waits for the next heartbeat, and a
-`delivered <kind>` badge once the hub has sent it. Delivery is not execution.
-The hub offers each action at most once, oldest first.
+The hub carries these requests in the reply to the spoke's regular heartbeat,
+without an inbound connection. `pending` means queued and `delivered` means
+the hub attempted to carry it in a reply, not that it ran on the spoke.
+**The buttons queue unsigned requests and do not execute actions.** Lifecycle
+execution from heartbeat requests is not wired. Use the hive's own dashboard
+or host controls to upgrade, restart, pause or resume it.
 
-### The spoke opt-in: `hub.owner_actions`
+### Local authorization
 
-The hub can never widen what a hive accepts. A queued action only runs when
-the hive itself lists its kind under `hub:` in its `hive.yaml`:
+The spoke requires both a verified heartbeat reply and a separate, unexpired
+Ed25519 approval from the owner. The hub signature and `requested_by` alone
+are not owner proof. The spoke checks the local `dashboard.authorized_users`
+owner role as well as both of these settings, read at spoke startup:
 
 ```yaml
 hub:
+  owner_action_public_key: "<64 hex characters: the owner's raw Ed25519 public key>"
   owner_actions:
     - upgrade
     - restart
@@ -287,12 +289,20 @@ hub:
     - reset_agent_restarts
 ```
 
-The list is empty by default. Opting in does not make a queued action
-executable on its own.
+An unset key or empty list denies all requests. Enroll only the public key on
+the spoke; keep the private key with the owner, separate from the hub's signing
+key. Neither setting enables lifecycle execution on its own. The self-service
+credential fence is unchanged.
 
-Queued actions do not execute on the spoke yet. The hub's signature is not
-owner approval: the spoke must verify proof from an owner-held key enrolled
-locally ([#24789](https://github.com/hivecommons/hive/issues/24789)).
+For API clients, the owner-only `POST /api/hub/selfservice/hives/{id}/action`
+accepts `id` (a unique client-generated action ID), `kind`, optional `args`,
+and `approval` with `expires_at` (Unix seconds, no more than 15 minutes ahead)
+and `signature` (unpadded base64url). Sign the bytes produced by
+`OwnerActionSigningPayload` in `pkg/spoke`: compact Go JSON with `domain`
+(`hive-owner-action/v1`), `hive_id`, `id`, `kind`, `args` (keys sorted; omit if
+empty), `requested_by` (the registered owner's login), then `expires_at`.
+Do not include a trailing newline. The hub transports the approval; it does
+not verify or mint it.
 
 The build line uses the last heartbeat to show the running version, channel,
 behind count, upgrade state and reported upgrade outcomes. Self-hosted hives

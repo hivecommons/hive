@@ -1077,6 +1077,7 @@ ask.discord.escalation_channel_id # TODO #22099 (Ask on Discord; edited in hive.
 governor.flow_balance.enabled # TODO #22459 (deterministic auto-balancer; the suggestion and Apply live in the alert banner and Drain mode in the sidebar, so the yaml-only on/off switch has no Settings control yet)
 governor.flow_balance.interval_s # see governor.flow_balance.enabled
 hub.owner_actions[] # opt-in owner-action allowlist for self-service hives; yaml-only on the spoke hub config, no Settings control yet (#24408 follow-up)
+hub.owner_action_public_key # owner approval key enrolled locally in the spoke's YAML, not managed by the hub
 hub.tunnel # outbound spoke tunnel opt-in; yaml-only, see register-self-hosted-hive.md (#24407)
 hub.tunnel_dashboard # owner-dashboard proxy over the tunnel; yaml-only, see register-self-hosted-hive.md (#24407)
 review.trusted_approval_satisfies # TODO #24888 (Settings -> Review tab control; ships off by default, hive.yaml only for now)

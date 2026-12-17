@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -938,6 +939,8 @@ func (s *HubServer) handleSelfServiceDelete(w http.ResponseWriter, r *http.Reque
 	_ = json.NewEncoder(w).Encode(map[string]any{"removed": removed, "id": h.ID})
 }
 
+var errOwnerActionIDExists = errors.New("owner action ID already exists")
+
 // handleSelfServiceOwnerAction is POST /api/hub/selfservice/hives/{id}/action.
 // It queues a management action for a self-service hive the caller owns.
 func (s *HubServer) handleSelfServiceOwnerAction(w http.ResponseWriter, r *http.Request) {
@@ -950,7 +953,8 @@ func (s *HubServer) handleSelfServiceOwnerAction(w http.ResponseWriter, r *http.
 		return
 	}
 	var body OwnerActionRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&body); err != nil {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	if err := dec.Decode(&body); err != nil || dec.Decode(new(json.RawMessage)) != io.EOF {
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
@@ -999,23 +1003,42 @@ func (s *HubServer) handleSelfServiceOwnerAction(w http.ResponseWriter, r *http.
 	case OwnerActionResetAgentRestarts:
 		// Args: "agents" (comma-separated list) or empty for all
 	}
-	// Generate action ID
-	actionID := fmt.Sprintf("oa-%d", time.Now().UnixNano())
+	now := time.Now()
+	actionID := body.ID
+	if body.Approval != nil {
+		if strings.TrimSpace(actionID) == "" || len(actionID) > 128 || !body.Approval.ValidAt(now) {
+			writeJSONError(w, http.StatusBadRequest, "owner approval requires a unique action ID and a valid signature and expiry envelope")
+			return
+		}
+	} else if actionID != "" {
+		writeJSONError(w, http.StatusBadRequest, "a caller-supplied action ID requires an owner approval")
+		return
+	} else {
+		actionID = fmt.Sprintf("oa-%d", now.UnixNano())
+	}
 	// Store the pending action on the self-service hive record
 	if _, err := s.selfService.update(h.ID, "", func(n *SelfServiceHive) error {
+		if _, exists := n.PendingOwnerActions[actionID]; exists {
+			return errOwnerActionIDExists
+		}
+		n.PendingOwnerActions = maps.Clone(n.PendingOwnerActions)
 		if n.PendingOwnerActions == nil {
 			n.PendingOwnerActions = make(map[string]*PendingOwnerAction)
 		}
 		n.PendingOwnerActions[actionID] = &PendingOwnerAction{
-			ID:           actionID,
-			Kind:         body.Kind,
-			Args:         body.Args,
-			RequestedBy:  login,
-			RequestedAt:  time.Now().UTC().Format(time.RFC3339),
-			Acknowledged: false,
+			ID:          actionID,
+			Kind:        body.Kind,
+			Args:        body.Args,
+			RequestedBy: h.Owner,
+			RequestedAt: now.UTC().Format(time.RFC3339),
+			Approval:    body.Approval,
 		}
 		return nil
 	}); err != nil {
+		if errors.Is(err, errOwnerActionIDExists) {
+			writeJSONError(w, http.StatusConflict, err.Error())
+			return
+		}
 		s.logger.Error("self-service owner action: store write failed", "user", login, "hive", h.ID, "error", err)
 		writeJSONError(w, http.StatusInternalServerError, "could not persist the action")
 		return
@@ -1064,5 +1087,6 @@ func (s *HubServer) pendingOwnerActionForHeartbeat(hiveID string) *OwnerAction {
 		Args:        oldest.Args,
 		RequestedBy: oldest.RequestedBy,
 		RequestedAt: oldest.RequestedAt,
+		Approval:    oldest.Approval,
 	}
 }

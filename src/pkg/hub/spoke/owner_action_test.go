@@ -1,0 +1,145 @@
+package spoke
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+	spokesig "github.com/hivecommons/hive/pkg/spoke"
+)
+
+func TestOwnerActionRequiresIndependentApproval(t *testing.T) {
+	const hiveID = "byo-alice--demo"
+	ownerPub, ownerPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hubPub, hubPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hubSeed := hex.EncodeToString(hubPriv.Seed())
+	t.Setenv(EnvSSOPublicKey, hex.EncodeToString(hubPub))
+	t.Setenv(EnvMirrorHubURL, "")
+	t.Setenv(spokesig.EnvVerifyMode, "log-only")
+	oldStateDir := spokeVerifierStateDir
+	spokeVerifierStateDir = t.TempDir()
+	heartbeatVerifierOnce = sync.Once{}
+	t.Cleanup(func() {
+		spokeVerifierStateDir = oldStateDir
+		heartbeatVerifierOnce = sync.Once{}
+		heartbeatVerifier = nil
+	})
+
+	cfg := config.HubConfig{OwnerActions: []string{"breaker", "restart"}, OwnerActionPublicKey: hex.EncodeToString(ownerPub)}
+	dashboard := config.DashboardConfig{AuthorizedUsers: []string{"alice:owner", "bob:read"}}
+	now := time.Now().Truncate(time.Second)
+	action := OwnerAction{
+		ID: "oa-owner-nonce", Kind: "breaker", Args: map[string]string{"state": "engage"}, RequestedBy: "alice",
+		Approval: &spokesig.OwnerActionApproval{ExpiresAt: now.Add(time.Minute).Unix()},
+	}
+	sign := func(a *OwnerAction, forHive string, key ed25519.PrivateKey) {
+		t.Helper()
+		payload := spokesig.OwnerActionSigningPayload(forHive, a.ID, a.Kind, a.Args, a.RequestedBy, a.Approval.ExpiresAt)
+		a.Approval.Signature = spokesig.SignBody(hex.EncodeToString(key.Seed()), payload)
+	}
+	// Sign the documented wire representation independently of the verifier.
+	payload := `{"domain":"hive-owner-action/v1","hive_id":"byo-alice--demo","id":"oa-owner-nonce","kind":"breaker","args":{"state":"engage"},"requested_by":"alice","expires_at":` +
+		strconv.FormatInt(action.Approval.ExpiresAt, 10) + `}`
+	action.Approval.Signature = spokesig.SignBody(hex.EncodeToString(ownerPriv.Seed()), []byte(payload))
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	var seq int64
+	send := func(a OwnerAction, signReply bool) *HeartbeatResponse {
+		t.Helper()
+		seq++
+		raw, err := json.Marshal(HeartbeatResponse{
+			OwnerAction: &a, SigHiveID: hiveID, SigSeq: seq, SigVersion: spokesig.SigVersion,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if signReply {
+				w.Header().Set(spokesig.SigHeader, spokesig.SignBody(hubSeed, raw))
+			}
+			_, _ = w.Write(raw)
+		}))
+		defer srv.Close()
+		resp := postHeartbeatToHub(context.Background(), srv.URL, &HeartbeatPayload{HiveID: hiveID}, logger)
+		if resp == nil {
+			t.Fatal("heartbeat reply was rejected in log-only mode")
+		}
+		return resp
+	}
+
+	for _, tc := range []struct {
+		name        string
+		change      func(*OwnerAction, *config.HubConfig)
+		unsigned    bool
+		wantExecute bool
+	}{
+		{name: "verified owner approval", wantExecute: true},
+		{name: "missing proof", change: func(a *OwnerAction, _ *config.HubConfig) { a.Approval = nil }},
+		{name: "hub signed proof", change: func(a *OwnerAction, _ *config.HubConfig) { sign(a, hiveID, hubPriv) }},
+		{name: "hub key enrolled", change: func(a *OwnerAction, c *config.HubConfig) {
+			c.OwnerActionPublicKey = hex.EncodeToString(hubPub)
+			sign(a, hiveID, hubPriv)
+		}},
+		{name: "unverified heartbeat in log-only mode", unsigned: true},
+		{name: "no key enrolled", change: func(_ *OwnerAction, c *config.HubConfig) { c.OwnerActionPublicKey = "" }},
+		{name: "not opted in", change: func(_ *OwnerAction, c *config.HubConfig) { c.OwnerActions = nil }},
+		{name: "signed by non-owner", change: func(a *OwnerAction, _ *config.HubConfig) {
+			a.RequestedBy = "bob"
+			sign(a, hiveID, ownerPriv)
+		}},
+		{name: "owner changed", change: func(a *OwnerAction, _ *config.HubConfig) { a.RequestedBy = "ALICE" }},
+		{name: "wrong hive", change: func(a *OwnerAction, _ *config.HubConfig) { sign(a, "byo-alice--other", ownerPriv) }},
+		{name: "action changed", change: func(a *OwnerAction, _ *config.HubConfig) { a.Kind = "restart" }},
+		{name: "arguments changed", change: func(a *OwnerAction, _ *config.HubConfig) { a.Args["state"] = "release" }},
+		{name: "ID changed", change: func(a *OwnerAction, _ *config.HubConfig) { a.ID += "-different" }},
+		{name: "expiry changed", change: func(a *OwnerAction, _ *config.HubConfig) { a.Approval.ExpiresAt++ }},
+		{name: "expired", change: func(a *OwnerAction, _ *config.HubConfig) {
+			a.Approval.ExpiresAt = now.Unix()
+			sign(a, hiveID, ownerPriv)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, c, approval := action, cfg, *action.Approval
+			a.Args, a.Approval = maps.Clone(action.Args), &approval
+			if tc.change != nil {
+				tc.change(&a, &c)
+			}
+			policy := NewOwnerActionPolicy(hiveID, c, dashboard)
+			calls := 0
+			callback := func(got *OwnerAction) {
+				if got.ID != a.ID || got.Kind != a.Kind || !maps.Equal(got.Args, a.Args) {
+					t.Errorf("callback action = %+v, want %+v", got, a)
+				}
+				calls++
+			}
+			ack := policy.dispatch(send(a, !tc.unsigned), callback, now, logger)
+			if tc.wantExecute {
+				if calls != 1 || ack != a.ID {
+					t.Fatalf("verified approval: callback calls = %d, ack = %q", calls, ack)
+				}
+				policy.dispatch(send(a, true), callback, now, logger)
+				if calls != 1 {
+					t.Fatalf("same owner approval in a new signed heartbeat ran again: calls = %d", calls)
+				}
+			} else if calls != 0 || ack != "" {
+				t.Fatalf("unapproved action: callback calls = %d, ack = %q", calls, ack)
+			}
+		})
+	}
+}

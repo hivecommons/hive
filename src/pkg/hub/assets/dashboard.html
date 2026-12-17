@@ -15106,10 +15106,10 @@
             (h.dashboardUrl ? '<a class="text-accent" href="' + escAttr(h.dashboardUrl) + '" target="_blank" rel="noopener">dashboard</a>' : '') +
           '</div>' +
           '<div class="ss-hive-actions">' +
-            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="upgradeSelfServiceHive(' + jsArg(h.id) + ')" disabled title="Remote upgrades require independent owner approval. Use the hive dashboard or deployment host.">Upgrade now</button>' +
-            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="restartSelfServiceHive(' + jsArg(h.id) + ')" title="Queue a restart; the hive takes it on its next heartbeat, and runs it only once its hub.owner_actions list includes restart and its spoke supports owner actions">Restart</button>' +
-            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="breakerSelfServiceHive(' + jsArg(h.id) + ', \'engage\')" title="Queue a pause of every agent (fleet breaker); the hive takes it on its next heartbeat, and runs it only once its hub.owner_actions list includes breaker and its spoke supports owner actions">Pause</button>' +
-            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="breakerSelfServiceHive(' + jsArg(h.id) + ', \'release\')" title="Queue a resume of every agent (fleet breaker); the hive takes it on its next heartbeat, and runs it only once its hub.owner_actions list includes breaker and its spoke supports owner actions">Resume</button>' +
+            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="upgradeSelfServiceHive(' + jsArg(h.id) + ')" title="Queue an upgrade request only; this does not change the hive">Upgrade</button>' +
+            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="restartSelfServiceHive(' + jsArg(h.id) + ')" title="Queue a restart request only; this does not change the hive">Restart</button>' +
+            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="breakerSelfServiceHive(' + jsArg(h.id) + ', \'engage\')" title="Queue a pause request only; this does not change the hive">Pause</button>' +
+            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="breakerSelfServiceHive(' + jsArg(h.id) + ', \'release\')" title="Queue a resume request only; this does not change the hive">Resume</button>' +
             '<button type="button" class="hv-btn btn-primary btn-sm" onclick="rotateSelfServiceHive(' + jsArg(h.id) + ')" title="Issue a new heartbeat key; the current one keeps working for a short overlap">Rotate key</button>' +
             '<button type="button" class="hv-btn btn-danger btn-sm" onclick="removeSelfServiceHive(' + jsArg(h.id) + ')" title="Revoke the key and remove this hive from the hub">Remove</button>' +
           '</div>' +
@@ -15163,10 +15163,7 @@
       loadSelfServiceHives();
       loadHives();
     }
-    /* Owner actions for a self-hosted hive (#24791): the hub queues the
-       action and delivers it in the next heartbeat reply, at most once. The
-       spoke only acts on it when its own hub.owner_actions list names the
-       kind, so a hive that has not opted in just acknowledges and logs. */
+    /* My Hives queues unsigned requests; it does not hold the owner's signing key. */
     async function queueSelfServiceOwnerAction(id, kind, args) {
       var resp, data = null;
       try {
@@ -15178,14 +15175,14 @@
         try { data = await resp.json(); } catch (e) { data = null; }
       } catch (e) { hiveToast('Network error: action not queued', 'error'); return false; }
       if (!resp.ok) { hiveToast(selfServiceErrorMessage(resp.status, data), 'error'); return false; }
-      hiveToast('Queued ' + kind + ' for ' + id + ' — the hive takes it on its next heartbeat; it runs once the hive has opted in and its spoke supports it', 'success');
+      hiveToast('Queued ' + kind + ' for ' + id + ' as a request only. Use the hive dashboard or host controls to apply it.', 'success');
       loadSelfServiceHives();
       return true;
     }
     async function upgradeSelfServiceHive(id) {
       var value = await hivePrompt({
         title: 'Upgrade ' + id,
-        label: 'Release channel (stable, candidate or edge) or a commit SHA to upgrade to.',
+        label: 'Release channel (stable, candidate or edge) or commit SHA for the request. This does not upgrade the hive.',
         placeholder: 'stable',
         validate: function(v) {
           if (v === 'stable' || v === 'candidate' || v === 'edge') return true;
@@ -15201,7 +15198,7 @@
     async function restartSelfServiceHive(id) {
       var ok = await hiveConfirm({
         title: 'Restart hive',
-        message: 'Queue a restart of ' + id + '? The hive picks it up on its next heartbeat; it runs only once its hub.owner_actions list includes "restart" and its spoke supports owner actions.',
+        message: 'Queue a restart request for ' + id + '? This does not restart the hive.',
         confirmLabel: 'Queue restart'
       });
       if (!ok) return;
@@ -15211,7 +15208,7 @@
       var engage = state === 'engage';
       var ok = await hiveConfirm({
         title: engage ? 'Pause every agent' : 'Resume every agent',
-        message: 'Queue ' + (engage ? 'a pause (engage the fleet breaker)' : 'a resume (release the fleet breaker)') + ' on ' + id + '? The hive picks it up on its next heartbeat; it runs only once its hub.owner_actions list includes "breaker" and its spoke supports owner actions.',
+        message: 'Queue ' + (engage ? 'a pause' : 'a resume') + ' request for ' + id + '? This does not change the hive.',
         confirmLabel: engage ? 'Queue pause' : 'Queue resume'
       });
       if (!ok) return;
