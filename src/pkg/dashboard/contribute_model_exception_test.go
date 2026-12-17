@@ -235,3 +235,12 @@ func TestGovernorHubModelExceptionPanelWiring(t *testing.T) {
 		t.Error("the shipped dashboard bundle lacks the exception panel; run make dashboard-gen")
 	}
 }
+
+func TestModelExceptionMatchesBareModelName(t *testing.T) {
+	hub := exceptionHub(t)
+	a := &ContributorProfile{GitHubUsername: "a", TrustTier: "contributor", ModelException: &ContributorModelException{
+		Models: []string{"/^qwen4-35b-a3b/"}, ExpiresAt: time.Now().Add(time.Hour)}}
+	if ok, _ := hub.checkModelAllowedFor(a, "lemonade/Qwen4-35B-A3B-GGUF-UD-Q5_K_XL"); !ok {
+		t.Error("exception should admit a provider-prefixed relay by its bare name")
+	}
+}
