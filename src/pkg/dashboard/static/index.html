@@ -1696,6 +1696,7 @@
     .ham-push-stale { color: color-mix(in srgb, var(--status-warn) 70%, var(--text-faint)); }
     .ham-badge-sha-hold { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); }
     .ham-badge-sha-hold.ham-sha-waived { color: var(--text-muted); border-color: color-mix(in srgb, var(--text-muted) 45%, transparent); }
+    .ham-badge.ham-badge-customer { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-badge-push { text-decoration: none; }
     .ham-badge-push:hover { color: var(--text-muted); }
     .ham-presence { display: inline-flex; align-items: center; gap: 2px; margin-right: var(--sp-1); vertical-align: middle; flex: none; }
@@ -2337,6 +2338,7 @@
       .ham-phone-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); min-width: 0; font-size: var(--ham-phone-chip-fs); }
       .ham-phone-person { display: inline-flex; align-items: center; justify-content: center; padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: var(--line-width) solid var(--ham-phone-soft-line); border-radius: var(--r-pill); background: var(--ham-phone-soft-bg); color: var(--ham-phone-soft-ink); }
       .ham-phone-person .ham-person-ico { width: var(--fs-base); height: var(--fs-base); }
+      .ham-phone-state .ham-badge-customer { flex: 0 0 auto; font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); }
       .ham-phone-strip { display: inline-flex; align-items: center; min-width: 0; }
       .ham-phone-strip > .ham-strip { display: none; }
       .ham-phone-state .ham-pill { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: var(--sp-2); max-width: 100%; min-height: var(--ham-phone-action-h); height: var(--ham-phone-action-h); padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: 0; border-radius: var(--r-pill); font: inherit; font-size: var(--ham-phone-chip-fs); font-weight: var(--fw-semibold); line-height: var(--lh-control); white-space: nowrap; }
@@ -27293,6 +27295,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const label = String(h.pill) + (h.tip ? ' — ' + h.tip : '');
       return `<span class="ham-badge ham-badge-sha-hold ham-sha-${esc(h.state)}" title="${esc(h.tip || '')}" aria-label="${esc(label)}">${esc(h.pill)}</span>`;
     }
+    // An issue an end-user customer filed: the hive's own classification
+    // (customers `end-user` tag) arrives as `end_user_issue`, and the server
+    // orders these rows ahead of ordinary work. The chip carries the words,
+    // not colour alone: "end user" is legible at a glance and its accessible
+    // name says who filed it. It is non-interactive, so the phone tap-target
+    // rules leave it alone.
+    function stageTrackerEndUserChipHtml(item) {
+      if (!item || item.kind !== 'issue' || item.end_user_issue !== true) return '';
+      const who = item.author ? ' (@' + item.author + ')' : '';
+      const label = 'Filed by an end-user customer' + who + '; listed first for pickup';
+      return `<span class="ham-badge ham-badge-customer" title="${esc(label)}" aria-label="${esc(label)}">end user</span>`;
+    }
     // The note on the lit Open chevron, beside the stage word.
     function stageTrackerSHAHoldNoteHtml(item) {
       const h = stageTrackerSHAHoldOf(item);
@@ -27346,8 +27360,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const person = isPerson
         ? `<span class="ham-badge ham-finisher-person" title="${esc('Hive cannot finish this on its own' + (why ? ': ' + why : '') + (folded.length ? ' · also flagged: ' + folded.join(', ') : ''))}">🧑 needs a person</span>` : '';
       const sentinel = stageTrackerSentinelChipHtml(item) + (typeof stageTrackerPreparationChipHtml === 'function' ? stageTrackerPreparationChipHtml(item) : '') + (typeof stageTrackerAdoptionChipHtml === 'function' ? stageTrackerAdoptionChipHtml(item) : '') + (typeof stageTrackerPresenceChipHtml === 'function' ? stageTrackerPresenceChipHtml(item) : '') + (typeof stageTrackerPushChipHtml === 'function' ? stageTrackerPushChipHtml(item, Date.now()) : '') + (typeof stageTrackerReroutePillHtml === 'function' ? stageTrackerReroutePillHtml(item) : '') + (typeof stageTrackerSupersedesChipHtml === 'function' ? stageTrackerSupersedesChipHtml(item, Date.now()) : '') + (typeof stageTrackerOverlapBadgeHtml === 'function' ? stageTrackerOverlapBadgeHtml(item) : '') + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
-      // The person chip leads, then the sentinel and the other chips.
-      const lead = person + sentinel;
+      // The person chip leads, then the end-user mark (an issue a customer
+      // filed), then the sentinel and the other chips.
+      const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';
+      const lead = person + endUser + sentinel;
       const mods = allMods.slice()
         .filter(m => !personMod(m))
         .filter(m => !gated || STAGE_TRACKER_GATE_MODS.indexOf(m) < 0)
@@ -29108,6 +29124,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
       const reasons = typeof stageTrackerHumanGateReasons === 'function' ? stageTrackerHumanGateReasons(shown) : [];
       const person = reasons.length ? `<span class="ham-phone-person" role="img" aria-label="needs a person" title="${esc(stageTrackerHumanGateTip(reasons))}">${stageTrackerIcon('human', 'ham-person-ico')}</span>` : '';
+      // The same end-user mark the desktop strip shows; the phone card has no
+      // badges row, so it rides the state line.
+      const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';
       const strip = typeof stageTrackerStripItems === 'function' ? `<ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerStripItems(shown, stages, null, nowMs, ctx)}</ol>` : '';
       const pill = typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(shown, stages, null, nowMs, ctx) : '';
       const sinceHtml = typeof stageTrackerSinceHtml === 'function' ? stageTrackerSinceHtml(shown, nowMs) : '';
@@ -29144,7 +29163,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           ${titleTag}${title}
         </div>
         <div class="ham-phone-state">
-          ${person}
+          ${person}${endUser}
           <span class="ham-strip-row ham-phone-strip">${strip}${pill}</span>
           ${age}${claim}
         </div>

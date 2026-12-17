@@ -392,6 +392,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		} else if strings.HasSuffix(strings.ToLower(issue.Author), botLoginSuffix) {
 			it.AuthorKind, it.AuthorKindSource = authorKindHive, authorKindSrcInfer
 		}
+		// The enumeration stamps EndUser from the customers store
+		// (github.EndUserAuthor); only an issue carries the mark.
+		it.EndUserIssue = issue.EndUser
 		it.AuthorKind, it.AuthorKindSource = stageTrackerRegistryAuthorKind(it.AuthorKind, it.AuthorKindSource, it.Author, isClankerOwner)
 		if l, ok := config.FirstOriginLabel(issue.Labels); ok {
 			it.Origin = config.OriginSourceOf(l)
@@ -681,7 +684,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 				// The enumeration's sidelined issues: parked in a work-detail
 				// bucket, the open items the first tracker never showed.
 				w := it.WorkIssue
-				addIssue(repoName, repo.Ownership, github.Issue{Repo: w.Repo, Number: w.Number, Title: w.Title, Author: w.Author, AuthorIsHuman: w.AuthorIsHuman, AuthorTrusted: w.AuthorTrusted, Labels: w.Labels, Assignees: w.Assignees,
+				addIssue(repoName, repo.Ownership, github.Issue{Repo: w.Repo, Number: w.Number, Title: w.Title, Author: w.Author, AuthorIsHuman: w.AuthorIsHuman, AuthorTrusted: w.AuthorTrusted, EndUser: w.EndUser, Labels: w.Labels, Assignees: w.Assignees,
 					CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt, URL: w.URL, ClaimKind: w.ClaimKind, ClaimedBy: w.ClaimedBy, ClaimHive: w.ClaimHive, LinkedPRs: w.LinkedPRs, ClaimContext: w.ClaimContext, IsTracker: w.IsTracker, Children: w.Children}, w.Bucket, w.Reason, w.TrackerProgress, w.Advisory)
 			default:
 				w := it.WorkPR
@@ -960,6 +963,14 @@ func stageTrackerLess(items []StageTrackerItem) func(i, j int) bool {
 		}
 		if ta, tb := stageTrackerAttentionTier(a), stageTrackerAttentionTier(b); ta != tb {
 			return ta < tb
+		}
+		// Within a stage and tier an end-user customer's issue leads: the
+		// person the hive is built for, and the one whose report has no other
+		// route in. The attention tier still wins above it (needs-human and
+		// the other person-parked rows), and age-first still decides among
+		// end-user issues and among everything else.
+		if a.EndUserIssue != b.EndUserIssue {
+			return a.EndUserIssue
 		}
 		// Within a tier the item that has waited longest comes first: it is
 		// the one most likely to need a human.
