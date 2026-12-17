@@ -1627,6 +1627,12 @@ edits, `hives strategy` and `hives set` print one `hive.result` object with
 these through the `hives.shares`, `hives.json` and `hives.relay_edit` features of
 `hivectl capabilities` (#24846 H7, H8, H11).
 
+`hivectl hives audit --json` (or `-o json`) prints a versioned object:
+`{"schema": "hive.audit/v1", "available", "path", "retention", "rows"}`. Fields
+are only ever added within a schema major version, so readers ignore the ones
+they do not know. The `hives.audit_json` feature and the `hive.audit` entry in
+`schemas` of `hivectl capabilities` advertise it (#24846 H16).
+
 `~/.config/hive/contributor.env` becomes a **generated projection** of that
 file. The relay, `src/compose-contributor.yaml` and `just contribute-k8s` keep
 reading the same `HIVE_HUB` / `HIVE_REGISTRATION_TOKEN` / `CONTRIBUTOR_ID`
