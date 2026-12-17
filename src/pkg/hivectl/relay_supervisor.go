@@ -248,7 +248,7 @@ func ResolveRelayLauncher(dir string) (string, error) {
 }
 
 func hasLaunchRecipe(path string) bool {
-	data, err := os.ReadFile(path) // #nosec G304 -- operator-chosen Justfile, only read
+	data, err := os.ReadFile(path) // #nosec G304 G703 -- operator-chosen Justfile, only read
 	return err == nil && strings.Contains(string(data), "\ncontribute-hive-instance ")
 }
 

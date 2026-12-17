@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 const startedStatus = `{"pid":4242,"started_at":"2026-12-16T10:00:00Z","subscriptions":[{"readiness":"connected"}],"current_task":null,"idle_reason":null}`
@@ -51,7 +53,6 @@ func TestStartRelayInstanceReturnsAtTheFirstStatus(t *testing.T) {
 		spawned = opts
 		writeInstanceFile(t, dir, relaySupervisorFileName, `{"pid":555,"launcher_pid":556,"started_at":"x"}`)
 		go func() {
-			time.Sleep(20 * time.Millisecond)
 			// Renamed into place, as the relay writes them, so a poll never
 			// reads half a file.
 			for name, body := range map[string]string{"contributor-relay.pid": nativeRecord, "relay-status.json": startedStatus} {
@@ -170,13 +171,9 @@ func TestRelayStopWaitsForTheSupervisorsCleanup(t *testing.T) {
 		done <- err
 	}()
 	stages := func() []string { m, _ := filepath.Glob(filepath.Join(dir, "hive-cli-stage.*")); return m }
-	deadline := time.Now().Add(5 * time.Second)
-	for len(stages()) == 0 || !fileExists(instance.RelaySupervisorPath()) {
-		if time.Now().After(deadline) {
-			t.Fatal("the launcher never staged")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		return len(stages()) != 0 && fileExists(instance.RelaySupervisorPath())
+	}, "the launcher never staged")
 
 	stopped, err := StopRelaySupervisor(context.Background(), instance)
 	if err != nil || !stopped {
