@@ -1167,6 +1167,12 @@ function maybeAnnounceAllEmpty() {
 // `resets_at`, optional `scope`) matching RFC #5698's provider-headroom model
 // instead of baking provider-specific quota facts into the relay admission path.
 const QUOTA_GUARD_MODE = (process.env.HIVE_CONTRIBUTOR_QUOTA_GUARD || 'ask').trim().toLowerCase();
+// What the guard does when there is no usable route to a quota reading
+// (`unprovisioned`): hold by default (hivecommons/hive#24538). `admit` is the
+// contributor's explicit opt-out and runs work without quota protection.
+const QUOTA_UNPROVISIONED_ADMIT_VALUE = 'admit';
+const QUOTA_UNMEASURABLE_REASON = 'quota_unmeasurable';
+const QUOTA_UNPROVISIONED_ADMIT = (process.env.HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED || '').trim().toLowerCase() === QUOTA_UNPROVISIONED_ADMIT_VALUE;
 const QUOTA_GUARD_DEFAULT_RESERVE = parseQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT', 20);
 const QUOTA_GUARD_SHORT_RESERVE = parseOptionalQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_SHORT_MIN_REMAINING_PCT');
 const QUOTA_GUARD_WEEKLY_RESERVE = parseOptionalQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_WEEKLY_MIN_REMAINING_PCT');
@@ -1213,6 +1219,9 @@ const QUOTA_GUARD_RETRY_MS = (() => {
   return Number(raw);
 })();
 let contributorQuotaPaused = false;
+// The reason of the decision that last set contributorQuotaPaused, so the hold
+// report and the status file can tell an unmeasurable quota from a low one.
+let contributorQuotaHoldDecisionReason = '';
 let contributorQuotaStayPaused = false;
 
 // ── Cross-process quota-pool store + override channel (hivecommons/hive#6953) ─
@@ -1656,8 +1665,12 @@ function warnQuotaGuardUnprovisionedOnce() {
       'see src/docs/contributor-relay.md. Work may consume paid credits.');
     return;
   }
-  console.warn('Contributor quota guard: no usage reading source is set, so quota is not being checked and tasks are not held back. ' +
-    'You can ignore this. To turn the guard on, set HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON (see src/docs/contributor-relay.md).');
+  console.warn(QUOTA_UNPROVISIONED_ADMIT
+    ? 'Contributor quota guard: no usage reading source is set, so quota is not being checked and tasks are not held back (HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit). ' +
+      'To turn the guard on, set HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON (see src/docs/contributor-relay.md).'
+    : 'Contributor quota guard: no usage reading source is set, so quota cannot be measured and work is held (quota_unmeasurable). ' +
+      'Set HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON to supply a reading, or set HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit ' +
+      'to run without quota protection (see src/docs/contributor-relay.md).');
 }
 
 // auth_mode the Go publisher writes for a metered API-key login
@@ -1729,6 +1742,7 @@ function evaluateContributorQuota(task, reading = readContributorQuotaReading(),
   const state = (reading && reading.state) || 'unknown';
   if (state === 'unprovisioned') {
     warnQuotaGuardUnprovisionedOnce();
+    if (!QUOTA_UNPROVISIONED_ADMIT) return { admit: false, wait: true, reason: QUOTA_UNMEASURABLE_REASON };
     return { admit: true, reason: 'unprovisioned' };
   }
   if (state === 'unknown' || state === 'stale') return { admit: false, wait: true, reason: state };
@@ -1874,6 +1888,7 @@ function retryContributorQuota() {
 
 function logContributorQuotaDecision(task, decision) {
   contributorQuotaPaused = true;
+  contributorQuotaHoldDecisionReason = decision.reason || '';
   writeRelayStatus();
   // Nothing else will restart the loop once `ready` is being suppressed
   // (kubestellar/hive#6951).
@@ -2540,6 +2555,8 @@ function makeHub(url, token, disabled = false, contributorId = '', repoScope = n
     // (quota_hold, capability quota_hold_v1). Reset on every auth_ok: a fresh
     // connection on the hub starts out not held.
     quotaHoldSent: false,
+    // Same for login_hold (login_hold_v1): reset on every auth_ok.
+    loginHoldSent: false,
     // What this hub's CURRENT connection was last told about this relay
     // working ANOTHER hive's task (busy_elsewhere, capability
     // busy_elsewhere_v1). Reset on every auth_ok, like quotaHoldSent.
@@ -2755,6 +2772,11 @@ function writeRelayStatus() {
         started_at: currentTaskStartedAt || now, draining,
       } : null,
       idle_reason: relayIdleReason(),
+      quota_hold_reason: relayQuotaHeld() ? relayQuotaHoldReason() : null,
+      login_hold: loginHoldActive() ? {
+        reason: LOGIN_EXPIRED_REASON, login: LOGIN_KIND_AI_TOOL, backend: BACKEND,
+        since: new Date(loginHoldSince).toISOString(),
+      } : null,
       drain: relayDrained,
       cli_reason: cliNotReadyReason,
       queue_state: relayQueueState(),
@@ -2770,6 +2792,7 @@ function writeRelayStatus() {
   // Every quota hold transition already ends here (it changes relayReadiness),
   // so this is the one place the hub is told — see reportQuotaHold.
   reportQuotaHoldToHubs();
+  reportLoginHoldToHubs();
   // Every currentTask transition (assign, complete, fail, revoke) ends here
   // too, so the same holds for busy_elsewhere — see reportBusyElsewhere.
   reportBusyElsewhereToHubs();
@@ -2789,7 +2812,8 @@ function relayQuotaHeld() {
 }
 
 function relayQuotaHoldReason() {
-  return contributorQuotaPaused ? 'quota_guard' : 'provider_quota';
+  if (!contributorQuotaPaused) return 'provider_quota';
+  return contributorQuotaHoldDecisionReason === QUOTA_UNMEASURABLE_REASON ? QUOTA_UNMEASURABLE_REASON : 'quota_guard';
 }
 
 function reportQuotaHold(hub) {
@@ -2806,6 +2830,29 @@ function reportQuotaHold(hub) {
 
 function reportQuotaHoldToHubs() {
   for (const hub of hubs) reportQuotaHold(hub);
+}
+
+// ── Login hold report (login_hold_v1, hivecommons/hive#24538) ────────────────
+// The expired-login hold withholds `ready` the same way, so the hub is told
+// with the same kind of frame: sent once per transition per connection and
+// restated after auth_ok. A hub without login_hold_v1 never sees it.
+const LOGIN_EXPIRED_REASON = 'login_expired';
+const LOGIN_KIND_AI_TOOL = 'ai_tool';
+
+function reportLoginHold(hub) {
+  if (!hub || !hub.authenticated || hub.disabled) return;
+  if (!Array.isArray(hub.serverCapabilities) || !hub.serverCapabilities.includes('login_hold_v1')) return;
+  const held = loginHoldActive();
+  if (held === hub.loginHoldSent) return;
+  if (!hub.ws || hub.ws.readyState !== WebSocket.OPEN) return;
+  hub.loginHoldSent = held;
+  sendTo(hub, held
+    ? { type: 'login_hold', seq: nextSeq(), state: 'held', login: LOGIN_KIND_AI_TOOL, backend: BACKEND }
+    : { type: 'login_hold', seq: nextSeq(), state: 'released' });
+}
+
+function reportLoginHoldToHubs() {
+  for (const hub of hubs) reportLoginHold(hub);
 }
 
 // ── Busy on another hive (busy_elsewhere_v1) ─────────────────────────────────
@@ -3591,6 +3638,7 @@ function enterLoginHold(line) {
   if (loginHoldTimer) clearInterval(loginHoldTimer);
   loginHoldTimer = setInterval(probeLoginHold, LOGIN_HOLD_PROBE_MS);
   if (typeof loginHoldTimer.unref === 'function') loginHoldTimer.unref();
+  writeRelayStatus();
 }
 
 // probeLoginHold reads the pane and releases the hold once the wall is gone
@@ -3623,6 +3671,8 @@ function releaseLoginHold(why) {
   console.log(`CLI login hold released — ${why}. Asking for work again (was: ${was})`);
   cliReady = true;
   cliReadyFailed = false;
+  // Also tells the hub the hold ended, ahead of the ready below.
+  writeRelayStatus();
   if (!currentTask && !quotaHoldActive()) {
     requestWork(hubs[activeHubIndex], 'login_hold_released');
   }
@@ -15771,6 +15821,8 @@ function handleMessage(data, hub) {
       // before anything else so contributor-first cover is right from the start.
       hub.quotaHoldSent = false;
       reportQuotaHold(hub);
+      hub.loginHoldSent = false;
+      reportLoginHold(hub);
       // Same for busy_elsewhere: a new connection starts out not busy on the
       // hub, so restate another hive's running task to it.
       hub.busyElsewhereSent = false;

@@ -417,7 +417,7 @@ The quota guard checks your provider's remaining allowance **before accepting ne
 
 Read the relay's startup/hold diagnostics, not only its connected status:
 
-- `unprovisioned` means there is no usable route to a reading: **work is admitted without quota protection**, with a warning.
+- `unprovisioned` means there is no usable route to a reading: **work is held** with reason `quota_unmeasurable` (in `relay-status.json` as `quota_hold_reason`, in `hivectl relay status` as `reason`, and in the `quota_hold` frame). To run without quota protection on purpose, set `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit`; the startup warning stays. A `codex` API-key login reported as `available` with no windows is unaffected.
 - A configured reading that is missing, malformed, `unknown`, or `stale` **holds** work. A fresh publisher marker can also make a missing automatic reading hold. In the derived default pool dir, a `stale` reading with no fresh publisher marker is a dead publisher's leftover that nothing will refresh, so it counts as `unprovisioned` and logs a one-time warning instead of holding forever ([#22729](https://github.com/hivecommons/hive/issues/22729)).
 - A `codex` API-key login has no subscription windows. When `auth.json` contains an API key, or sets Codex's own `auth_mode: "apikey"` alongside an `OPENAI_API_KEY` or `CODEX_API_KEY` environment variable, the publisher writes an `available` reading with `auth_mode: "api_key"` and no windows. The relay **admits** work with a one-time warning that each task spends metered API credits. A ChatGPT login always wins; an environment key alone does not prove the login mode, so an ambiguous failed probe still holds ([#19932](https://github.com/hivecommons/hive/issues/19932), [#19943](https://github.com/hivecommons/hive/issues/19943)).
 - A low reading names the window/reserve; a held relay retries automatically. An explicit contributor pause still wins when headroom returns.
@@ -2899,8 +2899,9 @@ Six behaviours are worth knowing:
   unsupported backend, an uninstalled CLI (the publisher removes the marker on a
   `not_installed` probe), or a dead publisher whose marker went stale — the admit
   stands, so no host is ever stranded holding with no route. Flipping THAT
-  remaining routeless `unprovisioned` to a hold stays a one-line policy change
-  left to the maintainer; taking it would strand exactly the hosts just listed.
+  remaining routeless `unprovisioned` is now a hold, `quota_unmeasurable`
+  (hivecommons/hive#24538); a host that knowingly wants the old admit sets
+  `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit`.
   See "How the reading reaches the guard" for the marker mechanics.
 
 ### A held relay tells the hub (`quota_hold_v1`)
@@ -2933,7 +2934,16 @@ about it:
   that never sends it is read as not held. Either way the behaviour is exactly
   what it was before.
 
-The expired-CLI-login hold is not reported this way yet.
+### An expired login tells the hub (`login_hold_v1`)
+
+The expired-CLI-login hold (the CLI shows "Login expired · Please run /login") withholds `ready` the same way, so a hub that advertises `login_hold_v1` hears about it with the same rules as `quota_hold`: once per transition per connection, restated after `auth_ok`, and `released` before the `ready` that follows.
+
+```jsonc
+{ "type": "login_hold", "seq": 12, "state": "held", "login": "ai_tool", "backend": "claude" }
+{ "type": "login_hold", "seq": 13, "state": "released" }
+```
+
+The hub records it on the connection and does not count a held relay as contributor-first cover. It changes no lease or assignment. `login` is `ai_tool` or `github`; this relay reports `ai_tool`. `relay-status.json` carries `login_hold` (`reason: "login_expired"`, `login`, `backend`, `since`) while held, and `hivectl relay status` shows `state: "held"`, `reason: "login_expired"` and `login`. A hub without the token never receives the frame.
 
 ### The hub holds a contributor whose provider is out of quota
 

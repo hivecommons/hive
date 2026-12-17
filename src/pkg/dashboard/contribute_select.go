@@ -624,7 +624,7 @@ func (h *ContributeWSHub) offerEvalTask(c *ContributorConnection, now time.Time)
 	if c.capabilities != nil {
 		decl = c.capabilities.Eval
 	}
-	idle := c.currentTask == nil && c.role == "" && !c.standbyDeclared && !c.quotaHeld && !c.busyElsewhere
+	idle := c.currentTask == nil && c.role == "" && !c.standbyDeclared && !c.quotaHeld && !c.loginHeld && !c.busyElsewhere
 	c.mu.Unlock()
 	dailyCap := decl.dailyCap()
 	if dailyCap <= 0 || !idle {
