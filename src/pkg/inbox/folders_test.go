@@ -52,6 +52,44 @@ func TestFolderCRUD(t *testing.T) {
 	}
 }
 
+// A duplicate name is refused with a clear error, on create and on rename
+// (renaming a folder to its own name is not a clash); two folders with one
+// name would be indistinguishable in the rail.
+func TestFolderDuplicateNamesRefused(t *testing.T) {
+	fs := newFolderTestStore(t)
+	specs, err := fs.CreateFolder("ana", "Specs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.CreateFolder("ana", "Specs"); !errors.Is(err, ErrFolderDuplicateName) {
+		t.Fatalf("duplicate create err = %v, want ErrFolderDuplicateName", err)
+	}
+	later, err := fs.CreateFolder("ana", "Later")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.RenameFolder("ana", later.ID, "Specs"); !errors.Is(err, ErrFolderDuplicateName) {
+		t.Fatalf("duplicate rename err = %v, want ErrFolderDuplicateName", err)
+	}
+	if err := fs.RenameFolder("ana", specs.ID, "Specs"); err != nil {
+		t.Fatalf("rename to own name err = %v, want nil", err)
+	}
+	// Another identity may use the same name: folders are per identity.
+	if _, err := fs.CreateFolder("bole", "Specs"); err != nil {
+		t.Fatalf("cross-identity duplicate err = %v, want nil", err)
+	}
+}
+
+// Folders never returns nil: an identity that has never created a folder
+// gets an empty list, so the listing payload always carries the folders
+// field and the client always renders the rail with its New folder control.
+func TestFoldersNeverNilForFreshIdentity(t *testing.T) {
+	fs := newFolderTestStore(t)
+	if got := fs.Folders("never-seen"); got == nil || len(got) != 0 {
+		t.Fatalf("folders for a fresh identity = %v, want an empty non-nil list", got)
+	}
+}
+
 func TestFolderMovePreservesItemAndAtMostOneFolder(t *testing.T) {
 	fs := newFolderTestStore(t)
 	specs, err := fs.CreateFolder("ana", "Specs")

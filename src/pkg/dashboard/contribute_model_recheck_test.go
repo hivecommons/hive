@@ -101,7 +101,7 @@ func TestModelHeldRelayGetsNoPushedFix(t *testing.T) {
 	c.modelHold = &modelHold{Model: recheckUnlistedModel, Reason: taskUnavailableModelNotAccepted}
 	c.mu.Unlock()
 	hub.fixQueue().Enqueue("alice", fixqueue.Item{Repo: "org/r", Number: 20, OpenedAt: time.Now().Add(-time.Hour), Cause: fixqueue.Cause{Check: "build"}})
-	hub.dispatchFixes("alice", []*ContributorConnection{c}, false)
+	hub.dispatchFixes([]*ContributorConnection{c}, false)
 	if len(*got) != 0 {
 		t.Fatalf("a held relay must not be pushed a fix, got %d dispatches", len(*got))
 	}
@@ -111,7 +111,7 @@ func TestModelHeldRelayGetsNoPushedFix(t *testing.T) {
 	c.mu.Lock()
 	c.modelHold = nil
 	c.mu.Unlock()
-	hub.dispatchFixes("alice", []*ContributorConnection{c}, false)
+	hub.dispatchFixes([]*ContributorConnection{c}, false)
 	if len(*got) != 1 {
 		t.Fatalf("once the hold is lifted the fix must be dispatched, got %d", len(*got))
 	}

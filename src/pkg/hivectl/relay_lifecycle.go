@@ -83,6 +83,8 @@ type relayStatusSnapshot struct {
 	} `json:"current_task"`
 	IdleReason *string `json:"idle_reason"`
 	CLIReason  *string `json:"cli_reason"`
+	// Drain is true while the relay honours a `hivectl relay drain` request.
+	Drain bool `json:"drain"`
 }
 
 // InstanceRelayStatus reports the v1 status of the relay whose instance
@@ -135,9 +137,16 @@ func InstanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 			status.Task.Repo = shortRepository(*task.Repository)
 		}
 		status.State = RelayStateWorking
-		if task.Draining {
+		switch {
+		case snap.Drain:
+			status.State, status.Reason = RelayStateDraining, "drain_requested"
+		case task.Draining:
 			status.State = RelayStateDraining
 		}
+		return status
+	}
+	if snap.Drain {
+		status.State, status.Reason = RelayStateIdle, "drained"
 		return status
 	}
 	for _, sub := range snap.Subscriptions {

@@ -275,6 +275,10 @@
     /* .config-save / .config-cancel — primary/ghost buttons (system recipe) */
 
     .config-field { margin-bottom: 14px; }
+    .cfg-desc-row { display: flex; gap: var(--sp-4); align-items: center; }
+    .cfg-desc-row input { flex: 1; }
+    .cfg-desc-owner-note { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
+    .cfg-desc-error { font-size: var(--fs-2xs); color: var(--red); margin-top: var(--sp-2); display: block; }
     .event-trigger-expression { white-space: pre-wrap; overflow-wrap: anywhere; }
     .event-trigger-form { margin-top: var(--sp-4); }
     .am-trusted-bots { margin-top: 12px; }

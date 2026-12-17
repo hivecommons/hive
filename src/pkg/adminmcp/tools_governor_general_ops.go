@@ -13,7 +13,7 @@ import (
 // governor.general_settings changes the settings on Settings → General that
 // save through PUT /api/config/governor/general-advanced: the eval interval,
 // the eval-loop pacing knobs, API budget pacing, the default explain mode,
-// the attribution trailer and issues.write_for_floor_tier. The endpoint is owner only and takes a body of
+// the attribution trailer, issues.write_for_floor_tier and project.description. The endpoint is owner only and takes a body of
 // pointers, so only the fields sent change.
 //
 // The preview reads the current values (settings_read section
@@ -43,7 +43,7 @@ type governorGeneralSettingsOp struct{}
 // governorGeneralField is one field of the endpoint's body.
 type governorGeneralField struct {
 	name string
-	kind string // "bool", "mode", "interval" or "loop"
+	kind string // "bool", "mode", "text", "interval" or "loop"
 	// seconds bounds a loop field at governorGeneralMaxSeconds.
 	seconds bool
 	desc    string
@@ -68,6 +68,7 @@ var governorGeneralFields = []governorGeneralField{
 	{name: "explain_mode", kind: "mode", desc: "governor.explain_mode: the hive-wide default explain mode, one of off, brief or full, or empty to clear it (HIVE_EXPLAIN_MODE then decides)."},
 	{name: "attribution_trailer", kind: "bool", desc: "governor.attribution_trailer: append the visible attribution line to PRs and issues the hive creates (default on)."},
 	{name: "plain_text_agent_footer", kind: "bool", desc: "project.plain_text_agent_footer: write the footer on agent comments, PRs and issues without the emoji, for projects that ask for plain text (default off). Hive-wide; agent sessions read it at launch, so it applies to new sessions without a restart."},
+	{name: "description", kind: "text", desc: "project.description: the hive's one-line, plain-text summary a hub lists next to its name, at most 200 characters, no markup or links. Empty removes it from the listing."},
 	{name: "write_for_floor_tier", kind: "bool", desc: "issues.write_for_floor_tier: show the agents that file work items for contributors the models contributors ran in the last 30 days (backend, model and effort, with run counts, verified-PR rate and failure rate; a model with fewer than 5 runs is marked too few to judge) and ask them to write each issue so the weakest of those models can finish it on the first try, picking the weakest by the model itself (the rates can only add detail, never less), and have the issue relay add a short note to a new work item that lacks file references, tests or an out-of-scope section (default off). It only changes the wording of new issues and adds a marker naming those models and a note naming missing parts: it never blocks or drops an issue and never changes who may take one. Applies from the next kick and the next issue request."},
 }
 
@@ -83,7 +84,7 @@ func GovernorGeneralSettingsFields() []string {
 
 func (governorGeneralSettingsOp) Name() string { return WriteOpGovernorGeneralSettings }
 func (governorGeneralSettingsOp) Description() string {
-	return "Change the Settings → General governor settings through PUT " + governorGeneralSettingsPath + ", the endpoint the General tab saves through. Owner only. Pass only what changes: " + strings.Join(GovernorGeneralSettingsFields(), ", ") + ". eval_interval_s sets how often the governor evaluates; api_budget_pacing turns GitHub API budget pacing on or off; write_for_floor_tier turns issues.write_for_floor_tier on or off; plain_text_agent_footer turns project.plain_text_agent_footer (agent footers without the emoji) on or off. The preview reads the current settings, shows each change before and after, and says when the hive would call GitHub more often. Fields already at the requested value are not sent. write_confirm is refused if a setting this change names moved after the preview. The loop reads these every cycle, so a change applies from the next eval cycle without a restart; write_for_floor_tier applies from the next kick and the next issue request; plain_text_agent_footer applies to agent sessions launched after the change. This operation kicks, merges and labels nothing."
+	return "Change the Settings → General governor settings through PUT " + governorGeneralSettingsPath + ", the endpoint the General tab saves through. Owner only. Pass only what changes: " + strings.Join(GovernorGeneralSettingsFields(), ", ") + ". eval_interval_s sets how often the governor evaluates; api_budget_pacing turns GitHub API budget pacing on or off; write_for_floor_tier turns issues.write_for_floor_tier on or off; plain_text_agent_footer turns project.plain_text_agent_footer (agent footers without the emoji) on or off; description sets project.description, the hive's summary on a hub's listing, or clears it when empty. The preview reads the current settings, shows each change before and after, and says when the hive would call GitHub more often. Fields already at the requested value are not sent. write_confirm is refused if a setting this change names moved after the preview. The loop reads these every cycle, so a change applies from the next eval cycle without a restart; write_for_floor_tier applies from the next kick and the next issue request; plain_text_agent_footer applies to agent sessions launched after the change. This operation kicks, merges and labels nothing."
 }
 
 func (governorGeneralSettingsOp) InputSchema() map[string]any {
@@ -92,6 +93,8 @@ func (governorGeneralSettingsOp) InputSchema() map[string]any {
 		switch f.kind {
 		case "bool":
 			props[f.name] = map[string]any{"type": "boolean", "description": f.desc}
+		case "text":
+			props[f.name] = map[string]any{"type": "string", "maxLength": config.HiveDescriptionMaxRunes, "description": f.desc}
 		case "mode":
 			props[f.name] = map[string]any{"type": "string", "enum": []string{"", config.ExplainModeOff, config.ExplainModeBrief, config.ExplainModeFull}, "description": f.desc}
 		case "interval":
@@ -133,6 +136,15 @@ func governorGeneralParseArgs(args map[string]any) (map[string]any, error) {
 				return nil, fmt.Errorf("%s must be %s, %s or %s, or empty to clear it", f.name, config.ExplainModeOff, config.ExplainModeBrief, config.ExplainModeFull)
 			}
 			out[f.name] = s
+		case "text":
+			s, ok := raw.(string)
+			if !ok {
+				return nil, fmt.Errorf("%s must be a string, or empty to clear it", f.name)
+			}
+			if err := config.ValidateHiveDescription(s); err != nil {
+				return nil, err
+			}
+			out[f.name] = strings.TrimSpace(s)
 		default:
 			n, ok, err := optionalIntArg(args, f.name)
 			if err != nil || !ok {
@@ -265,6 +277,17 @@ func (governorGeneralSettingsOp) PreviewWithProvider(ctx context.Context, args m
 				}
 			}
 		case "mode":
+			was, ok := raw.(string)
+			if !ok {
+				return WritePreview{}, missingSetting("the General setting "+f.name, f.name)
+			}
+			before[f.name] = was
+			if was == v.(string) {
+				unchanged = append(unchanged, f.name)
+				continue
+			}
+			c.Before, c.After = governorGeneralModeLabel(was), governorGeneralModeLabel(v.(string))
+		case "text":
 			was, ok := raw.(string)
 			if !ok {
 				return WritePreview{}, missingSetting("the General setting "+f.name, f.name)

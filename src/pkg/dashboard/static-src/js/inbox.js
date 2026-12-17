@@ -122,8 +122,11 @@
     (window._hiveRoleListeners = window._hiveRoleListeners || []).push(inboxApplyRoleVisibility);
     window.addEventListener('hashchange', inboxApplyRoleVisibility);
     function inboxItemKey(it) { return it.source + '/' + it.id; }
-    // Playback is a read of private audio: owners and read-write sessions.
-    function inboxViewerCanPlay() { return window._hiveRole === 'owner' || window._hiveRole === 'read-write'; }
+    // Playback is a read of private audio: owners, mergers and read-write
+    // sessions - the same admission the server's inbox routes use
+    // (requireInboxAccess), so a merger is never shown a control the server
+    // would refuse, nor hidden one it would accept.
+    function inboxViewerCanPlay() { return typeof dashboardRoleAtLeast === 'function' ? dashboardRoleAtLeast(window._hiveRole || 'read', 'read-write') : window._hiveRole === 'owner'; }
     function inboxApiPath(src, id, leaf) { return '/api/inbox/' + encodeURIComponent(src) + '/' + encodeURIComponent(id) + '/' + leaf; }
     function inboxFmtDuration(ms) {
       const s = Math.round((Number(ms) || 0) / 1000);
@@ -505,13 +508,18 @@
       const tp = inboxTitleParts(it.title || it.id);
       const idMeta = tp.id ? '<span class="inbox-meta-id" title="Recording id">' + escapeHtml(tp.id) + '</span>' : '';
       const state = inboxFactStateHtml(it);
+      // An item whose source never provided a timestamp says so in its row
+      // (an explicit "no date" marker in the meta line), never an empty
+      // space where the date belongs; the date groups close the list with
+      // the same label (inbox-folders.js).
+      const noDate = '<span class="inbox-no-date" title="This item\'s source never provided a timestamp, so it sorts last as undated">no date</span>';
       // Files and links someone added show where they came from and who
       // added them ("upload · notes.md · added 2h ago by ana").
       const meta = it.source === 'upload'
-        ? [escapeHtml(it.origin || 'upload'), when ? 'added ' + when : '', it.added_by ? 'by ' + escapeHtml(it.added_by) : '', dur, idMeta, state, factLink].filter(Boolean).join(' · ')
+        ? [escapeHtml(it.origin || 'upload'), when ? 'added ' + when : noDate, it.added_by ? 'by ' + escapeHtml(it.added_by) : '', dur, idMeta, state, factLink].filter(Boolean).join(' · ')
         : it.source === 'email'
-          ? ['email', it.sender ? 'from ' + escapeHtml(it.sender) : '', when ? 'received ' + when : '', escapeHtml(it.upload_kind || ''), idMeta, state].filter(Boolean).join(' · ')
-          : [escapeHtml(it.source), when ? 'recorded ' + when : '', it.recorded_by ? 'by ' + escapeHtml(it.recorded_by) : '', dur, idMeta, state, factLink].filter(Boolean).join(' · ');
+          ? ['email', it.sender ? 'from ' + escapeHtml(it.sender) : '', when ? 'received ' + when : noDate, escapeHtml(it.upload_kind || ''), idMeta, state].filter(Boolean).join(' · ')
+          : [escapeHtml(it.source), when ? 'recorded ' + when : noDate, it.recorded_by ? 'by ' + escapeHtml(it.recorded_by) : '', dur, idMeta, state, factLink].filter(Boolean).join(' · ');
       const routes = it.routes || {};
       let pills = '';
       for (const d of Object.keys(routes)) pills += inboxStatePill(d, routes[d]) + ' ';
@@ -715,8 +723,12 @@
       { id: 'copy', label: 'Copy link', enabled: () => true, run: it => inboxShareCopy(it.source, it.id) },
       { id: 'native', label: 'Share…', enabled: () => typeof navigator !== 'undefined' && !!navigator.share, run: it => inboxShareNative(it.source, it.id) },
     ];
-    // Owners and read-write viewers may share (route, Knowledge); read may not.
-    function inboxCanShare(role) { return role === 'owner' || role === 'read-write'; }
+    // Owners, mergers and read-write viewers may share (route, Knowledge,
+    // file into folders); read may not. The admission mirrors the server's
+    // requireInboxAccess exactly, so the controls a viewer sees match what
+    // the routes accept: a merger who could create a folder server-side was
+    // shown no control for it.
+    function inboxCanShare(role) { return typeof dashboardRoleAtLeast === 'function' ? dashboardRoleAtLeast(role || 'read', 'read-write') : role === 'owner'; }
     // An audio-only item (pending, audio, transcription cannot run) cannot be
     // shared to RFC, spek or Knowledge: they need a transcript first.
     function inboxTxBlocked(it) { return !!(it && it.pending && it.transcribe_unavailable); }

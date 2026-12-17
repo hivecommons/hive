@@ -40,15 +40,17 @@ const INBOX_SHARE_LABELS = { rfc: 'RFC', dibs: 'DIBS', knowledge: 'Knowledge', s
 const menuHarness = ({ role = 'owner', item = {} } = {}) => {
   const window = { _hiveRole: role };
   const _inboxCache = { repos: ['myorg/repo1'], settings: { dibs_url: 'https://dibs.example', dibs_token_set: true } };
-  const api = new Function('window', '_inboxCache', 'escapeHtml',
+  const api = new Function('window', '_inboxCache', 'escapeHtml', 'dashboardRoleAtLeast',
     constSrc('inboxShareLinkActions') + '\n' + fnSrc('inboxCanShare') + '\n' + fnSrc('inboxTxBlocked') + '\n' + fnSrc('inboxTxUnavailableText') + '\n' + fnSrc('inboxShareGate') + '\n' + fnSrc('inboxDibsReady') + '\n' + fnSrc('inboxIntentLabel') + '\n' + fnSrc('inboxShareMenuGroups') + '\n' + constSrc('inboxShareHiveActions') + '\n' +
     'return { inboxShareMenuGroups, inboxShareHiveActions };');
-  return { api: api(window, _inboxCache, escapeHtml) };
+  return { api: api(window, _inboxCache, escapeHtml,
+    (r, tier) => (({ read: 1, 'read-write': 2, merger: 3, owner: 4 })[r] || 0) >= (({ read: 1, 'read-write': 2, merger: 3, owner: 4 })[tier] || 0)
+  )};
 };
 
-test('Share menu offers Mark complete and link issue to owner and read-write only', () => {
+test('Share menu offers Mark complete and link issue to owner, merger and read-write; read is denied', () => {
   const item = { source: 'upload', id: 'u1', dismissed: false };
-  for (const role of ['owner', 'read-write']) {
+  for (const role of ['owner', 'merger', 'read-write']) {
     const { api } = menuHarness({ role, item });
     const groups = api.inboxShareMenuGroups(item);
     const hive = groups.find(g => g.id === 'hive');

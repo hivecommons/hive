@@ -25,6 +25,38 @@ const (
 	// profile, relay, repository selection, tracked hub and preset — so a
 	// client may share the file with a newer hivectl without losing fields.
 	FeatureProfilesPreserveUnknown = "profiles.preserve_unknown"
+
+	// FeatureAILoginClaude means this hivectl has `hivectl ai-login claude`
+	// (#24542): the Claude Code browser-link sign-in without a terminal.
+	// Whether the host can run it (the claude CLI must be on PATH) is
+	// reported separately by `hivectl capabilities` as feature availability.
+	FeatureAILoginClaude = "ai_login.claude"
+
+	// FeatureGitHubSignInStdin means this hivectl has
+	// `hivectl contribute github-sign-in --stdin` (#24539): a GitHub sign-in
+	// handed over on stdin and stored 0600, with `github-sign-out` to clear it.
+	FeatureGitHubSignInStdin = "github.sign_in_stdin"
+
+	// FeatureResult means every state-changing command prints one
+	// hive.result object with --output json, yaml or jsonl (#24536).
+	FeatureResult = "output.result"
+
+	// The `hivectl relay` verbs this build has (#24535). Each is listed on
+	// its own, so a client can tell which ones a given hivectl supports.
+	FeatureRelayStatus = "relay.status"
+	FeatureRelayStop   = "relay.stop"
+	FeatureRelayDrain  = "relay.drain"
+	FeatureRelayResume = "relay.resume"
+
+	// ResultSchema is the schema name of the result object state-changing
+	// commands print; its version is ResultVersion.
+	ResultSchema  = "hive.result"
+	ResultVersion = 1
+
+	// RelayStatusSchema is the schema name of `hivectl relay status`; its
+	// version is RelayStatusVersion (RelayStatusSchemaV1 spells both).
+	RelayStatusSchema  = "hive.relay.status"
+	RelayStatusVersion = 1
 )
 
 // Capabilities is the `hivectl capabilities` report.
@@ -40,7 +72,10 @@ type Capabilities struct {
 
 // Features lists the features this hivectl supports, sorted.
 func Features() []string {
-	features := []string{FeatureProfilesPreserveUnknown}
+	features := []string{
+		FeatureProfilesPreserveUnknown, FeatureAILoginClaude, FeatureGitHubSignInStdin, FeatureResult,
+		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume,
+	}
 	sort.Strings(features)
 	return features
 }
@@ -51,8 +86,12 @@ func CurrentCapabilities(ctx context.Context) Capabilities {
 	return Capabilities{
 		Schema:         CapabilitiesSchema,
 		HivectlVersion: hivectlVersion(),
-		Schemas:        map[string]int{ProfilesSchema: ProfilesVersion},
-		Features:       Features(),
+		Schemas: map[string]int{
+			ProfilesSchema:    ProfilesVersion,
+			ResultSchema:      ResultVersion,
+			RelayStatusSchema: RelayStatusVersion,
+		},
+		Features: Features(),
 
 		ContributorProtocolVersion: CurrentVersion(ctx).ContributorProtocolVersion,
 	}

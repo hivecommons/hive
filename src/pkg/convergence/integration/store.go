@@ -23,7 +23,7 @@ const (
 type Store struct {
 	mu            sync.Mutex
 	path          string
-	seen          map[string]string
+	seen          map[string]seenEvent
 	intents       map[string]Intent
 	evidence      map[string]Evidence
 	jobs          map[string]Job
@@ -38,6 +38,35 @@ type Store struct {
 	offset        int64
 	execution     *executionState
 	executionOnly bool
+	// records counts the lines in the current journal file; checkpointBytes
+	// is the size of its leading checkpoint, if any.
+	records         int
+	checkpointBytes int64
+	// journal identifies the file replayed so far: a compaction by another
+	// writer replaces it, and the next writer lock replays the new file.
+	journal         os.FileInfo
+	compaction      *JournalCompaction
+	compactErr      error
+	compactFailedAt time.Time
+}
+
+// maybeCompactLocked compacts a journal near its bounds; after a failure it
+// waits compactRetryInterval, since each attempt writes the whole state.
+func (s *Store) maybeCompactLocked() {
+	if !s.needsCompaction() || s.compactErr != nil && time.Since(s.compactFailedAt) < compactRetryInterval {
+		return
+	}
+	if s.compactErr = s.compactLocked(); s.compactErr != nil {
+		s.compactFailedAt = time.Now()
+	}
+}
+
+// reset drops the folded state before replaying a journal from its start.
+func (s *Store) reset() {
+	s.seen, s.intents, s.evidence, s.jobs = map[string]seenEvent{}, map[string]Intent{}, map[string]Evidence{}, map[string]Job{}
+	s.coverage, s.reservations, s.memberChanges, s.groupChanges = map[string]Coverage{}, map[string]Reservation{}, map[string]Event{}, map[string]Event{}
+	s.integrated, s.drifts, s.policies, s.execution = map[string]IntegrationReceipt{}, map[string]Drift{}, nil, nil
+	s.offset, s.records, s.checkpointBytes, s.journal, s.compaction = 0, 0, 0, nil, nil
 }
 
 func (s *Store) HasEvent(id string) bool {
@@ -166,9 +195,8 @@ func OpenExecution(path string) (*Store, error) {
 }
 
 func openStore(path string, executionOnly bool) (*Store, error) {
-	s := &Store{path: path, seen: map[string]string{}, intents: map[string]Intent{},
-		evidence: map[string]Evidence{}, jobs: map[string]Job{}, coverage: map[string]Coverage{},
-		reservations: map[string]Reservation{}, memberChanges: map[string]Event{}, groupChanges: map[string]Event{}, integrated: map[string]IntegrationReceipt{}, drifts: map[string]Drift{}, executionOnly: executionOnly}
+	s := &Store{path: path, executionOnly: executionOnly}
+	s.reset()
 	_, err := os.Stat(path)
 	if os.IsNotExist(err) {
 		return s, nil
@@ -180,7 +208,10 @@ func openStore(path string, executionOnly bool) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	unlock()
+	defer unlock()
+	// A journal that filled up before compaction existed recovers here; a
+	// failure is kept for JournalStatus and retried by a later append.
+	s.maybeCompactLocked()
 	return s, nil
 }
 
@@ -196,17 +227,23 @@ func (s *Store) validate(e Event) error {
 	if e.Version != SchemaVersion || e.ID == "" || e.At.IsZero() {
 		return fmt.Errorf("invalid integration event envelope")
 	}
-	if old, ok := s.seen[e.ID]; ok && old != eventDigest(e) {
+	if old, ok := s.seen[e.ID]; ok && old.Digest != eventDigest(e) {
 		return fmt.Errorf("event identity reused with different content")
 	}
 	n := 0
-	for _, yes := range []bool{e.Intent != nil, e.Evidence != nil, e.Job != nil, e.Coverage != nil, e.Reservation != nil, e.Release != "", e.Invalidate != "", e.MemberChange != nil, e.Integrated != nil, e.GroupChange != nil, e.PolicySet != nil, e.Drift != nil, e.Execution != nil} {
+	for _, yes := range []bool{e.Intent != nil, e.Evidence != nil, e.Job != nil, e.Coverage != nil, e.Reservation != nil, e.Release != "", e.Invalidate != "", e.MemberChange != nil, e.Integrated != nil, e.GroupChange != nil, e.PolicySet != nil, e.Drift != nil, e.Execution != nil, e.Checkpoint != nil} {
 		if yes {
 			n++
 		}
 	}
 	if n != 1 {
 		return fmt.Errorf("event must carry exactly one observation")
+	}
+	if e.Checkpoint != nil {
+		if s.offset != 0 {
+			return fmt.Errorf("integration journal checkpoint is valid only as the first record")
+		}
+		return nil
 	}
 	if e.Execution != nil {
 		if !s.executionOnly {
@@ -324,7 +361,11 @@ func (s *Store) apply(e Event) {
 	if _, ok := s.seen[e.ID]; ok {
 		return
 	}
-	s.seen[e.ID] = eventDigest(e)
+	if e.Checkpoint != nil {
+		s.applyCheckpoint(e)
+		return
+	}
+	s.seen[e.ID] = seenEvent{Digest: eventDigest(e), At: e.At}
 	if e.Execution != nil {
 		s.applyExecution(e)
 		return
@@ -494,13 +535,20 @@ func (s *Store) appendLocked(e Event) error {
 	if s.poison != nil {
 		return s.poison
 	}
+	if e.Checkpoint != nil {
+		return fmt.Errorf("integration journal checkpoints are written only by compaction")
+	}
 	if err := s.validate(e); err != nil {
 		return err
 	}
 	if _, ok := s.seen[e.ID]; ok {
 		return nil
 	}
+	s.maybeCompactLocked()
 	if len(s.seen) >= maxJournalRecords && e.Release == "" {
+		if s.compactErr != nil {
+			return fmt.Errorf("integration journal index bound reached and compaction failed (%v); observations unavailable, retain audit and disable enforcement", s.compactErr)
+		}
 		return fmt.Errorf("integration journal index bound reached; observations unavailable, retain audit and disable enforcement")
 	}
 	if len(s.seen) >= maxJournalRecords && e.Release != "*" {
@@ -535,6 +583,9 @@ func (s *Store) appendLocked(e Event) error {
 	if writeErr == nil {
 		writeErr = f.Sync()
 	}
+	if writeErr == nil {
+		s.journal, writeErr = f.Stat()
+	}
 	closeErr := f.Close()
 	if writeErr != nil {
 		s.poison = writeErr
@@ -546,6 +597,7 @@ func (s *Store) appendLocked(e Event) error {
 	}
 	s.apply(e)
 	s.offset += int64(len(b) + 1)
+	s.records++
 	return nil
 }
 

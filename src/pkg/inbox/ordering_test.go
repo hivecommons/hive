@@ -202,3 +202,100 @@ func TestItemsUndatedPlaudNoteSortsLastAcrossAggregation(t *testing.T) {
 		}
 	}
 }
+
+// One total order across every source, in both directions. The fixture has
+// one item per source - a Plaud recording dated only by its file-created
+// time (the connector's fallback), a Plaud item with no timestamp at all,
+// an upload, a fact and an email - and asserts the exact sequences for
+// Newest and Oldest: no source gets its own ordering, the undated item is
+// pinned last in both directions, and (this is what the client's date
+// groups are derived from) each item's position is consistent with its own
+// RecordedAt.
+func TestItemsOneTotalOrderAcrossSourcesNewestAndOldest(t *testing.T) {
+	nov14 := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
+	nov16 := time.Date(2026, 11, 16, 8, 0, 0, 0, time.UTC)
+	nov17 := time.Date(2026, 11, 17, 9, 30, 0, 0, time.UTC)
+	nov17Later := time.Date(2026, 11, 17, 11, 0, 0, 0, time.UTC)
+	sources := []Source{
+		&orderingFakeSource{typ: "plaud", items: []Item{
+			// A note whose only real timestamp is the file's created time.
+			orderingItem("plaud", "created-only", nov14),
+			// A note with no timestamp anywhere: undated, last.
+			orderingItem("plaud", "no-date", time.Time{}),
+		}},
+		&orderingFakeSource{typ: "upload", items: []Item{
+			orderingItem("upload", "rfc-draft", nov16),
+		}},
+		&orderingFakeSource{typ: "email", items: []Item{
+			orderingItem("email", "mailed-note", nov17),
+		}},
+		&orderingFakeSource{typ: "fact", items: []Item{
+			orderingItem("fact", "knowledge-fact", nov17Later),
+		}},
+	}
+	cfg := config.InboxConfig{Sources: []string{"plaud", "upload", "email", "fact"}}
+	store := NewStore(filepath.Join(t.TempDir(), "inbox.json"))
+	svc := NewService(cfg, store, sources, nil, nil)
+
+	items, err := svc.Items(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	newest := orderingKeys(items)
+	wantNewest := []string{"fact/knowledge-fact", "email/mailed-note", "upload/rfc-draft", "plaud/created-only", "plaud/no-date"}
+	for i := range wantNewest {
+		if newest[i] != wantNewest[i] {
+			t.Fatalf("newest order = %v, want %v", newest, wantNewest)
+		}
+	}
+	// Every dated item's own timestamp is non-increasing down the list, so a
+	// row can never appear in a date group that contradicts its position.
+	for i := 1; i < len(items); i++ {
+		if items[i-1].RecordedAt.Before(items[i].RecordedAt) && !items[i].RecordedAt.IsZero() {
+			t.Fatalf("newest order is not by date at %d: %v", i, newest)
+		}
+	}
+
+	// Oldest is the dated sequence reversed, with the undated item still
+	// pinned last: "No date" never opens the list in either direction.
+	oldestItems, err := svc.Items(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ReverseOldest(oldestItems)
+	oldest := orderingKeys(oldestItems)
+	wantOldest := []string{"plaud/created-only", "upload/rfc-draft", "email/mailed-note", "fact/knowledge-fact", "plaud/no-date"}
+	for i := range wantOldest {
+		if oldest[i] != wantOldest[i] {
+			t.Fatalf("oldest order = %v, want %v", oldest, wantOldest)
+		}
+	}
+	for i := 1; i < len(oldestItems); i++ {
+		if oldestItems[i-1].RecordedAt.After(oldestItems[i].RecordedAt) && !oldestItems[i].RecordedAt.IsZero() {
+			t.Fatalf("oldest order is not by date at %d: %v", i, oldest)
+		}
+	}
+}
+
+// ReverseOldest reverses only the dated items; the undated tail stays last
+// (and keeps its own deterministic order) so the oldest view never opens
+// with "No date".
+func TestReverseOldestKeepsUndatedLast(t *testing.T) {
+	base := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	items := []Item{
+		orderingItem("zoom", "newest", base.Add(2*time.Hour)),
+		orderingItem("plaud", "middle", base.Add(time.Hour)),
+		orderingItem("upload", "oldest-dated", base),
+		orderingItem("plaud", "undated-b", time.Time{}),
+		orderingItem("plaud", "undated-a", time.Time{}),
+	}
+	sortItems(items)
+	ReverseOldest(items)
+	got := orderingKeys(items)
+	want := []string{"upload/oldest-dated", "plaud/middle", "zoom/newest", "plaud/undated-a", "plaud/undated-b"}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("oldest order = %v, want %v", got, want)
+		}
+	}
+}

@@ -87,6 +87,7 @@ var gateReasons = map[string]gateReason{
 	// A review question a person answered whose required check still has
 	// not reported (hivecommons/hive#23468).
 	"review_answered_required_check_missing": {"whose review a person answered but a required check has not reported", "reconcile the missing required checks in %s"},
+	"hive_capability_gap":            {"delegated decision blocked by a hive capability gap", "address the hive capability gaps in %s"},
 }
 
 // review_decision_required splits by the rule GitHub is waiting on

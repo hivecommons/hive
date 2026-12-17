@@ -816,6 +816,32 @@ func TestStoreNoteAuthorAndByAuthor(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#24702: the dashboard lists every record in a stage,
+// regardless of author, so the queue view needs a stage-only lookup.
+func TestStoreByStage(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	st := NewStore(filepath.Join(t.TempDir(), "s.json"), func() time.Time { return now })
+
+	if got := st.ByStage(ReturnedToContributor); got != nil {
+		t.Fatalf("ByStage on empty store = %+v", got)
+	}
+	st.Observe("acme/w#2", ReturnedToContributor, "conflicting")
+	st.Observe("acme/w#1", ReturnedToContributor, "check-failing:unit")
+	st.Observe("acme/w#4", ReviewPending, "")
+	st.Observe("acme/w#3", ReturnedToContributor, "changes-requested")
+
+	got := st.ByStage(ReturnedToContributor)
+	if len(got) != 3 || got[0].Key != "acme/w#1" || got[1].Key != "acme/w#2" || got[2].Key != "acme/w#3" {
+		t.Fatalf("ByStage(072) = %+v", got)
+	}
+	if all := st.ByStage(None); len(all) != 4 {
+		t.Fatalf("ByStage(any) = %+v", all)
+	}
+	if got := st.ByStage(ReadyForHumanMerge); len(got) != 0 {
+		t.Fatalf("ByStage(stage with no records) = %+v", got)
+	}
+}
+
 // hivecommons/hive#12534: stage/stalled means "nobody is working this".
 // hivecommons/hive#12417 is the specimen: review-pending with no reviewer
 // verdict for the head is waiting on the hive and must never stall.

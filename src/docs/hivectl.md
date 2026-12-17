@@ -145,7 +145,9 @@ text it prints in table mode, prompts included, goes to stderr instead:
 
 The commands are `hives add`, `reissue`, `use`, `move`, `set`, `enable`,
 `disable`, `rename` and `remove`; `hives hub add`, `adopt`, `follow`,
-`refresh` and `remove`; `contribute login`; and `contribute tokens revoke`.
+`refresh` and `remove`; `contribute login`; `contribute tokens revoke`; and
+`relay stop`, `drain` and `resume`, whose `data` is the relay's
+[status object](#relay--status-stop-drain-and-resume-without-a-checkout).
 Fields are only ever added; readers ignore fields they do not know.
 
 ## Commands
@@ -197,16 +199,24 @@ hivectl capabilities -o json
 ```json
 {
   "contributor_protocol_version": null,
-  "features": ["profiles.preserve_unknown"],
+  "features": ["ai_login.claude", "github.sign_in_stdin", "output.result", "profiles.preserve_unknown",
+               "relay.drain", "relay.resume", "relay.status", "relay.stop"],
+  "feature_availability": [
+    {
+      "name": "ai_login.claude",
+      "available": true,
+      "detail": "claude CLI at /usr/local/bin/claude"
+    }
+  ],
   "hivectl_version": "(devel)",
   "schema": "hive.capabilities/v1",
-  "schemas": { "hive.profiles": 1 }
+  "schemas": { "hive.profiles": 1, "hive.relay.status": 1, "hive.result": 1 }
 }
 ```
 
 `contributor_protocol_version` is read the same way as in [`hivectl version`](#version--local-client-and-relay): from the live local relay's status snapshot, and `null` when it cannot be known.
 
-Feature names are only ever added; removing one bumps the `schema` major version. Readers ignore features and fields they do not know. `profiles.preserve_unknown` means a save of `~/.config/hive/profiles.yml` keeps keys this hivectl does not recognise; see the [`profiles.yml` schema policy](contributor-relay.md#profilesyml-schema-policy).
+Feature names are only ever added; removing one bumps the `schema` major version. Readers ignore features and fields they do not know. `profiles.preserve_unknown` means a save of `~/.config/hive/profiles.yml` keeps keys this hivectl does not recognise; see the [`profiles.yml` schema policy](contributor-relay.md#profilesyml-schema-policy). `output.result` means state-changing commands print the [result object](#result-object-for-commands-that-change-state) (`hive.result`). Each `relay.<verb>` names a [`hivectl relay`](#relay--status-stop-drain-and-resume-without-a-checkout) verb this build has. `ai_login.claude` means this build has `hivectl ai-login claude`; because that flow drives the claude CLI, `feature_availability` reports whether the CLI is on this machine's PATH, so a client such as Forager can check before driving the command.
 
 ### agent — manage and operate agents
 
@@ -650,6 +660,53 @@ Details worth knowing:
 - `hivectl logout` ends the session server-side via the existing endpoint and
   removes the cached credential; the cache is cleared even when the hive is
   unreachable.
+
+### ai-login — sign Claude Code in through a browser link, without a terminal
+
+```bash
+hivectl ai-login claude -o json            # run the sign-in flow
+hivectl ai-login claude --status -o json   # check the current sign-in state
+```
+
+Signing Claude Code in normally means running `claude` in a terminal and
+typing `/login` there. A contributor who drives their relays from a desktop
+app such as [Forager](https://github.com/hivecommons/forager) has no terminal
+to type into, so `hivectl ai-login claude`
+([#24542](https://github.com/hivecommons/hive/issues/24542)) runs Claude
+Code's own sign-in (`claude auth login`) with pipes instead of a TTY and
+reports the browser link as JSON lines (schema `hive.ai_login/v1`):
+
+```jsonc
+{"schema":"hive.ai_login/v1","event":"open_url","url":"https://claude.ai/oauth/authorize?..."}
+{"event":"need_code"}
+{"event":"done","ok":true,"account":"user@example.com","expires_at":"2026-12-17T12:00:00Z"}
+```
+
+The client opens the `open_url` link in a browser, and when the stream emits
+`need_code`, pipes the code the browser shows into the command's stdin. The
+code is forwarded to Claude Code and never printed, logged or put on a
+command line. The command requires `--output json` (or `jsonl`), runs until
+the sign-in completes or is interrupted (the root `--timeout` does not apply
+to the browser round-trip), and ends every run with a `done` event —
+`ok:false` and a fixed error summary when the flow failed.
+
+Details worth knowing:
+
+- **Credentials land where the relay launcher stages from.** Claude Code
+  writes the login to `~/.claude/.credentials.json` itself; the launcher's
+  existing rules hold unchanged — the container receives the access token
+  only, never a refresh token, and the host-side re-stage keeps it current.
+- **`--status` reads that same file** and reports `signed_in`, `expiring`
+  (within 10 minutes of expiry, the launcher's warning window), `expired` or
+  `signed_out`, with the account and expiry, without starting a flow. This
+  is the file a relay can actually run with; a login held only in a macOS
+  Keychain cannot be staged and reads as `signed_out`.
+- **`--relay <name>` is informational.** The login is shared by every relay
+  on the machine; the flag exists so clients can pass the relay they are
+  signing in for without hivectl rejecting it.
+- **The flow needs the claude CLI on this machine** (`npm i -g
+  @anthropic-ai/claude-code`); `hivectl capabilities` reports whether
+  `ai_login.claude` is available.
 
 ### tui — live terminal dashboard
 
@@ -2093,7 +2150,7 @@ hivectl hives hub remove commons       # stop tracking; Hive profiles are kept
 
 See the [adoption and refresh reference](#hub-adoption-and-refresh-reference) for repository snapshots, partial failures and how previously reviewed Hives are retained.
 
-### relay — status and stop without a checkout
+### relay — status, stop, drain and resume without a checkout
 
 `hivectl relay` reads and controls the relay of a saved hive profile or named relay ([#24535](https://github.com/hivecommons/hive/issues/24535)) with only the installed `hivectl`: no hive checkout and no `just`. A name resolves to its instance directory, `~/.config/hive/instances/<name>` — the one `just contribute-hive-instance <name>` runs in — and every verb reads the PID record and `relay-status.json` there, asking docker or podman only for the container that record names.
 
@@ -2102,11 +2159,17 @@ hivectl relay status acme-opus              # one line: state, task, isolation, 
 hivectl relay status acme-opus -o json      # the versioned status object
 hivectl relay status acme-opus -o json --watch   # one JSON object per line, on every change
 hivectl relay stop acme-opus                # returns once the relay and its container have exited
+hivectl relay drain acme-opus               # finish the current task, then take no new work
+hivectl relay resume acme-opus              # undo a drain
 ```
 
-`relay stop` stops a container relay with its recorded runtime (a krun container is removed, since the stop signal never reaches the guest) and sends a native relay SIGTERM, then SIGKILL after 10 seconds, ending its tmux session. A native PID that no longer runs `contributor-relay` is never signaled. The relay's own shutdown drops its hub connection, which releases a task it held. Stopping a relay that is not running succeeds and reports `stopped`. Neither verb prints or takes a token.
+`relay stop` stops a container relay with its recorded runtime (a krun container is removed, since the stop signal never reaches the guest) and sends a native relay SIGTERM, then SIGKILL after 10 seconds, ending its tmux session. A native PID that no longer runs `contributor-relay` is never signaled. The relay's own shutdown drops its hub connection, which releases a task it held. Stopping a relay that is not running succeeds and reports `stopped`. No verb prints or takes a token.
 
-`-o json` (and `yaml`) prints this object. Readers must ignore fields they do not know; fields are only ever added within a `schema` major version.
+`relay drain` asks the running relay to stop asking for new work: its current task runs to completion, then it stays connected and idle until `relay resume`. The request is `relay-control.json` in the instance directory, which the relay checks every 2 seconds, so it reaches native, container and krun relays alike without a new signal. It names the run it is meant for (the `pid` and `started_at` the relay wrote to `relay-status.json`), so a restarted relay is never drained by a request left for an earlier one. A work request the relay sent before the drain arrived can still be answered with one task. Draining a drained relay and resuming a relay that is not drained both succeed with `changed: false`; draining a relay that is not running fails.
+
+With `-o json` (or `yaml`, `jsonl`), `stop`, `drain` and `resume` print one [result object](#result-object-for-commands-that-change-state) whose `data` is the status below; `status` prints the status object itself.
+
+`relay status -o json` (and `yaml`) prints this object. Readers must ignore fields they do not know; fields are only ever added within a `schema` major version.
 
 ```json
 {
@@ -2122,12 +2185,12 @@ hivectl relay stop acme-opus                # returns once the relay and its con
 
 | Field | Meaning |
 | --- | --- |
-| `state` | `working` (holds a task), `draining` (holds a task its saved scope no longer covers, and takes no new one), `held` (the quota guard or provider quota is holding new work), `idle`, `stopped` (no live relay), or `error` (a live relay whose status cannot be read). |
-| `reason` | Why, when the state has one: `no_work`, `quota_held`, `cli_not_ready`, `all_subscriptions_disabled`, `no_repositories_selected`; for `error`, `pid_record_unreadable`, `status_unavailable` (not written yet, or written to a rootless-Docker staging copy), `status_unreadable` or `status_stale` (left by an earlier run). |
+| `state` | `working` (holds a task), `draining` (holds a task its saved scope no longer covers, or one it finishes after `relay drain`, and takes no new one), `held` (the quota guard or provider quota is holding new work), `idle`, `stopped` (no live relay), or `error` (a live relay whose status cannot be read). |
+| `reason` | Why, when the state has one: `no_work`, `quota_held`, `cli_not_ready`, `drained` (idle after `relay drain`), `drain_requested` (draining after `relay drain`), `all_subscriptions_disabled`, `no_repositories_selected`; for `error`, `pid_record_unreadable`, `status_unavailable` (not written yet, or written to a rootless-Docker staging copy), `status_unreadable` or `status_stale` (left by an earlier run). |
 | `isolation` | `runtime` is `docker`, `podman` or `native`; `mode` is the launcher's recorded mode (`krun`, `headless`, …) when it recorded one. |
 | `task` | The current task, or `null`: `id`, `repo` (`owner/repo` on GitHub, else the relay's canonical repository ID), `number` and `started_at`, each omitted when the relay did not report it. |
 
-`relay start`, `drain`, `pause`, `resume` and `hand-back` are not available yet; start a relay with `just contribute-hive-instance <name>` until they land.
+`relay start`, `pause` and `hand-back` are not available yet; start a relay with `just contribute-hive-instance <name>` until they land.
 
 ### Contributor storage and adapter reference
 

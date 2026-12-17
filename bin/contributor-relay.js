@@ -341,6 +341,11 @@ const HUBS_SEEN_FILE = process.env.HIVE_HUBS_SEEN_FILE || path.join(CONTRIBUTOR_
 const RELAY_STATUS_FILE = process.env.HIVE_RELAY_STATUS_FILE || path.join(CONTRIBUTOR_CONFIG_DIR, 'relay-status.json');
 const relaySession = randomUUID();
 const relayStartedAt = new Date().toISOString();
+// `hivectl relay drain|resume` (hivecommons/hive#24535) write this file beside
+// the status file; see checkRelayControl.
+const RELAY_CONTROL_FILE = process.env.HIVE_RELAY_CONTROL_FILE || path.join(path.dirname(RELAY_STATUS_FILE), 'relay-control.json');
+const RELAY_CONTROL_SCHEMA = 'hive.relay.control/v1';
+const RELAY_CONTROL_POLL_MS = 2000;
 const HUBS_SEEN_MIN_WRITE_MS = 60000;
 let hubsSeenWriteTimer = null;
 let hubsSeenDirty = false;
@@ -2601,6 +2606,41 @@ function relayReadiness(hub) {
 // lines so a contributor never sees the bare, reasonless wait.
 let cliNotReadyReason = null;
 
+// ── Operator drain (hivecommons/hive#24535) ─────────────────────────────────
+// `hivectl relay drain <name>` asks a running relay to stop asking for new
+// work: the current task runs to completion and the relay stays connected and
+// idle until `hivectl relay resume` removes the request. The request is a file
+// the relay owns beside relay-status.json, not a signal, so it reaches native,
+// container and krun relays the same way. hivectl copies the pid and
+// started_at of the run it means from relay-status.json, so a request left
+// for an earlier run is never honoured by the next one.
+let relayDrained = false;
+
+function readRelayControlDirective() {
+  let control;
+  try { control = JSON.parse(fs.readFileSync(RELAY_CONTROL_FILE, 'utf8')); } catch (_) { return null; }
+  if (!control || control.schema !== RELAY_CONTROL_SCHEMA) return null;
+  if (control.pid !== process.pid || control.started_at !== relayStartedAt) return null;
+  return typeof control.directive === 'string' ? control.directive : null;
+}
+
+function checkRelayControl() {
+  const drained = readRelayControlDirective() === 'drain';
+  if (drained === relayDrained) return;
+  relayDrained = drained;
+  if (drained) {
+    console.log(currentTask
+      ? 'Drain requested: finishing the current task, then taking no new work until `hivectl relay resume`.'
+      : 'Drain requested: taking no new work until `hivectl relay resume`.');
+  } else {
+    console.log('Drain lifted: asking for work again.');
+  }
+  writeRelayStatus();
+  if (!drained && !currentTask && !cliReadyFailed && !shuttingDown && hubs.length > 0) {
+    requestWork(hubs[activeHubIndex] || hubs[0], 'relay_resumed');
+  }
+}
+
 function writeRelayStatus() {
   let temporary;
   try {
@@ -2640,6 +2680,7 @@ function writeRelayStatus() {
         started_at: currentTaskStartedAt || now, draining,
       } : null,
       idle_reason: relayIdleReason(),
+      drain: relayDrained,
       cli_reason: cliNotReadyReason,
       queue_state: relayQueueState(),
     };
@@ -3878,6 +3919,9 @@ function sendTo(hub, msg) {
     if (hub.repoScope !== null || hub.scopeSent) msg = { ...msg, scope_version: hub.scopeVersion };
   }
   if (msg && msg.type === 'ready' && quotaHoldActive()) return;
+  // hivecommons/hive#24535: a drained relay asks for no new work, whichever
+  // call site built the `ready`.
+  if (msg && msg.type === 'ready' && relayDrained) return;
   // A relay on its way out must not ask for work it will never run.
   if (msg && msg.type === 'ready' && shuttingDown) return;
   // hivecommons/hive#22785: a fix-only relay never asks for new work, whichever
@@ -3987,6 +4031,10 @@ function broadcastKnowledgeStateIfChanged() {
 
 let knowledgeStateTimer = setInterval(broadcastKnowledgeStateIfChanged, KNOWLEDGE_STATE_POLL_MS);
 if (typeof knowledgeStateTimer.unref === 'function') knowledgeStateTimer.unref();
+let relayControlTimer = setInterval(() => {
+  try { checkRelayControl(); } catch (err) { console.error('Error reading relay control:', err); }
+}, RELAY_CONTROL_POLL_MS);
+if (typeof relayControlTimer.unref === 'function') relayControlTimer.unref();
 let commonsStatusTimer = null;
 
 function refreshCommonsStatusTimer() {
@@ -16507,6 +16555,7 @@ function cleanup() {
   });
   if (progressInterval) { clearInterval(progressInterval); progressInterval = null; }
   if (knowledgeStateTimer) { clearInterval(knowledgeStateTimer); knowledgeStateTimer = null; }
+  if (relayControlTimer) { clearInterval(relayControlTimer); relayControlTimer = null; }
   if (commonsStatusTimer) { clearInterval(commonsStatusTimer); commonsStatusTimer = null; }
   stopVerdictWatch();
   disarmAutoUpdatePeriodicCheck();
@@ -16759,6 +16808,12 @@ if (CHECK_ADMISSION) {
     QUOTA_POOL_KEY: quotaPool ? quotaPool.poolKey : null,
     quotaPoolStore,
     setContributorQuotaPaused: (v) => { contributorQuotaPaused = !!v; },
+    // Operator drain (hivecommons/hive#24535).
+    RELAY_CONTROL_FILE,
+    RELAY_CONTROL_SCHEMA,
+    relayStartedAt,
+    checkRelayControl,
+    getRelayDrained: () => relayDrained,
     setContributorQuotaStayPaused: (v) => { contributorQuotaStayPaused = !!v; },
     getContributorQuotaPaused: () => contributorQuotaPaused,
     paneShowsLoginRequiredError,
