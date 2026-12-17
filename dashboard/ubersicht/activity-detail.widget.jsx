@@ -963,15 +963,16 @@ const chevrons = (C, laneCount, lane) => {
 };
 
 // ── Who is working the row ──
-// A row held by a live claim draws one small chip naming its holder: the
-// hive by default — the most common holder, so an unremarkable hold reads as
-// hive work without extra chrome — and a distinct person or ClankeR (capital
-// R, user-facing; identifiers and JSON stay lowercase "clanker") glyph only
-// when the holder is not the hive. The payload's claimant facts come from
-// the same live-claim path the Activity Monitor renders
-// (stage_tracker_claimant.go): the row carries claimantKind / claimantName /
-// claimantAgeSeconds only while a live claim holds it, so a row with no live
-// claim draws nothing — never an inference from lane or age.
+// A row held by a live claim draws a subtle status glyph at the END of the
+// row (after lane/age and action letters), not a chip. The glyph is
+// monochrome — currentColor stroke in the inherited muted palette colour —
+// so the three kinds (hive hexagon, human figure, ClankeR robot head)
+// differ by SHAPE only, never by colour. No filled background, no chip frame,
+// no reserved space when no claim holds the row. The tooltip and aria-label
+// name the holder in plain words (kind, name, claim age). The payload's
+// claimant facts come from the same live-claim path the Activity Monitor
+// renders (stage_tracker_claimant.go): the row carries claimantKind /
+// claimantName / claimantAgeSeconds only while a live claim holds it.
 // hive-widget-claimant:start
 const CLAIMANT_KIND_HIVE = "hive";
 const CLAIMANT_KIND_HUMAN = "human";
@@ -996,8 +997,7 @@ const CLAIMANT_ICON_PATHS = {
   [CLAIMANT_KIND_HUMAN]: '<circle cx="8" cy="5" r="3"/><path d="M2.5 14.5a5.5 5.5 0 0 1 11 0"/>',
   [CLAIMANT_KIND_CLANKER]: '<rect x="3" y="5" width="10" height="8" rx="1.5"/><path d="M8 5V2M5 2h6"/><circle cx="6" cy="9" r="0.9"/><circle cx="10" cy="9" r="0.9"/>',
 };
-const CLAIMANT_ICON_SIZE = 12; // px, the glyph's square inside the chip
-const CLAIMANT_CHIP_PAD = 2; // px of chip padding around the glyph
+const CLAIMANT_ICON_SIZE = 12; // px, the glyph's square
 
 // Pure: the working chip one row draws, or null when no live claim holds it.
 // A row with neither a claimant kind nor a claimant name is unheld and draws
@@ -1284,17 +1284,15 @@ export const render = ({ output }) => {
     lineHeight: `${ROW_LINE_H - 6}px`,
   };
   const nhChip = { flex: "0 0 auto", fontSize: 8, fontWeight: 700, color: C.background, background: C.warn, borderRadius: 6, padding: "0 4px" };
-  // The working chip: the same filled-chip treatment h and NH use (a filled
-  // background, the glyph in the background colour) on the existing palette
-  // — ok reads as "moving", beside hold's info and NH's warn. It is a fixed
-  // square, never flexed to grow, so it fits ROW_LINE_H without wrapping and
-  // without pushing the title or the lane: a narrow card ellipsises the
-  // title instead. The kinds differ by glyph shape, not by colour.
-  const claimantChip = {
+  // The working glyph: a subtle, monochrome status glyph at the end of the
+  // row — no filled background, no chip frame, just the SVG stroke in the
+  // inherited muted colour. It appears only when a live claim holds the row;
+  // no claim means no glyph, no reserved space, no reflow. Kinds differ by
+  // shape (hive hexagon, human figure, clanker robot head), never by colour.
+  const claimantGlyph = {
     flex: "0 0 auto", display: "inline-flex", alignItems: "center", justifyContent: "center",
-    boxSizing: "border-box", width: CLAIMANT_ICON_SIZE + 2 * CLAIMANT_CHIP_PAD,
-    height: ROW_LINE_H - 6, borderRadius: 4, padding: CLAIMANT_CHIP_PAD,
-    color: C.background, background: C.ok, whiteSpace: "nowrap",
+    width: CLAIMANT_ICON_SIZE, height: ROW_LINE_H - 6,
+    color: C.muted, whiteSpace: "nowrap",
   };
   const actionCluster = { display: "flex", alignItems: "center", gap: 3, flex: "0 0 auto" };
   const actionChip = (enabled) => ({
@@ -1462,18 +1460,6 @@ export const render = ({ output }) => {
                       PR #{it.PR}
                     </a>
                   )}
-                  {claimant && (
-                    <span
-                      style={claimantChip}
-                      title={claimant.tooltip}
-                      role="img"
-                      aria-label={claimant.tooltip}
-                      data-hive-claimant={claimant.kind}
-                      data-hive-claimant-working
-                    >
-                      {hiveWidgetClaimantIcon(claimant.kind)}
-                    </span>
-                  )}
                   {it.onHold && (
                     <span style={holdIndicator} title="On hold — paused on purpose" data-hive-hold-indicator>
                       {HOLD_CHIP}
@@ -1512,6 +1498,18 @@ export const render = ({ output }) => {
                           {act.letter}
                         </span>
                       ))}
+                    </span>
+                  )}
+                  {claimant && (
+                    <span
+                      style={claimantGlyph}
+                      title={claimant.tooltip}
+                      role="img"
+                      aria-label={claimant.tooltip}
+                      data-hive-claimant={claimant.kind}
+                      data-hive-claimant-working
+                    >
+                      {hiveWidgetClaimantIcon(claimant.kind)}
                     </span>
                   )}
                 </div>
