@@ -589,6 +589,11 @@ type Server struct {
 	// (api_sessions_queue.go); guarded by sessionQueuesMu.
 	sessionQueuesMu sync.Mutex
 	sessionQueues   map[string]*sessionQueue
+	// sessionTurns tracks which sessions were last seen mid-turn and since
+	// when, for the self-upgrade drain (api_sessions_midturn.go, #24513);
+	// guarded by sessionTurnsMu.
+	sessionTurnsMu sync.Mutex
+	sessionTurns   map[string]sessionTurn
 	// sessionQueueTiming overrides the workers' pacing (tests); zero = defaults.
 	sessionQueueTiming sessionQueuePacing
 	// sessionStartups holds the startup auto-answer state of running sessions

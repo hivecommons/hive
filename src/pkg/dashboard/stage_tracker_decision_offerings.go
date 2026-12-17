@@ -52,7 +52,7 @@ func decisionOfferRefusal(it StageTrackerItem, o StageTrackerDecisionOption) str
 	switch o.Action {
 	case decisionActionApprove, decisionActionMergeNow, decisionActionQueueMerge:
 		if state == gateCIRed || state == gateCIInconclusive {
-			return decisionCINoVerdictBlocker(state)
+			return decisionCINoVerdictBlocker(it, state)
 		}
 		if o.Action == decisionActionQueueMerge && stageTrackerNeedsRebase(it) {
 			return decisionWhyConflictingQueue

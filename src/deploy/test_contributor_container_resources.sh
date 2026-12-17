@@ -967,4 +967,25 @@ for runtime in docker podman; do
     "custom-auth-fixture" "$(cat "$CAPTURE.auth" 2>/dev/null)"
 done
 
+echo ""
+echo "-- a stored GitHub sign-in replaces ~/.config/gh (#24539) --"
+mkdir -p "$FAKE_HOME/.config/hive/gh"
+printf '%s\n' 'github.com:' '    oauth_token: placeholder-signin-token' '    user: octocat' \
+  > "$FAKE_HOME/.config/hive/gh/hosts.yml"
+chmod 600 "$FAKE_HOME/.config/hive/gh/hosts.yml"
+for runtime in docker podman; do
+  OUT="$(run_contributor "$runtime")"; RC=$?
+  check "$runtime launch with a stored sign-in succeeds" "0" "$RC"
+  GOT="$(normalized_capture)"
+  lacks "$runtime does not mount the host's ~/.config/gh" "$GOT" "<WORK>/home/.config/gh:"
+  for target in /home/dev/.config/gh /home/dev/.config/hive/gh; do
+    if printf '%s\n' "$GOT" | grep -Eq "^<WORK>/tmp/hive-gh-stage\.[A-Za-z0-9]{6}:${target}:ro(,Z)?\$"; then
+      pass "$runtime mounts the staged sign-in read-only at $target"
+    else
+      fail "$runtime mounts the staged sign-in read-only at $target" "$(grep -n 'gh' <<<"$GOT")"
+    fi
+  done
+done
+rm -rf "$FAKE_HOME/.config/hive/gh"
+
 hive_test_report

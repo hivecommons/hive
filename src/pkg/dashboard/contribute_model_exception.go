@@ -56,7 +56,7 @@ func (h *ContributeWSHub) checkModelAllowedFor(p *ContributorProfile, model stri
 	if ok {
 		return true, accepted
 	}
-	if ex := activeModelException(p, time.Now()); ex != nil && model != "" && config.MatchesAny(model, ex.Models) {
+	if ex := activeModelException(p, time.Now()); ex != nil && model != "" && config.MatchesModel(model, ex.Models) {
 		return true, nil
 	}
 	return false, accepted
