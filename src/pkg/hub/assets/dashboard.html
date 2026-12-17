@@ -286,6 +286,18 @@
     }
     h1 { letter-spacing: 0; font-size: clamp(2rem, 4vw, 3rem); line-height: .98; margin-bottom: .8rem; }
     .subtitle { color: var(--muted); font-size: var(--fs-lg); line-height: 1.7; margin-bottom: var(--sp-9); }
+    /* My Hives header: the copy and the action group are separate flex
+       tracks with a real gutter, so the intro paragraph can never run into
+       the buttons. The copy column yields width; the action group keeps its
+       controls at their intrinsic width and drops below the copy when the
+       viewport is too narrow for both, instead of squeezing the labels. */
+    .hub-my-hives-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-8); margin-bottom: var(--sp-8); }
+    .hub-my-hives-copy { flex: 1 1 22rem; min-width: 0; }
+    .hub-my-hives-actions { display: flex; flex-wrap: wrap; flex: 0 1 auto; max-width: 100%; align-items: center; justify-content: flex-end; gap: var(--sp-4); margin-left: auto; }
+    /* Intrinsic-width controls with a centered label box: a wrapped label
+       ("Register your own hive") puts its second line in the middle of the
+       button instead of hard against the left padding. */
+    .hub-my-hives-actions > .hv-btn { flex: 0 0 auto; align-items: center; justify-content: center; text-align: center; }
     .benchmarks-pointer { margin-top: var(--sp-3); padding: var(--sp-3) var(--sp-5); border: 1px solid var(--line); border-radius: var(--r-sm); font-size: var(--fs-sm); color: var(--muted); }
     .benchmarks-pointer a { color: var(--amber); font-weight: 700; }
 
@@ -1384,8 +1396,8 @@
         <a class="hv-btn btn-primary hub-gate-open" id="hub-gate-open" href="#" target="_blank" rel="noopener">Open your hive dashboard</a>
       </div>
     </div>
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--sp-8)">
-      <div>
+    <div class="hub-my-hives-head">
+      <div class="hub-my-hives-copy">
         <p class="section-label">Dashboard</p>
         <h1>My Hives</h1>
         <!-- Experience-gated: the operator subtitle assumes the word "hive"
@@ -1451,7 +1463,7 @@
                title="Container-image pulls per release of the active release line: the pulls that landed while each of the last ~10 releases was the newest, of the public hive image (ghcr.io/hivecommons/hive). Derived from GitHub's cumulative download counter — pulls, not unique downloads."></div>
         </div>
       </div>
-      <div style="display:flex;gap:var(--sp-4);align-items:center">
+      <div class="hub-my-hives-actions">
         <button class="hv-btn btn-primary btn-primary" id="btn-send-banner-top" style="display:none" onclick="_bannerTargetHive=null;document.getElementById('banner-modal').style.display='flex';hiveHubRememberModalOpen(document.getElementById('banner-modal'));loadBannerHiveList()">Send Banner</button>
         <!-- Register-your-own-hive: for a user who self-installed a standalone
              hive and wants to attach it to THIS hub.

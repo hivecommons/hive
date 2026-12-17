@@ -137,7 +137,7 @@ function renderReleaseStatus() {}
 async function fetch(url) {
   assert.equal(url, '/api/version', 'browser must only read the version API');
   calls++;
-  return { json: async () => payload };
+  return { ok: true, status: 200, json: async () => payload };
 }
 async function render(overrides = {}) {
   payload = { hash: 'a1b2c3d0123456789', short: 'a1b2c3d', branch: 'v5', ...overrides };

@@ -6123,6 +6123,7 @@
       .inbox-folder-select, .inbox-folder-edit { min-height: var(--tap-target-touch); min-width: var(--tap-target-touch); }
       .inbox-mail-main { min-width: 0; }
       .inbox-mail.has-reading .inbox-mail-main { display: none; }
+      #inbox-section .inbox-mail.has-reading .inbox-reading { grid-column: 1 / -1; grid-row: 1; }
       .inbox-reading-close { min-width: var(--tap-target-touch); min-height: var(--tap-target-touch); }
       .inbox-reading { border-top: 3px solid var(--accent); }
     }
@@ -6130,10 +6131,18 @@
     a.inbox-share-pill:hover, a.inbox-share-pill:focus-visible { text-decoration: underline; }
     .inbox-share-more { text-decoration: none; color: var(--text-faint); }
     .inbox-share-more:hover, .inbox-share-more:focus-visible { text-decoration: underline; }
-    .inbox-mail { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--sp-5); align-items: start; }
+    .inbox-mail { display: grid; grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: var(--sp-5); row-gap: 0; align-items: start; }
     .inbox-mail.no-rail { grid-template-columns: minmax(0, 1fr); }
     .inbox-mail.has-reading { grid-template-columns: 200px minmax(0, 1.1fr) minmax(0, 1fr); }
     .inbox-mail.no-rail.has-reading { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+    .inbox-folders-rail { grid-column: 1; grid-row: 1 / span 2; }
+    .inbox-mail-main { display: grid; grid-template-rows: subgrid; grid-column: 2; grid-row: 1 / span 2; min-width: 0; }
+    .inbox-mail.no-rail .inbox-mail-main { grid-column: 1; }
+    .inbox-list-header { min-width: 0; }
+    .inbox-list-header .inbox-date-group { margin-bottom: var(--sp-3); }
+    .inbox-list-header.has-lead + .inbox-list > .kb-fact-item:first-child { border-top: 0; }
+    .inbox-mail.has-reading .inbox-reading { grid-column: 3; grid-row: 2; }
+    .inbox-mail.no-rail.has-reading .inbox-reading { grid-column: 2; }
     .inbox-reading { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); }
     .inbox-reading-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
     .inbox-reading-title-label { font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
@@ -35220,7 +35229,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           return (await stageTrackerAsk(id, 'confirm', { title: 'Approve and let hive merge', message: preface + 'Approve ' + refs + ' as ' + who + '? Your approval stands in for the author\'s trust on this version: hive merges it as-is through its own App on the next tick once CI is green, and will not adopt or re-author it.' + stageTrackerDCOCaveat(items), confirmLabel: 'Approve' })) ? {} : null;
         case 'decide:adopt': {
           const why = items.map(it => stageTrackerAdoptionTip(it)).filter(Boolean).join('\n');
-          return (await hiveConfirm({ title: 'Adopt pull request' + (items.length > 1 ? 's' : ''), message: (why ? why + '\n\n' : '') + 'Have the hive adopt ' + refs + ' as ' + who + '? The author\'s commits and sign-off are kept; the hive rebases and fixes CI (in place when GitHub allows, else on a superseding hive PR that closes this one when it merges). Recorded as your decision on the PR.', confirmLabel: 'Adopt' })) ? {} : null;
+          return (await hiveConfirm({ title: 'Adopt pull request' + (items.length > 1 ? 's' : ''), message: (why ? why + '\n\n' : '') + 'Have the hive adopt ' + refs + '? The author\'s commits and sign-off are kept; the hive rebases and fixes CI (in place when GitHub allows, else on a superseding hive PR that closes this one when it merges). The hive takes the PR over, not you; only the decision is recorded as yours on the PR.', confirmLabel: 'Adopt' })) ? {} : null;
         }
         case 'needs-human': {
           const v = await stageTrackerAsk(id, 'prompt', { title: 'Mark needs-human', label: 'Why does ' + refs + ' need a human? (optional)', placeholder: 'Reason', confirmLabel: 'Mark' });
@@ -35228,7 +35237,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         }
         case 'decide:adopt-now': {
           const online = items.some(it => { const tk = stageTrackerTakeoverOf(it); return tk && tk.author_online; });
-          return (await stageTrackerAsk(id, 'confirm', stageTrackerAdoptNowConfirm(refs, who, online, preface))) ? {} : null;
+          return (await stageTrackerAsk(id, 'confirm', stageTrackerAdoptNowConfirm(refs, online, preface))) ? {} : null;
         }
         case 'decide:reroute': {
           // No target yet (the Needs-human popover's option): ask for one —
@@ -35252,10 +35261,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       return {};
     }
-    // Pure: the Adopt now confirm — the consequence line is the message.
-    function stageTrackerAdoptNowConfirm(refs, who, authorOnline, preface) {
+    // Pure: the Adopt now confirm — the consequence line is the message. The
+    // hive is the one taking the PR over; the operator only decides, so no
+    // login is interpolated into the wording.
+    function stageTrackerAdoptNowConfirm(refs, authorOnline, preface) {
       const tail = authorOnline ? ' The author\'s clanker is online: the adoption comment tells it, politely, that the maintainer took the PR over.' : '';
-      return { title: 'Adopt now', message: (preface || '') + 'Have the hive adopt ' + refs + ' now as ' + who + ', without waiting for the offline grace window or the maintainer policy? This ' + STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE + '.' + tail, confirmLabel: 'Adopt now', danger: true };
+      return { title: 'Adopt now', message: (preface || '') + 'Have the hive adopt ' + refs + ' now, without waiting for the offline grace window or the maintainer policy? This ' + STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE + '. The hive takes the PR over, not you; only the decision is recorded as yours on the PR.' + tail, confirmLabel: 'Adopt now', danger: true };
     }
     function stageTrackerRerouteConfirm(refs, who, target, tk) {
       const any = !target || target === STAGE_TRACKER_REROUTE_ANY;
@@ -64282,30 +64293,52 @@ function burnAreaChart() {
       flush();
       return html;
     }
-    function inboxGroupedItemsHtml(items) {
+    // Date groups split into the leading heading and the rest: the first
+    // heading belongs to the list header (inboxListHtml), so the item list
+    // and the reading pane start from the same grid row without the layout
+    // assuming a heading height. The rest of the headings stay between
+    // items, exactly where they were.
+    function inboxGroupedItemsHtmlParts(items) {
       const order = inboxSortEffective();
       const list = items || [];
-      if (order !== INBOX_SORT_NEWEST && order !== INBOX_SORT_OLDEST) return inboxThreadWrap(list);
-      let html = '', label = null, group = [];
+      if (order !== INBOX_SORT_NEWEST && order !== INBOX_SORT_OLDEST) return { lead: '', items: inboxThreadWrap(list) };
+      let lead = '', html = '', label = null, group = [];
       const flushGroup = () => { html += inboxThreadWrap(group); group = []; };
       for (const it of list) {
         const l = inboxDateGroupLabel(it.recorded_at);
-        if (l !== label) { flushGroup(); label = l; html += '<div class="inbox-date-group" role="heading" aria-level="3">' + escapeHtml(l) + '</div>'; }
+        if (l !== label) {
+          flushGroup(); label = l;
+          const heading = '<div class="inbox-date-group" role="heading" aria-level="3">' + escapeHtml(l) + '</div>';
+          if (lead) html += heading; else lead = heading;
+        }
         group.push(it);
       }
       flushGroup();
-      return html;
+      return { lead, items: html };
+    }
+    function inboxGroupedItemsHtml(items) {
+      const parts = inboxGroupedItemsHtmlParts(items);
+      return parts.lead + parts.items;
     }
     // The message list for whichever folder is selected, in the chosen
     // order, with date groups and the sort control (or the search results
-    // header, while a search is active) on top.
+    // header, while a search is active) on top. The controls and the first
+    // date group heading share one header block; the item list follows it as
+    // the second child, which is what lets the reading pane align with the
+    // first item.
     function inboxListHtml(shown) {
       const searching = typeof inboxMailSearchActive === 'function' && inboxMailSearchActive();
       if (!shown.length && !searching) return '';
       const head = searching && typeof inboxMailSearchHeadHtml === 'function'
         ? inboxMailSearchHeadHtml()
         : '<div class="inbox-list-head">' + inboxSortControlHtml() + (typeof inboxMailSearchBoxHtml === 'function' ? inboxMailSearchBoxHtml() : '') + '<span class="muted-xs inbox-list-count">' + shown.length + ' item' + (shown.length === 1 ? '' : 's') + '</span></div>';
-      return head + '<div class="kb-fact-list inbox-list">' + (shown.length ? inboxGroupedItemsHtml(shown) : '<div class="muted-note">No results.</div>') + '</div>';
+      // A filtered empty state keeps the header (and the controls) so the
+      // reading pane aligns with the top of the list body, where the first
+      // item would be.
+      if (!shown.length) return '<div class="inbox-list-header">' + head + '</div><div class="kb-fact-list inbox-list"><div class="muted-note">No results.</div></div>';
+      const grouped = inboxGroupedItemsHtmlParts(shown);
+      return '<div class="inbox-list-header' + (grouped.lead ? ' has-lead' : '') + '">' + head + grouped.lead + '</div>' +
+        '<div class="kb-fact-list inbox-list">' + grouped.items + '</div>';
     }
     function inboxEmptyMessage(hasItems) {
       if (inboxFoldersEnabled() && _inboxFolderSel) return 'This folder is empty. Drag items onto it, or use Move to folder on an item, to file them here.';
@@ -81717,13 +81750,16 @@ function burnAreaChart() {
       ctx = ctx || {};
       const fullHash = String(v && v.hash || 'unknown');
       const shortHash = versionShortSHA(v && (v.short || v.hash)) || 'unknown';
-      const deliveryLabel = ctx.deliveryLabel || versionDeliveryLabel(v || {}) || 'unknown';
+      // A failed read with no earlier success has no channel or tracking to
+      // report: show the dash, not a literal "unknown" (#24916).
+      const noVersionData = !!(ctx.fetchError && !ctx.staleVersion);
+      const deliveryLabel = noVersionData ? '' : (ctx.deliveryLabel || versionDeliveryLabel(v || {}) || 'unknown');
       const targetHash = ctx.offeredUpgradeHash || (v && v.latestHash) || '';
       const targetShort = ctx.offeredUpgradeShort || versionShortSHA(targetHash) || '';
       const compareURL = versionCompareURL(fullHash, targetHash);
       const lastUpgrade = versionLastUpgradeText(v);
       const commitURL = 'https://github.com/hivecommons/hive/commit/' + encodeURIComponent(fullHash);
-      const trackingText = versionTrackingSummary(v || {}, deliveryLabel);
+      const trackingText = noVersionData ? '' : versionTrackingSummary(v || {}, deliveryLabel);
       const statusText = ctx.statusText || versionStatusSummary(v || {}, targetShort);
       const cadence = versionCadenceLabel(v || {});
       const au = (v && v.autoUpdate) || {};
@@ -81732,8 +81768,8 @@ function burnAreaChart() {
         : versionDashHTML('running commit is unavailable');
       const row = function(label, valueHTML, title) { return '<div class="oc-version-row"' + (title ? ' title="' + escapeHtml(title) + '"' : '') + '><span>' + escapeHtml(label) + '</span>' + valueHTML + '</div>'; };
       const value = function(text, title) { return '<strong title="' + escapeHtml(title || text || '') + '">' + escapeHtml(text || '—') + '</strong>'; };
-      const upgradeActionHTML = renderVersionUpgradeAction(v || {}, ctx).trim();
-      const copyLines = ['Hive ' + shortHash].concat(v && v.release ? ['release ' + v.release] : []).concat(['hash ' + fullHash, 'channel ' + deliveryLabel, 'tracking ' + trackingText, 'cadence ' + (cadence || '—'), statusText]);
+      const upgradeActionHTML = ctx.fetchError ? '' : renderVersionUpgradeAction(v || {}, ctx).trim();
+      const copyLines = ['Hive ' + shortHash].concat(v && v.release ? ['release ' + v.release] : []).concat(['hash ' + fullHash, 'channel ' + (deliveryLabel || '—'), 'tracking ' + (trackingText || '—'), 'cadence ' + (cadence || '—'), statusText]);
       if (v && v.last_seen_stdio_build) {
         copyLines.push('stdio ' + v.last_seen_stdio_build);
       }
@@ -81759,9 +81795,13 @@ function burnAreaChart() {
       }
       html += row('Channel', deliveryLabel ? value(deliveryLabel) : versionDashHTML('release channel is unavailable'), deliveryLabel || 'release channel is unavailable');
       html += row('Tracking', trackingText ? value(trackingText, versionTrackingTooltip(v || {})) : versionDashHTML('hub has not sent a policy yet'), trackingText || 'hub has not sent a policy yet');
-      html += row('Status', statusText ? value(statusText, (v && v.autoUpdate && v.autoUpdate.detail) || statusText) : versionDashHTML('status is still loading'), statusText || 'status is still loading');
+      if (ctx.fetchError) {
+        html += row('Status', '<strong class="text-danger" title="' + escapeHtml(statusText) + '">⚠ ' + escapeHtml(statusText) + '</strong>', statusText);
+      } else {
+        html += row('Status', statusText ? value(statusText, (v && v.autoUpdate && v.autoUpdate.detail) || statusText) : versionDashHTML('status is still loading'), statusText || 'status is still loading');
+      }
       html += row('Cadence', cadence ? value(cadence) : versionDashHTML('hub has not sent a policy yet'), cadence || 'hub has not sent a policy yet');
-      if (au.enabled !== false && au.state !== 'disabled' && au.state !== 'paused') {
+      if (!(ctx.fetchError && !ctx.staleVersion) && au.enabled !== false && au.state !== 'disabled' && au.state !== 'paused') {
         const nextAt = au.nextUpdateAt ? new Date(au.nextUpdateAt) : null;
         const nextOK = nextAt && !isNaN(nextAt.getTime());
         const nextStatus = au.nextUpdateStatus || '';
@@ -81823,14 +81863,16 @@ function burnAreaChart() {
       const stateChip = !upgrading && serverState && (serverState.state === 'draining' || serverState.state === 'missed')
         ? '<span class="oc-version-state-pill is-' + escapeHtml(serverState.state) + '" title="' + escapeHtml(serverState.detail || versionUpgradeStateText(serverState)) + '">' + escapeHtml(versionStateLabel(serverState.state)) + (serverState.state === 'draining' && serverState.drainRemainingS > 0 ? ' ' + escapeHtml(versionFormatDuration(serverState.drainRemainingS)) : '') + '</span>'
         : '';
-      const progressGlyph = (progress && progress.completedAt ? '<span class="text-success" title="Upgrade complete">✓</span>' : '') + stateChip;
+      const errorGlyph = ctx.fetchError ? '<span class="oc-version-fetch-error text-danger" title="' + escapeHtml(ctx.fetchError) + '">⚠</span>' : '';
+      const progressGlyph = (progress && progress.completedAt ? '<span class="text-success" title="Upgrade complete">✓</span>' : '') + stateChip + errorGlyph;
       if (chip.classList && chip.classList.toggle) chip.classList.toggle('is-upgrading', !!upgrading);
-      const html = upgrading ? versionNavbarUpgradeHTML(progress, v) + '<span class="oc-version-chip-chevron" aria-hidden="true">▼</span>' :
+      const html = upgrading ? versionNavbarUpgradeHTML(progress, v) + errorGlyph + '<span class="oc-version-chip-chevron" aria-hidden="true">▼</span>' :
+        (ctx.fetchError && !fullHash && !v.short) ? '<span class="oc-version-sha">version unavailable</span>' + errorGlyph + '<span class="oc-version-chip-chevron" aria-hidden="true">▼</span>' :
         (v.release ? '<span class="oc-version-release">v' + escapeHtml(String(v.release).replace(/^v/i, '')) + '</span>' : '') +
         '<span class="oc-version-sha" title="' + escapeHtml(fullHash || shortHash) + '">' + escapeHtml(shortHash) + '</span>' +
         (channel ? '<span class="oc-version-channel">' + escapeHtml(channel) + '</span>' : '') + progressGlyph + updateDot + '<span class="oc-version-chip-chevron" aria-hidden="true">▼</span>';
       versionSetHTMLPreservingUpgradeBee(chip, html, upgrading ? versionUpgradeKey(progress) : '');
-      chip.title = (v.release ? 'Release ' + v.release + ' — ' : '') + (progress && !progress.completedAt ? 'Upgrade in progress — Version & upgrade details' : 'Version & upgrade details');
+      chip.title = (v.release ? 'Release ' + v.release + ' — ' : '') + (progress && !progress.completedAt ? 'Upgrade in progress — Version & upgrade details' : 'Version & upgrade details') + (ctx.fetchError ? ' — ' + ctx.fetchError : '');
       chip.setAttribute('aria-label', upgrading ? 'Upgrade in progress' + (progress.targetShort ? ' to ' + progress.targetShort : '') + ' — Version & upgrade details' : 'Version & upgrade details');
     }
 
@@ -81875,9 +81917,44 @@ function burnAreaChart() {
       setTimeout(function() { if (block) block.classList.remove('oc-version-focus-pulse'); }, 1200);
     }
 
+    // versionFetchErrorText names a failed /api/version read. A 401/403 means
+    // this browser is not signed in (the fetch wrapper in core.js has already
+    // tried its re-login path by the time the answer reaches us); anything
+    // else is a failed check, never "Version current" (#24916).
+    function versionFetchErrorText(status) {
+      if (status === 401 || status === 403) return 'Not signed in: reload to sign in again';
+      if (status) return 'Version check failed (HTTP ' + status + ')';
+      return 'Version check failed';
+    }
+
+    // versionRenderFetchError paints the chip and menu for a failed read. The
+    // last good version data stays on screen, marked stale; with none, the
+    // surfaces say only that the read failed. Either way no upgrade action is
+    // offered, so a failed read never leaves a perpetual "Checking…" button.
+    function versionRenderFetchError(status) {
+      const message = versionFetchErrorText(status);
+      const last = window._lastVersionData && (window._lastVersionData.hash || window._lastVersionData.short) ? window._lastVersionData : null;
+      const prev = last ? (window._lastVersionContext || {}) : {};
+      const ctx = Object.assign({}, prev, {
+        fetchError: message,
+        staleVersion: !!last,
+        hasUpgrade: false,
+        upgradeHTML: '',
+        statusText: last ? message + ' (showing last known version)' : message,
+        upgradeProgress: prev.upgradeProgress || null
+      });
+      window._lastVersionContext = ctx;
+      renderVersionSurfaces(last || {}, ctx);
+    }
+
     async function fetchGitVersion() {
       try {
         const res = await fetch('/api/version');
+        if (!res || !res.ok) {
+          versionRenderFetchError(res ? res.status : 0);
+          if (typeof versionScheduleUpgradePoll === 'function') versionScheduleUpgradePoll(typeof versionReadUpgradeProgress === 'function' ? versionReadUpgradeProgress() : null);
+          return;
+        }
         const v = await res.json();
         const el = document.getElementById('git-version');
         const ocEl = document.getElementById('oc-git-version');
@@ -81980,6 +82057,7 @@ function burnAreaChart() {
         window._lastVersionHTML = legacyHTML;
         renderReleaseStatus(v.releaseStatus);
       } catch (_) {
+        try { versionRenderFetchError(0); } catch (e) {}
         if (typeof versionScheduleUpgradePoll === 'function') versionScheduleUpgradePoll(typeof versionReadUpgradeProgress === 'function' ? versionReadUpgradeProgress() : null);
       }
     }

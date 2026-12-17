@@ -62,6 +62,20 @@ func stageTrackerPRLinkedIssues(pr github.PullRequest, repoName, baseURL string)
 	return out
 }
 
+// stageTrackerPRLinkedIssueNotPlanned reports whether one of the PR's
+// closing issues (the body's Fixes/Closes/Resolves links, not a soft
+// reference) is closed as not planned: the PR may be moot, so the adopt
+// offering gate points at closing the PR instead of taking it over
+// (hivecommons/hive#24931).
+func stageTrackerPRLinkedIssueNotPlanned(pr github.PullRequest) bool {
+	for _, li := range pr.LinkedIssues {
+		if strings.EqualFold(strings.TrimSpace(li.State), "closed") && strings.EqualFold(strings.TrimSpace(li.StateReason), "not_planned") {
+			return true
+		}
+	}
+	return false
+}
+
 // stageTrackerSameRepo reports whether two repository names denote the
 // same repository: equal ignoring case, or one is the bare name of the
 // other's owner/name form.

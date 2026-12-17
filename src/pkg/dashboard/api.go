@@ -322,6 +322,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("GET /api/config/governor/question-autoclose", s.handleGovernorQuestionAutocloseGet)
 	s.mux.HandleFunc("PUT /api/config/governor/question-autoclose", s.handleGovernorQuestionAutocloseSet)
 	s.mux.HandleFunc("GET /api/config/governor/question-autoclose/schedule", s.handleGovernorQuestionAutocloseSchedule)
+	s.mux.HandleFunc("GET /api/selfreport/outbox", s.handleSelfReportOutboxGet)
 	s.mux.HandleFunc("GET /api/config/governor/fleet-report", s.handleGovernorFleetReportGet)
 	s.mux.HandleFunc("PUT /api/config/governor/fleet-report", s.handleGovernorFleetReportSet)
 	s.mux.HandleFunc("PUT /api/config/governor/release-sentinel", s.handleGovernorReleaseSentinelPut)
@@ -767,6 +768,8 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// Security advisory counts for the account menu (#24076): counts by
 	// state only, cached 15 minutes in the GitHub client.
 	s.mux.HandleFunc("GET /api/security-advisories", s.handleSecurityAdvisories)
+	// Reviewer headroom and throttle state (#24895): read-only, aggregates only.
+	s.mux.HandleFunc("GET /api/review/capacity", s.handleReviewCapacity)
 }
 
 var (

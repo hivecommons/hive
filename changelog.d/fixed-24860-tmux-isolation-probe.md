@@ -1,1 +1,0 @@
-- The dashboard test binary now probes tmux isolation after its run and fails (exit 3) if its tmux calls could reach the caller's default server or its server socket, present before the run, has vanished, so a leak shows up as a red test instead of a dead pane. ([#24860](https://github.com/hivecommons/hive/issues/24860))

@@ -2065,3 +2065,29 @@ func TestAdoptionDecisionLapseNoted(t *testing.T) {
 		t.Fatalf("lapse lost in the JSON round trip: %s", b)
 	}
 }
+
+// hivecommons/hive#24908: the sign-off attribution split is cached under its
+// own head marker. A record with no split cached (or one cached for another
+// head) reads as unknown — never as zero — so the stage pass re-reads the
+// commits rather than silently skipping the maintainer-fix election.
+func TestStoreNoteDCOSignoffSplitPerHead(t *testing.T) {
+	s := NewStore("", nil)
+	key := Key("acme/widget", 11)
+	if _, _, ok := (Record{}).DCOSignoffFor("a"); ok {
+		t.Fatal("empty record claimed a sign-off split")
+	}
+	s.Observe(key, ReviewPending, "check-pending")
+	s.NoteDCOSignoff(key, "a", 1, 0)
+	r, _ := s.Get(key)
+	if other, mismatched, ok := r.DCOSignoffFor("a"); !ok || other != 1 || mismatched != 0 {
+		t.Fatalf("cached split: %+v", r)
+	}
+	if _, _, ok := r.DCOSignoffFor("b"); ok {
+		t.Fatal("another head must not read the previous head's split")
+	}
+	s.NoteDCOSignoff(key, "b", 0, 1)
+	r, _ = s.Get(key)
+	if other, mismatched, ok := r.DCOSignoffFor("b"); !ok || other != 0 || mismatched != 1 {
+		t.Fatalf("head change: %+v", r)
+	}
+}

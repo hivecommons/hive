@@ -20678,6 +20678,141 @@ test('#7863 default harness (session present) never recreates the tmux session',
   }
 });
 
+// ── hivecommons/hive#24847: tmux is gone when a task exit relaunches the CLI ──
+//
+// relaunchCLI() typed the launch with `tmux send-keys`, which throws when the
+// server is gone, BEFORE it armed the readiness poll — the only place the
+// #7863 recreate lives. stopAgentForTaskExit() caught the throw and set
+// cliReadyFailed, so the relay stayed connected with no tmux, no CLI, no poll
+// and no `ready` until a person restarted it.
+
+// Runs fn with setTimeout captured instead of scheduled, and returns the
+// captured callbacks, so a test can drive the readiness poll one tick at a time.
+function withCapturedTimers24847(fn) {
+  const real = global.setTimeout;
+  const captured = [];
+  global.setTimeout = (cb) => { captured.push(cb); return { unref() {}, ref() {} }; };
+  try { fn(); } finally { global.setTimeout = real; }
+  return captured;
+}
+// The readiness poll's own tick is the closure waitForCLI() names `check`.
+// It is matched by that name, so renaming the closure leaves these tests with
+// no polls to drive; the callers assert they found at least one.
+const readinessPolls24847 = timers => timers.filter(cb => cb.name === 'check');
+
+async function revokeWithTmuxGone24847(newSessionFails) {
+  let gone = false;
+  let goneAt = 0;
+  let relay = null;
+  // Gone from the moment the test says so until a `new-session` succeeds
+  // (never, with newSessionFails) or the test brings it back by hand.
+  const sessionMissing = () => gone && (newSessionFails
+    || !relay.__commands.slice(goneAt).some(c => /tmux new-session/.test(c)));
+  // The default 'ready' fixture renders a Copilot prompt; Claude needs its own footer.
+  relay = loadRelay({ backend: 'claude', paneText: '⏵⏵ bypass permissions on (shift+tab to cycle)\n',
+    sessionMissing, newSessionFails });
+  await drainMicrotasks();
+  const hub = relay.getHubs()[0];
+  hub.authenticated = true;
+  relay.setCliReady(true);
+  assignTask(relay, 't-24847');
+  gone = true;
+  goneAt = relay.__commands.length;
+  relay.__sent.length = 0;
+  const realErr = console.error; const realLog = console.log;
+  const errors = [];
+  console.error = (...a) => errors.push(a.join(' '));
+  console.log = (...a) => errors.push(a.join(' '));
+  let timers;
+  try {
+    timers = withCapturedTimers24847(() => {
+      relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 't-24847', reason: 'no active lease for this task' }));
+    });
+  } finally { console.error = realErr; console.log = realLog; }
+  return { relay, hub, timers, errors, goneAt, bringBack: () => { gone = false; } };
+}
+
+test('#24847 a task revoke with the tmux server gone recreates the session, relaunches, and advertises ready', async () => {
+  const { relay, hub, timers, errors, goneAt } = await revokeWithTmuxGone24847(false);
+  try {
+    assert.ok(!errors.some(l => /Failed to stop and relaunch/.test(l)),
+      `the relaunch must not be reported as failed: ${JSON.stringify(errors)}`);
+    const after = relay.__commands.slice(goneAt);
+    const newIdx = after.findIndex(c => /tmux new-session -d -s contributor/.test(c));
+    assert.ok(newIdx >= 0, `the session was never recreated: ${JSON.stringify(after)}`);
+    const launchIdx = after.findIndex((c, i) => i > newIdx && /tmux send-keys/.test(c) && /\bclaude\b/.test(c) && /Enter\b/.test(c));
+    assert.ok(launchIdx > newIdx, `the claude launch was not typed into the recreated session: ${JSON.stringify(after.slice(newIdx))}`);
+    const polls = readinessPolls24847(timers);
+    assert.ok(polls.length >= 1, 'no readiness poll was armed after the relaunch');
+
+    // The next poll tick sees the CLI at its prompt: the relay advertises.
+    hub.readyOutstanding = false;
+    withCapturedTimers24847(() => polls.forEach(cb => cb()));
+    await drainMicrotasks();
+    assert.strictEqual(relay.getCliReady(), true, 'readiness was confirmed but cliReady stayed false');
+    assert.strictEqual(relay.getCliReadyFailed(), false, 'cliReadyFailed must not outlive a confirmed-ready CLI');
+    assert.ok(relay.__sent.some(m => m.type === 'ready'),
+      `the recovered relay never sent ready: ${JSON.stringify(relay.__sent.map(m => m.type))}`);
+  } finally { teardown(relay); }
+});
+
+test('#24847 when the session cannot be recreated either, the poll keeps retrying and picks up a session recreated by hand', async () => {
+  const { relay, hub, timers, goneAt, bringBack } = await revokeWithTmuxGone24847(true);
+  const realErr = console.error; console.error = () => {};
+  try {
+    assert.ok(relay.__commands.slice(goneAt).some(c => /tmux new-session/.test(c)),
+      'the relaunch never tried to recreate the session');
+    let polls = readinessPolls24847(timers);
+    assert.ok(polls.length >= 1, 'no readiness poll is armed: cliReadyFailed would be permanent');
+    assert.strictEqual(relay.__sent.filter(m => m.type === 'ready').length, 0,
+      'a relay with no tmux session must not advertise ready');
+
+    // Still gone: the poll tries again and stays armed.
+    const before = relay.__commands.length;
+    polls = readinessPolls24847(withCapturedTimers24847(() => polls.forEach(cb => cb())));
+    assert.ok(relay.__commands.slice(before).some(c => /tmux new-session/.test(c)), 'the poll stopped retrying the recreate');
+    assert.ok(polls.length >= 1, 'the poll was not re-armed after another failed recreate');
+
+    // An operator recreates the session (and the CLI) by hand.
+    bringBack();
+    hub.readyOutstanding = false;
+    withCapturedTimers24847(() => polls.forEach(cb => cb()));
+    await drainMicrotasks();
+    assert.strictEqual(relay.getCliReady(), true);
+    assert.strictEqual(relay.getCliReadyFailed(), false);
+    assert.ok(relay.__sent.some(m => m.type === 'ready'),
+      `the relay never advertised after the session came back: ${JSON.stringify(relay.__sent.map(m => m.type))}`);
+  } finally { console.error = realErr; teardown(relay); }
+});
+
+// #24851 review: a task exit that still holds currentTask (failCurrentTask from
+// the idle-timeout or prompt-lost path) must not have the readiness poll's
+// synchronous first check fail the same task again from inside the relaunch.
+test('#24851 failCurrentTask with tmux gone and unrecoverable fails the task once and does not recurse', async () => {
+  let gone = false;
+  const relay = loadRelay({ backend: 'claude', paneText: '⏵⏵ bypass permissions on (shift+tab to cycle)\n',
+    sessionMissing: () => gone, newSessionFails: true });
+  await drainMicrotasks();
+  relay.getHubs()[0].authenticated = true;
+  relay.setCliReady(true);
+  assignTask(relay, 't-24851');
+  gone = true;
+  relay.__sent.length = 0;
+  const realErr = console.error; const realLog = console.log;
+  console.error = () => {}; console.log = () => {};
+  let timers;
+  try {
+    timers = withCapturedTimers24847(() => {
+      relay.failCurrentTask('agent idle past the limit', { kind: 'agent' });
+    });
+    assert.strictEqual(relay.getCurrentTask(), null, 'the failed task must be released');
+    const failed = relay.__sent.filter(m => m.type === 'task_failed');
+    assert.strictEqual(failed.length, 1, `expected one task_failed, got ${JSON.stringify(failed)}`);
+    assert.strictEqual(failed[0].task_id, 't-24851');
+    assert.ok(readinessPolls24847(timers).length >= 1, 'no readiness poll was armed after the relaunch');
+  } finally { console.error = realErr; console.log = realLog; teardown(relay); }
+});
+
 // --- #7861: both HIVE_VERDICT lines on the pane ------------------------------
 
 test('#7861 a no_work_needed followed by a narrated PR-less complete keeps no_work_needed and its reason', () => {

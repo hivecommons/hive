@@ -643,16 +643,16 @@ func (r *SandboxReadRelay) dialUpstream(host string) (net.Conn, error) {
 	return r.p.dialUpstreamTLS(net.JoinHostPort(host, sandboxReadHTTPSPort), host, upstreamDialTimeout)
 }
 
-func writeRelayStatus(conn net.Conn, status int, msg, extraHeaders string) {
+func writeRelayStatusRaw(conn net.Conn, status int, msg, extraHeaders string) {
 	_, _ = fmt.Fprintf(conn, "HTTP/1.1 %d %s\r\n%sContent-Length: %d\r\nConnection: close\r\n\r\n%s", status, http.StatusText(status), extraHeaders, len(msg), msg)
 }
 
-func writeRelayUnavailable(w net.Conn, reason string) {
+func writeRelayUnavailableRaw(w net.Conn, reason string) {
 	body, _ := json.Marshal(map[string]string{"message": "blocked by hive: " + reason})
 	_, _ = fmt.Fprintf(w, "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nRetry-After: 30\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
 }
 
-func writeRelayRefusal(w net.Conn, reason string) {
+func writeRelayRefusalRaw(w net.Conn, reason string) {
 	body, _ := json.Marshal(map[string]string{"message": "blocked by hive: " + reason})
 	_, _ = fmt.Fprintf(w, "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
 }

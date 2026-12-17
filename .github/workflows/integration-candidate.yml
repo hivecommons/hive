@@ -566,6 +566,9 @@ jobs:
     - name: Every bin/ test suite is wired into something (#4363)
       working-directory: .
       run: bash bin/test_bin_suites_wired.sh
+    - name: Every bin/ node test suite is wired into a workflow (#24949)
+      working-directory: .
+      run: bash bin/test_bin_js_suites_wired.sh
     name: contract-tests
     env:
       ACTIONS_CACHE_SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
@@ -632,6 +635,12 @@ jobs:
         node bin/contributor-relay.test.js
         node --test bin/mlx-backend.test.js
         node --test bin/model-rotation.test.js
+        # bin/lib suites (#24949): the agent-pane guard's own test from
+        # #24886 shipped unwired; no workflow ran it, so a regression in
+        # the node side of the guard would have merged green. Glob the
+        # whole directory so the next bin/lib test cannot be missed the
+        # same way; bin/test_bin_js_suites_wired.sh fails if one ever is.
+        node --test bin/lib/*.test.js
     - name: vibe-kanban mirror tests
       working-directory: .
       run: |

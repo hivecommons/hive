@@ -62,14 +62,15 @@
 #                     skips, so no mismatch is created.
 #   PR_MERGE_METHOD   "merge" when the PR wears the hive's `merge-method/merge`
 #                     label (dco-squash-attribution.yml sets it). The hive puts
-#                     it on a role/trusted PR whose head mixes the contributor's
-#                     commits with its own, each signed off by its own author,
-#                     and merges it with a merge commit; a bot-authored commit
-#                     that signs off as itself lands unchanged there, so it is
-#                     accepted. Only that shape: a contributor's commit still
-#                     needs the contributor's sign-off, and a sign-off naming
-#                     a different person still fails. Any other value (or
-#                     unset) keeps the squash rule.
+#                     it on a PR whose head mixes authors — its own App-signed
+#                     fix commits (#12897), or a trusted merger's self-signed
+#                     fix on someone else's PR (#24908) — each commit signed
+#                     off by its own author, and merges it with a merge commit;
+#                     a commit that signs off as itself lands unchanged there,
+#                     so it is accepted. Only that shape: a contributor's
+#                     commit still needs the contributor's sign-off, and a
+#                     sign-off naming a different person still fails. Any other
+#                     value (or unset) keeps the squash rule.
 
 set -u -o pipefail
 
@@ -333,23 +334,52 @@ while IFS= read -r sha; do
     continue
   fi
 
-  # The hive's merge-commit election (`merge-method/merge`): a bot-authored
-  # commit whose sign-off is its own address is internally consistent and a
-  # merge commit lands it exactly as it is, so the squash mismatch this gate
-  # exists for cannot arise. Deliberately narrow — bot author, self-sign-off —
-  # so a human commit signed off by a bot (or by another person) is still
-  # rejected whatever the label says.
-  if [ "$merge_method" = "merge" ] && is_bot_identity "$author_name $author_lc" &&
-     printf '%s\n' "$signoff_emails" | grep -qxF "$author_lc"; then
-    echo "Skipping ${sha}: bot-authored and self-signed; the PR carries merge-method/merge and lands this commit unchanged."
-    continue
+  author_login=$(printf '%s' "$login_cache" | awk -F= -v s="$sha" '$1 == s { print substr($0, length(s) + 2); exit }')
+
+  # The hive's merge-commit election (`merge-method/merge`): a commit whose
+  # sign-off names its OWN author — bot or human — is internally consistent
+  # and a merge commit lands it exactly as it is, so the squash mismatch
+  # this gate exists for cannot arise. That covers the App's self-signed fix
+  # beside a contributor's commits (#12897) and a human maintainer's own
+  # signed-off fix pushed onto someone else's PR (#24908): both keep their
+  # author and sign-off under a merge commit. Deliberately narrow — the
+  # sign-off must name the commit's own author, by address or by that
+  # author's GitHub noreply — so a human commit signed off by a bot (or by
+  # another person) is still rejected whatever the label says, and any other
+  # method value (a squash) keeps the full rule below.
+  if [ "$merge_method" = "merge" ]; then
+    # The squash pass does not look up bot authors.
+    if is_bot_person "$author_name" "$author_lc"; then
+      author_login=$(author_login_for_commit "$sha")
+    fi
+    merge_self_signed=0
+    while IFS= read -r merge_signoff; do
+      [ -n "$merge_signoff" ] || continue
+      if [ "$merge_signoff" = "$author_lc" ]; then
+        merge_self_signed=1
+        break
+      fi
+      if [ -n "$author_login" ] && github_noreply_matches_login "$merge_signoff" "$author_login"; then
+        merge_self_signed=1
+        break
+      fi
+    done <<EOF
+$signoff_emails
+EOF
+    if [ "$merge_self_signed" -eq 1 ]; then
+      if is_bot_person "$author_name" "$author_lc"; then
+        echo "Skipping ${sha}: bot-authored and self-signed; the PR carries merge-method/merge and lands this commit unchanged."
+      else
+        echo "Skipping ${sha}: authored and self-signed; the PR carries merge-method/merge and lands this commit unchanged."
+      fi
+      continue
+    fi
   fi
 
   # A sign-off certifies origin, so it has to name a HUMAN the squash will
   # represent (see the header): the PR author, a commit author in this PR, or a
   # Co-authored-by human. A bot's sign-off never counts, even on a commit the
   # bot authored; an agent commit needs its owning human's sign-off.
-  author_login=$(printf '%s' "$login_cache" | awk -F= -v s="$sha" '$1 == s { print substr($0, length(s) + 2); exit }')
   human_signed=0
   any_bot=0
   rendered=""

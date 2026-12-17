@@ -11,6 +11,56 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.277.1)
+
+### Fixed
+
+- The contributor relay now recovers when the tmux server is gone at a relaunch (for example after a task revoke): it hands the relaunch to the readiness poll, which recreates the session, starts the CLI and sends `ready` again, instead of sitting connected and idle until someone restarted it ([#24847](https://github.com/hivecommons/hive/issues/24847)).
+- Follow-up to the adopt offering gate (#24943): Adopt and Adopt now are no longer offered on a PR authored by any of the hive's own posting identities (the App bot or the configured ai_author, whatever the author label says), on a head whose CI has not settled even when a shard already failed, on a rework its lane holds (queued in its fix queue, claimed by its relay, or a new head up for re-review), or on a PR whose closing issue was closed as not planned, which now points at closing the PR instead (hivecommons/hive#24942, #24922, #24959, #24931).
+- CI now runs the `bin/lib` node suites (including the agent-pane guard's own test from #24886, which shipped unwired) and a guard that fails when any `bin/` node test is not run by a workflow; every guarded test binary also finishes the agent-pane guard from TestMain, so its private `TMUX_TMPDIR` is probed and removed instead of leaking on the runner (#24949).
+- The Inbox reading pane now starts level with the first item card instead of the Sort and Search controls row, so the list and reading columns line up at every width, including when the controls row wraps or the list has no date heading.
+- Fixed the My Hives page header so the intro paragraph and the Register your own hive / Request a hive buttons no longer collide: the copy and action columns are now separate flex tracks with a real gutter, and the buttons stack below the copy on narrow screens. Button labels are centered, including a wrapped second line, so the header reads cleanly at every width.
+
+## 2026-12-17 (v6.277.0)
+
+### Added
+
+- `GET /api/review/capacity` and the `capacity` field of `GET /api/review/queue` now publish reviewer headroom and throttle state read-only: `headroom_pct`, `headroom_floor_pct`, `throttled`, `throttle_reason`, `free_reviewer_slots` and `total_reviewer_slots`, and each queue item carries `required_reviews_satisfied` and `restack_bound`, so queue tools such as Buzzsaw stop re-deriving the 10% provider floor from `/api/providers/headroom`, which needs write access. Aggregates only, no tokens or per-user data. (#24895)
+
+## 2026-12-17 (v6.276.0)
+
+### Added
+
+- An operator can now add or convert an agent into the `reviewer` role under any name: the dashboard's role validation accepts `reviewer`, and the reviewer lane, the review swarm's admission rule and the reviewer autoscaler key on the configured Role instead of the agent's key. A name that carries `review` is still accepted, so pack-defined reviewers are unchanged.
+
+### Changed
+
+- The "Sign-off survives the squash" check and `native-queue-policy` now accept PRs with several authors: a commit passes when its Signed-off-by is from a human the squash represents (the PR author, a commit author, or a Co-authored-by human), an agent commit passes with its owning human's sign-off, and a bot sign-off or a sign-off tied to nobody in the PR still fails; the failure message and `CONTRIBUTING.md` explain the new rule (#24886).
+- `hive-baseline-check.sh` now tells an agent to merge the base only when a PR-local red sits on a branch at least `HIVE_BASELINE_MERGE_BASE_MIN_BEHIND` commits behind (default 10, `0` or `1` restores merge on any drift); a smaller drift returns `FIX_DIFF`. Every base merge is a new head and a full CI run, and agents were adding one to most red PRs that were only a few commits behind.
+- The push relay now paces pushes to an open PR branch: a second push less than `HIVE_PUSH_BRANCH_MIN_INTERVAL` (default 10 minutes, `0` turns it off) after the previous one is parked and goes out with any commits the agent added meanwhile, so several fix commits become one head and one CI run. Pushes that answer a failed required check or a review ask are not paced. Follows the in-flight-run parking of #22652.
+
+### Fixed
+
+- The dashboard's Adopt and Adopt now offerings no longer offer a takeover of work that is not take-over-able: the hive's own PRs (the adoption engine refuses to re-home its own branch, so the row now shows its owner and CI state instead) and any head whose CI or re-review is still running, which stays with its own lane until the run settles red or the review fails (hivecommons/hive#24899, hivecommons/hive#24915, hivecommons/hive#24917). The Adopt dialogs also no longer read "Have the hive adopt ... as <your login>": the takeover is the hive's, and only the decision is recorded as the operator's (hivecommons/hive#24888).
+- The sidebar version chip and menu now say when `/api/version` fails ("Not signed in: reload to sign in again" for 401/403, "Version check failed (HTTP N)" otherwise), keep the last good version marked stale, and no longer show "Version current" or a stuck "Checking…" button for a failed read ([#24916](https://github.com/hivecommons/hive/issues/24916)).
+- Self-report now covers sandbox Job deadline, verify and GitHub read relay (407, 403, 503) failures with a diagnostics bundle, and keeps reports that cannot be filed upstream in a local outbox shown at `/api/selfreport/outbox` and exported with `hivectl selfreport export`.
+
+## 2026-12-17 (v6.275.0)
+
+### Added
+
+- Governor → PRs by model now says why each model is Good, Mixed, Poor or not judged: every summary row carries `verdict_why`, a plain sentence naming the deciding rule (its range is above, overlaps or is below the baseline for its repos, most of its PRs come from one contributor, too few PRs, or no baseline this window) followed by the numbers that decided it, shown in the row's hover and screen-reader text and returned by MCP `pr_models_read` ([#24950](https://github.com/hivecommons/hive/issues/24950)).
+- The Buzzsaw CI panel now draws a sparkline (through the shared hiveChart renderer, which gains an opt-in `gaps` option) under each stat block from Buzzsaw's new optional `history` field, with a trend arrow (green when the change improves the stat, red when it regresses, neutral when flat), min and max on hover, gaps for missing buckets and a muted "no history yet" state; it also shows review wait, in review and throttled share blocks when present and renders a null queue time as "n/a" instead of "0 s".
+- An issue opened by an end-user customer now carries an "end user" chip on its activity monitor row and is listed ahead of ordinary work in the agent kick, the contributor and Clanker offer order, and the activity monitor, so the people the hive is built for are picked up first. The classification is the existing Customers `end-user` tag, resolved from the issue author's GitHub login.
+
+### Changed
+
+- Go Security Analysis now skips its scan jobs on a refresh-only head (a verified hive App merge of the base that leaves the PR diff unchanged, after a passing run on the previous head), using the same rule as FOSSA and Mutation (`src/docs/ci-refresh-only-heads.md`). The required contexts still report success; push, schedule and merge-group runs scan in full. This trims about 10 runner-minutes from each base refresh of a pull request.
+
+### Fixed
+
+- The dashboard test binary now probes tmux isolation after its run and fails (exit 3) if its tmux calls could reach the caller's default server or its server socket, present before the run, has vanished, so a leak shows up as a red test instead of a dead pane. ([#24860](https://github.com/hivecommons/hive/issues/24860))
+
 ## 2026-12-17 (v6.274.0)
 
 ### Added
