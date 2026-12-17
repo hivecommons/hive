@@ -125,6 +125,17 @@ func newHivesReposCommand(env *commandEnv) *cobra.Command {
 	return cmd
 }
 
+// changesRepoSelection reports whether this `hives repos` run edits the
+// selection; a plain read keeps printing the selection itself.
+func changesRepoSelection(cmd *cobra.Command) bool {
+	for _, flag := range []string{"select", "include", "exclude", "clear", "toggle-exclude", "reset", "deselect-current", "follow-new-repos"} {
+		if cmd.Flags().Changed(flag) {
+			return true
+		}
+	}
+	return false
+}
+
 func reloadHivesAfterEdit(cmd *cobra.Command, deps *hivesDeps) error {
 	result, err := signalHivesRelay(cmd, deps)
 	if err != nil {
