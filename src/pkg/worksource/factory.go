@@ -213,6 +213,7 @@ func buildJiraSource(cfg config.WorkSourceConfig, deps PrimaryDeps) (WorkSource,
 		ProjectKeys:        c.ProjectKeys,
 		JQL:                c.JQL,
 		Repo:               c.Repo,
+		RepoRules:          jiraRepoRules(c.Repos),
 		HoldLabels:         c.HoldLabels,
 		Transitions:        c.Transitions,
 		Logger:             deps.Logger,
@@ -412,4 +413,16 @@ func coalesce(a, b string) string {
 		return a
 	}
 	return b
+}
+
+func jiraRepoRules(in []config.JiraRepoRuleConfig) []JiraRepoRule {
+	out := make([]JiraRepoRule, 0, len(in))
+	for _, r := range in {
+		out = append(out, JiraRepoRule{
+			Component: strings.TrimSpace(r.Component),
+			Label:     strings.TrimSpace(r.Label),
+			Repo:      strings.TrimSpace(r.Repo),
+		})
+	}
+	return out
 }
