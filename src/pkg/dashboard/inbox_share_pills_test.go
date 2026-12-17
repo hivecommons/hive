@@ -14,6 +14,7 @@ func TestInboxSharePills(t *testing.T) {
 		"function escapeHtml(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;'); }",
 		"var window = { _hiveRole: 'owner' }; var rendered = 0;",
 		"function relativeTimeShort() { return '2m ago'; } function formatDashboardDateTime(s) { return 'at ' + s; } function renderInbox() { rendered++; }",
+		"function dashboardRoleAtLeast(r, tier) { const rank = { read: 1, 'read-write': 2, merger: 3, owner: 4 }; return (rank[r] || 0) >= (rank[tier] || 0); }",
 		jsConstLine(t, html, "_inboxHistoryOpen"),
 		jsConstLine(t, html, "INBOX_SHARE_LABELS"),
 		jsFunc(t, html, "inboxViewerCanPlay"),
@@ -53,6 +54,8 @@ assert(h.includes('data-status="error"') && h.includes('→ DIBS failed · ') &&
 window._hiveRole = 'read';
 h = inboxSharePillsHtml(item([rec({ ref: { number: 1, url: 'https://github.com/o/r/issues/1' } }), rec({ destination: 'knowledge', ref: { id: 'x' } })]), 'plaud/r1');
 assert(h.includes('→ RFC #1') && h.includes('→ Knowledge') && !h.includes('href=') && !h.includes('<a '));
+window._hiveRole = 'merger';
+assert(inboxSharePillsHtml(item([rec({ ref: { url: 'https://github.com/o/r/issues/1' } })]), 'plaud/r1').includes('href='));
 window._hiveRole = 'read-write';
 assert(inboxSharePillsHtml(item([rec({ ref: { url: 'https://github.com/o/r/issues/1' } })]), 'plaud/r1').includes('href='));
 window._hiveRole = 'owner';

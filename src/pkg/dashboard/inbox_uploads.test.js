@@ -76,7 +76,7 @@ const harness = ({ role = 'owner', uploads = UPLOADS, replies = [], fetchReplies
     }
   }
   const ctx = { _inboxCache: { settings: { uploads } } };
-  const api = new Function('ctx', 'window', 'document', 'escapeHtml', 'renderInbox', 'fetchInbox', 'calls', 'FakeXHR', 'fetch',
+  const api = new Function('ctx', 'window', 'document', 'escapeHtml', 'renderInbox', 'fetchInbox', 'calls', 'FakeXHR', 'fetch', 'dashboardRoleAtLeast',
     'let _inboxUploads = []; let _inboxUploadSeq = 0; let _inboxAddOpen = true; let _inboxUploadQueue = Promise.resolve(); let _inboxPointerInside = false;\n' +
     'const _inboxCache = ctx._inboxCache;\n' +
     lineSrc('const INBOX_UPLOAD_LABELS = ') + '\n' + lineSrc('const INBOX_URL_RE = ') + '\n' +
@@ -84,7 +84,9 @@ const harness = ({ role = 'owner', uploads = UPLOADS, replies = [], fetchReplies
     'function inboxUploadForm(row) { return { file: row.file, name: row.name }; }\n' +
     FNS.map(fnSrc).join('\n') + '\n' +
     'return { ' + FNS.join(', ') + ', state: () => ({ uploads: _inboxUploads }), queue: () => _inboxUploadQueue, setPointerInside: v => { _inboxPointerInside = v; } };',
-  )(ctx, { _hiveRole: role }, document, escapeHtml, () => { calls.renders++; }, async () => { calls.refreshes++; }, calls, FakeXHR, fetch);
+  )(ctx, { _hiveRole: role }, document, escapeHtml, () => { calls.renders++; }, async () => { calls.refreshes++; }, calls, FakeXHR, fetch,
+    (r, tier) => (({ read: 1, 'read-write': 2, merger: 3, owner: 4 })[r] || 0) >= (({ read: 1, 'read-write': 2, merger: 3, owner: 4 })[tier] || 0)
+  );
   return { api, calls, status, inside, outside, document, urlField };
 };
 
@@ -95,8 +97,8 @@ const dragEvent = (target, types, files) => {
   return e;
 };
 
-test('the drop zone, ＋ Add and paste are for owner and read-write only', async () => {
-  for (const [role, want] of [['owner', true], ['read-write', true], ['read', false], ['read-only', false], ['', false]]) {
+test('the drop zone, ＋ Add and paste are for owner, merger and read-write; read is denied', async () => {
+  for (const [role, want] of [['owner', true], ['merger', true], ['read-write', true], ['read', false], ['read-only', false], ['', false]]) {
     const { api, calls, inside } = harness({ role });
     assert.strictEqual(api.inboxCanAdd(), want, 'role ' + role);
     const e = dragEvent(inside, ['Files'], [file('a.md', 3)]);

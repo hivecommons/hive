@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -190,8 +192,9 @@ func TestInboxFolderDeleteReturnsItemsToInbox(t *testing.T) {
 	}
 }
 
-// GET /api/inbox?sort=oldest is the exact reverse of the newest-first total
-// order; the default stays newest.
+// GET /api/inbox?sort=oldest is the dated sequence of the newest-first
+// total order reversed, with undated items still pinned last (in both
+// directions, "No date" never opens the list); the default stays newest.
 func TestInboxListSortOrders(t *testing.T) {
 	s, _ := newInboxFolderTestServer(t)
 	newest := doGetInboxAs(s, "ana")
@@ -215,10 +218,108 @@ func TestInboxListSortOrders(t *testing.T) {
 	if len(oldest.Items) != len(newest.Items) || len(newest.Items) == 0 {
 		t.Fatalf("item counts differ: %d vs %d", len(oldest.Items), len(newest.Items))
 	}
-	for i := range newest.Items {
-		a, b := newest.Items[i], oldest.Items[len(oldest.Items)-1-i]
+	// The dated items are the exact reverse; the undated tail (if any) is
+	// last in both.
+	dated := 0
+	for dated < len(newest.Items) && !newest.Items[dated].RecordedAt.IsZero() {
+		dated++
+	}
+	for i := 0; i < dated; i++ {
+		a, b := newest.Items[i], oldest.Items[dated-1-i]
 		if a.Source != b.Source || a.ID != b.ID {
 			t.Fatalf("oldest is not the reverse of newest at %d: %s/%s vs %s/%s", i, a.Source, a.ID, b.Source, b.ID)
 		}
+	}
+	for i := dated; i < len(newest.Items); i++ {
+		if !oldest.Items[i].RecordedAt.IsZero() {
+			t.Fatalf("undated items are not pinned last in the oldest order: %+v", oldest.Items)
+		}
+	}
+}
+
+// The undated item closes both orders. The fixture adds, next to the dated
+// fact, one whose source never provided a timestamp: newest lists it last,
+// oldest still lists it last, never first.
+func TestInboxListOldestKeepsUndatedLast(t *testing.T) {
+	s, deps := apiServer(t)
+	deps.Config.Inbox = config.InboxConfig{Spek: config.InboxSpek{Repo: "myorg/rfcs"}}
+	base := t.TempDir()
+	dir := filepath.Join(base, "connectors", "personal")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	undatedFact := "---\ntitle: Undated note\nsource: plaud\nconnector: plaud\nsource_id: rec-undated\nstatus: active\nattr_plaud_file_id: rec-undated\n---\n\n# Undated note\n"
+	for name, fact := range map[string]string{"plaud-plaud-rec-1.md": inboxTestFact, "plaud-plaud-rec-undated.md": undatedFact} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(fact), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	src := &inbox.FactSource{ConnectorsDir: filepath.Join(base, "connectors"), SourceType: "plaud"}
+	svc := inbox.NewService(deps.Config.Inbox, inbox.NewStore(filepath.Join(base, "inbox.json")), []inbox.Source{src}, nil, nil)
+	svc.Run = func(fn func()) { fn() }
+	deps.Inbox = svc
+
+	newest := doGetInboxAs(s, "ana")
+	if len(newest.Items) != 2 || !newest.Items[1].RecordedAt.IsZero() {
+		t.Fatalf("newest items = %+v, want the undated item last", newest.Items)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/inbox?sort=oldest", nil)
+	req.Header.Set("X-Hive-Role", "read-write")
+	rec := httptest.NewRecorder()
+	s.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("sort=oldest = %d", rec.Code)
+	}
+	oldest := decodeInboxList(t, rec.Body.Bytes())
+	if len(oldest.Items) != 2 || !oldest.Items[1].RecordedAt.IsZero() {
+		t.Fatalf("oldest items = %+v, want the undated item still last, never first", oldest.Items)
+	}
+	if oldest.Items[0].ID != "rec-1" {
+		t.Fatalf("oldest first = %s, want the dated item", oldest.Items[0].ID)
+	}
+}
+
+// The listing always carries the folders field once the folder store is
+// enabled, even for an identity with no folders yet: the client keys the
+// whole folder rail (including its New folder control) on this field being
+// an array, so a fresh user with "folders": [] must still get the rail -
+// otherwise there is no way to create the first folder.
+func TestInboxListCarriesEmptyFoldersForFreshIdentity(t *testing.T) {
+	s, _ := newInboxFolderTestServer(t)
+	req := httptest.NewRequest(http.MethodGet, "/api/inbox", nil)
+	req.Header.Set("X-Hive-Role", "read-write")
+	req.Header.Set("X-Hive-User", "fresh-user")
+	rec := httptest.NewRecorder()
+	s.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list = %d: %s", rec.Code, rec.Body.String())
+	}
+	var raw struct {
+		Folders *[]inbox.Folder `json:"folders"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if raw.Folders == nil {
+		t.Fatalf("folders field is absent for a fresh identity: %s", rec.Body.String())
+	}
+	if len(*raw.Folders) != 0 {
+		t.Fatalf("folders = %v, want an empty list", *raw.Folders)
+	}
+}
+
+// A duplicate folder name is refused with 409 and a clear message; the
+// dialog shows it instead of failing silently.
+func TestInboxFolderDuplicateNameRefused(t *testing.T) {
+	s, _ := newInboxFolderTestServer(t)
+	if rec := doFolderPost(s, "/api/inbox/folders", "read-write", "ana", map[string]string{"name": "Specs"}); rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec := doFolderPost(s, "/api/inbox/folders", "read-write", "ana", map[string]string{"name": "Specs"})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("duplicate create = %d, want 409: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "already exists") {
+		t.Fatalf("duplicate create body = %s, want a clear message", rec.Body.String())
 	}
 }

@@ -186,9 +186,9 @@ test('an item without text keeps the dialog open with the Transcribe hint', asyn
   assert.strictEqual(calls.focused.length, 0);
 });
 
-test('Share → Hive lists spek… second, for owners and read-write; audio-only items transcribe first', () => {
+test('Share → Hive lists spek… second, for owners, merger and read-write; audio-only items transcribe first', () => {
   const ctx = { window: { _hiveRole: 'owner' }, cache: { repos: ['o/r'], settings: {} }, opened: [] };
-  const h = new Function('ctx', 'escapeHtml',
+  const h = new Function('ctx', 'escapeHtml', 'dashboardRoleAtLeast',
     'const window = ctx.window; const _inboxCache = ctx.cache; const _inboxSelected = new Set(["plaud/rec-1", "plaud/rec-2"]);\n' +
     'const inboxOpenRoute = () => {}; const inboxDismiss = () => {}; const inboxUndismiss = () => {}; const inboxDismissSelected = () => {}; const inboxOpenSettings = () => {};\n' +
     'const inboxShareCopy = () => {}; const inboxShareNative = () => {}; const inboxItemKey = it => it.source + "/" + it.id;\n' +
@@ -196,12 +196,16 @@ test('Share → Hive lists spek… second, for owners and read-write; audio-only
     constSrc('inboxShareHiveActions') + '\n' + constSrc('inboxShareLinkActions') + '\n' +
     ['inboxDibsReady', 'inboxCanShare', 'inboxTxBlocked', 'inboxTxUnavailableText', 'inboxShareGate', 'inboxIntentLabel', 'inboxShareMenuGroups', 'inboxBulkMenuGroups', 'inboxBulkMenuRun'].map(fnSrc).join('\n') + '\n' +
     'return { inboxShareHiveActions, inboxShareMenuGroups, inboxBulkMenuGroups, inboxBulkMenuRun };');
-  const api = h(ctx, escapeHtml);
+  const api = h(ctx, escapeHtml,
+    (r, tier) => (({ read: 1, 'read-write': 2, merger: 3, owner: 4 })[r] || 0) >= (({ read: 1, 'read-write': 2, merger: 3, owner: 4 })[tier] || 0)
+  );
   const hive = g => (g.find(x => x.id === 'hive') || { items: [] }).items;
   let items = hive(api.inboxShareMenuGroups(ITEM));
   assert.deepStrictEqual(items.slice(0, 2).map(a => [a.id, a.label]), [['rfc', 'RFC…'], ['spek', 'spek…']]);
   ctx.window._hiveRole = 'read-write';
   assert.ok(hive(api.inboxShareMenuGroups(ITEM)).some(a => a.id === 'spek' && !a.disabled), 'read-write gets spek…');
+  ctx.window._hiveRole = 'merger';
+  assert.ok(hive(api.inboxShareMenuGroups(ITEM)).some(a => a.id === 'spek' && !a.disabled), 'merger gets spek…');
   ctx.window._hiveRole = 'read';
   assert.deepStrictEqual(hive(api.inboxShareMenuGroups(ITEM)), [], 'read role: no Hive group');
   ctx.window._hiveRole = 'owner';
