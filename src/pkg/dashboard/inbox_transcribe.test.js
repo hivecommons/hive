@@ -38,18 +38,20 @@ const itemHarness = ({ role = 'owner', status = 202, body = { state: { status: '
     _inboxTranscribing: new Set(),
     _inboxContent: { 'plaud/r1': { transcript: 'old' } },
   };
-  const h = new Function('ctx', 'fetch', 'escapeHtml', 'formatDashboardDateTime', 'showToast', 'renderInbox', 'fetchInbox', 'INBOX_TX_STATUS_LABELS',
+  const h = new Function('ctx', 'fetch', 'escapeHtml', 'formatDashboardDateTime', 'showToast', 'renderInbox', 'fetchInbox', 'INBOX_TX_STATUS_LABELS', 'dashboardRoleAtLeast',
     'const window = ctx.window; const _inboxTranscribing = ctx._inboxTranscribing; const _inboxContent = ctx._inboxContent;\n' +
     fnSrc('inboxViewerCanPlay') + '\n' + fnSrc('inboxApiPath') + '\n' + fnSrc('inboxTxUnavailableText') + '\n' + fnSrc('inboxTxEtaText') + '\n' + fnSrc('inboxTxElapsedText') + '\n' + fnSrc('inboxTxProgressHtml') + '\n' + fnSrc('inboxIntentThen') + '\n' + fnSrc('inboxIntentLabel') + '\n' + fnSrc('inboxTranscriptionHtml') + '\n' + fnSrc('inboxTranscribe') + '\n' +
     'return { inboxTranscriptionHtml, inboxTranscribe };');
   const api = h(ctx, fetch, escapeHtml, s => 'at ' + s, (msg, kind) => calls.toasts.push([msg, kind]),
-    () => { calls.renders++; }, async () => { calls.refreshes++; }, LABELS);
+    () => { calls.renders++; }, async () => { calls.refreshes++; }, LABELS,
+    (r, tier) => (({ read: 1, 'read-write': 2, merger: 3, owner: 4 })[r] || 0) >= (({ read: 1, 'read-write': 2, merger: 3, owner: 4 })[tier] || 0)
+  );
   return { api, ctx, calls };
 };
 
-test('Transcribe button shows on transcribable items for owner and read-write only', () => {
+test('Transcribe button shows on transcribable items for owner, merger and read-write; read is denied', () => {
   const it = { source: 'plaud', id: 'r1', pending: true, transcribable: true };
-  for (const [role, want] of [['owner', true], ['read-write', true], ['read-only', false], ['', false]]) {
+  for (const [role, want] of [['owner', true], ['merger', true], ['read-write', true], ['read-only', false], ['', false]]) {
     const { api } = itemHarness({ role });
     const out = api.inboxTranscriptionHtml(it, 'plaud/r1');
     assert.strictEqual(/data-action="inboxTranscribe" data-arg0="plaud" data-arg1="r1"/.test(out), want, 'role ' + role);
@@ -189,9 +191,9 @@ const TX_REASONS = [
   ['budget', /Monthly budget used/],
 ];
 
-test('unavailable transcription shows a disabled button, the reason and a setup link for owner and read-write', () => {
+test('unavailable transcription shows a disabled button, the reason and a setup link for owner, merger and read-write', () => {
   for (const [code, re] of TX_REASONS) {
-    for (const role of ['owner', 'read-write']) {
+    for (const role of ['owner', 'merger', 'read-write']) {
       const { api } = itemHarness({ role });
       const out = api.inboxTranscriptionHtml({ source: 'plaud', id: 'r1', pending: true, transcribe_unavailable: code }, 'plaud/r1');
       assert.match(out, /<button[^>]*inbox-transcribe[^>]*disabled/, code + ' ' + role);
@@ -292,7 +294,7 @@ test('progress bar: queued shows the place in line; done/failed show none', () =
 });
 
 test('item shows the progress bar while busy and Retry with the reason on failure', () => {
-  for (const role of ['owner', 'read-write', 'read-only']) {
+  for (const role of ['owner', 'merger', 'read-write', 'read-only']) {
     const { api } = itemHarness({ role });
     const running = api.inboxTranscriptionHtml({ source: 'plaud', id: 'r1', transcription: { status: 'running', phase: 'transcribing', progress: 0.5, eta_seconds: 70, started_at: '2026-11-15T10:00:00Z' } }, 'plaud/r1');
     assert.match(running, /data-inbox-tx-progress/, role + ' sees progress');

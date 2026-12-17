@@ -194,7 +194,7 @@ test('a payload with zero folders still renders the rail with its New folder con
   // The implicit Inbox row is there, as a drop target, with its count.
   assert.match(rail, /data-inbox-drop=""/);
   assert.match(rail, /📥<\/span><span class="inbox-folder-name">Inbox/);
-  assert.match(rail, /<span class="inbox-folder-count">1</);
+  assert.match(rail, /<span class="inbox-folder-count"><strong>1<\/strong>\/1/, 'the Inbox shows 1/1');
   // And the create control: visible, named, keyboard reachable (a button),
   // with the 44px minimum target in the shipped CSS.
   assert.match(rail, /<button type="button" class="hv-btn btn-secondary btn-sm inbox-folder-new" data-action="inboxFolderNew" data-ux-tier="beginner" title="New folder" aria-label="New folder">＋<\/button>/);
