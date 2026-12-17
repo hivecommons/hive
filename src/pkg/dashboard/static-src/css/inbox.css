@@ -19,6 +19,14 @@
     /* Item: title, one meta line (source, time, length, id, Knowledge
        state, fact link), a clamped preview, then one row of icon buttons. */
     .inbox-title { margin-bottom: 0; }
+    /* The title and its ✏ share one line: the pencil reads as part of the
+       title, not as one more action button at the right of the row. The
+       title keeps its intrinsic width so the pencil sits right after the
+       text, and the inline rename field takes the whole line when open. */
+    .inbox-title-line { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
+    .inbox-title-line .inbox-title { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+    .inbox-title-line .inbox-rename { flex: none; }
+    .inbox-title-line .inbox-rename-edit { flex: 1 1 auto; min-width: 0; }
     .inbox-meta { overflow-wrap: anywhere; }
     /* Inline rename: the field replaces the row's title, with Save, Cancel
        and the source's own title beside it for provenance. */
@@ -232,6 +240,11 @@
     .inbox-unread-dot { display: inline-block; width: 0.5em; height: 0.5em; margin-right: var(--sp-2); border-radius: var(--r-pill); background: var(--accent); vertical-align: middle; }
     .inbox-item.is-cursor { outline: 1px solid var(--accent); outline-offset: -1px; }
     .inbox-flag-mark { display: block; text-align: center; color: var(--amber); font-size: var(--fs-2xs, var(--fs-xs)); }
+    /* A flagged item highlights the whole card, not just the ★ at its left:
+       a tint of the brand accent over the card surface plus an accent
+       border, built from the shared tokens so both themes and every skin
+       keep their own palette. */
+    .inbox-item.is-flagged { background: color-mix(in srgb, var(--amber) var(--component-tint-strong), var(--surface)); border-color: color-mix(in srgb, var(--amber) var(--component-border), var(--border)); }
     .inbox-thread { display: grid; gap: var(--sp-2); padding: var(--sp-2); border: 1px solid var(--line-subtle); border-radius: var(--r); }
     .inbox-thread-head { font-size: var(--fs-xs); }
     .inbox-search-box { flex: 1 1 12rem; min-width: 0; margin: var(--sp-0); min-height: var(--tap-target); }

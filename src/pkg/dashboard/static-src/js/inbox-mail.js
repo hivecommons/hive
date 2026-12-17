@@ -76,7 +76,7 @@
       if (!touched.length) { if (onDone) onDone(true); return; }
       renderInbox();
       try {
-        const r = await fetch('/api/inbox/mail/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: keys.map(inboxKeyRef), read: patch.read, flagged: patch.flagged, mailbox: patch.mailbox }) });
+        const r = await fetch('/api/inbox/mail/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: inboxWireItems(keys), read: patch.read, flagged: patch.flagged, mailbox: patch.mailbox }) });
         const data = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
       } catch (e) {

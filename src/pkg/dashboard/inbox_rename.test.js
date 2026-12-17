@@ -246,3 +246,27 @@ test('a renamed item is still the same key: source and id never change', async (
   assert.deepStrictEqual(calls.fetches[0].body, { source: 'plaud', item_id: 'f_1', name: 'Board review' });
   assert.strictEqual(plaud.title, '2026-12-15 09:41:13', 'the source title is untouched');
 });
+
+// The ✏ sits on the title line, next to the text it edits, not in the row's
+// action cluster at the right. It stays the same button: same action, args,
+// aria-label and title, so the r shortcut and the inline field are unchanged.
+test('the pencil renders on the title line beside the title, not in the action cluster', () => {
+  const itemSrc = fnSrc('inboxItemHtml');
+  // It is no longer appended to the action cluster.
+  assert.ok(!/actions\s*\+=\s*inboxRenameButtonHtml/.test(itemSrc), 'the pencil left the action cluster');
+  // The title line wraps the title and the pencil together, before the meta line.
+  assert.match(itemSrc, /<div class="inbox-title-line">' \+ titleLine \+ '<\/div>'/);
+  const lineAt = itemSrc.indexOf('inbox-title-line');
+  const pencilAt = itemSrc.indexOf('inboxRenameButtonHtml');
+  const metaAt = itemSrc.indexOf('inbox-meta');
+  assert.ok(lineAt >= 0 && pencilAt > lineAt, 'the pencil is built with the title line');
+  assert.ok(pencilAt < metaAt, 'the pencil comes before the meta line, on the title line');
+  // The same control: its markup is untouched.
+  const { api } = harness();
+  const out = api.inboxRenameButtonHtml(plaud);
+  assert.match(out, /data-action="inboxRenameStart"/);
+  assert.match(out, /aria-label="Rename"/);
+  assert.match(out, /class="[^"]*\binbox-rename\b/);
+  // The inline edit still replaces the title content, inside the same line.
+  assert.match(itemSrc, /inboxRenameEditing\(key\)[\s\S]*?inboxRenameEditorHtml\(it\)/);
+});

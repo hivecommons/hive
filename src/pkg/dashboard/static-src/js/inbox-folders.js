@@ -408,7 +408,7 @@
       for (const [it] of touched) it.folder_id = folderId;
       renderInbox();
       try {
-        const r = await fetch('/api/inbox/folders/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: keys.map(inboxKeyRef), folder_id: folderId || '' }) });
+        const r = await fetch('/api/inbox/folders/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: inboxWireItems(keys), folder_id: folderId || '' }) });
         const data = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
       } catch (e) {
