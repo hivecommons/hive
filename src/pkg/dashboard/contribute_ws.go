@@ -25,6 +25,7 @@ import (
 	"github.com/hivecommons/hive/pkg/consolediag"
 	"github.com/hivecommons/hive/pkg/fixqueue"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/hivedoctor"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	standbypkg "github.com/hivecommons/hive/pkg/standby"
@@ -2009,7 +2010,15 @@ type ContributeWSHub struct {
 	// so abandoned donated work still consumes a slot.
 	standbyDispatches map[string][]time.Time
 	standbyMu         sync.Mutex
-	selectMu          sync.Mutex
+	// hiveDoctorState is the hive-doctor sweep's bookkeeping (signal
+	// redispatch gaps and the trailing daily-cap window,
+	// pkg/hivedoctor.DispatchState); hiveDoctorLastSweep paces the sweep.
+	// In-memory like standbyDispatches: a restart re-arms the gaps, which
+	// only ever delays a dispatch, never duplicates one.
+	hiveDoctorState     hivedoctor.DispatchState
+	hiveDoctorLastSweep time.Time
+	hiveDoctorMu        sync.Mutex
+	selectMu            sync.Mutex
 	// assignmentTimes records, per contributor account (accountOf), the wall-clock
 	// times of the task_assign messages that account has been handed. It backs the
 	// #2436/#2566 per-tier rate gate: tier_limits.max_per_hour / max_per_day were

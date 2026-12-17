@@ -1088,6 +1088,12 @@ type StatusPayload struct {
 	RequestWatcher *FrontendRequestWatcher `json:"requestWatcher,omitempty"`
 	Inception      *FrontendInception      `json:"inception,omitempty"`
 	Spektacular    *FrontendSpektacular    `json:"spektacular,omitempty"`
+	// HiveDoctors is the hive-doctor ClankeR lane's block
+	// (hivecommons/hive#24939): the contributor relays connected in the
+	// hive-doctor role, the health snapshot table the sidebar section's
+	// hover renders, and the failing signals the lane currently sees. Nil
+	// on a hive with no doctors connected and nothing failing.
+	HiveDoctors *HiveDoctorsStatus `json:"hiveDoctors,omitempty"`
 }
 
 // FrontendSpektacular reports the configured stage-runner CLI detected at boot.
@@ -3822,6 +3828,10 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	}
 	version, commit := fleetReportBuildInfo()
 	s.AttachFleetReport(status, version, commit, !s.FleetReportFilesUpstream())
+	// The hive-doctor lane's status block rides the same publish: connected
+	// doctor relays, the health snapshot and the failing signals
+	// (hivecommons/hive#24939). Pure computation, like AttachFleetReport.
+	s.AttachHiveDoctors(status, version, commit)
 	// The governor built this snapshot from the enumeration its cycle began
 	// with; webhook re-reads that landed since (a PR closed mid-cycle) are
 	// re-applied so the publish cannot bring a gone row back.
@@ -3842,6 +3852,11 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 
 	if s.contributeHub != nil {
 		s.contributeHub.AutoDispatchStandby(status.Governor.SuppressedLanes)
+		// The hive-doctor sweep rides the same post-publish slot as the
+		// standby auto-dispatch: it derives the failing signals from the
+		// snapshot just published and dispatches diagnosis tasks within the
+		// role's named-constant bounds (hivecommons/hive#24939).
+		s.contributeHub.HiveDoctorSweep(s, status, version, commit)
 	}
 	// A new status is new stage truth: drop the memoised /api/stage-tracker
 	// body so the next GET rebuilds from this payload instead of serving the

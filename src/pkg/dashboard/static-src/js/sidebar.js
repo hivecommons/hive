@@ -675,6 +675,103 @@
       if (typeof navGroupsRefresh === 'function') navGroupsRefresh();
     }
 
+    // ── Hive Doctors (hivecommons/hive#24939) ─────────────────────────────
+    // A collapsible section after the hive agents list, one row per
+    // contributor relay currently running the hive-doctor role. The row's
+    // login IS the agent identity: the role runs under the contributor's own
+    // GitHub identity. Hover (the shared .config-info tooltip portal) and
+    // click both show the same table information collected for that hive's
+    // self-report: status, health, version and commit, provider quota,
+    // relay state, queue depth, CI state.
+
+    function ocToggleHiveDoctorTree(el) {
+      el.classList.toggle('collapsed');
+      const children = el.nextElementSibling;
+      if (children) children.classList.toggle('collapsed');
+      localStorage.setItem('hive-doctor-tree-collapsed', el.classList.contains('collapsed') ? '1' : '0');
+    }
+    (function() {
+      if (localStorage.getItem('hive-doctor-tree-collapsed') === '1') {
+        const t = document.getElementById('hive-doctor-nav-group');
+        const toggle = t && t.querySelector('.oc-tree-toggle');
+        if (toggle) {
+          toggle.classList.add('collapsed');
+          const c = toggle.nextElementSibling;
+          if (c) c.classList.add('collapsed');
+        }
+      }
+    })();
+
+    // The health snapshot table shared by the hover tooltip and the click
+    // dialog. rows is the status payload's hiveDoctors.snapshot
+    // [{field, value}] — the same table information the hive collects for
+    // its self-report.
+    function _hiveDoctorTableHtml(rows) {
+      const trs = (rows || []).map(r =>
+        `<tr><th scope="row">${esc(r.field)}</th><td>${esc(r.value)}</td></tr>`).join('');
+      return `<div class="sum-table-wrap"><table class="sum-table">${trs}</table></div>`;
+    }
+
+    function _hiveDoctorRenderRow(d, snapshotRows) {
+      const label = d.login || d.contributor_id || 'doctor';
+      const sub = [d.cli_backend, d.model].filter(Boolean).join(' · ');
+      const title = `Hive doctor ${label}${sub ? ' — ' + sub : ''}. Hover or click for this hive's health snapshot.`;
+      const tip = _hiveDoctorTableHtml(snapshotRows);
+      const busy = !!d.current_task;
+      return `<a class="oc-nav-item config-info hive-doctor-row" data-action="ocShowHiveDoctorDetail" data-login="${esc(label)}" title="${esc(title)}" role="button" tabindex="0">` +
+        `<span class="oc-agent-dot ${busy ? 'running' : 'idle'}" data-status="${busy ? 'working' : 'idle'}"></span>` +
+        `<span class="oc-nav-emoji">🩺</span>` +
+        `<span class="oc-nav-text">${esc(label)}</span>` +
+        `${busy ? '<span class="oc-nav-key" title="diagnosing a failing signal">🔎</span>' : ''}` +
+        `<span class="config-tooltip hive-doctor-tooltip">${tip}</span>` +
+        `</a>`;
+    }
+
+    function ocUpdateHiveDoctors() {
+      const group = document.getElementById('hive-doctor-nav-group');
+      const tree = document.getElementById('hive-doctor-tree');
+      if (!group || !tree) return;
+      const block = (window._lastStatus && window._lastStatus.hiveDoctors) || null;
+      const doctors = (block && block.connected) || [];
+      const count = document.getElementById('hive-doctor-tree-count');
+      if (count) count.textContent = '(' + doctors.length + ')';
+      group.hidden = doctors.length === 0;
+      if (!doctors.length) {
+        tree.innerHTML = '';
+        return;
+      }
+      tree.innerHTML = doctors.map(d => _hiveDoctorRenderRow(d, block && block.snapshot)).join('');
+      if (typeof navGroupsRefresh === 'function') navGroupsRefresh();
+    }
+
+    // Click on a doctor row: the same self-report table as the hover, as a
+    // dialog (the hover tooltip is pointer-fiddly for reading a table).
+    function ocShowHiveDoctorDetail(login) {
+      const block = (window._lastStatus && window._lastStatus.hiveDoctors) || null;
+      const doctors = (block && block.connected) || [];
+      const d = doctors.find(x => (x.login || x.contributor_id) === login);
+      if (!d) return;
+      const signals = (block && block.signals) || [];
+      const sub = [d.cli_backend && 'backend: ' + d.cli_backend, d.model, d.trust_tier && 'tier: ' + d.trust_tier, d.current_task && 'working: ' + d.current_task].filter(Boolean).join(' · ');
+      const signalRows = signals.map(s => `<tr><th scope="row">${esc(s.key)}</th><td>${esc(s.summary)}</td></tr>`).join('');
+      const body = `<div class="sum-table-wrap"><table class="sum-table">` +
+        `<tr><th>Doctor</th><td>${esc(d.login || d.contributor_id || '')}${sub ? ' — ' + esc(sub) : ''}</td></tr>` +
+        `</table></div>` +
+        _hiveDoctorTableHtml(block && block.snapshot) +
+        (signals.length ? `<div class="sum-text">Failing signals the doctor lane sees:</div><div class="sum-table-wrap"><table class="sum-table">${signalRows}</table></div>` : '');
+      const overlay = document.createElement('div');
+      overlay.className = 'hive-dialog-overlay';
+      hiveRememberModalOpen(overlay);
+      overlay.innerHTML = `<div class="hive-dialog" role="dialog" aria-modal="true" aria-labelledby="hive-doctor-detail-title">
+        <div id="hive-doctor-detail-title" class="hive-dialog-title">🩺 Hive doctor ${esc(d.login || d.contributor_id || '')}</div>
+        <div class="hive-dialog-body long modal-scroll">${body}</div>
+        <div class="hive-dialog-buttons">
+          <button type="button" class="hv-btn btn-primary hive-dialog-btn primary" data-initial-focus>Close</button>
+        </div></div>`;
+      document.body.appendChild(overlay);
+      hiveWireDialog(overlay, () => {}, undefined, '.primary', null, close => close());
+    }
+
     // ── Drain mode (#22459) ────────────────────────────────────────────────
     let _drainStateFetchedAt = 0;
 

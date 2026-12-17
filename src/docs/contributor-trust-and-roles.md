@@ -127,7 +127,10 @@ The current role gates are:
 | `ci-maintainer` | `trusted` | Yes |
 | `sec-check` | `trusted` | Yes |
 | `architect` | `trusted` | Yes |
+| `hive-doctor` | `trusted` | Yes |
 | `supervisor` | never delegatable | N/A |
+
+The `hive-doctor` role ([#24939](https://github.com/hivecommons/hive/issues/24939)) keeps a hive healthy on a contributor's behalf. It is never handed ordinary queue work: when the hive's own health signals fail (deep health, provider quota, relay holds, lane queue backlog, CI failures, GitHub reachability), the hub dispatches a diagnosis task to a connected doctor relay. The task prompt carries the hive identity, version and commit, the failing signal, what was checked and where to dig; the doctor files one issue per signal on the hive's report repository (`governor.fleet_report.repo`, else the project's primary repo), commenting on an existing open issue rather than opening a second one, within per-run and per-day volume bounds set as named constants in the hub. The role refuses to merge, push to any branch, change a running hive's configuration, or restart or upgrade anything — those need explicit owner approval. The dashboard's sidebar shows connected doctors in a collapsible **Hive Doctors** section under the agent list, one row per person, with the hive's health snapshot table on hover or click.
 
 Hive also checks that the corresponding agent is enabled and that the role is in the hive-wide allow-list:
 

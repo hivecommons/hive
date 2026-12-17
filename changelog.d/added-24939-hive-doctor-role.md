@@ -1,0 +1,1 @@
+- A `hive-doctor` ClankeR role keeps a hive healthy on a contributor's behalf: trusted, grant-gated relays get diagnosis tasks dispatched from the hive's own failing health signals and file one deduped, bounded issue per signal, and the sidebar lists connected doctors with the hive's health snapshot on hover ([#24939](https://github.com/hivecommons/hive/issues/24939)).

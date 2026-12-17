@@ -73,6 +73,7 @@ var knownRoles = map[string]bool{
 	"brainstorm":    true,
 	"redteam":       true,
 	"worker":        true,
+	"hive-doctor":   true,
 }
 
 // validBeadRoles is the set of valid bead roles.

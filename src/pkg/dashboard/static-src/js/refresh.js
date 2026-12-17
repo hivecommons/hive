@@ -686,6 +686,7 @@
       dashboardRenderSection('fleet-report', ['advisory-section'], () => renderFleetReport(data.fleetReport || null), data);
       dashboardRenderSection('system-gauges', ['debug-section'], () => renderSystemGauges(data.systemResources || null), data);
       ocUpdateSidebarAgents();
+      ocUpdateHiveDoctors();
       dashboardRenderSection('debug', ['debug-section'], () => renderDebugSection(), data);
       dashboardRenderSection('faq', ['faq-section'], () => renderFAQ(), data);
       dashboardRenderSection('inbox', ['inbox-section'], () => renderInbox(), data);

@@ -6,6 +6,7 @@ import (
 
 	"github.com/hivecommons/hive/crux/agentsmd"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/hivedoctor"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
 
@@ -16,12 +17,21 @@ var roleClaimMinTier = map[string]string{
 	"ci-maintainer": "trusted",
 	"sec-check":     "trusted",
 	"architect":     "trusted",
+	// The hive doctor watches this hive's health and files issues about it
+	// (hivecommons/hive#24939). Health data names providers and contributors,
+	// and the role acts on the owner's behalf, so it sits with the other
+	// trusted, grant-gated roles.
+	"hive-doctor": "trusted",
 }
 
 var roleClaimNeedsGrant = map[string]bool{
 	"ci-maintainer": true,
 	"sec-check":     true,
 	"architect":     true,
+	// Per-contributor explicit grant, default deny: no contributor may run
+	// the hive doctor until an operator both lists the role in
+	// hub.contribute_delegatable_roles and grants it on the profile.
+	"hive-doctor": true,
 }
 
 var trustTierRank = map[string]int{
@@ -164,6 +174,13 @@ func (h *ContributeWSHub) issueMatchesAgentRole(role, title string, labels []str
 	role = normalizeAgentRole(role)
 	if role == "" || role == "scanner" {
 		return true
+	}
+	// The hive doctor is never handed ordinary queue work: its tasks are
+	// hub-dispatched diagnosis assignments (pkg/dashboard/hive_doctor.go),
+	// so a relay in the role waits for a dispatch instead of matching
+	// issues by keyword accident.
+	if role == hivedoctor.RoleHiveDoctor {
+		return false
 	}
 	if strings.EqualFold(strings.TrimSpace(lane), role) {
 		return true

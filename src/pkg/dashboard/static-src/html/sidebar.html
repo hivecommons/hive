@@ -62,6 +62,20 @@
         </div>
       </div>
     </div>
+    <!-- Hive Doctors (hivecommons/hive#24939): the contributor relays
+         currently running the hive-doctor role, one row per person, with the
+         hive's health snapshot table on hover or click. Rendered by
+         ocUpdateHiveDoctors() in sidebar.js; hidden while no doctor is
+         connected. -->
+    <div class="oc-nav-group" id="hive-doctor-nav-group" hidden>
+      <div class="oc-nav-label">Hive Doctors</div>
+      <div class="oc-tree-toggle" data-action="ocToggleHiveDoctorTree" data-arg-types="t">
+        <span class="oc-tree-arrow" aria-hidden="true">▼</span> <span class="oc-tree-label">Doctors <span id="hive-doctor-tree-count" class="oc-tree-count">(0)</span></span>
+      </div>
+      <div class="oc-tree-children" id="hive-doctor-tree-body">
+        <div id="hive-doctor-tree"></div>
+      </div>
+    </div>
     <div class="oc-nav-group" id="resources-nav-group">
       <div class="oc-nav-label">Resources</div>
       <a class="oc-nav-item" data-section="repos-section" data-action="ocNavigate" data-arg0="repos-section"><span class="oc-nav-emoji">📦</span><span class="oc-nav-text">Projects</span><span id="repos-sidebar-badge" class="badge-count oc-nav-count" data-zero>0</span></a>

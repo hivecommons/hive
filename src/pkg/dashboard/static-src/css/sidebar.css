@@ -364,3 +364,16 @@
     .oc-effect-badge.oc-effect-gates {
       color: var(--muted);
     }
+
+    /* Hive Doctors (hivecommons/hive#24939): the doctor row's hover tooltip
+       carries the hive's health snapshot table, so it needs the room and the
+       scroll the contributor-online tooltip already has. The portal copies
+       this class from the source tooltip. */
+    .config-tooltip.hive-doctor-tooltip, .config-tooltip-portal.hive-doctor-tooltip {
+      width: min(24rem, calc(100vw - var(--sp-8)));
+      max-height: min(20rem, calc(100vh - var(--sp-8)));
+      overflow-y: auto;
+      pointer-events: auto;
+      overflow-wrap: anywhere;
+    }
+    .hive-doctor-row .oc-nav-text { overflow: hidden; text-overflow: ellipsis; }
