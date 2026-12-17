@@ -38,7 +38,7 @@ func TestArchivedRepoReworkIsNotRequeued(t *testing.T) {
 	c := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
 
 	for i := 0; i < 3; i++ {
-		if n := hub.requeueLostRework("alice", hub.fixQueue()); n != 0 {
+		if n := hub.requeueLostRework(hub.fixQueue()); n != 0 {
 			t.Fatalf("pass %d: requeued %d, want 0", i, n)
 		}
 		if msg := hub.selectFixTask(c); msg != nil && msg.Kind == taskKindFixPR {
@@ -105,7 +105,7 @@ func TestArchivedRepoLearnedFromPRReadDropsFix(t *testing.T) {
 
 	noteRework(store, "org/r", 10, stagelabels.ReturnedToContributor, "alice")
 	hub.prOpenFn = func(string, int) (bool, bool) { return true, true }
-	if n := hub.requeueLostRework("alice", hub.fixQueue()); n != 0 {
+	if n := hub.requeueLostRework(hub.fixQueue()); n != 0 {
 		t.Fatalf("requeued %d after the repository was found archived, want 0", n)
 	}
 }

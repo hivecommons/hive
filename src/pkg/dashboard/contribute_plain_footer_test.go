@@ -30,7 +30,7 @@ func TestFixAssignmentPlainTextAgentFooter(t *testing.T) {
 	for i, mode := range []fixqueue.Mode{fixqueue.ModePreempt, fixqueue.ModeSpawn, fixqueue.ModeBoundary} {
 		enabled := i != 1
 		s.deps.Config.Project.PlainTextAgentFooter = enabled
-		msg := hub.sendFixTask(c, "footer-user", &fixqueue.Dispatch{
+		msg := hub.sendFixTask(c, &fixqueue.Dispatch{
 			ID: string(mode), Mode: mode, Items: []fixqueue.Item{{Repo: "org/repo", Number: i + 1}},
 		}, mode != fixqueue.ModeBoundary)
 		if msg.PlainTextAgentFooter != enabled {
