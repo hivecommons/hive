@@ -86,6 +86,7 @@ func newHivesHubFollowCommand(env *commandEnv) *cobra.Command {
 				return unknownHubError(args[0], set)
 			}
 			if hub.EffectiveFollow() == mode {
+				env.noteChanged(false)
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Hub %q already follows %s; current membership is unchanged.\n", hub.Name, mode)
 				return nil
 			}
@@ -173,6 +174,7 @@ func (e *commandEnv) runHivesHubAdopt(cmd *cobra.Command, name string, opts *hiv
 			return err
 		}
 		if !confirmed {
+			e.noteChanged(false)
 			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "No Hives enrolled; profiles.yml was left unchanged.")
 			return nil
 		}
@@ -232,6 +234,7 @@ func (e *commandEnv) runHivesHubAdopt(cmd *cobra.Command, name string, opts *hiv
 		hub.Reviewed = reviewed
 		changed = true
 	}
+	e.noteChanged(changed)
 	if len(candidateErrors) > 0 && !changed {
 		if e.options.output != "table" {
 			if printErr := e.print(cmd, rows); printErr != nil {
@@ -343,6 +346,7 @@ func (e *commandEnv) runHivesHubRefresh(cmd *cobra.Command, name string, yes boo
 			return confirmErr
 		}
 		if !confirmed {
+			e.noteChanged(false)
 			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "No Hives enrolled; profiles.yml was left unchanged.")
 			return nil
 		}
@@ -413,6 +417,7 @@ func (e *commandEnv) runHivesHubRefresh(cmd *cobra.Command, name string, yes boo
 			changed = true
 		}
 	}
+	e.noteChanged(changed)
 	if changed {
 		if err := commit(deps, set); err != nil {
 			return err
