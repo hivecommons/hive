@@ -9,6 +9,15 @@
 // unaffected.
 package agentmode
 
+import "strings"
+
+// NormalizeRole trims surrounding space and lower-cases an agent role, so one
+// spelling means one thing everywhere a role is compared: lane routing, review
+// admission, token tiers and dashboard validation all read this form.
+func NormalizeRole(role string) string {
+	return strings.ToLower(strings.TrimSpace(role))
+}
+
 // AgentMode describes the GitHub interaction tier for an agent at a given ACMM level.
 type AgentMode int
 
@@ -140,6 +149,7 @@ const ReviewerRole = "reviewer"
 // verdict has exactly one consumer, the merge-eligibility gate, so where no
 // merge sweep runs the review is computed and thrown away (#7469).
 func TokenTierForRole(m AgentMode, role string) TokenTier {
+	role = NormalizeRole(role)
 	if m == ModeAdvisory && role == ReviewerRole {
 		return TokenTierReviewer
 	}

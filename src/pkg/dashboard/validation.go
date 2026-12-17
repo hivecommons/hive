@@ -134,10 +134,14 @@ func validateAgentGeneralInput(body map[string]interface{}) error {
 	}
 	if v, ok := body["role"]; ok {
 		if s, ok := v.(string); ok {
-			if s == "" {
+			// One spelling means one thing: the stored role is normalized, so
+			// validation reads the same form the lane, the swarm and the token
+			// tier compare against.
+			role := config.NormalizeRole(s)
+			if role == "" {
 				return fmt.Errorf("role must not be empty")
 			}
-			if !knownRoles[s] {
+			if !knownRoles[role] {
 				return fmt.Errorf("role must be one of: %s", knownRolesList())
 			}
 		}

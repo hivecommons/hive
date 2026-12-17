@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/hivecommons/hive/crux/agentmode"
 	cruxconfig "github.com/hivecommons/hive/crux/config"
 )
 
@@ -24,6 +25,11 @@ func sortedRuntimeNames() []string {
 // this value. A name that happens to carry "review" is still accepted for the
 // legacy pack agents whose Role defaults to their name.
 const RoleReviewer = "reviewer"
+
+// NormalizeRole trims and lower-cases an agent role. It is the one form every
+// role comparison reads, so a mixed-case spelling cannot route an agent into a
+// lane yet miss its token tier or its review admission.
+func NormalizeRole(role string) string { return agentmode.NormalizeRole(role) }
 
 // MaxBobSessionLabelLen bounds bob reporting labels:
 // governor.bob.session_prefix + <agent> and agents.<name>.bob.session_label.

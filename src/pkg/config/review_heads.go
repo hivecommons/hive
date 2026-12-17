@@ -122,11 +122,15 @@ func (c *Config) reviewerAdmitted(name string, ac AgentConfig) bool {
 		}
 		return listed[name] || (ac.ReplicaOf != "" && listed[ac.ReplicaOf])
 	}
-	// The role is the authority: an operator-added reviewer may be named
-	// anything. The token scan below stays for the legacy pack agents whose
-	// Role defaults to their name.
-	if strings.EqualFold(strings.TrimSpace(ac.Role), RoleReviewer) {
-		return true
+	// The role is decisive. A configured role that is not the agent's own
+	// name is the only thing consulted: a review role is a reviewer, any
+	// other role is not, and a name, alias or keyword cannot change that.
+	// The token scan below runs only for a pack agent whose role is unset or
+	// equals its own name (config defaults a role-less agent's role to its
+	// name), which is the legacy name convention.
+	role := NormalizeRole(ac.Role)
+	if role != "" && role != NormalizeRole(name) {
+		return strings.Contains(role, reviewRoleToken)
 	}
 	fields := append([]string{name, ac.Role}, ac.Aliases...)
 	fields = append(fields, ac.LaneKeywords...)

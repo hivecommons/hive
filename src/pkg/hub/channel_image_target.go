@@ -221,18 +221,174 @@ func promotionGatedTarget(channel, floatingSHA string) behindTarget {
 	return behindTarget{SHA: shortSHA(floatingSHA), Ref: ":" + channel, Channel: true, FloatingSHA: shortSHA(floatingSHA), PromotionGated: true}
 }
 
+// channelTargetFloorTTL bounds how long a channel's monotonic target floor is
+// remembered.
+//
+// The floor exists because target resolution is NOT monotonic on its own: when
+// the per-SHA image walk cannot run (GHCR rate-limits the manifest HEAD, the
+// GitHub commit listing fails), channelPublishedImageTarget falls back to the
+// channel's floating tag, which can sit many commits BEHIND the newest image the
+// hub already offered. On 2026-12-17 the :candidate target handed to a hive moved
+// 6507313 -> 4cc2e77 -> 54f676e -> 1579abc inside 13 minutes, and 4cc2e77 is a
+// strict ANCESTOR of 6507313: one failed verification moved the offered target
+// backwards, and nothing in the resolution path objected. A floor remembered
+// across resolutions is what makes "never offer an older build" a property of
+// the resolver rather than a hope.
+//
+// It is TTL-bounded so a channel genuinely re-pointed at an older line (a
+// release-manager rollback) is honoured again within the hour instead of pinning
+// the fleet forward forever. A channel tag that itself moves BACKWARDS clears the
+// floor immediately — see applyChannelTargetFloor.
+const channelTargetFloorTTL = time.Hour
+
+// channelTargetFloorEntry remembers the newest target a channel has offered.
+// floating is the commit the channel tag carried at that moment; target is the
+// commit the hub resolved. Keeping both is what lets the resolver tell "the
+// channel was deliberately re-pointed backwards" (honour it) apart from "the
+// resolution artefact got worse while the tag stayed put or advanced" (refuse).
+type channelTargetFloorEntry struct {
+	floating string
+	target   string
+	at       time.Time
+}
+
+var (
+	channelTargetFloorMu sync.Mutex
+	channelTargetFloor   = map[string]channelTargetFloorEntry{}
+)
+
+// channelTargetFloorKey is branch-scoped: the same channel name can track a
+// different branch after a release-line move, and the two must not share a floor.
+func channelTargetFloorKey(branch, channel string) string {
+	return branch + "|" + channel
+}
+
+func resetChannelTargetFloorsForTest() {
+	channelTargetFloorMu.Lock()
+	channelTargetFloor = map[string]channelTargetFloorEntry{}
+	channelTargetFloorMu.Unlock()
+}
+
+// channelCommitIndex is sha's position in a newest-first commit list, or -1 when
+// it is not in the window. A smaller index is a NEWER commit.
+func channelCommitIndex(commits []branchSHAInfo, sha string) int {
+	if sha == "" {
+		return -1
+	}
+	for i, c := range commits {
+		if sameCommit(c.SHA, sha) {
+			return i
+		}
+	}
+	return -1
+}
+
+// applyChannelTargetFloor enforces monotonicity for one channel resolution.
+//
+// Rule, in order:
+//  1. The channel tag itself moved to an older commit in the SAME branch
+//     window: that is a deliberate channel rollback. Clear the floor and honour
+//     the channel, because overriding it would fight the release process.
+//  2. No floor yet (cold hub, or the floor aged out): record this answer.
+//  3. The new target is provably newer (smaller index than the floor's), or the
+//     floor's commit has left the window: advance the floor.
+//  4. Anything else — an unverifiable fallback to the floating tag, an empty
+//     listing, a target at a larger index — keeps the floor. Silence is not
+//     evidence that a build is newer, and offering an older one is the failure
+//     this function exists to prevent.
+//
+// The whole decision is one critical section, because this runs concurrently
+// from heartbeat handlers: a read-decide-write spread over two lock acquisitions
+// lets a goroutine that read a lower floor write it back after a newer one
+// landed, which is the exact regression the floor exists to stop.
+//
+// A HOLD writes nothing. The stored entry keeps the floating commit and the
+// timestamp it was recorded with, on purpose: overwriting `floating` would
+// destroy the evidence the rollback branch above needs (a channel tag re-pointed
+// backwards while the listing happened to be failing would look like a tag that
+// never moved), and refreshing `at` would make the floor immortal, so a
+// withdrawn build would be offered until the hub restarted. A confirmed or
+// advanced target is written and does refresh `at`.
+func applyChannelTargetFloor(branch, channel string, t behindTarget, commits []branchSHAInfo, logger *slog.Logger) behindTarget {
+	if channel == "" || t.FloatingSHA == "" {
+		return t
+	}
+	key := channelTargetFloorKey(branch, channel)
+	now := time.Now()
+
+	channelTargetFloorMu.Lock()
+	defer channelTargetFloorMu.Unlock()
+
+	prev, had := channelTargetFloor[key]
+	if had && now.Sub(prev.at) > channelTargetFloorTTL {
+		had = false
+	}
+
+	if had && prev.floating != "" && !sameCommit(prev.floating, t.FloatingSHA) {
+		newFloatingIdx := channelCommitIndex(commits, t.FloatingSHA)
+		oldFloatingIdx := channelCommitIndex(commits, prev.floating)
+		if newFloatingIdx >= 0 && oldFloatingIdx >= 0 && newFloatingIdx > oldFloatingIdx {
+			if logger != nil {
+				logger.Warn("channel target: the channel tag was re-pointed at an OLDER build — honouring the channel's own rollback and clearing the monotonic floor",
+					"branch", branch, "channel", channel,
+					"previous_floating", prev.floating, "floating", t.FloatingSHA,
+					"previous_target", prev.target, "target", t.SHA)
+			}
+			had = false
+		}
+	}
+
+	if !had {
+		channelTargetFloor[key] = channelTargetFloorEntry{floating: t.FloatingSHA, target: t.SHA, at: now}
+		return t
+	}
+	if t.SHA != "" && sameCommit(t.SHA, prev.target) {
+		channelTargetFloor[key] = channelTargetFloorEntry{floating: t.FloatingSHA, target: t.SHA, at: now}
+		return t
+	}
+
+	newIdx := channelCommitIndex(commits, t.SHA)
+	floorIdx := channelCommitIndex(commits, prev.target)
+	if t.SHA != "" && newIdx >= 0 && (floorIdx < 0 || newIdx < floorIdx) {
+		channelTargetFloor[key] = channelTargetFloorEntry{floating: t.FloatingSHA, target: t.SHA, at: now}
+		return t
+	}
+
+	if logger != nil {
+		logger.Warn("channel target: refusing to offer an older build — keeping the newest target this channel has already resolved",
+			"branch", branch, "channel", channel,
+			"kept_target", prev.target, "refused_target", t.SHA,
+			"floating", t.FloatingSHA, "verification_unavailable", t.VerificationUnavailable,
+			"reason", "the new answer is not provably newer (unverified fallback to the channel tag, or an older commit in the branch window)")
+	}
+	return behindTarget{
+		SHA:                     prev.target,
+		Ref:                     t.Ref,
+		Channel:                 true,
+		FloatingSHA:             t.FloatingSHA,
+		VerificationUnavailable: t.VerificationUnavailable,
+	}
+}
+
+// channelPublishedImageTarget resolves the newest build a channel can reach, and
+// then floors it: see applyChannelTargetFloor. The floor is applied here, at the
+// one seam every channel target flows through (the blocking resolver, the
+// background refresh behind the non-blocking one, and reachableUpgradeTarget),
+// so no caller can bypass monotonicity by racing a stale cache entry.
 func channelPublishedImageTarget(branch, channel, floatingSHA string, logger *slog.Logger) behindTarget {
 	if !channelFollowsBranchTip(channel) {
+		// Promotion-gated channels move only by an explicit promotion; the
+		// commit-position walk the floor orders by is not defined for them.
 		return promotionGatedTarget(channel, floatingSHA)
 	}
 	target := behindTarget{SHA: shortSHA(floatingSHA), Ref: ":" + channel, Channel: true, FloatingSHA: shortSHA(floatingSHA)}
 	if branch == "" || target.FloatingSHA == "" {
-		return target
+		return applyChannelTargetFloor(branch, channel, target, nil, logger)
 	}
 	commits := listChannelBranchCommits(branch, logger)
 	if commits == nil {
 		target.VerificationUnavailable = true
-		return target
+		return applyChannelTargetFloor(branch, channel, target, nil, logger)
 	}
 
 	var best branchSHAInfo
@@ -246,7 +402,7 @@ func channelPublishedImageTarget(branch, channel, floatingSHA string, logger *sl
 		exists, verified := channelSpokeImageTagExists(sha, logger)
 		if !verified {
 			target.VerificationUnavailable = true
-			return target
+			return applyChannelTargetFloor(branch, channel, target, commits, logger)
 		}
 		if exists && best.SHA == "" {
 			best = branchSHAInfo{SHA: sha, Message: c.Message}
@@ -257,7 +413,7 @@ func channelPublishedImageTarget(branch, channel, floatingSHA string, logger *sl
 			if best.SHA != "" {
 				target.SHA = best.SHA
 				target.PendingImageCommits = bestPending
-				return target
+				return applyChannelTargetFloor(branch, channel, target, commits, logger)
 			}
 		}
 	}
@@ -265,13 +421,13 @@ func channelPublishedImageTarget(branch, channel, floatingSHA string, logger *sl
 		if best.SHA != "" {
 			target.SHA = best.SHA
 			target.PendingImageCommits = bestPending
-			return target
+			return applyChannelTargetFloor(branch, channel, target, commits, logger)
 		}
 		target.SHA = ""
-		return target
+		return applyChannelTargetFloor(branch, channel, target, commits, logger)
 	}
 	target.VerificationUnavailable = true
-	return target
+	return applyChannelTargetFloor(branch, channel, target, commits, logger)
 }
 
 func channelPublishedImageTargetNonBlocking(branch, channel, floatingSHA string, logger *slog.Logger) behindTarget {

@@ -389,7 +389,17 @@ func (s *HubServer) reachableUpgradeTarget(branch, imageRef, trackedChannel stri
 	}
 	target := channelPublishedImageTarget(branch, channel, sha, s.logger)
 	if target.VerificationUnavailable {
-		return upgradeReachability{SHA: sha, Channel: channel, ChannelSHA: sha, Resolved: true}
+		// Verification failed, but the RESOLVED target still stands: it is the
+		// monotonic floor, the newest build this channel has already resolved,
+		// which can be several commits AHEAD of the channel tag's current commit.
+		// Returning `sha` here threw that answer away and reintroduced exactly
+		// the drift this path is used for (6507313 -> 4cc2e77 on 2026-12-17), so
+		// only an empty target falls back to the channel's own commit.
+		reachSHA := target.SHA
+		if reachSHA == "" {
+			reachSHA = sha
+		}
+		return upgradeReachability{SHA: reachSHA, Channel: channel, ChannelSHA: sha, Resolved: true}
 	}
 	if target.SHA == "" {
 		return upgradeReachability{Channel: channel}

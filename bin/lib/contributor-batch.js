@@ -96,6 +96,7 @@ function createBatch(config) {
   const cfg = config || { maxNewTasks: 0, fixOnlyAtStart: false, idleTimeoutMs: 0, pollMs: DEFAULT_POLL_MS };
   let newTasks = 0;
   let fixOnly = !!cfg.fixOnlyAtStart;
+  let permits = 0;
   const prs = new Set();
   const unreadable = new Map();
   let idleSince = null;
@@ -106,12 +107,25 @@ function createBatch(config) {
     config() { return cfg; },
     fixOnly() { return fixOnly; },
     newTaskCount() { return newTasks; },
+    permitCount() { return permits; },
+    // effectiveMax is the cap this run now works to: HIVE_MAX_NEW_TASKS plus
+    // every one-task permit granted since it started (#24846 H21). 0 is no cap.
+    effectiveMax() { return cfg.maxNewTasks > 0 || permits > 0 ? cfg.maxNewTasks + permits : 0; },
+    // grantPermit lets this run take one more new task past its cap, or past
+    // HIVE_FIX_ONLY. A run with no bound has nothing to lift (returns false).
+    grantPermit() {
+      if (!this.enabled()) return false;
+      permits++;
+      fixOnly = false;
+      idleSince = null;
+      return true;
+    },
     // noteNewTask counts an accepted new task and reports whether this one
     // reached the cap (the switch to fix-only happens exactly once).
     noteNewTask() {
-      if (!(cfg.maxNewTasks > 0)) return false;
+      if (!(this.effectiveMax() > 0)) return false;
       newTasks++;
-      if (!fixOnly && newTasks >= cfg.maxNewTasks) {
+      if (!fixOnly && newTasks >= this.effectiveMax()) {
         fixOnly = true;
         return true;
       }

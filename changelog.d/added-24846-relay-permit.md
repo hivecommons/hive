@@ -1,0 +1,1 @@
+- `hivectl relay permit <name>` lets a relay that reached `HIVE_MAX_NEW_TASKS` (or started with `HIVE_FIX_ONLY`) take one more new task without a restart, and `relay status` reports the cap as `batch` (#24846 H21)

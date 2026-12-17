@@ -116,8 +116,11 @@ func repeatedCIPollCommandLines(pane string, baseline []string) []string {
 // name or role carrying "review" is one too. pkg/review is not imported here
 // (cycle risk); the token is tiny.
 func reviewLaneAgent(agent *AgentProcess) bool {
-	if strings.EqualFold(strings.TrimSpace(agent.Config.Role), agentmode.ReviewerRole) {
-		return true
+	role := agentmode.NormalizeRole(agent.Config.Role)
+	if role != "" && role != agentmode.NormalizeRole(agent.Name) {
+		// A configured role that is not the agent's own name decides alone:
+		// a non-review role cannot be rescued by the name.
+		return strings.Contains(role, "review")
 	}
 	for _, f := range []string{agent.Name, agent.Config.Role} {
 		if strings.Contains(strings.ToLower(f), "review") {
