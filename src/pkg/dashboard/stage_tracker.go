@@ -426,6 +426,11 @@ type StageTrackerItem struct {
 	// from the author's contributor-hub registration ("registry").
 	AuthorKind       string `json:"author_kind,omitempty"`
 	AuthorKindSource string `json:"author_kind_source,omitempty"`
+	// EndUserIssue marks an issue whose author is a person the hive
+	// classifies as an end user (the customers `end-user` tag). The row
+	// shows a chip for it and the payload orders it ahead of ordinary work
+	// within the same stage and attention tier. It is never set on a PR.
+	EndUserIssue bool `json:"end_user_issue,omitempty"`
 	// FromFork / MaintainerCanModify are the PR's head facts: a fork head is
 	// adoptable only when its author allowed maintainer edits. Adoptable is
 	// true for a red contributor PR parked at 085 that the stage-074 adoption

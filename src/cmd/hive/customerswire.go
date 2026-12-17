@@ -15,6 +15,7 @@ import (
 	"github.com/hivecommons/hive/pkg/customers"
 	"github.com/hivecommons/hive/pkg/customers/gql"
 	"github.com/hivecommons/hive/pkg/dashboard"
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/meetings/betty"
 	"github.com/hivecommons/hive/pkg/scheduler"
 )
@@ -321,16 +322,21 @@ func (d *customersPeopleDirectory) Find(terms []string, limit int) []betty.Perso
 
 // installCustomersAgentContext hands the customers service to the two
 // places agents and the persona read it: the kick prompt and the persona's
-// retrievers. Neither can query the store; they receive a bounded slice.
+// retrievers. Neither can query the store; they receive a bounded slice. It
+// also installs the enumeration's end-user lookup (github.EndUserAuthor),
+// which stamps Issue.EndUser so an end-user customer's issue is ordered
+// ahead of ordinary work and marked in the activity monitor.
 func installCustomersAgentContext(c *customersDashboard, setKickLookup func(scheduler.CustomerContextLookup)) {
 	if c == nil {
 		meetingsPeople.Store(nil)
+		github.SetEndUserResolver(nil)
 		if setKickLookup != nil {
 			setKickLookup(nil)
 		}
 		return
 	}
 	meetingsPeople.Store(&customersPeopleDirectory{svc: c.svc})
+	github.SetEndUserResolver(c.svc.IsEndUser)
 	if setKickLookup != nil {
 		setKickLookup(c.svc.KickContext)
 	}
