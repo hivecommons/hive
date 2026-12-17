@@ -1,0 +1,1 @@
+- The public hive list and its registry API now show each hive's configured description, so contributors can see what a hive works on before joining. ([#24809](https://github.com/hivecommons/hive/issues/24809))

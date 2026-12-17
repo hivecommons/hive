@@ -273,6 +273,7 @@ type HeartbeatPayload struct {
 	Repos                        []string                        `json:"repos"`
 	PrimaryRepo                  string                          `json:"primary_repo"`
 	ProjectName                  *string                         `json:"project_name"`
+	Description                  *string                         `json:"description,omitempty"`
 	AIAuthor                     string                          `json:"ai_author,omitempty"`
 	AIAuthorEffective            string                          `json:"ai_author_effective,omitempty"`
 	GitHubAPIURL                 string                          `json:"github_api_url,omitempty"`
@@ -412,6 +413,15 @@ type HeartbeatPayload struct {
 	// {id@version, ok, reason}. Failures block channel promotion and notify
 	// authors; successes just confirm. Absent from older spokes.
 	SkinApplies []HeartbeatSkinApply `json:"skin_applies,omitempty"`
+}
+
+// validatedHeartbeatDescription leaves the field empty when a spoke reports
+// invalid text, so the rest of its heartbeat can still be processed.
+func validatedHeartbeatDescription(description *string) string {
+	if description == nil || config.ValidateHiveDescription(*description) != nil {
+		return ""
+	}
+	return strings.TrimSpace(*description)
 }
 
 // HeartbeatSkinApply is one skin apply result a spoke reports.
