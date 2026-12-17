@@ -385,7 +385,7 @@ func TestCompleteDispatchAndPartialRemove(t *testing.T) {
 	if !s.CompleteDispatch("", d.ID) {
 		t.Fatal("complete by id failed")
 	}
-	if s.CompleteDispatch("", d.ID) || s.CompleteDispatch("", d.ID) {
+	if s.CompleteDispatch("", d.ID) {
 		t.Fatal("double complete by id")
 	}
 	if len(s.InFlight("")) != 0 || s.Queued("") != nil {

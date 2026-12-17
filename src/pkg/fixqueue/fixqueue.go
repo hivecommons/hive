@@ -209,8 +209,8 @@ const DefaultMinFocusWindow = 30 * time.Minute
 // fix must complete the fix or push a fixing commit before it expires. The
 // lease is clamped to [LeaseTTLMin, LeaseTTLMax] when set.
 const (
-	LeaseTTLMin = 5 * time.Minute
-	LeaseTTLMax = 60 * time.Minute
+	LeaseTTLMin     = 5 * time.Minute
+	LeaseTTLMax     = 60 * time.Minute
 	DefaultLeaseTTL = 15 * time.Minute
 )
 
@@ -241,21 +241,11 @@ func (l *Lease) IsActive(now time.Time) bool {
 }
 
 type dispatch struct {
-	id     string
-	mode   Mode
-	items  map[string]Item
-	at     time.Time
-	lease  *Lease
-}
-
-type contributor struct {
-	queue    []Item
-	inflight []*dispatch
-	// preempted is true while a preemption is in flight (preempt mode allows one).
-	preempted bool
-	// focusUntil protects the resumed primary after a preemption completes.
-	focusUntil time.Time
-	seq        int
+	id    string
+	mode  Mode
+	items map[string]Item
+	at    time.Time
+	lease *Lease
 }
 
 // LogFunc receives one line per enqueue/dispatch/dequeue/overflow.
@@ -263,8 +253,8 @@ type LogFunc func(event, user string, d Dispatch, queued int)
 
 // Scheduler is the global fix queue. Safe for concurrent use.
 type Scheduler struct {
-	mu    sync.Mutex
-	opts  Options
+	mu   sync.Mutex
+	opts Options
 	// Global queue (not per-contributor).
 	queue    []Item
 	inflight []*dispatch

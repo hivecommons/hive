@@ -450,11 +450,8 @@ func (h *ContributeWSHub) Resolve(_ context.Context, owner, repo string, number 
 		return
 	}
 	// Global queue uses empty string as the user key.
-	freed := sched.RemoveFor("", full, number, fixRemoveLeftStage072)
+	sched.RemoveFor("", full, number, fixRemoveLeftStage072)
 	h.forgetFixOwner("", fixqueue.Key(full, number))
-	if freed {
-		// No specific user to notify; the next ready will pick it up.
-	}
 }
 
 func firstOf(list []string) string {
@@ -634,6 +631,29 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 		}
 		// In the global queue model, push-held checks are done at dispatch time
 		// by selecting only relays that can push to the repo.
+		if it.Cause.Signature == authorDirectionReason {
+			// The direction the item was queued on is re-read from its source
+			// rather than trusted from the queue copy: the row can leave
+			// 085-needs-decision or the direction can be cleared, replaced
+			// or expire without moving the head (hivecommons/hive#24372).
+			ask, owed := h.authorDirectionOwed(it, time.Now())
+			if !owed {
+				sched.RemoveFor("", it.Repo, it.Number, fixRemoveReasonCleared)
+				h.forgetFixOwner("", it.Key())
+				h.logger.Info("[contribute-ws] fix queue: dropped a direction whose row left 085 or whose direction no longer holds", "pr", it.Key(), "head", shortSHA(it.HeadSHA))
+				dropped = true
+				continue
+			}
+			if ask != it.Summary {
+				// Replaced after queueing: the relay gets the text the source
+				// holds now. Enqueue updates the queued item in place.
+				fresh := it
+				fresh.Summary = ask
+				sched.Enqueue("", fresh)
+				dropped = true
+				continue
+			}
+		}
 		state, reason, err := h.fixPRStateOf(context.Background(), it)
 		if err != nil {
 			h.logger.Warn("[contribute-ws] fix queue: could not read the PR's state; holding the dispatch", "pr", it.Key(), "error", err)
@@ -1660,7 +1680,6 @@ func (h *ContributeWSHub) FixQueueItems(username string) []fixqueue.Item {
 // signal on a waiting-on row (hivecommons/hive#15280). ok is false when the
 // PR is in neither.
 func (h *ContributeWSHub) FixWorkFor(username, repo string, number int) (StageTrackerFixWork, bool) {
-	username = strings.TrimSpace(username)
 	if h == nil || repo == "" || number <= 0 {
 		return StageTrackerFixWork{}, false
 	}
