@@ -410,7 +410,7 @@ var HiveWidgetCore = (function () {
   // absent, true when it projected and found no finished runs, and null on a
   // payload from before the field, where the two cannot be told apart.
   function activityRunsEmptyNote(runsKnown) {
-    if (runsKnown === true) return "no finished runs recorded";
+    if (runsKnown === true) return "no agent runs in this window";
     if (runsKnown === false) return "run history unavailable";
     return ACTIVITY_LEGACY_RUNS_NOTE;
   }
