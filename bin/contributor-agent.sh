@@ -383,7 +383,18 @@ detect_cli() {
       if copilot --version &>/dev/null; then echo "OK"; else echo "NOT_AUTHED"; fi
       ;;
     bob)
-      if bob --version &>/dev/null; then echo "OK"; else echo "NOT_AUTHED"; fi
+      # `bob --version` exits 0 with no key at all, so probing the binary
+      # alone would report OK for a CLI the entrypoint then refuses to start
+      # (backend_bob_prepare_env requires the key). Probe the credential bob
+      # documents: the BOB_API_KEY env (BOBSHELL_API_KEY is the 1.x alias
+      # the entrypoint fills in both directions).
+      if ! bob --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -n "${BOB_API_KEY:-}" || -n "${BOBSHELL_API_KEY:-}" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
       ;;
     goose)
       if goose --version &>/dev/null; then echo "OK"; else echo "NOT_AUTHED"; fi
