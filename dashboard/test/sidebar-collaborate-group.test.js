@@ -179,7 +179,7 @@ for (const sessionsEnabled of [true, false]) {
   });
 }
 
-test('sidebar group order is Dashboard, Collaborate, Agents, Resources, Intelligence, Pull requests, Usage, Troubleshooting, Help, Community', () => {
+test('sidebar group order includes Hive Doctors immediately after Agents', () => {
   const ctx = makeContext({ saved: null, sessionsEnabled: true });
   vm.runInContext('dashboardSortSidebar()', ctx);
   const groups = ctx.sidebar.children;
@@ -190,7 +190,7 @@ test('sidebar group order is Dashboard, Collaborate, Agents, Resources, Intellig
   assert.equal(collab, dash + 1, 'Collaborate comes right after Dashboard');
   assert.equal(agents, collab + 1, 'Agents comes right after Collaborate');
   assert.deepEqual(groups.map((g) => g.label).filter((l) => l !== 'Filters'),
-    ['Dashboard', 'Collaborate', 'Agents', 'Resources', 'Intelligence', 'Pull requests', 'Usage', 'Troubleshooting', 'Help', 'Community']);
+    ['Dashboard', 'Collaborate', 'Agents', 'Hive Doctors', 'Resources', 'Intelligence', 'Pull requests', 'Usage', 'Troubleshooting', 'Help', 'Community']);
 });
 
 test('Control panel and Activity stay in the Agents group after the sidebar sort', () => {

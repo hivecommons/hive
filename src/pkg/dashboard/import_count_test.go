@@ -140,8 +140,10 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// (hivecommons/hive#23679), plus pkg/actortrail, the leaf that turns the
 	// claim ledger's trail and role-credit markers into the ordered
 	// decomposer/consolidator/worker stage list the tracker row and the
-	// pipeline stage view render (hivecommons/hive#23935).
-	const maxDashboardInternalImports = 95
+	// pipeline stage view render (hivecommons/hive#23935), plus pkg/hivedoctor
+	// for deterministic health signals, diagnosis prompts and dispatch limits
+	// shared by the dashboard status and doctor relay (hivecommons/hive#24939).
+	const maxDashboardInternalImports = 96
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

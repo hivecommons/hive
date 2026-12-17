@@ -167,6 +167,7 @@ func TestDeepHealthFailing(t *testing.T) {
 }
 
 func TestBuildHiveDoctorSnapshotFromStatus(t *testing.T) {
+	resetDoctorCIFailureStore(t)
 	hub, s := covK2Hub(t)
 	s.deps.Config = doctorTestConfig()
 	status := &StatusPayload{
@@ -200,7 +201,22 @@ func TestBuildHiveDoctorSnapshotFromStatus(t *testing.T) {
 	}
 }
 
+func TestHiveDoctorSnapshotReportsGitHubOutage(t *testing.T) {
+	resetDoctorCIFailureStore(t)
+	s := &Server{}
+	status := &StatusPayload{GitHubReachability: &ghpkg.ReachabilityStatus{
+		State:          ghpkg.ReachabilityStateUnreachable,
+		Classification: "timeout",
+		LastError:      "egress blocked",
+	}}
+	snap := s.buildHiveDoctorSnapshot(status, "", "")
+	if !snap.GitHubUnreachable || snap.GitHubReachability != "timeout egress blocked" {
+		t.Fatalf("GitHub reachability was not carried into the snapshot: %+v", snap)
+	}
+}
+
 func TestAttachHiveDoctorsHealthyHiveWithNoDoctorsOmitsBlock(t *testing.T) {
+	resetDoctorCIFailureStore(t)
 	_, s := covK2Hub(t)
 	s.deps.Config = doctorTestConfig()
 	status := &StatusPayload{HiveID: "hive-42"}
@@ -210,6 +226,7 @@ func TestAttachHiveDoctorsHealthyHiveWithNoDoctorsOmitsBlock(t *testing.T) {
 }
 
 func TestAttachHiveDoctorsReportsSignalsAndSnapshot(t *testing.T) {
+	resetDoctorCIFailureStore(t)
 	_, s := covK2Hub(t)
 	s.deps.Config = doctorTestConfig()
 	status := &StatusPayload{
@@ -341,23 +358,16 @@ func TestHiveDoctorSweepDispatchesDiagnosisTask(t *testing.T) {
 }
 
 func TestHiveDoctorSweepNeedsConfiguredRole(t *testing.T) {
-	s, ts := setupWSTest(t)
-	t.Cleanup(ts.Close)
-	if s.deps == nil {
-		s.deps = &Dependencies{}
-	}
-	// A qualified relay is connected, but the hive has not configured the
-	// role: nothing dispatches (default deny, hive-wide gate first).
-	s.deps.Config = &config.Config{Project: config.ProjectConfig{Org: "acme", Repos: []string{"hive-health"}}}
-	s.contributeHub.persistTaskLedgers = false
-	resetDoctorCIFailureStore(t)
-	conn := connectDoctorRelay(t, s, wsURL(ts), "docalice")
+	hub, s := covK2Hub(t)
+	s.deps.Config = doctorTestConfig()
+	s.deps.Config.Hub.ContributeDelegatableRoles = nil
 
-	s.contributeHub.HiveDoctorSweep(s, doctorFailingStatus(), "v6.300.0", "beefcafe")
+	hub.HiveDoctorSweep(s, doctorFailingStatus(), "v6.300.0", "beefcafe")
 
-	conn.SetReadDeadline(testReadDeadline())
-	if _, _, err := conn.ReadMessage(); err == nil {
-		t.Fatal("an unconfigured hive dispatched a doctor task")
+	hub.hiveDoctorMu.Lock()
+	defer hub.hiveDoctorMu.Unlock()
+	if !hub.hiveDoctorLastSweep.IsZero() {
+		t.Fatal("a hive without the delegatable role started a doctor sweep")
 	}
 }
 

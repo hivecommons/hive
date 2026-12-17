@@ -202,6 +202,7 @@ function buildHarness(opts) {
     { id: 'dashboard-section-nav-group', label: 'Dashboard', items: [{ section: 'overview-section' }] },
     { id: 'collaborate-nav-group', label: 'Collaborate', items: [{ section: 'inbox-section' }] },
     { id: 'oc-agent-nav-group', label: 'Agents', items: [{ section: 'agents-section' }] },
+    { id: 'hive-doctor-nav-group', label: 'Hive Doctors', hidden: true, items: [] },
     { id: 'resources-nav-group', label: 'Resources', items: [{ section: 'repos-section', display: 'none' }, { section: 'contributors-section', display: 'none' }] },
     { id: 'intelligence-nav-group', label: 'Intelligence', items: [{ section: 'advisory-section' }] },
     { id: 'pull-requests-nav-group', label: 'Pull requests', items: [{ section: 'review-queue-section' }] },
@@ -351,15 +352,15 @@ test('Move up/down moves whole group one visible position, skips hidden groups, 
   assert.equal(h.byId['community-nav-group'].querySelector('[data-nav-group-move="up"]').disabled, false);
   assert.equal(h.byId['community-nav-group'].querySelector('[data-nav-group-move="down"]').disabled, true);
 
-  // Move Agents down -> skips hidden Resources and lands after Intelligence.
+  // Move Agents down past the hidden Hive Doctors and Resources groups.
   const agentDown = h.byId['oc-agent-nav-group'].querySelector('[data-nav-group-move="down"]');
   h.sidebar.dispatchClick(agentDown);
   const orderAfterDown = Array.from(h.ctx.navGroupsCurrentDomOrder());
   assert.equal(orderAfterDown[0], 'dashboard-section-nav-group');
   assert.equal(orderAfterDown[1], 'collaborate-nav-group');
-  assert.equal(orderAfterDown[2], 'resources-nav-group', 'hidden group keeps its place');
-  assert.equal(orderAfterDown[3], 'intelligence-nav-group');
-  assert.equal(orderAfterDown[4], 'oc-agent-nav-group');
+  assert.deepEqual(orderAfterDown.slice(2, 6), [
+    'hive-doctor-nav-group', 'resources-nav-group', 'intelligence-nav-group', 'oc-agent-nav-group',
+  ]);
   assert.equal(h.doc.activeElement, agentDown, 'focus stays on Move down button');
   assert.match(h.live.textContent, /Agents group, position 4 of 9/);
 
@@ -384,11 +385,11 @@ test('Move up/down moves whole group one visible position, skips hidden groups, 
   assert.equal(h.byId['dashboard-section-nav-group'].querySelector('[data-nav-group-move="up"]').disabled, false);
   assert.equal(h.doc.activeElement, h.byId['collaborate-nav-group'].querySelector('.oc-nav-group-drag-handle'));
 
-  // Hidden group becomes visible again -> appears at its saved position (index 2, between Dashboard and Intelligence).
+  // Resources becomes visible again at its saved position after Hive Doctors.
   h.byId['resources-nav-group'].querySelectorAll('.oc-nav-item').forEach((el) => { el.style.display = ''; });
   h.ctx.navGroupsRefresh();
   assert.equal(h.byId['resources-nav-group'].hidden, false);
-  assert.equal(Array.from(h.ctx.navGroupsCurrentDomOrder()).indexOf('resources-nav-group'), 2);
+  assert.equal(Array.from(h.ctx.navGroupsCurrentDomOrder()).indexOf('resources-nav-group'), 3);
 });
 
 test('hidden groups keep saved position across reload', () => {
@@ -488,6 +489,7 @@ const DEFAULT_ORDER = [
   'dashboard-section-nav-group',
   'collaborate-nav-group',
   'oc-agent-nav-group',
+  'hive-doctor-nav-group',
   'resources-nav-group',
   'intelligence-nav-group',
   'pull-requests-nav-group',
@@ -615,10 +617,10 @@ test('keyboard pick up, move two positions, drop; Escape restores; Alt+arrow mov
   assert.equal(grip.getAttribute('aria-pressed'), 'false');
   assert.match(h.live.textContent, /^Dropped Usage group, position 4 of 9\./);
   const dropped = domOrder(h);
-  assert.deepEqual(dropped.slice(0, 6), [
+  assert.deepEqual(dropped.slice(0, 7), [
     'dashboard-section-nav-group', 'collaborate-nav-group', 'oc-agent-nav-group',
-    'resources-nav-group', 'usage-nav-group', 'intelligence-nav-group',
-  ], 'hidden Resources keeps its slot; Usage moved two visible positions');
+    'hive-doctor-nav-group', 'resources-nav-group', 'usage-nav-group', 'intelligence-nav-group',
+  ], 'hidden groups keep their slots when Usage moves two visible positions');
 
   // Pick up again, move, and cancel: order is exactly as before the pick-up.
   fire('keydown', grip, { key: 'Enter' });

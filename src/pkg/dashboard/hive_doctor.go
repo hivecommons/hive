@@ -141,11 +141,9 @@ func (s *Server) buildHiveDoctorSnapshot(status *StatusPayload, version, commit 
 	if status != nil {
 		snap.HiveID = status.HiveID
 		snap.LaneQueueDepths = status.Governor.LaneQueueDepths
-		if status.GitHubReachability != nil {
-			snap.GitHubReachable = status.GitHubReachability.State != "down"
-			if !snap.GitHubReachable {
-				snap.GitHubReachability = strings.TrimSpace(status.GitHubReachability.Classification + " " + status.GitHubReachability.LastError)
-			}
+		if reachability := status.GitHubReachability; reachability != nil && reachability.State == ghpkg.ReachabilityStateUnreachable {
+			snap.GitHubUnreachable = true
+			snap.GitHubReachability = strings.TrimSpace(reachability.Classification + " " + reachability.LastError)
 		}
 		snap.HealthOK, snap.HealthFailing = deepHealthFailing(status.DeepHealth)
 	}
@@ -253,11 +251,9 @@ func hiveDoctorReportRepo(cfg *config.Config) string {
 	if repo := strings.TrimSpace(cfg.Project.PrimaryRepo); repo != "" {
 		return repo
 	}
-	if repos := cfg.Project.Repos; len(repos) > 0 {
-		for _, repo := range repos {
-			if repo = strings.TrimSpace(repo); repo != "" {
-				return repo
-			}
+	for _, repo := range cfg.Project.Repos {
+		if qualified := config.QualifyRepo(cfg.Project.Org, repo); qualified != "" {
+			return qualified
 		}
 	}
 	return ""

@@ -36,7 +36,7 @@ func TestDeriveSignalsEachFailureClass(t *testing.T) {
 		{"queue backlog", func(s *Snapshot) { s.LaneQueueDepths = map[string]int{"scanner": QueueBacklogLaneThreshold + 1} }, ClassQueueDepth},
 		{"queue at threshold is not backlogged", func(s *Snapshot) { s.LaneQueueDepths = map[string]int{"scanner": QueueBacklogLaneThreshold} }, ""},
 		{"ci failures", func(s *Snapshot) { s.CIFailures = 3; s.LastCIFailure = "org/repo#12 check build" }, ClassCIState},
-		{"github unreachable", func(s *Snapshot) { s.GitHubReachable = false; s.GitHubReachability = "egress blocked" }, ClassGitHubReachability},
+		{"github unreachable", func(s *Snapshot) { s.GitHubUnreachable = true; s.GitHubReachability = "egress blocked" }, ClassGitHubReachability},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

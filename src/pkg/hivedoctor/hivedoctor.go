@@ -90,9 +90,9 @@ type Snapshot struct {
 	// LastCIFailure describes the most recent one ("org/repo#12 check X").
 	CIFailures    int
 	LastCIFailure string
-	// GitHubReachable is false while GitHub cannot be reached for
-	// consecutive governor ticks; GitHubReachability carries the detail.
-	GitHubReachable    bool
+	// GitHubUnreachable is set when the reachability tracker reports an
+	// outage. GitHubReachability carries its diagnostic detail.
+	GitHubUnreachable  bool
 	GitHubReachability string
 }
 
@@ -318,7 +318,7 @@ func DeriveSignals(s Snapshot) []Signal {
 			LogHint: "each failing check's run URL is on the PR and in the dashboard's CI panel; 'gh run view --log' on the run id gives the exact log",
 		})
 	}
-	if !s.GitHubReachable {
+	if s.GitHubUnreachable {
 		detail := strings.TrimSpace(s.GitHubReachability)
 		if detail == "" {
 			detail = "consecutive governor ticks could not reach GitHub"

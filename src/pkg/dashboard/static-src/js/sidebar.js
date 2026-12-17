@@ -718,7 +718,7 @@
       const title = `Hive doctor ${label}${sub ? ' — ' + sub : ''}. Hover or click for this hive's health snapshot.`;
       const tip = _hiveDoctorTableHtml(snapshotRows);
       const busy = !!d.current_task;
-      return `<a class="oc-nav-item config-info hive-doctor-row" data-action="ocShowHiveDoctorDetail" data-login="${esc(label)}" title="${esc(title)}" role="button" tabindex="0">` +
+      return `<a class="oc-nav-item config-info hive-doctor-row" data-action="ocShowHiveDoctorDetail" data-arg0="${esc(label)}" data-arg-types="s" data-ux-tier="beginner" title="${esc(title)}" role="button" tabindex="0">` +
         `<span class="oc-agent-dot ${busy ? 'running' : 'idle'}" data-status="${busy ? 'working' : 'idle'}"></span>` +
         `<span class="oc-nav-emoji">🩺</span>` +
         `<span class="oc-nav-text">${esc(label)}</span>` +
