@@ -1893,16 +1893,18 @@ func normalizeClankerAgentGrants(grants []config.ClankerAgentGrant) []config.Cla
 }
 
 // clankerAgentRoleChoices is the full set of role names the contributor relay
-// section offers for the Clanker path: every configured agent except
-// supervisor, with replica overlays removed so a replica's base is the one
-// choice. It is a CHOICE list only; nothing here is permitted until saved.
+// section offers for the Clanker path: every configured and enabled agent
+// except supervisor, with replica overlays removed so a replica's base is the
+// one choice. Disabled agents are left out because admission refuses them, so
+// a tick for one could never take effect. It is a CHOICE list only; nothing
+// here is permitted until saved.
 func clankerAgentRoleChoices(cfg *config.Config) []string {
 	if cfg == nil {
 		return nil
 	}
 	out := make([]string, 0, len(cfg.Agents))
 	for name, agent := range cfg.Agents {
-		if name == "" || name == config.ClankerRoleSupervisor || agent.ReplicaOf != "" {
+		if name == "" || name == config.ClankerRoleSupervisor || agent.ReplicaOf != "" || !agent.Enabled {
 			continue
 		}
 		out = append(out, name)
