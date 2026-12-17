@@ -1,0 +1,1 @@
+- Extended the LKE/OKE CI runner split to the other heavy workflows: `v2-ci.yml`, `docker.yml`, `go-security-analysis.yml` and `coverage-hourly.yml` now pick a pool per run from `vars.HIVE_RUNNER_OKE_SHARE` like `v2-tests.yml`. Fork PRs stay on `ubuntu-latest`, the arm64 lane keeps its labels, and nothing changes while the share is 0 or `HIVE_RUNNER_LABELS_OKE` is unset.

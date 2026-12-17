@@ -340,3 +340,36 @@ func wedgedKickSummaries(wedged []wedgedKick) []string {
 	}
 	return out
 }
+
+// sessionTurnMaxHold bounds how long one Inception (spek) session's turn may
+// hold the self-upgrade drain. A pane that stays busy longer — a wedged CLI,
+// a spinner left on screen, a form nobody answers — no longer counts, so it
+// cannot block upgrades forever; the drain then proceeds with a warning
+// (#24513). hub.upgrade_drain_timeout_s still bounds the drain as a whole.
+const sessionTurnMaxHold = 60 * time.Minute
+
+// sessionTurnDrainPrefix names the drain entries for mid-turn sessions. They
+// are numbered, never named: the drain report goes to the hub, which must not
+// learn session names or content.
+const sessionTurnDrainPrefix = "inception-session-"
+
+// sessionTurnsInFlight turns the start times of the mid-turn Inception
+// sessions (dashboard.Server.SessionTurnsInFlight, oldest first) into drain
+// entries counted alongside agentKicksInFlight, with their start times for
+// upgradeDrain.setKickTimes. A turn older than maxHold is left out and counted
+// in overdue instead.
+func sessionTurnsInFlight(turns []time.Time, now time.Time, maxHold time.Duration) (names []string, since map[string]time.Time, overdue int) {
+	for _, at := range turns {
+		if maxHold > 0 && now.Sub(at) >= maxHold {
+			overdue++
+			continue
+		}
+		name := fmt.Sprintf("%s%d", sessionTurnDrainPrefix, len(names)+1)
+		names = append(names, name)
+		if since == nil {
+			since = make(map[string]time.Time)
+		}
+		since[name] = at
+	}
+	return names, since, overdue
+}

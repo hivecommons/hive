@@ -1,0 +1,1 @@
+- Governor’s PRs by model summary explains what each metric counts, why it matters, and how to compare models when you hover over a column header or value ([#24704](https://github.com/hivecommons/hive/issues/24704)).
