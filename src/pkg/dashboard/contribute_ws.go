@@ -181,6 +181,14 @@ type ContributorConnection struct {
 	// quotaHeldAt is when quotaHeld last turned true, for the fleet card's
 	// "paused by its quota guard since" line (hivecommons/hive#24840).
 	quotaHeldAt time.Time
+	// loginHeld and loginHeldLogin are the relay's own report (login_hold,
+	// capability login_hold_v1, hivecommons/hive#24538) that an expired login
+	// ("ai_tool" or "github") is withholding `ready`. Like quotaHeld it only
+	// feeds RoleCoverage and dies with the connection; a relay that never
+	// sends login_hold leaves it false.
+	loginHeld      bool
+	loginHeldLogin string
+	loginHeldAt    time.Time
 	// pausedTaskID and pausedAt are the relay's report (task_paused,
 	// capability task_pause_v1, hivecommons/hive#24537) that it has frozen
 	// currentTask. They count only while pausedTaskID names currentTask, so
@@ -680,6 +688,7 @@ type WSMessage struct {
 	Reason                       string         `json:"reason,omitempty"`
 	Filtered                     map[string]int `json:"filtered,omitempty"`
 	State                        string         `json:"state,omitempty"`
+	Login                        string         `json:"login,omitempty"`
 	Since                        string         `json:"since,omitempty"`
 	ContributeNeedsDecisionLabel *string        `json:"contribute_needs_decision_label,omitempty"`
 	// ManagedRepos lists the owner/repo names this hive manages, sent on
@@ -3611,6 +3620,8 @@ func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 			s.handleStandbyRelease(msg)
 		case "quota_hold":
 			s.handleQuotaHold(msg)
+		case "login_hold":
+			s.handleLoginHold(msg)
 		case "task_paused":
 			s.handleTaskPaused(msg)
 		case "task_resumed":
@@ -4442,6 +4453,41 @@ func (s *wsSession) handleQuotaHold(msg WSMessage) {
 	if changed && !held && s.h.releaseGuessedContributorQuotaHold(identityOf(s.contributor), time.Now()) {
 		s.h.logger.Info("[contribute-ws] "+contributorQuotaHoldReason+" ended: the relay reported its own quota hold released",
 			"username", contributorUsername(s.contributor))
+	}
+}
+
+// handleLoginHold records the relay's report that an expired login has started
+// or stopped holding all work (capability login_hold_v1). State "held" with a
+// Login of "github" or "ai_tool" starts it; any other State reads as released.
+// Like handleQuotaHold it only feeds RoleCoverage and changes no lease,
+// assignment or standby state.
+func (s *wsSession) handleLoginHold(msg WSMessage) {
+	if s.contributor == nil {
+		return
+	}
+	held := strings.EqualFold(strings.TrimSpace(msg.State), "held")
+	login := loginHoldAIToolValue
+	if strings.EqualFold(strings.TrimSpace(msg.Login), loginHoldGitHubValue) {
+		login = loginHoldGitHubValue
+	}
+	s.contributor.mu.Lock()
+	changed := s.contributor.loginHeld != held
+	s.contributor.loginHeld = held
+	if held {
+		s.contributor.loginHeldLogin = login
+		if changed {
+			s.contributor.loginHeldAt = time.Now()
+		}
+	} else {
+		s.contributor.loginHeldLogin = ""
+	}
+	s.contributor.mu.Unlock()
+	if changed {
+		s.h.logger.Info("[contribute-ws] contributor relay login hold changed",
+			"id", s.contributor.connID,
+			"username", contributorUsername(s.contributor),
+			"held", held,
+			"login", login)
 	}
 }
 
@@ -5371,6 +5417,18 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			// claim: revoking it killed the fix mid-run.
 			if _, fix := s.contributor.fixTasks[msg.TaskID]; fix {
 				s.contributor.noteFixReportedLocked(msg.TaskID)
+				// hivecommons/hive#24852: the fix dispatch lease follows
+				// this progress the same way it follows a fix running
+				// beside a primary task (the RenewLease call further
+				// down): the expiry sweep re-arms an expired lease only
+				// when the relay reported progress since the previous
+				// arm, so a fix running as the primary must keep its
+				// lease alive through its own progress reports.
+				fixUser := ""
+				if s.contributor.profile != nil {
+					fixUser = s.contributor.profile.GitHubUsername
+				}
+				h.fixQueue().RenewLease(fixUser, msg.TaskID, fixqueue.DefaultLeaseTTL)
 				s.contributor.mu.Unlock()
 				return
 			}
@@ -7229,8 +7287,9 @@ func (h *ContributeWSHub) tickLeaseLifecycle(now time.Time) {
 	// this sweep an expired lease would hold its slot in flight and keep its
 	// PRs out of the global queue until some relay somewhere went ready. A
 	// dispatch a live connection still holds is re-armed, not released, so a
-	// long fix without progress pings is never requeued mid-run (#24787
-	// review).
+	// long fix is never requeued mid-run (#24787 review) — but only while the
+	// holder keeps reporting progress: a quiet holder is revoked and its
+	// dispatch requeued (hivecommons/hive#24852).
 	h.sweepExpiredFixLeases(h.fixQueue())
 
 	// A run stage waiting on a taker must outlive leaseTTL; extend those

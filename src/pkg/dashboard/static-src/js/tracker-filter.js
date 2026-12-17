@@ -107,17 +107,20 @@
     }
 
     // label facet helpers begin
-    // "On hold": the row wears the hold pill (Go stageTrackerOnHold).
+    // A hold pauses the row when the next move is not the operator's: with an
+    // ownership decision the row counts as on hold unless the decision says
+    // your_turn (a held your-turn row is a needs-human row — the hold is
+    // yours to release), so no row wearing the hold pill drops out of both
+    // chips. A row with no ownership decision still uses its hold modifier.
     function stageTrackerItemOnHold(item) {
       const mods = item && Array.isArray(item.modifiers) ? item.modifiers : [];
-      return mods.indexOf('hold') >= 0;
+      return mods.includes('hold') && (!item.ownership || item.ownership.your_turn !== true);
     }
-    // "Needs human" — mirrors Go stageTrackerNeedsHuman (see the constants
-    // above); the chip's count and the filter both call this, so they
-    // cannot disagree. Stage/modifier based: labels alone (needs-signal,
-    // hold, …) never qualify a row. A held row is paused, not waiting.
+    // Use the ownership decision shared with the overview. Older rows
+    // without ownership still carry the stage and its human-gate reasons.
     function stageTrackerItemNeedsHuman(item) {
       if (!item || item.advisory) return false;
+      if (item.ownership) return item.ownership.your_turn === true;
       // An issue riding the stage of the PR that covers it waits on that PR,
       // not on a person (Go stageTrackerIssueWaitingOnCoveringPR): the PR's
       // own row is the human gate and the server counts the issue in
@@ -627,8 +630,7 @@
     // row shows the first STAGE_TRACKER_LABEL_CHIP_LIMIT plus every selected
     // label; `all` is the complete list the "+N more" dialog offers, so no
     // label is ever out of reach. `needsHuman` and `onHold` are the
-    // synthetic facets: their counts are the items stageTrackerItemNeedsHuman
-    // / stageTrackerItemOnHold accept — the same predicates the filter uses.
+    // synthetic facets: count with the same predicates that select rows.
     function stageTrackerLabelFacets(items, f, opts) {
       f = stageTrackerNormalizeFilter(f);
       items = (items || []).filter(it => !stageTrackerIsStandingMeta(it));

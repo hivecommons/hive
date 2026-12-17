@@ -62,9 +62,16 @@ func structuredOutput(format string) bool {
 // The default target is the first positional argument; a command that resolves
 // another one (a default profile, --all) names it with noteTarget.
 func reportsResult(env *commandEnv, cmd *cobra.Command) *cobra.Command {
+	return reportsResultWhen(env, cmd, nil)
+}
+
+// reportsResultWhen is reportsResult for a command that only changes state on
+// some invocations: when is asked after flag parsing, and a false answer
+// leaves the command's own output untouched, so a read keeps its shape.
+func reportsResultWhen(env *commandEnv, cmd *cobra.Command, when func(*cobra.Command) bool) *cobra.Command {
 	validate, run := cmd.Args, cmd.RunE
 	report := func(c *cobra.Command, args []string, body func() error) error {
-		if !structuredOutput(env.options.output) {
+		if !structuredOutput(env.options.output) || (when != nil && !when(c)) {
 			return body()
 		}
 		stdout := c.OutOrStdout()
@@ -148,6 +155,13 @@ func (e *commandEnv) noteTarget(target string) {
 func (e *commandEnv) noteChanged(changed bool) {
 	if e.result != nil {
 		e.result.changed = &changed
+	}
+}
+
+// noteData sets the result object's payload without printing anything.
+func (e *commandEnv) noteData(data any) {
+	if e.result != nil {
+		e.result.data = data
 	}
 }
 

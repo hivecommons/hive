@@ -1501,13 +1501,15 @@ hivectl hives export acme --out acme.hive-profile
 hivectl hives import acme.hive-profile --name acme-laptop
 hivectl hives session acme --label review
 hivectl hives move acme up                                    # rank order
-hivectl hives strategy spread                                 # ranked|spread|neediest
+hivectl hives strategy shares                                 # ranked|spread|neediest|shares
 hivectl hives disable acme                                    # pause new work, keep credentials
 hivectl hives enable acme                                     # resume without registering again
 hivectl hives web                                             # loopback web UI for The Commons
 hivectl hives activity                                        # local completed-task history
 hivectl hives activity --clear                                # forget it; profiles untouched
 hivectl hives set acme --audit-level commands                 # off|lifecycle|commands|reasoning
+hivectl hives set acme --shares 3                             # weight under the shares strategy
+hivectl hives relay edit acme-opus --model claude-opus-4-6 --effort high
 hivectl hives audit --task 1234                               # local audit story for one task
 hivectl hives audit --clear --level reasoning                 # drop stored reasons, keep rows
 hivectl hives rename acme acme-prod
@@ -1603,6 +1605,18 @@ leveled stream in the same file — lifecycle events, GitHub-touching `gh`/`git`
 commands and, at `reasoning`, the assistant turn behind each command (see
 [contributor-relay.md](contributor-relay.md#local-audit-levels-hivectl-hives-audit)).
 `--clear --level reasoning` removes only the stored reasons. Nothing is uploaded.
+
+`hivectl hives set <name> --shares <1-1000>` sets a hive's weight for
+`hivectl hives strategy shares` (default 1) and projects `HIVE_HUB_SHARES`
+aligned with `HIVE_HUB`; a relay serving several hives then takes tasks from
+them in proportion to their shares. The relay reports the strategy as
+`commons_strategy` and each hive's `share` in its status file.
+`hivectl hives relay edit <relay> [--model <m>] [--effort <e>]` changes a saved
+relay's model or effort; a running relay applies it on restart. `hives repos`
+edits, `hives strategy` and `hives set` print one `hive.result` object with
+`-o json`, and `hives list -o json` includes each hive's relays. Clients detect
+these through the `hives.shares`, `hives.json` and `hives.relay_edit` features of
+`hivectl capabilities` (#24846 H7, H8, H11).
 
 `~/.config/hive/contributor.env` becomes a **generated projection** of that
 file. The relay, `src/compose-contributor.yaml` and `just contribute-k8s` keep
@@ -2186,9 +2200,10 @@ With `-o json` (or `yaml`, `jsonl`), `stop`, `drain` and `resume` print one [res
 | Field | Meaning |
 | --- | --- |
 | `state` | `working` (holds a task), `draining` (holds a task its saved scope no longer covers, or one it finishes after `relay drain`, and takes no new one), `held` (the quota guard or provider quota is holding new work), `idle`, `stopped` (no live relay), or `error` (a live relay whose status cannot be read). |
-| `reason` | Why, when the state has one: `no_work`, `quota_held`, `cli_not_ready`, `drained` (idle after `relay drain`), `drain_requested` (draining after `relay drain`), `all_subscriptions_disabled`, `no_repositories_selected`; for `error`, `pid_record_unreadable`, `status_unavailable` (not written yet, or written to a rootless-Docker staging copy), `status_unreadable` or `status_stale` (left by an earlier run). |
+| `reason` | Why, when the state has one: `no_work`, `quota_held`, `quota_unmeasurable` (held because no quota reading is available), `login_expired` (the AI tool's or GitHub's login expired; `login` says which), `cli_not_ready`, `drained` (idle after `relay drain`), `drain_requested` (draining after `relay drain`), `all_subscriptions_disabled`, `no_repositories_selected`; for `error`, `pid_record_unreadable`, `status_unavailable` (not written yet, or written to a rootless-Docker staging copy), `status_unreadable` or `status_stale` (left by an earlier run). |
 | `isolation` | `runtime` is `docker`, `podman` or `native`; `mode` is the launcher's recorded mode (`krun`, `headless`, …) when it recorded one. |
 | `task` | The current task, or `null`: `id`, `repo` (`owner/repo` on GitHub, else the relay's canonical repository ID), `number` and `started_at`, each omitted when the relay did not report it. |
+| `login` | Which sign-in to renew, `ai_tool` or `github`, while `reason` is `login_expired`. Advertised as `relay.login_hold`; `quota_unmeasurable` is advertised as `relay.quota_unmeasurable`. |
 | `quota` | The reading behind quota holds: `source` (`automatic`, `file` or `unprovisioned`), `left_percent` (the tightest remaining window) and `reserve_percent` (the reserve that triggers a hold). The percentages are `null` when there is no fresh reading. Omitted by relays that predate it; advertised as `relay.status_quota`. |
 
 `relay start`, `pause` and `hand-back` are not available yet; start a relay with `just contribute-hive-instance <name>` until they land.

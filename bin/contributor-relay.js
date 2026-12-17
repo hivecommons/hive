@@ -143,7 +143,10 @@ const BACKEND = process.env.AGENT_BACKEND || 'claude';
 const COMMONS_STRATEGY_RANKED = 'ranked';
 const COMMONS_STRATEGY_SPREAD = 'spread';
 const COMMONS_STRATEGY_NEEDIEST = 'neediest';
-const COMMONS_STRATEGIES = new Set([COMMONS_STRATEGY_RANKED, COMMONS_STRATEGY_SPREAD, COMMONS_STRATEGY_NEEDIEST]);
+const COMMONS_STRATEGY_SHARES = 'shares';
+const COMMONS_STRATEGIES = new Set([COMMONS_STRATEGY_RANKED, COMMONS_STRATEGY_SPREAD, COMMONS_STRATEGY_NEEDIEST, COMMONS_STRATEGY_SHARES]);
+const HUB_SHARES_DEFAULT = 1;
+const HUB_SHARES_MAX = 1000;
 const COMMONS_NEEDIEST_REFRESH_MS = Number.parseInt(process.env.HIVE_COMMONS_NEEDIEST_REFRESH_MS || '60000', 10);
 const COMMONS_SPREAD_MIX_EVERY = Number.parseInt(process.env.HIVE_COMMONS_SPREAD_MIX_EVERY || '7', 10);
 function normalizeCommonsStrategy(value) {
@@ -422,7 +425,7 @@ const MODE_HEADLESS = 'headless';
 // interactive tmux launch never reads as ready and no task is ever sent. An
 // opencode contributor in local mode sat at "CLI is not ready yet —
 // withholding ready" in front of an idle opencode prompt.
-const HEADLESS_ONLY_BACKENDS = new Set(['cline', 'opencode', 'qwen', 'crush', 'droid', 'codewhale', 'kiro', 'grok', 'hermes']);
+const HEADLESS_ONLY_BACKENDS = new Set(['cline', 'opencode', 'qwen', 'crush', 'droid', 'codewhale', 'kiro', 'grok', 'hermes', 'openclaw']);
 const CONTRIBUTOR_MODE = HEADLESS_ONLY_BACKENDS.has(BACKEND) || process.env.CONTRIBUTOR_MODE === MODE_HEADLESS
   ? MODE_HEADLESS
   : MODE_INTERACTIVE;
@@ -830,7 +833,13 @@ const HEADLESS_STARTUP_DEADLINE_MS = Number(process.env.HIVE_HEADLESS_STARTUP_DE
 // Only backends whose headless invocation streams output while it works can be
 // judged by silence. `claude -p` (and litellm/copilot/agy) may print nothing
 // until the run completes, so a silent child there is normal, not stuck.
-const HEADLESS_STREAMING_BACKENDS = new Set(['codex', 'cline', 'pi']);
+// openclaw joins them for the failure mode #24793 exists for: a run with a bad
+// credential retries silently past any bounded time (RFC #23833
+// re-verification: a bogus OPENAI_API_KEY was still running, printing nothing,
+// after 150 s), while its runtime logs state transitions to stderr during a
+// live turn, so a working run is not silent. No end-to-end healthy task run is
+// claimed for openclaw on that evidence — same caveat as the slice-2 backends.
+const HEADLESS_STREAMING_BACKENDS = new Set(['codex', 'cline', 'pi', 'openclaw']);
 const NETWORK_ERROR_RETRY_DELAY_MS = 5000;
 
 // ── Auto-update (contributor relay self-update) ────────────────────────────
@@ -1164,6 +1173,12 @@ function maybeAnnounceAllEmpty() {
 // `resets_at`, optional `scope`) matching RFC #5698's provider-headroom model
 // instead of baking provider-specific quota facts into the relay admission path.
 const QUOTA_GUARD_MODE = (process.env.HIVE_CONTRIBUTOR_QUOTA_GUARD || 'ask').trim().toLowerCase();
+// What the guard does when there is no usable route to a quota reading
+// (`unprovisioned`): hold by default (hivecommons/hive#24538). `admit` is the
+// contributor's explicit opt-out and runs work without quota protection.
+const QUOTA_UNPROVISIONED_ADMIT_VALUE = 'admit';
+const QUOTA_UNMEASURABLE_REASON = 'quota_unmeasurable';
+const QUOTA_UNPROVISIONED_ADMIT = (process.env.HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED || '').trim().toLowerCase() === QUOTA_UNPROVISIONED_ADMIT_VALUE;
 const QUOTA_GUARD_DEFAULT_RESERVE = parseQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT', 20);
 const QUOTA_GUARD_SHORT_RESERVE = parseOptionalQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_SHORT_MIN_REMAINING_PCT');
 const QUOTA_GUARD_WEEKLY_RESERVE = parseOptionalQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_WEEKLY_MIN_REMAINING_PCT');
@@ -1210,6 +1225,9 @@ const QUOTA_GUARD_RETRY_MS = (() => {
   return Number(raw);
 })();
 let contributorQuotaPaused = false;
+// The reason of the decision that last set contributorQuotaPaused, so the hold
+// report and the status file can tell an unmeasurable quota from a low one.
+let contributorQuotaHoldDecisionReason = '';
 let contributorQuotaStayPaused = false;
 
 // ── Cross-process quota-pool store + override channel (hivecommons/hive#6953) ─
@@ -1653,8 +1671,12 @@ function warnQuotaGuardUnprovisionedOnce() {
       'see src/docs/contributor-relay.md. Work may consume paid credits.');
     return;
   }
-  console.warn('Contributor quota guard: no usage reading source is set, so quota is not being checked and tasks are not held back. ' +
-    'You can ignore this. To turn the guard on, set HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON (see src/docs/contributor-relay.md).');
+  console.warn(QUOTA_UNPROVISIONED_ADMIT
+    ? 'Contributor quota guard: no usage reading source is set, so quota is not being checked and tasks are not held back (HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit). ' +
+      'To turn the guard on, set HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON (see src/docs/contributor-relay.md).'
+    : 'Contributor quota guard: no usage reading source is set, so quota cannot be measured and work is held (quota_unmeasurable). ' +
+      'Set HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON to supply a reading, or set HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit ' +
+      'to run without quota protection (see src/docs/contributor-relay.md).');
 }
 
 // auth_mode the Go publisher writes for a metered API-key login
@@ -1726,6 +1748,7 @@ function evaluateContributorQuota(task, reading = readContributorQuotaReading(),
   const state = (reading && reading.state) || 'unknown';
   if (state === 'unprovisioned') {
     warnQuotaGuardUnprovisionedOnce();
+    if (!QUOTA_UNPROVISIONED_ADMIT) return { admit: false, wait: true, reason: QUOTA_UNMEASURABLE_REASON };
     return { admit: true, reason: 'unprovisioned' };
   }
   if (state === 'unknown' || state === 'stale') return { admit: false, wait: true, reason: state };
@@ -1871,6 +1894,7 @@ function retryContributorQuota() {
 
 function logContributorQuotaDecision(task, decision) {
   contributorQuotaPaused = true;
+  contributorQuotaHoldDecisionReason = decision.reason || '';
   writeRelayStatus();
   // Nothing else will restart the loop once `ready` is being suppressed
   // (kubestellar/hive#6951).
@@ -2381,6 +2405,24 @@ function auditLevelsFromEnv(env, count) {
   return levels;
 }
 
+// One share number per hub for the `shares` strategy (#24846 H7). A bad entry
+// never stops the relay: that hub counts as the default share, with a warning.
+function hubSharesFromEnv(env, count) {
+  const raw = String(env.HIVE_HUB_SHARES || '').trim();
+  if (!raw) return Array(count).fill(HUB_SHARES_DEFAULT);
+  const entries = raw.split(',').map(s => s.trim());
+  if (entries.length !== count) {
+    console.error(`WARNING: HIVE_HUB_SHARES must contain one entry per HIVE_HUB entry; every hive counts as ${HUB_SHARES_DEFAULT} share`);
+    return Array(count).fill(HUB_SHARES_DEFAULT);
+  }
+  return entries.map(entry => {
+    const n = /^[0-9]+$/.test(entry) ? Number(entry) : NaN;
+    if (Number.isSafeInteger(n) && n >= 1 && n <= HUB_SHARES_MAX) return n;
+    console.error(`WARNING: HIVE_HUB_SHARES entry "${entry}" is not a whole number from 1 to ${HUB_SHARES_MAX}; counting it as ${HUB_SHARES_DEFAULT}`);
+    return HUB_SHARES_DEFAULT;
+  });
+}
+
 function disabledHubFlags(env, count) {
   const raw = String(env.HIVE_HUB_DISABLED || '').trim();
   if (!raw) return Array(count).fill(false); // legacy projections default to enabled
@@ -2485,6 +2527,9 @@ function makeHub(url, token, disabled = false, contributorId = '', repoScope = n
     scopeVersion,
     // #13456: this hive's local audit level (HIVE_RELAY_AUDIT_LEVEL).
     auditLevel: relayAudit.AUDIT_DEFAULT_LEVEL,
+    // #24846 H7: weight under the `shares` Commons strategy.
+    share: HUB_SHARES_DEFAULT,
+    shareCredit: 0,
     scopeAckVersion: null,
     scopePending: repoScope !== null,
     scopeUnsupported: false,
@@ -2516,6 +2561,8 @@ function makeHub(url, token, disabled = false, contributorId = '', repoScope = n
     // (quota_hold, capability quota_hold_v1). Reset on every auth_ok: a fresh
     // connection on the hub starts out not held.
     quotaHoldSent: false,
+    // Same for login_hold (login_hold_v1): reset on every auth_ok.
+    loginHoldSent: false,
     // What this hub's CURRENT connection was last told about this relay
     // working ANOTHER hive's task (busy_elsewhere, capability
     // busy_elsewhere_v1). Reset on every auth_ok, like quotaHoldSent.
@@ -2564,6 +2611,7 @@ const initialRepoScopes = repoScopesFromEnv(process.env, rawHubList.length);
 const initialScopeVersion = repoScopeVersionFromEnv(process.env, initialRepoScopes);
 const hubs = rawHubList.map((url, i) => makeHub(url, rawTokenList[i] || rawTokenList[0], initiallyDisabledHubs[i], initialContributorIds[i] || '', initialRepoScopes[i], initialScopeVersion));
 auditLevelsFromEnv(process.env, hubs.length).forEach((level, i) => { hubs[i].auditLevel = level; });
+hubSharesFromEnv(process.env, hubs.length).forEach((share, i) => { hubs[i].share = share; });
 // Index into hubs[] of the hub we are currently soliciting work from (sent it
 // the last 'ready'), or that owns currentTask. Round-robins forward on an
 // explicit task_unavailable from the active hub; sticks with the same hub
@@ -2701,6 +2749,7 @@ function writeRelayStatus() {
       pid: process.pid, started_at: relayStartedAt, session: relaySession,
       contributor_protocol_version: RELAY_PROTOCOL_VERSION,
       quota: relayQuotaStatus(),
+      commons_strategy: commonsStrategy,
       adopted_scope_version: adoptedScopeVersion, adopted_at: adoptedAt,
       subscriptions: hubs.map(hub => {
         const readiness = relayReadiness(hub);
@@ -2718,6 +2767,7 @@ function writeRelayStatus() {
           queue_state: hubQueueState(hub),
           filtered: hub.noWorkState ? (hub.noWorkFiltered || null) : null,
           actionable_items: hubActionableItems(hub),
+          share: hub.share,
         };
       }),
       current_task: currentTask && !currentTask.synthetic ? {
@@ -2728,6 +2778,11 @@ function writeRelayStatus() {
         started_at: currentTaskStartedAt || now, draining,
       } : null,
       idle_reason: relayIdleReason(),
+      quota_hold_reason: relayQuotaHeld() ? relayQuotaHoldReason() : null,
+      login_hold: loginHoldActive() ? {
+        reason: LOGIN_EXPIRED_REASON, login: LOGIN_KIND_AI_TOOL, backend: BACKEND,
+        since: new Date(loginHoldSince).toISOString(),
+      } : null,
       drain: relayDrained,
       cli_reason: cliNotReadyReason,
       queue_state: relayQueueState(),
@@ -2743,6 +2798,7 @@ function writeRelayStatus() {
   // Every quota hold transition already ends here (it changes relayReadiness),
   // so this is the one place the hub is told — see reportQuotaHold.
   reportQuotaHoldToHubs();
+  reportLoginHoldToHubs();
   // Every currentTask transition (assign, complete, fail, revoke) ends here
   // too, so the same holds for busy_elsewhere — see reportBusyElsewhere.
   reportBusyElsewhereToHubs();
@@ -2762,7 +2818,8 @@ function relayQuotaHeld() {
 }
 
 function relayQuotaHoldReason() {
-  return contributorQuotaPaused ? 'quota_guard' : 'provider_quota';
+  if (!contributorQuotaPaused) return 'provider_quota';
+  return contributorQuotaHoldDecisionReason === QUOTA_UNMEASURABLE_REASON ? QUOTA_UNMEASURABLE_REASON : 'quota_guard';
 }
 
 function reportQuotaHold(hub) {
@@ -2779,6 +2836,29 @@ function reportQuotaHold(hub) {
 
 function reportQuotaHoldToHubs() {
   for (const hub of hubs) reportQuotaHold(hub);
+}
+
+// ── Login hold report (login_hold_v1, hivecommons/hive#24538) ────────────────
+// The expired-login hold withholds `ready` the same way, so the hub is told
+// with the same kind of frame: sent once per transition per connection and
+// restated after auth_ok. A hub without login_hold_v1 never sees it.
+const LOGIN_EXPIRED_REASON = 'login_expired';
+const LOGIN_KIND_AI_TOOL = 'ai_tool';
+
+function reportLoginHold(hub) {
+  if (!hub || !hub.authenticated || hub.disabled) return;
+  if (!Array.isArray(hub.serverCapabilities) || !hub.serverCapabilities.includes('login_hold_v1')) return;
+  const held = loginHoldActive();
+  if (held === hub.loginHoldSent) return;
+  if (!hub.ws || hub.ws.readyState !== WebSocket.OPEN) return;
+  hub.loginHoldSent = held;
+  sendTo(hub, held
+    ? { type: 'login_hold', seq: nextSeq(), state: 'held', login: LOGIN_KIND_AI_TOOL, backend: BACKEND }
+    : { type: 'login_hold', seq: nextSeq(), state: 'released' });
+}
+
+function reportLoginHoldToHubs() {
+  for (const hub of hubs) reportLoginHold(hub);
 }
 
 // ── Busy on another hive (busy_elsewhere_v1) ─────────────────────────────────
@@ -3564,6 +3644,7 @@ function enterLoginHold(line) {
   if (loginHoldTimer) clearInterval(loginHoldTimer);
   loginHoldTimer = setInterval(probeLoginHold, LOGIN_HOLD_PROBE_MS);
   if (typeof loginHoldTimer.unref === 'function') loginHoldTimer.unref();
+  writeRelayStatus();
 }
 
 // probeLoginHold reads the pane and releases the hold once the wall is gone
@@ -3596,6 +3677,8 @@ function releaseLoginHold(why) {
   console.log(`CLI login hold released — ${why}. Asking for work again (was: ${was})`);
   cliReady = true;
   cliReadyFailed = false;
+  // Also tells the hub the hold ended, ahead of the ready below.
+  writeRelayStatus();
   if (!currentTask && !quotaHoldActive()) {
     requestWork(hubs[activeHubIndex], 'login_hold_released');
   }
@@ -4123,6 +4206,25 @@ function chooseSpreadHub() {
   return hubs[activeHubIndex];
 }
 
+// Smooth weighted round robin: each eligible hive earns its share as credit
+// every pick, the richest wins and pays the total, so tasks interleave in
+// proportion to shares (3:1 gives A A B A, not A A A B).
+function chooseSharesHub() {
+  const eligible = hubs.filter(hubHasSelectedWork);
+  if (eligible.length === 0) return null;
+  let total = 0;
+  let best = null;
+  for (const hub of eligible) {
+    const share = Number.isFinite(hub.share) && hub.share > 0 ? hub.share : HUB_SHARES_DEFAULT;
+    hub.shareCredit = (hub.shareCredit || 0) + share;
+    total += share;
+    if (!best || hub.shareCredit > best.shareCredit) best = hub;
+  }
+  best.shareCredit -= total;
+  activeHubIndex = hubs.indexOf(best);
+  return best;
+}
+
 function chooseNeediestHub() {
   let best = -1;
   let bestScore = -1;
@@ -4152,6 +4254,8 @@ function chooseHubForNextTask(reason) {
       return reason === 'unavailable' ? advanceActiveHub(hubs[activeHubIndex]) : chooseSpreadHub();
     case COMMONS_STRATEGY_NEEDIEST:
       return reason === 'unavailable' ? advanceActiveHub(hubs[activeHubIndex]) : chooseNeediestHub();
+    case COMMONS_STRATEGY_SHARES:
+      return reason === 'unavailable' ? advanceActiveHub(hubs[activeHubIndex]) : chooseSharesHub();
     case COMMONS_STRATEGY_RANKED:
     default:
       if (reason === 'unavailable') return advanceActiveHub(hubs[activeHubIndex]);
@@ -4289,7 +4393,8 @@ function hubListFromEnv(env) {
   const scopes = repoScopesFromEnv(env, hubList.length);
   const scopeVersion = repoScopeVersionFromEnv(env, scopes);
   const auditLevels = auditLevelsFromEnv(env, hubList.length);
-  return hubList.map((url, i) => ({ url, token: tokenList[i] || tokenList[0], disabled: disabled[i], contributorId: contributorIds[i] || '', repoScope: scopes[i], scopeVersion, auditLevel: auditLevels[i] }));
+  const shares = hubSharesFromEnv(env, hubList.length);
+  return hubList.map((url, i) => ({ share: shares[i], url, token: tokenList[i] || tokenList[0], disabled: disabled[i], contributorId: contributorIds[i] || '', repoScope: scopes[i], scopeVersion, auditLevel: auditLevels[i] }));
 }
 
 function stopHub(hub, reason) {
@@ -4354,6 +4459,7 @@ function reloadHubsFromProjection() {
       existing.disabled = entry.disabled;
       // A running task keeps the level it started with; this applies next task.
       existing.auditLevel = entry.auditLevel;
+      existing.share = entry.share;
       if (existing.disabled) invalidateReadyRetry(existing, 'hive disabled');
       const scopeChanged = JSON.stringify(existing.repoScope) !== JSON.stringify(entry.repoScope) || existing.scopeVersion !== entry.scopeVersion;
       existing.repoScope = entry.repoScope;
@@ -4380,6 +4486,7 @@ function reloadHubsFromProjection() {
     }
     const hub = makeHub(entry.url, entry.token, entry.disabled, entry.contributorId, entry.repoScope, entry.scopeVersion);
     hub.auditLevel = entry.auditLevel;
+    hub.share = entry.share;
     connectHub(hub);
     return hub;
   });
@@ -8381,6 +8488,22 @@ const HEADLESS_BACKENDS = {
   // which the generic argv builder appends last. Headless-only: hive has
   // no interactive-tmux wiring for hermes.
   hermes: { flag: '-z' },
+  // openclaw agent exec: OpenClaw's isolated headless turn ("Run one
+  // isolated headless embedded agent turn", openclaw agent exec --help).
+  // The unattended posture is the per-run --config-override overlay
+  // carried by backend_perm_flag, not a flag hive appends here:
+  // {"tools":{"exec":{"mode":"full"}}} requests full exec, the CLI
+  // validates the overlay (an invalid mode exits 1 listing
+  // deny|allowlist|ask|auto|full, verified against 2026.12.13), and it
+  // never persists. It cannot be combined with --auth-env-only (the pair
+  // exits 1), so a run uses ambient stored credentials; the host approvals
+  // policy in ~/.openclaw/state/openclaw.sqlite intersects the requested
+  // policy and can only narrow, never widen, the posture. flagsAfterCommand
+  // because `agent exec` owns --model and the overlay, and the prompt is
+  // the positional [message]. The generic headless spawn closes stdin,
+  // which is the /dev/null shape the CLI needs. Headless-only: hive has
+  // no interactive-tmux wiring for openclaw.
+  openclaw: { flag: ['agent', 'exec'], flagsAfterCommand: true },
 };
 // headlessSupportsBackend reports whether the configured backend has a known
 // one-shot invocation. Used to fail fast at startup and per task.
@@ -15725,6 +15848,8 @@ function handleMessage(data, hub) {
       // before anything else so contributor-first cover is right from the start.
       hub.quotaHoldSent = false;
       reportQuotaHold(hub);
+      hub.loginHoldSent = false;
+      reportLoginHold(hub);
       // Same for busy_elsewhere: a new connection starts out not busy on the
       // hub, so restate another hive's running task to it.
       hub.busyElsewhereSent = false;

@@ -531,6 +531,14 @@ GOOSECFG
       ln -sf "$agent_md" "${dest_dir}/AGENTS.md"
       ln -sf "$agent_md" "${dest_dir}/CLAUDE.md"
       ;;
+    openclaw)
+      # OpenClaw loads AGENTS.md ("operating instructions for the agent",
+      # loaded at the start of every session) from its agent workspace,
+      # which agent exec's cwd sets. Keep the CLAUDE.md compatibility link
+      # too, matching the other AGENTS.md-reading backends above.
+      ln -sf "$agent_md" "${dest_dir}/AGENTS.md"
+      ln -sf "$agent_md" "${dest_dir}/CLAUDE.md"
+      ;;
     *)
       ln -sf "$agent_md" "${dest_dir}/CLAUDE.md"
       ;;

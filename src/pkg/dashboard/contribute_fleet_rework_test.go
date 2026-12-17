@@ -107,6 +107,9 @@ func TestFleetReworkInFlightMixedNewAndRework(t *testing.T) {
 		if it.Kind != FleetWorkKindRework || it.TaskKind != taskKindFixPR || it.Mode != "spawn" || it.Stage != stagelabels.ReturnedToContributor.Label() || it.StartedAt == "" || it.URL == "" {
 			t.Fatalf("fix item: %+v", it)
 		}
+		if it.PrimaryRef != "org/r#100" || it.PrimaryURL != primary.URL {
+			t.Fatalf("fix item should link to the primary task: %+v", it)
+		}
 	}
 	if fc.InFlight[1].Number != 7 || fc.InFlight[2].Number != 8 {
 		t.Fatalf("fix items should be ordered by task id: %+v", fc.InFlight[1:])
@@ -308,29 +311,36 @@ function ccIssueLinkHTML(item, label, extra) { var u = ccIssueURL(item); return 
 ` + jsFunc(t, body, "idleReasonLabel") + "\n" +
 		jsFunc(t, body, "clankerCapacityLine") + "\n" +
 		jsFunc(t, body, "clankerWorkRef") + "\n" +
+		jsFunc(t, body, "workRepairLabel") + "\n" +
 		jsFunc(t, body, "clankerInFlightLines") + "\n" +
 		jsFunc(t, body, "clankerIdleLine") + "\n" +
 		jsFunc(t, body, "clankerPendingReworkLine") + "\n" +
 		jsFunc(t, body, "clankerReworkNotice") + "\n" +
 		jsFunc(t, body, "clankerReworkDetailLine") + "\n" +
 		jsFunc(t, body, "ccPersonName") + "\n" +
+		jsFunc(t, body, "clankerBodySections") + "\n" +
+		jsFunc(t, body, "clankerCardHTML") + "\n" +
 		jsFunc(t, body, "renderClankers") + `
 // Capacity 3, primary issue + two spawned fixes, nothing pending.
 renderClankers([{github_username: 'bob', trust_tier: 'contributor', parallel_capacity: 3, fix_mode: 'spawn',
   current_task: {task_id: 't1', kind: 'issue', repo: 'org/r', number: 100},
   in_flight: [
     {task_id: 't1', kind: 'new', task_kind: 'issue', repo: 'org/r', number: 100, title: 'add thing', url: 'https://x/100', stage: 'stage/020-claimed', started_at: '2026-10-16T12:00:00Z'},
-    {task_id: 'f1', kind: 'rework', task_kind: 'fix-pr', repo: 'org/r', number: 7, url: 'https://x/7', stage: 'stage/072-returned-to-contributor', mode: 'spawn'},
-    {task_id: 'f2', kind: 'rework', task_kind: 'fix-pr', repo: 'org/r', number: 8, url: 'https://x/8', stage: 'stage/072-returned-to-contributor', mode: 'spawn'}
+    {task_id: 'f1', kind: 'rework', task_kind: 'fix-pr', repo: 'org/r', number: 7, url: 'https://x/7', stage: 'stage/072-returned-to-contributor', mode: 'spawn', primary_ref: 'org/r#100'},
+    {task_id: 'f2', kind: 'rework', task_kind: 'fix-pr', repo: 'org/r', number: 8, url: 'https://x/8', stage: 'stage/072-returned-to-contributor', mode: 'spawn', primary_ref: 'org/r#100'}
   ], fix_queue_depth: 0, pending_rework: 0}]);
 let html = fleet.html;
-assert.match(html, /class="clanker-sub clanker-setup"><span class="clanker-capacity"[^>]*>max parallel 3 &middot; spawn<\/span><\/div>/, 'capacity on the setup line');
+assert.match(html, /class="clanker-sub clanker-setup"><span class="clanker-capacity"[^>]*>max parallel 3<\/span><\/div>/, 'capacity on the setup line');
 assert.ok(html.indexOf('class="clanker-now"') > 0 && html.indexOf('class="clanker-now"') < html.indexOf('clanker-setup'), 'current work comes before the setup line');
 assert.equal((html.match(/class="clanker-work"/g) || []).length, 3, 'one block per in-flight item');
 assert.equal((html.match(/class="work-kind new"/g) || []).length, 1, 'one NEW badge');
 assert.equal((html.match(/class="work-kind rework"/g) || []).length, 2, 'two REWORK badges');
 assert.match(html, />NEW<\/span><a class="cc-issue-link work-ref" href="https:\/\/x\/100">org\/r#100<\/a> <span class="work-title" title="add thing">add thing<\/span><\/div><div class="work-meta cc-dots"><span class="work-stage" title="stage\/020-claimed">claimed<\/span><span>started 5m ago<\/span><\/div>/, 'primary row');
-assert.match(html, />REWORK<\/span><a class="cc-issue-link work-ref" href="https:\/\/x\/7">org\/r#7<\/a><\/div><div class="work-meta cc-dots"><span class="work-stage" title="stage\/072-returned-to-contributor">returned to contributor<\/span><span>spawn<\/span><\/div>/, 'fix row');
+assert.match(html, />REWORK<\/span><a class="cc-issue-link work-ref" href="https:\/\/x\/7">org\/r#7<\/a><\/div><div class="work-meta cc-dots"><span class="work-stage" title="stage\/072-returned-to-contributor">returned to contributor<\/span><span title="[^"]*">fixing PR alongside <a [^>]*href="https:\/\/github\.com\/org\/r\/issues\/100">#100<\/a><\/span><\/div>/, 'fix row');
+const relayDetails = html.indexOf('<summary data-ux-tier="advanced">Relay details</summary>');
+assert.ok(relayDetails > 0, 'Relay details is present');
+assert.doesNotMatch(html.slice(0, relayDetails), /\bspawn\b/, 'no raw mode on the card');
+assert.match(html.slice(relayDetails), /org\/r#7<\/a> dispatch mode: spawn/, 'the raw mode is in Relay details');
 assert.doesNotMatch(html, /work-meta[^"]*">(?:(?!<\/div>).)*&middot;/, 'meta separators come from CSS, never loose text');
 assert.doesNotMatch(html, /waiting for rework/, 'nothing pending');
 assert.doesNotMatch(html, /idle/, 'busy relay is not idle');
@@ -346,7 +356,7 @@ assert.equal((html.match(/waiting for rework/g) || []).length, 1, 'waiting for r
 assert.doesNotMatch(html, /idle: no matching work/, 'idle reason replaced while rework waits');
 assert.match(html, /class="clanker-alert clanker-rework-pending" title="org\/r#2 \(build\), org\/r#3">&#9888; 2 PRs waiting for rework: <a class="cc-issue-link work-ref" href="https:\/\/x\/2">org\/r#2<\/a>, <a class="cc-issue-link work-ref" href="https:\/\/github.com\/org\/r\/issues\/3">org\/r#3<\/a><\/div>/, 'waiting-for-rework headline, no reason line when the hub gives none');
 assert.doesNotMatch(html, /Not yet dispatched|Not dispatched/, 'no reason line without an actionable reason (#24840)');
-assert.match(html, /<summary data-ux-tier="advanced">Relay details<\/summary><div class="clanker-relay-body"><div class="clanker-sub clanker-rework-detail cc-dots"><span>fix queue 1<\/span><\/div>/, 'fix queue depth under Relay details');
+assert.match(html, /<summary data-ux-tier="advanced">Relay details<\/summary><div class="clanker-relay-body"><div class="clanker-sub clanker-rework-detail cc-dots"><span>fix queue 1<\/span>/, 'fix queue depth under Relay details');
 assert.ok(html.indexOf('clanker-rework-pending') < html.indexOf('clanker-setup'), 'pending rework sits in the Now block');
 assert.match(html, /clanker-status idle/, 'status pill is idle');
 
@@ -357,7 +367,7 @@ renderClankers([{github_username: 'erin', parallel_capacity: 1, fix_mode: 'preem
 html = fleet.html;
 assert.match(html, /&#9888; 1 PR waiting for rework: <a class="cc-issue-link work-ref" href="https:\/\/x\/9">org\/r#9<\/a><\/div>/, 'no reason line in the alert for a self-clearing reason');
 assert.doesNotMatch(html, /Not (yet )?dispatched/, 'orphan reason is not on the card (#24840)');
-assert.match(html, /class="clanker-relay-body"><div class="clanker-sub clanker-rework-detail cc-dots"><span class="clanker-rework-blocked">Dispatch: earlier fix dispatch fix-erin-1 is still booked[^<]*<\/span><span>fix queue 1<\/span><\/div>/, 'orphan reason kept under Relay details');
+assert.match(html, /class="clanker-relay-body"><div class="clanker-sub clanker-rework-detail cc-dots"><span class="clanker-rework-blocked">Dispatch: earlier fix dispatch fix-erin-1 is still booked[^<]*<\/span><span>fix queue 1<\/span>/, 'orphan reason kept under Relay details');
 
 // #24840: AwaitReady, SlotsBusy, Backoff: no alert line, reason in Relay details.
 ['waiting for the relay\'s next ready (fixes are served before new work)', 'all 1 fix slot(s) busy', 'retry backoff until 2026-12-17T15:00:00Z after 2 failed dispatch(es)'].forEach(function(r){

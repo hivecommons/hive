@@ -323,3 +323,17 @@ func TestInboxFolderDuplicateNameRefused(t *testing.T) {
 		t.Fatalf("duplicate create body = %s, want a clear message", rec.Body.String())
 	}
 }
+
+// A move whose entries name the id as "id" instead of "item_id" decodes to
+// empty references. It used to answer 200 moved:0; it is refused now so a
+// client/server field-name mismatch cannot look like a completed move.
+func TestInboxFolderMoveRefusesUnaddressableItems(t *testing.T) {
+	s, _ := newInboxFolderTestServer(t)
+	rec := doFolderPost(s, "/api/inbox/folders/move", "read-write", "ana", map[string]any{
+		"items":     []map[string]string{{"source": "plaud", "id": "rec-1"}},
+		"folder_id": "",
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("short-id move = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+}

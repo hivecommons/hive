@@ -395,6 +395,9 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
     fs.mkdirSync(path.join(detectScratch, sub), { recursive: true });
     process.env[dirVar] = path.join(detectScratch, sub);
   }
+  // Most tests run with no quota reading and expect work to be admitted; the
+  // hold-by-default behaviour (#24538) is tested by passing '' in `env`.
+  process.env.HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED = 'admit';
   Object.assign(process.env, env);
 
   // Keep the relay's task-file/token writes out of the real prod paths.
@@ -619,6 +622,27 @@ test('hermes headless argv uses -z with yolo and model before the prompt flag', 
     const built = relay.buildHeadlessArgv('fix the thing');
     assert.strictEqual(built.bin, 'hermes');
     assert.deepStrictEqual(built.args, ['--yolo', '--model', 'test/model-1', '-z', 'fix the thing']);
+  } finally { teardown(relay); }
+});
+
+test('openclaw headless argv carries the exec-mode overlay after agent exec and never pins credentials to the environment', () => {
+  const relay = loadRelay({ backend: 'openclaw', backendPerm: '--config-override {"tools":{"exec":{"mode":"full"}}}', mode: 'interactive', model: 'openai/gpt-6-astra' });
+  try {
+    assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_HEADLESS);
+    assert.strictEqual(relay.headlessSupportsBackend(), true);
+    const built = relay.buildHeadlessArgv('fix the thing');
+    assert.strictEqual(built.bin, 'openclaw');
+    // The overlay arrives from backend_perm_flag as one whitespace-split
+    // word (the JSON carries no spaces), so the argv keeps it intact.
+    assert.deepStrictEqual(built.args, ['agent', 'exec', '--config-override', '{"tools":{"exec":{"mode":"full"}}}', '--model', 'openai/gpt-6-astra', 'fix the thing']);
+    // --config-override cannot be combined with --auth-env-only (the CLI
+    // rejects the pair, verified against 2026.12.13), so the relay must
+    // never add the env-pinning flag itself.
+    assert.ok(!built.args.includes('--auth-env-only'), `openclaw headless must not pin credentials to the environment: ${JSON.stringify(built.args)}`);
+    // A bogus overlay value would silently widen nothing and fail at the
+    // CLI; pin that the mode value hive requests is the validated "full".
+    const overlay = built.args[built.args.indexOf('--config-override') + 1];
+    assert.ok(overlay.includes('"mode":"full"'), `openclaw overlay must request full exec: ${overlay}`);
   } finally { teardown(relay); }
 });
 
@@ -6201,6 +6225,21 @@ test('spread Commons routing rotates through subscribed hives with rank weights'
   } finally { teardown(relay); }
 });
 
+test('shares Commons routing splits tasks in proportion to each hive share', () => {
+  const relay = loadRelay({ env: { ...MULTI_HUB_ENV, HIVE_COMMONS_STRATEGY: 'shares', HIVE_HUB_SHARES: '1,3' } });
+  try {
+    const { hubs, sentA, sentB } = attachHubSinks(relay);
+    for (let i = 0; i < 4; i++) {
+      relay.sendReadyForNextTask('task_complete');
+      for (const hub of hubs) hub.readyOutstanding = false;
+    }
+
+    assert.strictEqual(sentA.filter(m => m.type === 'ready').length, 1);
+    assert.strictEqual(sentB.filter(m => m.type === 'ready').length, 3,
+      'a hive with three shares must receive three of four tasks');
+  } finally { teardown(relay); }
+});
+
 test('neediest Commons routing prefers the subscribed hive with the most actionable work', () => {
   const relay = loadRelay({ env: { ...MULTI_HUB_ENV, HIVE_COMMONS_STRATEGY: 'neediest', HIVE_COMMONS_NEEDIEST_REFRESH_MS: '0' } });
   try {
@@ -11635,6 +11674,29 @@ test('#24793 a silent claude -p child (buffered output) is not killed by the sta
     await new Promise(r => setTimeout(r, 150));
     assert.strictEqual(child.killed, false, 'non-streaming backends may be silent until completion');
   } finally { console.log = log; teardown(relay); }
+});
+
+test('#24794 a silent openclaw child is killed by the startup deadline (a bad credential retries silently)', async () => {
+  // OpenClaw is the backend #24793's deadline was unblocked for: a run with a
+  // bogus provider key retries silently past any bounded time (RFC #23833
+  // re-verification: still running, printing nothing, after 150 s). Pin that
+  // it stays a streaming backend, so the deadline keeps bounding that hang.
+  const relay = loadRelay({ backend: 'openclaw', mode: 'headless', execFileResult: { defer: true }, env: { HIVE_HEADLESS_STARTUP_DEADLINE_MS: '40' } });
+  const log = console.log; console.log = () => {};
+  const err = console.error; console.error = () => {};
+  try {
+    const task = { task_id: 'hl-24794-silent', task_gen: 1, kind: 'issue', repo: 'x/y', number: 1, title: 'silent' };
+    relay.setCurrentTask(task);
+    relay.runHeadlessTask(task);
+    const child = relay.getHeadlessChild();
+    await new Promise(r => setTimeout(r, 150));
+    assert.strictEqual(child.killed, true, 'a silent openclaw child must be killed at the startup deadline');
+    relay.__completeDeferredExecFile(Object.assign(new Error('killed'), { code: null, signal: 'SIGKILL' }), '', '');
+    const failed = relay.__sent.find(m => m.type === 'task_failed' && m.task_id === task.task_id);
+    assert.ok(failed, 'the silent child must be reported failed');
+    assert.strictEqual(failed.failure_kind, 'environment');
+    assert.ok(/openclaw/.test(failed.reason) && /credential/.test(failed.reason), 'reason names the backend and likely cause');
+  } finally { console.log = log; console.error = err; teardown(relay); }
 });
 
 test('#24793 a headless child that prints early is not killed by the startup deadline', async () => {
@@ -25701,4 +25763,79 @@ test('rework fan-out: subagent failure reported via HIVE_REWORK_FAILED marker', 
     // activeReworkSubagents should be empty
     assert.strictEqual(relay.activeReworkSubagents?.size || 0, 0, 'subagent should be removed after failure');
   } finally { console.log = log; teardown(relay); }
+});
+
+// login_hold_v1 and quota_unmeasurable (hivecommons/hive#24538).
+function loginHoldFrames(sent) {
+  return sent.filter(m => m.type === 'login_hold');
+}
+
+test('login_hold_v1: an expired login is reported once, restated, and released before ready', () => {
+  const relay = loadRelay({});
+  const warn = console.warn; console.warn = () => {};
+  const log = console.log; console.log = () => {};
+  try {
+    relay.setCliReady(true);
+    const sent = [];
+    relay.setWs({ readyState: 1, send: s => sent.push(JSON.parse(s)) });
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', server_capabilities: ['login_hold_v1'] }));
+    relay.enterLoginHold('Login expired · Please run /login');
+    assert.deepStrictEqual(loginHoldFrames(sent).map(m => [m.state, m.login, m.backend]), [['held', 'ai_tool', 'copilot']]);
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', server_capabilities: ['login_hold_v1'] }));
+    assert.strictEqual(loginHoldFrames(sent).length, 2, 'a new connection restates the live hold');
+    sent.length = 0;
+    relay.releaseLoginHold('test');
+    const types = sent.map(m => m.type + (m.state ? ':' + m.state : ''));
+    assert.deepStrictEqual(loginHoldFrames(sent).map(m => m.state), ['released']);
+    assert.ok(types.indexOf('login_hold:released') < types.indexOf('ready'), `released must precede ready: ${JSON.stringify(types)}`);
+  } finally { console.warn = warn; console.log = log; teardown(relay); }
+});
+
+test('login_hold_v1: a hub without the token never sees the frame', () => {
+  const relay = loadRelay({});
+  const warn = console.warn; console.warn = () => {};
+  const log = console.log; console.log = () => {};
+  try {
+    relay.setCliReady(true);
+    const sent = [];
+    relay.setWs({ readyState: 1, send: s => sent.push(JSON.parse(s)) });
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', server_capabilities: ['quota_hold_v1'] }));
+    relay.enterLoginHold('Login expired · Please run /login');
+    relay.releaseLoginHold('test');
+    assert.deepStrictEqual(loginHoldFrames(sent), []);
+  } finally { console.warn = warn; console.log = log; teardown(relay); }
+});
+
+test('login_hold_v1: relay status names the expired login while held', () => {
+  const relay = loadRelay({});
+  const statusFile = relay.RELAY_STATUS_FILE;
+  const warn = console.warn; console.warn = () => {};
+  try {
+    relay.enterLoginHold('Login expired · Please run /login');
+    const held = JSON.parse(fs.readFileSync(statusFile, 'utf8')).login_hold;
+    assert.deepStrictEqual({ reason: held.reason, login: held.login }, { reason: 'login_expired', login: 'ai_tool' });
+    relay.releaseLoginHold('test');
+    assert.strictEqual(JSON.parse(fs.readFileSync(statusFile, 'utf8')).login_hold, null);
+  } finally { console.warn = warn; teardown(relay); }
+});
+
+test('#24538 no quota reading holds by default as quota_unmeasurable, and the opt-out admits', () => {
+  const none = { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '' };
+  const warn = console.warn; console.warn = () => {};
+  const log = console.log; console.log = () => {};
+  const held = loadRelay({ backend: 'pi', env: { ...none, HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED: '' } });
+  try {
+    const d = held.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
+    assert.deepStrictEqual([d.admit, d.reason], [false, 'quota_unmeasurable']);
+    held.setCliReady(true);
+    const sent = [];
+    held.setWs({ readyState: 1, send: s => sent.push(JSON.parse(s)) });
+    held.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', server_capabilities: ['quota_hold_v1'] }));
+    assert.deepStrictEqual(quotaHoldFrames(sent).map(m => [m.state, m.reason]), [['held', 'quota_unmeasurable']]);
+  } finally { teardown(held); }
+  const admit = loadRelay({ backend: 'pi', env: { ...none, HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED: 'admit' } });
+  try {
+    const d = admit.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
+    assert.deepStrictEqual([d.admit, d.reason], [true, 'unprovisioned']);
+  } finally { console.warn = warn; console.log = log; teardown(admit); }
 });

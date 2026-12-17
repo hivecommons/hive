@@ -172,16 +172,23 @@ func TestMergeGateSelfSatisfySettingsPatchRoundTrip(t *testing.T) {
 			t.Fatalf("PATCH %s: %d %s", step.body, rec.Code, rec.Body.String())
 		}
 		var echo struct {
-			Enabled    bool `json:"merge_gate_self_satisfy_enabled"`
-			Stage050   bool `json:"merge_gate_self_satisfy_stage_050"`
-			SoakS      int  `json:"merge_gate_self_satisfy_soak_s"`
-			MaxPerPass int  `json:"merge_gate_self_satisfy_max_per_pass"`
+			Enabled    bool     `json:"merge_gate_self_satisfy_enabled"`
+			Stage050   bool     `json:"merge_gate_self_satisfy_stage_050"`
+			SoakS      int      `json:"merge_gate_self_satisfy_soak_s"`
+			MaxPerPass int      `json:"merge_gate_self_satisfy_max_per_pass"`
+			Repos      []string `json:"repos"`
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &echo); err != nil {
 			t.Fatal(err)
 		}
 		if echo.Enabled != step.enabled || echo.Stage050 != step.stage050 || echo.SoakS != step.wantSoakS || echo.MaxPerPass != step.wantMaxPerPass {
 			t.Fatalf("PATCH %s echo = (%v,%v,%d,%d), want (%v,%v,%d,%d)", step.body, echo.Enabled, echo.Stage050, echo.SoakS, echo.MaxPerPass, step.enabled, step.stage050, step.wantSoakS, step.wantMaxPerPass)
+		}
+		// The readback names the repos this hive watches, so a knob aimed at
+		// a repo it does not watch is visible the moment it is saved
+		// (hivecommons/hive#24861).
+		if len(echo.Repos) != 1 || echo.Repos[0] != "myorg/repo1" {
+			t.Fatalf("PATCH %s echo repos = %v, want [myorg/repo1]", step.body, echo.Repos)
 		}
 		assertSelfSatisfy(step.enabled, step.stage050, step.wantSoakS, step.wantMaxPerPass)
 	}
@@ -202,6 +209,9 @@ func TestMergeGateSelfSatisfySettingsPatchRoundTrip(t *testing.T) {
 		if entry.Action == "config_governor" && strings.Contains(entry.Detail, "merge_gate_self_satisfy_stage_050") {
 			if !auditEntryIsSensitive(entry) {
 				t.Error("config_governor audit must be marked sensitive")
+			}
+			if !strings.Contains(entry.Detail, "repos=myorg/repo1") {
+				t.Errorf("config_governor audit detail = %q, want it to name the watched repos", entry.Detail)
 			}
 			found = true
 		}

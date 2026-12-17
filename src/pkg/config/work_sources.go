@@ -142,21 +142,64 @@ type LinearProjectSourceConfig struct {
 
 // JiraSourceConfig configures the Jira Cloud or Jira Data Center work source.
 type JiraSourceConfig struct {
-	Deployment         string            `yaml:"deployment,omitempty" json:"deployment,omitempty"`
-	BaseURL            string            `yaml:"base_url" json:"base_url"`
-	Email              string            `yaml:"email" json:"email"`
-	Username           string            `yaml:"username,omitempty" json:"username,omitempty"`
-	APIToken           string            `yaml:"api_token,omitempty" json:"api_token,omitempty"`
-	Password           string            `yaml:"password,omitempty" json:"password,omitempty"`
-	CABundle           string            `yaml:"ca_bundle,omitempty" json:"ca_bundle,omitempty"`
-	InsecureSkipVerify bool              `yaml:"insecure_skip_verify,omitempty" json:"insecure_skip_verify,omitempty"`
-	ClientCert         string            `yaml:"client_cert,omitempty" json:"client_cert,omitempty"`
-	ClientKey          string            `yaml:"client_key,omitempty" json:"client_key,omitempty"`
-	ProjectKeys        []string          `yaml:"project_keys,omitempty" json:"project_keys,omitempty"`
-	JQL                string            `yaml:"jql,omitempty" json:"jql,omitempty"`
-	Repo               string            `yaml:"repo,omitempty" json:"repo,omitempty"`
-	HoldLabels         []string          `yaml:"hold_labels,omitempty" json:"hold_labels,omitempty"`
-	Transitions        map[string]string `yaml:"transitions,omitempty" json:"transitions,omitempty"`
+	Deployment         string   `yaml:"deployment,omitempty" json:"deployment,omitempty"`
+	BaseURL            string   `yaml:"base_url" json:"base_url"`
+	Email              string   `yaml:"email" json:"email"`
+	Username           string   `yaml:"username,omitempty" json:"username,omitempty"`
+	APIToken           string   `yaml:"api_token,omitempty" json:"api_token,omitempty"`
+	Password           string   `yaml:"password,omitempty" json:"password,omitempty"`
+	CABundle           string   `yaml:"ca_bundle,omitempty" json:"ca_bundle,omitempty"`
+	InsecureSkipVerify bool     `yaml:"insecure_skip_verify,omitempty" json:"insecure_skip_verify,omitempty"`
+	ClientCert         string   `yaml:"client_cert,omitempty" json:"client_cert,omitempty"`
+	ClientKey          string   `yaml:"client_key,omitempty" json:"client_key,omitempty"`
+	ProjectKeys        []string `yaml:"project_keys,omitempty" json:"project_keys,omitempty"`
+	JQL                string   `yaml:"jql,omitempty" json:"jql,omitempty"`
+	Repo               string   `yaml:"repo,omitempty" json:"repo,omitempty"`
+	// Repos routes an issue to another repository by component or label; the
+	// first matching rule wins and Repo is the fallback.
+	Repos       []JiraRepoRuleConfig `yaml:"repos,omitempty" json:"repos,omitempty"`
+	HoldLabels  []string             `yaml:"hold_labels,omitempty" json:"hold_labels,omitempty"`
+	Transitions map[string]string    `yaml:"transitions,omitempty" json:"transitions,omitempty"`
+}
+
+// JiraRepoRuleConfig maps Jira issues with a component or a label to the
+// GitHub repository (owner/name) agents clone for them. When both Component
+// and Label are set, an issue must carry both.
+type JiraRepoRuleConfig struct {
+	Component string `yaml:"component,omitempty" json:"component,omitempty"`
+	Label     string `yaml:"label,omitempty" json:"label,omitempty"`
+	Repo      string `yaml:"repo" json:"repo"`
+}
+
+// jiraRepoRuleRepoPattern is the owner/name spelling a repos rule must use.
+var jiraRepoRuleRepoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
+// ValidateJiraRepoRules reports the first repos rule without a component or
+// label selector, or whose repo is not a plain owner/name. The dashboard PUT
+// and the Jira source build share it, so a rule written straight into
+// hive.yaml is refused the same way one sent through the dashboard is.
+func ValidateJiraRepoRules(rules []JiraRepoRuleConfig) error {
+	for i, r := range rules {
+		if strings.TrimSpace(r.Component) == "" && strings.TrimSpace(r.Label) == "" {
+			return fmt.Errorf("jira repos[%d] needs a component or a label", i)
+		}
+		repo := strings.TrimSpace(r.Repo)
+		if !jiraRepoRuleRepoPattern.MatchString(repo) || hasDotSegment(repo) {
+			return fmt.Errorf("jira repos[%d] repo must use owner/name", i)
+		}
+	}
+	return nil
+}
+
+// hasDotSegment reports a "." or ".." path segment, which the owner/name
+// pattern alone accepts.
+func hasDotSegment(repo string) bool {
+	for _, seg := range strings.Split(repo, "/") {
+		if seg == "." || seg == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 // ForgeWorkRepoSourceConfig maps one forge project/repository to the repository

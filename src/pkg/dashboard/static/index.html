@@ -5988,6 +5988,10 @@
     .inbox-check { display: flex; align-items: flex-start; padding-top: var(--sp-1); }
     .inbox-icon { flex-shrink: 0; font-size: var(--fs-lg); line-height: 1; padding-top: var(--sp-1); }
     .inbox-title { margin-bottom: 0; }
+    .inbox-title-line { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
+    .inbox-title-line .inbox-title { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+    .inbox-title-line .inbox-rename { flex: none; }
+    .inbox-title-line .inbox-rename-edit { flex: 1 1 auto; min-width: 0; }
     .inbox-meta { overflow-wrap: anywhere; }
     .inbox-rename-edit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-1); }
     .inbox-rename-input { flex: 1 1 14rem; min-width: 0; margin: var(--sp-0); min-height: var(--tap-target); }
@@ -6166,6 +6170,7 @@
     .inbox-unread-dot { display: inline-block; width: 0.5em; height: 0.5em; margin-right: var(--sp-2); border-radius: var(--r-pill); background: var(--accent); vertical-align: middle; }
     .inbox-item.is-cursor { outline: 1px solid var(--accent); outline-offset: -1px; }
     .inbox-flag-mark { display: block; text-align: center; color: var(--amber); font-size: var(--fs-2xs, var(--fs-xs)); }
+    .inbox-item.is-flagged { background: color-mix(in srgb, var(--amber) var(--component-tint-strong), var(--surface)); border-color: color-mix(in srgb, var(--amber) var(--component-border), var(--border)); }
     .inbox-thread { display: grid; gap: var(--sp-2); padding: var(--sp-2); border: 1px solid var(--line-subtle); border-radius: var(--r); }
     .inbox-thread-head { font-size: var(--fs-xs); }
     .inbox-search-box { flex: 1 1 12rem; min-width: 0; margin: var(--sp-0); min-height: var(--tap-target); }
@@ -30166,17 +30171,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     // label facet helpers begin
-    // "On hold": the row wears the hold pill (Go stageTrackerOnHold).
+    // A hold pauses the row when the next move is not the operator's: with an
+    // ownership decision the row counts as on hold unless the decision says
+    // your_turn (a held your-turn row is a needs-human row — the hold is
+    // yours to release), so no row wearing the hold pill drops out of both
+    // chips. A row with no ownership decision still uses its hold modifier.
     function stageTrackerItemOnHold(item) {
       const mods = item && Array.isArray(item.modifiers) ? item.modifiers : [];
-      return mods.indexOf('hold') >= 0;
+      return mods.includes('hold') && (!item.ownership || item.ownership.your_turn !== true);
     }
-    // "Needs human" — mirrors Go stageTrackerNeedsHuman (see the constants
-    // above); the chip's count and the filter both call this, so they
-    // cannot disagree. Stage/modifier based: labels alone (needs-signal,
-    // hold, …) never qualify a row. A held row is paused, not waiting.
+    // Use the ownership decision shared with the overview. Older rows
+    // without ownership still carry the stage and its human-gate reasons.
     function stageTrackerItemNeedsHuman(item) {
       if (!item || item.advisory) return false;
+      if (item.ownership) return item.ownership.your_turn === true;
       // An issue riding the stage of the PR that covers it waits on that PR,
       // not on a person (Go stageTrackerIssueWaitingOnCoveringPR): the PR's
       // own row is the human gate and the server counts the issue in
@@ -30686,8 +30694,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // row shows the first STAGE_TRACKER_LABEL_CHIP_LIMIT plus every selected
     // label; `all` is the complete list the "+N more" dialog offers, so no
     // label is ever out of reach. `needsHuman` and `onHold` are the
-    // synthetic facets: their counts are the items stageTrackerItemNeedsHuman
-    // / stageTrackerItemOnHold accept — the same predicates the filter uses.
+    // synthetic facets: count with the same predicates that select rows.
     function stageTrackerLabelFacets(items, f, opts) {
       f = stageTrackerNormalizeFilter(f);
       items = (items || []).filter(it => !stageTrackerIsStandingMeta(it));
@@ -62467,10 +62474,6 @@ function burnAreaChart() {
       } else {
         actions += '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-share" data-action="inboxShare" data-arg0="' + src + '" data-arg1="' + id + '" aria-label="Share" title="Share: file this item in the hive, or copy a link to it (not the recording)" data-arg-types="s,s,t" aria-haspopup="menu" aria-expanded="false">' + inboxIconSvg('share') + '</button>';
       }
-      // ✏ Rename: every item kind has one (inbox-rename.js), so an item
-      // the source never named (a Plaud recording listed as its timestamp)
-      // can be given a name a person recognizes.
-      if (typeof inboxRenameButtonHtml === 'function') actions += inboxRenameButtonHtml(it);
       // Move to folder: the keyboard-accessible filing path, so drag and
       // drop is never the only way (inbox-folders.js).
       if (typeof inboxMoveButtonHtml === 'function') actions += inboxMoveButtonHtml(it);
@@ -62486,13 +62489,19 @@ function burnAreaChart() {
       const unread = typeof inboxMailIsUnread === 'function' ? inboxMailIsUnread(it) : false;
       const flagged = !!it.flagged;
       const cursor = typeof _inboxMailCursor !== 'undefined' && _inboxMailCursor === key;
-      return '<div class="kb-fact-item inbox-item' + (canFile ? ' inbox-item-draggable' : '') + (typeof _inboxReadingKey !== 'undefined' && _inboxReadingKey === key ? ' is-reading' : '') + (unread ? ' is-unread' : '') + (cursor ? ' is-cursor' : '') + '" data-inbox-key="' + escapeHtml(key) + '"' + (canFile ? ' draggable="true" data-inbox-drag="' + escapeHtml(key) + '"' : '') + (it.thread_id ? ' data-thread-id="' + escapeHtml(it.thread_id) + '"' : '') + '>' +
+      // The ✏ sits on the title line, beside the text it edits (the row's
+      // action cluster is for what the item *does*). It stays a real button
+      // and a sibling of the title, never nested inside the title's own
+      // role="button", so a click renames instead of opening the reader.
+      const titleLine = (typeof inboxRenameEditing === 'function' && inboxRenameEditing(key))
+        ? inboxRenameEditorHtml(it)
+        : '<div class="kb-fact-title inbox-title' + (unread ? ' is-unread' : '') + '"' + (titleTip ? ' title="' + titleTip + '"' : '') + ' data-action="inboxOpenReading" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" data-keydown-action="inboxOpenReading" data-keys="Enter" role="button" tabindex="0" aria-label="Read ' + escapeHtml(tp.title) + ' in the reading pane">' + (unread ? '<span class="inbox-unread-dot" title="Unread" aria-hidden="true"></span>' : '') + escapeHtml(tp.title) + '</div>' +
+          (typeof inboxRenameButtonHtml === 'function' ? inboxRenameButtonHtml(it) : '');
+      return '<div class="kb-fact-item inbox-item' + (canFile ? ' inbox-item-draggable' : '') + (typeof _inboxReadingKey !== 'undefined' && _inboxReadingKey === key ? ' is-reading' : '') + (unread ? ' is-unread' : '') + (flagged ? ' is-flagged' : '') + (cursor ? ' is-cursor' : '') + '" data-inbox-key="' + escapeHtml(key) + '"' + (canFile ? ' draggable="true" data-inbox-drag="' + escapeHtml(key) + '"' : '') + (it.thread_id ? ' data-thread-id="' + escapeHtml(it.thread_id) + '"' : '') + '>' +
         (inboxCanShare(window._hiveRole) ? '<label class="inbox-check"><input type="checkbox" data-change-action="inboxToggleSelect" data-arg0="' + src + '" data-arg1="' + id + '"' + checked + ' aria-label="Select ' + escapeHtml(tp.title) + '"></label>' : '') +
         '<div class="inbox-icon" title="' + src + '">' + inboxSourceIcon(it.source) + (flagged ? '<span class="inbox-flag-mark" title="Flagged" aria-hidden="true">★</span>' : '') + '</div>' +
         '<div class="kb-fact-body">' +
-        (typeof inboxRenameEditing === 'function' && inboxRenameEditing(key)
-          ? inboxRenameEditorHtml(it)
-          : '<div class="kb-fact-title inbox-title' + (unread ? ' is-unread' : '') + '"' + (titleTip ? ' title="' + titleTip + '"' : '') + ' data-action="inboxOpenReading" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" data-keydown-action="inboxOpenReading" data-keys="Enter" role="button" tabindex="0" aria-label="Read ' + escapeHtml(tp.title) + ' in the reading pane">' + (unread ? '<span class="inbox-unread-dot" title="Unread" aria-hidden="true"></span>' : '') + escapeHtml(tp.title) + '</div>') +
+        '<div class="inbox-title-line">' + titleLine + '</div>' +
         '<div class="muted-xs inbox-meta">' + meta + '</div>' +
         inboxSummaryHtml(it, key) +
         '<div class="inbox-media" data-inbox-media="' + escapeHtml(key) + '"></div>' +
@@ -63061,6 +63070,14 @@ function burnAreaChart() {
     let _inboxSessionKeys = [];
     function inboxSessionCanSend() { return window._hiveRole === 'owner' || window._hiveRole === 'read-write'; }
     function inboxKeyRef(key) { const i = key.indexOf('/'); return { source: key.slice(0, i), id: key.slice(i + 1) }; }
+    // inboxWireItems maps row keys to the item reference every inbox write
+    // takes on the wire: {source, item_id}. The server's request structs
+    // name the id field item_id (api_inbox_mail.go, api_inbox_folders.go),
+    // so sending the row key's short "id" decodes to an empty item_id and
+    // the write silently matches nothing (#24826 follow-up).
+    function inboxWireItems(keys) {
+      return (keys || []).map(k => { const i = k.indexOf('/'); return { source: k.slice(0, i), item_id: k.slice(i + 1) }; });
+    }
     function inboxSessionName(items) {
       const first = (items[0] && (items[0].title || items[0].id)) || 'Inbox';
       const name = Array.from(String(first).trim()).slice(0, INBOX_SESSION_NAME_MAX).join('');
@@ -64151,7 +64168,7 @@ function burnAreaChart() {
       for (const [it] of touched) it.folder_id = folderId;
       renderInbox();
       try {
-        const r = await fetch('/api/inbox/folders/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: keys.map(inboxKeyRef), folder_id: folderId || '' }) });
+        const r = await fetch('/api/inbox/folders/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: inboxWireItems(keys), folder_id: folderId || '' }) });
         const data = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
       } catch (e) {
@@ -64367,7 +64384,7 @@ function burnAreaChart() {
       if (!touched.length) { if (onDone) onDone(true); return; }
       renderInbox();
       try {
-        const r = await fetch('/api/inbox/mail/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: keys.map(inboxKeyRef), read: patch.read, flagged: patch.flagged, mailbox: patch.mailbox }) });
+        const r = await fetch('/api/inbox/mail/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: inboxWireItems(keys), read: patch.read, flagged: patch.flagged, mailbox: patch.mailbox }) });
         const data = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
       } catch (e) {

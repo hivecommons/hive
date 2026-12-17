@@ -50,6 +50,30 @@ const (
 	// FeatureRelayStatusQuota means `relay status` carries the quota reading
 	// (quota.source, left_percent, reserve_percent) (#24846 H6).
 	FeatureRelayStatusQuota = "relay.status_quota"
+	// FeatureRelayLoginHold means `relay status` reports an expired login as
+	// state "held", reason "login_expired", with login "ai_tool" or "github"
+	// (#24538).
+	FeatureRelayLoginHold = "relay.login_hold"
+	// FeatureRelayQuotaUnmeasurable means `relay status` reports a relay held
+	// because no quota reading is available as reason "quota_unmeasurable";
+	// the relay holds by default and runs unprotected only with
+	// HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit (#24538).
+	FeatureRelayQuotaUnmeasurable = "relay.quota_unmeasurable"
+
+	// FeatureHivesShares means a hive profile has a share number
+	// (`hivectl hives set --shares`) and `hivectl hives strategy shares`
+	// splits a relay's tasks by it (#24846 H7). The relay advertises the same
+	// strategy as commons_strategy in its status file.
+	FeatureHivesShares = "hives.shares"
+
+	// FeatureHivesJSON means `hives repos` edits, `hives strategy` and
+	// `hives set` print one hive.result object with -o json, and
+	// `hives list -o json` includes each hive's relays (#24846 H8).
+	FeatureHivesJSON = "hives.json"
+
+	// FeatureHivesRelayEdit means `hivectl hives relay edit <relay>` changes
+	// a saved relay's model and effort (#24846 H11).
+	FeatureHivesRelayEdit = "hives.relay_edit"
 
 	// ResultSchema is the schema name of the result object state-changing
 	// commands print; its version is ResultVersion.
@@ -78,6 +102,8 @@ func Features() []string {
 	features := []string{
 		FeatureProfilesPreserveUnknown, FeatureAILoginClaude, FeatureGitHubSignInStdin, FeatureResult,
 		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume, FeatureRelayStatusQuota,
+		FeatureRelayLoginHold, FeatureRelayQuotaUnmeasurable,
+		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit,
 	}
 	sort.Strings(features)
 	return features
