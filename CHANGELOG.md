@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.263.1)
+
+### Fixed
+
+- Adopting a contributor's PR now releases the contributor's claim pinned to that PR, so the issue is no longer held for up to 24 hours after the hive supersedes the PR (#24824).
+- **Activity Monitor paging** keeps the monitor anchored: Prev / Next hold the pager you clicked at the same screen position, so a shorter page no longer drops you onto the panels below the monitor ([#24831](https://github.com/hivecommons/hive/pull/24831)).
+
 ## 2026-12-17 (v6.263.0)
 
 ### Added
