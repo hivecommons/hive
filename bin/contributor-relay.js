@@ -822,6 +822,10 @@ const HEADLESS_TASK_TIMEOUT_MS = Number(process.env.HIVE_HEADLESS_TASK_TIMEOUT_M
 // `environment` failure. Generous by default so slow-startup CLIs are not cut
 // off; HIVE_HEADLESS_STARTUP_DEADLINE_MS overrides it.
 const HEADLESS_STARTUP_DEADLINE_MS = Number(process.env.HIVE_HEADLESS_STARTUP_DEADLINE_MS) || 10 * 60 * 1000;
+// Only backends whose headless invocation streams output while it works can be
+// judged by silence. `claude -p` (and litellm/copilot/agy) may print nothing
+// until the run completes, so a silent child there is normal, not stuck.
+const HEADLESS_STREAMING_BACKENDS = new Set(['codex', 'cline', 'pi']);
 const NETWORK_ERROR_RETRY_DELAY_MS = 5000;
 
 // ── Auto-update (contributor relay self-update) ────────────────────────────
@@ -9594,11 +9598,11 @@ function runHeadlessTask(task) {
   if (timeout.unref) timeout.unref();
   // #24793: kill a child that prints nothing before the startup deadline.
   let startupTimedOut = false;
-  const startupTimer = setTimeout(() => {
+  const startupTimer = HEADLESS_STREAMING_BACKENDS.has(BACKEND) ? setTimeout(() => {
     startupTimedOut = true;
     if (headlessChild && !headlessChild.killed) headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
-  }, HEADLESS_STARTUP_DEADLINE_MS);
-  if (startupTimer.unref) startupTimer.unref();
+  }, HEADLESS_STARTUP_DEADLINE_MS) : null;
+  if (startupTimer && startupTimer.unref) startupTimer.unref();
 
   headlessChild = spawn(bin, args, {
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -9702,7 +9706,8 @@ function runHeadlessTask(task) {
           // every task until it is upgraded: a toolchain failure (#22321). A
           // timeout kill with no completion is the idle timeout, and a spawn
           // error means the binary itself could not start.
-          failureReason: startupTimedOut ? 'missing_credentials'
+          // A startup-deadline kill leaves failureReason unset: its cause is unknown.
+          failureReason: startupTimedOut ? undefined
             : wasTimedOut ? 'idle_timeout'
             : spawnError ? 'container_or_toolchain'
             : (CLI_USAGE_ERROR_RE.test(diagnostic || '') ? 'container_or_toolchain' : undefined),

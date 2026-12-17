@@ -11489,8 +11489,22 @@ test('#24793 a headless child that prints nothing before the startup deadline is
     const failed = relay.__sent.find(m => m.type === 'task_failed' && m.task_id === task.task_id);
     assert.ok(failed, 'the silent child must be reported failed');
     assert.strictEqual(failed.failure_kind, 'environment');
+    assert.notStrictEqual(failed.failure_reason, 'missing_credentials', 'cause is unknown; do not assert a specific reason');
     assert.ok(/codex/.test(failed.reason) && /credential/.test(failed.reason), 'reason names the backend and likely cause');
   } finally { console.log = log; console.error = err; teardown(relay); }
+});
+
+test('#24793 a silent claude -p child (buffered output) is not killed by the startup deadline', async () => {
+  const relay = loadRelay({ backend: 'claude', mode: 'headless', execFileResult: { defer: true }, env: { HIVE_HEADLESS_STARTUP_DEADLINE_MS: '40' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const task = { task_id: 'hl-24793-claude', task_gen: 3, kind: 'issue', repo: 'x/y', number: 3, title: 'buffered' };
+    relay.setCurrentTask(task);
+    relay.runHeadlessTask(task);
+    const child = relay.getHeadlessChild();
+    await new Promise(r => setTimeout(r, 150));
+    assert.strictEqual(child.killed, false, 'non-streaming backends may be silent until completion');
+  } finally { console.log = log; teardown(relay); }
 });
 
 test('#24793 a headless child that prints early is not killed by the startup deadline', async () => {
