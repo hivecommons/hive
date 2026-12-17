@@ -82,6 +82,8 @@ func TestCapabilitiesAdvertiseOnlyCommandsThatExist(t *testing.T) {
 		hivectl.FeatureProfilesPreserveUnknown: {"hives", "list"},
 		hivectl.FeatureAILoginClaude:           {"ai-login", "claude"},
 		hivectl.FeatureAILoginStatus:           {"ai-login", "status"},
+		hivectl.FeatureBackendsCheck:           {"backends", "check"},
+		hivectl.FeatureHivesRelayBackend:       {"hives", "relay", "edit"},
 		hivectl.FeatureGitHubSignInStdin:       {"contribute", "github-sign-in"},
 		hivectl.FeatureResult:                  {"hives", "use"},
 		hivectl.FeatureRelayStatus:             {"relay", "status"},
