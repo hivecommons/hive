@@ -176,6 +176,13 @@ func buildLinearSource(cfg config.WorkSourceConfig, deps PrimaryDeps) (WorkSourc
 
 func buildJiraSource(cfg config.WorkSourceConfig, deps PrimaryDeps) (WorkSource, error) {
 	c := cfg.Jira
+	// Repos rules are validated here as well as on the dashboard PUT, so a
+	// rule written straight into hive.yaml cannot be silently ignored (no
+	// selector) or send a malformed repo into Issue.Repo: like a bad TLS
+	// setting, it is a construction error and the cycle fails closed.
+	if err := config.ValidateJiraRepoRules(c.Repos); err != nil {
+		return nil, fmt.Errorf("work_source.jira: %w", err)
+	}
 	apiToken, err := resolveSecretRef("work_source.jira.api_token", c.APIToken)
 	if err != nil {
 		return nil, err
@@ -213,6 +220,7 @@ func buildJiraSource(cfg config.WorkSourceConfig, deps PrimaryDeps) (WorkSource,
 		ProjectKeys:        c.ProjectKeys,
 		JQL:                c.JQL,
 		Repo:               c.Repo,
+		RepoRules:          jiraRepoRules(c.Repos),
 		HoldLabels:         c.HoldLabels,
 		Transitions:        c.Transitions,
 		Logger:             deps.Logger,
@@ -412,4 +420,16 @@ func coalesce(a, b string) string {
 		return a
 	}
 	return b
+}
+
+func jiraRepoRules(in []config.JiraRepoRuleConfig) []JiraRepoRule {
+	out := make([]JiraRepoRule, 0, len(in))
+	for _, r := range in {
+		out = append(out, JiraRepoRule{
+			Component: strings.TrimSpace(r.Component),
+			Label:     strings.TrimSpace(r.Label),
+			Repo:      strings.TrimSpace(r.Repo),
+		})
+	}
+	return out
 }

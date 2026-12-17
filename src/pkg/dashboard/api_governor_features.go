@@ -1487,6 +1487,10 @@ func (s *Server) handleGovernorWorkSourcePut(w http.ResponseWriter, r *http.Requ
 			jsonError(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		if msg := validateJiraRepoRules(candidate.Repos); msg != "" {
+			jsonError(w, msg, http.StatusBadRequest)
+			return
+		}
 	}
 	if body.External != nil {
 		candidate := cfg.Governor.WorkSource.External
@@ -1613,6 +1617,7 @@ func (s *Server) workSourceSectionResponse(cfg *config.Config) map[string]interf
 			"project_keys":         ws.Jira.ProjectKeys,
 			"jql":                  ws.Jira.JQL,
 			"repo":                 ws.Jira.Repo,
+			"repos":                jiraRepoRulesResponse(ws.Jira.Repos),
 			"hold_labels":          ws.Jira.HoldLabels,
 		},
 		"gitea":  forgeWorkSourceResponse(ws.Gitea),
@@ -1828,7 +1833,10 @@ type workSourceJiraPatch struct {
 	ProjectKeys        []string `json:"project_keys"`
 	JQL                *string  `json:"jql"`
 	Repo               *string  `json:"repo"`
-	HoldLabels         []string `json:"hold_labels"`
+	// Repos replaces the component/label routing rules when present; an
+	// empty list clears them.
+	Repos      *[]config.JiraRepoRuleConfig `json:"repos"`
+	HoldLabels []string                     `json:"hold_labels"`
 }
 
 func applyJiraWorkSourcePatch(j *config.JiraSourceConfig, patch *workSourceJiraPatch) {
@@ -1871,9 +1879,29 @@ func applyJiraWorkSourcePatch(j *config.JiraSourceConfig, patch *workSourceJiraP
 	if patch.Repo != nil {
 		j.Repo = *patch.Repo
 	}
+	if patch.Repos != nil {
+		rules := make([]config.JiraRepoRuleConfig, 0, len(*patch.Repos))
+		for _, r := range *patch.Repos {
+			rules = append(rules, config.JiraRepoRuleConfig{
+				Component: strings.TrimSpace(r.Component),
+				Label:     strings.TrimSpace(r.Label),
+				Repo:      strings.TrimSpace(r.Repo),
+			})
+		}
+		j.Repos = rules
+	}
 	if patch.HoldLabels != nil {
 		j.HoldLabels = patch.HoldLabels
 	}
+}
+
+// validateJiraRepoRules reports the first rule without a selector or without an
+// owner/name repo, using the same check the Jira source build applies.
+func validateJiraRepoRules(rules []config.JiraRepoRuleConfig) string {
+	if err := config.ValidateJiraRepoRules(rules); err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 var dashboardSecretRefPattern = regexp.MustCompile(`^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))$`)
@@ -2068,4 +2096,11 @@ func defaultHubExecutorBackend(cfg *config.Config) string {
 		}
 	}
 	return config.DefaultSpektacularHubExecutorBackend
+}
+
+func jiraRepoRulesResponse(rules []config.JiraRepoRuleConfig) []config.JiraRepoRuleConfig {
+	if rules == nil {
+		return []config.JiraRepoRuleConfig{}
+	}
+	return rules
 }
