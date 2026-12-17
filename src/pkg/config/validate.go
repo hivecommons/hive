@@ -45,6 +45,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := ValidateWritingGuide(c.Project.WritingGuide); err != nil {
 		return err
 	}
+	if err := ValidateHiveDescription(c.Project.Description); err != nil {
+		return err
+	}
 	if err := validateWorkflowBindings(c.Project.WorkflowBindings); err != nil {
 		return err
 	}

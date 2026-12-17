@@ -1259,6 +1259,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Review settings              | `review.settings`                                                                                                                                                                                                                       |
 | Scanner settings             | `scanner.settings` |
 | Session publishing           | `sessions.publish` |
+| Model effectiveness rank     | `dashboard.effective_models` |
 | Advisor lane                 | `advisor.settings`, `advisor.agent`, `advisor.roles`                                                                                                                                                                                    |
 | Repositories                 | `repository.pause`, `repository.resume`, `repository.auto_merge`, `repository.item_hold`                                                                                                                                                |
 | Clanker-requested policy     | `repository.clanker_requested`, `repository.clanker_requested_backlog` (see [Clanker-requested policy](#clanker-requested-policy)) |
@@ -2245,6 +2246,21 @@ and reasoning effort floor (Governor → Hub) through the owner-only
   lowering the effort floor is disclosed as widening.
 - `write_confirm` refuses if a named field changed after the preview, then
   reads the settings back.
+
+### Model effectiveness rank
+
+`dashboard.effective_models` changes **Settings → Dashboard → Model effectiveness
+rank** through the owner-only `PUT /api/config/dashboard`. Pass one or more of
+`min_merged_prs` and `min_runs` (0–1000), or `half_life_days` (0–365). Only named
+fields are saved. Zero uses the environment or default for the minimums and
+disables recency weighting for detailed ranking scores.
+
+The preview shows the saved settings and verdict changes on the same data for
+the 7-day, 30-day and all-time windows. A positive effective `min_runs` keeps
+hive-agent-only rows unranked because they have no contributor runs. Changing
+`half_life_days` affects detailed scores, not the Good/Mixed/Poor verdicts.
+`write_confirm` refuses if the ranking settings changed after the preview,
+then reads back the saved values.
 
 ### Activity monitor row actions
 

@@ -33,14 +33,18 @@ type SandboxJobVolume struct {
 }
 
 // SandboxGitHubReadProxy configures the sandbox GitHub read relay (#18865).
-// Default off. With enabled: true, hive listens (TLS) on listen_addr and every
-// sandbox.runtime: job kick gets HTTPS_PROXY pointing at endpoint plus a
-// per-kick relay key. The relay attaches a read-only, repo-scoped GitHub App
+// On by default (#24715) wherever a relay is configured: when listen_addr and
+// endpoint are both set and enabled is not false, hive listens (TLS) on
+// listen_addr and every sandbox.runtime: job kick gets HTTPS_PROXY pointing at
+// endpoint plus a per-kick relay key. enabled: false is the explicit opt-out;
+// enabled: true with a missing listen_addr or endpoint is a config error. The relay attaches a read-only, repo-scoped GitHub App
 // token to GET/HEAD requests for api.github.com, codeload.github.com,
 // raw.githubusercontent.com and the git fetch paths of github.com. Writes are
 // refused and the token never enters the Job.
 type SandboxGitHubReadProxy struct {
-	Enabled bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	// Enabled is tri-state: nil follows the default (on once listen_addr and
+	// endpoint are set), false opts out, true requires a complete block.
+	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	// ListenAddr is the host:port hive binds. There is deliberately NO
 	// default: binding an unrequested port on every interface is a decision
 	// the operator makes. Required when enabled.
@@ -54,6 +58,24 @@ type SandboxGitHubReadProxy struct {
 	// NoProxy lists extra hosts or domains a Job reaches directly, added to
 	// the built-in cluster-local list (localhost, .svc, .cluster.local).
 	NoProxy []string `yaml:"no_proxy,omitempty" json:"no_proxy,omitempty"`
+	// RequestsPerHour caps each kick's requests that reach api.github.com, so
+	// one Job cannot drain the shared REST limit. 0 uses the built-in default
+	// (600); a negative value removes the cap. Cached answers do not count.
+	RequestsPerHour int `yaml:"requests_per_hour,omitempty" json:"requests_per_hour,omitempty"`
+}
+
+// IsEnabled reports whether sandbox Jobs are enrolled in the relay. An
+// explicit enabled value wins; otherwise the relay is on exactly when it is
+// configured (listen_addr and endpoint both set), so a hive that has a relay
+// available enrolls its Jobs without further opt-in.
+func (c *SandboxGitHubReadProxy) IsEnabled() bool {
+	if c == nil {
+		return false
+	}
+	if c.Enabled != nil {
+		return *c.Enabled
+	}
+	return c.Listen() != "" && strings.TrimSpace(c.Endpoint) != ""
 }
 
 // Listen returns the trimmed bind address; empty when unset (there is no
@@ -68,7 +90,7 @@ func (c *SandboxGitHubReadProxy) Listen() string {
 // Validate reports why an enabled block cannot work. A disabled or nil block
 // is always valid.
 func (c *SandboxGitHubReadProxy) Validate() error {
-	if c == nil || !c.Enabled {
+	if !c.IsEnabled() {
 		return nil
 	}
 	return validateSandboxRelayListener("agent_sandbox.job.github_read_proxy", c.Listen(), c.Endpoint)
