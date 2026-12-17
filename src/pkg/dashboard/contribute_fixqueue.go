@@ -895,6 +895,7 @@ func (h *ContributeWSHub) selectFixTask(c *ContributorConnection) *WSMessage {
 	if c == nil || c.profile == nil || !relaySupportsFixPR(c) {
 		return nil
 	}
+	user := c.profile.GitHubUsername
 	sched := h.fixQueue()
 	// hivecommons/hive#22181: a completion refill handed this relay a fix as
 	// its primary task while the `ready` it sent after that completion was
@@ -920,6 +921,14 @@ func (h *ContributeWSHub) selectFixTask(c *ContributorConnection) *WSMessage {
 	// within its requeue budget, instead of waiting for the stage engine's
 	// re-nudge (hivecommons/hive#21890).
 	h.requeueLostRework(sched)
+	// A PR parked at 085-needs-decision whose head carries a recorded
+	// direction is the author's work too, but 085 is not a fix-queue stage:
+	// before this, a relay that was offline when the direction was recorded
+	// came back to an empty queue and the row stayed parked
+	// (hivecommons/hive#24343). The item joins the global queue; only this
+	// author's rows are considered, so the direction is not offered to a
+	// different contributor's ready.
+	h.requeueDirectedWork(user, sched)
 	if !sched.Pending("") {
 		return nil
 	}
