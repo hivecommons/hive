@@ -342,6 +342,13 @@ func TestDecisionOfferingsMatchState(t *testing.T) {
 					t.Fatalf("close-wontfix should lead: %+v", got)
 				}
 			}},
+		// A missing CI or review verdict is not green: the issue row must
+		// not project a merge the evidence does not back (the review swarm's
+		// finding on #24515). The row stays without offerings, exactly as
+		// before this PR.
+		{name: "issue with linked PR reviewed but no CI verdict", it: offeringsIssueWithLinkedPR(stagelabels.CoveredByPR, stagelabels.Reviewed, "unknown", "approved"), wantNil: true},
+		{name: "issue with linked PR reviewed but no review verdict", it: offeringsIssueWithLinkedPR(stagelabels.CoveredByPR, stagelabels.Reviewed, "passing", "unknown"), wantNil: true},
+		{name: "issue with linked PR reviewed red CI", it: offeringsIssueWithLinkedPR(stagelabels.CoveredByPR, stagelabels.Reviewed, "failing", "approved"), wantNil: true},
 		// Defect scenarios from hivecommons/hive#24311, #24406, #24389
 		{name: "fork PR at ready for human merge with green CI",
 			it: func() StageTrackerItem {

@@ -169,12 +169,9 @@ func decisionCIAdjustedQuestion(state, question string) string {
 // decisionApplyCIGate narrows a PR row's options for its head's CI state:
 // red or inconclusive removes the approval and the merges. Only a head with
 // a failing blocking check (nudge) reads its delegate as the author nudge;
-// a head with no verdict keeps "Let hive decide". A sentinel hold is a
-// maintainer confirmation, not a repair: its delegate verb stays "Let hive
-// decide" even on a red head, but its consequence still carries the CI-red
-// warning. Any other state leaves the options unchanged.
-func decisionApplyCIGate(opts []StageTrackerDecisionOption, it StageTrackerItem) []StageTrackerDecisionOption {
-	state := stageTrackerHumanGateCIState(it)
+// a head with no verdict keeps "Let hive decide". Any other state leaves the
+// options unchanged.
+func decisionApplyCIGate(opts []StageTrackerDecisionOption, state string, nudge bool) []StageTrackerDecisionOption {
 	if state != gateCIRed && state != gateCIInconclusive {
 		return opts
 	}
@@ -182,9 +179,6 @@ func decisionApplyCIGate(opts []StageTrackerDecisionOption, it StageTrackerItem)
 	if state == gateCIRed {
 		why = decisionCINudgeWhyRed
 	}
-	// A sentinel hold keeps "Let hive decide" on any head; the nudge is the
-	// author's move alone and only on a red head without a sentinel hold.
-	nudge := state == gateCIRed && !stageTrackerSentinelHeld(it)
 	out := make([]StageTrackerDecisionOption, 0, len(opts))
 	for _, o := range opts {
 		switch o.Action {
@@ -303,8 +297,8 @@ func stageTrackerDecisionNeededWith(it StageTrackerItem, verdict *review.Aggrega
 	// narrowed here, once, so every ask (a reviewer's question, a human
 	// merge, a needs-human label) reads the same.
 	if d != nil && it.Kind == "pr" {
-		d.Options = decisionApplyCIGate(d.Options, it)
 		state := stageTrackerHumanGateCIState(it)
+		d.Options = decisionApplyCIGate(d.Options, state, decisionCINudgeWarranted(it))
 		if state == gateCIRed || state == gateCIInconclusive {
 			// The reason line owns the same fact the options do: an approval
 			// and a merge are absent because CI has no passing verdict.
@@ -478,19 +472,22 @@ func stageTrackerHasLinkedPRAtReviewStage(it StageTrackerItem) bool {
 }
 
 // stageTrackerLinkedPRIsGreenAndApproved reports whether a linked PR is
-// green (CI passing) and approved (review approved or human_decision).
+// green and approved. A missing CI or review verdict is not green: the
+// issue row must not project a merge the evidence does not back (a PR with
+// no verdict is exactly the row decisionApplyCIGate narrows on its own
+// nested row). CI still running admits the PR — its question then says the
+// row waits on checks — and the review must say approved or a human
+// decision. The CI states are read through the tracker's own gate
+// classification (stageTrackerCIGateState), never raw strings.
 func stageTrackerLinkedPRIsGreenAndApproved(lp *StageTrackerLinkedPR) bool {
-	// Check CI: must be passing or unknown (not failing)
-	if lp.CIActivity != nil {
-		if lp.CIActivity.State == "failing" && lp.CIActivity.ChecksFailed > 0 {
-			return false
-		}
+	if lp.CIActivity == nil || lp.ReviewActivity == nil {
+		return false
 	}
-	// Check review: must be approved or human_decision
-	if lp.ReviewActivity != nil {
-		if lp.ReviewActivity.State != "approved" && lp.ReviewActivity.State != "human_decision" {
-			return false
-		}
+	if s := stageTrackerCIGateState(lp.CIActivity); s != gateCIGreen && s != gateCIRunning {
+		return false
+	}
+	if s := lp.ReviewActivity.State; s != "approved" && s != "human_decision" {
+		return false
 	}
 	// If it has a decision_needed, it's parked and handled by the nested PR row
 	if lp.DecisionNeeded != nil {
@@ -554,7 +551,11 @@ func decisionForIssueWithLinkedPR(it StageTrackerItem, held bool) *StageTrackerD
 		}
 		if len(options) > 0 {
 			options[0].Lead = true
-			options[0].Consequence = "Closes this issue as not planned; the issue stays open for someone else"
+			options[0].Consequence = "Closes this issue as not planned, attributed to you"
+		}
+		if len(options) > 1 {
+			// The question offers keeping it open; say what that does.
+			options[1].Consequence = "Keeps the issue open and posts your direction for what should happen next"
 		}
 	case needsRebase:
 		// Linked PR has conflicts with base
@@ -562,7 +563,7 @@ func decisionForIssueWithLinkedPR(it StageTrackerItem, held bool) *StageTrackerD
 		blocker = "The PR conflicts with the base branch; the merge queue cannot take it until rebased."
 		options = []StageTrackerDecisionOption{
 			decisionOption(decisionActionDelegate, "Let hive decide", !held, decisionWhyHeld),
-			decisionOption(decisionActionMergeNow, "Rebase, then merge as maintainer", true, ""),
+			decisionOption(decisionActionMergeNow, "Rebase, then merge as maintainer", !held, "Release the hold first"),
 			decisionOption(decisionActionDirection, "Give direction", true, ""),
 			decisionOption(decisionActionCloseSuperseded, "Close as superseded", true, ""),
 			decisionOption(decisionActionCloseWontfix, "Close as won't fix", true, ""),
@@ -593,8 +594,8 @@ func decisionForIssueWithLinkedPR(it StageTrackerItem, held bool) *StageTrackerD
 		blocker = "The PR is green, approved, and mergeable. A maintainer can merge it now or queue it for the merge queue."
 		options = []StageTrackerDecisionOption{
 			decisionOption(decisionActionDelegate, "Let hive decide", true, ""),
-			decisionOption(decisionActionMergeNow, "Merge now", true, ""),
-			decisionOption(decisionActionQueueMerge, "Queue merge", true, ""),
+			decisionOption(decisionActionMergeNow, "Merge now", !held, "Release the hold first"),
+			decisionOption(decisionActionQueueMerge, "Queue merge", !held, "Release the hold first"),
 			decisionOption(decisionActionDirection, "Give direction", true, ""),
 			decisionOption(decisionActionCloseSuperseded, "Close as superseded", true, ""),
 			decisionOption(decisionActionCloseWontfix, "Close as won't fix", true, ""),
@@ -622,54 +623,35 @@ func decisionForIssueWithLinkedPR(it StageTrackerItem, held bool) *StageTrackerD
 }
 
 // stageTrackerLinkedPRNeedsRebase reports whether a linked PR needs rebase
-// (has conflicts with the base branch).
+// (has conflicts with the base branch). Structured fields only — the
+// needs-rebase modifier and the merge gate's conflicts state — never
+// caption substrings, which matching unrelated text would misread.
 func stageTrackerLinkedPRNeedsRebase(lp *StageTrackerLinkedPR) bool {
 	if lp == nil {
 		return false
 	}
-	// Check modifiers for needs-rebase
 	for _, m := range lp.Modifiers {
 		if m == "needs-rebase" {
 			return true
 		}
 	}
-	// Check caption for rebase-related text
-	if lp.Caption != "" {
-		lower := strings.ToLower(lp.Caption)
-		if strings.Contains(lower, "conflict") || strings.Contains(lower, "rebase") {
-			return true
-		}
-	}
-	// Check merge gate for conflicts
-	if lp.MergeGate != nil && lp.MergeGate.State == "conflicts" {
-		return true
-	}
-	return false
+	return lp.MergeGate != nil && lp.MergeGate.State == "conflicts"
 }
 
 // stageTrackerLinkedPRHasBlockingChecks reports whether a linked PR has
-// blocking checks that prevent merge (e.g., release in progress, base refresh).
+// blocking checks that prevent merge (checks still running, a release in
+// progress, a base refresh). Structured fields only, read through the
+// tracker's own CI gate classification.
 func stageTrackerLinkedPRHasBlockingChecks(lp *StageTrackerLinkedPR) bool {
 	if lp == nil {
 		return false
 	}
-	// Check CI activity for running/pending checks
-	if lp.CIActivity != nil {
-		if lp.CIActivity.State == "running" || lp.CIActivity.State == "pending" {
-			return true
-		}
+	if lp.CIActivity != nil && stageTrackerCIGateState(lp.CIActivity) == gateCIRunning {
+		return true
 	}
-	// Check merge gate for blocking states
 	if lp.MergeGate != nil {
 		state := strings.ToLower(lp.MergeGate.State)
 		if state == "waiting" || state == "pending" || state == "release" || state == "base-refresh" {
-			return true
-		}
-	}
-	// Check caption for blocking reasons
-	if lp.Caption != "" {
-		lower := strings.ToLower(lp.Caption)
-		if strings.Contains(lower, "release") || strings.Contains(lower, "base refresh") || strings.Contains(lower, "waiting") || strings.Contains(lower, "pending") {
 			return true
 		}
 	}

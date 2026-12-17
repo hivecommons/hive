@@ -282,15 +282,6 @@ func stageTrackerCIGateBlocksVerb(it StageTrackerItem, verb string) bool {
 	return false
 }
 
-// stageTrackerSentinelHeld reports whether the row is held by a blocking
-// sentinel alert — an alert the trusted-author notice has not downgraded to
-// informational. The one definition for every surface that asks: the
-// decision lanes, the human gate's reasons, the widget rows and the
-// requires-human candidates.
-func stageTrackerSentinelHeld(it StageTrackerItem) bool {
-	return it.SentinelAlert && !it.SentinelNotice
-}
-
 // stageTrackerHumanGateReasons derives the reasons a person is owed on the row.
 func stageTrackerHumanGateReasons(it StageTrackerItem) []string {
 	if stageTrackerHumanGateInert(it) {
