@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.260.2)
+
+### Fixed
+
+- `hivectl contribute github-sign-in` and `github-sign-out` now hold the profile lock while they save or remove the two GitHub credential files, so concurrent runs cannot leave them mismatched ([#24615](https://github.com/hivecommons/hive/issues/24615)).
+
 ## 2026-12-17 (v6.260.1)
 
 ### Fixed
