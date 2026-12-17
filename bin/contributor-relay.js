@@ -16527,6 +16527,9 @@ if (!CHECK_ADMISSION) {
   // or call exitProcess with a non-zero code.
   process.on('unhandledRejection', (reason, promise) => {
     console.error('Unhandled promise rejection:', reason);
+    // The stack is the clue the original exit log lacked: without it the
+    // rejection is a message and a dead process, nothing more.
+    if (reason && reason.stack) console.error(reason.stack);
     console.error('Promise:', promise);
   });
 
