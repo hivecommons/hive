@@ -65,9 +65,15 @@ type BudgetPace struct {
 	DaysToExhaustion float64 `json:"days_to_exhaustion,omitempty"`
 }
 
+// paceMinElapsedFraction is how much of the budget window must pass before
+// the pace means anything. Before it, the ratio divides by a tiny elapsed
+// fraction and the burn-rate fallback extrapolates the first minutes of
+// spend, so a small early spend reads as a large ratio.
+const paceMinElapsedFraction = 0.05
+
 // ComputeBudgetPace returns the pace of spend, or ok=false when there is no
-// budget to pace against (no limit and no gauge) or the window has not
-// started.
+// budget to pace against (no limit and no gauge), the window has not
+// started, or less than paceMinElapsedFraction of it has passed.
 //
 //	expected = limit × elapsed ÷ period
 //	ratio    = actual ÷ expected
@@ -80,6 +86,13 @@ func ComputeBudgetPace(in BudgetPaceInput) (BudgetPace, bool) {
 	}
 	if elapsed > period {
 		elapsed = period
+	}
+	// The first minutes of a window are all noise: a small early spend over
+	// a tiny elapsed fraction reads as a ratio far above the upper
+	// threshold, which in on mode would offload a role right after every
+	// rollover. No pace until part of the window has passed.
+	if float64(elapsed) < paceMinElapsedFraction*float64(period) {
+		return BudgetPace{}, false
 	}
 	pace := BudgetPace{
 		ElapsedFraction: elapsed.Hours() / period.Hours(),
@@ -196,8 +209,10 @@ func DecidePaceOffload(in PaceOffloadInput) PaceOffloadDecision {
 	apply := mode == PaceOffloadModeOn || manual
 
 	// A role whose contributor went offline comes back first, whatever the
-	// pace: nobody is working it.
-	if !manual && mode != config.PaceOffloadOff {
+	// pace: nobody is working it. The kill switch stops this like every
+	// other automatic step; the owner can still return the role with
+	// "Hand back now".
+	if !manual && mode != config.PaceOffloadOff && !policy.Stopped {
 		online := map[string]bool{}
 		for _, c := range in.Contributors {
 			online[c.ID] = c.Online

@@ -237,7 +237,7 @@ func TestComputeBudgetPaceTinyBurnDoesNotOverflow(t *testing.T) {
 	in := BudgetPaceInput{
 		Limit: 1_000_000_000, Spend: 200,
 		WindowStart: paceT0, WindowEnd: paceT0.Add(7 * 24 * time.Hour),
-		Now: paceT0.Add(time.Hour),
+		Now: paceT0.Add(24 * time.Hour),
 	}
 	p, ok := ComputeBudgetPace(in)
 	if !ok {
@@ -254,6 +254,51 @@ func TestComputeBudgetPaceTinyBurnDoesNotOverflow(t *testing.T) {
 		RoleSpend: map[string]int64{"reviewer": 1}, Contributors: paceContributors(), Now: in.Now})
 	if d.Action != PaceActionNone {
 		t.Fatalf("tiny early spend = %+v, want none", d)
+	}
+}
+
+// The first minutes of a window are all noise: a small early spend reads as
+// a large ratio, so there is no pace, and no offload right after a rollover
+// (#24947 review).
+func TestComputeBudgetPaceTooEarlyInWindow(t *testing.T) {
+	in := BudgetPaceInput{
+		Limit: 1_000_000, Spend: 1_000, // 0.1% spent
+		WindowStart: paceT0, WindowEnd: paceT0.Add(7 * 24 * time.Hour),
+		Now: paceT0.Add(5 * time.Minute), // 0.05% elapsed → ratio ≈ 2
+	}
+	if p, ok := ComputeBudgetPace(in); ok {
+		t.Fatalf("5 minutes into the window = pace %+v, want no pace yet", p)
+	}
+	d := DecidePaceOffload(PaceOffloadInput{Mode: config.PaceOffloadOn,
+		Pace: BudgetPace{Ratio: 2}, RoleSpend: map[string]int64{"reviewer": 1},
+		Contributors: paceContributors(), Now: in.Now})
+	if d.Action != PaceActionNone {
+		t.Fatalf("too early in on mode = %+v, want none", d)
+	}
+	in.Now = paceT0.Add(7 * 24 * time.Hour / 10) // 10% of the window
+	p, ok := ComputeBudgetPace(in)
+	if !ok || !near(p.Ratio, 0.01) {
+		t.Fatalf("10%% into the window = ok=%v pace %+v, want a pace with ratio 0.01", ok, p)
+	}
+}
+
+// The kill switch stops the offline hand-back too: it is an automatic step.
+// "Hand back now" still works (#24947 review).
+func TestPaceOffloadKillSwitchStopsOfflineHandBack(t *testing.T) {
+	o := &PaceOffloader{}
+	in := paceInput(config.PaceOffloadOn, 1.5)
+	if d, _ := o.Step(in); d.Action != PaceActionOffload {
+		t.Fatalf("first step = %+v", d)
+	}
+	in.Now = paceT0.Add(time.Minute) // inside the cool-down
+	in.Contributors[4].Online = false
+	in.Policy.Stopped = true
+	if d, _ := o.Step(in); d.Action != PaceActionNone || len(o.Offloaded()) != 1 {
+		t.Fatalf("kill switch with an offline contributor = %+v, want none", d)
+	}
+	in.Force = PaceActionHandBack
+	if d, _ := o.Step(in); d.Action != PaceActionHandBack || len(o.Offloaded()) != 0 {
+		t.Fatalf("Hand back now under the kill switch = %+v, want the role back", d)
 	}
 }
 
