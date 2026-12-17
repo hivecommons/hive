@@ -1,0 +1,1 @@
+- Fix hub navbar overlap and rebalance beginner rows (#24723)
