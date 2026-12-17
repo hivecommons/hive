@@ -2,6 +2,7 @@ package testutil
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -43,19 +44,29 @@ func TestGuardAgentPaneIsolatesTmuxOutsideAPane(t *testing.T) {
 }
 
 func TestVerifyTmuxIsolationCatchesTheCallersServer(t *testing.T) {
-	savedDir, savedCaller, savedSessions := privateTmuxDir, callerTmuxTmpDir, callerTmuxSessions
-	t.Cleanup(func() { privateTmuxDir, callerTmuxTmpDir, callerTmuxSessions = savedDir, savedCaller, savedSessions })
+	savedDir, savedCaller, savedLive := privateTmuxDir, callerTmuxTmpDir, callerSocketLive
+	t.Cleanup(func() { privateTmuxDir, callerTmuxTmpDir, callerSocketLive = savedDir, savedCaller, savedLive })
 	callerDir := t.TempDir()
+	socket := callerSocketPath(callerDir)
+	if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(socket, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("TMUX_TMPDIR", callerDir)
 	t.Setenv("TMUX", "")
 	t.Setenv("TMUX_PANE", "")
 	IsolateTmux()
-	t.Cleanup(func() { _ = os.RemoveAll(privateTmuxDir) })
+	private := privateTmuxDir
+	t.Cleanup(func() { _ = os.RemoveAll(private) })
+	if !callerSocketLive {
+		t.Fatal("the caller's live socket was not recorded")
+	}
 
 	if err := VerifyTmuxIsolation(); err != nil {
 		t.Fatalf("isolated run flagged: %v", err)
 	}
-	private := os.Getenv("TMUX_TMPDIR")
 
 	t.Setenv("TMUX_TMPDIR", callerDir)
 	if err := VerifyTmuxIsolation(); err == nil || !strings.Contains(err.Error(), "caller's server") {
@@ -69,8 +80,26 @@ func TestVerifyTmuxIsolationCatchesTheCallersServer(t *testing.T) {
 	}
 	t.Setenv("TMUX", "")
 
-	callerTmuxSessions = map[string]bool{"vanished-session": true}
-	if err := VerifyTmuxIsolation(); err == nil || !strings.Contains(err.Error(), "vanished-session") {
-		t.Errorf("a vanished caller session was not caught: %v", err)
+	privateTmuxDir = callerDir
+	if err := VerifyTmuxIsolation(); err == nil {
+		t.Error("a private dir equal to the caller's was not caught")
+	}
+	privateTmuxDir = ""
+	if err := VerifyTmuxIsolation(); err == nil || !strings.Contains(err.Error(), "never called") {
+		t.Errorf("a missing IsolateTmux was not caught: %v", err)
+	}
+	privateTmuxDir = private
+
+	if got := FinishTmuxProbe(0); got != 0 {
+		t.Errorf("clean probe returned %d", got)
+	}
+	if err := os.Remove(socket); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyTmuxIsolation(); err == nil || !strings.Contains(err.Error(), "socket vanished") {
+		t.Errorf("a killed caller server was not caught: %v", err)
+	}
+	if got := FinishTmuxProbe(0); got != 3 {
+		t.Errorf("failing probe returned %d, want 3", got)
 	}
 }

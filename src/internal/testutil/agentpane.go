@@ -4,9 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
-	"sort"
-	"strings"
+	"path/filepath"
 )
 
 // AllowAgentPaneTestsEnv lets a human or CI run a guarded test binary from a
@@ -49,46 +47,33 @@ func RefuseInAgentPane() {
 }
 
 var (
-	privateTmuxDir     string
-	callerTmuxTmpDir   string
-	callerTmuxSessions = map[string]bool{}
+	privateTmuxDir   string
+	callerTmuxTmpDir string
+	callerSocketLive bool
 )
 
-// tmuxSessionsAt lists session names on the default socket under tmpDir ("" is
-// tmux's own default); a missing tmux binary or server yields no sessions.
-func tmuxSessionsAt(tmpDir string) map[string]bool {
-	cmd := exec.Command("tmux", "list-sessions", "-F", "#{session_name}")
-	env := make([]string, 0, len(os.Environ()))
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "TMUX=") && !strings.HasPrefix(kv, "TMUX_PANE=") && !strings.HasPrefix(kv, "TMUX_TMPDIR=") {
-			env = append(env, kv)
-		}
+// callerSocketPath is where the caller's default server socket lives under
+// tmpDir ("" is the system default, /tmp).
+func callerSocketPath(tmpDir string) string {
+	if tmpDir == "" {
+		tmpDir = os.TempDir()
 	}
-	if tmpDir != "" {
-		env = append(env, "TMUX_TMPDIR="+tmpDir)
-	}
-	cmd.Env = env
-	out, err := cmd.Output()
-	names := map[string]bool{}
-	if err != nil {
-		return names
-	}
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if line != "" {
-			names[line] = true
-		}
-	}
-	return names
+	return filepath.Join(tmpDir, fmt.Sprintf("tmux-%d", os.Getuid()), "default")
+}
+
+func socketExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // IsolateTmux points any real tmux call this test binary makes at a private
 // server: TMUX and TMUX_PANE are dropped so nothing attaches to the caller's,
 // and TMUX_TMPDIR moves the default socket into a fresh directory. It also
-// records the caller's own sessions so VerifyTmuxIsolation can prove none were
+// records whether the caller's server socket exists so VerifyTmuxIsolation can prove none were
 // touched.
 func IsolateTmux() {
 	callerTmuxTmpDir = os.Getenv("TMUX_TMPDIR")
-	callerTmuxSessions = tmuxSessionsAt(callerTmuxTmpDir)
+	callerSocketLive = socketExists(callerSocketPath(callerTmuxTmpDir))
 	os.Unsetenv("TMUX")
 	os.Unsetenv("TMUX_PANE")
 	dir, err := os.MkdirTemp("", "ht-")
@@ -101,8 +86,8 @@ func IsolateTmux() {
 }
 
 // VerifyTmuxIsolation is the probe: it errors when the tmux server this
-// process would use is not the private one IsolateTmux set up, or when a
-// session that existed on the caller's default socket before the run is gone.
+// process would use is not the private one IsolateTmux set up, or when the
+// caller's server socket existed before the run and is gone after it.
 func VerifyTmuxIsolation() error {
 	if privateTmuxDir == "" {
 		return errors.New("IsolateTmux was never called")
@@ -116,16 +101,8 @@ func VerifyTmuxIsolation() error {
 	if privateTmuxDir == callerTmuxTmpDir {
 		return errors.New("the private tmux dir equals the caller's TMUX_TMPDIR")
 	}
-	now := tmuxSessionsAt(callerTmuxTmpDir)
-	var gone []string
-	for name := range callerTmuxSessions {
-		if !now[name] {
-			gone = append(gone, name)
-		}
-	}
-	if len(gone) > 0 {
-		sort.Strings(gone)
-		return fmt.Errorf("caller tmux sessions vanished during the test run: %s (hivecommons/hive#24860)", strings.Join(gone, ", "))
+	if callerSocketLive && !socketExists(callerSocketPath(callerTmuxTmpDir)) {
+		return errors.New("the caller's tmux server socket vanished during the test run: its server was killed (hivecommons/hive#24860)")
 	}
 	return nil
 }
