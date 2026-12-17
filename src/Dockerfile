@@ -660,6 +660,15 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
 # Instead, fetch the exact per-arch artifact and SHA-256 from the release
 # manifest, the same posture as the agy layer above:
 #   https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=${MUSE_VERSION}&file=manifest.json
+# The SHA-256 ARGs below are that manifest's own published checksums
+# (artifacts.x86_linux.checksum / artifacts.aarch64_linux.checksum), not
+# digests computed from our own download: cli-pin-bump.sh resolves the channel
+# manifest (api.meta.ai/muse-code/channels/muse-stable), follows its
+# manifest_url to this release manifest, and refuses to emit a pin unless the
+# downloaded artifact's SHA-256 equals the manifest value — so a pin can only
+# land when the download and the vendor-published checksum agree. Re-verify
+# any pin straight against the vendor, no repo tooling needed:
+#   curl -fsSL '<manifest URL above>' | jq -r '.artifacts | to_entries[] | "\(.key) \(.value.checksum)"'
 #
 # SIZE: this is a ~250-265 MB static binary per arch — by far the largest CLI
 # layer in this image. That cost is deliberate and worth stating: muse is the

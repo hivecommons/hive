@@ -286,6 +286,13 @@ RUN chmod +x /usr/local/bin/install-copilot-exec-shim.sh && \
 # checksum when the server volunteers one, which pins nothing. The exact
 # per-arch artifact and SHA-256 below come from the release manifest
 # (…/download/?channel=muse&version=${MUSE_VERSION}&file=manifest.json).
+# Those SHA-256s are the manifest's own published checksums, not digests
+# computed from our own download: cli-pin-bump.sh only emits a muse pin when
+# the downloaded artifact's SHA-256 equals the manifest value it walked to
+# via the channel manifest (api.meta.ai/muse-code/channels/muse-stable), so
+# vendor publication and download must agree. Re-verify any pin straight
+# against the vendor, no repo tooling needed:
+#   curl -fsSL '<manifest URL above>' | jq -r '.artifacts | to_entries[] | "\(.key) \(.value.checksum)"'
 #
 # ~250-265 MB per arch — the largest CLI in this image by a wide margin. Muse
 # is the only contributor backend besides Claude Code with its own OS sandbox
