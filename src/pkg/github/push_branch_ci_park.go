@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
@@ -41,6 +43,57 @@ var pushBranchParkRecheck = time.Minute
 // the queue for longer must not hold an agent's work forever; the push is
 // then released whatever the run's state.
 var pushBranchParkMax = 6 * time.Hour
+
+// pushBranchMinIntervalEnv overrides pushBranchMinInterval with a Go duration
+// ("10m"); "0" turns the per-PR pacing off.
+const pushBranchMinIntervalEnv = "HIVE_PUSH_BRANCH_MIN_INTERVAL"
+
+// defaultPushBranchMinInterval is the least time between two relay pushes to
+// the same open PR branch. Every push is a new head and a full CI run, so a
+// second push inside the window is parked and goes out with whatever commits
+// the agent has added to the local branch by then (one head, not several).
+const defaultPushBranchMinInterval = 10 * time.Minute
+
+// pushBranchMinInterval is the effective pacing window.
+func pushBranchMinInterval() time.Duration {
+	v := strings.TrimSpace(os.Getenv(pushBranchMinIntervalEnv))
+	if v == "" {
+		return defaultPushBranchMinInterval
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		return defaultPushBranchMinInterval
+	}
+	return d
+}
+
+// pushBranchLastPush records when the relay last pushed each repo@branch.
+// In memory: a hive restart forgets it, which only lets one push through early.
+var pushBranchLastPush sync.Map
+
+func pushBranchPaceKey(repo, branch string) string { return strings.ToLower(repo) + "@" + branch }
+
+func recordPushBranchPushed(repo, branch string, at time.Time) {
+	pushBranchLastPush.Store(pushBranchPaceKey(repo, branch), at)
+}
+
+// pushBranchPaceWait returns how much of the pacing window is left for the
+// branch, or 0 when it may be pushed now.
+func pushBranchPaceWait(repo, branch string, now time.Time) time.Duration {
+	window := pushBranchMinInterval()
+	if window <= 0 {
+		return 0
+	}
+	v, ok := pushBranchLastPush.Load(pushBranchPaceKey(repo, branch))
+	if !ok {
+		return 0
+	}
+	at, _ := v.(time.Time)
+	if left := window - now.Sub(at); left > 0 {
+		return left
+	}
+	return 0
+}
 
 // pushBranchRunState is what the park gate learns about the PR a branch heads.
 type pushBranchRunState struct {
@@ -196,6 +249,20 @@ func (c *Client) parkPushBranchIfRunInFlight(ctx context.Context, path string, r
 		c.logger.Warn("push-branch-request watcher: CI run lookup failed, not parking",
 			slog.String("repo", req.Repo), slog.String("branch", branch), slog.String("error", err.Error()))
 		return false
+	}
+	if st.PR != 0 && len(st.InFlight) == 0 && len(st.Failed) == 0 {
+		// Pacing: a recent push to this PR already started a run; batch this
+		// one with the next commits instead of adding another head.
+		if left := pushBranchPaceWait(req.Repo, branch, now); left > 0 {
+			c.writePushBranchResult(path, PushBranchResponse{
+				OK: false, Parked: true, ParkedSince: since.UTC().Format(time.RFC3339),
+				Branch: branch, Attempts: attempts - 1, At: now.UTC().Format(time.RFC3339),
+				Error: fmt.Sprintf("parked: this branch was pushed less than %s ago; the hive pushes it in %s with any commits added since (one head per PR per window, %s). "+
+					"A push answering a failed required check or a review ask is not paced.",
+					pushBranchMinInterval().Round(time.Second), left.Round(time.Second), pushBranchMinIntervalEnv),
+			})
+			return true
+		}
 	}
 	if st.PR == 0 || len(st.InFlight) == 0 {
 		if prev.Parked {
