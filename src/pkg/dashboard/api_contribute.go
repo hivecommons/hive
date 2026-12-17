@@ -823,7 +823,9 @@ func (s *Server) handleContributeRoleTrust(w http.ResponseWriter, r *http.Reques
 	}
 	username := s.resolveVerifiedContributorIdentity(r)
 	if username == "" {
-		resp["reason"] = "caller identity unknown: sign in or present a GitHub token; refusing"
+		reason := "caller identity unknown: sign in or present a GitHub token; refusing"
+		s.recordClankerGateRefusal("", role, reason)
+		resp["reason"] = reason
 		jsonResponse(w, resp)
 		return
 	}
@@ -848,6 +850,7 @@ func (s *Server) handleContributeRoleTrust(w http.ResponseWriter, r *http.Reques
 func (s *Server) handleContributeReviewQueue(w http.ResponseWriter, r *http.Request) {
 	username := s.resolveVerifiedContributorIdentity(r)
 	if username == "" {
+		s.recordClankerGateRefusal("", "reviewer", "GitHub identity required to read the reviewer queue")
 		jsonError(w, "GitHub identity required to read the reviewer queue", http.StatusUnauthorized)
 		return
 	}
