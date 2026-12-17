@@ -117,7 +117,7 @@
         var rows = values.map(function (v, i) {
           var t = times[i] != null ? new Date(times[i]) : null;
           var when = t && !isNaN(t) ? t.toISOString().slice(0, 10) : String(i + 1);
-          return [when, hcFmt(v)];
+          return [when, v == null ? '—' : hcFmt(v)];
         });
         return hcDataTable(['point', 'value'], rows);
       }
@@ -160,7 +160,50 @@
         out += '<text class="hc-axis" x="' + pad + '" y="' + (h - pad) + '">' + hcFmt(ext.min) + '</text>';
         return out;
       }
+      function hcIsGap(v) {
+        return v == null || !isFinite(Number(v));
+      }
+      // hcGapSeries draws a sparkline or line whose null buckets are breaks:
+      // each run of real values is its own polyline and a lone point between
+      // gaps is a dot, so a missing bucket never reads as zero. Opt-in via
+      // opts.gaps; the default series render is unchanged.
+      function hcGapSeries(kind, data, opts) {
+        var raw = hcValues(data).map(function (v) { return hcIsGap(v) ? null : Number(v); });
+        var real = raw.filter(function (v) { return v != null; });
+        if (real.length < 1) return '';
+        var w = opts.width || HC_DEFAULT_W, h = Math.max(opts.height || HC_DEFAULT_H, HC_MIN_H);
+        var pad = opts.pad != null ? opts.pad : 4;
+        var ext = hcExtent(real);
+        var aria = opts.ariaLabel || hcSummary(kind, real.length, ext, real[real.length - 1]);
+        var plotW = Math.max(1, w - pad * 2), plotH = Math.max(1, h - pad * 2);
+        var range = ext.max - ext.min || 1;
+        var xy = function (v, i) {
+          var x = pad + (raw.length === 1 ? plotW / 2 : (i / (raw.length - 1)) * plotW);
+          return [x, pad + plotH - ((v - ext.min) / range) * plotH];
+        };
+        var runs = [], cur = [];
+        raw.forEach(function (v, i) {
+          if (v == null) { if (cur.length) runs.push(cur); cur = []; } else cur.push(xy(v, i));
+        });
+        if (cur.length) runs.push(cur);
+        var r = opts.dotRadius || 2;
+        var body = opts.grid === false ? '' : hcGrid(ext, w, h, pad);
+        runs.forEach(function (pts) {
+          if (pts.length === 1) {
+            body += '<circle class="hc-dot hc-gap-dot" cx="' + pts[0][0].toFixed(1) + '" cy="' + pts[0][1].toFixed(1) + '" r="' + r + '"/>';
+            return;
+          }
+          body += '<polyline class="hc-line" points="' + pts.map(function (p) { return p[0].toFixed(1) + ',' + p[1].toFixed(1); }).join(' ') + '"/>';
+        });
+        var lastRun = runs[runs.length - 1];
+        if (kind === 'sparkline' && lastRun.length > 1) {
+          var last = lastRun[lastRun.length - 1];
+          body += '<circle class="hc-dot" cx="' + last[0].toFixed(1) + '" cy="' + last[1].toFixed(1) + '" r="' + r + '"/>';
+        }
+        return hcWrap(kind, hcSvgOpen(w, h, aria) + body + '</svg>', hcSeriesTable(raw, hcTimes(data)), opts);
+      }
       function hcSeriesChart(kind, data, opts) {
+        if (opts.gaps && (kind === 'sparkline' || kind === 'line')) return hcGapSeries(kind, data, opts);
         var values = hcValues(data).map(hcNum);
         if (values.length < 1) return '';
         var times = hcTimes(data);

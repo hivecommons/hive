@@ -98,7 +98,9 @@ jobs:
     runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     outputs:
-      run-go-security: ${{ steps.scope.outputs.run-go-security }}
+      # A refresh-only head (src/docs/ci-refresh-only-heads.md) scans nothing new:
+      # the scan jobs skip and report success, as on an out-of-scope diff.
+      run-go-security: ${{ steps.refresh.outputs.refresh_only == 'true' && 'false' || steps.scope.outputs.run-go-security }}
       # Non-code diff classification: true only on a pull request whose every
       # changed path is provably outside the Go and runtime surface (see
       # .github/scripts/non-code-diff.sh). The scan jobs below skip on it,
@@ -124,7 +126,23 @@ jobs:
           sparse-checkout: |
             .github/scripts/non-code-diff.sh
             .github/scripts/go-security-scope.py
+            .github/scripts/refresh-only-head.sh
           fetch-depth: 1
+      - name: Detect refresh-only head
+        id: refresh
+        if: github.event_name == 'pull_request' && !inputs.integration_candidate
+        continue-on-error: true
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_PATH: .github/workflows/go-security-analysis.yml
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/refresh-only-head.sh
       - name: Decide whether Go security checks need real scans
         id: scope
         env:

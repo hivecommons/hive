@@ -35,7 +35,7 @@ func TestTopbarPhoneStripScrollsInsteadOfClipping(t *testing.T) {
 		t.Error("the phone right strip is packed to the end again; its overflow would be cut off past the start edge")
 	}
 	for _, want := range []string{
-		`id="oc-waiting-on-you" data-action="showWaitingOnYou" data-count="0"`,
+		`id="oc-waiting-on-you" data-action="showYourTurn" data-arg0="all" data-count="0"`,
 		"pill.setAttribute('data-count', String(w.count));",
 		"function initTopbarStripScroll() {",
 		"initTopbarStripScroll();",

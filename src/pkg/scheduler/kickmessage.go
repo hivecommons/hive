@@ -699,7 +699,7 @@ func (s *Scheduler) buildAgentMessageFor(agentName, repo string, includeRepos bo
 	// L5/L6 packs ship the lane as a separate template-less "adjudicator"
 	// agent (hivecommons/hive#9477). A kick_template on a reviewer-role
 	// agent shadows the lane.
-	if s.agentRole(agentName) == RoleReviewer {
+	if strings.EqualFold(strings.TrimSpace(s.agentRole(agentName)), RoleReviewer) {
 		return s.buildReviewerLaneMessage(agentName, actionable)
 	}
 	switch baseName {
@@ -983,9 +983,19 @@ func (s *Scheduler) addTaskMCPPointer(agentName, message string, elideStuffed bo
 	return section + message
 }
 
-const issuePriorityNote = "Issue priority: human-filed and priority-labelled issues are listed first; work them before hive-filed.\n"
+const issuePriorityNote = "Issue priority: end-user customer issues are listed first, then human-filed and priority-labelled issues; work them before hive-filed.\n"
 
 func issuePriorityMarker(issue github.Issue) string {
+	if issue.EndUser {
+		// "[end-user]": a person the hive classifies as an end user
+		// (customers `end-user` tag) filed it. It leads the list whatever
+		// its labels; a priority label it also carries still names its
+		// scale, so the order is auditable from the kick line alone.
+		if label := github.ActionableIssuePriorityLabel(issue); label != "" {
+			return "[end-user, " + label + ", " + github.ActionableIssuePriority(issue) + "]"
+		}
+		return "[end-user]"
+	}
 	if issue.AuthorIsHuman {
 		if label := github.ActionableIssuePriorityLabel(issue); label != "" {
 			// "[human, priority/critical-urgent, urgent]": the label that

@@ -708,6 +708,7 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 // published, whether on the first attempt or after a refreshed lease.
 func (c *Client) finishPushBranchSuccess(ctx context.Context, path string, req PushBranchRequest, branch, sha string, attempts int, nowFn func() time.Time) {
 	c.deliverAuditRecord(AgentBranchPushedAuditRecord(req.Agent, req.Repo, branch, sha, req.ForceWithLease))
+	recordPushBranchPushed(req.Repo, branch, nowFn())
 	c.writePushBranchResult(path, PushBranchResponse{OK: true, Branch: branch, SHA: sha, Attempts: attempts, At: nowFn().UTC().Format(time.RFC3339)})
 	_ = os.Remove(path)
 	c.notifyAgentAction(AgentAction{Agent: req.Agent, Kind: AgentActionPush, Repo: req.Repo, Branch: branch, SHA: sha, At: nowFn()})

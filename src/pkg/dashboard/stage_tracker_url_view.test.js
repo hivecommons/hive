@@ -113,7 +113,7 @@ test('filterFromUrl: null without am.*, every narrowing filter parses, invalid v
   const v = api.stageTrackerFilterFromUrl(BASE + '?am.kind=issue&am.repo=a/b&am.q=flaky%20test&am.age=1d&am.author=human&am.acted=stuck&am.sort=newest&am.dir=asc&am.labels=Bug,%20stage/050-review,&am.needsHuman=1&am.onHold=true&am.attention=1&am.group=repo');
   assert.deepStrictEqual(Object.assign({}, v.filter, { page: 1 }), Object.assign(api.stageTrackerDefaultFilter(), {
     kind: 'issue', repo: 'a/b', q: 'flaky test', age: '1d', author: 'human', acted: 'stuck', sort: 'newest', dir: 'asc',
-    labels: ['bug', 'stage/050-review'], needsHuman: true, onHold: true, attention: true,
+    labels: ['bug', 'stage/050-review'], waitingOnYou: true, yourTurn: true, onHold: true, attention: true,
   }));
   assert.strictEqual(v.group, 'repo');
   const bad = api.stageTrackerFilterFromUrl(BASE + '?am.kind=nope&am.age=forever&am.author=x&am.acted=y&am.sort=z&am.dir=up&am.needsHuman=0&am.group=stage&am.waitingOnYou=1&am.unknown=1');

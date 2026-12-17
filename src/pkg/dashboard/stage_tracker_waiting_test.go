@@ -37,23 +37,28 @@ func TestStageTrackerWaitingOnHuman_KindsAndAttribution(t *testing.T) {
 		// …unless the decision timed out: nothing re-runs it, so the row
 		// waits on a person by its real stage (projectbluefin/bluefin-bling#128).
 		{Repo: "o/r", Number: 64, Kind: "pr", Stage: stagelabels.NeedsDecision.Number(), Decided: &StageTrackerDecided{Effect: decidedEffectTimedOut}},
-		// a nested PR is counted once, under its issue.
+		// a nested PR under a waiting issue is counted once, as the issue
+		// (it keeps its own flag); under an issue that is not waiting it
+		// counts itself (hivecommons/hive#24928).
 		{Repo: "o/r", Number: 63, Kind: "pr", Stage: stagelabels.NeedsDecision.Number(), NestedUnder: 20},
+		{Repo: "o/r", Number: 80, Kind: "issue", Stage: 30},
+		{Repo: "o/r", Number: 81, Kind: "pr", Stage: stagelabels.NeedsDecision.Number(), NestedUnder: 80},
 		// an ordinary in-flight PR waits on nobody.
 		{Repo: "o/r", Number: 70, Kind: "pr", Stage: 60},
 	}
 	got := stageTrackerWaitingOnHuman(items)
-	if got.Count != 7 || len(got.Items) != 7 {
-		t.Fatalf("count = %d (%d items), want 7: %+v", got.Count, len(got.Items), got.Items)
+	if got.Count != 8 || len(got.Items) != 8 {
+		t.Fatalf("count = %d (%d items), want 8: %+v", got.Count, len(got.Items), got.Items)
 	}
 	want := map[int][2]string{
+		81:    {waitKindNeedsDecision, waitWhoOperator},
 		15312: {waitKindNeedsDecision, waitWhoOperator},
 		64:    {waitKindNeedsDecision, waitWhoOperator},
 		20:    {waitKindNeedsDecision, waitWhoOperator},
 		15433: {waitKindReadyForHumanMerge, waitWhoOperator},
 		30:    {waitKindApproveNeeded, waitWhoOperator},
 		41:    {waitKindReturnedOffline, "karibhou"},
-		50:    {waitKindOther, waitWhoOperator},
+		50:    {waitKindTriage, waitWhoOperator},
 	}
 	for _, w := range got.Items {
 		exp, ok := want[w.Number]
@@ -73,13 +78,18 @@ func TestStageTrackerWaitingOnHuman_KindsAndAttribution(t *testing.T) {
 		t.Errorf("order = %d, %d; want 20 then 15312", got.Items[0].Number, got.Items[1].Number)
 	}
 	// Per-item flags mirror the block so the SPA filter shares one truth.
+	// #63 is flagged though the block counts it as its issue #20.
+	flags := map[int]string{63: waitKindNeedsDecision}
+	for n, w := range want {
+		flags[n] = w[0]
+	}
 	for _, it := range items {
-		_, flagged := want[it.Number]
+		kind, flagged := flags[it.Number]
 		if it.WaitingOnYou != flagged {
 			t.Errorf("#%d: waiting_on_you = %v, want %v", it.Number, it.WaitingOnYou, flagged)
 		}
-		if flagged && it.WaitKind != want[it.Number][0] {
-			t.Errorf("#%d: wait_kind = %q, want %q", it.Number, it.WaitKind, want[it.Number][0])
+		if flagged && it.WaitKind != kind {
+			t.Errorf("#%d: wait_kind = %q, want %q", it.Number, it.WaitKind, kind)
 		}
 	}
 }

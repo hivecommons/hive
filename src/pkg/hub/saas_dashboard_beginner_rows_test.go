@@ -103,11 +103,13 @@ func TestHubBeginnerRowActivityHonesty(t *testing.T) {
 	}
 }
 
-// TestHubBeginnerRowSinglePrimaryAction: exactly one action per row. The old
-// per-card "Something needs fixing" link is gone from the rows, and so is the
+// TestHubBeginnerRowSinglePrimaryAction: exactly one PRIMARY action per row.
+// The row's secondary management actions live behind the shared ⋯ menu
+// (hiveMenuHTML), which is not a second primary action. The old per-card
+// "Something needs fixing" link is gone from the rows, and so is the
 // page-level "N hives need attention" strip (it repeated the row's own state
-// word and counted alerts rather than hives), so no second action may appear
-// inside renderBeginnerHives.
+// word and counted alerts rather than hives), so no second primary action may
+// appear inside renderBeginnerHives.
 func TestHubBeginnerRowSinglePrimaryAction(t *testing.T) {
 	html := dashScript(t)
 	start := strings.Index(html, "function renderBeginnerHives(")

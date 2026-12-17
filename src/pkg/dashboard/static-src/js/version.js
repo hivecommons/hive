@@ -916,13 +916,16 @@
       ctx = ctx || {};
       const fullHash = String(v && v.hash || 'unknown');
       const shortHash = versionShortSHA(v && (v.short || v.hash)) || 'unknown';
-      const deliveryLabel = ctx.deliveryLabel || versionDeliveryLabel(v || {}) || 'unknown';
+      // A failed read with no earlier success has no channel or tracking to
+      // report: show the dash, not a literal "unknown" (#24916).
+      const noVersionData = !!(ctx.fetchError && !ctx.staleVersion);
+      const deliveryLabel = noVersionData ? '' : (ctx.deliveryLabel || versionDeliveryLabel(v || {}) || 'unknown');
       const targetHash = ctx.offeredUpgradeHash || (v && v.latestHash) || '';
       const targetShort = ctx.offeredUpgradeShort || versionShortSHA(targetHash) || '';
       const compareURL = versionCompareURL(fullHash, targetHash);
       const lastUpgrade = versionLastUpgradeText(v);
       const commitURL = 'https://github.com/hivecommons/hive/commit/' + encodeURIComponent(fullHash);
-      const trackingText = versionTrackingSummary(v || {}, deliveryLabel);
+      const trackingText = noVersionData ? '' : versionTrackingSummary(v || {}, deliveryLabel);
       const statusText = ctx.statusText || versionStatusSummary(v || {}, targetShort);
       const cadence = versionCadenceLabel(v || {});
       const au = (v && v.autoUpdate) || {};
@@ -931,8 +934,8 @@
         : versionDashHTML('running commit is unavailable');
       const row = function(label, valueHTML, title) { return '<div class="oc-version-row"' + (title ? ' title="' + escapeHtml(title) + '"' : '') + '><span>' + escapeHtml(label) + '</span>' + valueHTML + '</div>'; };
       const value = function(text, title) { return '<strong title="' + escapeHtml(title || text || '') + '">' + escapeHtml(text || '—') + '</strong>'; };
-      const upgradeActionHTML = renderVersionUpgradeAction(v || {}, ctx).trim();
-      const copyLines = ['Hive ' + shortHash].concat(v && v.release ? ['release ' + v.release] : []).concat(['hash ' + fullHash, 'channel ' + deliveryLabel, 'tracking ' + trackingText, 'cadence ' + (cadence || '—'), statusText]);
+      const upgradeActionHTML = ctx.fetchError ? '' : renderVersionUpgradeAction(v || {}, ctx).trim();
+      const copyLines = ['Hive ' + shortHash].concat(v && v.release ? ['release ' + v.release] : []).concat(['hash ' + fullHash, 'channel ' + (deliveryLabel || '—'), 'tracking ' + (trackingText || '—'), 'cadence ' + (cadence || '—'), statusText]);
       if (v && v.last_seen_stdio_build) {
         copyLines.push('stdio ' + v.last_seen_stdio_build);
       }
@@ -958,9 +961,13 @@
       }
       html += row('Channel', deliveryLabel ? value(deliveryLabel) : versionDashHTML('release channel is unavailable'), deliveryLabel || 'release channel is unavailable');
       html += row('Tracking', trackingText ? value(trackingText, versionTrackingTooltip(v || {})) : versionDashHTML('hub has not sent a policy yet'), trackingText || 'hub has not sent a policy yet');
-      html += row('Status', statusText ? value(statusText, (v && v.autoUpdate && v.autoUpdate.detail) || statusText) : versionDashHTML('status is still loading'), statusText || 'status is still loading');
+      if (ctx.fetchError) {
+        html += row('Status', '<strong class="text-danger" title="' + escapeHtml(statusText) + '">⚠ ' + escapeHtml(statusText) + '</strong>', statusText);
+      } else {
+        html += row('Status', statusText ? value(statusText, (v && v.autoUpdate && v.autoUpdate.detail) || statusText) : versionDashHTML('status is still loading'), statusText || 'status is still loading');
+      }
       html += row('Cadence', cadence ? value(cadence) : versionDashHTML('hub has not sent a policy yet'), cadence || 'hub has not sent a policy yet');
-      if (au.enabled !== false && au.state !== 'disabled' && au.state !== 'paused') {
+      if (!(ctx.fetchError && !ctx.staleVersion) && au.enabled !== false && au.state !== 'disabled' && au.state !== 'paused') {
         const nextAt = au.nextUpdateAt ? new Date(au.nextUpdateAt) : null;
         const nextOK = nextAt && !isNaN(nextAt.getTime());
         const nextStatus = au.nextUpdateStatus || '';
@@ -1022,14 +1029,16 @@
       const stateChip = !upgrading && serverState && (serverState.state === 'draining' || serverState.state === 'missed')
         ? '<span class="oc-version-state-pill is-' + escapeHtml(serverState.state) + '" title="' + escapeHtml(serverState.detail || versionUpgradeStateText(serverState)) + '">' + escapeHtml(versionStateLabel(serverState.state)) + (serverState.state === 'draining' && serverState.drainRemainingS > 0 ? ' ' + escapeHtml(versionFormatDuration(serverState.drainRemainingS)) : '') + '</span>'
         : '';
-      const progressGlyph = (progress && progress.completedAt ? '<span class="text-success" title="Upgrade complete">✓</span>' : '') + stateChip;
+      const errorGlyph = ctx.fetchError ? '<span class="oc-version-fetch-error text-danger" title="' + escapeHtml(ctx.fetchError) + '">⚠</span>' : '';
+      const progressGlyph = (progress && progress.completedAt ? '<span class="text-success" title="Upgrade complete">✓</span>' : '') + stateChip + errorGlyph;
       if (chip.classList && chip.classList.toggle) chip.classList.toggle('is-upgrading', !!upgrading);
-      const html = upgrading ? versionNavbarUpgradeHTML(progress, v) + '<span class="oc-version-chip-chevron" aria-hidden="true">▼</span>' :
+      const html = upgrading ? versionNavbarUpgradeHTML(progress, v) + errorGlyph + '<span class="oc-version-chip-chevron" aria-hidden="true">▼</span>' :
+        (ctx.fetchError && !fullHash && !v.short) ? '<span class="oc-version-sha">version unavailable</span>' + errorGlyph + '<span class="oc-version-chip-chevron" aria-hidden="true">▼</span>' :
         (v.release ? '<span class="oc-version-release">v' + escapeHtml(String(v.release).replace(/^v/i, '')) + '</span>' : '') +
         '<span class="oc-version-sha" title="' + escapeHtml(fullHash || shortHash) + '">' + escapeHtml(shortHash) + '</span>' +
         (channel ? '<span class="oc-version-channel">' + escapeHtml(channel) + '</span>' : '') + progressGlyph + updateDot + '<span class="oc-version-chip-chevron" aria-hidden="true">▼</span>';
       versionSetHTMLPreservingUpgradeBee(chip, html, upgrading ? versionUpgradeKey(progress) : '');
-      chip.title = (v.release ? 'Release ' + v.release + ' — ' : '') + (progress && !progress.completedAt ? 'Upgrade in progress — Version & upgrade details' : 'Version & upgrade details');
+      chip.title = (v.release ? 'Release ' + v.release + ' — ' : '') + (progress && !progress.completedAt ? 'Upgrade in progress — Version & upgrade details' : 'Version & upgrade details') + (ctx.fetchError ? ' — ' + ctx.fetchError : '');
       chip.setAttribute('aria-label', upgrading ? 'Upgrade in progress' + (progress.targetShort ? ' to ' + progress.targetShort : '') + ' — Version & upgrade details' : 'Version & upgrade details');
     }
 
@@ -1074,9 +1083,44 @@
       setTimeout(function() { if (block) block.classList.remove('oc-version-focus-pulse'); }, 1200);
     }
 
+    // versionFetchErrorText names a failed /api/version read. A 401/403 means
+    // this browser is not signed in (the fetch wrapper in core.js has already
+    // tried its re-login path by the time the answer reaches us); anything
+    // else is a failed check, never "Version current" (#24916).
+    function versionFetchErrorText(status) {
+      if (status === 401 || status === 403) return 'Not signed in: reload to sign in again';
+      if (status) return 'Version check failed (HTTP ' + status + ')';
+      return 'Version check failed';
+    }
+
+    // versionRenderFetchError paints the chip and menu for a failed read. The
+    // last good version data stays on screen, marked stale; with none, the
+    // surfaces say only that the read failed. Either way no upgrade action is
+    // offered, so a failed read never leaves a perpetual "Checking…" button.
+    function versionRenderFetchError(status) {
+      const message = versionFetchErrorText(status);
+      const last = window._lastVersionData && (window._lastVersionData.hash || window._lastVersionData.short) ? window._lastVersionData : null;
+      const prev = last ? (window._lastVersionContext || {}) : {};
+      const ctx = Object.assign({}, prev, {
+        fetchError: message,
+        staleVersion: !!last,
+        hasUpgrade: false,
+        upgradeHTML: '',
+        statusText: last ? message + ' (showing last known version)' : message,
+        upgradeProgress: prev.upgradeProgress || null
+      });
+      window._lastVersionContext = ctx;
+      renderVersionSurfaces(last || {}, ctx);
+    }
+
     async function fetchGitVersion() {
       try {
         const res = await fetch('/api/version');
+        if (!res || !res.ok) {
+          versionRenderFetchError(res ? res.status : 0);
+          if (typeof versionScheduleUpgradePoll === 'function') versionScheduleUpgradePoll(typeof versionReadUpgradeProgress === 'function' ? versionReadUpgradeProgress() : null);
+          return;
+        }
         const v = await res.json();
         const el = document.getElementById('git-version');
         const ocEl = document.getElementById('oc-git-version');
@@ -1179,6 +1223,7 @@
         window._lastVersionHTML = legacyHTML;
         renderReleaseStatus(v.releaseStatus);
       } catch (_) {
+        try { versionRenderFetchError(0); } catch (e) {}
         if (typeof versionScheduleUpgradePoll === 'function') versionScheduleUpgradePoll(typeof versionReadUpgradeProgress === 'function' ? versionReadUpgradeProgress() : null);
       }
     }

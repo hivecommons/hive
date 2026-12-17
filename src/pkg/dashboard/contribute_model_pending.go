@@ -97,14 +97,13 @@ func (s *wsSession) settleModelPending(msg WSMessage, now time.Time) (stop bool)
 	allowed, _ := h.checkModelAllowedFor(profile, msg.Model)
 	switch {
 	case allowed:
-		source := sanitizeModelSource(msg.ModelSource)
-		resolved := sanitizeResolvedModel(source, msg.ResolvedModel)
 		c.mu.Lock()
 		c.modelPendingSince = time.Time{}
 		if msg.Model != "" {
-			c.model, c.modelSource, c.resolvedModel = msg.Model, source, resolved
+			c.model = msg.Model
+			c.setModelProvenanceLocked(msg)
 			if c.profile != nil {
-				c.profile.Model, c.profile.ModelSource, c.profile.ResolvedModel = msg.Model, source, resolved
+				c.profile.Model = msg.Model
 			}
 		}
 		c.mu.Unlock()

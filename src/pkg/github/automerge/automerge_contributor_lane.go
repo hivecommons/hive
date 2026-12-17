@@ -201,8 +201,13 @@ type ContributorLanePolicy struct {
 	// RequireReviewerVerdict gates on ContributorLaneVerdict when a reviewer
 	// is configured.
 	RequireReviewerVerdict bool
-	Repos                  map[string]bool
-	ExcludeLabels          map[string]bool
+	// TrustedApprovalSatisfies is review.trusted_approval_satisfies: a
+	// trusted merger's APPROVED review on the head stands in for a reviewer
+	// verdict the swarm has not written (none, or incomplete) for it
+	// (trustedApprovalStandsInForVerdict, hivecommons/hive#24888).
+	TrustedApprovalSatisfies bool
+	Repos                    map[string]bool
+	ExcludeLabels            map[string]bool
 	// RequireTiers is the set of contributor tiers (lower-case) whose
 	// verified claim makes a PR eligible. Empty admits nobody.
 	RequireTiers map[string]bool
@@ -1660,6 +1665,12 @@ func (c *Engine) evaluateContributorLanePR(ctx context.Context, displayRepo, own
 	approver, humanApproved := c.trustedHumanApprovalForRequiresHuman(ctx, owner, repo, number, headSHA, verdict)
 	if !humanApproved {
 		approver, humanApproved = c.contributorLaneReviewHoldRelease(ctx, displayRepo, owner, repo, number, headSHA, verdict)
+	}
+	if !humanApproved && policy.TrustedApprovalSatisfies {
+		if login, ok := c.trustedApprovalStandsInForVerdict(ctx, owner, repo, number, headSHA, author, verdict); ok {
+			approver, humanApproved = login, true
+			c.info("contributor-lane missing reviewer verdict satisfied by trusted approval", "repo", displayRepo, "pr", number, "head", headSHA, "approver", login)
+		}
 	}
 	files, err := ListChangedFiles(caller, c.gh, owner, repo, pr)
 	if errors.Is(err, hgithub.ErrIncompletePRFileList) {

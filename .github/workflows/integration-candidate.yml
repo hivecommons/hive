@@ -569,6 +569,9 @@ jobs:
     - name: Every bin/ test suite is wired into something (#4363)
       working-directory: .
       run: bash bin/test_bin_suites_wired.sh
+    - name: Every bin/ node test suite is wired into a workflow (#24949)
+      working-directory: .
+      run: bash bin/test_bin_js_suites_wired.sh
     name: contract-tests
     env:
       ACTIONS_CACHE_SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
@@ -634,6 +637,12 @@ jobs:
         node bin/contributor-relay.test.js
         node --test bin/mlx-backend.test.js
         node --test bin/model-rotation.test.js
+        # bin/lib suites (#24949): the agent-pane guard's own test from
+        # #24886 shipped unwired; no workflow ran it, so a regression in
+        # the node side of the guard would have merged green. Glob the
+        # whole directory so the next bin/lib test cannot be missed the
+        # same way; bin/test_bin_js_suites_wired.sh fails if one ever is.
+        node --test bin/lib/*.test.js
     - name: vibe-kanban mirror tests
       working-directory: .
       run: |
@@ -2437,7 +2446,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      run-go-security: ${{ steps.scope.outputs.run-go-security }}
+      run-go-security: ${{ steps.refresh.outputs.refresh_only == 'true' && 'false' || steps.scope.outputs.run-go-security }}
       non-code-diff: ${{ steps.scope.outputs.non-code-diff }}
       scope-govulncheck: ${{ steps.scope.outputs.scope-govulncheck }}
       scope-gosec: ${{ steps.scope.outputs.scope-gosec }}
@@ -2452,7 +2461,23 @@ jobs:
         sparse-checkout: |
           .github/scripts/non-code-diff.sh
           .github/scripts/go-security-scope.py
+          .github/scripts/refresh-only-head.sh
         fetch-depth: 1
+    - name: Detect refresh-only head
+      id: refresh
+      if: github.event_name == 'pull_request' && !true
+      continue-on-error: true
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        EVENT_ACTION: ${{ github.event.action }}
+        BEFORE: ${{ github.event.before }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        BASE_REF: ${{ github.event.pull_request.base.ref }}
+        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        REPO: ${{ github.repository }}
+        WORKFLOW_PATH: .github/workflows/go-security-analysis.yml
+        GH_TOKEN: ${{ github.token }}
+      run: bash .github/scripts/refresh-only-head.sh
     - name: Decide whether Go security checks need real scans
       id: scope
       env:

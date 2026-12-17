@@ -181,9 +181,13 @@ type governorPRModelSummaryRow struct {
 	Configuration       string `json:"configuration"`
 	Legacy              bool   `json:"legacy,omitempty"`
 	Verdict             string `json:"verdict"`
-	Reason              string `json:"reason"`
-	PRs                 int    `json:"prs"`
-	MergedPRs           int    `json:"merged_prs"`
+	// VerdictWhy is the rule that decided Verdict, in plain words and
+	// with the numbers it compared (#24950); Reason summarises the row's
+	// numbers.
+	VerdictWhy governorPRModelVerdictWhy `json:"verdict_why"`
+	Reason     string                    `json:"reason"`
+	PRs        int                       `json:"prs"`
+	MergedPRs  int                       `json:"merged_prs"`
 	// DecidedPRs is merged + closed unmerged, the denominator of MergeRate
 	// and MergeRate's reason. It is rendered beside the rate because the
 	// detail bar divides by PRs (which also counts open PRs), so an operator
@@ -483,6 +487,7 @@ func buildGovernorPRModelsSummaryFacts(resp governorPRModelsResponse, facts *prM
 			p.row.BaselineFirstPassInterval = wilsonCI(base.firstPass, base.merged)
 		}
 		demoted, unavailable := false, false
+		why := prModelVerdictWhyInput{sample: sample, unattributed: prModelSummaryPlaceholder(p.row.Model)}
 		switch {
 		case !p.ok || !p.hasInt:
 			p.row.Verdict = prModelVerdictInsufficient
@@ -497,6 +502,9 @@ func buildGovernorPRModelsSummaryFacts(resp governorPRModelsResponse, facts *prM
 			}
 			p.row.BaselineInterval = []float64{bl, bh}
 			p.row.Verdict = prModelVerdictFor(p.low, p.high, bl)
+			why.judged, why.raw = true, p.row.Verdict
+			why.low, why.high, why.baseLow, why.baseHigh = p.low, p.high, bl, bh
+			why.repoBaseline = hasRepoBaseline && bok
 			// A baseline whose low bound is 0 compares nothing: a row is
 			// not Good only for being above 0 (#24701).
 			if bl <= 0 && p.row.Verdict == prModelVerdictGood {
@@ -508,6 +516,8 @@ func buildGovernorPRModelsSummaryFacts(resp governorPRModelsResponse, facts *prM
 				p.row.Verdict, demoted = prModelVerdictMixed, true
 			}
 		}
+		why.row = p.row
+		p.row.VerdictWhy = prModelVerdictWhyFor(why)
 		p.row.Reason = prModelSummaryReason(p.row, p.counts, sample, prModelSummaryPlaceholder(p.row.Model))
 		if unavailable {
 			p.row.Reason = "Baseline unavailable (its low bound is 0), so this model cannot be judged better than it; " + p.row.Reason

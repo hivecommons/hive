@@ -10,9 +10,9 @@ import (
 	"time"
 )
 
-// Relay drain and resume (#24535).
+// Relay drain, pause, hand-back and resume (#24535).
 //
-// A drain request is a file the relay owns in its instance directory,
+// A drain, pause or hand-back request is a file the relay owns in its instance directory,
 // relay-control.json, beside relay-status.json. The relay polls it, so the
 // same channel reaches native, container and krun relays without a new
 // signal. The request names the relay run it is meant for (the pid and
@@ -23,8 +23,10 @@ import (
 const RelayControlSchemaV1 = "hive.relay.control/v1"
 
 const (
-	relayControlFileName = "relay-control.json"
-	relayDirectiveDrain  = "drain"
+	relayControlFileName   = "relay-control.json"
+	relayDirectiveDrain    = "drain"
+	relayDirectivePause    = "pause"
+	relayDirectiveHandBack = "hand_back"
 )
 
 // ErrRelayNotRunning reports a verb that needs a live relay finding none.
@@ -48,44 +50,55 @@ var relayControlNow = time.Now
 // is already drained succeeds with false. A relay that is not running is
 // ErrRelayNotRunning.
 func DrainRelayInstance(ctx context.Context, instance *ProfileStore) (bool, error) {
+	changed, _, err := requestRelayControl(ctx, instance, relayDirectiveDrain)
+	return changed, err
+}
+
+// requestRelayControl writes a directive for the live relay's current run and
+// returns whether it wrote one, with the request's requested_at. A directive
+// already in force for this run is left alone (changed false), so every verb
+// is idempotent.
+func requestRelayControl(ctx context.Context, instance *ProfileStore, directive string) (bool, string, error) {
 	live, err := RunningContributor(ctx, instance)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	if live == nil {
-		return false, ErrRelayNotRunning
+		return false, "", ErrRelayNotRunning
 	}
 	data, err := os.ReadFile(filepath.Join(instance.dir, "relay-status.json"))
 	if err != nil {
-		return false, fmt.Errorf("relay has not written its status yet; try again shortly: %w", err)
+		return false, "", fmt.Errorf("relay has not written its status yet; try again shortly: %w", err)
 	}
 	var snap relayStatusSnapshot
 	if err := json.Unmarshal(data, &snap); err != nil {
-		return false, fmt.Errorf("read relay status: %w", err)
+		return false, "", fmt.Errorf("read relay status: %w", err)
 	}
 	if snap.PID != live.PID || (live.StartedAt != "" && snap.StartedAt != live.StartedAt) {
-		return false, errors.New("relay has not written its status for this run yet; try again shortly")
+		return false, "", errors.New("relay has not written its status for this run yet; try again shortly")
 	}
 	path := filepath.Join(instance.dir, relayControlFileName)
-	if current, err := readRelayControl(path); err == nil && current.Directive == relayDirectiveDrain &&
+	if current, err := readRelayControl(path); err == nil && current.Directive == directive &&
 		current.PID == snap.PID && current.StartedAt == snap.StartedAt {
-		return false, nil
+		return false, current.RequestedAt, nil
 	}
 	control := relayControlFile{
 		Schema:      RelayControlSchemaV1,
-		Directive:   relayDirectiveDrain,
+		Directive:   directive,
 		PID:         snap.PID,
 		StartedAt:   snap.StartedAt,
-		RequestedAt: relayControlNow().UTC().Format(time.RFC3339),
+		RequestedAt: relayControlNow().UTC().Format(time.RFC3339Nano),
 	}
 	if err := writeRelayControl(path, control); err != nil {
-		return false, err
+		return false, "", err
 	}
-	return true, nil
+	return true, control.RequestedAt, nil
 }
 
-// ResumeRelayInstance withdraws a drain request. It reports whether there was
-// one to withdraw; resuming a relay that is not drained succeeds with false.
+// ResumeRelayInstance withdraws a drain, pause or hand-back request. It
+// reports whether there was one to withdraw; resuming a relay that has none
+// succeeds with false. A paused relay thaws its agent and carries on with the
+// same task; a relay that handed its task back asks for work again.
 func ResumeRelayInstance(_ context.Context, instance *ProfileStore) (bool, error) {
 	path := filepath.Join(instance.dir, relayControlFileName)
 	current, readErr := readRelayControl(path)
@@ -95,7 +108,15 @@ func ResumeRelayInstance(_ context.Context, instance *ProfileStore) (bool, error
 		}
 		return false, fmt.Errorf("remove relay control file: %w", err)
 	}
-	return readErr == nil && current.Directive == relayDirectiveDrain, nil
+	return readErr == nil && relayHoldingDirective(current.Directive), nil
+}
+
+func relayHoldingDirective(directive string) bool {
+	switch directive {
+	case relayDirectiveDrain, relayDirectivePause, relayDirectiveHandBack:
+		return true
+	}
+	return false
 }
 
 func readRelayControl(path string) (relayControlFile, error) {

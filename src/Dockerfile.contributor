@@ -711,17 +711,25 @@ COPY --from=quota-publisher-builder /hive-quota-publisher /usr/local/bin/hive-qu
 COPY --from=quota-publisher-builder /crux /usr/local/bin/crux
 # hivecommons/hive#24445: Bob PreToolUse hook that enforces command deny rules.
 COPY --from=quota-publisher-builder /hive-bob-guard /usr/local/bin/hive-bob-guard
-# npm can briefly advertise AWS SDK versions before all registry replicas serve
-# them. Wait at most three minutes between attempts and revalidate metadata.
+# Cline installs from the committed lockfile (src/deploy/cline), not from a
+# fresh `npm install cline@X` resolution: #24912 — a publish of a cline
+# dependency (ai@7.1.12/7.1.13 on 2026-12-17) can be advertised by npm before
+# every registry replica serves its tarball, an ETARGET/404 that outlasted the
+# #16667 retry window twice. `npm ci` resolves nothing, so new publishes can
+# neither change nor break the build; the drift check fails the build if the
+# lockfile's cline pin and CLINE_VERSION are bumped apart. The retry loop
+# stays for transient tarball-fetch failures. Keep in sync with src/Dockerfile.
+COPY src/deploy/cline/package.json src/deploy/cline/package-lock.json /opt/hive/cline/
+RUN node -e 'const lock=require("/opt/hive/cline/package-lock.json"); const pinned=lock.packages["node_modules/cline"].version; if(pinned!==process.env.CLINE_VERSION){console.error("src/deploy/cline lockfile pins cline@"+pinned+" but CLINE_VERSION="+process.env.CLINE_VERSION+" - bump them together"); process.exit(1)}'
 RUN attempt=1; \
-    until npm install -g --ignore-scripts --no-fund --no-audit --prefer-online cline@${CLINE_VERSION}; do \
+    until npm ci --ignore-scripts --no-fund --no-audit --prefix /opt/hive/cline; do \
       status=$?; \
       if [ "$attempt" -ge 4 ]; then exit "$status"; fi; \
       echo "Cline install failed (attempt $attempt/4); retrying in 60s" >&2; \
       sleep 60; \
       attempt=$((attempt + 1)); \
     done \
-    && ln -sf "$(npm root -g)/cline/bin/cline" /usr/local/bin/cline \
+    && ln -sf /opt/hive/cline/node_modules/cline/bin/cline /usr/local/bin/cline \
     && cline --version
 COPY config/backends.conf /usr/local/etc/hive/
 COPY config/restrictions/contributor-default.json /etc/hive/restrictions/

@@ -237,6 +237,11 @@ func stageTrackerAdoptable(it StageTrackerItem, rec stagelabels.Record, hasRec b
 	if it.Kind != "pr" || !clock.Enabled || policy != config.AdoptionMaintainerPolicyAdopt {
 		return false
 	}
+	if stageTrackerAdoptOfferHeld(it) != "" {
+		// The hive's own PR, or a pushed head whose CI still runs: there is
+		// nothing for the adopt machinery to take over.
+		return false
+	}
 	if it.FromFork && !it.MaintainerCanModify {
 		return false
 	}
@@ -263,6 +268,86 @@ func stageTrackerAdoptLane(it StageTrackerItem, presence func(string) (automerge
 	return p.Registered && p.Online, true
 }
 
+// The reasons the adopt offering is held (stageTrackerAdoptOfferHeld): the
+// row's work is not take-over-able at all, whatever its lane's liveness.
+const (
+	// stageTrackerAdoptHeldSelf: the PR is one of the hive's own (the App
+	// bot, an agent lane, or a posting identity such as the configured
+	// ai_author). The adoption engine refuses to re-home its own branch
+	// (refuseSelfAuthoredSupersede, AdoptBlockedSelfAuthored "PR is
+	// self-authored"), so an Adopt offer would ask the operator to hand the
+	// hive its own PR (hivecommons/hive#24899).
+	stageTrackerAdoptHeldSelf = "the hive's own PR: its own lanes carry it, so there is nothing to take over"
+	// stageTrackerAdoptHeldCI: a head whose CI has not settled, whether a
+	// pushed head whose CI or re-review is still running
+	// (stageTrackerPushPending), checks running with none failing yet
+	// (ciChecking), or a shard already failed while others still report
+	// (ciUnsettled). An item is ready to be taken over only once the run
+	// settles red or the review fails; while checks run, its own lane holds
+	// it and neither the hive, another clanker, nor a person may take it
+	// (hivecommons/hive#24915, #24917, #24922).
+	stageTrackerAdoptHeldCI = "CI is still running on the head: its own lane holds it until the run settles red or the review fails"
+	// stageTrackerAdoptHeldLane: the author's lane holds the rework — queued
+	// in its fix queue, claimed by its relay, or a new head already up for
+	// re-review. Requested with no evidence (sent, nobody has acted) is the
+	// one rework state that stays adoptable once the run settles
+	// (hivecommons/hive#24959).
+	stageTrackerAdoptHeldLane = "its lane holds the rework (queued, claimed or a new head up): nothing may take it over mid-work"
+	// stageTrackerAdoptHeldMoot: a closing issue of the PR is closed as not
+	// planned, so the PR may be moot; the row points at closing it rather
+	// than adopting it (hivecommons/hive#24931).
+	stageTrackerAdoptHeldMoot = "its issue is closed as not planned: close the PR instead of adopting it"
+)
+
+// stageTrackerAdoptOfferHeld is the offering gate every Adopt / Adopt now
+// surface shares (the row's Adopt affordance, the takeover's Adopt now and
+// Reroute, and the decision park's adopt option through
+// stageTrackerAdoptable). Adopt means the hive takes a PR over from a party
+// that is not the hive, and only once the item is ready: the hive's own PR
+// (any of its posting identities) is never adoptable, a PR whose closing
+// issue was closed as not planned is cleanup rather than a takeover, a head
+// whose CI has not settled is not ready, and a rework its lane holds
+// (queued, claimed or pushed) is in progress. It returns the hold reason in
+// plain words, "" when the row may offer. Rows merely in CI or in review
+// (050/060) never reach an offering surface: the parks are where offerings
+// happen, and a pushed park row is the one this gate catches.
+func stageTrackerAdoptOfferHeld(it StageTrackerItem) string {
+	if it.linkedIssueNotPlanned {
+		return stageTrackerAdoptHeldMoot
+	}
+	if it.AuthorKind == authorKindHive || it.hiveAuthored {
+		return stageTrackerAdoptHeldSelf
+	}
+	if stageTrackerPushPending(it) || it.ciChecking || it.ciUnsettled {
+		return stageTrackerAdoptHeldCI
+	}
+	if stageTrackerReworkHeld(it) {
+		return stageTrackerAdoptHeldLane
+	}
+	return ""
+}
+
+// stageTrackerReworkHeld reports whether the author's lane holds the
+// rework: the fix waits in its queue (evidence queued), its relay took the
+// task (in_progress / claim) or a new head is already up (pushed). Only
+// "requested with no evidence" — sent, nobody has acted — leaves the item
+// take-over-able, and then only once the run settles.
+func stageTrackerReworkHeld(it StageTrackerItem) bool {
+	r := it.Rework
+	if r == nil {
+		return false
+	}
+	switch r.State {
+	case reworkStateInProgress, reworkStatePushed:
+		return true
+	}
+	switch r.Evidence {
+	case reworkEvidenceQueued, reworkEvidenceClaim:
+		return true
+	}
+	return false
+}
+
 // stageTrackerAdoptRowOffer is the row's own Adopt affordance (the activity
 // monitor's `decide:adopt` action, which reads item.adoption). An item at an
 // adopt park offers it when the adoptable machinery can take the head over
@@ -273,6 +358,12 @@ func stageTrackerAdoptLane(it StageTrackerItem, presence func(string) (automerge
 // nil when no offer is due.
 func stageTrackerAdoptRowOffer(it StageTrackerItem, rec stagelabels.Record, hasRec bool, presence func(string) (automerge.ContributorPresence, bool), clock stageTrackerAdoptionClock, policy string, now time.Time) *StageTrackerAdoption {
 	if it.AuthorKind == authorKindHuman || !stageTrackerAdoptParkStage(it.Stage) {
+		return nil
+	}
+	if stageTrackerAdoptOfferHeld(it) != "" {
+		// The hive's own PR, a moot PR, an unsettled run or a rework its
+		// lane holds: nothing to take over; the row keeps showing its owner
+		// and state.
 		return nil
 	}
 	if slices.Contains(it.Modifiers, modHold) {

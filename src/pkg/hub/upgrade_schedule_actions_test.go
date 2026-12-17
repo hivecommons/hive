@@ -62,12 +62,27 @@ func landScheduleTarget(s *HubServer, sha string) {
 	delete(s.heartbeatUpgrade, scheduleActionHive)
 }
 
+// scheduleImageProbe is the per-SHA image walk these tests drive. The monotonic
+// target floor only ADVANCES on a verified resolution, so a test that promotes a
+// channel and expects the target to follow must make the promotion verifiable:
+// an unavailable listing is, correctly, held.
+type scheduleImageProbe struct {
+	commits  []branchSHAInfo
+	exists   map[string]bool
+	verified bool
+}
+
 func TestBulkUpgradeAtTargetLeavesScheduleAvailable(t *testing.T) {
 	s, now := scheduleActionFixture(t, AutoUpgradeModeDaily, 13)
 	t.Setenv(candidateRespectAutoUpgradeScheduleEnv, "1")
 	revisions := map[string]string{ReleaseChannelCandidate: scheduleTargetA}
 	stubChannelRevisions(t, revisions)
-	stubChannelImageVerificationUnavailable(t)
+	probe := &scheduleImageProbe{
+		commits:  []branchSHAInfo{{SHA: scheduleTargetA}},
+		exists:   map[string]bool{scheduleTargetA: true},
+		verified: true,
+	}
+	stubChannelImageProbe(t, &probe.commits, &probe.exists, &probe.verified)
 	landScheduleTarget(s, scheduleTargetA)
 	s.registry.Hives[0].ImageRef = "ghcr.io/hivecommons/hive:candidate"
 
@@ -81,6 +96,10 @@ func TestBulkUpgradeAtTargetLeavesScheduleAvailable(t *testing.T) {
 	landScheduleTarget(s, scheduleTargetA)
 	s.registry.Hives[0].ImageRef = "ghcr.io/hivecommons/hive:candidate"
 	revisions[ReleaseChannelCandidate] = scheduleTargetB
+	// The promotion is verifiable: B's image is published and B sits above A in
+	// the branch window, so the channel target is allowed to advance.
+	probe.commits = []branchSHAInfo{{SHA: scheduleTargetB}, {SHA: scheduleTargetA}}
+	probe.exists = map[string]bool{scheduleTargetB: true, scheduleTargetA: true}
 	resetChannelRevisionCache(t)
 	*now = now.Add(4 * time.Hour)
 	s.triggerAutoUpgrades()
@@ -107,7 +126,12 @@ func TestManualUpgradeConsumesOnlyAnOpenSchedule(t *testing.T) {
 			t.Setenv(candidateRespectAutoUpgradeScheduleEnv, "1")
 			revisions := map[string]string{ReleaseChannelCandidate: scheduleTargetA}
 			stubChannelRevisions(t, revisions)
-			stubChannelImageVerificationUnavailable(t)
+			probe := &scheduleImageProbe{
+				commits:  []branchSHAInfo{{SHA: scheduleTargetA}},
+				exists:   map[string]bool{scheduleTargetA: true},
+				verified: true,
+			}
+			stubChannelImageProbe(t, &probe.commits, &probe.exists, &probe.verified)
 			s.registry.Hives[0].ImageRef = "ghcr.io/hivecommons/hive:candidate"
 			s.triggerAutoUpgrades()
 			if h := loadSaaSHive(scheduleActionHive); tc.hour == 13 && !strings.Contains(h.AutoUpgradeHoldReason, "staggered") {
@@ -134,6 +158,10 @@ func TestManualUpgradeConsumesOnlyAnOpenSchedule(t *testing.T) {
 			landScheduleTarget(s, scheduleTargetA)
 			s.registry.Hives[0].ImageRef = "ghcr.io/hivecommons/hive:candidate"
 			revisions[ReleaseChannelCandidate] = scheduleTargetB
+			// The promotion must be verifiable for the floored target to follow
+			// it: B published and above A in the branch window.
+			probe.commits = []branchSHAInfo{{SHA: scheduleTargetB}, {SHA: scheduleTargetA}}
+			probe.exists = map[string]bool{scheduleTargetB: true, scheduleTargetA: true}
 			resetChannelRevisionCache(t)
 			*now = now.Add(4 * time.Hour)
 			s.triggerAutoUpgrades()

@@ -108,7 +108,8 @@ const reviewRoleToken = "review"
 // reviewerAdmitted reports whether the dispatcher would hand review kicks to
 // the enabled agent name under this config's review.reviewer_agents: a
 // listed name, a replica or review head of a listed base, or — with no list
-// — an agent whose name, role, aliases or keywords carry the review token.
+// — an agent whose role is reviewer, or (legacy) whose name, aliases or
+// keywords carry the review token.
 // It mirrors review.ReviewCapable so config-time checks on review_heads see
 // the same reviewer set the planner does.
 func (c *Config) reviewerAdmitted(name string, ac AgentConfig) bool {
@@ -120,6 +121,16 @@ func (c *Config) reviewerAdmitted(name string, ac AgentConfig) bool {
 			}
 		}
 		return listed[name] || (ac.ReplicaOf != "" && listed[ac.ReplicaOf])
+	}
+	// The role is decisive. A configured role that is not the agent's own
+	// name is the only thing consulted: a review role is a reviewer, any
+	// other role is not, and a name, alias or keyword cannot change that.
+	// The token scan below runs only for a pack agent whose role is unset or
+	// equals its own name (config defaults a role-less agent's role to its
+	// name), which is the legacy name convention.
+	role := NormalizeRole(ac.Role)
+	if role != "" && role != NormalizeRole(name) {
+		return strings.Contains(role, reviewRoleToken)
 	}
 	fields := append([]string{name, ac.Role}, ac.Aliases...)
 	fields = append(fields, ac.LaneKeywords...)
