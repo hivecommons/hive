@@ -50,8 +50,10 @@ var styleRatchetBaselines = map[string]styleRatchetCounts{
 		// to classes (hive-menu-sep, access-note, alert-panel helpers) so
 		// the style= count stays under the old baseline too. Lowered again
 		// with the settings popover + Beginner trim (#24595): the popover
-		// markup is class-based, so two inline styles went away.
-		inlineStyles:   922,
+		// markup is class-based, so two inline styles went away. Lowered
+		// again with the Beginner row menu (#24829): the shared menu
+		// builder replaced per-tier inline-styled menu cells.
+		inlineStyles:   918,
 		rawColors:      389,
 		rawFontSizes:   344,
 		rawPadding:     160,

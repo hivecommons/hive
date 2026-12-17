@@ -399,7 +399,7 @@ func TestHubAttentionCountMatchesRenderedList(t *testing.T) {
 
 // TestHubSpokeCalloutOmitsListLine: the "The hub only lists hives..." line was
 // removed from the "Your hive ... is ready" callout, including its constant,
-// while the row-menu guidance it sat above stays.
+// while the management guidance it sat above stays.
 func TestHubSpokeCalloutOmitsListLine(t *testing.T) {
 	html := dashScript(t)
 
@@ -421,12 +421,11 @@ func TestHubSpokeCalloutOmitsListLine(t *testing.T) {
 }
 
 // TestHubSpokePointerGuidanceIsBeginner: the "Your hive ... is ready" callout
-// and its "Use the row menu to manage permissions, pause, funding or delete"
-// line are written for someone who has never seen a hive, so they belong to
-// the Beginner tier. They previously sat behind an intermediate gate, which
-// hid them from exactly the readers they address. Both the markup attribute
-// and the control map must say beginner; an intermediate gate left anywhere
-// would hide the guidance from Beginner again.
+// and its guidance line are written for someone who has never seen a hive, so
+// they belong to the Beginner tier. They previously sat behind an intermediate
+// gate, which hid them from exactly the readers they address. Both the markup
+// attribute and the control map must say beginner; an intermediate gate left
+// anywhere would hide the guidance from Beginner again.
 func TestHubSpokePointerGuidanceIsBeginner(t *testing.T) {
 	html := dashScript(t)
 
@@ -442,18 +441,20 @@ func TestHubSpokePointerGuidanceIsBeginner(t *testing.T) {
 	if idx < 0 {
 		t.Fatal("HUB_EXPERIENCE_CONTROLS has no spoke-pointer entry")
 	}
-	if window := html[idx : idx+120]; !strings.Contains(window, `tier: 'beginner'`) {
+	if window := html[idx : idx+140]; !strings.Contains(window, `tier: 'beginner'`) {
 		t.Errorf("HUB_EXPERIENCE_CONTROLS['spoke-pointer'] must set tier 'beginner'; got:%s", window)
 	}
 
-	// The guidance itself, both lines, must still be rendered by the callout.
+	// The guidance itself must still be rendered by the callout, and it names
+	// the same four actions the Beginner card's row menu offers
+	// (BEGINNER_MENU_IDS), so the sentence stays true at the tier that shows it.
 	for _, want := range []string{
 		`SPOKE_POINTER_MENU_LINE`,
 		`on your hive’s row to manage`,
-		`permissions`,
-		`pause`,
-		`funding`,
-		`delete`,
+		`<b>permissions</b>`,
+		`<b>pause</b>`,
+		`<b>funding</b>`,
+		`<b>delete</b>`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("the row-menu guidance must stay in the shipped callout (%q missing)", want)
