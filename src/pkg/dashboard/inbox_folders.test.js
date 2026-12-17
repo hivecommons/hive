@@ -42,7 +42,7 @@ const FOLDER_FNS = ['inboxFoldersEnabled', 'inboxFoldersCanFile', 'inboxIdentity
   'inboxFolderGroupOpen', 'inboxFolderToggleGroup', 'inboxFolderSelect', 'inboxFolderDrawerToggle', 'inboxFolderCounts', 'inboxFolderCountHtml',
   'inboxFoldersRailHtml', 'inboxMailShellHtml', 'inboxReadingPaneHtml', 'inboxReadingActionsHtml', 'inboxOpenReading', 'inboxCloseReading', 'inboxThreadWrap',
   'inboxDateGroupLabel', 'inboxGroupedItemsHtml', 'inboxListHtml', 'inboxEmptyMessage',
-  'inboxMoveButtonHtml', 'inboxMoveItems', 'inboxKeyRef', 'inboxItemKey'];
+  'inboxMoveButtonHtml', 'inboxMoveItems', 'inboxKeyRef', 'inboxWireItems', 'inboxItemKey'];
 
 const mkStorage = () => {
   const m = new Map();
@@ -237,7 +237,7 @@ test('a move is optimistic, rolled back and reported loudly when the API fails',
   // The API was called with the folder id...
   assert.strictEqual(calls.fetches.length, 1);
   const body = JSON.parse(calls.fetches[0].opts.body);
-  assert.deepStrictEqual(body.items, [{ source: 'plaud', id: 'a' }]);
+  assert.deepStrictEqual(body.items, [{ source: 'plaud', item_id: 'a' }]);
   assert.strictEqual(body.folder_id, 'fld-1');
   // ...the optimistic update was rendered and then rolled back...
   assert.ok(calls.renders >= 2, 'optimistic render plus rollback render, got ' + calls.renders);

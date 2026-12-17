@@ -78,6 +78,15 @@ func (s *Server) handleInboxMailState(w http.ResponseWriter, r *http.Request) {
 		}
 		keys = append(keys, inbox.Key(it.Source, it.ItemID))
 	}
+	// A body whose entries all decode to an empty item_id changes nothing.
+	// Refusing it keeps a client/server field-name mismatch from looking
+	// like a successful write: it used to answer 200 changed:0, so a wrong
+	// wire shape ({"id": ...} instead of {"item_id": ...}) silently dropped
+	// every write (#24826 follow-up).
+	if len(keys) == 0 {
+		jsonError(w, "items[] entries need source and item_id", http.StatusBadRequest)
+		return
+	}
 	// Each optional field is applied only when present: dereferencing a
 	// nil *bool here would panic, so no eager struct literal.
 	if req.Read != nil {

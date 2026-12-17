@@ -37,6 +37,7 @@ const CONST_LINES = [
 
 const MAIL_FNS = ['inboxMailEnabled', 'inboxMailViewSel', 'inboxMailCanWrite', 'inboxMailListItems', 'inboxMailMainHtml', 'inboxMailSelectView',
   'inboxMailNoteFolderSelected', 'inboxMailSetState', 'inboxMailMarkRead', 'inboxMailFlag', 'inboxMailArchive', 'inboxMailTrash', 'inboxMailRestore',
+  'inboxWireItems',
   'inboxMailRowButtonsHtml', 'inboxMailSelectedKeys', 'inboxMailBulkGroups', 'inboxMailBulkRun', 'inboxMailRailHtml', 'inboxMailIsUnread',
   'inboxMailSearchRun', 'inboxMailSearchClear', 'inboxMailSearchActive', 'inboxMailSearchHeadHtml', 'inboxMailSearchBoxHtml',
     'inboxMailShortcutsActive', 'inboxMailCursorMove', 'inboxMailCursorItem', 'inboxShortcutsHelp', 'inboxThreadWrap'];
@@ -165,7 +166,7 @@ test('state writes are optimistic with rollback, and read-write can never be loc
   await api.inboxMailSetState(['plaud/a'], { read: true });
   assert.strictEqual(cache.items[0].read, true);
   const body = JSON.parse(calls.fetches[0].opts.body);
-  assert.deepStrictEqual(body.items, [{ source: 'plaud', id: 'a' }]);
+  assert.deepStrictEqual(body.items, [{ source: 'plaud', item_id: 'a' }]);
   assert.strictEqual(body.read, true);
   assert.strictEqual(body.mailbox, undefined);
   assert.ok(calls.renders >= 1, 'the optimistic update renders');
@@ -254,6 +255,39 @@ test('mail state writes address the per-identity sidecar API', async () => {
   await api.inboxMailArchive('plaud', 'a');
   assert.strictEqual(calls.fetches[0].url, '/api/inbox/mail/state');
   const body = JSON.parse(calls.fetches[0].opts.body);
-  assert.deepStrictEqual(body.items, [{ source: 'plaud', id: 'a' }]);
+  assert.deepStrictEqual(body.items, [{ source: 'plaud', item_id: 'a' }]);
   assert.strictEqual(body.mailbox, 'archive');
+});
+
+// The flag (star) must persist. The write used to send the row key's short
+// "id", which the server decodes as an empty item_id: it answered 200
+// changed:0, so the star showed optimistically and vanished on the next
+// refresh. The wire reference is {source, item_id} for every mail state
+// write, single or bulk.
+test('flag, read and mailbox writes send the server field name item_id', async () => {
+  const { api, calls, cache } = mailHarness({ role: 'read-write' });
+  await api.inboxMailFlag('plaud', 'a');
+  let body = JSON.parse(calls.fetches[0].opts.body);
+  assert.deepStrictEqual(body.items, [{ source: 'plaud', item_id: 'a' }], 'the flag write names item_id');
+  assert.strictEqual(body.flagged, true);
+  assert.strictEqual(cache.items[0].flagged, true);
+  // Bulk goes through the same mapper.
+  await api.inboxMailBulkRun('mail-unread');
+  body = JSON.parse(calls.fetches[calls.fetches.length - 1].opts.body);
+  assert.ok(body.items.length > 0, 'the bulk write carries its items');
+  for (const it of body.items) {
+    assert.ok(it.item_id, 'every bulk item carries item_id');
+    assert.strictEqual(it.id, undefined, 'no short id is sent');
+  }
+});
+
+// A flagged item highlights its whole card: the row markup puts is-flagged
+// on the item container and keeps the star mark. inboxItemHtml is rendered
+// with its real source here (the mail harness fakes it out).
+test('a flagged row carries is-flagged on the container and keeps the star mark', () => {
+  const itemSrc = fnSrc('inboxItemHtml');
+  assert.match(itemSrc, /\(flagged \? ' is-flagged' : ''\)/, 'the container class carries the flagged state');
+  assert.match(itemSrc, /inbox-flag-mark/, 'the star mark stays');
+  const css = fs.readFileSync(path.join(__dirname, 'static', 'index.html'), 'utf8');
+  assert.match(css, /\.inbox-item\.is-flagged\s*\{[^}]*var\(--amber\)/, 'the highlight is token-based, not a raw color');
 });
