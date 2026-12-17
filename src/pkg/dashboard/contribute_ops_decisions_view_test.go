@@ -138,7 +138,7 @@ func TestOpsDecisionsEscapesEveryRenderedField(t *testing.T) {
 	}
 }
 
-// The six event strings are a closed vocabulary shared with hub_decisions.go.
+// The event strings are a closed vocabulary shared with hub_decisions.go.
 // The card gives each one a plain-English gloss, because "stale_gen_rejected"
 // is the hub's word and the operator reading this page is trying to work out
 // whether their contributor is broken or being blocked.
@@ -153,6 +153,7 @@ func TestOpsDecisionsGlossesEveryEventKind(t *testing.T) {
 		decisionResumeRejected,
 		decisionLeaseExpired,
 		decisionRefused,
+		decisionHandedBack,
 	} {
 		if !strings.Contains(fn, ev+":") {
 			t.Errorf("event %q has no plain-English gloss in the Operations tab; an operator "+

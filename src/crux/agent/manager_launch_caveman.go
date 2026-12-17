@@ -71,24 +71,26 @@ func (m *Manager) installCavemanForAgent(agent *AgentProcess, backend string) {
 		m.logger.Info("caveman not supported for backend", "backend", backend)
 		return
 	}
-	m.runCavemanInstaller(agent, home, userSpec, argv)
+	m.runCavemanInstaller(agent, home, userSpec, filepath.Join("/data/agents", agent.Name), argv)
 }
 
-// runCavemanInstaller runs one caveman installer argv for the agent, with
-// the agent's HOME and a per-agent npm cache, and logs a failure.
-func (m *Manager) runCavemanInstaller(agent *AgentProcess, home, userSpec string, argv []string) {
+// runCavemanInstaller runs one caveman installer argv for the agent in dir,
+// with the agent's HOME, a per-agent npm cache and any extra env, and logs a
+// failure.
+func (m *Manager) runCavemanInstaller(agent *AgentProcess, home, userSpec, dir string, argv []string, env ...string) {
 	agentDir := filepath.Join("/data/agents", agent.Name)
 	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir = agentDir
+	cmd.Dir = dir
 	npmCache := cavemanNpmCachePath(agentDir, agent.UID)
+	env = append([]string{"HOME=" + home, "npm_config_cache=" + npmCache}, env...)
 	// Under su-exec the installer is an agent-UID process: give it the minimal
 	// helper environment, not the manager's (which holds hub-only secrets).
 	// Without su-exec (UID 0, shared-home setups) it runs as hive itself and
 	// keeps the full environment as before.
 	if userSpec != "" {
-		cmd.Env = agentSubprocessEnv("HOME="+home, "npm_config_cache="+npmCache)
+		cmd.Env = agentSubprocessEnv(env...)
 	} else {
-		cmd.Env = append(os.Environ(), "HOME="+home, "npm_config_cache="+npmCache)
+		cmd.Env = append(os.Environ(), env...)
 	}
 	run := m.caveman.installExec
 	if run == nil {
@@ -132,19 +134,36 @@ func cavemanInstallArgv(backend, mode, userSpec string) []string {
 	return withAgentUser(argv, userSpec)
 }
 
+// cavemanLocalInstallScript registers the caveman plugin at Claude Code's
+// local scope for the directory it runs in. TMPDIR is created first: it points
+// inside the agent's ~/.claude, the same workaround the caveman installer uses
+// for the CLI's cross-filesystem rename (EXDEV) out of the plugin cache.
+const cavemanLocalInstallScript = `mkdir -p "$TMPDIR" && ` +
+	`claude plugin marketplace add --scope local ` + cavemanMarketplaceRepo + ` && ` +
+	`claude plugin install caveman@caveman --scope local`
+
+// cavemanMarketplaceRepo is the marketplace the caveman installer adds. It is
+// unpinned there too: the pinned installer (cavemanInstallerRef, bin/install.js)
+// runs `claude plugin marketplace add JuliusBrussee/caveman` with no ref, so
+// the Claude plugin always tracks upstream's default branch and the pins above
+// govern only the installer and the skills backends.
+const cavemanMarketplaceRepo = "JuliusBrussee/caveman"
+
 // cavemanRepairArgv builds the argv for the repair reinstall of the Claude
-// Code plugin (the probe and repair are claude-only). It forces the plugin
-// install: unforced, the pinned installer skips `claude plugin install`
-// whenever `claude plugin list` output matches /caveman/i, which the shared
-// settings' enabledPlugins entry still produces after the drop (#24347).
+// Code plugin (the probe and repair are claude-only). It runs `claude plugin
+// install` directly at local scope instead of the caveman installer, whose
+// install is always user scope.
 //
-// --force in that installer is global: it also makes the per-repo init
-// (`--all`) overwrite rule files it otherwise leaves alone. The repair passes
-// --minimal, which turns off init, standalone hooks and the MCP proxy, so the
-// force reaches only the plugin install. The launch's normal install has
-// already run with the agent's mode flag.
+// A user-scope install must write enabledPlugins into the user settings. For
+// per-UID agents that is the hive-owned shared settings.json (#17059), which
+// the agent cannot replace, so the CLI fails with EPERM before it writes the
+// registry: the forced reinstall of #24347 registered nothing at any launch
+// (#24554). The local scope writes only <workdir>/.claude/settings.local.json,
+// which the agent owns, and registers the plugin for the workdir the agent's
+// CLI runs in, which the probe accepts. Being a fresh install, it needs no
+// --force.
 func cavemanRepairArgv(userSpec string) []string {
-	return withAgentUser([]string{"npx", "-y", cavemanInstallerRef, "--", "--only", "claude", "--minimal", "--force"}, userSpec)
+	return withAgentUser([]string{"sh", "-c", cavemanLocalInstallScript}, userSpec)
 }
 
 // withAgentUser prefixes argv with su-exec when userSpec names an agent user.
@@ -192,10 +211,11 @@ func cavemanNpmCachePath(agentDir string, uid int) string {
 // Claude-only, like the probe. An agent with no caveman mode gets the drop
 // only: that cleans up a broken shared or manual registration (#23846).
 //
-// The reinstall is forced (see cavemanRepairArgv). Unforced, it skipped the
-// plugin install after the drop, the second probe saw no registration and
-// counted it as clean, and the next launch found the hook missing again
-// (#24347).
+// The reinstall bypasses the caveman installer and registers the plugin at
+// local scope for the agent's workdir (see cavemanRepairArgv): the installer
+// skips the plugin install while `claude plugin list` mentions caveman
+// (#24347), and its user-scope install cannot write the shared settings
+// (#24554).
 func (m *Manager) repairCavemanForAgent(agent *AgentProcess) {
 	home, workdir, userSpec := m.cavemanAgentPaths(agent)
 	if err := dropBrokenCavemanRegistration(home, workdir, userSpec); err != nil {
@@ -204,8 +224,9 @@ func (m *Manager) repairCavemanForAgent(agent *AgentProcess) {
 	if agent.Config.CavemanMode == "" {
 		return
 	}
-	m.logger.Info("reinstalling caveman plugin", "agent", agent.Name, "mode", agent.Config.CavemanMode, "force", true)
-	m.runCavemanInstaller(agent, home, userSpec, cavemanRepairArgv(userSpec))
+	m.logger.Info("reinstalling caveman plugin", "agent", agent.Name, "mode", agent.Config.CavemanMode, "scope", "local", "workdir", workdir)
+	m.runCavemanInstaller(agent, home, userSpec, workdir, cavemanRepairArgv(userSpec),
+		"TMPDIR="+filepath.Join(home, ".claude", "tmp"))
 	m.logCavemanRegistry(agent, "after-repair")
 }
 

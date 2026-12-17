@@ -180,6 +180,9 @@ func serverCapabilities() []string {
 		capFixOnlyReadyV1,
 		capEvalTaskV1,
 		capConsoleDiagnosticsV1,
+		// #24537: task_pause_v1 is appended per hive by
+		// advertisedServerCapabilities, since a hive may refuse pauses.
+		capTaskReleaseV1,
 	}
 }
 

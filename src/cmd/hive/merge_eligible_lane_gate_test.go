@@ -61,7 +61,7 @@ func TestWriteMergeEligible_ExcludesPRsTheRelayLaneRefuses(t *testing.T) {
 		app,
 		green(15091, "soaking-contributor"),
 	}}}
-	verdicts := writeMergeEligible(actionable, github.HoldResult{}, "hivecommons", nil, false, nil, false, nil, nil, nil, discardLogger())
+	verdicts := writeMergeEligible(t.Context(), actionable, github.HoldResult{}, "hivecommons", nil, false, nil, false, nil, nil, nil, discardLogger())
 
 	data, err := os.ReadFile(mergeEligiblePath)
 	if err != nil {
@@ -109,7 +109,7 @@ func TestRelayLaneRefusalKeepsUnavailableEvidenceForRelayRecheck(t *testing.T) {
 	setMergeEligibleLaneGate(func(context.Context, string, int, string) (string, error) {
 		return "", errors.New("evidence unavailable")
 	})
-	if got := relayLaneRefusal(github.PullRequest{Number: 1}, "hivecommons/hive", discardLogger()); got != "" {
+	if got := relayLaneRefusal(t.Context(), github.PullRequest{Number: 1}, "hivecommons/hive", discardLogger()); got != "" {
 		t.Fatalf("unreadable gate refusal = %q, want existing relay-recheck behavior", got)
 	}
 }
@@ -176,7 +176,7 @@ func TestWriteMergeEligible_TrustRefusalIsHandMergeWhenAutoMergeOn(t *testing.T)
 		})
 		cfg := &config.Config{ACMMLevel: &level, Project: config.ProjectConfig{Org: "org"}}
 		actionable := &github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{trusted, soaking, clean, laneOff}}}
-		verdicts := writeMergeEligible(actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, cfg, discardLogger())
+		verdicts := writeMergeEligible(t.Context(), actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, cfg, discardLogger())
 		data, err := os.ReadFile(mergeEligiblePath)
 		if err != nil {
 			t.Fatal(err)

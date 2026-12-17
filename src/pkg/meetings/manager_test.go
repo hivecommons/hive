@@ -15,6 +15,10 @@ import (
 
 const testConsent = "Hive has joined to take notes and help with research. It records this meeting's transcript. Type 'hive leave' to remove it."
 
+// testEventuallyTimeout is the deadline for Eventually-based test polling.
+// 15s accommodates loaded CI runners where the 5s default occasionally expires.
+const testEventuallyTimeout = 15 * time.Second
+
 // fakeQuorum implements Quorum in memory. Each Events call drains the
 // meeting's channel; closing a stream ends one connection.
 type fakeQuorum struct {
@@ -156,7 +160,7 @@ func newTestManager(t *testing.T, q Quorum, lobby time.Duration) *Manager {
 
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	testutil.Eventually(t, 5*time.Second, cond, "timed out waiting for %s", what)
+	testutil.Eventually(t, testEventuallyTimeout, cond, "timed out waiting for %s", what)
 }
 
 func stateIs(m *Manager, id string, st State) func() bool {

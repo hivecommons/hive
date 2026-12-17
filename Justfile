@@ -1502,6 +1502,11 @@ contribute-hive backend="" mode="docker": check-version
             _LOCAL_POSTURE="denylisted"
           fi
           ;;
+        bob)
+          if ! _local_truthy "${HIVE_BOB_DANGEROUSLY_ALLOW_HOST_STATE:-}"; then
+            _LOCAL_POSTURE="denylisted"
+          fi
+          ;;
       esac
       case "$_LOCAL_POSTURE" in
         sandboxed)
@@ -1526,11 +1531,20 @@ contribute-hive backend="" mode="docker": check-version
           echo "🟡 LOCAL MODE — ${BACKEND} is NOT filesystem-confined, but named"
           echo "    host-state commands are denied."
           echo ""
-          echo "    opencode has no OS sandbox and no filesystem write-allowlist. The"
-          echo "    same command family the claude deny-list covers (sudo, pkexec,"
-          echo "    rpm-ostree, bootc, ...) is denied via opencode's own permission"
-          echo "    config, but this is a command-name floor, not a boundary: anything"
-          echo "    not on that list, and anything reached another way, is unconstrained."
+          if [[ "$BACKEND" == "bob" ]]; then
+            echo "    Bob has no OS sandbox and no filesystem write-allowlist. The same"
+            echo "    command family the claude deny-list covers (sudo, pkexec, ...) is"
+            echo "    denied via a Bob approval setting plus a PreToolUse hook, but this is"
+            echo "    a command-name floor, not a boundary, and it has NOT been verified"
+            echo "    against a live Bob yet (see src/docs/bob-guard-validation.md)."
+            echo "    Anything not on that list is unconstrained."
+          else
+            echo "    opencode has no OS sandbox and no filesystem write-allowlist. The"
+            echo "    same command family the claude deny-list covers (sudo, pkexec,"
+            echo "    rpm-ostree, bootc, ...) is denied via opencode's own permission"
+            echo "    config, but this is a command-name floor, not a boundary: anything"
+            echo "    not on that list, and anything reached another way, is unconstrained."
+          fi
           echo ""
           echo "    Container mode remains the stronger backend-independent boundary:"
           echo "      just contribute-hive ${BACKEND}"
@@ -1682,7 +1696,14 @@ contribute-hive backend="" mode="docker": check-version
           fi
           export CONTRIBUTOR_MODE=headless
           ;;
-        goose|agy|bob|pi|aider|kilo|omp|openhands|omnigent|cline)
+        bob)
+          # Deny-listed, not sandboxed (#24445): the host-state denials go into
+          # the workspace .bob/settings.json plus a PreToolUse guard hook. The
+          # install fails closed, so a launch without them is refused.
+          bob_local_guard_install "$HIVE_AGENT_CWD" "$HIVE_WORKSPACE_DIR" || exit 1
+          PERM_FLAG=$(backend_perm_flag_shell "$BACKEND" 2>/dev/null || echo "")
+          ;;
+        goose|agy|pi|aider|kilo|omp|openhands|omnigent|cline)
           # No sandbox, filesystem allowlist, or command deny-list exists for
           # any of these (see the "no confinement mechanism at all"
           # block in backends.conf) — refuse to launch unconfined by
@@ -2156,6 +2177,8 @@ contribute-hive backend="" mode="docker": check-version
       DOCKER_ROOTLESS=""
       CONFIG_MOUNT_SRC="{{config_dir}}"
       GH_MOUNT_SRC="${HOME}/.config/gh"
+      GH_STAGE=""
+      GH_SIGNIN_MOUNT_ARGS=()
       ROOTLESS_STAGES=()
       if [[ "$RUNTIME" == "docker" ]] \
          && "$RUNTIME" info --format '{{ "{{" }}.SecurityOptions{{ "}}" }}' 2>/dev/null | grep -q 'name=rootless'; then
@@ -2775,6 +2798,15 @@ contribute-hive backend="" mode="docker": check-version
           add_provider_env "$name"
         done
       fi
+      # contributor.env has already been sourced with export enabled, so
+      # projected reserves take precedence and absent keys keep shell values.
+      QUOTA_RESERVE_ARGS=()
+      for quota_var in HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT \
+        HIVE_CONTRIBUTOR_QUOTA_{SHORT,WEEKLY,SIMPLE,MEDIUM,COMPLEX,UNKNOWN}_MIN_REMAINING_PCT; do
+        if [[ -n "${!quota_var:-}" ]]; then
+          QUOTA_RESERVE_ARGS+=(-e "$quota_var=${!quota_var}")
+        fi
+      done
       # Quota-guard command path (#6953). `just contribute-quota …` on the host
       # writes overrides into HIVE_CONTRIBUTOR_QUOTA_POOL_DIR and the relay reads
       # them there, so the container needs the host directory itself, not just
@@ -2946,13 +2978,30 @@ contribute-hive backend="" mode="docker": check-version
           echo "             Check the host's OOM logs for system-wide memory pressure."
         fi
       }
+      # #24539: a GitHub sign-in stored by `hivectl contribute github-sign-in`
+      # replaces the host's ~/.config/gh as the container's gh config, so a
+      # machine without gh can run a relay. Like the env files, it is staged:
+      # the copy is mounted read-only as ~/.config/gh AND over the original's
+      # path inside the read-write config mount, so the container can never
+      # rewrite the credential hivectl reads on the host. The cleanup trap
+      # removes GH_STAGE.
+      if [[ -f "{{config_dir}}/gh/hosts.yml" ]]; then
+        GH_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/hive-gh-stage.XXXXXX")"
+        chmod 700 "${GH_STAGE}"
+        cp -p "{{config_dir}}/gh/hosts.yml" "${GH_STAGE}/hosts.yml"
+        chmod 600 "${GH_STAGE}/hosts.yml"
+        GH_MOUNT_SRC="${GH_STAGE}"
+        GH_SIGNIN_MOUNT_ARGS=(-v "${GH_STAGE}:/home/dev/.config/hive/gh${ROSUF}")
+      fi
       if [[ -n "$DOCKER_ROOTLESS" ]]; then
         CONFIG_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/hive-config-stage.XXXXXX")"
         chmod 700 "${CONFIG_STAGE}"
         cp -a "{{config_dir}}/." "${CONFIG_STAGE}/"
         CONFIG_MOUNT_SRC="${CONFIG_STAGE}"
         ROOTLESS_STAGES+=("${CONFIG_STAGE}")
-        if [[ -d "${HOME}/.config/gh" ]]; then
+        if [[ -n "${GH_STAGE}" ]]; then
+          ROOTLESS_STAGES+=("${GH_STAGE}")
+        elif [[ -d "${HOME}/.config/gh" ]]; then
           GH_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/hive-gh-stage.XXXXXX")"
           chmod 700 "${GH_STAGE}"
           cp -a "${HOME}/.config/gh/." "${GH_STAGE}/"
@@ -2978,6 +3027,7 @@ contribute-hive backend="" mode="docker": check-version
         ${CLI_MOUNTS} \
         "${CLI_ENV_ARGS[@]}" \
         -v "${GH_MOUNT_SRC}:/home/dev/.config/gh${ROSUF}" \
+        "${GH_SIGNIN_MOUNT_ARGS[@]}" \
         -e HIVE_HUB="${HIVE_HUB:-{{hive_hub}}}" \
         -e AGENT_BACKEND="${BACKEND}" \
         -e GH_TOKEN="${GH_TOKEN:-}" \
@@ -2992,6 +3042,7 @@ contribute-hive backend="" mode="docker": check-version
         ${AGENT_REASONING_EFFORT:+-e AGENT_REASONING_EFFORT="${AGENT_REASONING_EFFORT}"} \
         ${HIVE_AGENT_ROLE:+-e HIVE_AGENT_ROLE="${HIVE_AGENT_ROLE}"} \
         ${HIVE_CONTRIBUTOR_QUOTA_GUARD:+-e HIVE_CONTRIBUTOR_QUOTA_GUARD="${HIVE_CONTRIBUTOR_QUOTA_GUARD}"} \
+        "${QUOTA_RESERVE_ARGS[@]}" \
         "${QUOTA_POOL_ARGS[@]}" \
         ${CONTRIBUTOR_MODE:+-e CONTRIBUTOR_MODE="${CONTRIBUTOR_MODE}"} \
         ${HIVE_CODEX_AUTO_USE_BANKED_RESET:+-e HIVE_CODEX_AUTO_USE_BANKED_RESET="${HIVE_CODEX_AUTO_USE_BANKED_RESET}"} \
@@ -3288,6 +3339,17 @@ contribute-hive-instance profile backend="" mode="docker":
     fi
     cp -- "${BASE_CONFIG_DIR}/gh-auth.env" "${INSTANCE_DIR}/gh-auth.env"
     chmod 600 "${INSTANCE_DIR}/gh-auth.env"
+    # #24539: a sign-in stored by `hivectl contribute github-sign-in` follows
+    # gh-auth.env into the instance, so contribute-hive mounts it for the
+    # container's gh; after a sign-out the instance copy goes too.
+    if [[ -f "${BASE_CONFIG_DIR}/gh/hosts.yml" ]]; then
+      mkdir -p -- "${INSTANCE_DIR}/gh"
+      chmod 700 "${INSTANCE_DIR}/gh"
+      cp -- "${BASE_CONFIG_DIR}/gh/hosts.yml" "${INSTANCE_DIR}/gh/hosts.yml"
+      chmod 600 "${INSTANCE_DIR}/gh/hosts.yml"
+    else
+      rm -f -- "${INSTANCE_DIR}/gh/hosts.yml"
+    fi
     # contribute-hive lets the environment override contributor.env; a relay's
     # own model and effort must not be replaced by whatever this shell exports.
     while IFS='=' read -r _key _value; do

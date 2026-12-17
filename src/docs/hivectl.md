@@ -124,6 +124,26 @@ Results go to stdout, errors to stderr. Exit codes:
 
 Use these groups as reference after connecting successfully. Before changing an agent, inspect its current state; after a write, read it back. Server-side role and policy checks still apply.
 
+### version — local client and relay
+
+```bash
+hivectl version
+hivectl version -o json
+```
+
+`hivectl version` works offline and reports the installed CLI build.
+`hivectl system version` asks the running Hive for its version via the
+dashboard's `/api/version` endpoint.
+
+JSON output uses `schema: hive.version/v1` and includes `hivectl_version`
+with `commit` when available. The `contributor_protocol_version` field is
+the version the relay reported in the local status snapshot. The CLI verifies
+that the snapshot belongs to a live relay. If the relay has no readable live
+snapshot or its release does not report a protocol version, the field is
+`null` in JSON and the text output says `unknown`. For a relay in an instance
+directory, use its existing `HIVE_CONTRIBUTOR_CONFIG_DIR` to select the local
+status.
+
 ### system — runtime state
 
 Start with `status` for a summary, then `health` if something looks wrong. Use JSON for scripts; `snapshot` gives a broader diagnostic view. These commands inspect the service rather than start or restart it.
@@ -137,6 +157,28 @@ hivectl system events --follow --timeout 2m -o jsonl   # SSE stream as JSONL
 ```
 
 `events` is a stream, so `--follow` is required and output must be `jsonl`.
+
+### capabilities — what this hivectl supports
+
+`capabilities` reports this binary's version, the versions of the file schemas it writes and the features it supports, without contacting a server. A client that drives hivectl checks a feature here instead of guessing from the version string.
+
+```bash
+hivectl capabilities -o json
+```
+
+```json
+{
+  "contributor_protocol_version": null,
+  "features": ["profiles.preserve_unknown"],
+  "hivectl_version": "(devel)",
+  "schema": "hive.capabilities/v1",
+  "schemas": { "hive.profiles": 1 }
+}
+```
+
+`contributor_protocol_version` is read the same way as in [`hivectl version`](#version--local-client-and-relay): from the live local relay's status snapshot, and `null` when it cannot be known.
+
+Feature names are only ever added; removing one bumps the `schema` major version. Readers ignore features and fields they do not know. `profiles.preserve_unknown` means a save of `~/.config/hive/profiles.yml` keeps keys this hivectl does not recognise; see the [`profiles.yml` schema policy](contributor-relay.md#profilesyml-schema-policy).
 
 ### agent — manage and operate agents
 
@@ -1294,13 +1336,41 @@ commands `hivectl contribute tokens list`, `tokens revoke <contributor>`, and
 trust tiers. See [token expiry and incident response](contributor-token-policy.md)
 for policy settings, API equivalents, migration and relay restart instructions.
 
+#### GitHub sign-in without the gh CLI
+
+The contributor commands take your GitHub identity and token from the `gh` CLI. A client that runs GitHub's browser sign-in itself, such as a desktop app, can hand the result to hivectl instead, so the machine does not need `gh`:
+
+```bash
+printf '%s' "$TOKEN" | hivectl contribute github-sign-in --stdin -o json
+hivectl contribute github-sign-out
+```
+
+`github-sign-in` reads one GitHub user access token from stdin (on a terminal it prompts with echo off, with or without `--stdin`). The token needs the scopes `gh auth login` asks for: `repo` and `read:org`. hivectl checks it with `GET https://api.github.com/user` and saves it only when GitHub accepts it with those scopes; a refused token exits with code 3 and leaves any earlier sign-in in place. It never takes the token as an argument or flag value, and never prints it:
+
+```json
+{ "ok": true, "login": "octocat", "scopes": ["read:org", "repo"], "expires_at": null }
+```
+
+The sign-in is stored owner-only (0600 files in a 0700 directory) in the contributor config directory (`~/.config/hive`, or `HIVE_CONTRIBUTOR_CONFIG_DIR`):
+
+| File | Used by |
+| --- | --- |
+| `gh/hosts.yml` | `just contribute-hive` mounts a read-only copy as the container's `~/.config/gh` instead of the host's, so `gh` in the container uses this sign-in. |
+| `gh-auth.env` | `GH_TOKEN` for the relay launchers, the same file `just contribute-setup` writes from `gh`. |
+
+While a sign-in is stored, `hives add`, `hives reissue`, `contribute login` and the TUI use it instead of `gh`. `hives add` asks GitHub who you are each time, so an expired or revoked token stops it with a `GitHub login hold` error that names both fixes: sign in again, or run `github-sign-out` to go back to `gh`.
+
+`github-sign-out` deletes `gh/hosts.yml`. If `gh-auth.env` still holds the stored sign-in, sign-out restores the previous launcher credentials when available; otherwise it removes the file. Sign-out leaves a newer `gh-auth.env` written by `just contribute-setup` alone. If no launcher credentials remain, run `just contribute-setup <cli>` or sign in again before launching a relay.
+
+`just contribute-hive-instance <profile>` copies `gh-auth.env` and any stored `gh/hosts.yml` into that profile's private instance directory. Signing out changes the main config only: a running relay keeps its credentials, and the next successful instance launch refreshes its copy and removes the old `gh/hosts.yml` if no sign-in is stored. To invalidate the token itself, revoke it on GitHub.
+
 ### hives — named profiles for the hives you contribute to
 
 `hives` manages your local contributor profiles: one saved identity and credential per Hive. It does not use a dashboard API client, so `--server` and `--token-env` do not select a profile. Discovery and registration can still contact a hub.
 
 #### First use: inspect, choose and check
 
-On a new contributor machine, complete `just contribute-setup <backend>` first. `hives add` performs only registration; it does not replace GitHub login or the backend CLI preflight.
+On a new contributor machine, complete `just contribute-setup <backend>` first. `hives add` performs only registration; it does not replace GitHub login or the backend CLI preflight. On a machine without `gh`, store a GitHub sign-in with [`hivectl contribute github-sign-in`](#github-sign-in-without-the-gh-cli) before `hives add`.
 
 ```bash
 hivectl hives list
@@ -1336,7 +1406,7 @@ hivectl hives reissue acme --hub wss://acme.hive.hivecommons.dev/contribute
 hivectl hives use acme
 hivectl hives instance acme                                  # v6: refresh isolated config, do not launch
 just contribute-check claude                                 # preflight the backend if not already configured
-hivectl hives add acme --relay acme-opus --backend claude --model claude-opus-4-6 --effort high
+hivectl hives add acme --relay acme-opus --backend claude --model claude-opus-4-6 --effort high --quota-reserve 10
 hivectl hives instance acme-opus                              # optional: project the named relay without launching
 just contribute-hive-instance acme-opus                      # project and launch the named relay
 just contribute-watch acme-opus
@@ -1379,6 +1449,23 @@ and launches the relay. Management commands honor `HIVE_CONTRIBUTOR_CONFIG_DIR`
 to select an instance store; `--server` does not select one. See the
 [concurrent-relay guide](contributor-relay.md#concurrent-isolated-relays) for
 setup, scoped controls, restart behavior, and runtime limitations.
+
+Pass `--quota-reserve`, `--quota-reserve-short`, or `--quota-reserve-weekly`
+when adding a profile or relay to set its quota guard thresholds. Use whole
+percentages from 0 to 100. In the contributor TUI, select a stopped relay and
+press `m` to edit its reserves. To change an existing profile, edit its
+`quota_reserve` in `~/.config/hive/profiles.yml` using the keys
+`min_remaining_pct`, `short_min_remaining_pct`, and
+`weekly_min_remaining_pct`. Clear a field to use the launch environment or
+relay default on the next start.
+
+A named instance uses its own saved values over shell exports of
+`HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT`,
+`HIVE_CONTRIBUTOR_QUOTA_SHORT_MIN_REMAINING_PCT`, and
+`HIVE_CONTRIBUTOR_QUOTA_WEEKLY_MIN_REMAINING_PCT` in both local and container
+mode. Each named relay sets its reserves independently of its parent profile.
+With no saved value or shell export, the base reserve defaults to 20% and the
+short and weekly windows use the base reserve.
 
 #### Hub adoption and refresh reference
 
@@ -1977,6 +2064,42 @@ hivectl hives hub remove commons       # stop tracking; Hive profiles are kept
 - A `profiles.yml` without `hubs:` loads and saves exactly as before.
 
 See the [adoption and refresh reference](#hub-adoption-and-refresh-reference) for repository snapshots, partial failures and how previously reviewed Hives are retained.
+
+### relay — status and stop without a checkout
+
+`hivectl relay` reads and controls the relay of a saved hive profile or named relay ([#24535](https://github.com/hivecommons/hive/issues/24535)) with only the installed `hivectl`: no hive checkout and no `just`. A name resolves to its instance directory, `~/.config/hive/instances/<name>` — the one `just contribute-hive-instance <name>` runs in — and every verb reads the PID record and `relay-status.json` there, asking docker or podman only for the container that record names.
+
+```bash
+hivectl relay status acme-opus              # one line: state, task, isolation, hive
+hivectl relay status acme-opus -o json      # the versioned status object
+hivectl relay status acme-opus -o json --watch   # one JSON object per line, on every change
+hivectl relay stop acme-opus                # returns once the relay and its container have exited
+```
+
+`relay stop` stops a container relay with its recorded runtime (a krun container is removed, since the stop signal never reaches the guest) and sends a native relay SIGTERM, then SIGKILL after 10 seconds, ending its tmux session. A native PID that no longer runs `contributor-relay` is never signaled. The relay's own shutdown drops its hub connection, which releases a task it held. Stopping a relay that is not running succeeds and reports `stopped`. Neither verb prints or takes a token.
+
+`-o json` (and `yaml`) prints this object. Readers must ignore fields they do not know; fields are only ever added within a `schema` major version.
+
+```json
+{
+  "schema": "hive.relay.status/v1",
+  "name": "acme-opus",
+  "hive": "https://acme.example",
+  "state": "working",
+  "isolation": { "runtime": "podman", "mode": "krun" },
+  "task": { "id": "ct-1", "repo": "owner/repo", "number": 123, "started_at": "2026-12-16T10:05:00Z" },
+  "updated_at": "2026-12-16T10:05:01Z"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `state` | `working` (holds a task), `draining` (holds a task its saved scope no longer covers, and takes no new one), `held` (the quota guard or provider quota is holding new work), `idle`, `stopped` (no live relay), or `error` (a live relay whose status cannot be read). |
+| `reason` | Why, when the state has one: `no_work`, `quota_held`, `cli_not_ready`, `all_subscriptions_disabled`, `no_repositories_selected`; for `error`, `pid_record_unreadable`, `status_unavailable` (not written yet, or written to a rootless-Docker staging copy), `status_unreadable` or `status_stale` (left by an earlier run). |
+| `isolation` | `runtime` is `docker`, `podman` or `native`; `mode` is the launcher's recorded mode (`krun`, `headless`, …) when it recorded one. |
+| `task` | The current task, or `null`: `id`, `repo` (`owner/repo` on GitHub, else the relay's canonical repository ID), `number` and `started_at`, each omitted when the relay did not report it. |
+
+`relay start`, `drain`, `pause`, `resume` and `hand-back` are not available yet; start a relay with `just contribute-hive-instance <name>` until they land.
 
 ### Contributor storage and adapter reference
 

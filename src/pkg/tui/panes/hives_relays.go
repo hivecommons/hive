@@ -3,6 +3,8 @@ package panes
 import (
 	"fmt"
 	"strings"
+
+	"github.com/hivecommons/hive/pkg/hivectl"
 )
 
 // Relays in the Hives overlay (#24315).
@@ -14,7 +16,7 @@ import (
 // accident; the relay bindings act on the relay under the cursor:
 //
 //	n  add a relay to the hive under the cursor (or the relay's hive)
-//	m  edit the relay's backend, model and effort — refused while it runs
+//	m  edit the relay's backend, model, effort and quota reserve — refused while it runs
 //	o  start a stopped relay / stop a running one
 //	w  open the relay's watch view (contribute-watch <name>)
 //	d  remove the relay, after typing its name
@@ -33,12 +35,13 @@ const (
 
 // RelayRow is one relay as the overlay draws it.
 type RelayRow struct {
-	Name    string
-	Hive    string
-	Backend string
-	Model   string
-	Effort  string
-	Status  RelayStatus
+	Name         string
+	Hive         string
+	Backend      string
+	Model        string
+	Effort       string
+	QuotaReserve hivectl.QuotaReserve
+	Status       RelayStatus
 }
 
 // hivesLine is one cursor position: a hive (relay < 0) or one of its relays.
@@ -187,16 +190,20 @@ const (
 	relayFieldBackend
 	relayFieldModel
 	relayFieldEffort
+	relayFieldQuotaReserve
+	relayFieldQuotaReserveShort
+	relayFieldQuotaReserveWeekly
 	relayFieldCount
 )
 
 // relayForm is the add/edit relay form.
 type relayForm struct {
-	hive    string
-	name    string
-	backend string
-	model   string
-	effort  string
+	hive         string
+	name         string
+	backend      string
+	model        string
+	effort       string
+	quotaReserve hivectl.QuotaReserve
 }
 
 func (f *relayForm) field(i int) *string {
@@ -207,8 +214,14 @@ func (f *relayForm) field(i int) *string {
 		return &f.backend
 	case relayFieldModel:
 		return &f.model
-	default:
+	case relayFieldEffort:
 		return &f.effort
+	case relayFieldQuotaReserve:
+		return &f.quotaReserve.MinRemainingPct
+	case relayFieldQuotaReserveShort:
+		return &f.quotaReserve.ShortMinRemainingPct
+	default:
+		return &f.quotaReserve.WeeklyMinRemainingPct
 	}
 }
 
@@ -253,7 +266,10 @@ func (o HivesOverlay) BeginEditRelay() (HivesOverlay, bool) {
 	}
 	o.mode = hivesModeRelayEdit
 	o.relayTarget = relay
-	o.relay = relayForm{hive: relay.Hive, name: relay.Name, backend: relay.Backend, model: relay.Model, effort: relay.Effort}
+	o.relay = relayForm{
+		hive: relay.Hive, name: relay.Name, backend: relay.Backend, model: relay.Model,
+		effort: relay.Effort, quotaReserve: relay.QuotaReserve,
+	}
 	o.field = relayFieldBackend
 	o.actionErr, o.note = "", ""
 	return o, true
@@ -335,7 +351,16 @@ func (o HivesOverlay) submitRelay() (HivesOverlay, HivesAction, bool) {
 		o.actionErr = o.backendRefusal(backend)
 		return o, HivesAction{}, false
 	}
-	action := HivesAction{Name: f.hive, Relay: name, Backend: backend, Model: model, Effort: effort}
+	quotaReserve := hivectl.QuotaReserve{
+		MinRemainingPct:       strings.TrimSpace(f.quotaReserve.MinRemainingPct),
+		ShortMinRemainingPct:  strings.TrimSpace(f.quotaReserve.ShortMinRemainingPct),
+		WeeklyMinRemainingPct: strings.TrimSpace(f.quotaReserve.WeeklyMinRemainingPct),
+	}
+	if err := quotaReserve.Validate(); err != nil {
+		o.actionErr = err.Error()
+		return o, HivesAction{}, false
+	}
+	action := HivesAction{Name: f.hive, Relay: name, Backend: backend, Model: model, Effort: effort, QuotaReserve: quotaReserve}
 	if o.mode == hivesModeRelayEdit {
 		action.Kind, action.Name = HivesActionEditRelay, o.relayTarget.Name
 		return o.start("Checking and saving relay " + name), action, true
@@ -438,6 +463,12 @@ func (o HivesOverlay) relayFormBody() string {
 	out.WriteString(o.inputLine("model  ", o.relay.model, o.field == relayFieldModel))
 	out.WriteString("\n")
 	out.WriteString(o.inputLine("effort ", o.relay.effort, o.field == relayFieldEffort))
+	out.WriteString("\n")
+	out.WriteString(o.inputLine("quota reserve (%)", o.relay.quotaReserve.MinRemainingPct, o.field == relayFieldQuotaReserve))
+	out.WriteString("\n")
+	out.WriteString(o.inputLine("short reserve (%)", o.relay.quotaReserve.ShortMinRemainingPct, o.field == relayFieldQuotaReserveShort))
+	out.WriteString("\n")
+	out.WriteString(o.inputLine("weekly reserve (%)", o.relay.quotaReserve.WeeklyMinRemainingPct, o.field == relayFieldQuotaReserveWeekly))
 	out.WriteString("\n\n")
 	checked := "none yet — run 'just contribute-check <backend>'"
 	if len(o.backends) > 0 {
@@ -446,6 +477,7 @@ func (o HivesOverlay) relayFormBody() string {
 	out.WriteString(hivesNoteStyle.Render(
 		"Backends checked on this machine: " + checked + "\n" +
 			"Effort: none|minimal|low|medium|high|xhigh|max|ultra, empty for the backend's default.\n" +
+			"Reserves take whole percentages from 0 to 100. Leave empty to use launch defaults.\n" +
 			"The relay shares the hive's registration; the hive's model allow-list and\n" +
 			"effort floor are checked before it is saved. Start it with o, or\n" +
 			"'just contribute-hive-instance <name>'."))

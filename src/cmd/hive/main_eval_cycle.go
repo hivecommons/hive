@@ -855,7 +855,14 @@ func runEvalCycle(
 	// The per-PR verdicts come back so the dashboard's PR pills can be
 	// painted from the sweep's own classification rather than a looser
 	// reading of GitHub's mergeable flag (hivecommons/hive#7478).
-	mergeVerdicts := writeMergeEligible(actionable, actionable.Hold, cfg.Project.Org, escalatedPRs, cfg.Intent.Enforce, intentVerdicts, cfg.Review.RequireApproval, requiredCheckSet, holdDriftPRs, cfg, logger)
+	mergeVerdicts := writeMergeEligible(ctx, actionable, actionable.Hold, cfg.Project.Org, escalatedPRs, cfg.Intent.Enforce, intentVerdicts, cfg.Review.RequireApproval, requiredCheckSet, holdDriftPRs, cfg, logger)
+	if ctx.Err() != nil {
+		// Shutdown began mid-pass (hivecommons/hive#24638): the verdicts are
+		// partial and the rest of the cycle would only make more GitHub calls
+		// for a process that is exiting. Leave the last complete set in place.
+		logger.Info("eval cycle abandoned after merge-eligible pass: context done", "error", ctx.Err())
+		return
+	}
 	// Kept for the snapshots refreshDashboard rebuilds between eval cycles
 	// (config reload, dashboard mutations, rescan), so a hand-merge PR's
 	// your-turn marker does not vanish until the next cycle (#12378).
@@ -1538,6 +1545,13 @@ func runEvalCycle(
 		approvalDeskAllowsLegacyOperation(ctx, approvalDesk, cfg, toolapprove.KindPlanFromLabel, "plan-from-label", planning.ArchitectAgentName, logger) {
 		planFromLabeledIssues(actionable, beadStores, agentMgr, gov, dashSrv, logger, cfg, acmmLvl)
 	}
+
+	// Plan-child governor sweep (hivecommons/hive#24362): route approved,
+	// agent-suitable plan children out of the architect's store into an eligible
+	// worker's store so that worker's `bd ready` can claim them, and re-gate
+	// copies whose origin plan left "approved". Runs after the label trigger so
+	// a plan auto-approved this cycle can route in the same tick.
+	runPlanChildRoutingSweep(cfg, beadStores, agentMgr, dashSrv, logger, time.Now().UTC())
 
 	// Advisory digest: build from beads (the source of truth) before status broadcast.
 	primaryRepo := primaryAdvisoryRepo(cfg)

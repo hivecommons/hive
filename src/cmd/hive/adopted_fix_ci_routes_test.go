@@ -37,7 +37,7 @@ func sweepFixCILogged(t *testing.T, prs []github.PullRequest) ([]failingEntry, s
 	defer func() { mergeEligiblePath, ciFailingPath = origMerge, origFail }()
 	var logs bytes.Buffer
 	actionable := &github.ActionableResult{PRs: github.PRResult{Items: prs}}
-	writeMergeEligible(actionable, github.HoldResult{}, "projectbluefin", nil, false, nil, false, nil, nil, nil, slog.New(slog.NewTextHandler(&logs, nil)))
+	writeMergeEligible(t.Context(), actionable, github.HoldResult{}, "projectbluefin", nil, false, nil, false, nil, nil, nil, slog.New(slog.NewTextHandler(&logs, nil)))
 	var payload struct {
 		CIFailing []failingEntry `json:"ci_failing"`
 	}

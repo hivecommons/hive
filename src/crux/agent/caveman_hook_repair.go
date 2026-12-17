@@ -20,7 +20,9 @@ const cavemanHookProbe = `
 const fs = require('fs');
 const path = require('path');
 const home = process.env.CAVEMAN_HOME;
-const workdir = path.resolve(process.env.CAVEMAN_WORKDIR);
+// Claude records projectPath from its real cwd, so compare real paths.
+function real(p) { try { return fs.realpathSync(p); } catch (err) { return path.resolve(p); } }
+const workdir = real(process.env.CAVEMAN_WORKDIR);
 const registry = path.join(home, '.claude', 'plugins', 'installed_plugins.json');
 function readJSON(file, nofollow) {
   let fd;
@@ -70,7 +72,7 @@ let healthy = false;
 for (const entry of entries) {
   if (!entry || typeof entry.installPath !== 'string') continue;
   if (entry.scope === 'project' || entry.scope === 'local') {
-    if (typeof entry.projectPath !== 'string' || path.resolve(entry.projectPath) !== workdir) continue;
+    if (typeof entry.projectPath !== 'string' || real(entry.projectPath) !== workdir) continue;
   } else if (entry.scope !== 'user') {
     continue;
   }
@@ -366,10 +368,10 @@ func (m *Manager) probeCaveman(agent *AgentProcess) cavemanVerdict {
 		m.observeCondition(crux.ClassCavemanPluginMissing, agent.Name, "Caveman plugin hook is missing; plugin disabled for this launch. Reinstall the plugin for this agent.", result.Missing[0])
 	case cavemanVerdictUnregistered:
 		// Not a broken hook, so nothing to disable; but not healthy either.
-		// The launch repairs it with a forced reinstall, and if that also
+		// The launch repairs it with a local-scope reinstall, and if that also
 		// leaves no registration the condition stays raised with this text.
 		m.logger.Warn("caveman plugin is not registered after install", "agent", agent.Name, "mode", agent.Config.CavemanMode, "path", registry)
-		m.observeCondition(crux.ClassCavemanPluginMissing, agent.Name, "Caveman plugin is not registered after install; each launch force-reinstalls it. If this stays raised, check the caveman installer output in the hive log for this agent.", registry)
+		m.observeCondition(crux.ClassCavemanPluginMissing, agent.Name, "Caveman plugin is not registered after install; each launch reinstalls it at local scope. If this stays raised, check the \"caveman install failed\" output in the hive log for this agent.", registry)
 	}
 	return verdict
 }
