@@ -425,7 +425,7 @@ const MODE_HEADLESS = 'headless';
 // interactive tmux launch never reads as ready and no task is ever sent. An
 // opencode contributor in local mode sat at "CLI is not ready yet —
 // withholding ready" in front of an idle opencode prompt.
-const HEADLESS_ONLY_BACKENDS = new Set(['cline', 'opencode', 'qwen', 'crush', 'droid', 'codewhale', 'kiro', 'grok', 'hermes']);
+const HEADLESS_ONLY_BACKENDS = new Set(['cline', 'opencode', 'qwen', 'crush', 'droid', 'codewhale', 'kiro', 'grok', 'hermes', 'openclaw']);
 const CONTRIBUTOR_MODE = HEADLESS_ONLY_BACKENDS.has(BACKEND) || process.env.CONTRIBUTOR_MODE === MODE_HEADLESS
   ? MODE_HEADLESS
   : MODE_INTERACTIVE;
@@ -833,7 +833,13 @@ const HEADLESS_STARTUP_DEADLINE_MS = Number(process.env.HIVE_HEADLESS_STARTUP_DE
 // Only backends whose headless invocation streams output while it works can be
 // judged by silence. `claude -p` (and litellm/copilot/agy) may print nothing
 // until the run completes, so a silent child there is normal, not stuck.
-const HEADLESS_STREAMING_BACKENDS = new Set(['codex', 'cline', 'pi']);
+// openclaw joins them for the failure mode #24793 exists for: a run with a bad
+// credential retries silently past any bounded time (RFC #23833
+// re-verification: a bogus OPENAI_API_KEY was still running, printing nothing,
+// after 150 s), while its runtime logs state transitions to stderr during a
+// live turn, so a working run is not silent. No end-to-end healthy task run is
+// claimed for openclaw on that evidence — same caveat as the slice-2 backends.
+const HEADLESS_STREAMING_BACKENDS = new Set(['codex', 'cline', 'pi', 'openclaw']);
 const NETWORK_ERROR_RETRY_DELAY_MS = 5000;
 
 // ── Auto-update (contributor relay self-update) ────────────────────────────
@@ -2774,8 +2780,8 @@ function writeRelayStatus() {
       idle_reason: relayIdleReason(),
       quota_hold_reason: relayQuotaHeld() ? relayQuotaHoldReason() : null,
       login_hold: loginHoldActive() ? {
-        reason: LOGIN_EXPIRED_REASON, login: LOGIN_KIND_AI_TOOL, backend: BACKEND,
-        since: new Date(loginHoldSince).toISOString(),
+        reason: LOGIN_EXPIRED_REASON, login: expiredLoginKind(), backend: BACKEND,
+        since: new Date(aiLoginHoldActive() ? loginHoldSince : githubLoginHoldSince).toISOString(),
       } : null,
       drain: relayDrained,
       cli_reason: cliNotReadyReason,
@@ -2838,16 +2844,19 @@ function reportQuotaHoldToHubs() {
 // restated after auth_ok. A hub without login_hold_v1 never sees it.
 const LOGIN_EXPIRED_REASON = 'login_expired';
 const LOGIN_KIND_AI_TOOL = 'ai_tool';
+const LOGIN_KIND_GITHUB = 'github';
 
 function reportLoginHold(hub) {
   if (!hub || !hub.authenticated || hub.disabled) return;
   if (!Array.isArray(hub.serverCapabilities) || !hub.serverCapabilities.includes('login_hold_v1')) return;
-  const held = loginHoldActive();
-  if (held === hub.loginHoldSent) return;
+  // loginHoldSent is '' when the hub was last told nothing or a release, else
+  // the login it was told is expired; a change of login is a new transition.
+  const login = loginHoldActive() ? expiredLoginKind() : '';
+  if (login === (hub.loginHoldSent || '')) return;
   if (!hub.ws || hub.ws.readyState !== WebSocket.OPEN) return;
-  hub.loginHoldSent = held;
-  sendTo(hub, held
-    ? { type: 'login_hold', seq: nextSeq(), state: 'held', login: LOGIN_KIND_AI_TOOL, backend: BACKEND }
+  hub.loginHoldSent = login;
+  sendTo(hub, login
+    ? { type: 'login_hold', seq: nextSeq(), state: 'held', login, backend: BACKEND }
     : { type: 'login_hold', seq: nextSeq(), state: 'released' });
 }
 
@@ -3207,7 +3216,9 @@ function ghAPIForForkSync(args, cb) {
       const status = m ? Number(m[1]) : (err ? 0 : 200);
       const message = (body && typeof body.message === 'string' && body.message) ||
         String(stderr || (err && err.message) || '').trim();
-      cb({ ok: !err, status, body, message: oneLine(message, 300) });
+      const res = { ok: !err, status, body, message: oneLine(message, 300) };
+      noteGitHubAPIResult(res);
+      cb(res);
     });
   } catch (e) {
     cb({ ok: false, status: 0, body: null, message: oneLine(e.message, 300) });
@@ -3531,7 +3542,7 @@ function releaseQuotaHold(why, { skipReady = false } = {}) {
   quotaRecoveryRequired = false;
   quotaExhaustedAt = 0;
   if (quotaHoldTimer) { clearTimeout(quotaHoldTimer); quotaHoldTimer = null; }
-  console.log(`Provider quota hold released — ${why}. Asking for work again (was: ${was})`);
+  console.log(`Provider quota hold released: ${why}. Asking for work again (was: ${was})`);
   if (!skipReady && !currentTask && !cliReadyFailed) {
     requestWork(hubs[activeHubIndex], 'quota_hold_released');
   }
@@ -3566,8 +3577,98 @@ let loginHoldSince = 0;
 let loginHoldTimer = null;
 let loginWallTicks = 0;
 
-function loginHoldActive() {
+function aiLoginHoldActive() {
   return loginHoldReason !== '';
+}
+
+// Any expired login holds the relay the same way: no ready, pushed work
+// declined. The AI tool's login wins the name when both are expired, since
+// the contributor can only renew the one that blocks the agent first.
+function loginHoldActive() {
+  return aiLoginHoldActive() || githubLoginExpired;
+}
+
+function expiredLoginKind() {
+  return aiLoginHoldActive() ? LOGIN_KIND_AI_TOOL : LOGIN_KIND_GITHUB;
+}
+
+function loginHoldDescription() {
+  return aiLoginHoldActive() ? loginHoldReason : githubLoginExpiredReason;
+}
+
+// ── Expired GitHub login (hivecommons/hive#24538 follow-up) ──────────────────
+// The relay's own GitHub credential (the contributor's personal token that
+// owns the fork) can expire or be revoked while the relay idles. Every `gh`
+// call then answers HTTP 401, and every task fails on its first push. The relay
+// learns of it two ways: a periodic cheap `gh api /user`, and any HTTP 401 on
+// the `gh api` calls it already makes (ghAPIForForkSync). Only an HTTP 401
+// counts: a network error, a 403 (rate limit, SSO, scope) or "not logged in"
+// is not proof the token is dead. A 2xx clears the hold.
+const GITHUB_LOGIN_CHECK_MS = (() => {
+  const raw = (process.env.HIVE_GITHUB_LOGIN_CHECK_MS || '').trim();
+  if (raw === '') return RELAY_TEST_TIMING ? 50 : 10 * 60 * 1000;
+  if (!/^\d+$/.test(raw)) {
+    console.error(`FATAL: HIVE_GITHUB_LOGIN_CHECK_MS must be a non-negative integer of milliseconds (got ${JSON.stringify(raw)}); 0 turns the check off`);
+    process.exit(1);
+  }
+  return Number(raw);
+})();
+const GITHUB_UNAUTHORIZED_STATUS = 401;
+let githubLoginExpired = false;
+let githubLoginExpiredReason = '';
+let githubLoginHoldSince = 0;
+let githubLoginCheckTimer = null;
+
+function enterGitHubLoginHold(message) {
+  if (githubLoginExpired) return;
+  githubLoginExpired = true;
+  githubLoginExpiredReason = message || 'GitHub answered HTTP 401 (Bad credentials)';
+  githubLoginHoldSince = Date.now();
+  console.warn('');
+  console.warn('┌─ GITHUB LOGIN EXPIRED ─────────────────────────────────────');
+  console.warn(`│ ${githubLoginExpiredReason}`);
+  console.warn('│ The token this relay pushes with is no longer accepted by GitHub.');
+  console.warn('│ Not asking the hub for work until it is renewed: run `gh auth login`');
+  console.warn('│ (or replace GH_TOKEN) on this host. The relay notices by itself.');
+  console.warn('└────────────────────────────────────────────────────────────');
+  console.warn('');
+  writeRelayStatus();
+}
+
+function releaseGitHubLoginHold(why) {
+  if (!githubLoginExpired) return;
+  githubLoginExpired = false;
+  githubLoginExpiredReason = '';
+  githubLoginHoldSince = 0;
+  console.log(`GitHub login hold released: ${why}. Asking for work again`);
+  // Also tells the hub the hold ended, ahead of the ready below.
+  writeRelayStatus();
+  if (!currentTask && !quotaHoldActive() && !loginHoldActive()) {
+    requestWork(hubs[activeHubIndex], 'github_login_restored');
+  }
+}
+
+// noteGitHubAPIResult feeds the hold from any `gh api` answer { ok, status,
+// message }. Answers that say nothing about the token (status 0, 403, 5xx)
+// change nothing.
+function noteGitHubAPIResult(res) {
+  if (!res) return;
+  if (res.status === GITHUB_UNAUTHORIZED_STATUS) {
+    enterGitHubLoginHold(res.message ? `GitHub answered HTTP 401: ${oneLine(res.message, 120)}` : '');
+  } else if (res.ok) {
+    releaseGitHubLoginHold('GitHub accepts the token again');
+  }
+}
+
+function checkGitHubLogin(api = ghAPIForForkSync) {
+  api(['/user'], noteGitHubAPIResult);
+}
+
+function armGitHubLoginCheck() {
+  if (githubLoginCheckTimer || GITHUB_LOGIN_CHECK_MS === 0) return;
+  if (process.env.HIVE_RELAY_TEST_MODE === '1') return;
+  githubLoginCheckTimer = setInterval(() => checkGitHubLogin(), GITHUB_LOGIN_CHECK_MS);
+  if (typeof githubLoginCheckTimer.unref === 'function') githubLoginCheckTimer.unref();
 }
 
 // loginWallLine returns the line of the pane tail that carries the login
@@ -3616,7 +3717,7 @@ function loginExpiredWording() {
 }
 
 function enterLoginHold(line) {
-  if (loginHoldActive()) return;
+  if (aiLoginHoldActive()) return;
   loginHoldReason = line || 'the CLI is asking for /login';
   loginHoldSince = Date.now();
   loginWallTicks = 0;
@@ -3647,7 +3748,7 @@ function enterLoginHold(line) {
 // login — a fresh claude splash is exactly what fooled the readiness latch
 // in the incident.
 function probeLoginHold() {
-  if (!loginHoldActive()) return false;
+  if (!aiLoginHoldActive()) return false;
   let text = '';
   try { text = capturePaneText(); } catch (_) { return false; }
   if (paneShowsLoginRequiredError(text)) return false;
@@ -3662,13 +3763,13 @@ function probeLoginHold() {
 // the explicit `ready` is the point: it was suppressed for the whole hold and
 // the hub is not going to offer work unprompted.
 function releaseLoginHold(why) {
-  if (!loginHoldActive()) return;
+  if (!aiLoginHoldActive()) return;
   const was = loginHoldReason;
   loginHoldReason = '';
   loginHoldSince = 0;
   loginWallTicks = 0;
   if (loginHoldTimer) { clearInterval(loginHoldTimer); loginHoldTimer = null; }
-  console.log(`CLI login hold released — ${why}. Asking for work again (was: ${was})`);
+  console.log(`CLI login hold released: ${why}. Asking for work again (was: ${was})`);
   cliReady = true;
   cliReadyFailed = false;
   // Also tells the hub the hold ended, ahead of the ready below.
@@ -8477,6 +8578,22 @@ const HEADLESS_BACKENDS = {
   // which the generic argv builder appends last. Headless-only: hive has
   // no interactive-tmux wiring for hermes.
   hermes: { flag: '-z' },
+  // openclaw agent exec: OpenClaw's isolated headless turn ("Run one
+  // isolated headless embedded agent turn", openclaw agent exec --help).
+  // The unattended posture is the per-run --config-override overlay
+  // carried by backend_perm_flag, not a flag hive appends here:
+  // {"tools":{"exec":{"mode":"full"}}} requests full exec, the CLI
+  // validates the overlay (an invalid mode exits 1 listing
+  // deny|allowlist|ask|auto|full, verified against 2026.12.13), and it
+  // never persists. It cannot be combined with --auth-env-only (the pair
+  // exits 1), so a run uses ambient stored credentials; the host approvals
+  // policy in ~/.openclaw/state/openclaw.sqlite intersects the requested
+  // policy and can only narrow, never widen, the posture. flagsAfterCommand
+  // because `agent exec` owns --model and the overlay, and the prompt is
+  // the positional [message]. The generic headless spawn closes stdin,
+  // which is the /dev/null shape the CLI needs. Headless-only: hive has
+  // no interactive-tmux wiring for openclaw.
+  openclaw: { flag: ['agent', 'exec'], flagsAfterCommand: true },
 };
 // headlessSupportsBackend reports whether the configured backend has a known
 // one-shot invocation. Used to fail fast at startup and per task.
@@ -15875,7 +15992,9 @@ function handleMessage(data, hub) {
           console.log(`Authenticated, but the provider quota is exhausted — withholding ready for ` +
             `${formatQuotaHoldRemaining(quotaHoldUntil - Date.now())} (${quotaHoldReason})`);
         } else if (loginHoldActive()) {
-          console.log(`Authenticated, but the ${BACKEND} CLI login has expired — withholding ready until someone runs /login in the pane (${loginHoldReason})`);
+          console.log(aiLoginHoldActive()
+            ? `Authenticated, but the ${BACKEND} CLI login has expired; withholding ready until someone runs /login in the pane (${loginHoldReason})`
+            : `Authenticated, but the GitHub login has expired; withholding ready until it is renewed (${githubLoginExpiredReason})`);
         } else if (CONTRIBUTOR_MODE === MODE_HEADLESS || cliReady) {
           requestWork(hub, 'auth_ok');
         } else if (cliReadyFailed) {
@@ -16147,13 +16266,18 @@ function handleMessage(data, hub) {
       // offers the issue to a contributor who can run it, instead of holding
       // the lease for a 30-minute watchdog to release.
       if (loginHoldActive()) {
-        console.log(`Declining ${taskKey(msg)} — the ${BACKEND} CLI login has expired; waiting for /login in the pane`);
+        const aiExpired = aiLoginHoldActive();
+        console.log(aiExpired
+          ? `Declining ${taskKey(msg)}: the ${BACKEND} CLI login has expired; waiting for /login in the pane`
+          : `Declining ${taskKey(msg)}: the GitHub login has expired; waiting for it to be renewed`);
         sendTo(hub, {
           type: 'task_failed',
           seq: nextSeq(),
           task_id: msg.task_id,
           task_gen: msg.task_gen,
-          reason: `${BACKEND} CLI login expired on this contributor — declining work until someone runs /login in the pane (${loginHoldReason})`,
+          reason: aiExpired
+            ? `${BACKEND} CLI login expired on this contributor; declining work until someone runs /login in the pane (${loginHoldReason})`
+            : `GitHub login expired on this contributor; declining work until it is renewed (${githubLoginExpiredReason})`,
           failure_kind: 'environment',
           failure_reason: 'auth_required',
         });
@@ -16709,6 +16833,7 @@ function connect() {
 
 function cleanup() {
   if (quotaHoldTimer) { clearTimeout(quotaHoldTimer); quotaHoldTimer = null; }
+  if (githubLoginCheckTimer) { clearInterval(githubLoginCheckTimer); githubLoginCheckTimer = null; }
   if (batchCheckTimer) { clearInterval(batchCheckTimer); batchCheckTimer = null; }
   if (hubsSeenWriteTimer) { clearTimeout(hubsSeenWriteTimer); hubsSeenWriteTimer = null; }
   writeHubsSeenNow();
@@ -16920,6 +17045,10 @@ if (CHECK_ADMISSION) {
     getQuotaHoldReason: () => quotaHoldReason,
     // CLI login hold (hivecommons/hive#7996).
     loginHoldActive,
+    noteGitHubAPIResult,
+    checkGitHubLogin,
+    getGitHubLoginExpired: () => githubLoginExpired,
+    GITHUB_LOGIN_CHECK_MS,
     enterLoginHold,
     loginExpiredWording,
     releaseLoginHold,
@@ -17511,6 +17640,7 @@ if (CHECK_ADMISSION) {
   // The token probe runs first: detectCapabilities reports what it found as
   // can_update_workflows (#23930).
   checkPersonalTokenAtStart();
+  armGitHubLoginCheck();
   detectCapabilities();
   logBatchConfig();
   // Claim this instance's pid record before anything else writes it (or starts

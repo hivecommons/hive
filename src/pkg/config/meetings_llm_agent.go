@@ -124,6 +124,7 @@ var meetingsRefusedBackends = map[string]string{
 	"kiro":      meetingsNoProfileReason,
 	"grok":      meetingsNoProfileReason,
 	"hermes":    meetingsNoProfileReason,
+	"openclaw":  meetingsNoProfileReason,
 	"watsonx": "watsonx needs a short-lived IAM bearer minted from the IBM Cloud key and a project header, which the meetings " +
 		"OpenAI-compatible path does not send",
 }

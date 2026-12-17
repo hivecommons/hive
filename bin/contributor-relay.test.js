@@ -612,6 +612,27 @@ test('hermes headless argv uses -z with yolo and model before the prompt flag', 
   } finally { teardown(relay); }
 });
 
+test('openclaw headless argv carries the exec-mode overlay after agent exec and never pins credentials to the environment', () => {
+  const relay = loadRelay({ backend: 'openclaw', backendPerm: '--config-override {"tools":{"exec":{"mode":"full"}}}', mode: 'interactive', model: 'openai/gpt-6-astra' });
+  try {
+    assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_HEADLESS);
+    assert.strictEqual(relay.headlessSupportsBackend(), true);
+    const built = relay.buildHeadlessArgv('fix the thing');
+    assert.strictEqual(built.bin, 'openclaw');
+    // The overlay arrives from backend_perm_flag as one whitespace-split
+    // word (the JSON carries no spaces), so the argv keeps it intact.
+    assert.deepStrictEqual(built.args, ['agent', 'exec', '--config-override', '{"tools":{"exec":{"mode":"full"}}}', '--model', 'openai/gpt-6-astra', 'fix the thing']);
+    // --config-override cannot be combined with --auth-env-only (the CLI
+    // rejects the pair, verified against 2026.12.13), so the relay must
+    // never add the env-pinning flag itself.
+    assert.ok(!built.args.includes('--auth-env-only'), `openclaw headless must not pin credentials to the environment: ${JSON.stringify(built.args)}`);
+    // A bogus overlay value would silently widen nothing and fail at the
+    // CLI; pin that the mode value hive requests is the validated "full".
+    const overlay = built.args[built.args.indexOf('--config-override') + 1];
+    assert.ok(overlay.includes('"mode":"full"'), `openclaw overlay must request full exec: ${overlay}`);
+  } finally { teardown(relay); }
+});
+
 test('herdr pane host: capture, foreground, liveness and enters go through herdr, not tmux', () => {
   const relay = loadRelay({ backend: 'claude', paneText: 'ready screen\n', env: { HERDR_ENV: '1', HERDR_PANE_ID: 'w1:p1' } });
   try {
@@ -11640,6 +11661,29 @@ test('#24793 a silent claude -p child (buffered output) is not killed by the sta
     await new Promise(r => setTimeout(r, 150));
     assert.strictEqual(child.killed, false, 'non-streaming backends may be silent until completion');
   } finally { console.log = log; teardown(relay); }
+});
+
+test('#24794 a silent openclaw child is killed by the startup deadline (a bad credential retries silently)', async () => {
+  // OpenClaw is the backend #24793's deadline was unblocked for: a run with a
+  // bogus provider key retries silently past any bounded time (RFC #23833
+  // re-verification: still running, printing nothing, after 150 s). Pin that
+  // it stays a streaming backend, so the deadline keeps bounding that hang.
+  const relay = loadRelay({ backend: 'openclaw', mode: 'headless', execFileResult: { defer: true }, env: { HIVE_HEADLESS_STARTUP_DEADLINE_MS: '40' } });
+  const log = console.log; console.log = () => {};
+  const err = console.error; console.error = () => {};
+  try {
+    const task = { task_id: 'hl-24794-silent', task_gen: 1, kind: 'issue', repo: 'x/y', number: 1, title: 'silent' };
+    relay.setCurrentTask(task);
+    relay.runHeadlessTask(task);
+    const child = relay.getHeadlessChild();
+    await new Promise(r => setTimeout(r, 150));
+    assert.strictEqual(child.killed, true, 'a silent openclaw child must be killed at the startup deadline');
+    relay.__completeDeferredExecFile(Object.assign(new Error('killed'), { code: null, signal: 'SIGKILL' }), '', '');
+    const failed = relay.__sent.find(m => m.type === 'task_failed' && m.task_id === task.task_id);
+    assert.ok(failed, 'the silent child must be reported failed');
+    assert.strictEqual(failed.failure_kind, 'environment');
+    assert.ok(/openclaw/.test(failed.reason) && /credential/.test(failed.reason), 'reason names the backend and likely cause');
+  } finally { console.log = log; console.error = err; teardown(relay); }
 });
 
 test('#24793 a headless child that prints early is not killed by the startup deadline', async () => {
@@ -25781,4 +25825,54 @@ test('#24538 no quota reading holds by default as quota_unmeasurable, and the op
     const d = admit.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
     assert.deepStrictEqual([d.admit, d.reason], [true, 'unprovisioned']);
   } finally { console.warn = warn; console.log = log; teardown(admit); }
+});
+
+// GitHub login hold (follow-up to #24538): a 401 from GitHub holds the relay.
+function githubHoldRelay() {
+  const relay = loadRelay({});
+  relay.setCliReady(true);
+  const sent = [];
+  relay.setWs({ readyState: 1, send: s => sent.push(JSON.parse(s)) });
+  return { relay, sent };
+}
+
+test('login_hold_v1: an HTTP 401 from gh holds the relay with login github, and a success releases it before ready', () => {
+  const warn = console.warn; console.warn = () => {};
+  const log = console.log; console.log = () => {};
+  const { relay, sent } = githubHoldRelay();
+  try {
+    relay.noteGitHubAPIResult({ ok: false, status: 403, message: 'rate limit' });
+    relay.noteGitHubAPIResult({ ok: false, status: 0, message: 'offline' });
+    assert.strictEqual(relay.loginHoldActive(), false, 'only a 401 is proof the token is dead');
+    relay.noteGitHubAPIResult({ ok: false, status: 401, message: 'Bad credentials' });
+    assert.strictEqual(relay.loginHoldActive(), true);
+    relay.noteGitHubAPIResult({ ok: false, status: 401, message: 'Bad credentials' });
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', server_capabilities: ['login_hold_v1'] }));
+    assert.strictEqual(sent.some(m => m.type === 'ready'), false, 'ready is withheld while GitHub rejects the token');
+    assert.deepStrictEqual(loginHoldFrames(sent).map(m => [m.state, m.login]), [['held', 'github']], 'one frame per transition');
+    assert.strictEqual(JSON.parse(fs.readFileSync(relay.RELAY_STATUS_FILE, 'utf8')).login_hold.login, 'github');
+    sent.length = 0;
+    relay.noteGitHubAPIResult({ ok: true, status: 200 });
+    const types = sent.map(m => m.type + (m.state ? ':' + m.state : ''));
+    assert.strictEqual(relay.loginHoldActive(), false);
+    assert.ok(types.indexOf('login_hold:released') >= 0 && types.indexOf('login_hold:released') < types.indexOf('ready'), JSON.stringify(types));
+  } finally { console.warn = warn; console.log = log; teardown(relay); }
+});
+
+test('login_hold_v1: the periodic check asks gh for /user and an expired AI tool login does not release a GitHub hold', () => {
+  const warn = console.warn; console.warn = () => {};
+  const log = console.log; console.log = () => {};
+  const { relay, sent } = githubHoldRelay();
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', server_capabilities: ['login_hold_v1'] }));
+    let asked = null;
+    relay.checkGitHubLogin((args, cb) => { asked = args; cb({ ok: false, status: 401, message: 'Bad credentials' }); });
+    assert.deepStrictEqual(asked, ['/user']);
+    assert.strictEqual(relay.getGitHubLoginExpired(), true);
+    relay.enterLoginHold('Login expired · Please run /login');
+    assert.deepStrictEqual(loginHoldFrames(sent).map(m => m.login), ['github', 'ai_tool']);
+    relay.releaseLoginHold('test');
+    assert.strictEqual(relay.loginHoldActive(), true, 'the GitHub hold outlives the AI tool one');
+    assert.deepStrictEqual(loginHoldFrames(sent).map(m => m.login || m.state), ['github', 'ai_tool', 'github']);
+  } finally { console.warn = warn; console.log = log; teardown(relay); }
 });

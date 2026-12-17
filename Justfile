@@ -401,6 +401,21 @@ contribute-check-backend backend="claude":
           exit 1
         fi
         ;;
+      openclaw)
+        if command -v openclaw &>/dev/null; then
+          echo "OpenClaw CLI detected ($(openclaw --version 2>&1 | head -1))"
+          echo "  Headless only: openclaw agent exec --config-override '{\"tools\":{\"exec\":{\"mode\":\"full\"}}}' --model MODEL prompt"
+          echo "  (isolated headless turn; the overlay sets the per-run exec posture and the CLI validates it)."
+          echo "  Auth: ambient stored credentials or a provider key in the environment (OPENAI_API_KEY, ANTHROPIC_API_KEY, ...);"
+          echo "  the overlay cannot be combined with --auth-env-only, so hive never pins credentials to the environment."
+          echo "  Host approvals in ~/.openclaw/state/openclaw.sqlite can narrow, never widen, the per-run posture."
+          echo "  The overlay is approval policy, not a sandbox: local mode refuses without"
+          echo "  HIVE_OPENCLAW_DANGEROUSLY_RUN_UNCONFINED=1."
+        else
+          echo "ERROR: openclaw CLI not found. Install: npm install -g openclaw"
+          exit 1
+        fi
+        ;;
       kilo)
         if command -v kilo &>/dev/null; then
           echo "Kilo CLI detected ($(kilo --version 2>&1 | head -1))"
@@ -1247,7 +1262,7 @@ contribute-hive backend="" mode="docker": check-version
     # qwen and crush are host-installed headless-only backends: the
     # contributor image does not install them, so a container launch would
     # only fail later with "CLI not found". Say so now.
-    if [[ "$BACKEND" == "qwen" || "$BACKEND" == "crush" || "$BACKEND" == "droid" || "$BACKEND" == "codewhale" || "$BACKEND" == "kiro" || "$BACKEND" == "grok" || "$BACKEND" == "hermes" ]]; then
+    if [[ "$BACKEND" == "qwen" || "$BACKEND" == "crush" || "$BACKEND" == "droid" || "$BACKEND" == "codewhale" || "$BACKEND" == "kiro" || "$BACKEND" == "grok" || "$BACKEND" == "hermes" || "$BACKEND" == "openclaw" ]]; then
       if [[ "$_MODE" != "local" ]]; then
         echo "ERROR: ${BACKEND} runs only in local mode (it is not in the contributor image)."
         echo "  just contribute-hive ${BACKEND} local"
@@ -1258,9 +1273,9 @@ contribute-hive backend="" mode="docker": check-version
     # would otherwise start and only then report "<backend> CLI not found".
     # Same list contribute-check-backend accepts.
     case "$BACKEND" in
-      claude|copilot|gemini|bob|goose|codex|pi|litellm|agy|opencode|kilo|openhands|muse|omp|qwen|crush|droid|codewhale|kiro|grok|hermes) ;;
+      claude|copilot|gemini|bob|goose|codex|pi|litellm|agy|opencode|kilo|openhands|muse|omp|qwen|crush|droid|codewhale|kiro|grok|hermes|openclaw) ;;
       *)
-        echo "ERROR: Unknown backend '${BACKEND}'. Supported: claude, copilot, goose, codex, pi, bob, agy, litellm, opencode, kilo, muse, omp, openhands, qwen, crush, droid, codewhale, kiro, grok, hermes"
+        echo "ERROR: Unknown backend '${BACKEND}'. Supported: claude, copilot, goose, codex, pi, bob, agy, litellm, opencode, kilo, muse, omp, openhands, qwen, crush, droid, codewhale, kiro, grok, hermes, openclaw"
         echo "  Usage: just contribute-hive [backend] [docker|local|krun]"
         exit 1
         ;;
@@ -1687,7 +1702,7 @@ contribute-hive backend="" mode="docker": check-version
         codex)
           PERM_FLAG=$(backend_perm_flag_shell "$BACKEND" 2>/dev/null || echo "")
           ;;
-        qwen|crush|droid|codewhale|kiro|grok|hermes)
+        qwen|crush|droid|codewhale|kiro|grok|hermes|openclaw)
           # Headless-only and unconfined (see the unconfined block in
           # config/backends.conf): refuse local launch without the
           # per-backend opt-in, then run headless on the host binary.

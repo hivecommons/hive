@@ -6934,6 +6934,7 @@
       #activity-monitor-section { --ham-sticky-bar-h: calc(var(--tap-target) + 2 * var(--sp-1)); }
       #activity-monitor-section .section-body > .ham-toolbar, #activity-monitor-section .section-body > .ham-labels { display: none; }
       #activity-monitor-meta > :not(.ham-count) { display: none; }
+      #activity-monitor-section .ham-meta-foot { flex-direction: column; align-items: flex-start; gap: var(--sp-2); scroll-margin-bottom: var(--sp-4); }
       #activity-monitor-section .dash-card-body { overflow: clip; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
       .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel, .ham-sticky .ham-merged-proj, .ham-sticky .ham-merged-spark { display: none; }
@@ -7682,6 +7683,7 @@
       #activity-monitor-section { --ham-sticky-bar-h: calc(var(--tap-target) + 2 * var(--sp-1)); }
       #activity-monitor-section .section-body > .ham-toolbar, #activity-monitor-section .section-body > .ham-labels { display: none; }
       #activity-monitor-meta > :not(.ham-count) { display: none; }
+      #activity-monitor-section .ham-meta-foot { flex-direction: column; align-items: flex-start; gap: var(--sp-2); scroll-margin-bottom: var(--sp-4); }
       #activity-monitor-section .dash-card-body { overflow: clip; }
       #activity-monitor-panel .ham-cols { display: none; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
@@ -8156,6 +8158,25 @@ body.onboarding-gate-open .onboarding-gate-step {
 body.onboarding-gate-open .onboarding-gate-optional {
   padding: var(--sp-5) var(--sp-6);
   border-radius: var(--r-lg, var(--radius-lg));
+}
+
+.hive-description-prompt {
+  margin: var(--sp-0) var(--sp-0) var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--line, var(--border));
+  border-radius: var(--r-lg);
+  background: var(--panel, var(--surface-1));
+  font-size: var(--fs-sm);
+}
+.hive-description-prompt a {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+}
+.hive-description-prompt span {
+  display: block;
+  margin-top: var(--sp-1);
+  color: var(--muted);
 }
 
 .onboarding-gate-card {
@@ -9528,11 +9549,18 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
 
     html[data-ff="phone"] {
       --bottom-bar-h: calc(var(--tap-target-touch) + var(--sp-2) + var(--safe-area-bottom));
+      --chat-fab-size: 48px;
+      --bottom-chrome-h: calc(var(--bottom-bar-h) + var(--sp-5) + var(--chat-fab-size) + var(--sp-4));
+      scroll-padding-bottom: var(--bottom-chrome-h);
     }
     html[data-ff="phone"] body {
-      padding-bottom: calc(var(--bottom-bar-h) + var(--sp-5));
+      padding-bottom: var(--bottom-chrome-h);
       min-height: 100vh;
       min-height: 100dvh;
+    }
+    html[data-ff="phone"] .hive-chat-fab {
+      width: var(--chat-fab-size);
+      height: var(--chat-fab-size);
     }
     .oc-bottom-bar {
       display: none;
@@ -10804,6 +10832,10 @@ html[data-ff="phone"] .hive-row-menu {
   <div id="dash-notices">
     <div id="release-status" class="release-status" hidden></div>
     <div id="planning-intro" hidden></div>
+    <p id="hive-description-reminder" class="hive-description-prompt" hidden>
+      <a href="#settings/project.description">Describe this hive for contributors</a>
+      <span>Add one line to help people decide whether to contribute to your hive.</span>
+    </p>
   <div id="gh-app-install-banner" class="gh-app-install-banner" hidden>
     <span class="fs-2xl">&#9888;&#65039;</span>
     <div style="flex:1">
@@ -10920,6 +10952,10 @@ html[data-ff="phone"] .hive-row-menu {
       <!-- Optional, never a gate condition: set a budget/guardrail before the
            agents start spending. Rendered by js/onboarding-gate.js. -->
       <div id="onboarding-gate-optional" class="onboarding-gate-optional" hidden></div>
+      <p id="onboarding-description-prompt" class="hive-description-prompt" hidden>
+        <a href="#settings/project.description">Describe this hive for contributors</a>
+        <span>Optional. Add one line about your project and what the hive works on. The hub shows it when your hive is listed publicly.</span>
+      </p>
       <div class="onboarding-gate-footer">
         <a href="https://docs.hivecommons.dev" target="_blank" rel="noopener noreferrer">Docs</a>
         <a href="https://hivecommons.dev/discord" target="_blank" rel="noopener">Ask for help</a>
@@ -30171,17 +30207,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     // label facet helpers begin
-    // "On hold": the row wears the hold pill (Go stageTrackerOnHold).
+    // A hold pauses the row when the next move is not the operator's: with an
+    // ownership decision the row counts as on hold unless the decision says
+    // your_turn (a held your-turn row is a needs-human row — the hold is
+    // yours to release), so no row wearing the hold pill drops out of both
+    // chips. A row with no ownership decision still uses its hold modifier.
     function stageTrackerItemOnHold(item) {
       const mods = item && Array.isArray(item.modifiers) ? item.modifiers : [];
-      return mods.indexOf('hold') >= 0;
+      return mods.includes('hold') && (!item.ownership || item.ownership.your_turn !== true);
     }
-    // "Needs human" — mirrors Go stageTrackerNeedsHuman (see the constants
-    // above); the chip's count and the filter both call this, so they
-    // cannot disagree. Stage/modifier based: labels alone (needs-signal,
-    // hold, …) never qualify a row. A held row is paused, not waiting.
+    // Use the ownership decision shared with the overview. Older rows
+    // without ownership still carry the stage and its human-gate reasons.
     function stageTrackerItemNeedsHuman(item) {
       if (!item || item.advisory) return false;
+      if (item.ownership) return item.ownership.your_turn === true;
       // An issue riding the stage of the PR that covers it waits on that PR,
       // not on a person (Go stageTrackerIssueWaitingOnCoveringPR): the PR's
       // own row is the human gate and the server counts the issue in
@@ -30691,8 +30730,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // row shows the first STAGE_TRACKER_LABEL_CHIP_LIMIT plus every selected
     // label; `all` is the complete list the "+N more" dialog offers, so no
     // label is ever out of reach. `needsHuman` and `onHold` are the
-    // synthetic facets: their counts are the items stageTrackerItemNeedsHuman
-    // / stageTrackerItemOnHold accept — the same predicates the filter uses.
+    // synthetic facets: count with the same predicates that select rows.
     function stageTrackerLabelFacets(items, f, opts) {
       f = stageTrackerNormalizeFilter(f);
       items = (items || []).filter(it => !stageTrackerIsStandingMeta(it));
@@ -72898,6 +72936,15 @@ function burnAreaChart() {
         });
       }
     }
+    function hiveRenderDescriptionPrompts(status, state) {
+      var role = window._hiveRole || _onboardingGateRole;
+      var show = role === 'owner' && status && status.description_missing === true;
+      var setup = document.getElementById('onboarding-description-prompt');
+      var reminder = document.getElementById('hive-description-reminder');
+      if (setup) setup.hidden = !(show && state === 'gated');
+      if (reminder) reminder.hidden = !(show && state === 'open' && status.public_hive === true);
+    }
+
     function hiveApplyOnboardingGate(status) {
       if (!hiveOnboardingGateModes()) return 'open';
       _onboardingGateStatus = status || _onboardingGateStatus;
@@ -72905,6 +72952,7 @@ function burnAreaChart() {
       if (state === 'unknown') return _onboardingGateState;
       var previous = _onboardingGateState;
       _onboardingGateState = state;
+      hiveRenderDescriptionPrompts(_onboardingGateStatus, state);
       if (state === 'gated') {
         hiveOnboardingGateRender(_onboardingGateStatus);
         hiveOnboardingGateOpen();
@@ -73017,6 +73065,7 @@ function burnAreaChart() {
           _onboardingGateRole = window._hiveRole;
           if (_onboardingGateState === 'gated') hiveOnboardingGateRender(_onboardingGateStatus);
         }
+        hiveRenderDescriptionPrompts(_onboardingGateStatus, _onboardingGateState);
       });
     });
     // ── Skin Coach (RFC #22969, ADR-0102 section 9) ──────────────────────
@@ -91354,7 +91403,7 @@ function burnAreaChart() {
           <label for="cfg-hive-description">Description ${yamlHint('project.description')} ${settingHelpMark('settings', 'general', 'Description', `One line of plain text that a hub lists next to this hive's name, so contributors can see what it works on. At most 200 characters, no markup or links. Clear the field and save to remove it from the listing. Owner only.`)}</label>
           <div class="cfg-desc-row">
             <input type="text" id="cfg-hive-description" value="${esc(genAdv.description || '')}" maxlength="200" placeholder="What this hive works on" ${descriptionOwner ? '' : 'readonly disabled'}>
-            ${descriptionOwner ? '<button class="hv-btn btn-primary btn-sm" data-ux-tier="intermediate" data-action="saveHiveDescription">Save</button>' : '<span class="cfg-desc-owner-note">&#128274; Owner only</span>'}
+            ${descriptionOwner ? '<button class="hv-btn btn-primary btn-sm" data-ux-tier="beginner" data-action="saveHiveDescription">Save</button>' : '<span class="cfg-desc-owner-note">&#128274; Owner only</span>'}
           </div>
           <span id="cfg-hive-description-error" class="cfg-desc-error" role="alert" hidden></span>
         </div>

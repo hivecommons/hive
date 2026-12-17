@@ -11,6 +11,34 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.270.0)
+
+### Added
+
+- The relay now tells the hub when its CLI login has expired (`login_hold`, capability `login_hold_v1`): the hub stops counting that relay as contributor-first cover until it is released, `relay-status.json` and `hivectl relay status` name the expired login (`login_expired`, `login`), and `hivectl capabilities` lists `relay.login_hold`. A relay with no usable route to a quota reading (`unprovisioned`) now holds work by default as `quota_unmeasurable` (`relay.quota_unmeasurable`); set `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit` to run unprotected. Fixes hivecommons/hive#24538.
+- **Jira work sources can feed several repositories.** The new `work_source.jira.repos` list routes each issue to a GitHub repo by Jira component or label (first match wins, `repo` stays the fallback), so one Jira project no longer sends every ticket to a single repo. The dashboard's work-source API reads and saves it.
+
+### Changed
+
+- The Operations fleet card now separates its body blocks with a thin divider — the status/work block (the rework alert with its PR links, or the current task), the loadout line and the Relay details / run history row each sit in their own section, so at the card's small font sizes one block no longer reads as a continuation of the previous one; inside the rework alert the "Not dispatched" reason sits a small gap below the PR links instead of running straight on from them, and a card without a block renders no empty section (#24839).
+
+### Fixed
+
+- Operations: the Model allowlist row now says when a stored allowlist is not enforced (Reject Unknown Models is off) and shows an owner its readable model names, with the raw `/regex/` patterns behind the collapsed **Show patterns** instead of inline (#24637).
+- The Activity Monitor’s “Needs human” count, filter and the API’s per-item flag and totals now read the ownership decision from the status overview, so the chip no longer counts rows the ownership engine says are not the operator’s turn. The “On hold” count and filter agree on every row wearing the hold pill that is not the operator’s turn, so a held row can no longer drop out of both chips ([#24869](https://github.com/hivecommons/hive/issues/24869)).
+
+## 2026-12-17 (v6.269.2)
+
+### Changed
+
+- Operations now explains whether a relay is fixing a PR as its main task, in a second session, or while its main task is paused. When the main task is known, the repair label links to it ([#24877](https://github.com/hivecommons/hive/issues/24877)).
+
+### Fixed
+
+- A fix held by one contributor no longer fills the slots of every other contributor's relays. The fix queue stays global, but slots count only the fixes the asking contributor holds, so an idle relay gets queued rework or ordinary issues instead of `fix_pr_in_flight`. ([#24841](https://github.com/hivecommons/hive/issues/24841))
+- The dashboard test suite no longer kills the tmux session of the relay pane it runs in. Tests now drop the inherited agent session and tmux variables and use a private tmux directory. ([#24860](https://github.com/hivecommons/hive/issues/24860))
+- The Prow merge-gate self-satisfaction pass now reports itself at INFO — one line per enabled pass with seen/skipped/applied counts, the repos swept and the stage-050 knob state, plus each otherwise-eligible PR's skip reason once per head — and the governor PATCH readback names the repositories the hive watches, so a knob enabled on a hive that does not watch the target repository is visible immediately ([#24861](https://github.com/hivecommons/hive/issues/24861)).
+
 ## 2026-12-17 (v6.269.1)
 
 ### Changed

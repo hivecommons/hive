@@ -114,3 +114,36 @@ func TestObserveDecisionResetOnlyOnReady(t *testing.T) {
 		t.Fatal("a ready capture must reset the window so the next death is reported")
 	}
 }
+
+// The self-report feed counts a log-fed WARN by its message alone, so a
+// would-restart WARN per dead agent added up across the fleet: a hive with
+// a dozen idle agents at a bare shell crossed the agent_lifecycle_repeated
+// threshold in one sweep (hivecommons/hive#24872). The observe-mode verdict
+// is logged below Warn; each agent's audit entry still records it.
+func TestObserveModeWouldRestartNotLoggedAtWarn(t *testing.T) {
+	clock := newFakeClock()
+	names := []string{"scanner", "supervisor", "reviewer", "architect", "outreach", "quality"}
+	fleet := newFakeFleet(names...)
+	for _, n := range names {
+		fleet.setObs(n, deadObs())
+	}
+	alerter := newFakeAlerter()
+	buf := &syncBuffer{}
+	logger := slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	s := fastSettings()
+	s.Mode = ModeObserve
+	r := New(s, fleet, alerter, logger, WithClock(clock.Now))
+
+	r.Tick(context.Background())
+
+	const msg = `msg="watchdog: would restart dead agent (observe mode; no action taken)"`
+	if got := buf.count(`level=WARN ` + msg); got != 0 {
+		t.Fatalf("observe mode logged %d would-restart lines at WARN, want 0", got)
+	}
+	if got := buf.count(`level=INFO ` + msg); got != len(names) {
+		t.Fatalf("observe mode logged %d would-restart lines at INFO, want %d (one per dead agent)", got, len(names))
+	}
+	if got := len(alerter.auditsFor(auditActionRestart + observedSuffix)); got != len(names) {
+		t.Fatalf("observe mode wrote %d would-restart audits, want %d", got, len(names))
+	}
+}
