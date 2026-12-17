@@ -1,0 +1,138 @@
+package dashboard
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+
+	ghpkg "github.com/hivecommons/hive/pkg/github"
+)
+
+// External review verdicts (a ClankeR on an operator's laptop delivering a
+// review verdict to the hive).
+//
+// A reviewer outside the hive can post a GitHub comment, but the Activity
+// Monitor's "Review n/5" counter only advances when a structured verdict
+// reaches the hive's own review.Collect path. POST
+// /api/contribute/review-verdict is that path: the caller authenticates with
+// the same server-verified identity the contributor relay uses (a dashboard
+// session, or a GitHub bearer token validated against the API, never an
+// X-Hive-User header alone), the hive checks review.external_verdicts for the
+// reviewer role, and ghpkg.Client.SubmitExternalVerdict performs the same
+// admission and recording a resident verdict does.
+//
+// The route lives under /api/contribute so the dashboard middleware lets the
+// bearer-token caller reach the handler; the handler does the real
+// authentication and fails closed on an unknown caller.
+
+const externalVerdictMaxBodyBytes = 1 << 20
+
+type externalVerdictHTTPRequest struct {
+	Repo    string          `json:"repo"`
+	Number  int             `json:"number"`
+	HeadSHA string          `json:"head_sha"`
+	Body    string          `json:"body"`
+	Report  json.RawMessage `json:"report"`
+}
+
+// resolveExternalReviewerIdentity returns the server-verified GitHub login of
+// the caller, or "" when anonymous. It accepts a dashboard session or a
+// GitHub token validated live against the API. It deliberately does NOT
+// accept a bare X-Hive-User header: the external verdict route writes review
+// state and must not trust a header a caller could set on a directly exposed
+// spoke.
+func (s *Server) resolveExternalReviewerIdentity(r *http.Request) string {
+	if sess := s.sessionFromRequest(r); sess != nil {
+		if login := sess.activeGitHubLogin(time.Now()); login != "" {
+			return login
+		}
+		if user := strings.TrimSpace(sess.Username); user != "" {
+			return user
+		}
+	}
+	token := registrationTokenFromAuthorization(r)
+	if token == "" {
+		return ""
+	}
+	apiURL := ""
+	if s.deps != nil && s.deps.Config != nil {
+		apiURL = s.deps.Config.GitHub.OAuthAPIURL()
+	}
+	return validateGitHubToken(token, apiURL)
+}
+
+func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Request) {
+	var req externalVerdictHTTPRequest
+	r.Body = http.MaxBytesReader(w, r.Body, externalVerdictMaxBodyBytes)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid verdict request JSON: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	login := s.resolveExternalReviewerIdentity(r)
+	if login == "" {
+		jsonError(w, "GitHub identity required to submit a review verdict", http.StatusUnauthorized)
+		return
+	}
+	if s.deps == nil || s.deps.GHClient == nil {
+		jsonError(w, "review verdict recording is not available on this hive", http.StatusServiceUnavailable)
+		return
+	}
+	// Install the grant resolver from the live config on every request, so a
+	// grant added or removed in the dashboard applies without a hive restart.
+	// A missing config fails closed.
+	cfg := s.deps.Config
+	s.deps.GHClient.SetExternalReviewerFunc(func(login string) (bool, string) {
+		if cfg == nil {
+			return false, "no hive config loaded; external review verdicts are refused"
+		}
+		return cfg.Review.ExternalVerdicts.Allowed(login)
+	})
+
+	out, _ := s.deps.GHClient.SubmitExternalVerdict(r.Context(), ghpkg.ExternalVerdictRequest{
+		Repo:    req.Repo,
+		Number:  req.Number,
+		HeadSHA: req.HeadSHA,
+		Login:   login,
+		Body:    req.Body,
+		Report:  string(req.Report),
+	})
+	status := http.StatusOK
+	if !out.OK {
+		switch out.Status {
+		case ghpkg.ExternalVerdictRefusedUnauthorized:
+			status = http.StatusForbidden
+		case ghpkg.ExternalVerdictRefusedDuplicate:
+			status = http.StatusConflict
+		case ghpkg.ExternalVerdictRefusedRateLimit:
+			status = http.StatusTooManyRequests
+		case ghpkg.ExternalVerdictRefusedAuthor:
+			status = http.StatusForbidden
+		case ghpkg.ExternalVerdictRefusedShape, ghpkg.ExternalVerdictRefusedStaleHead:
+			status = http.StatusUnprocessableEntity
+		case ghpkg.ExternalVerdictFailedPost, ghpkg.ExternalVerdictFailedRecord:
+			status = http.StatusBadGateway
+		default:
+			status = http.StatusBadRequest
+		}
+	}
+	writeJSONStatus(w, status, map[string]any{
+		"ok":              out.OK,
+		"status":          out.Status,
+		"reason":          out.Reason,
+		"perspective":     out.Perspective,
+		"head_sha":        out.HeadSHA,
+		"comment_posted":  out.CommentPosted,
+		"recorded":        out.Recorded,
+		"github_username": login,
+	})
+}
+
+// writeJSONStatus writes v as JSON with the given status. Kept local so the
+// handler's refusals carry the same fields as its success.
+func writeJSONStatus(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}

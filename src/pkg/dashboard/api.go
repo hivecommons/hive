@@ -770,6 +770,14 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("GET /api/security-advisories", s.handleSecurityAdvisories)
 	// Reviewer headroom and throttle state (#24895): read-only, aggregates only.
 	s.mux.HandleFunc("GET /api/review/capacity", s.handleReviewCapacity)
+	// External review verdict (a ClankeR on an operator's laptop): a
+	// server-verified GitHub identity under a review.external_verdicts grant
+	// records one perspective verdict for one PR head, through the same
+	// recording path and counter a resident verdict uses. Under
+	// /api/contribute so the middleware admits the bearer-token caller; the
+	// handler authenticates and fails closed. Registered last so the
+	// api-reference citations stay put.
+	s.mux.HandleFunc("POST /api/contribute/review-verdict", s.handleContributeReviewVerdict)
 }
 
 var (
