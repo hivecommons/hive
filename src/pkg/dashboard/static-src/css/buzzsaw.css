@@ -22,3 +22,10 @@
     .bz-card p { margin: var(--sp-2) 0; overflow-wrap: anywhere; }
     .bz-card-meta { display: flex; flex-wrap: wrap; gap: var(--sp-2); color: var(--muted); font-size: var(--fs-2xs); }
     .bz-no-issue { color: var(--muted); }
+    .bz-spark { display: flex; align-items: center; gap: var(--sp-1); margin-top: var(--sp-1); color: var(--muted); }
+    .bz-spark .hc-line { stroke: currentColor; }
+    .bz-spark .hc-dot { fill: currentColor; }
+    .bz-spark-arrow { font-size: var(--fs-xs); font-weight: 600; }
+    .bz-spark[data-bz-tone="good"] { color: var(--green); }
+    .bz-spark[data-bz-tone="bad"] { color: var(--red); }
+    .bz-spark-empty { font-size: var(--fs-2xs); }

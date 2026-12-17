@@ -32,6 +32,8 @@ Optional: `HIVE_BUZZSAW_REPO` (default `hivecommons/hive`), `HIVE_BUZZSAW_BRANCH
 | Top minute sinks | The five workflows or jobs that cost the most minutes per head. |
 | Recommendation cards | Stable ID, title, estimated saving in minutes per head (labeled estimate or measured), evidence, replay status, and a link to the labeled `buzzsaw` GitHub issue when one exists. |
 
+When the reply carries the optional `history` field, each stat block shows a sparkline, drawn by the shared `hiveChart` renderer (`js/charts.js`, `gaps` option), with a trend arrow. The arrow compares the last non-null value with the first non-null one; a change under 5 percent is flat. It is green when the change moves in the stat's `better` direction, red when it moves against it, and neutral when flat. Hover shows the min and max. A missing bucket is a gap, never zero. With no history, or fewer than 2 points for a stat, the block shows a muted "no history yet". Review wait, in review and throttled share blocks appear only when Buzzsaw sends them, and a null queue time reads "n/a".
+
 Numbers are Buzzsaw's own and keep its labels; the window is Buzzsaw's default of the last 24 hours.
 
 ## When Buzzsaw is off or unreachable
