@@ -37,7 +37,10 @@
     <true/>
 
     <!-- start is idempotent; re-run it so a crashed or closed worker comes
-         back without an operator command. The gate is re-checked each time. -->
+         back without an operator command. The gate is re-checked each time.
+         `reviewer-farm.sh stop` writes a durable stopped marker that start
+         honours, so this timer cannot undo a deliberate stop; resume with
+         `reviewer-farm.sh start --force`. -->
     <key>StartInterval</key>
     <integer>600</integer>
 

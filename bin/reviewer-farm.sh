@@ -61,6 +61,8 @@ HIVE_URL="${HIVE_URL%/}"
 WORKERS="${HIVE_REVIEWER_FARM_WORKERS:-5}"
 ROLE="${HIVE_REVIEWER_FARM_ROLE:-reviewer}"
 STATE="${HIVE_REVIEWER_FARM_STATE:-$HOME/.local/state/hive/reviewer-farm}"
+STOP_MARKER="$STATE/stopped"
+SESSIONS_FILE="$STATE/sessions"
 POLL_SEC="${HIVE_REVIEWER_FARM_POLL_SEC:-60}"
 CLAIM_TTL="${HIVE_REVIEWER_FARM_CLAIM_TTL:-1800}"
 QUEUE_LIMIT="${HIVE_REVIEWER_FARM_QUEUE_LIMIT:-50}"
@@ -129,9 +131,15 @@ queue_json() {
 }
 
 # reviewable_rows prints: repo<TAB>number<TAB>head_sha for every queue row the
-# hive has not already given a verdict at the current head.
+# hive has not already given a verdict at the current head. A row with a
+# pending swarm dispatch (pending_since set) is skipped too: the policy marks it
+# dispatched@<sha> and says to skip it, and reviewing it again would duplicate
+# the in-flight review.
 reviewable_rows() {
-  jq -r '.items[]? | select(.reviewed != true) | [.repo, (.number|tostring), (.head_sha // "")] | @tsv'
+  jq -r '.items[]?
+    | select(.reviewed != true)
+    | select((.pending_since // "") == "")
+    | [.repo, (.number|tostring), (.head_sha // "")] | @tsv'
 }
 
 build_prompt() {
@@ -242,6 +250,15 @@ run_worker() {
   trap release_on_exit EXIT INT TERM
   log "worker $id starting (role=$ROLE, once=${once:-no})"
   while :; do
+    # The token is read here, not only in start/gate: a worker started on its
+    # own (or after a token rotation) must load it before auth_curl reads it
+    # under set -u.
+    if ! load_token; then
+      log "worker $id cannot read a reviewer token"
+      [[ -n "$once" ]] && return 1
+      sleep "$POLL_SEC"
+      continue
+    fi
     worker_once "$id" || true
     if [[ -n "$once" ]]; then
       log "worker $id exiting after one cycle"
@@ -252,18 +269,25 @@ run_worker() {
 }
 
 start_farm() {
+  mkdir -p "$STATE" "$LOG_DIR"
+  if [[ -f "$STOP_MARKER" && "${FORCE_START:-0}" != "1" ]]; then
+    echo "reviewer-farm: the farm is stopped ($STOP_MARKER); run 'start --force' to resume"
+    return 0
+  fi
+  rm -f "$STOP_MARKER"
   load_token || exit 1
   if ! gate_check; then
     echo "reviewer-farm: refusing to start: $GATE_REASON" >&2
     echo "reviewer-farm: an owner must grant role '$ROLE' to this identity in the hive's contributor settings" >&2
     exit 2
   fi
-  mkdir -p "$LOG_DIR"
+  : >"$STATE/sessions"
   printf 'WORKERS=%s\nROLE=%s\n' "$WORKERS" "$ROLE" >"$STATE/farm.env"
   local i sess log_file
   for ((i = 1; i <= WORKERS; i++)); do
     sess="reviewer-farm-$i"
     log_file="$LOG_DIR/worker-$i.log"
+    printf '%s\n' "$sess" >>"$STATE/sessions"
     if tmux has-session -t "$sess" 2>/dev/null; then
       echo "reviewer-farm: worker $i already running"
       continue
@@ -277,6 +301,11 @@ status_farm() {
   if [[ -r "$STATE/farm.env" ]]; then
     # shellcheck source=/dev/null
     source "$STATE/farm.env"
+  fi
+  if [[ -f "$STOP_MARKER" ]]; then
+    echo "state: stopped (start --force to resume)"
+  else
+    echo "state: started"
   fi
   load_token >/dev/null 2>&1 || true
   if gate_check; then
@@ -301,18 +330,36 @@ status_farm() {
 }
 
 stop_farm() {
-  if [[ -r "$STATE/farm.env" ]]; then
-    # shellcheck source=/dev/null
-    source "$STATE/farm.env"
+  mkdir -p "$STATE"
+  # Discover what is ACTUALLY running, not just the last requested count: a
+  # restart with fewer workers must not orphan the extra sessions. The state
+  # file covers a tmux server that is already gone; list-sessions covers any
+  # session a previous start created.
+  local sessions=()
+  local sess
+  if [[ -r "$SESSIONS_FILE" ]]; then
+    while IFS= read -r sess; do
+      [[ -n "$sess" ]] && sessions+=("$sess")
+    done <"$SESSIONS_FILE"
   fi
-  local i sess
-  for ((i = 1; i <= WORKERS; i++)); do
-    sess="reviewer-farm-$i"
+  while IFS= read -r sess; do
+    [[ -n "$sess" ]] && sessions+=("$sess")
+  done < <(tmux list-sessions -F '#{session_name}' 2>/dev/null | grep '^reviewer-farm-' || true)
+
+  local seen=" "
+  for sess in "${sessions[@]}"; do
+    [[ "$seen" == *" $sess "* ]] && continue
+    seen+="$sess "
     if tmux has-session -t "$sess" 2>/dev/null; then
       tmux kill-session -t "$sess" 2>/dev/null || true
       echo "reviewer-farm: stopped $sess"
     fi
   done
+  rm -f "$SESSIONS_FILE"
+  # A durable stop: the LaunchAgent re-runs `start` on a timer, and start
+  # honours this marker, so a stopped farm stays stopped until `start --force`.
+  date +%s >"$STOP_MARKER"
+  echo "reviewer-farm: farm stopped; run 'start --force' to resume"
 }
 
 usage() {
@@ -328,6 +375,7 @@ main() {
         case "$1" in
           --workers) WORKERS="$2"; shift 2 ;;
           --role) ROLE="$2"; shift 2 ;;
+          --force) FORCE_START=1; shift ;;
           *) echo "unknown flag: $1" >&2; exit 2 ;;
         esac
       done

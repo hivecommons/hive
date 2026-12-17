@@ -38,7 +38,12 @@ case "$cmd" in
     worker="${4:?worker id required}"
     dir="$CLAIMS/$(claim_key "$repo" "$number")"
     if mkdir "$dir" 2>/dev/null; then
-      printf '%s\n%s\n' "$worker" "$(date +%s)" >"$dir/claim"
+      # Write the claim through a temp file and rename it into place. The mkdir
+      # is the atomic exclusion; the rename keeps a concurrent prune from ever
+      # reading a half-written file.
+      tmp="$dir/.claim.$$"
+      printf '%s\n%s\n' "$worker" "$(date +%s)" >"$tmp"
+      mv -f "$tmp" "$dir/claim"
       printf '%s\n' "$dir"
       exit 0
     fi
@@ -68,9 +73,19 @@ case "$cmd" in
     now="$(date +%s)"
     shopt -s nullglob
     for dir in "$CLAIMS"/*; do
-      [[ -d "$dir" ]] || continue
+      [[ -d "$dir" && ! -L "$dir" ]] || continue
       stamp="$(sed -n '2p' "$dir/claim" 2>/dev/null || true)"
-      [[ "$stamp" =~ ^[0-9]+$ ]] || stamp=0
+      if ! [[ "$stamp" =~ ^[0-9]+$ ]]; then
+        # The directory exists but the claim file does not yet: mkdir won the
+        # race and the writer is between mkdir and rename. Age it by the
+        # directory's own mtime, never by zero, so prune cannot delete a live
+        # claim in that window.
+        if stat -c %Y "$dir" >/dev/null 2>&1; then
+          stamp="$(stat -c %Y "$dir")"
+        else
+          stamp="$(stat -f %m "$dir" 2>/dev/null || date +%s)"
+        fi
+      fi
       if (( now - stamp > ttl )); then
         rm -rf "$dir"
       fi
