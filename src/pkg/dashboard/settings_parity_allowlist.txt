@@ -380,10 +380,6 @@ governor.inference_resilience.retry_enabled # inference translator timeouts and 
 governor.inference_resilience.retry_max_delay_s # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
 governor.inference_resilience.retry_max_retries # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
 governor.inference_resilience.tool_result_max_bytes # tool_result cap and spill (#22342); yaml and HIVE_INFERENCE_TOOL_RESULT_MAX_BYTES only
-governor.merge_gate_self_satisfy_enabled # Prow merge-gate self-satisfaction kill switch (P0-1); yaml-only
-governor.merge_gate_self_satisfy_max_per_pass # Prow merge-gate self-satisfaction per-pass cap (P0-1); yaml-only
-governor.merge_gate_self_satisfy_soak # Prow merge-gate self-satisfaction soak (P0-1); yaml-only
-governor.merge_gate_self_satisfy_stage_050 # self-satisfaction also at stage/050-review-pending (#24363); yaml-only
 governor.release_feeds.agents.<key>.cooldown_s # release-feed watcher (#18494); yaml-only
 governor.release_feeds.agents.<key>.sources[].auth_var # release-feed watcher (#18494); yaml-only
 governor.release_feeds.agents.<key>.sources[].kind # release-feed watcher (#18494); yaml-only
@@ -511,6 +507,7 @@ hub.contribute_delegatable_roles[] # TODO #11854
 hub.contribute_deny_authors[] # TODO #11854
 hub.contribute_deny_labels[] # TODO #11854
 hub.contribute_deny_titles[] # TODO #11854
+hub.contribute_min_relay_version # TODO #24713 (relay release floor; Settings control pending)
 hub.contribute_queue_hold[] # TODO #11854
 hub.contribute_queue_hold_reasons.<key> # TODO #11854
 hub.contribute_queue_order[] # TODO #11854
@@ -1054,6 +1051,7 @@ decisions.owner_action_nudge_interval # yaml-only nudge cadence for one-shot own
 decisions.gate_proposal.stale_after # yaml-only age gate for the stale gate-proposal sweep (#24267); default off
 decisions.filed_for_help.release_on_close # yaml-only switch for the filed-for-help close-release sweep (#24307); default off
 decisions.infra_retest.enabled # yaml-only switch for the one /retest on diagnosed infra-outage reds (#24307); default off
+decisions.fix_loop.stall_after # yaml-only age gate for the fix-loop stall detector (#24842); default off
 evidence.complexity.refactor_beads # TODO #11854
 evidence.complexity.refactor_beads_weekly_cap # TODO #11854
 agent_sandbox.max_concurrent # TODO #21499 (sandbox workspace backpressure; edited in hive.yaml, Settings control pending)
@@ -1071,5 +1069,6 @@ ask.discord.enabled # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings
 ask.discord.escalation_channel_id # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings control pending)
 governor.flow_balance.enabled # TODO #22459 (deterministic auto-balancer; the suggestion and Apply live in the alert banner and Drain mode in the sidebar, so the yaml-only on/off switch has no Settings control yet)
 governor.flow_balance.interval_s # see governor.flow_balance.enabled
+hub.owner_actions[] # opt-in owner-action allowlist for self-service hives; yaml-only on the spoke hub config, no Settings control yet (#24408 follow-up)
 hub.tunnel # outbound spoke tunnel opt-in; yaml-only, see register-self-hosted-hive.md (#24407)
 hub.tunnel_dashboard # owner-dashboard proxy over the tunnel; yaml-only, see register-self-hosted-hive.md (#24407)

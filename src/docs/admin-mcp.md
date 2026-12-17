@@ -1980,7 +1980,8 @@ turn [API budget pacing](operator-reference/runtime-and-quota.md#api-budget-paci
 on or off, or to turn
 [`issues.write_for_floor_tier`](agent-configuration.md#writing-issues-for-the-weakest-model-contributors-use-issueswrite_for_floor_tier)
 on or off, or to turn `project.plain_text_agent_footer` (agent footers
-without the emoji) on or off.
+without the emoji) on or off, or to set or clear `project.description`, the
+hive's one-line summary on a hub's listing.
 
 - **Pass only what changes.** The fields are `eval_interval_s` (10 to 86400),
   `api_budget_pacing` (`true` or `false`), `eval_interval_max_s`,
@@ -1989,7 +1990,9 @@ without the emoji) on or off.
   `optional_sweep_every_n_cycles`, `provider_budget_probe_interval_s` (for
   these seven, `0` restores the default), `explain_mode` (`off`, `brief`,
   `full`, or empty to clear it), `attribution_trailer`,
-  `write_for_floor_tier` and `plain_text_agent_footer` (`true` or `false`;
+  `description` (plain text, one line, at most 200 characters, no markup or
+  links; empty clears it), `write_for_floor_tier` and
+  `plain_text_agent_footer` (`true` or `false`;
   `settings_read` section `general_advanced` shows their current values, and
   section `project` also reports `plain_text_agent_footer`). An unknown field is refused,
   and the refusal lists the fields that are accepted.
@@ -2246,6 +2249,27 @@ and reasoning effort floor (Governor → Hub) through the owner-only
   lowering the effort floor is disclosed as widening.
 - `write_confirm` refuses if a named field changed after the preview, then
   reads the settings back.
+
+### Per-contributor model exceptions
+
+`contributor.model_exception` grants or replaces an exception for one
+contributor. Pass their GitHub login or profile ID as `contributor_id` and
+supply `models`, `min_reasoning_effort`, or both. Model patterns must name a
+model. An effort of `none` waives the hive floor for the contributor. Grants
+expire 14 days after confirmation by default. Set `expires_in_days` to a value
+from 1 to 365, or set `no_expiry: true`. Use `note` to record the reason.
+
+The preview shows the existing exception and the replacement, including its
+expiry. It discloses widening and checks up to 100 of the contributor's
+runs from the last 30 days for models the exception would admit past the
+hive-wide model filter. It explains when model rejection is off or when
+the filter already admits matching models.
+
+`contributor.model_exception_clear` takes only `contributor_id` and restores
+the hive-wide rules for that contributor's next connection. Both operations
+require the owner role and use the same endpoint as the Governor’s Hub
+panel. Confirmation refuses if the stored exception changed and reads back
+the saved state after a successful write.
 
 ### Model effectiveness rank
 

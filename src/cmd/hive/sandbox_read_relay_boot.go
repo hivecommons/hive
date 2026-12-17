@@ -2,10 +2,10 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"net"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/hivecommons/hive/crux/agentmode"
@@ -23,6 +23,22 @@ var systemRootBundles = []string{
 	"/etc/ssl/certs/ca-certificates.crt",
 	"/etc/pki/tls/certs/ca-bundle.crt",
 	"/etc/ssl/cert.pem",
+}
+
+// sandboxReadKeyStoreEnv overrides the data directory that holds the relay's
+// persisted kick key digests; default /data (the hive volume).
+const (
+	sandboxReadKeyStoreEnv     = "HIVE_DATA_DIR"
+	sandboxReadKeyStoreDefault = "/data"
+	sandboxReadKeyStoreFile    = "sandbox-read-relay-keys.json"
+)
+
+func sandboxReadKeyStorePath() string {
+	dir := os.Getenv(sandboxReadKeyStoreEnv)
+	if dir == "" {
+		dir = sandboxReadKeyStoreDefault
+	}
+	return filepath.Join(dir, sandboxReadKeyStoreFile)
 }
 
 func readSystemRootsPEM() []byte {
@@ -59,6 +75,7 @@ func (b *boot) wireSandboxGitHubReadRelay() {
 		Token:           b.sandboxReadToken,
 		RootsPEM:        readSystemRootsPEM(),
 		RequestsPerHour: rp.RequestsPerHour,
+		KeyStorePath:    sandboxReadKeyStorePath(),
 	})
 	if err != nil {
 		b.logger.Error("sandbox GitHub read relay not started", "error", err.Error())
@@ -69,10 +86,10 @@ func (b *boot) wireSandboxGitHubReadRelay() {
 		b.logger.Error("sandbox GitHub read relay not started: cannot listen", "addr", rp.Listen(), "error", err.Error())
 		return
 	}
-	// TLS only: the per-kick key is carried in Proxy-Authorization, so a
-	// plain-HTTP connection is never served. The certificate comes from the
+	// TLS for curl, git, gh, node and requests; plain-HTTP CONNECT for Python
+	// urllib, which cannot do TLS to a proxy. The certificate comes from the
 	// hive proxy CA for the endpoint's host.
-	tlsLn := tls.NewListener(ln, relay.TLSConfig())
+	tlsLn := relay.ServingListener(ln)
 	go func() {
 		// Serve only returns when the listener fails, always with an error.
 		b.logger.Error("sandbox GitHub read relay stopped", "error", relay.Serve(tlsLn).Error())

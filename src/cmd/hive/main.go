@@ -2265,6 +2265,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	b.preShutdownHooks.add("archive-kick-logs", archiveOnShutdown)
 	b.agentMgr.SetSandboxConfig(b.cfg.AgentSandbox)
 	syncForgeCredentialEnv(b.cfg)
+	syncGatewayCredentialEnv(b.cfg)
 	// Issue claims (hivecommons/hive#8380): who is working what, ranked so a
 	// human or hub agent can take an issue over from a relay contributor.
 	b.issueClaims = buildClaimsLedger(b.cfg, b.logger)
@@ -4479,6 +4480,17 @@ func syncForgeCredentialEnv(cfg *config.Config) {
 	)...)
 }
 
+// syncGatewayCredentialEnv registers the api_key_env names of the configured
+// model gateways and the legacy litellm block, so the tmux env strip hides
+// them from every agent pane.
+func syncGatewayCredentialEnv(cfg *config.Config) {
+	names := []string{cfg.Governor.LiteLLM.APIKeyEnv}
+	for _, gw := range cfg.Governor.Gateways {
+		names = append(names, gw.APIKeyEnv)
+	}
+	cruxconfig.AddExtraCredentialEnvVars(names...)
+}
+
 // bootWatchersWith is bootWatchers with its long-lived effects injected; see
 // bootWatchersDeps.
 func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
@@ -4578,6 +4590,7 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 		}
 		b.syncMentionRuntime()
 		syncForgeCredentialEnv(b.cfg)
+		syncGatewayCredentialEnv(b.cfg)
 		// Re-run the posture check on reload, not only at boot: flipping the
 		// Security tab's sandbox toggle writes the config and lands here, which
 		// is the exact moment an operator forms the belief that they are now
@@ -5802,6 +5815,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				HiveID:            b.cfg.HiveID,
 				Org:               b.cfg.Project.Org,
 				ProjectName:       b.cfg.Project.Name,
+				Description:       new(b.cfg.Project.Description),
 				AIAuthor:          b.cfg.Project.AIAuthor,
 				AIAuthorEffective: b.cfg.EffectiveAIAuthor(),
 				StartedAt:         b.processStartedAt.UTC().Format(time.RFC3339),
@@ -6296,6 +6310,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						Repos:                   b.cfg.Project.Repos,
 						PrimaryRepo:             b.cfg.Project.PrimaryRepo,
 						ProjectName:             b.cfg.Project.Name,
+						Description:             new(b.cfg.Project.Description),
 						ACMMLevel:               acmmLvl,
 						Agents:                  agents,
 						GitHash:                 gitShort,
@@ -7022,6 +7037,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					Repos:                   b.cfg.Project.Repos,
 					PrimaryRepo:             b.cfg.Project.PrimaryRepo,
 					ProjectName:             b.cfg.Project.Name,
+					Description:             new(b.cfg.Project.Description),
 					ACMMLevel:               acmmLvl,
 					Agents:                  agents,
 					Governor:                spoke.GovernorSummary{Mode: string(govState.Mode), Issues: govState.QueueIssues, PRs: govState.QueuePRs, OpenIssues: openIssues, OpenPRs: openPRs},
@@ -7478,7 +7494,7 @@ func (b *boot) runLoopWith(deps runLoopDeps) {
 		// out-of-band SendKick path as the eval cycle above.
 		if b.replanLane != nil && b.replanLane.Due(time.Now()) {
 			refs, coveredRepos := activeIssueRefsFromLastActionable(b.lastActionable.Load())
-			b.replanLane.SetActiveIssueRefs(refs, coveredRepos)
+			b.replanLane.SetActiveIssueRefs(refs, coveredRepos, b.cfg.Project.Org)
 			if n := b.replanLane.Run(b.ctx); n > 0 {
 				b.logger.Info("stall-replan lane re-kicked stalled plans", "replans", n)
 			}

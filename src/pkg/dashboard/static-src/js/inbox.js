@@ -53,6 +53,7 @@
         'chevron-right': '<path d="M6 3.5 10.5 8 6 12.5"/>',
         'chevron-down': '<path d="M3.5 6 8 10.5 12.5 6"/>',
         file: '<path d="M10.5 5.5 6.2 9.8a1.5 1.5 0 0 0 2.1 2.1l4.6-4.6a3 3 0 0 0-4.2-4.2L4 7.8a4.2 4.2 0 0 0 6 6l3-3"/>',
+        rename: '<path d="M10.6 2.9a1.6 1.6 0 0 1 2.3 0l.2.2a1.6 1.6 0 0 1 0 2.3l-6.6 6.6-3 .7.7-3z"/><path d="M9.4 4.1l2.5 2.5"/>',
         trash: '<path d="M3 4.5h10"/><path d="M6.5 4.5V3h3v1.5"/><path d="M4.5 4.5l.6 8.2a1 1 0 0 0 1 .8h3.8a1 1 0 0 0 1-.8l.6-8.2"/>'
       };
       return '<svg class="inbox-ic" viewBox="0 0 16 16" aria-hidden="true" focusable="false">' + (paths[name] || '') + '</svg>';
@@ -122,8 +123,11 @@
     (window._hiveRoleListeners = window._hiveRoleListeners || []).push(inboxApplyRoleVisibility);
     window.addEventListener('hashchange', inboxApplyRoleVisibility);
     function inboxItemKey(it) { return it.source + '/' + it.id; }
-    // Playback is a read of private audio: owners and read-write sessions.
-    function inboxViewerCanPlay() { return window._hiveRole === 'owner' || window._hiveRole === 'read-write'; }
+    // Playback is a read of private audio: owners, mergers and read-write
+    // sessions - the same admission the server's inbox routes use
+    // (requireInboxAccess), so a merger is never shown a control the server
+    // would refuse, nor hidden one it would accept.
+    function inboxViewerCanPlay() { return typeof dashboardRoleAtLeast === 'function' ? dashboardRoleAtLeast(window._hiveRole || 'read', 'read-write') : window._hiveRole === 'owner'; }
     function inboxApiPath(src, id, leaf) { return '/api/inbox/' + encodeURIComponent(src) + '/' + encodeURIComponent(id) + '/' + leaf; }
     function inboxFmtDuration(ms) {
       const s = Math.round((Number(ms) || 0) / 1000);
@@ -500,18 +504,32 @@
       // an action: it only opens the fact.
       const factLayer = it.fact_slug && inboxFactLayer(it);
       const factLink = factLayer ? '<a href="#" class="inbox-fact-link" data-action="inboxOpenFact" data-prevent="1" data-arg0="' + escapeHtml(it.fact_slug) + '" data-arg1="' + escapeHtml(factLayer) + '" title="Open this item\'s Knowledge fact">open in Knowledge</a>' : '';
-      // The title is shown without its trailing recording id; the id and the
-      // Knowledge state join the meta line, and the full title is the tooltip.
-      const tp = inboxTitleParts(it.title || it.id);
+      // A renamed item is listed under the name a person gave it
+      // (inbox-rename.js). Its source's own title stays on the meta line as
+      // "original: …", so the item still traces to its origin. Without a
+      // custom name the title is shown without its trailing recording id;
+      // the id and the Knowledge state join the meta line, and the full
+      // title is the tooltip.
+      const renamed = typeof inboxRenamed === 'function' && inboxRenamed(it);
+      const tp = renamed
+        ? { title: inboxRenameName(it), id: '', full: inboxRenameOriginal(it) }
+        : inboxTitleParts(it.title || it.id);
+      const titleTip = renamed ? escapeHtml(inboxRenameOriginal(it)) : (tp.id ? escapeHtml(tp.full) : '');
       const idMeta = tp.id ? '<span class="inbox-meta-id" title="Recording id">' + escapeHtml(tp.id) + '</span>' : '';
+      const originalMeta = renamed ? '<span class="inbox-meta-original" title="The source\'s own title, kept so a renamed item still traces to its origin">original: ' + escapeHtml(inboxRenameOriginal(it)) + '</span>' : '';
       const state = inboxFactStateHtml(it);
+      // An item whose source never provided a timestamp says so in its row
+      // (an explicit "no date" marker in the meta line), never an empty
+      // space where the date belongs; the date groups close the list with
+      // the same label (inbox-folders.js).
+      const noDate = '<span class="inbox-no-date" title="This item\'s source never provided a timestamp, so it sorts last as undated">no date</span>';
       // Files and links someone added show where they came from and who
       // added them ("upload · notes.md · added 2h ago by ana").
       const meta = it.source === 'upload'
-        ? [escapeHtml(it.origin || 'upload'), when ? 'added ' + when : '', it.added_by ? 'by ' + escapeHtml(it.added_by) : '', dur, idMeta, state, factLink].filter(Boolean).join(' · ')
+        ? [escapeHtml(it.origin || 'upload'), when ? 'added ' + when : noDate, it.added_by ? 'by ' + escapeHtml(it.added_by) : '', dur, originalMeta, idMeta, state, factLink].filter(Boolean).join(' · ')
         : it.source === 'email'
-          ? ['email', it.sender ? 'from ' + escapeHtml(it.sender) : '', when ? 'received ' + when : '', escapeHtml(it.upload_kind || ''), idMeta, state].filter(Boolean).join(' · ')
-          : [escapeHtml(it.source), when ? 'recorded ' + when : '', it.recorded_by ? 'by ' + escapeHtml(it.recorded_by) : '', dur, idMeta, state, factLink].filter(Boolean).join(' · ');
+          ? ['email', it.sender ? 'from ' + escapeHtml(it.sender) : '', when ? 'received ' + when : noDate, escapeHtml(it.upload_kind || ''), originalMeta, idMeta, state].filter(Boolean).join(' · ')
+          : [escapeHtml(it.source), when ? 'recorded ' + when : noDate, it.recorded_by ? 'by ' + escapeHtml(it.recorded_by) : '', dur, originalMeta, idMeta, state, factLink].filter(Boolean).join(' · ');
       const routes = it.routes || {};
       let pills = '';
       for (const d of Object.keys(routes)) pills += inboxStatePill(d, routes[d]) + ' ';
@@ -547,6 +565,10 @@
       } else {
         actions += '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-share" data-action="inboxShare" data-arg0="' + src + '" data-arg1="' + id + '" aria-label="Share" title="Share: file this item in the hive, or copy a link to it (not the recording)" data-arg-types="s,s,t" aria-haspopup="menu" aria-expanded="false">' + inboxIconSvg('share') + '</button>';
       }
+      // ✏ Rename: every item kind has one (inbox-rename.js), so an item
+      // the source never named (a Plaud recording listed as its timestamp)
+      // can be given a name a person recognizes.
+      if (typeof inboxRenameButtonHtml === 'function') actions += inboxRenameButtonHtml(it);
       // Move to folder: the keyboard-accessible filing path, so drag and
       // drop is never the only way (inbox-folders.js).
       if (typeof inboxMoveButtonHtml === 'function') actions += inboxMoveButtonHtml(it);
@@ -565,7 +587,10 @@
       return '<div class="kb-fact-item inbox-item' + (canFile ? ' inbox-item-draggable' : '') + (typeof _inboxReadingKey !== 'undefined' && _inboxReadingKey === key ? ' is-reading' : '') + (unread ? ' is-unread' : '') + (cursor ? ' is-cursor' : '') + '" data-inbox-key="' + escapeHtml(key) + '"' + (canFile ? ' draggable="true" data-inbox-drag="' + escapeHtml(key) + '"' : '') + (it.thread_id ? ' data-thread-id="' + escapeHtml(it.thread_id) + '"' : '') + '>' +
         (inboxCanShare(window._hiveRole) ? '<label class="inbox-check"><input type="checkbox" data-change-action="inboxToggleSelect" data-arg0="' + src + '" data-arg1="' + id + '"' + checked + ' aria-label="Select ' + escapeHtml(tp.title) + '"></label>' : '') +
         '<div class="inbox-icon" title="' + src + '">' + inboxSourceIcon(it.source) + (flagged ? '<span class="inbox-flag-mark" title="Flagged" aria-hidden="true">★</span>' : '') + '</div>' +
-        '<div class="kb-fact-body"><div class="kb-fact-title inbox-title' + (unread ? ' is-unread' : '') + '"' + (tp.id ? ' title="' + escapeHtml(tp.full) + '"' : '') + ' data-action="inboxOpenReading" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" data-keydown-action="inboxOpenReading" data-keys="Enter" role="button" tabindex="0" aria-label="Read ' + escapeHtml(tp.title) + ' in the reading pane">' + (unread ? '<span class="inbox-unread-dot" title="Unread" aria-hidden="true"></span>' : '') + escapeHtml(tp.title) + '</div>' +
+        '<div class="kb-fact-body">' +
+        (typeof inboxRenameEditing === 'function' && inboxRenameEditing(key)
+          ? inboxRenameEditorHtml(it)
+          : '<div class="kb-fact-title inbox-title' + (unread ? ' is-unread' : '') + '"' + (titleTip ? ' title="' + titleTip + '"' : '') + ' data-action="inboxOpenReading" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" data-keydown-action="inboxOpenReading" data-keys="Enter" role="button" tabindex="0" aria-label="Read ' + escapeHtml(tp.title) + ' in the reading pane">' + (unread ? '<span class="inbox-unread-dot" title="Unread" aria-hidden="true"></span>' : '') + escapeHtml(tp.title) + '</div>') +
         '<div class="muted-xs inbox-meta">' + meta + '</div>' +
         inboxSummaryHtml(it, key) +
         '<div class="inbox-media" data-inbox-media="' + escapeHtml(key) + '"></div>' +
@@ -715,8 +740,12 @@
       { id: 'copy', label: 'Copy link', enabled: () => true, run: it => inboxShareCopy(it.source, it.id) },
       { id: 'native', label: 'Share…', enabled: () => typeof navigator !== 'undefined' && !!navigator.share, run: it => inboxShareNative(it.source, it.id) },
     ];
-    // Owners and read-write viewers may share (route, Knowledge); read may not.
-    function inboxCanShare(role) { return role === 'owner' || role === 'read-write'; }
+    // Owners, mergers and read-write viewers may share (route, Knowledge,
+    // file into folders); read may not. The admission mirrors the server's
+    // requireInboxAccess exactly, so the controls a viewer sees match what
+    // the routes accept: a merger who could create a folder server-side was
+    // shown no control for it.
+    function inboxCanShare(role) { return typeof dashboardRoleAtLeast === 'function' ? dashboardRoleAtLeast(role || 'read', 'read-write') : role === 'owner'; }
     // An audio-only item (pending, audio, transcription cannot run) cannot be
     // shared to RFC, spek or Knowledge: they need a transcript first.
     function inboxTxBlocked(it) { return !!(it && it.pending && it.transcribe_unavailable); }
@@ -895,6 +924,9 @@
       const rules = Array.isArray(settings.rules) ? settings.rules.length : 0;
       if (_inboxFocusKey && items.some(it => it.processed && inboxItemKey(it) === _inboxFocusKey)) _inboxShowProcessed = true;
       let shown = inboxShownItems();
+      // An inline rename field whose item is no longer listed (deleted or
+      // filtered out) closes rather than linger on the next row.
+      if (typeof inboxRenamePrune === 'function') inboxRenamePrune(shown);
       // The date orders come back from the server; the presentational ones
       // (Title, Source) are applied here (inbox-folders.js).
       if (typeof inboxSortedItems === 'function') shown = inboxSortedItems(shown);

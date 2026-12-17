@@ -686,6 +686,7 @@
     "ContributeAcceptedModelNames": null,
     "ContributeModelRequestURL": "",
     "ContributeMinReasoningEffort": "",
+    "ContributeMinRelayVersion": "",
     "ContributeRejectUnknownEffort": false,
     "contribute_umbrella": {},
     "ContributeSkipAssignedToOthers": false,
@@ -882,7 +883,8 @@
     "delegate": {},
     "gate_proposal": {},
     "filed_for_help": {},
-    "infra_retest": {}
+    "infra_retest": {},
+    "fix_loop": {}
   },
   "writeback": {
     "unsolicited": {}

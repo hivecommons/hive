@@ -236,6 +236,7 @@ type Event struct {
 	PolicySet         *PolicySet          `json:"policy_set,omitempty"`
 	Drift             *Drift              `json:"drift,omitempty"`
 	Execution         *ExecutionEvent     `json:"execution,omitempty"`
+	Checkpoint        *JournalCheckpoint  `json:"checkpoint,omitempty"`
 }
 
 type GroupChange struct {

@@ -36,7 +36,8 @@ on:
   # to bypass missing green evidence. The paths filter mirrors pull_request, so
   # this adds a run only where the suite is relevant.
   push:
-    branches: [v5, v6, v7]
+    # buzzsaw/queue/** are the merge queue's disposable batch branches; they need the same CI as v6.
+    branches: [v5, v6, v7, 'buzzsaw/queue/**']
     paths:
       - 'src/**'
       - 'bin/**'
@@ -49,7 +50,7 @@ on:
       - '.github/workflows/**'
       - '.github/scripts/**'
   pull_request:
-    branches: [v5, v6, v7]
+    branches: [v5, v6, v7, 'buzzsaw/queue/**']
     # Required contexts from this workflow must appear on every PR head. Keep
     # the trigger unfiltered and let required-context-scope below decide whether
     # to run the expensive shards or report success for out-of-scope diffs.
@@ -661,6 +662,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
 
+  # pkg/github is a third sliced lane: it ran 454s inside `test (rest 1/4)`
+  # (2026-12-17, run 49965181332), 150-250s over every other rest bucket.
   # Function-sliced lanes for the two root-module packages whose serial
   # -short -race wall clock is the rest lane's floor: pkg/dashboard (~220s,
   # ~7,300 test functions) and pkg/scheduler (~200s, mostly serial; one
@@ -684,13 +687,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { lane: dashboard, pkg: pkg/dashboard, idx: 1, total: 4 }
-          - { lane: dashboard, pkg: pkg/dashboard, idx: 2, total: 4 }
-          - { lane: dashboard, pkg: pkg/dashboard, idx: 3, total: 4 }
-          - { lane: dashboard, pkg: pkg/dashboard, idx: 4, total: 4 }
+          - { lane: dashboard, pkg: pkg/dashboard, idx: 1, total: 6 }
+          - { lane: dashboard, pkg: pkg/dashboard, idx: 2, total: 6 }
+          - { lane: dashboard, pkg: pkg/dashboard, idx: 3, total: 6 }
+          - { lane: dashboard, pkg: pkg/dashboard, idx: 4, total: 6 }
+          - { lane: dashboard, pkg: pkg/dashboard, idx: 5, total: 6 }
+          - { lane: dashboard, pkg: pkg/dashboard, idx: 6, total: 6 }
           - { lane: scheduler, pkg: pkg/scheduler, idx: 1, total: 3 }
           - { lane: scheduler, pkg: pkg/scheduler, idx: 2, total: 3 }
           - { lane: scheduler, pkg: pkg/scheduler, idx: 3, total: 3 }
+          - { lane: github, pkg: pkg/github, idx: 1, total: 3 }
+          - { lane: github, pkg: pkg/github, idx: 2, total: 3 }
+          - { lane: github, pkg: pkg/github, idx: 3, total: 3 }
     runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
@@ -710,11 +718,13 @@ jobs:
           PKG: ${{ matrix.pkg }}
           RUN_DASHBOARD: ${{ needs.list-packages.outputs.run-dashboard }}
           RUN_SCHEDULER: ${{ needs.list-packages.outputs.run-scheduler }}
+          RUN_GITHUB: ${{ needs.list-packages.outputs.run-github }}
           NON_CODE: ${{ needs.required-context-scope.outputs.non-code-diff }}
         run: |
           case "$LANE" in
             dashboard) RUN_LANE=$RUN_DASHBOARD ;;
             scheduler) RUN_LANE=$RUN_SCHEDULER ;;
+            github) RUN_LANE=$RUN_GITHUB ;;
             *) RUN_LANE=true ;;
           esac
           if [ "$NON_CODE" = true ]; then
@@ -1358,6 +1368,7 @@ jobs:
       run-agent: ${{ steps.select.outputs.run-agent }}
       run-dashboard: ${{ steps.select.outputs.run-dashboard }}
       run-scheduler: ${{ steps.select.outputs.run-scheduler }}
+      run-github: ${{ steps.select.outputs.run-github }}
       # Crux boundary filter (#13536): crux-only | none | mixed | full.
       crux-scope: ${{ steps.select.outputs.crux-scope }}
     defaults:
@@ -1473,11 +1484,11 @@ jobs:
           crux_scope=full
           if [ "$(head -n1 "$sel")" = all ]; then
             selection=full
-            run_hub=true run_agent=true run_dashboard=true run_scheduler=true
+            run_hub=true run_agent=true run_dashboard=true run_scheduler=true run_github=true
           else
             selection=partial
             has() { grep -Fxq "$mod/$1" "$sel" && echo true || echo false; }
-            run_hub=$(has pkg/hub) run_agent=$(has crux/agent) run_dashboard=$(has pkg/dashboard) run_scheduler=$(has pkg/scheduler)
+            run_hub=$(has pkg/hub) run_agent=$(has crux/agent) run_dashboard=$(has pkg/dashboard) run_scheduler=$(has pkg/scheduler) run_github=$(has pkg/github)
             # Crux boundary filter (#13536) — see the header comment. Only a
             # partial selection is ever narrowed; the script answers `full`
             # for every fail-safe path and for anything it cannot read, and
@@ -1486,7 +1497,7 @@ jobs:
             crux_scope=$(bash "$GITHUB_WORKSPACE/.github/scripts/crux-scope.sh" 'HEAD^1' HEAD) || crux_scope=full
             case "$crux_scope" in
               crux-only)
-                run_hub=false run_dashboard=false run_scheduler=false run_agent=true
+                run_hub=false run_dashboard=false run_scheduler=false run_github=false run_agent=true
                 # Rest buckets: the selected Crux packages plus the always-on
                 # tree-scanning packages (mirrors ALWAYS_PATTERNS in
                 # affected-go-packages.sh); a failure here falls back to the
@@ -1525,6 +1536,7 @@ jobs:
             echo "run-agent=$run_agent"
             echo "run-dashboard=$run_dashboard"
             echo "run-scheduler=$run_scheduler"
+            echo "run-github=$run_github"
             echo "crux-scope=$crux_scope"
           } >> "$GITHUB_OUTPUT"
           {
@@ -1533,12 +1545,12 @@ jobs:
             if [ "$selection" = full ]; then
               echo "Full suite."
             else
-              echo "Affected packages only ($(grep -c . "$sel" || true)); crux-scope=$crux_scope; hub=$run_hub agent=$run_agent dashboard=$run_dashboard scheduler=$run_scheduler."
+              echo "Affected packages only ($(grep -c . "$sel" || true)); crux-scope=$crux_scope; hub=$run_hub agent=$run_agent dashboard=$run_dashboard scheduler=$run_scheduler github=$run_github."
               echo ""
               sed 's/^/- /' "$sel"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "selection=$selection crux-scope=$crux_scope hub=$run_hub agent=$run_agent dashboard=$run_dashboard scheduler=$run_scheduler"
+          echo "selection=$selection crux-scope=$crux_scope hub=$run_hub agent=$run_agent dashboard=$run_dashboard scheduler=$run_scheduler github=$run_github"
 
       - name: Partition packages into balanced buckets
         id: partition
@@ -1558,6 +1570,7 @@ jobs:
             | awk '$0 == "github.com/hivecommons/hive/pkg/hub" { next }
                    $0 == "github.com/hivecommons/hive/pkg/dashboard" { next }
                    $0 == "github.com/hivecommons/hive/pkg/scheduler" { next }
+                   $0 == "github.com/hivecommons/hive/pkg/github" { next }
                    { print }' \
             | grep -Ev '^github\.com/hivecommons/hive/crux/agent$' \
             | LC_ALL=C sort > rest-pkgs.txt
@@ -1944,15 +1957,16 @@ jobs:
   test-dashboard-shuffle:
     needs: [required-context-scope, list-packages]
     if: ${{ (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-tests == 'true') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
-    name: test (dashboard shuffle ${{ matrix.idx }}/3)
+    name: test (dashboard shuffle ${{ matrix.idx }}/5)
     strategy:
       fail-fast: false
       matrix:
-        # Three slices, not two: the slice regex is passed as ONE argv string
+        # Five slices (was three; slices ran 400-490s on 2026-12-17, the v2
+        # Tests critical path). Not two: the slice regex is passed as ONE argv string
         # and Linux caps a single argument at 128 KiB (MAX_ARG_STRLEN). At
         # ~6600 dashboard test functions a 1/2 slice is ~130 KiB and gotestsum
-        # fails to exec with "Argument list too long"; 1/3 leaves headroom.
-        idx: [1, 2, 3]
+        # fails to exec with "Argument list too long"; 1/3 left headroom and 1/5 leaves more.
+        idx: [1, 2, 3, 4, 5]
     runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
@@ -2206,7 +2220,7 @@ jobs:
       - name: Surface flaky reruns
         id: flaky-reruns
         if: ${{ steps.select.outputs.run == 'true' && (always()) }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-gotestsum-flake-summary.sh" "flaky-tests-dashboard-shuffle-${{ matrix.idx }}.txt" "dashboard shuffle ${{ matrix.idx }}/3"
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-gotestsum-flake-summary.sh" "flaky-tests-dashboard-shuffle-${{ matrix.idx }}.txt" "dashboard shuffle ${{ matrix.idx }}/5"
 
       - name: Upload flaky rerun report
         if: ${{ steps.select.outputs.run == 'true' && (always() && steps.flaky-reruns.outputs.has-flakes == 'true') }}
@@ -2219,7 +2233,7 @@ jobs:
 
       - name: Slowest tests in this lane
         if: ${{ steps.select.outputs.run == 'true' && (always()) }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/slowest-tests.sh" "dashboard shuffle ${{ matrix.idx }}/3" test-dashboard-shuffle-${{ matrix.idx }}.log
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/slowest-tests.sh" "dashboard shuffle ${{ matrix.idx }}/5" test-dashboard-shuffle-${{ matrix.idx }}.log
 
       - name: Upload shuffle log
         if: ${{ steps.select.outputs.run == 'true' && (failure()) }}
@@ -2266,6 +2280,7 @@ jobs:
           RUN_AGENT: ${{ needs.list-packages.outputs.run-agent }}
           RUN_DASHBOARD: ${{ needs.list-packages.outputs.run-dashboard }}
           RUN_SCHEDULER: ${{ needs.list-packages.outputs.run-scheduler }}
+          RUN_GITHUB: ${{ needs.list-packages.outputs.run-github }}
         run: |
           set -euo pipefail
 
@@ -2308,6 +2323,7 @@ jobs:
             [ "${RUN_AGENT:-true}" = false ] && allow+=(test-agent)
             [ "${RUN_DASHBOARD:-true}" = false ] && allow+=(test-dashboard-shuffle "test-sliced (dashboard)")
             [ "${RUN_SCHEDULER:-true}" = false ] && allow+=("test-sliced (scheduler)")
+            [ "${RUN_GITHUB:-true}" = false ] && allow+=("test-sliced (github)")
             echo "Crux scope: ${CRUX_SCOPE:-<missing>}; lanes allowed to succeed without testing: ${allow[*]:-<none>}"
           fi
 

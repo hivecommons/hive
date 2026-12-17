@@ -5,23 +5,17 @@ import (
 )
 
 // The customers desktop-widget panel (GET /api/widget/customers, registered
-// in api.go). The panel is aggregate-only, but its numbers are customer
-// information, so the same role gate as every other customers surface
-// applies: a role below read-write gets the panel's plain empty fallback
-// (the shape the widget already renders when the feature is off) rather
-// than a 403. The widget polls several panels on one token, and one denied
-// panel must not blank the whole card set; the fallback payload carries no
-// customer numbers at all, only zeroed fields and empty maps.
-//
-// The read-only widget token (widget_token.go) authenticates as the read
-// role, so an exported desktop widget now renders the customers panel's
-// fallback: read-only credentials see no customer information, counts
-// included, by design.
-
-// handleWidgetCustomersRoleGated is handleWidgetCustomers behind the
-// customers role gate, with the empty fallback for disallowed roles.
+// in api.go). The panel is aggregate-only (no names, domains or per-person
+// rows), so the owner's sharing rule permits the derived aggregate for the
+// read-only widget token and Linux widget keys. Every interactive customers
+// route stays gated to verified owner, merger and read-write; a regular
+// read-role session still receives the empty fallback.
 func (s *Server) handleWidgetCustomersRoleGated(w http.ResponseWriter, r *http.Request) {
-	if !customersRoleAllowed(r) {
+	// Widget identities (widget token, Linux widget key) receive the derived
+	// aggregate even though they authenticate as the read role. This is the
+	// sole exception to the customers role gate; all other customers surfaces
+	// require owner/merger/read-write.
+	if !customersRoleAllowed(r) && !isWidgetIdentity(r) {
 		s.setWidgetSkinDigest(w, r)
 		w.Header().Set("Cache-Control", "no-store")
 		jsonResponse(w, CustomerAggregate{

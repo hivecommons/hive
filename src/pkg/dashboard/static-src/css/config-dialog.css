@@ -14,6 +14,7 @@
     .acmm-recommend-skip { color: var(--muted); }
     .acmm-recommend-reason { font-size: var(--fs-2xs); color: var(--muted); }
     .hive-dialog { width: 460px; max-width: 92vw; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow: auto; padding: var(--sp-8); } /* modal panel recipe */
+    .hive-dialog-wide { width: 720px; }
     .tabbed-modal-shell { display:flex; flex-direction:column; overflow:hidden; }
     .tabbed-modal-strip { flex:0 0 auto; }
     .tabbed-modal-body { flex:1 1 auto; min-height:0; overflow:auto; }
@@ -42,6 +43,8 @@
     .modal-sheet-close:hover, .modal-sheet-close:focus-visible { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
     .hive-dialog-label { display: block; font-size: var(--fs-base); color: var(--muted); line-height: 1.45; margin-bottom: var(--sp-3); }
     .hive-dialog-input { width: 100%; box-sizing: border-box; padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r); background: var(--panel); color: var(--fg); font: inherit; }
+    .hive-dialog-select { width: 100%; box-sizing: border-box; }
+    .hive-dialog-select + .hive-dialog-label { margin-top: var(--sp-4); }
     .hive-dialog-error { min-height: 1.2em; margin-top: var(--sp-3); font-size: var(--fs-sm); color: var(--red); }
     /* Optional "remember my choice" row under the body (hiveConfirm cfg.check) */
     .hive-dialog-check { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-sm); color: var(--muted); margin: calc(-1 * var(--sp-4)) 0 var(--sp-6); cursor: pointer; }
@@ -275,6 +278,10 @@
     /* .config-save / .config-cancel — primary/ghost buttons (system recipe) */
 
     .config-field { margin-bottom: 14px; }
+    .cfg-desc-row { display: flex; gap: var(--sp-4); align-items: center; }
+    .cfg-desc-row input { flex: 1; }
+    .cfg-desc-owner-note { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
+    .cfg-desc-error { font-size: var(--fs-2xs); color: var(--red); margin-top: var(--sp-2); display: block; }
     .event-trigger-expression { white-space: pre-wrap; overflow-wrap: anywhere; }
     .event-trigger-form { margin-top: var(--sp-4); }
     .am-trusted-bots { margin-top: 12px; }

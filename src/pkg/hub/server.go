@@ -178,9 +178,9 @@ type RegistryEntry struct {
 	// operator-editable SaaS record is authoritative and handleRenameHive
 	// persists changes to that record. The My Hives row renders the name
 	// as its top line; when empty, the client falls back to an org/repo
-	// label. Older spokes that omit the field retain their last reported
-	// name rather than clearing it on the next heartbeat.
+	// label. Omission by older spokes preserves the last reported name.
 	ProjectName string `json:"projectName,omitempty"`
+	Description string `json:"description,omitempty"`
 	// AIAuthor is the GitHub account this hive's agents open PRs as, as
 	// reported by the spoke. The hub needs it to echo project config back
 	// without blanking it, and it is the author the fleet-stats counts are
@@ -1485,6 +1485,10 @@ type HubServer struct {
 	// windows with their outcomes (#14856). Leaf mutex; see upgrade_history.go.
 	upgradeHistory *upgradeHistoryStore
 
+	// Serializes upgrade reconciliation, manual starts and schedule changes
+	// so a fire date is read and consumed only once. Acquired before mu.
+	upgradeScheduleMu sync.Mutex
+
 	// upgradeInterrupts holds "Upgrade now (interrupt turns)" requests until
 	// the spoke collects them on its heartbeat (#14950). Leaf mutex.
 	upgradeInterrupts *upgradeInterrupts
@@ -1900,6 +1904,7 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 	s.mux.HandleFunc("POST /api/hub/selfservice/hives", s.requireAuth(s.handleSelfServiceRegister))
 	s.mux.HandleFunc("POST /api/hub/selfservice/hives/{id}/rotate", s.requireAuth(s.handleSelfServiceRotate))
 	s.mux.HandleFunc("DELETE /api/hub/selfservice/hives/{id}", s.requireAuth(s.handleSelfServiceDelete))
+	s.mux.HandleFunc("POST /api/hub/selfservice/hives/{id}/action", s.requireAuth(s.handleSelfServiceOwnerAction))
 	// Hub registration protocol v1 (#18642, selfservice_v1_api.go): discovery
 	// first; the resource routes follow in later steps of the rollout.
 	s.registerHubV1Routes()
@@ -2131,6 +2136,23 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	// hive can only set its OWN record), only for hosted hives that have a
 	// record, and only when the value is a well-formed digest that changed.
 	s.adoptSpokeDashboardTokenHash(&payload)
+	// Process owner action acknowledgment from self-service hives.
+	if payload.OwnerActionAck != "" && IsSelfServiceHiveID(payload.HiveID) && s.selfService != nil {
+		if _, err := s.selfService.update(payload.HiveID, "", func(n *SelfServiceHive) error {
+			if n.PendingOwnerActions != nil {
+				if action, ok := n.PendingOwnerActions[payload.OwnerActionAck]; ok {
+					// Mark as fully acknowledged (delivered and confirmed by spoke)
+					// We could add a ConfirmedAt field, but for now just log it.
+					s.logger.Info("owner action confirmed by spoke", "hive_id", payload.HiveID, "action_id", payload.OwnerActionAck, "kind", action.Kind)
+					// Optionally remove the action from pending since it's confirmed
+					// For now, keep it with Acknowledged=true (set at delivery time)
+				}
+			}
+			return nil
+		}); err != nil {
+			s.logger.Warn("owner action: failed to process acknowledgment", "hive_id", payload.HiveID, "action_id", payload.OwnerActionAck, "error", err)
+		}
+	}
 	// Normalize the reported SHA to the canonical short length up front so every
 	// downstream comparison is same-length against the hub's 7-char stored SHAs.
 	// (Spokes now build gitShort with `--short=7`; this covers any that predate
@@ -2201,6 +2223,7 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			}
 			return sanitizeProseField(strings.TrimSpace(*payload.ProjectName))
 		}(),
+		Description:       validatedHeartbeatDescription(payload.Description),
 		PrimaryRepo:       safePrimary,
 		AIAuthor:          sanitizeField(payload.AIAuthor),
 		AIAuthorEffective: sanitizeField(payload.AIAuthorEffective),
@@ -2958,6 +2981,11 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			if !hasSaaSRecord && payload.ProjectName == nil {
 				entry.ProjectName = h.ProjectName
 			}
+			// Legacy and degraded beats can omit the field. An explicit empty
+			// string from a current spoke clears the stored description.
+			if payload.Description == nil {
+				entry.Description = h.Description
+			}
 			s.registry.Hives[i] = entry
 			found = true
 			// Clear stale "error" status on SaaS hives that are actively heartbeating.
@@ -3671,6 +3699,10 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		resp.ResetAgentRestarts = resets
 	}
 	resp.Breaker = s.pendingBreakerForHeartbeat(payload.HiveID)
+	// Deliver pending owner action for self-service hives (at most once).
+	if oa := s.pendingOwnerActionForHeartbeat(payload.HiveID); oa != nil {
+		resp.OwnerAction = oa
+	}
 
 	// skin_updates callback (RFC #22969 S-35): fold the spoke's installed
 	// skin report into the catalogue and answer with available updates.

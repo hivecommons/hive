@@ -90,12 +90,12 @@ func TestUpgradeProgressForStates(t *testing.T) {
 			state: spoke.UpgradeStateDelayed, detail: "delayed", nextWin: true,
 		},
 		{
-			name: "legacy missed window is delayed",
+			name: "historical hold does not recreate a live delay",
 			in: upgradeProgressInput{Entry: &RegistryEntry{GitHash: "551ffc3"},
 				AutoUpgrade: true, Mode: AutoUpgradeModeDaily, LastFired: now.Format(autoUpgradeDateFormat),
 				History: []spoke.UpgradeAttempt{{Trigger: spoke.UpgradeTriggerWindow, Outcome: spoke.UpgradeOutcomeMissed,
 					Reason: "drain lapsed", StartedAt: now.Add(-2 * time.Hour), EndedAt: now.Add(-2 * time.Hour)}}},
-			state: spoke.UpgradeStateDelayed, detail: "delayed: drain lapsed", nextWin: true,
+			state: spoke.UpgradeStateScheduled, detail: "next window", nextWin: true,
 		},
 		{
 			name: "successful upgrade clears a stale live hold and legacy window",

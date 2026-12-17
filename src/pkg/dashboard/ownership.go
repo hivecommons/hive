@@ -90,6 +90,10 @@ const (
 	// stage engine marks a design proposal (stage/018-open-for-discussion).
 	// What it needs first is a maintainer's call, not admission.
 	OwnershipReasonOpenForDiscussion = "open_for_discussion"
+	// OwnershipReasonHiveCapabilityGap: a delegated decision cannot be carried
+	// out because the hive lacks a required capability (workflows permission,
+	// adoption disabled, etc.). This is a health item, not human work.
+	OwnershipReasonHiveCapabilityGap = "hive_capability_gap"
 )
 
 // ownershipReasonVerbs is the fixed reason-code set with the one verb each
@@ -124,6 +128,7 @@ var ownershipReasonVerbs = map[string]string{
 	OwnershipReasonPersonIssueNotAdmitted:      OwnershipVerbAdmit,
 	OwnershipReasonCitedLinesGone:              OwnershipVerbClose,
 	OwnershipReasonOpenForDiscussion:           OwnershipVerbDecide,
+	OwnershipReasonHiveCapabilityGap:           OwnershipVerbReview,
 }
 
 // OwnershipActionReleaseHold is the dashboard's existing release-hold action.
@@ -220,6 +225,11 @@ type Ownership struct {
 
 func notYourTurn() Ownership { return Ownership{} }
 
+// notYourTurnWithReason is a not-your-turn decision with a display reason.
+func notYourTurnWithReason(reasonCode, reason string) Ownership {
+	return Ownership{ReasonCode: reasonCode, Reason: reason}
+}
+
 // waitingElsewhere is the not-your-turn decision for an item gated on someone
 // other than the operator.
 func waitingElsewhere() Ownership { return Ownership{WaitingElsewhere: true} }
@@ -227,6 +237,14 @@ func waitingElsewhere() Ownership { return Ownership{WaitingElsewhere: true} }
 // waitingElsewhereFor is waitingElsewhere with a display reason.
 func waitingElsewhereFor(reason string) Ownership {
 	return Ownership{WaitingElsewhere: true, Reason: reason}
+}
+
+// waitingElsewhereCode is waitingElsewhere with a reason code, for a wait
+// the row alone cannot place: the overview card reads the code from the
+// stored decision instead of recomputing the cause (the hand-merge blocks
+// do the same), so it never lands on wait:unmatched.
+func waitingElsewhereCode(reasonCode, reason string) Ownership {
+	return Ownership{WaitingElsewhere: true, ReasonCode: reasonCode, Reason: reason}
 }
 
 // adjudicatorWaitReason says who a hive needs-human PR within the adjudicator
@@ -334,6 +352,11 @@ type ownershipEnv struct {
 	// names a non-empty set for repo, the set the merge classifier tells
 	// non-required checks apart by. Nil reads as declared.
 	requiredChecksDeclared func(repo string) bool
+	// stuckDelegatedDecision reports whether an item has a stuck delegated
+	// decision due to a hive capability gap (workflows permission missing,
+	// adoption disabled, etc.). If true, the item is a health item, not
+	// human work. The string is the plain-language reason.
+	stuckDelegatedDecision func(repo string, number int) (string, bool)
 }
 
 func (e ownershipEnv) laneCanOpenPRFor(lane, repo string) bool {
@@ -701,6 +724,15 @@ func decideIssueOwnership(in issueOwnershipInput, env ownershipEnv) Ownership {
 		if parking == config.DefaultNeedsDecisionLabel && in.decisionBlocker != "" {
 			return waitingElsewhereFor("Waits on the decision on " + in.decisionBlocker)
 		}
+		// If a delegated decision is stuck due to a hive capability gap
+		// (workflows permission missing, adoption disabled, etc.), this is a
+		// health item, not human work. Do not count it as your turn. The
+		// return carries its reason code so the card can place it.
+		if parking == config.DefaultNeedsDecisionLabel && env.stuckDelegatedDecision != nil {
+			if reason, stuck := env.stuckDelegatedDecision(in.repo, in.number); stuck {
+				return waitingElsewhereCode(OwnershipReasonHiveCapabilityGap, fmt.Sprintf("Hive cannot act: %s", reason))
+			}
+		}
 		return parkedOwnership(parking)
 	}
 	// (6) untrusted reporter awaiting an admission label. Display only:
@@ -952,6 +984,14 @@ func decidePROwnership(pr github.PullRequest, held bool, env ownershipEnv) Owner
 	// (10) a held PR is decided by its hold sources and nothing later.
 	if held {
 		if decisionGate {
+			// If a delegated decision is stuck due to a hive capability gap,
+			// this is a health item, not human work. The return carries its
+			// reason code so the card can place it.
+			if env.stuckDelegatedDecision != nil {
+				if reason, stuck := env.stuckDelegatedDecision(pr.Repo, pr.Number); stuck {
+					return waitingElsewhereCode(OwnershipReasonHiveCapabilityGap, fmt.Sprintf("Hive cannot act: %s", reason))
+				}
+			}
 			return parkedOwnership(config.DefaultNeedsDecisionLabel)
 		}
 		return holdSourcesOwnership(sources)
@@ -1224,7 +1264,16 @@ func decideRepoOwnership(repos []FrontendRepo, cfg config.DashboardIssueBandsCon
 				}
 				pr := entry.pr
 				pr.Repo = nonEmpty(pr.Repo, repoName)
-				record(ownershipKindPR, pr.Number, pr.URL, withSuppressedStageNote(decidePROwnershipGated(pr, entry.verdict, held, cfg, env), entry.wire.SuppressedStage), pr.CreatedAt, pr.UpdatedAt)
+				decision := decidePROwnershipGated(pr, entry.verdict, held, cfg, env)
+				// If the stage label was suppressed by the write-back gate, this is
+				// not a human decision — it's a policy/configuration issue. Do not
+				// make it "your turn"; instead mark it as blocked by writeback gate.
+				if entry.wire.SuppressedStage != "" {
+					decision = notYourTurnWithReason("writeback_suppressed", "Stage label suppressed by write-back gate: "+entry.wire.SuppressedStageReason)
+				} else {
+					decision = withSuppressedStageNote(decision, entry.wire.SuppressedStage)
+				}
+				record(ownershipKindPR, pr.Number, pr.URL, decision, pr.CreatedAt, pr.UpdatedAt)
 			}
 		}
 		prRows(repo.OpenPrs, false)
@@ -1499,4 +1548,33 @@ func applyOwnershipDecisions(cfg *config.Config, repos []FrontendRepo, agentStat
 	env.operatorWaits = collectOperatorWaits(hub, org)
 	decideRepoOwnership(repos, bandsCfg, env)
 	recordOwnershipTransitions(repos, now)
+}
+
+// checkStuckDelegatedDecision checks if an item has a stuck delegated
+// decision due to a hive capability gap (workflows permission missing,
+// adoption disabled, etc.). Returns the plain-language reason and true if stuck.
+func checkStuckDelegatedDecision(s *Server, repo string, number int) (string, bool) {
+	actions := s.operatorActions().List(repo, number)
+	for i := len(actions) - 1; i >= 0; i-- {
+		if actions[i].Action != operatorActionLetHiveDecide {
+			continue
+		}
+		// Check for stuck outcomes: no-effect (decision made but not taken effect)
+		// or blocked (capability gap).
+		switch actions[i].Outcome {
+		case operatorActionOutcomeNoEffect:
+			if actions[i].Detail != "" {
+				return actions[i].Detail, true
+			}
+			return "delegated decision has not taken effect", true
+		case operatorActionOutcomeBlocked:
+			if actions[i].Detail != "" {
+				return actions[i].Detail, true
+			}
+			return "delegated decision blocked by hive capability gap", true
+		}
+		// Only check the most recent let-hive-decide action
+		break
+	}
+	return "", false
 }

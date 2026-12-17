@@ -216,6 +216,13 @@ func (s *ProfileStore) SaveGitHubSignIn(login, token string) error {
 	}) {
 		return ErrGitHubSignInRejected
 	}
+	// Both credential files change together, so hold the profile lock to keep
+	// a concurrent sign-in or sign-out from interleaving between them.
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	dir := s.GitHubSignInDir()
 	if err := os.MkdirAll(dir, profilesDirMode); err != nil {
 		return fmt.Errorf("create %s: %w", dir, err)
@@ -289,6 +296,11 @@ func (s *ProfileStore) LoadGitHubSignIn() (*StoredGitHubSignIn, error) {
 // its token, restore the previous launcher credentials or remove the file
 // when there was no backup. A file replaced by contribute-setup is left alone.
 func (s *ProfileStore) RemoveGitHubSignIn() (bool, error) {
+	unlock, err := s.lock()
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
 	stored, loadErr := s.LoadGitHubSignIn()
 	if stored == nil && loadErr == nil {
 		return false, nil

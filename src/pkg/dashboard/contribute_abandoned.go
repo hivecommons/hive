@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/github/automerge"
 )
 
@@ -100,6 +101,7 @@ func (h *ContributeWSHub) Abandoned(_ context.Context, a automerge.ContributorAb
 		// MTTR and is counted with its closed PRs (hivecommons/hive#20604).
 		h.server.clankerLedger().Resolve(a.Repo, a.PR, clankerPRStateAbandoned, a.At)
 	}
+	h.releaseClaimsForAdoptedPR(a)
 	if h == nil || h.logger == nil {
 		return
 	}
@@ -109,6 +111,33 @@ func (h *ContributeWSHub) Abandoned(_ context.Context, a automerge.ContributorAb
 	}
 	if counted {
 		h.logger.Info("[contribute-ws] abandoned PR recorded", "username", a.Author, "repo", a.Repo, "pr", a.PR, "adopted_into_pr", a.AdoptedIntoPR, "reason", a.Reason)
+	}
+}
+
+// releaseClaimsForAdoptedPR frees the author's claim that was pinned to the PR
+// the hive just adopted (hivecommons/hive#24824). The hive closed that PR and
+// moved the work to its own copy, so the closed-unmerged hold of the #24247
+// rule would otherwise keep the issue for the rest of its 24h TTL. Once the
+// hive's copy merges, the normal partial-issue rules apply.
+func (h *ContributeWSHub) releaseClaimsForAdoptedPR(a automerge.ContributorAbandon) {
+	if h == nil || a.PR <= 0 {
+		return
+	}
+	l := h.claimsLedger()
+	if l == nil {
+		return
+	}
+	login := strings.TrimSpace(strings.TrimPrefix(a.Author, "@"))
+	for _, c := range l.List() {
+		if c.Kind != claims.KindContributor || c.HolderID == "" || c.PRNumber != a.PR ||
+			!strings.EqualFold(c.Holder, login) || !strings.EqualFold(c.PRRepo, strings.TrimSpace(a.Repo)) {
+			continue
+		}
+		for _, r := range l.ReleaseByHolderID(c.HolderID, claims.ReasonPRAdopted, c.Key()) {
+			if h.logger != nil {
+				h.logger.Info("[claims] PR-held contributor claim released: PR adopted", "issue", r.Key(), "holder", r.Holder, "pr", r.PRNumber, "adopted_into_pr", a.AdoptedIntoPR)
+			}
+		}
 	}
 }
 

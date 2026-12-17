@@ -115,31 +115,32 @@ func (h *ContributeWSHub) contributorRenudgeInterval() time.Duration {
 	return cfg.AutoMerge.EffectiveNudgeRepeatAfter()
 }
 
-// requeueLostRework puts back in user's fix queue every open PR of theirs
+// requeueLostRework puts back in the global fix queue every open PR
 // the stage store holds in 072 that is neither queued nor in flight, within
 // the requeue budget. A PR that merged or closed is never requeued, and the
 // dispatch check (dropClosedFixes) reads the PR again before any relay gets
 // it. It returns how many PRs were requeued.
-func (h *ContributeWSHub) requeueLostRework(user string, sched *fixqueue.Scheduler) int {
+func (h *ContributeWSHub) requeueLostRework(sched *fixqueue.Scheduler) int {
 	store := h.stageStoreOrShared()
-	if store == nil || sched == nil || strings.TrimSpace(user) == "" {
+	if store == nil || sched == nil {
 		return 0
 	}
-	owed := store.ByAuthor(user, stagelabels.ReturnedToContributor)
+	// Get all owed PRs from all authors in stage 072.
+	owed := store.ByStage(stagelabels.ReturnedToContributor)
 	if len(owed) == 0 {
 		return 0
 	}
 	held := map[string]bool{}
-	for _, it := range sched.Queued(user) {
+	for _, it := range sched.Queued("") {
 		held[it.Key()] = true
 	}
-	for _, d := range sched.InFlight(user) {
+	for _, d := range sched.InFlight("") {
 		for _, it := range d.Items {
 			held[it.Key()] = true
 		}
 	}
 	open := h.openPRIndex()
-	h.warmReworkPRStatesForUsers([]string{user}, open)
+	h.warmReworkPRStatesForUsers(nil, open)
 	now := time.Now()
 	n := 0
 	for _, ai := range owed {
@@ -159,14 +160,10 @@ func (h *ContributeWSHub) requeueLostRework(user string, sched *fixqueue.Schedul
 		if h.repoArchived(repo) {
 			// An archived repository is read-only: no relay can push the
 			// rework (hivecommons/hive#24291).
-			h.logArchivedSkipOnce(repo, "username", user, "pr", ai.Key)
+			h.logArchivedSkipOnce(repo, "pr", ai.Key)
 			continue
 		}
-		if _, held := h.contributorRepoPushHeldLogin(user, h.canonicalRepoKey(repo), now); held {
-			// The contributor cannot push there (hivecommons/hive#23927):
-			// the stage engine adopts the PR or hands it to a person.
-			continue
-		}
+		// In the global queue model, push-held checks are done at dispatch time.
 		head := ai.Record.NudgeHead
 		if !h.takeFixRecovery(ai.Key, head, now) {
 			continue
@@ -181,11 +178,11 @@ func (h *ContributeWSHub) requeueLostRework(user string, sched *fixqueue.Schedul
 			Cause:   fixqueue.Cause{Check: firstOf(checks), Signature: ai.Record.Reason},
 			Summary: strings.Join(append(checks, asks...), "; "),
 		}
-		if !sched.Enqueue(user, item) {
+		if !sched.Enqueue("", item) {
 			continue
 		}
-		h.rememberFixOwner(user, item.Key())
-		h.logger.Info("[contribute-ws] fix queue: requeued stage-072 rework that lost its delivery", "username", user, "pr", item.Key(), "head", shortSHA(head), "reason", ai.Record.Reason)
+		h.rememberFixOwner("", item.Key())
+		h.logger.Info("[contribute-ws] fix queue: requeued stage-072 rework that lost its delivery", "pr", item.Key(), "head", shortSHA(head), "reason", ai.Record.Reason)
 		n++
 	}
 	return n
@@ -193,8 +190,9 @@ func (h *ContributeWSHub) requeueLostRework(user string, sched *fixqueue.Schedul
 
 // fleetReworkNotQueuedReason explains pending rework that is in no fix
 // queue: requeued at the relay's next ready while the budget lasts, else
-// waiting for the stage engine's re-nudge, due at the earliest time shown.
-func (h *ContributeWSHub) fleetReworkNotQueuedReason(pending []FleetReworkPR) string {
+// waiting for the stage engine's re-nudge, due at the earliest time shown
+// and returned as due (zero unless the requeue budget is spent).
+func (h *ContributeWSHub) fleetReworkNotQueuedReason(pending []FleetReworkPR) (string, time.Time) {
 	store := h.stageStoreOrShared()
 	interval := h.contributorRenudgeInterval()
 	var due time.Time
@@ -205,7 +203,7 @@ func (h *ContributeWSHub) fleetReworkNotQueuedReason(pending []FleetReworkPR) st
 			rec, _ = store.Get(key)
 		}
 		if !fixRecoveryExhausted(rec.ReworkRequeue, rec.NudgeHead) {
-			return FleetReworkBlockedLostDelivery
+			return FleetReworkBlockedLostDelivery, time.Time{}
 		}
 		base := rec.LastNudgeAt
 		if base.IsZero() {
@@ -219,7 +217,7 @@ func (h *ContributeWSHub) fleetReworkNotQueuedReason(pending []FleetReworkPR) st
 		}
 	}
 	if due.IsZero() {
-		return FleetReworkBlockedNotQueued
+		return FleetReworkBlockedNotQueued, time.Time{}
 	}
-	return fmt.Sprintf(FleetReworkBlockedNotQueuedDue, due.UTC().Format(time.RFC3339))
+	return fmt.Sprintf(FleetReworkBlockedNotQueuedDue, due.UTC().Format(time.RFC3339)), due
 }

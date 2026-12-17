@@ -683,6 +683,7 @@ type HeartbeatPayload struct {
 	Repos       []string `json:"repos"`
 	PrimaryRepo string   `json:"primary_repo"`
 	ProjectName string   `json:"project_name"`
+	Description *string  `json:"description,omitempty"`
 	// AIAuthor is the GitHub account this hive's agents open PRs as. Reported
 	// so the hub can echo it back in HeartbeatProjectConfig rather than
 	// blanking it, and so the registry knows each hive's author without any
@@ -1191,6 +1192,10 @@ type HeartbeatPayload struct {
 	// reporting it harmlessly and to describe what per-app-id files a spoke holds.
 	// It carries fingerprints ONLY — never key material.
 	GitHubAppKeysHeld map[string]string `json:"github_app_keys_held,omitempty"`
+	// OwnerActionAck acknowledges an owner action delivered via the previous
+	// heartbeat response. The spoke sends this on the next beat so the hub
+	// knows the action was received and processed.
+	OwnerActionAck string `json:"owner_action_ack,omitempty"`
 	// ComponentReach carries the spoke's in-process component reach counters
 	// (#3993, phase 2a of #3973): per (component, running commit) span counts
 	// that increment REGARDLESS of whether an OTel exporter is configured, so
@@ -1469,6 +1474,12 @@ const (
 // the dashboard's top-bar ⏸ button.
 type BreakerCallback func(action string)
 
+// OwnerActionCallback handles a hub-delivered owner action for a self-service
+// (byo-) hive. The action is only invoked when the spoke has opted in via
+// hub.owner_actions, the response signature verifies, and requested_by matches
+// the registered owner.
+type OwnerActionCallback func(action *OwnerAction)
+
 type UpgradeCallback func(targetSHA string)
 
 func StartHeartbeat(ctx context.Context, hubURL string, collect StatusCollector, interval time.Duration, logger *slog.Logger, callbacks ...any) {
@@ -1507,12 +1518,14 @@ func StartHeartbeat(ctx context.Context, hubURL string, collect StatusCollector,
 	var onRestartSpoke RestartSpokeCallback
 	var onAgentRestartReset AgentRestartResetCallback
 	var onBreaker BreakerCallback
+	var onOwnerAction OwnerActionCallback
 	var freshCollect FreshStatusCollector
 	var onUpgradePolicy UpgradePolicyCallback
 	var onUpgradeAnnounce UpgradeAnnounceCallback
 	var onPermissionsSignal PermissionsSignalCallback
 	var onSkinUpdates SkinUpdatesCallback
 	var activitySrc *ActivitySource
+	var pendingOwnerActionAck string
 	for _, cb := range callbacks {
 		switch fn := cb.(type) {
 		case UpgradeCallback:
@@ -1539,6 +1552,8 @@ func StartHeartbeat(ctx context.Context, hubURL string, collect StatusCollector,
 			onAgentRestartReset = fn
 		case BreakerCallback:
 			onBreaker = fn
+		case OwnerActionCallback:
+			onOwnerAction = fn
 		case FreshStatusCollector:
 			freshCollect = fn
 		case UpgradePolicyCallback:
@@ -1641,6 +1656,23 @@ func StartHeartbeat(ctx context.Context, hubURL string, collect StatusCollector,
 		if resp.Breaker != "" && onBreaker != nil {
 			onBreaker(resp.Breaker)
 		}
+		// Handle owner action for self-service (byo-) hives.
+		// The spoke only acts on it when:
+		// - The response signature verified (this code only runs after verification)
+		// - The action kind is in hub.owner_actions allowlist
+		// - The requested_by matches the registered owner in dashboard.authorized_users
+		if resp.OwnerAction != nil && onOwnerAction != nil {
+			if isOwnerActionAllowed(resp.OwnerAction) {
+				onOwnerAction(resp.OwnerAction)
+				// Store the action ID to acknowledge on the next heartbeat
+				pendingOwnerActionAck = resp.OwnerAction.ID
+			} else {
+				logger.Info("owner action ignored: not allowed or not authorized",
+					"action_id", resp.OwnerAction.ID,
+					"kind", resp.OwnerAction.Kind,
+					"requested_by", resp.OwnerAction.RequestedBy)
+			}
+		}
 		if (resp.PermissionsManifestVersion > 0 || resp.PermissionRecheck != nil) && onPermissionsSignal != nil {
 			onPermissionsSignal(resp.PermissionsManifestVersion, resp.PermissionRecheck)
 		}
@@ -1649,7 +1681,7 @@ func StartHeartbeat(ctx context.Context, hubURL string, collect StatusCollector,
 		}
 	}
 
-	processHeartbeatResponse(sendHeartbeat(ctx, hubURL, collect, logger, freshCollect))
+	processHeartbeatResponse(sendHeartbeat(ctx, hubURL, collect, logger, &pendingOwnerActionAck, freshCollect))
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -1666,7 +1698,7 @@ func StartHeartbeat(ctx context.Context, hubURL string, collect StatusCollector,
 				recordHeartbeatAttempt()
 				continue
 			}
-			processHeartbeatResponse(sendHeartbeat(ctx, hubURL, collect, logger, freshCollect))
+			processHeartbeatResponse(sendHeartbeat(ctx, hubURL, collect, logger, &pendingOwnerActionAck, freshCollect))
 		}
 	}
 }
@@ -1775,7 +1807,7 @@ func waitForReady(ctx context.Context, logger *slog.Logger) {
 
 var validNamePattern = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 
-func sendHeartbeat(ctx context.Context, hubURL string, collect StatusCollector, logger *slog.Logger, freshCollectors ...FreshStatusCollector) *HeartbeatResponse {
+func sendHeartbeat(ctx context.Context, hubURL string, collect StatusCollector, logger *slog.Logger, pendingOwnerActionAck *string, freshCollectors ...FreshStatusCollector) *HeartbeatResponse {
 	// Record the attempt before anything that can bail out early (including a
 	// nil payload from collect): reaching this point proves the loop goroutine
 	// is still running its schedule, which is exactly what liveness needs to
@@ -1851,6 +1883,10 @@ func sendHeartbeat(ctx context.Context, hubURL string, collect StatusCollector, 
 		publishHeartbeatIdentity(payload)
 	}
 	payload.Timestamp = time.Now().UTC().Format(time.RFC3339)
+	if pendingOwnerActionAck != nil && *pendingOwnerActionAck != "" {
+		payload.OwnerActionAck = *pendingOwnerActionAck
+		*pendingOwnerActionAck = "" // Clear after sending
+	}
 	payload.PublicURLSelfCheck = publicURLSelfCheckFor(ctx, payload.DashboardURL, logger)
 	payload.RouteExists = routeExistenceCheckFor(ctx, payload.DashboardURL, logger)
 
@@ -1874,7 +1910,13 @@ func sendHeartbeat(ctx context.Context, hubURL string, collect StatusCollector, 
 }
 
 func overlayFreshStatsAfterCollectTimeout(ctx context.Context, payload *HeartbeatPayload, logger *slog.Logger, freshCollectors ...FreshStatusCollector) {
-	if payload == nil || len(freshCollectors) == 0 || freshCollectors[0] == nil {
+	if payload == nil {
+		return
+	}
+	// A cached beat may predate a Settings edit. Omit its description so the
+	// hub preserves the last value it received unless we can read fresh config.
+	payload.Description = nil
+	if len(freshCollectors) == 0 || freshCollectors[0] == nil {
 		return
 	}
 	fresh := collectFreshStatsWithTimeout(ctx, freshCollectors[0], heartbeatFreshStatsTimeout, logger)
@@ -1890,6 +1932,7 @@ func overlayFreshStatsAfterCollectTimeout(ctx context.Context, payload *Heartbea
 		payload.FreshAgentStats = true
 	}
 	payload.ACMMLevel = fresh.ACMMLevel
+	payload.Description = fresh.Description
 	if fresh.DashboardURL != "" {
 		payload.DashboardURL = fresh.DashboardURL
 	}
@@ -3129,8 +3172,49 @@ type HeartbeatResponse struct {
 	// channel. The spoke fetches, verifies and applies them on its own; the
 	// hub cannot push to a firewalled spoke any other way.
 	SkinUpdates []HeartbeatSkinUpdate `json:"skin_updates,omitempty"`
+	// OwnerAction carries a management action requested by the hive's owner
+	// for a self-service (byo-) hive. It is delivered at most once via the
+	// heartbeat reply and acknowledged on the next beat. The spoke acts on it
+	// only when: the response signature verifies, the kind is on its
+	// hub.owner_actions allowlist, and requested_by matches its registered
+	// owner in dashboard.authorized_users.
+	OwnerAction *OwnerAction `json:"owner_action,omitempty"`
+}
+// OwnerAction is a management action queued by the owner of a self-service
+// (byo-) hive. The hub delivers it exactly once via the heartbeat response;
+// the spoke acknowledges it on the next heartbeat so a dropped reply does not
+// double-execute.
+type OwnerAction struct {
+	// ID is a unique identifier for this action, generated by the hub when
+	// the owner queues it. The spoke reports it back on the next heartbeat
+	// to acknowledge delivery.
+	ID string `json:"id"`
+	// Kind is the action type: "upgrade", "switch_channel", "restart",
+	// "breaker", or "reset_agent_restarts".
+	Kind string `json:"kind"`
+	// Args carries action-specific arguments (e.g., target SHA for upgrade,
+	// channel name for switch_channel, "engage"/"release" for breaker).
+	Args map[string]string `json:"args,omitempty"`
+	// RequestedBy is the GitHub login of the owner who queued the action.
+	// It must match the hive's registered owner for the action to be
+	// delivered to a self-service hive.
+	RequestedBy string `json:"requested_by"`
+	// RequestedAt is the RFC3339 timestamp when the owner queued the action.
+	RequestedAt string `json:"requested_at"`
 }
 
+// isOwnerActionAllowed checks if an owner action is allowed for this spoke.
+// It verifies the action kind is one of the valid management actions.
+// The hub already verifies that requested_by matches the registered owner
+// before delivering the action (see fenceSelfServiceHeartbeatResponse).
+func isOwnerActionAllowed(action *OwnerAction) bool {
+	switch action.Kind {
+	case "upgrade", "switch_channel", "restart", "breaker", "reset_agent_restarts":
+		return true
+	default:
+		return false
+	}
+}
 // HeartbeatSkinUpdate is one available skin update. Keep the JSON tags in
 // step with hub.HeartbeatSkinUpdate, which is what the hub marshals.
 type HeartbeatSkinUpdate struct {

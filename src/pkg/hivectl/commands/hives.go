@@ -37,7 +37,7 @@ import (
 // POST <hub>/api/contribute/register with a GitHub username. Injected so tests
 // never reach the network.
 type hubRegistrar interface {
-	Register(ctx context.Context, hubHTTPBase, githubUser string) (hubRegistration, error)
+	Register(ctx context.Context, hubHTTPBase, githubUser string, client hivectl.RegistrationClient) (hubRegistration, error)
 }
 
 // hubReissuer performs the authenticated token rotation path:
@@ -104,21 +104,21 @@ func newHivesCommand(env *commandEnv) *cobra.Command {
 	cmd.AddCommand(newHivesTreeCommand(env))
 	cmd.AddCommand(newHivesPresetCommand(env))
 	cmd.AddCommand(newHivesHubCommand(env))
-	cmd.AddCommand(newHivesAddCommand(env))
-	cmd.AddCommand(newHivesReissueCommand(env))
-	cmd.AddCommand(newHivesUseCommand(env))
+	cmd.AddCommand(reportsResult(env, newHivesAddCommand(env)))
+	cmd.AddCommand(reportsResult(env, newHivesReissueCommand(env)))
+	cmd.AddCommand(reportsResult(env, newHivesUseCommand(env)))
 	cmd.AddCommand(newHivesInstanceCommand(env))
 	cmd.AddCommand(newHivesExportCommand(env))
 	cmd.AddCommand(newHivesImportCommand(env))
 	cmd.AddCommand(newHivesSessionCommand(env))
-	cmd.AddCommand(newHivesMoveCommand(env))
+	cmd.AddCommand(reportsResult(env, newHivesMoveCommand(env)))
 	cmd.AddCommand(newHivesStrategyCommand(env))
-	cmd.AddCommand(newHivesSetCommand(env))
-	cmd.AddCommand(newHivesEnabledCommand(env, false))
-	cmd.AddCommand(newHivesEnabledCommand(env, true))
+	cmd.AddCommand(reportsResult(env, newHivesSetCommand(env)))
+	cmd.AddCommand(reportsResult(env, newHivesEnabledCommand(env, false)))
+	cmd.AddCommand(reportsResult(env, newHivesEnabledCommand(env, true)))
 	cmd.AddCommand(newHivesWebCommand(env))
-	cmd.AddCommand(newHivesRenameCommand(env))
-	cmd.AddCommand(newHivesRemoveCommand(env))
+	cmd.AddCommand(reportsResult(env, newHivesRenameCommand(env)))
+	cmd.AddCommand(reportsResult(env, newHivesRemoveCommand(env)))
 	return cmd
 }
 
@@ -214,6 +214,16 @@ type hivesListRow struct {
 	AddedAt       string `json:"added_at,omitempty" yaml:"added_at,omitempty"`
 	LastSeen      string `json:"last_seen,omitempty" yaml:"last_seen,omitempty"`
 	Reachable     *bool  `json:"reachable,omitempty" yaml:"reachable,omitempty"`
+	// Relays are the hive's extra named relays (#24315); the table prints
+	// them below the hive rows.
+	Relays []hivesListRelay `json:"relays" yaml:"relays"`
+}
+
+type hivesListRelay struct {
+	Name    string `json:"name" yaml:"name"`
+	Backend string `json:"backend" yaml:"backend"`
+	Model   string `json:"model" yaml:"model"`
+	Effort  string `json:"effort" yaml:"effort"`
 }
 
 func newHivesListCommand(env *commandEnv) *cobra.Command {
@@ -262,6 +272,10 @@ func (e *commandEnv) runHivesList(cmd *cobra.Command, check bool) error {
 			ContributorID: p.ContributorID,
 			Session:       p.Session,
 			Active:        active != nil && strings.EqualFold(active.Name, p.Name),
+			Relays:        make([]hivesListRelay, 0, len(p.Relays)),
+		}
+		for _, r := range p.Relays {
+			row.Relays = append(row.Relays, hivesListRelay{Name: r.Name, Backend: r.Backend, Model: r.Model, Effort: r.Effort})
 		}
 		if !p.AddedAt.IsZero() {
 			row.AddedAt = p.AddedAt.UTC().Format(time.RFC3339)
@@ -373,6 +387,15 @@ type hivesAddOptions struct {
 	tokenStdin    bool
 	activate      bool
 	relay         string
+	clientName    string
+	clientVersion string
+}
+
+// addRegistrationClientFlags registers --client-name / --client-version on a
+// command that registers with a hub (hivecommons/hive#24544).
+func addRegistrationClientFlags(cmd *cobra.Command, name, version *string) {
+	cmd.Flags().StringVar(name, "client-name", "", "client this registration is made through, recorded by the hub (default: $"+hivectl.ClientNameEnv+", else hivectl)")
+	cmd.Flags().StringVar(version, "client-version", "", "version of that client (default: $"+hivectl.ClientVersionEnv+")")
 }
 
 func newHivesAddCommand(env *commandEnv) *cobra.Command {
@@ -411,6 +434,7 @@ func newHivesAddCommand(env *commandEnv) *cobra.Command {
 	cmd.Flags().BoolVar(&opts.tokenStdin, "token-stdin", false, "read an existing registration token from stdin instead of registering")
 	cmd.Flags().BoolVar(&opts.activate, "activate", false, "make the new hive the active one")
 	cmd.Flags().StringVar(&opts.relay, "relay", "", "add a named relay to the existing hive <name> instead of a new hive (needs --backend and --model)")
+	addRegistrationClientFlags(cmd, &opts.clientName, &opts.clientVersion)
 	return cmd
 }
 
@@ -519,7 +543,8 @@ func (e *commandEnv) registerHive(cmd *cobra.Command, deps *hivesDeps, name stri
 	if err != nil {
 		return hivectl.Profile{}, &usageError{message: err.Error()}
 	}
-	reg, err := deps.registrar.Register(cmd.Context(), base, user)
+	client := hivectl.ResolveRegistrationClient(opts.clientName, opts.clientVersion, hivectl.ClientHivectl)
+	reg, err := deps.registrar.Register(cmd.Context(), base, user, client)
 	if err != nil {
 		return hivectl.Profile{}, err
 	}
@@ -701,11 +726,10 @@ func (e *commandEnv) runHivesReissue(cmd *cobra.Command, name string, opts *hive
 	if active := set.ActiveProfile(); active != nil &&
 		active.RegistrationToken != "" && active.RegistrationToken != newToken &&
 		(contributorID == "" || active.ContributorID == "") && reissueHiveKey(active.Hub) == hiveKey {
-		stderr := cmd.ErrOrStderr()
-		_, _ = fmt.Fprintf(stderr, "warning: cannot verify whether the active profile %q shares the rotated credential. "+
-			"To switch to the refreshed profile, run 'hivectl hives use -- %s' while the relay is stopped.\n", active.Name, profile.Name)
+		e.warn(cmd, "warning: cannot verify whether the active profile %q shares the rotated credential. "+
+			"To switch to the refreshed profile, run 'hivectl hives use -- %s' while the relay is stopped.", active.Name, profile.Name)
 		if profile.Disabled {
-			_, _ = fmt.Fprintf(stderr, "The refreshed profile is disabled. To let it accept work, run 'hivectl hives enable -- %s'.\n", profile.Name)
+			e.warn(cmd, "The refreshed profile is disabled. To let it accept work, run 'hivectl hives enable -- %s'.", profile.Name)
 		}
 	}
 	_, _ = fmt.Fprintln(out, "  restart the relay ('just contribute-stop' then 'just contribute-hive') to load the active profile's credential and session settings")
@@ -804,6 +828,7 @@ func (e *commandEnv) runHivesUse(cmd *cobra.Command, name string) error {
 	if err != nil {
 		return err
 	}
+	e.noteChanged(!already)
 	out := cmd.OutOrStdout()
 	if already {
 		_, _ = fmt.Fprintf(out, "✓ %q was already active (%s)\n", target.Name, target.Hub)
@@ -855,7 +880,7 @@ func (e *commandEnv) runHivesAddRelay(cmd *cobra.Command, hive string, opts *hiv
 		return err
 	}
 	if note != "" {
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Note: %s\n", note)
+		e.warn(cmd, "Note: %s", note)
 	}
 	if err := set.AddRelay(profile.Name, relay); err != nil {
 		return &usageError{message: err.Error()}
@@ -1150,6 +1175,7 @@ func (e *commandEnv) runHivesMove(cmd *cobra.Command, name, direction string) er
 		return err
 	}
 	if !moved {
+		e.noteChanged(false)
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "✓ %q is already at that edge of The Commons rank (%s)\n", profile.Name, profile.Hub)
 		return nil
 	}
@@ -1338,6 +1364,7 @@ func (e *commandEnv) runHivesRemove(cmd *cobra.Command, name string, yes bool) e
 			return err
 		}
 		if !confirmed {
+			e.noteChanged(false)
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Left %q in place.\n", resolved)
 			return nil
 		}
@@ -1380,6 +1407,7 @@ func (e *commandEnv) runHivesRemoveRelay(cmd *cobra.Command, deps *hivesDeps, se
 			return fmt.Errorf("read confirmation: %w", err)
 		}
 		if !strings.EqualFold(strings.TrimSpace(line), name) {
+			e.noteChanged(false)
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Left %q in place.\n", name)
 			return nil
 		}
@@ -1428,8 +1456,8 @@ type httpRegistrar struct {
 	timeout time.Duration
 }
 
-func (r httpRegistrar) Register(ctx context.Context, base, githubUser string) (hubRegistration, error) {
-	return hivectl.Register(ctx, base, githubUser, r.timeout)
+func (r httpRegistrar) Register(ctx context.Context, base, githubUser string, client hivectl.RegistrationClient) (hubRegistration, error) {
+	return hivectl.Register(ctx, base, githubUser, client, r.timeout)
 }
 
 // httpReissuer is the production hubReissuer: the timeout this command run

@@ -45,15 +45,20 @@ func (m *Manager) SetSandboxGitHubReadRelay(relay SandboxGitHubReadRelay, noProx
 const (
 	// sandboxReadCARelPath is where the trust bundle is written in the kick's
 	// workspace; the Job sees it under sandbox.DefaultWorkspaceMount.
-	sandboxReadCARelPath  = ".hive/github-read-ca.pem"
-	sandboxReadCAFileMode = 0o644
-	sandboxReadCADirMode  = 0o755
+	sandboxReadCARelPath = ".hive/github-read-ca.pem"
+	// sandboxReadCurlHomeRel holds a .curlrc that points curl at the bundle for
+	// its HTTPS proxy: curl verifies the proxy separately from the origin and
+	// ignores CURL_CA_BUNDLE and SSL_CERT_FILE for it, so without this a plain
+	// curl exits 60 against the relay's certificate (#24623).
+	sandboxReadCurlHomeRel = ".hive/curl"
+	sandboxReadCAFileMode  = 0o644
+	sandboxReadCADirMode   = 0o755
 	// sandboxReadBaseNoProxy keeps cluster-local traffic off the relay.
 	sandboxReadBaseNoProxy = "localhost,127.0.0.1,::1,.svc,.cluster.local"
 	// sandboxReadGHPlaceholder only lets gh start: it refuses to run with no
 	// token. It is not a credential; the relay strips every Authorization header
 	// and attaches its own read token.
-	sandboxReadGHPlaceholder = "hive-relay-placeholder"
+	sandboxReadGHPlaceholder = sandbox.RelayGHTokenPlaceholder
 
 	sandboxGitHubReadPrompt = `[hive:sandbox-github-reads]
 This Job is enrolled in Hive's GitHub read relay. Use any PR snapshot and checkout listed below first. For other GitHub reads, use REST GETs through the relay instead of the gh read commands in the task instructions. The relay uses the sandbox's HTTPS_PROXY and CA bundle and attaches read authentication when available. Do not log in to gh or supply an Authorization header.
@@ -120,6 +125,7 @@ func sandboxReadEnv(proxyURL, caPath string, extraNoProxy []string) map[string]s
 		"GIT_SSL_CAINFO":      caPath,
 		"REQUESTS_CA_BUNDLE":  caPath,
 		"CURL_CA_BUNDLE":      caPath,
+		"CURL_HOME":           path.Join(path.Dir(caPath), "curl"),
 		"NODE_EXTRA_CA_CERTS": caPath,
 		"GH_TOKEN":            sandboxReadGHPlaceholder,
 		"GH_PROMPT_DISABLED":  "1",
@@ -164,7 +170,7 @@ func (e *SandboxExecutor) enrollGitHubReadRelay(spec SandboxKickSpec, workspace 
 	if e.GitHubReadRelay == nil || spec.Runtime != config.SandboxRuntimeJob {
 		return nil, noop, false
 	}
-	proxyURL, bundle, release, err := e.GitHubReadRelay.Enroll(spec.Agent)
+	proxyURL, bundle, release, err := e.GitHubReadRelay.EnrollScoped(spec.Agent, sandboxReadScopeRepos(spec))
 	if err != nil {
 		e.warnReadRelay(spec.Agent, "enroll", err)
 		return nil, noop, true
@@ -178,7 +184,18 @@ func (e *SandboxExecutor) enrollGitHubReadRelay(spec SandboxKickSpec, workspace 
 	return sandboxReadEnv(proxyURL, caJob, e.GitHubReadRelayNoProxy), release, false
 }
 
+// sandboxReadScopeRepos is the one repository a kick's Job may read privately:
+// the repo the kick works on. Public repositories need no scope. A kick on
+// another forge, or with no repo, gets no private scope at all.
+func sandboxReadScopeRepos(spec SandboxKickSpec) []string {
+	if spec.ForgeBaseURL != "" || spec.Org == "" || spec.Repo == "" {
+		return nil
+	}
+	return []string{spec.Org + "/" + spec.Repo}
+}
+
 func writeSandboxReadCA(workspace string, bundle []byte) error {
+	bundle = sandboxReadCABundle(bundle, sandboxSystemRootFiles)
 	root, err := os.OpenRoot(workspace)
 	if err != nil {
 		return err
@@ -187,7 +204,46 @@ func writeSandboxReadCA(workspace string, bundle []byte) error {
 	if err := root.MkdirAll(path.Dir(sandboxReadCARelPath), sandboxReadCADirMode); err != nil {
 		return err
 	}
-	return root.WriteFile(sandboxReadCARelPath, bundle, sandboxReadCAFileMode)
+	if err := root.WriteFile(sandboxReadCARelPath, bundle, sandboxReadCAFileMode); err != nil {
+		return err
+	}
+	if err := root.MkdirAll(sandboxReadCurlHomeRel, sandboxReadCADirMode); err != nil {
+		return err
+	}
+	return root.WriteFile(path.Join(sandboxReadCurlHomeRel, ".curlrc"), []byte(sandboxReadCurlrc()), sandboxReadCAFileMode)
+}
+
+// sandboxReadCurlrc is the .curlrc that makes plain curl trust the relay's
+// certificate for the HTTPS proxy leg. The path is quoted so it needs no escaping.
+func sandboxReadCurlrc() string {
+	return "proxy-cacert = \"" + path.Join(sandbox.DefaultWorkspaceMount, sandboxReadCARelPath) + "\"\n"
+}
+
+// sandboxSystemRootFiles are the usual system trust bundle locations, first
+// readable one wins.
+var sandboxSystemRootFiles = []string{
+	"/etc/ssl/certs/ca-certificates.crt",
+	"/etc/pki/tls/certs/ca-bundle.crt",
+	"/etc/ssl/cert.pem",
+}
+
+// sandboxReadCABundle appends the system roots to the relay CA. SSL_CERT_FILE,
+// CURL_CA_BUNDLE and the like replace a client's whole trust store, so a bundle
+// holding only the relay CA makes every non-GitHub HTTPS host (Artifactory,
+// PyPI) fail as a self-signed certificate. The relay CA stays first.
+func sandboxReadCABundle(relayPEM []byte, rootFiles []string) []byte {
+	for _, f := range rootFiles {
+		roots, err := os.ReadFile(f)
+		if err != nil || len(roots) == 0 {
+			continue
+		}
+		out := append([]byte{}, relayPEM...)
+		if len(out) > 0 && out[len(out)-1] != '\n' {
+			out = append(out, '\n')
+		}
+		return append(out, roots...)
+	}
+	return relayPEM
 }
 
 func (e *SandboxExecutor) warnReadRelay(agentName, step string, err error) {

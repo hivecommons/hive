@@ -109,6 +109,13 @@ type HiveAccessEntry struct {
 	// for a non-GitHub user; empty for a GitHub user, who keeps the derived
 	// github.com/<login>.png the UI already builds from Username.
 	AvatarURL string `json:"avatar_url,omitempty"`
+	// Country is the member's optional ISO 3166-1 alpha-2 country, copied from
+	// the stored user record so the Beginner hive row can draw the flag beside
+	// each face (the same glyph the viewer already sees for themselves in the
+	// navbar). It rides the same gate as FullName/SlackID: identity metadata a
+	// co-owner of the hive may see. omitempty - no country means no flag, never
+	// a placeholder.
+	Country string `json:"country,omitempty"`
 	// Engagement stats copied from the user's record so a co-member's My-Hives
 	// avatar hover can show the same logins / time-in-hive the admin Users card
 	// shows. Like Notes these are stats ABOUT a person, so they ride ONLY for a
@@ -180,6 +187,7 @@ func accessForHive(hiveID string, users []SaaSUser, includeAdminOnly bool) []Hiv
 				DisplayLabel: label,
 				Provider:     grantableUserProvider(&uu),
 				AvatarURL:    u.AvatarURL,
+				Country:      u.Country,
 				// Coarse last-active rides for every viewer of the row (see the
 				// field doc) — only the granular stats below stay admin-only.
 				LastActive: latestUserActivity(&u),

@@ -218,8 +218,33 @@
       renderStageTracker();
     }
 
+    // Paging keeps the monitor where the reader is. The pager they clicked is
+    // rebuilt with the rows (both ham-meta bars rewrite their innerHTML) and a
+    // shorter page pulls everything after it up: anchored to the document, the
+    // reader lands below the section and the monitor appears to jump off
+    // screen. Capture the clicked pager's viewport offset before the render
+    // and put it back after, so only the contents page.
+    const STAGE_TRACKER_PAGER_ANCHOR_MIN_PX = 1;
+    function stageTrackerPagerAnchor(btn) {
+      const host = btn && btn.closest ? btn.closest('.ham-meta') : null;
+      const pager = host ? host.querySelector('.ham-pager') : null;
+      if (!pager || typeof pager.getBoundingClientRect !== 'function') return null;
+      return { host, top: pager.getBoundingClientRect().top };
+    }
+    function stageTrackerPagerRestore(anchor) {
+      if (!anchor || !anchor.host) return;
+      const pager = anchor.host.querySelector('.ham-pager');
+      if (!pager) return;
+      const delta = pager.getBoundingClientRect().top - anchor.top;
+      if (Math.abs(delta) >= STAGE_TRACKER_PAGER_ANCHOR_MIN_PX) window.scrollBy(0, delta);
+    }
+
     function hamFilter(key, value) {
       const f = _stageTrackerFilter;
+      // Only a page change re-draws the same list under the reader; a filter
+      // change rebuilds a different list (and resets to page 1), so it keeps
+      // its plain render.
+      const pagerAnchor = key === 'page' ? stageTrackerPagerAnchor(this) : null;
       switch (key) {
         case 'kind': f.kind = value || 'all'; break;
         case 'repo': f.repo = value || ''; break;
@@ -258,6 +283,7 @@
       _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
       stageTrackerSaveFilter();
       renderStageTracker();
+      if (pagerAnchor) stageTrackerPagerRestore(pagerAnchor);
     }
 
     function stageTrackerFiledByOptions(items, selected, viewerLogin) {

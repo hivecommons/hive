@@ -1009,6 +1009,13 @@ func runEvalCycle(
 		// on their own next pass. Never un-parks a PR, labels or closes.
 		runFiledForHelpCloseReleaseSweep(github.WithRESTCaller(ctx, "hive:filed_for_help_close_release"), cfg, ghClient, logger)
 	}
+	// Fix-loop stall detector (hivecommons/hive#24842), opt-in via
+	// decisions.fix_loop.stall_after (default off): a red hive PR whose head
+	// has not moved past the window gets a dashboard alert and one audit
+	// event. Reads the snapshot only; no GitHub calls, so it runs every cycle.
+	if dashSrv != nil {
+		runFixLoopStallDetector(cfg, actionable, dashSrv, fixLoopStalls, time.Now(), logger)
+	}
 
 	// Refresh budget spend from lifetime token totals before Evaluate so
 	// the kick gate sees current-window numbers. The banner itself is
@@ -1293,6 +1300,7 @@ func runEvalCycle(
 
 	reconcilePlannedFixQueue(gov, cfg.Project.Org, actionable, reviewPlan.FixKicks)
 	reviewKickByMessage := map[string]review.DispatchKick{}
+	reviewKickFiles := reviewFixChangedFiles(ctx, reviewPlannerReadsFor(cfg, ghClient, logger))
 	for _, k := range append(reviewPlan.ReviewKicks, reviewPlan.FixKicks...) {
 		if !gov.AgentEligibleForCELKick(k.Agent) || agentMgr.IsPaused(k.Agent) {
 			logger.Info("review swarm kick suppressed by governor gate", "agent", k.Agent, "pr", k.PRRef)
@@ -1301,6 +1309,15 @@ func runEvalCycle(
 		// Advisory complexity delta for the head (hivecommons/hive#21516):
 		// both the reviewer and the author kick show it. Never blocks a kick.
 		k.Message = scheduler.PrimeComplexityDelta(k.Message, ghClient.ReviewComplexityDelta(k.Repo, k.Number, k.HeadSHA))
+		// Knowledge scoped to the files the PR changes (hivecommons/hive#24804),
+		// e.g. a repository's rule for checking calls against a real CLI.
+		// The changed files are read only when knowledge priming is on.
+		if reviewKickFiles != nil {
+			pr := review.PullRequest{Repo: k.Repo, Number: k.Number, HeadSHA: k.HeadSHA}
+			k.Message = sched.PrimeReviewKick(scheduler.KickMessage{Agent: k.Agent, Message: k.Message}, k.Repo, k.Number, func() ([]string, bool) {
+				return reviewKickFiles(pr)
+			}).Message
+		}
 		messages = append(messages, scheduler.KickMessage{Agent: k.Agent, Message: k.Message, IssueRefs: []string{k.PRRef}, HeadSHA: k.HeadSHA})
 		reviewKickByMessage[k.Agent+"\x00"+k.Message] = k
 	}

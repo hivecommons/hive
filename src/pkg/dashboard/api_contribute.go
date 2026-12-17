@@ -394,6 +394,7 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("POST /api/contributors/tokens/revoke-all", s.handleContributorTokenRevoke)
 	s.mux.HandleFunc("POST /api/contributors/{id}/token/revoke", s.handleContributorTokenRevoke)
 	s.mux.HandleFunc("GET /api/contributors", s.handleContributorsList)
+	s.mux.HandleFunc("GET /api/contributors/registration-clients", s.handleContributorRegistrationClients)
 	s.mux.HandleFunc("GET /api/contributors/{id}", s.handleContributorGet)
 	s.mux.HandleFunc("POST /api/contributors/{id}/wall-mute", s.handleContributorWallMute)
 	s.mux.HandleFunc("PUT /api/contributors/{id}/trust", s.handleContributorTrust)
@@ -464,6 +465,7 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("GET /auth/return", s.handleAuthReturn)
 	// Register the admission preview at the tail to preserve API reference citations.
 	s.mux.HandleFunc("GET /api/contribute/check", s.handleContributeCheck)
+	s.mux.HandleFunc("GET /api/contributors/{id}/model-exception", s.handleContributorModelExceptionGet)
 }
 
 // handleAuthReturn bounces a freshly signed-in visitor back to the same-origin
@@ -535,6 +537,10 @@ func (s *Server) handleContributeRegister(w http.ResponseWriter, r *http.Request
 		// and valid, the new profile records who invited them (InvitedBy). It
 		// NEVER changes the tier — an invitee always joins as "newcomer".
 		Invite string `json:"invite,omitempty"`
+		// Client optionally names the tool the registration came through
+		// (#24544). Kept raw so a malformed value is stored as "unknown"
+		// instead of failing the decode — registration never fails on it.
+		Client json.RawMessage `json:"client,omitempty"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -590,6 +596,7 @@ func (s *Server) handleContributeRegister(w http.ResponseWriter, r *http.Request
 
 	profile, token := createContributorProfile(username, s.contributorTokenPolicy())
 	profile.GitHubAccountType = confirmedAccountType
+	profile.RegisteredVia = parseRegistrationClient(req.Client)
 
 	// Attribution (issue #2598): if a valid trusted invite token accompanies the
 	// registration, record who invited them. This is attribution ONLY — the tier
@@ -2354,7 +2361,7 @@ a{color:var(--cc-accent)}
 <div class="endpoint">
 <span class="method">POST</span><span class="path">/api/contribute/register</span>
 <div class="desc">Register as a contributor (returns your token once). To rotate a lost token, use the reissue-token endpoint below with your GitHub token — registration cannot reissue.</div>
-<pre>curl -X POST -d '{"github_username":"you"}' %s/api/contribute/register</pre>
+<pre>curl -X POST -d '{"github_username":"you","client":{"name":"curl"}}' %s/api/contribute/register</pre>
 </div>
 
 </body></html>`, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL)

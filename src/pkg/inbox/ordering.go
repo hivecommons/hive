@@ -26,6 +26,21 @@ func sortItems(items []Item) {
 	sort.SliceStable(items, func(i, j int) bool { return itemBefore(items[i], items[j]) })
 }
 
+// ReverseOldest turns the newest-first total order into the oldest-first one
+// in place. It reverses only the dated items: the undated tail stays pinned
+// last, in both directions, so "No date" never opens the list. The order
+// stays one total order across every source; the client's date groups are
+// derived from the same RecordedAt that drove the sort.
+func ReverseOldest(items []Item) {
+	dated := len(items)
+	for dated > 0 && items[dated-1].RecordedAt.IsZero() {
+		dated--
+	}
+	for i, j := 0, dated-1; i < j; i, j = i+1, j-1 {
+		items[i], items[j] = items[j], items[i]
+	}
+}
+
 // itemBefore reports whether a sorts before b in the list.
 func itemBefore(a, b Item) bool {
 	switch {

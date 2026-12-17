@@ -38,6 +38,11 @@ func (s *Store) writerLock() (func(), error) {
 		unlock()
 		return nil, err
 	}
+	// Another writer compacted: the journal was replaced by a file that
+	// starts with a checkpoint, so replay it from its start.
+	if s.journal != nil && !os.SameFile(s.journal, stat) {
+		s.reset()
+	}
 	if stat.Size() < s.offset {
 		unlock()
 		return nil, fmt.Errorf("integration journal truncated; refusing stale writer")
@@ -47,6 +52,7 @@ func (s *Store) writerLock() (func(), error) {
 		return nil, fmt.Errorf("integration journal exceeds bounded replay size")
 	}
 	if stat.Size() == s.offset {
+		s.journal = stat
 		return unlock, nil
 	}
 	var last [1]byte
@@ -59,12 +65,16 @@ func (s *Store) writerLock() (func(), error) {
 		return nil, err
 	}
 	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 4096), maxJournalRecordBytes)
+	scanner.Buffer(make([]byte, 4096), maxCheckpointBytes)
 	for scanner.Scan() {
 		var event Event
 		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil {
 			unlock()
 			return nil, err
+		}
+		if event.Checkpoint == nil && len(scanner.Bytes()) >= maxJournalRecordBytes {
+			unlock()
+			return nil, fmt.Errorf("integration event exceeds journal record bound")
 		}
 		// Releases are admitted past the index bound by appendLocked, so replay
 		// must accept them too; the byte bound above still caps the journal.
@@ -78,10 +88,15 @@ func (s *Store) writerLock() (func(), error) {
 		}
 		s.apply(event)
 		s.offset += int64(len(scanner.Bytes()) + 1)
+		s.records++
+		if event.Checkpoint != nil {
+			s.checkpointBytes = s.offset
+		}
 	}
 	if err := scanner.Err(); err != nil {
 		unlock()
 		return nil, err
 	}
+	s.journal = stat
 	return unlock, nil
 }

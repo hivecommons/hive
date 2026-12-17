@@ -161,9 +161,12 @@ func (p *Primer) PrimeForKick(ctx context.Context, scope *TOCScope, kc KickConte
 		}
 	}
 
-	// Query local FileStores (git sources, vaults).
+	// Query local FileStores (git sources, vaults). An entry scoped to a
+	// path the kick touches is a candidate on scope alone (#24804); the
+	// precedence merge below drops the copy a search also returned.
 	for _, ls := range p.fileStores {
 		facts := ls.store.Search(query, p.config.MaxFacts)
+		facts = append(facts, ls.store.PathScopedFacts(kc.Paths)...)
 		for i := range facts {
 			facts[i].Layer = ls.layerType
 		}

@@ -682,6 +682,10 @@ func (h *Handler) ConfirmWrite(ctx context.Context, args map[string]any) (any, e
 	}
 	result, err := h.WriteClient.ExecuteWrite(ctx, pending.Preview.Request)
 	if err != nil {
+		var refusal *HiveRefusalError
+		if pending.Preview.Request.IfMatch != "" && errors.As(err, &refusal) && refusal.StatusCode == http.StatusPreconditionFailed {
+			return nil, ErrConfirmationStale
+		}
 		return nil, err
 	}
 	out := map[string]any{"type": "write_result", "confirmation_id": id, "operation": pending.Operation, "hive": pending.Hive, "result": result}

@@ -10,7 +10,7 @@
     const INBOX_MAIL_VIEW_ICONS = { archive: '📦', trash: '🗑' };
     const INBOX_MAIL_VIEW_LABELS = { archive: 'Archive', trash: 'Trash' };
     // Keyboard shortcuts, Apple Mail's idiom. ? shows this list.
-    const INBOX_SHORTCUTS = [['j / ↓', 'next item'], ['k / ↑', 'previous item'], ['Enter', 'open in the reading pane'], ['e', 'archive'], ['#', 'move to Trash'], ['s', 'flag or unflag'], ['x', 'select'], ['/', 'search'], ['Esc', 'close the reading pane'], ['?', 'this list']];
+    const INBOX_SHORTCUTS = [['j / ↓', 'next item'], ['k / ↑', 'previous item'], ['Enter', 'open in the reading pane'], ['e', 'archive'], ['#', 'move to Trash'], ['s', 'flag or unflag'], ['r', 'rename'], ['x', 'select'], ['/', 'search'], ['Esc', 'close the reading pane'], ['?', 'this list']];
     // Selected system view ('' = the Inbox or a folder), the keyboard
     // cursor, the last checkbox ticked (for shift-click ranges), and the
     // active search and its results.
@@ -264,6 +264,7 @@
         case 'e': if (it) { e.preventDefault(); inboxMailArchive(it.source, it.id); } break;
         case '#': if (it) { e.preventDefault(); inboxMailTrash(it.source, it.id); } break;
         case 's': if (it) { e.preventDefault(); inboxMailFlag(it.source, it.id); } break;
+        case 'r': if (it && typeof inboxRenameStart === 'function') { e.preventDefault(); inboxRenameStart(it.source, it.id); } break;
         case 'x': if (it) { e.preventDefault(); const k = inboxItemKey(it); if (_inboxSelected.has(k)) _inboxSelected.delete(k); else _inboxSelected.add(k); renderInbox(); } break;
         case '/': { e.preventDefault(); const box = document.getElementById('inbox-search-box'); if (box && box.focus) box.focus(); break; }
         case '?': e.preventDefault(); inboxShortcutsHelp(); break;

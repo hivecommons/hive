@@ -500,6 +500,11 @@ func githubClaimHooksOn(queue *claimEffectQueue, ctx context.Context, cfg *confi
 				return
 			}
 			queue.run(c.Key(), func() {
+				expiredContributor := reason == claims.ReasonExpired && c.Kind == claims.KindContributor
+				if expiredContributor && client().ContributorTaskActive(c.Repo, c.Issue, time.Now()) {
+					return
+				}
+				labelsRemoved := !label
 				if label {
 					// One fresh read, then only the "who" labels still present
 					// come off, journaled against that read: the plain remove
@@ -518,9 +523,12 @@ func githubClaimHooksOn(queue *claimEffectQueue, ctx context.Context, cfg *confi
 							remove = append(remove, claims.PreemptedLabel(c.TakenFrom))
 						}
 						if len(remove) == 0 {
+							labelsRemoved = true
 							return nil
 						}
-						return gh.RemoveLabelsFresh(ctx, c.Repo, c.Issue, remove...)
+						err := gh.RemoveLabelsFresh(ctx, c.Repo, c.Issue, remove...)
+						labelsRemoved = err == nil
+						return err
 					})
 					run("released stage", c, func(ctx context.Context, gh *github.Client) error {
 						return gh.StageFacts().ClaimReleased(ctx, gh.IssueStageRef(c.Repo, c.Issue), c.Holder)
@@ -532,12 +540,28 @@ func githubClaimHooksOn(queue *claimEffectQueue, ctx context.Context, cfg *confi
 				// the hold as live until until=. This includes relay disconnect,
 				// revoke and lease-expiry releases: omitting them starved
 				// hive agents while relays flapped (hivecommons/hive#13579).
-				// TTL expiry needs no marker: until= has already lapsed.
+				// An expired contributor's ledger comment is edited in place so
+				// the visible hold ends along with its claimed-by label (#24803).
 				// Relay task completions also revoke leases, so share the
 				// claim comment budget instead of posting without a cap
 				// (hivecommons/hive#13766). If a marker is suppressed,
 				// SetIssueClaimLedgerHive still prevents this hive from
 				// believing its own stale hold.
+				if comment && ledgerMode && expiredContributor && labelsRemoved {
+					run("expire contributor ledger", c, func(ctx context.Context, gh *github.Client) error {
+						_, err := gh.EditIssueMarkerComment(ctx, c.Repo, c.Issue, claims.LedgerMarker, func(previous string) string {
+							marker, ok := issueclaim.ParseMarker(previous)
+							if !ok || marker.Kind != string(c.Kind) || marker.Identity != c.Holder ||
+								(!marker.StartedAt.IsZero() && !marker.StartedAt.Equal(c.ClaimedAt.Truncate(time.Second))) ||
+								(marker.Hive != "" && marker.Hive != c.Hive) ||
+								!marker.ExpiresAt.After(c.ClaimedAt) || marker.ExpiresAt.After(c.ExpiresAt) {
+								return ""
+							}
+							return claims.LedgerComment(previous, claims.LedgerEvent{Claim: c, Released: true, Reason: reason, At: c.ExpiresAt})
+						})
+						return err
+					})
+				}
 				if comment && reason != claims.ReasonExpired {
 					if ledgerMode {
 						ledger("release ledger", claims.LedgerEvent{Claim: c, Released: true, Reason: reason, At: time.Now()}, nil)
@@ -590,8 +614,15 @@ func stageWithClaimLabel(ctx context.Context, gh *github.Client, c claims.Claim,
 	if stageErr := gh.StageFacts().Claimed(ctx, gh.IssueStageRef(c.Repo, c.Issue), claimFactFor(c)); stageErr != nil {
 		// The stage could not be written, so the claim's label must not stay:
 		// that is exactly stage/010-actionable sitting next to a live claim.
+		// The rollback gets a budget of its own (hivecommons/hive#24534): the
+		// label and stage writes share ctx's deadline, so a stage write that
+		// failed by timing out left the rollback an already-expired context,
+		// and it failed every time with "context deadline exceeded".
 		if labels := gh.ClaimedByLabels(c); len(labels) > 0 {
-			if rerr := gh.RemoveLabelsFresh(ctx, c.Repo, c.Issue, labels...); rerr != nil && logger != nil { // writeback:solicited rollback of the label this claim hook just wrote
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), claimsGitHubTimeout)
+			rerr := gh.RemoveLabelsFresh(rctx, c.Repo, c.Issue, labels...) // writeback:solicited rollback of the label this claim hook just wrote
+			cancel()
+			if rerr != nil && logger != nil {
 				logger.Warn("issue-claims: claim label rollback after stage write failure failed",
 					"issue", c.Key(), "labels", labels, "error", rerr)
 			}

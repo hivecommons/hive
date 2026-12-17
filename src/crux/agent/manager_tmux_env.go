@@ -70,6 +70,11 @@ var inheritedCredentialEnvVars = []string{
 	// The per-boot key behind the user-session ttyd attach tokens
 	// (terminal_session_gate.go): whoever holds it can attach any session.
 	"HIVE_TTYD_ATTACH_KEY",
+	// The default LiteLLM gateway key. The hive's in-process inference
+	// translator injects it upstream; agents get only the per-agent
+	// placeholder ANTHROPIC_API_KEY, so no pane needs the real key.
+	// Gateways that name another api_key_env register it at boot.
+	config.DefaultLiteLLMAPIKeyEnv,
 	// The corporate forward-proxy rules. The URL's userinfo is the proxy's
 	// Basic credential; agents reach the upstream only through the MITM
 	// proxy and are never handed the corporate proxy URL. The list vars
