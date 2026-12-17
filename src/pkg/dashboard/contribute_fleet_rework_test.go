@@ -637,7 +637,17 @@ func TestFleetReworkDispatchHeldByOtherContributorIsNotOrphan(t *testing.T) {
 	}
 	store.Observe(stagelabels.Key("org/r", 2), stagelabels.ReturnedToContributor, "check-failing:lint")
 	store.NoteAuthor(stagelabels.Key("org/r", 2), "alice")
-	hub.Nudge(context.Background(), fixNudge("r", 2, "lint"))
+	// Queue alice's PR directly: with no contributor profile on disk and no
+	// live socket yet, Nudge would treat her as external and only comment.
+	lint := fixNudge("r", 2, "lint")
+	item := fixqueue.Item{
+		Repo: nudgeFixRepo(lint), Number: lint.Number, HeadSHA: lint.HeadSHA, Title: lint.Title, URL: lint.URL,
+		OpenedAt: lint.OpenedAt, Cause: fixqueue.Cause{Check: "lint", Signature: lint.Reason}, Summary: "lint",
+	}
+	if !hub.fixQueue().Enqueue("alice", item) {
+		t.Fatal("alice's PR was not queued")
+	}
+	hub.rememberFixOwner("alice", item.Key())
 	fixConn(hub, "alice", fixCaps(capFixPRInterrupt), now)
 
 	fc := snapshotFor(t, hub, "alice")
