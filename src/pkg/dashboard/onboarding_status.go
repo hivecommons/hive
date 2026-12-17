@@ -131,7 +131,10 @@ type OnboardingStatus struct {
 	// BudgetPresets drives the OPTIONAL budget step. It is separate from
 	// Steps on purpose: nothing here can hold the gate up.
 	BudgetPresets []BudgetPreset `json:"budget_presets,omitempty"`
-	// The optional description prompt uses the same listing flag as the hub.
+	// DescriptionMissing drives the optional description prompts. PublicHive
+	// is true only when a hub actually lists this hive (it heartbeats to the
+	// hub and is public); the owner reminder needs it, the first-run prompt
+	// does not.
 	DescriptionMissing bool `json:"description_missing,omitempty"`
 	PublicHive         bool `json:"public_hive,omitempty"`
 }
@@ -145,7 +148,7 @@ func onboardingStatusFor(status *StatusPayload, cfg *config.Config) *OnboardingS
 	out := &OnboardingStatus{}
 	if cfg != nil {
 		out.DescriptionMissing = strings.TrimSpace(cfg.Project.Description) == ""
-		out.PublicHive = cfg.Hub.IsPublic
+		out.PublicHive = cfg.Hub.ListedPubliclyOnHub()
 	}
 	if cfg != nil && !cfg.Dashboard.Onboarding.GateEnabled() {
 		// The gate is off: nothing is required, so the dashboard opens and

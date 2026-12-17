@@ -56,6 +56,8 @@ func TestOnboardingStatus_DescriptionReminder(t *testing.T) {
 	off := false
 	cfg := &config.Config{}
 	cfg.Dashboard.Onboarding.Gate = &off
+	cfg.Hub.Enabled = true
+	cfg.Hub.URL = "https://hive.hivecommons.dev"
 	cfg.Hub.IsPublic = true
 	cfg.Project.Description = "  "
 	st := onboardingStatusFor(nil, cfg)
@@ -68,6 +70,24 @@ func TestOnboardingStatus_DescriptionReminder(t *testing.T) {
 		t.Fatalf("public hive with a description: %+v", st)
 	}
 
+	// A self-hosted hive with no hub connection: defaults.go fills the hub
+	// URL and sets IsPublic, but with the hub disabled no heartbeat goes out
+	// and no hub lists it, so the owner must not get the listing reminder.
+	cfg.Hub.Enabled = false
+	cfg.Project.Description = ""
+	st = onboardingStatusFor(nil, cfg)
+	if st.PublicHive || !st.DescriptionMissing {
+		t.Fatalf("hub disabled with is_public defaulted on: %+v", st)
+	}
+
+	// Enabled with no URL never heartbeats either (same predicate as boot).
+	cfg.Hub.Enabled = true
+	cfg.Hub.URL = ""
+	if st := onboardingStatusFor(nil, cfg); st.PublicHive {
+		t.Fatalf("hub enabled without a url: %+v", st)
+	}
+
+	cfg.Hub.URL = "https://hive.hivecommons.dev"
 	cfg.Dashboard.Onboarding.Gate = nil
 	cfg.Hub.IsPublic = false
 	cfg.Project.Description = ""

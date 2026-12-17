@@ -784,3 +784,18 @@ type TierRate struct {
 	MaxPerDay     int `yaml:"max_per_day" json:"max_per_day"`
 	MaxConcurrent int `yaml:"max_concurrent" json:"max_concurrent"`
 }
+
+// HeartbeatsToHub reports whether this hive heartbeats to a hub: the hub must
+// be enabled AND have a URL. defaults.go fills an empty URL with the public
+// hub and sets IsPublic, so URL and IsPublic alone do not mean the hive is
+// connected. cmd/hive's boot starts the heartbeat on this same predicate, so
+// callers asking "is this hive on a hub" cannot drift from what boot does.
+func (h HubConfig) HeartbeatsToHub() bool {
+	return h.Enabled && h.URL != ""
+}
+
+// ListedPubliclyOnHub reports whether a hub lists this hive publicly: it
+// heartbeats to the hub and is marked public (#24810).
+func (h HubConfig) ListedPubliclyOnHub() bool {
+	return h.HeartbeatsToHub() && h.IsPublic
+}

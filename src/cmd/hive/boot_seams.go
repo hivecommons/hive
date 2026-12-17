@@ -72,7 +72,7 @@ func resolveHubTarget(hub config.HubConfig, envHubURL, envClusterID string) hubT
 // heartbeatsToHub reports whether main() should start the hub heartbeat: the
 // hub must be enabled AND reachable by URL.
 func (t hubTarget) heartbeatsToHub() bool {
-	return t.enabled && t.url != ""
+	return config.HubConfig{Enabled: t.enabled, URL: t.url}.HeartbeatsToHub()
 }
 
 func shouldCollectHeartbeatClusterHealth(clusterID string) bool {
