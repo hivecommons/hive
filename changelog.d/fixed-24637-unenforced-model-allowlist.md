@@ -1,1 +1,0 @@
-- Operations: the Model allowlist row now says when a stored allowlist is not enforced (Reject Unknown Models is off) and shows an owner its readable model names, with the raw `/regex/` patterns behind the collapsed **Show patterns** instead of inline (#24637).

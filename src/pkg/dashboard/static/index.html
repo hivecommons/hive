@@ -1479,6 +1479,10 @@
     .ham-labels-more { color: var(--text-faint); border-style: dashed; }
     .ham-needs-human-chip { color: var(--status-attention); border-color: var(--status-attention); font-weight: 600; }
     .ham-needs-human-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
+    .ham-your-turn-chip { color: var(--status-attention); border-color: var(--status-attention); font-weight: 600; }
+    .ham-your-turn-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
+    .ham-yourturn-filters { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
+    .ham-yourturn-filters .ham-yourturn-filter[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
     .ham-on-hold-chip { color: var(--text-muted); font-weight: 600; }
     .ham-on-hold-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--text-muted) 16%, transparent); color: var(--text); }
     .ham-label-dialog-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); }
@@ -3445,6 +3449,7 @@
     .overview-kpi-range-btn.active { border-color: var(--accent); color: var(--accent); }
     .overview-kpi { display: grid; min-width: 0; gap: var(--sp-1); text-align: left; border: 1px solid var(--border); border-radius: var(--r); background: var(--bg); color: var(--text); padding: var(--sp-3); min-height: 5.9rem; cursor: pointer; }
     .overview-kpi:hover { border-color: var(--accent); }
+    .overview-kpi-your-turn { justify-self: start; min-height: 0; }
     .overview-kpi-value { font-size: var(--fs-lg); font-weight: 800; font-variant-numeric: tabular-nums; }
     .overview-kpi-label { color: var(--muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
     .overview-kpi-subline { color: var(--muted); font-size: var(--fs-2xs); line-height: 1.25; min-width: 0; overflow-wrap: anywhere; }
@@ -6822,6 +6827,7 @@
     .nous-config-pill { background: color-mix(in srgb, var(--brand) 8%, transparent); border-color: color-mix(in srgb, var(--brand) 35%, transparent); color: var(--brand); cursor: pointer; }
     .oc-nav-count { margin-left: auto; flex: none; order: 1; }
     .oc-nav-count[hidden] { display: none; }
+    .oc-nav-count--waiting[data-action] { cursor: pointer; }
     .oc-nav-count--waiting:not([data-zero]) + .oc-nav-count { margin-left: var(--sp-1); }
     .oc-nav-count--waiting:not([data-zero]) { --component-status: var(--status-attention); background: color-mix(in srgb, var(--component-status) 16%, transparent); border-color: color-mix(in srgb, var(--component-status) 50%, transparent); color: var(--component-status); }
     .oc-nav-count--waiting[data-zero] { display: none; }
@@ -6934,6 +6940,7 @@
       #activity-monitor-section { --ham-sticky-bar-h: calc(var(--tap-target) + 2 * var(--sp-1)); }
       #activity-monitor-section .section-body > .ham-toolbar, #activity-monitor-section .section-body > .ham-labels { display: none; }
       #activity-monitor-meta > :not(.ham-count) { display: none; }
+      #activity-monitor-section .ham-meta-foot { flex-direction: column; align-items: flex-start; gap: var(--sp-2); scroll-margin-bottom: var(--sp-4); }
       #activity-monitor-section .dash-card-body { overflow: clip; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
       .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel, .ham-sticky .ham-merged-proj, .ham-sticky .ham-merged-spark { display: none; }
@@ -7682,6 +7689,7 @@
       #activity-monitor-section { --ham-sticky-bar-h: calc(var(--tap-target) + 2 * var(--sp-1)); }
       #activity-monitor-section .section-body > .ham-toolbar, #activity-monitor-section .section-body > .ham-labels { display: none; }
       #activity-monitor-meta > :not(.ham-count) { display: none; }
+      #activity-monitor-section .ham-meta-foot { flex-direction: column; align-items: flex-start; gap: var(--sp-2); scroll-margin-bottom: var(--sp-4); }
       #activity-monitor-section .dash-card-body { overflow: clip; }
       #activity-monitor-panel .ham-cols { display: none; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
@@ -8156,6 +8164,25 @@ body.onboarding-gate-open .onboarding-gate-step {
 body.onboarding-gate-open .onboarding-gate-optional {
   padding: var(--sp-5) var(--sp-6);
   border-radius: var(--r-lg, var(--radius-lg));
+}
+
+.hive-description-prompt {
+  margin: var(--sp-0) var(--sp-0) var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--line, var(--border));
+  border-radius: var(--r-lg);
+  background: var(--panel, var(--surface-1));
+  font-size: var(--fs-sm);
+}
+.hive-description-prompt a {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+}
+.hive-description-prompt span {
+  display: block;
+  margin-top: var(--sp-1);
+  color: var(--muted);
 }
 
 .onboarding-gate-card {
@@ -9528,11 +9555,18 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
 
     html[data-ff="phone"] {
       --bottom-bar-h: calc(var(--tap-target-touch) + var(--sp-2) + var(--safe-area-bottom));
+      --chat-fab-size: 48px;
+      --bottom-chrome-h: calc(var(--bottom-bar-h) + var(--sp-5) + var(--chat-fab-size) + var(--sp-4));
+      scroll-padding-bottom: var(--bottom-chrome-h);
     }
     html[data-ff="phone"] body {
-      padding-bottom: calc(var(--bottom-bar-h) + var(--sp-5));
+      padding-bottom: var(--bottom-chrome-h);
       min-height: 100vh;
       min-height: 100dvh;
+    }
+    html[data-ff="phone"] .hive-chat-fab {
+      width: var(--chat-fab-size);
+      height: var(--chat-fab-size);
     }
     .oc-bottom-bar {
       display: none;
@@ -10804,6 +10838,10 @@ html[data-ff="phone"] .hive-row-menu {
   <div id="dash-notices">
     <div id="release-status" class="release-status" hidden></div>
     <div id="planning-intro" hidden></div>
+    <p id="hive-description-reminder" class="hive-description-prompt" hidden>
+      <a href="#settings/project.description">Describe this hive for contributors</a>
+      <span>Add one line to help people decide whether to contribute to your hive.</span>
+    </p>
   <div id="gh-app-install-banner" class="gh-app-install-banner" hidden>
     <span class="fs-2xl">&#9888;&#65039;</span>
     <div style="flex:1">
@@ -10920,6 +10958,10 @@ html[data-ff="phone"] .hive-row-menu {
       <!-- Optional, never a gate condition: set a budget/guardrail before the
            agents start spending. Rendered by js/onboarding-gate.js. -->
       <div id="onboarding-gate-optional" class="onboarding-gate-optional" hidden></div>
+      <p id="onboarding-description-prompt" class="hive-description-prompt" hidden>
+        <a href="#settings/project.description">Describe this hive for contributors</a>
+        <span>Optional. Add one line about your project and what the hive works on. The hub shows it when your hive is listed publicly.</span>
+      </p>
       <div class="onboarding-gate-footer">
         <a href="https://docs.hivecommons.dev" target="_blank" rel="noopener noreferrer">Docs</a>
         <a href="https://hivecommons.dev/discord" target="_blank" rel="noopener">Ask for help</a>
@@ -11047,7 +11089,7 @@ html[data-ff="phone"] .hive-row-menu {
     <div class="oc-nav-group" id="dashboard-section-nav-group">
       <div class="oc-nav-label">Dashboard</div>
       <a class="oc-nav-item" data-ux-tier="beginner" data-section="overview-section" data-action="ocNavigate" data-arg0="overview-section"><span class="oc-nav-emoji">🍩</span><span class="oc-nav-text">Overview</span><span id="overview-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>BP = 0/0</span></a>
-      <a class="oc-nav-item" data-ux-tier="beginner" data-section="activity-monitor-section" data-action="ocNavigate" data-arg0="activity-monitor-section"><span class="oc-nav-emoji">📍</span><span class="oc-nav-text">Hive activity monitor</span><span id="activity-monitor-waiting-badge" class="badge-count oc-nav-count oc-nav-count--waiting" data-zero title="Nothing is waiting on you" aria-label="0 waiting on you">0</span><span id="activity-monitor-sidebar-badge" class="badge-count oc-nav-count" data-zero>0</span></a>
+      <a class="oc-nav-item" data-ux-tier="beginner" data-section="activity-monitor-section" data-action="ocNavigate" data-arg0="activity-monitor-section"><span class="oc-nav-emoji">📍</span><span class="oc-nav-text">Hive activity monitor</span><span id="activity-monitor-waiting-badge" class="badge-count oc-nav-count oc-nav-count--waiting" data-zero role="button" tabindex="0" data-ux-tier="beginner" data-action="showYourTurnSection" data-keydown-action="showYourTurnSection" data-keys="Enter, " data-prevent="1" data-stop="1" title="Nothing is in your turn" aria-label="0 in your turn">0</span><span id="activity-monitor-sidebar-badge" class="badge-count oc-nav-count" data-zero>0</span></a>
       <a class="oc-nav-item active" data-section="governor" data-action="ocNavigate" data-arg0="governor"><span class="oc-nav-emoji">🚦</span><span class="oc-nav-text">Governor</span><span id="governor-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0/0</span></a>
       <a class="oc-nav-item" data-section="runs-section" data-action="ocNavigate" data-arg0="runs-section"><span class="oc-nav-emoji">🏃</span><span class="oc-nav-text">Runs</span><span id="runs-sidebar-badge" class="oc-nav-count" style="display:none"></span></a>
       <a class="oc-nav-item" data-ux-tier="beginner" data-section="pr-throughput-section" data-action="ocNavigate" data-arg0="pr-throughput-section"><span class="oc-nav-emoji">📈</span><span class="oc-nav-text">Throughput</span></a>
@@ -11276,7 +11318,7 @@ html[data-ff="phone"] .hive-row-menu {
       <button type="button" id="oc-navbar-upgrade" class="nav-chip nav-chip--status nav-chip--warn oc-navbar-upgrade" data-action="focusVersionBlock" title="Upgrade progress — jump to Version details" aria-label="Upgrade progress" hidden></button>
       <span class="nav-chip nav-chip--status oc-providers-chip" id="oc-providers" data-status="warn" role="status" title="AI providers: all usable" aria-label="AI providers: all usable" hidden></span>
       <button type="button" class="nav-chip nav-chip--status subscription-gauge-chip" id="oc-subscription-gauge" data-action="openSubscriptionGaugeOverview" data-status="neutral" aria-label="Plan usage left" hidden><span class="subscription-gauge-chip__dial" aria-hidden="true"></span><span class="nav-chip__label"></span></button>
-      <button type="button" class="nav-chip nav-chip--status nav-chip--attention oc-waiting-on-you" id="oc-waiting-on-you" data-action="showWaitingOnYou" data-count="0" title="Nothing is waiting on you" aria-label="0 waiting on you — show in the activity monitor" hidden><span class="nav-chip__dot" aria-hidden="true">●</span> <span class="nav-chip__label">Waiting on you · 0</span></button>
+      <button type="button" class="nav-chip nav-chip--status nav-chip--attention oc-waiting-on-you" id="oc-waiting-on-you" data-action="showYourTurn" data-arg0="all" data-count="0" title="Nothing is in your turn" aria-label="0 in your turn — show in the activity monitor" hidden><span class="nav-chip__dot" aria-hidden="true">●</span> <span class="nav-chip__label">Your turn · 0</span></button>
       <button type="button" class="nav-chip nav-chip--status nav-chip--ok oc-meeting-indicator" id="oc-meeting-indicator" data-action="calendarIndicatorClick" data-target="" aria-label="Not in a meeting" hidden><span class="nav-chip__label"></span></button>
       <span class="nav-chip nav-chip--status nav-chip--ok oc-health-badge" id="oc-health"><span class="nav-chip__dot" aria-hidden="true">●</span> <span class="nav-chip__label">Health OK</span></span>
       <!-- Help menu: mirrors the sidebar Help group (#help-nav-group) with the
@@ -11793,7 +11835,7 @@ html[data-ff="phone"] .hive-row-menu {
         <label class="ham-repo-filter"><span>Author</span><select id="activity-monitor-author" class="ham-select" data-change-action="hamFilter" data-arg0="author" data-arg-types="s,v"><option value="any">Any author</option><option value="human">Human</option><option value="clanker">Clanker</option><option value="hive">Hive</option></select></label>
         <label class="ham-repo-filter"><span>Filed by</span><select id="activity-monitor-filed-by" class="ham-select" data-ux-tier="beginner" data-change-action="hamFilter" data-arg0="filedBy" data-arg-types="s,v"><option value="">Anyone</option></select></label>
         <button type="button" class="ham-chip" id="activity-monitor-attention" data-action="hamFilter" data-arg0="attention" data-arg1="toggle" aria-pressed="false" title="Stalled, held, hive bot lacks permission, needs-human, needs-decision, needs-rebase, blocked, on 045 / 071 / 072 / 085 / 090, or regressed while parked on a person. Merge-gate pills (sentinel, needs-human, needs-decision) count only once the PR reaches the merge gate">Needs attention</button>
-        <button type="button" class="ham-chip ham-chip--waiting" id="activity-monitor-waiting" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="false" title="Only items parked on you: a decision asked at 045 / 085, a PR ready for a human merge at 090, an approval the hive cannot give, or a contributor offline past their grace so you are the fallback. Same rows as the sidebar's orange badge and the topbar's Waiting on you pill">Waiting on you</button>
+        <button type="button" class="ham-chip ham-chip--waiting" id="activity-monitor-waiting" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="false" title="Only items the hive is waiting on you for: a decision asked at 045 / 085, a triage, a PR ready for a human merge at 090, an approval the hive cannot give, or a contributor offline past their grace so you are the fallback. The same set as the sidebar badge, the topbar pill and the Overview tile.">Your turn</button>
         <label class="ham-repo-filter"><span>Decisions</span><select id="activity-monitor-acted" class="ham-select" data-change-action="hamFilter" data-arg0="acted" data-arg-types="s,v" aria-label="Filter by whether you acted on the row" title="Awaiting my decision: parked on a person, no action recorded yet. I acted: an action was recorded from this dashboard (history badge). Acted, still stuck: acted, but the item has not moved past that stage (amber history badge)"><option value="any">Any</option><option value="awaiting">Awaiting my decision</option><option value="acted">I acted</option><option value="stuck">Acted, still stuck</option></select></label>
         <label class="ham-repo-filter"><span>Sort</span><select id="activity-monitor-sort" class="ham-select" data-change-action="hamFilter" data-arg0="sort" data-arg-types="s,v"><option value="furthest">Furthest along</option><option value="waiting">Longest waiting</option><option value="newest">Newest</option><option value="number">Number</option><option value="finisher" title="Rows Hive can finish on its own first, then rows waiting on someone else, then rows that need a person. Reverse the direction for rows that need a person first.">Hive end to end first</option><optgroup label="Column — its rows first (or click a column header)" id="activity-monitor-sort-columns"></optgroup></select> <button type="button" class="ham-chip ham-dir" id="activity-monitor-dir" data-action="hamFilter" data-arg0="dir" data-arg1="toggle" aria-label="Reverse sort direction" title="Attention-first within each column; arrow flips age order">↓</button></label>
         <label class="ham-repo-filter"><span>Group</span><select id="activity-monitor-group" class="ham-select" data-change-action="hamGroup" data-arg-types="v" title="Group rows under one collapsible header per repository or per contributor"><option value="none">None</option><option value="repo">Repo</option><option value="contributor">Contributor</option></select></label>
@@ -11817,7 +11859,7 @@ html[data-ff="phone"] .hive-row-menu {
               <button type="button" class="ham-chip" data-action="hamFilter" data-arg0="kind" data-arg1="issue" aria-pressed="false">Issues</button>
             </span>
             <button type="button" class="ham-chip" id="activity-monitor-compact-attention" data-action="hamFilter" data-arg0="attention" data-arg1="toggle" aria-pressed="false" title="Only items that need attention: stalled, held, blocked, needs-human, needs-decision, needs-rebase">⚠ Needs attention</button>
-            <button type="button" class="ham-chip ham-chip--waiting" id="activity-monitor-compact-waiting" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="false" title="Only items parked on you">👤 Waiting on you<span class="ham-chip-n" hidden>0</span></button>
+            <button type="button" class="ham-chip ham-chip--waiting" id="activity-monitor-compact-waiting" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="false" title="Only items the hive is waiting on you for">👤 Your turn<span class="ham-chip-n" hidden>0</span></button>
           </span>
           <button type="button" class="ham-chip ham-compact-more" id="activity-monitor-filters" data-action="openStageTrackerFilterSheet" aria-haspopup="dialog" aria-expanded="false" title="Repo, search, since, author, decisions, sort, group, per page and labels">⋯ Filters<span class="ham-chip-n" hidden>0</span></button>
         </div>
@@ -24382,7 +24424,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_SHARED_COLLAPSED_KEY = 'hive.tracker.shared.collapsed';
     var _stageTrackerSharedCollapsed = {};
     function stageTrackerDefaultFilter() {
-      return { kind: 'all', repo: '', q: '', labels: [], needsHuman: false, onHold: false, waitingOnYou: false, attentionFirst: true, age: 'any', author: 'any', filedBy: '', attention: false, acted: 'any', sort: 'furthest', col: '', dir: 'desc', size: STAGE_TRACKER_DEFAULT_PAGE_SIZE, page: 1 };
+      return { kind: 'all', repo: '', q: '', labels: [], needsHuman: false, onHold: false, waitingOnYou: false, yourTurn: false, yourTurnKind: 'all', attentionFirst: true, age: 'any', author: 'any', filedBy: '', attention: false, acted: 'any', sort: 'furthest', col: '', dir: 'desc', size: STAGE_TRACKER_DEFAULT_PAGE_SIZE, page: 1 };
     }
     var _stageTrackerFilter = stageTrackerDefaultFilter();
     // Type-to-filter text of the "all labels" dialog (not persisted).
@@ -30235,6 +30277,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       f.needsHuman = !!f.needsHuman;
       f.onHold = !!f.onHold;
       f.waitingOnYou = !!f.waitingOnYou;
+      // The 🙋 needs-human chip is retired (hivecommons/hive#24141 P0-3):
+      // its filter folds into Your turn, so a stored filter or an old
+      // am.needsHuman=1 link migrates here instead of surviving as an
+      // invisible narrowing no chip can clear.
+      if (f.needsHuman) { f.waitingOnYou = true; f.needsHuman = false; }
+      f.yourTurn = f.waitingOnYou;
+      if (typeof STAGE_TRACKER_YOUR_TURN_FILTERS === 'undefined' || !STAGE_TRACKER_YOUR_TURN_FILTERS.some(x => x.id === f.yourTurnKind)) f.yourTurnKind = 'all';
       f.attentionFirst = f.attentionFirst !== false;
       if (!(f.age in STAGE_TRACKER_AGE_MS) && f.age !== 'stale') f.age = 'any';
       if (['human', 'clanker', 'hive'].indexOf(f.author) < 0) f.author = 'any';
@@ -30253,15 +30302,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // True when any narrowing filter (not sort / paging) is set.
     function stageTrackerFilterActive(f) {
-      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.needsHuman || f.onHold || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || !!f.filedBy || f.attention || f.acted !== 'any';
+      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.onHold || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || !!f.filedBy || f.attention || f.acted !== 'any' || f.yourTurnKind !== 'all';
     }
 
     // How many narrowing filters the phone Filters sheet holds are set:
     // everything stageTrackerFilterActive counts except the kind /
     // attention / waiting-on-you chips, which sit on the compact bar.
+    // needsHuman is not counted: stageTrackerNormalizeFilter migrates it to
+    // waitingOnYou, which lives on the compact bar, not in the sheet.
     function stageTrackerSheetFilterCount(f) {
       f = stageTrackerNormalizeFilter(f);
-      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.filedBy ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + (f.needsHuman ? 1 : 0) + (f.onHold ? 1 : 0);
+      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.filedBy ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + (f.onHold ? 1 : 0) + (f.yourTurnKind !== 'all' ? 1 : 0);
     }
 
     // Does one item pass the narrowing filters? ctx.nowMs anchors the age
@@ -30270,6 +30321,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       ctx = ctx || {};
       if (f.kind !== 'all' && item.kind !== f.kind) return false;
       if (f.waitingOnYou && !item.waiting_on_you) return false;
+      if (f.waitingOnYou && f.yourTurnKind !== 'all' && typeof stageTrackerYourTurnMatch === 'function' && !stageTrackerYourTurnMatch(item, f.yourTurnKind)) return false;
       if (f.repo && item.repo !== f.repo) return false;
       const q = f.q.trim().toLowerCase();
       const authorQuery = q.startsWith('author:') && /^author:(@?[\w-]+(?:\[bot\])?)$/.exec(q);
@@ -30294,7 +30346,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         f.labels.forEach(l => { const fam = stageTrackerLabelFamily(l) || l; (byFamily[fam] = byFamily[fam] || []).push(l); });
         for (const fam in byFamily) if (!byFamily[fam].some(l => have.has(l))) return false;
       }
-      if (f.needsHuman && !stageTrackerItemNeedsHuman(item)) return false;
+      // needsHuman needs no branch here: stageTrackerNormalizeFilter
+      // migrates it to waitingOnYou, which the line above already applies.
       if (f.onHold && !stageTrackerItemOnHold(item)) return false;
       if (f.author !== 'any' && (item.author_kind || '') !== f.author) return false;
       if (f.attention && !stageTrackerNeedsAttention(item)) return false;
@@ -30693,9 +30746,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // number then the rest alphabetically (stageTrackerLabelCompare). The
     // row shows the first STAGE_TRACKER_LABEL_CHIP_LIMIT plus every selected
     // label; `all` is the complete list the "+N more" dialog offers, so no
-    // label is ever out of reach. `needsHuman` and `onHold` are the
-    // synthetic facets: count with the same predicates that select rows.
-    function stageTrackerLabelFacets(items, f, opts) {
+    // label is ever out of reach. `yourTurn` and `onHold` are the
+    // synthetic facets. The former 🙋 needsHuman facet is retired with its
+    // chip (hivecommons/hive#24141 P0-3): the filter migrates to Your turn
+    // in stageTrackerNormalizeFilter, and stageTrackerItemNeedsHuman stays
+    // only as the row predicate (the strip's blocker note).
+    function stageTrackerLabelFacets(items, f, yourTurnCount) {
       f = stageTrackerNormalizeFilter(f);
       items = (items || []).filter(it => !stageTrackerIsStandingMeta(it));
       const counts = {};
@@ -30705,9 +30761,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       f.labels.forEach(l => { if (counts[l] && shown.indexOf(l) < 0) shown.push(l); });
       shown.sort(stageTrackerLabelCompare);
       const chip = l => ({ label: l, count: counts[l], on: f.labels.indexOf(l) >= 0 });
-      const needsHuman = { count: items.filter(stageTrackerItemNeedsHuman).length, on: f.needsHuman };
+      // The Your turn facet is the server's own set (waiting_on_you), the
+      // same rows the badge/pill/tile count (hivecommons/hive#24141 P0-3).
+      const yourTurn = { count: yourTurnCount ?? items.filter(it => it && it.waiting_on_you && !it.nested_under).length, on: f.waitingOnYou, kind: f.yourTurnKind };
       const onHold = { count: items.filter(stageTrackerItemOnHold).length, on: f.onHold };
-      return { chips: shown.map(chip), all: all.map(chip), hidden: Math.max(0, all.length - shown.length), needsHuman, onHold };
+      return { chips: shown.map(chip), all: all.map(chip), hidden: Math.max(0, all.length - shown.length), yourTurn, onHold, filter: f };
     }
 
     // Rows of the "all labels" dialog: `facets.all` narrowed by a
@@ -30717,8 +30775,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const q = String(query || '').trim().toLowerCase();
       const all = facets && Array.isArray(facets.all) ? facets.all : [];
       const rows = q ? all.filter(c => c.on || c.label.indexOf(q) >= 0) : all;
-      const selected = all.filter(c => c.on).length + (facets && facets.needsHuman && facets.needsHuman.on ? 1 : 0) + (facets && facets.onHold && facets.onHold.on ? 1 : 0);
-      return { rows, total: all.length, selected, query: q, needsHuman: facets ? facets.needsHuman : null, onHold: facets ? facets.onHold : null };
+      const selected = all.filter(c => c.on).length + (facets && facets.yourTurn && facets.yourTurn.on ? 1 : 0) + (facets && facets.onHold && facets.onHold.on ? 1 : 0);
+      return { rows, total: all.length, selected, query: q, yourTurn: facets ? facets.yourTurn : null, onHold: facets ? facets.onHold : null };
     }
     // label facet model end
 
@@ -31069,10 +31127,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         case 'dir': f.dir = value === 'toggle' ? (f.dir === 'asc' ? 'desc' : 'asc') : value; break;
         case 'size': f.size = Number(value) || STAGE_TRACKER_DEFAULT_PAGE_SIZE; break;
         case 'label': { const l = String(value || '').toLowerCase(); const i = f.labels.indexOf(l); if (i >= 0) f.labels.splice(i, 1); else if (l) f.labels.push(l); break; }
+        // Legacy 🙋 needs-human callers: the value set here never survives
+        // stageTrackerNormalizeFilter, which migrates it to the Your turn
+        // filter (the chip is retired, hivecommons/hive#24141 P0-3).
         case 'needsHuman': f.needsHuman = value === 'toggle' ? !f.needsHuman : !!value; break;
         case 'onHold': f.onHold = value === 'toggle' ? !f.onHold : !!value; break;
-        case 'waitingOnYou': f.waitingOnYou = value === 'toggle' ? !f.waitingOnYou : !!value; break;
-        case 'labelsClear': f.labels = []; f.needsHuman = false; f.onHold = false; break;
+        case 'waitingOnYou': f.waitingOnYou = value === 'toggle' ? !f.waitingOnYou : !!value; if (!f.waitingOnYou) f.yourTurnKind = 'all'; break;
+        // The dialog's Clear button counts the Your turn and On hold chips
+        // in what it clears (stageTrackerLabelDialogData selected), so the
+        // reset covers both, not just the labels.
+        case 'labelsClear': f.labels = []; f.onHold = false; f.waitingOnYou = false; f.yourTurnKind = 'all'; break;
         case 'page': f.page = value === 'prev' ? f.page - 1 : value === 'next' ? f.page + 1 : Number(value) || 1; break;
         case 'reset': { const keep = { sort: f.sort, col: f.col, dir: f.dir, size: f.size }; _stageTrackerFilter = Object.assign(stageTrackerDefaultFilter(), keep); break; }
       }
@@ -31081,6 +31145,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       stageTrackerSaveFilter();
       renderStageTracker();
       if (pagerAnchor) stageTrackerPagerRestore(pagerAnchor);
+    }
+
+    // One sub-filter of the Your turn list (All, Decisions, Triage,
+    // Review & merge, Release to agent). It implies the Your turn filter,
+    // so a click from any surface lands on the same list.
+    function hamYourTurnFilter(which) {
+      const valid = typeof STAGE_TRACKER_YOUR_TURN_FILTERS !== 'undefined' && STAGE_TRACKER_YOUR_TURN_FILTERS.some(f => f.id === which);
+      _stageTrackerFilter.waitingOnYou = true;
+      _stageTrackerFilter.yourTurn = true;
+      _stageTrackerFilter.yourTurnKind = valid ? which : 'all';
+      _stageTrackerFilter.page = 1;
+      _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
+      stageTrackerSaveFilter();
+      renderStageTracker();
     }
 
     function stageTrackerFiledByOptions(items, selected, viewerLogin) {
@@ -31214,10 +31292,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerLabelChipHtml(c) {
       return `<button type="button" class="ham-chip ham-label-chip" data-action="hamFilter" data-arg0="label" data-arg1="${esc(c.label)}" aria-pressed="${c.on ? 'true' : 'false'}" title="${esc((c.on ? 'Remove label filter ' : 'Filter by label ') + c.label)}">${esc(c.label)}<span class="ham-chip-n">${c.count}</span></button>`;
     }
-    function stageTrackerNeedsHumanChipHtml(nh) {
-      if (!nh) return '';
-      const tip = (nh.on ? 'Remove the Needs human filter. ' : '') + STAGE_TRACKER_NEEDS_HUMAN_TIP;
-      return `<button type="button" class="ham-chip ham-needs-human-chip" data-action="hamFilter" data-arg0="needsHuman" data-arg1="toggle" aria-pressed="${nh.on ? 'true' : 'false'}" title="${esc(tip)}">🙋 Needs human<span class="ham-chip-n">${nh.count}</span></button>`;
+    function stageTrackerYourTurnChipHtml(y) {
+      if (!y) return '';
+      const tip = (y.on ? 'Remove the Your turn filter. ' : '') + 'Only items the hive is waiting on you for: the same set as the topbar pill, the sidebar badge and the Overview tile.';
+      return `<button type="button" class="ham-chip ham-your-turn-chip" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="${y.on ? 'true' : 'false'}" title="${esc(tip)}">${typeof STAGE_TRACKER_YOUR_TURN_WORD === 'string' ? STAGE_TRACKER_YOUR_TURN_WORD : 'Your turn'}<span class="ham-chip-n">${y.count}</span></button>`;
+    }
+    // The sub-filters under the Your turn chip, the same vocabulary on every
+    // surface that opens the set (hivecommons/hive#24141 P0-3).
+    function stageTrackerYourTurnFiltersHtml(f) {
+      if (!f || !f.waitingOnYou) return '';
+      const kind = f.yourTurnKind || 'all';
+      if (typeof STAGE_TRACKER_YOUR_TURN_FILTERS === 'undefined') return '';
+      return `<div class="ham-yourturn-filters" role="group" aria-label="Your turn by kind">${STAGE_TRACKER_YOUR_TURN_FILTERS.map(x => `<button type="button" class="ham-chip ham-yourturn-filter" data-ux-tier="beginner" data-action="hamYourTurnFilter" data-arg0="${esc(x.id)}" aria-pressed="${kind === x.id ? 'true' : 'false'}">${esc(x.label)}</button>`).join('')}</div>`;
     }
     function stageTrackerOnHoldChipHtml(oh) {
       if (!oh) return '';
@@ -31225,8 +31311,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<button type="button" class="ham-chip ham-on-hold-chip" data-action="hamFilter" data-arg0="onHold" data-arg1="toggle" aria-pressed="${oh.on ? 'true' : 'false'}" title="${esc(tip)}">⏸ On hold<span class="ham-chip-n">${oh.count}</span></button>`;
     }
     function stageTrackerLabelsHtml(facets) {
-      if (!facets.chips.length && !facets.needsHuman && !facets.onHold) return '';
-      return stageTrackerNeedsHumanChipHtml(facets.needsHuman)
+      // The Your turn and On hold facets are standing controls (objects
+      // even at zero, like the needsHuman facet before them), so this row
+      // always renders — the chips exist at zero by design; only a payload
+      // with no facet objects at all could hide it.
+      if (!facets.chips.length && !facets.yourTurn && !facets.onHold) return '';
+      return stageTrackerYourTurnChipHtml(facets.yourTurn)
+        + stageTrackerYourTurnFiltersHtml(facets.filter)
         + stageTrackerOnHoldChipHtml(facets.onHold)
         + facets.chips.map(stageTrackerLabelChipHtml).join('')
         + (facets.hidden ? `<button type="button" class="ham-chip ham-labels-more" data-action="openStageTrackerLabelDialog" aria-haspopup="dialog" title="Show all ${facets.all.length} labels with counts; pick any to filter">+${facets.hidden} more</button>` : '');
@@ -31237,7 +31328,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // In-app modal (config-overlay recipe), never a native prompt.
     function stageTrackerLabelDialogHtml(data) {
       return `<div class="ham-label-dialog-tools"><input type="search" class="ham-input" id="activity-monitor-labels-q" placeholder="Type to filter labels…" autocomplete="off" spellcheck="false" aria-label="Filter the label list" value="${esc(data.query)}" data-input-action="stageTrackerLabelDialogQuery" data-arg-types="w"><span class="ham-count">${esc(stageTrackerLabelDialogCountText(data))}</span><button type="button" class="hv-btn btn-secondary btn-sm" data-action="hamFilter" data-arg0="labelsClear"${data.selected ? '' : ' disabled'} title="Clear every label filter">Clear</button></div>`
-        + (data.needsHuman || data.onHold ? `<div class="ham-labels ham-label-dialog-needs-human">${stageTrackerNeedsHumanChipHtml(data.needsHuman)}${stageTrackerOnHoldChipHtml(data.onHold)}</div>` : '')
+        + (data.yourTurn || data.onHold ? `<div class="ham-labels ham-label-dialog-facets">${stageTrackerYourTurnChipHtml(data.yourTurn)}${stageTrackerOnHoldChipHtml(data.onHold)}</div>` : '')
         + `<div class="ham-labels ham-label-dialog-list" role="group" aria-label="All labels">${stageTrackerLabelDialogListHtml(data)}</div>`;
     }
     function stageTrackerLabelDialogListHtml(data) {
@@ -31247,12 +31338,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return (data.rows.length === data.total ? data.total + ' labels' : data.rows.length + ' of ' + data.total + ' labels') + ' · ' + data.selected + ' selected';
     }
     // Redraw the open dialog. While the filter box has focus only the list,
-    // the count, the Clear button and the Needs human chip are patched so a
-    // poll-driven render never steals the caret.
+    // the count, the Clear button and the Your turn / On hold chips are
+    // patched so a poll-driven render never steals the caret.
     function stageTrackerRenderLabelDialog() {
       const body = document.getElementById('activity-monitor-labels-body');
       if (!body || !_stageTracker || !Array.isArray(_stageTracker.items)) return;
-      const facets = stageTrackerLabelFacets(_stageTracker.items, _stageTrackerFilter);
+      const facets = stageTrackerLabelFacets(_stageTracker.items, _stageTrackerFilter, stageTrackerYourTurn(_stageTracker).count);
       const data = stageTrackerLabelDialogData(facets, _stageTrackerLabelQuery);
       const q = document.getElementById('activity-monitor-labels-q');
       if (!q || document.activeElement !== q) { setIfChanged(body, stageTrackerLabelDialogHtml(data)); return; }
@@ -31262,8 +31353,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (count && count.textContent !== stageTrackerLabelDialogCountText(data)) count.textContent = stageTrackerLabelDialogCountText(data);
       const clear = body.querySelector('.ham-label-dialog-tools .hv-btn');
       if (clear) clear.disabled = !data.selected;
-      const nh = body.querySelector('.ham-label-dialog-needs-human');
-      if (nh) setIfChanged(nh, stageTrackerNeedsHumanChipHtml(data.needsHuman) + stageTrackerOnHoldChipHtml(data.onHold));
+      const nh = body.querySelector('.ham-label-dialog-facets');
+      if (nh) setIfChanged(nh, stageTrackerYourTurnChipHtml(data.yourTurn) + stageTrackerOnHoldChipHtml(data.onHold));
     }
     var _stageTrackerLabelDialogReturnFocus = null;
     function openStageTrackerLabelDialog() {
@@ -31984,7 +32075,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // The freshness line below it is driven by the payload's generated_at and
     // re-stamped by the tracker clock, not a fake timer.
     function stageTrackerAttentionLineHtml(waiting, attention, on, fresh) {
-      const banner = (!waiting && !attention) ? '' : `<button type="button" class="ham-attn-line" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="${on ? 'true' : 'false'}" title="${on ? 'Show every row again' : 'Show only the rows waiting on you'}"><span aria-hidden="true">⚠</span> ${waiting} waiting on you · ${attention} need${attention === 1 ? 's' : ''} attention</button>`;
+      const banner = (!waiting && !attention) ? '' : `<button type="button" class="ham-attn-line" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="${on ? 'true' : 'false'}" title="${on ? 'Show every row again' : 'Show only the rows in your turn'}"><span aria-hidden="true">⚠</span> ${waiting} in your turn · ${attention} need${attention === 1 ? 's' : ''} attention</button>`;
       return banner + (fresh || '');
     }
     // "updated 12s ago" for the phone freshness line. Seconds under a minute,
@@ -32185,11 +32276,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       navCountBind(STAGE_TRACKER_COUNT_BADGE_IDS, counts.badge, countsStale ? `Counts stale: ${countsStale} ${counts.badgeTitle}` : counts.badgeTitle, !countsStale && (!!data || countRefresh));
       stageTrackerRenderWaiting(d, nowMs, !!data || countRefresh);
       const attnLine = document.getElementById('activity-monitor-attn-line');
-      if (attnLine) setIfChanged(attnLine, stageTrackerAttentionLineHtml(stageTrackerWaitingOnYou(d).count || 0, attentionAll, f.waitingOnYou, stageTrackerFreshHtml(d, nowMs)));
+      if (attnLine) setIfChanged(attnLine, stageTrackerAttentionLineHtml(stageTrackerYourTurn(d).count || 0, attentionAll, f.waitingOnYou, stageTrackerFreshHtml(d, nowMs)));
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
       if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
       const labelsEl = document.getElementById('activity-monitor-labels');
-      if (labelsEl) setIfChanged(labelsEl, stageTrackerLabelsHtml(stageTrackerLabelFacets(d.items, f)));
+      if (labelsEl) setIfChanged(labelsEl, stageTrackerLabelsHtml(stageTrackerLabelFacets(d.items, f, stageTrackerYourTurn(d).count)));
       stageTrackerRenderLabelDialog();
       const meta = document.getElementById('activity-monitor-meta');
       if (meta) setIfChanged(meta, `<span class="ham-count"${counts.note ? ` title="${esc(counts.note)}"` : ''}>${esc(counts.showing)}</span>${stageTrackerEngineHtml(d)}${stageTrackerUpdatedHtml(d, nowMs, _stageTrackerPollError, _stageTrackerPollErrorSince)}${stageTrackerPagerHtml(page)}`);
@@ -38967,26 +39058,32 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (strip) stageTrackerAnimateMove(strip, from, to, stageTrackerMotionEffect(id, stageTrackerReducedMotion()));
     }
 
-    /* ---- Waiting on you ---------------------------------------------------
-       The stage tracker payload carries waiting_on_human (stage_tracker_waiting.go):
-       every open item parked on the signed-in operator / maintainers, with a
-       kind (needs-decision, ready-for-human-merge, approve-needed,
+    /* ---- Your turn -------------------------------------------------------
+       One concept, one name, one set (hivecommons/hive#24141 P0-3). The
+       stage tracker payload carries your_turn (the same block as
+       waiting_on_human, stage_tracker_waiting.go): every open item parked on
+       the signed-in operator / maintainers, with a kind (needs-decision,
+       triage, ready-for-human-merge, approve-needed, re-review-requested,
        returned-to-contributor, returned-to-contributor-offline,
-       re-review-requested,
-       other-human-wait) and who the wait
-       is attributed to. Three surfaces read it so a human wait is never
-       silent (hivecommons/hive#15638): a second, attention-coloured badge on
-       the "Hive activity monitor" sidebar item, a "Waiting on you · N" pill
-       in the topbar (hidden at 0) and a debounced toast when the count
-       rises. All three land on the Activity Monitor with the Waiting on you
-       filter (?filter=waiting-on-you deep-links to the same view). */
+       other-human-wait) and who the wait is attributed to. The Overview
+       tile, the topbar pill, the sidebar badge and the activity monitor
+       chip all read this one count and open the same list, filtered by the
+       same vocabulary (?filter=waiting-on-you deep-links to it). */
+    const STAGE_TRACKER_YOUR_TURN_WORD = 'Your turn';
     const STAGE_TRACKER_WAITING_TOAST_GAP_MS = 10 * 60 * 1000;
     const STAGE_TRACKER_WAITING_TOOLTIP_MAX = 5;
     const STAGE_TRACKER_WAITING_TOAST_NUMBERS = 3;
     const STAGE_TRACKER_WAITING_TOAST_KEY = 'hive-waiting-on-you-toast-at';
     const STAGE_TRACKER_WAITING_FILTER_PARAM = 'waiting-on-you';
+    // The Your turn list's sub-filters, in order. Each names the server's
+    // wait kinds it keeps; All keeps every item in the set. The same list
+    // is drawn on every surface that opens the set, and the hub board pins
+    // it verbatim (TestActivityDisplay_DefinesTrackerViewGlobalsWithSpokeValues),
+    // so it stays one line the contract test can read.
+    const STAGE_TRACKER_YOUR_TURN_FILTERS = [ { id: 'all', label: 'All', kinds: [] }, { id: 'decisions', label: 'Decisions', kinds: ['needs-decision'] }, { id: 'triage', label: 'Triage', kinds: ['triage'] }, { id: 'review-merge', label: 'Review & merge', kinds: ['ready-for-human-merge', 're-review-requested', 'approve-needed'] }, { id: 'release', label: 'Release to agent', kinds: ['returned-to-contributor', 'returned-to-contributor-offline'] } ];
     const STAGE_TRACKER_WAIT_KIND_WORDS = {
       'needs-decision': 'needs your decision',
+      'triage': 'needs your triage',
       'ready-for-human-merge': 'ready for you to merge',
       'approve-needed': 'needs your approval',
       'returned-to-contributor': 'contributor online, grace elapsed — adopt or wait',
@@ -38996,10 +39093,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     };
     var _stageTrackerWaitingPrevCount = null;
 
-    // The waiting_on_human block, rebuilt from the per-item flags when an
-    // older spoke sends items without the header block.
-    function stageTrackerWaitingOnYou(d) {
-      const w = d && d.waiting_on_human;
+    // Pure: does item belong in the Your turn sub-filter `id`? An unknown id
+    // is All, so a stale stored value never hides the set.
+    function stageTrackerYourTurnMatch(item, id) {
+      const spec = STAGE_TRACKER_YOUR_TURN_FILTERS.find(f => f.id === id) || STAGE_TRACKER_YOUR_TURN_FILTERS[0];
+      return !spec.kinds.length || spec.kinds.indexOf(String((item && item.wait_kind) || '')) >= 0;
+    }
+
+    // The your_turn block (waiting_on_human on an older spoke), rebuilt from
+    // the per-item flags when the header block is absent. One function for
+    // every surface, so they cannot compute different numbers.
+    function stageTrackerYourTurn(d) {
+      const w = d && (d.your_turn || d.waiting_on_human);
       if (w) return { count: Array.isArray(w.items) && Number.isSafeInteger(w.count) && w.count >= 0 ? w.count : null, items: Array.isArray(w.items) ? w.items : [] };
       if (!Array.isArray(d?.items)) return { count: null, items: [] };
       const items = d.items.filter(it => it && it.waiting_on_you && !it.nested_under)
@@ -39009,9 +39114,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     function stageTrackerWaitKindWords(kind) { return STAGE_TRACKER_WAIT_KIND_WORDS[kind] || STAGE_TRACKER_WAIT_KIND_WORDS['other-human-wait']; }
 
-    // Tooltip: "N waiting on you" then the five longest waits, one per line.
+    // Tooltip: "N in your turn" then the five longest waits, one per line.
     function stageTrackerWaitingTitle(w, nowMs) {
-      if (!w.count) return 'Nothing is waiting on you';
+      if (!w.count) return 'Nothing is in your turn';
       const lines = w.items.slice(0, STAGE_TRACKER_WAITING_TOOLTIP_MAX).map(it => {
         const since = it.since ? Date.parse(it.since) : NaN;
         const ago = Number.isFinite(since) && nowMs ? ' · ' + stageTrackerActedAgo(nowMs - since) : '';
@@ -39019,13 +39124,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return it.repo.split('/').pop() + '#' + it.number + ' — ' + stageTrackerWaitKindWords(it.kind) + who + ago;
       });
       const more = w.count > lines.length ? '\n… and ' + (w.count - lines.length) + ' more' : '';
-      return w.count + ' waiting on you — click to show\n' + lines.join('\n') + more;
+      return w.count + ' in your turn — click to show\n' + lines.join('\n') + more;
     }
 
-    // Sidebar badge + topbar pill. Called from renderStageTracker on every
-    // payload; the pill hides at zero, the badge keeps data-zero.
+    // Sidebar badge, topbar pill, activity monitor chip and the Overview
+    // tile. Called from renderStageTracker on every payload; every one of
+    // them reads the same count and opens the same list.
     function stageTrackerRenderWaiting(d, nowMs, live = true) {
-      const w = stageTrackerWaitingOnYou(d);
+      const w = stageTrackerYourTurn(d);
       const badge = document.getElementById('activity-monitor-waiting-badge');
       if (w.count === null) {
         navCountDelta(badge, null);
@@ -39036,22 +39142,25 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (badge) {
         badge.textContent = String(w.count);
         badge.title = title;
-        badge.setAttribute('aria-label', w.count + ' waiting on you');
+        badge.setAttribute('aria-label', w.count + ' in your turn');
         if (w.count) badge.removeAttribute('data-zero'); else badge.setAttribute('data-zero', '');
-        navCountDelta(badge, w.count, w.count + ' waiting on you', live);
+        navCountDelta(badge, w.count, w.count + ' in your turn', live);
       }
       const pill = document.getElementById('oc-waiting-on-you');
       if (pill) {
         pill.hidden = !w.count;
         pill.title = title;
-        pill.setAttribute('aria-label', w.count + ' waiting on you — show in the activity monitor');
+        pill.setAttribute('aria-label', w.count + ' in your turn — show in the activity monitor');
         // Phones show only the dot and this count (responsive.css).
         pill.setAttribute('data-count', String(w.count));
         const label = pill.querySelector('.nav-chip__label');
-        if (label) label.textContent = 'Waiting on you · ' + w.count;
+        if (label) label.textContent = STAGE_TRACKER_YOUR_TURN_WORD + ' · ' + w.count;
       }
       const chip = document.getElementById('activity-monitor-waiting');
-      if (chip) chip.textContent = w.count ? 'Waiting on you (' + w.count + ')' : 'Waiting on you';
+      if (chip) chip.textContent = w.count ? STAGE_TRACKER_YOUR_TURN_WORD + ' (' + w.count + ')' : STAGE_TRACKER_YOUR_TURN_WORD;
+      // The tracker can arrive after Overview renders its separate tile.
+      const tile = document.getElementById('overview-tile-your-turn-count');
+      if (tile) tile.textContent = String(w.count);
       const compact = document.getElementById('activity-monitor-compact-waiting');
       const compactN = compact && compact.querySelector('.ham-chip-n');
       if (compactN) { compactN.textContent = String(w.count); compactN.hidden = !w.count; }
@@ -39079,20 +39188,25 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (sig === _stageTrackerWaitingDismissedSig) return;
       try { localStorage.setItem(STAGE_TRACKER_WAITING_TOAST_KEY, String(nowMs)); } catch {}
       if (typeof showToast !== 'function') return;
-      showToast(stageTrackerWaitingToastText(w), 'warning', { actionLabel: 'Show', onAction: showWaitingOnYou, autoDismissMs: stageTrackerToastMs('info'), dismissible: true, onDismiss: () => { _stageTrackerWaitingDismissedSig = sig; } });
+      showToast(stageTrackerWaitingToastText(w), 'warning', { actionLabel: 'Show', onAction: () => showYourTurn('all'), autoDismissMs: stageTrackerToastMs('info'), dismissible: true, onDismiss: () => { _stageTrackerWaitingDismissedSig = sig; } });
     }
 
     function stageTrackerWaitingToastText(w) {
       const nums = w.items.slice(0, STAGE_TRACKER_WAITING_TOAST_NUMBERS).map(it => '#' + it.number).join(', ');
       const tail = w.count > STAGE_TRACKER_WAITING_TOAST_NUMBERS ? ' …' : '';
-      return w.count + (w.count === 1 ? ' item needs' : ' items need') + ' your decision — ' + nums + tail;
+      return w.count + (w.count === 1 ? ' item is' : ' items are') + ' in your turn — ' + nums + tail;
     }
 
-    // Land on the Activity Monitor with only the waiting-on-you rows.
-    function showWaitingOnYou() {
+    // Land on the Activity Monitor with only the Your turn rows, narrowed to
+    // one sub-filter. Every surface calls this, so every click resolves to
+    // the same list with the same vocabulary. hamYourTurnFilter implies the
+    // Your turn filter (it sets waitingOnYou itself), so there is one call,
+    // one save and one render.
+    function showYourTurn(which) {
       if (typeof ocNavigate === 'function') ocNavigate('activity-monitor-section');
-      hamFilter('waitingOnYou', true);
+      if (typeof hamYourTurnFilter === 'function') hamYourTurnFilter(which || 'all');
     }
+    function showYourTurnSection() { showYourTurn('all'); }
 
     // ?filter=waiting-on-you (from a notification link or the pill's URL)
     // applies the filter once, then drops the parameter so a reload does
@@ -46501,7 +46615,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function overviewProjectFilterSpec(key) {
       const spec = OVERVIEW_PROJECT_FILTERS[String(key || '')] || null;
       // With the card the actionable tile is "Hive has it" and the your-turn
-      // tile "Needs a person"; their filter chips say so.
+      // group "Needs a person"; their filter chips say so. The group is the
+      // card's equation term, a different set from the tracker's your_turn
+      // block the Your turn tile counts (hivecommons/hive#24141).
       if (spec && spec.term === 'actionable' && overviewCardMode()) return Object.assign({}, spec, { label: 'Hive has it' });
       if (spec && spec.term === 'your_turn' && overviewCardMode()) return Object.assign({}, spec, { label: 'Needs a person' });
       return spec;
@@ -48157,6 +48273,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       if (!state.showKPIs) return '';
       if (snapshotComplete) overviewKPIRecordLocal(overviewKPICurrentSample(coverageCard ? cards.concat([coverageCard]) : cards));
+      // The hive-wide tracker count is not part of the selected repos' equation.
+      const yourTurnCount = (typeof _stageTracker !== 'undefined' && typeof stageTrackerYourTurn === 'function') ? stageTrackerYourTurn(_stageTracker).count : null;
+      const yourTurnTile = `<button type="button" class="overview-kpi overview-kpi-your-turn" data-action="showYourTurn" data-ux-tier="beginner" data-arg0="all"><span class="overview-kpi-value" id="overview-tile-your-turn-count">${yourTurnCount ?? '—'}</span><span class="overview-kpi-label">Your turn</span><small class="overview-kpi-subline">All repositories</small></button>`;
       const staleBadge = staleText ? `<span class="overview-kpi-stale" role="status" title="${esc(staleText.title)}">${esc(staleText.icon)} ${esc(staleText.text)}</span>` : '';
       const unlistedBadge = unlisted.issues + unlisted.prs > 0 ? `<span class="overview-kpi-stale" role="status" title="${esc(overviewUnlistedNote(unlisted))}">+${unlisted.issues + unlisted.prs} not yet listed</span>` : '';
       // A repo listing open PRs but no issues while its issue side is
@@ -48164,7 +48283,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // not an empty backlog: the issue total is a lower bound until the
       // list comes back (open_items.go markIssuesSyncing).
       const syncingBadge = unlisted.syncing > 0 ? `<span class="overview-kpi-stale" role="status" title="${esc(overviewSyncingNote(unlisted))}">⏳ issues syncing · ${unlisted.syncing} ${unlisted.syncing === 1 ? 'repo' : 'repos'}</span>` : '';
-      return `<div class="overview-headline sec-headline" data-collapsed-keep>${overviewKPIWindowControls()}${staleBadge}${syncingBadge}${unlistedBadge}<div class="overview-kpis" aria-label="${esc(equationLabel)}">${cards.map((card, i) => {
+      return `<div class="overview-headline sec-headline" data-collapsed-keep>${overviewKPIWindowControls()}${staleBadge}${syncingBadge}${unlistedBadge}${yourTurnTile}<div class="overview-kpis" aria-label="${esc(equationLabel)}">${cards.map((card, i) => {
         const value = card.value;
         const n = Number(card.rawValue);
         const attrs = Number.isFinite(n) ? ` data-overview-kpi-key="${esc(card.key)}" data-overview-kpi-value="${n}" data-overview-kpi-display="${esc(String(value ?? '—'))}"` : '';
@@ -72900,6 +73019,15 @@ function burnAreaChart() {
         });
       }
     }
+    function hiveRenderDescriptionPrompts(status, state) {
+      var role = window._hiveRole || _onboardingGateRole;
+      var show = role === 'owner' && status && status.description_missing === true;
+      var setup = document.getElementById('onboarding-description-prompt');
+      var reminder = document.getElementById('hive-description-reminder');
+      if (setup) setup.hidden = !(show && state === 'gated');
+      if (reminder) reminder.hidden = !(show && state === 'open' && status.public_hive === true);
+    }
+
     function hiveApplyOnboardingGate(status) {
       if (!hiveOnboardingGateModes()) return 'open';
       _onboardingGateStatus = status || _onboardingGateStatus;
@@ -72907,6 +73035,7 @@ function burnAreaChart() {
       if (state === 'unknown') return _onboardingGateState;
       var previous = _onboardingGateState;
       _onboardingGateState = state;
+      hiveRenderDescriptionPrompts(_onboardingGateStatus, state);
       if (state === 'gated') {
         hiveOnboardingGateRender(_onboardingGateStatus);
         hiveOnboardingGateOpen();
@@ -73019,6 +73148,7 @@ function burnAreaChart() {
           _onboardingGateRole = window._hiveRole;
           if (_onboardingGateState === 'gated') hiveOnboardingGateRender(_onboardingGateStatus);
         }
+        hiveRenderDescriptionPrompts(_onboardingGateStatus, _onboardingGateState);
       });
     });
     // ── Skin Coach (RFC #22969, ADR-0102 section 9) ──────────────────────
@@ -91356,7 +91486,7 @@ function burnAreaChart() {
           <label for="cfg-hive-description">Description ${yamlHint('project.description')} ${settingHelpMark('settings', 'general', 'Description', `One line of plain text that a hub lists next to this hive's name, so contributors can see what it works on. At most 200 characters, no markup or links. Clear the field and save to remove it from the listing. Owner only.`)}</label>
           <div class="cfg-desc-row">
             <input type="text" id="cfg-hive-description" value="${esc(genAdv.description || '')}" maxlength="200" placeholder="What this hive works on" ${descriptionOwner ? '' : 'readonly disabled'}>
-            ${descriptionOwner ? '<button class="hv-btn btn-primary btn-sm" data-ux-tier="intermediate" data-action="saveHiveDescription">Save</button>' : '<span class="cfg-desc-owner-note">&#128274; Owner only</span>'}
+            ${descriptionOwner ? '<button class="hv-btn btn-primary btn-sm" data-ux-tier="beginner" data-action="saveHiveDescription">Save</button>' : '<span class="cfg-desc-owner-note">&#128274; Owner only</span>'}
           </div>
           <span id="cfg-hive-description-error" class="cfg-desc-error" role="alert" hidden></span>
         </div>

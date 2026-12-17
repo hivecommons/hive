@@ -2897,8 +2897,27 @@ var ubiquitousFileRefs = map[string]bool{
 	"pyproject.toml": true, "requirements.txt": true,
 }
 
+// sharedCommandStems are the base names (without extension) of the generic
+// project commands findings cite to say how they were measured or reproduced,
+// e.g. scripts/coverage.sh. Findings about different files that all run the
+// same coverage or lint command share nothing but the command, so it is not
+// a component (#24892).
+var sharedCommandStems = map[string]bool{
+	"coverage": true, "test": true, "tests": true, "lint": true,
+	"check": true, "ci": true, "build": true,
+}
+
+var sharedCommandExts = map[string]bool{".sh": true, ".bash": true, ".py": true}
+
 func isUbiquitousFileRef(p string) bool {
-	return ubiquitousFileRefs[p[strings.LastIndex(p, "/")+1:]]
+	base := p[strings.LastIndex(p, "/")+1:]
+	if ubiquitousFileRefs[base] {
+		return true
+	}
+	if i := strings.LastIndex(base, "."); i > 0 {
+		return sharedCommandExts[base[i:]] && sharedCommandStems[base[:i]]
+	}
+	return false
 }
 
 // scanOpenIssues scans up to the 3 most recent pages of open issues for an

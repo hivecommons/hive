@@ -112,6 +112,15 @@ func TestInstanceRelayStatusStates(t *testing.T) {
 			wantIso:    &RelayIsolationV1{Runtime: "native"},
 		},
 		{
+			name:       "an expired GitHub token names github",
+			record:     nativeRecord,
+			status:     `{"pid":4242,"started_at":"2026-12-16T10:00:00Z","subscriptions":[{"readiness":"connected"}],"current_task":null,"idle_reason":null,"login_hold":{"reason":"login_expired","login":"github","backend":"claude"}}`,
+			wantState:  RelayStateHeld,
+			wantReason: "login_expired",
+			wantLogin:  "github",
+			wantIso:    &RelayIsolationV1{Runtime: "native"},
+		},
+		{
 			name:       "no quota reading holds as unmeasurable",
 			record:     nativeRecord,
 			status:     `{"pid":4242,"started_at":"2026-12-16T10:00:00Z","subscriptions":[{"readiness":"quota-held"}],"current_task":null,"idle_reason":null,"quota_hold_reason":"quota_unmeasurable"}`,

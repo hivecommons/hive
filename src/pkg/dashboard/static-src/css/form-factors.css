@@ -5,11 +5,27 @@
     /* Phone (S-19): bottom bar (4 + More = the drawer), safe areas, dvh. */
     html[data-ff="phone"] {
       --bottom-bar-h: calc(var(--tap-target-touch) + var(--sp-2) + var(--safe-area-bottom));
+      /* The fixed chrome at the bottom of a phone is the nav bar plus the chat
+         button floating one gap above it, not the bar alone: padding the body
+         by --bottom-bar-h + one gap left the last 48px of the page under the
+         button (#24831 follow-up). --bottom-chrome-h is the whole band plus a
+         breath, and it is both the body's bottom padding and the scroll port's
+         scroll-padding, so a reveal or an in-page jump parks interactive
+         content above the chrome instead of beneath it. */
+      --chat-fab-size: 48px;
+      --bottom-chrome-h: calc(var(--bottom-bar-h) + var(--sp-5) + var(--chat-fab-size) + var(--sp-4));
+      scroll-padding-bottom: var(--bottom-chrome-h);
     }
     html[data-ff="phone"] body {
-      padding-bottom: calc(var(--bottom-bar-h) + var(--sp-5));
+      padding-bottom: var(--bottom-chrome-h);
       min-height: 100vh;
       min-height: 100dvh;
+    }
+    /* Pin the button to the size the clearance above reserves, so a narrower
+       tier cannot shrink the button and leave a stale, oversized gap. */
+    html[data-ff="phone"] .hive-chat-fab {
+      width: var(--chat-fab-size);
+      height: var(--chat-fab-size);
     }
     .oc-bottom-bar {
       display: none;

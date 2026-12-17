@@ -2,7 +2,7 @@
 // Phone tier (hivecommons/hive#17162): with the activity-density fixture
 // drawn, every top-level row that needs a person (stageTrackerNeedsAttention
 // and not sunk — hold / draft rows keep sinking last, as on desktop) precedes
-// every row that does not, and the sticky "⚠ N waiting on you · M need
+// every row that does not, and the sticky "⚠ N in your turn · M need
 // attention" line is inside the viewport at rest with the section scrolled
 // to its top, is declared sticky like the compact bar above it, is the
 // Waiting on you toggle (hamFilter waitingOnYou), and meets the tap target.
@@ -56,7 +56,7 @@
       const tapTarget = parseFloat(getComputedStyle(section).getPropertyValue('--tap-target')) || 44;
       assert(box.height >= tapTarget - tolerance, 'count line is at least the tap target tall: ' + Math.round(box.height));
       assert(line.dataset.action === 'hamFilter' && line.dataset.arg0 === 'waitingOnYou', 'count line is the Waiting on you toggle');
-      assert(/\d+ waiting on you · \d+ needs? attention/.test(line.textContent), 'count line reads "N waiting on you · M need attention": ' + line.textContent.trim());
+      assert(/\d+ in your turn · \d+ needs? attention/.test(line.textContent), 'count line reads "N in your turn · M need attention": ' + line.textContent.trim());
       const attentionAll = items.filter(stageTrackerNeedsAttention).length;
       assert(line.textContent.indexOf('· ' + attentionAll + ' need') >= 0, 'count line counts every needs-attention item (' + attentionAll + '): ' + line.textContent.trim());
     }

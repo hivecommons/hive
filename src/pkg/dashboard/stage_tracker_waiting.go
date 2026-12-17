@@ -37,8 +37,11 @@ const (
 	// waitKindApproveNeeded: needs-human or unauthorized — the hive's App
 	// lacks the permission or a lane rule wants a human approval.
 	waitKindApproveNeeded = "approve-needed"
-	// waitKindOther: any other stage only a person can advance (015
-	// triage-needed).
+	// waitKindTriage: 015, waiting for a maintainer's triage. It has its
+	// own kind so the "Your turn" list can offer a Triage sub-filter
+	// (hivecommons/hive#24141 P0-3).
+	waitKindTriage = "triage"
+	// waitKindOther: any other stage only a person can advance.
 	waitKindOther = "other-human-wait"
 	// waitKindReReview: 085 because every change request standing on the
 	// PR is on an older commit the author pushed past; Who is the first
@@ -131,7 +134,7 @@ func stageTrackerWaitKind(it StageTrackerItem) (kind, who string) {
 		}
 		return waitKindReturnedOffline, who
 	case it.Stage == stagelabels.TriageNeeded.Number():
-		return waitKindOther, waitWhoOperator
+		return waitKindTriage, waitWhoOperator
 	}
 	return "", ""
 }

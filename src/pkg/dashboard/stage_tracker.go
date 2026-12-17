@@ -91,6 +91,13 @@ type StageTrackerResponse struct {
 	// (stage_tracker_waiting.go): the sidebar badge, topbar pill and
 	// toast read it so a human wait is never silent.
 	WaitingOnHuman StageTrackerWaitingOnHuman `json:"waiting_on_human"`
+	// YourTurn is the same set under the one name every surface now uses
+	// (hivecommons/hive#24141 P0-3): the Overview tile, the topbar pill, the
+	// sidebar badge and the activity monitor chip all read this block and
+	// open the same list. It points at a copy of WaitingOnHuman that shares
+	// the same Items slice, never a second computation, so the two cannot
+	// diverge.
+	YourTurn *StageTrackerWaitingOnHuman `json:"your_turn,omitempty"`
 	// Engine is the ADR-0025 central stage engine's mode and counters for
 	// the tracker's status strip; absent when the hive has no engine.
 	Engine *stageengine.Status `json:"engine,omitempty"`
@@ -576,7 +583,7 @@ type StageTrackerItem struct {
 	OnHold bool `json:"on_hold,omitempty"`
 	// WaitingOnYou is true when the item is parked on the signed-in
 	// operator / maintainers (stage_tracker_waiting.go); WaitKind names
-	// why (needs-decision, ready-for-human-merge, approve-needed,
+	// why (needs-decision, triage, ready-for-human-merge, approve-needed,
 	// returned-to-contributor, returned-to-contributor-offline,
 	// re-review-requested, other-human-wait).
 	WaitingOnYou bool   `json:"waiting_on_you,omitempty"`

@@ -52,6 +52,63 @@ func TestOnboardingStatus_StepOrderAndIDs(t *testing.T) {
 	}
 }
 
+func TestOnboardingStatus_DescriptionReminder(t *testing.T) {
+	t.Setenv(config.HubURLEnvVar, "")
+	off := false
+	cfg := &config.Config{}
+	cfg.Dashboard.Onboarding.Gate = &off
+	cfg.Hub.Enabled = true
+	cfg.Hub.URL = "https://hive.hivecommons.dev"
+	cfg.Hub.IsPublic = true
+	cfg.Project.Description = "  "
+	st := onboardingStatusFor(nil, cfg)
+	if !st.Done || len(st.Steps) != 0 || !st.PublicHive || !st.DescriptionMissing {
+		t.Fatalf("public hive with a blank description and gate disabled: %+v", st)
+	}
+
+	cfg.Project.Description = "Bug fixes and docs for the project"
+	if st := onboardingStatusFor(nil, cfg); !st.PublicHive || st.DescriptionMissing {
+		t.Fatalf("public hive with a description: %+v", st)
+	}
+
+	// A self-hosted hive with no hub connection: defaults.go fills the hub
+	// URL and sets IsPublic, but with the hub disabled no heartbeat goes out
+	// and no hub lists it, so the owner must not get the listing reminder.
+	cfg.Hub.Enabled = false
+	cfg.Project.Description = ""
+	st = onboardingStatusFor(nil, cfg)
+	if st.PublicHive || !st.DescriptionMissing {
+		t.Fatalf("hub disabled with is_public defaulted on: %+v", st)
+	}
+
+	// Enabled with no URL never heartbeats either (same predicate as boot).
+	cfg.Hub.Enabled = true
+	cfg.Hub.URL = ""
+	if st := onboardingStatusFor(nil, cfg); st.PublicHive {
+		t.Fatalf("hub enabled without a url: %+v", st)
+	}
+
+	// A hosted or BYO spoke: hub.enabled is unset in hive.yaml, but boot
+	// enables the hub from HIVE_HUB_URL and the hive heartbeats and is
+	// listed, so the owner must get the reminder.
+	cfg.Hub.Enabled = false
+	cfg.Hub.URL = "https://hive.hivecommons.dev"
+	t.Setenv(config.HubURLEnvVar, "https://hub.env.example.com")
+	st = onboardingStatusFor(nil, cfg)
+	if !st.PublicHive || !st.DescriptionMissing {
+		t.Fatalf("hub enabled by %s with is_public on: %+v", config.HubURLEnvVar, st)
+	}
+	t.Setenv(config.HubURLEnvVar, "")
+
+	cfg.Dashboard.Onboarding.Gate = nil
+	cfg.Hub.IsPublic = false
+	cfg.Project.Description = ""
+	st = onboardingStatusFor(nil, cfg)
+	if st.Done || st.PublicHive || !st.DescriptionMissing {
+		t.Fatalf("private hive during setup with a blank description: %+v", st)
+	}
+}
+
 func TestOnboardingStatus_GitHubAppStep(t *testing.T) {
 	cases := []struct {
 		name   string

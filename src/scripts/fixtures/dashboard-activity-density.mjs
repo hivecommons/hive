@@ -164,7 +164,7 @@ export function activityDensityFixture(input) {
     _stageTrackerRows = ordered;
     if (phone && attnLine) {
       const f = stageTrackerNormalizeFilter(_stageTrackerFilter);
-      attnLine.innerHTML = stageTrackerAttentionLineHtml(stageTrackerWaitingOnYou({ items }).count || 0,
+      attnLine.innerHTML = stageTrackerAttentionLineHtml(stageTrackerYourTurn({ items }).count || 0,
         items.filter(stageTrackerNeedsAttention).length, f.waitingOnYou);
     }
     stageTrackerPreparationVisualSync(_stageTracker, ordered, ordered, stages, nowMs);
