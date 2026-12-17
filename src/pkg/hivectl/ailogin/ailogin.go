@@ -110,10 +110,26 @@ type ClaudeLoginResult struct {
 
 // LoginError reports a failed login run. Summary is safe for the JSON stream
 // (fixed wording, never child output); Detail carries the child's stderr tail
-// for the operator's terminal only.
+// for the operator's terminal only, scrubbed of the pasted sign-in code (see
+// scrubCode).
 type LoginError struct {
 	Summary string
 	Detail  string
+}
+
+// redactedCode replaces the pasted sign-in code in any detail Run returns.
+const redactedCode = "[REDACTED]"
+
+// scrubCode removes the pasted sign-in code from child-output detail. The
+// child may echo a rejected code on its stderr, and the caller's
+// RedactTokens matches token shapes, not OAuth codes, so Run scrubs the exact
+// value it forwarded before any Detail leaves this package. The contract —
+// the pasted code is never printed — holds for stderr as well as the stream.
+func scrubCode(detail, code string) string {
+	if code == "" {
+		return detail
+	}
+	return strings.ReplaceAll(detail, code, redactedCode)
 }
 
 func (e *LoginError) Error() string {
@@ -230,12 +246,15 @@ func (c *ClaudeLogin) Run(ctx context.Context, codeIn io.Reader, emit func(Event
 		waited = true
 		return command.Wait()
 	}
+	// forwardedCode holds the pasted sign-in code after it is handed to the
+	// child, so every failure detail built below can scrub it.
+	var forwardedCode string
 	fail := func(summary, detail string) (ClaudeLoginResult, error) {
 		if command.Process != nil && command.ProcessState == nil {
 			_ = command.Process.Kill()
 		}
 		_ = wait()
-		return ClaudeLoginResult{}, &LoginError{Summary: summary, Detail: detail}
+		return ClaudeLoginResult{}, &LoginError{Summary: summary, Detail: scrubCode(detail, forwardedCode)}
 	}
 
 	urlFound := ""
@@ -268,6 +287,7 @@ func (c *ClaudeLogin) Run(ctx context.Context, codeIn io.Reader, emit func(Event
 				if codeErr != nil || code == "" {
 					return fail("the sign-in code was not provided on stdin after need_code", "")
 				}
+				forwardedCode = code
 				if _, err := io.WriteString(childStdin, code+"\n"); err != nil {
 					return fail("could not pass the sign-in code to the claude CLI", err.Error())
 				}
@@ -290,13 +310,13 @@ func (c *ClaudeLogin) Run(ctx context.Context, codeIn io.Reader, emit func(Event
 	if waitErr != nil {
 		return ClaudeLoginResult{}, &LoginError{
 			Summary: "claude auth login did not complete",
-			Detail:  joinDetail(waitErr.Error(), stderrTail.suffix()),
+			Detail:  scrubCode(joinDetail(waitErr.Error(), stderrTail.suffix()), forwardedCode),
 		}
 	}
 	if !sentURL {
 		return ClaudeLoginResult{}, &LoginError{
 			Summary: "the login flow finished without printing a sign-in URL",
-			Detail:  stderrTail.suffix(),
+			Detail:  scrubCode(stderrTail.suffix(), forwardedCode),
 		}
 	}
 

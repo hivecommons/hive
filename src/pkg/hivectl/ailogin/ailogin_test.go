@@ -31,7 +31,7 @@ printf 'Paste code here if prompted > '
 read code
 # The code is never echoed.
 if [ "$code" != %q ]; then
-  echo "sign-in failed" >&2
+  echo "sign-in failed: rejected code $code" >&2
   exit 1
 fi
 mkdir -p "$(dirname %q)"
@@ -139,6 +139,34 @@ func TestRunWrongCodeFails(t *testing.T) {
 	}
 	if result.OK {
 		t.Errorf("result.OK = true, want false")
+	}
+}
+
+// TestRunWrongCodeNeverLeaksInDetail is the stderr half of the code
+// contract: the fake CLI echoes the rejected code on stderr, and Detail is
+// the only place child stderr reaches an operator's terminal, so neither
+// Detail nor Error() may carry the pasted value.
+func TestRunWrongCodeNeverLeaksInDetail(t *testing.T) {
+	dir := t.TempDir()
+	login := fakeClaudeLogin(t, dir, "https://claude.ai/oauth/authorize?z-x", "right-code", 0, "user@example.com")
+
+	var stream collectEvents
+	_, err := login.Run(context.Background(), strings.NewReader("wrong-code\n"), stream.emit)
+	if err == nil {
+		t.Fatal("Run() with the wrong code = nil error, want failure")
+	}
+	var loginErr *LoginError
+	if !errors.As(err, &loginErr) {
+		t.Fatalf("Run() error = %T, want *LoginError", err)
+	}
+	if strings.Contains(loginErr.Detail, "wrong-code") {
+		t.Errorf("Detail leaks the pasted code: %q", loginErr.Detail)
+	}
+	if strings.Contains(err.Error(), "wrong-code") {
+		t.Errorf("Error() leaks the pasted code: %q", err.Error())
+	}
+	if !strings.Contains(loginErr.Detail, "[REDACTED]") {
+		t.Errorf("Detail = %q, want the rejected-code echo scrubbed to [REDACTED]", loginErr.Detail)
 	}
 }
 
