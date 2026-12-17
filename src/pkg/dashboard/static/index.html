@@ -35096,7 +35096,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           return (await stageTrackerAsk(id, 'confirm', { title: 'Approve and let hive merge', message: preface + 'Approve ' + refs + ' as ' + who + '? Your approval stands in for the author\'s trust on this version: hive merges it as-is through its own App on the next tick once CI is green, and will not adopt or re-author it.' + stageTrackerDCOCaveat(items), confirmLabel: 'Approve' })) ? {} : null;
         case 'decide:adopt': {
           const why = items.map(it => stageTrackerAdoptionTip(it)).filter(Boolean).join('\n');
-          return (await hiveConfirm({ title: 'Adopt pull request' + (items.length > 1 ? 's' : ''), message: (why ? why + '\n\n' : '') + 'Have the hive adopt ' + refs + ' as ' + who + '? The author\'s commits and sign-off are kept; the hive rebases and fixes CI (in place when GitHub allows, else on a superseding hive PR that closes this one when it merges). Recorded as your decision on the PR.', confirmLabel: 'Adopt' })) ? {} : null;
+          return (await hiveConfirm({ title: 'Adopt pull request' + (items.length > 1 ? 's' : ''), message: (why ? why + '\n\n' : '') + 'Have the hive adopt ' + refs + '? The author\'s commits and sign-off are kept; the hive rebases and fixes CI (in place when GitHub allows, else on a superseding hive PR that closes this one when it merges). The hive takes the PR over, not you; only the decision is recorded as yours on the PR.', confirmLabel: 'Adopt' })) ? {} : null;
         }
         case 'needs-human': {
           const v = await stageTrackerAsk(id, 'prompt', { title: 'Mark needs-human', label: 'Why does ' + refs + ' need a human? (optional)', placeholder: 'Reason', confirmLabel: 'Mark' });
@@ -35104,7 +35104,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         }
         case 'decide:adopt-now': {
           const online = items.some(it => { const tk = stageTrackerTakeoverOf(it); return tk && tk.author_online; });
-          return (await stageTrackerAsk(id, 'confirm', stageTrackerAdoptNowConfirm(refs, who, online, preface))) ? {} : null;
+          return (await stageTrackerAsk(id, 'confirm', stageTrackerAdoptNowConfirm(refs, online, preface))) ? {} : null;
         }
         case 'decide:reroute': {
           // No target yet (the Needs-human popover's option): ask for one —
@@ -35128,10 +35128,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       return {};
     }
-    // Pure: the Adopt now confirm — the consequence line is the message.
-    function stageTrackerAdoptNowConfirm(refs, who, authorOnline, preface) {
+    // Pure: the Adopt now confirm — the consequence line is the message. The
+    // hive is the one taking the PR over; the operator only decides, so no
+    // login is interpolated into the wording.
+    function stageTrackerAdoptNowConfirm(refs, authorOnline, preface) {
       const tail = authorOnline ? ' The author\'s clanker is online: the adoption comment tells it, politely, that the maintainer took the PR over.' : '';
-      return { title: 'Adopt now', message: (preface || '') + 'Have the hive adopt ' + refs + ' now as ' + who + ', without waiting for the offline grace window or the maintainer policy? This ' + STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE + '.' + tail, confirmLabel: 'Adopt now', danger: true };
+      return { title: 'Adopt now', message: (preface || '') + 'Have the hive adopt ' + refs + ' now, without waiting for the offline grace window or the maintainer policy? This ' + STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE + '. The hive takes the PR over, not you; only the decision is recorded as yours on the PR.' + tail, confirmLabel: 'Adopt now', danger: true };
     }
     function stageTrackerRerouteConfirm(refs, who, target, tk) {
       const any = !target || target === STAGE_TRACKER_REROUTE_ANY;

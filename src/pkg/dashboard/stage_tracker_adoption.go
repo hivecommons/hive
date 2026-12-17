@@ -237,6 +237,11 @@ func stageTrackerAdoptable(it StageTrackerItem, rec stagelabels.Record, hasRec b
 	if it.Kind != "pr" || !clock.Enabled || policy != config.AdoptionMaintainerPolicyAdopt {
 		return false
 	}
+	if stageTrackerAdoptOfferHeld(it) != "" {
+		// The hive's own PR, or a pushed head whose CI still runs: there is
+		// nothing for the adopt machinery to take over.
+		return false
+	}
 	if it.FromFork && !it.MaintainerCanModify {
 		return false
 	}
@@ -263,6 +268,43 @@ func stageTrackerAdoptLane(it StageTrackerItem, presence func(string) (automerge
 	return p.Registered && p.Online, true
 }
 
+// The two reasons the adopt offering is held (stageTrackerAdoptOfferHeld):
+// the row's work is not take-over-able at all, whatever its lane's liveness.
+const (
+	// stageTrackerAdoptHeldSelf: the PR is the hive's own. The adoption
+	// engine refuses to re-home its own branch (refuseSelfAuthoredSupersede,
+	// AdoptBlockedSelfAuthored "PR is self-authored"), so an Adopt offer
+	// would ask the operator to hand the hive its own PR
+	// (hivecommons/hive#24899).
+	stageTrackerAdoptHeldSelf = "the hive's own PR: its own lanes carry it, so there is nothing to take over"
+	// stageTrackerAdoptHeldCI: a pushed head whose CI or re-review is still
+	// running (stageTrackerPushPending). An item is ready to be taken over
+	// only once the run settles red or the review fails; while checks run,
+	// its own lane holds it and neither the hive, another clanker, nor a
+	// person may take it (hivecommons/hive#24915).
+	stageTrackerAdoptHeldCI = "CI is still running on the pushed head: its own lane holds it until the run settles red or the review fails"
+)
+
+// stageTrackerAdoptOfferHeld is the offering gate every Adopt / Adopt now
+// surface shares (the row's Adopt affordance, the takeover's Adopt now and
+// Reroute, and the decision park's adopt option through
+// stageTrackerAdoptable). Adopt means the hive takes a PR over from a party
+// that is not the hive, and only once the item is ready: the hive's own PR
+// is never adoptable, and a head whose CI or re-review is still running is
+// not ready. It returns the hold reason in plain words, "" when the row may
+// offer. Rows merely in CI or in review (050/060) never reach an offering
+// surface: the parks are where offerings happen, and a pushed park row is
+// the one this gate catches.
+func stageTrackerAdoptOfferHeld(it StageTrackerItem) string {
+	if it.AuthorKind == authorKindHive {
+		return stageTrackerAdoptHeldSelf
+	}
+	if stageTrackerPushPending(it) {
+		return stageTrackerAdoptHeldCI
+	}
+	return ""
+}
+
 // stageTrackerAdoptRowOffer is the row's own Adopt affordance (the activity
 // monitor's `decide:adopt` action, which reads item.adoption). An item at an
 // adopt park offers it when the adoptable machinery can take the head over
@@ -273,6 +315,11 @@ func stageTrackerAdoptLane(it StageTrackerItem, presence func(string) (automerge
 // nil when no offer is due.
 func stageTrackerAdoptRowOffer(it StageTrackerItem, rec stagelabels.Record, hasRec bool, presence func(string) (automerge.ContributorPresence, bool), clock stageTrackerAdoptionClock, policy string, now time.Time) *StageTrackerAdoption {
 	if it.AuthorKind == authorKindHuman || !stageTrackerAdoptParkStage(it.Stage) {
+		return nil
+	}
+	if stageTrackerAdoptOfferHeld(it) != "" {
+		// The hive's own PR, or a pushed head whose CI still runs: nothing
+		// to take over; the row keeps showing its owner and state.
 		return nil
 	}
 	if slices.Contains(it.Modifiers, modHold) {
