@@ -890,10 +890,11 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 	}
 
 	b.ctx, cancel = context.WithCancel(context.Background())
-	b.cleanup.push(func() { cancel() })
 	var evalCancel context.CancelFunc
 	b.evalCtx, evalCancel = context.WithCancel(b.ctx)
-	b.cleanup.push(func() { evalCancel() })
+	// One cleanup for both: evalCtx is b.ctx's child, so they share a
+	// lifetime and the cleanup stack keeps its lock/cancel/tracing shape.
+	b.cleanup.push(func() { evalCancel(); cancel() })
 
 	// Runtime observability (#14681): GOMEMLIMIT from the cgroup limit, the
 	// loopback pprof listener and the 60 s `mem:` line. Before tracing so the
