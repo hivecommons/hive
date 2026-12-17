@@ -166,6 +166,10 @@ func (h *Handler) feed(r slog.Record) {
 		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"sentinel listing transport drop", r.Message, diagnostics(r, h.attrs))
 		return
 	}
+	if prBatchGraphQLTransportDrop(r) {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"pr batch graphql transport drop", r.Message, diagnostics(r, h.attrs))
+		return
+	}
 	if openPRGuardTransportDrop(r) {
 		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"open pr guard transport drop", r.Message, diagnostics(r, h.attrs))
 		return
@@ -1070,6 +1074,34 @@ func sentinelListingTransportDrop(r slog.Record) bool {
 			match = strings.Contains(d, "listing open PRs for supersession sweep in ") &&
 				strings.Contains(d, `"https://api.github.com/repos/`) &&
 				(strings.HasSuffix(d, ": unexpected EOF") || strings.HasSuffix(d, ": EOF") || strings.HasSuffix(d, ": connection reset by peer"))
+			return false
+		}
+		return true
+	})
+	return match
+}
+
+// prBatchGraphQLMessage is the GitHub client's WARN when one repo's GraphQL
+// open-PR batch fails (src/pkg/github/pr_batch_graphql.go).
+const prBatchGraphQLMessage = "github GraphQL PR batch failed; falling back to REST enrichment"
+
+// prBatchGraphQLTransportDrop reports whether r is the GraphQL PR batch
+// failing because the connection to GitHub dropped mid-response (unexpected
+// EOF, EOF, connection reset). The client already falls back to per-PR REST
+// enrichment and batches again next pass, so the blip is a transient GitHub
+// fetch, not an unclassified runtime error (hivecommons/hive#24649). GraphQL
+// error payloads, HTTP statuses and decode failures stay reportable.
+func prBatchGraphQLTransportDrop(r slog.Record) bool {
+	if strings.TrimSpace(r.Message) != prBatchGraphQLMessage {
+		return false
+	}
+	match := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "error" {
+			e := strings.TrimSpace(a.Value.String())
+			match = e == "unexpected EOF" || e == "EOF" ||
+				strings.HasSuffix(e, ": unexpected EOF") || strings.HasSuffix(e, ": EOF") ||
+				strings.HasSuffix(e, ": connection reset by peer")
 			return false
 		}
 		return true
