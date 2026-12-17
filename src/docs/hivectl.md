@@ -168,12 +168,15 @@ hivectl capabilities -o json
 
 ```json
 {
+  "contributor_protocol_version": null,
   "features": ["profiles.preserve_unknown"],
   "hivectl_version": "(devel)",
   "schema": "hive.capabilities/v1",
   "schemas": { "hive.profiles": 1 }
 }
 ```
+
+`contributor_protocol_version` is read the same way as in [`hivectl version`](#version--local-client-and-relay): from the live local relay's status snapshot, and `null` when it cannot be known.
 
 Feature names are only ever added; removing one bumps the `schema` major version. Readers ignore features and fields they do not know. `profiles.preserve_unknown` means a save of `~/.config/hive/profiles.yml` keeps keys this hivectl does not recognise; see the [`profiles.yml` schema policy](contributor-relay.md#profilesyml-schema-policy).
 
