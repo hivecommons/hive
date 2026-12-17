@@ -201,6 +201,22 @@ func TestApplyBobCommandDenialsSettingsAgentWritable(t *testing.T) {
 	assertMode("relaunch over a 0644 file")
 }
 
+func TestWriteBobRestrictionFileReplacesReadOnlyFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses file permissions")
+	}
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte("old"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeBobRestrictionFile(path, []byte("new")); err != nil {
+		t.Fatalf("write over read-only file: %v", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "new" {
+		t.Errorf("content = %q, want new", got)
+	}
+}
+
 func bobListHas(list []string, v string) bool {
 	for _, e := range list {
 		if e == v {

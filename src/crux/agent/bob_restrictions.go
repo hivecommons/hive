@@ -2,7 +2,9 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
@@ -307,7 +309,14 @@ func (m *Manager) applyBobCommandDenials(agentName, home string, uid int, r bobR
 		marker:                                  []byte("managed by hive; remove the agent's tool deny rules to restore the shared settings\n"),
 	}
 	for path, body := range files {
-		if err := os.WriteFile(path, body, config.BobSettingsFileMode); err != nil {
+		if err := writeBobRestrictionFile(path, body); err != nil {
+			if errors.Is(err, fs.ErrPermission) {
+				// The agent UID owns the file and directory from the previous
+				// launch and the hive cannot replace them. The earlier deny
+				// rules stay in force, so this is not an error (#24925).
+				m.logger.Info("bob restrictions: file owned by agent, left as is", "agent", agentName, "path", path)
+				return
+			}
 			m.logger.Warn("bob restrictions: write failed", "agent", agentName, "path", path, "error", err)
 			return
 		}
@@ -326,6 +335,20 @@ func (m *Manager) applyBobCommandDenials(agentName, home string, uid int, r bobR
 	}
 	m.ownAgentDir(agentName, dir, uid)
 	m.logger.Info("bob command denials applied", "agent", agentName, "denied", r.DeniedCommands)
+}
+
+// writeBobRestrictionFile writes body to path. When the existing file is not
+// writable (left owned by the agent UID by a previous launch), it removes the
+// file and writes again, which only needs write access to the directory.
+func writeBobRestrictionFile(path string, body []byte) error {
+	err := os.WriteFile(path, body, config.BobSettingsFileMode)
+	if err == nil || !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	if rerr := os.Remove(path); rerr != nil {
+		return err
+	}
+	return os.WriteFile(path, body, config.BobSettingsFileMode)
 }
 
 // applyBobAgentConfig is the launch hook for MCP connections and restrictions.
