@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.263.0)
+
+### Added
+
+- The Governor’s PRs by model card shows the hive’s pooled baseline in the header and explains each model’s first-pass rate against its repositories’ range on hover and for screen readers ([#24816](https://github.com/hivecommons/hive/issues/24816)).
+
+### Security
+
+- The sandbox read relay now persists each kick key's digest so a hive restart no longer breaks mid-run Jobs, resolves non-GitHub tunnel hostnames before chaining through an upstream proxy so a private DNS name cannot bypass the private-address guard, revalidates private cached reads with GitHub instead of serving them fresh for 30 seconds, and tells agents to use `gh issue list -R OWNER/REPO` or `gh pr list -R OWNER/REPO` when a search is refused ([#24623](https://github.com/hivecommons/hive/issues/24623)).
+- Agent panes no longer inherit the LiteLLM gateway key. `HIVE_LITELLM_API_KEY` and every `api_key_env` named by a model gateway or the legacy `litellm` block are now stripped from the tmux environment like the dashboard token, so an agent that runs `env` cannot print them. Agents reach the gateway only through the in-process translator.
+
 ## 2026-12-17 (v6.262.0)
 
 ### Added
