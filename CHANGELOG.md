@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.268.0)
+
+### Added
+
+- `hivectl hives set --shares` and the `shares` Commons strategy split a relay's tasks between its hives by share, `hivectl hives relay edit` changes a saved relay's model and effort, and `hives repos` edits, `hives strategy` and `hives set` print `hive.result` objects with `-o json`; all three are advertised in `hivectl capabilities` ([#24846](https://github.com/hivecommons/hive/issues/24846), H7, H8, H11).
+- Contributor registration can name the client it came through (`client: {name, version}`); hivectl sends `hivectl` by default (override with `--client-name`/`--client-version` or `HIVE_CLIENT_NAME`/`HIVE_CLIENT_VERSION`), the terminal UI `terminal-ui`, the hivectl web page `web` and `just contribute-setup` `contribute-setup`. The hub keeps the first registration's client and the hive owner sees counts per client at `GET /api/contributors/registration-clients`.
+
+### Changed
+
+- The fleet card's "Not dispatched" line under a rework alert now appears only when the contributor or an operator can act on it (relay offline, too old for fix-pr, repo scope unconfirmed, quota-held, or rework given up after repeated failures), in plain words with times in the viewer's zone; self-clearing dispatcher reasons and the fix queue depth move under Relay details ([#24840](https://github.com/hivecommons/hive/issues/24840)).
+
+### Fixed
+
+- The sandbox GitHub read relay now accepts a plain-HTTP `CONNECT` on its port as well as TLS, so Python `urllib` and `http.client` (which cannot do TLS to a proxy) reach `api.github.com` through the relay instead of failing with "Remote end closed connection without response" (#24623).
+
 ## 2026-12-17 (v6.267.0)
 
 ### Added
