@@ -4848,26 +4848,36 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 	// it is no longer busy on another hive (busy_elsewhere_v1). Clearing here
 	// means a lost "clear" frame cannot keep the relay out of coverage once it
 	// is back asking this hub.
-	wasBusyElsewhere := s.contributor.busyElsewhere
-	s.contributor.busyElsewhere = false
-	abandoned := s.contributor.currentTask
+	// A fix-only ready from a relay that still holds its primary task asks
+	// for rework alongside that task (#24549); it must not release it.
+	keepTask := msg.FixOnly && s.contributor.currentTask != nil
+	var wasBusyElsewhere bool
+	var abandoned *WSTaskAssign
+	if !keepTask {
+		wasBusyElsewhere = s.contributor.busyElsewhere
+		s.contributor.busyElsewhere = false
+		abandoned = s.contributor.currentTask
+	}
 	// #7317: captured under the same lock as currentTask so the run record
 	// below can report the task's real wall-clock duration. On the session
 	// that prompted the issue these land on the relay's own timeouts —
 	// ~26 min is PANE_STALL_TIMEOUT_MS, ~10 min is CLI_READY_TIMEOUT_MS —
 	// which is the most diagnostic number in the record, and it was being
 	// discarded along with the rest of the abandonment.
-	abandonedAt := s.contributor.runStartLocked()
-	s.contributor.currentTask = nil
-	// #2568: bump the generation on release so a re-`ready` abandon fences any
-	// later message echoing the old generation for the just-abandoned task.
-	s.contributor.currentTaskGen = h.nextTaskGen()
-	s.contributor.lastLeaseRenew = time.Time{}
-	s.contributor.tokenMintedAt = time.Time{}
-	// #2537: clear any pending/delivered credential state with the task.
-	s.contributor.pendingToken = ""
-	s.contributor.credentialDelivered = false
-	s.contributor.pendingExternalTask = nil
+	var abandonedAt time.Time
+	if !keepTask {
+		abandonedAt = s.contributor.runStartLocked()
+		s.contributor.currentTask = nil
+		// #2568: bump the generation on release so a re-`ready` abandon fences any
+		// later message echoing the old generation for the just-abandoned task.
+		s.contributor.currentTaskGen = h.nextTaskGen()
+		s.contributor.lastLeaseRenew = time.Time{}
+		s.contributor.tokenMintedAt = time.Time{}
+		// #2537: clear any pending/delivered credential state with the task.
+		s.contributor.pendingToken = ""
+		s.contributor.credentialDelivered = false
+		s.contributor.pendingExternalTask = nil
+	}
 	s.contributor.mu.Unlock()
 	if wasBusyElsewhere {
 		s.logBusyElsewhereChange(false, "", "ready")
@@ -4944,9 +4954,11 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		// no-work-right-now reasons (contribution_suspended, hub_not_ready,
 		// no_matching_work). Record the reason on the connection so the ops
 		// tab can show WHY this clanker is idle, then send it.
-		s.contributor.mu.Lock()
-		s.contributor.noteIdleReasonLocked(task.Reason, time.Now())
-		s.contributor.mu.Unlock()
+		if !keepTask {
+			s.contributor.mu.Lock()
+			s.contributor.noteIdleReasonLocked(task.Reason, time.Now())
+			s.contributor.mu.Unlock()
+		}
 		if err := s.contributor.send(*task); err != nil {
 			// ErrCloseSent is expected teardown, not a hub defect (#16496):
 			// the heartbeat loop closed this socket while selection ran, and
