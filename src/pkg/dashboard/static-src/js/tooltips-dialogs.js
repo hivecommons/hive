@@ -529,7 +529,7 @@
         } else if (choices.length > 1) {
           choiceHtml = '<select id="' + id + '" class="hive-dialog-select campaigns-input" aria-describedby="' + errId + '" data-initial-focus>' + choices.map(c => '<option value="' + hiveDialogEscape(c.value) + '">' + hiveDialogEscape(c.label || c.value) + '</option>').join('') + '</select>';
         }
-        overlay.innerHTML = `<div class="hive-dialog" role="dialog" aria-modal="true" aria-labelledby="${id}-title">
+        overlay.innerHTML = `<div class="hive-dialog${cfg.wide ? ' hive-dialog-wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="${id}-title">
           <div id="${id}-title" class="hive-dialog-title">${hiveDialogEscape(cfg.title || 'Input')}</div>
           <label for="${id}" class="hive-dialog-label">${hiveDialogEscape(cfg.label || cfg.message || cfg.title || '')}</label>
           ${choiceHtml || `<input id="${id}" class="hive-dialog-input" type="text" value="${hiveDialogEscape(cfg.defaultValue || '')}" placeholder="${hiveDialogEscape(cfg.placeholder || '')}" autocomplete="off"${Array.isArray(cfg.options) && cfg.options.length ? ' list="' + id + '-list"' : ''} aria-describedby="${errId}" data-initial-focus>`}

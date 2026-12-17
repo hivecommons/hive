@@ -4391,6 +4391,7 @@
     .acmm-recommend-skip { color: var(--muted); }
     .acmm-recommend-reason { font-size: var(--fs-2xs); color: var(--muted); }
     .hive-dialog { width: 460px; max-width: 92vw; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow: auto; padding: var(--sp-8); }
+    .hive-dialog-wide { width: 720px; }
     .tabbed-modal-shell { display:flex; flex-direction:column; overflow:hidden; }
     .tabbed-modal-strip { flex:0 0 auto; }
     .tabbed-modal-body { flex:1 1 auto; min-height:0; overflow:auto; }
@@ -4411,6 +4412,8 @@
     .modal-sheet-close:hover, .modal-sheet-close:focus-visible { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
     .hive-dialog-label { display: block; font-size: var(--fs-base); color: var(--muted); line-height: 1.45; margin-bottom: var(--sp-3); }
     .hive-dialog-input { width: 100%; box-sizing: border-box; padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r); background: var(--panel); color: var(--fg); font: inherit; }
+    .hive-dialog-select { width: 100%; box-sizing: border-box; }
+    .hive-dialog-select + .hive-dialog-label { margin-top: var(--sp-4); }
     .hive-dialog-error { min-height: 1.2em; margin-top: var(--sp-3); font-size: var(--fs-sm); color: var(--red); }
     .hive-dialog-check { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-sm); color: var(--muted); margin: calc(-1 * var(--sp-4)) 0 var(--sp-6); cursor: pointer; }
     .hive-confirm-scroll > .hive-dialog-check { margin-top: 0; }
@@ -76021,7 +76024,16 @@ function burnAreaChart() {
         }
         return { value: n, label: label };
       });
-      const answer = await hivePrompt({ title: 'Publish spec', label: 'Spec this session handed over (read-only; the title comes from the file). The hive pushes hive-session/' + s.id + ' and files the spec in ' + s.workspace_repo + '. To change the title, edit the issue after publishing, or ask the session to change it in the file and open Publish spec… again.', confirmLabel: 'Publish', choices: choices, select: { label: 'Publish as', value: sessionKind, options: SESSIONS_PUBLISH_KINDS }, validate: sessionsCheckPublishName });
+      const specLabel = choices.length > 1 ? 'Choose one of ' + choices.length + ' specs.' : 'Spec this session handed over.';
+      const answer = await hivePrompt({
+        title: 'Publish spec',
+        wide: true,
+        label: specLabel + ' Titles come from the hand-off files and are read-only. The hive pushes hive-session/' + s.id + ' and files the spec in ' + s.workspace_repo + '. To change the title, edit the issue after publishing, or ask the session to change it in the file and open Publish spec… again.',
+        confirmLabel: 'Publish',
+        choices: choices,
+        select: { label: 'Publish as', value: sessionKind, options: SESSIONS_PUBLISH_KINDS },
+        validate: sessionsCheckPublishName,
+      });
       if (!answer) return;
       const name = typeof answer === 'string' ? answer : answer.value;
       const kind = (answer && typeof answer === 'object' && answer.select) ? sessionsPublishKind(answer.select) : sessionKind;
@@ -77627,7 +77639,7 @@ function burnAreaChart() {
         } else if (choices.length > 1) {
           choiceHtml = '<select id="' + id + '" class="hive-dialog-select campaigns-input" aria-describedby="' + errId + '" data-initial-focus>' + choices.map(c => '<option value="' + hiveDialogEscape(c.value) + '">' + hiveDialogEscape(c.label || c.value) + '</option>').join('') + '</select>';
         }
-        overlay.innerHTML = `<div class="hive-dialog" role="dialog" aria-modal="true" aria-labelledby="${id}-title">
+        overlay.innerHTML = `<div class="hive-dialog${cfg.wide ? ' hive-dialog-wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="${id}-title">
           <div id="${id}-title" class="hive-dialog-title">${hiveDialogEscape(cfg.title || 'Input')}</div>
           <label for="${id}" class="hive-dialog-label">${hiveDialogEscape(cfg.label || cfg.message || cfg.title || '')}</label>
           ${choiceHtml || `<input id="${id}" class="hive-dialog-input" type="text" value="${hiveDialogEscape(cfg.defaultValue || '')}" placeholder="${hiveDialogEscape(cfg.placeholder || '')}" autocomplete="off"${Array.isArray(cfg.options) && cfg.options.length ? ' list="' + id + '-list"' : ''} aria-describedby="${errId}" data-initial-focus>`}
