@@ -36,8 +36,8 @@ var (
 // The Your turn group's bands say what the person has to do (inspect,
 // decide, ...); card_group "your-turn" returns all of them.
 var (
-	issueCardBandKeys = []string{"inspect", "decide", "review", "triage", "admit", "your-turn-other", "check-finished", "to-close", "unexplained", "covered-by-pr", "waiting-on-item", "human-hold", "reporter-confirm", "queued", "working", "held", "not-work"}
-	prCardBandKeys    = []string{"inspect", "decide", "approve", "merge-by-hand", "review", "triage", "admit", "your-turn-other", "to-close", "unexplained", "waiting-on-item", "human-hold", "author-update", "bot-rebase", "working", "will-merge", "held", "draft"}
+	issueCardBandKeys = []string{"inspect", "decide", "review", "triage", "admit", "your-turn-other", "check-finished", "to-close", "unexplained", "covered-by-pr", "waiting-on-item", "human-hold", "reporter-confirm", "queued", "working", "held", "not-work", "writeback-suppressed"}
+	prCardBandKeys    = []string{"inspect", "decide", "approve", "merge-by-hand", "review", "triage", "admit", "your-turn-other", "to-close", "unexplained", "waiting-on-item", "human-hold", "author-update", "bot-rebase", "working", "will-merge", "held", "draft", "writeback-suppressed"}
 	cardGroupKeys     = []string{"your-turn", "waiting-elsewhere", "held", "blocked", "actionable-now", "outside"}
 )
 

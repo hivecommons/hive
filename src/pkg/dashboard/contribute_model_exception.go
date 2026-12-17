@@ -91,6 +91,45 @@ func (h *ContributeWSHub) admittedByModelException(p *ContributorProfile, model,
 	return !ok
 }
 
+// SetContributorModelException copies an owner-granted (or removed) model
+// exception onto that contributor's live connections and re-runs the Model
+// Filter on each, so a hold lifts or applies at once (#24654). A connection
+// otherwise keeps the profile copy it took when it connected, so an exception
+// granted afterwards would be ignored — a relay held when Reject Unknown
+// Models was turned on stays held, and one admitted by a since-removed
+// exception keeps being served — until the relay reconnects.
+func (h *ContributeWSHub) SetContributorModelException(contributorID string, ex *ContributorModelException) {
+	if h == nil || contributorID == "" {
+		return
+	}
+	h.mu.RLock()
+	var targets []*ContributorConnection
+	for _, c := range h.connections {
+		c.mu.Lock()
+		matches := c.profile != nil && (c.profile.ContributorID == contributorID || strings.EqualFold(c.profile.GitHubUsername, contributorID))
+		c.mu.Unlock()
+		if matches {
+			targets = append(targets, c)
+		}
+	}
+	h.mu.RUnlock()
+	for _, c := range targets {
+		c.mu.Lock()
+		if c.profile != nil {
+			if ex == nil {
+				c.profile.ModelException = nil
+			} else {
+				// Copy, so a later edit of the saved profile cannot mutate the
+				// exception live connections run against.
+				cp := *ex
+				c.profile.ModelException = &cp
+			}
+		}
+		c.mu.Unlock()
+		h.recheckConnectionModel(c)
+	}
+}
+
 // modelExceptionRevision identifies the stored exception and its contributor.
 // Unrelated profile updates (for example task counters) do not invalidate it.
 func modelExceptionRevision(p *ContributorProfile) string {
@@ -162,6 +201,9 @@ func (s *Server) handleContributorModelExceptionPut(w http.ResponseWriter, r *ht
 	}
 	s.auditModelException(p, "model_exception_granted", fmt.Sprintf("models=%s effort=%s expires=%s",
 		strings.Join(models, ","), effort, expires.Format(time.RFC3339)))
+	if s.contributeHub != nil {
+		s.contributeHub.SetContributorModelException(r.PathValue("id"), p.ModelException)
+	}
 	jsonResponse(w, map[string]any{"ok": true, "model_exception": p.ModelException})
 }
 
@@ -175,6 +217,9 @@ func (s *Server) handleContributorModelExceptionDelete(w http.ResponseWriter, r 
 	}
 	if changed {
 		s.auditModelException(p, "model_exception_removed", "")
+	}
+	if s.contributeHub != nil {
+		s.contributeHub.SetContributorModelException(r.PathValue("id"), nil)
 	}
 	jsonResponse(w, map[string]any{"ok": true})
 }
