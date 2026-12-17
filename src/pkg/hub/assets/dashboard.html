@@ -329,12 +329,21 @@
        tokens.css carries the light palette under body.light-mode; this page
        adds a handful of hardcoded darks of its own (the body gradient and the
        frosted header) that the token flip cannot reach, so they are
-       overridden here. Everything else follows the tokens. */
-    body.light-mode { background:
-        radial-gradient(circle at 18% 8%, #80bfff2e, transparent 24rem),
-        radial-gradient(circle at 86% 4%, #f4c75f29, transparent 20rem),
-        linear-gradient(180deg, #f7f8fa 0%, var(--bg) 48%, #eef1f5 100%); }
-    body.light-mode .site-header { background: #f7f8fad9; border-bottom-color: #11242e14; }
+       overridden here as page-scoped aliases, mirroring how :root carries
+       the dark ones. Everything else follows the tokens. */
+    body.light-mode {
+      --hub-light-glow-a: #80bfff2e;
+      --hub-light-glow-b: #f4c75f29;
+      --hub-light-page-top: #f7f8fa;
+      --hub-light-page-bottom: #eef1f5;
+      --hub-light-header-bg: #f7f8fad9;
+      --hub-light-header-line: #11242e14;
+      background:
+        radial-gradient(circle at 18% 8%, var(--hub-light-glow-a), transparent 24rem),
+        radial-gradient(circle at 86% 4%, var(--hub-light-glow-b), transparent 20rem),
+        linear-gradient(180deg, var(--hub-light-page-top) 0%, var(--bg) 48%, var(--hub-light-page-bottom) 100%);
+    }
+    body.light-mode .site-header { background: var(--hub-light-header-bg); border-bottom-color: var(--hub-light-header-line); }
 
     /* ── Skin Jam banner and Skin of the Week (RFC #22969 S-50) ──
        Spotlight surfaces over the marketplace catalogue, both filled by
@@ -1151,7 +1160,7 @@
        persists at hive.hub.theme.mode; applying the body class here, before
        first paint, avoids a flash of the dark page when light was chosen.
        tokens.css carries the light palette under body.light-mode; the few
-       hardcoded darks this page adds are overridden in its own <style>. */
+       hardcoded darks this page adds are overridden in its own style block. */
     (function () {
       try {
         if (localStorage.getItem('hive.hub.theme.mode') === 'light') {
