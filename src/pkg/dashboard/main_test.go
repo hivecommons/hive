@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/keystore"
 )
 
@@ -41,6 +42,7 @@ import (
 // leaking traffic — the same "make it impossible, don't rely on discipline"
 // posture as TestMain in pkg/hub (#2287).
 func TestMain(m *testing.M) {
+	testutil.RefuseInAgentPane()
 	// Belt and braces: proxy env vars could otherwise route a dial that looks
 	// like loopback to an external proxy.
 	for _, v := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
