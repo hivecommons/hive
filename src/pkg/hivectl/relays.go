@@ -208,11 +208,13 @@ func (s *ProfileStore) ForgetInstanceCredentials(name string) error {
 		instance.Path(), instance.EnvPath(), instance.EnvPath() + ".bak",
 		filepath.Join(instance.dir, "gh-auth.env"),
 		filepath.Join(instance.dir, "contributor-gh-token.cache"),
+		instance.githubHostsPath(),
 	} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("remove %s: %w", path, err)
 		}
 	}
+	_ = os.Remove(instance.GitHubSignInDir())
 	return nil
 }
 
