@@ -1536,6 +1536,75 @@ type ReviewerHandoff struct {
 	At  time.Time
 }
 
+// FixerCandidate is one agent the fix loop considered for a PR and why it was
+// ruled out.
+type FixerCandidate struct {
+	Name   string
+	Mode   string
+	Reason string
+}
+
+// NoPusherDetail explains a no-push-capable-fixer escalation.
+type NoPusherDetail struct {
+	// Owner and OwnerMode are the agent that owns the PR and its mode.
+	Owner     string
+	OwnerMode string
+	// Candidates are the fixers considered, with the reason each was refused.
+	Candidates []FixerCandidate
+	// Suggested is the agent to name as review.fixer_agent; SuggestedMode is
+	// the mode it needs, empty when it already pushes.
+	Suggested     string
+	SuggestedMode string
+}
+
+// DraftFix is a ready-to-apply branch holding another agent's repair.
+type DraftFix struct {
+	Branch string
+}
+
+// NoPusherSnippet renders the hive.yaml excerpt that gives the hive a
+// push-capable fixer.
+func NoPusherSnippet(d NoPusherDetail) string {
+	agent, mode := d.Suggested, d.SuggestedMode
+	if agent == "" {
+		agent, mode = "quality", "ISSUES_AND_PRS"
+	}
+	var b strings.Builder
+	b.WriteString("review:\n  fixer_agent: " + agent + "\n  fixer_fallback_agents: [ci-maintainer]\n")
+	if mode != "" {
+		b.WriteString("agents:\n  " + agent + ":\n    enabled: true\n    mode: " + mode + "\n")
+	}
+	return b.String()
+}
+
+func writeNoPusherDetail(b *strings.Builder, d *NoPusherDetail, drafts []DraftFix) {
+	if d != nil {
+		fmt.Fprintf(b, "The PR is owned by agent `%s`", d.Owner)
+		if d.OwnerMode != "" {
+			fmt.Fprintf(b, ", which runs in mode `%s`. Only ISSUES_AND_PRS and above get a credential with contents:write", d.OwnerMode)
+		}
+		b.WriteString(". Fixers considered:\n\n")
+		for _, c := range d.Candidates {
+			fmt.Fprintf(b, "- `%s`", c.Name)
+			if c.Mode != "" {
+				fmt.Fprintf(b, " (%s)", c.Mode)
+			}
+			fmt.Fprintf(b, ": %s\n", c.Reason)
+		}
+		b.WriteString("\nTo let the hive repair it by itself, set this in hive.yaml:\n\n```yaml\n")
+		b.WriteString(NoPusherSnippet(*d))
+		b.WriteString("```\n\n")
+		b.WriteString("Until a fixer is configured the hive will not re-dispatch fixes for this PR; once one is, remove `" + NeedsHumanLabel + "` and the loop resumes.\n\n")
+	}
+	if len(drafts) > 0 {
+		b.WriteString("**A draft fix already exists.** Another agent pushed it but could not open a second PR. Apply it with:\n\n```sh\n")
+		for _, dr := range drafts {
+			fmt.Fprintf(b, "git fetch origin %s && git merge --no-edit FETCH_HEAD   # on this PR's branch, then push\n", dr.Branch)
+		}
+		b.WriteString("```\n\n")
+	}
+}
+
 // Evidence is everything the escalation comment renders about one PR.
 type Evidence struct {
 	// Attempts is the number of distinct fix attempts (red heads with
@@ -1559,6 +1628,13 @@ type Evidence struct {
 	// NoPusher selects the wording for an escalation raised because no agent
 	// of this hive can push a repair to the PR (hivecommons/hive#20677).
 	NoPusher bool
+	// NoPusherDetail names who owns the PR and why each candidate fixer was
+	// ruled out; it makes the NoPusher wording actionable. nil renders the
+	// generic wording.
+	NoPusherDetail *NoPusherDetail
+	// DraftFixes are branches another agent pushed with a repair it could not
+	// open as a PR (hivecommons/hive#24923); they are offered ready to apply.
+	DraftFixes []DraftFix
 	// AgentNote is the latest note an agent left on the escalated head,
 	// quoted so the person sees the blocker the fixer named, not only the
 	// check annotations (hivecommons/hive#22265). nil when there is none.
@@ -1636,6 +1712,7 @@ func commentBody(ev Evidence, h *ReviewerHandoff) string {
 	if ev.NoPusher {
 		b.WriteString("This PR is red and no agent of this hive can push a fix to its branch: the agent that owns it runs in a mode whose credential cannot push contents, and no push-capable fixer agent is configured and enabled. ")
 		b.WriteString("Rather than re-dispatch rework that would be refused, the hive escalated it right away. Fix it by hand, or give the hive a push-capable fixer (`review.fixer_agent` / `review.fixer_fallback_agents`).\n\n")
+		writeNoPusherDetail(&b, ev.NoPusherDetail, ev.DraftFixes)
 	} else if ev.Exhausted {
 		fmt.Fprintf(&b, "This PR has stayed red on the same commit through **%d delivered fix re-dispatch%s** with no new commit pushed (%d distinct red head%s seen). ", ev.ReEngagements, plural2(ev.ReEngagements), attempts, plural(attempts))
 	} else {
@@ -1662,6 +1739,9 @@ func commentBody(ev Evidence, h *ReviewerHandoff) string {
 		b.WriteString("**No further automated pass is coming.** One reviewer pass per PR is the whole\n")
 		b.WriteString("ladder: the reviewer work list excludes `" + ReviewerPassedLabel + "` rows permanently, so from\n")
 		b.WriteString("here this PR is a human's or it is nobody's.\n\n")
+	}
+	if !ev.NoPusher && len(ev.DraftFixes) > 0 {
+		writeNoPusherDetail(&b, nil, ev.DraftFixes)
 	}
 	writeAgentNote(&b, ev.AgentNote)
 	if len(ev.FailingChecks) > 0 {
