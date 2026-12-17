@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.268.1)
+
+### Fixed
+
+- The Activity Monitor no longer lists closed or merged PRs in the "Needs human" chip or tracker rows. The `addPR` builder now filters out `State == "closed"` items before they enter the tracker, matching the behavior `addIssue` already had for issues. Fixes stale rows that inflated the count and caused decision endpoint "is not open" errors ([#24830](https://github.com/hivecommons/hive/pull/24830)).
+
 ## 2026-12-17 (v6.268.0)
 
 ### Added
