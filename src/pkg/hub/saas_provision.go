@@ -440,9 +440,14 @@ type SaaSHive struct {
 	// authoritative and is never blanked by the reconcile.
 	IssueFilter *config.IssueFilterConfig `json:"issue_filter,omitempty"`
 	ACMMLevel   int                       `json:"acmm_level"`
-	Status      string                    `json:"status"`
-	CreatedAt   string                    `json:"created_at"`
-	Subdomain   string                    `json:"subdomain"`
+	// Description is the owner's answer to "what does this hive work on?" from
+	// the Request-a-Hive wizard (#24810). It is delivered to the spoke with the
+	// claim push and becomes project.description there; after that the spoke's
+	// Settings field owns it. Empty = the requester left it blank.
+	Description string `json:"description,omitempty"`
+	Status      string `json:"status"`
+	CreatedAt   string `json:"created_at"`
+	Subdomain   string `json:"subdomain"`
 	// VanityURL is the friendly dashboard URL derived from the claimed project
 	// (e.g. hosted-<org>-<repo>-*.hive.hivecommons.dev), set at ASSIGN time. Its
 	// presence is the explicit marker that a placeholder has been claimed —
