@@ -114,7 +114,7 @@ func TestPrivacyStoreNilReceiver(t *testing.T) {
 // private, only to the identities on its effective access list — the owner
 // included only when listed.
 func TestViewerCanSeeItem(t *testing.T) {
-	rw := Viewer{Identity: "bole", Role: "read-write"}
+	rw := Viewer{Identity: "bole", Role: "read-write", Access: map[string]string{"bole": "read-write"}}
 	ro := Viewer{Identity: "bole", Role: "read"}
 	owner := Viewer{Identity: "ana", Role: "owner"}
 	if !rw.CanSeeItem(Privacy{}) || !owner.CanSeeItem(Privacy{}) {
@@ -138,8 +138,9 @@ func TestViewerCanSeeItem(t *testing.T) {
 
 // ListedPrivate intersects the stored list with live hive access: a listed
 // identity that lost hive access (or holds only read there) is denied, and a
-// hive with no allowlist lets the caller's own role stand. Identity matching
-// folds case and the legacy github: prefix.
+// hive with no resolvable owner or read-write entry denies every private
+// list (fail closed). Identity matching folds case and the legacy github:
+// prefix.
 func TestViewerListedPrivate(t *testing.T) {
 	list := []string{"bole"}
 	if (Viewer{Identity: "", Role: "owner"}).ListedPrivate(list) {
@@ -152,12 +153,13 @@ func TestViewerListedPrivate(t *testing.T) {
 		t.Fatal("an unlisted identity passes a private list")
 	}
 	// Case and the github: wire form fold to the same identity.
-	if !(Viewer{Identity: "GitHub:Bole", Role: "read-write"}).ListedPrivate(list) {
+	if !(Viewer{Identity: "GitHub:Bole", Role: "read-write", Access: map[string]string{"bole": "read-write"}}).ListedPrivate(list) {
 		t.Fatal("the github: wire form of a listed login is denied")
 	}
-	// No allowlist to intersect against: the caller's own role stands.
-	if !(Viewer{Identity: "bole", Role: "read-write"}).ListedPrivate(list) {
-		t.Fatal("a listed read-write viewer is denied on an allowlist-less hive")
+	// No resolvable hive access to intersect against: deny, do not trust the
+	// stored list or the caller's own role.
+	if (Viewer{Identity: "bole", Role: "read-write"}).ListedPrivate(list) {
+		t.Fatal("a listed viewer passes a private list when no live hive access can be resolved")
 	}
 	// The live allowlist downgrades or revokes a listed identity.
 	if (Viewer{Identity: "bole", Role: "read-write", Access: map[string]string{"bole": "read"}}).ListedPrivate(list) {
@@ -338,16 +340,17 @@ func TestVisibleItemsFilters(t *testing.T) {
 		{Source: "plaud", ID: "rec-3", FolderID: secret.ID},
 		{Source: "plaud", ID: "rec-4", Mailbox: MailboxTrash},
 	}
-	listed := Viewer{Identity: "bole", Role: "read-write"}
+	live := map[string]string{"ana": "owner", "bole": "read-write", "cyd": "read-write"}
+	listed := Viewer{Identity: "bole", Role: "read-write", Access: live}
 	got := fs.VisibleItems(listed, items)
 	if len(got) != 3 || got[0].ID != "rec-1" || got[1].ID != "rec-2" || got[2].ID != "rec-3" {
 		t.Fatalf("listed viewer sees %v, want rec-1, rec-2 and rec-3", got)
 	}
-	unlisted := Viewer{Identity: "cyd", Role: "read-write"}
+	unlisted := Viewer{Identity: "cyd", Role: "read-write", Access: live}
 	if got := fs.VisibleItems(unlisted, items); len(got) != 1 || got[0].ID != "rec-1" {
 		t.Fatalf("unlisted viewer sees %v, want only rec-1", got)
 	}
-	owner := Viewer{Identity: "ana", Role: "owner"}
+	owner := Viewer{Identity: "ana", Role: "owner", Access: live}
 	got = fs.VisibleItems(owner, items)
 	if len(got) != 2 || got[0].ID != "rec-1" || got[1].ID != "rec-4" {
 		t.Fatalf("owner sees %v, want rec-1 and the trashed rec-4 (unlisted on both private lists)", got)

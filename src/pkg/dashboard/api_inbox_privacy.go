@@ -49,15 +49,19 @@ func (s *Server) inboxAccessPeople() []InboxPerson {
 	}
 	d := s.deps.Config.Dashboard
 	seen := map[string]bool{}
-	for _, entry := range d.AuthorizedUsers {
+	for i, entry := range d.AuthorizedUsers {
 		name, role := splitDashboardAccessEntry(entry)
 		if name == "" {
 			continue
 		}
 		if role == "" {
-			role = config.RoleRead
-			if len(seen) == 0 {
+			// Same rule as config.AuthorizedRole: the FIRST allowlist entry
+			// defaults to owner, every later roleless entry defaults to read.
+			// The index, not the count of accepted entries, decides.
+			if i == 0 {
 				role = config.RoleOwner
+			} else {
+				role = config.RoleRead
 			}
 		}
 		if !config.RoleAtLeast(role, config.RoleReadWrite) {
@@ -122,14 +126,16 @@ func (s *Server) inboxEffectiveAccess(requested []string) []string {
 	for _, p := range s.inboxAccessPeople() {
 		live[config.IdentityMatchKey(p.Identity)] = true
 	}
+	// No owner or read-write identity to intersect against: a private list
+	// cannot be resolved, so it is empty and nobody is granted.
+	if len(live) == 0 {
+		return []string{}
+	}
 	out := []string{}
 	seen := map[string]bool{}
 	for _, raw := range requested {
 		key := config.IdentityMatchKey(raw)
-		if key == "" || seen[key] {
-			continue
-		}
-		if len(live) > 0 && !live[key] {
+		if key == "" || seen[key] || !live[key] {
 			continue
 		}
 		seen[key] = true
@@ -221,6 +227,12 @@ func (s *Server) handleInboxFolderPrivacy(w http.ResponseWriter, r *http.Request
 	if !requireInboxShareRole(w, r) {
 		return
 	}
+	// Changing a folder's privacy is folder lifecycle, owner only: a listed
+	// non-owner cannot widen a private folder or narrow a public one.
+	if !isOwnerRole(r.Header.Get("X-Hive-Role")) {
+		jsonError(w, "owner access required", http.StatusForbidden)
+		return
+	}
 	svc, ok := s.inboxService(w)
 	if !ok {
 		return
@@ -297,25 +309,29 @@ func (s *Server) inboxSetFolderPrivacy(svc *inbox.Service, id string, p inbox.Pr
 
 // inboxHiddenFactSlugs returns the Knowledge slugs of Inbox items the caller
 // may not see, so the Knowledge list, search, export and MCP reads can drop
-// them. A hidden item must not surface as a fact elsewhere. It returns nil
-// when the Inbox is unavailable or the item read fails, so unrelated
-// Knowledge reads keep working rather than hiding everything.
-func (s *Server) inboxHiddenFactSlugs(r *http.Request) map[string]bool {
+// them. A hidden item must not surface as a fact elsewhere.
+func (s *Server) inboxHiddenFactSlugs(r *http.Request) (map[string]bool, bool) {
 	return s.inboxHiddenFactSlugsForViewer(s.inboxViewer(r), requestUser(r), r.Context())
 }
 
 // inboxHiddenFactSlugsForViewer is the viewer-explicit form used by surfaces
 // with no dashboard request, such as the public MCP projection.
-func (s *Server) inboxHiddenFactSlugsForViewer(viewer inbox.Viewer, user string, reqCtx context.Context) map[string]bool {
+//
+// resolved is false when the Inbox item read fails: the caller cannot tell
+// which Knowledge facts are inbox-backed, so every fact must be withheld
+// rather than returning nil and letting the filter expose them. No Inbox at
+// all is resolved with nothing hidden.
+func (s *Server) inboxHiddenFactSlugsForViewer(viewer inbox.Viewer, user string, reqCtx context.Context) (map[string]bool, bool) {
 	if s == nil || s.deps == nil || s.deps.Inbox == nil {
-		return nil
+		return nil, true
 	}
 	svc := s.deps.Inbox
 	ctx, cancel := context.WithTimeout(reqCtx, inboxListTimeout)
 	defer cancel()
 	items, err := svc.Items(ctx)
 	if err != nil && len(items) == 0 {
-		return nil
+		// Fail closed: the caller cannot resolve inbox visibility.
+		return nil, false
 	}
 	fs := svc.Folders()
 	if fs != nil {
@@ -336,7 +352,7 @@ func (s *Server) inboxHiddenFactSlugsForViewer(viewer inbox.Viewer, user string,
 			hidden[slug] = true
 		}
 	}
-	return hidden
+	return hidden, true
 }
 
 // inboxVisibleKeys returns the set of item keys the caller may see.

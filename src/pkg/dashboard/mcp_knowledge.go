@@ -285,16 +285,10 @@ func (s *Server) publicListing(tags []string) ([]knowledge.Fact, map[string]stru
 	// The public projection has no dashboard identity, so every Inbox-backed
 	// fact is invisible to it: an Inbox item is never public knowledge.
 	if s.deps.Inbox != nil {
-		hidden := s.inboxHiddenFactSlugsForViewer(inbox.Viewer{}, "", s.deps.Ctx)
-		if len(hidden) > 0 {
-			kept := make([]knowledge.Fact, 0, len(all))
-			for _, f := range all {
-				if !hidden[strings.TrimSpace(f.Slug)] {
-					kept = append(kept, f)
-				}
-			}
-			all = kept
-		}
+		// Fail closed: an inbox read error withholds every fact from the
+		// public projection rather than guessing which ones are inbox-backed.
+		hidden, resolved := s.inboxHiddenFactSlugsForViewer(inbox.Viewer{}, "", s.deps.Ctx)
+		all = factsAfterInboxHidden(all, hidden, resolved)
 	}
 	slugs := make(map[string]struct{}, len(all))
 	for _, f := range all {

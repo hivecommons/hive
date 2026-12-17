@@ -54,6 +54,13 @@
       return out;
     }
 
+    // The dialog title is written into the modal's innerHTML, and the name
+    // arrives through a dispatcher data-arg (untrusted: a folder name is only
+    // trimmed and length-capped). Escape it here so a hostile name renders as
+    // inert text; never concatenate an action arg into markup raw.
+    function inboxFolderPrivacyTitle(name) {
+      return 'Privacy for “' + escapeHtml(name || 'folder') + '”';
+    }
     function inboxFolderPrivacyOpen(folderId, name) {
       if (!inboxPrivacyCanEdit()) return;
       const id = folderId || 'inbox';
@@ -64,7 +71,7 @@
       } else {
         current = (((_inboxCache || {}).folders) || []).find(f => f.id === id) || { private: false, access: [] };
       }
-      kbShowModal('Privacy for “' + (name || 'folder') + '”',
+      kbShowModal(inboxFolderPrivacyTitle(name),
         inboxPrivacyDialogHtml('folder', current, 'Default: owner and read-write see this folder; Archive and Trash are owner-only until changed. A private folder is visible only to the people checked.'),
         { width: '460px' });
       const el = document.getElementById('inbox-privacy-private');

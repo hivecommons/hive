@@ -352,8 +352,24 @@ func (s *Server) handleInboxTranscriptions(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
+	// A hidden in-flight item must not leak its source and id through the
+	// progress poll. Resolve the visible keys and keep only those; an item
+	// that cannot be resolved is withheld (fail closed).
+	visible := s.inboxVisibleKeys(r, svc)
 	w.Header().Set("Cache-Control", "no-store")
-	jsonResponse(w, InboxTranscriptionsResponse{Active: svc.ActiveTranscriptions()})
+	jsonResponse(w, InboxTranscriptionsResponse{Active: filterVisibleTranscriptions(svc.ActiveTranscriptions(), visible)})
+}
+
+// filterVisibleTranscriptions drops in-flight transcriptions of items the
+// caller cannot see, so the progress poll never names a hidden item.
+func filterVisibleTranscriptions(active []inbox.ActiveTranscription, visible map[string]bool) []inbox.ActiveTranscription {
+	kept := make([]inbox.ActiveTranscription, 0, len(active))
+	for _, a := range active {
+		if visible[inbox.Key(a.Source, a.ID)] {
+			kept = append(kept, a)
+		}
+	}
+	return kept
 }
 
 // InboxSourceStatus is one configured source as the Inbox header shows it.

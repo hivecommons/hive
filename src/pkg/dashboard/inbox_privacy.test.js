@@ -61,3 +61,11 @@ test('an empty access list renders the explicit nobody message', () => {
   assert.match(out, /no owner or read-write people/i);
   assert.doesNotMatch(out, /type="checkbox"/);
 });
+
+test('a hostile folder name renders inert text in the dialog title', () => {
+  const src = [fnSrc('inboxFolderPrivacyTitle'), "return inboxFolderPrivacyTitle('<img src=x onerror=alert(1)>');"].join('\n');
+  // eslint-disable-next-line no-new-func
+  const title = new Function('escapeHtml', src)(escapeHtml);
+  assert.doesNotMatch(title, /<img/i, title);
+  assert.match(title, /&lt;img src=x onerror=alert\(1\)&gt;/, title);
+});

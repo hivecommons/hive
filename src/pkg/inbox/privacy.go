@@ -226,8 +226,8 @@ func IdentityKey(id string) string {
 
 // Viewer is the requesting identity as the Inbox sees it: the identity, its
 // role, and the hive's live access list (identity key -> role). An empty
-// Access map means the hive has no allowlist to intersect against, so the
-// caller's own role stands in.
+// Access map means no owner or read-write identity could be resolved, so a
+// private list cannot be intersected and every private entry is denied.
 type Viewer struct {
 	Identity string
 	Role     string
@@ -260,11 +260,15 @@ func (v Viewer) ListedPrivate(access []string) bool {
 	if !listed {
 		return false
 	}
-	if len(v.Access) > 0 {
-		role, ok := v.Access[key]
-		if !ok || !config.RoleAtLeast(role, config.RoleReadWrite) {
-			return false
-		}
+	// The list must also resolve against live hive access. An empty map means
+	// no owner or read-write identity could be resolved to intersect against,
+	// and the answer is deny rather than trust the stored list.
+	if len(v.Access) == 0 {
+		return false
+	}
+	role, ok := v.Access[key]
+	if !ok || !config.RoleAtLeast(role, config.RoleReadWrite) {
+		return false
 	}
 	return true
 }

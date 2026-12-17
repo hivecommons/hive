@@ -542,7 +542,17 @@ func (s *Server) handleKnowledgeSearch(w http.ResponseWriter, r *http.Request) {
 // filterHiddenInboxFacts drops Knowledge facts that back an Inbox item the
 // caller may not see, so a private item cannot resurface through Knowledge.
 func (s *Server) filterHiddenInboxFacts(r *http.Request, facts []knowledge.Fact) []knowledge.Fact {
-	hidden := s.inboxHiddenFactSlugs(r)
+	hidden, resolved := s.inboxHiddenFactSlugs(r)
+	return factsAfterInboxHidden(facts, hidden, resolved)
+}
+
+// factsAfterInboxHidden removes facts whose slug backs a hidden Inbox item.
+// When inbox visibility could not be resolved (resolved false) it returns
+// nothing: fail closed rather than expose facts that may be private.
+func factsAfterInboxHidden(facts []knowledge.Fact, hidden map[string]bool, resolved bool) []knowledge.Fact {
+	if !resolved {
+		return []knowledge.Fact{}
+	}
 	if len(hidden) == 0 {
 		return facts
 	}

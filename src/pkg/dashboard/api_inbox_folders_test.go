@@ -172,7 +172,7 @@ func TestInboxFolderDeleteReturnsItemsToInbox(t *testing.T) {
 		t.Fatalf("move = %d: %s", rec.Code, rec.Body.String())
 	}
 	var del InboxFolderDeleteResponse
-	rec = doFolderPost(s, "/api/inbox/folders/"+created.Folder.ID+"/delete", "read-write", "ana", map[string]string{})
+	rec = doFolderPost(s, "/api/inbox/folders/"+created.Folder.ID+"/delete", "owner", "ana", map[string]string{})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete = %d: %s", rec.Code, rec.Body.String())
 	}

@@ -13,10 +13,11 @@ import (
 // Inbox folders, Apple Mail style (hivecommons/hive#24421): user-created
 // folders with a stable id and a display name, per-identity sidecar state
 // (pkg/inbox/folders.go), each item in at most one folder, unfiled items
-// being the Inbox. Folder writes are owner/read-write like the other Inbox
-// actions that change an item; a read-only viewer still sees folders and
-// items in GET /api/inbox. Deleting a folder returns its items to the Inbox
-// and deletes nothing.
+// being the Inbox. Creating a folder and filing items among public folders
+// are owner/read-write; renaming, deleting and changing folder privacy, and
+// any move into or out of a private folder, are owner-only, so a listed
+// non-owner cannot dissolve a private folder into the public root. Deleting a
+// folder returns its items to the Inbox and deletes nothing.
 
 // maxInboxFolderMoveItems bounds one bulk move.
 const maxInboxFolderMoveItems = 500
@@ -76,9 +77,9 @@ func (s *Server) handleInboxFolderCreate(w http.ResponseWriter, r *http.Request)
 	jsonStatusResponse(w, http.StatusCreated, InboxFolderResponse{Folder: f})
 }
 
-// handleInboxFolderRename (owner or read-write) changes a folder's display
-// name; the id, and so every membership, stays. Audited as
-// inbox_folder_rename.
+// handleInboxFolderRename (owner only) changes a folder's display name; the
+// id, and so every membership, stays. Folder lifecycle is owner-only, so a
+// read-writer cannot rename a folder. Audited as inbox_folder_rename.
 func (s *Server) handleInboxFolderRename(w http.ResponseWriter, r *http.Request) {
 	if !requireInboxShareRole(w, r) {
 		return
@@ -89,6 +90,10 @@ func (s *Server) handleInboxFolderRename(w http.ResponseWriter, r *http.Request)
 	}
 	fs, ok := s.inboxFolderStore(w, svc)
 	if !ok {
+		return
+	}
+	if !isOwnerRole(r.Header.Get("X-Hive-Role")) {
+		jsonError(w, "owner access required", http.StatusForbidden)
 		return
 	}
 	var req struct {
@@ -120,8 +125,10 @@ type InboxFolderDeleteResponse struct {
 	Returned int `json:"returned"`
 }
 
-// handleInboxFolderDelete (owner or read-write) removes a folder and returns
-// its items to the Inbox. No item is ever deleted. Audited as
+// handleInboxFolderDelete (owner only) removes a folder and returns its items
+// to the Inbox. No item is ever deleted. Folder lifecycle is owner-only, so a
+// listed non-owner cannot dissolve a private folder into the public root. The
+// returned count names only memberships the caller can see. Audited as
 // inbox_folder_delete.
 func (s *Server) handleInboxFolderDelete(w http.ResponseWriter, r *http.Request) {
 	if !requireInboxShareRole(w, r) {
@@ -135,16 +142,32 @@ func (s *Server) handleInboxFolderDelete(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	if !isOwnerRole(r.Header.Get("X-Hive-Role")) {
+		jsonError(w, "owner access required", http.StatusForbidden)
+		return
+	}
 	user, id := requestUser(r), strings.TrimSpace(r.PathValue("id"))
 	if _, visible := s.inboxFolderVisibleToRequest(r, fs, id); !visible {
 		jsonError(w, inbox.ErrFolderNotFound.Error(), http.StatusNotFound)
 		return
 	}
-	returned, err := fs.DeleteFolder(user, id)
-	if err != nil {
+	// Count only the memberships the caller can already see, so the response
+	// cannot reveal how many hidden items the folder held.
+	visible := s.inboxVisibleKeys(r, svc)
+	visibleReturned := 0
+	if items, err := svc.Items(r.Context()); err == nil || len(items) > 0 {
+		fs.ApplyTo(items, user)
+		for _, it := range items {
+			if visible[it.Key()] && it.FolderID == id {
+				visibleReturned++
+			}
+		}
+	}
+	if _, err := fs.DeleteFolder(user, id); err != nil {
 		s.inboxFolderWriteError(w, err)
 		return
 	}
+	returned := visibleReturned
 	s.auditFromRequest(r, "inbox_folder_delete", auditDetail("folder", id, "returned", strconv.Itoa(returned), "actor", user), "")
 	jsonResponse(w, InboxFolderDeleteResponse{Returned: returned})
 }
@@ -209,10 +232,36 @@ func (s *Server) handleInboxFolderMove(w http.ResponseWriter, r *http.Request) {
 	fs.ApplyTo(all, user)
 	fs.ApplyMailState(all, user)
 	visible := make(map[string]bool, len(all))
+	byKey := make(map[string]inbox.Item, len(all))
 	viewer := s.inboxViewer(r)
 	for _, it := range all {
+		byKey[it.Key()] = it
 		if fs.ItemVisible(viewer, it) {
 			visible[it.Key()] = true
+		}
+	}
+	// Moving items into or out of a private folder is owner-only. A listed
+	// non-owner must not be able to dissolve a private folder into the public
+	// root, or hide a public item by filing it into a private folder.
+	owner := isOwnerRole(r.Header.Get("X-Hive-Role"))
+	privateTarget := false
+	if f, ok := fs.Folder("", folderID); ok {
+		privateTarget = f.Private
+	}
+	if !owner {
+		for _, it := range req.Items {
+			if it.Source == "" || it.ItemID == "" {
+				continue
+			}
+			src := byKey[inbox.Key(it.Source, it.ItemID)]
+			if f, ok := fs.Folder("", src.FolderID); ok && f.Private {
+				jsonError(w, "owner access required", http.StatusForbidden)
+				return
+			}
+		}
+		if privateTarget {
+			jsonError(w, "owner access required", http.StatusForbidden)
+			return
 		}
 	}
 	moved := 0

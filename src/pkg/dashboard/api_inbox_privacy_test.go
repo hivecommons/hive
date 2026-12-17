@@ -11,6 +11,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/inbox"
+	"github.com/hivecommons/hive/pkg/knowledge"
 )
 
 // Inbox privacy: default visibility (owner and read-write; Archive and Trash
@@ -242,12 +243,18 @@ func TestInboxPrivacyCustomFolder(t *testing.T) {
 	if !hasFolder(listAs(s, config.RoleOwner, "ana"), created.Folder.ID) {
 		t.Fatal("listed owner does not see the private custom folder")
 	}
-	// Renaming and deleting a hidden folder answer like an unknown one.
-	if rec := inboxReq(s, http.MethodPost, "/api/inbox/folders/"+created.Folder.ID+"/rename", map[string]string{"name": "x"}, config.RoleReadWrite, "bole"); rec.Code != http.StatusNotFound {
-		t.Fatalf("rename of a hidden folder = %d, want 404", rec.Code)
+	// Folder lifecycle is owner-only: a read-writer, listed or not, cannot
+	// rename or delete the folder and cannot change its privacy.
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/folders/"+created.Folder.ID+"/rename", map[string]string{"name": "x"}, config.RoleReadWrite, "bole"); rec.Code != http.StatusForbidden {
+		t.Fatalf("rename by a read-writer = %d, want 403", rec.Code)
 	}
-	if rec := inboxReq(s, http.MethodPost, "/api/inbox/folders/"+created.Folder.ID+"/delete", map[string]string{}, config.RoleReadWrite, "bole"); rec.Code != http.StatusNotFound {
-		t.Fatalf("delete of a hidden folder = %d, want 404", rec.Code)
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/folders/"+created.Folder.ID+"/delete", map[string]string{}, config.RoleReadWrite, "bole"); rec.Code != http.StatusForbidden {
+		t.Fatalf("delete by a read-writer = %d, want 403", rec.Code)
+	}
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/privacy/folder", map[string]any{
+		"folder_id": created.Folder.ID, "private": false, "access": []string{},
+	}, config.RoleReadWrite, "bole"); rec.Code != http.StatusForbidden {
+		t.Fatalf("privacy change by a read-writer = %d, want 403", rec.Code)
 	}
 }
 
@@ -308,8 +315,8 @@ func TestInboxPrivacyMoveDoesNotReveal(t *testing.T) {
 		t.Fatalf("folder private = %d", rec.Code)
 	}
 	move := map[string]any{"items": []map[string]string{{"source": "plaud", "item_id": "rec-1"}}, "folder_id": created.Folder.ID}
-	if rec := inboxReq(s, http.MethodPost, "/api/inbox/folders/move", move, config.RoleReadWrite, "bole"); rec.Code != http.StatusNotFound {
-		t.Fatalf("move into a hidden folder = %d, want 404", rec.Code)
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/folders/move", move, config.RoleReadWrite, "bole"); rec.Code != http.StatusForbidden {
+		t.Fatalf("move into a private folder by a read-writer = %d, want 403", rec.Code)
 	}
 	// A private item hidden from bole cannot be moved by bole either.
 	if rec := inboxReq(s, http.MethodPost, "/api/inbox/privacy/item", map[string]any{
@@ -320,5 +327,116 @@ func TestInboxPrivacyMoveDoesNotReveal(t *testing.T) {
 	toInbox := map[string]any{"items": []map[string]string{{"source": "plaud", "item_id": "rec-1"}}, "folder_id": ""}
 	if rec := inboxReq(s, http.MethodPost, "/api/inbox/folders/move", toInbox, config.RoleReadWrite, "bole"); rec.Code != http.StatusNotFound {
 		t.Fatalf("move of a hidden item = %d, want 404", rec.Code)
+	}
+}
+
+// A listed non-owner cannot dissolve a private folder into the public root,
+// and the delete response never counts memberships the caller cannot see.
+func TestInboxPrivacyListedNonOwnerCannotDissolvePrivateFolder(t *testing.T) {
+	s := newInboxPrivacyTestServer(t)
+	rec := inboxReq(s, http.MethodPost, "/api/inbox/folders", map[string]string{"name": "Secret"}, config.RoleReadWrite, "ana")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+	}
+	var created InboxFolderResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	// File a visible item so the move-out below starts from the folder.
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/folders/move", map[string]any{
+		"items": []map[string]string{{"source": "plaud", "item_id": "rec-1"}}, "folder_id": created.Folder.ID,
+	}, config.RoleOwner, "ana"); rec.Code != http.StatusOK {
+		t.Fatalf("move in = %d: %s", rec.Code, rec.Body.String())
+	}
+	// Bole is listed on the private folder.
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/privacy/folder", map[string]any{
+		"folder_id": created.Folder.ID, "private": true, "access": []string{"ana", "bole"},
+	}, config.RoleOwner, "ana"); rec.Code != http.StatusOK {
+		t.Fatalf("set private = %d: %s", rec.Code, rec.Body.String())
+	}
+	if !hasFolder(listAs(s, config.RoleReadWrite, "bole"), created.Folder.ID) {
+		t.Fatal("listed read-writer does not see the private folder")
+	}
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/folders/"+created.Folder.ID+"/delete", map[string]string{}, config.RoleReadWrite, "bole"); rec.Code != http.StatusForbidden {
+		t.Fatalf("listed read-writer delete = %d, want 403", rec.Code)
+	}
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/folders/"+created.Folder.ID+"/rename", map[string]string{"name": "Renamed"}, config.RoleReadWrite, "bole"); rec.Code != http.StatusForbidden {
+		t.Fatalf("listed read-writer rename = %d, want 403", rec.Code)
+	}
+	moveOut := map[string]any{"items": []map[string]string{{"source": "plaud", "item_id": "rec-1"}}, "folder_id": ""}
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/folders/move", moveOut, config.RoleReadWrite, "bole"); rec.Code != http.StatusForbidden {
+		t.Fatalf("listed read-writer move out = %d, want 403", rec.Code)
+	}
+	if !hasFolder(listAs(s, config.RoleReadWrite, "bole"), created.Folder.ID) {
+		t.Fatal("the private folder was dissolved by a listed non-owner")
+	}
+}
+
+// Access people use the same roleless default rule as config.AuthorizedRole:
+// only the first allowlist entry defaults to owner.
+func TestInboxPrivacyAccessPeopleRolelessDefault(t *testing.T) {
+	s, deps := apiServer(t)
+	deps.Config.Dashboard.AuthorizedUsers = []string{"alice", "bob", "cyd:read-write"}
+	got := map[string]string{}
+	for _, p := range s.inboxAccessPeople() {
+		got[p.Identity] = p.Role
+	}
+	if got["alice"] != config.RoleOwner {
+		t.Errorf("first roleless entry = %q, want owner", got["alice"])
+	}
+	if _, ok := got["bob"]; ok {
+		t.Errorf("second roleless entry is offered as eligible, want read and excluded: %+v", got)
+	}
+	if got["cyd"] != config.RoleReadWrite {
+		t.Errorf("explicit read-write = %q", got["cyd"])
+	}
+}
+
+// The transcription progress poll never names an item the caller cannot see.
+func TestInboxPrivacyTranscriptionsFilterHidden(t *testing.T) {
+	active := []inbox.ActiveTranscription{
+		{Source: "plaud", ID: "rec-1"},
+		{Source: "plaud", ID: "rec-hidden"},
+	}
+	kept := filterVisibleTranscriptions(active, map[string]bool{inbox.Key("plaud", "rec-1"): true})
+	if len(kept) != 1 || kept[0].ID != "rec-1" {
+		t.Fatalf("kept = %+v, want only the visible item", kept)
+	}
+}
+
+// Deleting a visible folder counts only memberships the caller can see.
+func TestInboxPrivacyFolderDeleteCountHidesPrivateItems(t *testing.T) {
+	s := newInboxPrivacyTestServer(t)
+	rec := inboxReq(s, http.MethodPost, "/api/inbox/folders", map[string]string{"name": "Mixed"}, config.RoleReadWrite, "ana")
+	var created InboxFolderResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	move := map[string]any{"items": []map[string]string{{"source": "plaud", "item_id": "rec-1"}}, "folder_id": created.Folder.ID}
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/folders/move", move, config.RoleOwner, "ana"); rec.Code != http.StatusOK {
+		t.Fatalf("move = %d: %s", rec.Code, rec.Body.String())
+	}
+	// The item is private to bole; owner ana is not listed, so it is hidden
+	// and the folder's visible membership count is zero.
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/privacy/item", map[string]any{
+		"source": "plaud", "item_id": "rec-1", "private": true, "access": []string{"bole"},
+	}, config.RoleOwner, "ana"); rec.Code != http.StatusOK {
+		t.Fatalf("item private = %d", rec.Code)
+	}
+	rec = inboxReq(s, http.MethodPost, "/api/inbox/folders/"+created.Folder.ID+"/delete", map[string]string{}, config.RoleOwner, "ana")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete = %d: %s", rec.Code, rec.Body.String())
+	}
+	var del InboxFolderDeleteResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &del)
+	if del.Returned != 0 {
+		t.Fatalf("returned = %d, want 0 visible memberships", del.Returned)
+	}
+}
+
+// Knowledge facts fail closed when inbox visibility cannot be resolved.
+func TestInboxPrivacyKnowledgeFailsClosedOnReadError(t *testing.T) {
+	facts := []knowledge.Fact{{Slug: "a"}, {Slug: "b"}}
+	if got := factsAfterInboxHidden(facts, nil, false); len(got) != 0 {
+		t.Fatalf("unresolved inbox read returned %d facts, want 0 (fail closed)", len(got))
+	}
+	if got := factsAfterInboxHidden(facts, map[string]bool{"a": true}, true); len(got) != 1 || got[0].Slug != "b" {
+		t.Fatalf("resolved filter = %+v, want only b", got)
 	}
 }
