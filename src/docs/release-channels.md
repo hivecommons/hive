@@ -242,7 +242,8 @@ normal path is:
    value that already exists. During an open daily or weekly window,
    **Upgrade now** and bulk **Upgrade** count as that window's upgrade:
    the schedule won't restart the hive again if the channel advances.
-   Upgrading before the window opens leaves it available.
+   Upgrading before the window opens, or selecting a hive already at the
+   channel target, leaves the window available.
 
    Owners and hub admins can use **Start now** on a delayed scheduled
    upgrade to skip its staggered wait. The upgrade still uses the normal

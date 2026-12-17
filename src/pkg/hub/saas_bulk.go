@@ -331,19 +331,30 @@ func (s *HubServer) bulkRestartOrUpgrade(h *SaaSHive, id, username, action strin
 	}
 	latestSHA := reach.SHA
 
-	// Resolve the target before locking: GHCR must not serialize bulk workers.
-	// Once locked, use current schedule state and hold the lock through arming
-	// so a scheduled sweep cannot spend the same window in between.
-	s.upgradeScheduleMu.Lock()
-	defer s.upgradeScheduleMu.Unlock()
 	if action == bulkActionUpgrade && latestSHA != "" {
+		// Resolve the target before locking: GHCR must not serialize bulk workers.
+		// Hold the schedule lock through arming so a sweep cannot spend the same window.
+		s.upgradeScheduleMu.Lock()
+		defer s.upgradeScheduleMu.Unlock()
 		stored := loadSaaSHive(id)
 		if stored == nil {
 			return BulkHiveResult{HiveID: id, Error: "hive not found"}
 		}
-		if err := s.consumeManualUpgradeWindow(stored, reach.Channel, username); err != nil {
-			s.logger.Warn("bulk upgrade not armed — could not consume scheduled window", "hive_id", id, "error", err)
-			return BulkHiveResult{HiveID: id, Error: "could not record the scheduled upgrade"}
+		s.mu.RLock()
+		atTarget := false
+		for i := range s.registry.Hives {
+			reg := &s.registry.Hives[i]
+			if reg.ID == id {
+				atTarget = sameCommit(reg.GitHash, latestSHA)
+				break
+			}
+		}
+		s.mu.RUnlock()
+		if !atTarget {
+			if err := s.consumeManualUpgradeWindow(stored, reach.Channel, username); err != nil {
+				s.logger.Warn("bulk upgrade not armed — could not consume scheduled window", "hive_id", id, "error", err)
+				return BulkHiveResult{HiveID: id, Error: "could not record the scheduled upgrade"}
+			}
 		}
 	}
 
@@ -354,6 +365,9 @@ func (s *HubServer) bulkRestartOrUpgrade(h *SaaSHive, id, username, action strin
 	// to hold write access into the spoke's cluster.
 	delivered := false
 	if action == bulkActionRestart {
+		// The restart rewrites the whole record, including schedule fields.
+		// Serialize that write with schedule updates, but not the rest of delivery.
+		s.upgradeScheduleMu.Lock()
 		if rh := loadSaaSHive(id); rh != nil {
 			rh.RequestedRestartAt = time.Now().UTC().Format(time.RFC3339)
 			if err := saveSaaSHive(rh); err != nil {
@@ -362,6 +376,7 @@ func (s *HubServer) bulkRestartOrUpgrade(h *SaaSHive, id, username, action strin
 				delivered = true
 			}
 		}
+		s.upgradeScheduleMu.Unlock()
 	}
 
 	s.mu.Lock()

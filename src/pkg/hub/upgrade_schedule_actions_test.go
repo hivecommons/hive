@@ -62,6 +62,33 @@ func landScheduleTarget(s *HubServer, sha string) {
 	delete(s.heartbeatUpgrade, scheduleActionHive)
 }
 
+func TestBulkUpgradeAtTargetLeavesScheduleAvailable(t *testing.T) {
+	s, now := scheduleActionFixture(t, AutoUpgradeModeDaily, 13)
+	t.Setenv(candidateRespectAutoUpgradeScheduleEnv, "1")
+	revisions := map[string]string{ReleaseChannelCandidate: scheduleTargetA}
+	stubChannelRevisions(t, revisions)
+	stubChannelImageVerificationUnavailable(t)
+	landScheduleTarget(s, scheduleTargetA)
+	s.registry.Hives[0].ImageRef = "ghcr.io/hivecommons/hive:candidate"
+
+	if result := s.applyBulkAction(bulkActionUpgrade, "", scheduleActionHive, "alice"); !result.Ok {
+		t.Fatalf("bulk upgrade failed: %+v", result)
+	}
+	if got := loadSaaSHive(scheduleActionHive).AutoUpgradeLastFired; got != "" {
+		t.Fatalf("already-current bulk upgrade spent the window on %s", got)
+	}
+
+	landScheduleTarget(s, scheduleTargetA)
+	s.registry.Hives[0].ImageRef = "ghcr.io/hivecommons/hive:candidate"
+	revisions[ReleaseChannelCandidate] = scheduleTargetB
+	resetChannelRevisionCache(t)
+	*now = now.Add(4 * time.Hour)
+	s.triggerAutoUpgrades()
+	if got := s.heartbeatUpgrade[scheduleActionHive]; got != scheduleTargetB {
+		t.Fatalf("scheduled upgrade armed %q, want %q", got, scheduleTargetB)
+	}
+}
+
 func TestManualUpgradeConsumesOnlyAnOpenSchedule(t *testing.T) {
 	for _, tc := range []struct {
 		name, mode, fireDate, nextTarget string
