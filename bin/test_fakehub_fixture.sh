@@ -219,6 +219,11 @@ if [ "$RIG_OK" = "1" ]; then
   OUT="$(AGENT_MODEL=fake-model "$FAKE_CLAUDE" --model fake-model --effort low -p 'second probe')" ; CODE=$?
   check "flag-laden one-shot exits 0" "0" "$CODE"
   contains "flag-laden one-shot ends on the sentinel" "$OUT" "HIVE_VERDICT:"
+  OUT="$("$FAKE_CLAUDE" -p 'HIVE_FAKE: verdict="complete — fixture PR" mode=work work_ms=0')"
+  check "quoted verdict preserves the whole reason" "HIVE_VERDICT: complete — fixture PR" "${OUT##*$'\n'}"
+  touch "$WORK/verdict=expanded"
+  OUT="$(cd "$WORK" && "$FAKE_CLAUDE" -p 'HIVE_FAKE: work_ms=0 verdict=*')"
+  check "bare verdict values are not globbed" "HIVE_VERDICT: *" "${OUT##*$'\n'}"
   OUT="$("$FAKE_CLAUDE" -p 'HIVE_FAKE: mode=fail exit_code=7
 scripted failure task')" ; CODE=$?
   check "fail mode exits with the scripted code" "7" "$CODE"
@@ -473,6 +478,36 @@ JSON
     if wait_state '.tasks[] | select(.task_id == "disconnect-1") | .state == "disconnected"'; then
       pass "the hub dropped the connection as scripted"
       check "the disconnected task's lease is reclaimed" "0" "$(fake_state '.leases.by_task | length')"
+      kill "$RELAY_PID" 2>/dev/null
+      wait "$RELAY_PID" 2>/dev/null
+      RELAY_PID=""
+      # Use a fresh client: the relay resumes local work rather than asking
+      # for a new assignment if it reconnects while still working.
+      if node -e '
+        const WebSocket = require("ws");
+        const ws = new WebSocket(process.argv[1]);
+        const send = (msg) => ws.send(JSON.stringify(msg));
+        const deadline = setTimeout(() => process.exit(1), 10000);
+        let completion;
+        ws.on("message", (data) => {
+          const msg = JSON.parse(data.toString());
+          if (msg.type === "auth_challenge") send({ type: "auth_response", registration_token: "fake-registration-token" });
+          if (msg.type === "auth_ok") send({ type: "ready" });
+          if (msg.type === "task_assign" && msg.task_id === "disconnect-1") {
+            // Hold the re-offered lease beyond its original fault delay.
+            completion = setTimeout(() => {
+              send({ type: "task_complete", task_id: msg.task_id, task_gen: msg.task_gen });
+              ws.close();
+            }, 3000);
+          }
+        });
+        ws.on("close", () => { clearTimeout(completion); clearTimeout(deadline); });
+      ' "ws://127.0.0.1:$HUB_PORT/contribute"; then
+        check "the re-offered task completes without a second scripted disconnect" "completed" \
+              "$(fake_state '.tasks[] | select(.task_id == "disconnect-1") | .state')"
+      else
+        fail "the fresh client received and completed the re-offered task"
+      fi
     else
       fail "the hub disconnected and reclaimed the lease within 60s"
       tail -n 15 "$WORK/relay-f5b.log" 2>/dev/null | sed 's/^/        relay| /'

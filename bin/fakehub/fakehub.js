@@ -247,6 +247,7 @@ const state = {
   leases: { by_contributor: {}, by_task: {} },
   tasks: [],
 };
+const firedDisconnects = new Set();
 
 function newConnection() {
   const conn = {
@@ -327,15 +328,17 @@ function handleConnection(ws, fixture) {
 
   send({ type: 'auth_challenge' });
 
-  // Task faults are armed at assignment time, not fixture-load time, so two
-  // relay connections against one hub each get the scripted fault on their
-  // own assignment. Timers are cleared on close so a disconnected client
-  // cannot be revoked afterwards.
+  // Arm faults at assignment time and clear timers on close. A scripted
+  // disconnect is consumed only when it fires, so a re-offer can finish.
   const faultTimers = [];
   const armTaskFaults = (task) => {
     const faults = task.faults || {};
-    if (Number.isFinite(faults.disconnect_after_ms) && faults.disconnect_after_ms >= 0) {
+    if (Number.isFinite(faults.disconnect_after_ms) && faults.disconnect_after_ms >= 0 &&
+        !firedDisconnects.has(task.task_id)) {
       faultTimers.push(setTimeout(() => {
+        if (state.leases.by_task[task.task_id]?.connection_id !== conn.id ||
+            ws.readyState !== WebSocket.OPEN) return;
+        firedDisconnects.add(task.task_id);
         console.log(`fakehub: scripted disconnect after ${faults.disconnect_after_ms}ms on task ${task.task_id}`);
         try {
           ws.close(1000, 'fixture disconnect');

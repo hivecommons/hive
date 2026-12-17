@@ -77,7 +77,8 @@ fields are ignored, never removed):
 - Task `faults` are armed at assignment time:
   - `revoke_after_ms` — the hub sends `task_revoke` and takes the lease back;
   - `disconnect_after_ms` — the hub drops the socket mid-task and reclaims
-    the lease on disconnect, the way a real hub does.
+    the lease on disconnect, the way a real hub does. This fires once per
+    task, so the task can finish after it is offered again.
 - An empty `tasks` list answers every `ready` with `task_unavailable`
   (`no_matching_work`).
 - `schema` is the fixture/`/_fake/state` contract version; a fixture with a
@@ -154,19 +155,27 @@ node bin/contributor-relay.js
 curl "http://127.0.0.1:$HUB_PORT/_fake/state" | jq '.leases.by_contributor'
 ```
 
-With the published image:
+The published image listens on port 8080 on the container's loopback by
+default. To run the relay on the host, opt in to a container-wide bind and
+publish the port on **host loopback only**:
 
 ```bash
-docker run -d --name fakehub -p 8080:8080 \
+docker run -d --name fakehub -p 127.0.0.1:8080:8080 -e FAKEHUB_HOST=0.0.0.0 \
   -v "$PWD/fixture.json:/fixture.json:ro" -e FAKEHUB_FIXTURE=/fixture.json \
   ghcr.io/hivecommons/hive-fakehub:v6.x.y
 # hub at ws://127.0.0.1:8080/contribute — fake-claude is inside the image at
 # /usr/local/bin/fake-claude; copy or mount it where the relay runs.
 ```
 
+For a CI sidecar, set `FAKEHUB_HOST=0.0.0.0` on an isolated container
+network shared only with trusted test clients and don't publish the port.
+Never expose the fixture to untrusted clients: `/_fake/state` requires no
+authentication and includes raw frames, and registration returns a known
+fixture token by default. Use synthetic data and tokens only.
+
 Environment: `FAKEHUB_PORT` (fixed port; default ephemeral, discovered via
-the port-file argument), `FAKEHUB_HOST` (default `127.0.0.1`; the image sets
-`0.0.0.0`), `FAKEHUB_FIXTURE` (fixture path), `FAKEHUB_IDLE_TIMEOUT_MS`
+the port-file argument; the image sets 8080), `FAKEHUB_HOST` (default
+`127.0.0.1`), `FAKEHUB_FIXTURE` (fixture path), `FAKEHUB_IDLE_TIMEOUT_MS`
 (optional: exit after that much time with no traffic, so a forgotten
 container does not leak forever).
 

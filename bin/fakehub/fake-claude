@@ -77,13 +77,15 @@ done
 
 # Directive lines in the prompt override the env, so one fixture scripts
 # per-task behaviour without one environment per task.
+directive_pair='^[[:blank:]]*([a-z_]+)=("([^"]*)"|([^"[:blank:]]*))([[:blank:]]+|$)'
 while IFS= read -r line; do
   case "$line" in
     'HIVE_FAKE:'*)
       directive="${line#HIVE_FAKE:}"
-      for kv in $directive; do
-        key="${kv%%=*}"
-        value="${kv#*=}"
+      while [[ $directive =~ $directive_pair ]]; do
+        key="${BASH_REMATCH[1]}"
+        value="${BASH_REMATCH[3]:-${BASH_REMATCH[4]}}"
+        directive="${directive#"${BASH_REMATCH[0]}"}"
         case "$key" in
           mode)      MODE="$value" ;;
           work_ms)   WORK_MS="$value" ;;

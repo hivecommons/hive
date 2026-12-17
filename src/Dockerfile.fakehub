@@ -54,12 +54,10 @@ COPY --chmod=0644 bin/fakehub/fixture.example.json /usr/local/share/hive/fakehub
 
 ENV NODE_PATH=/opt/hive/fakehub/node_modules \
     FAKEHUB_FIXTURE=/usr/local/share/hive/fakehub/fixture.example.json \
-    FAKEHUB_HOST=0.0.0.0 \
     FAKEHUB_PORT=8080
 
-# The env block above makes a bare `docker run -p 8080:8080 <image>` serve
-# the example fixture on 8080. A fixture of your own rides in via
-# -v "$PWD/fixture.json:/fixture.json" -e FAKEHUB_FIXTURE=/fixture.json.
+# The server defaults to container loopback. Off-container access requires
+# setting FAKEHUB_HOST explicitly on a trusted test network.
 EXPOSE 8080
 
 # Non-root, like every runtime image here: the fixture is driven from another
