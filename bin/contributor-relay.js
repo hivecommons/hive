@@ -2588,6 +2588,7 @@ const initialRepoScopes = repoScopesFromEnv(process.env, rawHubList.length);
 const initialScopeVersion = repoScopeVersionFromEnv(process.env, initialRepoScopes);
 const hubs = rawHubList.map((url, i) => makeHub(url, rawTokenList[i] || rawTokenList[0], initiallyDisabledHubs[i], initialContributorIds[i] || '', initialRepoScopes[i], initialScopeVersion));
 auditLevelsFromEnv(process.env, hubs.length).forEach((level, i) => { hubs[i].auditLevel = level; });
+hubSharesFromEnv(process.env, hubs.length).forEach((share, i) => { hubs[i].share = share; });
 // Index into hubs[] of the hub we are currently soliciting work from (sent it
 // the last 'ready'), or that owns currentTask. Round-robins forward on an
 // explicit task_unavailable from the active hub; sticks with the same hub
