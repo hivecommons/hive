@@ -25826,3 +25826,53 @@ test('#24538 no quota reading holds by default as quota_unmeasurable, and the op
     assert.deepStrictEqual([d.admit, d.reason], [true, 'unprovisioned']);
   } finally { console.warn = warn; console.log = log; teardown(admit); }
 });
+
+// GitHub login hold (follow-up to #24538): a 401 from GitHub holds the relay.
+function githubHoldRelay() {
+  const relay = loadRelay({});
+  relay.setCliReady(true);
+  const sent = [];
+  relay.setWs({ readyState: 1, send: s => sent.push(JSON.parse(s)) });
+  return { relay, sent };
+}
+
+test('login_hold_v1: an HTTP 401 from gh holds the relay with login github, and a success releases it before ready', () => {
+  const warn = console.warn; console.warn = () => {};
+  const log = console.log; console.log = () => {};
+  const { relay, sent } = githubHoldRelay();
+  try {
+    relay.noteGitHubAPIResult({ ok: false, status: 403, message: 'rate limit' });
+    relay.noteGitHubAPIResult({ ok: false, status: 0, message: 'offline' });
+    assert.strictEqual(relay.loginHoldActive(), false, 'only a 401 is proof the token is dead');
+    relay.noteGitHubAPIResult({ ok: false, status: 401, message: 'Bad credentials' });
+    assert.strictEqual(relay.loginHoldActive(), true);
+    relay.noteGitHubAPIResult({ ok: false, status: 401, message: 'Bad credentials' });
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', server_capabilities: ['login_hold_v1'] }));
+    assert.strictEqual(sent.some(m => m.type === 'ready'), false, 'ready is withheld while GitHub rejects the token');
+    assert.deepStrictEqual(loginHoldFrames(sent).map(m => [m.state, m.login]), [['held', 'github']], 'one frame per transition');
+    assert.strictEqual(JSON.parse(fs.readFileSync(relay.RELAY_STATUS_FILE, 'utf8')).login_hold.login, 'github');
+    sent.length = 0;
+    relay.noteGitHubAPIResult({ ok: true, status: 200 });
+    const types = sent.map(m => m.type + (m.state ? ':' + m.state : ''));
+    assert.strictEqual(relay.loginHoldActive(), false);
+    assert.ok(types.indexOf('login_hold:released') >= 0 && types.indexOf('login_hold:released') < types.indexOf('ready'), JSON.stringify(types));
+  } finally { console.warn = warn; console.log = log; teardown(relay); }
+});
+
+test('login_hold_v1: the periodic check asks gh for /user and an expired AI tool login does not release a GitHub hold', () => {
+  const warn = console.warn; console.warn = () => {};
+  const log = console.log; console.log = () => {};
+  const { relay, sent } = githubHoldRelay();
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', server_capabilities: ['login_hold_v1'] }));
+    let asked = null;
+    relay.checkGitHubLogin((args, cb) => { asked = args; cb({ ok: false, status: 401, message: 'Bad credentials' }); });
+    assert.deepStrictEqual(asked, ['/user']);
+    assert.strictEqual(relay.getGitHubLoginExpired(), true);
+    relay.enterLoginHold('Login expired · Please run /login');
+    assert.deepStrictEqual(loginHoldFrames(sent).map(m => m.login), ['github', 'ai_tool']);
+    relay.releaseLoginHold('test');
+    assert.strictEqual(relay.loginHoldActive(), true, 'the GitHub hold outlives the AI tool one');
+    assert.deepStrictEqual(loginHoldFrames(sent).map(m => m.login || m.state), ['github', 'ai_tool', 'github']);
+  } finally { console.warn = warn; console.log = log; teardown(relay); }
+});

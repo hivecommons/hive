@@ -2946,7 +2946,9 @@ The expired-CLI-login hold (the CLI shows "Login expired · Please run /login") 
 { "type": "login_hold", "seq": 13, "state": "released" }
 ```
 
-The hub records it on the connection and does not count a held relay as contributor-first cover. It changes no lease or assignment. `login` is `ai_tool` or `github`; this relay reports `ai_tool`. `relay-status.json` carries `login_hold` (`reason: "login_expired"`, `login`, `backend`, `since`) while held, and `hivectl relay status` shows `state: "held"`, `reason: "login_expired"` and `login`. A hub without the token never receives the frame.
+The hub records it on the connection and does not count a held relay as contributor-first cover. It changes no lease or assignment. `login` is `ai_tool` or `github`.
+
+An expired GitHub token is the same hold with `"login": "github"`. The relay's own GitHub credential (the personal token that owns the fork) is checked with `gh api /user` every `HIVE_GITHUB_LOGIN_CHECK_MS` (default 10 minutes, `0` turns the periodic check off), and any HTTP 401 on the `gh api` calls the relay already makes, such as the fork sync, starts the hold too. Only an HTTP 401 counts; a network error, a 403 (rate limit, SSO, scope) or a missing login does not. A successful answer from GitHub, for example after `gh auth login`, releases the hold by itself. While held the relay asks for no work and declines pushed work with `failure_reason: auth_required`; a task already running is not touched. If both the AI tool and GitHub logins are expired the frame names `ai_tool`, and restates as `github` once the AI tool login is back. `relay-status.json` carries `login_hold` (`reason: "login_expired"`, `login`, `backend`, `since`) while held, and `hivectl relay status` shows `state: "held"`, `reason: "login_expired"` and `login`. A hub without the token never receives the frame.
 
 ### The hub holds a contributor whose provider is out of quota
 
