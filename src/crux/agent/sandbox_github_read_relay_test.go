@@ -151,6 +151,10 @@ func TestSandboxKickAdvertisesEnrolledGitHubReadRelay(t *testing.T) {
 			if got := strings.Contains(prompt, `curl -fsS --proxy-cacert "$SSL_CERT_FILE"`); got != tc.want {
 				t.Errorf("prompt advertises relay = %v, want %v", got, tc.want)
 			}
+			wantUnauth := tc.runtime == config.SandboxRuntimeJob && !tc.want
+			if got := strings.Contains(prompt, "[hive:sandbox-github-unauthenticated]"); got != wantUnauth {
+				t.Errorf("prompt explains unauthenticated gh = %v, want %v", got, wantUnauth)
+			}
 			if got := launcher.spec.Env["HTTPS_PROXY"] != ""; got != tc.want {
 				t.Errorf("launch has relay proxy = %v, want %v", got, tc.want)
 			}

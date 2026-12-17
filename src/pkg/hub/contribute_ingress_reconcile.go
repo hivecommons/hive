@@ -269,6 +269,10 @@ func (s *HubServer) reconcileContributeIngress() {
 				failures++
 			}
 		}
+		if err := s.ensureAPIXHRIngress(cluster, ns, hubURL, h.ID); err != nil {
+			failures++
+			s.logger.Warn("API ingress reconcile failed", "hive_id", h.ID, "cluster", cluster.ID, "error", err)
+		}
 	}
 
 	// A sweep that admitted no hives at all on a hub that hosts spokes is a

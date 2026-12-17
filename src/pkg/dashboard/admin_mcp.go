@@ -181,6 +181,13 @@ func (p dashboardAdminMCPProvider) Read(_ context.Context, tool string, args map
 		}
 		return adminmcp.GitHubAPIUsageResult(data, args)
 	}
+	if tool == adminmcp.EffectiveModelsImpactRead {
+		path, err := adminmcp.EffectiveModelsImpactReadPath(args)
+		if err != nil {
+			return nil, err
+		}
+		return p.getVerified(tool, path, p.ownerVerified)
+	}
 	if adminmcp.ModelEffectivenessTool(tool) {
 		// The endpoint the dashboard reads, as the caller. window or days is
 		// checked first: the endpoint answers an unknown one with its default.

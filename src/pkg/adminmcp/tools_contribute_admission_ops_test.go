@@ -224,3 +224,17 @@ func TestContributeAdmissionRefusesStaleModelNoticeSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestContributeAdmissionMatchesBareModelName(t *testing.T) {
+	p := newAdmissionProvider()
+	p.models = []string{"opencode-go/deepseek-v4.1-flash", "gpt-5"}
+	h := admissionHandler(p)
+	preview, _ := admissionPreview(t, h, map[string]any{
+		"allow_models":          []any{"/^deepseek-v4\\.1/"},
+		"reject_unknown_models": true,
+	})
+	effects := strings.Join(preview.Effects, "\n")
+	if !strings.Contains(effects, "admitted [opencode-go/deepseek-v4.1-flash]") {
+		t.Errorf("prefixed model should be admitted:\n%s", effects)
+	}
+}
