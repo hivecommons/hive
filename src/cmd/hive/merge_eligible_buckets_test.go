@@ -88,7 +88,7 @@ func runWriteMergeEligible(t *testing.T, prs []github.PullRequest, in mergeEligi
 	})
 
 	actionable := &github.ActionableResult{PRs: github.PRResult{Items: prs, Held: in.heldPRs}}
-	writeMergeEligible(actionable, in.hold, in.org, in.escalated, false, nil, in.requireReview, in.requiredChecks,
+	writeMergeEligible(t.Context(), actionable, in.hold, in.org, in.escalated, false, nil, in.requireReview, in.requiredChecks,
 		nil, in.cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	var mergePayload struct {
@@ -530,7 +530,7 @@ func TestWriteMergeEligible_EmptyInputStillRewritesBothFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	writeMergeEligible(&github.ActionableResult{}, github.HoldResult{}, "", nil, false, nil, false, nil,
+	writeMergeEligible(t.Context(), &github.ActionableResult{}, github.HoldResult{}, "", nil, false, nil, false, nil,
 		nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	for _, p := range []string{mergeEligiblePath, ciFailingPath} {
 		var got map[string]any

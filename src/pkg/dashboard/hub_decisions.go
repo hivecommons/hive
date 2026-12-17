@@ -39,6 +39,10 @@ const (
 	// five ways, because an operator asks "why did this clanker get nothing?"
 	// before they ask which of the five it was.
 	decisionRefused = "refused"
+	// decisionHandedBack: the relay handed a held task back with task_release,
+	// or a paused task outlived the hive's maximum hold
+	// (hivecommons/hive#24537). Neither books a failure or a cooldown.
+	decisionHandedBack = "handed_back"
 )
 
 // HubDecision is one hub-side decision about one contributor.

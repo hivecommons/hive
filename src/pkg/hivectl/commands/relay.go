@@ -1,0 +1,191 @@
+package commands
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/hivecommons/hive/pkg/hivectl"
+)
+
+// `hivectl relay` (#24535): read and control a saved relay with only the
+// installed hivectl — no hive checkout and no `just`. This first slice ships
+// status and stop; start, drain, pause, resume and hand-back follow.
+
+// Seams for tests; production reads the real instance directory.
+var (
+	relayInstanceStatus = hivectl.InstanceRelayStatus
+	relayInstanceStop   = hivectl.StopRelayInstance
+	relayWatchInterval  = time.Second
+)
+
+func newRelayCommand(env *commandEnv) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "relay",
+		Short: "Read and control a saved contributor relay without a hive checkout",
+		Long: "Read and control the relay of a saved hive profile or named relay (see 'hivectl hives add --relay') " +
+			"through the files it keeps in its instance directory, ~/.config/hive/instances/<name>, and the " +
+			"container runtime its PID record names. No hive checkout or just is needed.\n\n" +
+			"'-o json' prints the versioned status object (schema " + hivectl.RelayStatusSchemaV1 + "); readers must " +
+			"ignore fields they do not know.",
+		Example: `  hivectl relay status acme-opus
+  hivectl relay status acme-opus -o json --watch
+  hivectl relay stop acme-opus -o json`,
+	}
+	cmd.AddCommand(newRelayStatusCommand(env))
+	cmd.AddCommand(newRelayStopCommand(env))
+	return cmd
+}
+
+func newRelayStatusCommand(env *commandEnv) *cobra.Command {
+	var watch bool
+	cmd := &cobra.Command{
+		Use:   "status <name>",
+		Short: "Show a relay's state, task and isolation",
+		Long: "Print one snapshot of the relay's status. With --watch, print a new one each time it changes, " +
+			"one JSON object per line with -o json, until interrupted.",
+		Args: argsExact(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return env.runRelayStatus(cmd, args[0], watch)
+		},
+	}
+	cmd.Flags().BoolVar(&watch, "watch", false, "keep printing the status on every change")
+	return cmd
+}
+
+func newRelayStopCommand(env *commandEnv) *cobra.Command {
+	return &cobra.Command{
+		Use:   "stop <name>",
+		Short: "Stop a relay and wait for it to exit",
+		Long: "End the relay and return once it and its container have exited. A container relay is stopped " +
+			"with its recorded docker or podman runtime (a krun container is removed); a native relay gets " +
+			"SIGTERM, then SIGKILL after 10 seconds. The relay's shutdown drops its hub connection, which " +
+			"releases any task it held. Stopping a relay that is not running succeeds.",
+		Args: argsExact(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return env.runRelayStop(cmd, args[0])
+		},
+	}
+}
+
+// relayTarget resolves a saved profile or relay name to its display name, the
+// hive it serves, and its instance directory.
+func (e *commandEnv) relayTarget(cmd *cobra.Command, name string) (string, string, *hivectl.ProfileStore, error) {
+	if !validOutput(e.options.output) {
+		return "", "", nil, &usageError{message: fmt.Sprintf("invalid --output %q; expected table, json, yaml, or jsonl", e.options.output)}
+	}
+	deps, err := e.hivesDeps()
+	if err != nil {
+		return "", "", nil, err
+	}
+	set, err := loadProfiles(cmd, deps, false)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if profile, relay := set.FindRelay(name); relay != nil {
+		return relay.Name, profile.Hub, deps.store.InstanceStore(relay.Name), nil
+	}
+	if profile, _ := set.Find(name); profile != nil {
+		return profile.Name, profile.Hub, deps.store.InstanceStore(profile.Name), nil
+	}
+	return "", "", nil, &usageError{message: fmt.Sprintf("no saved hive or relay named %q; see 'hivectl hives list'", name)}
+}
+
+func (e *commandEnv) runRelayStatus(cmd *cobra.Command, name string, watch bool) error {
+	display, hive, instance, err := e.relayTarget(cmd, name)
+	if err != nil {
+		return err
+	}
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !watch {
+		return e.printRelayStatus(cmd, relayInstanceStatus(ctx, display, hive, instance))
+	}
+	var last string
+	for {
+		status := relayInstanceStatus(ctx, display, hive, instance)
+		key, _ := json.Marshal(status)
+		if string(key) != last {
+			last = string(key)
+			if err := e.printRelayStatusLine(cmd, status); err != nil {
+				return err
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(relayWatchInterval):
+		}
+	}
+}
+
+func (e *commandEnv) runRelayStop(cmd *cobra.Command, name string) error {
+	display, hive, instance, err := e.relayTarget(cmd, name)
+	if err != nil {
+		return err
+	}
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, err := relayInstanceStop(ctx, instance); err != nil {
+		return fmt.Errorf("stop relay %s: %w", display, err)
+	}
+	return e.printRelayStatus(cmd, relayInstanceStatus(ctx, display, hive, instance))
+}
+
+func (e *commandEnv) printRelayStatus(cmd *cobra.Command, status hivectl.RelayStatusV1) error {
+	if e.options.output == "table" {
+		_, err := fmt.Fprintln(cmd.OutOrStdout(), relayStatusLine(status))
+		return err
+	}
+	return e.print(cmd, status)
+}
+
+// printRelayStatusLine is the --watch form: JSON is always one object per line.
+func (e *commandEnv) printRelayStatusLine(cmd *cobra.Command, status hivectl.RelayStatusV1) error {
+	switch e.options.output {
+	case "json", "jsonl":
+		return json.NewEncoder(cmd.OutOrStdout()).Encode(status)
+	default:
+		return e.printRelayStatus(cmd, status)
+	}
+}
+
+// relayStatusLine is the one-line human summary.
+func relayStatusLine(s hivectl.RelayStatusV1) string {
+	parts := []string{s.Name + ": " + s.State}
+	if s.Reason != "" {
+		parts[0] += " (" + s.Reason + ")"
+	}
+	if s.Task != nil {
+		task := "task"
+		if s.Task.Repo != "" {
+			task += " " + s.Task.Repo
+		}
+		if s.Task.Number != nil {
+			task += fmt.Sprintf("#%d", *s.Task.Number)
+		}
+		if s.Task.ID != "" {
+			task += " [" + s.Task.ID + "]"
+		}
+		parts = append(parts, task)
+	}
+	if s.Isolation != nil {
+		iso := s.Isolation.Runtime
+		if s.Isolation.Mode != "" {
+			iso += "/" + s.Isolation.Mode
+		}
+		parts = append(parts, iso)
+	}
+	if s.Hive != "" {
+		parts = append(parts, s.Hive)
+	}
+	return strings.Join(parts, " · ")
+}

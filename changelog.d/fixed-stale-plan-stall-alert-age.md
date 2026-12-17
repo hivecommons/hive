@@ -1,0 +1,1 @@
+- Plan stall alerts now freeze their reported stall duration at the time of the first emission for each action, preventing the "15h6m" age from growing hours after the plan actually stopped stalling or the issue closed.

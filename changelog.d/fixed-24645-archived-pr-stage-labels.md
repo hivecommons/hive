@@ -1,0 +1,1 @@
+- Hive stops retrying pull request stage-label writes once GitHub reports that a repository is archived and read-only, avoiding repeated fleet self-reports while keeping other permission failures visible ([#24645](https://github.com/hivecommons/hive/issues/24645)).
