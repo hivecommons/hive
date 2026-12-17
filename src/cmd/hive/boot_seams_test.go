@@ -110,6 +110,29 @@ func TestAdoptHubDeliveredClusterID(t *testing.T) {
 	}
 }
 
+// TestAdoptHubDeliveredDescription: the Request-a-Hive description (#24810)
+// fills a blank project.description, never replaces one the owner set, and is
+// dropped when it would fail config validation on the next load.
+func TestAdoptHubDeliveredDescription(t *testing.T) {
+	p := config.ProjectConfig{}
+	if !adoptHubDeliveredDescription(&p, "  Bug fixes for the Bluefin images ") || p.Description != "Bug fixes for the Bluefin images" {
+		t.Fatalf("blank description not adopted: %q", p.Description)
+	}
+	if adoptHubDeliveredDescription(&p, "other text") || p.Description != "Bug fixes for the Bluefin images" {
+		t.Fatalf("owner's description overridden: %q", p.Description)
+	}
+	blank := config.ProjectConfig{}
+	if adoptHubDeliveredDescription(&blank, "   ") || blank.Description != "" {
+		t.Fatalf("blank delivery adopted: %q", blank.Description)
+	}
+	if adoptHubDeliveredDescription(&blank, "see https://example.com") || blank.Description != "" {
+		t.Fatalf("invalid delivery adopted: %q", blank.Description)
+	}
+	if adoptHubDeliveredDescription(nil, "text") {
+		t.Fatal("nil project config reported an adoption")
+	}
+}
+
 func intp(n int) *int { return &n }
 
 var errTest = errors.New("test error")

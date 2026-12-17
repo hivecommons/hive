@@ -515,6 +515,12 @@ type HeartbeatProjectConfig struct {
 	// is only meaningful when Forge is "forgejo"; empty = leave the spoke's
 	// forgejo.forgejo_url unchanged.
 	ForgejoURL string `json:"forgejo_url,omitempty"`
+	// Description is the requester's project.description from the
+	// Request-a-Hive wizard (#24810). Sent only with an undelivered claim; the
+	// spoke adopts it only while its own description is blank. Empty = leave
+	// the spoke's description unchanged. Keep in step with
+	// spoke.HeartbeatProjectConfig.
+	Description string `json:"description,omitempty"`
 }
 
 type HeartbeatGatewayConfig struct {

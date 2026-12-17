@@ -6858,6 +6858,10 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				forgeMatched := pc.Forge == "" ||
 					(b.cfg.Project.ForgeKind() == pc.Forge &&
 						(pc.ForgejoURL == "" || b.cfg.Forgejo.URL == pc.ForgejoURL))
+				// Description (#24810): only a blank local description is
+				// filled, so a delivered one counts as matched once we have any.
+				descriptionMatched := strings.TrimSpace(pc.Description) == "" ||
+					strings.TrimSpace(b.cfg.Project.Description) != ""
 				if b.cfg.Project.Org == pc.Org &&
 					sameStringSlice(b.cfg.Project.Repos, pc.Repos) &&
 					b.cfg.Project.PrimaryRepo == pc.PrimaryRepo &&
@@ -6866,6 +6870,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					apiURLMatched &&
 					issueFilterMatched &&
 					forgeMatched &&
+					descriptionMatched &&
 					vanityMatched {
 					return // already reconciled
 				}
@@ -6897,6 +6902,12 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					b.logger.Info("adopting issue filter from hub heartbeat",
 						"require_labels", pc.IssueFilter.RequireLabels)
 					b.cfg.Project.IssueFilter = *pc.IssueFilter
+				}
+				// Adopt the owner's description from the Request-a-Hive wizard
+				// (#24810) into a blank project.description. A description the
+				// owner already set in Settings is never replaced.
+				if adoptHubDeliveredDescription(&b.cfg.Project, pc.Description) {
+					b.logger.Info("adopting project description from hub heartbeat")
 				}
 				// Adopt a Forgejo forge delivered with the claim (#22076): a
 				// hub-provisioned Forgejo hive gets its project.forge and
