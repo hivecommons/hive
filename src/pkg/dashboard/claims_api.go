@@ -605,16 +605,6 @@ func (h *ContributeWSHub) removeLegacyClaimLabelForLease(identity, key string) {
 	}
 }
 
-// claimedIssueKeys returns the canonical keys of every issue held by a claim
-// that does NOT belong to the given identity, for selectTask's exclusion set.
-func (h *ContributeWSHub) claimedIssueKeys(exceptIdentity string) map[string]bool {
-	l := h.claimsLedger()
-	if l == nil {
-		return nil
-	}
-	return l.HeldKeys(exceptIdentity)
-}
-
 // ---- HTTP ----
 
 type claimRequestBody struct {

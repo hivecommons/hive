@@ -162,7 +162,10 @@ func relayRows(p hivectl.Profile) []panes.RelayRow {
 	}
 	rows := make([]panes.RelayRow, 0, len(p.Relays))
 	for _, r := range p.Relays {
-		rows = append(rows, panes.RelayRow{Name: r.Name, Hive: p.Name, Backend: r.Backend, Model: r.Model, Effort: r.Effort})
+		rows = append(rows, panes.RelayRow{
+			Name: r.Name, Hive: p.Name, Backend: r.Backend, Model: r.Model,
+			Effort: r.Effort, QuotaReserve: r.QuotaReserve,
+		})
 	}
 	return rows
 }
@@ -378,7 +381,10 @@ func applyRelayAction(env hivesEnv, set *hivectl.ProfileSet, action panes.HivesA
 		}
 		return fmt.Sprintf("✓ removed relay %q from %q", removed.Name, hive), nil
 	}
-	relay := hivectl.Relay{Name: action.Relay, Backend: action.Backend, Model: action.Model, Effort: action.Effort}
+	relay := hivectl.Relay{
+		Name: action.Relay, Backend: action.Backend, Model: action.Model,
+		Effort: action.Effort, QuotaReserve: action.QuotaReserve,
+	}
 	if err := hivectl.ValidateRelay(relay); err != nil {
 		return "", err
 	}
@@ -405,7 +411,7 @@ func applyRelayAction(env hivesEnv, set *hivectl.ProfileSet, action panes.HivesA
 		note = "; " + note
 	}
 	if action.Kind == panes.HivesActionEditRelay {
-		updated, err := set.UpdateRelay(action.Name, relay.Backend, relay.Model, relay.Effort)
+		updated, err := set.UpdateRelay(action.Name, relay)
 		if err != nil {
 			return "", err
 		}

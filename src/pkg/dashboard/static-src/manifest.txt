@@ -170,6 +170,8 @@ js/nous.js
 js/knowledge.js
 js/email-in.js
 js/inbox.js
+js/inbox-folders.js
+js/inbox-mail.js
 js/inbox-delete.js
 js/inbox-recorder.js
 js/inbox-mail-log.js
