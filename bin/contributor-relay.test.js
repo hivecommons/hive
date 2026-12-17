@@ -1,3 +1,5 @@
+// hivecommons/hive#24860: refuse inside an agent pane, isolate tmux.
+require('./lib/test-agent-pane-guard.js');
 // Tests for bin/contributor-relay.js.
 //
 // Regression coverage for kubestellar/hive#2203 — "Contributor agent stuck in
@@ -395,6 +397,9 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
     fs.mkdirSync(path.join(detectScratch, sub), { recursive: true });
     process.env[dirVar] = path.join(detectScratch, sub);
   }
+  // Only LiteLLM tests with an explicit stub may query a proxy.
+  delete process.env.HIVE_LITELLM_ENDPOINT;
+  delete process.env.HIVE_LITELLM_API_KEY;
   // Most tests run with no quota reading and expect work to be admitted; the
   // hold-by-default behaviour (#24538) is tested by passing '' in `env`.
   process.env.HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED = 'admit';
@@ -5175,6 +5180,230 @@ test('relay status carries the quota reading with its source and reserve', () =>
     const status = JSON.parse(fs.readFileSync(bare.RELAY_STATUS_FILE, 'utf8'));
     assert.deepStrictEqual(status.quota, { source: 'unprovisioned', left_percent: null, reserve_percent: null });
   } finally { teardown(bare); }
+});
+
+test('hivectl relay pause freezes the agent and reports task_paused; resume thaws it; hand-back releases the task (#24535)', () => {
+  const relay = loadRelay({ env: { HIVE_HUB: 'wss://hub.example/contribute', HIVE_REGISTRATION_TOKEN: 'tok' } });
+  const read = () => JSON.parse(fs.readFileSync(relay.RELAY_STATUS_FILE, 'utf8'));
+  const control = (directive, fields = {}) => fs.writeFileSync(relay.RELAY_CONTROL_FILE, JSON.stringify({
+    schema: relay.RELAY_CONTROL_SCHEMA, directive, pid: process.pid, started_at: relay.relayStartedAt,
+    requested_at: '2026-12-17T10:00:00Z', ...fields }));
+  const signals = [];
+  relay.setAgentProcessSeams(() => 4242, (pid, sig) => signals.push([pid, sig]));
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor',
+      server_capabilities: ['task_pause_v1', 'task_release_v1'], task_pause_max_hold_s: 3600 }), hub);
+    const task = { task_id: 'ct-1', task_gen: 3, repo: 'org/a', number: 7, kind: 'issue', _hub: hub };
+    relay.setCurrentTask(task);
+
+    control('pause');
+    relay.checkRelayControl();
+    assert.ok(relay.getPausedTask(), 'pause freezes the current task');
+    assert.ok(signals.some(([pid, sig]) => pid === 4242 && sig === 'SIGSTOP'));
+    assert.ok(sent.some(m => m.type === 'task_paused' && m.task_id === 'ct-1' && m.task_gen === 3));
+    const paused = read();
+    assert.strictEqual(paused.control, 'pause');
+    assert.strictEqual(paused.drain, true, 'a paused relay takes no new work');
+    assert.ok(paused.current_task.paused_at);
+    assert.strictEqual(Date.parse(paused.current_task.hold_deadline) - Date.parse(paused.current_task.paused_at), 3600 * 1000);
+    const sentBefore = sent.length;
+    relay.sendTo(hub, { type: 'ready' });
+    assert.strictEqual(sent.length, sentBefore, 'a paused relay must not ask for work');
+
+    // Pausing a paused relay changes nothing.
+    const before = signals.length;
+    relay.checkRelayControl();
+    assert.strictEqual(signals.length, before);
+
+    fs.unlinkSync(relay.RELAY_CONTROL_FILE);
+    relay.checkRelayControl();
+    assert.strictEqual(relay.getPausedTask(), null);
+    assert.ok(signals.some(([pid, sig]) => pid === 4242 && sig === 'SIGCONT'));
+    assert.ok(sent.some(m => m.type === 'task_resumed' && m.task_id === 'ct-1'));
+    assert.strictEqual(read().current_task.paused_at, null);
+
+    control('hand_back');
+    relay.checkRelayControl();
+    const release = sent.find(m => m.type === 'task_release');
+    assert.ok(release, 'hand-back sends task_release');
+    assert.deepStrictEqual([release.task_id, release.task_gen, release.reason], ['ct-1', 3, 'contributor_hand_back']);
+    assert.strictEqual(relay.getCurrentTask(), null);
+    assert.strictEqual(read().hand_back.state, 'sent');
+    relay.handleMessage(JSON.stringify({ type: 'task_released', task_id: 'ct-1' }), hub);
+    assert.strictEqual(read().hand_back.state, 'released');
+    assert.strictEqual(read().drain, true, 'a relay that handed its task back asks for no new work');
+    // The same request is acted on once.
+    relay.checkRelayControl();
+    assert.strictEqual(sent.filter(m => m.type === 'task_release').length, 1);
+  } finally { teardown(relay); }
+});
+
+test('unsupported hand-back resumes a paused task even when the hub sends an out-of-range hold duration (#24535)', () => {
+  const relay = loadRelay({ env: { HIVE_HUB: 'wss://hub.example/contribute', HIVE_REGISTRATION_TOKEN: 'tok' } });
+  const signals = [];
+  relay.setAgentProcessSeams(() => 4242, (pid, sig) => signals.push([pid, sig]));
+  const control = directive => fs.writeFileSync(relay.RELAY_CONTROL_FILE, JSON.stringify({
+    schema: relay.RELAY_CONTROL_SCHEMA, directive, pid: process.pid, started_at: relay.relayStartedAt,
+    requested_at: '2026-12-17T10:00:00Z',
+  }));
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor',
+      server_capabilities: ['task_pause_v1'], task_pause_max_hold_s: Number.MAX_SAFE_INTEGER }), hub);
+    const task = { task_id: 'ct-1', task_gen: 3, repo: 'org/a', number: 7, kind: 'issue', _hub: hub };
+    relay.setCurrentTask(task);
+    relay.armTaskProgressLease();
+
+    control('pause');
+    relay.checkRelayControl();
+    assert.strictEqual(relay.getPausedTask().hold_deadline, null);
+    assert.strictEqual(relay.getTaskTimeoutHandle(), null, 'a paused task has no running progress lease');
+    assert.deepStrictEqual(signals, [[4242, 'SIGSTOP']]);
+
+    control('hand_back');
+    relay.checkRelayControl();
+    assert.deepStrictEqual(signals, [[4242, 'SIGSTOP'], [4242, 'SIGCONT']]);
+    assert.strictEqual(relay.getPausedTask(), null);
+    assert.strictEqual(relay.getCurrentTask(), task);
+    assert.ok(relay.getTaskTimeoutHandle(), 'the resumed task gets back the progress lease it had');
+    assert.ok(sent.some(m => m.type === 'task_resumed' && m.task_id === 'ct-1' && m.task_gen === 3));
+    assert.ok(!sent.some(m => m.type === 'task_release'));
+    const status = JSON.parse(fs.readFileSync(relay.RELAY_STATUS_FILE, 'utf8'));
+    assert.strictEqual(status.hand_back.state, 'unsupported');
+    assert.strictEqual(status.current_task.paused_at, null);
+  } finally {
+    clearTimeout(relay.getTaskTimeoutHandle());
+    teardown(relay);
+  }
+});
+
+function pauseTestRelay(opts = {}) {
+  const relay = loadRelay({ ...opts, env: { HIVE_HUB: 'wss://hub.example/contribute', HIVE_REGISTRATION_TOKEN: 'tok', ...(opts.env || {}) } });
+  const signals = [];
+  let root = 4242;
+  relay.setAgentProcessSeams(() => root, (pid, sig) => signals.push([pid, sig]));
+  const hub = relay.getHubs()[0];
+  const sent = [];
+  hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+  return {
+    relay, hub, sent, signals,
+    setRoot: pid => { root = pid; },
+    read: () => JSON.parse(fs.readFileSync(relay.RELAY_STATUS_FILE, 'utf8')),
+    control: (directive, requestedAt = '2026-12-17T10:00:00Z') => fs.writeFileSync(relay.RELAY_CONTROL_FILE, JSON.stringify({
+      schema: relay.RELAY_CONTROL_SCHEMA, directive, pid: process.pid, started_at: relay.relayStartedAt, requested_at: requestedAt })),
+    withdraw: () => fs.unlinkSync(relay.RELAY_CONTROL_FILE),
+    auth: caps => relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor',
+      server_capabilities: caps, task_pause_max_hold_s: 3600 }), hub),
+  };
+}
+
+test('pause is refused for a task whose hive does not take task_paused, and a failed pause is never retried (#24535)', () => {
+  const t = pauseTestRelay();
+  const warn = console.warn; console.warn = () => {};
+  try {
+    t.relay.setCliReady(true);
+    // contribute.pause_max_hold_s: 0, or a hub older than task_pause_v1.
+    t.auth(['task_release_v1']);
+    const task = { task_id: 'ct-2', task_gen: 1, repo: 'org/a', number: 8, kind: 'issue', _hub: t.hub };
+    t.relay.setCurrentTask(task);
+
+    t.control('pause');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.relay.getPausedTask(), null, 'a frozen agent would stop renewing a lease this hub never holds');
+    assert.deepStrictEqual(t.signals, []);
+    assert.ok(!t.sent.some(m => m.type === 'task_paused'));
+    assert.strictEqual(t.read().pause_error, 'unsupported');
+    t.relay.checkRelayControl();
+    assert.deepStrictEqual(t.signals, [], 'a refused pause is not retried');
+
+    // hivectl withdraws a request that failed: the relay takes work again.
+    t.withdraw();
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().pause_error, null);
+    assert.strictEqual(t.read().drain, false);
+
+    // An agent that cannot be found is not frozen later by the same request.
+    t.hub.serverCapabilities = ['task_pause_v1', 'task_release_v1'];
+    t.setRoot(0);
+    t.control('pause', '2026-12-17T10:05:00Z');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().pause_error, 'agent_not_found');
+    t.setRoot(4242);
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.relay.getPausedTask(), null);
+    assert.deepStrictEqual(t.signals, [], 'a pause reported failed must not freeze the agent afterwards');
+  } finally { console.warn = warn; teardown(t.relay); }
+});
+
+test('a paused headless task stops its wall-clock budgets and progress; resume arms no interactive lease (#24535)', async () => {
+  const t = pauseTestRelay({ backend: 'codex', mode: 'headless', execFileResult: { defer: true },
+    env: { HIVE_HEADLESS_STARTUP_DEADLINE_MS: '60' } });
+  const log = console.log; console.log = () => {};
+  const err = console.error; console.error = () => {};
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  try {
+    t.auth(['task_pause_v1', 'task_release_v1']);
+    const task = { task_id: 'hl-pause', task_gen: 4, kind: 'issue', repo: 'x/y', number: 4, title: 'pause', _hub: t.hub };
+    t.relay.setCurrentTask(task);
+    t.relay.runHeadlessTask(task);
+    const child = t.relay.getHeadlessChild();
+
+    t.control('pause');
+    t.relay.checkRelayControl();
+    assert.ok(t.relay.getPausedTask(), 'the headless child is frozen');
+    assert.ok(t.signals.some(([, sig]) => sig === 'SIGSTOP'));
+    const progress = () => t.sent.filter(m => m.type === 'task_progress' && m.task_id === task.task_id).length;
+    const before = progress();
+    t.relay.headlessProgressTick(task);
+    assert.strictEqual(progress(), before, 'a frozen child reports no progress; the hub holds the lease on task_paused');
+    await sleep(150);
+    assert.strictEqual(child.killed, false, 'the startup deadline must not run while the child is frozen');
+
+    t.withdraw();
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.relay.getPausedTask(), null);
+    assert.ok(t.sent.some(m => m.type === 'task_resumed' && m.task_id === task.task_id));
+    assert.strictEqual(t.relay.getTaskTimeoutHandle(), null,
+      'headless never had the 30-minute progress lease; resume must not arm one nothing renews');
+    t.relay.headlessProgressTick(task);
+    assert.strictEqual(progress(), before + 1, 'progress resumes with the child');
+    await sleep(150);
+    assert.strictEqual(child.killed, true, 'the startup deadline runs again, from where it stopped, after resume');
+  } finally { console.log = log; console.error = err; teardown(t.relay); }
+});
+
+test('time spent paused does not count against the absolute task deadline (#24535)', () => {
+  const t = pauseTestRelay();
+  const log = console.log; console.log = () => {};
+  try {
+    t.relay.setCliReady(true);
+    t.auth(['task_pause_v1', 'task_release_v1']);
+    const task = { task_id: 'ct-3', task_gen: 2, repo: 'org/a', number: 9, kind: 'issue', _hub: t.hub };
+    t.relay.setCurrentTask(task);
+    // Assigned just over the absolute deadline ago, two hours of it paused.
+    t.relay.setTaskAssignedAt(Date.now() - t.relay.ABSOLUTE_TASK_DEADLINE_MS - 60 * 1000);
+    t.relay.armTaskProgressLease();
+    t.control('pause');
+    t.relay.checkRelayControl();
+    t.relay.getPausedTask().paused_at_ms -= 2 * 60 * 60 * 1000;
+    t.withdraw();
+    t.relay.checkRelayControl();
+    assert.ok(t.relay.getTaskTimeoutHandle(), 'the interactive lease it had is re-armed');
+    t.relay.onTaskProgressLeaseExpired();
+    assert.ok(!t.sent.some(m => m.type === 'task_failed'), 'the paused hours are not the task\'s');
+    assert.strictEqual(t.relay.getCurrentTask(), task);
+  } finally {
+    console.log = log;
+    clearTimeout(t.relay.getTaskTimeoutHandle());
+    teardown(t.relay);
+  }
 });
 
 test('relay status distinguishes unsupported scope, quota hold and disabled subscription', () => {
@@ -24818,6 +25047,57 @@ test('#23358 a litellm route is router_alias and its recorded response model is 
     fs.rmSync(fx.root, { recursive: true, force: true });
   }
 });
+
+for (const scenario of ['single upstream', 'response evidence', 'different upstreams', 'incomplete deployment', 'HTTP error', 'redirect', 'timeout']) {
+  test(`#24853 LiteLLM model info: ${scenario}`, async () => {
+    const http = require('http');
+    const seen = [];
+    const entry = (model, alias = 'team/glm') => ({ model_name: alias, litellm_params: { model } });
+    const proxy = http.createServer((req, res) => {
+      seen.push([req.method, req.url, req.headers.authorization]);
+      if (scenario === 'timeout') return;
+      if (scenario === 'redirect') {
+        res.writeHead(302, { Location: '/should-not-follow' }).end();
+        return;
+      }
+      res.statusCode = scenario === 'HTTP error' ? 403 : 200;
+      const second = scenario === 'different upstreams' ? 'openai/other'
+        : scenario === 'incomplete deployment' ? undefined : 'openai/glm-5.3';
+      res.end(JSON.stringify({ data: [entry('openai/glm-5.3'), entry(second), entry('openai/other', 'unrelated')] }));
+    });
+    await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
+    const hasResponse = scenario === 'response evidence';
+    const fx = makeClaudeFixture([assistantTurn(hasResponse ? 'glm-5.2' : 'team/glm')]);
+    const later = new Date(Date.now() + 60000);
+    fs.utimesSync(fx.file, later, later);
+    const relay = loadRelay({ backend: 'litellm', model: 'team/glm', env: {
+      HIVE_LITELLM_ENDPOINT: `http://127.0.0.1:${proxy.address().port}/v1/`,
+      HIVE_LITELLM_API_KEY: 'local-test-key',
+      HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir,
+    } });
+    try {
+      const hub = relay.getHubs()[0];
+      await relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }), hub);
+      relay.requestWork(hub, 'test_litellm_model_info');
+      relay.setCurrentTask({ task_id: 'proxy-model-info', task_gen: 1, kind: 'issue', repo: 'x/y', number: 1 });
+      relay.finishCurrentTask({ completionSignal: 'verdict', summary: 'done', tmuxLines: '', prURL: null, noWork: null });
+      for (const type of ['auth_response', 'ready', 'task_complete']) {
+        const frame = relay.__sent.find(m => m.type === type);
+        assert.ok(frame, `missing ${type}`);
+        assert.strictEqual(frame.model_source, 'router_alias');
+        const resolved = hasResponse ? 'glm-5.2' : scenario === 'single upstream' ? 'openai/glm-5.3' : undefined;
+        assert.strictEqual(frame.resolved_model, resolved, type);
+        assert.strictEqual(frame.resolved_model_source, scenario === 'single upstream' ? 'proxy_config' : undefined, type);
+        assert.ok(!JSON.stringify(frame).includes('local-test-key'));
+      }
+      assert.deepStrictEqual(seen, [['GET', '/model/info', 'Bearer local-test-key']]);
+    } finally {
+      teardown(relay);
+      fs.rmSync(fx.root, { recursive: true, force: true });
+      await new Promise(resolve => proxy.close(resolve));
+    }
+  });
+}
 
 test('#23358 a pi custom provider with its own baseUrl is router_alias', () => {
   const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');

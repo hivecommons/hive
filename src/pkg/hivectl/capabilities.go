@@ -50,6 +50,11 @@ const (
 	// FeatureRelayStatusQuota means `relay status` carries the quota reading
 	// (quota.source, left_percent, reserve_percent) (#24846 H6).
 	FeatureRelayStatusQuota = "relay.status_quota"
+	// relay.pause and relay.hand_back mean this hivectl has the verbs
+	// (#24535). The relay acts on them only from the release that added them;
+	// an older relay ignores the request, and the verb says so.
+	FeatureRelayPause    = "relay.pause"
+	FeatureRelayHandBack = "relay.hand_back"
 	// FeatureRelayLoginHold means `relay status` reports an expired login as
 	// state "held", reason "login_expired", with login "ai_tool" or "github"
 	// (#24538).
@@ -109,6 +114,7 @@ func Features() []string {
 		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume, FeatureRelayStatusQuota,
 		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable,
 		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit,
+		FeatureRelayPause, FeatureRelayHandBack,
 	}
 	sort.Strings(features)
 	return features

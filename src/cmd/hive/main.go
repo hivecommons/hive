@@ -866,6 +866,9 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 	for _, warning := range config.WriteSurfaceWarnings(b.cfg) {
 		b.logger.Warn("write surface allowlist", "issue", warning)
 	}
+	for _, warning := range fixerConfigWarnings(b.cfg) {
+		b.logger.Warn("review fixer config", "issue", warning)
+	}
 	for _, warning := range config.ReviewHeadsWarnings(b.cfg) {
 		b.logger.Warn("review heads config", "issue", warning)
 	}

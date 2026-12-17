@@ -193,6 +193,7 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Battle Log and Hive of the Week](hive-of-the-week.md) — the public showpiece feed for leaderboard pages: scrubbed activity feed, the featured project with embed snippets, and the Gource log.
 - [Contributor social cards](social-cards.md) — public cacheable 1200×630 SVG cards and share landing pages for players, achievements, and leaderboards.
 - [Contributor registration token expiry and rotation](contributor-token-policy.md) - the issued, expiry and last-used fields on registration tokens and how rotation works.
+- [Sign-off and authorship on multi-author and agent PRs](dco-multi-author-signoff.md) - which human Signed-off-by the "Sign-off survives the squash" check accepts when several people and agents push to one PR.
 - [Hub login token](hub-login-token.md) - audit of the token the hub's GitHub OAuth sign-in yields: what it is used for, how long it lives, and what the empty-scope request guarantees.
 - [Model rankings](model-rankings.md) - how Most effective models (`/contribute`) and PRs by model rank models from one shared aggregation.
 

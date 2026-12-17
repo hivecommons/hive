@@ -165,7 +165,17 @@ type ReviewConfig struct {
 	// shadow.review_gate.would_have_held on the evidence bundle. It never
 	// blocks a merge and never weakens an enabled require_approval.
 	Shadow bool `yaml:"shadow,omitempty" json:"shadow,omitempty"`
-	FanOut bool `yaml:"fan_out,omitempty" json:"fan_out,omitempty"`
+	// TrustedApprovalSatisfies lets a trusted merger's APPROVED review on a
+	// PR's current head stand in for the swarm verdict when the swarm has
+	// none for that head yet, or only an incomplete one
+	// (hivecommons/hive#24888). It covers the self-merge classifier and the
+	// contributor lane; every other merge gate still applies. The author's
+	// own approval never counts, a swarm changes_requested, reject or
+	// requires_human on the head still wins, and a new push needs a new
+	// approval. The review planner stops asking the swarm about such a head.
+	// Off by default.
+	TrustedApprovalSatisfies bool `yaml:"trusted_approval_satisfies,omitempty" json:"trusted_approval_satisfies,omitempty"`
+	FanOut                   bool `yaml:"fan_out,omitempty" json:"fan_out,omitempty"`
 	// fanOutImplied records that applyDefaults turned fan-out on because
 	// require_approval was on. It is process-local and never serialised: the
 	// resolved config carries FanOut=true, so every consumer agrees without

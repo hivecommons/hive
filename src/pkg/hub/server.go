@@ -383,6 +383,10 @@ type RegistryEntry struct {
 	// payload.Upgrading, unlike Upgrading above, which is also the hub's
 	// durable latch. In-memory only.
 	SpokeReportedUpgrading bool `json:"-"`
+	// SpokeAutoUpgrade is the spoke's own latest heartbeat payload.AutoUpgrade
+	// (its ConfigMap auto_upgrade), shown on a self-hosted hive's My Hives
+	// entry (#24914). In-memory only: the next heartbeat restores it.
+	SpokeAutoUpgrade bool `json:"-"`
 	// UpgradeFailed records that the spoke reported an upgrade it could not
 	// complete, with the cause. Distinct from Upgrading: "failed" is a terminal
 	// state a human must see, not an in-flight one.
@@ -2558,6 +2562,7 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	entry.SpokeReportedUpgrading = payload.Upgrading
+	entry.SpokeAutoUpgrade = payload.AutoUpgrade
 	if payload.Upgrading {
 		entry.Upgrading = true
 	}

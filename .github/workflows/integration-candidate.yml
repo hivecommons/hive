@@ -2438,7 +2438,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      run-go-security: ${{ steps.scope.outputs.run-go-security }}
+      run-go-security: ${{ steps.refresh.outputs.refresh_only == 'true' && 'false' || steps.scope.outputs.run-go-security }}
       non-code-diff: ${{ steps.scope.outputs.non-code-diff }}
       scope-govulncheck: ${{ steps.scope.outputs.scope-govulncheck }}
       scope-gosec: ${{ steps.scope.outputs.scope-gosec }}
@@ -2453,7 +2453,23 @@ jobs:
         sparse-checkout: |
           .github/scripts/non-code-diff.sh
           .github/scripts/go-security-scope.py
+          .github/scripts/refresh-only-head.sh
         fetch-depth: 1
+    - name: Detect refresh-only head
+      id: refresh
+      if: github.event_name == 'pull_request' && !true
+      continue-on-error: true
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        EVENT_ACTION: ${{ github.event.action }}
+        BEFORE: ${{ github.event.before }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        BASE_REF: ${{ github.event.pull_request.base.ref }}
+        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        REPO: ${{ github.repository }}
+        WORKFLOW_PATH: .github/workflows/go-security-analysis.yml
+        GH_TOKEN: ${{ github.token }}
+      run: bash .github/scripts/refresh-only-head.sh
     - name: Decide whether Go security checks need real scans
       id: scope
       env:

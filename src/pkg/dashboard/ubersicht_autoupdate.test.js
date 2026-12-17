@@ -1,3 +1,5 @@
+// hivecommons/hive#24860: refuse inside an agent pane, isolate tmux.
+require('../../../bin/lib/test-agent-pane-guard.js');
 // Self-update contract for the Übersicht widgets (RFC #22969 S-51
 // follow-up). The Go side serves each widget's source; this suite checks the
 // shipped widget files carry the updater and then EXECUTES the updater's shell
