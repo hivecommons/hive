@@ -104,10 +104,10 @@ func TestHubBeginnerRowActivityHonesty(t *testing.T) {
 }
 
 // TestHubBeginnerRowSinglePrimaryAction: exactly one action per row. The old
-// per-card "Something needs fixing" link is gone from the rows - the
-// page-level "N hives need attention" line (the alerts panel's beginner
-// summary) is the single pointer into what needs fixing - and no second
-// action may appear inside renderBeginnerHives.
+// per-card "Something needs fixing" link is gone from the rows, and so is the
+// page-level "N hives need attention" strip (it repeated the row's own state
+// word and counted alerts rather than hives), so no second action may appear
+// inside renderBeginnerHives.
 func TestHubBeginnerRowSinglePrimaryAction(t *testing.T) {
 	html := dashScript(t)
 	start := strings.Index(html, "function renderBeginnerHives(")
@@ -133,16 +133,85 @@ func TestHubBeginnerRowSinglePrimaryAction(t *testing.T) {
 		`hub-beginner-fix`,
 	} {
 		if strings.Contains(body, banned) {
-			t.Errorf("renderBeginnerHives must not carry %q - the page-level attention line owns that pointer; got:%s", banned, body)
+			t.Errorf("renderBeginnerHives must not carry %q; got:%s", banned, body)
 		}
 	}
-	// The page-level line itself must stay, as a link. The JS source uses a
-	// ternary for singular/plural; search for the invariant suffix.
-	if !strings.Contains(html, `attention.</b> See what needs fixing.`) {
-		t.Error("the page-level \"N hives need attention. See what needs fixing.\" line must stay (beginner-alert-line)")
+	// The redundant page-level attention strip is gone: neither the control id
+	// nor the sentence link exists anywhere in the shipped page any more.
+	for _, gone := range []string{
+		`beginner-alert-line`,
+		`See what needs fixing.`,
+		`hubBeginnerShowAttention`,
+	} {
+		if strings.Contains(html, gone) {
+			t.Errorf("the redundant beginner attention strip must be removed (%q still present)", gone)
+		}
 	}
-	if !strings.Contains(html, `data-experience-control="beginner-alert-line" data-ux-tier="beginner"`) {
-		t.Error("the page-level attention line must stay tier-gated beginner-only (beginner-alert-line)")
+}
+
+// TestHubBeginnerNameIsLink: the hive name is the DOOR to the hive, styled
+// like the page's other outbound links (blue, underlined, with the ↗ glyph
+// the .hive-name-link affordance already draws) rather than as bold plain
+// text. It reuses ssoDisplayLink/spokeOpenLink instead of a hand-built anchor.
+func TestHubBeginnerNameIsLink(t *testing.T) {
+	html := dashScript(t)
+
+	for _, want := range []string{
+		`function beginnerNameHTML(`,
+		`spokeOpenLink(h, text, 'hive-name-link', 'hub-beginner-name hub-beginner-name-link')`,
+		`beginnerNameHTML(h, label.line1)`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("beginner hive name link missing %q", want)
+		}
+	}
+
+	// The glyph and the blue colour come from the shared affordance, so the
+	// page does not grow a second outbound-link style.
+	linkRule := cssRuleBody(t, ".hive-name-link")
+	for _, want := range []string{"color:", "font-weight:"} {
+		if !strings.Contains(linkRule, want) {
+			t.Errorf(".hive-name-link must keep carrying the link colour/weight; got:%s", linkRule)
+		}
+	}
+	glyphRule := cssRuleBody(t, ".hive-name-link .open-glyph")
+	if !strings.Contains(glyphRule, "display: inline-block") {
+		t.Errorf(".open-glyph must stay the shared outbound arrow; got:%s", glyphRule)
+	}
+	underline := cssRuleBody(t, ".hive-name-link.hub-beginner-name-link")
+	if !strings.Contains(underline, "text-decoration: underline") {
+		t.Errorf("the beginner hive name must be underlined at rest; got:%s", underline)
+	}
+	// The name keeps its one-line ellipsis and flex sizing.
+	nameRule := cssRuleBody(t, ".hub-beginner-name")
+	for _, want := range []string{"text-overflow: ellipsis", "flex:"} {
+		if !strings.Contains(nameRule, want) {
+			t.Errorf(".hub-beginner-name must keep %q; got:%s", want, nameRule)
+		}
+	}
+}
+
+// TestHubYourHivesSectionHeader: the hive list is a NAMED section, headed
+// "Your Hives" and styled by the same rule as the existing "Hub Banner" header
+// so the page reads as sections rather than one column.
+func TestHubYourHivesSectionHeader(t *testing.T) {
+	html := dashScript(t)
+	header := `<div class="hub-section-header"><h2 class="hub-section-heading">Your Hives</h2></div>`
+	if !strings.Contains(html, header) {
+		t.Fatalf("the hive list must carry a %q section header", "Your Hives")
+	}
+	if !strings.Contains(html, `<h2 class="hub-section-heading">Hub Banner</h2>`) {
+		t.Fatalf("the Hub Banner header must use the shared .hub-section-heading recipe so the two headers match")
+	}
+	// The header sits immediately above the list it names.
+	if idx, listIdx := strings.Index(html, header), strings.Index(html, `<div class="hive-layout">`); idx < 0 || listIdx < idx {
+		t.Error("the Your Hives header must precede the hive list")
+	}
+	heading := cssRuleBody(t, ".hub-section-heading")
+	for _, want := range []string{"font-size:", "color: var(--hub-dashboard-accent)"} {
+		if !strings.Contains(heading, want) {
+			t.Errorf(".hub-section-heading must declare %q; got:%s", want, heading)
+		}
 	}
 }
 
@@ -171,20 +240,34 @@ func TestHubBeginnerRowIdentity(t *testing.T) {
 		// the no-profile wrapper is a class, not an inline style: the style
 		// ratchet in pkg/dashboard/webstatic may not grow
 		`hub-beginner-person-face`,
-		// the existing flag helper, unset country renders nothing
-		`countryFlagHTML(a.country)`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("beginner row identity missing %q", want)
 		}
 	}
 
-	// The strip must be built from the payload's member list, never fabricated.
-	start := strings.Index(html, "function beginnerPeople(")
+	// The faces identify the people; NO country flag rides the listing card.
+	// A flag next to a hive name reads as the hive's country, so it was
+	// removed from this row. The flag helper itself stays for the navbar and
+	// every other place that shows a person's own flag.
+	start := strings.Index(html, "function beginnerPersonHTML(")
 	if start < 0 {
+		t.Fatal("beginnerPersonHTML not found")
+	}
+	personBody := html[start:]
+	if end := strings.Index(personBody, "\n    function "); end > 0 {
+		personBody = personBody[:end]
+	}
+	if strings.Contains(personBody, "countryFlagHTML") || strings.Contains(personBody, "a.country") {
+		t.Errorf("the beginner hive listing card must not draw a country flag beside a face; got:%s", personBody)
+	}
+
+	// The strip must be built from the payload's member list, never fabricated.
+	peopleStart := strings.Index(html, "function beginnerPeople(")
+	if peopleStart < 0 {
 		t.Fatal("beginnerPeople not found")
 	}
-	window := html[start : start+1200]
+	window := html[peopleStart : peopleStart+1200]
 	if !strings.Contains(window, `h.access || []`) {
 		t.Errorf("beginnerPeople must read the payload's own h.access list; got:%s", window)
 	}

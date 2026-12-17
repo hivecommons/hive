@@ -882,6 +882,28 @@ func TestDeclinedFixLeaseReleased(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#24841: a dispatch held by one contributor does not count against
+// another contributor's slots.
+func TestBoundarySlotsAreCountedPerContributor(t *testing.T) {
+	c := newClock()
+	s := newSched(c)
+	s.Enqueue("", red(1, time.Hour, c))
+	s.Enqueue("", red(2, time.Hour, c))
+	a, b := Capacity{Max: 1, Holder: "alice"}, Capacity{Max: 1, Holder: "bob"}
+	if d := s.DispatchAtBoundary("", a); d == nil || d.Items[0].Number != 1 {
+		t.Fatalf("contributor A dispatch = %+v", d)
+	}
+	if s.DispatchAtBoundary("", a) != nil {
+		t.Fatal("contributor A exceeded its own slot")
+	}
+	if d := s.DispatchAtBoundary("", b); d == nil || d.Items[0].Number != 2 {
+		t.Fatalf("contributor B should not be blocked by contributor A's fix: %+v", d)
+	}
+	if s.HeldBy("alice") != 1 || s.HeldBy("bob") != 1 {
+		t.Fatalf("held = %d/%d, want 1/1", s.HeldBy("alice"), s.HeldBy("bob"))
+	}
+}
+
 // hivecommons/hive#24852: RenewLease records progress on the dispatch even
 // when the lease can no longer be extended, and LeaseProgressSinceArm flips
 // only for progress reported after the last arm — the two facts the hub's
