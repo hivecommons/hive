@@ -49,9 +49,10 @@ const (
 
 const (
 	// claudeExpiringWindow matches the launcher's re-stage warning lead
-	// (HIVE_CLAUDE_RESTAGE_WARN_SECONDS, default 600s): a token inside this
-	// window of its expiry is "expiring" so a client can warn before the
-	// relay hits the login wall.
+	// (HIVE_CLAUDE_RESTAGE_WARN_SECONDS, default 600s): a token strictly
+	// inside this window of its expiry is "expiring" so a client can warn
+	// before the relay hits the login wall; a token with exactly the window
+	// left is still "signed_in".
 	claudeExpiringWindow = 10 * time.Minute
 
 	// scanBufferKeep is the initial capacity of the child-output scan buffer;
@@ -331,7 +332,7 @@ func (c *ClaudeLogin) Status() ClaudeStatus {
 		status.State = StateSignedIn
 	case expiresAt <= now.UnixMilli():
 		status.State = StateExpired
-	case expiresAt <= now.Add(claudeExpiringWindow).UnixMilli():
+	case expiresAt < now.Add(claudeExpiringWindow).UnixMilli():
 		status.SignedIn = true
 		status.State = StateExpiring
 	default:
