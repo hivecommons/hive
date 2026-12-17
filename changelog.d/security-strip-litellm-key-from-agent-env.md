@@ -1,0 +1,1 @@
+- Agent panes no longer inherit the LiteLLM gateway key. `HIVE_LITELLM_API_KEY` and every `api_key_env` named by a model gateway or the legacy `litellm` block are now stripped from the tmux environment like the dashboard token, so an agent that runs `env` cannot print them. Agents reach the gateway only through the in-process translator.
