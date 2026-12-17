@@ -35,14 +35,12 @@ func readSystemRootsPEM() []byte {
 }
 
 // wireSandboxGitHubReadRelay starts the sandbox GitHub read relay when
-// agent_sandbox.job.github_read_proxy is configured and not opted out with
-// enabled: false (#18865, #24715). When no relay is configured Jobs are told
-// so by their prompt and stay anonymous.
+// agent_sandbox.job.github_read_proxy.enabled is true (#18865). Default off.
 // Any failure here is logged and leaves Jobs on their existing network path;
 // it never stops boot.
 func (b *boot) wireSandboxGitHubReadRelay() {
 	cfg := b.cfg.AgentSandbox.Job
-	if b.githubProxy == nil || cfg == nil || cfg.GitHubReadProxy == nil || !cfg.GitHubReadProxy.IsEnabled() {
+	if b.githubProxy == nil || cfg == nil || cfg.GitHubReadProxy == nil || !cfg.GitHubReadProxy.Enabled {
 		return
 	}
 	rp := cfg.GitHubReadProxy
@@ -55,10 +53,9 @@ func (b *boot) wireSandboxGitHubReadRelay() {
 		return
 	}
 	relay, err := proxy.NewSandboxReadRelay(b.githubProxy, proxy.SandboxReadRelayOptions{
-		Endpoint:        rp.Endpoint,
-		Token:           b.sandboxReadToken,
-		RootsPEM:        readSystemRootsPEM(),
-		RequestsPerHour: rp.RequestsPerHour,
+		Endpoint: rp.Endpoint,
+		Token:    b.sandboxReadToken,
+		RootsPEM: readSystemRootsPEM(),
 	})
 	if err != nil {
 		b.logger.Error("sandbox GitHub read relay not started", "error", err.Error())

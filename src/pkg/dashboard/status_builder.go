@@ -367,6 +367,9 @@ type statusOptions struct {
 	mergeLaneTakesAuthor func(repo, author string) bool
 	// trustedBotReviewAdvisory: see ownershipEnv.trustedBotReviewAdvisory.
 	trustedBotReviewAdvisory func(repo, author string) bool
+	// stuckDelegatedDecision checks if an item has a stuck delegated decision
+	// due to a hive capability gap. Set from the server's operator actions.
+	stuckDelegatedDecision func(repo string, number int) (string, bool)
 }
 
 // StatusOption adjusts BuildFrontendStatus.
@@ -415,6 +418,12 @@ func (o statusOptions) ownershipEnvAdjust(env *ownershipEnv) {
 	env.mergeLaneTakesAuthor = o.mergeLaneTakesAuthor
 	env.trustedBotReviewAdvisory = o.trustedBotReviewAdvisory
 	env.supersededPR = o.supersededPR
+	if o.hub != nil && o.hub.server != nil {
+		server := o.hub.server
+		env.stuckDelegatedDecision = func(repo string, number int) (string, bool) {
+			return checkStuckDelegatedDecision(server, repo, number)
+		}
+	}
 }
 
 func BuildFrontendStatus(

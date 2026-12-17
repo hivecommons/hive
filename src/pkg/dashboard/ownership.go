@@ -90,6 +90,10 @@ const (
 	// stage engine marks a design proposal (stage/018-open-for-discussion).
 	// What it needs first is a maintainer's call, not admission.
 	OwnershipReasonOpenForDiscussion = "open_for_discussion"
+	// OwnershipReasonHiveCapabilityGap: a delegated decision cannot be carried
+	// out because the hive lacks a required capability (workflows permission,
+	// adoption disabled, etc.). This is a health item, not human work.
+	OwnershipReasonHiveCapabilityGap = "hive_capability_gap"
 )
 
 // ownershipReasonVerbs is the fixed reason-code set with the one verb each
@@ -124,6 +128,7 @@ var ownershipReasonVerbs = map[string]string{
 	OwnershipReasonPersonIssueNotAdmitted:      OwnershipVerbAdmit,
 	OwnershipReasonCitedLinesGone:              OwnershipVerbClose,
 	OwnershipReasonOpenForDiscussion:           OwnershipVerbDecide,
+	OwnershipReasonHiveCapabilityGap:           OwnershipVerbReview,
 }
 
 // OwnershipActionReleaseHold is the dashboard's existing release-hold action.
@@ -334,6 +339,11 @@ type ownershipEnv struct {
 	// names a non-empty set for repo, the set the merge classifier tells
 	// non-required checks apart by. Nil reads as declared.
 	requiredChecksDeclared func(repo string) bool
+	// stuckDelegatedDecision reports whether an item has a stuck delegated
+	// decision due to a hive capability gap (workflows permission missing,
+	// adoption disabled, etc.). If true, the item is a health item, not
+	// human work. The string is the plain-language reason.
+	stuckDelegatedDecision func(repo string, number int) (string, bool)
 }
 
 func (e ownershipEnv) laneCanOpenPRFor(lane, repo string) bool {
@@ -701,6 +711,14 @@ func decideIssueOwnership(in issueOwnershipInput, env ownershipEnv) Ownership {
 		if parking == config.DefaultNeedsDecisionLabel && in.decisionBlocker != "" {
 			return waitingElsewhereFor("Waits on the decision on " + in.decisionBlocker)
 		}
+		// If a delegated decision is stuck due to a hive capability gap
+		// (workflows permission missing, adoption disabled, etc.), this is a
+		// health item, not human work. Do not count it as your turn.
+		if parking == config.DefaultNeedsDecisionLabel && env.stuckDelegatedDecision != nil {
+			if reason, stuck := env.stuckDelegatedDecision(in.repo, in.number); stuck {
+				return waitingElsewhereFor(fmt.Sprintf("Hive cannot act: %s", reason))
+			}
+		}
 		return parkedOwnership(parking)
 	}
 	// (6) untrusted reporter awaiting an admission label. Display only:
@@ -952,6 +970,13 @@ func decidePROwnership(pr github.PullRequest, held bool, env ownershipEnv) Owner
 	// (10) a held PR is decided by its hold sources and nothing later.
 	if held {
 		if decisionGate {
+			// If a delegated decision is stuck due to a hive capability gap,
+			// this is a health item, not human work.
+			if env.stuckDelegatedDecision != nil {
+				if reason, stuck := env.stuckDelegatedDecision(pr.Repo, pr.Number); stuck {
+					return waitingElsewhereFor(fmt.Sprintf("Hive cannot act: %s", reason))
+				}
+			}
 			return parkedOwnership(config.DefaultNeedsDecisionLabel)
 		}
 		return holdSourcesOwnership(sources)
@@ -1499,4 +1524,33 @@ func applyOwnershipDecisions(cfg *config.Config, repos []FrontendRepo, agentStat
 	env.operatorWaits = collectOperatorWaits(hub, org)
 	decideRepoOwnership(repos, bandsCfg, env)
 	recordOwnershipTransitions(repos, now)
+}
+
+// checkStuckDelegatedDecision checks if an item has a stuck delegated
+// decision due to a hive capability gap (workflows permission missing,
+// adoption disabled, etc.). Returns the plain-language reason and true if stuck.
+func checkStuckDelegatedDecision(s *Server, repo string, number int) (string, bool) {
+	actions := s.operatorActions().List(repo, number)
+	for i := len(actions) - 1; i >= 0; i-- {
+		if actions[i].Action != operatorActionLetHiveDecide {
+			continue
+		}
+		// Check for stuck outcomes: no-effect (decision made but not taken effect)
+		// or blocked (capability gap).
+		switch actions[i].Outcome {
+		case operatorActionOutcomeNoEffect:
+			if actions[i].Detail != "" {
+				return actions[i].Detail, true
+			}
+			return "delegated decision has not taken effect", true
+		case operatorActionOutcomeBlocked:
+			if actions[i].Detail != "" {
+				return actions[i].Detail, true
+			}
+			return "delegated decision blocked by hive capability gap", true
+		}
+		// Only check the most recent let-hive-decide action
+		break
+	}
+	return "", false
 }

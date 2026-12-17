@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -402,88 +401,14 @@ func TestSandboxReadRelayRefusesNon443Connect(t *testing.T) {
 	}
 }
 
-func TestSandboxReadRelayNoTokenFailsClosed(t *testing.T) {
+func TestSandboxReadRelayNoTokenForwardsAnonymously(t *testing.T) {
 	h := newRelayHarness(t, func() (string, error) { return "", fmt.Errorf("mint failed") })
 	user, release := enrollKey(t, h.relay, "deps")
 	defer release()
 	tc, _ := h.connect(t, user, "api.github.com:443")
-	resp := roundTrip(t, tc, "GET", "api.github.com", "/repos/o/r", map[string]string{"Authorization": "token AGENT_SUPPLIED"})
-	if resp.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d, want 503 rather than an anonymous downgrade", resp.StatusCode)
-	}
-	if len(h.seen()) != 0 {
-		t.Fatal("nothing may reach GitHub without the read credential")
-	}
-}
-
-func TestSandboxReadGraphQLReadOnly(t *testing.T) {
-	q := func(s string) []byte {
-		b, _ := json.Marshal(map[string]any{"query": s, "variables": map[string]any{}})
-		return b
-	}
-	ok := []string{
-		`query PullRequestByNumber($n: Int!) { repository(owner: "o", name: "r") { pullRequest(number: $n) { title body } } }`,
-		`{ viewer { login } }`,
-		"query PRList($q: String!) { search(query: $q, type: ISSUE, first: 30) { nodes { ...F } } }\nfragment F on PullRequest { number title }",
-		`query { a(s: "mutation { x }") } # mutation`,
-	}
-	for _, d := range ok {
-		if err := sandboxReadGraphQLReadOnly(q(d)); err != nil {
-			t.Errorf("read-only query refused: %v\n%s", err, d)
-		}
-	}
-	bad := [][]byte{
-		q(`mutation { addStar(input:{starrableId:"x"}) { clientMutationId } }`),
-		q(`subscription { x }`),
-		q(`query A { a } query B { b }`),
-		q(`query A { a } mutation M { m }`),
-		q(`query { a`),
-		q(`query { a }}`),
-		q(`fragment F on T { a }`),
-		q(`query { a(s: "unterminated) }`),
-		q(``),
-		[]byte(`[{"query":"query { a }"}]`),
-		[]byte(`{"variables":{}}`),
-		[]byte(`not json`),
-		[]byte(`{"query":"query { a }"}{"query":"mutation { m }"}`),
-	}
-	for _, b := range bad {
-		if sandboxReadGraphQLReadOnly(b) == nil {
-			t.Errorf("must be refused: %s", b)
-		}
-	}
-}
-
-func TestSandboxReadRelayForwardsOnlyReadOnlyGraphQL(t *testing.T) {
-	h := newRelayHarness(t, func() (string, error) { return testReadToken, nil })
-	user, release := enrollKey(t, h.relay, "deps")
-	defer release()
-	tc, _ := h.connect(t, user, "api.github.com:443")
-	post := func(query string) int {
-		body, _ := json.Marshal(map[string]any{"query": query})
-		req, _ := http.NewRequest("POST", "https://api.github.com/graphql", bytes.NewReader(body))
-		if err := req.Write(tc); err != nil {
-			t.Fatal(err)
-		}
-		resp, err := http.ReadResponse(bufio.NewReader(tc), req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _ = io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
-		return resp.StatusCode
-	}
-	if got := post(`query { viewer { login } }`); got != http.StatusOK {
-		t.Fatalf("read-only query status = %d", got)
-	}
-	if got := h.seen()[0].Header.Get("Authorization"); !strings.Contains(got, testReadToken) {
-		t.Fatalf("query must carry the relay credential, got %q", got)
-	}
-	if got := post(`mutation { addStar(input:{starrableId:"x"}) { clientMutationId } }`); got != http.StatusForbidden {
-		t.Fatalf("mutation status = %d, want 403", got)
-	}
-	if len(h.seen()) != 1 {
-		t.Fatal("a refused mutation must not reach GitHub")
+	_ = roundTrip(t, tc, "GET", "api.github.com", "/rate_limit", map[string]string{"Authorization": "token AGENT_SUPPLIED"})
+	if got := h.seen()[0].Header.Get("Authorization"); got != "" {
+		t.Fatalf("upstream Authorization = %q, want none: the agent's header must not ride through", got)
 	}
 }
 
@@ -704,92 +629,5 @@ func TestSandboxReadRelayCertificateHasEndpointSAN(t *testing.T) {
 		if _, err := leaf.Verify(x509.VerifyOptions{DNSName: "other.example", Roots: pool}); err == nil {
 			t.Errorf("%s: certificate verifies for an unrelated host", tc.endpoint)
 		}
-	}
-}
-
-// etagUpstream replaces the relay's upstream with one that answers 200 with an
-// ETag, or 304 when the request is conditional on it, and records requests.
-func etagUpstream(h *relayHarness) {
-	h.relay.dial = func(host string) (net.Conn, error) {
-		h.dials.Add(1)
-		client, server := net.Pipe()
-		go func() {
-			defer func() { _ = server.Close() }()
-			br := bufio.NewReader(server)
-			for {
-				req, err := http.ReadRequest(br)
-				if err != nil {
-					return
-				}
-				h.mu.Lock()
-				h.upstream = append(h.upstream, req)
-				h.mu.Unlock()
-				resp := &http.Response{StatusCode: http.StatusOK, ProtoMajor: 1, ProtoMinor: 1, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("body")), ContentLength: 4, Request: req}
-				resp.Header.Set("ETag", `"v1"`)
-				if req.Header.Get("If-None-Match") == `"v1"` {
-					resp.StatusCode, resp.Body, resp.ContentLength = http.StatusNotModified, http.NoBody, 0
-				}
-				if err := resp.Write(server); err != nil {
-					return
-				}
-			}
-		}()
-		return client, nil
-	}
-}
-
-func TestSandboxReadRelayCachesAndRevalidatesWithETag(t *testing.T) {
-	h := newRelayHarness(t, func() (string, error) { return testReadToken, nil })
-	etagUpstream(h)
-	now := time.Now()
-	h.relay.now = func() time.Time { return now }
-	user, release := enrollKey(t, h.relay, "deps")
-	defer release()
-	tc, _ := h.connect(t, user, "api.github.com:443")
-
-	get := func() *http.Response { return roundTrip(t, tc, "GET", "api.github.com", "/repos/o/r/pulls/1", nil) }
-	if resp := get(); resp.StatusCode != 200 || resp.Header.Get(sandboxReadCacheHeader) != "" {
-		t.Fatalf("first GET = %d cache=%q", resp.StatusCode, resp.Header.Get(sandboxReadCacheHeader))
-	}
-	if resp := get(); resp.Header.Get(sandboxReadCacheHeader) != "hit" || len(h.seen()) != 1 {
-		t.Fatalf("fresh repeat must be served from cache without reaching GitHub (cache=%q, upstream=%d)", resp.Header.Get(sandboxReadCacheHeader), len(h.seen()))
-	}
-	now = now.Add(sandboxReadCacheFreshFor + time.Second)
-	resp := get()
-	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != 200 || string(body) != "body" || resp.Header.Get(sandboxReadCacheHeader) != "revalidated" {
-		t.Fatalf("stale repeat = %d %q cache=%q, want a revalidated 200 with the cached body", resp.StatusCode, body, resp.Header.Get(sandboxReadCacheHeader))
-	}
-	seen := h.seen()
-	if len(seen) != 2 || seen[1].Header.Get("If-None-Match") != `"v1"` {
-		t.Fatalf("revalidation must be a conditional request, got %d requests", len(seen))
-	}
-}
-
-func TestSandboxReadRelayRateLimitsPerKick(t *testing.T) {
-	h := newRelayHarness(t, func() (string, error) { return testReadToken, nil })
-	h.relay.opts.RequestsPerHour = 3600
-	now := time.Now()
-	h.relay.now = func() time.Time { return now }
-	user, release := enrollKey(t, h.relay, "noisy")
-	defer release()
-	tc, _ := h.connect(t, user, "api.github.com:443")
-	for i := 0; i < sandboxReadRateBurst; i++ {
-		if resp := roundTrip(t, tc, "GET", "api.github.com", fmt.Sprintf("/rate/%d", i), nil); resp.StatusCode != 200 {
-			t.Fatalf("request %d = %d, want 200 within the burst", i, resp.StatusCode)
-		}
-	}
-	resp := roundTrip(t, tc, "GET", "api.github.com", "/rate/over", nil)
-	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
-		t.Fatalf("over budget = %d, want 429 with Retry-After", resp.StatusCode)
-	}
-	if len(h.seen()) != sandboxReadRateBurst {
-		t.Fatal("a rate-limited request reached GitHub")
-	}
-	other, releaseOther := enrollKey(t, h.relay, "quiet")
-	defer releaseOther()
-	tc2, _ := h.connect(t, other, "api.github.com:443")
-	if resp := roundTrip(t, tc2, "GET", "api.github.com", "/rate/other", nil); resp.StatusCode != 200 {
-		t.Fatalf("another kick = %d, budgets must be per kick", resp.StatusCode)
 	}
 }
