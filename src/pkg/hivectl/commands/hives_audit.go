@@ -140,6 +140,11 @@ func formatAuditRow(r hivectl.RelayAuditRecord) string {
 	switch {
 	case r.IsTerminal():
 		parts = append(parts, "outcome="+r.Outcome)
+		if r.CostUSD != nil {
+			parts = append(parts, fmt.Sprintf("cost=$%.4f", *r.CostUSD))
+		} else if r.CostStatus == hivectl.CostStatusUnknown {
+			parts = append(parts, "cost=unknown ("+r.CostReason+")")
+		}
 	case r.IsCommand():
 		if r.Cmd != "" {
 			parts = append(parts, oneLine(r.Cmd))
