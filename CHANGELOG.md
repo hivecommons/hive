@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.248.2)
+
+### Fixed
+
+- Spek’s Publish spec dialog shows how many issues will be filed immediately and asks for confirmation before filing an RFC with child issues. Use a plan instead if the work should wait for RFC approval.
+
 ## 2026-12-16 (v6.248.1)
 
 ### Fixed
