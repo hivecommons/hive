@@ -196,6 +196,13 @@ func (s *Server) handleInboxFolderMove(w http.ResponseWriter, r *http.Request) {
 		}
 		moved++
 	}
+	// Like the mail-state write, a move whose entries all decode to an
+	// empty item_id must not report success: it would hide a client/server
+	// field-name mismatch behind "moved: 0" (#24826 follow-up).
+	if moved == 0 && len(req.Items) > 0 {
+		jsonError(w, "items[] entries need source and item_id", http.StatusBadRequest)
+		return
+	}
 	s.auditFromRequest(r, "inbox_folder_move", auditDetail("folder", folderID, "count", strconv.Itoa(moved), "actor", user), "")
 	jsonResponse(w, InboxFolderMoveResponse{Moved: moved, FolderID: folderID})
 }

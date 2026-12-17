@@ -1,0 +1,1 @@
+- Fix-loop stall alerts now use the same head age across CI reruns, so a rerun without a push cannot postpone escalation or produce a duplicate audit event ([#24842](https://github.com/hivecommons/hive/issues/24842)).

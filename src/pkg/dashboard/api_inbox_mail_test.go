@@ -69,6 +69,33 @@ func TestInboxMailStateAPI(t *testing.T) {
 	}
 }
 
+// The wire reference is {source, item_id}. A body that names the id as "id"
+// decodes to an empty item_id for every entry; that used to answer
+// 200 changed:0, so the dashboard showed a star that vanished on the next
+// listing. It is refused now instead of looking like a saved write.
+func TestInboxMailStateRefusesUnaddressableItems(t *testing.T) {
+	s, _ := newInboxFolderTestServer(t)
+	rec := doFolderPost(s, "/api/inbox/mail/state", "read-write", "ana", map[string]any{
+		"items": []map[string]string{{"source": "plaud", "id": "rec-1"}}, "flagged": true,
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("short-id write = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	// Nothing was written, so the item is still unflagged.
+	for _, it := range doGetInboxAs(s, "ana").Items {
+		if it.Source == "plaud" && it.ID == "rec-1" && it.Flagged {
+			t.Fatal("an unaddressable write flagged the item anyway")
+		}
+	}
+	// An entry list with no usable reference is refused the same way.
+	rec = doFolderPost(s, "/api/inbox/mail/state", "read-write", "ana", map[string]any{
+		"items": []map[string]string{{"source": "", "item_id": ""}}, "flagged": true,
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty reference = %d, want 400", rec.Code)
+	}
+}
+
 func TestInboxSearchAPI(t *testing.T) {
 	s, _ := newInboxFolderTestServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/inbox/search?q=ship", nil)

@@ -14,7 +14,7 @@ import (
 
 // runPresetOnboard stages profiles in memory so the normal preset diff, including
 // personal exclusions, is exactly what is confirmed before any registration.
-func (e *commandEnv) runPresetOnboard(cmd *cobra.Command, source, only, githubUser string, follow bool) error {
+func (e *commandEnv) runPresetOnboard(cmd *cobra.Command, source, only, githubUser string, client hivectl.RegistrationClient, follow bool) error {
 	deps, err := e.hivesDeps()
 	if err != nil {
 		return err
@@ -133,7 +133,7 @@ func (e *commandEnv) runPresetOnboard(cmd *cobra.Command, source, only, githubUs
 				failures = append(failures, err)
 				continue
 			}
-			reg, err := deps.registrar.Register(cmd.Context(), base, githubUser)
+			reg, err := deps.registrar.Register(cmd.Context(), base, githubUser, client)
 			if err == nil && strings.TrimSpace(reg.RegistrationToken) == "" {
 				err = alreadyRegisteredError(githubUser, base, reg.Message, p.Name, p.Hub)
 			}

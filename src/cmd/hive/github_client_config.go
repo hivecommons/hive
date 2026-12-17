@@ -345,6 +345,12 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 		}
 		return b.cfg.HiveID
 	})
+	client.SetContributorTaskActive(func(repo string, number int, now time.Time) bool {
+		if b.dashSrv == nil {
+			return false
+		}
+		return b.dashSrv.ContributeHub().ContributorIssueActive(repo, number, now)
+	})
 	installReviewBots(client, b.cfg, b.logger)
 	installReviewRelaySettings(client, b.cfg, b.logger)
 	// The duplicate-fix sweep tells a registered relay's PR from a

@@ -352,7 +352,8 @@ type Client struct {
 	// marker the hub already released (hivecommons/hive#13579).
 	// Resolved per call: the ledger is built after the client, and until it
 	// exists nothing is "released in the ledger".
-	issueClaimLedgerHive func() string
+	issueClaimLedgerHive  func() string
+	contributorTaskActive func(repo string, number int, now time.Time) bool
 	// issueClaimCommit is the atomic claim gate for a `claim` request
 	// (issue_request_watcher.go, SetIssueClaimCommit). It records the claim
 	// in the hub's issue-claim ledger BEFORE any forge label is written, so

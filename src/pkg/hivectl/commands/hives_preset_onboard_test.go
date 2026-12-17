@@ -200,7 +200,7 @@ type partialPresetRegistrar struct {
 	calls []string
 }
 
-func (r *partialPresetRegistrar) Register(_ context.Context, base, _ string) (hubRegistration, error) {
+func (r *partialPresetRegistrar) Register(_ context.Context, base, _ string, _ hivectl.RegistrationClient) (hubRegistration, error) {
 	r.calls = append(r.calls, base)
 	if base == r.fail {
 		return hubRegistration{}, errors.New("registration rejected")

@@ -26983,6 +26983,76 @@
         }
       }
     },
+    "/api/contributors/registration-clients": {
+      "get": {
+        "tags": [
+          "Contributors"
+        ],
+        "summary": "Count new contributors per registration client",
+        "description": "Owner only. Counts contributors registered in the last `days` days by the client they registered through (the `client` field of the registration request), largest first. Registrations that named no client count as `unknown`.",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "description": "Window in days, 0 to 3650 (default 30). 0 counts every registration on record.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3650,
+              "default": 30
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Per-client counts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "days": {
+                      "type": "integer",
+                      "description": "Window applied, in days (0 = all time)"
+                    },
+                    "since": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Start of the window; omitted when days is 0"
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Contributors counted across all clients"
+                    },
+                    "clients": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "days is not an integer from 0 to 3650"
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      }
+    },
     "/api/hives/onboard": {
       "post": {
         "tags": [

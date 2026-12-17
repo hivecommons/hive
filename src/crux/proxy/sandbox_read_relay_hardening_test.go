@@ -3,6 +3,7 @@ package proxy
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"io"
@@ -279,3 +280,72 @@ func TestSandboxReadChainedTunnelResolvesAndRefusesPrivateNames(t *testing.T) {
 		t.Errorf("guard with private forwarding allowed = %v, want nil", err)
 	}
 }
+
+// Python urllib and http.client cannot do TLS to a proxy: they send a plain
+// "CONNECT host:443 HTTP/1.0" (with Proxy-Authorization) and then run TLS to
+// the origin inside the tunnel, with "Connection: close" on the request.
+func TestSandboxReadRelayServesPythonStylePlainConnect(t *testing.T) {
+	h := newRelayHarness(t, func() (string, error) { return testReadToken, nil })
+	user, release := enrollKey(t, h.relay, "deps")
+	defer release()
+
+	raw, err := net.DialTimeout("tcp", h.addr, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	_ = raw.SetDeadline(time.Now().Add(10 * time.Second))
+	auth := base64.StdEncoding.EncodeToString([]byte(user))
+	if _, err := io.WriteString(raw, "CONNECT api.github.com:443 HTTP/1.0\r\nProxy-Authorization: Basic "+auth+"\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	br := bufio.NewReader(raw)
+	cresp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
+	if err != nil || cresp.StatusCode != http.StatusOK {
+		t.Fatalf("plain CONNECT = %v, %v", cresp, err)
+	}
+	tc := tls.Client(&bufferedClientConn{Conn: raw, br: br}, &tls.Config{RootCAs: h.pool, ServerName: "api.github.com"})
+	if err := tc.Handshake(); err != nil {
+		t.Fatalf("TLS to the origin through a plain CONNECT: %v", err)
+	}
+	req, _ := http.NewRequest(http.MethodGet, "https://api.github.com/repos/o/r/tags", nil)
+	req.Header.Set("User-Agent", "Python-urllib/3.12")
+	req.Header.Set("Connection", "close")
+	if err := req.Write(tc); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(tc), req)
+	if err != nil {
+		t.Fatalf("no response to the urllib-style GET: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET status = %d, want 200", resp.StatusCode)
+	}
+	if _, err := io.ReadAll(resp.Body); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.seen(); len(got) != 1 || got[0].Header.Get("Authorization") == "" {
+		t.Fatalf("upstream requests = %d, want 1 with the relay's read credential", len(got))
+	}
+
+	// A plain CONNECT without a live key is refused like a TLS one.
+	raw2, err := net.DialTimeout("tcp", h.addr, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw2.Close()
+	_ = raw2.SetDeadline(time.Now().Add(10 * time.Second))
+	_, _ = io.WriteString(raw2, "CONNECT api.github.com:443 HTTP/1.0\r\n\r\n")
+	r2, err := http.ReadResponse(bufio.NewReader(raw2), &http.Request{Method: http.MethodConnect})
+	if err != nil || r2.StatusCode != http.StatusProxyAuthRequired {
+		t.Fatalf("unauthenticated plain CONNECT = %v, %v; want 407", r2, err)
+	}
+}
+
+type bufferedClientConn struct {
+	net.Conn
+	br *bufio.Reader
+}
+
+func (b *bufferedClientConn) Read(p []byte) (int, error) { return b.br.Read(p) }

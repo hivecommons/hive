@@ -178,6 +178,9 @@ type ContributorConnection struct {
 	// relay asks for no work. RoleCoverage skips such a connection. A relay
 	// that never sends quota_hold leaves it false, which is today's reading.
 	quotaHeld bool
+	// quotaHeldAt is when quotaHeld last turned true, for the fleet card's
+	// "paused by its quota guard since" line (hivecommons/hive#24840).
+	quotaHeldAt time.Time
 	// pausedTaskID and pausedAt are the relay's report (task_paused,
 	// capability task_pause_v1, hivecommons/hive#24537) that it has frozen
 	// currentTask. They count only while pausedTaskID names currentTask, so
@@ -4417,6 +4420,9 @@ func (s *wsSession) handleQuotaHold(msg WSMessage) {
 	s.contributor.mu.Lock()
 	changed := s.contributor.quotaHeld != held
 	s.contributor.quotaHeld = held
+	if changed && held {
+		s.contributor.quotaHeldAt = time.Now()
+	}
 	s.contributor.mu.Unlock()
 	if changed {
 		reason := strings.TrimSpace(msg.Reason)
@@ -5365,6 +5371,18 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			// claim: revoking it killed the fix mid-run.
 			if _, fix := s.contributor.fixTasks[msg.TaskID]; fix {
 				s.contributor.noteFixReportedLocked(msg.TaskID)
+				// hivecommons/hive#24852: the fix dispatch lease follows
+				// this progress the same way it follows a fix running
+				// beside a primary task (the RenewLease call further
+				// down): the expiry sweep re-arms an expired lease only
+				// when the relay reported progress since the previous
+				// arm, so a fix running as the primary must keep its
+				// lease alive through its own progress reports.
+				fixUser := ""
+				if s.contributor.profile != nil {
+					fixUser = s.contributor.profile.GitHubUsername
+				}
+				h.fixQueue().RenewLease(fixUser, msg.TaskID, fixqueue.DefaultLeaseTTL)
 				s.contributor.mu.Unlock()
 				return
 			}
@@ -7223,8 +7241,9 @@ func (h *ContributeWSHub) tickLeaseLifecycle(now time.Time) {
 	// this sweep an expired lease would hold its slot in flight and keep its
 	// PRs out of the global queue until some relay somewhere went ready. A
 	// dispatch a live connection still holds is re-armed, not released, so a
-	// long fix without progress pings is never requeued mid-run (#24787
-	// review).
+	// long fix is never requeued mid-run (#24787 review) — but only while the
+	// holder keeps reporting progress: a quiet holder is revoked and its
+	// dispatch requeued (hivecommons/hive#24852).
 	h.sweepExpiredFixLeases(h.fixQueue())
 
 	// A run stage waiting on a taker must outlive leaseTTL; extend those

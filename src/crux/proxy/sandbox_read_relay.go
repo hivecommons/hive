@@ -218,8 +218,9 @@ func NewSandboxReadRelay(p *GitHubProxy, opts SandboxReadRelayOptions) (*Sandbox
 }
 
 // TLSConfig is the server configuration for the relay's listener. The relay
-// is only ever served over TLS: the per-kick key travels in Proxy-Authorization,
-// so a plain-HTTP connection is never accepted. The certificate is issued by
+// is served through ServingListener, which accepts TLS and plain-HTTP CONNECT
+// (Python urllib cannot do TLS to a proxy); the per-kick key travels in
+// Proxy-Authorization. The certificate is issued by
 // the hive proxy CA (the same CA and forging the GitHub interception uses, no
 // new CA and no new key material on disk) for the endpoint's host, as a DNS or
 // IP SAN. Jobs already trust that CA through the bundle Enroll returns.

@@ -68,6 +68,32 @@ func TestMailboxStateReadFlagMailbox(t *testing.T) {
 	}
 }
 
+// A flag is on disk, not only in memory: a new store on the same path (the
+// hive's next read, or the next process) lists the item as flagged, and an
+// unflag survives a reload too. This is the read-back a dashboard refresh
+// does through GET /api/inbox.
+func TestMailboxFlagPersistsAcrossReload(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mailbox.json")
+	key := Key("plaud", "rec-1")
+	if err := NewFolderStore(path).SetFlagged("ana", []string{key}, true); err != nil {
+		t.Fatal(err)
+	}
+	items := []Item{{Source: "plaud", ID: "rec-1", Processed: false}}
+	NewFolderStore(path).ApplyMailState(items, "ana")
+	if !items[0].Flagged {
+		t.Fatalf("flag lost across a reload: %+v", items[0])
+	}
+	// Unflagging is a write too: the star must be removable after a reload.
+	if err := NewFolderStore(path).SetFlagged("ana", []string{key}, false); err != nil {
+		t.Fatal(err)
+	}
+	items = []Item{{Source: "plaud", ID: "rec-1", Processed: false}}
+	NewFolderStore(path).ApplyMailState(items, "ana")
+	if items[0].Flagged {
+		t.Fatalf("unflag lost across a reload: %+v", items[0])
+	}
+}
+
 // Read/unread, flags, archive and trash are per identity: Bole's marks never
 // appear for Ana, and the same item can be unread for one and read for the
 // other.
