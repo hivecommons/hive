@@ -19886,6 +19886,27 @@ test('#22785 batch: task N switches to fix-only exactly once; PRs clear on merge
   assert.strictEqual(prCleared(null), false, 'an unreadable PR still waits');
 });
 
+test('#24846 H21 batch: a permit lifts the cap by one task and the run hits it again', () => {
+  const b = contributorBatch.createBatch(contributorBatch.parseBatchConfig({ HIVE_MAX_NEW_TASKS: '1' }));
+  assert.strictEqual(b.noteNewTask(), true);
+  assert.strictEqual(b.fixOnly(), true);
+  assert.strictEqual(b.grantPermit(), true);
+  assert.strictEqual(b.fixOnly(), false, 'the permit lets the relay ask for work again');
+  assert.strictEqual(b.effectiveMax(), 2);
+  assert.strictEqual(b.noteNewTask(), true, 'the permitted task reaches the raised cap');
+  assert.strictEqual(b.fixOnly(), true);
+  assert.strictEqual(b.permitCount(), 1);
+
+  const fixOnly = contributorBatch.createBatch(contributorBatch.parseBatchConfig({ HIVE_FIX_ONLY: '1' }));
+  assert.strictEqual(fixOnly.grantPermit(), true);
+  assert.strictEqual(fixOnly.fixOnly(), false);
+  assert.strictEqual(fixOnly.noteNewTask(), true, 'a fix-only run takes exactly one task per permit');
+  assert.strictEqual(fixOnly.fixOnly(), true);
+
+  const unbounded = contributorBatch.createBatch(contributorBatch.parseBatchConfig({}));
+  assert.strictEqual(unbounded.grantPermit(), false, 'a run with no bound has nothing to lift');
+});
+
 test('#22785 relay: once the cap is reached no ready is sent, new work is declined, fix-pr rework is taken', () => {
   const relay = loadRelay({ env: { HIVE_MAX_NEW_TASKS: '1', HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
   const log = console.log; console.log = () => {};

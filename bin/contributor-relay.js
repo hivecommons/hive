@@ -349,6 +349,10 @@ const relayStartedAt = new Date().toISOString();
 const RELAY_CONTROL_FILE = process.env.HIVE_RELAY_CONTROL_FILE || path.join(path.dirname(RELAY_STATUS_FILE), 'relay-control.json');
 const RELAY_CONTROL_SCHEMA = 'hive.relay.control/v1';
 const RELAY_CONTROL_POLL_MS = 2000;
+// `hivectl relay permit` (#24846 H21) writes this file beside the control
+// file: a one-task permit that lifts HIVE_MAX_NEW_TASKS once for a running relay.
+const RELAY_PERMIT_FILE = process.env.HIVE_RELAY_PERMIT_FILE || path.join(path.dirname(RELAY_STATUS_FILE), 'relay-permit.json');
+const RELAY_PERMIT_SCHEMA = 'hive.relay.permit/v1';
 const HUBS_SEEN_MIN_WRITE_MS = 60000;
 let hubsSeenWriteTimer = null;
 let hubsSeenDirty = false;
@@ -2947,10 +2951,28 @@ function noteTaskReleased(taskID) {
   writeRelayStatus();
 }
 
+// checkRelayPermit takes a one-task permit the operator wrote for this run
+// (same pid and started_at as the control file) exactly once, keyed by its id.
+let relayPermitHandledId = null;
+function checkRelayPermit() {
+  let permit;
+  try { permit = JSON.parse(fs.readFileSync(RELAY_PERMIT_FILE, 'utf8')); } catch (_) { return false; }
+  if (!permit || permit.schema !== RELAY_PERMIT_SCHEMA) return false;
+  if (permit.pid !== process.pid || permit.started_at !== relayStartedAt) return false;
+  if (typeof permit.id !== 'string' || !permit.id || permit.id === relayPermitHandledId) return false;
+  relayPermitHandledId = permit.id;
+  if (!batch.grantPermit()) {
+    console.log('Permit ignored: this run has no HIVE_MAX_NEW_TASKS cap or HIVE_FIX_ONLY to lift.');
+    return true;
+  }
+  console.log(`Permit: one more new task allowed (cap now ${batch.effectiveMax()}); asking for work again.`);
+  return true;
+}
+
 function checkRelayControl() {
   const request = readRelayControlRequest();
   const directive = request && RELAY_CONTROL_HOLDING.has(request.directive) ? request.directive : null;
-  let changed = false;
+  let changed = checkRelayPermit();
   // A pause outlives nothing: a task that ended or changed takes it along.
   if (pausedTask && !pausedTaskIsCurrent()) { thawAgent(); changed = true; }
   const drained = directive !== null;
@@ -3083,6 +3105,14 @@ function writeRelayStatus() {
       control: relayControlDirective,
       pause_error: pauseError,
       hand_back: relayHandBack ? { ...relayHandBack } : null,
+      batch: batch.enabled() ? {
+        max_new_tasks: BATCH_CONFIG.maxNewTasks,
+        effective_max_new_tasks: batch.effectiveMax(),
+        new_tasks: batch.newTaskCount(),
+        permits: batch.permitCount(),
+        permit_id: relayPermitHandledId,
+        fix_only: batch.fixOnly(),
+      } : null,
       cli_reason: cliNotReadyReason,
       queue_state: relayQueueState(),
     };
@@ -9760,7 +9790,7 @@ function trackBatchFixPRs(task) {
 // primary task. fix-pr rework is never counted against the cap.
 function noteBatchAssignment(task) {
   if (!batch.enabled() || !task || task.kind === FIX_PR_KIND) return;
-  const max = BATCH_CONFIG.maxNewTasks;
+  const max = batch.effectiveMax();
   if (batch.noteNewTask()) {
     console.log(`Batch: new task ${batch.newTaskCount()}/${max} assigned — fix-only from now on: no new work is requested; ` +
       'fix-pr rework for this run\'s PRs is still taken, and the relay exits once those PRs no longer wait on you');
