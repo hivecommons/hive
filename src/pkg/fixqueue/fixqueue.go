@@ -78,6 +78,12 @@ type Item struct {
 	RerouteFrom   string
 	RerouteBy     string
 	RerouteReason string
+	// Owner is the GitHub username the item is bound to (empty: any
+	// fix-capable relay may take it). Author-direction items set it to the
+	// PR author so the dispatch filter offers a recorded direction to the
+	// author's relay alone (hivecommons/hive#24343) even in the global
+	// queue.
+	Owner string
 	// Closeness is how close the PR is to merging; it orders and admits the
 	// item while its repo's CI is saturated (#22651).
 	Closeness cipressure.Closeness
@@ -241,11 +247,11 @@ func (l *Lease) IsActive(now time.Time) bool {
 }
 
 type dispatch struct {
-	id     string
-	mode   Mode
-	items  map[string]Item
-	at     time.Time
-	lease  *Lease
+	id    string
+	mode  Mode
+	items map[string]Item
+	at    time.Time
+	lease *Lease
 }
 
 // LogFunc receives one line per enqueue/dispatch/dequeue/overflow.

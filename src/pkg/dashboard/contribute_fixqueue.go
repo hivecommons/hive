@@ -538,8 +538,19 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// Filter out fixes in repositories the target contributor is push-held from.
 		var filtered []fixqueue.Item
 		dropped := false
+		authorHeld := false
 		for _, it := range next {
 			repo := h.canonicalRepoKey(it.Repo)
+			if it.Cause.Signature == authorDirectionReason && !strings.EqualFold(it.Owner, target.profile.GitHubUsername) {
+				// A recorded direction is offered only to the author's
+				// relay (hivecommons/hive#24343): requeueDirectedWork
+				// enqueues it under the author, and this filter keeps any
+				// other contributor's ready from taking it while it waits
+				// for the author. The item stays queued; it is not dropped,
+				// and the relay takes ordinary work rather than idling.
+				authorHeld = true
+				continue
+			}
 			if _, held := h.contributorRepoPushHeldLogin(target.profile.GitHubUsername, repo, time.Now()); held {
 				// Contributor is push-held from this repo: drop the fix from the global queue.
 				sched.RemoveFor("", it.Repo, it.Number, fixRemovePushHeld)
@@ -553,6 +564,13 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		if len(filtered) == 0 {
 			if dropped {
 				continue // The queue changed under the preview: look again.
+			}
+			if authorHeld {
+				// Everything queued right now belongs to another
+				// contributor's recorded direction: report it like a hold so
+				// the relay takes ordinary work and the direction waits for
+				// its author.
+				held = true
 			}
 			break
 		}
@@ -926,8 +944,9 @@ func (h *ContributeWSHub) selectFixTask(c *ContributorConnection) *WSMessage {
 	// before this, a relay that was offline when the direction was recorded
 	// came back to an empty queue and the row stayed parked
 	// (hivecommons/hive#24343). The item joins the global queue; only this
-	// author's rows are considered, so the direction is not offered to a
-	// different contributor's ready.
+	// author's rows are considered, and the dispatch filter in
+	// dispatchFixesHeld keeps the queued item offerable only to that
+	// author's relay.
 	h.requeueDirectedWork(user, sched)
 	if !sched.Pending("") {
 		return nil
