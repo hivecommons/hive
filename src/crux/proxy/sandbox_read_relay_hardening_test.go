@@ -108,9 +108,9 @@ func TestSandboxReadKeysExpireAndCorruptFileIsIgnored(t *testing.T) {
 	}
 }
 
-// etagUpstream answers with an ETag and 304 to a matching If-None-Match, and
+// revocableETagUpstream answers with an ETag and 304 to a matching If-None-Match, and
 // reports each path's request count and whether a validator was sent.
-func etagUpstream(h *relayHarness, revoked *atomic.Bool) {
+func revocableETagUpstream(h *relayHarness, revoked *atomic.Bool) {
 	h.relay.dial = func(host string) (net.Conn, error) {
 		client, server := net.Pipe()
 		go func() {
@@ -163,7 +163,7 @@ func countPath(h *relayHarness, path string) int {
 func TestSandboxReadPrivateCacheIsRevalidatedPublicIsNot(t *testing.T) {
 	h := newRelayHarness(t, func() (string, error) { return testReadToken, nil })
 	var revoked atomic.Bool
-	etagUpstream(h, &revoked)
+	revocableETagUpstream(h, &revoked)
 	user, release := enrollScopedKey(t, h.relay, "priv/a")
 	defer release()
 	tc, _ := h.connect(t, user, "api.github.com:443")
