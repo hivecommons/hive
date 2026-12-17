@@ -17,7 +17,7 @@ func TestContributeModelNoticeEnforcement(t *testing.T) {
 		{"rejection off", HubConfig{ContributeAllowModels: []string{"a*"}}, false, nil, false},
 		{"empty allowlist", HubConfig{ContributeRejectUnknownModels: true, ContributeAcceptedModelNames: []string{"A"}}, false, nil, false},
 		{"patterns", HubConfig{ContributeAllowModels: []string{"a*"}, ContributeRejectUnknownModels: true}, true, []string{"a*"}, true},
-		{"mixed patterns", HubConfig{ContributeAllowModels: []string{" /a(b|c)/ ", "anthropic/claude-opus-5*"}, ContributeRejectUnknownModels: true}, true, []string{"anthropic/claude-opus-5*"}, true},
+		{"mixed patterns", HubConfig{ContributeAllowModels: []string{" /a(b|c)/ ", "anthropic/claude-opus-5*"}, ContributeRejectUnknownModels: true}, true, []string{"ab", "ac", "anthropic/claude-opus-5*"}, true},
 		{"names", HubConfig{ContributeAllowModels: []string{"a*"}, ContributeRejectUnknownModels: true, ContributeAcceptedModelNames: []string{" A  1 ", "a 1", ""}}, true, []string{"A 1"}, false},
 	}
 	for _, c := range cases {

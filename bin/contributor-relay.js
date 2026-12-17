@@ -2007,12 +2007,28 @@ const FIX_PR_MAX_PARALLEL = Math.max(0, Math.min(16, Number(process.env.HIVE_MAX
 const FIX_PR_DONE_MARKER = 'HIVE_FIX_PR_DONE';
 const FIX_PR_FAILED_MARKER = 'HIVE_FIX_PR_FAILED';
 const FIX_PR_CHILD_TIMEOUT_MS = Number(process.env.HIVE_FIX_PR_TIMEOUT_MS || 2 * 60 * 60 * 1000);
+// Rework fan-out markers
+const REWORK_DONE_MARKER = 'HIVE_REWORK_DONE';
+const REWORK_FAILED_MARKER = 'HIVE_REWORK_FAILED';
 // task_id → { task, hub, child, mode, startedAt }
 const parallelFixes = new Map();
 // Fix tasks accepted while a headless primary is running; dispatched before
 // the next `ready` so the hub's "fix what you broke before new work" ordering
 // holds on the client too.
 const deferredFixes = [];
+
+// ── Rework fan-out (hivecommons/hive#XXXX) ──────────────────────────────────
+// When a fix/rework request arrives while the clanker is busy on another task,
+// the relay can fan out subagents instead of queueing the fix for later.
+// Each subagent gets its own worktree and branch.
+// HIVE_REWORK_FANOUT=1 enables the feature (default off).
+// HIVE_MAX_REWORK_SUBAGENTS caps concurrent subagents per relay (default 4).
+// HIVE_MAX_REWORK_PER_TASK caps subagents per task (default 3).
+const REWORK_FANOUT_ENABLED = (process.env.HIVE_REWORK_FANOUT || '').trim() === '1';
+const REWORK_MAX_SUBAGENTS = Math.max(0, Math.min(16, Number(process.env.HIVE_MAX_REWORK_SUBAGENTS || 4) || 0));
+const REWORK_MAX_PER_TASK = Math.max(0, Math.min(16, Number(process.env.HIVE_MAX_REWORK_PER_TASK || 3) || 0));
+// Active fan-out subagents: task_id → { task, hub, worktree, branch, startedAt }
+const activeReworkSubagents = new Map();
 // The fix currently preempting the interactive primary (at most one).
 let preemptingFix = null;
 // Fix tasks for a PR that already has an active fix worker (parallel child or
@@ -3644,6 +3660,17 @@ function requestWork(hub, trigger, expectedConnectGeneration = null) {
   if (currentTask) {
     logSkippedWorkRequest(hub, trigger, `already working on ${currentTask.task_id || taskKey(currentTask)}`);
     return false;
+  }
+  // hivecommons/hive#XXXX: rework fan-out at turn boundary. When the primary
+  // task completes and there are deferred fixes, fan them out to subagents
+  // instead of running them sequentially as primary tasks. While fan-out
+  // subagents are active, do not ask for new work.
+  if (REWORK_FANOUT_ENABLED && activeReworkSubagents.size > 0) {
+    logSkippedWorkRequest(hub, trigger, `rework fan-out in progress (${activeReworkSubagents.size} subagent(s) active)`);
+    return false;
+  }
+  if (REWORK_FANOUT_ENABLED && deferredFixes.length > 0 && cliReady) {
+    if (startReworkFanout(hub, trigger)) return false;
   }
   // hivecommons/hive#12436: a fix accepted while the previous task ran is
   // served before asking for new work — "clean up your mess before taking on
@@ -8770,6 +8797,57 @@ function scanPaneForFixMarkers(lines) {
   }
 }
 
+// scanPaneForReworkMarkers settles rework fan-out subagents when the agent
+// prints their done/failed markers.
+function scanPaneForReworkMarkers(lines) {
+  if (!REWORK_FANOUT_ENABLED || activeReworkSubagents.size === 0 || !Array.isArray(lines)) return;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = String(lines[i] || '');
+    // Skip the echoed instruction.
+    if (/print exactly/.test(line)) continue;
+    // HIVE_REWORK_DONE <task_id> <one-line-result>
+    const doneMatch = line.match(new RegExp(`^${REWORK_DONE_MARKER}\\s+(\\S+)\\s+(.+)$`));
+    if (doneMatch) {
+      const taskId = doneMatch[1];
+      const result = doneMatch[2].trim().slice(0, 300);
+      settleReworkSubagent(taskId, true, result);
+      continue;
+    }
+    // HIVE_REWORK_FAILED <task_id> <short-reason>
+    const failedMatch = line.match(new RegExp(`^${REWORK_FAILED_MARKER}\\s+(\\S+)\\s+(.*)$`));
+    if (failedMatch) {
+      const taskId = failedMatch[1];
+      const reason = (failedMatch[2] || 'agent reported failure').trim().slice(0, 300);
+      settleReworkSubagent(taskId, false, reason);
+      continue;
+    }
+  }
+}
+
+function settleReworkSubagent(taskId, ok, resultOrReason) {
+  const entry = activeReworkSubagents.get(taskId);
+  if (!entry) return;
+  const { task, hub, worktree, branch, startedAt } = entry;
+  activeReworkSubagents.delete(taskId);
+  const durationMs = Date.now() - startedAt;
+  const durationStr = durationMs < 60000 ? `${Math.round(durationMs / 1000)}s` : `${Math.round(durationMs / 60000)}m`;
+  if (ok) {
+    console.log(`Rework fan-out: subagent for ${fixPRLabel(task)} (${taskId}) completed in ${durationStr}: ${resultOrReason}`);
+    sendTo(hub, { type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: `fix-pr ${fixPRLabel(task)}: rework subagent completed — ${resultOrReason}` });
+  } else {
+    console.log(`Rework fan-out: subagent for ${fixPRLabel(task)} (${taskId}) failed after ${durationStr}: ${resultOrReason}`);
+    sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, reason: resultOrReason, failure_kind: 'task' });
+  }
+  // Report hub-side status for lease requeue if subagent dies
+  if (!ok) {
+    console.warn(`Rework fan-out: subagent ${taskId} failed — hub can requeue if needed (no lease mechanism today)`);
+  }
+  // If all subagents done, the next requestWork will proceed normally
+  if (activeReworkSubagents.size === 0 && deferredFixes.length === 0) {
+    console.log('Rework fan-out: all subagents settled');
+  }
+}
+
 function settlePreemptingFix(ok, reason) {
   const fix = preemptingFix;
   if (!fix) return;
@@ -8827,6 +8905,83 @@ function startDeferredFix(hub, trigger) {
     handleMessage(JSON.stringify(next.task), target);
     return true;
   }
+}
+
+// startReworkFanout instructs the agent to spawn subagents for each deferred
+// fix, each in its own worktree and branch. Returns true when fan-out started.
+function startReworkFanout(hub, trigger) {
+  if (currentTask) return false;
+  if (!REWORK_FANOUT_ENABLED) return false;
+  if (deferredFixes.length === 0) return false;
+  if (!cliReady) {
+    console.log('Rework fan-out: CLI not ready, deferring to next turn');
+    return false;
+  }
+  // Cap: max concurrent subagents per relay. Only dispatch up to the remaining
+  // capacity, not the full per-task cap.
+  const remainingCapacity = REWORK_MAX_SUBAGENTS - activeReworkSubagents.size;
+  if (remainingCapacity <= 0) {
+    console.log(`Rework fan-out: at capacity (${activeReworkSubagents.size}/${REWORK_MAX_SUBAGENTS}), deferring`);
+    return false;
+  }
+  // Cap: max subagents per task (per fan-out cycle), bounded by remaining concurrency capacity
+  const fixesToFanOut = deferredFixes.slice(0, Math.min(REWORK_MAX_PER_TASK, remainingCapacity));
+  if (fixesToFanOut.length === 0) return false;
+
+  console.log(`Rework fan-out: dispatching ${fixesToFanOut.length} deferred fix(es) to subagents (cap per task: ${REWORK_MAX_PER_TASK}, concurrent: ${REWORK_MAX_SUBAGENTS}, remaining: ${remainingCapacity})`);
+
+  // Build the fan-out prompt
+  const promptParts = [
+    'REWORK FAN-OUT: The primary task completed and there are deferred fix-pr rework items.',
+    `You have ${fixesToFanOut.length} deferred fix(es) to handle in parallel via subagents.`,
+    'For each fix, spawn a subagent in its own worktree and branch.',
+    'Each subagent owns the push for its own branch — never share worktrees or branches.',
+    '',
+  ];
+
+  for (let i = 0; i < fixesToFanOut.length; i++) {
+    const fix = fixesToFanOut[i].task;
+    const prNumber = fix.number || 0;
+    const repo = fix.repo || 'unknown/repo';
+    const taskId = fix.task_id || `unknown-${Date.now()}-${i}`;
+    const safeRepo = repo.replace('/', '-');
+    const worktreePath = `/tmp/hive-fanout/${safeRepo}-${prNumber}-${taskId}`;
+    const branchName = `fix/rework-${safeRepo}-${prNumber}-${taskId}`;
+    const verdict = fix.verdict || fix.reason || 'rework requested';
+
+    promptParts.push(`Fix ${i + 1}: PR #${prNumber} in ${repo} (task_id: ${taskId})`);
+    promptParts.push(`  Worktree: ${worktreePath}`);
+    promptParts.push(`  Branch: ${branchName}`);
+    promptParts.push(`  Verdict that triggered rework: ${verdict}`);
+    promptParts.push('');
+
+    // Track this subagent
+    activeReworkSubagents.set(taskId, {
+      task: fix,
+      hub: fixesToFanOut[i].hub || hub,
+      worktree: worktreePath,
+      branch: branchName,
+      startedAt: Date.now(),
+      status: 'dispatched',
+    });
+  }
+
+  promptParts.push('Instructions for each subagent:');
+  promptParts.push('1. Create the worktree: `git worktree add <worktree-path> -b <branch-name> origin/main`');
+  promptParts.push('2. In the worktree, make the fix, commit with `git commit -s`, and push.');
+  promptParts.push('3. When the fix is pushed, print exactly: `HIVE_REWORK_DONE <task_id> <one-line-result>`');
+  promptParts.push('4. If the fix cannot be completed, print exactly: `HIVE_REWORK_FAILED <task_id> <short-reason>`');
+  promptParts.push('5. Do not resume any other task until all rework subagents have reported done/failed.');
+  promptParts.push('');
+  promptParts.push('The relay will track each subagent and report when all are complete.');
+
+  const prompt = promptParts.join('\n');
+  tmuxSendKeys(prompt);
+
+  // Remove the fanned-out fixes from deferredFixes (they're now in-flight)
+  deferredFixes.splice(0, fixesToFanOut.length);
+
+  return true;
 }
 
 // ── Bounded batch (hivecommons/hive#22785) ──────────────────────────────────
@@ -14619,6 +14774,7 @@ function progressTick() {
   const paneScanLines = captureTmuxLines(PR_SCAN_LINES);
   const tmuxLines = paneScanLines.slice(-TMUX_TAIL_LINES);
   scanPaneForFixMarkers(paneScanLines);
+  if (REWORK_FANOUT_ENABLED) scanPaneForReworkMarkers(paneScanLines);
 
   // #5321: forward progress renews the max-duration lease. Recorded here,
   // before any branch below can return, so EVERY pane state gets the credit —
@@ -16574,6 +16730,15 @@ if (CHECK_ADMISSION) {
     fixPRState,
     fixPRRunningWhere,
     scanPaneForFixMarkers,
+    // Rework fan-out (hivecommons/hive#XXXX).
+    REWORK_FANOUT_ENABLED,
+    REWORK_MAX_SUBAGENTS,
+    REWORK_MAX_PER_TASK,
+    REWORK_DONE_MARKER,
+    REWORK_FAILED_MARKER,
+    activeReworkSubagents,
+    deferredFixes,
+    scanPaneForReworkMarkers,
     relaySupportsParallelFixes,
     fixPRIdentity,
     blockingPromptKey,
