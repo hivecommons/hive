@@ -1316,7 +1316,11 @@ The sign-in is stored owner-only (0600 files in a 0700 directory) in the contrib
 | `gh/hosts.yml` | `just contribute-hive` mounts a read-only copy as the container's `~/.config/gh` instead of the host's, so `gh` in the container uses this sign-in. |
 | `gh-auth.env` | `GH_TOKEN` for the relay launchers, the same file `just contribute-setup` writes from `gh`. |
 
-While a sign-in is stored, `hives add`, `hives reissue`, `contribute login` and the TUI use it instead of `gh`. `hives add` asks GitHub who you are each time, so an expired or revoked token stops it with a `GitHub login hold` error that names both fixes: sign in again, or run `github-sign-out` to go back to `gh`. `github-sign-out` deletes `gh/hosts.yml`, and deletes `gh-auth.env` only if it still holds the stored token. A relay that is already running keeps the old token until you restart it.
+While a sign-in is stored, `hives add`, `hives reissue`, `contribute login` and the TUI use it instead of `gh`. `hives add` asks GitHub who you are each time, so an expired or revoked token stops it with a `GitHub login hold` error that names both fixes: sign in again, or run `github-sign-out` to go back to `gh`.
+
+`github-sign-out` deletes `gh/hosts.yml`. If `gh-auth.env` still holds the stored sign-in, sign-out restores the previous launcher credentials when available; otherwise it removes the file. Sign-out leaves a newer `gh-auth.env` written by `just contribute-setup` alone. If no launcher credentials remain, run `just contribute-setup <cli>` or sign in again before launching a relay.
+
+`just contribute-hive-instance <profile>` copies `gh-auth.env` and any stored `gh/hosts.yml` into that profile's private instance directory. Signing out changes the main config only: a running relay keeps its credentials, and the next successful instance launch refreshes its copy and removes the old `gh/hosts.yml` if no sign-in is stored. To invalidate the token itself, revoke it on GitHub.
 
 ### hives — named profiles for the hives you contribute to
 

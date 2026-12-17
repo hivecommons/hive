@@ -156,6 +156,42 @@ func TestRemoveGitHubSignIn(t *testing.T) {
 	}
 }
 
+func TestGitHubSignOutRestoresSetupCredentialsAfterSigningInAgain(t *testing.T) {
+	store := NewProfileStore(t.TempDir())
+	const setup = "GH_TOKEN=gho_from_setup\n"
+	if err := os.WriteFile(store.GitHubAuthEnvPath(), []byte(setup), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range []string{signInTestToken, "gho_second_signin"} {
+		if err := store.SaveGitHubSignIn("octocat", token); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if removed, err := store.RemoveGitHubSignIn(); err != nil || !removed {
+		t.Fatalf("remove = %v, %v", removed, err)
+	}
+	if env, err := os.ReadFile(store.GitHubAuthEnvPath()); err != nil || string(env) != setup {
+		t.Fatalf("gh-auth.env = %q, %v; want the setup credentials", env, err)
+	}
+	if _, err := os.Stat(store.GitHubSignInDir()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("sign-in directory was not removed: %v", err)
+	}
+}
+
+func TestSaveGitHubSignInRejectsUnsafeTokenBeforeWriting(t *testing.T) {
+	store := NewProfileStore(t.TempDir())
+	for _, token := range []string{"", "gho_a b", "gho_a\nsecond_line", "gho_a\u00a0b", "gho_a;second_word"} {
+		if err := store.SaveGitHubSignIn("octocat", token); !errors.Is(err, ErrGitHubSignInRejected) {
+			t.Fatalf("SaveGitHubSignIn accepted invalid input: %v", err)
+		}
+	}
+	for _, path := range []string{store.GitHubSignInDir(), store.GitHubAuthEnvPath()} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("invalid input wrote %s: %v", path, err)
+		}
+	}
+}
+
 // A gh-auth.env that contribute-setup later rewrote from gh belongs to that
 // flow; sign-out must not delete it.
 func TestRemoveGitHubSignInKeepsAForeignGHAuthEnv(t *testing.T) {

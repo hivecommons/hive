@@ -39,6 +39,7 @@ const (
 	githubSignInDirName   = "gh"
 	githubHostsFileName   = "hosts.yml"
 	githubAuthEnvFileName = "gh-auth.env"
+	githubAuthEnvBackup   = "gh-auth.env.pre-signin"
 	githubHost            = "github.com"
 )
 
@@ -207,6 +208,14 @@ func (s *ProfileStore) GitHubAuthEnvPath() string { return filepath.Join(s.dir, 
 // directory): gh/hosts.yml for the container's gh, and gh-auth.env for the
 // launchers. Verification is the caller's job — see VerifyGitHubToken.
 func (s *ProfileStore) SaveGitHubSignIn(login, token string) error {
+	// The launcher sources gh-auth.env as shell code. Only allow literal,
+	// unquoted assignment characters; never include the token in the error.
+	if token == "" || strings.ContainsFunc(token, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' ||
+			r >= '0' && r <= '9' || r == '_' || r == '-' || r == '.')
+	}) {
+		return ErrGitHubSignInRejected
+	}
 	dir := s.GitHubSignInDir()
 	if err := os.MkdirAll(dir, profilesDirMode); err != nil {
 		return fmt.Errorf("create %s: %w", dir, err)
@@ -222,6 +231,20 @@ func (s *ProfileStore) SaveGitHubSignIn(login, token string) error {
 	}})
 	if err != nil {
 		return fmt.Errorf("encode %s: %w", s.githubHostsPath(), err)
+	}
+	env, err := os.ReadFile(s.GitHubAuthEnvPath())
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("read %s: %w", s.GitHubAuthEnvPath(), err)
+	}
+	// A replacement sign-in must not back up its predecessor's token.
+	// If hosts.yml is unreadable, leave any existing backup intact.
+	if err == nil {
+		stored, loadErr := s.LoadGitHubSignIn()
+		if loadErr == nil && (stored == nil || strings.TrimSpace(string(env)) != "GH_TOKEN="+stored.Token) {
+			if err := s.writeFile(filepath.Join(dir, githubAuthEnvBackup), "gh-auth-backup-*.tmp", env); err != nil {
+				return err
+			}
+		}
 	}
 	if err := s.writeFile(s.githubHostsPath(), "gh-hosts-*.yml.tmp", hosts); err != nil {
 		return err
@@ -262,25 +285,32 @@ func (s *ProfileStore) LoadGitHubSignIn() (*StoredGitHubSignIn, error) {
 	return &StoredGitHubSignIn{Login: strings.TrimSpace(entry.User), Token: token}, nil
 }
 
-// RemoveGitHubSignIn deletes the stored sign-in. gh-auth.env is removed only
-// when it still holds the stored token: one written by contribute-setup from
-// gh belongs to that flow and is left alone. It reports whether a sign-in was
-// stored.
+// RemoveGitHubSignIn deletes the stored sign-in. If gh-auth.env still holds
+// its token, restore the previous launcher credentials or remove the file
+// when there was no backup. A file replaced by contribute-setup is left alone.
 func (s *ProfileStore) RemoveGitHubSignIn() (bool, error) {
 	stored, loadErr := s.LoadGitHubSignIn()
 	if stored == nil && loadErr == nil {
 		return false, nil
 	}
+	backupPath := filepath.Join(s.GitHubSignInDir(), githubAuthEnvBackup)
 	if stored != nil {
 		data, err := os.ReadFile(s.GitHubAuthEnvPath())
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return false, fmt.Errorf("read %s: %w", s.GitHubAuthEnvPath(), err)
 		}
 		if err == nil && strings.TrimSpace(string(data)) == "GH_TOKEN="+stored.Token {
-			if err := os.Remove(s.GitHubAuthEnvPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return false, fmt.Errorf("remove %s: %w", s.GitHubAuthEnvPath(), err)
+			if err := os.Rename(backupPath, s.GitHubAuthEnvPath()); errors.Is(err, os.ErrNotExist) {
+				if err := os.Remove(s.GitHubAuthEnvPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return false, fmt.Errorf("remove %s: %w", s.GitHubAuthEnvPath(), err)
+				}
+			} else if err != nil {
+				return false, fmt.Errorf("restore %s: %w", s.GitHubAuthEnvPath(), err)
 			}
 		}
+	}
+	if err := os.Remove(backupPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, fmt.Errorf("remove %s: %w", backupPath, err)
 	}
 	if err := os.Remove(s.githubHostsPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, fmt.Errorf("remove %s: %w", s.githubHostsPath(), err)
