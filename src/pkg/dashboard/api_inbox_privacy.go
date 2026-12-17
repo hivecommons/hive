@@ -411,10 +411,3 @@ func attachItemPrivacy(fs *inbox.FolderStore, items []inbox.Item) []inbox.Item {
 	}
 	return items
 }
-
-func boolString(b bool) string {
-	if b {
-		return "true"
-	}
-	return "false"
-}
