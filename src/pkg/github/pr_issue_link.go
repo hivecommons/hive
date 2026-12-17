@@ -451,12 +451,16 @@ func rewriteRefsIssueLinkToClosing(body, repo string, issue int) (string, bool) 
 	return out, true
 }
 
+// partialWorkPhrases supplement the explicit "(partial)" marker on a reference
+// line. Keep in sync with partial_work_phrases in bin/gh-wrapper.sh.
+const partialWorkPhrases = `still[ \t]+(?:open|to[ \t]+(?:do|come))|first[ \t]+(?:slice|part|step)|to[ \t]+do[ \t]+next|the[ \t]+rest[ \t]+of`
+
 // refsLineLeaveOpenPattern is leave-open wording that, on the same line as
 // a `Refs #N`, says the referenced issue is meant to stay open: "remain
 // open", "stays open", "left open", "keep it open", "does not close",
 // "partial". The issue number need not be named in it, since the line's
 // own reference supplies it.
-var refsLineLeaveOpenPattern = regexp.MustCompile(`(?i)\b(?:stays?|staying|remains?|remaining|left|leaves?|leaving|keeps?|keeping|kept|still)\s+(?:\w+\s+){0,2}?open\b|(?:\bnot|n't)\s+(?:auto-?)?close\b|\bpartial(?:ly)?\b`)
+var refsLineLeaveOpenPattern = regexp.MustCompile(`(?i)\b(?:stays?|staying|remains?|remaining|left|leaves?|leaving|keeps?|keeping|kept|still)\s+(?:\w+\s+){0,2}?open\b|(?:\bnot|n't)\s+(?:auto-?)?close\b|\b(?:partial(?:ly)?|` + partialWorkPhrases + `)\b`)
 
 // refsLineSaysStaysOpen reports whether line, the body line carrying the
 // `Refs #issue` a repair would rewrite, says the issue stays open.
@@ -630,7 +634,7 @@ func GitHubClosingRefs(text, repo string) []int {
 // partialReferenceNotePattern is the wording that turns a reference line
 // ("Refs #N — partial; two items remain") into a statement that #N stays
 // open. A bare "Refs #N (reporter confirmation required)" carries none of it.
-var partialReferenceNotePattern = regexp.MustCompile(`(?i)\b(?:partial(?:ly)?|remain(?:s|ing)?|deferred|follow[- ]?ups?|not (?:yet )?addressed)\b`)
+var partialReferenceNotePattern = regexp.MustCompile(`(?i)\b(?:partial(?:ly)?|remain(?:s|ing)?|deferred|follow[- ]?ups?|not (?:yet )?addressed|` + partialWorkPhrases + `)\b`)
 
 // ClosingContradictions returns each repo issue that body both closes with a
 // GitHub closing keyword and says stays open or is only partly done
@@ -638,7 +642,7 @@ var partialReferenceNotePattern = regexp.MustCompile(`(?i)\b(?:partial(?:ly)?|re
 // is exactly what the rest of the body says must not happen. "Stays open or
 // partial" is a phrase issueStaysOpenPhrase recognises, or a reference line
 // (`Refs`, `References`, `Part of`, …) naming the issue that also says
-// partial, remaining, deferred, follow-up or not (yet) addressed. A bare
+// the work is partial or describes what is still open. A bare
 // `Refs #N` next to `Closes #N` is not a contradiction (#10826). Code spans
 // and fences are ignored. The result is in first-seen order; nil means none.
 func ClosingContradictions(body, repo string) []int {

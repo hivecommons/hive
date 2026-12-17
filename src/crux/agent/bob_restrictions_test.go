@@ -5,8 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
+	"github.com/hivecommons/hive/crux/bobguard"
 	"github.com/hivecommons/hive/crux/config"
 )
 
@@ -160,6 +162,45 @@ func TestApplyBobCommandDenialsReplacesAndRetiresBridge(t *testing.T) {
 	}
 }
 
+// TestApplyBobCommandDenialsSettingsAgentWritable pins #24563. The hive runs
+// as dev and cannot chown the per-agent settings.json to the agent UID on an
+// unprivileged deployment, and Bob rewrites that file at startup as the agent
+// UID. Under the usual 022 umask it came out 0644, so every Bob agent exited
+// with EACCES and never became ready. A file already written that way by an
+// earlier launch must be repaired too.
+func TestApplyBobCommandDenialsSettingsAgentWritable(t *testing.T) {
+	old := syscall.Umask(0o022)
+	t.Cleanup(func() { syscall.Umask(old) })
+	root := t.TempDir()
+	orig := sharedAgentHome
+	sharedAgentHome = filepath.Join(root, "shared")
+	t.Cleanup(func() { sharedAgentHome = orig })
+	home := filepath.Join(root, "agent")
+	path := filepath.Join(home, ".bob", "settings", "settings.json")
+	m := testManager(1)
+	deny := bobRestrictions{DeniedCommands: []string{"sudo"}}
+
+	assertMode := func(stage string) {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("%s: stat settings: %v", stage, err)
+		}
+		if got := info.Mode().Perm(); got != config.BobSettingsFileMode {
+			t.Errorf("%s: settings mode = %o, want %o", stage, got, config.BobSettingsFileMode)
+		}
+	}
+
+	m.applyBobCommandDenials("ace", home, 0, deny)
+	assertMode("fresh write")
+
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.applyBobCommandDenials("ace", home, 0, deny)
+	assertMode("relaunch over a 0644 file")
+}
+
 func bobListHas(list []string, v string) bool {
 	for _, e := range list {
 		if e == v {
@@ -167,4 +208,20 @@ func bobListHas(list []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// The local path (hive-bob-guard) and the hub path must deny the same
+// host-state commands; this keeps bobguard's list from drifting.
+func TestBobGuardHostStateCommandsMatchHubDenyList(t *testing.T) {
+	t.Setenv(BobHostStateBypassEnv, "")
+	var fromHub []string
+	for _, p := range strings.Split(claudeHostStateDenyTools, ",") {
+		if m := bobBashDenyRe.FindStringSubmatch(strings.TrimSpace(p)); m != nil {
+			fromHub = append(fromHub, strings.TrimSpace(m[1]))
+		}
+	}
+	got := strings.Join(bobguard.HostStateCommands, ",")
+	if want := strings.Join(fromHub, ","); got != want {
+		t.Errorf("bobguard.HostStateCommands = %s, hub list = %s", got, want)
+	}
 }

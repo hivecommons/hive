@@ -757,14 +757,23 @@ func setMergeEligibleLaneGate(g github.MergeRequestPolicyGate) {
 // restating the rule. The gate itself owns author exemptions: hive attribution
 // describes provenance, not contributor trust. An unreadable gate leaves the
 // PR listed — the relay still re-checks it at merge time.
-func relayLaneRefusal(pr github.PullRequest, fullRepo string, logger *slog.Logger) string {
+//
+// The gate's deadline is derived from the caller's ctx, not from
+// context.Background(): a hive that has been told to shut down must stop
+// asking GitHub about PRs it will never act on (hivecommons/hive#24638). A
+// ctx that is already done returns "" without calling the gate; the caller
+// abandons the pass in that case.
+func relayLaneRefusal(ctx context.Context, pr github.PullRequest, fullRepo string, logger *slog.Logger) string {
 	mergeEligibleLaneGateMu.RLock()
 	gate := mergeEligibleLaneGate
 	mergeEligibleLaneGateMu.RUnlock()
 	if gate == nil {
 		return ""
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	if ctx.Err() != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	refusal, err := gate(ctx, fullRepo, pr.Number, pr.HeadSHA)
 	if err != nil {
@@ -1752,7 +1761,13 @@ func hasLabel(labels []string, want string) bool {
 	return false
 }
 
-func writeMergeEligible(actionable *github.ActionableResult, hold github.HoldResult, org string, escalatedPRs map[string]bool, enforceIntent bool, intentVerdicts map[string]intent.Verdict, requireReviewApproval bool, requiredChecks map[string]bool, holdDriftPRs map[string]bool, cfg *config.Config, logger *slog.Logger) map[string]github.MergeVerdict {
+// writeMergeEligible classifies every open PR and rewrites merge-eligible.json
+// and ci-failing.json. When ctx is done before the pass finishes (SIGTERM
+// during a rolling upgrade), it stops evaluating PRs and writes neither file:
+// a half-evaluated verdict set must not replace the last complete one, nor
+// overwrite the file the replacement process already wrote
+// (hivecommons/hive#24638). The verdicts gathered so far are still returned.
+func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult, hold github.HoldResult, org string, escalatedPRs map[string]bool, enforceIntent bool, intentVerdicts map[string]intent.Verdict, requireReviewApproval bool, requiredChecks map[string]bool, holdDriftPRs map[string]bool, cfg *config.Config, logger *slog.Logger) map[string]github.MergeVerdict {
 	// holdDriftPRs ("repo/number", same keying as holdSet) are PRs whose hold
 	// just lifted on a branch that MOVED while hold-gated (#5589). They are
 	// treated exactly like held PRs — invisible to both the eligible and the
@@ -1987,6 +2002,10 @@ func writeMergeEligible(actionable *github.ActionableResult, hold github.HoldRes
 	seen := make(map[string]bool, len(candidates))
 	openPRs := make(map[string]bool, len(candidates))
 	for _, cand := range candidates {
+		if ctx.Err() != nil {
+			logger.Info("merge-eligible pass abandoned: context done; leaving merge-eligible.json and ci-failing.json unchanged", "evaluated", len(seen), "candidates", len(candidates), "error", ctx.Err())
+			return verdicts
+		}
 		pr := cand.pr
 		key := fmt.Sprintf("%s/%d", pr.Repo, pr.Number)
 		if seen[key] {
@@ -2038,7 +2057,7 @@ func writeMergeEligible(actionable *github.ActionableResult, hold github.HoldRes
 		prGates.offGitHub = cfg != nil && !cfg.RepoOnGitHub(pr.Repo)
 		bucket, verdict, intentReason := classifyMergeEligibility(pr, held, fullRepo, prGates)
 		if bucket == mergeBucketEligible {
-			if refusal := relayLaneRefusal(pr, fullRepo, logger); refusal != "" {
+			if refusal := relayLaneRefusal(ctx, pr, fullRepo, logger); refusal != "" {
 				bucket = mergeBucketSkip
 				verdict = relayRefusalVerdict(refusal, prGates.repoAutoMergeOff)
 				verdict.CIReportingStall = relayRefusalCIReportingStall(refusal, fullRepo, pr)
@@ -2265,6 +2284,14 @@ func writeMergeEligible(actionable *github.ActionableResult, hold github.HoldRes
 			DCO:       dco,
 			HeadSHA:   pr.HeadSHA,
 		})
+	}
+
+	if ctx.Err() != nil {
+		// The last PR's lane gate may have been cut short by the
+		// cancellation; its verdict is not trustworthy enough to publish, and a
+		// partial openPRs set must not prune the adopted fix-ci routes.
+		logger.Info("merge-eligible pass abandoned: context done; leaving merge-eligible.json and ci-failing.json unchanged", "evaluated", len(seen), "candidates", len(candidates), "error", ctx.Err())
+		return verdicts
 	}
 
 	if len(openPRs) > 0 {

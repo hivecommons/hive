@@ -93,8 +93,8 @@ func TestHivesAddRelayFormValidatesAndSaves(t *testing.T) {
 		t.Errorf("invalid name not explained:\n%s", h.view())
 	}
 	// Backend rules: only a backend that passed contribute-check.
-	h.send(t, tea.KeyMsg{Type: tea.KeyTab}) // effort
-	h.send(t, tea.KeyMsg{Type: tea.KeyTab}) // name
+	h.send(t, tea.KeyMsg{Type: tea.KeyShiftTab}) // back to backend
+	h.send(t, tea.KeyMsg{Type: tea.KeyShiftTab}) // back to name
 	for range "bad name" {
 		h.send(t, tea.KeyMsg{Type: tea.KeyBackspace})
 	}
@@ -125,6 +125,12 @@ func TestHivesAddRelayFormValidatesAndSaves(t *testing.T) {
 	typeText(h, t, "gpt-5")
 	h.send(t, tea.KeyMsg{Type: tea.KeyTab})
 	typeText(h, t, "high")
+	h.send(t, tea.KeyMsg{Type: tea.KeyTab}) // quota reserve
+	typeText(h, t, "20")
+	h.send(t, tea.KeyMsg{Type: tea.KeyTab}) // short reserve
+	typeText(h, t, "10")
+	h.send(t, tea.KeyMsg{Type: tea.KeyTab}) // weekly reserve
+	typeText(h, t, "0")
 	h.run(t, h.send(t, tea.KeyMsg{Type: tea.KeyEnter}))
 
 	if f.checks != 1 {
@@ -133,6 +139,10 @@ func TestHivesAddRelayFormValidatesAndSaves(t *testing.T) {
 	hive, relay := h.profiles(t).FindRelay("acme-codex")
 	if relay == nil || hive.Name != "acme" || relay.Backend != "codex" || relay.Model != "gpt-5" || relay.Effort != "high" {
 		t.Fatalf("saved relay = %+v on %+v", relay, hive)
+	}
+	wantReserve := hivectl.QuotaReserve{MinRemainingPct: "20", ShortMinRemainingPct: "10", WeeklyMinRemainingPct: "0"}
+	if relay.QuotaReserve != wantReserve {
+		t.Errorf("saved quota reserve = %+v, want %+v", relay.QuotaReserve, wantReserve)
 	}
 	if h.regs.Load() != 0 {
 		t.Error("adding a relay registered with the hub again")
@@ -233,8 +243,11 @@ func TestHivesStartStopUpdatesTheRelayStatusAndEditIsRefusedWhileRunning(t *test
 		h.send(t, tea.KeyMsg{Type: tea.KeyBackspace})
 	}
 	typeText(h, t, "claude-sonnet-4-6")
+	h.send(t, tea.KeyMsg{Type: tea.KeyTab}) // effort
+	h.send(t, tea.KeyMsg{Type: tea.KeyTab}) // base quota reserve
+	typeText(h, t, "0")
 	h.run(t, h.send(t, tea.KeyMsg{Type: tea.KeyEnter}))
-	if _, r := h.profiles(t).FindRelay("acme-opus"); r == nil || r.Model != "claude-sonnet-4-6" || r.Effort != "high" {
+	if _, r := h.profiles(t).FindRelay("acme-opus"); r == nil || r.Model != "claude-sonnet-4-6" || r.Effort != "high" || r.QuotaReserve.MinRemainingPct != "0" {
 		t.Fatalf("edited relay = %+v", r)
 	}
 }

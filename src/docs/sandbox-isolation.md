@@ -49,7 +49,7 @@ This table is the ground truth for `just contribute-hive <backend> local` — th
 | `opencode` | opencode's own `permission.bash` deny rules (inline via `OPENCODE_PERMISSION`), denying the same host-state command family the claude deny-list covers | **Not a filesystem boundary.** A command-name floor only — anything not on the list, or reached another way, is unconstrained. Deny rules are documented to hold even under `--auto`. | `HIVE_OPENCODE_DANGEROUSLY_ALLOW_HOST_STATE=1` |
 | `goose` | **None.** `GOOSE_MODE` (`auto`/`approve`/`chat`/`smart_approve`) governs interactive approval only; no mode confines writes to a directory, and only `auto` is usable unattended. | Nothing — local mode refuses to launch without explicit opt-in | `HIVE_GOOSE_DANGEROUSLY_RUN_UNCONFINED=1` |
 | `agy` | **None.** Antigravity CLI's execution modes (`default`/`accept-edits`/`plan`) govern approval only, same shape as goose; `--dangerously-skip-permissions` is what hive already passes and there is no lesser mode that confines the filesystem. agy 1.1.22 also advertises `--sandbox`, but its binary's own strings point to Google's remote/cloud sandbox machinery (a `Sandbox` proto with a network endpoint+port), not a local OS boundary — treat it as unrelated to host confinement until verified otherwise. | Nothing — local mode refuses to launch without explicit opt-in | `HIVE_AGY_DANGEROUSLY_RUN_UNCONFINED=1` |
-| `bob` | **None.** No sandbox, approval mode, or path-restriction mechanism documented anywhere in Bob Shell's own docs. The hub path adds per-agent command and MCP-tool deny rules ([guide](bob-agent-restrictions.md)); local mode is not deny-listed. | Nothing — local mode refuses to launch without explicit opt-in | `HIVE_BOB_DANGEROUSLY_RUN_UNCONFINED=1` |
+| `bob` | **None.** No sandbox or path-restriction mechanism is documented in Bob Shell. Local mode is deny-listed (not yet validated against a live Bob, #24445): the host-state commands are written into the workspace `.bob/settings.json` as `deniedCommands` plus a `PreToolUse` hook (`hive-bob-guard`) that parses `bash -c`, `xargs`, chains and env prefixes. A command-name floor, not a boundary. Fails closed if the settings cannot be written. See [Bob guard validation](bob-guard-validation.md). | Host-state commands (`sudo`, `pkexec`, `doas`, `su`, `rpm-ostree`, `bootc`, `ostree`, `grubby`, `bootctl`, `efibootmgr`) denied | `HIVE_BOB_DANGEROUSLY_ALLOW_HOST_STATE=1` |
 | `pi` | **None.** `@earendil-works/pi-coding-agent` ships with no sandbox by default; directory confinement exists only via a third-party extension (`pi-permission-modes`) hive does not install or depend on. | Nothing — local mode refuses to launch without explicit opt-in | `HIVE_PI_DANGEROUSLY_RUN_UNCONFINED=1` |
 | `aider` | **None.** No Docker/OS isolation option of any kind. | Nothing — local mode refuses to launch without explicit opt-in | `HIVE_AIDER_DANGEROUSLY_RUN_UNCONFINED=1` |
 | `omp` | **None.** OMP exposes `--auto-approve`, but that controls confirmation prompts rather than filesystem or host-state confinement; Hive does not pass it on the interactive contributor path. | Nothing — local mode refuses to launch without explicit opt-in | `HIVE_OMP_DANGEROUSLY_RUN_UNCONFINED=1` |
@@ -589,6 +589,14 @@ spec:
 ```
 
 Client support for an `https://` proxy URL varies. Go, Node (through its proxy agents) and libcurl 7.52 or newer (curl, and git built on it) can speak TLS to a proxy. libcurl checks an https proxy against its own CA setting rather than the origin's, so hive also sets `http.proxySSLCAInfo` through `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_0`/`GIT_CONFIG_VALUE_0` (skipped when the Job already defines `GIT_CONFIG_COUNT`). Some clients, for example Python HTTP stacks built on urllib3 older than 2.0, cannot speak TLS to a proxy; for those the Job's reads go out anonymously, as without the relay. Hive does not downgrade to a cleartext proxy for them.
+
+Hive adds REST read instructions to the kick after the Job enrolls in the relay. Use a PR snapshot and checkout if the kick provides them. For other PR reads, including scheduled reviewer queue work, use curl with the Job's proxy environment and pass the CA bundle to `--proxy-cacert`. For example, replace `OWNER`, `REPO`, and `NUMBER` in this request for the PR body and metadata.
+
+```sh
+curl -fsS --proxy-cacert "$SSL_CERT_FILE" 'https://api.github.com/repos/OWNER/REPO/pulls/NUMBER'
+```
+
+The command uses no GitHub login inside the Job. If a reviewer needs API reads beyond its local snapshot, the operator can enable `agent_sandbox.job.github_read_proxy.enabled` with the listener and endpoint described above.
 
 What the relay does:
 

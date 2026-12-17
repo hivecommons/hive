@@ -14,6 +14,7 @@ import (
 	"github.com/hivecommons/hive/pkg/effects"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stageengine"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -414,7 +415,10 @@ func preparationKeepsOwner(reason string, err error) bool {
 		reason == autoMergeReasonReviewGatePrefix+ReviewGateOutcomeAwaiting ||
 		reason == autoMergeReasonReviewGatePrefix+ReviewGateOutcomeNoBundle ||
 		reason == contributorLaneReasonNoVerdict || reason == contributorLaneReasonSoaking ||
-		reason == "head-changed-since-eval" || reason == autoMergeReasonBehindBudgetExhausted {
+		reason == "head-changed-since-eval" || reason == autoMergeReasonBehindBudgetExhausted ||
+		// Both clear on their own (GitHub finishes computing mergeability; the
+		// release finishes). The preparation window still bounds the slot.
+		reason == prstage.StageReasonMergeableUnknown || reason == releaseInProgressStatusContext {
 		return true
 	}
 	// Another lane declining authorship is not the owning lane withdrawing.

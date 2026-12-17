@@ -1,0 +1,1 @@
+- Fixed issue stage derivation so a live human or agent claim on an actionable issue is reflected in the stage (020-claimed / 030-pr-in-progress) instead of being overridden by discussion labels (018-open-for-discussion) (Refs #23833)
