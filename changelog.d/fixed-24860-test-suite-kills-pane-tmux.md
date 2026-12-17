@@ -1,0 +1,1 @@
+- The dashboard test suite no longer kills the tmux session of the relay pane it runs in. Tests now drop the inherited agent session and tmux variables and use a private tmux directory. ([#24860](https://github.com/hivecommons/hive/issues/24860))

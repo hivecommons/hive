@@ -47,6 +47,16 @@ func TestMain(m *testing.M) {
 		os.Unsetenv(v)
 	}
 
+	// Keep any real tmux call off the caller's server (hivecommons/hive#24860).
+	for _, v := range []string{"TMUX", "TMUX_PANE", "HIVE_AGENT_SESSION"} {
+		os.Unsetenv(v)
+	}
+	tmuxDir, err := os.MkdirTemp("", "dashboard-test-tmux-")
+	if err != nil {
+		panic("dashboard TestMain: cannot create temp tmux dir: " + err.Error())
+	}
+	os.Setenv("TMUX_TMPDIR", tmuxDir)
+
 	tr, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		panic("dashboard TestMain: http.DefaultTransport is not *http.Transport; " +

@@ -36,7 +36,7 @@ func runLocalRelayLib(t *testing.T, binDir, script string, extraEnv ...string) (
 	t.Helper()
 	cmd := exec.Command("bash", "-c", "set -euo pipefail\nsource "+localRelayLib+"\n"+script)
 	var env []string
-	for _, entry := range os.Environ() {
+	for _, entry := range hermeticTmuxEnv() {
 		if strings.HasPrefix(entry, "PATH=") || strings.HasPrefix(entry, "HIVE_RELAY_PID_FILE=") || strings.HasPrefix(entry, "HIVE_CONTRIBUTOR_CONFIG_DIR=") {
 			continue
 		}
@@ -56,6 +56,21 @@ func runLocalRelayLib(t *testing.T, binDir, script string, extraEnv ...string) (
 	}
 	t.Fatalf("run library: %v\n%s", err, out)
 	return "", -1
+}
+
+// hermeticTmuxEnv returns the process environment without the variables that
+// point a child at the caller's tmux session. A relay pane exports
+// HIVE_AGENT_SESSION, which the stop library reads back from a fake relay's
+// environ and kills with the real tmux (hivecommons/hive#24860).
+func hermeticTmuxEnv() []string {
+	var env []string
+	for _, entry := range os.Environ() {
+		if strings.HasPrefix(entry, "HIVE_AGENT_SESSION=") || strings.HasPrefix(entry, "TMUX=") || strings.HasPrefix(entry, "TMUX_PANE=") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	return env
 }
 
 func writeFakeBin(t *testing.T, dir, name, body string) {
@@ -184,6 +199,7 @@ func TestLocalSandboxPreflightPassesWhenSandboxedTrueRuns(t *testing.T) {
 func startFakeRelay(t *testing.T) (*exec.Cmd, <-chan struct{}) {
 	t.Helper()
 	cmd := exec.Command("bash", "-c", "exec -a contributor-relay.js sleep 60")
+	cmd.Env = hermeticTmuxEnv()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -470,5 +486,33 @@ func TestContributeStopStopsEveryRecordedInstance(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, file)); !os.IsNotExist(err) {
 			t.Errorf("%s still present after stop-all: %v", file, err)
 		}
+	}
+}
+
+// hivecommons/hive#24860: a test run from a relay pane inherits
+// HIVE_AGENT_SESSION; the stop path must never turn that into a kill-session of
+// the caller's own tmux session.
+func TestContributeStopIgnoresCallerAgentSession(t *testing.T) {
+	t.Setenv("HIVE_AGENT_SESSION", "victim")
+	dir := t.TempDir()
+	relay, relayDone := startFakeRelay(t)
+	record := filepath.Join(dir, "contributor-relay.pid")
+	if err := os.WriteFile(record, []byte(fmt.Sprintf("{\n  \"pid\": %d\n}\n", relay.Process.Pid)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	log := filepath.Join(t.TempDir(), "tmux.log")
+	writeFakeBin(t, bin, "tmux", `echo "$*" >> "`+log+`"`)
+	out, code := runLocalRelayLib(t, bin, `hive_stop_local_relays`, "HIVE_CONTRIBUTOR_CONFIG_DIR="+dir)
+	if code != 0 {
+		t.Fatalf("stop exit = %d; output:\n%s", code, out)
+	}
+	select {
+	case <-relayDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("relay still running after hive_stop_local_relays")
+	}
+	if logged, _ := os.ReadFile(log); strings.Contains(string(logged), "victim") {
+		t.Fatalf("stop targeted the caller's session:\n%s", logged)
 	}
 }
