@@ -383,7 +383,7 @@ var HiveWidgetCore = (function () {
   // number is never read as all time. windowHours <= 0 (a payload that
   // predates the field) renders no suffix rather than a wrong one.
   function activityWindowSuffix(windowHours) {
-    return windowHours > 0 ? " · " + windowHours + "H" : "";
+    return windowHours > 0 ? " · " + windowHours + "h" : "";
   }
 
   // activityStatTitles is each stat's population qualifier, carried on the
@@ -404,13 +404,29 @@ var HiveWidgetCore = (function () {
       : "Merges per hour";
   }
 
+  // activitySparkCaption is the visible caption under the sparkline,
+  // tying it to merges and the trailing hours.
+  function activitySparkCaption(windowHours) {
+    return windowHours > 0
+      ? "merges per hour · " + windowHours + "h"
+      : "merges per hour";
+  }
+
+  // activitySubtitle is the one-line explanation of the three headline
+  // figures, shown above the stats grid when there is room.
+  function activitySubtitle(windowHours) {
+    return windowHours > 0
+      ? "hive activity in the last " + windowHours + "h"
+      : "hive activity";
+  }
+
   // activityRunsEmptyNote distinguishes the two ways the run list can be
   // empty, so an absence of run history is never rendered as an absence of
   // activity. runsKnown is false when the run-history source itself is
   // absent, true when it projected and found no finished runs, and null on a
   // payload from before the field, where the two cannot be told apart.
   function activityRunsEmptyNote(runsKnown) {
-    if (runsKnown === true) return "no agent runs in this window";
+    if (runsKnown === true) return "no agent runs in this period";
     if (runsKnown === false) return "run history unavailable";
     return ACTIVITY_LEGACY_RUNS_NOTE;
   }
@@ -449,13 +465,29 @@ var HiveWidgetCore = (function () {
       laneCount: laneCount,
       items: items.map(function (it) {
         var at = clamp(num(it.lane), 0, laneCount - 1);
+        // claimant: subtle glyph at end of row (after right meta); only when a live
+        // claim holds the row. Shape distinguishes kind (hive/human/clanker),
+        // never colour. Tooltip carries holder and claim age.
+        var claimant = null;
+        if (it.claimantKind || it.claimantName) {
+          var kindRaw = str(it.claimantKind).trim();
+          var kind = (kindRaw === "hive" || kindRaw === "human" || kindRaw === "clanker")
+            ? kindRaw : "hive";
+          var parts = [kind + " working"];
+          var name = str(it.claimantName).trim();
+          if (name) parts.push(name);
+          var age = num(it.claimantAgeSeconds);
+          if (isFinite(age) && age >= 0) parts.push("claimed " + ageWord(age) + " ago");
+          claimant = { kind: kind, tooltip: parts.join(" · ") };
+        }
         return {
           title: clip(it.title || ((it.kind || "item") + " #" + num(it.number)), TITLE_MAX),
           lane: at,
           chevrons: laneCount,
           needsHuman: !!it.needsHuman,
           reason: str(it.needsHumanReason),
-          right: (it.laneName ? it.laneName + " · " : "") + ageWord(it.ageSeconds)
+          right: (it.laneName ? it.laneName + " · " : "") + ageWord(it.ageSeconds),
+          claimant: claimant
         };
       }),
       hidden: Math.max(0, num(d.total) - items.length)
@@ -688,12 +720,16 @@ var HiveWidgetCore = (function () {
         out.compact = { text: vm.merged + " merged", color: C.ok };
         var suffix = activityWindowSuffix(vm.windowHours);
         var titles = activityStatTitles(vm.windowHours);
+        // Subtitle explaining the three figures.
+        b.push(block("note", { text: activitySubtitle(vm.windowHours), color: C.muted }));
         b.push(block("stats", { items: [
           { label: "MERGES" + suffix, value: String(vm.merged), color: C.ok, labelColor: C.muted, title: titles.merges },
           { label: "PRS OPENED" + suffix, value: String(vm.prsOpened), color: C.info, labelColor: C.muted, title: titles.prs },
           { label: "ISSUES" + suffix, value: String(vm.issuesCreated), color: C.accent, labelColor: C.muted, title: titles.issues }
         ] }));
         b.push(block("spark", { points: vm.spark, color: C.ok, title: activitySparkTitle(vm.windowHours) }));
+        // Visible caption under the sparkline tying it to merges.
+        b.push(block("note", { text: activitySparkCaption(vm.windowHours), color: C.muted }));
         b.push(block("divider", { color: C.border }));
         vm.runs.forEach(function (r) {
           b.push(block("item", { lead: "›", leadColor: color(r.status), text: r.title, textColor: C.muted, right: r.stage, rightColor: C.muted }));
@@ -711,12 +747,14 @@ var HiveWidgetCore = (function () {
         ], labelColor: C.muted }));
         b.push(block("divider", { color: C.border }));
         vm.items.forEach(function (it) {
-          b.push(block("item", {
+          var itemFields = {
             chevrons: it.chevrons, lane: it.lane, chevronColor: C.accent, chevronTrack: C.border,
             text: it.title, textColor: C.text,
             chip: it.needsHuman ? "NH" : "", chipColor: C.background, chipBackground: C.warn,
             right: it.right, rightColor: C.muted
-          }));
+          };
+          if (it.claimant) itemFields.claimant = it.claimant;
+          b.push(block("item", itemFields));
         });
         if (vm.items.length === 0) b.push(block("note", { text: "no open work", color: C.muted }));
         if (vm.hidden > 0) b.push(block("note", { text: "+" + vm.hidden + " more", color: C.muted }));
@@ -861,6 +899,8 @@ var HiveWidgetCore = (function () {
       activityWindowSuffix: activityWindowSuffix,
       activityStatTitles: activityStatTitles,
       activitySparkTitle: activitySparkTitle,
+      activitySparkCaption: activitySparkCaption,
+      activitySubtitle: activitySubtitle,
       activityRunsEmptyNote: activityRunsEmptyNote
     },
     view: { offline: viewOffline, refused: viewRefused },

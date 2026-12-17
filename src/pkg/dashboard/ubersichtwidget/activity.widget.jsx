@@ -344,7 +344,7 @@ function hiveActivitySubtitle(windowHours) {
 // found no finished runs; undefined on a payload from before the field, where
 // the two cannot be told apart and the legacy wording stays.
 function hiveActivityRunsEmptyNote(runsKnown) {
-  if (runsKnown === true) return "no agent runs in this window";
+  if (runsKnown === true) return "no agent runs in this period";
   if (runsKnown === false) return "run history unavailable";
   return HIVE_ACTIVITY_LEGACY_RUNS_NOTE;
 }

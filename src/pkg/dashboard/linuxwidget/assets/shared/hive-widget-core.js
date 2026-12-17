@@ -405,7 +405,7 @@ var HiveWidgetCore = (function () {
   }
 
   // activitySparkCaption is the visible caption under the sparkline,
-  // tying it to merges and the window.
+  // tying it to merges and the trailing hours.
   function activitySparkCaption(windowHours) {
     return windowHours > 0
       ? "merges per hour · " + windowHours + "h"
@@ -426,7 +426,7 @@ var HiveWidgetCore = (function () {
   // absent, true when it projected and found no finished runs, and null on a
   // payload from before the field, where the two cannot be told apart.
   function activityRunsEmptyNote(runsKnown) {
-    if (runsKnown === true) return "no agent runs in this window";
+    if (runsKnown === true) return "no agent runs in this period";
     if (runsKnown === false) return "run history unavailable";
     return ACTIVITY_LEGACY_RUNS_NOTE;
   }
