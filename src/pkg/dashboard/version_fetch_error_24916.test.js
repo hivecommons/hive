@@ -106,3 +106,20 @@ test('a failed read keeps the last good version on screen, marked stale', async 
   assert.doesNotMatch(menu, /spoke-upgrade-btn/);
   assert.equal(ctx._lastVersionData.short, '10c2827');
 });
+
+test('a failed read with no earlier data shows a dash for Channel and Tracking, not "unknown"', async () => {
+  const { ctx, els } = load(errorResponse(401, { error: 'unauthorized' }));
+  await ctx.fetchGitVersion();
+  const menu = els['oc-version-menu'].innerHTML;
+  assert.match(menu, /release channel is unavailable/);
+  assert.match(menu, /hub has not sent a policy yet/);
+  assert.doesNotMatch(menu, /tracking unknown/);
+});
+
+test('the chip keeps the error glyph while an upgrade is in progress', async () => {
+  const { ctx, els } = load(errorResponse(401, { error: 'unauthorized' }));
+  ctx._lastVersionData = { hash: '10c28276a0000000000000000000000000000000', short: '10c2827' };
+  ctx._lastVersionContext = { upgradeProgress: { startedAt: Date.now(), targetShort: '45f66d5' } };
+  await ctx.fetchGitVersion();
+  assert.match(els['oc-version-chip'].innerHTML, /oc-version-fetch-error/);
+});

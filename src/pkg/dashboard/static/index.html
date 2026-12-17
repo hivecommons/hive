@@ -81497,13 +81497,16 @@ function burnAreaChart() {
       ctx = ctx || {};
       const fullHash = String(v && v.hash || 'unknown');
       const shortHash = versionShortSHA(v && (v.short || v.hash)) || 'unknown';
-      const deliveryLabel = ctx.deliveryLabel || versionDeliveryLabel(v || {}) || 'unknown';
+      // A failed read with no earlier success has no channel or tracking to
+      // report: show the dash, not a literal "unknown" (#24916).
+      const noVersionData = !!(ctx.fetchError && !ctx.staleVersion);
+      const deliveryLabel = noVersionData ? '' : (ctx.deliveryLabel || versionDeliveryLabel(v || {}) || 'unknown');
       const targetHash = ctx.offeredUpgradeHash || (v && v.latestHash) || '';
       const targetShort = ctx.offeredUpgradeShort || versionShortSHA(targetHash) || '';
       const compareURL = versionCompareURL(fullHash, targetHash);
       const lastUpgrade = versionLastUpgradeText(v);
       const commitURL = 'https://github.com/hivecommons/hive/commit/' + encodeURIComponent(fullHash);
-      const trackingText = versionTrackingSummary(v || {}, deliveryLabel);
+      const trackingText = noVersionData ? '' : versionTrackingSummary(v || {}, deliveryLabel);
       const statusText = ctx.statusText || versionStatusSummary(v || {}, targetShort);
       const cadence = versionCadenceLabel(v || {});
       const au = (v && v.autoUpdate) || {};
@@ -81513,7 +81516,7 @@ function burnAreaChart() {
       const row = function(label, valueHTML, title) { return '<div class="oc-version-row"' + (title ? ' title="' + escapeHtml(title) + '"' : '') + '><span>' + escapeHtml(label) + '</span>' + valueHTML + '</div>'; };
       const value = function(text, title) { return '<strong title="' + escapeHtml(title || text || '') + '">' + escapeHtml(text || '—') + '</strong>'; };
       const upgradeActionHTML = ctx.fetchError ? '' : renderVersionUpgradeAction(v || {}, ctx).trim();
-      const copyLines = ['Hive ' + shortHash].concat(v && v.release ? ['release ' + v.release] : []).concat(['hash ' + fullHash, 'channel ' + deliveryLabel, 'tracking ' + trackingText, 'cadence ' + (cadence || '—'), statusText]);
+      const copyLines = ['Hive ' + shortHash].concat(v && v.release ? ['release ' + v.release] : []).concat(['hash ' + fullHash, 'channel ' + (deliveryLabel || '—'), 'tracking ' + (trackingText || '—'), 'cadence ' + (cadence || '—'), statusText]);
       if (v && v.last_seen_stdio_build) {
         copyLines.push('stdio ' + v.last_seen_stdio_build);
       }
@@ -81610,7 +81613,7 @@ function burnAreaChart() {
       const errorGlyph = ctx.fetchError ? '<span class="oc-version-fetch-error text-danger" title="' + escapeHtml(ctx.fetchError) + '">⚠</span>' : '';
       const progressGlyph = (progress && progress.completedAt ? '<span class="text-success" title="Upgrade complete">✓</span>' : '') + stateChip + errorGlyph;
       if (chip.classList && chip.classList.toggle) chip.classList.toggle('is-upgrading', !!upgrading);
-      const html = upgrading ? versionNavbarUpgradeHTML(progress, v) + '<span class="oc-version-chip-chevron" aria-hidden="true">▼</span>' :
+      const html = upgrading ? versionNavbarUpgradeHTML(progress, v) + errorGlyph + '<span class="oc-version-chip-chevron" aria-hidden="true">▼</span>' :
         (ctx.fetchError && !fullHash && !v.short) ? '<span class="oc-version-sha">version unavailable</span>' + errorGlyph + '<span class="oc-version-chip-chevron" aria-hidden="true">▼</span>' :
         (v.release ? '<span class="oc-version-release">v' + escapeHtml(String(v.release).replace(/^v/i, '')) + '</span>' : '') +
         '<span class="oc-version-sha" title="' + escapeHtml(fullHash || shortHash) + '">' + escapeHtml(shortHash) + '</span>' +
