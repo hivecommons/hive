@@ -54,6 +54,11 @@ const (
 	// state "held", reason "login_expired", with login "ai_tool" or "github"
 	// (#24538).
 	FeatureRelayLoginHold = "relay.login_hold"
+	// FeatureRelayLoginHoldGitHub means the relay also holds on an expired
+	// GitHub token (an HTTP 401 from GitHub) and `relay status` then reports
+	// login "github"; a client that sees only relay.login_hold must expect
+	// "ai_tool" alone.
+	FeatureRelayLoginHoldGitHub = "relay.login_hold_github"
 	// FeatureRelayQuotaUnmeasurable means `relay status` reports a relay held
 	// because no quota reading is available as reason "quota_unmeasurable";
 	// the relay holds by default and runs unprotected only with
@@ -102,7 +107,7 @@ func Features() []string {
 	features := []string{
 		FeatureProfilesPreserveUnknown, FeatureAILoginClaude, FeatureGitHubSignInStdin, FeatureResult,
 		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume, FeatureRelayStatusQuota,
-		FeatureRelayLoginHold, FeatureRelayQuotaUnmeasurable,
+		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable,
 		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit,
 	}
 	sort.Strings(features)
