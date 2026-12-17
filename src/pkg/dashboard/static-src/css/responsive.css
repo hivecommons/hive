@@ -41,6 +41,15 @@
       #activity-monitor-section { --ham-sticky-bar-h: calc(var(--tap-target) + 2 * var(--sp-1)); }
       #activity-monitor-section .section-body > .ham-toolbar, #activity-monitor-section .section-body > .ham-labels { display: none; }
       #activity-monitor-meta > :not(.ham-count) { display: none; }
+      /* The foot pager is the only pager on a phone (the header's is hidden
+         above), and the fixed chat button float sat over its Next chip: a tap
+         at the chip's coordinates landed on the button. Stack the foot so the
+         pager sits on its own line at the left edge, away from the button's
+         corner column, and give it a scroll margin so scrolling it into view
+         stops above the fixed bottom chrome rather than under it (#24831
+         follow-up). Clearance, not stacking: the button and bar keep their
+         z-order and the pager simply never shares their band. */
+      #activity-monitor-section .ham-meta-foot { flex-direction: column; align-items: flex-start; gap: var(--sp-2); scroll-margin-bottom: var(--sp-4); }
       /* The card body's overflow:hidden makes it the sticky containing
          scroller; with only the meta line above the bar, sticky top would
          push the bar down over the first row. overflow:clip clips without
@@ -884,6 +893,11 @@
       #activity-monitor-section { --ham-sticky-bar-h: calc(var(--tap-target) + 2 * var(--sp-1)); }
       #activity-monitor-section .section-body > .ham-toolbar, #activity-monitor-section .section-body > .ham-labels { display: none; }
       #activity-monitor-meta > :not(.ham-count) { display: none; }
+      /* Same foot-pager clearance as the portrait tier: the landscape phone
+         keeps the fixed bottom bar and chat button, so the pager gets its own
+         left-aligned line, clear of the button's corner column and above the
+         chrome on a reveal. */
+      #activity-monitor-section .ham-meta-foot { flex-direction: column; align-items: flex-start; gap: var(--sp-2); scroll-margin-bottom: var(--sp-4); }
       #activity-monitor-section .dash-card-body { overflow: clip; }
       #activity-monitor-panel .ham-cols { display: none; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
