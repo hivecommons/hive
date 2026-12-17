@@ -663,8 +663,8 @@ func TestFleetReworkDispatchHeldByOtherContributorIsNotOrphan(t *testing.T) {
 	delete(hub.connections, bob.connID)
 	hub.mu.Unlock()
 	fc = snapshotFor(t, hub, "alice")
-	if fc.PendingReworkBlocked != FleetReworkBlockedLostDelivery {
-		t.Fatalf("dispatch held by no connection must read as orphan: %q", fc.PendingReworkBlocked)
+	if want := fmt.Sprintf(FleetReworkBlockedOrphan, (*got)[0].TaskID); !strings.HasPrefix(fc.PendingReworkBlocked, want) {
+		t.Fatalf("dispatch held by no connection must read as orphan: got %q, want prefix %q", fc.PendingReworkBlocked, want)
 	}
 }
 
