@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.272.0)
+
+### Added
+
+- Hive owners can describe what their hive works on during first-run setup. Hives listed publicly on a hub with a blank description also show owners a dashboard reminder that links directly to the Description setting ([#24810](https://github.com/hivecommons/hive/issues/24810)).
+- The contributor relay resolves LiteLLM aliases whose proxy deployments agree on an upstream model. Live Activity, the fleet card, and PR rankings can now show that model and its LiteLLM setup ([#24853](https://github.com/hivecommons/hive/issues/24853)).
+
+### Changed
+
+- "Your turn" is now one concept, one name and one number across the Overview tile, the topbar pill, the sidebar badge and the activity monitor chip ([#24141](https://github.com/hivecommons/hive/issues/24141)). All four read the server's single `your_turn` set (the same block as `waiting_on_human`) and open the same list, which now offers the sub-filters **All**, **Decisions**, **Triage**, **Review & merge** and **Release to agent**. The split names are retired: the "Waiting on you" wording and the 🙋 "Needs human" chip are gone (a stored needs-human filter or an old `am.needsHuman=1` link migrates to Your turn), and the sidebar label preset is renamed "Person-only labels" so it no longer looks like the same count. The Overview card's equation group keeps its own name, **Needs a person** — a different rule the legend and the equation still total, with its tooltip saying so — so the two counts never share a name. "Needs attention" stays the separate health concept for stalled, blocked and permission-failure rows.
+
+### Fixed
+
+- The Activity Monitor's foot pager is tappable on a phone again: the fixed chat button and bottom bar no longer cover the Next chip, the page reserves the whole bottom chrome band instead of the bar alone, and a reveal stops the pager above it ([#24831](https://github.com/hivecommons/hive/issues/24831)).
+- The fleet card no longer reports another contributor's live fix dispatch as "booked in flight on a dropped connection"; it now checks dispatches against fix tasks held by every live relay, and only a dispatch no connection holds reads as orphaned (#24835).
+- Consolidation now folds findings by component rather than by a shared command: findings that only share a generic command such as `scripts/coverage.sh` are filed as separate issues instead of being folded into one tracker. Fixes hivecommons/hive#24892.
+- Container-mode contributors now commit as the authenticated GitHub account's `<id>+<login>@users.noreply.github.com` identity, like local mode, instead of `unknown <unknown@users.noreply.github.com>` when registration supplied no username; with no real identity the entrypoint reports an environment error and git refuses to commit rather than crediting the work to an unrelated `unknown` account ([#24909](https://github.com/hivecommons/hive/issues/24909)).
+
 ## 2026-12-17 (v6.271.0)
 
 ### Added
