@@ -620,6 +620,14 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			shapeErr = dErr.Error()
 		}
 	}
+	// A ready_branch the marker cannot carry is refused here, with an error in
+	// the result file, instead of silently filing the issue for outside help
+	// (hivecommons/hive#24890). An empty value is the field being absent.
+	if shapeErr == "" && kind == "issue" {
+		if rb := strings.TrimSpace(req.ReadyBranch); rb != "" && !gfi.ValidReadyBranch(rb) {
+			shapeErr = "ready_branch is not a valid branch name: " + strconv.Quote(rb)
+		}
+	}
 	if shapeErr != "" {
 		c.writeIssueResult(path, IssueResponse{OK: false, Error: shapeErr, At: nowFn().UTC().Format(time.RFC3339)})
 		_ = os.Rename(path, path+".bad")
@@ -861,7 +869,9 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 	if kind == "issue" && gfi.ValidReadyBranch(readyBranch) && gfi.ReadyBranch(body) == "" {
 		body = strings.TrimRight(body, "\n") + "\n\n" + gfi.ReadyBranchMarker(readyBranch)
 	}
-	if kind == "issue" && !req.Claim && req.Parent == 0 && !gfi.ValidReadyBranch(readyBranch) {
+	// The marker in the final body is the single signal: the contributor lane
+	// reads it (gfi.ReadyBranch), so the filed-for-help decision reads it too.
+	if kind == "issue" && !req.Claim && req.Parent == 0 && gfi.ReadyBranch(body) == "" {
 		// Filed unclaimed = filed for outside help (#17299): the filer's
 		// later claim is refused by IssueStartBlockReason. --parent children
 		// are the hive's own decomposition backlog, so they stay unmarked.
