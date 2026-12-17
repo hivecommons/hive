@@ -2692,11 +2692,15 @@ func ReviewerAgentSet(names []string) map[string]bool {
 }
 
 func hasReviewCapability(a AgentCapability) bool {
-	// Role is the authority: an operator-added reviewer may be named
-	// anything. The token scan below stays for the legacy pack agents whose
-	// Role defaults to their name and for alias/keyword declarations.
-	if strings.EqualFold(strings.TrimSpace(a.Role), config.RoleReviewer) {
-		return true
+	// The role is decisive. A configured role that is not the agent's own
+	// name is the only thing consulted: a review role is a reviewer, any
+	// other role is not, and a name, alias or keyword cannot change that.
+	// The token scan below runs only for a pack agent whose role is unset or
+	// equals its own name (config defaults a role-less agent's role to its
+	// name), which is the legacy name convention.
+	role := config.NormalizeRole(a.Role)
+	if role != "" && role != config.NormalizeRole(a.Name) {
+		return strings.Contains(role, reviewRoleToken)
 	}
 	fields := append([]string{a.Name, a.Role}, a.Aliases...)
 	fields = append(fields, a.LaneKeywords...)

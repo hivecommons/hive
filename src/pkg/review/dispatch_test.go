@@ -546,8 +546,18 @@ func TestReviewCapableByRoleAndAuthorSplit(t *testing.T) {
 	if !ReviewCapable(AgentCapability{Name: "gatekeeper", Role: "reviewer"}, nil) {
 		t.Fatal("role reviewer with an unrelated name must be review-capable")
 	}
+	if !ReviewCapable(AgentCapability{Name: "gatekeeper", Role: " Reviewer "}, nil) {
+		t.Fatal("the role must be normalized before it is compared")
+	}
 	if ReviewCapable(AgentCapability{Name: "fixer", Role: "worker"}, nil) {
 		t.Fatal("a non-reviewer role with a neutral name must not be review-capable")
+	}
+	// The blocker: the name cannot override a configured non-review role.
+	if ReviewCapable(AgentCapability{Name: "reviewer", Role: "worker"}, nil) {
+		t.Fatal("a name carrying review must not make a non-review role review-capable")
+	}
+	if ReviewCapable(AgentCapability{Name: "reviewer", Role: "worker", Aliases: []string{"code review"}}, nil) {
+		t.Fatal("an alias carrying review must not override a configured non-review role")
 	}
 	all := []AgentCapability{
 		{Name: "gatekeeper", Role: "reviewer"},

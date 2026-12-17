@@ -35,7 +35,17 @@ func TestReviewerAdmittedByRoleWithArbitraryName(t *testing.T) {
 	if !cfg.reviewerAdmitted("gatekeeper", AgentConfig{Role: RoleReviewer}) {
 		t.Fatal("role reviewer with an unrelated name was not admitted")
 	}
+	if !cfg.reviewerAdmitted("gatekeeper", AgentConfig{Role: " Reviewer "}) {
+		t.Fatal("the role must be normalized before it is compared")
+	}
 	if cfg.reviewerAdmitted("fixer", AgentConfig{Role: "worker"}) {
 		t.Fatal("a non-reviewer role with a neutral name was admitted")
+	}
+	// The role decides: a review-shaped name or alias cannot override it.
+	if cfg.reviewerAdmitted("reviewer", AgentConfig{Role: "worker"}) {
+		t.Fatal("a name carrying review admitted a configured non-review role")
+	}
+	if cfg.reviewerAdmitted("reviewer", AgentConfig{Role: "worker", Aliases: []string{"code review"}}) {
+		t.Fatal("an alias carrying review admitted a configured non-review role")
 	}
 }
