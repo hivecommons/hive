@@ -268,39 +268,32 @@ func (s *FolderStore) Folders(user string) []Folder {
 	return out
 }
 
-// VisibleFolders returns the folders the viewer may see, including the three
-// system folders (Inbox root, Archive, Trash). A private folder with no
-// visible items is omitted so its name cannot leak; a non-private folder is
-// shown even when empty. Pass the viewer's already-filtered items.
-func (s *FolderStore) VisibleFolders(v Viewer, visibleItems []Item) []Folder {
+// VisibleFolders returns the user-created folders the viewer may see. The
+// viewer's role and each folder's privacy decide it: a private folder is
+// listed only to the identities on its access list, so an unlisted viewer
+// never receives its name, and a listed viewer sees it even while empty.
+func (s *FolderStore) VisibleFolders(v Viewer) []Folder {
 	out := []Folder{}
 	for _, f := range s.Folders("") {
-		if !v.CanSeeFolder(f.Kind, Privacy{Private: f.Private, Access: f.Access}) {
-			continue
+		if v.CanSeeFolder(f.Kind, Privacy{Private: f.Private, Access: f.Access}) {
+			out = append(out, f)
 		}
-		if f.Private && !foldersHaveVisibleItem(f.ID, visibleItems) {
-			continue
-		}
-		out = append(out, f)
 	}
 	return out
 }
 
 // VisibleSystemFolders returns the visible Inbox root, Archive and Trash in
-// that order. They are separate from the custom-folder list so the existing
-// rail contract (folders = user-created folders) is unchanged.
-func (s *FolderStore) VisibleSystemFolders(v Viewer, visibleItems []Item) []Folder {
+// that order, under their stable privacy ids (inbox, archive, trash). They
+// are separate from the custom-folder list so the existing rail contract
+// (folders = user-created folders) is unchanged.
+func (s *FolderStore) VisibleSystemFolders(v Viewer) []Folder {
 	out := []Folder{}
-	for _, id := range []string{"", FolderIDArchive, FolderIDTrash} {
+	for _, id := range []string{FolderIDRoot, FolderIDArchive, FolderIDTrash} {
 		f, _ := systemFolder(id)
 		f = s.attachPrivacy(f)
-		if !v.CanSeeFolder(f.Kind, Privacy{Private: f.Private, Access: f.Access}) {
-			continue
+		if v.CanSeeFolder(f.Kind, Privacy{Private: f.Private, Access: f.Access}) {
+			out = append(out, f)
 		}
-		if f.Private && !foldersHaveVisibleItem(f.ID, visibleItems) {
-			continue
-		}
-		out = append(out, f)
 	}
 	return out
 }
@@ -368,28 +361,6 @@ func (s *FolderStore) VisibleItems(v Viewer, items []Item) []Item {
 		}
 	}
 	return out
-}
-
-// foldersHaveVisibleItem reports whether at least one already-visible item is
-// filed in folder id.
-func foldersHaveVisibleItem(id string, items []Item) bool {
-	for _, it := range items {
-		switch id {
-		case FolderIDArchive:
-			if it.Mailbox == MailboxArchive {
-				return true
-			}
-		case FolderIDTrash:
-			if it.Mailbox == MailboxTrash {
-				return true
-			}
-		default:
-			if (it.FolderID != "" && it.FolderID == id) || (id == "" && it.FolderID == "") {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // Folder returns one folder by id, including the system folders. It does not

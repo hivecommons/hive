@@ -472,11 +472,11 @@ func (s *Server) handleInboxList(w http.ResponseWriter, r *http.Request) {
 		InputMethods: inbox.InputMethods(),
 	}
 	// Folders are hive-scoped and filtered to what this viewer may see. A
-	// private folder with no visible items is omitted by VisibleFolders, so
-	// its name never reaches the payload.
+	// private folder the viewer is not listed on is omitted, so its name
+	// never reaches the payload.
 	if fs != nil {
-		resp.Folders = fs.VisibleFolders(viewer, items)
-		resp.SystemFolders = fs.VisibleSystemFolders(viewer, items)
+		resp.Folders = fs.VisibleFolders(viewer)
+		resp.SystemFolders = fs.VisibleSystemFolders(viewer)
 	}
 	// No visible folder at all (for example a private Inbox the viewer is not
 	// listed on): the page reads as "nothing shared with you" and carries no

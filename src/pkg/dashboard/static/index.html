@@ -64412,7 +64412,7 @@ function burnAreaChart() {
     function inboxPrivacyDialogHtml(kind, current, extra) {
       const privateNow = !!(current && current.private);
       return '<p class="muted-note m-0">' + escapeHtml(extra || '') + '</p>' +
-        '<label class="inbox-privacy-toggle"><input type="checkbox" id="inbox-privacy-private"' + (privateNow ? ' checked' : '') + ' data-change-action="inboxPrivacyToggle"> Private: only the people checked below may see it</label>' +
+        '<label class="inbox-privacy-toggle"><input type="checkbox" id="inbox-privacy-private"' + (privateNow ? ' checked' : '') + ' data-change-action="inboxPrivacyToggle" data-ux-tier="beginner"> Private: only the people checked below may see it</label>' +
         '<div id="inbox-privacy-people-wrap"' + (privateNow ? '' : ' hidden') + '>' + inboxPrivacyPeopleHtml(current && current.access, 'inbox-privacy-person') + '</div>' +
         '<div class="hive-dialog-error" role="alert" id="inbox-privacy-error"></div>' +
         '<div class="hive-dialog-buttons"><button type="button" class="hv-btn btn-secondary hive-dialog-btn" data-action="kbCloseModal" data-ux-tier="beginner">Cancel</button>' +
