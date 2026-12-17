@@ -5046,6 +5046,7 @@ test('relay status records adoption, acknowledgement, draining and idle without 
   try {
     const hub = relay.getHubs()[0];
     relay.writeRelayStatus();
+    assert.strictEqual(read().contributor_protocol_version, relay.RELAY_PROTOCOL_VERSION);
     assert.strictEqual(read().adopted_scope_version, 7);
     assert.strictEqual(read().subscriptions[0].readiness, 'discovery-unavailable');
     scopeAuth(relay, hub);

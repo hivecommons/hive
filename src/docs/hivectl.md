@@ -124,6 +124,26 @@ Results go to stdout, errors to stderr. Exit codes:
 
 Use these groups as reference after connecting successfully. Before changing an agent, inspect its current state; after a write, read it back. Server-side role and policy checks still apply.
 
+### version — local client and relay
+
+```bash
+hivectl version
+hivectl version -o json
+```
+
+`hivectl version` works offline and reports the installed CLI build.
+`hivectl system version` asks the running Hive for its version via the
+dashboard's `/api/version` endpoint.
+
+JSON output uses `schema: hive.version/v1` and includes `hivectl_version`
+with `commit` when available. The `contributor_protocol_version` field is
+the version the relay reported in the local status snapshot. The CLI verifies
+that the snapshot belongs to a live relay. If the relay has no readable live
+snapshot or its release does not report a protocol version, the field is
+`null` in JSON and the text output says `unknown`. For a relay in an instance
+directory, use its existing `HIVE_CONTRIBUTOR_CONFIG_DIR` to select the local
+status.
+
 ### system — runtime state
 
 Start with `status` for a summary, then `health` if something looks wrong. Use JSON for scripts; `snapshot` gives a broader diagnostic view. These commands inspect the service rather than start or restart it.
