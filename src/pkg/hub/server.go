@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"github.com/hivecommons/hive/pkg/hubtunnel"
 	"html"
 	"io"
 	"log/slog"
@@ -1045,6 +1046,8 @@ type HeartbeatHealthEntry struct {
 }
 
 type HubServer struct {
+	// tunnels holds the outbound spoke tunnels of self-hosted hives (hubtunnel).
+	tunnels hubtunnel.Registry
 	// openGateProbe overrides how the /open gate asks whether a spoke is
 	// serving (#20912). Nil means probeSpokeServing; tests set a stub so no
 	// handler test reaches the network.
@@ -1864,6 +1867,7 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 	s.mux.HandleFunc("POST "+benchmarksIngestPath, s.handleBenchmarksIngest)
 	s.mux.HandleFunc("GET "+benchmarksStatusPath, s.handleBenchmarksStatus)
 	s.mux.HandleFunc("POST "+feedbackIngestPath, s.handleFeedbackIngest)
+	s.registerTunnelRoutes()
 	s.mux.HandleFunc("POST "+selfReportIngestPath, s.handleSelfReportIngest)
 	s.mux.HandleFunc("GET "+feedbackIssuesPath, s.handleFeedbackIssues)
 	s.mux.HandleFunc("GET /api/registry", s.handleRegistry)

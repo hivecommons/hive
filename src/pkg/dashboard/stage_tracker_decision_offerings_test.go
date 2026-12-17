@@ -26,6 +26,43 @@ func offeringsPR(stage stagelabels.Stage, mods ...string) StageTrackerItem {
 	}
 }
 
+// offeringsIssueWithLinkedPR creates an issue row with a linked PR at the
+// given stage, with the given CI and review state. linkedPRMods can include
+// the linked PR's State as the first element if it starts with "state:", e.g.,
+// "state:merged" or "state:closed". Empty State means the PR is open.
+func offeringsIssueWithLinkedPR(issueStage stagelabels.Stage, linkedPRStage stagelabels.Stage, ciState string, reviewState string, linkedPRMods ...string) StageTrackerItem {
+	lpState := ""
+	var mods []string
+	for _, m := range linkedPRMods {
+		if strings.HasPrefix(m, "state:") {
+			lpState = strings.TrimPrefix(m, "state:")
+		} else {
+			mods = append(mods, m)
+		}
+	}
+	lp := StageTrackerLinkedPR{
+		Number:    24402,
+		Stage:     linkedPRStage.Number(),
+		Modifiers: mods,
+		State:     lpState,
+		CIActivity: &StageTrackerActivity{
+			Head: "abc1234", State: ciState, ChecksPassed: 91, ChecksTotal: 91,
+		},
+		ReviewActivity: &StageTrackerActivity{
+			Head: "abc1234", State: reviewState,
+		},
+	}
+	return StageTrackerItem{
+		Repo:       "acme/api",
+		Number:     24395,
+		Kind:       "issue",
+		Stage:      issueStage.Number(),
+		StageSlug:  issueStage.Slug(),
+		LinkedPRs:  []StageTrackerLinkedPR{lp},
+		AuthorKind: authorKindClanker,
+	}
+}
+
 // offeringsCI is the head's CI activity with a verdict and a failing count.
 func offeringsCI(head, state string, failed int) *StageTrackerActivity {
 	return &StageTrackerActivity{Head: head, State: state, ChecksPassed: 91, ChecksTotal: 91 + failed, ChecksFailed: failed}
@@ -222,6 +259,96 @@ func TestDecisionOfferingsMatchState(t *testing.T) {
 			enabled: []string{decisionActionApprove, decisionActionCloseSuperseded, decisionActionHold}},
 		{name: "merged but not deployed", it: merged, wantNil: true},
 		{name: "closed without merge", it: StageTrackerItem{Repo: "acme/api", Number: 24344, Kind: "pr", Stage: stageTrackerHumanGateTerminal}, wantNil: true},
+		// Issue rows with linked PRs at review/ready stages (hivecommons/hive#24395)
+		{name: "issue with linked PR reviewed green approved mergeable", it: offeringsIssueWithLinkedPR(stagelabels.CoveredByPR, stagelabels.Reviewed, "passing", "approved"),
+			present: []string{decisionActionDelegate, decisionActionMergeNow, decisionActionQueueMerge, decisionActionDirection, decisionActionCloseSuperseded, decisionActionCloseWontfix, decisionActionHold},
+			enabled: []string{decisionActionDelegate, decisionActionMergeNow, decisionActionQueueMerge, decisionActionDirection, decisionActionCloseSuperseded, decisionActionCloseWontfix, decisionActionHold},
+			check: func(t *testing.T, d *StageTrackerDecision) {
+				if !containsText(d.Question, "approved and ready to merge") {
+					t.Fatalf("question must mention PR is approved and ready to merge: %q", d.Question)
+				}
+				if got := decisionOptionByAction(t, d, decisionActionMergeNow); !got.Lead {
+					t.Fatalf("merge-now should lead: %+v", got)
+				}
+			}},
+		{name: "issue with linked PR reviewed green approved needs rebase", it: offeringsIssueWithLinkedPR(stagelabels.CoveredByPR, stagelabels.Reviewed, "passing", "approved", "needs-rebase"),
+			present: []string{decisionActionDelegate, decisionActionMergeNow, decisionActionDirection, decisionActionCloseSuperseded, decisionActionCloseWontfix, decisionActionHold},
+			enabled: []string{decisionActionDelegate, decisionActionMergeNow, decisionActionDirection, decisionActionCloseSuperseded, decisionActionCloseWontfix, decisionActionHold},
+			check: func(t *testing.T, d *StageTrackerDecision) {
+				if !containsText(d.Question, "conflicts with the base branch") {
+					t.Fatalf("question must mention conflicts: %q", d.Question)
+				}
+				if got := decisionOptionByAction(t, d, decisionActionMergeNow); !got.Lead {
+					t.Fatalf("rebase merge should lead: %+v", got)
+				}
+				if got := decisionOptionByAction(t, d, decisionActionMergeNow).Label; got != "Rebase, then merge as maintainer" {
+					t.Fatalf("merge-now label = %q, want rebase follow-through", got)
+				}
+			}},
+		{name: "issue with linked PR reviewed green approved waiting on checks", it: offeringsIssueWithLinkedPR(stagelabels.CoveredByPR, stagelabels.Reviewed, "running", "approved"),
+			present: []string{decisionActionDelegate, decisionActionDirection, decisionActionCloseSuperseded, decisionActionCloseWontfix, decisionActionHold},
+			enabled: []string{decisionActionDelegate, decisionActionDirection, decisionActionCloseSuperseded, decisionActionCloseWontfix, decisionActionHold},
+			check: func(t *testing.T, d *StageTrackerDecision) {
+				if !containsText(d.Question, "waiting on required checks") {
+					t.Fatalf("question must mention waiting on checks: %q", d.Question)
+				}
+				if got := decisionOptionByAction(t, d, decisionActionDelegate); !got.Lead {
+					t.Fatalf("delegate should lead: %+v", got)
+				}
+			}},
+		{name: "issue with linked PR ready for human merge green approved", it: offeringsIssueWithLinkedPR(stagelabels.CoveredByPR, stagelabels.ReadyForHumanMerge, "passing", "approved"),
+			present: []string{decisionActionDelegate, decisionActionMergeNow, decisionActionQueueMerge, decisionActionDirection, decisionActionCloseSuperseded, decisionActionCloseWontfix, decisionActionHold},
+			enabled: []string{decisionActionDelegate, decisionActionMergeNow, decisionActionQueueMerge, decisionActionDirection, decisionActionCloseSuperseded, decisionActionCloseWontfix, decisionActionHold},
+			check: func(t *testing.T, d *StageTrackerDecision) {
+				if !containsText(d.Question, "approved and ready to merge") {
+					t.Fatalf("question must mention PR is approved and ready to merge: %q", d.Question)
+				}
+			}},
+		{name: "issue with linked PR merged issue open", it: StageTrackerItem{
+			Repo: "acme/api", Number: 24395, Kind: "issue", Stage: stagelabels.CoveredByPR.Number(), StageSlug: stagelabels.CoveredByPR.Slug(),
+			LinkedPRs: []StageTrackerLinkedPR{{
+				Number: 24402, Stage: stagelabels.Reviewed.Number(), State: "merged",
+				CIActivity:     &StageTrackerActivity{Head: "abc1234", State: "passing", ChecksPassed: 91, ChecksTotal: 91},
+				ReviewActivity: &StageTrackerActivity{Head: "abc1234", State: "approved"},
+			}},
+			AuthorKind: authorKindClanker,
+		},
+			present: []string{decisionActionCloseIssue, decisionActionDirection, decisionActionHold},
+			enabled: []string{decisionActionCloseIssue, decisionActionDirection, decisionActionHold},
+			check: func(t *testing.T, d *StageTrackerDecision) {
+				if !containsText(d.Question, "merged") {
+					t.Fatalf("question must mention PR merged: %q", d.Question)
+				}
+				if got := decisionOptionByAction(t, d, decisionActionCloseIssue); !got.Lead {
+					t.Fatalf("close-issue should lead: %+v", got)
+				}
+			}},
+		{name: "issue with linked PR closed without merge", it: StageTrackerItem{
+			Repo: "acme/api", Number: 24395, Kind: "issue", Stage: stagelabels.CoveredByPR.Number(), StageSlug: stagelabels.CoveredByPR.Slug(),
+			LinkedPRs: []StageTrackerLinkedPR{{
+				Number: 24402, Stage: stagelabels.Reviewed.Number(), State: "closed",
+				CIActivity:     &StageTrackerActivity{Head: "abc1234", State: "passing", ChecksPassed: 91, ChecksTotal: 91},
+				ReviewActivity: &StageTrackerActivity{Head: "abc1234", State: "approved"},
+			}},
+			AuthorKind: authorKindClanker,
+		},
+			present: []string{decisionActionCloseWontfix, decisionActionDirection, decisionActionHold},
+			enabled: []string{decisionActionCloseWontfix, decisionActionDirection, decisionActionHold},
+			check: func(t *testing.T, d *StageTrackerDecision) {
+				if !containsText(d.Question, "closed without merging") {
+					t.Fatalf("question must mention PR closed without merge: %q", d.Question)
+				}
+				if got := decisionOptionByAction(t, d, decisionActionCloseWontfix); !got.Lead {
+					t.Fatalf("close-wontfix should lead: %+v", got)
+				}
+			}},
+		// A missing CI or review verdict is not green: the issue row must
+		// not project a merge the evidence does not back (the review swarm's
+		// finding on #24515). The row stays without offerings, exactly as
+		// before this PR.
+		{name: "issue with linked PR reviewed but no CI verdict", it: offeringsIssueWithLinkedPR(stagelabels.CoveredByPR, stagelabels.Reviewed, "unknown", "approved"), wantNil: true},
+		{name: "issue with linked PR reviewed but no review verdict", it: offeringsIssueWithLinkedPR(stagelabels.CoveredByPR, stagelabels.Reviewed, "passing", "unknown"), wantNil: true},
+		{name: "issue with linked PR reviewed red CI", it: offeringsIssueWithLinkedPR(stagelabels.CoveredByPR, stagelabels.Reviewed, "failing", "approved"), wantNil: true},
 		// Defect scenarios from hivecommons/hive#24311, #24406, #24389
 		{name: "fork PR at ready for human merge with green CI",
 			it: func() StageTrackerItem {

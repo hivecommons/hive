@@ -1,1 +1,0 @@
-- A dropped connection or timeout while batching open PRs over GitHub GraphQL, which already falls back to REST enrichment, is now reported as a transient GitHub fetch instead of filing an unclassified error report. ([#24652](https://github.com/hivecommons/hive/issues/24652))
