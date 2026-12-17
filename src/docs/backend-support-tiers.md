@@ -667,3 +667,21 @@ verified. The images pin Muse Code by `MUSE_VERSION` and per-architecture
 scanners/sinks for Claude, Copilot, Bob, and inference proxy usage, but no Muse
 scanner, so budget-gated hives must treat Muse as unmetered or blocked until a
 scanner/sink is added.
+
+## Bob and the T2 bar
+
+Bob stays T3. The hub path now has MCP wiring and per-agent deny rules (see
+[restricting a Bob agent](bob-agent-restrictions.md)), but promotion to T2 needs
+criterion 9 on the contributor local path, and that is not met:
+
+- Bob is *not sandboxed*: no OS sandbox is documented in Bob Shell.
+- Bob is *not deny-listed on the local path*: Bob reads `deniedCommands` only
+  from its global `~/.bob/settings`, and it has no inline-environment form like
+  `OPENCODE_PERMISSION`. Wiring it locally would edit the operator's real Bob
+  settings, so local mode keeps refusing without `HIVE_BOB_DANGEROUSLY_RUN_UNCONFINED=1`.
+- The hub-path rules have unit tests but no recorded run in which a live Bob
+  session, with an API key, was refused a denied command or a disabled MCP tool.
+
+To close the gap: add a deny wiring that does not touch operator state (for
+example a throwaway `HOME` for the local launch), add the
+`TestShellAndGoDenyListsAgree`-style test for Bob, and record the live refusal.

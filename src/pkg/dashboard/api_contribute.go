@@ -550,7 +550,8 @@ func (s *Server) handleContributeRegister(w http.ResponseWriter, r *http.Request
 	// boot-time quarantine cleans up any that predate this guard. A login
 	// with a bare "bot" segment is accepted when GitHub reports a User
 	// account: an agent run under its own GitHub user (#24354).
-	if refused, lookupErr := contributorLoginRefused(username); refused {
+	refused, confirmedAccountType, lookupErr := contributorLoginCheck(username)
+	if refused {
 		if lookupErr != nil {
 			s.logger.Warn("contributor registration: GitHub account type check failed", "username", username, "error", lookupErr)
 			jsonError(w, "could not confirm the GitHub account type for github_username — retry shortly", http.StatusServiceUnavailable)
@@ -587,6 +588,7 @@ func (s *Server) handleContributeRegister(w http.ResponseWriter, r *http.Request
 	}
 
 	profile, token := createContributorProfile(username, s.contributorTokenPolicy())
+	profile.GitHubAccountType = confirmedAccountType
 
 	// Attribution (issue #2598): if a valid trusted invite token accompanies the
 	// registration, record who invited them. This is attribution ONLY — the tier
@@ -1147,14 +1149,17 @@ type ContributeAdmissionPolicy struct {
 	RejectUnknownEffort bool                                   `json:"reject_unknown_effort"`
 	// ModelNotice is the accepted-models notice contributors see
 	// (hivecommons/hive#24110): readable names, effort floor, request link.
-	ModelNotice          config.ContributeModelNotice `json:"model_notice"`
-	SkipAssignedToOthers bool                         `json:"skip_assigned_to_others"`
-	DisabledTiers        []string                     `json:"disabled_tiers,omitempty"`
-	DisabledRepos        []string                     `json:"disabled_repos,omitempty"`
-	AgentRoleGrantable   []string                     `json:"agent_role_grantable_roles,omitempty"`
-	AgentRoleAssignable  []string                     `json:"agent_role_assignable_roles,omitempty"`
-	AutoPromoteAt        int                          `json:"auto_promote_at"`
-	TrustedAt            int                          `json:"trusted_at"`
+	ModelNotice config.ContributeModelNotice `json:"model_notice"`
+	// ModelNamesWarning and the /regex/ entries of AllowModels are sent only to a
+	// viewer who can edit the hub settings (revealModelAllowlist).
+	ModelNamesWarning    string   `json:"model_names_warning,omitempty"`
+	SkipAssignedToOthers bool     `json:"skip_assigned_to_others"`
+	DisabledTiers        []string `json:"disabled_tiers,omitempty"`
+	DisabledRepos        []string `json:"disabled_repos,omitempty"`
+	AgentRoleGrantable   []string `json:"agent_role_grantable_roles,omitempty"`
+	AgentRoleAssignable  []string `json:"agent_role_assignable_roles,omitempty"`
+	AutoPromoteAt        int      `json:"auto_promote_at"`
+	TrustedAt            int      `json:"trusted_at"`
 }
 
 // buildContributeAdmissionPolicy reads the configured contributor admission
@@ -1189,6 +1194,17 @@ func (s *Server) buildContributeAdmissionPolicy() ContributeAdmissionPolicy {
 	p.AgentRoleGrantable = contributorAgentRoleGrantableRoles(s.deps.Config)
 	p.AgentRoleAssignable = contributorAgentRoleAssignableRoles(s.deps.Config)
 	return p
+}
+
+// revealModelAllowlist adds what only a viewer who can edit the hub settings may
+// see: the stored allowlist, /regex/ entries included, and the warning that
+// contributors cannot see all of it (hivecommons/hive#24561).
+func (s *Server) revealModelAllowlist(p *ContributeAdmissionPolicy) {
+	if s.deps == nil || s.deps.Config == nil {
+		return
+	}
+	p.AllowModels = s.deps.Config.Hub.ContributeAllowModels
+	p.ModelNamesWarning = s.deps.Config.Hub.ContributeModelNamesWarning()
 }
 
 func contributorAgentRoleAssignableRoles(cfg *config.Config) []string {
@@ -1287,10 +1303,14 @@ func (s *Server) handleContributeFleet(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	policy := s.buildContributeAdmissionPolicy()
+	if paneVisible { // owner or read-write: the viewers who can edit the hub settings
+		s.revealModelAllowlist(&policy)
+	}
 	jsonResponse(w, map[string]any{
 		"clankers":          snap.Clankers,
 		"work":              snap.Work,
-		"policy":            s.buildContributeAdmissionPolicy(),
+		"policy":            policy,
 		"cooldown_count":    cooldownCount,
 		"in_flight_count":   inFlightCount,
 		"held_count":        heldCount,

@@ -304,6 +304,11 @@ PlasmoidItem {
                                 required property var modelData
                                 Layout.fillWidth: true
                                 spacing: 1
+                                // The stat's population qualifier (what and
+                                // who the number counts) travels as an
+                                // accessible name: no layout, screen readers
+                                // only.
+                                Accessible.name: modelData.title || ""
                                 Text {
                                     text: modelData.label
                                     color: modelData.labelColor || blockItem.b.labelColor || root.pal.muted
@@ -380,6 +385,9 @@ PlasmoidItem {
                         visible: blockItem.b.type === "spark"
                         Layout.fillWidth: true
                         implicitHeight: visible ? 28 : 0
+                        // The series and window the line draws (the core's
+                        // title field), as an accessible name.
+                        Accessible.name: blockItem.b.type === "spark" ? (blockItem.b.title || "") : ""
                         property var pts: blockItem.b.type === "spark" ? blockItem.b.points : []
                         onPtsChanged: requestPaint()
                         onWidthChanged: requestPaint()

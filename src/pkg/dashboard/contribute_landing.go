@@ -1338,6 +1338,7 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-log-body .ref{color:var(--text-muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.78rem}
 .cc-log-body a.ref.cc-issue-link{color:var(--cc-accent)}
 .cc-log-body a.ref.cc-issue-link:hover,.cc-log-body a.ref.cc-issue-link:focus-visible{color:var(--cc-accent)}
+.cc-log-body .cc-log-pr{display:block}
 .cc-log-time{flex-shrink:0;color:var(--text-faint);font-size:.72rem;white-space:nowrap;padding-top:1px}
 /* Achievement pops — tasteful badge toast, top-right, debounced */
 .cc-ach-wrap{position:fixed;top:16px;right:16px;z-index:1150;display:flex;flex-direction:column;gap:var(--sp-4);pointer-events:none}
@@ -6725,24 +6726,25 @@ function renderWork(list){
 // contributor sees only the names (a raw /regex/ is unreadable and fills a
 // phone screen), and the stored patterns sit behind a collapsed "Show patterns"
 // for a viewer who can edit the hub settings (canEdit = adminEnabled, i.e.
-// /api/role reported owner or read-write). With no readable names the row keeps
-// the stored list, matching the "Models this hive accepts" box (#24277).
+// /api/role reported owner or read-write). With no readable names the row lists
+// the names the server read out of the patterns (#24561). The server sends a
+// /regex/ and model_names_warning only to a viewer who can edit the settings.
 function ccModelAllowlistCell(p,canEdit){
   function list(a){return (a&&a.length)?a.map(esc).join(', '):'&mdash;';}
   var strict=p.reject_unknown_models?'strict &middot; ':'';
   var n=p.model_notice;
+  var stored=(canEdit&&p.allow_models&&p.allow_models.length)
+    ?' <details class="ops-model-patterns"><summary class="ops-note">Show patterns</summary><span class="ops-note">'+list(p.allow_models)+'</span></details>'
+    :'';
+  var warning=(canEdit&&p.model_names_warning)
+    ?'<div class="ops-note">'+esc(p.model_names_warning)+' <a href="/#settings/hub.contribute_accepted_model_names[]">Open this setting</a></div>'
+    :'';
   if(n&&n.models_enforced&&n.model_guidance){
     var examples=n.models&&n.models.length?' Examples of accepted model patterns: '+list(n.models):'';
-    var raw=(canEdit&&p.allow_models&&p.allow_models.length)
-      ?' <details class="ops-model-patterns"><summary class="ops-note">Show patterns</summary><span class="ops-note">'+list(p.allow_models)+'</span></details>'
-      :'';
-    return strict+esc(n.model_guidance)+examples+raw;
+    return strict+esc(n.model_guidance)+examples+stored+warning;
   }
-  if(n&&n.models_enforced&&!n.models_are_patterns&&n.models&&n.models.length){
-    var patterns=(canEdit&&p.allow_models&&p.allow_models.length)
-      ?' <details class="ops-model-patterns"><summary class="ops-note">Show patterns</summary><span class="ops-note">'+list(p.allow_models)+'</span></details>'
-      :'';
-    return strict+list(n.models)+patterns;
+  if(n&&n.models_enforced&&n.models&&n.models.length){
+    return strict+list(n.models)+(list(n.models)===list(p.allow_models)?'':stored)+warning;
   }
   return strict+list(p.allow_models);
 }
@@ -6840,9 +6842,12 @@ function ccRenderRuns(user,data){
   var el=document.getElementById('runs-list'),cnt=document.getElementById('runs-count');
   if(!el)return;
   var runs=(data&&data.runs)||[];
-  if(cnt)cnt.textContent=runs.length?(runs.length+' run'+(runs.length===1?'':'s')+' \u00b7 '+(data.window_days||7)+'d'):'';
-  if(!runs.length){el.innerHTML='<div class="ops-empty">No runs recorded for <b>'+esc(user)+'</b> in the last '+esc(data&&data.window_days||7)+' days.</div>';return;}
-  var html='';
+  var days=data&&typeof data.window_days==='number'?data.window_days:7;
+  var reworkCount=runs.filter(function(r){return r.kind==='fix-pr';}).length;
+  if(cnt)cnt.textContent=runs.length+' run'+(runs.length===1?'':'s')+' \u00b7 '+(days?days+'d':'all available')+
+    ' ('+(runs.length-reworkCount)+' issue, '+reworkCount+' rework)';
+  var html='<div class="run-pane-note">Rework from before this hive started recording it is not included.</div>';
+  if(!runs.length){el.innerHTML=html+'<div class="ops-empty">No runs recorded for <b>'+esc(user)+'</b>'+(days?' in the last '+esc(days)+' days':'')+'.</div>';return;}
   // Only say the pane is withheld when there is something it would have shown
   // — a list of clean completions has no pane to miss.
   var diagnosable=runs.some(function(r){return r.outcome==='failed'||r.outcome==='abandoned'||r.no_result;});
@@ -6855,10 +6860,19 @@ function ccRenderRuns(user,data){
     // shown as a green COMPLETED; the outcome on the wire stays "completed".
     var ocLabel=oc,ocClass=oc;
     if(r.no_result){ocLabel='no result';ocClass='noresult';}
-    var taskTxt=r.repo?(esc(r.repo)+(r.number?'#'+esc(r.number):'')):esc(r.task_id||'');
-    var taskURL=ccIssueURL(r);
-    var taskHtml=taskURL?('<a href="'+esc(taskURL)+'" target="_blank" rel="noopener noreferrer">'+taskTxt+'</a>'):taskTxt;
+    var rework=r.kind==='fix-pr',taskHtml;
+    if(rework){
+      taskHtml=(r.fix_prs||[]).map(function(ref){
+        var m=/^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$/.exec(ref);
+        return m?('<a href="https://github.com/'+esc(m[1])+'/pull/'+esc(m[2])+'" target="_blank" rel="noopener noreferrer">'+esc(ref)+'</a>'):esc(ref);
+      }).join(', ')||esc(r.task_id||'');
+    }else{
+      var taskTxt=r.repo?(esc(r.repo)+(r.number?'#'+esc(r.number):'')):esc(r.task_id||'');
+      var taskURL=ccIssueURL(r);
+      taskHtml=taskURL?('<a href="'+esc(taskURL)+'" target="_blank" rel="noopener noreferrer">'+taskTxt+'</a>'):taskTxt;
+    }
     var bits=[];
+    if(rework)bits.push(r.fix_push==='pushed'?'pushed':r.fix_push==='not_pushed'?'not pushed':'push unknown');
     if(r.duration_s)bits.push(ccFmtDuration(r.duration_s));
     var rc=r.run_config;
     if(rc&&!rc.legacy&&rc.summary){
@@ -6883,7 +6897,8 @@ function ccRenderRuns(user,data){
     var pr=r.pr_url?('<div class="run-reason"><a href="'+esc(r.pr_url)+'" target="_blank" rel="noopener noreferrer">'+esc(r.pr_url)+'</a></div>'):'';
     var cons=(data&&data.pane_tail_visible===true)?('<div class="run-reason">'+ccConsoleLinks(user,r.task_id)+'</div>'):'';
     var pane=(r.pane_tail&&r.pane_tail.length)?('<details class="clanker-pane"><summary>terminal when it stopped &middot; '+r.pane_tail.length+' line'+(r.pane_tail.length===1?'':'s')+'</summary><pre>'+esc(r.pane_tail.join('\n'))+'</pre></details>'):'';
-    return '<div class="run-item"><div class="run-head"><span class="run-outcome '+esc(ocClass)+'">'+esc(ocLabel)+'</span><span class="run-task">'+taskHtml+'</span><span class="run-meta">'+bits.join(' &middot; ')+'</span></div>'+
+    var reworkBadge=rework?'<span class="run-outcome">rework</span>':'';
+    return '<div class="run-item"><div class="run-head">'+reworkBadge+'<span class="run-outcome '+esc(ocClass)+'">'+esc(ocLabel)+'</span><span class="run-task">'+taskHtml+'</span><span class="run-meta">'+bits.join(' &middot; ')+'</span></div>'+
       '<div class="run-reason" title="'+esc(ccScenarioLabel(r.scenario))+'">'+kind+(reason?esc(reason):esc(ccScenarioLabel(r.scenario)))+'</div>'+pr+pane+cons+'</div>';
   }).join('');
   el.innerHTML=html;
@@ -8347,6 +8362,17 @@ function ccFormatLoadout(e,cls){
 window.ccFormatLoadout=ccFormatLoadout;
 window.esc=esc;
 
+// ccPRLine renders the "opened PR owner/repo#N" line of a "completed" entry
+// (hivecommons/hive#24397). The hub sets pr_url/pr_ref only from the PR it
+// verified itself; an entry without them (no PR, or retained from an older
+// hub) renders no line, and a URL that is not an https pull-request link is
+// never turned into an href.
+function ccPRLine(e){
+  if(!e||!e.pr_url||!e.pr_ref)return '';
+  if(!/^https:\/\/[^\/\s"'<>]+\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(String(e.pr_url)))return '';
+  return '<span class="cc-log-pr">opened PR '+ccIssueLinkHTML({url:e.pr_url},e.pr_ref,'ref')+'</span>';
+}
+
 function ccNarrate(e){
   var icons={joined:'🟢',left:'⚪',"picked up":'🔧',completed:'✅',failed:'❌',promoted:'🎖️','switched model':'🔀'};
   var ic=icons[e.action]||'⚡';
@@ -8359,7 +8385,7 @@ function ccNarrate(e){
     case 'joined': body=who+' entered the hive'; break;
     case 'left': body=who+' left the hive'; break;
     case 'picked up': body=who+' grabbed'+pickedRef; break;
-    case 'completed': body=who+' completed'+(e.task?' '+ccTaskRefLink(e.task):''); break;
+    case 'completed': body=who+' completed'+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e); break;
     case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?' <span class="ref">('+esc(e.reason)+')</span>':''); break;
     case 'promoted': body=who+' was promoted to <b>'+esc(e.task||e.role||'contributor')+'</b>'; break;
     // #21253: a mid-session change of primary model names the new model.

@@ -25110,3 +25110,249 @@ test('#24183 a role claim refusal on the only hub still exits; model and effort 
     assert.strictEqual(relay.permanentRefusalKind({ reason: 'Reasoning effort "low" is below this hive\'s floor (high)', min_reasoning_effort: 'high' }), 'effort');
   } finally { teardown(relay); }
 });
+
+// ── Rework fan-out tests ────────────────────────────────────────────────────
+
+const REWORK_FIX_TASK = (id, extra = {}) => ({
+  type: 'task_assign', task_id: id, task_gen: 7, kind: 'fix-pr', priority: 'interrupt', mode: 'spawn',
+  repo: 'foo/bar', number: 99, title: 'red pr', url: 'https://github.com/foo/bar/pull/99',
+  fix_prs: [{ repo: 'foo/bar', number: 99, head_sha: 'abc', failing_checks: ['build'] }],
+  prompt: 'Fix PR foo/bar#99 on its existing branch', ...extra,
+});
+
+// Helper to add a deferred fix directly (simulating the fix-only ready change)
+function addDeferredFix(relay, task, hub) {
+  relay.deferredFixes.push({ task, hub });
+}
+
+test('rework fan-out: deferred fix at turn boundary produces fan-out instruction with distinct worktree and branch', () => {
+  const relay = loadRelay({
+    backend: 'claude',
+    env: { HIVE_REWORK_FANOUT: '1', HIVE_MAX_REWORK_SUBAGENTS: '4', HIVE_MAX_REWORK_PER_TASK: '3' },
+    cliStates: ['ready', 'working', 'ready'],
+  });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+
+    // First, complete a primary task
+    const primary = { task_id: 'primary', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary' };
+    relay.handleMessage(JSON.stringify(primary), hub);
+    relay.handleMessage(JSON.stringify({ type: 'task_complete', task_id: 'primary', task_gen: 1, result: 'completed', summary: 'done' }), hub);
+
+    // Simulate deferred fixes accumulated during the primary task (as if fix-only ready change is in place)
+    const fix1 = REWORK_FIX_TASK('fix-1', { number: 10, repo: 'org/repo1', prompt: 'Fix PR org/repo1#10', verdict: 'build failed' });
+    const fix2 = REWORK_FIX_TASK('fix-2', { number: 20, repo: 'org/repo2', prompt: 'Fix PR org/repo2#20', verdict: 'test failed' });
+    addDeferredFix(relay, fix1, hub);
+    addDeferredFix(relay, fix2, hub);
+
+    // Now trigger the turn boundary by calling sendReadyForNextTask
+    relay.sendReadyForNextTask('task_complete');
+
+    // Check that a fan-out prompt was sent via tmuxSendKeys
+    const tmuxSends = relay.__tmuxSends();
+    const fanOutSend = tmuxSends.find(s => s.includes('REWORK FAN-OUT'));
+    assert.ok(fanOutSend, 'fan-out prompt should be sent');
+    assert.ok(fanOutSend.includes('/tmp/hive-fanout/'), 'prompt should include worktree path');
+    assert.ok(fanOutSend.includes('fix/rework-'), 'prompt should include branch name');
+    assert.ok(fanOutSend.includes('org-repo1-10-fix-1'), 'prompt should include first fix details');
+    assert.ok(fanOutSend.includes('org-repo2-20-fix-2'), 'prompt should include second fix details');
+    assert.ok(fanOutSend.includes('HIVE_REWORK_DONE'), 'prompt should include done marker instruction');
+    assert.ok(fanOutSend.includes('HIVE_REWORK_FAILED'), 'prompt should include failed marker instruction');
+    assert.ok(fanOutSend.includes('build failed'), 'prompt should include verdict for fix-1');
+    assert.ok(fanOutSend.includes('test failed'), 'prompt should include verdict for fix-2');
+
+    // Check that deferred fixes were moved to activeReworkSubagents
+    assert.strictEqual(relay.activeReworkSubagents?.size || 0, 2, 'should have 2 active rework subagents');
+    // deferredFixes should be empty (moved to activeReworkSubagents)
+    assert.strictEqual(relay.deferredFixes.length, 0, 'deferredFixes should be empty after fan-out');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('rework fan-out: concurrency cap suppresses extra fan-outs', () => {
+  const relay = loadRelay({
+    backend: 'claude',
+    env: { HIVE_REWORK_FANOUT: '1', HIVE_MAX_REWORK_SUBAGENTS: '1', HIVE_MAX_REWORK_PER_TASK: '3' },
+    cliStates: ['ready', 'working', 'ready'],
+  });
+  const origLog = console.log;
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+
+    const primary = { task_id: 'primary', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary' };
+    relay.handleMessage(JSON.stringify(primary), hub);
+    relay.handleMessage(JSON.stringify({ type: 'task_complete', task_id: 'primary', task_gen: 1, result: 'completed', summary: 'done' }), hub);
+
+    // Simulate deferred fixes
+    const fix1 = REWORK_FIX_TASK('fix-1', { number: 10, repo: 'org/repo1', prompt: 'Fix PR org/repo1#10' });
+    const fix2 = REWORK_FIX_TASK('fix-2', { number: 20, repo: 'org/repo2', prompt: 'Fix PR org/repo2#20' });
+    addDeferredFix(relay, fix1, hub);
+    addDeferredFix(relay, fix2, hub);
+
+    // First fan-out should dispatch 1 subagent (cap is 1)
+    relay.sendReadyForNextTask('task_complete');
+
+    const tmuxSends1 = relay.__tmuxSends();
+    const fanOutSend1 = tmuxSends1.find(s => s.includes('REWORK FAN-OUT'));
+    assert.ok(fanOutSend1, 'first fan-out should be sent');
+    // Should only mention fix-1 (cap of 1)
+    assert.ok(fanOutSend1.includes('org-repo1-10-fix-1'), 'should include first fix');
+    assert.ok(!fanOutSend1.includes('org-repo2-20-fix-2'), 'should not include second fix due to per-task cap');
+
+    // activeReworkSubagents should have 1 entry
+    const activeAfterFirst = relay.activeReworkSubagents?.size || 0;
+    origLog('DEBUG: activeReworkSubagents after first fan-out:', activeAfterFirst);
+    assert.strictEqual(activeAfterFirst, 1, 'should have 1 active rework subagent');
+
+    // Second call to sendReadyForNextTask should NOT send another fan-out (concurrency cap)
+    const beforeSecond = relay.__tmuxSends().length;
+    const activeBeforeSecond = relay.activeReworkSubagents?.size || 0;
+    origLog('DEBUG: activeReworkSubagents before second call:', activeBeforeSecond);
+    relay.sendReadyForNextTask('task_complete');
+    const tmuxSends2 = relay.__tmuxSends().slice(beforeSecond);
+    const fanOutSend2 = tmuxSends2.find(s => s.includes('REWORK FAN-OUT'));
+    const activeAfterSecond = relay.activeReworkSubagents?.size || 0;
+    origLog('DEBUG: activeReworkSubagents after second call:', activeAfterSecond);
+    origLog('DEBUG: fanOutSend2:', fanOutSend2 ? 'FOUND' : 'NOT FOUND');
+    assert.ok(!fanOutSend2, 'second fan-out should be suppressed by concurrency cap');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('rework fan-out: no fan-out instruction when no deferred fixes', () => {
+  const relay = loadRelay({
+    backend: 'claude',
+    env: { HIVE_REWORK_FANOUT: '1', HIVE_MAX_REWORK_SUBAGENTS: '4', HIVE_MAX_REWORK_PER_TASK: '3', HIVE_MAX_PARALLEL_FIXES: '0' },
+    cliStates: ['ready', 'working', 'ready'],
+  });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+
+    const primary = { task_id: 'primary', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary' };
+    relay.handleMessage(JSON.stringify(primary), hub);
+    relay.handleMessage(JSON.stringify({ type: 'task_complete', task_id: 'primary', task_gen: 1, result: 'completed', summary: 'done' }), hub);
+
+    relay.setCurrentTask(null); // No deferred fixes
+
+    relay.sendReadyForNextTask('task_complete');
+
+    const tmuxSends = relay.__tmuxSends();
+    const fanOutSend = tmuxSends.find(s => s.includes('REWORK FAN-OUT'));
+    assert.ok(!fanOutSend, 'no fan-out should be sent when no deferred fixes');
+    assert.strictEqual(relay.activeReworkSubagents?.size || 0, 0, 'no active rework subagents');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('rework fan-out: primary prompt unchanged when cap is zero', () => {
+  const relay = loadRelay({
+    backend: 'claude',
+    env: { HIVE_REWORK_FANOUT: '1', HIVE_MAX_REWORK_SUBAGENTS: '0', HIVE_MAX_REWORK_PER_TASK: '0' },
+    cliStates: ['ready', 'working', 'ready'],
+  });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+
+    const primary = { task_id: 'primary', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary' };
+    relay.handleMessage(JSON.stringify(primary), hub);
+    relay.handleMessage(JSON.stringify({ type: 'task_complete', task_id: 'primary', task_gen: 1, result: 'completed', summary: 'done' }), hub);
+
+    // Simulate deferred fixes
+    const fix1 = REWORK_FIX_TASK('fix-1', { number: 10, repo: 'org/repo1', prompt: 'Fix PR org/repo1#10' });
+    addDeferredFix(relay, fix1, hub);
+
+    relay.sendReadyForNextTask('task_complete');
+
+    const tmuxSends = relay.__tmuxSends();
+    const fanOutSend = tmuxSends.find(s => s.includes('REWORK FAN-OUT'));
+    assert.ok(!fanOutSend, 'no fan-out when caps are zero');
+    // Should fall through to startDeferredFix or ready
+    assert.ok(sent.some(m => m.type === 'ready'), 'should ask for new work when caps are zero');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('rework fan-out: subagent completion reported via HIVE_REWORK_DONE marker', () => {
+  const relay = loadRelay({
+    backend: 'claude',
+    env: { HIVE_REWORK_FANOUT: '1', HIVE_MAX_REWORK_SUBAGENTS: '4', HIVE_MAX_REWORK_PER_TASK: '3' },
+    cliStates: ['ready', 'working', 'ready'],
+  });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+
+    const primary = { task_id: 'primary', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary' };
+    relay.handleMessage(JSON.stringify(primary), hub);
+    relay.handleMessage(JSON.stringify({ type: 'task_complete', task_id: 'primary', task_gen: 1, result: 'completed', summary: 'done' }), hub);
+
+    // Simulate deferred fix
+    const fix1 = REWORK_FIX_TASK('fix-1', { number: 10, repo: 'org/repo1', prompt: 'Fix PR org/repo1#10' });
+    addDeferredFix(relay, fix1, hub);
+
+    relay.sendReadyForNextTask('task_complete');
+
+    // Simulate agent printing HIVE_REWORK_DONE marker
+    relay.scanPaneForReworkMarkers(['HIVE_REWORK_DONE fix-1 pushed fix to PR org/repo1#10']);
+
+    // Check that task_complete was sent for the fix
+    const complete = sent.find(m => m.type === 'task_complete' && m.task_id === 'fix-1');
+    assert.ok(complete, 'task_complete should be sent for completed subagent');
+    assert.ok(complete.summary.includes('pushed fix to PR'), 'summary should include result');
+
+    // activeReworkSubagents should be empty
+    assert.strictEqual(relay.activeReworkSubagents?.size || 0, 0, 'subagent should be removed after completion');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('rework fan-out: subagent failure reported via HIVE_REWORK_FAILED marker', () => {
+  const relay = loadRelay({
+    backend: 'claude',
+    env: { HIVE_REWORK_FANOUT: '1', HIVE_MAX_REWORK_SUBAGENTS: '4', HIVE_MAX_REWORK_PER_TASK: '3' },
+    cliStates: ['ready', 'working', 'ready'],
+  });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+
+    const primary = { task_id: 'primary', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary' };
+    relay.handleMessage(JSON.stringify(primary), hub);
+    relay.handleMessage(JSON.stringify({ type: 'task_complete', task_id: 'primary', task_gen: 1, result: 'completed', summary: 'done' }), hub);
+
+    // Simulate deferred fix
+    const fix1 = REWORK_FIX_TASK('fix-1', { number: 10, repo: 'org/repo1', prompt: 'Fix PR org/repo1#10' });
+    addDeferredFix(relay, fix1, hub);
+
+    relay.sendReadyForNextTask('task_complete');
+
+    // Simulate agent printing HIVE_REWORK_FAILED marker
+    relay.scanPaneForReworkMarkers(['HIVE_REWORK_FAILED fix-1 could not apply patch']);
+
+    // Check that task_failed was sent for the fix
+    const failed = sent.find(m => m.type === 'task_failed' && m.task_id === 'fix-1');
+    assert.ok(failed, 'task_failed should be sent for failed subagent');
+    assert.ok(failed.reason.includes('could not apply patch'), 'reason should include failure detail');
+    assert.strictEqual(failed.failure_kind, 'task', 'failure kind should be task');
+
+    // activeReworkSubagents should be empty
+    assert.strictEqual(relay.activeReworkSubagents?.size || 0, 0, 'subagent should be removed after failure');
+  } finally { console.log = log; teardown(relay); }
+});

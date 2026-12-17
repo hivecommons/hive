@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -36,6 +37,13 @@ const (
 	// OnFailureContinue skips only the failed step's dependants.
 	OnFailureContinue = "continue"
 )
+
+// RunAlways makes a step run after every dependency is terminal (the
+// "finally" step): success, failure or skip.
+const RunAlways = "always"
+
+// WaitCallback makes a step wait for an external completion call.
+const WaitCallback = "callback"
 
 // ApprovalRequired holds a step for an owner before it is kicked.
 const ApprovalRequired = "required"
@@ -71,10 +79,14 @@ type Spec struct {
 	// DefaultConcurrency.
 	Concurrency int `json:"concurrency,omitempty"`
 	// Timeout bounds a whole run, wall clock. Empty means no run timeout.
-	Timeout  string    `json:"timeout,omitempty"`
-	Schedule *Schedule `json:"schedule,omitempty"`
-	Notify   *Notify   `json:"notify,omitempty"`
-	Steps    []Step    `json:"steps"`
+	Timeout string `json:"timeout,omitempty"`
+	// MaxActiveRuns caps this workflow's runs active at once. Zero means
+	// one: a second start is refused with ErrRunActive. The hive-wide cap
+	// (workflow.tasks.max_active_runs) still applies.
+	MaxActiveRuns int       `json:"max_active_runs,omitempty"`
+	Schedule      *Schedule `json:"schedule,omitempty"`
+	Notify        *Notify   `json:"notify,omitempty"`
+	Steps         []Step    `json:"steps"`
 }
 
 // Param is one run input.
@@ -83,6 +95,12 @@ type Param struct {
 	Description string `json:"description,omitempty"`
 	Required    bool   `json:"required,omitempty"`
 	Default     string `json:"default,omitempty"`
+	// Enum, when set, limits the value to one of these strings; the Run now
+	// form renders it as a select.
+	Enum []string `json:"enum,omitempty"`
+	// Pattern, when set, is an RE2 expression the value must match. It is
+	// not anchored: write ^...$ to constrain the whole value.
+	Pattern string `json:"pattern,omitempty"`
 }
 
 // Schedule is the optional cron trigger. TZ is required, as it is for
@@ -110,6 +128,17 @@ type Step struct {
 	Timeout   string   `json:"timeout,omitempty"`
 	OnFailure string   `json:"on_failure,omitempty"`
 	Approval  string   `json:"approval,omitempty"`
+	// Run is "" (start once every dependency succeeded) or RunAlways
+	// (start once every dependency is terminal, whatever its outcome).
+	Run string `json:"run,omitempty"`
+	// Wait is "" (an agent step) or WaitCallback: the step has no agent and
+	// completes when an authenticated callback reports it, or fails at its
+	// timeout.
+	Wait string `json:"wait,omitempty"`
+	// ResultSchema, when set, is a JSON Schema subset (see resultschema.go)
+	// the step's succeeded result must satisfy. hive-step-done is refused
+	// when it does not, so the agent can correct and report again.
+	ResultSchema map[string]any `json:"result_schema,omitempty"`
 }
 
 // Retry is a step's retry policy.
@@ -222,6 +251,22 @@ func (s Step) EffectiveOnFailure() string {
 	return s.OnFailure
 }
 
+// RunsAlways reports whether the step runs after its dependencies end,
+// whatever their outcome.
+func (s Step) RunsAlways() bool { return s.Run == RunAlways }
+
+// IsWait reports whether the step waits for a callback instead of running
+// on an agent.
+func (s Step) IsWait() bool { return s.Wait == WaitCallback }
+
+// EffectiveMaxActiveRuns is spec.max_active_runs, one when unset.
+func (s Spec) EffectiveMaxActiveRuns() int {
+	if s.MaxActiveRuns > 0 {
+		return s.MaxActiveRuns
+	}
+	return 1
+}
+
 // NeedsApproval reports whether the step is held for an owner.
 func (s Step) NeedsApproval() bool { return s.Approval == ApprovalRequired }
 
@@ -299,6 +344,9 @@ func (s Spec) ResolveParams(given map[string]string) (map[string]string, error) 
 			if err := checkParamValue(p.Name, v); err != nil {
 				return nil, err
 			}
+			if err := p.checkConstraints(v); err != nil {
+				return nil, err
+			}
 			out[p.Name] = v
 		case p.Required && p.Default == "":
 			return nil, fmt.Errorf("param %q is required", p.Name)
@@ -329,6 +377,33 @@ func checkParamValue(name, v string) error {
 		}
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return fmt.Errorf("param %q contains a control or format character", name)
+		}
+	}
+	return nil
+}
+
+// checkConstraints refuses a value outside the param's enum or pattern. The
+// error names the param.
+func (p Param) checkConstraints(v string) error {
+	if len(p.Enum) > 0 {
+		found := false
+		for _, e := range p.Enum {
+			if e == v {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("param %q must be one of %s, got %q", p.Name, strings.Join(p.Enum, ", "), v)
+		}
+	}
+	if p.Pattern != "" {
+		re, err := regexp.Compile(p.Pattern)
+		if err != nil {
+			return fmt.Errorf("param %q has an invalid pattern: %v", p.Name, err)
+		}
+		if !re.MatchString(v) {
+			return fmt.Errorf("param %q must match pattern %s, got %q", p.Name, p.Pattern, v)
 		}
 	}
 	return nil

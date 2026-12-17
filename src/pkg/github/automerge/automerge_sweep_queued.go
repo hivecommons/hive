@@ -220,6 +220,11 @@ func (c *Engine) trySweepQueuedPR(ctx context.Context, displayRepo, owner, repo 
 	if integrationReason != "" || integrationErr != nil {
 		return AutoMergeSweepEvent{}, integrationReason, integrationErr
 	}
+	// A queue approval vouches for the change, not for runs still going on
+	// its head (auto_merge.ci_awareness).
+	if reason, err := c.ciAwarenessMergeGate(ctx, owner, repo, pr, headSHA); reason != "" || err != nil {
+		return AutoMergeSweepEvent{}, reason, err
+	}
 	if serialized {
 		if requiredNative {
 			return AutoMergeSweepEvent{}, "integration native authority cannot use serialized REST lane; no direct fallback", nil

@@ -25,6 +25,8 @@ type selfServiceAppStub struct {
 	// visible makes GET /repos/{o}/{r} answer the stored token with a real
 	// verdict (permissions.admin=false) instead of a 404.
 	visible bool
+	// signInRejected makes GitHub reject the stored token.
+	signInRejected bool
 
 	installLookups  int
 	failFirstLookup bool
@@ -43,6 +45,8 @@ func (st *selfServiceAppStub) handler(t *testing.T) http.HandlerFunc {
 		path := r.URL.Path
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case stored && st.signInRejected:
+			w.WriteHeader(http.StatusUnauthorized)
 		case path == "/user" && stored:
 			_ = json.NewEncoder(w).Encode(map[string]string{"login": selfServiceTestUser})
 		case strings.HasSuffix(path, "/installation") && jwt:
@@ -198,6 +202,24 @@ func TestSelfServiceAppProofTriesNextKey(t *testing.T) {
 	defer st.mu.Unlock()
 	if st.installLookups != 2 {
 		t.Fatalf("installation lookups = %d, want 2", st.installLookups)
+	}
+}
+
+func TestSelfServiceRejectedSignInCarriesNoInstallLink(t *testing.T) {
+	st := &selfServiceAppStub{signInRejected: true}
+	env := newSelfServiceAppEnv(t, st, true)
+	rec := env.register(t, selfServiceTestUser, `{"name":"lab","org":"acme","repos":["acme/project"]}`)
+	body := decodeError(t, rec)
+	if rec.Code != http.StatusForbidden || body["reason"] != "github_sign_in_rejected" || !strings.Contains(body["error"], "Sign out and sign in again") {
+		t.Fatalf("status = %d body %v", rec.Code, body)
+	}
+	if body["repo"] != "" || body["install_url"] != "" {
+		t.Fatalf("sign-in refusal offered repo-specific advice: %v", body)
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.installLookups != 0 {
+		t.Fatalf("App installation lookups = %d, want 0", st.installLookups)
 	}
 }
 

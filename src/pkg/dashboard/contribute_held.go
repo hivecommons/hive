@@ -35,7 +35,7 @@ var issueHoldHumanLabel = claims.ReasonHumanClaim + ": " + claims.ClaimedByHuman
 //   - a live relay task on any connection, bundled children included;
 //   - an unexpired lease of another identity (#7773);
 //   - a live claims-ledger claim of another holder (#8380), a person's
-//     claim among them;
+//     claim among them, or a live kick listing;
 //   - a person's claim on the forge the enumerator carries: the
 //     hive/claimed-by-human label;
 //   - the correlated children of any root held above (#22416).
@@ -73,8 +73,8 @@ func (h *ContributeWSHub) issueHolds(exceptIdentity string, repos []FrontendRepo
 	}
 
 	ledger := h.claimsLedger()
-	for key := range h.claimedIssueKeys(exceptIdentity) {
-		add(key, ledgerHoldName(ledger, key))
+	for key, hold := range ledger.Holds(exceptIdentity) {
+		add(key, ledgerHoldName(hold))
 	}
 
 	for _, repo := range repos {
@@ -107,17 +107,18 @@ func (h *ContributeWSHub) issueHolds(exceptIdentity string, repos []FrontendRepo
 	return holds
 }
 
-// ledgerHoldName names a ledger claim: a person's claim as the claim gate
-// words it, any other as its kind and holder.
-func ledgerHoldName(ledger *claims.Ledger, key string) string {
-	c, ok := ledger.LookupKey(key)
-	if !ok || strings.TrimSpace(c.Holder) == "" {
+// ledgerHoldName describes a claim or a delivered kick's temporary hold.
+func ledgerHoldName(hold claims.Hold) string {
+	if !hold.ListingExpiresAt.IsZero() {
+		return "listed in a kick to " + hold.Holder + " until " + hold.ListingExpiresAt.UTC().Format(time.RFC3339)
+	}
+	if strings.TrimSpace(hold.Holder) == "" {
 		return issueHoldClaim
 	}
-	if c.Kind == claims.KindHuman {
-		return claims.HumanClaimReason("claimed in the ledger", c.Holder)
+	if hold.Kind == claims.KindHuman {
+		return claims.HumanClaimReason("claimed in the ledger", hold.Holder)
 	}
-	return string(c.Kind) + " " + issueHoldClaim + " by " + c.Holder
+	return string(hold.Kind) + " " + issueHoldClaim + " by " + hold.Holder
 }
 
 // hasClaimedByHumanLabel reports whether the issue wears hive/claimed-by-human.

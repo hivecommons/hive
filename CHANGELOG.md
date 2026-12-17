@@ -11,6 +11,129 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.248.2)
+
+### Fixed
+
+- Spek’s Publish spec dialog shows how many issues will be filed immediately and asks for confirmation before filing an RFC with child issues. Use a plan instead if the work should wait for RFC approval.
+
+## 2026-12-16 (v6.248.1)
+
+### Fixed
+
+- A timed-out GitHub read while the advisory digest checks a cited issue's state or a cited path is now reported as a transient GitHub fetch instead of filing an unclassified error report. ([#24560](https://github.com/hivecommons/hive/issues/24560))
+- The desktop activity widget now says what each number measures: every stat label carries the shared trailing window (MERGES · 24h), each stat's tooltip states its population (merges is any-author observations in the watched repos, PRs and issues are hive-filed), the sparkline is labelled as merges per hour over the window, and an empty run list distinguishes a missing run-history source ("run history unavailable") from a quiet one ("no finished runs recorded") instead of rendering both as "no recent runs" ([#24564](https://github.com/hivecommons/hive/issues/24564)).
+- Issues listed in a kick return to the contributor queue when the agent's turn ends unless they were claimed. While a listing holds an issue, the queue and relay log show the agent and expiry. ([#24603](https://github.com/hivecommons/hive/issues/24603))
+
+## 2026-12-16 (v6.248.0)
+
+### Added
+
+- Added a permanent LKE/OKE split for self-hosted CI: an OKE runner scale set `hive-runners-oke` mirrors `hive-runners-lke`, and the `v2-tests.yml` jobs now pick a pool per run from `vars.HIVE_RUNNER_OKE_SHARE` (percent of runs on OKE, default 0). Deploy files and operator scripts live in `src/deploy/ci-runners/oke/`.
+
+### Changed
+
+- 🔧 **CI pulls buildkit from the mirror, not Docker Hub**: every `docker/setup-buildx-action` step now starts its builder from `mirror.gcr.io/moby/buildkit:buildx-stable-1`, the same pull-through mirror the base-image resolver already uses. The anonymous `docker.io` pull began answering 401 and escalated to Docker Hub's failed-login throttle (`toomanyrequests`) for the shared GitHub ARM runner pool, which failed the arm64 build leg at "Set up Docker Buildx" on every pull request and, because that context is required, blocked merges repo-wide. No credential is involved and the byte-identical image is served by the mirror (index, both platform manifests and all 16 layer blobs verified).
+
+### Fixed
+
+- The contributor page, the Operations tab and relay refusals list the models a regular-expression allowlist accepts, instead of only saying to ask a maintainer. Owners and read-write users can again open the stored patterns on the Operations tab. ([#24561](https://github.com/hivecommons/hive/issues/24561))
+
+## 2026-12-16 (v6.247.0)
+
+### Added
+
+- The task workflow run page now draws the step graph with status, shows each step's structured result, progress, failure details and prompt template, marks reused and always-run steps, and has a Resume button (and a link to the run it resumed) wired to the resume route ([#24454](https://github.com/hivecommons/hive/issues/24454)).
+- Added an opt-in, read-only Buzzsaw CI panel to the Throughput section ([#24523](https://github.com/hivecommons/hive/issues/24523)): merges per hour against the 250k pace line, minutes and heads per merged PR, queue p50 and p90, top minute sinks and recommendation cards, read from a Buzzsaw `serve` API. Off by default; set `HIVE_BUZZSAW_URL` to enable it. When Buzzsaw is not configured or unreachable the card shows a plain message and refreshes at most once per `HIVE_BUZZSAW_REFRESH` (default 10 minutes).
+- Add Beginner / Intermediate / Full experience tier selector to the hub My Hives page (hive.hivecommons.dev). Mirrors the spoke dashboard's experience control (RFC #22969, ADR-0102 section 6). The segmented three-button control in the header persists the choice in localStorage per viewer (`hive.hub.experience.tier.<login>`). Tiers gate presentation only and NEVER change permissions or server responses; the read-only/impersonation banner is never gated.
+
+  Beginner (default): simplified view showing My Hives title, own hive rows with plain-language status, "Attention needed" summary line (expands on click), and collapsed Public Hives disclosure. Hidden: release channels, latest image hashes, pulls sparkline, fleet quadrant card, all usage split tables, zero-consumption chips, advanced fleet table columns.
+
+  Intermediate: adds fleet table core columns (Hive, Version, Repos, Agents, Activity), expanded "Attention needed" detail, usage totals row (no per-owner/cluster split), stable release channel only.
+
+  Full: complete current page unchanged (all channels, hashes, sparklines, quadrant evidence, every table column).
+
+  Gated blocks use `data-experience-control` + `data-ux-tier` attributes matching the spoke convention; control IDs: release-channels, latest-images, pulls-sparkline, fleet-quadrant, usage-by-org, usage-by-owner, usage-by-cluster, zero-consumption, fleet-table-advanced, public-hives-expanded, alerts-detail, channel-detail. Early body-class apply in `<head>` avoids flash of full layout. Keyboard-accessible control (Arrow keys, Home/End) with 44×44 px touch targets.
+- The Activity Monitor's Merged chip now shows **projected merges per week and per year** (derived from the trailing 60-minute merge rate) and a **24-hour merge velocity sparkline** (#activity-monitor). The projections are extrapolations (`week = velocity × 168`, `year = velocity × 8760`), labelled *projected from the trailing 60 min merge rate* in tooltips and aria-labels. The sparkline uses the ledger's real hourly buckets over the last 24 hours, not a browser-sampled history. An older hive's payload (no velocity field) hides both projections and the sparkline; a genuine zero velocity renders `0.0/hr`, `0/wk`, `0/yr` with an empty-but-present sparkline. Formatting uses one decimal under 10, rounded integers 10–999, and thousands separators above. On narrow widths the projections and sparkline collapse with the velocity to preserve the 44px tap target and prevent horizontal overflow at 360px.
+- Task workflow steps now receive their agent's declared skills and scoped knowledge within the 10,000 byte kick limit (#24447), skills can be directory bundles (`SKILL.md` plus scripts and references) imported unmodified from git via `skills.sources` and Settings → Skills (#24446), and a human-approved failure-resolution memory surfaces recorded fixes in the next prompt that carries the same failure (#24455).
+
+### Fixed
+
+- An issue with open GitHub "blocked by" links no longer shows as ready work, or gets offered to contributors and agents, after a webhook re-reads it ([#24527](https://github.com/hivecommons/hive/issues/24527)).
+- A PR parked at `stage/085-needs-decision` with a recorded author direction is now offered to its author's relay on that relay's next `ready` instead of staying parked with nobody assigned. One head gets at most three deliveries, spaced 15 minutes apart, and a direction older than 24 hours is left to the human path; the budget is kept on the stage record so it survives a hub restart. The direction is re-read from its source at dispatch: a queued item whose row left 085, or whose direction was cleared, replaced or expired, is dropped or refreshed there instead of the relay being sent a fix for a direction that was already settled.
+
+## 2026-12-16 (v6.246.0)
+
+### Added
+
+- Task workflow steps get a richer protocol ([#24438](https://github.com/hivecommons/hive/issues/24438)). A step can declare `result_schema` (a JSON Schema subset) so `hive-step-done` is refused, and the step stays running, when a succeeded result is not matching JSON, and later prompts read fields with `{{steps.X.result.field}}`; results without a schema are unchanged, and the docs describe a URL plus checksum artifact convention ([#24451](https://github.com/hivecommons/hive/issues/24451)). A running step can publish a message, percent and log link with the new `hive-step-progress` command, which is rate limited, size capped, works over the sandbox spool, and is returned in each attempt's `progress` by the run status API and shown on the run page ([#24452](https://github.com/hivecommons/hive/issues/24452)). Params accept `enum` and `pattern`, validated on every start path with errors that name the param, and Run now renders a select for enum params ([#24453](https://github.com/hivecommons/hive/issues/24453)).
+
+### Fixed
+
+- Contributor run history now includes PR rework alongside issue runs, with a count by run type, links to the PRs, and the reported push status ([#24413](https://github.com/hivecommons/hive/issues/24413)).
+
+## 2026-12-16 (v6.245.0)
+
+### Added
+
+- Issue folds are now auditable ([#24287](https://github.com/hivecommons/hive/issues/24287)). When the issue-request watcher folds an agent finding into an open twin instead of filing it, it records one `agent_issue_folded` audit row naming the twin, the folded title, the reason (`subject`, `file_set` or `component:<path>`) and the agent, so `/api/audit?action=agent_issue_folded` answers how many findings were folded, into which issue and why without reading comments. `/api/status` adds `requestWatcher.consolidated`, the number of folds since the process started. A re-file that a human-filed twin absorbs silently (the `<!-- hive-finding-folded -->` marker is already there) records nothing; the marker comment is unchanged.
+
+### Security
+
+- 🔒 **Customers is owner, merger and read-write only** ([#24470](https://github.com/hivecommons/hive/issues/24470)): customer information - the list, names, counts, avatars, hint answers, graph nodes and the widget panel's aggregates - is no longer served to read-only or view-only roles. One shared gate now sits in front of every `/api/customers` route, the enrichment endpoints, `POST /api/graph` and `GET /api/widget/customers`, and it fails closed: a client-supplied `X-Hive-Role` of `owner` counts only when the server verified it, and every 403 answers the same bare message, so a refused role learns nothing about who is stored. The read-only "me" profile and its one self-edit route are gone (a read-only viewer now sees the section hidden, and a deep link answers an explicit "not available for your role" panel), and the desktop widget's customers panel serves its empty fallback to the read-only widget token, since customer counts are customer information too.
+
+## 2026-12-16 (v6.244.0)
+
+### Added
+
+- Bob agents now get their `type: mcp` connections as a workspace `.bob/mcp.json` (secrets stay `${env:VAR}` references, never written to disk), and `tools` deny rules become Bob `deniedCommands`, `disabledTools` and `alwaysAllow` through a per-agent settings copy, with the host-state commands always denied (opt out with `HIVE_BOB_DANGEROUSLY_ALLOW_HOST_STATE=1`). A new guide covers namespace-scoped Job service accounts and an egress allowlist. Bob stays T3 on the contributor local path ([#24450](https://github.com/hivecommons/hive/issues/24450), [#24456](https://github.com/hivecommons/hive/issues/24456), [#24445](https://github.com/hivecommons/hive/issues/24445)).
+- Task workflows gain four engine features for long, multi-stage pipelines ([#24438](https://github.com/hivecommons/hive/issues/24438)). `POST /api/task-workflows/{name}/runs/{run}/resume` continues a failed or cancelled run as a linked run (`resumed_from`) and reuses the steps that already succeeded with their original results, so a 20 minute install is not repeated ([#24439](https://github.com/hivecommons/hive/issues/24439)). A step with `run: always` runs once its dependencies are terminal, after success, failure or skip, and can read `{{steps.X.status}}` and `{{steps.X.reason}}` to write a final report ([#24441](https://github.com/hivecommons/hive/issues/24441)). `spec.max_active_runs` lets one workflow have several runs active at once, for example one per connector, still bounded by the hive-wide cap; the default stays one ([#24442](https://github.com/hivecommons/hive/issues/24442)). A step with `wait: callback` has no agent and is completed by a run-trigger token on `POST /api/task-workflows/hooks/{name}/runs/{run}/steps/{step}/complete`, so Jenkins or Tekton can release it instead of being polled, with a timeout and replay-safe repeats ([#24444](https://github.com/hivecommons/hive/issues/24444)).
+
+### Changed
+
+- Added the App Connect pilot docs: a task workflows on OpenShift guide with Bob (SCC, overlay, per-agent UID and sandbox Job choices, each claim marked verified in code or not verified on a cluster), a secrets guide for the Bob key, Jenkins and OpenShift tokens with Kubernetes Secrets, ESO and Vault, and a pilot pack with the `{{run.id}}` idempotency pattern, ACMM permissions and the zero-GitHub check. Docs only; closes #24443, #24448 and #24457.
+
+## 2026-12-16 (v6.243.2)
+
+### Fixed
+
+- When GitHub rejects a hub sign-in during self-hosted hive registration, the hub asks you to sign out and sign in again instead of telling you to install the Hive GitHub App ([#24405](https://github.com/hivecommons/hive/issues/24405)).
+- Red PR repair kicks skip agents no longer registered in the runtime and use an available fixer instead. If no fixer is available, Hive skips the kick without spending the PR’s retry budget or filing a false pane-timeout report ([#24430](https://github.com/hivecommons/hive/issues/24430)).
+
+## 2026-12-16 (v6.243.1)
+
+### Fixed
+
+- Input Defense: a kick withheld because the classifier call limit or daily quota is spent now logs `ioscan fail-closed withheld kick on a spent classifier call limit` (still naming the limit setting to raise) and stays in local logs instead of being fleet-reported as `ioscan_classifier_unavailable`; real classifier outages keep the `ioscan fail-closed blocked kick` report ([#24410](https://github.com/hivecommons/hive/issues/24410)).
+- A name-bot contributor that GitHub confirmed as a User account (for example `alice-bot`) is no longer quarantined at the next hive restart when it has not yet completed its first task. Registration now records the confirmed account type on the profile; unused profiles that predate the check are still quarantined ([#24401](https://github.com/hivecommons/hive/issues/24401)).
+
+## 2026-12-16 (v6.243.0)
+
+### Added
+
+- Every auto-merge lane now waits for **every** GitHub Actions workflow run on a pull request's head, not only the required checks (`auto_merge.ci_awareness`, default on). Required checks say whether branch protection is satisfied, not whether the proof is in: on tuna-os/escape-hatch#261 the contributor lane merged after 30 minutes of green required checks while four `workflow_dispatch` runs of a 60–100 minute Windows end-to-end suite were still running on the PR's head, and all four failed after the merge (also tuna-os/escape-hatch#234 and tuna-os/escape-hatch#248). The contributor lane, the self-authored and trusted-bot sweep, the queued sweep, the trusted-author tier, the serialized lane's final authorize, the native merge queue enqueue, the merge-request relay (for every author) and the Prow self-satisfy pass now hold the merge while any run on the head SHA, or on the head branch since the push, is queued or in progress, whatever its event (`ci-in-flight:<workflows>`), and while the latest run of any workflow on the head failed, was cancelled or timed out (`ci-failed-run:<workflow>=<conclusion>`, `block_on_failed_runs`). A `needs-e2e` label or a "do not merge" title marker holds every lane at the merge step (`hold_labels`, `hold_title_markers`), and `needs-e2e` joins the default contributor-lane and trusted-author exclude labels. The contributor lane's soak also learns how long the repository's CI takes: it becomes `max(soak_minutes, p90 of the slowest relevant workflow + margin_minutes)`, capped at `max_soak_minutes` (6h), and the merge comment and relay refusal say why ("windows-e2e-nightly typically takes 94m (p90 of 12 runs) + 10m margin"). Run listings are cached per head for a minute and run-time statistics per repository for six hours; an unreadable listing fails closed. Set `auto_merge.ci_awareness.enabled: false` to restore required-checks-only gating. See `src/docs/hive-merge.md#ci-aware-merge-gate`.
+
+## 2026-12-16 (v6.242.1)
+
+### Fixed
+
+- After a dashboard Claude sign-in with a different account, agent cards, the Overview usage rows and the usage gauge tooltip now name the new account at once. The sign-in records the account's email from the Claude profile next to the token, and the dashboard no longer shows a `.claude.json` `oauthAccount` that names a different account than the signed-in token ([#24383](https://github.com/hivecommons/hive/issues/24383)).
+- The contributor your-turn inbox now flags checks GitHub leaves unfinished after their Actions jobs end, even when the base has no known required checks. The hive still blocks the merge and does not rerun CI automatically ([#24396](https://github.com/hivecommons/hive/issues/24396)).
+
+## 2026-12-16 (v6.242.0)
+
+### Added
+
+- Live Activity: a `completed` row now names the pull request the run opened, as an `opened PR owner/repo#N` link, using only the PR the hub verified ([#24397](https://github.com/hivecommons/hive/issues/24397)).
+
+## 2026-12-16 (v6.241.4)
+
+### Fixed
+
+- agents: the caveman repair now force-reinstalls the Claude Code plugin (with `--minimal`, so the force does not reach the installer's rule-file init), and a wanted plugin left unregistered after install is repaired and kept raised instead of counted healthy, so a repaired caveman hook stays in place at the next launch; the plugin registry is logged before the install and after a repair (#24347)
+- **Contributors whose agent runs under its own GitHub user (`name-bot`) are no longer locked out** (#24354). The contributor bot-login guard from #23992 matched any login with a whole `bot` segment by name alone, so a real, verified contributor such as `alice-bot` was refused at registration and, at boot, moved to `contributors/quarantine/` with their tier, history and token. Registration now asks GitHub and accepts such a login when it is a `User` account (an App `[bot]` identity, a login GitHub does not know, and synthetic test logins are still refused; if GitHub cannot be reached it answers 503 so the person can retry). The boot pass never quarantines a profile with `github_verified_at` set or completed tasks, and it first restores, bytes unchanged, any quarantined profile that has that standing or whose login is now in `HIVE_CONTRIBUTOR_LOGIN_ALLOWLIST`, unless a live profile for the login exists. Quarantine no longer overwrites a record already quarantined under the same login, and restore and quarantine are logged at WARN.
+- **The dashboard's queue action now says when Prow did not get its binding.** On a Prow repository the queue action applies the auto-merge label, records the App's approval review, and writes the `prow/lgtm` commit status beside them; when that status write fails (an App installation without Commit statuses write, or any other refusal) the operator used to see a bare "queued" while Tide kept answering *Not mergeable* and never took the pull request (hivecommons/hive#24356). The response now carries `prow_reporting_error` and a warning naming the step a person still owes, the audit line records `prow_lgtm=unbound`, and the queue still reports `queued` only because the label and the approval do stand: the change is what the operator is told, not whether the approval is recorded. The dashboard renders that warning — a warning toast that stays until dismissed and a button tooltip that keeps it — instead of the bare "Queued" success note.
+
 ## 2026-12-16 (v6.241.3)
 
 ### Fixed
