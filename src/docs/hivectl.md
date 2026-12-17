@@ -1336,7 +1336,7 @@ hivectl hives reissue acme --hub wss://acme.hive.hivecommons.dev/contribute
 hivectl hives use acme
 hivectl hives instance acme                                  # v6: refresh isolated config, do not launch
 just contribute-check claude                                 # preflight the backend if not already configured
-hivectl hives add acme --relay acme-opus --backend claude --model claude-opus-4-6 --effort high
+hivectl hives add acme --relay acme-opus --backend claude --model claude-opus-4-6 --effort high --quota-reserve 10
 hivectl hives instance acme-opus                              # optional: project the named relay without launching
 just contribute-hive-instance acme-opus                      # project and launch the named relay
 just contribute-watch acme-opus
@@ -1379,6 +1379,23 @@ and launches the relay. Management commands honor `HIVE_CONTRIBUTOR_CONFIG_DIR`
 to select an instance store; `--server` does not select one. See the
 [concurrent-relay guide](contributor-relay.md#concurrent-isolated-relays) for
 setup, scoped controls, restart behavior, and runtime limitations.
+
+Pass `--quota-reserve`, `--quota-reserve-short`, or `--quota-reserve-weekly`
+when adding a profile or relay to set its quota guard thresholds. Use whole
+percentages from 0 to 100. In the contributor TUI, select a stopped relay and
+press `m` to edit its reserves. To change an existing profile, edit its
+`quota_reserve` in `~/.config/hive/profiles.yml` using the keys
+`min_remaining_pct`, `short_min_remaining_pct`, and
+`weekly_min_remaining_pct`. Clear a field to use the launch environment or
+relay default on the next start.
+
+A named instance uses its own saved values over shell exports of
+`HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT`,
+`HIVE_CONTRIBUTOR_QUOTA_SHORT_MIN_REMAINING_PCT`, and
+`HIVE_CONTRIBUTOR_QUOTA_WEEKLY_MIN_REMAINING_PCT` in both local and container
+mode. Each named relay sets its reserves independently of its parent profile.
+With no saved value or shell export, the base reserve defaults to 20% and the
+short and weekly windows use the base reserve.
 
 #### Hub adoption and refresh reference
 

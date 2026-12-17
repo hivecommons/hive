@@ -2775,6 +2775,15 @@ contribute-hive backend="" mode="docker": check-version
           add_provider_env "$name"
         done
       fi
+      # contributor.env has already been sourced with export enabled, so
+      # projected reserves take precedence and absent keys keep shell values.
+      QUOTA_RESERVE_ARGS=()
+      for quota_var in HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT \
+        HIVE_CONTRIBUTOR_QUOTA_{SHORT,WEEKLY,SIMPLE,MEDIUM,COMPLEX,UNKNOWN}_MIN_REMAINING_PCT; do
+        if [[ -n "${!quota_var:-}" ]]; then
+          QUOTA_RESERVE_ARGS+=(-e "$quota_var=${!quota_var}")
+        fi
+      done
       # Quota-guard command path (#6953). `just contribute-quota …` on the host
       # writes overrides into HIVE_CONTRIBUTOR_QUOTA_POOL_DIR and the relay reads
       # them there, so the container needs the host directory itself, not just
@@ -2992,6 +3001,7 @@ contribute-hive backend="" mode="docker": check-version
         ${AGENT_REASONING_EFFORT:+-e AGENT_REASONING_EFFORT="${AGENT_REASONING_EFFORT}"} \
         ${HIVE_AGENT_ROLE:+-e HIVE_AGENT_ROLE="${HIVE_AGENT_ROLE}"} \
         ${HIVE_CONTRIBUTOR_QUOTA_GUARD:+-e HIVE_CONTRIBUTOR_QUOTA_GUARD="${HIVE_CONTRIBUTOR_QUOTA_GUARD}"} \
+        "${QUOTA_RESERVE_ARGS[@]}" \
         "${QUOTA_POOL_ARGS[@]}" \
         ${CONTRIBUTOR_MODE:+-e CONTRIBUTOR_MODE="${CONTRIBUTOR_MODE}"} \
         ${HIVE_CODEX_AUTO_USE_BANKED_RESET:+-e HIVE_CODEX_AUTO_USE_BANKED_RESET="${HIVE_CODEX_AUTO_USE_BANKED_RESET}"} \
