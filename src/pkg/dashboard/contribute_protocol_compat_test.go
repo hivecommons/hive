@@ -2,6 +2,8 @@ package dashboard
 
 import (
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -538,5 +540,111 @@ func TestOpsPage_KnowledgeLineRenderingDecision(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("ops page missing %q — the minimum knowledge-reporting protocol must come from the shared protocol constant (#8467)", want)
 		}
+	}
+}
+
+// TestRelayVersionIsDerivedNotHardcoded is the drift guard for relay version
+// reporting (#24713). RELAY_VERSION started life as `const RELAY_VERSION =
+// 'unknown'` with a comment promising build-time injection that no build step
+// ever performed: every relay reported "unknown", which RelayVersionCompare
+// treats as equal to everything, so a configured
+// contribute_min_relay_version floor could never fire. The const must instead
+// be derived at startup (env override, then the nearest release tag in the
+// relay's own checkout), and this test fails the build on a regression to a
+// hard-coded literal — a comment cannot enforce that; this can.
+func TestRelayVersionIsDerivedNotHardcoded(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../../bin/contributor-relay.js")
+	if err != nil {
+		t.Fatalf("read bin/contributor-relay.js: %v (if the relay moved, re-point this test rather than deleting it)", err)
+	}
+	src := string(raw)
+
+	if regexp.MustCompile(`(?m)^const RELAY_VERSION = '([^']*)';`).MatchString(src) {
+		t.Fatal("bin/contributor-relay.js assigns RELAY_VERSION a string literal.\n" +
+			"A hard-coded version (the original 'unknown') is reported by every relay as-is, " +
+			"the hub treats it as unparseable (never below a floor), and contribute_min_relay_version " +
+			"becomes inert (#24713 review). Derive it via detectRelayVersion() instead.")
+	}
+	for _, want := range []string{
+		"const RELAY_VERSION = detectRelayVersion();", // derived, not hard-coded
+		"function detectRelayVersion",                 // the derivation exists
+		"describe', '--tags', '--abbrev=0",            // from the checkout's nearest release tag
+		"process.env.HIVE_RELAY_VERSION",              // env override first, for wrappers
+		"return 'unknown';",                           // graceful fallback outside a checkout
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("bin/contributor-relay.js missing %q — relay version derivation (#24713) is not wired", want)
+		}
+	}
+}
+
+// TestRelayVersionDetectFunction executes the shipped detectRelayVersion()
+// rather than asserting on source strings: in a git repo tagged v9.8.7 it must
+// report that tag, the HIVE_RELAY_VERSION env var must win over the tag, and
+// outside any repo it must fall back to "unknown" without failing.
+func TestRelayVersionDetectFunction(t *testing.T) {
+	t.Parallel()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node unavailable: relay version derivation was not executed")
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git unavailable: relay version derivation was not executed")
+	}
+	raw, err := os.ReadFile("../../../bin/contributor-relay.js")
+	if err != nil {
+		t.Fatalf("read bin/contributor-relay.js: %v", err)
+	}
+	fn := funcSourceJS(t, string(raw), "detectRelayVersion")
+
+	run := func(dir string, env map[string]string) string {
+		t.Helper()
+		script := "const {execFileSync} = require('child_process');\n" +
+			"const __dirname = " + strconv.Quote(dir) + ";\n" +
+			fn + "\nconsole.log(detectRelayVersion());"
+		cmd := exec.Command(node, "-e", script)
+		cmd.Env = append(os.Environ(), "HIVE_RELAY_VERSION=")
+		for k, v := range env {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("detectRelayVersion failed in %s: %v\n%s", dir, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	repo := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q", "."},
+		{"config", "user.email", "t@example.com"},
+		{"config", "user.name", "t"},
+		{"commit", "-q", "--allow-empty", "-m", "x"},
+		{"tag", "v9.8.7"},
+	} {
+		cmd := exec.Command(git, args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(),
+			"GIT_CEILING_DIRECTORIES="+repo, // never resolve a repo above the temp dir
+			"GIT_CONFIG_GLOBAL="+filepath.Join(t.TempDir(), "gitconfig"),
+			"GIT_CONFIG_SYSTEM=/dev/null",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v in temp repo: %v\n%s", args, err, out)
+		}
+	}
+
+	if got := run(repo, nil); got != "v9.8.7" {
+		t.Errorf("detectRelayVersion in a repo tagged v9.8.7 = %q, want %q — "+
+			"the relay must report the release its checkout is on, or the hub floor (#24713) can never fire", got, "v9.8.7")
+	}
+	if got := run(repo, map[string]string{"HIVE_RELAY_VERSION": "v1.2.3"}); got != "v1.2.3" {
+		t.Errorf("detectRelayVersion with HIVE_RELAY_VERSION=v1.2.3 = %q, want %q — the env override must win", got, "v1.2.3")
+	}
+	outside := t.TempDir()
+	if got := run(outside, map[string]string{"GIT_CEILING_DIRECTORIES": outside}); got != "unknown" {
+		t.Errorf("detectRelayVersion outside a git repo = %q, want %q — the fallback keeps the relay authenticating", got, "unknown")
 	}
 }

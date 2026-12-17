@@ -354,6 +354,14 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   process.env.HIVE_HUB = '';
   delete process.env.HIVE_REPO_SCOPE;
   delete process.env.HIVE_REPO_SCOPE_VERSION;
+  // #24713: the relay derives its hive release version at require() time
+  // (HIVE_RELAY_VERSION env override, else `git describe` against its own
+  // checkout). Under this stub that probe would hit fakeExecFileSync and land
+  // in __execFileSyncCalls as a stray `git` call before any test action, so
+  // the CLI-version-probe tests below would count and order against it. Pin
+  // the env override instead: no probe runs, and RELAY_VERSION is
+  // deterministic. A test that wants another version passes it via `env`.
+  process.env.HIVE_RELAY_VERSION = 'v6.242.0';
   process.env.AGENT_BACKEND = backend;
   process.env.AGENT_MODEL = model;
   process.env.AGENT_REASONING_EFFORT = reasoningEffort;
@@ -7755,6 +7763,63 @@ test('capabilities are probed once and cached, not re-probed per hub handshake',
     assert.strictEqual(relay.__execFileSyncCalls.length, 1,
       'the CLI version probe must run once per process, not once per handshake');
   } finally { teardown(relay); }
+});
+
+// ---------------------------------------------------------------------------
+// Relay release version declaration (hivecommons/hive#24713).
+//
+// RELAY_VERSION is the hive release this relay runs (env override, else the
+// checkout's nearest release tag — see TestRelayVersionIsDerivedNotHardcoded
+// in src/pkg/dashboard/contribute_protocol_compat_test.go for the derivation
+// half). These pin the DECLARATION half: the version reaches the hub in every
+// ready and in auth_response capabilities, so the hub can report which release
+// each contributor runs and warn below a floor. The loadRelay harness pins
+// HIVE_RELAY_VERSION=v6.242.0, so the declared value is deterministic here.
+// ---------------------------------------------------------------------------
+
+test('ready and capabilities declare the relay release version', () => {
+  const relay = loadRelay({ backend: 'copilot' });
+  try {
+    assert.strictEqual(relay.RELAY_VERSION, 'v6.242.0');
+    assert.strictEqual(relay.detectCapabilities().relay_version, 'v6.242.0');
+
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.requestWork(hub, 'startup');
+    const ready = sent.find(m => m.type === 'ready');
+    assert.ok(ready, 'no ready was sent');
+    assert.strictEqual(ready.relay_version, 'v6.242.0',
+      'every ready must carry the relay release version — the hub keys its floor warning and fleet view on it');
+  } finally { teardown(relay); }
+});
+
+test('a relay version floor warning from the hub is surfaced to the contributor', () => {
+  const relay = loadRelay({ backend: 'copilot' });
+  const origWarn = console.warn;
+  const warnings = [];
+  console.warn = (m) => warnings.push(String(m));
+  try {
+    const hub = relay.getHubs()[0];
+    // The hub sends relay_version_floor_warning on auth_ok when
+    // contribute_min_relay_version is set and this relay is below it. The
+    // connection is still admitted — the warning is advisory, so it must be
+    // PRINTED, not acted on: no auth failure, no socket drop.
+    hub.ws = { readyState: 1, send: () => {} };
+    const wsBefore = hub.ws;
+    relay.handleMessage(JSON.stringify({
+      type: 'auth_ok',
+      relay_version_floor_warning: 'Your relay version "v6.240.0" is below this hub\'s minimum required version "v6.242.0". Please update your relay to the latest release.',
+    }), hub);
+    assert.ok(warnings.some(w => w.includes('RELAY VERSION FLOOR:') && w.includes('v6.242.0')),
+      `the floor warning must reach the contributor verbatim, got ${JSON.stringify(warnings)}`);
+    assert.strictEqual(hub.authFailed, false, 'a version floor must not fail auth — the hub admits and warns');
+    assert.strictEqual(hub.authenticated, true, 'a relay below the floor is still authenticated — the warning is advisory');
+    assert.strictEqual(hub.ws, wsBefore, 'a version floor must not drop the socket');
+  } finally {
+    console.warn = origWarn;
+    teardown(relay);
+  }
 });
 
 // ---------------------------------------------------------------------------

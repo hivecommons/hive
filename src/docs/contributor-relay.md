@@ -1834,6 +1834,19 @@ hub:
   contribute_reject_unknown_effort: true
 ```
 
+### Relay version floor
+
+Relays also report the hive release version they run (`relay_version` on `auth_response` and each `ready`), resolved from the `HIVE_RELAY_VERSION` env var or the nearest release tag in the checkout the relay runs from. The hub stores it per relay instance with a last-seen timestamp and surfaces it read-only in the fleet view and the contributor listing (`relay_instances` on `GET /api/contributors`); it is never used to route or gate work.
+
+| Control | Config key | Behavior |
+|---|---|---|
+| **Relay version floor** | `contribute_min_relay_version` | Minimum hive release version (e.g. `v6.242.0`) a relay must run. **Empty = no floor.** A relay that reports an older version at connect time is admitted but warned on `auth_ok` with a plain-language message naming the floor and its own version, so its contributor knows to update. This is a warning, not a rejection: the connection is never dropped for the version alone. A relay reporting an empty or unparseable version (running outside a checkout) is treated as unknown, which is never below the floor; a pre-release tag of the floor's own release (`v6.242.0-rc1`) compares as equal to it and is never below it either. |
+
+```yaml
+hub:
+  contribute_min_relay_version: v6.242.0
+```
+
 ### Trust tiers and individual controls
 
 Each trust tier can be toggled on/off and given its own rate limits (`0` = unlimited); tiers promote automatically as contributors complete tasks that open PRs. Admins can also promote, demote, or revoke individual contributors from the dashboard's contributor list (`GET /api/contributors`, with `PUT /api/contributors/{id}/trust` and `POST /api/contributors/{id}/revoke`); revoked contributors cannot reconnect. Completed-task counts and standings are public on the hive's `/leaderboard`. Tier names, promotion thresholds, and delegated roles are documented in [Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md).
