@@ -494,17 +494,27 @@ func (h *ContributeWSHub) pruneContributorRepoPushHoldsLocked(now time.Time) {
 }
 
 // clearContributorRepoPushHold forgets identity's hold from repo and its
-// count, and reports whether there was a record. Called when the hub has
-// verified a pull request by that contributor in that repository: the push
-// works.
+// count, and reports whether there was a record. It also forgets identity's
+// per-PR holds in repo (keys "<repo key>#<n>"): a verified pull request
+// proves the push works, so a PR hold booked before the contributor fixed
+// their access must not keep routing that PR's rework to other relays until
+// it lapses. Called when the hub has verified a pull request by that
+// contributor in that repository.
 func (h *ContributeWSHub) clearContributorRepoPushHold(identity, repo string) bool {
 	key := contributorRepoPushHoldKey(identity, repo)
 	if h == nil || key == "" {
 		return false
 	}
+	prPrefix := key + "#"
 	h.pushHoldMu.Lock()
 	_, had := h.repoPushHolds[key]
 	delete(h.repoPushHolds, key)
+	for k := range h.repoPushHolds {
+		if strings.HasPrefix(k, prPrefix) {
+			delete(h.repoPushHolds, k)
+			had = true
+		}
+	}
 	h.pushHoldMu.Unlock()
 	if had {
 		h.saveContributorRepoPushHolds()
