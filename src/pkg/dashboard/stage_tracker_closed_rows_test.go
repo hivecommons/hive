@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -425,5 +426,81 @@ func TestStatusPublishStartsClosedSweep(t *testing.T) {
 	case <-started:
 	case <-time.After(5 * time.Second):
 		t.Fatal("status publish did not start the closed sweep")
+	}
+}
+// TestStaleClosedAndMergedItemsExcludedFromTracker verifies that items
+// whose GitHub state is closed or merged do not appear in the tracker's
+// items list, needs-human count, or activity rows, even when the status
+// payload still carries them from a stale enumeration snapshot.
+func TestStaleClosedAndMergedItemsExcludedFromTracker(t *testing.T) {
+	now := time.Date(2026, 10, 25, 12, 19, 0, 0, time.UTC)
+	s := newTestServer()
+	status := minimalPayload()
+	status.HiveID = "hv-test"
+	status.Repos = []FrontendRepo{{
+		Name: "hive", Full: "hivecommons/hive", Issues: 2, PRs: 2,
+		// An open issue that should appear, and a closed issue that should NOT.
+		ActionableIssues: []any{
+			github.Issue{Repo: "hivecommons/hive", Number: 1001, Title: "Open issue", Author: "user", AuthorIsHuman: true,
+				State: "open", Labels: []string{"needs-triage", "stage/015-triage-needed"}, UpdatedAt: now},
+			github.Issue{Repo: "hivecommons/hive", Number: 1002, Title: "Closed issue", Author: "user",
+				State: "closed", Labels: []string{"hold", "stage/045-needs-decision"}, UpdatedAt: now},
+		},
+		// An open PR that should appear, a merged PR that should NOT, and a closed PR that should NOT.
+		OpenPrs: []any{
+			FrontendPR{PullRequest: github.PullRequest{Repo: "hivecommons/hive", Number: 1003, Title: "Open PR", Author: "user",
+				State: "open", Labels: []string{"stage/085-needs-decision"}, UpdatedAt: now, CreatedAt: now.Add(-time.Hour)}},
+			FrontendPR{PullRequest: github.PullRequest{Repo: "hivecommons/hive", Number: 1004, Title: "Merged PR", Author: "user",
+				State: "closed", MergedAt: now, Labels: []string{"stage/090-ready-for-human-merge"}, UpdatedAt: now, CreatedAt: now.Add(-2*time.Hour)}},
+			FrontendPR{PullRequest: github.PullRequest{Repo: "hivecommons/hive", Number: 1005, Title: "Closed PR", Author: "user",
+				State: "closed", Labels: []string{"stage/085-needs-decision"}, UpdatedAt: now, CreatedAt: now.Add(-3*time.Hour)}},
+		},
+	}}
+	s.status = status
+
+	resp := s.buildStageTracker(status, s.stageStore, now)
+
+	// Verify only the open items appear in the tracker.
+	if len(resp.Items) != 2 {
+		t.Fatalf("expected 2 open items in tracker, got %d: %v", len(resp.Items), func() []string {
+			var nums []string
+			for _, it := range resp.Items {
+				nums = append(nums, fmt.Sprintf("%s#%d", it.Kind, it.Number))
+			}
+			return nums
+		}())
+	}
+
+	// Check the specific items that should be present.
+	found := map[string]bool{}
+	for _, it := range resp.Items {
+		found[fmt.Sprintf("%s#%d", it.Kind, it.Number)] = true
+	}
+	if !found["issue#1001"] {
+		t.Error("open issue #1001 should be in tracker")
+	}
+	if !found["pr#1003"] {
+		t.Error("open PR #1003 should be in tracker")
+	}
+	if found["issue#1002"] {
+		t.Error("closed issue #1002 should NOT be in tracker")
+	}
+	if found["pr#1004"] {
+		t.Error("merged PR #1004 should NOT be in tracker")
+	}
+	if found["pr#1005"] {
+		t.Error("closed PR #1005 should NOT be in tracker")
+	}
+
+	// Verify needs-human count only includes open items.
+	// Issue #1001 is at stage 015 (needs-human), PR #1003 is at stage 085 (needs-human).
+	// Closed/merged items should not contribute.
+	if resp.NeedsHuman != 2 {
+		t.Errorf("needs_human = %d, want 2 (only open items)", resp.NeedsHuman)
+	}
+
+	// Verify open counts match.
+	if resp.OpenIssues != 1 || resp.OpenPRs != 1 {
+		t.Errorf("open counts = (%d, %d), want (1, 1)", resp.OpenIssues, resp.OpenPRs)
 	}
 }
