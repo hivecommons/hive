@@ -90,7 +90,7 @@ func TestMain(m *testing.M) {
 	// at a per-run temp file before any test constructs a server. Tests that
 	// need specific on-disk content already use loadFromDiskPath with their
 	// own files, so none depend on the production default.
-	testDataDir, err := os.MkdirTemp("", "dashboard-test-data-")
+	testDataDir, err = os.MkdirTemp("", "dashboard-test-data-")
 	if err != nil {
 		panic("dashboard TestMain: cannot create temp data dir: " + err.Error())
 	}
