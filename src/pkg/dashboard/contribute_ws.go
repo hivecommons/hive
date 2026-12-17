@@ -178,6 +178,9 @@ type ContributorConnection struct {
 	// relay asks for no work. RoleCoverage skips such a connection. A relay
 	// that never sends quota_hold leaves it false, which is today's reading.
 	quotaHeld bool
+	// quotaHeldAt is when quotaHeld last turned true, for the fleet card's
+	// "paused by its quota guard since" line (hivecommons/hive#24840).
+	quotaHeldAt time.Time
 	// pausedTaskID and pausedAt are the relay's report (task_paused,
 	// capability task_pause_v1, hivecommons/hive#24537) that it has frozen
 	// currentTask. They count only while pausedTaskID names currentTask, so
@@ -4417,6 +4420,9 @@ func (s *wsSession) handleQuotaHold(msg WSMessage) {
 	s.contributor.mu.Lock()
 	changed := s.contributor.quotaHeld != held
 	s.contributor.quotaHeld = held
+	if changed && held {
+		s.contributor.quotaHeldAt = time.Now()
+	}
 	s.contributor.mu.Unlock()
 	if changed {
 		reason := strings.TrimSpace(msg.Reason)

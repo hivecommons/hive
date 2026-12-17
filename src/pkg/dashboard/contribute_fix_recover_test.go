@@ -44,6 +44,9 @@ func TestFixRecoverRequeuesLostReworkAtReady(t *testing.T) {
 	if fc.PendingReworkBlocked != FleetReworkBlockedLostDelivery {
 		t.Fatalf("block reason = %q, want %q", fc.PendingReworkBlocked, FleetReworkBlockedLostDelivery)
 	}
+	if fc.PendingReworkBlockedActionable || fc.PendingReworkNotice != "" {
+		t.Fatalf("lost delivery clears itself, not actionable: %+v", fc.FleetRework)
+	}
 
 	// The relay asks for work: the lost rework goes out as a boundary fix.
 	msg := hub.selectFixTask(c)
@@ -84,6 +87,12 @@ func TestFixRecoverRequeuesLostReworkAtReady(t *testing.T) {
 	want := fmt.Sprintf(FleetReworkBlockedNotQueuedDue, nudgedAt.Add(hub.contributorRenudgeInterval()).UTC().Format(time.RFC3339))
 	if !strings.HasPrefix(fc.PendingReworkBlocked, want) {
 		t.Fatalf("block reason:\n got %q\nwant %q", fc.PendingReworkBlocked, want)
+	}
+	// hivecommons/hive#24840: given up after repeated failures is worth
+	// telling the reader, with the retry time.
+	due := nudgedAt.Add(hub.contributorRenudgeInterval()).UTC().Format(time.RFC3339)
+	if !fc.PendingReworkBlockedActionable || fc.PendingReworkNotice != fleetReworkNoticeNotQueuedDue || fc.PendingReworkNoticeAt != due {
+		t.Fatalf("not-queued-due must be actionable at %s: %+v", due, fc.FleetRework)
 	}
 }
 
