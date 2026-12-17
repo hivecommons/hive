@@ -882,24 +882,24 @@ func TestDeclinedFixLeaseReleased(t *testing.T) {
 	}
 }
 
-// hivecommons/hive#24841: a dispatch held by one relay does not count against
-// another relay's slots.
-func TestBoundarySlotsAreCountedPerRelay(t *testing.T) {
+// hivecommons/hive#24841: a dispatch held by one contributor does not count against
+// another contributor's slots.
+func TestBoundarySlotsAreCountedPerContributor(t *testing.T) {
 	c := newClock()
 	s := newSched(c)
 	s.Enqueue("", red(1, time.Hour, c))
 	s.Enqueue("", red(2, time.Hour, c))
-	a, b := Capacity{Max: 1, Relay: "relay-a"}, Capacity{Max: 1, Relay: "relay-b"}
+	a, b := Capacity{Max: 1, Holder: "alice"}, Capacity{Max: 1, Holder: "bob"}
 	if d := s.DispatchAtBoundary("", a); d == nil || d.Items[0].Number != 1 {
-		t.Fatalf("relay A dispatch = %+v", d)
+		t.Fatalf("contributor A dispatch = %+v", d)
 	}
 	if s.DispatchAtBoundary("", a) != nil {
-		t.Fatal("relay A exceeded its own slot")
+		t.Fatal("contributor A exceeded its own slot")
 	}
 	if d := s.DispatchAtBoundary("", b); d == nil || d.Items[0].Number != 2 {
-		t.Fatalf("relay B should not be blocked by relay A's fix: %+v", d)
+		t.Fatalf("contributor B should not be blocked by contributor A's fix: %+v", d)
 	}
-	if s.HeldBy("relay-a") != 1 || s.HeldBy("relay-b") != 1 {
-		t.Fatalf("held = %d/%d, want 1/1", s.HeldBy("relay-a"), s.HeldBy("relay-b"))
+	if s.HeldBy("alice") != 1 || s.HeldBy("bob") != 1 {
+		t.Fatalf("held = %d/%d, want 1/1", s.HeldBy("alice"), s.HeldBy("bob"))
 	}
 }

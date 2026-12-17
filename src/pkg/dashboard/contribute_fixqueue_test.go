@@ -114,9 +114,9 @@ func TestFixQueueNudgeOnlinePreemptAndSpawn(t *testing.T) {
 		hub.Nudge(context.Background(), n)
 	}
 	st := hub.FixQueueStatus("bob")
-	// Global queue: alice has 1 queued (PR #2), bob has 4 queued (PR #11-14),
-	// 2 in-flight (alice's preempt #1, bob's spawn #10).
-	if st.InFlight != 2 || st.Queued != 5 || st.Mode != string(fixqueue.ModeSpawn) {
+	// Global queue, per-contributor slots (#24841): alice's preempt (#1) does
+	// not fill bob's two spawn slots (#10, #11); #2 and #12-14 stay queued.
+	if st.InFlight != 3 || st.Queued != 4 || st.Mode != string(fixqueue.ModeSpawn) {
 		t.Fatalf("capacity 3 with 5 red PRs for bob: want 2 in flight / 5 queued (global), got %+v", st)
 	}
 	spawned := 0
@@ -125,8 +125,8 @@ func TestFixQueueNudgeOnlinePreemptAndSpawn(t *testing.T) {
 			spawned++
 		}
 	}
-	// Global queue: alice's preempt uses one slot, so bob gets 1 spawn (capacity 2 - 1 = 1).
-	if spawned != 1 {
+	// Slots are per contributor: alice's preempt does not use bob's two spawn slots.
+	if spawned != 2 {
 		t.Fatalf("spawned=%d", spawned)
 	}
 }
@@ -735,7 +735,7 @@ func TestFixTaskSchedulerOnlySettlesWithDispatchPRs(t *testing.T) {
 
 // hivecommons/hive#24841: the queue is global but the slots are per relay. A
 // fix held by one relay must not fill another single-slot relay's slot.
-func TestFixQueueOtherRelaysFixDoesNotFillMySlot(t *testing.T) {
+func TestFixQueueOtherContributorsFixDoesNotFillMySlot(t *testing.T) {
 	hub, _ := covK2Hub(t)
 	now := time.Now()
 	a := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), now)

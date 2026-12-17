@@ -108,10 +108,10 @@ type Capacity struct {
 	// Max is the relay's max_parallel_fixes (sessions including the primary
 	// when Parallel). Zero/unadvertised reads as 1.
 	Max int
-	// Relay is the asking relay's connection ID. When set, only the
-	// dispatches that relay holds count against its slots; empty counts every
-	// in-flight dispatch (hivecommons/hive#24841).
-	Relay string
+	// Holder is the asking contributor. When set, only the dispatches that
+	// contributor holds count against its slots; empty counts every in-flight
+	// dispatch (hivecommons/hive#24841).
+	Holder string
 }
 
 func (c Capacity) spawns() bool { return c.Parallel && c.Max >= 2 }
@@ -256,9 +256,9 @@ type dispatch struct {
 	items map[string]Item
 	at    time.Time
 	lease *Lease
-	// relay is the connection that holds the dispatch, set at booking and
+	// holder is the contributor that holds the dispatch, set at booking and
 	// when a lease is taken.
-	relay string
+	holder string
 }
 
 // LogFunc receives one line per enqueue/dispatch/dequeue/overflow.
@@ -622,25 +622,25 @@ func (s *Scheduler) parkedLocked() []string {
 }
 
 // heldLocked counts the in-flight dispatches that occupy cap's slots: the
-// asking relay's own, or all of them when cap names no relay.
+// asking contributor's own, or all of them when cap names no holder.
 func (s *Scheduler) heldLocked(cap Capacity) int {
-	if cap.Relay == "" {
+	if cap.Holder == "" {
 		return len(s.inflight)
 	}
 	n := 0
 	for _, d := range s.inflight {
-		if d.relay == cap.Relay {
+		if d.holder == cap.Holder {
 			n++
 		}
 	}
 	return n
 }
 
-// HeldBy returns how many in-flight dispatches the relay holds.
-func (s *Scheduler) HeldBy(relay string) int {
+// HeldBy returns how many in-flight dispatches the contributor holds.
+func (s *Scheduler) HeldBy(holder string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.heldLocked(Capacity{Relay: relay})
+	return s.heldLocked(Capacity{Holder: holder})
 }
 
 // dispatchableLocked holds the guards of Dispatch (boundary=false) and
@@ -712,7 +712,7 @@ func (s *Scheduler) DispatchChecked(user string, cap Capacity, boundary bool, ch
 	if boundary {
 		mode = ModeBoundary
 	}
-	return s.pop(user, mode, cap.Relay, next)
+	return s.pop(user, mode, cap.Holder, next)
 }
 
 // BackingOff reports whether the dispatch head (see headLocked) is still
@@ -729,8 +729,8 @@ func (s *Scheduler) BackingOff(user string) bool {
 
 // pop takes the dispatch head (see headLocked) plus every queued item
 // sharing its cause that is not parked.
-func (s *Scheduler) pop(user string, mode Mode, relay string, next []Item) *Dispatch {
-	d := &dispatch{mode: mode, relay: relay, items: make(map[string]Item, len(next)), at: s.opts.Now()}
+func (s *Scheduler) pop(user string, mode Mode, holder string, next []Item) *Dispatch {
+	d := &dispatch{mode: mode, holder: holder, items: make(map[string]Item, len(next)), at: s.opts.Now()}
 	for _, q := range next {
 		d.items[q.Key()] = q
 	}
@@ -841,7 +841,7 @@ func (s *Scheduler) SetLease(user, dispatchID, owner, relayID string, ttl time.D
 	for _, d := range s.inflight {
 		if d.id == dispatchID {
 			now := s.opts.Now()
-			d.relay = relayID
+			d.holder = strings.ToLower(owner)
 			d.lease = &Lease{
 				Owner:     owner,
 				RelayID:   relayID,

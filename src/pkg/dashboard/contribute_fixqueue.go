@@ -278,8 +278,10 @@ func (h *ContributeWSHub) fixCapacity(c *ContributorConnection) fixqueue.Capacit
 	if c == nil {
 		return cap
 	}
-	// The queue is global; the slots are this relay's own (#24841).
-	cap.Relay = c.connID
+	// The queue is global; the slots are this contributor's own (#24841).
+	if c.profile != nil {
+		cap.Holder = strings.ToLower(c.profile.GitHubUsername)
+	}
 	if c.capabilities == nil {
 		return cap
 	}
@@ -983,7 +985,7 @@ func (h *ContributeWSHub) selectFixTask(c *ContributorConnection) *WSMessage {
 	}
 	// Dispatches other relays hold do not fill this relay's slots
 	// (hivecommons/hive#24841): with a free slot it takes ordinary work.
-	if sched.HeldBy(c.connID) == 0 {
+	if sched.HeldBy(strings.ToLower(user)) == 0 {
 		return nil
 	}
 	// Fixes are queued but every slot is busy: no new work until one
