@@ -112,6 +112,9 @@ func (s *Server) handleAgentCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	agent := body.Agent.AgentConfig
+	// Store the role in its canonical form, so a hand-typed "Reviewer" is the
+	// same role the lane, the swarm and the token tier compare against.
+	agent.Role = config.NormalizeRole(agent.Role)
 	// Reject an explain_mode the config loader would reject. Without this, a bad
 	// value is written to the agent file here and only surfaces at the NEXT
 	// config load, as a load failure far from the request that caused it.
@@ -332,7 +335,7 @@ func agentConfigFromDefinition(def *agentDefinition) config.AgentConfig {
 		RestartStrategy: valueOrDefault(def.Spec.RestartStrategy, "immediate"),
 		DisplayName:     def.Metadata.DisplayName,
 		Description:     def.Metadata.Description,
-		Role:            def.Spec.Role,
+		Role:            config.NormalizeRole(def.Spec.Role),
 		SortOrder:       def.Spec.SortOrder,
 		Emoji:           def.Metadata.Emoji,
 		Color:           def.Metadata.Color,

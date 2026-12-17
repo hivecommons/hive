@@ -1,1 +1,0 @@
-- Self-report now covers sandbox Job deadline, verify and GitHub read relay (407, 403, 503) failures with a diagnostics bundle, and keeps reports that cannot be filed upstream in a local outbox shown at `/api/selfreport/outbox` and exported with `hivectl selfreport export`.

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -129,6 +130,11 @@ func TestStageTrackerRerouteHeldWhileCIOnPushedHead(t *testing.T) {
 			i.ciChecking = true
 			return i
 		}(),
+		"shard failed while others still report": func() StageTrackerItem {
+			i := base
+			i.ciUnsettled = true
+			return i
+		}(),
 	} {
 		tk := stageTrackerTakeover(it, stagelabels.Record{}, false, nil, candidates, clock, now)
 		if tk == nil {
@@ -162,6 +168,106 @@ func TestStageTrackerAdoptOfferGateSparesDeadLane(t *testing.T) {
 	got := stageTrackerAdoptRowOffer(it, stagelabels.Record{}, false, adoptOfferGatePresence(), stageTrackerAdoptionClock{Enabled: true}, config.AdoptionMaintainerPolicyAdopt, now)
 	if got == nil || !got.Due || got.Action != decisionActionAdopt {
 		t.Fatalf("a dead lane must still offer adopt, got %+v", got)
+	}
+	// A rework merely requested, with no evidence anybody picked it up, is
+	// the one rework state that stays adoptable once the run settles.
+	requested := it
+	requested.Rework = &StageTrackerRework{State: reworkStateRequested}
+	if held := stageTrackerAdoptOfferHeld(requested); held != "" {
+		t.Fatalf("a merely requested rework must not be held, got %q", held)
+	}
+}
+
+// The operator's follow-up reports (hivecommons/hive#24942, #24922, #24959,
+// #24931): four of the hive's own PRs still offered Adopt now. The gate
+// answer, pinned per shape: a posting identity of this hive (ai_author or
+// the App bot, whatever the author/<kind> label says) is never adoptable; a
+// run that has not settled, failing shard included, is still in CI; a
+// rework queued for the author's lane is in progress; and a PR whose
+// closing issue was closed as not planned is cleanup, not a takeover.
+func TestStageTrackerAdoptOfferHeldOnOwnIdentitiesAndLiveLanes(t *testing.T) {
+	now := adoptOfferGateNow()
+	clock := stageTrackerAdoptionClock{Enabled: true}
+	base := StageTrackerItem{
+		Kind: "pr", Repo: "hivecommons/hive", Number: 24942, Author: "clubanderson",
+		AuthorKind: authorKindClanker, Head: "3ee0b05", Stage: trackerNumberReturned,
+	}
+	// #24942 and friends: authored by one of the hive's posting identities,
+	// CI state irrelevant — the hive already owns the work.
+	own := base
+	own.hiveAuthored = true
+	if got := stageTrackerAdoptOfferHeld(own); got != stageTrackerAdoptHeldSelf {
+		t.Fatalf("a posting identity's PR must be held as the hive's own, got %q", got)
+	}
+	if stageTrackerAdoptable(own, stagelabels.Record{}, false, clock, config.AdoptionMaintainerPolicyAdopt) {
+		t.Fatal("a posting identity's PR must not be adoptable")
+	}
+	if tk := stageTrackerTakeover(own, stagelabels.Record{}, false, nil, nil, clock, now); tk == nil || tk.AdoptNow || tk.AdoptNowReason != stageTrackerAdoptHeldSelf {
+		t.Fatalf("a posting identity's PR must not offer Adopt now: %+v", tk)
+	}
+	// #24922: a shard already failed while others still report. The run has
+	// not settled, so the item is not ready.
+	failing := base
+	failing.ciUnsettled = true
+	if got := stageTrackerAdoptOfferHeld(failing); got != stageTrackerAdoptHeldCI {
+		t.Fatalf("an unsettled run with a failing shard must be held as in CI, got %q", got)
+	}
+	// #24959: the rework is queued for the author's lane and CI has not
+	// started. The lane holds the work; nothing may take it over.
+	queued := base
+	queued.Rework = &StageTrackerRework{State: reworkStateRequested, Evidence: reworkEvidenceQueued}
+	if got := stageTrackerAdoptOfferHeld(queued); got != stageTrackerAdoptHeldLane {
+		t.Fatalf("a queued rework must be held as its lane's, got %q", got)
+	}
+	if tk := stageTrackerTakeover(queued, stagelabels.Record{}, false, nil, nil, clock, now); tk == nil || tk.AdoptNow || tk.AdoptNowReason != stageTrackerAdoptHeldLane {
+		t.Fatalf("a queued rework must not offer Adopt now: %+v", tk)
+	}
+	// A rework its relay claimed holds the same way.
+	claimed := base
+	claimed.Rework = &StageTrackerRework{State: reworkStateInProgress, Evidence: reworkEvidenceClaim}
+	if got := stageTrackerAdoptOfferHeld(claimed); got != stageTrackerAdoptHeldLane {
+		t.Fatalf("a claimed rework must be held as its lane's, got %q", got)
+	}
+	// #24931: the closing issue is closed as not planned. The row points at
+	// closing the PR, not at adopting it.
+	moot := base
+	moot.linkedIssueNotPlanned = true
+	if got := stageTrackerAdoptOfferHeld(moot); got != stageTrackerAdoptHeldMoot {
+		t.Fatalf("a PR whose issue closed as not planned must be held as moot, got %q", got)
+	}
+	if stageTrackerAdoptable(moot, stagelabels.Record{}, false, clock, config.AdoptionMaintainerPolicyAdopt) {
+		t.Fatal("a moot PR must not be adoptable")
+	}
+}
+
+// The moot marker reads the closing links only: an open issue, one closed
+// as completed, or a soft reference to a closed-not-planned issue does not
+// make the PR moot.
+func TestStageTrackerPRLinkedIssueNotPlanned(t *testing.T) {
+	if !stageTrackerPRLinkedIssueNotPlanned(github.PullRequest{LinkedIssues: []github.PRLinkedIssue{
+		{Number: 18068, State: "closed", StateReason: "not_planned"},
+	}}) {
+		t.Fatal("a closing issue closed as not planned must mark the PR moot")
+	}
+	if stageTrackerPRLinkedIssueNotPlanned(github.PullRequest{LinkedIssues: []github.PRLinkedIssue{
+		{Number: 1, State: "open"},
+	}}) {
+		t.Fatal("an open closing issue must not mark the PR moot")
+	}
+	if stageTrackerPRLinkedIssueNotPlanned(github.PullRequest{LinkedIssues: []github.PRLinkedIssue{
+		{Number: 1, State: "closed", StateReason: "completed"},
+	}}) {
+		t.Fatal("an issue closed as completed is not the not-planned shape")
+	}
+	if stageTrackerPRLinkedIssueNotPlanned(github.PullRequest{LinkedIssues: []github.PRLinkedIssue{
+		{Number: 1, State: "closed"},
+	}}) {
+		t.Fatal("a closed issue with no state reason is not the not-planned shape")
+	}
+	if stageTrackerPRLinkedIssueNotPlanned(github.PullRequest{ReferencedIssues: []github.PRLinkedIssue{
+		{Number: 2, State: "closed", StateReason: "not_planned", Via: github.PRLinkViaRefs},
+	}}) {
+		t.Fatal("a soft reference must not mark the PR moot")
 	}
 }
 

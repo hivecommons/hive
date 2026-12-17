@@ -25,6 +25,11 @@ git init -q -b main .
 git config user.name "Base"
 git config user.email "base@example.com"
 git config commit.gpgsign false
+# A machine-wide core.hooksPath (corporate pre-commit scanners) must not
+# run inside the throwaway repository: the self-test commits fixture data
+# only, and an interactive hook would hang the suite. An empty value turns
+# hooks off the same way commit.gpgsign false turns signing off.
+git config core.hooksPath ''
 
 echo base > base.txt
 git add base.txt
@@ -699,6 +704,90 @@ set +e
 output=$(bash "$CHECKER" "$release_base_sha" releasecommit clubanderson 2>&1); rc=$?
 set -e
 expect_pass "the release commit exemption is unchanged"
+
+# --- #24908: a maintainer's self-signed fix on someone else's PR ------------
+#
+# A maintainer reviewed a contributor's PR, pushed a fix commit authored and
+# signed off as themselves. The squash represents the maintainer as a
+# co-author; under merge-method/merge their commit instead lands unchanged.
+
+# The plain shape: person B's commit, self-signed with B's own address, on
+# person A's pull request.
+git checkout -q -b maintainerfix "$base_sha"
+echo mf > mf.txt
+git add mf.txt
+GIT_AUTHOR_NAME='Maintainer' GIT_AUTHOR_EMAIL='maintainer@example.com' \
+  git commit -q -m "review fix: tighten the guard" \
+  -m "Signed-off-by: Maintainer <maintainer@example.com>"
+maintainerfix_sha=$(git rev-parse HEAD)
+
+# Without the label the maintainer is represented in the squash, so the
+# ordinary multi-author rule accepts the sign-off without the exemption.
+set +e
+output=$(DCO_AUTHOR_LOGIN_MAP="${maintainerfix_sha}=maintainer" bash "$CHECKER" "$base_sha" maintainerfix alice 2>&1)
+rc=$?
+set -e
+if [ "$rc" -eq 0 ] && ! printf '%s\n' "$output" | grep -q "^Skipping ${maintainerfix_sha}:"; then
+  pass "without the label a maintainer's self-signed fix passes the multi-author squash rule"
+else
+  bad "the unlabelled maintainer fix did not pass the squash rule (rc=${rc})"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+
+# With the label it passes: a merge commit lands it as it is.
+set +e
+output=$(DCO_AUTHOR_LOGIN_MAP="${maintainerfix_sha}=maintainer" PR_MERGE_METHOD=merge bash "$CHECKER" "$base_sha" maintainerfix alice 2>&1)
+rc=$?
+set -e
+if [ "$rc" -eq 0 ] && printf '%s\n' "$output" | grep -q "^Skipping ${maintainerfix_sha}: authored and self-signed"; then
+  pass "with merge-method/merge a maintainer's self-signed fix on another person's PR passes"
+else
+  bad "the labelled maintainer fix was rejected (rc=${rc})"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+
+# The noreply shape the evidence printed: authored with a plain address,
+# signed off as the same account's GitHub noreply. Resolving the commit
+# author's login (map here, commits API in CI) is what recognises it.
+git checkout -q -b maintainerfixnoreply "$base_sha"
+echo mfn > mfn.txt
+git add mfn.txt
+GIT_AUTHOR_NAME='Maintainer' GIT_AUTHOR_EMAIL='maintainer@example.com' \
+  git commit -q -m "review fix: cover the noreply shape" \
+  -m "Signed-off-by: Maintainer <407614+maintainer@users.noreply.github.com>"
+maintainerfixnoreply_sha=$(git rev-parse HEAD)
+
+set +e
+output=$(DCO_AUTHOR_LOGIN_MAP="${maintainerfixnoreply_sha}=maintainer" PR_MERGE_METHOD=merge bash "$CHECKER" "$base_sha" maintainerfixnoreply alice 2>&1)
+rc=$?
+set -e
+if [ "$rc" -eq 0 ] && printf '%s\n' "$output" | grep -q "^Skipping ${maintainerfixnoreply_sha}: authored and self-signed"; then
+  pass "with merge-method/merge the maintainer's own noreply sign-off passes"
+else
+  bad "the labelled maintainer noreply fix was rejected (rc=${rc})"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+
+# The exemption never grows past the commit's own author: B's commit signed
+# off as C still fails under the label.
+git checkout -q -b maintainerforeign "$base_sha"
+echo mfo > mfo.txt
+git add mfo.txt
+GIT_AUTHOR_NAME='Maintainer' GIT_AUTHOR_EMAIL='maintainer@example.com' \
+  git commit -q -m "review fix signed off by someone else" \
+  -m "Signed-off-by: Someone Else <someone@example.com>"
+maintainerforeign_sha=$(git rev-parse HEAD)
+
+set +e
+output=$(DCO_AUTHOR_LOGIN_MAP="${maintainerforeign_sha}=maintainer" PR_MERGE_METHOD=merge bash "$CHECKER" "$base_sha" maintainerforeign alice 2>&1)
+rc=$?
+set -e
+if [ "$rc" -eq 1 ] && printf '%s\n' "$output" | grep -q "^FAIL ${maintainerforeign_sha} foreign-signoff"; then
+  pass "with merge-method/merge a commit authored by B but signed off by C is still rejected"
+else
+  bad "the label excused a different person's sign-off on the maintainer's commit (rc=${rc})"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
 
 if [ "$fail" -ne 0 ]; then
   echo "test-check-squash-signoff-attribution FAILED"

@@ -52,12 +52,20 @@ type reviewQueueResponse struct {
 	// needs attention (hivecommons/hive#12534).
 	HiveHeld int                       `json:"hive_held"`
 	History  []ReviewQueueHistoryEntry `json:"history"`
-	Items    []reviewQueueItem         `json:"items"`
+	// Capacity is the reviewer headroom and throttle state, the same object
+	// GET /api/review/capacity serves (hivecommons/hive#24895).
+	Capacity reviewCapacity    `json:"capacity"`
+	Items    []reviewQueueItem `json:"items"`
 }
 
 type reviewQueueItem struct {
 	ghpkg.ReviewQueueEntry
 	governor.FixerQueueStatus
+	// RequiredReviewsSatisfied is true when every required review is recorded
+	// for HeadSHA, the current head. RestackBound is true when the head is
+	// about to be superseded, so a review of it would be wasted.
+	RequiredReviewsSatisfied bool `json:"required_reviews_satisfied"`
+	RestackBound             bool `json:"restack_bound"`
 }
 
 func (s *Server) governorFixerQueue() map[string]governor.FixerQueueStatus {
@@ -123,6 +131,7 @@ func (s *Server) handleReviewQueue(w http.ResponseWriter, r *http.Request) {
 		Limit:       limit,
 		Offset:      offset,
 		History:     history,
+		Capacity:    s.reviewCapacityNow(dispatch),
 		Items:       []reviewQueueItem{},
 	}
 	for _, e := range queue {
@@ -137,9 +146,12 @@ func (s *Server) handleReviewQueue(w http.ResponseWriter, r *http.Request) {
 		}
 		fixers := s.governorFixerQueue()
 		for _, entry := range queue[offset:end] {
+			satisfied, restack := reviewQueueItemReadiness(entry)
 			resp.Items = append(resp.Items, reviewQueueItem{
-				ReviewQueueEntry: entry,
-				FixerQueueStatus: fixers[ghpkg.ReviewQueueKey(entry.Repo, entry.Number)],
+				ReviewQueueEntry:         entry,
+				FixerQueueStatus:         fixers[ghpkg.ReviewQueueKey(entry.Repo, entry.Number)],
+				RequiredReviewsSatisfied: satisfied,
+				RestackBound:             restack,
 			})
 		}
 	}
