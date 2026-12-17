@@ -20,9 +20,9 @@ func TestConfigValidateSandboxGitHubReadProxy(t *testing.T) {
 	}{
 		{"no block", &Config{}, ""},
 		{"disabled", withProxy(&SandboxGitHubReadProxy{Endpoint: "http://h:1"}), ""},
-		{"enabled and complete", withProxy(&SandboxGitHubReadProxy{Enabled: true, ListenAddr: ":8443", Endpoint: "https://hive.ns.svc:8443"}), ""},
-		{"enabled without listen_addr", withProxy(&SandboxGitHubReadProxy{Enabled: true, Endpoint: "https://hive.ns.svc:8443"}), "github_read_proxy.listen_addr"},
-		{"enabled with http endpoint", withProxy(&SandboxGitHubReadProxy{Enabled: true, ListenAddr: ":8443", Endpoint: "http://hive.ns.svc:8443"}), "https"},
+		{"enabled and complete", withProxy(&SandboxGitHubReadProxy{Enabled: boolPtr(true), ListenAddr: ":8443", Endpoint: "https://hive.ns.svc:8443"}), ""},
+		{"enabled without listen_addr", withProxy(&SandboxGitHubReadProxy{Enabled: boolPtr(true), Endpoint: "https://hive.ns.svc:8443"}), "github_read_proxy.listen_addr"},
+		{"enabled with http endpoint", withProxy(&SandboxGitHubReadProxy{Enabled: boolPtr(true), ListenAddr: ":8443", Endpoint: "http://hive.ns.svc:8443"}), "https"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := tc.cfg.validateJobAffinities()

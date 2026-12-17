@@ -318,11 +318,20 @@ func SanitizedEnv(base []string, allowlist []string, explicit map[string]string)
 		}
 	}
 	for key, value := range explicit {
-		if !isCredentialName(key) {
+		if !isCredentialName(key) || isRelayGHPlaceholder(key, value) {
 			out = append(out, key+"="+value)
 		}
 	}
 	return out
+}
+
+// RelayGHTokenPlaceholder is the non-secret GH_TOKEN value that lets gh start
+// in a Job enrolled in the GitHub read relay. The relay discards it and uses
+// its own token, so it is the one GH_TOKEN value allowed through.
+const RelayGHTokenPlaceholder = "hive-relay-placeholder"
+
+func isRelayGHPlaceholder(name, value string) bool {
+	return name == "GH_TOKEN" && value == RelayGHTokenPlaceholder
 }
 
 func Available() bool { _, err := exec.LookPath(PodmanBinary); return err == nil }

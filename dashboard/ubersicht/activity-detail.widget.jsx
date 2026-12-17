@@ -1072,17 +1072,24 @@ function hiveWidgetActionLetter(action) {
 
 // ── The CI gate on the letters ──
 // A row whose head's CI is red or inconclusive offers no approval and no
-// merge: `a` and `m` are not drawn, and `l` posts one instruction to the
-// author instead of deciding the merge. The row
-// carries the state as `ci` (green | red | inconclusive | running), the same
-// one the Activity Monitor reads from human_gate.ci; the server also narrows
-// the decisions list itself, and this keeps the letters honest on an older
+// merge: `a` and `m` are not drawn. Only a head with a check actually
+// failing renames `l` to the author nudge; an inconclusive head has nothing
+// for an author to fix, and a sentinel hold is a maintainer confirmation, so
+// both keep "Let hive decide" (hivecommons/hive#24344). The row carries the
+// state as `ci` (green | red | inconclusive | running), the same one the
+// Activity Monitor reads from human_gate.ci; the server also narrows the
+// decisions list itself, and this keeps the letters honest on an older
 // payload or a hand-built row.
 const CI_NUDGE_NAME = "Ask author to fix CI";
 const CI_BLOCKED_LETTERS = ["a", "m"];
 function hiveWidgetCIBlocks(it) {
   const ci = String((it && it.ci) || "");
   return ci === "red" || ci === "inconclusive";
+}
+// Pure: whether the decision letter is the author nudge on this row.
+function hiveWidgetCINudges(it) {
+  const ci = String((it && it.ci) || "");
+  return ci === "red" && !(it && it.sentinelAlert === true);
 }
 
 // Pure: the letter affordances one row shows, in the payload's order. One
@@ -1094,6 +1101,7 @@ function hiveWidgetCIBlocks(it) {
 function hiveWidgetRowActions(it) {
   const list = Array.isArray(it && it.decisions) ? it.decisions : [];
   const blocked = hiveWidgetCIBlocks(it);
+  const nudgeAllowed = hiveWidgetCINudges(it);
   const byLetter = {};
   const out = [];
   for (let i = 0; i < list.length; i++) {
@@ -1101,7 +1109,7 @@ function hiveWidgetRowActions(it) {
     const spec = hiveWidgetActionLetter(dec.action);
     if (!spec) continue;
     if (blocked && CI_BLOCKED_LETTERS.indexOf(spec.letter) >= 0) continue;
-    const nudge = blocked && String(dec.action || "") === "decide:delegate";
+    const nudge = nudgeAllowed && String(dec.action || "") === "decide:delegate";
     const entry = {
       letter: spec.letter,
       // The nudge's own name, never the generic "Let hive decide": on this

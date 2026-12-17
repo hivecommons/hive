@@ -3728,23 +3728,27 @@ function scheduleReadyRetry(hub, trigger, delayMs = TASK_UNAVAILABLE_RETRY_MS) {
   const retryGeneration = hub.readyRetryGeneration;
   const connectGeneration = hub.connectGeneration;
   hub.readyRetryTimer = setTimeout(() => {
-    if (hub.readyRetryGeneration !== retryGeneration) {
-      logSkippedWorkRequest(hub, `${trigger}_retry`, 'stale retry generation');
-      return;
+    try {
+      if (hub.readyRetryGeneration !== retryGeneration) {
+        logSkippedWorkRequest(hub, `${trigger}_retry`, 'stale retry generation');
+        return;
+      }
+      if (hub.connectGeneration !== connectGeneration) {
+        logSkippedWorkRequest(hub, `${trigger}_retry`, `stale connection generation (expected ${connectGeneration}, current ${hub.connectGeneration})`);
+        return;
+      }
+      hub.readyRetryTimer = null;
+      hub.readyRetryGeneration++;
+      if (currentTask) {
+        logSkippedWorkRequest(hub, `${trigger}_retry`, `already working on ${currentTask.task_id || taskKey(currentTask)}`);
+        return;
+      }
+      if (hubs.length > 1 && hub === hubs[activeHubIndex]) chooseHubForNextTask('unavailable');
+      const next = hubs[activeHubIndex];
+      requestWork(next, `${trigger}_retry`, next ? next.connectGeneration : null);
+    } catch (err) {
+      console.error(`Error in ready retry (${trigger}):`, err);
     }
-    if (hub.connectGeneration !== connectGeneration) {
-      logSkippedWorkRequest(hub, `${trigger}_retry`, `stale connection generation (expected ${connectGeneration}, current ${hub.connectGeneration})`);
-      return;
-    }
-    hub.readyRetryTimer = null;
-    hub.readyRetryGeneration++;
-    if (currentTask) {
-      logSkippedWorkRequest(hub, `${trigger}_retry`, `already working on ${currentTask.task_id || taskKey(currentTask)}`);
-      return;
-    }
-    if (hubs.length > 1 && hub === hubs[activeHubIndex]) chooseHubForNextTask('unavailable');
-    const next = hubs[activeHubIndex];
-    requestWork(next, `${trigger}_retry`, next ? next.connectGeneration : null);
   }, delayMs);
 }
 
@@ -4979,7 +4983,9 @@ function beginCommandAudit(facts) {
     return;
   }
   if (auditDrainTimer) clearInterval(auditDrainTimer);
-  auditDrainTimer = setInterval(() => drainCommandSpool(facts), RELAY_AUDIT_DRAIN_MS);
+  auditDrainTimer = setInterval(() => {
+      try { drainCommandSpool(facts); } catch (err) { console.error('Error in audit drain:', err); }
+    }, RELAY_AUDIT_DRAIN_MS);
   if (typeof auditDrainTimer.unref === 'function') auditDrainTimer.unref();
 }
 
@@ -11841,6 +11847,12 @@ const NO_WORK_BLOCKED_REASON_RE = /^blocked\s*(?:(?:[:—–-])|(?:(?:on|by)\b))
 // blockedVerdictToolingFailurePattern in
 // src/pkg/dashboard/contribute_blocked_tooling.go, which is the hub's own
 // defence for relays older than this one.
+// CONTRIBUTOR_CREDENTIAL_NOUN names the contributor's own GitHub credential:
+// GH_TOKEN, a personal access token, "my token". A bare "token" or
+// GITHUB_TOKEN is left out: those are as often a repository secret or the
+// Actions token, whose fix is an owner's. Same as contributorCredentialNoun in
+// src/pkg/dashboard/contribute_blocked_tooling.go.
+const CONTRIBUTOR_CREDENTIAL_NOUN = String.raw`(?:\bGH_TOKEN\b|\bPATs?\b|\bpersonal access tokens?\b|\bfine[\s-]grained (?:personal access )?tokens?\b|\b(?:my|the contributor'?s?|the task) (?:GitHub |gh |own )?(?:token|credentials?)\b)`;
 const BLOCKED_TOOLING_FAILURE_RE = new RegExp([
   String.raw`\bpush(?:ed|ing)?\b.{0,80}\b(?:rejected|denied|refused|failed|forbidden|not permitted)\b`,
   String.raw`\b(?:rejected|denied|refused|failed|cannot|can't|could not|unable to)\b.{0,40}\bpush\b`,
@@ -11852,6 +11864,13 @@ const BLOCKED_TOOLING_FAILURE_RE = new RegExp([
   String.raw`\b(?:gh|go|git)[\s-]wrapper\b`,
   String.raw`\bfork(?:'s)?\b.{0,80}\b(?:behind|out[\s-]of[\s-]date|stale|sync(?:ed|ing)?|diverged)\b`,
   String.raw`\bsync(?:ing)?\b.{0,40}\bfork\b`,
+  // hivecommons/hive#24385: the contributor's own GitHub credential refused by
+  // policy ("GH_TOKEN fine-grained token lifetime exceeds 366 days", "org
+  // rejects PAT"). Each names the contributor's credential, never a repository
+  // secret or setting, which stays an owner-action block.
+  String.raw`${CONTRIBUTOR_CREDENTIAL_NOUN}.{0,120}\b(?:lifetime|expir(?:ed|es|y|ation)|revoked|rejected|refused|not (?:allowed|accepted|permitted)|forbidden|denied|invalid|disallow(?:s|ed)?|policy|exceeds?)\b`,
+  String.raw`\b(?:org|organi[sz]ation)s?\b.{0,40}\b(?:rejects?|rejected|refuses?|refused|forbids?|forbidden|blocks?|blocked|disallows?|disallowed|does not (?:allow|accept)|doesn't (?:allow|accept))\b.{0,40}${CONTRIBUTOR_CREDENTIAL_NOUN}`,
+  String.raw`(?:\b(?:cannot|can't|could not|couldn't|unable to|failed to)\s+(?:create|open)\b.{0,60}\b(?:PR|pull request)s?\b|\b(?:PR|pull request)s?\b.{0,60}\b(?:could not|couldn't|cannot|can't) be (?:created|opened)\b).{0,120}(?:${CONTRIBUTOR_CREDENTIAL_NOUN}|\bHTTP\s*40[13]\b|\b40[13]\b)`,
 ].join('|'), 'i');
 
 // isToolingFailureBlockedReason says whether a blocked verdict's reason is the
@@ -16329,30 +16348,38 @@ function connectHub(hub) {
     hub.connectionId = '';
 
     hub.heartbeatInterval = setInterval(() => {
-      if (gen !== hub.connectGeneration) { clearInterval(hub.heartbeatInterval); return; }
-      if (Date.now() - hub.lastPong > HEARTBEAT_TIMEOUT_MS) {
-        console.error(`Heartbeat timeout on ${hub.url} (${wsCloseCorrelation(hub)}) — reconnecting`);
-        hub.ws.terminate();
-        return;
+      try {
+        if (gen !== hub.connectGeneration) { clearInterval(hub.heartbeatInterval); return; }
+        if (Date.now() - hub.lastPong > HEARTBEAT_TIMEOUT_MS) {
+          console.error(`Heartbeat timeout on ${hub.url} (${wsCloseCorrelation(hub)}) — reconnecting`);
+          hub.ws.terminate();
+          return;
+        }
+        hub.lastPingSentAt = Date.now();
+        sendTo(hub, { type: 'ping', seq: nextSeq() });
+        // Also emit a PROTOCOL-level Ping control frame (kubestellar/hive#5090).
+        // The JSON ping above is an ordinary text frame; an L7 proxy that scores
+        // tunnel idleness on control-frame traffic does not count it, so a
+        // connection heartbeating every 30s was still reaped as idle — the
+        // frameless-1006 flap this issue measured. `ws` answers an inbound Ping
+        // with a Pong automatically, so the hub needs nothing extra to see this.
+        // Wrapped because ping() throws if the socket left OPEN between the
+        // readyState check and the call; the heartbeat-timeout check above stays
+        // the authority on when to give up.
+        try { hub.ws.ping(); } catch { /* socket already closing; close handler reconnects */ }
+      } catch (err) {
+        console.error('Error in heartbeat interval:', err);
       }
-      hub.lastPingSentAt = Date.now();
-      sendTo(hub, { type: 'ping', seq: nextSeq() });
-      // Also emit a PROTOCOL-level Ping control frame (kubestellar/hive#5090).
-      // The JSON ping above is an ordinary text frame; an L7 proxy that scores
-      // tunnel idleness on control-frame traffic does not count it, so a
-      // connection heartbeating every 30s was still reaped as idle — the
-      // frameless-1006 flap this issue measured. `ws` answers an inbound Ping
-      // with a Pong automatically, so the hub needs nothing extra to see this.
-      // Wrapped because ping() throws if the socket left OPEN between the
-      // readyState check and the call; the heartbeat-timeout check above stays
-      // the authority on when to give up.
-      try { hub.ws.ping(); } catch { /* socket already closing; close handler reconnects */ }
     }, HEARTBEAT_INTERVAL_MS);
   });
 
   hub.ws.on('message', (data) => {
     if (gen !== hub.connectGeneration) return;
-    inConsoleHub(hub, () => handleMessage(data.toString(), hub));
+    try {
+      inConsoleHub(hub, () => handleMessage(data.toString(), hub));
+    } catch (err) {
+      console.error('Error handling hub message:', err);
+    }
   });
 
   // A PROTOCOL-level Pong counts as liveness exactly as the JSON 'pong' does
@@ -16495,6 +16522,16 @@ if (!CHECK_ADMISSION) {
   process.on('SIGTERM', () => handleShutdownSignal('SIGTERM'));
   process.on('SIGINT', () => handleShutdownSignal('SIGINT'));
   process.on('SIGUSR1', handleProfileSwitchSignal);
+  // Guard against unhandled promise rejections (Node 17+ exits on them by default).
+  // Log the rejection and continue; a fatal error should use a synchronous throw
+  // or call exitProcess with a non-zero code.
+  process.on('unhandledRejection', (reason, promise) => {
+    console.error('Unhandled promise rejection:', reason);
+    // The stack is the clue the original exit log lacked: without it the
+    // rejection is a message and a dead process, nothing more.
+    if (reason && reason.stack) console.error(reason.stack);
+    console.error('Promise:', promise);
+  });
 
 // Last-resort backstop (kubestellar/hive#5655): the scoped token must never
 // outlive the process, however it exits. 'exit' fires on a normal return, on

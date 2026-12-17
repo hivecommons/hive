@@ -601,9 +601,14 @@ type widgetActivityDetailItem struct {
 	// CI is the row's head state the decision letters depend on:
 	// "green", "red", "inconclusive", "running", or "" when unknown. On a
 	// red or inconclusive head the widget hides the approve and merge
-	// letters and names the delegate letter "Ask author to fix CI", the
-	// same matrix as the Activity Monitor (human_gate.ci).
+	// letters; only a head with a check actually failing names the delegate
+	// letter "Ask author to fix CI", the same matrix as the Activity Monitor
+	// (human_gate.ci).
 	CI string `json:"ci,omitempty"`
+	// SentinelAlert is true when a sentinel alert is open on the row's head.
+	// A sentinel hold is a maintainer confirmation, so its delegate letter
+	// stays "Let hive decide" even on a red head (hivecommons/hive#24344).
+	SentinelAlert bool `json:"sentinelAlert,omitempty"`
 	// Decisions are the row's human-decision verbs as the Activity Monitor
 	// offers them, in the server's order: the parked row's own options
 	// (Let hive decide, Approve, Accept triage) followed by the hold control
@@ -1023,17 +1028,18 @@ func widgetActivityDetailRows(tr *StageTrackerResponse, now time.Time) []widgetA
 		}
 		merged := stageTrackerItemColumn(lead) == trackerColumnMerged
 		out := widgetActivityDetailItem{
-			Repo:       it.Repo,
-			Number:     it.Number,
-			Kind:       it.Kind,
-			Title:      widgetActivityDetailTitle(it.Title),
-			Stage:      lead.Stage,
-			Lane:       laneIdx,
-			LaneName:   widgetActivityDetailLaneName(column),
-			NeedsHuman: needsHuman,
-			OnHold:     it.OnHold,
-			CI:         stageTrackerHumanGateCIState(*lead),
-			Decisions:  widgetActivityDetailDecisions(it.OnHold, merged, decision),
+			Repo:          it.Repo,
+			Number:        it.Number,
+			Kind:          it.Kind,
+			Title:         widgetActivityDetailTitle(it.Title),
+			Stage:         lead.Stage,
+			Lane:          laneIdx,
+			LaneName:      widgetActivityDetailLaneName(column),
+			NeedsHuman:    needsHuman,
+			OnHold:        it.OnHold,
+			CI:            stageTrackerHumanGateCIState(*lead),
+			SentinelAlert: stageTrackerSentinelHeld(*lead),
+			Decisions:     widgetActivityDetailDecisions(it.OnHold, merged, decision),
 		}
 		if lead != it {
 			out.PR = lead.Number

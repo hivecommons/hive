@@ -155,6 +155,59 @@ agent can start the work yet. In the plan-review view you can:
 - **reject** — returning the plan to draft (re-gating the children) so the
   architect can revise it.
 
+Approval does two things. First it sets the epic's `plan_status` to `approved`,
+which releases the children through `Ready()` **in the architect's own bead
+store**. That alone is not enough: every agent has its own ledger, and `bd
+ready` only reads the caller's store, so an architect-owned child is invisible
+to a worker. The governor therefore runs a **plan-child routing sweep** each
+eval cycle (hivecommons/hive#24362):
+
+1. It re-gates copies whose origin plan left "approved" (reject or
+   re-decompose): `plan_route` is cleared on the copy, which re-gates it
+   fail-closed and writes a `plan_child_unrouted` audit record. The copy is
+   closed — even mid-turn — so a rejected plan stops work outright. Closing is
+   retried every cycle until it succeeds; only then are the origin child's
+   `plan_routed_to` markers cleared, so a plan that is rejected and later
+   re-approved can route the step again instead of leaving it permanently
+   unclaimable.
+2. It propagates completion: when a routed copy finishes in its target store
+   (status `done` or `closed`), the sweep closes the ORIGIN child and writes a
+   `plan_child_completed` audit record. This is what unblocks dependent steps —
+   `depends_on` resolves only against the origin store, so without the
+   propagation every dependent would stay blocked forever and the plan would
+   stall after its first wave.
+3. It draws candidates from `Ready("")` in each store — the all-actor call,
+   because plan children are created with actor `architect`. `Ready` already
+   applies the plan gate and dependency resolution, so a child is considered
+   only when its epic is approved and every `depends_on` target is done or
+   closed.
+4. It keeps `agent_suitable`, not-yet-routed children.
+5. It copies one child into an eligible worker's store. Eligible means a
+   worker-role agent that is not paused or operator-stopped and has no turn in
+   flight; the architect is never a target, and a target receives at most one
+   claimable routed child at a time. Each route writes a `plan_child_routed`
+   audit record naming the epic, child, copy and target agent.
+6. The copy carries `plan_route=approved`, `parent_epic=<epic>`,
+   `origin_bead=<child>` and `origin_store=<agent>`. `Ready()` honors
+   `plan_route` only together with the origin link, so `bd ready --actor
+   <target>` in the target's store claims the copy without a local epic, while
+   a bare `plan_route`/`parent_epic` pair written through some other metadata
+   path cannot release a gated child; the origin child is marked
+   `plan_routed_to` so it is never routed twice.
+
+`/api/plans` and `/api/plan/{id}` aggregate across stores through the
+`origin_bead` link: each origin child is counted once, and its progress is read
+from the routed copy, so a claimed or closed copy moves the plan from
+`executing d/N` toward `done` without double-counting. If no eligible agent
+exists, the child stays open and the sweep reports the deferred count each
+cycle — nothing is silently dropped.
+
+The sweep is on at ACMM L5+ (the levels that plan at all). Set
+`planning.child_routing: false`, or the emergency env override
+`HIVE_PLAN_CHILD_ROUTING=off`, to disable it. Draft plans are never routed:
+`RoutePlanChild` refuses any child whose epic is not approved, and a draft
+plan's children are still hidden from `Ready()`.
+
 High-maturity ACMM packs may enable `plan_auto_approve`, which approves a decomposed draft plan during the eval cycle (Gate 2 off). ACMM L5 deliberately keeps Gate 2 on (`plan_auto_approve: false`); L6 enables auto-approval. Spek runs add an outer checkpoint policy: `runs.checkpoints.<stage>` governs run checkpoints, and an absent key still holds for a human. The ACMM pack's `plan_auto_approve` applies to label-planned epics and to run epics only when `runs.checkpoints.plan` is explicitly `false`; that run path records `auto` approval provenance with the ACMM level.
 
 Each child row also shows **who is on it** and **where the work is**: the

@@ -31,7 +31,7 @@ func (f *fakeReadRelay) Enroll(agentName string) (string, []byte, func(), error)
 func TestSandboxReadEnvCarriesNoGitHubToken(t *testing.T) {
 	env := sandboxReadEnv("https://hive-sandbox:kickkey@hive.ns.svc:18445", "/workspace/.hive/github-read-ca.pem", []string{"internal.example"})
 	for k, v := range env {
-		if strings.Contains(v, relayTestGitHubToken) || strings.Contains(strings.ToUpper(k), "TOKEN") {
+		if strings.Contains(v, relayTestGitHubToken) || (strings.Contains(strings.ToUpper(k), "TOKEN") && !(k == "GH_TOKEN" && v == sandboxReadGHPlaceholder)) {
 			t.Errorf("env %s=%s looks like a GitHub credential", k, v)
 		}
 	}
@@ -67,7 +67,7 @@ func TestMergeSandboxEnvKeepsJobGitConfig(t *testing.T) {
 
 func TestEnrollGitHubReadRelayOffByDefault(t *testing.T) {
 	e := &SandboxExecutor{}
-	env, release := e.enrollGitHubReadRelay(SandboxKickSpec{Agent: "deps", Runtime: config.SandboxRuntimeJob}, t.TempDir())
+	env, release, _ := e.enrollGitHubReadRelay(SandboxKickSpec{Agent: "deps", Runtime: config.SandboxRuntimeJob}, t.TempDir())
 	release()
 	if env != nil {
 		t.Fatalf("no relay configured but env = %v", env)
@@ -78,7 +78,7 @@ func TestEnrollGitHubReadRelayOnlyForJobRuntime(t *testing.T) {
 	relay := &fakeReadRelay{}
 	e := &SandboxExecutor{GitHubReadRelay: relay}
 	for _, rt := range []string{"", config.SandboxRuntimePodman, config.SandboxRuntimeOpenShell, config.SandboxRuntimeSubstrate} {
-		env, release := e.enrollGitHubReadRelay(SandboxKickSpec{Agent: "deps", Runtime: rt}, t.TempDir())
+		env, release, _ := e.enrollGitHubReadRelay(SandboxKickSpec{Agent: "deps", Runtime: rt}, t.TempDir())
 		release()
 		if env != nil {
 			t.Errorf("runtime %q must not be routed through the relay", rt)
@@ -93,7 +93,7 @@ func TestEnrollGitHubReadRelayJobRuntime(t *testing.T) {
 	relay := &fakeReadRelay{}
 	e := &SandboxExecutor{GitHubReadRelay: relay}
 	ws := t.TempDir()
-	env, release := e.enrollGitHubReadRelay(SandboxKickSpec{Agent: "deps", Runtime: config.SandboxRuntimeJob}, ws)
+	env, release, _ := e.enrollGitHubReadRelay(SandboxKickSpec{Agent: "deps", Runtime: config.SandboxRuntimeJob}, ws)
 	if env["HTTPS_PROXY"] == "" || env["SSL_CERT_FILE"] != "/workspace/.hive/github-read-ca.pem" {
 		t.Fatalf("env = %v", env)
 	}
@@ -111,8 +111,11 @@ func TestEnrollGitHubReadRelayJobRuntime(t *testing.T) {
 
 func TestEnrollGitHubReadRelayFailureIsNotFatal(t *testing.T) {
 	e := &SandboxExecutor{GitHubReadRelay: &fakeReadRelay{err: errors.New("boom")}}
-	env, release := e.enrollGitHubReadRelay(SandboxKickSpec{Agent: "deps", Runtime: config.SandboxRuntimeJob}, t.TempDir())
+	env, release, failed := e.enrollGitHubReadRelay(SandboxKickSpec{Agent: "deps", Runtime: config.SandboxRuntimeJob}, t.TempDir())
 	release()
+	if !failed {
+		t.Fatal("a failed enrollment must be reported so the Job gets the relay-unavailable notice")
+	}
 	if env != nil {
 		t.Fatalf("env = %v, want none so the kick runs as before", env)
 	}
@@ -150,6 +153,14 @@ func TestSandboxKickAdvertisesEnrolledGitHubReadRelay(t *testing.T) {
 			prompt := string(data)
 			if got := strings.Contains(prompt, `curl -fsS --proxy-cacert "$SSL_CERT_FILE"`); got != tc.want {
 				t.Errorf("prompt advertises relay = %v, want %v", got, tc.want)
+			}
+			wantDown := tc.name == "enrollment failed"
+			if got := strings.Contains(prompt, "[hive:sandbox-github-relay-unavailable]"); got != wantDown {
+				t.Errorf("prompt reports relay unavailable = %v, want %v", got, wantDown)
+			}
+			wantUnauth := tc.runtime == config.SandboxRuntimeJob && !tc.want && !wantDown
+			if got := strings.Contains(prompt, "[hive:sandbox-github-unauthenticated]"); got != wantUnauth {
+				t.Errorf("prompt explains unauthenticated gh = %v, want %v", got, wantUnauth)
 			}
 			if got := launcher.spec.Env["HTTPS_PROXY"] != ""; got != tc.want {
 				t.Errorf("launch has relay proxy = %v, want %v", got, tc.want)

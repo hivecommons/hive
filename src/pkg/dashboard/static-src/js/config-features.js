@@ -408,6 +408,9 @@
       const integrationExecutionProfile = Object.assign({}, integrationExecution);
       delete integrationExecutionProfile.mode;
       const planOn = f.planFromLabel === true;
+      // Plan-child routing (#24362) defaults ON at ACMM L5+, so the toggle
+      // shows the effective value; flipping it saves an explicit override.
+      const childRoutingOn = f.childRoutingEffective === true;
       const formalAvailable = f.formalAvailable === true;
       const formalMinACMMLevel = f.formalMinACMMLevel || 5;
       const checkpointImplementAvailable = f.checkpointImplementAvailable === true;
@@ -853,6 +856,25 @@
             <input id="am-merge-train-stall" type="number" min="0" step="1" value="${esc(String((_configState.data || {}).merge_train_stall_warn_s ?? 3600))}" data-change-action="markDirty" data-arg0="governor" data-arg1="merge_train_stall_warn_s" data-arg-types="s,s,N">
             <p class="config-help">Seconds; 0 disables the stall warning.</p>
           </div>
+          <div class="config-subgroup">Self-satisfied merge gate</div>
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${((_configState.data || {}).merge_gate_self_satisfy_enabled ?? true) ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="governor" data-arg2="merge_gate_self_satisfy_enabled" data-prevent="1" data-section="governor" data-key="merge_gate_self_satisfy_enabled" role="switch" tabindex="0" aria-label="Self-satisfy the Prow merge gate" aria-checked="${((_configState.data || {}).merge_gate_self_satisfy_enabled ?? true) ? 'true' : 'false'}"></div>
+            <span class="config-toggle-label">Self-satisfy the Prow merge gate ${yamlHint('governor.merge_gate_self_satisfy_enabled')} ${settingHelpMark('hive-merge', 'prow-merge-gate-self-satisfaction-lgtm--approved', 'Self-satisfy the Prow merge gate', `Default on. When a hive-authored or trusted PR is green and only the Prow merge-gate labels (lgtm, approved) are missing, the pass applies them itself so Tide can merge. It never merges anything and every other gate still applies; off is the kill switch.`)}</span>
+          </div>
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${((_configState.data || {}).merge_gate_self_satisfy_stage_050 ?? false) ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="governor" data-arg2="merge_gate_self_satisfy_stage_050" data-prevent="1" data-section="governor" data-key="merge_gate_self_satisfy_stage_050" role="switch" tabindex="0" aria-label="Also label stage/050-review-pending" aria-checked="${((_configState.data || {}).merge_gate_self_satisfy_stage_050 ?? false) ? 'true' : 'false'}"></div>
+            <span class="config-toggle-label">Also label stage/050-review-pending (default OFF) ${yamlHint('governor.merge_gate_self_satisfy_stage_050')} ${settingHelpMark('hive-merge', 'prow-merge-gate-self-satisfaction-lgtm--approved', 'Also label stage/050-review-pending', `Opt-in (hivecommons/hive#24363). Extends the pass to green trusted PRs still sitting in review at stage/050, so they no longer wait for a person&apos;s label round. Every other gate still applies.`)}</span>
+          </div>
+          <div class="config-field">
+            <label for="am-self-satisfy-soak">Self-satisfy soak (seconds) ${yamlHint('governor.merge_gate_self_satisfy_soak')} ${settingHelpMark('hive-merge', 'prow-merge-gate-self-satisfaction-lgtm--approved', 'Self-satisfy soak', `How old a PR and its current head must be before the pass may label them. Default 900 seconds (15m); 0 disables the pass.`)}</label>
+            <input id="am-self-satisfy-soak" data-ux-tier="advanced" type="number" min="0" step="1" value="${esc(String((_configState.data || {}).merge_gate_self_satisfy_soak_s ?? 900))}" data-change-action="markDirty" data-arg0="governor" data-arg1="merge_gate_self_satisfy_soak_s" data-arg-types="s,s,N">
+            <p class="config-help">Seconds; 0 disables the self-satisfaction pass.</p>
+          </div>
+          <div class="config-field">
+            <label for="am-self-satisfy-max">Self-satisfy max per pass ${yamlHint('governor.merge_gate_self_satisfy_max_per_pass')} ${settingHelpMark('hive-merge', 'prow-merge-gate-self-satisfaction-lgtm--approved', 'Self-satisfy max per pass', `Caps how many PRs one sweep pass labels. Default 3; 0 uses that default.`)}</label>
+            <input id="am-self-satisfy-max" data-ux-tier="advanced" type="number" min="0" step="1" value="${esc(String((_configState.data || {}).merge_gate_self_satisfy_max_per_pass ?? 3))}" data-change-action="markDirty" data-arg0="governor" data-arg1="merge_gate_self_satisfy_max_per_pass" data-arg-types="s,s,N">
+            <p class="config-help">PRs labelled per pass; 0 uses the default (3).</p>
+          </div>
           <div class="config-field">
             <label>Native GitHub merge queue ${yamlHint('auto_merge.native_merge_queue')} ${settingHelpMark('native-merge-queue', 'opting-in', 'Native GitHub merge queue', `Default off. Hive controls admission and repair; GitHub tests and merges the synthetic group. Settings requires explicit repositories and exact repo#base pairs. Existing CI, trust, review, hold and attribution gates stay in force.`)}</label>
             <div class="config-toggle">
@@ -1159,6 +1181,10 @@
             <span class="config-toggle-label">Auto-plan from label ${yamlHint('planning.plan_from_label')} ${settingHelpMark('settings', 'features', 'Auto-plan from label', `When on, an actionable issue carrying the plan/epic label auto-mints an epic and requests decomposition — no per-kick review. Opt-in for safety.`)}</span>
           </div>
           <p style="font-size:0.72rem;color:var(--muted);margin:var(--sp-3) var(--sp-0) var(--sp-0)">Auto-plan issues carrying the plan/epic label — L5+ only.</p>
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${childRoutingOn ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-section="features" data-key="childRouting"></div>
+            <span class="config-toggle-label">Route plan children to workers ${yamlHint('planning.child_routing')} ${settingHelpMark('settings', 'features', 'Route plan children to workers', `When on, each eval cycle copies approved, dependency-ready agent-suitable plan children from the architect&apos;s ledger into an eligible worker&apos;s, so that worker&apos;s own claim flow can pick them up. On by default at L5+; off keeps children in the architect&apos;s ledger only.`)}</span>
+          </div>
         </div>
 
         <div class="settings-subsection">

@@ -1,1 +1,0 @@
-- Named contributor profiles and relays can set their own base, short-window, and weekly quota reserves for local and container launches ([#24597](https://github.com/hivecommons/hive/issues/24597)).

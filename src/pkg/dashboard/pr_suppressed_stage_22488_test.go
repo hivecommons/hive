@@ -29,8 +29,10 @@ func gateHeld22488PR(now time.Time) github.PullRequest {
 
 // The failing test the issue asks for: a status snapshot for a person's PR
 // with no stage label on GitHub, whose record holds 085 with the gate's
-// refusal, is your turn and lands in Decide.
-func TestGateHeldNeedsDecisionPRIsDecideAndYourTurn(t *testing.T) {
+// refusal, is now classified as writeback-suppressed (blocked) rather than
+// Decide (needs-human). The write-back gate's refusal is a policy issue, not
+// a human decision.
+func TestGateHeldNeedsDecisionPRIsWritebackSuppressed(t *testing.T) {
 	now := time.Now()
 	cfg := &config.Config{Project: config.ProjectConfig{Org: "hivecommons", Repos: []string{"hive"}}}
 	gov := governor.New(cfg.Governor, cfg.Agents, nil)
@@ -49,8 +51,9 @@ func TestGateHeldNeedsDecisionPRIsDecideAndYourTurn(t *testing.T) {
 	if len(payload.Repos) != 1 {
 		t.Fatalf("repos = %d, want 1", len(payload.Repos))
 	}
-	if o := payload.Repos[0].Ownership[ownershipKey(ownershipKindPR, 22435)]; !o.YourTurn || o.ReasonCode != OwnershipReasonParkedNeedsDecision {
-		t.Fatalf("ownership = %+v, want your turn, parked_needs_decision", o)
+	// Ownership should NOT be "your turn" — it's a writeback gate issue, not a human decision
+	if o := payload.Repos[0].Ownership[ownershipKey(ownershipKindPR, 22435)]; o.YourTurn || o.ReasonCode != "writeback_suppressed" {
+		t.Fatalf("ownership = %+v, want not your turn, writeback_suppressed", o)
 	}
 	srv.UpdateStatus(payload)
 
@@ -62,33 +65,36 @@ func TestGateHeldNeedsDecisionPRIsDecideAndYourTurn(t *testing.T) {
 	if !ok {
 		t.Fatal("the card did not classify #22435")
 	}
-	if band.Key != cardBandDecide || band.Group != cardGroupYourTurn {
-		t.Fatalf("card = %+v, want Decide in Your turn", band)
+	// Should be writeback-suppressed (blocked), not Decide (your turn)
+	if band.Key != cardBandWritebackSuppressed || band.Group != cardGroupBlocked {
+		t.Fatalf("card = %+v, want WritebackSuppressed in Blocked", band)
+	}
+	// Reason should contain the specific writeback gate refusal reason
+	if !strings.Contains(band.Reason, "needs-opt-in-label") {
+		t.Fatalf("reason = %q, want the gate's refusal reason", band.Reason)
 	}
 }
 
-// The card's own guarantee: a gate-held 085 is Decide even when the
-// snapshot's your-turn decision did not see the park (no ownership, no
-// stamp on the row) as long as the stage facts stashed with the snapshot
-// say the gate held the label back. The Activity monitor reads the same
-// record and says waiting_on_you.
+// The card's guarantee: a gate-held 085 is writeback-suppressed (blocked)
+// rather than Decide (needs-human). The write-back gate's refusal is a
+// policy issue, not a human decision.
 func TestDecidePRCardGateHeldNeedsDecision(t *testing.T) {
 	pr := cardPR(22435, "clubanderson", "dco-signoff: yes", "approved", "size/XXL")
-	facts := cardStageFacts{Stage: stagelabels.NeedsDecision, Reason: "hive-signoff-attribution", EnteredAt: cardTestNow.Add(-time.Hour), LabelsSuppressed: true}
+	facts := cardStageFacts{Stage: stagelabels.NeedsDecision, Reason: "hive-signoff-attribution", EnteredAt: cardTestNow.Add(-time.Hour), LabelsSuppressed: true, LabelsSuppressedReason: "needs-opt-in-label — #22435 carries none of hive-review; stage_label needs the label at L5"}
 
 	got := decidePRCard(cardPRRow{repoFull: cardTestRepo, pr: pr}, cardTestInputs(cardStageStash(22435, facts)))
-	if got.Key != cardBandDecide || got.Group != cardGroupYourTurn || got.ReasonCode != "stage:085:labels_suppressed" {
-		t.Fatalf("unstamped row, suppressed facts: %+v, want Decide stage:085:labels_suppressed", got)
+	if got.Key != cardBandWritebackSuppressed || got.Group != cardGroupBlocked || got.ReasonCode != "stage:085:writeback_suppressed" {
+		t.Fatalf("unstamped row, suppressed facts: %+v, want WritebackSuppressed stage:085:writeback_suppressed", got)
 	}
-	if !strings.Contains(got.Reason, "A person must decide (") || !strings.Contains(got.Reason, "kept the label off GitHub") {
-		t.Fatalf("reason = %q, want the decision question and where the label went", got.Reason)
+	if !strings.Contains(got.Reason, "needs-opt-in-label") {
+		t.Fatalf("reason = %q, want the gate's refusal reason", got.Reason)
 	}
 
 	// The stamp alone (the snapshot read the record) places it too.
 	stamped := withSuppressedStage(pr, stagelabels.NeedsDecision.Label())
 	got = decidePRCard(cardPRRow{repoFull: cardTestRepo, pr: stamped, suppressedStage: stagelabels.NeedsDecision.Label()}, cardTestInputs(nil))
-	if got.Key != cardBandDecide {
-		t.Fatalf("stamped row: %+v, want Decide", got)
+	if got.Key != cardBandWritebackSuppressed {
+		t.Fatalf("stamped row: %+v, want WritebackSuppressed", got)
 	}
 
 	// A record whose label landed (no gate refusal) is not a held-back
@@ -96,8 +102,8 @@ func TestDecidePRCardGateHeldNeedsDecision(t *testing.T) {
 	landed := facts
 	landed.LabelsSuppressed = false
 	got = decidePRCard(cardPRRow{repoFull: cardTestRepo, pr: pr}, cardTestInputs(cardStageStash(22435, landed)))
-	if got.ReasonCode == "stage:085:labels_suppressed" {
-		t.Fatalf("no gate refusal: %+v, want no held-back Decide", got)
+	if got.ReasonCode == "stage:085:writeback_suppressed" {
+		t.Fatalf("no gate refusal: %+v, want no held-back WritebackSuppressed", got)
 	}
 }
 

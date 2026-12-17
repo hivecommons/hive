@@ -311,7 +311,7 @@ func TestHostAliasesForHeartbeat(t *testing.T) {
 
 func TestSelfServiceFenceWithholdsHostAliases(t *testing.T) {
 	resp := &HeartbeatResponse{OK: true, HostAliases: testGHEHostAliases()}
-	withheld := fenceSelfServiceHeartbeatResponse(resp, SelfServiceHiveIDPrefix+"alice-hive")
+	withheld := fenceSelfServiceHeartbeatResponse(resp, SelfServiceHiveIDPrefix+"alice-hive", nil)
 	if resp.HostAliases != nil || !strings.Contains(strings.Join(withheld, ","), "HostAliases") {
 		t.Fatalf("self-service hive must not receive host_aliases: withheld=%v resp=%+v", withheld, resp.HostAliases)
 	}

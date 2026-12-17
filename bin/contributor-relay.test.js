@@ -6303,6 +6303,72 @@ test('currentTask stays JSON-serializable after task_assign attaches its owning 
   } finally { teardown(relay); }
 });
 
+test('no_work task_unavailable schedules a retry and keeps the relay alive', () => {
+  const relay = loadRelay({ env: { HIVE_HUB: 'wss://hub.example/contribute', HIVE_REGISTRATION_TOKEN: 'tok' } });
+  try {
+    const hubs = relay.getHubs();
+    const sent = [];
+    hubs[0].ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor' }), hubs[0]);
+    assert.deepStrictEqual(sent.map(m => m.type), ['ready']);
+
+    // First no_matching_work response - should schedule a retry with backoff
+    withImmediateTimers(() => {
+      relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'no_matching_work' }), hubs[0]);
+    });
+    // Verify the retry timer was set (it fires immediately with immediate timers)
+    // A new ready should have been sent (seq > 1)
+    const readyFrames = sent.filter(m => m.type === 'ready');
+    assert.ok(readyFrames.length >= 2, 'retry sends a new ready');
+    assert.ok(readyFrames[1].seq > readyFrames[0].seq, 'retry ready has incremented seq');
+  } finally { teardown(relay); }
+});
+
+// The regression this PR fixes: a throw inside the ready-retry timer (a
+// socket that fails mid-send, a helper that rejects) escaped the timer
+// callback and took the relay down with it. The try/catch in
+// scheduleReadyRetry contains it; without that change this test fails,
+// because withImmediateTimers runs the timer body synchronously and the
+// throw escapes handleMessage.
+test('a throwing ready send in the retry timer is contained, not fatal', () => {
+  const relay = loadRelay({ env: { HIVE_HUB: 'wss://hub.example/contribute', HIVE_REGISTRATION_TOKEN: 'tok' } });
+  try {
+    const hubs = relay.getHubs();
+    const sent = [];
+    let calls = 0;
+    hubs[0].ws = {
+      readyState: 1,
+      send: p => {
+        calls++;
+        // The first ready (from auth_ok) succeeds; the retry's ready throws
+        // the way a dying socket would.
+        if (calls > 1) throw new Error('socket blew up mid-retry');
+        sent.push(JSON.parse(p));
+      },
+    };
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor' }), hubs[0]);
+    assert.deepStrictEqual(sent.map(m => m.type), ['ready']);
+
+    assert.doesNotThrow(() => {
+      withImmediateTimers(() => {
+        relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'no_matching_work' }), hubs[0]);
+      });
+    }, 'the retry timer must contain a throwing ready send');
+
+    // The relay is still alive: with the socket "recovered", the next
+    // no-work retry sends a new ready.
+    hubs[0].ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    withImmediateTimers(() => {
+      relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'no_matching_work' }), hubs[0]);
+    });
+    const readyFrames = sent.filter(m => m.type === 'ready');
+    assert.ok(readyFrames.length >= 2, 'the relay still sends after the contained error');
+    assert.ok(readyFrames[1].seq > readyFrames[0].seq, 'the recovered ready has incremented seq');
+  } finally { teardown(relay); }
+});
+
 test('a currentTask with no recorded hub still reaches the hub', () => {
   const relay = loadRelay({ env: MULTI_HUB_ENV });
   try {
@@ -20930,6 +20996,24 @@ test('#11775 isToolingFailureBlockedReason separates push/token/credential failu
       'depends on hivecommons/hub#42 landing first',
       '', null, undefined,
     ]) assert.ok(!relay.isToolingFailureBlockedReason(r), `external: ${r}`);
+  } finally { teardown(relay); }
+});
+
+test('#24385 a blocked reason about the contributor\'s own GitHub token is tooling, a repository secret or setting is not', () => {
+  const relay = loadRelay({});
+  try {
+    for (const r of [
+      'GH_TOKEN fine-grained token lifetime exceeds 366 days, preventing required GitHub actions.',
+      'code fix committed and pushed as repires:fix/source-pipeline-timeout (a2bf5b21); upstream PR to projectbluefin/utah-packages could not be created because org rejects PAT',
+      'could not open the pull request: my token was rejected by the organization',
+      'the organization forbids fine-grained personal access tokens with no expiry',
+    ]) assert.ok(relay.isToolingFailureBlockedReason(r), `contributor credential: ${r}`);
+    for (const r of [
+      'the repository is missing the NPM_TOKEN org secret the release workflow needs',
+      'waiting on the org to add the CODECOV_TOKEN secret',
+      "a maintainer must enable 'Allow GitHub Actions to create pull requests' in the repository settings",
+      'the e2e path to the fixture was rejected by the test harness',
+    ]) assert.ok(!relay.isToolingFailureBlockedReason(r), `issue-scoped: ${r}`);
   } finally { teardown(relay); }
 });
 

@@ -142,6 +142,7 @@ agents.<key>.sandbox.job.github_read_proxy.enabled # TODO #18865
 agents.<key>.sandbox.job.github_read_proxy.endpoint # TODO #18865
 agents.<key>.sandbox.job.github_read_proxy.listen_addr # TODO #18865
 agents.<key>.sandbox.job.github_read_proxy.no_proxy[] # TODO #18865
+agents.<key>.sandbox.job.github_read_proxy.requests_per_hour # TODO #18865
 agents.<key>.sandbox.job.inference_proxy.enabled # TODO #19619
 agents.<key>.sandbox.job.inference_proxy.endpoint # TODO #19619
 agents.<key>.sandbox.job.inference_proxy.listen_addr # TODO #19619
@@ -379,10 +380,6 @@ governor.inference_resilience.retry_enabled # inference translator timeouts and 
 governor.inference_resilience.retry_max_delay_s # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
 governor.inference_resilience.retry_max_retries # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
 governor.inference_resilience.tool_result_max_bytes # tool_result cap and spill (#22342); yaml and HIVE_INFERENCE_TOOL_RESULT_MAX_BYTES only
-governor.merge_gate_self_satisfy_enabled # Prow merge-gate self-satisfaction kill switch (P0-1); yaml-only
-governor.merge_gate_self_satisfy_max_per_pass # Prow merge-gate self-satisfaction per-pass cap (P0-1); yaml-only
-governor.merge_gate_self_satisfy_soak # Prow merge-gate self-satisfaction soak (P0-1); yaml-only
-governor.merge_gate_self_satisfy_stage_050 # self-satisfaction also at stage/050-review-pending (#24363); yaml-only
 governor.release_feeds.agents.<key>.cooldown_s # release-feed watcher (#18494); yaml-only
 governor.release_feeds.agents.<key>.sources[].auth_var # release-feed watcher (#18494); yaml-only
 governor.release_feeds.agents.<key>.sources[].kind # release-feed watcher (#18494); yaml-only
@@ -1070,3 +1067,6 @@ ask.discord.enabled # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings
 ask.discord.escalation_channel_id # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings control pending)
 governor.flow_balance.enabled # TODO #22459 (deterministic auto-balancer; the suggestion and Apply live in the alert banner and Drain mode in the sidebar, so the yaml-only on/off switch has no Settings control yet)
 governor.flow_balance.interval_s # see governor.flow_balance.enabled
+hub.owner_actions[] # opt-in owner-action allowlist for self-service hives; yaml-only on the spoke hub config, no Settings control yet (#24408 follow-up)
+hub.tunnel # outbound spoke tunnel opt-in; yaml-only, see register-self-hosted-hive.md (#24407)
+hub.tunnel_dashboard # owner-dashboard proxy over the tunnel; yaml-only, see register-self-hosted-hive.md (#24407)

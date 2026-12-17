@@ -33,6 +33,9 @@ type rootOptions struct {
 type commandEnv struct {
 	options *rootOptions
 	in      io.Reader
+	// result is set while a state-changing command runs with a structured
+	// --output; see reportsResult.
+	result *resultRecorder
 }
 
 type usageError struct {
@@ -93,6 +96,7 @@ func NewRootCommand(in io.Reader, out, errOut io.Writer) *cobra.Command {
 	root.AddCommand(newLoginCommand(env))
 	root.AddCommand(newLogoutCommand(env))
 	root.AddCommand(newSkinsCommand(env))
+	root.AddCommand(newCapabilitiesCommand(env))
 	return root
 }
 
@@ -171,6 +175,12 @@ func argsExact(n int) cobra.PositionalArgs { return wrapArgs(cobra.ExactArgs(n))
 func argsMax(n int) cobra.PositionalArgs   { return wrapArgs(cobra.MaximumNArgs(n)) }
 
 func (e *commandEnv) print(cmd *cobra.Command, value any) error {
+	if e.result != nil {
+		// A state-changing command's own payload travels inside its result
+		// object, which stays the only thing on stdout.
+		e.result.data = value
+		return nil
+	}
 	return printer{format: e.options.output, out: cmd.OutOrStdout()}.print(value)
 }
 
@@ -213,6 +223,12 @@ func ExitCode(err error) int {
 			return ExitAuth
 		}
 		return ExitAPI
+	}
+	// A GitHub sign-in GitHub refused, or one without the scopes the
+	// contributor flow needs (#24539), is an authentication failure.
+	var missingScopes *hivectl.MissingGitHubScopesError
+	if errors.Is(err, hivectl.ErrGitHubSignInRejected) || errors.As(err, &missingScopes) {
+		return ExitAuth
 	}
 	var connectionErr *hivectl.ConnectionError
 	if errors.As(err, &connectionErr) || errors.Is(err, context.DeadlineExceeded) {

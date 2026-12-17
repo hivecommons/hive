@@ -43,6 +43,13 @@ const (
 	// file holds live registration tokens the hub will never reprint, so a
 	// partial parse that then round-trips through Save would silently drop
 	// fields an older binary does not know about.
+	//
+	// Within one version the schema only grows: a new optional field whose
+	// absence means the old behaviour keeps the version, and every struct
+	// below carries an inline Unknown map so an older hivectl's Save writes
+	// such a field back untouched. A renamed or removed field, a changed
+	// meaning, or a field whose absence an older reader would misread bumps
+	// this constant instead (docs/contributor-relay.md#profilesyml-schema-policy).
 	ProfilesVersion = 1
 
 	CommonsStrategyRanked   = "ranked"
@@ -104,6 +111,10 @@ type Profile struct {
 	// backend, model and effort. They share this profile's registration and
 	// repository selection; see relays.go.
 	Relays []Relay `yaml:"relays,omitempty" json:"relays,omitempty"`
+	// Unknown keeps keys this hivectl does not recognise, so a save never drops
+	// a field a newer hivectl added within the same schema version
+	// (docs/contributor-relay.md#profilesyml-schema-policy).
+	Unknown map[string]yaml.Node `yaml:",inline" json:"-"`
 }
 
 // ProfileSet is the whole file: every hive, plus which one is active.
@@ -115,6 +126,10 @@ type ProfileSet struct {
 	Presets          []PresetProvenance `yaml:"presets,omitempty" json:"-"`
 	Hubs             []HubEntry         `yaml:"hubs,omitempty" json:"-"`
 	RepoScopeVersion uint64             `yaml:"repo_scope_version,omitempty" json:"-"`
+	// Unknown keeps keys this hivectl does not recognise, so a save never drops
+	// a field a newer hivectl added within the same schema version
+	// (docs/contributor-relay.md#profilesyml-schema-policy).
+	Unknown map[string]yaml.Node `yaml:",inline" json:"-"`
 
 	// revision is the content hash of the profiles.yml this set was read
 	// from or last written to; "" for a set that never touched the file.
@@ -140,6 +155,10 @@ type HubEntry struct {
 	URL      string   `yaml:"url" json:"url"`
 	Follow   string   `yaml:"follow,omitempty" json:"follow"`
 	Reviewed []string `yaml:"reviewed,omitempty" json:"reviewed,omitempty"`
+	// Unknown keeps keys this hivectl does not recognise, so a save never drops
+	// a field a newer hivectl added within the same schema version
+	// (docs/contributor-relay.md#profilesyml-schema-policy).
+	Unknown map[string]yaml.Node `yaml:",inline" json:"-"`
 }
 
 // EffectiveFollow reports the follow policy, treating an unset value as off.
@@ -518,6 +537,17 @@ func (set *ProfileSet) Ordered() []Profile {
 func (p Profile) Redacted() Profile {
 	// Local consent and provenance are not portable profile exports.
 	p.Selection = nil
+	// Keys this hivectl does not know may be secrets a newer one added: never
+	// print them.
+	p.Unknown = nil
+	if len(p.Relays) > 0 {
+		relays := make([]Relay, len(p.Relays))
+		for i, relay := range p.Relays {
+			relay.Unknown = nil
+			relays[i] = relay
+		}
+		p.Relays = relays
+	}
 	if p.RegistrationToken != "" {
 		p.RegistrationToken = "(set)"
 	}
