@@ -587,17 +587,44 @@ jobs:
       # SHA; rebuilding here would only reintroduce the risk that guard
       # exists to eliminate.
       - name: Tag immutable version images
+        id: retag
         run: |
           set -euo pipefail
           short="${SHA:0:7}"
           # hive-fakehub rides the same retag (#24541): a client pins the
           # fixture tag matching the hive release it tests against.
+          tagged=""
           for image in hive hive-contributor hive-hub hive-fakehub; do
             src="ghcr.io/${NATIVE_ORG}/${image}:${short}"
             dst="ghcr.io/${NATIVE_ORG}/${image}:v${VERSION}"
+            if ! docker buildx imagetools inspect "$src" >/dev/null 2>&1; then
+              if [ "$image" = "hive-fakehub" ]; then
+                # The fixture image is younger than the core images, and a
+                # release may legitimately name a commit older than it: this
+                # workflow's copy is read from the branch tip while the
+                # released SHA is docker.yml's newest BUILT ancestor, so a
+                # release whose built commit predates #24541 has no
+                # hive-fakehub:<short> to retag (the build_fakehub=false
+                # gates in docker.yml are pull_request-event-only and never
+                # reach a publishing run). A pre-fixture commit has no
+                # fixture image by definition — skip it and release the core
+                # images rather than blocking them on an image that cannot
+                # exist; the next release from a post-fixture build tags it.
+                echo "::warning::${src} was never published (the released commit predates the fakehub fixture, #24541); skipping its v${VERSION} tag."
+                continue
+              fi
+              # Core images are built by every publishing docker.yml run
+              # regardless of diff content, so a missing source tag here is
+              # a real anomaly, not a version-skew window — fail loudly with
+              # the cause instead of letting imagetools create surface it.
+              echo "::error::${src} missing; docker.yml did not publish ${image} for this commit" >&2
+              exit 1
+            fi
             echo "Tagging ${dst} from ${src}"
             docker buildx imagetools create -t "$dst" "$src"
+            tagged="${tagged:+$tagged }$image"
           done
+          echo "tagged=${tagged}" >> "$GITHUB_OUTPUT"
 
       # "A release labelled differently from what it reports is worse than no
       # release" (the operator's framing). Because this workflow retags rather
@@ -632,7 +659,9 @@ jobs:
       - name: Sign release images with cosign
         run: |
           set -euo pipefail
-          for image in hive hive-contributor hive-hub hive-fakehub; do
+          # Only what the retag step actually tagged: a hive-fakehub skipped
+          # for a pre-fixture commit has no v${VERSION} tag to sign either.
+          for image in ${{ steps.retag.outputs.tagged }}; do
             native="ghcr.io/${NATIVE_ORG}/${image}"
             digest="$(docker buildx imagetools inspect "${native}:v${VERSION}" --format '{{.Manifest.Digest}}')"
             cosign sign --yes "${native}@${digest}"
