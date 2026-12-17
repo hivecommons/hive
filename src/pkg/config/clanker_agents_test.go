@@ -106,9 +106,11 @@ func TestClankerAgentAllowedRefusalNamesTheSetting(t *testing.T) {
 func TestValidateClankerAgents(t *testing.T) {
 	base := func() *Config {
 		return &Config{
-			Agents: map[string]AgentConfig{
-				"scanner":  {Enabled: true},
-				"reviewer": {Enabled: true},
+			AgentRuntimeConfig: AgentRuntimeConfig{
+				Agents: map[string]AgentConfig{
+					"scanner":  {Enabled: true},
+					"reviewer": {Enabled: true},
+				},
 			},
 		}
 	}
