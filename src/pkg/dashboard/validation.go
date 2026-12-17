@@ -74,6 +74,11 @@ var knownRoles = map[string]bool{
 	"redteam":       true,
 	"reviewer":      true,
 	"worker":        true,
+	// hive-doctor is a first-class role (hivecommons/hive#24939): a
+	// contributor's ClankeR can claim it to diagnose this hive on the
+	// contributor's behalf. It is registered here so an operator can create or
+	// edit an agent carrying the role from the dashboard's role field.
+	"hive-doctor": true,
 }
 
 // validBeadRoles is the set of valid bead roles.
