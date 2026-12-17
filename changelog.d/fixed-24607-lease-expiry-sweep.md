@@ -1,0 +1,1 @@
+- Fix dispatch leases that expire while the contributor lane is absent are now released by the hub's 30-second cleanup loop instead of waiting for a relay's task boundary, so the rework returns to the global queue where another relay or the hive adoption lane can take it, with the release recorded (hivecommons/hive#24607).
