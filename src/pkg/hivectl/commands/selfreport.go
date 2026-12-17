@@ -15,9 +15,10 @@ const selfReportExportFilePerm = 0o600
 
 func newSelfReportCommand(_ *commandEnv) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "selfreport",
-		Short: "Self-reports that could not be filed upstream",
-		Long:  "Work with the fail-open self-report outbox (docs/fleet-report.md). export prints reports the hive could not deliver so a human can file them by hand.",
+		Use:     "selfreport",
+		Short:   "Self-reports that could not be filed upstream",
+		Example: "  hivectl selfreport export --format markdown",
+		Long:    "Work with the fail-open self-report outbox (docs/fleet-report.md). export prints reports the hive could not deliver so a human can file them by hand.",
 	}
 	cmd.AddCommand(newSelfReportExportCommand())
 	return cmd
