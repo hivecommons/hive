@@ -4,7 +4,6 @@ import (
 	"log/slog"
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 
@@ -51,7 +50,40 @@ const (
 	sandboxReadCADirMode  = 0o755
 	// sandboxReadBaseNoProxy keeps cluster-local traffic off the relay.
 	sandboxReadBaseNoProxy = "localhost,127.0.0.1,::1,.svc,.cluster.local"
+
+	sandboxGitHubReadPrompt = `[hive:sandbox-github-reads]
+This Job is enrolled in Hive's GitHub read relay. Use any PR snapshot and checkout listed below first. For other GitHub reads, use REST GETs through the relay instead of the gh read commands in the task instructions. The relay uses the sandbox's HTTPS_PROXY and CA bundle and attaches read authentication when available. Do not log in to gh or supply an Authorization header.
+
+Replace OWNER, REPO, NUMBER and the commit IDs with the assigned task's values:
+  curl -fsS --proxy-cacert "$SSL_CERT_FILE" 'https://api.github.com/repos/OWNER/REPO/pulls/NUMBER'
+  curl -fsS --proxy-cacert "$SSL_CERT_FILE" 'https://api.github.com/repos/OWNER/REPO/pulls/NUMBER/reviews?per_page=100'
+  curl -fsS --proxy-cacert "$SSL_CERT_FILE" -H 'Accept: application/vnd.github.diff' 'https://api.github.com/repos/OWNER/REPO/compare/PREVIOUS...HEAD'
+
+Use pulls/NUMBER/comments for inline review comments, issues/NUMBER/comments for PR conversation comments, and contents/PATH?ref=HEAD for source at a specific commit. Follow GitHub's Link header for further pages. Use local git for commits and files already in the checkout. Use the task's Hive relay for any authorized write.
+---
+`
+
+	// sandboxGitHubUnauthPrompt tells a Job that is not enrolled in the relay
+	// why gh and api.github.com reads fail, instead of leaving it to report
+	// "gh is not authenticated" and stall on the anonymous 60/hr limit (#24623).
+	sandboxGitHubUnauthPrompt = `[hive:sandbox-github-unauthenticated]
+This Job has no GitHub credential and is not enrolled in Hive's GitHub read relay, so gh is expected to report that it is not authenticated and anonymous api.github.com reads share a 60 requests per hour limit. This is a sandbox limit, not a task failure: do not run gh auth login, and do not retry gh in a loop. Read code from the checkout, and read PR state from any PR snapshot listed below or from Hive's own tools. If the task cannot be done without a GitHub read, say which read is missing and ask the operator to enable agent_sandbox.job.github_read_proxy.
+---
+`
 )
+
+// sandboxGitHubReadGuidance returns the prompt block for a kick's GitHub
+// reads: the relay examples when enrolled, the explicit unauthenticated notice
+// for other Job kicks, and nothing for runtimes that keep hive's own gh setup.
+func sandboxGitHubReadGuidance(spec SandboxKickSpec, relayEnv map[string]string) string {
+	switch {
+	case len(relayEnv) > 0:
+		return sandboxGitHubReadPrompt
+	case spec.Runtime == config.SandboxRuntimeJob:
+		return sandboxGitHubUnauthPrompt
+	}
+	return ""
+}
 
 // sandboxReadEnv is the environment that points a Job's HTTPS clients at the
 // relay and at the CA bundle. It carries only the proxy URL (relay key) and a
@@ -118,18 +150,25 @@ func (e *SandboxExecutor) enrollGitHubReadRelay(spec SandboxKickSpec, workspace 
 		e.warnReadRelay(spec.Agent, "enroll", err)
 		return nil, noop
 	}
-	caHost := filepath.Join(workspace, filepath.FromSlash(sandboxReadCARelPath))
-	writeErr := os.MkdirAll(filepath.Dir(caHost), sandboxReadCADirMode)
-	if writeErr == nil {
-		writeErr = os.WriteFile(caHost, bundle, sandboxReadCAFileMode)
-	}
-	if err = writeErr; err != nil {
+	if err := writeSandboxReadCA(workspace, bundle); err != nil {
 		release()
 		e.warnReadRelay(spec.Agent, "write CA bundle", err)
 		return nil, noop
 	}
 	caJob := path.Join(sandbox.DefaultWorkspaceMount, sandboxReadCARelPath)
 	return sandboxReadEnv(proxyURL, caJob, e.GitHubReadRelayNoProxy), release
+}
+
+func writeSandboxReadCA(workspace string, bundle []byte) error {
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.MkdirAll(path.Dir(sandboxReadCARelPath), sandboxReadCADirMode); err != nil {
+		return err
+	}
+	return root.WriteFile(sandboxReadCARelPath, bundle, sandboxReadCAFileMode)
 }
 
 func (e *SandboxExecutor) warnReadRelay(agentName, step string, err error) {

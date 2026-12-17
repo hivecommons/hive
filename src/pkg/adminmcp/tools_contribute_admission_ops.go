@@ -10,8 +10,8 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 )
 
-// contribute.admission changes the contributor model filter and reasoning
-// effort floor (Governor → Hub) through the owner-only PUT
+// contribute.admission changes the contributor model filter, model notice,
+// and reasoning effort floor (Governor → Hub) through the owner-only PUT
 // /api/config/governor/hub the dashboard saves them with
 // (hivecommons/hive#24106). The endpoint takes pointers and nil lists, so
 // only the fields sent change.
@@ -19,8 +19,8 @@ import (
 // The preview reads settings_read section governor (hub.*), shows each named
 // field before and after, says when a change has no effect, lists which
 // models recent contributor runs reported would be admitted or rejected, and
-// discloses loosening as widening. ConfirmGuard reads the four settings again
-// and refuses with ErrConfirmationStale when one moved.
+// discloses loosening as widening. ConfirmGuard reads the settings again
+// and refuses with ErrConfirmationStale when a named field moved.
 const (
 	WriteOpContributeAdmission = "contribute.admission"
 
@@ -43,6 +43,8 @@ type contributeAdmissionField struct {
 var contributeAdmissionFields = []contributeAdmissionField{
 	{"allow_models", "contribute_allow_models", "list", "hub.contribute_allow_models: model name patterns (glob or /regex/) a contributor relay must match; the whole new list, [] clears it."},
 	{"reject_unknown_models", "contribute_reject_unknown_models", "bool", "hub.contribute_reject_unknown_models: reject a relay whose model matches no pattern (or reports none). With it off, the allowlist rejects nobody."},
+	{"accepted_model_names", "contribute_accepted_model_names", "names", "hub.contribute_accepted_model_names: readable model names shown to contributors when the filter is enforced. Display only. Send the whole new list, or [] to use the allowlist-derived notice."},
+	{"model_request_url", "contribute_model_request_url", "url", "hub.contribute_model_request_url: absolute HTTP or HTTPS link for requesting a model, or empty to restore the default."},
 	{"min_reasoning_effort", "contribute_min_reasoning_effort", "effort", "hub.contribute_min_reasoning_effort: the lowest reasoning effort a relay may run at, one of " + strings.Join(config.ReasoningEffortLadder, ", ") + ", or empty for no floor."},
 	{"reject_unknown_effort", "contribute_reject_unknown_effort", "bool", "hub.contribute_reject_unknown_effort: reject a relay whose effort cannot be ranked when a floor is set."},
 }
@@ -58,17 +60,24 @@ func contributeAdmissionArgs() []string {
 func (contributeAdmissionOp) Name() string { return WriteOpContributeAdmission }
 
 func (contributeAdmissionOp) Description() string {
-	return "Change the contributor model filter and reasoning effort floor (Governor → Hub) through PUT " + contributeAdmissionPath + ", the owner-only endpoint the dashboard saves them with. Pass only what changes: " + strings.Join(contributeAdmissionArgs(), ", ") + ". Only changed fields are sent; every other hub setting keeps its value. The preview reads settings_read section governor and shows each field before and after, says when the change has no effect (an allowlist with reject_unknown_models off rejects nobody), lists which models recent contributor runs reported would be admitted or rejected, and discloses clearing the list, turning rejection off or lowering the floor as widening. The filter applies at each relay's next connection; relays already connected are not disconnected. write_confirm refuses if a named field changed after the preview, then reads the settings back."
+	return "Change the contributor model filter, model notice, and reasoning effort floor (Governor → Hub) through PUT " + contributeAdmissionPath +
+		", the owner-only endpoint the dashboard uses. Pass only what changes: " + strings.Join(contributeAdmissionArgs(), ", ") +
+		". The preview reads settings_read section governor and shows each field before and after. It flags display names and allowlist entries that do not match" +
+		" and warns when an enforced regex needs display names. When the model filter changes, the preview shows which models from recent contributor runs would be admitted or rejected." +
+		" It says when the change has no effect (an allowlist with reject_unknown_models off rejects nobody) and discloses clearing the list, turning rejection off, or lowering the floor as widening." +
+		" The filter applies at each relay's next connection. write_confirm refuses if a named field changed after the preview, sends only changed fields, and reads the settings back."
 }
 
 func (contributeAdmissionOp) InputSchema() map[string]any {
 	props := map[string]any{}
 	for _, f := range contributeAdmissionFields {
 		switch f.kind {
-		case "list":
+		case "list", "names":
 			props[f.arg] = map[string]any{"type": "array", "items": stringSchema(), "description": f.desc}
 		case "bool":
 			props[f.arg] = map[string]any{"type": "boolean", "description": f.desc}
+		case "url":
+			props[f.arg] = map[string]any{"type": "string", "description": f.desc}
 		default:
 			props[f.arg] = map[string]any{"type": "string", "enum": append([]string{""}, config.ReasoningEffortLadder...), "description": f.desc}
 		}
@@ -88,10 +97,15 @@ func contributeAdmissionParseArgs(args map[string]any) (map[string]any, error) {
 			continue
 		}
 		switch f.kind {
-		case "list":
+		case "list", "names":
 			list, ok := reviewSettingsStrings(raw)
 			if !ok {
 				return nil, fmt.Errorf("%s must be a list of strings", f.arg)
+			}
+			if f.kind == "names" {
+				// Send [] to clear the setting. The dashboard treats JSON null as omitted.
+				out[f.key] = append([]string{}, config.NormalizeContributeAcceptedModelNames(list)...)
+				continue
 			}
 			clean := make([]string, 0, len(list))
 			for _, s := range list {
@@ -111,11 +125,15 @@ func contributeAdmissionParseArgs(args map[string]any) (map[string]any, error) {
 			if !ok {
 				return nil, fmt.Errorf("%s must be a string", f.arg)
 			}
-			floor, err := config.NormalizeContributeMinReasoningEffort(s)
+			normalize := config.NormalizeContributeMinReasoningEffort
+			if f.kind == "url" {
+				normalize = config.NormalizeContributeModelRequestURL
+			}
+			value, err := normalize(s)
 			if err != nil {
 				return nil, err
 			}
-			out[f.key] = floor
+			out[f.key] = value
 		}
 	}
 	if len(out) == 0 {
@@ -124,10 +142,12 @@ func contributeAdmissionParseArgs(args map[string]any) (map[string]any, error) {
 	return out, nil
 }
 
-// contributeAdmissionState is the four settings as the hive holds them.
+// contributeAdmissionState is the settings as the hive holds them.
 type contributeAdmissionState struct {
 	AllowModels         []string `json:"contribute_allow_models"`
 	RejectUnknownModels bool     `json:"contribute_reject_unknown_models"`
+	AcceptedModelNames  []string `json:"contribute_accepted_model_names"`
+	ModelRequestURL     string   `json:"contribute_model_request_url"`
 	MinReasoningEffort  string   `json:"contribute_min_reasoning_effort"`
 	RejectUnknownEffort bool     `json:"contribute_reject_unknown_effort"`
 }
@@ -138,6 +158,10 @@ func (s contributeAdmissionState) value(key string) any {
 		return s.AllowModels
 	case "contribute_reject_unknown_models":
 		return s.RejectUnknownModels
+	case "contribute_accepted_model_names":
+		return s.AcceptedModelNames
+	case "contribute_model_request_url":
+		return s.ModelRequestURL
 	case "contribute_min_reasoning_effort":
 		return s.MinReasoningEffort
 	}
@@ -150,6 +174,10 @@ func (s contributeAdmissionState) with(key string, v any) contributeAdmissionSta
 		s.AllowModels = v.([]string)
 	case "contribute_reject_unknown_models":
 		s.RejectUnknownModels = v.(bool)
+	case "contribute_accepted_model_names":
+		s.AcceptedModelNames = v.([]string)
+	case "contribute_model_request_url":
+		s.ModelRequestURL = v.(string)
 	case "contribute_min_reasoning_effort":
 		s.MinReasoningEffort = v.(string)
 	default:
@@ -164,14 +192,14 @@ func (s contributeAdmissionState) filtering() bool {
 	return len(s.AllowModels) > 0 && s.RejectUnknownModels
 }
 
-// admits uses the same matcher as checkModelAllowed (config.MatchesAny on
-// the full reported name). If the relay's matching rule changes, change it
+// admits uses the same matcher as checkModelAllowed (config.MatchesModel: the
+// full reported name, then the bare name). If the relay's matching rule changes, change it
 // here too so the preview keeps listing exactly who the relay admits.
 func (s contributeAdmissionState) admits(model string) bool {
 	if !s.filtering() {
 		return true
 	}
-	return model != "" && config.MatchesAny(model, s.AllowModels)
+	return model != "" && config.MatchesModel(model, s.AllowModels)
 }
 
 func contributeAdmissionRead(ctx context.Context, provider Provider) (contributeAdmissionState, error) {
@@ -189,6 +217,12 @@ func contributeAdmissionRead(ctx context.Context, provider Provider) (contribute
 	}
 	if st.RejectUnknownModels, ok = boolField(hub, "contribute_reject_unknown_models"); !ok {
 		return st, missingSetting("the contributor reject-unknown-models switch", "hub.contribute_reject_unknown_models")
+	}
+	if st.AcceptedModelNames, ok = stringsField(hub, "contribute_accepted_model_names"); !ok {
+		return st, missingSetting("the contributor accepted model names", "hub.contribute_accepted_model_names")
+	}
+	if st.ModelRequestURL, ok = hub["contribute_model_request_url"].(string); !ok {
+		return st, missingSetting("the contributor model request URL", "hub.contribute_model_request_url")
 	}
 	if st.MinReasoningEffort, ok = hub["contribute_min_reasoning_effort"].(string); !ok {
 		return st, missingSetting("the contributor reasoning effort floor", "hub.contribute_min_reasoning_effort")
@@ -311,6 +345,7 @@ func (contributeAdmissionOp) PreviewWithProvider(ctx context.Context, args map[s
 	}
 	details := map[string]any{"fields": fields, "changes": changeDetails(changes)}
 	effects = append(effects, contributeAdmissionNoEffect(after)...)
+	effects = append(effects, contributeAdmissionModelNoticeWarnings(after, details)...)
 	if _, modelChange := body["contribute_allow_models"]; modelChange || body["contribute_reject_unknown_models"] != nil {
 		effects = append(effects, contributeAdmissionModelImpact(ctx, provider, after, details))
 	}
@@ -356,6 +391,31 @@ func contributeAdmissionNoEffect(after contributeAdmissionState) []string {
 		out = append(out, "No effect: contribute_reject_unknown_effort is on but no effort floor is set, so no relay is rejected for its effort.")
 	}
 	return out
+}
+
+// contributeAdmissionModelNoticeWarnings uses the same checks as the Model
+// Filter settings, with the values the hive would hold after confirmation.
+func contributeAdmissionModelNoticeWarnings(after contributeAdmissionState, details map[string]any) []string {
+	hub := config.HubConfig{
+		ContributeAllowModels:         after.AllowModels,
+		ContributeRejectUnknownModels: after.RejectUnknownModels,
+		ContributeAcceptedModelNames:  after.AcceptedModelNames,
+	}
+	unmatched, uncovered := hub.ContributeAcceptedModelNamesDrift()
+	var effects []string
+	if len(unmatched) > 0 {
+		details["contribute_accepted_model_names_unmatched"] = unmatched
+		effects = append(effects, "Display names that match no allowlist entry: "+listLabel(unmatched)+".")
+	}
+	if len(uncovered) > 0 {
+		details["contribute_allow_models_without_display_name"] = uncovered
+		effects = append(effects, "Allowlist entries without a display name: "+listLabel(uncovered)+".")
+	}
+	if warning := hub.ContributeModelNamesWarning(); warning != "" {
+		details["contribute_model_names_warning"] = warning
+		effects = append(effects, warning)
+	}
+	return effects
 }
 
 // contributeAdmissionModelImpact lists which models recent contributor runs

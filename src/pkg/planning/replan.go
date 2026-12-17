@@ -126,6 +126,11 @@ type ReplanLane struct {
 	// every interval for as long as a plan stays stuck. An entry is dropped as
 	// soon as the plan stops being stalled, so a later stall notifies again.
 	notified map[string]string
+	// alertStalledAt records, per alert ID, the stall duration at the time the
+	// current action was first emitted. This freezes the displayed duration so
+	// the alert message does not grow on every re-assertion, while still
+	// keeping the alert alive via ClearAlertsExcept.
+	alertStalledAt map[string]time.Duration
 }
 
 // NewReplanLane builds the lane. stores is the same per-agent store map the
@@ -228,6 +233,17 @@ func (l *ReplanLane) Run(ctx context.Context) int {
 	for alertID := range l.notified {
 		if _, active := activeAlerts[alertID]; !active {
 			delete(l.notified, alertID)
+		}
+	}
+	// alertStalledAt is keyed "<alertID>|<action>"; drop entries whose alert is
+	// no longer active so frozen durations do not accumulate.
+	for key := range l.alertStalledAt {
+		alertID := key
+		if i := strings.LastIndex(key, "|"); i >= 0 {
+			alertID = key[:i]
+		}
+		if _, active := activeAlerts[alertID]; !active {
+			delete(l.alertStalledAt, key)
 		}
 	}
 	return replans
@@ -357,25 +373,97 @@ func (l *ReplanLane) handleStall(store *beads.Store, storeName string, sp Stalle
 }
 
 // emit fans a decision out to audit log, system alert, and notification through
-// the sink (if configured). The audit log and the dashboard alert see every
-// cycle (the alert message carries the current stall duration); the out-of-band
-// notification is sent only when the plan's action changes, so a plan that stays
-// stuck does not page the operator once per interval until a human looks.
+// the sink (if configured). The audit log and the dashboard alert see the
+// message with a frozen stall duration (captured at the first emission of the
+// action), so the alert message does not grow on every re-assertion. The
+// out-of-band notification is sent only when the plan's action changes, so a
+// plan that stays stuck does not page the operator once per interval until a
+// human looks.
 func (l *ReplanLane) emit(alertID, severity, action, message, epicID string) {
 	if l.sink == nil {
 		return
 	}
-	l.sink.Audit("planning", action, message, architectAgent)
-	l.sink.Alert(alertID, severity, message)
+
+	// Freeze the stall duration at the first emission of this action.
+	// Parse the current message to extract the stall duration, then on
+	// subsequent re-assertions of the same action, reuse the frozen duration.
 	if l.notified == nil {
 		l.notified = make(map[string]string)
+		l.alertStalledAt = make(map[string]time.Duration)
 	}
+	// Key includes action so that changing action (e.g., replan -> replan-cap)
+	// starts a new frozen duration.
+	freezeKey := alertID + "|" + action
+	if l.notified[alertID] == action {
+		// Re-asserting the same action: use the frozen stall duration.
+		if frozen, ok := l.alertStalledAt[freezeKey]; ok {
+			// Replace the growing duration in the message with the frozen one.
+			message = freezeStallDuration(message, frozen)
+		}
+	} else {
+		// First emission of this action: record the current stall duration.
+		frozen := extractStallDuration(message)
+		if frozen > 0 {
+			l.alertStalledAt[freezeKey] = frozen
+		}
+	}
+
+	l.sink.Audit("planning", action, message, architectAgent)
+	l.sink.Alert(alertID, severity, message)
+
 	if l.notified[alertID] == action {
 		return
 	}
 	l.notified[alertID] = action
 	l.sink.Notify("Plan "+action, message)
 	_ = epicID
+}
+
+// stallDurationSpan locates the duration token that follows "stalled for " in a
+// replan alert message. Durations rendered by roundDur contain no spaces, so
+// the token is the first whitespace-delimited field, whatever text follows it
+// ("and ...", "with N unfinished task(s)", "- ..."). ok is false when the
+// marker or token is missing.
+func stallDurationSpan(message string) (start, end int, ok bool) {
+	const marker = "stalled for "
+	idx := strings.Index(message, marker)
+	if idx < 0 {
+		return 0, 0, false
+	}
+	start = idx + len(marker)
+	n := strings.IndexAny(message[start:], " \t\n")
+	if n < 0 {
+		n = len(message) - start
+	}
+	if n == 0 {
+		return 0, 0, false
+	}
+	return start, start + n, true
+}
+
+// extractStallDuration parses the human-readable duration from a replan alert
+// message ("stalled for X ..." where X is a duration like "1h30m" or "45s").
+// Returns 0 if not found or unparseable.
+func extractStallDuration(message string) time.Duration {
+	start, end, ok := stallDurationSpan(message)
+	if !ok {
+		return 0
+	}
+	dur, err := time.ParseDuration(message[start:end])
+	if err != nil {
+		return 0
+	}
+	return dur
+}
+
+// freezeStallDuration replaces the growing stall duration in a message with
+// a fixed duration. It preserves the rest of the message structure.
+func freezeStallDuration(message string, frozen time.Duration) string {
+	start, end, ok := stallDurationSpan(message)
+	if !ok {
+		return message
+	}
+	return message[:start] + roundDur(frozen).String() + message[end:]
 }
 
 // buildReplanPrompt renders the "revise the stalled approach" prompt for the

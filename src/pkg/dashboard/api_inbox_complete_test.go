@@ -93,7 +93,7 @@ func TestInboxCompleteLink(t *testing.T) {
 	if !resp.Linked || resp.State.Status != inbox.StatusFiled || resp.State.URL != "https://github.com/myorg/repo1/issues/50" {
 		t.Fatalf("response = %+v", resp)
 	}
-	list := decodeInboxList(t, doGet(s, "/api/inbox").Body.Bytes())
+	list := decodeInboxList(t, doGetInbox(s, "/api/inbox").Body.Bytes())
 	it := list.Items[0]
 	if !it.Processed || list.Unprocessed != 0 {
 		t.Fatalf("item not processed: %+v (unprocessed %d)", it, list.Unprocessed)
@@ -117,7 +117,7 @@ func TestInboxCompleteLink(t *testing.T) {
 	if resp.Linked {
 		t.Fatalf("repeat linked again: %+v", resp)
 	}
-	list = decodeInboxList(t, doGet(s, "/api/inbox").Body.Bytes())
+	list = decodeInboxList(t, doGetInbox(s, "/api/inbox").Body.Bytes())
 	if len(list.Items[0].ShareHistory) != 1 {
 		t.Fatalf("history after repeat = %+v", list.Items[0].ShareHistory)
 	}
@@ -151,7 +151,7 @@ func TestInboxCompleteLinkAfterDismiss(t *testing.T) {
 	if rec := doPost(s, "/api/inbox/complete", completeBody("https://github.com/myorg/repo1/issues/50")); rec.Code != http.StatusOK {
 		t.Fatalf("complete = %d: %s", rec.Code, rec.Body.String())
 	}
-	list := decodeInboxList(t, doGet(s, "/api/inbox").Body.Bytes())
+	list := decodeInboxList(t, doGetInbox(s, "/api/inbox").Body.Bytes())
 	it := list.Items[0]
 	if !it.Processed || it.Dismissed {
 		t.Fatalf("item = %+v, want processed and not dismissed", it)

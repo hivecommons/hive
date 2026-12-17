@@ -1472,6 +1472,36 @@ func TestAdvisoryLookupTimeoutFeedClass(t *testing.T) {
 	}
 }
 
+// #24652: the open-PR GraphQL batch losing its connection or timing out
+// already falls back to REST enrichment and retries next pass, so it is a
+// transient GitHub fetch; HTTP status and GraphQL errors stay unclassified.
+func TestPRBatchGraphQLTransportDropFeedClass(t *testing.T) {
+	const msg = "github GraphQL PR batch failed; falling back to REST enrichment"
+	const post = `Post "https://api.github.com/graphql"`
+	for _, tc := range []struct {
+		err   string
+		class string
+	}{
+		{"unexpected EOF", fleetreport.ClassGitHubFetchTransient},
+		{post + ": unexpected EOF", fleetreport.ClassGitHubFetchTransient},
+		{post + ": EOF", fleetreport.ClassGitHubFetchTransient},
+		{post + ": read tcp 10.0.0.1:4242->140.82.112.6:443: read: connection reset by peer", fleetreport.ClassGitHubFetchTransient},
+		{post + ": context deadline exceeded", fleetreport.ClassGitHubFetchTransient},
+		{post + ": net/http: request canceled (Client.Timeout exceeded while awaiting headers)", fleetreport.ClassGitHubFetchTransient},
+		{"POST https://api.github.com/graphql: 404 Not Found []", fleetreport.ClassUnclassifiedRepeated},
+		{"decoding graphql data: json: cannot unmarshal string into Go value of type int", fleetreport.ClassUnclassifiedRepeated},
+	} {
+		logger, seen, out := newFeed(t)
+		logger.Warn(msg, "repo", "o/r", "error", tc.err)
+		if len(*seen) != 1 || (*seen)[0].class != tc.class {
+			t.Errorf("error=%q: observations=%+v, want %s", tc.err, *seen, tc.class)
+		}
+		if !strings.Contains(out.String(), msg) {
+			t.Errorf("local log lost warning: %s", out.String())
+		}
+	}
+}
+
 // #15785, #15786, #16778: fail-closed gates hitting a GitHub 500 on the status read
 // are expected and retried, so they are not reported as unclassified.
 func TestFailClosedStatus500LogsWithoutFleetReport(t *testing.T) {

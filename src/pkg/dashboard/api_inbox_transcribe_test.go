@@ -129,7 +129,7 @@ func TestInboxTranscribeRoleMatrixAndAudit(t *testing.T) {
 	}
 
 	// The listing and content reflect the machine transcript.
-	list := decodeInboxList(t, doGet(s, "/api/inbox").Body.Bytes())
+	list := decodeInboxList(t, doGetInbox(s, "/api/inbox").Body.Bytes())
 	for _, it := range list.Items {
 		if it.Pending || it.Transcribable || it.Transcription == nil || it.Transcription.Status != inbox.TranscriptionDone {
 			t.Fatalf("listed item = %+v", it)
@@ -140,7 +140,7 @@ func TestInboxTranscribeRoleMatrixAndAudit(t *testing.T) {
 	}
 	// This source already returns text, so the upstream transcript wins
 	// over the machine one in the content view.
-	body := doGet(s, "/api/inbox/plaud/rec-1/content").Body.String()
+	body := doGetInbox(s, "/api/inbox/plaud/rec-1/content").Body.String()
 	if strings.Contains(body, "transcript_label") || !strings.Contains(body, "[00:01] A: words") {
 		t.Fatalf("content = %s", body)
 	}
@@ -225,7 +225,7 @@ func TestInboxTranscriptionsLiveProgress(t *testing.T) {
 			t.Fatalf("queue %s = %d: %s", id, rec.Code, rec.Body.String())
 		}
 	}
-	rec := doGet(s, "/api/inbox/transcriptions")
+	rec := doGetInbox(s, "/api/inbox/transcriptions")
 	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("live = %d %q", rec.Code, rec.Header().Get("Cache-Control"))
 	}
@@ -239,13 +239,13 @@ func TestInboxTranscriptionsLiveProgress(t *testing.T) {
 	for _, fn := range pending {
 		fn()
 	}
-	rec = doGet(s, "/api/inbox/transcriptions")
+	rec = doGetInbox(s, "/api/inbox/transcriptions")
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.Active == nil || len(got.Active) != 0 {
 		t.Fatalf("drained = %s %v", rec.Body.String(), err)
 	}
 
 	empty, _ := apiServer(t)
-	if rec := doGet(empty, "/api/inbox/transcriptions"); rec.Code != http.StatusNotFound {
+	if rec := doGetRole(empty, "/api/inbox/transcriptions", config.RoleReadWrite, false); rec.Code != http.StatusNotFound {
 		t.Fatalf("no inbox = %d", rec.Code)
 	}
 }

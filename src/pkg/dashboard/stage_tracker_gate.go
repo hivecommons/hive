@@ -127,8 +127,10 @@ type StageTrackerHumanGate struct {
 	// CI is the state of the head's checks the row's verbs depend on:
 	// "green", "red", "inconclusive" (the checks reported no verdict),
 	// "running", or "" when there is no evidence (no PR, or an older
-	// payload). Red and inconclusive heads offer no approval or merge: the
-	// row's delegate verb is the author nudge ("Ask author to fix CI").
+	// payload). Red and inconclusive heads offer no approval or merge. Only
+	// a red head (a check actually failing) turns the row's delegate verb
+	// into the author nudge ("Ask author to fix CI"); an inconclusive head
+	// and a sentinel hold keep "Let hive decide" (hivecommons/hive#24344).
 	CI string `json:"ci,omitempty"`
 	// WaitingOn names what the item actually waits on when no decision is
 	// pending.
@@ -269,6 +271,31 @@ func stageTrackerCIBlocksHead(it StageTrackerItem) bool {
 	return s == gateCIRed || s == gateCIInconclusive
 }
 
+// stageTrackerCIFailingChecks names the head's failing checks, in the row's
+// order, so the author nudge says what to fix.
+func stageTrackerCIFailingChecks(it StageTrackerItem) []string {
+	a := stageTrackerHumanGateCIActivity(it)
+	if a == nil {
+		return nil
+	}
+	out := make([]string, 0, len(a.ChecksFailing))
+	for _, name := range a.ChecksFailing {
+		if n := strings.TrimSpace(name); n != "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// stageTrackerSentinelHeld reports whether the row is held by a blocking
+// sentinel alert — an alert the trusted-author notice has not downgraded to
+// informational. The one definition for every surface that asks: the
+// decision lanes, the human gate's reasons, the widget rows and the
+// requires-human candidates.
+func stageTrackerSentinelHeld(it StageTrackerItem) bool {
+	return it.SentinelAlert && !it.SentinelNotice
+}
+
 // stageTrackerCIGateBlocksVerb reports a verb a red or inconclusive head
 // must not offer: an approval, or a merge.
 func stageTrackerCIGateBlocksVerb(it StageTrackerItem, verb string) bool {
@@ -306,7 +333,7 @@ func stageTrackerHumanGateReasons(it StageTrackerItem) []string {
 	if (labelled || bare) && strings.TrimSpace(it.UnauthorizedStep) == "" && !blocked && !review {
 		out = append(out, gateReasonDecision)
 	}
-	if it.SentinelAlert && !it.SentinelNotice {
+	if stageTrackerSentinelHeld(it) {
 		out = append(out, gateReasonSentinel)
 	}
 	if it.Hold != nil || slices.Contains(it.Modifiers, modHold) {

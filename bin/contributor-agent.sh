@@ -844,6 +844,13 @@ link_container_knowledge "$AGENT_BACKEND" "$AGENT_MD" "$HIVE_AGENT_CWD"
 export HIVE_WORKSPACE_DIR="${HIVE_WORKSPACE_DIR:-${HOME}/workspace}"
 mkdir -p "$HIVE_WORKSPACE_DIR"
 
+# Bob has no sandbox: write its host-state command denials (settings plus the
+# PreToolUse guard hook) into the directories it works from (#24445). Fails
+# closed; a Bob without them must not start unattended.
+if [[ "$AGENT_BACKEND" == "bob" ]] && ! bob_local_guard_install "$HIVE_AGENT_CWD" "$HIVE_WORKSPACE_DIR"; then
+  exit 1
+fi
+
 # Create the tmux session for the agent — INTERACTIVE mode only. In headless
 # mode (kubestellar/hive#2538) the relay spawns a one-shot CLI per task and
 # there is no persistent pane to attach to or type into, so we skip the session

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -114,6 +115,56 @@ func TestEnrollGitHubReadRelayFailureIsNotFatal(t *testing.T) {
 	release()
 	if env != nil {
 		t.Fatalf("env = %v, want none so the kick runs as before", env)
+	}
+}
+
+func TestSandboxKickAdvertisesEnrolledGitHubReadRelay(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		runtime string
+		relay   *fakeReadRelay
+		want    bool
+	}{
+		{name: "enrolled", runtime: config.SandboxRuntimeJob, relay: &fakeReadRelay{}, want: true},
+		{name: "enrollment failed", runtime: config.SandboxRuntimeJob, relay: &fakeReadRelay{err: errors.New("relay unavailable")}},
+		{name: "disabled", runtime: config.SandboxRuntimeJob},
+		{name: "other runtime", runtime: config.SandboxRuntimePodman, relay: &fakeReadRelay{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			launcher := &envCaptureLauncher{}
+			exec := &SandboxExecutor{Runner: &sandboxFakeRunner{}, Launcher: launcher, Logger: discardLogger()}
+			if tc.relay != nil {
+				exec.GitHubReadRelay = tc.relay
+			}
+			res, err := exec.Run(context.Background(), SandboxKickSpec{
+				Agent: "reviewer", AgentConfig: configSnapshot{Backend: "claude"}, Message: "Review the queue.",
+				Org: "o", Repo: "r", WorkspaceDir: t.TempDir(), Image: "agent-image", Runtime: tc.runtime,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(filepath.Join(res.Workspace, sandboxPromptRelPath))
+			if err != nil {
+				t.Fatal(err)
+			}
+			prompt := string(data)
+			if got := strings.Contains(prompt, `curl -fsS --proxy-cacert "$SSL_CERT_FILE"`); got != tc.want {
+				t.Errorf("prompt advertises relay = %v, want %v", got, tc.want)
+			}
+			wantUnauth := tc.runtime == config.SandboxRuntimeJob && !tc.want
+			if got := strings.Contains(prompt, "[hive:sandbox-github-unauthenticated]"); got != wantUnauth {
+				t.Errorf("prompt explains unauthenticated gh = %v, want %v", got, wantUnauth)
+			}
+			if got := launcher.spec.Env["HTTPS_PROXY"] != ""; got != tc.want {
+				t.Errorf("launch has relay proxy = %v, want %v", got, tc.want)
+			}
+			if strings.Contains(prompt, "kickkey") || !strings.HasSuffix(prompt, "Review the queue.") {
+				t.Error("prompt exposed the relay key or lost the original task")
+			}
+			if tc.want && (launcher.spec.Env["SSL_CERT_FILE"] == "" || tc.relay.released != 1) {
+				t.Error("enrolled kick must have the CA bundle path and release its relay key")
+			}
+		})
 	}
 }
 

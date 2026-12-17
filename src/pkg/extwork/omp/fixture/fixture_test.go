@@ -532,9 +532,15 @@ func TestRun(t *testing.T) {
 	// The hub dropping the link keeps Run alive until its context ends.
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	done2 := make(chan int, 1)
+	var out2 syncBuffer
 	go func() {
-		done2 <- Run(ctx2, []string{"-hub", l.URL(), "-identity", "dropped", "-workflow", workflowDir}, &out, &errOut)
+		done2 <- Run(ctx2, []string{"-hub", l.URL(), "-identity", "dropped", "-workflow", workflowDir}, &out2, &errOut)
 	}()
+	// Drop the link only once Run has finished starting; closing the peer
+	// mid-handshake makes Start fail and Run exit early. The broker registers
+	// the peer before Run has read hello_ok, but Run prints its address line
+	// (to out2) only once Start has completed, so wait for that.
+	testutil.Eventually(t, settle, func() bool { return strings.Contains(out2.String(), AddrLinePrefix) }, "second Run never printed its address")
 	p2 := peerFor(t, b, "dropped")
 	_ = p2.Close()
 	select {
