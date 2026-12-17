@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.251.1)
+
+### Fixed
+
+- Sandbox Jobs that are not enrolled in the GitHub read relay are now told at the top of their prompt why `gh` is unauthenticated and what to do instead (read the checkout and PR snapshot, name the missing read, ask for `agent_sandbox.job.github_read_proxy`), rather than looping on the anonymous rate limit ([#24623](https://github.com/hivecommons/hive/issues/24623)).
+
 ## 2026-12-17 (v6.251.0)
 
 ### Added
