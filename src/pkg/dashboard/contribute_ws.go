@@ -7182,7 +7182,10 @@ func (h *ContributeWSHub) tickLeaseLifecycle(now time.Time) {
 	// their contributor lane was absent. releaseOrphanedFixes runs this
 	// release only when a fix-capable relay hits a task boundary, so without
 	// this sweep an expired lease would hold its slot in flight and keep its
-	// PRs out of the global queue until some relay somewhere went ready.
+	// PRs out of the global queue until some relay somewhere went ready. A
+	// dispatch a live connection still holds is re-armed, not released, so a
+	// long fix without progress pings is never requeued mid-run (#24787
+	// review).
 	h.sweepExpiredFixLeases(h.fixQueue())
 
 	// A run stage waiting on a taker must outlive leaseTTL; extend those
