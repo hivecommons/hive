@@ -51,9 +51,9 @@ func TestMain(m *testing.M) {
 	for _, v := range []string{"TMUX", "TMUX_PANE", "HIVE_AGENT_SESSION"} {
 		os.Unsetenv(v)
 	}
-	tmuxDir, err := os.MkdirTemp("", "dashboard-test-tmux-")
-	if err != nil {
-		panic("dashboard TestMain: cannot create temp tmux dir: " + err.Error())
+	tmuxDir, tmuxErr := os.MkdirTemp("", "dashboard-test-tmux-")
+	if tmuxErr != nil {
+		panic("dashboard TestMain: cannot create temp tmux dir: " + tmuxErr.Error())
 	}
 	os.Setenv("TMUX_TMPDIR", tmuxDir)
 
@@ -90,7 +90,7 @@ func TestMain(m *testing.M) {
 	// at a per-run temp file before any test constructs a server. Tests that
 	// need specific on-disk content already use loadFromDiskPath with their
 	// own files, so none depend on the production default.
-	testDataDir, err = os.MkdirTemp("", "dashboard-test-data-")
+	testDataDir, err := os.MkdirTemp("", "dashboard-test-data-")
 	if err != nil {
 		panic("dashboard TestMain: cannot create temp data dir: " + err.Error())
 	}
