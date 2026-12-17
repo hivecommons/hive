@@ -281,6 +281,12 @@ function acquireLease(conn, task) {
   state.leases.by_task[task.task_id] = {
     task_id: task.task_id,
     contributor_id: conn.contributor_id,
+    // Leases are owned by the connection that acquired them, so the close
+    // handler can release exactly this socket's leases — every connection
+    // here authenticates as the fixture's one contributor, so a
+    // contributor_id match would let a stale socket's late close wipe the
+    // lease a reconnected socket is actively working (#24627 review).
+    connection_id: conn.id,
     acquired_at: new Date().toISOString(),
   };
   const held = state.leases.by_contributor[conn.contributor_id] || (state.leases.by_contributor[conn.contributor_id] = []);
@@ -351,9 +357,13 @@ function handleConnection(ws, fixture) {
 
   // The next task this hub has not handed out yet. Task objects are shared
   // with state.tasks, so assignment marks survive across connections.
+  // 'disconnected' tasks are back in the pool: the real hub requeues a task
+  // whose lease it reclaimed on disconnect, so a relay that reconnects (or a
+  // second one) is offered it again on its next ready; the state endpoint
+  // shows 'disconnected' for the gap between the drop and the re-offer.
   const nextUnassignedTask = () => fixture.tasks.find((t) => {
     const ts = taskState(t.task_id);
-    return !ts || ts.state === 'pending';
+    return !ts || ts.state === 'pending' || ts.state === 'disconnected';
   });
 
   ws.on('message', (data) => {
@@ -531,7 +541,7 @@ function handleConnection(ws, fixture) {
     // fake hub must too or the state endpoint would lie about it.
     for (const taskId of Object.keys(state.leases.by_task)) {
       const lease = state.leases.by_task[taskId];
-      if (lease.contributor_id === conn.contributor_id) {
+      if (lease.connection_id === conn.id) {
         delete state.leases.by_task[taskId];
         const held = state.leases.by_contributor[lease.contributor_id];
         if (held) {
@@ -681,7 +691,8 @@ function main() {
 
   // A fixture server must not outlive its test: with no traffic at all, exit
   // after the timeout so a forgotten container does not leak forever. Any
-  // connection or frame resets the clock the way the smoke test's hub does.
+  // new connection or HTTP request resets the clock; an established socket
+  // exchanging only frames does not.
   const IDLE_TIMEOUT_MS = Number(process.env.FAKEHUB_IDLE_TIMEOUT_MS || 0);
   if (IDLE_TIMEOUT_MS > 0) {
     let lastActivity = Date.now();

@@ -97,7 +97,12 @@ fields are ignored, never removed):
 Task `state` is one of `pending`, `assigned`, `working`, `completed`,
 `failed`, `declined`, `revoked`, `disconnected`. A lease is released on
 completion, failure, decline, revoke and disconnect — the last two are the
-guarantees a relay client most needs to prove.
+guarantees a relay client most needs to prove. A lease is owned by the
+connection that acquired it (`connection_id` in the `by_task` view), so only
+that socket's close releases it. A task whose lease was reclaimed on
+disconnect returns to the available pool — it stays `disconnected` in the
+state view until a later `ready` is offered it again, the way the real hub
+requeues a reclaimed task.
 
 ## The fake AI tool (`fake-claude`)
 
