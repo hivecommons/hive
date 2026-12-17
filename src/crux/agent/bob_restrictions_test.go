@@ -2,6 +2,8 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -239,5 +241,58 @@ func TestBobGuardHostStateCommandsMatchHubDenyList(t *testing.T) {
 	got := strings.Join(bobguard.HostStateCommands, ",")
 	if want := strings.Join(fromHub, ","); got != want {
 		t.Errorf("bobguard.HostStateCommands = %s, hub list = %s", got, want)
+	}
+}
+
+func TestBobRestrictionFileCurrent(t *testing.T) {
+	denied := []string{"git push"}
+	dir := t.TempDir()
+	path := filepath.Join(dir, bobSettingsFileName)
+	good := withBobDeniedCommands(map[string]any{"theme": "x"}, denied)
+	hook := bobguard.HookCommand("/bin/hive-bob-guard", denied)
+	good = bobguard.WithGuardHook(good, hook)
+	body, _ := json.Marshal(good)
+	write := func(b []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(body)
+	if !bobRestrictionFileCurrent(path, body, denied, hook) {
+		t.Error("file carrying deny rules and hook should be current")
+	}
+	write([]byte(`{"theme":"x"}`))
+	if bobRestrictionFileCurrent(path, body, denied, hook) {
+		t.Error("file stripped of deny rules must not be current")
+	}
+	write([]byte("not json"))
+	if bobRestrictionFileCurrent(path, body, denied, hook) {
+		t.Error("unparseable file must not be current")
+	}
+	if bobRestrictionFileCurrent(filepath.Join(dir, "missing.json"), body, denied, hook) {
+		t.Error("unreadable file must not be current")
+	}
+}
+
+func TestWriteBobRestrictionFileUnwritableDir(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses file permissions")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, bobSettingsFileName)
+	if err := os.WriteFile(path, []byte("old"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	err := writeBobRestrictionFile(path, []byte("new"))
+	if !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("err = %v, want permission error", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "old" {
+		t.Errorf("content = %q, want old left in place", got)
 	}
 }

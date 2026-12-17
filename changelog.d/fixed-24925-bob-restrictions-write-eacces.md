@@ -1,1 +1,1 @@
-- Relaunching a Bob agent whose settings file is owned by the agent UID no longer logs a "bob restrictions: write failed" warning; the hive replaces the file when it can and otherwise leaves the existing deny rules in place (#24925).
+- Relaunching a Bob agent whose settings file is owned by the agent UID now replaces the file when the hive can, and otherwise logs an Info only if the existing file still carries the deny rules and guard hook; if it does not, the "bob restrictions: write failed" warning stays (#24925).

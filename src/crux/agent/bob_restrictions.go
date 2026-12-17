@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -293,8 +295,10 @@ func (m *Manager) applyBobCommandDenials(agentName, home string, uid int, r bobR
 	// Global hooks run in every folder, so the guard hook lives here for the
 	// hub path. Without the helper binary Bob's own prefix matching is all
 	// that applies, which the log says.
+	hookCmd := ""
 	if bin := bobGuardBinary(); bin != "" {
-		settings = bobguard.WithGuardHook(settings, bobguard.HookCommand(bin, r.DeniedCommands))
+		hookCmd = bobguard.HookCommand(bin, r.DeniedCommands)
+		settings = bobguard.WithGuardHook(settings, hookCmd)
 	} else {
 		m.logger.Warn("bob restrictions: hive-bob-guard not found; only Bob's prefix matching applies",
 			"agent", agentName)
@@ -310,11 +314,12 @@ func (m *Manager) applyBobCommandDenials(agentName, home string, uid int, r bobR
 	}
 	for path, body := range files {
 		if err := writeBobRestrictionFile(path, body); err != nil {
-			if errors.Is(err, fs.ErrPermission) {
+			if errors.Is(err, fs.ErrPermission) && bobRestrictionFileCurrent(path, out, r.DeniedCommands, hookCmd) {
 				// The agent UID owns the file and directory from the previous
-				// launch and the hive cannot replace them. The earlier deny
-				// rules stay in force, so this is not an error (#24925).
-				m.logger.Info("bob restrictions: file owned by agent, left as is", "agent", agentName, "path", path)
+				// launch and the hive cannot replace them, but the file on
+				// disk already carries the deny rules (and the guard hook
+				// when the helper exists), so nothing needs repair (#24925).
+				m.logger.Info("bob restrictions: file owned by agent already carries the deny rules", "agent", agentName, "path", path)
 				return
 			}
 			m.logger.Warn("bob restrictions: write failed", "agent", agentName, "path", path, "error", err)
@@ -339,7 +344,9 @@ func (m *Manager) applyBobCommandDenials(agentName, home string, uid int, r bobR
 
 // writeBobRestrictionFile writes body to path. When the existing file is not
 // writable (left owned by the agent UID by a previous launch), it removes the
-// file and writes again, which only needs write access to the directory.
+// file and writes again, which only needs write access to the directory. When
+// the agent UID also owns the directory (ownAgentDir ran on the previous
+// launch) the remove fails too and the original error is returned.
 func writeBobRestrictionFile(path string, body []byte) error {
 	err := os.WriteFile(path, body, config.BobSettingsFileMode)
 	if err == nil || !errors.Is(err, fs.ErrPermission) {
@@ -349,6 +356,31 @@ func writeBobRestrictionFile(path string, body []byte) error {
 		return err
 	}
 	return os.WriteFile(path, body, config.BobSettingsFileMode)
+}
+
+// bobRestrictionFileCurrent reports whether the file at path, which the hive
+// could not overwrite, already enforces what the hive would have written. The
+// agent UID owns the file and can edit it, so this reads it instead of
+// assuming. The marker is compared byte for byte; settings.json is current
+// when merging the deny list and guard hook into its own content changes
+// nothing.
+func bobRestrictionFileCurrent(path string, want []byte, denied []string, hookCmd string) bool {
+	have, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	if filepath.Base(path) != bobSettingsFileName {
+		return bytes.Equal(have, want)
+	}
+	var cur, merged map[string]any
+	if json.Unmarshal(have, &cur) != nil || json.Unmarshal(have, &merged) != nil {
+		return false
+	}
+	merged = withBobDeniedCommands(merged, denied)
+	if hookCmd != "" {
+		merged = bobguard.WithGuardHook(merged, hookCmd)
+	}
+	return reflect.DeepEqual(cur, merged)
 }
 
 // applyBobAgentConfig is the launch hook for MCP connections and restrictions.
