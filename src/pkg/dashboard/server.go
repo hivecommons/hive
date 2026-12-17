@@ -1243,6 +1243,26 @@ type InferenceBackend struct {
 	ModelsFallback bool `json:"models_fallback,omitempty"`
 }
 
+// FrontendDoctor is one connected hive doctor: a person running a Clanker as
+// the hive-doctor role. Login is the authenticated contributor's GitHub
+// login, never a client-supplied display name, so the row reads as the person
+// and not as a synthetic agent.
+type FrontendDoctor struct {
+	Login string `json:"login"`
+	Role  string `json:"role"`
+	Since string `json:"since,omitempty"`
+}
+
+// FrontendClankerAgent is one live hive agent a contributor is running in a
+// ClankeR. It is keyed by CONNECTION, so it never merges with or relabels the
+// hive's own in-process agent of the same role. Login is the authenticated
+// contributor; Role is the hive agent role the connection was admitted for.
+type FrontendClankerAgent struct {
+	Login string `json:"login"`
+	Role  string `json:"role"`
+	Since string `json:"since,omitempty"`
+}
+
 type FrontendAgent struct {
 	Name        string `json:"name"`
 	ID          string `json:"id"`
@@ -2311,6 +2331,12 @@ func (s *Server) Start() error {
 	// or, on a hosted spoke, by the Ingress's 302 to the hub login, neither of
 	// which a browser will apply as CSS.
 	s.mux.HandleFunc("GET /branding/custom.css", s.handleBrandingCSS)
+
+	// Hive Doctors detail (hivecommons/hive#24939): the same self-report
+	// identity rows the hive files, fetched lazily when a doctor row is
+	// opened so the agent-status payload stays small. Authenticated like
+	// every other dashboard read.
+	s.mux.HandleFunc("GET /api/doctors/identity", s.handleDoctorIdentity)
 
 	s.mux.Handle("GET /", webstatic.FileServer(staticContent))
 
@@ -4355,6 +4381,15 @@ func (s *Server) buildFrontendInception() *FrontendInception {
 // cadence. Skipped if a full status was broadcast within the last 5 seconds
 // to avoid redundant renders on the frontend.
 func (s *Server) BroadcastAgentStatus(payload *AgentStatusPayload) {
+	// The fast agent-only payload is built without the hub, so stamp the
+	// server's runner record here before it is cached or sent: an agent a
+	// live admitted Clanker is running reads as clanker, everything else as
+	// in-hive (see ClankerAgentRoles).
+	if payload != nil {
+		now := time.Now()
+		payload.ClankerAgents = s.contributeHub.ClankerAgents(now)
+		payload.Doctors = s.contributeHub.ClankerDoctors(now)
+	}
 	// Refresh the cached snapshot FIRST, ahead of the skip below: even when the
 	// SSE frame is redundant, /api/status and the SSE replay frame must not be
 	// left serving eval-cycle-old liveness (#7526).
@@ -4383,6 +4418,10 @@ func (s *Server) BroadcastAgentStatusNow(payload *AgentStatusPayload) {
 	if payload == nil {
 		return
 	}
+	// Same server-derived Clanker runs and doctor list as BroadcastAgentStatus.
+	now := time.Now()
+	payload.ClankerAgents = s.contributeHub.ClankerAgents(now)
+	payload.Doctors = s.contributeHub.ClankerDoctors(now)
 	// Refresh the cached snapshot immediately so /api/status stays fresh.
 	s.RefreshAgentSnapshot(payload)
 

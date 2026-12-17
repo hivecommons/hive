@@ -14,7 +14,7 @@ import (
 	"github.com/hivecommons/hive/pkg/tui/panes"
 )
 
-// relayFake stands in for the relay launcher, contribute-stop and the PID
+// relayFake stands in for the relay launcher, the relay stop and the PID
 // record, so the overlay's relay controls are exercised without a container.
 type relayFake struct {
 	mu      sync.Mutex

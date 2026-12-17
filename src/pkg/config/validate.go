@@ -705,6 +705,11 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.validateContributorFirst(); err != nil {
 		return err
 	}
+	// Clanker-run hive agents: both dimensions ship empty, so a grant that
+	// names an unpermitted role could never take effect (clanker_agents.go).
+	if err := c.validateClankerAgents(); err != nil {
+		return err
+	}
 	return nil
 }
 

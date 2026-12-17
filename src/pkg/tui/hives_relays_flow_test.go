@@ -86,8 +86,8 @@ func TestHivesRelayLifecycleMessages(t *testing.T) {
 		t.Errorf("an exited launcher is not reported:\n%s", h.view())
 	}
 
-	h.send(t, hivesRelayStoppedMsg{overlayID: id, name: name, err: errors.New("contribute-stop failed")})
-	if !strings.Contains(h.view(), "contribute-stop failed") {
+	h.send(t, hivesRelayStoppedMsg{overlayID: id, name: name, err: errors.New("relay stop failed")})
+	if !strings.Contains(h.view(), "relay stop failed") {
 		t.Errorf("a failed stop is not shown:\n%s", h.view())
 	}
 
@@ -255,11 +255,14 @@ func TestDefaultRelayEnvOverAnEmptyStore(t *testing.T) {
 	if want := "HIVE_CONTRIBUTOR_CONFIG_DIR=" + store.InstanceDir("r1"); cmd.Env[len(cmd.Env)-1] != want {
 		t.Errorf("watch view env ends %q, want %q", cmd.Env[len(cmd.Env)-1], want)
 	}
-	if got := justCommand(context.Background(), "contribute-stop", "r1").Args; len(got) < 5 || got[1] != "--justfile" || got[len(got)-1] != "r1" {
+	if got := justCommand(context.Background(), "contribute-hive-instance", "r1").Args; len(got) < 5 || got[1] != "--justfile" || got[len(got)-1] != "r1" {
 		t.Errorf("just argv = %v", got)
 	}
-	if err := env.stopRelay(context.Background(), "r1"); err == nil || !strings.Contains(err.Error(), "contribute-stop r1") {
-		t.Errorf("stopRelay without just = %v", err)
+	// #24535: stopping goes through hivectl's own relay control now, not
+	// just, so an empty store (no PID records, no just on PATH) stops
+	// cleanly: a relay that is not running stops successfully.
+	if err := env.stopRelay(context.Background(), "r1"); err != nil {
+		t.Errorf("stopRelay over an empty store = %v, want nil", err)
 	}
 	if _, err := env.startRelay("r1"); err == nil || !strings.Contains(err.Error(), "contribute-hive-instance r1") {
 		t.Errorf("startRelay without just = %v", err)

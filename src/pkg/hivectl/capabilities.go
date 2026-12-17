@@ -32,6 +32,11 @@ const (
 	// reported separately by `hivectl capabilities` as feature availability.
 	FeatureAILoginClaude = "ai_login.claude"
 
+	// FeatureAILoginStatus means this hivectl has `hivectl ai-login status`
+	// (#24846 H25): the sign-in state and kind (subscription or API key) of
+	// every AI tool on the host, schema hive.ai_login.status/v1.
+	FeatureAILoginStatus = "ai_login.status"
+
 	// FeatureGitHubSignInStdin means this hivectl has
 	// `hivectl contribute github-sign-in --stdin` (#24539): a GitHub sign-in
 	// handed over on stdin and stored 0600, with `github-sign-out` to clear it.
@@ -134,7 +139,7 @@ func Features() []string {
 		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume, FeatureRelayStatusQuota,
 		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable,
 		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit, FeatureHivesAuditJSON, FeatureHivesAuditCost,
-		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit,
+		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit, FeatureAILoginStatus,
 	}
 	sort.Strings(features)
 	return features

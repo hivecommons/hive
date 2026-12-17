@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.279.1)
+
+### Changed
+
+- The Hives overlay of `hivectl tui --hives` now stops relays through hivectl's own relay control (the code `hivectl relay stop` runs) instead of shelling out to `just contribute-stop`, so the overlay's stop path needs no hive checkout and no `just`. Starting a relay from the overlay still uses `just contribute-hive-instance` until `hivectl relay start` exists. ([#24535](https://github.com/hivecommons/hive/issues/24535))
+
+## 2026-12-17 (v6.279.0)
+
+### Added
+
+- `hivectl hives audit` now shows each finished task's cost: terminal rows carry `cost_usd` with `cost_status` `priced` or `estimated`, or `cost_status: "unknown"` with a `cost_reason`, advertised as the `hives.audit_cost` feature. The relay records only token counts and the model on the row and hivectl prices them from the hub's list-price table, so a client such as Forager can show spend ([#24846](https://github.com/hivecommons/hive/issues/24846) H18).
+- `hivectl relay permit <name>` lets a relay that reached `HIVE_MAX_NEW_TASKS` (or started with `HIVE_FIX_ONLY`) take one more new task without a restart, and `relay status` reports the cap as `batch` (#24846 H21)
+
+### Fixed
+
+- The `Sign-off survives the squash` check now accepts, on a PR carrying `merge-method/merge`, any commit authored and signed off by its own author — not only bot-authored ones — and the hive's stage lane elects that label (and lands the PR with a merge commit) for a self-signed fix a trusted merger pushed onto someone else's PR, so a maintainer's review fix no longer strands the contributor's PR behind a permanently red required check (#24908).
+- Hub upgrade targets are now monotonic per release channel: a resolution that cannot prove a newer build (a rate-limited GHCR probe, a failed GitHub commit listing, a stale channel cache) falls back to the newest target the channel already offered instead of the channel tag's older commit, and an upgrade instruction whose target is not proven newer than the running build is withheld rather than delivered as a silent rollback.
+
 ## 2026-12-17 (v6.278.0)
 
 ### Added

@@ -675,7 +675,16 @@ Details worth knowing:
 ```bash
 hivectl ai-login claude -o json            # run the sign-in flow
 hivectl ai-login claude --status -o json   # check the current sign-in state
+hivectl ai-login status -o json            # state and kind for every AI tool
 ```
+
+`ai-login status` (`hive.ai_login.status/v1`) lists Claude Code, Codex and
+Gemini CLI with a `state` and a `kind` (`subscription`, `api_key` or `none`).
+Only presence and kind are read, never a token or key. Codex and Gemini report
+`unknown` rather than `signed_out` when nothing is found, since they can keep
+a login in an OS keyring. The Codex (`~/.codex/auth.json`) and Gemini
+(`~/.gemini/oauth_creds.json`) file layouts are read as documented by those
+tools and have not been verified against every release.
 
 Signing Claude Code in normally means running `claude` in a terminal and
 typing `/login` there. A contributor who drives their relays from a desktop
@@ -2198,6 +2207,8 @@ hivectl relay permit acme-opus              # let a capped relay take one more n
 ```
 
 `relay stop` stops a container relay with its recorded runtime (a krun container is removed, since the stop signal never reaches the guest) and sends a native relay SIGTERM, then SIGKILL after 10 seconds, ending its tmux session. A native PID that no longer runs `contributor-relay` is never signaled. The relay's own shutdown drops its hub connection, which releases a task it held. Stopping a relay that is not running succeeds and reports `stopped`. No verb prints or takes a token.
+
+The Hives overlay of `hivectl tui --hives` stops a relay through this same control (in-process, the code `relay stop` runs), so the overlay's stop path needs no checkout and no `just` either. Starting a relay from the overlay still runs `just contribute-hive-instance <name>`; `relay start` — launching the contributor container from hivectl itself, with the runtime detection, image pin, mounts and staging the Justfile recipe carries — is the remaining verb of #24535.
 
 `relay drain` asks the running relay to stop asking for new work: its current task runs to completion, then it stays connected and idle until `relay resume`. The request is `relay-control.json` in the instance directory, which the relay checks every 2 seconds, so it reaches native, container and krun relays alike without a new signal. It names the run it is meant for (the `pid` and `started_at` the relay wrote to `relay-status.json`), so a restarted relay is never drained by a request left for an earlier one. A work request the relay sent before the drain arrived can still be answered with one task. Draining a drained relay and resuming a relay that is not drained both succeed with `changed: false`; draining a relay that is not running fails.
 
