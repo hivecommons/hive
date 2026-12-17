@@ -26575,6 +26575,72 @@
       }
     },
     "/api/contributors/{id}/model-exception": {
+      "get": {
+        "tags": [
+          "Contributors"
+        ],
+        "summary": "Read a contributor's model exception",
+        "description": "Requires dashboard authentication and the owner role. Returns the stored exception and the revision to use as If-Match on an update or removal.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Contributor ID or GitHub username"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Contributor model exception settings",
+            "headers": {
+              "ETag": {
+                "description": "Current model exception revision",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "github_username",
+                    "trust_tier",
+                    "model_exception",
+                    "revision"
+                  ],
+                  "properties": {
+                    "github_username": {
+                      "type": "string"
+                    },
+                    "trust_tier": {
+                      "type": "string"
+                    },
+                    "model_exception": {
+                      "type": "object",
+                      "nullable": true,
+                      "description": "Stored exception, or null when none is set"
+                    },
+                    "revision": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "404": {
+            "description": "Contributor not found"
+          }
+        }
+      },
       "put": {
         "tags": [
           "Contributors"
