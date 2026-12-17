@@ -331,6 +331,22 @@ func (s *HubServer) bulkRestartOrUpgrade(h *SaaSHive, id, username, action strin
 	}
 	latestSHA := reach.SHA
 
+	// Resolve the target before locking: GHCR must not serialize bulk workers.
+	// Once locked, use current schedule state and hold the lock through arming
+	// so a scheduled sweep cannot spend the same window in between.
+	s.upgradeScheduleMu.Lock()
+	defer s.upgradeScheduleMu.Unlock()
+	if action == bulkActionUpgrade && latestSHA != "" {
+		stored := loadSaaSHive(id)
+		if stored == nil {
+			return BulkHiveResult{HiveID: id, Error: "hive not found"}
+		}
+		if err := s.consumeManualUpgradeWindow(stored, reach.Channel, username); err != nil {
+			s.logger.Warn("bulk upgrade not armed — could not consume scheduled window", "hive_id", id, "error", err)
+			return BulkHiveResult{HiveID: id, Error: "could not record the scheduled upgrade"}
+		}
+	}
+
 	// Heartbeat-delivered — no hub kubectl push. An upgrade is delivered by arming
 	// heartbeatUpgrade below; a plain restart is delivered by arming the
 	// durable RequestedRestartAt, which the heartbeat path turns into

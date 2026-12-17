@@ -66,10 +66,14 @@ func TestManualUpgradeConsumesOnlyAnOpenSchedule(t *testing.T) {
 	for _, tc := range []struct {
 		name, mode, fireDate, nextTarget string
 		hour                             int
+		bulk                             bool
 	}{
-		{"daily open", AutoUpgradeModeDaily, "2026-12-15", "", 13},
-		{"daily before window", AutoUpgradeModeDaily, "", scheduleTargetB, 12},
-		{"weekly open", AutoUpgradeModeWeekly, "2026-12-15", "", 13},
+		{"daily open", AutoUpgradeModeDaily, "2026-12-15", "", 13, false},
+		{"daily before window", AutoUpgradeModeDaily, "", scheduleTargetB, 12, false},
+		{"weekly open", AutoUpgradeModeWeekly, "2026-12-15", "", 13, false},
+		{"bulk daily open", AutoUpgradeModeDaily, "2026-12-15", "", 13, true},
+		{"bulk daily before window", AutoUpgradeModeDaily, "", scheduleTargetB, 12, true},
+		{"bulk weekly open", AutoUpgradeModeWeekly, "2026-12-15", "", 13, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, now := scheduleActionFixture(t, tc.mode, tc.hour)
@@ -82,10 +86,19 @@ func TestManualUpgradeConsumesOnlyAnOpenSchedule(t *testing.T) {
 			if h := loadSaaSHive(scheduleActionHive); tc.hour == 13 && !strings.Contains(h.AutoUpgradeHoldReason, "staggered") {
 				t.Fatalf("expected a stagger hold, got %q", h.AutoUpgradeHoldReason)
 			}
-			rec := httptest.NewRecorder()
-			s.handleUpgradeHive(rec, manualUpgradeReq(scheduleActionHive, "alice"))
-			if rec.Code != http.StatusOK || s.heartbeatUpgrade[scheduleActionHive] != scheduleTargetA {
-				t.Fatalf("manual upgrade did not arm A: %d %s", rec.Code, rec.Body)
+			if tc.bulk {
+				if result := s.applyBulkAction(bulkActionUpgrade, "", scheduleActionHive, "alice"); !result.Ok {
+					t.Fatalf("bulk upgrade failed: %+v", result)
+				}
+			} else {
+				rec := httptest.NewRecorder()
+				s.handleUpgradeHive(rec, manualUpgradeReq(scheduleActionHive, "alice"))
+				if rec.Code != http.StatusOK {
+					t.Fatalf("manual upgrade failed: %d %s", rec.Code, rec.Body)
+				}
+			}
+			if got := s.heartbeatUpgrade[scheduleActionHive]; got != scheduleTargetA {
+				t.Fatalf("manual upgrade armed %q, want %q", got, scheduleTargetA)
 			}
 			h := loadSaaSHive(scheduleActionHive)
 			if h.AutoUpgradeLastFired != tc.fireDate || h.AutoUpgradeHoldReason != "" {

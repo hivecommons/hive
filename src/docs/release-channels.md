@@ -239,7 +239,18 @@ normal path is:
 5. **Need it now?** Once `stable` itself points at the desired build,
    **Upgrade now** skips the automatic-upgrade wait for that hive and arms the
    rollout immediately. It does not promote `stable`; it only follows the channel
-   value that already exists.
+   value that already exists. During an open daily or weekly window,
+   **Upgrade now** and bulk **Upgrade** count as that window's upgrade:
+   the schedule won't restart the hive again if the channel advances.
+   Upgrading before the window opens leaves it available.
+
+   Owners and hub admins can use **Start now** on a delayed scheduled
+   upgrade to skip its staggered wait. The upgrade still uses the normal
+   wave, health, and spoke drain gates. **Move** picks a time later today
+   in Eastern time, before or after the normal slot. The one-off time
+   replaces the staggered slot without waiting for a quiet branch; it
+   doesn't change the recurring schedule. **Cancel** restores today's
+   normal slot. Re-saving the same schedule does not reopen a used window.
 
 With passing promotion gates and an unpaused instant upgrade policy, a rough
 timing budget after a fix merges is: **24 hours of soak + up

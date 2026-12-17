@@ -716,22 +716,11 @@ func (s *HubServer) handleUpgradeHive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.AutoUpgrade {
-		now := autoUpgradeHoldNow()
-		// During a delay, including a move to later today, a manual roll
-		// replaces the open normal window. An override can also open it early.
-		decision := shouldAutoUpgradeNowForChannel(h.AutoUpgradeMode, h.AutoUpgradeLastFired, reach.Channel, now)
-		if decision.FireDate == "" {
-			decision, _ = hiveUpgradeSchedule(h, reach.Channel, now)
-		}
-		if decision.FireDate != "" {
-			if err := s.consumeUpgradeWindow(h, decision.FireDate, username, now); err != nil {
-				s.mu.Unlock()
-				s.logger.Warn("manual upgrade not armed — could not consume scheduled window", "hive_id", id, "error", err)
-				http.Error(w, `{"error":"could not record the scheduled upgrade"}`, http.StatusInternalServerError)
-				return
-			}
-		}
+	if err := s.consumeManualUpgradeWindow(h, reach.Channel, username); err != nil {
+		s.mu.Unlock()
+		s.logger.Warn("manual upgrade not armed — could not consume scheduled window", "hive_id", id, "error", err)
+		http.Error(w, `{"error":"could not record the scheduled upgrade"}`, http.StatusInternalServerError)
+		return
 	}
 	for i := range s.registry.Hives {
 		if s.registry.Hives[i].ID == id {
@@ -1661,9 +1650,10 @@ func (s *HubServer) reconcileAutoUpgrades(onlyID, actor string) scheduledUpgrade
 				continue
 			}
 		}
-		// Merge debounce applies to automatic chase-latest rolls, not an
-		// explicit start or a time the operator picked. A debounced hive
-		// takes no wave slot and does not consume its window.
+		// Merge debounce batches automatic chase-latest rolls (#5391).
+		// Manual, bulk, and pinned upgrades do not wait for a quiet branch.
+		// Neither does an explicit scheduled start or operator-picked time:
+		// another merge must not silently move the time the operator chose.
 		if !startEarly && rescheduled == nil {
 			debounce := shouldDebounceAutoUpgrade(
 				autoUpgradeDebounceState{
@@ -1748,6 +1738,8 @@ func (s *HubServer) reconcileAutoUpgrades(onlyID, actor string) scheduledUpgrade
 		if startEarly {
 			startedBy = actor
 		}
+		// Persist the fire before arming delivery. If the hub crashes after
+		// arming, the next sweep must not start a second roll for this window.
 		if decision.FireDate != "" {
 			if err := s.consumeUpgradeWindow(&h, decision.FireDate, startedBy, holdNow); err != nil {
 				s.logger.Warn("scheduled upgrade not armed — could not consume window",
@@ -1785,7 +1777,8 @@ func (s *HubServer) reconcileAutoUpgrades(onlyID, actor string) scheduledUpgrade
 				break
 			}
 		}
-		// Heartbeat-delivered: the spoke reads UpgradeTo on its next beat.
+		// Heartbeat is the delivery path, not a fallback. The hub-side
+		// kubectl push was retired; the spoke collects UpgradeTo itself.
 		if s.heartbeatUpgrade == nil {
 			s.heartbeatUpgrade = make(map[string]string)
 		}

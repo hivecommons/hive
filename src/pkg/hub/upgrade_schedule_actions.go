@@ -18,11 +18,14 @@ func (r *upgradeReschedule) today(now time.Time) bool {
 		return false
 	}
 	loc, err := autoUpgradeLocation()
-	return err == nil && r.At.In(loc).YearDay() == now.In(loc).YearDay() && r.At.In(loc).Year() == now.In(loc).Year()
+	return err == nil && r.At.In(loc).Format(autoUpgradeDateFormat) == now.In(loc).Format(autoUpgradeDateFormat)
 }
 
 func (r *upgradeReschedule) holdReason() string {
-	loc, _ := autoUpgradeLocation() // only used for an active ET override
+	loc, err := autoUpgradeLocation()
+	if err != nil {
+		return "rescheduled by " + r.By
+	}
 	return "rescheduled to " + r.At.In(loc).Format("15:04") + " ET today by " + r.By
 }
 
@@ -53,6 +56,25 @@ func hiveUpgradeSchedule(h *SaaSHive, channel string, now time.Time) (autoUpgrad
 func (h *SaaSHive) clearUpgradeHold() {
 	h.AutoUpgradeHoldReason = ""
 	h.AutoUpgradeHoldAt = time.Time{}
+}
+
+// consumeManualUpgradeWindow spends an open scheduled window when the operator
+// queues an upgrade. The caller holds upgradeScheduleMu through arming.
+func (s *HubServer) consumeManualUpgradeWindow(h *SaaSHive, channel, actor string) error {
+	if !h.AutoUpgrade {
+		return nil
+	}
+	now := autoUpgradeHoldNow()
+	// A manual upgrade can replace the normal open window even if it was
+	// moved later today. An override can also open the window early.
+	decision := shouldAutoUpgradeNowForChannel(h.AutoUpgradeMode, h.AutoUpgradeLastFired, channel, now)
+	if decision.FireDate == "" {
+		decision, _ = hiveUpgradeSchedule(h, channel, now)
+	}
+	if decision.FireDate == "" {
+		return nil
+	}
+	return s.consumeUpgradeWindow(h, decision.FireDate, actor, now)
 }
 
 // consumeUpgradeWindow persists the fire before delivery, under upgradeScheduleMu.
