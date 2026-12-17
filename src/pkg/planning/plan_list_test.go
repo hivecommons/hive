@@ -65,3 +65,51 @@ func TestListPlans_NilAndEmptyStores(t *testing.T) {
 		t.Fatalf("nil store value: want empty, got %+v", got)
 	}
 }
+
+func TestPlanStateOf_Buckets(t *testing.T) {
+	cases := []struct {
+		name string
+		p    PlanSummary
+		want string
+	}{
+		{"design revisions exhausted", PlanSummary{DesignStatus: DesignStatusNeedsHuman}, PlanStateDesignStuck},
+		{"design awaiting human", PlanSummary{DesignStatus: DesignStatusRequested}, PlanStateDesignReview},
+		{"design queued", PlanSummary{DesignStatus: DesignStatusQueued}, PlanStateDesign},
+		{"decompose stuck", PlanSummary{DecomposeFailed: true}, PlanStateStuck},
+		{"queued for architect", PlanSummary{PendingDecompose: true}, PlanStateQueued},
+		{"draft awaiting review", PlanSummary{PlanStatus: PlanStatusDraft}, PlanStateReview},
+		{"approved with open children", PlanSummary{PlanStatus: PlanStatusApproved, ChildrenOpen: 2}, PlanStateExecuting},
+		{"approved with no open children", PlanSummary{PlanStatus: PlanStatusApproved}, PlanStateDone},
+		{"bare epic falls back to queued", PlanSummary{}, PlanStateQueued},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := PlanStateOf(tc.p); got != tc.want {
+				t.Fatalf("PlanStateOf(%+v) = %q, want %q", tc.p, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestListOrder_Ranks(t *testing.T) {
+	cases := []struct {
+		name string
+		p    PlanSummary
+		want int
+	}{
+		{"design stuck first", PlanSummary{State: PlanStateDesignStuck}, 0},
+		{"design review first", PlanSummary{State: PlanStateDesignReview}, 0},
+		{"decompose stuck first", PlanSummary{DecomposeFailed: true}, 0},
+		{"draft awaiting review first", PlanSummary{PlanStatus: PlanStatusDraft}, 0},
+		{"draft still pending decompose is queued", PlanSummary{PlanStatus: PlanStatusDraft, PendingDecompose: true}, 1},
+		{"queued for architect second", PlanSummary{PendingDecompose: true}, 1},
+		{"approved last", PlanSummary{PlanStatus: PlanStatusApproved}, 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := listOrder(tc.p); got != tc.want {
+				t.Fatalf("listOrder(%+v) = %d, want %d", tc.p, got, tc.want)
+			}
+		})
+	}
+}
