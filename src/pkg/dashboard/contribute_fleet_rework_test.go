@@ -311,6 +311,8 @@ function ccIssueLinkHTML(item, label, extra) { var u = ccIssueURL(item); return 
 		jsFunc(t, body, "clankerInFlightLines") + "\n" +
 		jsFunc(t, body, "clankerIdleLine") + "\n" +
 		jsFunc(t, body, "clankerPendingReworkLine") + "\n" +
+		jsFunc(t, body, "clankerReworkNotice") + "\n" +
+		jsFunc(t, body, "clankerReworkDetailLine") + "\n" +
 		jsFunc(t, body, "ccPersonName") + "\n" +
 		jsFunc(t, body, "renderClankers") + `
 // Capacity 3, primary issue + two spawned fixes, nothing pending.
@@ -342,7 +344,9 @@ html = fleet.html;
 assert.doesNotMatch(html, /clanker-idle-rework/, 'idle line does not repeat the rework count');
 assert.equal((html.match(/waiting for rework/g) || []).length, 1, 'waiting for rework stated once');
 assert.doesNotMatch(html, /idle: no matching work/, 'idle reason replaced while rework waits');
-assert.match(html, /class="clanker-alert clanker-rework-pending" title="org\/r#2 \(build\), org\/r#3">&#9888; 2 PRs waiting for rework: <a class="cc-issue-link work-ref" href="https:\/\/x\/2">org\/r#2<\/a>, <a class="cc-issue-link work-ref" href="https:\/\/github.com\/org\/r\/issues\/3">org\/r#3<\/a><div class="clanker-alert-why cc-dots"><span class="clanker-rework-why">Not yet dispatched<\/span><span>fix queue 1<\/span><\/div><\/div>/, 'waiting-for-rework headline and its muted reason line');
+assert.match(html, /class="clanker-alert clanker-rework-pending" title="org\/r#2 \(build\), org\/r#3">&#9888; 2 PRs waiting for rework: <a class="cc-issue-link work-ref" href="https:\/\/x\/2">org\/r#2<\/a>, <a class="cc-issue-link work-ref" href="https:\/\/github.com\/org\/r\/issues\/3">org\/r#3<\/a><\/div>/, 'waiting-for-rework headline, no reason line when the hub gives none');
+assert.doesNotMatch(html, /Not yet dispatched|Not dispatched/, 'no reason line without an actionable reason (#24840)');
+assert.match(html, /<summary data-ux-tier="advanced">Relay details<\/summary><div class="clanker-relay-body"><div class="clanker-sub clanker-rework-detail cc-dots"><span>fix queue 1<\/span><\/div>/, 'fix queue depth under Relay details');
 assert.ok(html.indexOf('clanker-rework-pending') < html.indexOf('clanker-setup'), 'pending rework sits in the Now block');
 assert.match(html, /clanker-status idle/, 'status pill is idle');
 
@@ -351,8 +355,31 @@ renderClankers([{github_username: 'erin', parallel_capacity: 1, fix_mode: 'preem
   pending_rework_blocked: 'earlier fix dispatch fix-erin-1 is still booked in flight on a dropped connection; released at the relay\'s next ready',
   pending_rework_prs: [{repo: 'org/r', number: 9, url: 'https://x/9'}]}]);
 html = fleet.html;
-assert.match(html, /&#9888; 1 PR waiting for rework: <a class="cc-issue-link work-ref" href="https:\/\/x\/9">org\/r#9<\/a><div class="clanker-alert-why cc-dots"><span class="clanker-rework-why">Not dispatched: earlier fix dispatch fix-erin-1 is still booked[^<]*<\/span><span>fix queue 1<\/span><\/div>/, 'block reason on the muted line');
-assert.doesNotMatch(html, /Not yet dispatched/, 'generic wording gone when the hub explains');
+assert.match(html, /&#9888; 1 PR waiting for rework: <a class="cc-issue-link work-ref" href="https:\/\/x\/9">org\/r#9<\/a><\/div>/, 'no reason line in the alert for a self-clearing reason');
+assert.doesNotMatch(html, /Not (yet )?dispatched/, 'orphan reason is not on the card (#24840)');
+assert.match(html, /class="clanker-relay-body"><div class="clanker-sub clanker-rework-detail cc-dots"><span class="clanker-rework-blocked">Dispatch: earlier fix dispatch fix-erin-1 is still booked[^<]*<\/span><span>fix queue 1<\/span><\/div>/, 'orphan reason kept under Relay details');
+
+// #24840: AwaitReady, SlotsBusy, Backoff: no alert line, reason in Relay details.
+['waiting for the relay\'s next ready (fixes are served before new work)', 'all 1 fix slot(s) busy', 'retry backoff until 2026-12-17T15:00:00Z after 2 failed dispatch(es)'].forEach(function(r){
+  renderClankers([{github_username: 'ivy', fix_queue_depth: 1, pending_rework: 1, pending_rework_blocked: r,
+    pending_rework_prs: [{repo: 'org/r', number: 11, url: 'https://x/11'}]}]);
+  assert.doesNotMatch(fleet.html, /clanker-alert-why|Not dispatched/, 'no alert reason for: ' + r);
+  assert.ok(fleet.html.indexOf('class="clanker-relay-body"') < fleet.html.indexOf('Dispatch: ' + r), 'reason inside Relay details: ' + r);
+});
+
+// #24840: an actionable reason shows the hub's plain words, {at} in the viewer's zone.
+var offAt = '2026-12-17T14:00:00Z';
+renderClankers([{github_username: 'jo', stale: true, fix_queue_depth: 1, pending_rework: 1,
+  pending_rework_blocked: 'relay offline: no heartbeat within the presence window; the hive adopts the PR if the nudge stays unanswered',
+  pending_rework_blocked_actionable: true,
+  pending_rework_notice: 'Relay offline since {at}; the hive takes the PR over if it stays offline.',
+  pending_rework_notice_at: offAt,
+  pending_rework_prs: [{repo: 'org/r', number: 12, url: 'https://x/12'}]}]);
+html = fleet.html;
+var offLine = 'Not dispatched: Relay offline since ' + new Date(offAt).toLocaleString() + '; the hive takes the PR over if it stays offline.';
+assert.ok(html.indexOf('<div class="clanker-alert-why cc-dots"><span class="clanker-rework-why">' + offLine + '</span></div>') > 0, 'plain-language offline line in the alert');
+assert.ok(html.indexOf(offLine) < html.indexOf('class="clanker-relay-body"'), 'offline line sits in the alert, not Relay details');
+assert.doesNotMatch(html, /\{at\}/, 'placeholder replaced');
 
 // Five pending: three inline, the other two behind a closed disclosure.
 var five = [1,2,3,4,5].map(function(n){return {repo: 'org/r', number: n, url: 'https://x/' + n};});
@@ -571,6 +598,9 @@ func TestFleetReworkOrphanedDispatchIsNamedAndReleasedAtReady(t *testing.T) {
 	want := fmt.Sprintf(FleetReworkBlockedOrphan, orphanID) + "; relay last reported idle: " + taskUnavailableFixInFlight
 	if fc.PendingReworkBlocked != want {
 		t.Fatalf("block reason:\n got %q\nwant %q", fc.PendingReworkBlocked, want)
+	}
+	if fc.PendingReworkBlockedActionable || fc.PendingReworkNotice != "" {
+		t.Fatalf("orphan reason is not actionable (#24840): %+v", fc.FleetRework)
 	}
 
 	// `ready` on the new socket: the orphan is released (no attempt counted)

@@ -47,6 +47,7 @@ function clankerCapacityLine() { return '<span class="clanker-capacity">max para
 function clankerInFlightLines() { return ''; }
 function clankerIdleLine() { return ''; }
 function clankerPendingReworkLine() { return ''; }
+function clankerReworkDetailLine() { return ''; }
 function ccPaneSelectionActive() { return false; }
 function ccPaneScrollsRead() { return {}; }
 function ccPaneScrollsRestore() {}

@@ -190,8 +190,9 @@ func (h *ContributeWSHub) requeueLostRework(sched *fixqueue.Scheduler) int {
 
 // fleetReworkNotQueuedReason explains pending rework that is in no fix
 // queue: requeued at the relay's next ready while the budget lasts, else
-// waiting for the stage engine's re-nudge, due at the earliest time shown.
-func (h *ContributeWSHub) fleetReworkNotQueuedReason(pending []FleetReworkPR) string {
+// waiting for the stage engine's re-nudge, due at the earliest time shown
+// and returned as due (zero unless the requeue budget is spent).
+func (h *ContributeWSHub) fleetReworkNotQueuedReason(pending []FleetReworkPR) (string, time.Time) {
 	store := h.stageStoreOrShared()
 	interval := h.contributorRenudgeInterval()
 	var due time.Time
@@ -202,7 +203,7 @@ func (h *ContributeWSHub) fleetReworkNotQueuedReason(pending []FleetReworkPR) st
 			rec, _ = store.Get(key)
 		}
 		if !fixRecoveryExhausted(rec.ReworkRequeue, rec.NudgeHead) {
-			return FleetReworkBlockedLostDelivery
+			return FleetReworkBlockedLostDelivery, time.Time{}
 		}
 		base := rec.LastNudgeAt
 		if base.IsZero() {
@@ -216,7 +217,7 @@ func (h *ContributeWSHub) fleetReworkNotQueuedReason(pending []FleetReworkPR) st
 		}
 	}
 	if due.IsZero() {
-		return FleetReworkBlockedNotQueued
+		return FleetReworkBlockedNotQueued, time.Time{}
 	}
-	return fmt.Sprintf(FleetReworkBlockedNotQueuedDue, due.UTC().Format(time.RFC3339))
+	return fmt.Sprintf(FleetReworkBlockedNotQueuedDue, due.UTC().Format(time.RFC3339)), due
 }
