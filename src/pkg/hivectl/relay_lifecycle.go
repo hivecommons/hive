@@ -213,6 +213,7 @@ func InstanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 		status.Batch = &RelayBatchV1{MaxNewTasks: b.MaxNewTasks, EffectiveMaxNewTasks: b.EffectiveMaxNewTasks,
 			NewTasks: b.NewTasks, Permits: b.Permits, FixOnly: b.FixOnly}
 	}
+	control := ""
 	if snap.Control != nil {
 		control = *snap.Control
 	}
