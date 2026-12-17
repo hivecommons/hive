@@ -1,0 +1,1 @@
+- Older hosted hives on nginx now return JSON `401 Unauthorized` for API requests that require sign-in, so redirect-following monitors can detect missing credentials ([#24695](https://github.com/hivecommons/hive/issues/24695)).
