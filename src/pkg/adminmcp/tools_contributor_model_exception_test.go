@@ -28,8 +28,8 @@ func (p *modelExceptionProvider) Read(ctx context.Context, tool string, args map
 		}
 		return map[string]any{"runs": []any{
 			map[string]any{"model": "vendor/trial-already-allowed"},
-			map[string]any{"model": "trial-rejected"},
-			map[string]any{"model": "trial-rejected"},
+			map[string]any{"model": "vendor/trial-rejected"},
+			map[string]any{"model": "vendor/trial-rejected"},
 			map[string]any{"model": "other-rejected"},
 		}}, nil
 	default:
@@ -63,9 +63,9 @@ func TestContributorModelExceptionGrant(t *testing.T) {
 	p := &modelExceptionProvider{admissionProvider: newAdmissionProvider()}
 	p.hub["contribute_allow_models"] = []any{"trial-already-allowed"}
 	h := NewHandler(p, WithWritesEnabled(true), WithPendingStore(NewMemoryPendingStore()))
-	args := map[string]any{"contributor_id": "alice", "models": []any{"*trial-*"}}
+	args := map[string]any{"contributor_id": "alice", "models": []any{"trial-*"}}
 	preview, id := previewModelException(t, h, "contributor.model_exception", args)
-	if preview.Details["before"] != nil || !strings.Contains(compactJSON(preview.Details["after"]), `"models":["*trial-*"]`) {
+	if preview.Details["before"] != nil || !strings.Contains(compactJSON(preview.Details["after"]), `"models":["trial-*"]`) {
 		t.Fatalf("before/after = %+v", preview.Details)
 	}
 	for _, want := range []string{"14 days", "Reject Unknown Models is off"} {
@@ -78,14 +78,24 @@ func TestContributorModelExceptionGrant(t *testing.T) {
 	}
 	p.hub["contribute_reject_unknown_models"] = true
 	preview, impactID := previewModelException(t, h, "contributor.model_exception", args)
-	if got := compactJSON(preview.Details["recent_models_admitted_by_exception"]); got != `["trial-rejected"]` {
+	if got := compactJSON(preview.Details["recent_models_admitted_by_exception"]); got != `["vendor/trial-rejected"]` {
 		t.Fatalf("recent models = %s", got)
+	}
+	const alreadyAllowed = "No effect today for models the hive-wide filter already admits: [vendor/trial-already-allowed]."
+	if !strings.Contains(strings.Join(preview.Effects, "\n"), alreadyAllowed) {
+		t.Errorf("preview lacks the already admitted model: %v", preview.Effects)
+	}
+	limitedPreview, _ := previewModelException(t, h, WriteOpContributorModelException, map[string]any{
+		"contributor_id": "alice", "models": []any{"trial-rejected"},
+	})
+	if strings.Contains(strings.Join(limitedPreview.Effects, "\n"), "the hive-wide filter already admits:") {
+		t.Errorf("preview reports already admitted models outside the exception: %v", limitedPreview.Effects)
 	}
 	out, err := h.ConfirmWrite(context.Background(), map[string]any{"confirmation_id": impactID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.requests) != 1 || p.requests[0].Method != http.MethodPut || p.requests[0].Path != "/api/contributors/alice/model-exception" || p.requests[0].IfMatch != "null" || compactJSON(p.requests[0].Body) != `{"models":["*trial-*"]}` {
+	if len(p.requests) != 1 || p.requests[0].Method != http.MethodPut || p.requests[0].Path != "/api/contributors/alice/model-exception" || p.requests[0].IfMatch != "null" || compactJSON(p.requests[0].Body) != `{"models":["trial-*"]}` {
 		t.Fatalf("requests = %+v", p.requests)
 	}
 	if got := compactJSON(out.(map[string]any)["after"]); got != compactJSON(p.current) {
@@ -128,8 +138,6 @@ func TestContributorModelExceptionRejectsUnsafeGrant(t *testing.T) {
 		{"contributor_id": "alice", "models": []any{"**"}},
 		{"contributor_id": "alice", "models": []any{"/.*/"}},
 		{"contributor_id": "alice", "models": []any{"/^.+$/"}},
-		{"contributor_id": "alice", "models": []any{"trial"}, "expires_in_days": 366},
-		{"contributor_id": "alice", "models": []any{"trial"}, "expires_in_days": 1.5},
 	} {
 		_, err := h.PreviewWrite(context.Background(), map[string]any{"operation": WriteOpContributorModelException, "args": args})
 		if err == nil {
@@ -141,6 +149,45 @@ func TestContributorModelExceptionRejectsUnsafeGrant(t *testing.T) {
 	}
 	if len(p.requests) != 0 {
 		t.Fatalf("preview wrote: %+v", p.requests)
+	}
+}
+
+func TestContributorModelExceptionExpiryBounds(t *testing.T) {
+	p := &modelExceptionProvider{admissionProvider: newAdmissionProvider()}
+	h := NewHandler(p, WithWritesEnabled(true), WithPendingStore(NewMemoryPendingStore()))
+	for _, tc := range []struct {
+		name     string
+		days     float64
+		noExpiry bool
+		want     string
+	}{
+		{name: "minimum", days: 1, want: "Expiry: 1 day from confirmation."},
+		{name: "maximum", days: 365, want: "Expiry: 365 days from confirmation."},
+		{name: "below minimum", days: 0},
+		{name: "above maximum", days: 366},
+		{name: "fraction", days: 1.5},
+		{name: "no expiry overrides days", days: 366, noExpiry: true, want: "Expiry: no expiry."},
+		{name: "no expiry still requires an integer", days: 1.5, noExpiry: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := map[string]any{
+				"contributor_id":  "alice",
+				"models":          []any{"trial"},
+				"expires_in_days": tc.days,
+				"no_expiry":       tc.noExpiry,
+			}
+			if tc.want == "" {
+				_, err := h.PreviewWrite(context.Background(), map[string]any{"operation": WriteOpContributorModelException, "args": args})
+				if err == nil || !strings.Contains(err.Error(), "expires_in_days must be a whole number between 1 and 365") {
+					t.Fatalf("expiry validation error = %v", err)
+				}
+				return
+			}
+			preview, _ := previewModelException(t, h, WriteOpContributorModelException, args)
+			if !strings.Contains(strings.Join(preview.Effects, "\n"), tc.want) {
+				t.Errorf("preview effects = %v, want %q", preview.Effects, tc.want)
+			}
+		})
 	}
 }
 
