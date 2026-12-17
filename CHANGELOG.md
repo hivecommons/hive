@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.271.0)
+
+### Added
+
+- OpenClaw is a registered contributor backend (`openclaw`, T3 headless-only, host-installed per the #23833 maintainer decision): the relay dispatches `openclaw agent exec --config-override '{"tools":{"exec":{"mode":"full"}}}' --model MODEL prompt`, a per-run posture overlay the CLI validates (an invalid value exits 1) that never persists and cannot be combined with `--auth-env-only`, so runs use ambient stored credentials; host approvals in `~/.openclaw/state/openclaw.sqlite` intersect the overlay and can only narrow it. Local mode refuses to launch without `HIVE_OPENCLAW_DANGEROUSLY_RUN_UNCONFINED=1`, container mode refuses up front (not in the contributor image), and openclaw joins the headless startup-deadline backends so a bad credential that retries silently fails as an environment failure instead of holding the contributor slot ([#24794](https://github.com/hivecommons/hive/issues/24794)).
+- The relay now also holds work and tells the hive (`login_hold` with `login: github`) when its own GitHub token is rejected with HTTP 401. It checks with `gh api /user` every `HIVE_GITHUB_LOGIN_CHECK_MS` (default 10 minutes, `0` is off) and on any 401 from the `gh api` calls it already makes, and releases the hold when GitHub accepts the token again. `hivectl relay status` reports `login: github`, advertised as `relay.login_hold_github` in `hivectl capabilities`. Follows hivecommons/hive#24538.
+
+### Fixed
+
+- An observe-mode watchdog no longer self-reports `agent_lifecycle_repeated` because several agents sit idle at a bare shell. Its "would restart dead agent" verdict is now logged at Info. The self-report feed counted that line by message alone, so one line per idle agent added up across the fleet. Each verdict is still written to the audit log and the agent's Ready condition. ([#24872](https://github.com/hivecommons/hive/issues/24872))
+
 ## 2026-12-17 (v6.270.0)
 
 ### Added
