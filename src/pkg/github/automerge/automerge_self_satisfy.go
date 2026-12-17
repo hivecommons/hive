@@ -282,6 +282,40 @@ func selfSatisfySkipReason(f selfSatisfyFacts) string {
 	return ""
 }
 
+// selfSatisfyRoutineSkipReasons are the skip reasons that say "not a
+// candidate" rather than "a candidate the pass declined": a PR that is
+// closed, a draft, on a side branch, untrusted, already labelled or already
+// labelled for this head is parked for reasons an operator already
+// understands, so those skips stay DEBUG-only. Every other reason — a stage
+// the pass does not cover (including stage/050 with the knob off), the soak,
+// mergeability, CI, Tide, a taken-back label, an ADOPTERS change, a sentinel
+// alert, a writeback refusal — happens to a PR that otherwise looks
+// eligible, and an operator who enabled the knob needs to see it
+// (hivecommons/hive#24861).
+func selfSatisfySkipReasonRecordable(reason string) bool {
+	switch reason {
+	case "not-open", "draft", "missing-base", "not-default-branch",
+		"untrusted-author", "already-satisfied", "applied-for-head":
+		return false
+	}
+	return true
+}
+
+// noteSelfSatisfySkip logs at INFO, once per PR head and reason, why the
+// pass declined a PR that otherwise looks eligible. The mark lives in the
+// shared sweep memory, so the one-shot sweep engine and the long-lived loop
+// agree on what was already reported, and a new push re-arms it.
+func (c *Engine) noteSelfSatisfySkip(displayRepo, owner, repo string, number int, head, reason string) {
+	if !selfSatisfySkipReasonRecordable(reason) {
+		return
+	}
+	key := "self-satisfy:" + selfSatisfyKey(owner, repo, number) + "@" + strings.ToLower(strings.TrimSpace(head)) + ":" + reason
+	if !c.memory().markHoldLogged(key, c.clock()) {
+		return
+	}
+	c.info("self-satisfy merge gate skipped PR", "repo", displayRepo, "pr", number, "head", head, "reason", reason)
+}
+
 // selfSatisfyPolicy returns the installed policy (zero = off).
 func (c *Engine) selfSatisfyPolicy() SelfSatisfyPolicy {
 	if c == nil || c.selfSatisfyPolicyFn == nil {
@@ -446,6 +480,12 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 	}
 	maxPerPass := policy.effectiveMaxPerPass()
 	labels := []string{selfSatisfyLGTMLabel, selfSatisfyApprovedLabel}
+	// swept / repoSkips feed the per-pass INFO line: the pass names the repos
+	// it swept and the watched repos it declined to sweep, so an operator can
+	// see a knob enabled on a hive that does not watch the target repository
+	// (hivecommons/hive#24861).
+	var swept []string
+	var repoSkips []string
 	for _, displayRepo := range c.activeRepos() {
 		if result.Applied >= maxPerPass {
 			break
@@ -453,12 +493,14 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 		owner, repo := c.transport.SplitRepo(displayRepo)
 		if protectedSelfSatisfyRepo(owner) {
 			c.debug("self-satisfy merge gate skipped repo", "repo", displayRepo, "reason", "protected-repo")
+			repoSkips = append(repoSkips, displayRepo+":protected-repo")
 			continue
 		}
 		if !c.repoAutoMergeAllowed(displayRepo) {
 			// A person merges every PR here: the labels would stand for an
 			// approval only that person can give.
 			c.debug("self-satisfy merge gate skipped repo", "repo", displayRepo, "reason", "auto-merge-off")
+			repoSkips = append(repoSkips, displayRepo+":auto-merge-off")
 			continue
 		}
 		prs, skipReason, err := c.openPullRequests(ctx, owner, repo, opts.Targets)
@@ -468,8 +510,10 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 		}
 		if skipReason != "" {
 			c.debug("self-satisfy merge gate skipped repo", "repo", displayRepo, "reason", skipReason)
+			repoSkips = append(repoSkips, displayRepo+":"+skipReason)
 			continue
 		}
+		swept = append(swept, displayRepo)
 		for _, listed := range prs {
 			if result.Applied >= maxPerPass {
 				break
@@ -499,6 +543,7 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			}
 			if reason := selfSatisfySkipReason(pre); reason != "" {
 				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, pre.HeadSHA, reason)
 				continue
 			}
 			pr, _, err := c.gh.PullRequests.Get(ctx, owner, repo, number)
@@ -533,10 +578,12 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			}
 			if facts.DefaultBranch == "" {
 				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, "missing-default-branch")
 				continue
 			}
 			if reason := selfSatisfySkipReason(facts); reason != "" {
 				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, reason)
 				continue
 			}
 			if c.sentinelLabelPresent(facts.Labels) {
@@ -544,6 +591,7 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				// (the label gate would refuse the write); skip quietly
 				// rather than attempt and fail the write every pass.
 				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, "sentinel-alert-label")
 				continue
 			}
 			adopters, err := c.selfSatisfyAdoptersPR(ctx, owner, repo, pr)
@@ -554,6 +602,7 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			}
 			if adopters {
 				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, "adopters-change")
 				continue
 			}
 			st, _, err := c.commitCIForPRSkipping(ctx, owner, repo, facts.BaseRef, head, number, facts.HeadPushedAt, nil, nil)
@@ -564,6 +613,7 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			}
 			if !st.Green || st.Evidence == 0 || len(st.MissingRequired) > 0 {
 				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, "ci-not-green")
 				continue
 			}
 			tide, err := c.selfSatisfyTideGates(ctx, owner, repo, head)
@@ -575,6 +625,7 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			if !tide {
 				c.debug("self-satisfy merge gate skipped PR", "repo", displayRepo, "pr", number, "head", head, "reason", "no-tide-status")
 				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, "no-tide-status")
 				continue
 			}
 			// lgtm + approved hands the merge to Tide: the same CI-awareness
@@ -582,6 +633,9 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			if reason, err := c.ciAwarenessMergeGate(ctx, owner, repo, pr, head); reason != "" || err != nil {
 				c.debug("self-satisfy merge gate skipped PR", "repo", displayRepo, "pr", number, "head", head, "reason", reason, "error", err)
 				result.Skipped++
+				if reason != "" {
+					c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, reason)
+				}
 				continue
 			}
 			removed, err := c.selfSatisfyLabelsRemovedSince(ctx, owner, repo, number, facts.HeadPushedAt)
@@ -594,11 +648,13 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				c.debug("self-satisfy merge gate skipped PR", "repo", displayRepo, "pr", number, "head", head, "reason", "labels-removed-on-head")
 				c.recordSelfSatisfyApplied(owner, repo, number, head)
 				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, "labels-removed-on-head")
 				continue
 			}
 			item := writeback.Item{Number: number, IsPR: true, Author: hgithub.SafeGetLogin(pr.GetUser()), Labels: facts.Labels, CreatedAt: facts.CreatedAt, HiveAuthored: hasLabel(facts.Labels, selfSatisfyAuthorHive)}
 			if d := c.writebackAllowed(displayRepo, item, writeback.KindSelfSatisfyApproval, "apply lgtm, approved"); !d.Allowed {
 				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, "writeback:"+d.Reason)
 				continue
 			}
 			if err := c.selfSatisfyWriteLabels(ctx, owner, repo, number, labels); err != nil {
@@ -623,5 +679,21 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			}
 		}
 	}
+	// One line per pass the way the lanes' sweep-tick lines read, so an
+	// operator who enabled the knob sees that the pass ran, what it swept and
+	// what the stage-050 knob read as — the silence that let a knob enabled
+	// on a hive that does not watch the repository look dead for hours
+	// (hivecommons/hive#24861).
+	args := []any{
+		"seen", result.Seen,
+		"skipped", result.Skipped,
+		"applied", result.Applied,
+		"repos", strings.Join(swept, " "),
+		"stage_050", policy.Stage050,
+	}
+	if len(repoSkips) > 0 {
+		args = append(args, "skipped_repos", strings.Join(repoSkips, " "))
+	}
+	c.info("self-satisfy merge gate pass complete", args...)
 	return result, nil
 }
