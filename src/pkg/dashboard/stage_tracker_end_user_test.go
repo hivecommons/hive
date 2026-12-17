@@ -34,6 +34,27 @@ func TestStageTrackerEndUserSortsAhead(t *testing.T) {
 	}
 }
 
+// The contribute queue reads the flag the enumeration stamped; an older
+// snapshot without it offers the issue as ordinary work.
+func TestIssueEndUserFromMap(t *testing.T) {
+	cases := []struct {
+		name string
+		in   map[string]any
+		want bool
+	}{
+		{"stamped", map[string]any{"end_user": true}, true},
+		{"false", map[string]any{"end_user": false}, false},
+		{"absent", map[string]any{"title": "x"}, false},
+		{"not a bool", map[string]any{"end_user": "true"}, false},
+		{"nil map", nil, false},
+	}
+	for _, tc := range cases {
+		if got := issueEndUserFromMap(tc.in); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 // The row carries the mark, its accessible name, and the words (never
 // colour alone); a PR, an unflagged row or an end-user row with no author
 // produces nothing extra.
