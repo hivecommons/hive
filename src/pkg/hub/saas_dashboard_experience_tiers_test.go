@@ -143,7 +143,6 @@ func TestHubExperienceTierSplit(t *testing.T) {
 		{"beginner-cards", "beginner"},
 		{"beginner-intro", "beginner"},
 		{"beginner-empty", "beginner"},
-		{"beginner-alert-line", "beginner"},
 		{"welcome-line", "beginner"},
 		{"welcome-banners", "intermediate"},
 		{"page-subtitle", "intermediate"},
@@ -239,12 +238,9 @@ func TestHubExperienceTierBeginnerHides(t *testing.T) {
 	if !strings.Contains(html, `data-experience-control="welcome-line" data-ux-tier="beginner"`) {
 		t.Error("beginner must carry the single quiet welcome line (welcome-line)")
 	}
-	// The beginner problems line is a sentence link, not a chip row.
-	if !strings.Contains(html, `data-experience-control="beginner-alert-line" data-ux-tier="beginner"`) {
-		t.Error("beginner must carry the one-line \"N hive(s) need attention\" summary (beginner-alert-line)")
-	}
-	if !strings.Contains(html, `hubBeginnerShowAttention`) {
-		t.Error("the beginner problems line must link into the detail via hubBeginnerShowAttention()")
+	// The beginner problems line is GONE: the per-row state word carries it.
+	if strings.Contains(html, `data-experience-control="beginner-alert-line"`) {
+		t.Error("beginner must not carry a second page-level \"N hives need attention\" strip; the row state word is the whole attention story")
 	}
 	// Beginner's per-hive surface is the card list, not the table.
 	for _, want := range []string{
@@ -327,20 +323,99 @@ func TestHubExperienceTierEarlyApply(t *testing.T) {
 	}
 }
 
+// TestHubExperienceTierAlertsPanelSummary: the attention detail is an
+// operator surface. Beginner renders NOTHING for it (its rows already carry
+// the plain state word), while intermediate and Full get the detail block.
+// The old beginner summary line was removed because it repeated the row state
+// AND counted alerts rather than hives.
 func TestHubExperienceTierAlertsPanelSummary(t *testing.T) {
 	html := dashScript(t)
 
-	// Beginner tier gets a one-line summary that expands into the detail
 	for _, want := range []string{
 		`isBeginner`,
 		`hubExperiencePersistedTier() === 'beginner'`,
 		`alert-panel-clean`,
-		`alert-expand-icon`,
 		`alert-panel-detail`,
-		`xp-tier-hidden`,
+		`Attention needed`,
 	} {
 		if !strings.Contains(html, want) {
-			t.Errorf("beginner alerts summary logic missing %q", want)
+			t.Errorf("alerts detail logic missing %q", want)
+		}
+	}
+	// Beginner must return before the panel is drawn, so no strip (and no
+	// count that could disagree with the list) reaches that tier.
+	start := strings.Index(html, "function renderAlertsPanel(")
+	if start < 0 {
+		t.Fatal("renderAlertsPanel not found")
+	}
+	window := html[start:]
+	if end := strings.Index(window, "\n    function "); end > 0 {
+		window = window[:end]
+	}
+	if !strings.Contains(window, "if (isBeginner) {") {
+		t.Errorf("renderAlertsPanel must short-circuit for Beginner; got:%s", window)
+	}
+	if strings.Contains(window, `beginner-alert-line`) {
+		t.Error("renderAlertsPanel must not emit the removed beginner summary line")
+	}
+}
+
+// TestHubAttentionCountMatchesRenderedList: the "N hives need attention"
+// headline is counted over the hives THIS tier actually draws. Beginner drops
+// placeholders and hives with no usable open link; the operator tiers draw
+// every assigned hive. Counting over anything wider is how a list of one hive
+// could sit under a headline of two.
+func TestHubAttentionCountMatchesRenderedList(t *testing.T) {
+	html := dashScript(t)
+
+	if !strings.Contains(html, "function hubHiveRendersInTier(") {
+		t.Fatal("hubHiveRendersInTier is the shared rendered-set predicate the attention counts must use")
+	}
+	start := strings.Index(html, "function renderDriftSummary(")
+	if start < 0 {
+		t.Fatal("renderDriftSummary not found")
+	}
+	window := html[start:]
+	if end := strings.Index(window, "\n    function "); end > 0 {
+		window = window[:end]
+	}
+	if !strings.Contains(window, "hubHiveRendersInTier(") {
+		t.Errorf("renderDriftSummary must count only hives the current tier renders; got:%s", window)
+	}
+
+	// The predicate itself: placeholders never render, and Beginner requires a
+	// usable open link.
+	predStart := strings.Index(html, "function hubHiveRendersInTier(")
+	pred := html[predStart:]
+	if end := strings.Index(pred, "\n    function "); end > 0 {
+		pred = pred[:end]
+	}
+	for _, want := range []string{"isPlaceholderHive(h)", "tier === 'beginner'", "spokeOpenLink(h, 'x', 'hive-name-link')"} {
+		if !strings.Contains(pred, want) {
+			t.Errorf("hubHiveRendersInTier must declare %q; got:%s", want, pred)
+		}
+	}
+}
+
+// TestHubSpokeCalloutOmitsListLine: the "The hub only lists hives..." line was
+// removed from the "Your hive ... is ready" callout, including its constant,
+// while the row-menu guidance it sat above stays.
+func TestHubSpokeCalloutOmitsListLine(t *testing.T) {
+	html := dashScript(t)
+
+	if strings.Contains(html, "SPOKE_POINTER_LIST_LINE") {
+		t.Error("SPOKE_POINTER_LIST_LINE and its usage must be removed")
+	}
+	if strings.Contains(html, "The hub only") {
+		t.Error("the removed callout line must not survive as a literal")
+	}
+	// The row-menu line, which is still guidance the callout needs, stays.
+	for _, want := range []string{
+		`SPOKE_POINTER_MENU_LINE`,
+		`on your hive’s row to manage`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("the row-menu guidance must stay in the shipped callout (%q missing)", want)
 		}
 	}
 }

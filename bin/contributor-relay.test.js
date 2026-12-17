@@ -395,6 +395,9 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
     fs.mkdirSync(path.join(detectScratch, sub), { recursive: true });
     process.env[dirVar] = path.join(detectScratch, sub);
   }
+  // Most tests run with no quota reading and expect work to be admitted; the
+  // hold-by-default behaviour (#24538) is tested by passing '' in `env`.
+  process.env.HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED = 'admit';
   Object.assign(process.env, env);
 
   // Keep the relay's task-file/token writes out of the real prod paths.
@@ -25808,4 +25811,79 @@ test('rework fan-out: subagent failure reported via HIVE_REWORK_FAILED marker', 
     // activeReworkSubagents should be empty
     assert.strictEqual(relay.activeReworkSubagents?.size || 0, 0, 'subagent should be removed after failure');
   } finally { console.log = log; teardown(relay); }
+});
+
+// login_hold_v1 and quota_unmeasurable (hivecommons/hive#24538).
+function loginHoldFrames(sent) {
+  return sent.filter(m => m.type === 'login_hold');
+}
+
+test('login_hold_v1: an expired login is reported once, restated, and released before ready', () => {
+  const relay = loadRelay({});
+  const warn = console.warn; console.warn = () => {};
+  const log = console.log; console.log = () => {};
+  try {
+    relay.setCliReady(true);
+    const sent = [];
+    relay.setWs({ readyState: 1, send: s => sent.push(JSON.parse(s)) });
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', server_capabilities: ['login_hold_v1'] }));
+    relay.enterLoginHold('Login expired · Please run /login');
+    assert.deepStrictEqual(loginHoldFrames(sent).map(m => [m.state, m.login, m.backend]), [['held', 'ai_tool', 'copilot']]);
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', server_capabilities: ['login_hold_v1'] }));
+    assert.strictEqual(loginHoldFrames(sent).length, 2, 'a new connection restates the live hold');
+    sent.length = 0;
+    relay.releaseLoginHold('test');
+    const types = sent.map(m => m.type + (m.state ? ':' + m.state : ''));
+    assert.deepStrictEqual(loginHoldFrames(sent).map(m => m.state), ['released']);
+    assert.ok(types.indexOf('login_hold:released') < types.indexOf('ready'), `released must precede ready: ${JSON.stringify(types)}`);
+  } finally { console.warn = warn; console.log = log; teardown(relay); }
+});
+
+test('login_hold_v1: a hub without the token never sees the frame', () => {
+  const relay = loadRelay({});
+  const warn = console.warn; console.warn = () => {};
+  const log = console.log; console.log = () => {};
+  try {
+    relay.setCliReady(true);
+    const sent = [];
+    relay.setWs({ readyState: 1, send: s => sent.push(JSON.parse(s)) });
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', server_capabilities: ['quota_hold_v1'] }));
+    relay.enterLoginHold('Login expired · Please run /login');
+    relay.releaseLoginHold('test');
+    assert.deepStrictEqual(loginHoldFrames(sent), []);
+  } finally { console.warn = warn; console.log = log; teardown(relay); }
+});
+
+test('login_hold_v1: relay status names the expired login while held', () => {
+  const relay = loadRelay({});
+  const statusFile = relay.RELAY_STATUS_FILE;
+  const warn = console.warn; console.warn = () => {};
+  try {
+    relay.enterLoginHold('Login expired · Please run /login');
+    const held = JSON.parse(fs.readFileSync(statusFile, 'utf8')).login_hold;
+    assert.deepStrictEqual({ reason: held.reason, login: held.login }, { reason: 'login_expired', login: 'ai_tool' });
+    relay.releaseLoginHold('test');
+    assert.strictEqual(JSON.parse(fs.readFileSync(statusFile, 'utf8')).login_hold, null);
+  } finally { console.warn = warn; teardown(relay); }
+});
+
+test('#24538 no quota reading holds by default as quota_unmeasurable, and the opt-out admits', () => {
+  const none = { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '' };
+  const warn = console.warn; console.warn = () => {};
+  const log = console.log; console.log = () => {};
+  const held = loadRelay({ backend: 'pi', env: { ...none, HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED: '' } });
+  try {
+    const d = held.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
+    assert.deepStrictEqual([d.admit, d.reason], [false, 'quota_unmeasurable']);
+    held.setCliReady(true);
+    const sent = [];
+    held.setWs({ readyState: 1, send: s => sent.push(JSON.parse(s)) });
+    held.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', server_capabilities: ['quota_hold_v1'] }));
+    assert.deepStrictEqual(quotaHoldFrames(sent).map(m => [m.state, m.reason]), [['held', 'quota_unmeasurable']]);
+  } finally { teardown(held); }
+  const admit = loadRelay({ backend: 'pi', env: { ...none, HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED: 'admit' } });
+  try {
+    const d = admit.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
+    assert.deepStrictEqual([d.admit, d.reason], [true, 'unprovisioned']);
+  } finally { console.warn = warn; console.log = log; teardown(admit); }
 });

@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // governorMergeTrainBody is the partial governor edit the Settings modal's
@@ -73,7 +75,8 @@ func (s *Server) handleGovernorMergeTrainPatch(w http.ResponseWriter, r *http.Re
 		jsonError(w, "failed to persist governor settings", http.StatusInternalServerError)
 		return
 	}
-	s.auditFromRequest(r, "config_governor", auditDetail("section", "governor", "changes", strings.Join(governorMergeTrainChanges(&body), "; ")), "")
+	watchedRepos := selfSatisfyWatchedRepos(cfg)
+	s.auditFromRequest(r, "config_governor", auditDetail("section", "governor", "changes", strings.Join(governorMergeTrainChanges(&body), "; "), "repos", strings.Join(watchedRepos, " ")), "")
 	s.refreshAndPersist()
 	_, soak, maxPerPass := cfg.MergeGateSelfSatisfy()
 	jsonResponse(w, map[string]interface{}{
@@ -82,7 +85,30 @@ func (s *Server) handleGovernorMergeTrainPatch(w http.ResponseWriter, r *http.Re
 		"merge_gate_self_satisfy_stage_050":    cfg.MergeGateSelfSatisfyStage050(),
 		"merge_gate_self_satisfy_soak_s":       int(soak / time.Second),
 		"merge_gate_self_satisfy_max_per_pass": maxPerPass,
+		// The self-satisfy knobs only act on PRs in the repositories this hive
+		// watches, so the readback names them: a knob aimed at a repository
+		// this hive does not watch is visible the moment it is saved
+		// (hivecommons/hive#24861).
+		"repos": watchedRepos,
 	})
+}
+
+// selfSatisfyWatchedRepos lists the full org/repo paths this hive watches,
+// the same shape the governor GET's "repos" field carries.
+func selfSatisfyWatchedRepos(cfg *config.Config) []string {
+	if cfg == nil {
+		return nil
+	}
+	org := cfg.Project.Org
+	repos := make([]string, 0, len(cfg.Project.Repos))
+	for _, repo := range cfg.Project.Repos {
+		if strings.Contains(repo, "/") {
+			repos = append(repos, repo)
+		} else {
+			repos = append(repos, org+"/"+repo)
+		}
+	}
+	return repos
 }
 
 // governorMergeTrainChanges lists what the body asks to change, for the
