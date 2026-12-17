@@ -1644,6 +1644,16 @@ func TestNoteArchivedWrite(t *testing.T) {
 	if c.noteArchivedWrite("acme/widgets", &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotFound}, Message: "Repository was archived so is read-only."}) {
 		t.Fatal("non-403 treated as archived")
 	}
+	req, err := http.NewRequest(http.MethodDelete, "https://api.github.com/repos/acme/archived/issues/7/labels/bug", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.noteArchivedWrite("acme/archived", &gh.ErrorResponse{
+		Response: &http.Response{StatusCode: http.StatusForbidden, Request: req},
+		Message:  "Resource not accessible by integration",
+	}) {
+		t.Fatal("archive in the request path is not evidence of an archived repository")
+	}
 	if c.stageArchived.has("acme/widgets") {
 		t.Fatal("repo memoised without an archived refusal")
 	}
