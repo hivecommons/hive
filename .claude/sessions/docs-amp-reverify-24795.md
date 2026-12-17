@@ -1,0 +1,3 @@
+# docs/amp-reverify-24795 (#24795)
+
+Third Amp re-verification (`@ampcode/cli` 0.0.1797523251-g6f595b, fresh HOME) after #24798 merged. Neither gate holds: the only validated posture (amp.permissions via --settings-file) prints a stderr deprecation warning naming a removal date (2026-12-04) already past; `--dangerously-allow-all` and `amp.dangerouslyAllowAll: true` leave `permissions test` at `ask`; a bogus AMP_API_KEY still hangs silently on stdout, and the stderr warning clears the #24793 startup deadline, so it does not bound the hang. Recorded in the RFC doc; the issue is blocked on upstream Amp.
