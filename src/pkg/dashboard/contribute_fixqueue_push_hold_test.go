@@ -99,9 +99,9 @@ func TestFixPushHold_FailureWithRefusalWithdrawsRepoFixes(t *testing.T) {
 }
 
 // While the hold stands the contributor gets no fix-pr for a PR in that
-// repository, from any path: the nudge queues nothing and says so, a fix
-// queued before the hold is dropped at dispatch, and another repository's
-// fix is still served.
+// repository, from any path: the nudge queues nothing and says so, and a fix
+// queued before the hold is skipped for the held relay but stays queued for
+// another relay that can push it. Another repository's fix is still served.
 func TestFixPushHold_NoFixDispatchWhileHeld(t *testing.T) {
 	hub, _ := covK2Hub(t)
 	got := captureFixDispatch(hub)
@@ -146,8 +146,22 @@ func TestFixPushHold_NoFixDispatchWhileHeld(t *testing.T) {
 	if msg := hub.selectFixTask(c); msg != nil {
 		t.Fatalf("a held repository's fix was served at the boundary: %+v", msg)
 	}
-	if st := hub.FixQueueStatus("alice"); st.Queued != 0 || st.InFlight != 0 {
-		t.Fatalf("status = %+v, want the held repository's fix dropped", st)
+	if st := hub.FixQueueStatus("alice"); st.Queued != 1 || st.InFlight != 0 {
+		t.Fatalf("status = %+v, want the held repository's fix kept queued for another relay", st)
+	}
+
+	// The held relay's skip must not drop the fix for everyone: another
+	// relay's ready still takes it (the queue is global).
+	bob := fixConn(hub, "bob", fixCaps(capFixPRInterrupt), time.Now().Add(time.Second))
+	msg := hub.selectFixTask(bob)
+	if msg == nil {
+		t.Fatal("another relay's ready must still serve the held repository's fix")
+	}
+	if msg.Repo != "org/r" || msg.FixPRs[0].Number != 2 {
+		t.Fatalf("another relay's boundary = %+v, want the org/r fix served", msg)
+	}
+	if !hub.completeFixTask(bob, msg.TaskID, "") {
+		t.Fatal("setup: bob's fix not settled")
 	}
 
 	// Another repository is still served.

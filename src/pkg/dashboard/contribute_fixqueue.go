@@ -435,23 +435,28 @@ func nudgeFixRepo(n automerge.ContributorNudge) string {
 // Resolve implements automerge.ContributorNudgeSink: the PR left stage 072.
 func (h *ContributeWSHub) Resolve(_ context.Context, owner, repo string, number int) {
 	full := owner + "/" + repo
+	key := fixqueue.Key(full, number)
 	h.fixQueueMu.Lock()
 	sched := h.fixSched
-	hasOwner := false
-	for user := range h.fixOwners {
-		if h.fixOwners[user][fixqueue.Key(full, number)] {
-			hasOwner = true
-			break
+	owners := map[string]bool{}
+	for user, owned := range h.fixOwners {
+		if owned[key] {
+			owners[user] = true
 		}
 	}
-	h.forgetFixRecoveryLocked(fixqueue.Key(full, number))
+	h.forgetFixRecoveryLocked(key)
 	h.fixQueueMu.Unlock()
-	if sched == nil || !hasOwner {
+	if sched == nil || len(owners) == 0 {
 		return
 	}
-	// Global queue uses empty string as the user key.
+	// Global queue uses empty string as the scheduler's user key, but Nudge
+	// recorded ownership under the author and a reroute under its target:
+	// every entry for the key must go, or a stale owner keeps the PR looking
+	// owned (contribute_rework_lookup.go) after it left stage 072.
 	sched.RemoveFor("", full, number, fixRemoveLeftStage072)
-	h.forgetFixOwner("", fixqueue.Key(full, number))
+	for user := range owners {
+		h.forgetFixOwner(user, key)
+	}
 }
 
 func firstOf(list []string) string {
@@ -535,10 +540,10 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		if len(next) == 0 {
 			break
 		}
-		// Filter out fixes in repositories the target contributor is push-held from.
+		// Filter out fixes this target cannot take.
 		var filtered []fixqueue.Item
-		dropped := false
 		authorHeld := false
+		pushHeld := false
 		for _, it := range next {
 			repo := h.canonicalRepoKey(it.Repo)
 			if it.Cause.Signature == authorDirectionReason && !strings.EqualFold(it.Owner, target.profile.GitHubUsername) {
@@ -551,32 +556,35 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 				authorHeld = true
 				continue
 			}
-			if _, held := h.contributorRepoPushHeldLogin(target.profile.GitHubUsername, repo, time.Now()); held {
-				// Contributor is push-held from this repo: drop the fix from the global queue.
-				sched.RemoveFor("", it.Repo, it.Number, fixRemovePushHeld)
-				h.forgetFixOwner("", it.Key())
-				h.logger.Info("[contribute-ws] fix queue: dropped push-held fix for contributor", "username", target.profile.GitHubUsername, "pr", it.Key(), "repo", repo)
-				dropped = true
+			if _, isHeld := h.contributorRepoPushHeldLogin(target.profile.GitHubUsername, repo, time.Now()); isHeld {
+				// The target relay is push-held from this repo
+				// (hivecommons/hive#23927), but the queue is global: another
+				// contributor's relay may still push the fix, so the item is
+				// skipped for this target only, not dropped. The queue-wide
+				// withdrawal stays with the refused-push path
+				// (withdrawPushHeldFixes), and the stage engine reads the
+				// same hold (PushHeld) and adopts the PR or hands it to a
+				// person when nobody can push it.
+				pushHeld = true
 				continue
 			}
 			filtered = append(filtered, it)
 		}
-		if len(filtered) == 0 {
-			if dropped {
-				continue // The queue changed under the preview: look again.
-			}
-			if authorHeld {
-				// Everything queued right now belongs to another
-				// contributor's recorded direction: report it like a hold so
-				// the relay takes ordinary work and the direction waits for
-				// its author.
-				held = true
+		if len(filtered) == 0 || pushHeld {
+			if authorHeld || pushHeld {
+				// Everything queued right now is another contributor's
+				// recorded direction, or lives in a repository this target
+				// is push-held from: report it like a hold so the relay
+				// takes ordinary work and the fixes wait for a relay that
+				// can push them. A coalesced partner being push-held holds
+				// the whole set too: the scheduler's preview check compares
+				// against the unfiltered queue, so a partial dispatch would
+				// be refused and retried without end.
 			}
 			break
 		}
 		next = filtered
-		var hold bool
-		dropped, hold = h.dropClosedFixes("", next)
+		dropped, hold := h.dropClosedFixes("", next)
 		if hold {
 			held = true
 			break

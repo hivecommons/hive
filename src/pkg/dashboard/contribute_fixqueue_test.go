@@ -230,6 +230,30 @@ func TestFixQueueCompleteRefillsAndResolveRemoves(t *testing.T) {
 	}
 }
 
+// Resolve must clear every fixOwners entry for the PR, not just the global
+// queue's "" key: Nudge records ownership under the author, and the stale
+// entry kept the PR looking owned after it left stage 072.
+func TestFixQueueResolveForgetsEveryOwner(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	key := fixqueue.Key("org/r", 5)
+	hub.fixQueue().Enqueue("", fixqueue.Item{Repo: "org/r", Number: 5, Title: "red"})
+	hub.rememberFixOwner("alice", key)
+
+	hub.Resolve(context.Background(), "org", "r", 5)
+
+	hub.fixQueueMu.Lock()
+	for user, owned := range hub.fixOwners {
+		if owned[key] {
+			t.Errorf("fixOwners[%q] still holds the resolved PR", user)
+		}
+	}
+	hub.fixQueueMu.Unlock()
+	if st := hub.FixQueueStatus("alice"); st.Queued != 0 {
+		t.Fatalf("status = %+v, want the resolved PR out of the queue", st)
+	}
+}
+
 func TestFixQueueBoundaryServesFixesBeforeIssues(t *testing.T) {
 	hub, _ := covK2Hub(t)
 	// Offline relay contributor (profile on disk, no live connection): the
