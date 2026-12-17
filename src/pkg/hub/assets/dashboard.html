@@ -14682,10 +14682,10 @@
             (h.dashboardUrl ? '<a class="text-accent" href="' + escAttr(h.dashboardUrl) + '" target="_blank" rel="noopener">dashboard</a>' : '') +
           '</div>' +
           '<div class="ss-hive-actions">' +
-            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="upgradeSelfServiceHive(' + jsArg(h.id) + ')" title="Queue an upgrade to a release channel or commit SHA; the hive runs it on its next heartbeat, only if its hub.owner_actions list includes upgrade">Upgrade</button>' +
-            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="restartSelfServiceHive(' + jsArg(h.id) + ')" title="Queue a restart; the hive runs it on its next heartbeat, only if its hub.owner_actions list includes restart">Restart</button>' +
-            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="breakerSelfServiceHive(' + jsArg(h.id) + ', \'engage\')" title="Queue a pause of every agent (fleet breaker); the hive runs it on its next heartbeat, only if its hub.owner_actions list includes breaker">Pause</button>' +
-            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="breakerSelfServiceHive(' + jsArg(h.id) + ', \'release\')" title="Queue a resume of every agent (fleet breaker); the hive runs it on its next heartbeat, only if its hub.owner_actions list includes breaker">Resume</button>' +
+            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="upgradeSelfServiceHive(' + jsArg(h.id) + ')" title="Queue an upgrade to a release channel or commit SHA; the hive takes it on its next heartbeat, and runs it only once its hub.owner_actions list includes upgrade and its spoke supports owner actions">Upgrade</button>' +
+            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="restartSelfServiceHive(' + jsArg(h.id) + ')" title="Queue a restart; the hive takes it on its next heartbeat, and runs it only once its hub.owner_actions list includes restart and its spoke supports owner actions">Restart</button>' +
+            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="breakerSelfServiceHive(' + jsArg(h.id) + ', \'engage\')" title="Queue a pause of every agent (fleet breaker); the hive takes it on its next heartbeat, and runs it only once its hub.owner_actions list includes breaker and its spoke supports owner actions">Pause</button>' +
+            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="breakerSelfServiceHive(' + jsArg(h.id) + ', \'release\')" title="Queue a resume of every agent (fleet breaker); the hive takes it on its next heartbeat, and runs it only once its hub.owner_actions list includes breaker and its spoke supports owner actions">Resume</button>' +
             '<button type="button" class="hv-btn btn-primary btn-sm" onclick="rotateSelfServiceHive(' + jsArg(h.id) + ')" title="Issue a new heartbeat key; the current one keeps working for a short overlap">Rotate key</button>' +
             '<button type="button" class="hv-btn btn-danger btn-sm" onclick="removeSelfServiceHive(' + jsArg(h.id) + ')" title="Revoke the key and remove this hive from the hub">Remove</button>' +
           '</div>' +
@@ -14752,7 +14752,7 @@
         try { data = await resp.json(); } catch (e) { data = null; }
       } catch (e) { hiveToast('Network error: action not queued', 'error'); return false; }
       if (!resp.ok) { hiveToast(selfServiceErrorMessage(resp.status, data), 'error'); return false; }
-      hiveToast('Queued ' + kind + ' for ' + id + ' — the hive runs it on its next heartbeat', 'success');
+      hiveToast('Queued ' + kind + ' for ' + id + ' — the hive takes it on its next heartbeat; it runs once the hive has opted in and its spoke supports it', 'success');
       loadSelfServiceHives();
       return true;
     }
@@ -14775,7 +14775,7 @@
     async function restartSelfServiceHive(id) {
       var ok = await hiveConfirm({
         title: 'Restart hive',
-        message: 'Queue a restart of ' + id + '? The hive picks it up on its next heartbeat, and only runs it when its hub.owner_actions list includes "restart".',
+        message: 'Queue a restart of ' + id + '? The hive picks it up on its next heartbeat; it runs only once its hub.owner_actions list includes "restart" and its spoke supports owner actions.',
         confirmLabel: 'Queue restart'
       });
       if (!ok) return;
@@ -14785,7 +14785,7 @@
       var engage = state === 'engage';
       var ok = await hiveConfirm({
         title: engage ? 'Pause every agent' : 'Resume every agent',
-        message: 'Queue ' + (engage ? 'a pause (engage the fleet breaker)' : 'a resume (release the fleet breaker)') + ' on ' + id + '? The hive picks it up on its next heartbeat, and only runs it when its hub.owner_actions list includes "breaker".',
+        message: 'Queue ' + (engage ? 'a pause (engage the fleet breaker)' : 'a resume (release the fleet breaker)') + ' on ' + id + '? The hive picks it up on its next heartbeat; it runs only once its hub.owner_actions list includes "breaker" and its spoke supports owner actions.',
         confirmLabel: engage ? 'Queue pause' : 'Queue resume'
       });
       if (!ok) return;
