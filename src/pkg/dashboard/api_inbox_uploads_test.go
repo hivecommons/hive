@@ -128,7 +128,9 @@ func TestInboxUploadRoleMatrix(t *testing.T) {
 
 	// The listing carries the limits the drop zone needs.
 	rec := httptest.NewRecorder()
-	s.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/inbox", nil))
+	req := httptest.NewRequest(http.MethodGet, "/api/inbox", nil)
+	req.Header.Set("X-Hive-Role", "read-write")
+	s.mux.ServeHTTP(rec, req)
 	var list InboxListResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || !list.Settings.Uploads.Enabled || list.Settings.Uploads.MaxFileBytes != config.DefaultInboxUploadsMaxFileBytes {
 		t.Fatalf("listing uploads settings = %+v, %v", list.Settings.Uploads, err)

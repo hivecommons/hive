@@ -4,7 +4,6 @@ import (
 	"log/slog"
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 
@@ -51,6 +50,18 @@ const (
 	sandboxReadCADirMode  = 0o755
 	// sandboxReadBaseNoProxy keeps cluster-local traffic off the relay.
 	sandboxReadBaseNoProxy = "localhost,127.0.0.1,::1,.svc,.cluster.local"
+
+	sandboxGitHubReadPrompt = `[hive:sandbox-github-reads]
+This Job is enrolled in Hive's GitHub read relay. Use any PR snapshot and checkout listed below first. For other GitHub reads, use REST GETs through the relay instead of the gh read commands in the task instructions. The relay uses the sandbox's HTTPS_PROXY and CA bundle and attaches read authentication when available. Do not log in to gh or supply an Authorization header.
+
+Replace OWNER, REPO, NUMBER and the commit IDs with the assigned task's values:
+  curl -fsS --proxy-cacert "$SSL_CERT_FILE" 'https://api.github.com/repos/OWNER/REPO/pulls/NUMBER'
+  curl -fsS --proxy-cacert "$SSL_CERT_FILE" 'https://api.github.com/repos/OWNER/REPO/pulls/NUMBER/reviews?per_page=100'
+  curl -fsS --proxy-cacert "$SSL_CERT_FILE" -H 'Accept: application/vnd.github.diff' 'https://api.github.com/repos/OWNER/REPO/compare/PREVIOUS...HEAD'
+
+Use pulls/NUMBER/comments for inline review comments, issues/NUMBER/comments for PR conversation comments, and contents/PATH?ref=HEAD for source at a specific commit. Follow GitHub's Link header for further pages. Use local git for commits and files already in the checkout. Use the task's Hive relay for any authorized write.
+---
+`
 )
 
 // sandboxReadEnv is the environment that points a Job's HTTPS clients at the
@@ -118,18 +129,25 @@ func (e *SandboxExecutor) enrollGitHubReadRelay(spec SandboxKickSpec, workspace 
 		e.warnReadRelay(spec.Agent, "enroll", err)
 		return nil, noop
 	}
-	caHost := filepath.Join(workspace, filepath.FromSlash(sandboxReadCARelPath))
-	writeErr := os.MkdirAll(filepath.Dir(caHost), sandboxReadCADirMode)
-	if writeErr == nil {
-		writeErr = os.WriteFile(caHost, bundle, sandboxReadCAFileMode)
-	}
-	if err = writeErr; err != nil {
+	if err := writeSandboxReadCA(workspace, bundle); err != nil {
 		release()
 		e.warnReadRelay(spec.Agent, "write CA bundle", err)
 		return nil, noop
 	}
 	caJob := path.Join(sandbox.DefaultWorkspaceMount, sandboxReadCARelPath)
 	return sandboxReadEnv(proxyURL, caJob, e.GitHubReadRelayNoProxy), release
+}
+
+func writeSandboxReadCA(workspace string, bundle []byte) error {
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.MkdirAll(path.Dir(sandboxReadCARelPath), sandboxReadCADirMode); err != nil {
+		return err
+	}
+	return root.WriteFile(sandboxReadCARelPath, bundle, sandboxReadCAFileMode)
 }
 
 func (e *SandboxExecutor) warnReadRelay(agentName, step string, err error) {

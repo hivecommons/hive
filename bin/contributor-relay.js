@@ -814,6 +814,23 @@ const ABSOLUTE_TASK_DEADLINE_MS = Number(process.env.HIVE_ABSOLUTE_TASK_DEADLINE
 // the interactive path for as long as its child is alive (headlessProgressTick).
 const HEADLESS_TASK_TIMEOUT_MS = Number(process.env.HIVE_HEADLESS_TASK_TIMEOUT_MS) || ABSOLUTE_TASK_DEADLINE_MS;
 const NETWORK_ERROR_RETRY_DELAY_MS = 5000;
+
+// ── Auto-update (contributor relay self-update) ────────────────────────────
+// HIVE_RELAY_AUTO_UPDATE=1 enables the feature (default off).
+// HIVE_RELAY_AUTO_UPDATE_BRANCH sets the branch to track (default v6).
+// HIVE_RELAY_AUTO_UPDATE_INTERVAL_MS sets the during-run check interval (default 15 minutes).
+// HIVE_RELAY_AUTO_UPDATE_FETCH_TIMEOUT_MS sets the git fetch timeout (default 30 seconds).
+const AUTO_UPDATE_ENABLED = ['1', 'true', 'yes', 'on'].includes((process.env.HIVE_RELAY_AUTO_UPDATE || '').trim().toLowerCase());
+const AUTO_UPDATE_BRANCH = (process.env.HIVE_RELAY_AUTO_UPDATE_BRANCH || 'v6').trim();
+const AUTO_UPDATE_INTERVAL_MS = Number(process.env.HIVE_RELAY_AUTO_UPDATE_INTERVAL_MS) || 15 * 60 * 1000;
+const AUTO_UPDATE_FETCH_TIMEOUT_MS = Number(process.env.HIVE_RELAY_AUTO_UPDATE_FETCH_TIMEOUT_MS) || 30 * 1000;
+// Loop guard: remember the SHA we last updated to, so a re-exec that finds
+// itself still behind on the same SHA stops trying rather than looping.
+let autoUpdateLastAppliedSha = null;
+// Track whether we are currently in an auto-update re-exec (set by the
+// re-exec path before exec-ing the new process).
+let autoUpdateReexecing = false;
+
 // After the hub sends an explicit task_unavailable negative-ack (no admissible
 // work, a disabled tier, a concurrency limit, or a token-mint failure — see
 // kubestellar/hive#2436), wait before re-asking so we neither hang forever
@@ -2007,12 +2024,28 @@ const FIX_PR_MAX_PARALLEL = Math.max(0, Math.min(16, Number(process.env.HIVE_MAX
 const FIX_PR_DONE_MARKER = 'HIVE_FIX_PR_DONE';
 const FIX_PR_FAILED_MARKER = 'HIVE_FIX_PR_FAILED';
 const FIX_PR_CHILD_TIMEOUT_MS = Number(process.env.HIVE_FIX_PR_TIMEOUT_MS || 2 * 60 * 60 * 1000);
+// Rework fan-out markers
+const REWORK_DONE_MARKER = 'HIVE_REWORK_DONE';
+const REWORK_FAILED_MARKER = 'HIVE_REWORK_FAILED';
 // task_id → { task, hub, child, mode, startedAt }
 const parallelFixes = new Map();
 // Fix tasks accepted while a headless primary is running; dispatched before
 // the next `ready` so the hub's "fix what you broke before new work" ordering
 // holds on the client too.
 const deferredFixes = [];
+
+// ── Rework fan-out (hivecommons/hive#XXXX) ──────────────────────────────────
+// When a fix/rework request arrives while the clanker is busy on another task,
+// the relay can fan out subagents instead of queueing the fix for later.
+// Each subagent gets its own worktree and branch.
+// HIVE_REWORK_FANOUT=1 enables the feature (default off).
+// HIVE_MAX_REWORK_SUBAGENTS caps concurrent subagents per relay (default 4).
+// HIVE_MAX_REWORK_PER_TASK caps subagents per task (default 3).
+const REWORK_FANOUT_ENABLED = (process.env.HIVE_REWORK_FANOUT || '').trim() === '1';
+const REWORK_MAX_SUBAGENTS = Math.max(0, Math.min(16, Number(process.env.HIVE_MAX_REWORK_SUBAGENTS || 4) || 0));
+const REWORK_MAX_PER_TASK = Math.max(0, Math.min(16, Number(process.env.HIVE_MAX_REWORK_PER_TASK || 3) || 0));
+// Active fan-out subagents: task_id → { task, hub, worktree, branch, startedAt }
+const activeReworkSubagents = new Map();
 // The fix currently preempting the interactive primary (at most one).
 let preemptingFix = null;
 // Fix tasks for a PR that already has an active fix worker (parallel child or
@@ -3645,6 +3678,17 @@ function requestWork(hub, trigger, expectedConnectGeneration = null) {
     logSkippedWorkRequest(hub, trigger, `already working on ${currentTask.task_id || taskKey(currentTask)}`);
     return false;
   }
+  // hivecommons/hive#XXXX: rework fan-out at turn boundary. When the primary
+  // task completes and there are deferred fixes, fan them out to subagents
+  // instead of running them sequentially as primary tasks. While fan-out
+  // subagents are active, do not ask for new work.
+  if (REWORK_FANOUT_ENABLED && activeReworkSubagents.size > 0) {
+    logSkippedWorkRequest(hub, trigger, `rework fan-out in progress (${activeReworkSubagents.size} subagent(s) active)`);
+    return false;
+  }
+  if (REWORK_FANOUT_ENABLED && deferredFixes.length > 0 && cliReady) {
+    if (startReworkFanout(hub, trigger)) return false;
+  }
   // hivecommons/hive#12436: a fix accepted while the previous task ran is
   // served before asking for new work — "clean up your mess before taking on
   // new stuff" holds on the client as well as on the hub.
@@ -3985,6 +4029,8 @@ function chooseHubForNextTask(reason) {
 }
 
 function sendReadyForNextTask(reason) {
+  // Task boundary: periodic auto-update check
+  checkAndApplyUpdate({ isPeriodic: true });
   const hub = chooseHubForNextTask(reason);
   if (hub) requestWork(hub, reason);
 }
@@ -8770,6 +8816,57 @@ function scanPaneForFixMarkers(lines) {
   }
 }
 
+// scanPaneForReworkMarkers settles rework fan-out subagents when the agent
+// prints their done/failed markers.
+function scanPaneForReworkMarkers(lines) {
+  if (!REWORK_FANOUT_ENABLED || activeReworkSubagents.size === 0 || !Array.isArray(lines)) return;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = String(lines[i] || '');
+    // Skip the echoed instruction.
+    if (/print exactly/.test(line)) continue;
+    // HIVE_REWORK_DONE <task_id> <one-line-result>
+    const doneMatch = line.match(new RegExp(`^${REWORK_DONE_MARKER}\\s+(\\S+)\\s+(.+)$`));
+    if (doneMatch) {
+      const taskId = doneMatch[1];
+      const result = doneMatch[2].trim().slice(0, 300);
+      settleReworkSubagent(taskId, true, result);
+      continue;
+    }
+    // HIVE_REWORK_FAILED <task_id> <short-reason>
+    const failedMatch = line.match(new RegExp(`^${REWORK_FAILED_MARKER}\\s+(\\S+)\\s+(.*)$`));
+    if (failedMatch) {
+      const taskId = failedMatch[1];
+      const reason = (failedMatch[2] || 'agent reported failure').trim().slice(0, 300);
+      settleReworkSubagent(taskId, false, reason);
+      continue;
+    }
+  }
+}
+
+function settleReworkSubagent(taskId, ok, resultOrReason) {
+  const entry = activeReworkSubagents.get(taskId);
+  if (!entry) return;
+  const { task, hub, worktree, branch, startedAt } = entry;
+  activeReworkSubagents.delete(taskId);
+  const durationMs = Date.now() - startedAt;
+  const durationStr = durationMs < 60000 ? `${Math.round(durationMs / 1000)}s` : `${Math.round(durationMs / 60000)}m`;
+  if (ok) {
+    console.log(`Rework fan-out: subagent for ${fixPRLabel(task)} (${taskId}) completed in ${durationStr}: ${resultOrReason}`);
+    sendTo(hub, { type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: `fix-pr ${fixPRLabel(task)}: rework subagent completed — ${resultOrReason}` });
+  } else {
+    console.log(`Rework fan-out: subagent for ${fixPRLabel(task)} (${taskId}) failed after ${durationStr}: ${resultOrReason}`);
+    sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, reason: resultOrReason, failure_kind: 'task' });
+  }
+  // Report hub-side status for lease requeue if subagent dies
+  if (!ok) {
+    console.warn(`Rework fan-out: subagent ${taskId} failed — hub can requeue if needed (no lease mechanism today)`);
+  }
+  // If all subagents done, the next requestWork will proceed normally
+  if (activeReworkSubagents.size === 0 && deferredFixes.length === 0) {
+    console.log('Rework fan-out: all subagents settled');
+  }
+}
+
 function settlePreemptingFix(ok, reason) {
   const fix = preemptingFix;
   if (!fix) return;
@@ -8827,6 +8924,83 @@ function startDeferredFix(hub, trigger) {
     handleMessage(JSON.stringify(next.task), target);
     return true;
   }
+}
+
+// startReworkFanout instructs the agent to spawn subagents for each deferred
+// fix, each in its own worktree and branch. Returns true when fan-out started.
+function startReworkFanout(hub, trigger) {
+  if (currentTask) return false;
+  if (!REWORK_FANOUT_ENABLED) return false;
+  if (deferredFixes.length === 0) return false;
+  if (!cliReady) {
+    console.log('Rework fan-out: CLI not ready, deferring to next turn');
+    return false;
+  }
+  // Cap: max concurrent subagents per relay. Only dispatch up to the remaining
+  // capacity, not the full per-task cap.
+  const remainingCapacity = REWORK_MAX_SUBAGENTS - activeReworkSubagents.size;
+  if (remainingCapacity <= 0) {
+    console.log(`Rework fan-out: at capacity (${activeReworkSubagents.size}/${REWORK_MAX_SUBAGENTS}), deferring`);
+    return false;
+  }
+  // Cap: max subagents per task (per fan-out cycle), bounded by remaining concurrency capacity
+  const fixesToFanOut = deferredFixes.slice(0, Math.min(REWORK_MAX_PER_TASK, remainingCapacity));
+  if (fixesToFanOut.length === 0) return false;
+
+  console.log(`Rework fan-out: dispatching ${fixesToFanOut.length} deferred fix(es) to subagents (cap per task: ${REWORK_MAX_PER_TASK}, concurrent: ${REWORK_MAX_SUBAGENTS}, remaining: ${remainingCapacity})`);
+
+  // Build the fan-out prompt
+  const promptParts = [
+    'REWORK FAN-OUT: The primary task completed and there are deferred fix-pr rework items.',
+    `You have ${fixesToFanOut.length} deferred fix(es) to handle in parallel via subagents.`,
+    'For each fix, spawn a subagent in its own worktree and branch.',
+    'Each subagent owns the push for its own branch — never share worktrees or branches.',
+    '',
+  ];
+
+  for (let i = 0; i < fixesToFanOut.length; i++) {
+    const fix = fixesToFanOut[i].task;
+    const prNumber = fix.number || 0;
+    const repo = fix.repo || 'unknown/repo';
+    const taskId = fix.task_id || `unknown-${Date.now()}-${i}`;
+    const safeRepo = repo.replace('/', '-');
+    const worktreePath = `/tmp/hive-fanout/${safeRepo}-${prNumber}-${taskId}`;
+    const branchName = `fix/rework-${safeRepo}-${prNumber}-${taskId}`;
+    const verdict = fix.verdict || fix.reason || 'rework requested';
+
+    promptParts.push(`Fix ${i + 1}: PR #${prNumber} in ${repo} (task_id: ${taskId})`);
+    promptParts.push(`  Worktree: ${worktreePath}`);
+    promptParts.push(`  Branch: ${branchName}`);
+    promptParts.push(`  Verdict that triggered rework: ${verdict}`);
+    promptParts.push('');
+
+    // Track this subagent
+    activeReworkSubagents.set(taskId, {
+      task: fix,
+      hub: fixesToFanOut[i].hub || hub,
+      worktree: worktreePath,
+      branch: branchName,
+      startedAt: Date.now(),
+      status: 'dispatched',
+    });
+  }
+
+  promptParts.push('Instructions for each subagent:');
+  promptParts.push('1. Create the worktree: `git worktree add <worktree-path> -b <branch-name> origin/main`');
+  promptParts.push('2. In the worktree, make the fix, commit with `git commit -s`, and push.');
+  promptParts.push('3. When the fix is pushed, print exactly: `HIVE_REWORK_DONE <task_id> <one-line-result>`');
+  promptParts.push('4. If the fix cannot be completed, print exactly: `HIVE_REWORK_FAILED <task_id> <short-reason>`');
+  promptParts.push('5. Do not resume any other task until all rework subagents have reported done/failed.');
+  promptParts.push('');
+  promptParts.push('The relay will track each subagent and report when all are complete.');
+
+  const prompt = promptParts.join('\n');
+  tmuxSendKeys(prompt);
+
+  // Remove the fanned-out fixes from deferredFixes (they're now in-flight)
+  deferredFixes.splice(0, fixesToFanOut.length);
+
+  return true;
 }
 
 // ── Bounded batch (hivecommons/hive#22785) ──────────────────────────────────
@@ -10436,6 +10610,220 @@ function sleepMs(ms) {
   while (Date.now() < end) {
     try { execSync(`sleep 0.1`, { timeout: 5000 }); } catch (_) {}
   }
+}
+
+// ── Auto-update implementation ──────────────────────────────────────────
+//
+// The contributor relay can automatically update its own checkout from the
+// configured branch (default v6) on launch and periodically at task boundaries.
+// Safety rules:
+// - Refuse to update if the working tree has local modifications.
+// - Named timeout on fetch.
+// - Log from-sha and to-sha.
+// - On update or re-exec failure, fall back to running the current build with a
+//   clear warning rather than exiting.
+// - Re-exec must be distinguishable from a crash in the log.
+// - Loop guard: if the relay re-execs and finds itself still behind on the same
+//   SHA, it logs and stops trying for that SHA.
+// - Never run git commands in a directory with uncommitted changes.
+// - Never touch the owner's other worktrees.
+
+// Get the repository root directory for the current checkout.
+function getRepoRoot() {
+  try {
+    const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', timeout: 5000 }).trim();
+    return root;
+  } catch (e) {
+    return null;
+  }
+}
+
+// Check if the working tree has uncommitted changes.
+function hasLocalModifications(repoRoot) {
+  try {
+    const status = execFileSync('git', ['-C', repoRoot, 'status', '--porcelain'], { encoding: 'utf8', timeout: 5000 }).trim();
+    return status.length > 0;
+  } catch (e) {
+    // If we can't determine, assume there are modifications to be safe.
+    return true;
+  }
+}
+
+// Get the current commit SHA.
+function getCurrentSha(repoRoot) {
+  try {
+    const sha = execFileSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 5000 }).trim();
+    return sha;
+  } catch (e) {
+    return null;
+  }
+}
+
+// Fetch the remote branch and return the remote HEAD SHA.
+function fetchRemoteSha(repoRoot, branch, timeoutMs) {
+  try {
+    execFileSync('git', ['-C', repoRoot, 'fetch', 'origin', branch], { encoding: 'utf8', timeout: timeoutMs });
+    const sha = execFileSync('git', ['-C', repoRoot, 'rev-parse', `origin/${branch}`], { encoding: 'utf8', timeout: 5000 }).trim();
+    return sha;
+  } catch (e) {
+    return null;
+  }
+}
+
+// Check if the local branch is behind the remote.
+function isBehind(repoRoot, branch) {
+  try {
+    const result = execFileSync('git', ['-C', repoRoot, 'rev-list', '--count', `HEAD..origin/${branch}`], { encoding: 'utf8', timeout: 5000 }).trim();
+    const count = Number.parseInt(result, 10);
+    return Number.isFinite(count) && count > 0;
+  } catch (e) {
+    return false;
+  }
+}
+
+// Perform the update: reset to origin/branch.
+function performUpdate(repoRoot, branch, fromSha, toSha) {
+  try {
+    execFileSync('git', ['-C', repoRoot, 'reset', '--hard', `origin/${branch}`], { encoding: 'utf8', timeout: 10000 });
+    return true;
+  } catch (e) {
+    console.error(`Auto-update: failed to reset to origin/${branch}: ${e.message}`);
+    return false;
+  }
+}
+
+// Re-exec the current process with the same arguments.
+// Sets a marker env var so the new process knows it was re-execed.
+function reexecRelay() {
+  autoUpdateReexecing = true;
+  const args = process.argv.slice(1);
+  const env = { ...process.env, HIVE_RELAY_AUTO_UPDATE_REEXEC: '1' };
+  console.log(`Auto-update: re-execing relay (pid ${process.pid}) with args: ${args.join(' ')}`);
+  try {
+    // spawn with detached: false so we wait for the child to take over
+    // Actually, we want to replace the current process. Use execFileSync
+    // but that doesn't work for node. We'll use spawn and exit.
+    const child = spawn(process.execPath, [process.argv[1], ...args], {
+      stdio: 'inherit',
+      env,
+      cwd: process.cwd(),
+    });
+    child.on('exit', (code) => {
+      process.exit(code ?? 0);
+    });
+    child.on('error', (err) => {
+      console.error(`Auto-update: re-exec failed: ${err.message}`);
+      autoUpdateReexecing = false;
+    });
+    // The parent should exit, the child continues
+    process.exit(0);
+  } catch (e) {
+    console.error(`Auto-update: re-exec spawn failed: ${e.message}`);
+    autoUpdateReexecing = false;
+    return false;
+  }
+  return true; // never reached, but keeps linter happy
+}
+
+// Check for updates and apply if behind. Returns true if updated and re-execed.
+function checkAndApplyUpdate(opts = {}) {
+  const { isLaunch = false, isPeriodic = false } = opts;
+  if (!AUTO_UPDATE_ENABLED) return false;
+
+  const repoRoot = getRepoRoot();
+  if (!repoRoot) {
+    if (isLaunch) console.log('Auto-update: not a git repository, skipping');
+    return false;
+  }
+
+  // Skip if we're in a re-exec and already tried this SHA
+  if (autoUpdateReexecing && autoUpdateLastAppliedSha) {
+    const currentSha = getCurrentSha(repoRoot);
+    if (currentSha === autoUpdateLastAppliedSha) {
+      console.log(`Auto-update: re-execed but still at ${currentSha.slice(0, 8)} (same as last applied), stopping retry loop`);
+      return false;
+    }
+  }
+
+  if (hasLocalModifications(repoRoot)) {
+    const msg = 'Auto-update: working tree has local modifications, skipping update';
+    if (isLaunch) console.log(`${msg}; continuing on current build`);
+    else console.log(msg);
+    return false;
+  }
+
+  const fromSha = getCurrentSha(repoRoot);
+  if (!fromSha) {
+    console.log('Auto-update: could not determine current SHA, skipping');
+    return false;
+  }
+
+  const toSha = fetchRemoteSha(repoRoot, AUTO_UPDATE_BRANCH, AUTO_UPDATE_FETCH_TIMEOUT_MS);
+  if (!toSha) {
+    const msg = `Auto-update: fetch failed for branch ${AUTO_UPDATE_BRANCH}`;
+    if (isPeriodic) {
+      console.log(`${msg}; continuing on current build`);
+    } else {
+      console.log(`${msg}; continuing on current build`);
+    }
+    return false;
+  }
+
+  if (fromSha === toSha) {
+    if (isLaunch) console.log(`Auto-update: already up to date at ${fromSha.slice(0, 8)}`);
+    return false;
+  }
+
+  // Check if we're actually behind (not ahead or diverged)
+  if (!isBehind(repoRoot, AUTO_UPDATE_BRANCH)) {
+    if (isLaunch) console.log(`Auto-update: not behind origin/${AUTO_UPDATE_BRANCH} (may be ahead or diverged), skipping`);
+    return false;
+  }
+
+  console.log(`Auto-update: updating from ${fromSha.slice(0, 8)} to ${toSha.slice(0, 8)} (branch: ${AUTO_UPDATE_BRANCH})`);
+
+  if (!performUpdate(repoRoot, AUTO_UPDATE_BRANCH, fromSha, toSha)) {
+    console.log('Auto-update: update failed; continuing on current build');
+    return false;
+  }
+
+  autoUpdateLastAppliedSha = toSha;
+  console.log(`Auto-update: updated successfully to ${toSha.slice(0, 8)}`);
+
+  // Re-exec to run the new code
+  if (!reexecRelay()) {
+    console.log('Auto-update: re-exec failed; continuing on current build');
+    return false;
+  }
+
+  return true; // never reached due to re-exec
+}
+
+// Periodic check at task boundary. Called from sendReadyForNextTask.
+let autoUpdatePeriodicTimer = null;
+let autoUpdatePeriodicCheckArmed = false;
+
+function armAutoUpdatePeriodicCheck() {
+  if (!AUTO_UPDATE_ENABLED) return;
+  if (autoUpdatePeriodicCheckArmed) return;
+  autoUpdatePeriodicCheckArmed = true;
+  // Run the first check after the interval, then repeat
+  autoUpdatePeriodicTimer = setInterval(() => {
+    // Only check if no task is in progress
+    if (!currentTask) {
+      checkAndApplyUpdate({ isPeriodic: true });
+    }
+  }, AUTO_UPDATE_INTERVAL_MS);
+  // Don't keep the process alive just for this timer
+  autoUpdatePeriodicTimer.unref();
+}
+
+function disarmAutoUpdatePeriodicCheck() {
+  if (autoUpdatePeriodicTimer) {
+    clearInterval(autoUpdatePeriodicTimer);
+    autoUpdatePeriodicTimer = null;
+  }
+  autoUpdatePeriodicCheckArmed = false;
 }
 
 function tmuxSendEnters() {
@@ -14606,6 +14994,7 @@ function progressTick() {
   const paneScanLines = captureTmuxLines(PR_SCAN_LINES);
   const tmuxLines = paneScanLines.slice(-TMUX_TAIL_LINES);
   scanPaneForFixMarkers(paneScanLines);
+  if (REWORK_FANOUT_ENABLED) scanPaneForReworkMarkers(paneScanLines);
 
   // #5321: forward progress renews the max-duration lease. Recorded here,
   // before any branch below can return, so EVERY pane state gets the credit —
@@ -16048,6 +16437,7 @@ function cleanup() {
   if (knowledgeStateTimer) { clearInterval(knowledgeStateTimer); knowledgeStateTimer = null; }
   if (commonsStatusTimer) { clearInterval(commonsStatusTimer); commonsStatusTimer = null; }
   stopVerdictWatch();
+  disarmAutoUpdatePeriodicCheck();
   // A shutdown with a task in flight must run the same task-exit contract as
   // every other way a task stops being ours (kubestellar/hive#5655, #5353).
   // Ctrl-C is the NORMAL way a contributor stops a relay, and this path used
@@ -16561,6 +16951,15 @@ if (CHECK_ADMISSION) {
     fixPRState,
     fixPRRunningWhere,
     scanPaneForFixMarkers,
+    // Rework fan-out (hivecommons/hive#XXXX).
+    REWORK_FANOUT_ENABLED,
+    REWORK_MAX_SUBAGENTS,
+    REWORK_MAX_PER_TASK,
+    REWORK_DONE_MARKER,
+    REWORK_FAILED_MARKER,
+    activeReworkSubagents,
+    deferredFixes,
+    scanPaneForReworkMarkers,
     relaySupportsParallelFixes,
     fixPRIdentity,
     blockingPromptKey,
@@ -16745,6 +17144,23 @@ if (CHECK_ADMISSION) {
     // Test hook: mark a task key given-up at a chosen timestamp so isGivenUp's
     // expiry pruning can be exercised without waiting an hour.
     __setGivenUp: (key, at) => { givenUpTasks.set(key, at); },
+    // Auto-update surface.
+    AUTO_UPDATE_ENABLED,
+    AUTO_UPDATE_BRANCH,
+    AUTO_UPDATE_INTERVAL_MS,
+    AUTO_UPDATE_FETCH_TIMEOUT_MS,
+    getRepoRoot,
+    hasLocalModifications,
+    getCurrentSha,
+    fetchRemoteSha,
+    isBehind,
+    performUpdate,
+    checkAndApplyUpdate,
+    armAutoUpdatePeriodicCheck,
+    disarmAutoUpdatePeriodicCheck,
+    __setAutoUpdateLastAppliedSha: (sha) => { autoUpdateLastAppliedSha = sha; },
+    __getAutoUpdateLastAppliedSha: () => autoUpdateLastAppliedSha,
+    __setAutoUpdateReexecing: (v) => { autoUpdateReexecing = v; },
   };
 } else {
   if (process.env.HIVE_RELAY_LOG_FILE && !process.env.HIVE_CONTAINER_NAME) {
@@ -16797,5 +17213,9 @@ if (CHECK_ADMISSION) {
   if (!claimRelayPidRecord()) process.exit(1);
   writeRelayPidFile();
   writeRelayStatus();
+  // Launch-time auto-update check
+  checkAndApplyUpdate({ isLaunch: true });
   connect();
+  // Arm periodic auto-update check at task boundaries
+  armAutoUpdatePeriodicCheck();
 }
