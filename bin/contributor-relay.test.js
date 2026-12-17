@@ -1,3 +1,5 @@
+// hivecommons/hive#24860: refuse inside an agent pane, isolate tmux.
+require('./lib/test-agent-pane-guard.js');
 // Tests for bin/contributor-relay.js.
 //
 // Regression coverage for kubestellar/hive#2203 — "Contributor agent stuck in

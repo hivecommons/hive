@@ -1,0 +1,1 @@
+- Hive's test binaries that can reach tmux or agent sessions now refuse to start inside a relay or agent pane, with a message naming the rule, and use a private tmux directory. Set `HIVE_ALLOW_LOCAL_GO_TEST=1` to override. ([#24860](https://github.com/hivecommons/hive/issues/24860))

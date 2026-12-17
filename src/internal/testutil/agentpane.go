@@ -43,3 +43,25 @@ func RefuseInAgentPane() {
 		os.Exit(2)
 	}
 }
+
+// IsolateTmux points any real tmux call this test binary makes at a private
+// server: TMUX and TMUX_PANE are dropped so nothing attaches to the caller's,
+// and TMUX_TMPDIR moves the default socket into a fresh directory.
+func IsolateTmux() {
+	os.Unsetenv("TMUX")
+	os.Unsetenv("TMUX_PANE")
+	dir, err := os.MkdirTemp("", "ht-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cannot create a private TMUX_TMPDIR:", err)
+		os.Exit(2)
+	}
+	os.Setenv("TMUX_TMPDIR", dir)
+}
+
+// GuardAgentPane is the one call a test binary that can reach tmux or agent
+// sessions makes from a package-level init in a _test.go file (it runs before
+// any TestMain): refuse inside an agent pane, otherwise isolate tmux.
+func GuardAgentPane() {
+	RefuseInAgentPane()
+	IsolateTmux()
+}
