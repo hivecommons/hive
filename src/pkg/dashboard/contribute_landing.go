@@ -8439,8 +8439,13 @@ function ccModelWithSource(o,model){
   if(src!=='router_alias')return esc(m);
   var rm=String(o.resolved_model||'').trim();
   if(rm&&o.resolved_model_source==='proxy_config'){
-    var upstream=rm.split('/').pop().replace(/(\d)-(?=\d)/g,'$1.');
-    return '<span title="From LiteLLM proxy configuration">'+esc(upstream)+' via LiteLLM</span>';
+    // Dashed version numbers read as dotted (claude-opus-4-5 -> 4.5); only a
+    // 1-2 digit pair joins, and a date stamp (2024-08-06, 20250929) is
+    // matched first and kept whole. The configured alias and the backend the
+    // card and feed line no longer print stay in the tooltip.
+    var upstream=rm.split('/').pop().replace(/\d{4}-\d{2}-\d{2}|\d{8}|(^|\D)(\d{1,2})-(?=\d{1,2}(?!\d))/g,function(s,pre,ver){return ver===undefined?s:pre+ver+'.';});
+    var be=String(o.cli_backend||o.cli||o.backend||'').trim();
+    return '<span title="LiteLLM alias '+esc(m)+', resolved to '+esc(rm)+' from the proxy configuration'+(be?' (backend '+esc(be)+')':'')+'">'+esc(upstream)+' via LiteLLM</span>';
   }
   if(rm)return esc(m)+' &rarr; '+esc(rm);
   return esc(m)+' &middot; router alias (upstream unknown)';

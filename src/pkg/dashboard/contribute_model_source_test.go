@@ -482,8 +482,8 @@ console.log(JSON.stringify(out));
 		t.Fatalf("decode %q: %v", raw, err)
 	}
 	want := map[string]string{
-		"proxyFleet":    `<span title="From LiteLLM proxy configuration">glm-5.3 via LiteLLM</span>`,
-		"proxyActivity": ` <span class="ref"><span title="From LiteLLM proxy configuration">glm-5.3 via LiteLLM</span></span>`,
+		"proxyFleet":    `<span title="LiteLLM alias team/glm, resolved to openai/glm-5.3 from the proxy configuration">glm-5.3 via LiteLLM</span>`,
+		"proxyActivity": ` <span class="ref"><span title="LiteLLM alias team/glm, resolved to openai/glm-5.3 from the proxy configuration (backend litellm)">glm-5.3 via LiteLLM</span></span>`,
 		"unresolved":    "9router/hive-free &middot; router alias (upstream unknown)",
 		"resolved":      "9router/hive-free &rarr; gpt-5.6-terra",
 		"observed":      "gpt-5.6-terra",

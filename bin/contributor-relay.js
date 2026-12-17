@@ -7926,6 +7926,11 @@ function litellmRecordedUpstream() {
 }
 
 // Cache only alias/model pairs from the contributor's own LiteLLM proxy.
+// Limit: /model/info lists the alias's own deployments, not LiteLLM's
+// fallbacks, context_window_fallbacks or content_policy_fallbacks, which send
+// a failed request to a different model group. A task served by a fallback is
+// still credited to the primary upstream named here; only recorded response
+// metadata or the request log (preferred in modelSourceFields) can tell.
 const LITELLM_ENDPOINT = (process.env.HIVE_LITELLM_ENDPOINT || '').trim();
 const LITELLM_API_KEY = (process.env.HIVE_LITELLM_API_KEY || '').trim();
 const LITELLM_MODEL_INFO_TTL_MS = 60_000;
@@ -7999,6 +8004,8 @@ function reportedModelSource() {
 // modelSourceFields prefers recorded response evidence, then the request log,
 // then a LiteLLM alias's unanimous deployment model. A response echoing the
 // alias is not evidence, while a proxy can explicitly configure that same name.
+// The proxy_config answer is the configured primary: a request LiteLLM
+// rerouted through a fallback model group is not visible in /model/info.
 function modelSourceFields() {
   const source = reportedModelSource();
   const out = { model_source: source };
