@@ -11,6 +11,33 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.271.0)
+
+### Added
+
+- OpenClaw is a registered contributor backend (`openclaw`, T3 headless-only, host-installed per the #23833 maintainer decision): the relay dispatches `openclaw agent exec --config-override '{"tools":{"exec":{"mode":"full"}}}' --model MODEL prompt`, a per-run posture overlay the CLI validates (an invalid value exits 1) that never persists and cannot be combined with `--auth-env-only`, so runs use ambient stored credentials; host approvals in `~/.openclaw/state/openclaw.sqlite` intersect the overlay and can only narrow it. Local mode refuses to launch without `HIVE_OPENCLAW_DANGEROUSLY_RUN_UNCONFINED=1`, container mode refuses up front (not in the contributor image), and openclaw joins the headless startup-deadline backends so a bad credential that retries silently fails as an environment failure instead of holding the contributor slot ([#24794](https://github.com/hivecommons/hive/issues/24794)).
+- The relay now also holds work and tells the hive (`login_hold` with `login: github`) when its own GitHub token is rejected with HTTP 401. It checks with `gh api /user` every `HIVE_GITHUB_LOGIN_CHECK_MS` (default 10 minutes, `0` is off) and on any 401 from the `gh api` calls it already makes, and releases the hold when GitHub accepts the token again. `hivectl relay status` reports `login: github`, advertised as `relay.login_hold_github` in `hivectl capabilities`. Follows hivecommons/hive#24538.
+
+### Fixed
+
+- An observe-mode watchdog no longer self-reports `agent_lifecycle_repeated` because several agents sit idle at a bare shell. Its "would restart dead agent" verdict is now logged at Info. The self-report feed counted that line by message alone, so one line per idle agent added up across the fleet. Each verdict is still written to the audit log and the agent's Ready condition. ([#24872](https://github.com/hivecommons/hive/issues/24872))
+
+## 2026-12-17 (v6.270.0)
+
+### Added
+
+- The relay now tells the hub when its CLI login has expired (`login_hold`, capability `login_hold_v1`): the hub stops counting that relay as contributor-first cover until it is released, `relay-status.json` and `hivectl relay status` name the expired login (`login_expired`, `login`), and `hivectl capabilities` lists `relay.login_hold`. A relay with no usable route to a quota reading (`unprovisioned`) now holds work by default as `quota_unmeasurable` (`relay.quota_unmeasurable`); set `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit` to run unprotected. Fixes hivecommons/hive#24538.
+- **Jira work sources can feed several repositories.** The new `work_source.jira.repos` list routes each issue to a GitHub repo by Jira component or label (first match wins, `repo` stays the fallback), so one Jira project no longer sends every ticket to a single repo. The dashboard's work-source API reads and saves it.
+
+### Changed
+
+- The Operations fleet card now separates its body blocks with a thin divider — the status/work block (the rework alert with its PR links, or the current task), the loadout line and the Relay details / run history row each sit in their own section, so at the card's small font sizes one block no longer reads as a continuation of the previous one; inside the rework alert the "Not dispatched" reason sits a small gap below the PR links instead of running straight on from them, and a card without a block renders no empty section (#24839).
+
+### Fixed
+
+- Operations: the Model allowlist row now says when a stored allowlist is not enforced (Reject Unknown Models is off) and shows an owner its readable model names, with the raw `/regex/` patterns behind the collapsed **Show patterns** instead of inline (#24637).
+- The Activity Monitor’s “Needs human” count, filter and the API’s per-item flag and totals now read the ownership decision from the status overview, so the chip no longer counts rows the ownership engine says are not the operator’s turn. The “On hold” count and filter agree on every row wearing the hold pill that is not the operator’s turn, so a held row can no longer drop out of both chips ([#24869](https://github.com/hivecommons/hive/issues/24869)).
+
 ## 2026-12-17 (v6.269.2)
 
 ### Changed

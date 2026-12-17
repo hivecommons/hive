@@ -262,6 +262,8 @@ const sparkCalls = [];
 function renderSparkline(_, values, opts) { sparkCalls.push([(opts && opts.id) || '', values.slice(), (opts && opts.color) || '']); return '<svg data-id="' + ((opts && opts.id) || '') + '"></svg>'; }
 const repoA = cardRepoA();
 const repoB = { name: 'b', full: 'o/b', issues: 1, prs: 0, actionableIssues: [cardRow(20, 'decide', 'your-turn', { ownership: { your_turn: true } })] };
+let _stageTracker;
+` + jsFunc(t, html, "stageTrackerYourTurn") + `
 _overviewLastRepos = [repoA];
 window._lastStatus = { hiveId: 'h', repos: [repoA], overviewTotals: { issues: { forge: 8 }, prs: { forge: 7 } }, overview_card: cardFixture(),
   actionableNow: { equation: { terms: [{ key: 'outside', label: 'outside', count: 4, breakdown: [{ key: 'exempt-labels', label: 'exempt', count: 1, settingsTab: 'Labels', docsHref: '/docs/dashboard.md#outside-buckets' }] }] } } };
@@ -273,7 +275,6 @@ let kpi = tiles(out);
 const values = Object.fromEntries(Object.entries(kpi).map(([k, v]) => [k, v.value]));
 assert.deepEqual(values, { 'open-issues': 8, 'open-prs': 7, 'actionable-now': 2, 'your-turn': 4, 'waiting-elsewhere': 3, held: 0, blocked: 2, outside: 4 });
 assert.equal(kpi['actionable-now'].label, 'Hive has it');
-// The your-turn tile reads "Needs a person"; its key stays your-turn.
 assert.equal(kpi['your-turn'].label, 'Needs a person');
 assert.match(tip(out, 'your-turn'), /overview-partition-title">Needs a person · 4</);
 assert.equal(values['open-issues'] + values['open-prs'], values['actionable-now'] + values['your-turn'] + values['waiting-elsewhere'] + values.held + values.blocked + values.outside, 'the six tiles sum to the totals');
@@ -334,9 +335,11 @@ window._lastStatus.overview_card = cardFixture();
 // Some repos selected: the same tiles, counted from card_group, card_band and
 // each repo's remainder.
 _overviewLastRepos = [repoA, repoB];
+_stageTracker = { your_turn: { count: 1, items: [{ repo: 'o/b', number: 20, type: 'issue' }] } };
 out = renderOverviewKPIs([repoA], [], [], state);
 kpi = tiles(out);
 assert.deepEqual(Object.fromEntries(Object.entries(kpi).map(([k, v]) => [k, v.value])), values);
+assert.match(out, /id="overview-tile-your-turn-count">1<\/span>[^]*<\/button><div class="overview-kpis"/, 'the hive-wide tracker count is separate from the selected repos equation');
 assert.deepEqual(sublines(out).slice(0, 2), subs.slice(0, 2));
 assert.match(tip(out, 'your-turn'), /Includes 1 the hive holds for a person that is not in the inbox\./);
 assert.match(tip(out, 'waiting-elsewhere'), /Human placed on hold \(1 issue, 1 PR\)<\/span><span class="overview-partition-count">2</);
@@ -462,10 +465,9 @@ process.stdout.write(JSON.stringify({
 }, null, 1));
 `
 
-// Without the card (an older server) the Overview is exactly today's: the
-// golden file was rendered by origin/v6's own functions (before the card) on
-// the same fixture, and the card code must not change a byte of it.
-func TestOverviewCardFallbackIsTodaysCard(t *testing.T) {
+// Without a card (an older server), the Overview keeps the legacy equation,
+// filters, and charts. The standalone Your turn tile is outside that equation.
+func TestOverviewCardFallbackMatchesGolden(t *testing.T) {
 	html := indexHTML(t)
 	got := runOverviewCardNode(t, overviewCardUIPrelude(t, html)+overviewCardFallbackScript)
 	want, err := os.ReadFile(filepath.Join("testdata", "overview_card_fallback_golden.json"))
@@ -473,7 +475,7 @@ func TestOverviewCardFallbackIsTodaysCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.TrimSpace(got) != strings.TrimSpace(string(want)) {
-		t.Fatalf("the no-card Overview differs from today's.\ngot:\n%s\nwant:\n%s", got, want)
+		t.Fatalf("the no-card Overview differs from the golden render.\ngot:\n%s\nwant:\n%s", got, want)
 	}
 }
 

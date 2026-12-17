@@ -2780,8 +2780,8 @@ function writeRelayStatus() {
       idle_reason: relayIdleReason(),
       quota_hold_reason: relayQuotaHeld() ? relayQuotaHoldReason() : null,
       login_hold: loginHoldActive() ? {
-        reason: LOGIN_EXPIRED_REASON, login: LOGIN_KIND_AI_TOOL, backend: BACKEND,
-        since: new Date(loginHoldSince).toISOString(),
+        reason: LOGIN_EXPIRED_REASON, login: expiredLoginKind(), backend: BACKEND,
+        since: new Date(aiLoginHoldActive() ? loginHoldSince : githubLoginHoldSince).toISOString(),
       } : null,
       drain: relayDrained,
       cli_reason: cliNotReadyReason,
@@ -2844,16 +2844,19 @@ function reportQuotaHoldToHubs() {
 // restated after auth_ok. A hub without login_hold_v1 never sees it.
 const LOGIN_EXPIRED_REASON = 'login_expired';
 const LOGIN_KIND_AI_TOOL = 'ai_tool';
+const LOGIN_KIND_GITHUB = 'github';
 
 function reportLoginHold(hub) {
   if (!hub || !hub.authenticated || hub.disabled) return;
   if (!Array.isArray(hub.serverCapabilities) || !hub.serverCapabilities.includes('login_hold_v1')) return;
-  const held = loginHoldActive();
-  if (held === hub.loginHoldSent) return;
+  // loginHoldSent is '' when the hub was last told nothing or a release, else
+  // the login it was told is expired; a change of login is a new transition.
+  const login = loginHoldActive() ? expiredLoginKind() : '';
+  if (login === (hub.loginHoldSent || '')) return;
   if (!hub.ws || hub.ws.readyState !== WebSocket.OPEN) return;
-  hub.loginHoldSent = held;
-  sendTo(hub, held
-    ? { type: 'login_hold', seq: nextSeq(), state: 'held', login: LOGIN_KIND_AI_TOOL, backend: BACKEND }
+  hub.loginHoldSent = login;
+  sendTo(hub, login
+    ? { type: 'login_hold', seq: nextSeq(), state: 'held', login, backend: BACKEND }
     : { type: 'login_hold', seq: nextSeq(), state: 'released' });
 }
 
@@ -3213,7 +3216,9 @@ function ghAPIForForkSync(args, cb) {
       const status = m ? Number(m[1]) : (err ? 0 : 200);
       const message = (body && typeof body.message === 'string' && body.message) ||
         String(stderr || (err && err.message) || '').trim();
-      cb({ ok: !err, status, body, message: oneLine(message, 300) });
+      const res = { ok: !err, status, body, message: oneLine(message, 300) };
+      noteGitHubAPIResult(res);
+      cb(res);
     });
   } catch (e) {
     cb({ ok: false, status: 0, body: null, message: oneLine(e.message, 300) });
@@ -3537,7 +3542,7 @@ function releaseQuotaHold(why, { skipReady = false } = {}) {
   quotaRecoveryRequired = false;
   quotaExhaustedAt = 0;
   if (quotaHoldTimer) { clearTimeout(quotaHoldTimer); quotaHoldTimer = null; }
-  console.log(`Provider quota hold released — ${why}. Asking for work again (was: ${was})`);
+  console.log(`Provider quota hold released: ${why}. Asking for work again (was: ${was})`);
   if (!skipReady && !currentTask && !cliReadyFailed) {
     requestWork(hubs[activeHubIndex], 'quota_hold_released');
   }
@@ -3572,8 +3577,98 @@ let loginHoldSince = 0;
 let loginHoldTimer = null;
 let loginWallTicks = 0;
 
-function loginHoldActive() {
+function aiLoginHoldActive() {
   return loginHoldReason !== '';
+}
+
+// Any expired login holds the relay the same way: no ready, pushed work
+// declined. The AI tool's login wins the name when both are expired, since
+// the contributor can only renew the one that blocks the agent first.
+function loginHoldActive() {
+  return aiLoginHoldActive() || githubLoginExpired;
+}
+
+function expiredLoginKind() {
+  return aiLoginHoldActive() ? LOGIN_KIND_AI_TOOL : LOGIN_KIND_GITHUB;
+}
+
+function loginHoldDescription() {
+  return aiLoginHoldActive() ? loginHoldReason : githubLoginExpiredReason;
+}
+
+// ── Expired GitHub login (hivecommons/hive#24538 follow-up) ──────────────────
+// The relay's own GitHub credential (the contributor's personal token that
+// owns the fork) can expire or be revoked while the relay idles. Every `gh`
+// call then answers HTTP 401, and every task fails on its first push. The relay
+// learns of it two ways: a periodic cheap `gh api /user`, and any HTTP 401 on
+// the `gh api` calls it already makes (ghAPIForForkSync). Only an HTTP 401
+// counts: a network error, a 403 (rate limit, SSO, scope) or "not logged in"
+// is not proof the token is dead. A 2xx clears the hold.
+const GITHUB_LOGIN_CHECK_MS = (() => {
+  const raw = (process.env.HIVE_GITHUB_LOGIN_CHECK_MS || '').trim();
+  if (raw === '') return RELAY_TEST_TIMING ? 50 : 10 * 60 * 1000;
+  if (!/^\d+$/.test(raw)) {
+    console.error(`FATAL: HIVE_GITHUB_LOGIN_CHECK_MS must be a non-negative integer of milliseconds (got ${JSON.stringify(raw)}); 0 turns the check off`);
+    process.exit(1);
+  }
+  return Number(raw);
+})();
+const GITHUB_UNAUTHORIZED_STATUS = 401;
+let githubLoginExpired = false;
+let githubLoginExpiredReason = '';
+let githubLoginHoldSince = 0;
+let githubLoginCheckTimer = null;
+
+function enterGitHubLoginHold(message) {
+  if (githubLoginExpired) return;
+  githubLoginExpired = true;
+  githubLoginExpiredReason = message || 'GitHub answered HTTP 401 (Bad credentials)';
+  githubLoginHoldSince = Date.now();
+  console.warn('');
+  console.warn('┌─ GITHUB LOGIN EXPIRED ─────────────────────────────────────');
+  console.warn(`│ ${githubLoginExpiredReason}`);
+  console.warn('│ The token this relay pushes with is no longer accepted by GitHub.');
+  console.warn('│ Not asking the hub for work until it is renewed: run `gh auth login`');
+  console.warn('│ (or replace GH_TOKEN) on this host. The relay notices by itself.');
+  console.warn('└────────────────────────────────────────────────────────────');
+  console.warn('');
+  writeRelayStatus();
+}
+
+function releaseGitHubLoginHold(why) {
+  if (!githubLoginExpired) return;
+  githubLoginExpired = false;
+  githubLoginExpiredReason = '';
+  githubLoginHoldSince = 0;
+  console.log(`GitHub login hold released: ${why}. Asking for work again`);
+  // Also tells the hub the hold ended, ahead of the ready below.
+  writeRelayStatus();
+  if (!currentTask && !quotaHoldActive() && !loginHoldActive()) {
+    requestWork(hubs[activeHubIndex], 'github_login_restored');
+  }
+}
+
+// noteGitHubAPIResult feeds the hold from any `gh api` answer { ok, status,
+// message }. Answers that say nothing about the token (status 0, 403, 5xx)
+// change nothing.
+function noteGitHubAPIResult(res) {
+  if (!res) return;
+  if (res.status === GITHUB_UNAUTHORIZED_STATUS) {
+    enterGitHubLoginHold(res.message ? `GitHub answered HTTP 401: ${oneLine(res.message, 120)}` : '');
+  } else if (res.ok) {
+    releaseGitHubLoginHold('GitHub accepts the token again');
+  }
+}
+
+function checkGitHubLogin(api = ghAPIForForkSync) {
+  api(['/user'], noteGitHubAPIResult);
+}
+
+function armGitHubLoginCheck() {
+  if (githubLoginCheckTimer || GITHUB_LOGIN_CHECK_MS === 0) return;
+  if (process.env.HIVE_RELAY_TEST_MODE === '1') return;
+  githubLoginCheckTimer = setInterval(() => checkGitHubLogin(), GITHUB_LOGIN_CHECK_MS);
+  if (typeof githubLoginCheckTimer.unref === 'function') githubLoginCheckTimer.unref();
 }
 
 // loginWallLine returns the line of the pane tail that carries the login
@@ -3622,7 +3717,7 @@ function loginExpiredWording() {
 }
 
 function enterLoginHold(line) {
-  if (loginHoldActive()) return;
+  if (aiLoginHoldActive()) return;
   loginHoldReason = line || 'the CLI is asking for /login';
   loginHoldSince = Date.now();
   loginWallTicks = 0;
@@ -3653,7 +3748,7 @@ function enterLoginHold(line) {
 // login — a fresh claude splash is exactly what fooled the readiness latch
 // in the incident.
 function probeLoginHold() {
-  if (!loginHoldActive()) return false;
+  if (!aiLoginHoldActive()) return false;
   let text = '';
   try { text = capturePaneText(); } catch (_) { return false; }
   if (paneShowsLoginRequiredError(text)) return false;
@@ -3668,13 +3763,13 @@ function probeLoginHold() {
 // the explicit `ready` is the point: it was suppressed for the whole hold and
 // the hub is not going to offer work unprompted.
 function releaseLoginHold(why) {
-  if (!loginHoldActive()) return;
+  if (!aiLoginHoldActive()) return;
   const was = loginHoldReason;
   loginHoldReason = '';
   loginHoldSince = 0;
   loginWallTicks = 0;
   if (loginHoldTimer) { clearInterval(loginHoldTimer); loginHoldTimer = null; }
-  console.log(`CLI login hold released — ${why}. Asking for work again (was: ${was})`);
+  console.log(`CLI login hold released: ${why}. Asking for work again (was: ${was})`);
   cliReady = true;
   cliReadyFailed = false;
   // Also tells the hub the hold ended, ahead of the ready below.
@@ -3919,6 +4014,15 @@ function requestWork(hub, trigger, expectedConnectGeneration = null) {
   }
   if (!hub.ws || hub.ws.readyState !== WebSocket.OPEN) {
     logSkippedWorkRequest(hub, trigger, 'hub socket is not open');
+    return false;
+  }
+  const modelInfo = refreshLiteLLMModelInfo();
+  if (modelInfo) {
+    const generation = hub.connectGeneration;
+    const active = activeHubIndex;
+    modelInfo.then(() => {
+      if (activeHubIndex === active) requestWork(hub, trigger, generation);
+    }).catch(() => debugLog('Could not resume work request after LiteLLM model info'));
     return false;
   }
   invalidateReadyRetry(hub, `superseded by ${trigger}`);
@@ -7727,11 +7831,10 @@ function reportedEffortSource() {
 // a provider the CLI ships with), configured (AGENT_MODEL or a config file
 // only, not evidence of the served model), router_alias (the selection
 // resolves through a user-defined provider or an inference route) or unknown.
-// resolved_model rides along only for a router_alias, and only when the CLI
-// recorded response metadata naming an upstream model other than the alias.
-// Whether a selection is routed is decided from the provider definition,
-// never from the alias name. Nothing but the model fields is read: no
-// prompts, completions, credentials or request bodies.
+// resolved_model rides along only for a router_alias, when response metadata,
+// a router request log, or unanimous LiteLLM deployment metadata names an
+// upstream. Whether a selection is routed is decided from the provider
+// definition, never from the alias name.
 const MODEL_SOURCE_OBSERVED = 'observed';
 const MODEL_SOURCE_CONFIGURED = 'configured';
 const MODEL_SOURCE_ROUTER_ALIAS = 'router_alias';
@@ -7973,6 +8076,59 @@ function litellmRecordedUpstream() {
   return none;
 }
 
+// Cache only alias/model pairs from the contributor's own LiteLLM proxy.
+// Limit: /model/info lists the alias's own deployments, not LiteLLM's
+// fallbacks, context_window_fallbacks or content_policy_fallbacks, which send
+// a failed request to a different model group. A task served by a fallback is
+// still credited to the primary upstream named here; only recorded response
+// metadata or the request log (preferred in modelSourceFields) can tell.
+const LITELLM_ENDPOINT = (process.env.HIVE_LITELLM_ENDPOINT || '').trim();
+const LITELLM_API_KEY = (process.env.HIVE_LITELLM_API_KEY || '').trim();
+const LITELLM_MODEL_INFO_TTL_MS = 60_000;
+const LITELLM_MODEL_INFO_TIMEOUT_MS = 3000;
+let liteLLMModelInfo = new Map();
+let liteLLMModelInfoExpiresAt = 0;
+let liteLLMModelInfoPending = null;
+
+function parseLiteLLMModelInfo(doc) {
+  const models = new Map();
+  if (!doc || !Array.isArray(doc.data)) return models;
+  for (const deployment of doc.data) {
+    if (!deployment || typeof deployment.model_name !== 'string') continue;
+    const alias = deployment.model_name;
+    const upstream = deployment.litellm_params && deployment.litellm_params.model;
+    // A missing, placeholder or conflicting deployment invalidates the whole
+    // alias. A later matching deployment cannot make it unambiguous again.
+    // Match the hub's 64-character capability limit so a model ID is never
+    // truncated into a different model during attribution.
+    const valid = typeof upstream === 'string' && /^[a-z0-9][a-z0-9._:/@+-]{0,63}$/i.test(upstream) &&
+      !upstream.endsWith('/') && (!LITELLM_API_KEY || upstream !== LITELLM_API_KEY);
+    if (!valid || (models.has(alias) && models.get(alias) !== upstream)) models.set(alias, '');
+    else models.set(alias, upstream);
+  }
+  return models;
+}
+
+// Refresh at authentication and at the work boundary, single-flight across
+// hubs. A failed lookup replaces the old result and is cached too, so a
+// proxy that denies model info cannot stall every idle poll.
+function refreshLiteLLMModelInfo() {
+  if (BACKEND !== 'litellm' || !LITELLM_ENDPOINT || Date.now() < liteLLMModelInfoExpiresAt) return null;
+  if (liteLLMModelInfoPending) return liteLLMModelInfoPending;
+  let url;
+  try { url = new URL(LITELLM_ENDPOINT); } catch (_) { return null; }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+  url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/v1$/, '') + '/model/info';
+  url.search = '';
+  url.hash = '';
+  const headers = LITELLM_API_KEY ? { Authorization: `Bearer ${LITELLM_API_KEY}` } : {};
+  liteLLMModelInfoPending = getRouterJSON(url, headers, { signal: AbortSignal.timeout(LITELLM_MODEL_INFO_TIMEOUT_MS) }).then(doc => {
+    liteLLMModelInfo = parseLiteLLMModelInfo(doc);
+    liteLLMModelInfoExpiresAt = Date.now() + LITELLM_MODEL_INFO_TTL_MS;
+  }).finally(() => { liteLLMModelInfoPending = null; });
+  return liteLLMModelInfoPending;
+}
+
 // reportedModelSource is the provenance of the model sent to the hub
 // (#23358): router_alias when the selection resolves through a user-defined
 // provider, else observed when the CLI's own records name it (a session
@@ -7996,22 +8152,26 @@ function reportedModelSource() {
   return MODEL_SOURCE_UNKNOWN;
 }
 
-// modelSourceFields returns model_source and, for a router alias whose
-// recorded response metadata names a different upstream model, resolved_model
-// (#23358). Both additive: an older hub ignores them, and resolved_model is
-// omitted whenever it is not known, never guessed from the alias.
+// modelSourceFields prefers recorded response evidence, then the request log,
+// then a LiteLLM alias's unanimous deployment model. A response echoing the
+// alias is not evidence, while a proxy can explicitly configure that same name.
+// The proxy_config answer is the configured primary: a request LiteLLM
+// rerouted through a fallback model group is not visible in /model/info.
 function modelSourceFields() {
   const source = reportedModelSource();
   const out = { model_source: source };
   if (source !== MODEL_SOURCE_ROUTER_ALIAS) return out;
   const model = effectiveModel();
   const up = detectedUpstream.model;
-  // #23795: with no recorded upstream, the opt-in router request log may
-  // name it; routerUsageResolvedFields is {} when that adapter is off.
-  if (!up || detectedUpstream.forModel !== model) return Object.assign(out, routerUsageResolvedFields(model));
   const slash = model.indexOf('/');
   const bare = slash > 0 ? model.slice(slash + 1) : model;
-  if (up !== model && up !== bare) out.resolved_model = up;
+  if (up && detectedUpstream.forModel === model && up !== model && up !== bare) {
+    return { ...out, resolved_model: up };
+  }
+  const recorded = routerUsageResolvedFields(model);
+  if (recorded.resolved_model) return { ...out, ...recorded };
+  const configured = liteLLMModelInfo.get(model);
+  if (configured) return { ...out, resolved_model: configured, resolved_model_source: 'proxy_config' };
   return out;
 }
 
@@ -8168,17 +8328,17 @@ function routerUsagePagination(adapter, doc) {
   } catch (_) { return null; }
 }
 
-// routerUsageGet fetches one log page as parsed JSON, or null on any failure:
+// getRouterJSON fetches proxy metadata as parsed JSON, or null on any failure:
 // a non-2xx answer, a redirect, a timeout, a body over ROUTER_USAGE_MAX_BYTES
 // or one that does not parse. The body is never logged.
-function routerUsageGet(url, headers) {
+function getRouterJSON(url, headers, requestOptions) {
   return new Promise((resolve) => {
     let done = false;
     const finish = (v) => { if (!done) { done = true; resolve(v); } };
     let req;
     try {
       const mod = url.protocol === 'https:' ? https : http;
-      req = mod.get(url, { headers: { Accept: 'application/json', ...headers }, timeout: ROUTER_USAGE_TIMEOUT_MS }, (res) => {
+      req = mod.get(url, { headers: { Accept: 'application/json', ...headers }, ...requestOptions }, (res) => {
         if (res.statusCode < 200 || res.statusCode >= 300) {
           res.resume();
           finish(null);
@@ -8195,6 +8355,7 @@ function routerUsageGet(url, headers) {
           try { finish(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch (_) { finish(null); }
         });
         res.on('error', () => finish(null));
+        res.on('aborted', () => finish(null));
       });
     } catch (_) { finish(null); return; }
     req.on('timeout', () => { req.destroy(); finish(null); });
@@ -8242,7 +8403,7 @@ function refreshRouterServedModel(model, { force = false } = {}) {
     for (let page = 1; page <= ROUTER_USAGE_MAX_PAGES; page++) {
       let url;
       try { url = routerUsageUrl(adapter, sinceIso, page); } catch (_) { return null; }
-      const doc = await routerUsageGet(url, headers);
+      const doc = await getRouterJSON(url, headers, { timeout: ROUTER_USAGE_TIMEOUT_MS });
       const got = routerUsageEntries(adapter, doc);
       if (!got) return null;
       entries.push(...got);
@@ -15733,6 +15894,49 @@ function declareStandby(hub) {
   });
 }
 
+function sendAuthResponse(hub) {
+  // Always replies on the SAME hub that challenged us, regardless of
+  // currentTask/activeHubIndex — send() would route elsewhere.
+  sendTo(hub, {
+    type: 'auth_response',
+    seq: nextSeq(),
+    registration_token: hub.regToken,
+    cli_backend: BACKEND,
+    // Pi/Cline derive this evidence from the canonical provider/model input. It
+    // remains advisory and is never used by the hub to route work.
+    provider: effectiveProvider() || undefined,
+    // #4117: AGENT_MODEL if set, else the model detected from the CLI's
+    // own session transcript, else '' (today's degrade for backends with
+    // no known transcript format).
+    model: refreshDetectedModel(),
+    // #21723: `default` when no effort is set or recorded by the CLI.
+    reasoning_effort: reportedReasoningEffort(),
+    ...fusionTierFields(),
+    // #22390: where that effort came from. Additive and optional; an
+    // older hub ignores it, an older relay omits it (read as unknown).
+    reasoning_effort_source: reportedEffortSource(),
+    // Additive provenance for the selected model and any resolved upstream.
+    ...modelSourceFields(),
+    // #7760: the second model that reviews this contributor's work, when
+    // its CLI runs one. Optional and additive; an older hub ignores it.
+    ...advisorFields(),
+    // #21253: omp prewalk's planner and executor, when prewalk is on.
+    ...prewalkFields(),
+    // #21934: explicit on/off for prewalk and the advisor, when known.
+    ...roleStateFields(),
+    role: AGENT_ROLE,
+    // Multi-session-per-account: additive, optional. An older hub ignores
+    // this unknown field and treats the relay as a single session.
+    session: AGENT_SESSION || undefined,
+    ...currentKnowledgeState(),
+    // #2547 declare half + #2567: additive, optional self-report of runtime
+    // posture and protocol version. An older hub ignores these unknown fields.
+    protocol_version: RELAY_PROTOCOL_VERSION,
+    capabilities: detectCapabilities(),
+    team: optInTeamMetadata(),
+  });
+}
+
 function handleMessage(data, hub) {
   // hub defaults to hubs[0] so existing single-hub callers (and the test
   // harness, which calls handleMessage(json) directly with no hub arg) keep
@@ -15742,49 +15946,20 @@ function handleMessage(data, hub) {
   try { msg = JSON.parse(data); } catch (_) { return; }
 
   switch (msg.type) {
-    case 'auth_challenge':
-      // Always replies on the SAME hub that challenged us, regardless of
-      // currentTask/activeHubIndex — send() would route elsewhere.
-      sendTo(hub, {
-        type: 'auth_response',
-        seq: nextSeq(),
-        registration_token: hub.regToken,
-        cli_backend: BACKEND,
-        // Pi/Cline derive this evidence from the canonical provider/model input. It
-        // remains advisory and is never used by the hub to route work.
-        provider: effectiveProvider() || undefined,
-        // #4117: AGENT_MODEL if set, else the model detected from the CLI's
-        // own session transcript, else '' (today's degrade for backends with
-        // no known transcript format).
-        model: refreshDetectedModel(),
-        // #21723: `default` when no effort is set or recorded by the CLI.
-        reasoning_effort: reportedReasoningEffort(),
-        ...fusionTierFields(),
-        // #22390: where that effort came from. Additive and optional; an
-        // older hub ignores it, an older relay omits it (read as unknown).
-        reasoning_effort_source: reportedEffortSource(),
-        // #23358: model_source, plus resolved_model for a router alias whose
-        // responses named an upstream model. Additive; older hubs ignore them.
-        ...modelSourceFields(),
-        // #7760: the second model that reviews this contributor's work, when
-        // its CLI runs one. Optional and additive; an older hub ignores it.
-        ...advisorFields(),
-        // #21253: omp prewalk's planner and executor, when prewalk is on.
-        ...prewalkFields(),
-        // #21934: explicit on/off for prewalk and the advisor, when known.
-        ...roleStateFields(),
-        role: AGENT_ROLE,
-        // Multi-session-per-account: additive, optional. An older hub ignores
-        // this unknown field and treats the relay as a single session.
-        session: AGENT_SESSION || undefined,
-        ...currentKnowledgeState(),
-        // #2547 declare half + #2567: additive, optional self-report of runtime
-        // posture and protocol version. An older hub ignores these unknown fields.
-        protocol_version: RELAY_PROTOCOL_VERSION,
-        capabilities: detectCapabilities(),
-        team: optInTeamMetadata(),
+    case 'auth_challenge': {
+      const modelInfo = refreshLiteLLMModelInfo();
+      if (!modelInfo) {
+        sendAuthResponse(hub);
+        break;
+      }
+      const socket = hub.ws;
+      const generation = hub.connectGeneration;
+      return modelInfo.then(() => {
+        if (hub.ws === socket && hub.connectGeneration === generation && !shuttingDown) {
+          inConsoleHub(hub, () => sendAuthResponse(hub));
+        }
       });
-      break;
+    }
 
     case 'auth_ok':
       // The hive names itself: its hostname is minted once at claim time and
@@ -15897,7 +16072,9 @@ function handleMessage(data, hub) {
           console.log(`Authenticated, but the provider quota is exhausted — withholding ready for ` +
             `${formatQuotaHoldRemaining(quotaHoldUntil - Date.now())} (${quotaHoldReason})`);
         } else if (loginHoldActive()) {
-          console.log(`Authenticated, but the ${BACKEND} CLI login has expired — withholding ready until someone runs /login in the pane (${loginHoldReason})`);
+          console.log(aiLoginHoldActive()
+            ? `Authenticated, but the ${BACKEND} CLI login has expired; withholding ready until someone runs /login in the pane (${loginHoldReason})`
+            : `Authenticated, but the GitHub login has expired; withholding ready until it is renewed (${githubLoginExpiredReason})`);
         } else if (CONTRIBUTOR_MODE === MODE_HEADLESS || cliReady) {
           requestWork(hub, 'auth_ok');
         } else if (cliReadyFailed) {
@@ -16169,13 +16346,18 @@ function handleMessage(data, hub) {
       // offers the issue to a contributor who can run it, instead of holding
       // the lease for a 30-minute watchdog to release.
       if (loginHoldActive()) {
-        console.log(`Declining ${taskKey(msg)} — the ${BACKEND} CLI login has expired; waiting for /login in the pane`);
+        const aiExpired = aiLoginHoldActive();
+        console.log(aiExpired
+          ? `Declining ${taskKey(msg)}: the ${BACKEND} CLI login has expired; waiting for /login in the pane`
+          : `Declining ${taskKey(msg)}: the GitHub login has expired; waiting for it to be renewed`);
         sendTo(hub, {
           type: 'task_failed',
           seq: nextSeq(),
           task_id: msg.task_id,
           task_gen: msg.task_gen,
-          reason: `${BACKEND} CLI login expired on this contributor — declining work until someone runs /login in the pane (${loginHoldReason})`,
+          reason: aiExpired
+            ? `${BACKEND} CLI login expired on this contributor; declining work until someone runs /login in the pane (${loginHoldReason})`
+            : `GitHub login expired on this contributor; declining work until it is renewed (${githubLoginExpiredReason})`,
           failure_kind: 'environment',
           failure_reason: 'auth_required',
         });
@@ -16654,7 +16836,8 @@ function connectHub(hub) {
   hub.ws.on('message', (data) => {
     if (gen !== hub.connectGeneration) return;
     try {
-      inConsoleHub(hub, () => handleMessage(data.toString(), hub));
+      const pending = inConsoleHub(hub, () => handleMessage(data.toString(), hub));
+      if (pending) pending.catch(err => console.error('Error handling hub message:', err));
     } catch (err) {
       console.error('Error handling hub message:', err);
     }
@@ -16731,6 +16914,7 @@ function connect() {
 
 function cleanup() {
   if (quotaHoldTimer) { clearTimeout(quotaHoldTimer); quotaHoldTimer = null; }
+  if (githubLoginCheckTimer) { clearInterval(githubLoginCheckTimer); githubLoginCheckTimer = null; }
   if (batchCheckTimer) { clearInterval(batchCheckTimer); batchCheckTimer = null; }
   if (hubsSeenWriteTimer) { clearTimeout(hubsSeenWriteTimer); hubsSeenWriteTimer = null; }
   writeHubsSeenNow();
@@ -16942,6 +17126,10 @@ if (CHECK_ADMISSION) {
     getQuotaHoldReason: () => quotaHoldReason,
     // CLI login hold (hivecommons/hive#7996).
     loginHoldActive,
+    noteGitHubAPIResult,
+    checkGitHubLogin,
+    getGitHubLoginExpired: () => githubLoginExpired,
+    GITHUB_LOGIN_CHECK_MS,
     enterLoginHold,
     loginExpiredWording,
     releaseLoginHold,
@@ -17533,6 +17721,7 @@ if (CHECK_ADMISSION) {
   // The token probe runs first: detectCapabilities reports what it found as
   // can_update_workflows (#23930).
   checkPersonalTokenAtStart();
+  armGitHubLoginCheck();
   detectCapabilities();
   logBatchConfig();
   // Claim this instance's pid record before anything else writes it (or starts

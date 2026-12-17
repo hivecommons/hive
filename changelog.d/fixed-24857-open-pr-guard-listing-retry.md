@@ -1,0 +1,1 @@
+- The open-PR guard now retries a transient GitHub listing failure (a connection reset mid-read, a 5xx) twice with backoff before failing open, so one dropped connection no longer admits claims whose fix PR is already open for a whole failure window; a quota refusal is still not retried ([#24857](https://github.com/hivecommons/hive/issues/24857)).

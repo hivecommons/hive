@@ -395,6 +395,9 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
     fs.mkdirSync(path.join(detectScratch, sub), { recursive: true });
     process.env[dirVar] = path.join(detectScratch, sub);
   }
+  // Only LiteLLM tests with an explicit stub may query a proxy.
+  delete process.env.HIVE_LITELLM_ENDPOINT;
+  delete process.env.HIVE_LITELLM_API_KEY;
   // Most tests run with no quota reading and expect work to be admitted; the
   // hold-by-default behaviour (#24538) is tested by passing '' in `env`.
   process.env.HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED = 'admit';
@@ -24806,6 +24809,57 @@ test('#23358 a litellm route is router_alias and its recorded response model is 
   }
 });
 
+for (const scenario of ['single upstream', 'response evidence', 'different upstreams', 'incomplete deployment', 'HTTP error', 'redirect', 'timeout']) {
+  test(`#24853 LiteLLM model info: ${scenario}`, async () => {
+    const http = require('http');
+    const seen = [];
+    const entry = (model, alias = 'team/glm') => ({ model_name: alias, litellm_params: { model } });
+    const proxy = http.createServer((req, res) => {
+      seen.push([req.method, req.url, req.headers.authorization]);
+      if (scenario === 'timeout') return;
+      if (scenario === 'redirect') {
+        res.writeHead(302, { Location: '/should-not-follow' }).end();
+        return;
+      }
+      res.statusCode = scenario === 'HTTP error' ? 403 : 200;
+      const second = scenario === 'different upstreams' ? 'openai/other'
+        : scenario === 'incomplete deployment' ? undefined : 'openai/glm-5.3';
+      res.end(JSON.stringify({ data: [entry('openai/glm-5.3'), entry(second), entry('openai/other', 'unrelated')] }));
+    });
+    await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
+    const hasResponse = scenario === 'response evidence';
+    const fx = makeClaudeFixture([assistantTurn(hasResponse ? 'glm-5.2' : 'team/glm')]);
+    const later = new Date(Date.now() + 60000);
+    fs.utimesSync(fx.file, later, later);
+    const relay = loadRelay({ backend: 'litellm', model: 'team/glm', env: {
+      HIVE_LITELLM_ENDPOINT: `http://127.0.0.1:${proxy.address().port}/v1/`,
+      HIVE_LITELLM_API_KEY: 'local-test-key',
+      HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir,
+    } });
+    try {
+      const hub = relay.getHubs()[0];
+      await relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }), hub);
+      relay.requestWork(hub, 'test_litellm_model_info');
+      relay.setCurrentTask({ task_id: 'proxy-model-info', task_gen: 1, kind: 'issue', repo: 'x/y', number: 1 });
+      relay.finishCurrentTask({ completionSignal: 'verdict', summary: 'done', tmuxLines: '', prURL: null, noWork: null });
+      for (const type of ['auth_response', 'ready', 'task_complete']) {
+        const frame = relay.__sent.find(m => m.type === type);
+        assert.ok(frame, `missing ${type}`);
+        assert.strictEqual(frame.model_source, 'router_alias');
+        const resolved = hasResponse ? 'glm-5.2' : scenario === 'single upstream' ? 'openai/glm-5.3' : undefined;
+        assert.strictEqual(frame.resolved_model, resolved, type);
+        assert.strictEqual(frame.resolved_model_source, scenario === 'single upstream' ? 'proxy_config' : undefined, type);
+        assert.ok(!JSON.stringify(frame).includes('local-test-key'));
+      }
+      assert.deepStrictEqual(seen, [['GET', '/model/info', 'Bearer local-test-key']]);
+    } finally {
+      teardown(relay);
+      fs.rmSync(fx.root, { recursive: true, force: true });
+      await new Promise(resolve => proxy.close(resolve));
+    }
+  });
+}
+
 test('#23358 a pi custom provider with its own baseUrl is router_alias', () => {
   const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
   fs.mkdirSync(scratchRoot, { recursive: true });
@@ -25825,4 +25879,54 @@ test('#24538 no quota reading holds by default as quota_unmeasurable, and the op
     const d = admit.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
     assert.deepStrictEqual([d.admit, d.reason], [true, 'unprovisioned']);
   } finally { console.warn = warn; console.log = log; teardown(admit); }
+});
+
+// GitHub login hold (follow-up to #24538): a 401 from GitHub holds the relay.
+function githubHoldRelay() {
+  const relay = loadRelay({});
+  relay.setCliReady(true);
+  const sent = [];
+  relay.setWs({ readyState: 1, send: s => sent.push(JSON.parse(s)) });
+  return { relay, sent };
+}
+
+test('login_hold_v1: an HTTP 401 from gh holds the relay with login github, and a success releases it before ready', () => {
+  const warn = console.warn; console.warn = () => {};
+  const log = console.log; console.log = () => {};
+  const { relay, sent } = githubHoldRelay();
+  try {
+    relay.noteGitHubAPIResult({ ok: false, status: 403, message: 'rate limit' });
+    relay.noteGitHubAPIResult({ ok: false, status: 0, message: 'offline' });
+    assert.strictEqual(relay.loginHoldActive(), false, 'only a 401 is proof the token is dead');
+    relay.noteGitHubAPIResult({ ok: false, status: 401, message: 'Bad credentials' });
+    assert.strictEqual(relay.loginHoldActive(), true);
+    relay.noteGitHubAPIResult({ ok: false, status: 401, message: 'Bad credentials' });
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', server_capabilities: ['login_hold_v1'] }));
+    assert.strictEqual(sent.some(m => m.type === 'ready'), false, 'ready is withheld while GitHub rejects the token');
+    assert.deepStrictEqual(loginHoldFrames(sent).map(m => [m.state, m.login]), [['held', 'github']], 'one frame per transition');
+    assert.strictEqual(JSON.parse(fs.readFileSync(relay.RELAY_STATUS_FILE, 'utf8')).login_hold.login, 'github');
+    sent.length = 0;
+    relay.noteGitHubAPIResult({ ok: true, status: 200 });
+    const types = sent.map(m => m.type + (m.state ? ':' + m.state : ''));
+    assert.strictEqual(relay.loginHoldActive(), false);
+    assert.ok(types.indexOf('login_hold:released') >= 0 && types.indexOf('login_hold:released') < types.indexOf('ready'), JSON.stringify(types));
+  } finally { console.warn = warn; console.log = log; teardown(relay); }
+});
+
+test('login_hold_v1: the periodic check asks gh for /user and an expired AI tool login does not release a GitHub hold', () => {
+  const warn = console.warn; console.warn = () => {};
+  const log = console.log; console.log = () => {};
+  const { relay, sent } = githubHoldRelay();
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', server_capabilities: ['login_hold_v1'] }));
+    let asked = null;
+    relay.checkGitHubLogin((args, cb) => { asked = args; cb({ ok: false, status: 401, message: 'Bad credentials' }); });
+    assert.deepStrictEqual(asked, ['/user']);
+    assert.strictEqual(relay.getGitHubLoginExpired(), true);
+    relay.enterLoginHold('Login expired · Please run /login');
+    assert.deepStrictEqual(loginHoldFrames(sent).map(m => m.login), ['github', 'ai_tool']);
+    relay.releaseLoginHold('test');
+    assert.strictEqual(relay.loginHoldActive(), true, 'the GitHub hold outlives the AI tool one');
+    assert.deepStrictEqual(loginHoldFrames(sent).map(m => m.login || m.state), ['github', 'ai_tool', 'github']);
+  } finally { console.warn = warn; console.log = log; teardown(relay); }
 });

@@ -86,6 +86,7 @@ func TestCapabilitiesAdvertiseOnlyCommandsThatExist(t *testing.T) {
 		hivectl.FeatureRelayStatus:             {"relay", "status"},
 		hivectl.FeatureRelayStatusQuota:        {"relay", "status"},
 		hivectl.FeatureRelayLoginHold:          {"relay", "status"},
+		hivectl.FeatureRelayLoginHoldGitHub:    {"relay", "status"},
 		hivectl.FeatureRelayQuotaUnmeasurable:  {"relay", "status"},
 		hivectl.FeatureRelayStop:               {"relay", "stop"},
 		hivectl.FeatureRelayDrain:              {"relay", "drain"},

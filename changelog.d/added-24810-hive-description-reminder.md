@@ -1,0 +1,1 @@
+- Hive owners can describe what their hive works on during first-run setup. Hives listed publicly on a hub with a blank description also show owners a dashboard reminder that links directly to the Description setting ([#24810](https://github.com/hivecommons/hive/issues/24810)).

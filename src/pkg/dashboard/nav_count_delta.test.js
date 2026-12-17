@@ -68,6 +68,8 @@ function load() {
     function stageTrackerRegressionHandled() { return false; }
     function stageTrackerOpenCounts() { return null; }
     function stageTrackerRenderLabelDialog() {}
+    function stageTrackerYourTurnFiltersHtml() { return ''; }
+    function stageTrackerOnHoldChipHtml() { return ''; }
     function stageTrackerMotionEffect() { return ''; }
     function stageTrackerMotionSetting() { return ''; }
     function stageTrackerReducedMotion() { return false; }
@@ -82,21 +84,22 @@ function load() {
   for (const [file, names] of [
     ['knowledge', ['sidebarPairBadgeText', 'setSidebarPairBadge', 'setSidebarCountBadge', 'kbTotalFactsFromStats', 'kbFactsLabel', 'kbSidebarFactCount', 'fetchKnowledgeReviewDrafts', 'fetchKnowledgeStats']],
     ['contributors', ['contributorsOnlineTitle', 'contributorsOnlineTooltip', 'updateContributorBadge', 'fetchContributors']],
-    ['tracker-waiting', ['stageTrackerWaitingOnYou', 'stageTrackerWaitingTitle', 'stageTrackerWaitKindWords', 'stageTrackerRenderWaiting']],
+    ['tracker-waiting', ['stageTrackerYourTurn', 'stageTrackerWaitingTitle', 'stageTrackerWaitKindWords', 'stageTrackerRenderWaiting']],
     ['tracker-words-stage', ['stageTrackerDefaultFilter']],
     ['tracker-filter-render', ['renderStageTracker']],
+    ['tracker-filter-state', ['stageTrackerLabelChipHtml', 'stageTrackerYourTurnChipHtml', 'stageTrackerLabelsHtml']],
     ['tracker-actions', ['stageTrackerIsPhoneSheet']],
     ['tracker-merged', ['stageTrackerMergingHoldRelease']],
   ]) {
     for (const name of names) vm.runInContext(fn(file, name), ctx);
   }
-  for (const name of ['STAGE_TRACKER_AGE_MS', 'STAGE_TRACKER_SORTS', 'STAGE_TRACKER_ACTED_FILTERS', 'STAGE_TRACKER_PAGE_SIZES', 'STAGE_TRACKER_DEFAULT_PAGE_SIZE', 'STAGE_TRACKER_ATTENTION_STAGES']) {
+  for (const name of ['STAGE_TRACKER_AGE_MS', 'STAGE_TRACKER_SORTS', 'STAGE_TRACKER_ACTED_FILTERS', 'STAGE_TRACKER_PAGE_SIZES', 'STAGE_TRACKER_DEFAULT_PAGE_SIZE', 'STAGE_TRACKER_ATTENTION_STAGES', 'STAGE_TRACKER_LABEL_CHIP_LIMIT']) {
     const declaration = source(name === 'STAGE_TRACKER_ACTED_FILTERS' ? 'tracker-row-acted' : 'tracker-words-stage').match(new RegExp('const ' + name + ' = [^\\n]+'));
     assert.ok(declaration, name);
     vm.runInContext(declaration[0], ctx);
   }
   vm.runInContext(source('tracker-filter'), ctx);
-  vm.runInContext(`const STAGE_TRACKER_WAITING_TOOLTIP_MAX = 5; const STAGE_TRACKER_WAIT_KIND_WORDS = {};`, ctx);
+  vm.runInContext(`const STAGE_TRACKER_WAITING_TOOLTIP_MAX = 5; const STAGE_TRACKER_WAIT_KIND_WORDS = {}; const STAGE_TRACKER_YOUR_TURN_WORD = 'Your turn';`, ctx);
   return { ctx, document, timers, element, badge: id => elements.get(id), remove: id => elements.delete(id),
     tick(ms = 1400) {
       now += ms;
@@ -177,6 +180,18 @@ test('real tracker renderer: new issues, PR removal, batching, filters, invalid 
   render([]);
   assert.equal(badge.textContent, '0');
   assert.equal(delta(badge), undefined);
+});
+
+test('both Your turn chips count a waiting PR nested under its issue', () => {
+  const api = load();
+  const labels = api.element('activity-monitor-labels');
+  const toolbar = api.element('activity-monitor-waiting');
+  api.ctx.renderStageTracker({
+    items: [item(1), item(7, 'pr', { nested_under: 1, waiting_on_you: true })],
+    your_turn: { count: 1, items: [{ repo: 'o/r', number: 7, type: 'pr', kind: 'ready-for-human-merge' }] },
+  });
+  assert.equal(toolbar.textContent, 'Your turn (1)');
+  assert.match(labels.innerHTML, /Your turn<span class="ham-chip-n">1<\/span>/);
 });
 
 const HEADER = 'activity-monitor-header-badge';

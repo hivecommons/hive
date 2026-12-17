@@ -364,8 +364,8 @@ func owedRework(open openPRIndex, repo string, number int, rec stagelabels.Recor
 // close the stage sweep never observed (hivecommons/hive#14708). Where open
 // cannot vouch for a repo the forge cache decides, then owedRework drops
 // stage records no pass has seen for pendingReworkUnseenBound.
-// heldFixIDs are the fix-pr task IDs every live connection of this
-// contributor holds (FleetSnapshot gathers them before locking c).
+// heldFixIDs are the fix-pr task IDs every live connection in the hive
+// holds (the fix queue is global, hivecommons/hive#24835) (FleetSnapshot gathers them before locking c).
 func (h *ContributeWSHub) fleetReworkFor(c *ContributorConnection, stale bool, open openPRIndex, heldFixIDs map[string]bool) FleetRework {
 	var out FleetRework
 	store := h.stageStoreOrShared()
