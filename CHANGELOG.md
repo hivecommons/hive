@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.277.0)
+
+### Added
+
+- `GET /api/review/capacity` and the `capacity` field of `GET /api/review/queue` now publish reviewer headroom and throttle state read-only: `headroom_pct`, `headroom_floor_pct`, `throttled`, `throttle_reason`, `free_reviewer_slots` and `total_reviewer_slots`, and each queue item carries `required_reviews_satisfied` and `restack_bound`, so queue tools such as Buzzsaw stop re-deriving the 10% provider floor from `/api/providers/headroom`, which needs write access. Aggregates only, no tokens or per-user data. (#24895)
+
 ## 2026-12-17 (v6.276.0)
 
 ### Added
