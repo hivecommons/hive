@@ -1,0 +1,232 @@
+package governor
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+)
+
+var paceT0 = time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+
+func near(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
+
+func TestComputeBudgetPaceHandComputed(t *testing.T) {
+	in := BudgetPaceInput{
+		Limit: 7_000_000, Spend: 3_000_000,
+		WindowStart: paceT0, WindowEnd: paceT0.Add(7 * 24 * time.Hour),
+		Now: paceT0.Add(48 * time.Hour),
+	}
+	p, ok := ComputeBudgetPace(in)
+	if !ok || p.Source != PaceSourceTokens {
+		t.Fatalf("ok=%v source=%q", ok, p.Source)
+	}
+	// expected = 7M × 2/7 = 2M; ratio = 3M / 2M = 1.5.
+	if !near(p.Ratio, 1.5) || !near(p.ElapsedFraction, 2.0/7) {
+		t.Fatalf("ratio=%v elapsed=%v, want 1.5 and 2/7", p.Ratio, p.ElapsedFraction)
+	}
+	// average burn 3M/48h = 62.5k/h; 4M left lasts 64h → 112h after start.
+	if got := p.ProjectedExhaustion.Sub(paceT0); got < 112*time.Hour-time.Second || got > 112*time.Hour+time.Second {
+		t.Fatalf("projected exhaustion %v after start, want 112h", got)
+	}
+	if !p.ExhaustsBeforeReset || !near(p.DaysToExhaustion, 112.0/24) || !near(p.PeriodDays, 7) {
+		t.Fatalf("exhausts=%v days=%v period=%v", p.ExhaustsBeforeReset, p.DaysToExhaustion, p.PeriodDays)
+	}
+
+	// A slower recent burn (25k/h) lasts 160h → 208h after start, past
+	// the 168h window end.
+	in.RecentBurnPerHour = 25_000
+	p, _ = ComputeBudgetPace(in)
+	if got := p.ProjectedExhaustion.Sub(paceT0); got < 208*time.Hour-time.Second || got > 208*time.Hour+time.Second {
+		t.Fatalf("projected exhaustion %v after start, want 208h", got)
+	}
+	if p.ExhaustsBeforeReset || !near(p.Ratio, 1.5) {
+		t.Fatalf("exhausts=%v ratio=%v", p.ExhaustsBeforeReset, p.Ratio)
+	}
+}
+
+func TestComputeBudgetPaceUsesGaugeWithoutTokenLimit(t *testing.T) {
+	p, ok := ComputeBudgetPace(BudgetPaceInput{
+		WindowStart: paceT0, WindowEnd: paceT0.Add(6 * 24 * time.Hour),
+		Now: paceT0.Add(3 * 24 * time.Hour), GaugePct: 60, GaugeOK: true,
+	})
+	if !ok || p.Source != PaceSourceUsageGauge || !near(p.Ratio, 1.2) || !near(p.UsedFraction, 0.6) {
+		t.Fatalf("ok=%v pace=%+v, want gauge pace 1.2", ok, p)
+	}
+	if _, ok := ComputeBudgetPace(BudgetPaceInput{WindowStart: paceT0, WindowEnd: paceT0.Add(time.Hour), Now: paceT0.Add(time.Minute)}); ok {
+		t.Fatal("no limit and no gauge must give no pace")
+	}
+	if _, ok := ComputeBudgetPace(BudgetPaceInput{Limit: 1_000_000, WindowStart: paceT0, WindowEnd: paceT0.Add(time.Hour), Now: paceT0}); ok {
+		t.Fatal("a window that has not started must give no pace")
+	}
+}
+
+func paceContributors() []PaceContributor {
+	return []PaceContributor{
+		{ID: "offline", Online: false, Tier: "trusted", ModelAccepted: true},
+		{ID: "newcomer", Online: true, Tier: "newcomer", ModelAccepted: true},
+		{ID: "badmodel", Online: true, Tier: "trusted", ModelAccepted: false},
+		{ID: "busy", Online: true, Tier: "trusted", ModelAccepted: true, BusyRoles: []string{"reviewer"}},
+		{ID: "merger", Online: true, Tier: "merger", ModelAccepted: true},
+		{ID: "trusted2", Online: true, Tier: "trusted", ModelAccepted: true},
+	}
+}
+
+func paceInput(mode string, ratio float64) PaceOffloadInput {
+	return PaceOffloadInput{
+		Mode:         mode,
+		Policy:       config.PaceOffloadPolicy{NeverOffload: []string{"scanner"}},
+		Pace:         BudgetPace{Ratio: ratio, PeriodDays: 7},
+		PaceOK:       true,
+		RoleSpend:    map[string]int64{"scanner": 900, "reviewer": 500, "architect": 100},
+		Contributors: paceContributors(),
+		Now:          paceT0,
+	}
+}
+
+func TestPaceOffloadOneStepPerCooldownUpToCap(t *testing.T) {
+	var assigned [][2]string
+	o := &PaceOffloader{Assign: func(r, c string) error { assigned = append(assigned, [2]string{r, c}); return nil }}
+
+	in := paceInput(config.PaceOffloadOn, 1.31)
+	d, err := o.Step(in)
+	if err != nil || d.Action != PaceActionOffload || d.Role != "reviewer" || d.Contributor != "merger" || !d.Apply {
+		t.Fatalf("first step = %+v, %v; want reviewer → merger (scanner is never-offload)", d, err)
+	}
+
+	in.Now = paceT0.Add(10 * time.Minute)
+	if d, _ := o.Step(in); d.Action != PaceActionNone {
+		t.Fatalf("step inside the cool-down = %+v, want none", d)
+	}
+
+	in.Now = paceT0.Add(31 * time.Minute)
+	d, _ = o.Step(in)
+	// "busy" works reviewer, not architect, so it is eligible here.
+	if d.Action != PaceActionOffload || d.Role != "architect" || d.Contributor != "busy" {
+		t.Fatalf("second step = %+v, want architect → busy", d)
+	}
+
+	in.Now = paceT0.Add(2 * time.Hour)
+	in.RoleSpend["builder"] = 50
+	if d, _ := o.Step(in); d.Action != PaceActionNone {
+		t.Fatalf("step at the cap = %+v, want none", d)
+	}
+	if len(assigned) != 2 || len(o.Offloaded()) != 2 {
+		t.Fatalf("assigned %v, offloaded %v; want exactly two", assigned, o.Offloaded())
+	}
+	for _, a := range assigned {
+		if a[0] == "scanner" {
+			t.Fatal("a never-offload role was offloaded")
+		}
+	}
+}
+
+func TestPaceOffloadHysteresis(t *testing.T) {
+	var handedBack []string
+	o := &PaceOffloader{HandBack: func(r, c string) error { handedBack = append(handedBack, r); return nil }}
+	in := paceInput(config.PaceOffloadOn, 1.5)
+	if d, _ := o.Step(in); d.Action != PaceActionOffload {
+		t.Fatalf("over the upper threshold = %+v", d)
+	}
+
+	in.Now = paceT0.Add(time.Hour)
+	in.Pace.Ratio = 1.1
+	if d, _ := o.Step(in); d.Action != PaceActionNone {
+		t.Fatalf("between the thresholds = %+v, want none", d)
+	}
+
+	in.Now = paceT0.Add(2 * time.Hour)
+	in.Pace.Ratio = 0.9
+	d, _ := o.Step(in)
+	if d.Action != PaceActionHandBack || d.Role != "reviewer" || len(handedBack) != 1 || len(o.Offloaded()) != 0 {
+		t.Fatalf("under the lower threshold = %+v handed back %v", d, handedBack)
+	}
+
+	// Projected exhaustion before the window ends offloads even when the
+	// ratio is between the thresholds.
+	in.Now = paceT0.Add(3 * time.Hour)
+	in.Pace = BudgetPace{Ratio: 1.1, ExhaustsBeforeReset: true, DaysToExhaustion: 6.5, PeriodDays: 7}
+	if d, _ := o.Step(in); d.Action != PaceActionOffload {
+		t.Fatalf("projected exhaustion before reset = %+v, want offload", d)
+	}
+}
+
+func TestPaceOffloadHandsBackWhenContributorGoesOffline(t *testing.T) {
+	o := &PaceOffloader{}
+	in := paceInput(config.PaceOffloadOn, 1.5)
+	o.Step(in)
+	in.Now = paceT0.Add(time.Minute) // inside the cool-down
+	in.Contributors[4].Online = false
+	d, _ := o.Step(in)
+	if d.Action != PaceActionHandBack || d.Contributor != "merger" || len(o.Offloaded()) != 0 {
+		t.Fatalf("offline contributor = %+v, want its role handed back", d)
+	}
+}
+
+func TestPaceOffloadModes(t *testing.T) {
+	calls := 0
+	assign := func(string, string) error { calls++; return nil }
+
+	o := &PaceOffloader{Assign: assign}
+	d, _ := o.Step(paceInput("", 1.5)) // unset reads as recommend
+	if d.Action != PaceActionOffload || d.Apply || calls != 0 || len(o.Offloaded()) != 0 {
+		t.Fatalf("recommend = %+v calls=%d; want a recommendation and no assignment", d, calls)
+	}
+
+	o = &PaceOffloader{Assign: assign}
+	if d, _ := o.Step(paceInput(config.PaceOffloadOff, 1.5)); d.Action != PaceActionNone || calls != 0 {
+		t.Fatalf("off = %+v", d)
+	}
+
+	in := paceInput(config.PaceOffloadOn, 1.5)
+	in.Contributors = paceContributors()[:4] // nobody eligible for reviewer
+	if d, _ := o.Step(in); d.Action != PaceActionNone || calls != 0 {
+		t.Fatalf("no eligible contributor = %+v calls=%d", d, calls)
+	}
+
+	in = paceInput(config.PaceOffloadOn, 1.5)
+	in.Policy.Stopped = true
+	if d, _ := o.Step(in); d.Action != PaceActionNone || calls != 0 {
+		t.Fatalf("kill switch = %+v calls=%d", d, calls)
+	}
+
+	in.Policy.Stopped = false
+	if d, _ := o.Step(in); d.Contributor != "merger" || calls != 1 {
+		t.Fatalf("on = %+v calls=%d", d, calls)
+	}
+}
+
+func TestPaceOffloadManualOverride(t *testing.T) {
+	var audited []PaceOffloadDecision
+	o := &PaceOffloader{Audit: func(d PaceOffloadDecision) { audited = append(audited, d) }}
+
+	in := paceInput(config.PaceOffloadRecommend, 0.5)
+	in.Policy.Stopped = true
+	in.Force = PaceActionOffload
+	d, _ := o.Step(in)
+	if d.Action != PaceActionOffload || !d.Apply || !d.Manual || len(o.Offloaded()) != 1 {
+		t.Fatalf("Offload now = %+v", d)
+	}
+
+	in.Now = paceT0.Add(time.Minute)
+	in.Pace.Ratio = 3
+	in.Force = PaceActionHandBack
+	d, _ = o.Step(in)
+	if d.Action != PaceActionHandBack || !d.Apply || !d.Manual || len(o.Offloaded()) != 0 {
+		t.Fatalf("Hand back now = %+v", d)
+	}
+	if len(audited) != 2 || audited[0].Reason == "" || audited[1].Reason == "" {
+		t.Fatalf("audited %+v, want both manual steps with a reason", audited)
+	}
+}
+
+func TestPaceOffloadReasonLine(t *testing.T) {
+	in := paceInput(config.PaceOffloadOn, 1.31)
+	in.Pace = BudgetPace{Ratio: 1.31, ExhaustsBeforeReset: true, DaysToExhaustion: 2.1, PeriodDays: 7}
+	d := DecidePaceOffload(in)
+	want := "on track to run out on day 2.1 of 7 (pace 1.31×); offloaded reviewer to merger"
+	if d.Reason != want {
+		t.Fatalf("reason = %q, want %q", d.Reason, want)
+	}
+}
