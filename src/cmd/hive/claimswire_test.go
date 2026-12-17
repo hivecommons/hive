@@ -85,7 +85,7 @@ func TestRecordAgentKickListings(t *testing.T) {
 	srv.RegisterAPI(&dashboard.Dependencies{Config: &config.Config{}, IssueClaims: l})
 	t.Cleanup(srv.CloseContributeHub)
 
-	recordAgentKickListings(srv, "myorg", "quality", []string{"repo#1", "myorg/repo#2", "myorg/repo#3", "myorg/repo#0", "garbage"}, logger)
+	recordAgentKickListings(srv, "myorg", "quality", []string{"repo#1", "myorg/repo#2", "myorg/repo#3", "myorg/repo#0", "garbage"}, time.Time{}, logger)
 
 	// #10527: a kick lists, it does not claim — no 🔒 comment, no attempt.
 	if c, ok := l.Lookup("myorg/repo", 1); ok {
@@ -108,7 +108,7 @@ func TestRecordAgentKickListings(t *testing.T) {
 		t.Fatalf("listed issue not withheld from other kicks: %q %v", holder, held)
 	}
 	// A nil ledger is a no-op, not a panic.
-	recordAgentKickListings(dashboard.NewServer(0, logger), "o", "quality", []string{"o/r#1"}, logger)
+	recordAgentKickListings(dashboard.NewServer(0, logger), "o", "quality", []string{"o/r#1"}, time.Time{}, logger)
 }
 
 func TestRecordAgentStartClaimsOnFirstSignal(t *testing.T) {

@@ -222,8 +222,8 @@ type HubConfig struct {
 	// shown to contributors on /contribute and in the relay's rejection
 	// message, e.g. "Claude Opus 5" (hivecommons/hive#24110). Patterns cannot
 	// always be turned into names, so the owner enters them; when empty the
-	// notice shows non-regex patterns and points contributors to a maintainer
-	// if regexes are hidden. Display only: admission is decided by
+	// notice lists the patterns, with regexes spelled out as names, and points
+	// to a maintainer for the rest. Display only: admission is decided by
 	// ContributeAllowModels alone.
 	ContributeAcceptedModelNames []string `yaml:"contribute_accepted_model_names,omitempty"`
 	// ContributeModelRequestURL is where a contributor asks a maintainer to

@@ -2257,12 +2257,18 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	b.preShutdownHooks.add("archive-kick-logs", archiveOnShutdown)
 	b.agentMgr.SetSandboxConfig(b.cfg.AgentSandbox)
 	syncForgeCredentialEnv(b.cfg)
+	// Issue claims (hivecommons/hive#8380): who is working what, ranked so a
+	// human or hub agent can take an issue over from a relay contributor.
+	b.issueClaims = buildClaimsLedger(b.cfg, b.logger)
 	// #7421: the governor records a kick when it is dispatched; the manager
 	// tells it afterwards how the turn ENDED, so a kick that produced a
 	// clarifying question or a policy stand-down is not counted like one that
 	// produced work (and a question earns an early re-kick).
 	koStore := kickOutcomesFor(b.cfg, b.logger)
 	b.agentMgr.SetKickOutcomeObserver(func(agentName string, outcome crux.KickOutcome) {
+		if err := b.issueClaims.EndKick(agentName, outcome.KickAt, outcome.At); err != nil {
+			b.logger.Warn("issue-claims: could not persist released kick listings", "agent", agentName, "error", err)
+		}
 		b.gov.RecordKickOutcome(agentName, outcome.Kind, outcome.Reason, outcome.KickAt, outcome.At)
 		kickOutcomeTurnEnded(koStore, b.agentMgr.GetStatus, agentName, outcome)
 	})
@@ -2406,9 +2412,6 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// auto-merge sweep is started below, because the sweep is the one producer
 	// wired in this slice. Also handed to the dashboard for the Approvals panel.
 	b.approvalDesk, b.approvalInbox = buildApprovalDesk(b.cfg, b.logger)
-	// Issue claims (hivecommons/hive#8380): who is working what, ranked so a
-	// human or hub agent can take an issue over from a relay contributor.
-	b.issueClaims = buildClaimsLedger(b.cfg, b.logger)
 	// Create the agent-facing request queues REGARDLESS of App state. The
 	// watchers below stay gated (no App, no bot to author as), but the queues
 	// must exist either way or the "requests simply accumulate" behavior above
