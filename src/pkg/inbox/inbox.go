@@ -34,9 +34,19 @@ type Item struct {
 	// Connector is the knowledge.connectors[] entry name that synced it.
 	Connector string `json:"connector"`
 	// ID is the upstream id (Plaud file id, ...). (Source, ID) is the key.
-	ID      string `json:"id"`
-	Title   string `json:"title"`
-	Excerpt string `json:"excerpt,omitempty"`
+	ID string `json:"id"`
+	// Title is the source's own title: the recording name, the file name,
+	// the mail subject, the recording timestamp. It is never replaced, so a
+	// renamed item still traces back to its origin.
+	Title string `json:"title"`
+	// DisplayName is the name a person gave the item in the dashboard
+	// (rename.go); empty means the item keeps Title. It is hive-wide state
+	// from the state store, so every viewer sees the same name.
+	DisplayName string `json:"display_name,omitempty"`
+	// RenamedBy and RenamedAt record who gave the item its name, and when.
+	RenamedBy string    `json:"renamed_by,omitempty"`
+	RenamedAt time.Time `json:"renamed_at,omitzero"`
+	Excerpt   string    `json:"excerpt,omitempty"`
 	// Summary is the recording's summary/memo text (bounded to
 	// SummaryRunes); the full text is read through Fetch.
 	Summary string `json:"summary,omitempty"`

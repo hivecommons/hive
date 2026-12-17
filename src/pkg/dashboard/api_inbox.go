@@ -46,6 +46,7 @@ func (s *Server) registerInboxRoutes() {
 	s.registerInboxSpekRunner()
 	s.registerInboxEmailRoutes()
 	s.registerInboxDeleteRoutes()
+	s.registerInboxRenameRoutes()
 	s.registerInboxFolderRoutes()
 	s.registerInboxMailRoutes()
 }
