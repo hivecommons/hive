@@ -15,7 +15,6 @@
       'dashboard-section-nav-group',
       'collaborate-nav-group',
       'oc-agent-nav-group',
-      'oc-doctor-nav-group',
       'resources-nav-group',
       'intelligence-nav-group',
       'pull-requests-nav-group',

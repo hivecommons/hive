@@ -749,7 +749,7 @@
       const toggle = document.getElementById('oc-doctor-tree-toggle');
       if (toggle) toggle.classList.toggle('oc-doctor-idle', doctors.length === 0);
       if (!doctors.length) {
-        tree.innerHTML = '<div class="oc-doctor-empty">none connected</div>';
+        tree.innerHTML = '<div class="oc-nav-item oc-doctor-empty">none connected</div>';
         return;
       }
       tree.innerHTML = doctors.map(function(d) {

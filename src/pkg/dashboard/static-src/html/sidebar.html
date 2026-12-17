@@ -61,15 +61,16 @@
           <button type="button" class="hv-btn btn-secondary btn-sm oc-agent-group-btn" data-action="ocAddSidebarGroup" title="Create a sidebar group for organizing agents">＋ Group</button>
         </div>
       </div>
-    </div>
-    <div class="oc-nav-group" id="oc-doctor-nav-group">
-      <div class="oc-nav-label">Hive Doctors</div>
+      <!-- Hive Doctors (#24939): its own collapsible section AFTER All agents,
+           inside the Agents group so it follows the group's order and
+           visibility without introducing a second reorderable group. -->
       <div class="oc-tree-toggle" id="oc-doctor-tree-toggle" data-action="ocToggleDoctorTree" data-arg-types="t">
-        <span class="oc-tree-arrow" aria-hidden="true">▼</span> <span class="oc-tree-label">Connected <span id="oc-doctor-tree-count" class="oc-tree-count">(0)</span></span>
+        <span class="oc-tree-arrow" aria-hidden="true">▼</span> <span class="oc-tree-label">Hive Doctors <span id="oc-doctor-tree-count" class="oc-tree-count">(0)</span></span>
       </div>
       <div class="oc-tree-children" id="oc-doctor-tree-body">
         <div id="oc-doctor-tree">
-          <!-- Doctor rows rendered dynamically by ocUpdateSidebarDoctors() -->
+          <!-- Doctor rows rendered dynamically by ocUpdateSidebarDoctors(). -->
+          <div class="oc-nav-item oc-doctor-empty">none connected</div>
         </div>
       </div>
     </div>

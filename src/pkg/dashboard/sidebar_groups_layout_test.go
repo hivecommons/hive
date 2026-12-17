@@ -98,7 +98,7 @@ func TestSidebarGroupOrderAndMembership(t *testing.T) {
 			order = append(order, g.label)
 		}
 	}
-	wantOrder := []string{"Dashboard", "Collaborate", "Agents", "Hive Doctors", "Resources", "Intelligence", "Pull requests", "Usage", "Troubleshooting", "Help", "Community"}
+	wantOrder := []string{"Dashboard", "Collaborate", "Agents", "Resources", "Intelligence", "Pull requests", "Usage", "Troubleshooting", "Help", "Community"}
 	if !reflect.DeepEqual(order, wantOrder) {
 		t.Fatalf("sidebar group order = %v, want %v", order, wantOrder)
 	}
