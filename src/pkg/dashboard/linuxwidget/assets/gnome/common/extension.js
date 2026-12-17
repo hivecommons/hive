@@ -232,6 +232,15 @@ function renderBlock(b, C) {
             parts.push(label(b.chip, b.chipColor, 8, ` font-weight: bold; background-color: ${b.chipBackground}; border-radius: 6px; padding: 0 4px;`));
         if (b.right)
             parts.push(label(b.right, b.rightColor, 8, font));
+        // claimant: subtle glyph at end of row (after right meta). Shape
+        // distinguishes kind (hive/human/clanker), never colour. Tooltip
+        // carries holder and claim age.
+        if (b.claimant) {
+            const glyph = b.claimant.kind === "human" ? "👤" : b.claimant.kind === "clanker" ? "🤖" : "⬢";
+            const cl = label(glyph, b.rightColor || C.muted, 9, font);
+            cl.set_tooltip_text(b.claimant.tooltip);
+            parts.push(cl);
+        }
         col.add_child(row(parts, 'spacing: 6px;'));
         if (b.barPct !== undefined)
             col.add_child(barArea(b.barPct, b.barColor, b.barTrack, 3));

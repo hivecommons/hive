@@ -686,6 +686,7 @@
     "ContributeAcceptedModelNames": null,
     "ContributeModelRequestURL": "",
     "ContributeMinReasoningEffort": "",
+    "ContributeMinRelayVersion": "",
     "ContributeRejectUnknownEffort": false,
     "contribute_umbrella": {},
     "ContributeSkipAssignedToOthers": false,

@@ -291,6 +291,12 @@
     function inboxFolderNameField(id, value) {
       return '<label class="muted-note inbox-field">Name<input class="kb-search-box mt-2" id="' + id + '" maxlength="80" autocomplete="off" value="' + escapeHtml(value || '') + '"></label>';
     }
+    // A duplicate name is refused up front (the store refuses it again
+    // server-side): two folders with one name would be indistinguishable in
+    // the rail.
+    function inboxFolderNameTaken(name, skipId) {
+      return ((_inboxCache || {}).folders || []).some(f => f.name === name && f.id !== skipId);
+    }
     function inboxFolderNew() {
       if (!inboxFoldersCanFile()) return;
       kbShowModal('New folder',
@@ -307,6 +313,7 @@
       const errEl = document.getElementById('inbox-folder-error');
       const name = el ? String(el.value || '').trim() : '';
       if (!name) { if (errEl) errEl.textContent = 'A folder needs a name.'; return; }
+      if (inboxFolderNameTaken(name)) { if (errEl) errEl.textContent = 'A folder with that name already exists.'; return; }
       try {
         const r = await fetch('/api/inbox/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
         const data = await r.json().catch(() => ({}));
@@ -335,6 +342,7 @@
       const errEl = document.getElementById('inbox-folder-error');
       const name = el ? String(el.value || '').trim() : '';
       if (!name) { if (errEl) errEl.textContent = 'A folder needs a name.'; return; }
+      if (inboxFolderNameTaken(name, id)) { if (errEl) errEl.textContent = 'A folder with that name already exists.'; return; }
       try {
         const r = await fetch('/api/inbox/folders/' + encodeURIComponent(id) + '/rename', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
         const data = await r.json().catch(() => ({}));

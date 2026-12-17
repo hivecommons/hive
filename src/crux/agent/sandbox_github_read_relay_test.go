@@ -16,11 +16,13 @@ const relayTestGitHubToken = "ghs_SHOULD_NEVER_APPEAR"
 
 type fakeReadRelay struct {
 	enrolled []string
+	scopes   [][]string
 	released int
 	err      error
 }
 
-func (f *fakeReadRelay) Enroll(agentName string) (string, []byte, func(), error) {
+func (f *fakeReadRelay) EnrollScoped(agentName string, repos []string) (string, []byte, func(), error) {
+	f.scopes = append(f.scopes, repos)
 	if f.err != nil {
 		return "", nil, nil, f.err
 	}
@@ -206,5 +208,31 @@ func TestManagerSetSandboxGitHubReadRelayInstallsAndClears(t *testing.T) {
 	host.SetSandboxGitHubReadRelay(nil, []string{"ignored.example"})
 	if m.sandboxReadRelay.cur.Load() != nil {
 		t.Fatal("a nil relay must switch the feature off")
+	}
+}
+
+func TestSandboxReadScopeReposIsTheKicksOwnRepoOnly(t *testing.T) {
+	if got := sandboxReadScopeRepos(SandboxKickSpec{Org: "torch-spyre", Repo: "spyre-inference"}); len(got) != 1 || got[0] != "torch-spyre/spyre-inference" {
+		t.Fatalf("scope = %v, want the kick's own repo", got)
+	}
+	for _, spec := range []SandboxKickSpec{{Org: "o"}, {Repo: "r"}, {Org: "o", Repo: "r", ForgeBaseURL: "https://git.example"}} {
+		if got := sandboxReadScopeRepos(spec); len(got) != 0 {
+			t.Fatalf("scope for %+v = %v, want none (public only)", spec, got)
+		}
+	}
+}
+
+func TestSandboxReadCABundleKeepsSystemRoots(t *testing.T) {
+	dir := t.TempDir()
+	roots := filepath.Join(dir, "roots.pem")
+	if err := os.WriteFile(roots, []byte("SYSTEM-ROOTS\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := string(sandboxReadCABundle([]byte("RELAY-CA"), []string{filepath.Join(dir, "missing.pem"), roots}))
+	if got != "RELAY-CA\nSYSTEM-ROOTS\n" {
+		t.Fatalf("bundle = %q, want relay CA then system roots", got)
+	}
+	if got := string(sandboxReadCABundle([]byte("RELAY-CA"), nil)); got != "RELAY-CA" {
+		t.Fatalf("no system roots: bundle = %q, want the relay CA alone", got)
 	}
 }

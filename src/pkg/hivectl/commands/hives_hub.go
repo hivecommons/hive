@@ -45,13 +45,13 @@ func newHivesHubCommand(env *commandEnv) *cobra.Command {
 			"refresh that review later. Discovery never sends credentials; each new Hive registration " +
 			"uses the same unauthenticated registration path as 'hivectl hives add'.",
 	}
-	cmd.AddCommand(newHivesHubAddCommand(env))
-	cmd.AddCommand(newHivesHubAdoptCommand(env))
-	cmd.AddCommand(newHivesHubFollowCommand(env))
+	cmd.AddCommand(reportsResult(env, newHivesHubAddCommand(env)))
+	cmd.AddCommand(reportsResult(env, newHivesHubAdoptCommand(env)))
+	cmd.AddCommand(reportsResult(env, newHivesHubFollowCommand(env)))
 	cmd.AddCommand(newHivesHubListCommand(env))
-	cmd.AddCommand(newHivesHubRefreshCommand(env))
+	cmd.AddCommand(reportsResult(env, newHivesHubRefreshCommand(env)))
 	cmd.AddCommand(newHivesHubShowCommand(env))
-	cmd.AddCommand(newHivesHubRemoveCommand(env))
+	cmd.AddCommand(reportsResult(env, newHivesHubRemoveCommand(env)))
 	return cmd
 }
 

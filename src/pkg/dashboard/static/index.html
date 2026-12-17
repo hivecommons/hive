@@ -4391,6 +4391,7 @@
     .acmm-recommend-skip { color: var(--muted); }
     .acmm-recommend-reason { font-size: var(--fs-2xs); color: var(--muted); }
     .hive-dialog { width: 460px; max-width: 92vw; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow: auto; padding: var(--sp-8); }
+    .hive-dialog-wide { width: 720px; }
     .tabbed-modal-shell { display:flex; flex-direction:column; overflow:hidden; }
     .tabbed-modal-strip { flex:0 0 auto; }
     .tabbed-modal-body { flex:1 1 auto; min-height:0; overflow:auto; }
@@ -4411,6 +4412,8 @@
     .modal-sheet-close:hover, .modal-sheet-close:focus-visible { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
     .hive-dialog-label { display: block; font-size: var(--fs-base); color: var(--muted); line-height: 1.45; margin-bottom: var(--sp-3); }
     .hive-dialog-input { width: 100%; box-sizing: border-box; padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r); background: var(--panel); color: var(--fg); font: inherit; }
+    .hive-dialog-select { width: 100%; box-sizing: border-box; }
+    .hive-dialog-select + .hive-dialog-label { margin-top: var(--sp-4); }
     .hive-dialog-error { min-height: 1.2em; margin-top: var(--sp-3); font-size: var(--fs-sm); color: var(--red); }
     .hive-dialog-check { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-sm); color: var(--muted); margin: calc(-1 * var(--sp-4)) 0 var(--sp-6); cursor: pointer; }
     .hive-confirm-scroll > .hive-dialog-check { margin-top: 0; }
@@ -4594,6 +4597,10 @@
     }
 
     .config-field { margin-bottom: 14px; }
+    .cfg-desc-row { display: flex; gap: var(--sp-4); align-items: center; }
+    .cfg-desc-row input { flex: 1; }
+    .cfg-desc-owner-note { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
+    .cfg-desc-error { font-size: var(--fs-2xs); color: var(--red); margin-top: var(--sp-2); display: block; }
     .event-trigger-expression { white-space: pre-wrap; overflow-wrap: anywhere; }
     .event-trigger-form { margin-top: var(--sp-4); }
     .am-trusted-bots { margin-top: 12px; }
@@ -6120,7 +6127,7 @@
     .inbox-folders-head { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--tap-target); padding: var(--sp-0) var(--sp-1); border: 0; background: none; color: var(--text-muted); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; cursor: pointer; }
     .inbox-folders-head:hover, .inbox-folders-head:focus-visible { color: var(--text); }
     .inbox-folder-chevron { width: 1em; text-align: center; }
-    .inbox-folder-new { flex: none; }
+    .inbox-folder-new { flex: none; min-width: var(--tap-target-touch); min-height: var(--tap-target-touch); }
     .inbox-folders-list { display: flex; flex-direction: column; gap: var(--sp-1); }
     .inbox-folder-row { display: flex; align-items: center; gap: var(--sp-1); border-radius: var(--r); }
     .inbox-folder-row.is-selected { background: var(--bg-soft); box-shadow: inset 2px 0 0 var(--accent); }
@@ -61970,8 +61977,11 @@ function burnAreaChart() {
     (window._hiveRoleListeners = window._hiveRoleListeners || []).push(inboxApplyRoleVisibility);
     window.addEventListener('hashchange', inboxApplyRoleVisibility);
     function inboxItemKey(it) { return it.source + '/' + it.id; }
-    // Playback is a read of private audio: owners and read-write sessions.
-    function inboxViewerCanPlay() { return window._hiveRole === 'owner' || window._hiveRole === 'read-write'; }
+    // Playback is a read of private audio: owners, mergers and read-write
+    // sessions - the same admission the server's inbox routes use
+    // (requireInboxAccess), so a merger is never shown a control the server
+    // would refuse, nor hidden one it would accept.
+    function inboxViewerCanPlay() { return typeof dashboardRoleAtLeast === 'function' ? dashboardRoleAtLeast(window._hiveRole || 'read', 'read-write') : window._hiveRole === 'owner'; }
     function inboxApiPath(src, id, leaf) { return '/api/inbox/' + encodeURIComponent(src) + '/' + encodeURIComponent(id) + '/' + leaf; }
     function inboxFmtDuration(ms) {
       const s = Math.round((Number(ms) || 0) / 1000);
@@ -62353,13 +62363,18 @@ function burnAreaChart() {
       const tp = inboxTitleParts(it.title || it.id);
       const idMeta = tp.id ? '<span class="inbox-meta-id" title="Recording id">' + escapeHtml(tp.id) + '</span>' : '';
       const state = inboxFactStateHtml(it);
+      // An item whose source never provided a timestamp says so in its row
+      // (an explicit "no date" marker in the meta line), never an empty
+      // space where the date belongs; the date groups close the list with
+      // the same label (inbox-folders.js).
+      const noDate = '<span class="inbox-no-date" title="This item\'s source never provided a timestamp, so it sorts last as undated">no date</span>';
       // Files and links someone added show where they came from and who
       // added them ("upload · notes.md · added 2h ago by ana").
       const meta = it.source === 'upload'
-        ? [escapeHtml(it.origin || 'upload'), when ? 'added ' + when : '', it.added_by ? 'by ' + escapeHtml(it.added_by) : '', dur, idMeta, state, factLink].filter(Boolean).join(' · ')
+        ? [escapeHtml(it.origin || 'upload'), when ? 'added ' + when : noDate, it.added_by ? 'by ' + escapeHtml(it.added_by) : '', dur, idMeta, state, factLink].filter(Boolean).join(' · ')
         : it.source === 'email'
-          ? ['email', it.sender ? 'from ' + escapeHtml(it.sender) : '', when ? 'received ' + when : '', escapeHtml(it.upload_kind || ''), idMeta, state].filter(Boolean).join(' · ')
-          : [escapeHtml(it.source), when ? 'recorded ' + when : '', it.recorded_by ? 'by ' + escapeHtml(it.recorded_by) : '', dur, idMeta, state, factLink].filter(Boolean).join(' · ');
+          ? ['email', it.sender ? 'from ' + escapeHtml(it.sender) : '', when ? 'received ' + when : noDate, escapeHtml(it.upload_kind || ''), idMeta, state].filter(Boolean).join(' · ')
+          : [escapeHtml(it.source), when ? 'recorded ' + when : noDate, it.recorded_by ? 'by ' + escapeHtml(it.recorded_by) : '', dur, idMeta, state, factLink].filter(Boolean).join(' · ');
       const routes = it.routes || {};
       let pills = '';
       for (const d of Object.keys(routes)) pills += inboxStatePill(d, routes[d]) + ' ';
@@ -62563,8 +62578,12 @@ function burnAreaChart() {
       { id: 'copy', label: 'Copy link', enabled: () => true, run: it => inboxShareCopy(it.source, it.id) },
       { id: 'native', label: 'Share…', enabled: () => typeof navigator !== 'undefined' && !!navigator.share, run: it => inboxShareNative(it.source, it.id) },
     ];
-    // Owners and read-write viewers may share (route, Knowledge); read may not.
-    function inboxCanShare(role) { return role === 'owner' || role === 'read-write'; }
+    // Owners, mergers and read-write viewers may share (route, Knowledge,
+    // file into folders); read may not. The admission mirrors the server's
+    // requireInboxAccess exactly, so the controls a viewer sees match what
+    // the routes accept: a merger who could create a folder server-side was
+    // shown no control for it.
+    function inboxCanShare(role) { return typeof dashboardRoleAtLeast === 'function' ? dashboardRoleAtLeast(role || 'read', 'read-write') : role === 'owner'; }
     // An audio-only item (pending, audio, transcription cannot run) cannot be
     // shared to RFC, spek or Knowledge: they need a transcript first.
     function inboxTxBlocked(it) { return !!(it && it.pending && it.transcribe_unavailable); }
@@ -63948,6 +63967,12 @@ function burnAreaChart() {
     function inboxFolderNameField(id, value) {
       return '<label class="muted-note inbox-field">Name<input class="kb-search-box mt-2" id="' + id + '" maxlength="80" autocomplete="off" value="' + escapeHtml(value || '') + '"></label>';
     }
+    // A duplicate name is refused up front (the store refuses it again
+    // server-side): two folders with one name would be indistinguishable in
+    // the rail.
+    function inboxFolderNameTaken(name, skipId) {
+      return ((_inboxCache || {}).folders || []).some(f => f.name === name && f.id !== skipId);
+    }
     function inboxFolderNew() {
       if (!inboxFoldersCanFile()) return;
       kbShowModal('New folder',
@@ -63964,6 +63989,7 @@ function burnAreaChart() {
       const errEl = document.getElementById('inbox-folder-error');
       const name = el ? String(el.value || '').trim() : '';
       if (!name) { if (errEl) errEl.textContent = 'A folder needs a name.'; return; }
+      if (inboxFolderNameTaken(name)) { if (errEl) errEl.textContent = 'A folder with that name already exists.'; return; }
       try {
         const r = await fetch('/api/inbox/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
         const data = await r.json().catch(() => ({}));
@@ -63992,6 +64018,7 @@ function burnAreaChart() {
       const errEl = document.getElementById('inbox-folder-error');
       const name = el ? String(el.value || '').trim() : '';
       if (!name) { if (errEl) errEl.textContent = 'A folder needs a name.'; return; }
+      if (inboxFolderNameTaken(name, id)) { if (errEl) errEl.textContent = 'A folder with that name already exists.'; return; }
       try {
         const r = await fetch('/api/inbox/folders/' + encodeURIComponent(id) + '/rename', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
         const data = await r.json().catch(() => ({}));
@@ -75997,7 +76024,16 @@ function burnAreaChart() {
         }
         return { value: n, label: label };
       });
-      const answer = await hivePrompt({ title: 'Publish spec', label: 'Spec this session handed over (read-only; the title comes from the file). The hive pushes hive-session/' + s.id + ' and files the spec in ' + s.workspace_repo + '. To change the title, edit the issue after publishing, or ask the session to change it in the file and open Publish spec… again.', confirmLabel: 'Publish', choices: choices, select: { label: 'Publish as', value: sessionKind, options: SESSIONS_PUBLISH_KINDS }, validate: sessionsCheckPublishName });
+      const specLabel = choices.length > 1 ? 'Choose one of ' + choices.length + ' specs.' : 'Spec this session handed over.';
+      const answer = await hivePrompt({
+        title: 'Publish spec',
+        wide: true,
+        label: specLabel + ' Titles come from the hand-off files and are read-only. The hive pushes hive-session/' + s.id + ' and files the spec in ' + s.workspace_repo + '. To change the title, edit the issue after publishing, or ask the session to change it in the file and open Publish spec… again.',
+        confirmLabel: 'Publish',
+        choices: choices,
+        select: { label: 'Publish as', value: sessionKind, options: SESSIONS_PUBLISH_KINDS },
+        validate: sessionsCheckPublishName,
+      });
       if (!answer) return;
       const name = typeof answer === 'string' ? answer : answer.value;
       const kind = (answer && typeof answer === 'object' && answer.select) ? sessionsPublishKind(answer.select) : sessionKind;
@@ -77603,7 +77639,7 @@ function burnAreaChart() {
         } else if (choices.length > 1) {
           choiceHtml = '<select id="' + id + '" class="hive-dialog-select campaigns-input" aria-describedby="' + errId + '" data-initial-focus>' + choices.map(c => '<option value="' + hiveDialogEscape(c.value) + '">' + hiveDialogEscape(c.label || c.value) + '</option>').join('') + '</select>';
         }
-        overlay.innerHTML = `<div class="hive-dialog" role="dialog" aria-modal="true" aria-labelledby="${id}-title">
+        overlay.innerHTML = `<div class="hive-dialog${cfg.wide ? ' hive-dialog-wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="${id}-title">
           <div id="${id}-title" class="hive-dialog-title">${hiveDialogEscape(cfg.title || 'Input')}</div>
           <label for="${id}" class="hive-dialog-label">${hiveDialogEscape(cfg.label || cfg.message || cfg.title || '')}</label>
           ${choiceHtml || `<input id="${id}" class="hive-dialog-input" type="text" value="${hiveDialogEscape(cfg.defaultValue || '')}" placeholder="${hiveDialogEscape(cfg.placeholder || '')}" autocomplete="off"${Array.isArray(cfg.options) && cfg.options.length ? ' list="' + id + '-list"' : ''} aria-describedby="${errId}" data-initial-focus>`}
@@ -82875,6 +82911,7 @@ function burnAreaChart() {
     // `lazy: true` marks controls that a tab fills in after its own fetch.
     const SETTINGS_SEARCH_STATIC_HITS = [
       { tab: 'General', section: 'Governor', label: 'Maturity Level', key: 'acmm_level', text: 'ACMM maturity level agent packs advisory fully autonomous' },
+      { tab: 'General', section: 'Governor', label: 'Description', key: 'project.description', text: 'hive description summary one line hub listing what this hive works on project.description' },
       { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Experiment Lab (nous)', key: 'dashboard.experiment_lab', text: 'experiment_lab Experiment Lab nous dashboard feature experimental planner sidebar section' },
       { tab: 'Features', section: 'Experimental', label: 'Nous / Experiment Lab', key: 'nous.dispatcher', text: 'nous experiment lab experimenter dispatcher inline sdk gate poll fetch allowlist artifact repository branch path sync interval nous.dispatcher nous.gate_poll_seconds nous.fetch_allowlist nous.artifact_repo.repo nous.artifact_repo.branch nous.artifact_repo.path nous.artifact_repo.sync_interval_seconds observations budget nous.observations.enabled nous.observations.max_per_week' },
       { tab: 'Logging', section: 'Logging', label: 'Kick log source', key: 'logging.kick_log_source', text: 'kick log source live file audit' },
@@ -91053,6 +91090,7 @@ function burnAreaChart() {
       const plainFooterOn = genAdv.plain_text_agent_footer === true; // default off
       const evalInterval = genAdv.eval_interval_s || 0;
       const explainMode = genAdv.explain_mode || '';
+      const descriptionOwner = dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
       return `
         <h3 style="margin:var(--sp-0) var(--sp-0) var(--sp-2);font-size:0.9rem;color:var(--text)">Governor</h3>
         <p style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:14px">General hive instance settings. The governor's controls — agents, thresholds, budget, notifications, and more — live in the tabs above.</p>
@@ -91063,6 +91101,14 @@ function burnAreaChart() {
             ${hiveIdEditable ? '<button class="hv-btn btn-primary btn-sm" data-action="saveHiveId">Save</button>' : '<span style="font-size:0.7rem;color:var(--muted);white-space:nowrap">&#128274; Hub-managed</span>'}
           </div>
           <span style="font-size:0.65rem;color:var(--muted);margin-top:var(--sp-2);display:block">${hiveIdEditable ? 'Format: hive-adjective-noun (e.g. hive-bold-hawk). Lowercase letters, digits and hyphens only. Changes take effect immediately.' : esc(hiveIdLockReason)}</span>
+        </div>
+        <div class="config-field" data-setting-key="project.description">
+          <label for="cfg-hive-description">Description ${yamlHint('project.description')} ${settingHelpMark('settings', 'general', 'Description', `One line of plain text that a hub lists next to this hive's name, so contributors can see what it works on. At most 200 characters, no markup or links. Clear the field and save to remove it from the listing. Owner only.`)}</label>
+          <div class="cfg-desc-row">
+            <input type="text" id="cfg-hive-description" value="${esc(genAdv.description || '')}" maxlength="200" placeholder="What this hive works on" ${descriptionOwner ? '' : 'readonly disabled'}>
+            ${descriptionOwner ? '<button class="hv-btn btn-primary btn-sm" data-ux-tier="intermediate" data-action="saveHiveDescription">Save</button>' : '<span class="cfg-desc-owner-note">&#128274; Owner only</span>'}
+          </div>
+          <span id="cfg-hive-description-error" class="cfg-desc-error" role="alert" hidden></span>
         </div>
         <div class="config-field" data-setting-key="acmm_level">
           <label>Maturity Level ${settingHelpMark('agent-configuration', 'acmm-levels-agent-rosters-as-packs', 'Maturity Level', `ACMM (AI Codebase Maturity Model) level — controls which agents run and how autonomous they are, from advisory-only (L1) to autonomous (L6).`)}</label>
@@ -91348,6 +91394,33 @@ function burnAreaChart() {
         showToast('Trajectory review updated — effective on next restart');
       } catch (err) {
         showToast('Failed to update trajectory review: ' + err.message, 'error');
+      }
+    }
+
+    // saveHiveDescription stores project.description (#24616) through the
+    // general-advanced PUT. The server checks it with ValidateHiveDescription;
+    // a refusal is shown under the field with the server's reason. Empty
+    // clears it, which removes the description from the hub's listing.
+    async function saveHiveDescription() {
+      const input = document.getElementById('cfg-hive-description');
+      const errEl = document.getElementById('cfg-hive-description-error');
+      if (!input) return;
+      const value = input.value.trim();
+      if (errEl) { errEl.textContent = ''; errEl.hidden = true; }
+      try {
+        const res = await fetch('/api/config/governor/general-advanced', {
+          method: 'PUT',
+          headers: _inceptionAuthHeaders(),
+          body: JSON.stringify({ description: value }),
+        });
+        if (!res.ok) throw new Error(await saveErrorMessage(res));
+        const data = await res.json();
+        _configState.data.general_advanced = data;
+        input.value = data.description || '';
+        showToast(value ? 'Description saved' : 'Description removed');
+      } catch (err) {
+        if (errEl) { errEl.textContent = err.message; errEl.hidden = false; }
+        showToast('Description not saved: ' + err.message, 'error');
       }
     }
 
@@ -101969,6 +102042,25 @@ function burnAreaChart() {
             <input id="am-merge-train-stall" type="number" min="0" step="1" value="${esc(String((_configState.data || {}).merge_train_stall_warn_s ?? 3600))}" data-change-action="markDirty" data-arg0="governor" data-arg1="merge_train_stall_warn_s" data-arg-types="s,s,N">
             <p class="config-help">Seconds; 0 disables the stall warning.</p>
           </div>
+          <div class="config-subgroup">Self-satisfied merge gate</div>
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${((_configState.data || {}).merge_gate_self_satisfy_enabled ?? true) ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="governor" data-arg2="merge_gate_self_satisfy_enabled" data-prevent="1" data-section="governor" data-key="merge_gate_self_satisfy_enabled" role="switch" tabindex="0" aria-label="Self-satisfy the Prow merge gate" aria-checked="${((_configState.data || {}).merge_gate_self_satisfy_enabled ?? true) ? 'true' : 'false'}"></div>
+            <span class="config-toggle-label">Self-satisfy the Prow merge gate ${yamlHint('governor.merge_gate_self_satisfy_enabled')} ${settingHelpMark('hive-merge', 'prow-merge-gate-self-satisfaction-lgtm--approved', 'Self-satisfy the Prow merge gate', `Default on. When a hive-authored or trusted PR is green and only the Prow merge-gate labels (lgtm, approved) are missing, the pass applies them itself so Tide can merge. It never merges anything and every other gate still applies; off is the kill switch.`)}</span>
+          </div>
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${((_configState.data || {}).merge_gate_self_satisfy_stage_050 ?? false) ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="governor" data-arg2="merge_gate_self_satisfy_stage_050" data-prevent="1" data-section="governor" data-key="merge_gate_self_satisfy_stage_050" role="switch" tabindex="0" aria-label="Also label stage/050-review-pending" aria-checked="${((_configState.data || {}).merge_gate_self_satisfy_stage_050 ?? false) ? 'true' : 'false'}"></div>
+            <span class="config-toggle-label">Also label stage/050-review-pending (default OFF) ${yamlHint('governor.merge_gate_self_satisfy_stage_050')} ${settingHelpMark('hive-merge', 'prow-merge-gate-self-satisfaction-lgtm--approved', 'Also label stage/050-review-pending', `Opt-in (hivecommons/hive#24363). Extends the pass to green trusted PRs still sitting in review at stage/050, so they no longer wait for a person&apos;s label round. Every other gate still applies.`)}</span>
+          </div>
+          <div class="config-field">
+            <label for="am-self-satisfy-soak">Self-satisfy soak (seconds) ${yamlHint('governor.merge_gate_self_satisfy_soak')} ${settingHelpMark('hive-merge', 'prow-merge-gate-self-satisfaction-lgtm--approved', 'Self-satisfy soak', `How old a PR and its current head must be before the pass may label them. Default 900 seconds (15m); 0 disables the pass.`)}</label>
+            <input id="am-self-satisfy-soak" data-ux-tier="advanced" type="number" min="0" step="1" value="${esc(String((_configState.data || {}).merge_gate_self_satisfy_soak_s ?? 900))}" data-change-action="markDirty" data-arg0="governor" data-arg1="merge_gate_self_satisfy_soak_s" data-arg-types="s,s,N">
+            <p class="config-help">Seconds; 0 disables the self-satisfaction pass.</p>
+          </div>
+          <div class="config-field">
+            <label for="am-self-satisfy-max">Self-satisfy max per pass ${yamlHint('governor.merge_gate_self_satisfy_max_per_pass')} ${settingHelpMark('hive-merge', 'prow-merge-gate-self-satisfaction-lgtm--approved', 'Self-satisfy max per pass', `Caps how many PRs one sweep pass labels. Default 3; 0 uses that default.`)}</label>
+            <input id="am-self-satisfy-max" data-ux-tier="advanced" type="number" min="0" step="1" value="${esc(String((_configState.data || {}).merge_gate_self_satisfy_max_per_pass ?? 3))}" data-change-action="markDirty" data-arg0="governor" data-arg1="merge_gate_self_satisfy_max_per_pass" data-arg-types="s,s,N">
+            <p class="config-help">PRs labelled per pass; 0 uses the default (3).</p>
+          </div>
           <div class="config-field">
             <label>Native GitHub merge queue ${yamlHint('auto_merge.native_merge_queue')} ${settingHelpMark('native-merge-queue', 'opting-in', 'Native GitHub merge queue', `Default off. Hive controls admission and repair; GitHub tests and merges the synthetic group. Settings requires explicit repositories and exact repo#base pairs. Existing CI, trust, review, hold and attribution gates stay in force.`)}</label>
             <div class="config-toggle">
@@ -106799,7 +106891,16 @@ function burnAreaChart() {
         } else {
           data.preparation = { state: 'unavailable', reason: `Tracker HTTP ${preparation.status}` };
         }
-        out.textContent = JSON.stringify(data, null, 2);
+        // The journal compacts itself; a warning means compaction is failing
+        // and observations will be (or already are) refused (#24590).
+        const journal = data.journal || {};
+        let warning = '';
+        if (journal.warning) {
+          warning = `WARNING: ${journal.warning} (${journal.records} of ${journal.record_limit} records).`;
+          if (journal.compaction_error) warning += ` Last compaction error: ${journal.compaction_error}`;
+          warning += '\n\n';
+        }
+        out.textContent = warning + JSON.stringify(data, null, 2);
       } catch (e) {
         out.textContent = `Integration observations unknown: ${e.message}`;
       }

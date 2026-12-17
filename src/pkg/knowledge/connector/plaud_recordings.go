@@ -61,18 +61,12 @@ func (c *plaudConnector) ListRecordings(ctx context.Context) ([]PlaudRecording, 
 	}
 	out := make([]PlaudRecording, 0, len(files))
 	for _, f := range files {
-		rec := PlaudRecording{ID: f.ID, Title: strings.TrimSpace(f.Name), RecordedAt: f.StartAt.UTC(), DurationMS: f.DurationMS, Tags: tags}
-		// A recording with no start time (a just-recorded note the MCP has
-		// not stamped yet) falls back to the file's real created time, then
-		// its modified time. Never the sync time: that would fabricate
-		// freshness; a recording with no real timestamp at all is dated
-		// zero and the Inbox lists it as undated, last.
-		if f.StartAt.IsZero() {
-			rec.RecordedAt = f.CreatedAt.UTC()
-		}
-		if rec.RecordedAt.IsZero() {
-			rec.RecordedAt = f.ModifiedAt.UTC()
-		}
+		// The recorded time is whatever the file genuinely has: start, then
+		// created, then modified, then the timestamp Plaud put in the name
+		// (plaudFileRecordedAt). Never the sync time: that would fabricate
+		// freshness; a recording with no real timestamp at all is dated zero
+		// and the Inbox lists it as undated, last.
+		rec := PlaudRecording{ID: f.ID, Title: strings.TrimSpace(f.Name), RecordedAt: plaudFileRecordedAt(f), DurationMS: f.DurationMS, Tags: tags}
 		if rec.Title == "" {
 			rec.Title = "Plaud recording " + f.ID
 		}

@@ -35,7 +35,7 @@ func spawnedFixForDecline(t *testing.T) (*ContributeWSHub, *ContributorConnectio
 	got := captureFixDispatch(hub)
 	hub.fixQueue().Enqueue("bob", fixqueue.Item{Repo: "org/r", Number: 7, Title: "red"})
 	hub.rememberFixOwner("bob", "org/r#7")
-	hub.dispatchFixes("bob", []*ContributorConnection{c}, false)
+	hub.dispatchFixes([]*ContributorConnection{c}, false)
 	if len(*got) != 1 || (*got)[0].Mode != string(fixqueue.ModeSpawn) || (*got)[0].TaskGen == 0 {
 		t.Fatalf("dispatches = %+v, want one spawned fix with a generation", *got)
 	}
@@ -95,7 +95,7 @@ func TestTaskDeclinedSpawnedFixRefillsWithOtherQueuedFix(t *testing.T) {
 		hub.fixQueue().Enqueue("bob", fixqueue.Item{Repo: "org/r", Number: n, Title: "red"})
 		hub.rememberFixOwner("bob", "org/r#"+strconv.Itoa(n))
 	}
-	hub.dispatchFixes("bob", []*ContributorConnection{c}, false)
+	hub.dispatchFixes([]*ContributorConnection{c}, false)
 	st := hub.FixQueueStatus("bob")
 	if st.InFlight != st.Slots || st.Queued != 1 {
 		t.Fatalf("setup: %+v, want every slot in flight and 1 queued", st)

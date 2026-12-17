@@ -256,7 +256,7 @@ func TestReplanLane_SuppressesInactiveIssueSourceAndClearsAlert(t *testing.T) {
 	s := &fakeSink{}
 	lane := NewReplanLane(map[string]*beads.Store{"m": store}, &fakeKicker{}, &fakeRecorder{}, s,
 		ReplanLaneConfig{IntervalS: 1, Stall: StallConfig{StallThreshold: time.Nanosecond, MaxReplans: 3}}, nil)
-	lane.SetActiveIssueRefs(map[string]struct{}{"gh-acme/widgets#8": {}}, map[string]struct{}{"acme/widgets": {}})
+	lane.SetActiveIssueRefs(map[string]struct{}{"gh-acme/widgets#8": {}}, map[string]struct{}{"acme/widgets": {}}, "acme")
 
 	time.Sleep(2 * time.Millisecond)
 	if n := lane.Run(context.Background()); n != 0 {
@@ -281,12 +281,77 @@ func TestReplanLane_FailsOpenWhenSourceRepoNotCovered(t *testing.T) {
 	s := &fakeSink{}
 	lane := NewReplanLane(map[string]*beads.Store{"m": store}, &fakeKicker{}, &fakeRecorder{}, s,
 		ReplanLaneConfig{IntervalS: 1, Stall: StallConfig{StallThreshold: time.Nanosecond, MaxReplans: 3}}, nil)
-	lane.SetActiveIssueRefs(map[string]struct{}{}, map[string]struct{}{"other/repo": {}})
+	lane.SetActiveIssueRefs(map[string]struct{}{}, map[string]struct{}{"other/repo": {}}, "acme")
 
 	time.Sleep(2 * time.Millisecond)
 	lane.Run(context.Background())
 	if len(s.alerts) != 1 {
 		t.Fatalf("repo with incomplete issue coverage should fail open and keep alert, got %+v", s.alerts)
+	}
+}
+
+// A hive that configures bare repo names enumerates "hive" while a plan made
+// from the dashboard carries "gh-hivecommons/hive#N" (or the reverse). The
+// lane must match the two spellings, or a closed source issue's stall alert
+// is reasserted forever (#24629).
+func TestReplanLane_SourceIssueMatchesAcrossRepoSpellings(t *testing.T) {
+	cases := []struct {
+		name       string
+		planRef    string
+		refs       map[string]struct{}
+		covered    map[string]struct{}
+		wantAlerts int
+	}{
+		{
+			name:       "qualified plan ref, bare enumeration, issue closed",
+			planRef:    "gh-hivecommons/hive#24287",
+			refs:       map[string]struct{}{"gh-hive#24288": {}},
+			covered:    map[string]struct{}{"hive": {}},
+			wantAlerts: 0,
+		},
+		{
+			name:       "bare plan ref, qualified enumeration, issue closed",
+			planRef:    "gh-hive#24287",
+			refs:       map[string]struct{}{"gh-hivecommons/hive#24288": {}},
+			covered:    map[string]struct{}{"hivecommons/hive": {}},
+			wantAlerts: 0,
+		},
+		{
+			name:       "qualified plan ref, bare enumeration, issue still open",
+			planRef:    "gh-HiveCommons/Hive#24287",
+			refs:       map[string]struct{}{"gh-hive#24287": {}},
+			covered:    map[string]struct{}{"hive": {}},
+			wantAlerts: 1,
+		},
+		{
+			name:       "same bare name in another org is not covered",
+			planRef:    "gh-other/hive#24287",
+			refs:       map[string]struct{}{},
+			covered:    map[string]struct{}{"hive": {}},
+			wantAlerts: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newStore(t)
+			epicID := setupStalledPlan(t, store, "3")
+			if err := store.Update(epicID, func(b *beads.Bead) {
+				b.ExternalRef = tc.planRef
+			}); err != nil {
+				t.Fatal(err)
+			}
+			s := &fakeSink{}
+			lane := NewReplanLane(map[string]*beads.Store{"m": store}, &fakeKicker{}, &fakeRecorder{}, s,
+				ReplanLaneConfig{IntervalS: 1, Stall: StallConfig{StallThreshold: time.Nanosecond, MaxReplans: 3}}, nil)
+			lane.SetActiveIssueRefs(tc.refs, tc.covered, "hivecommons")
+
+			// A nanosecond threshold makes the just-created child stalled
+			// without a sleep, as in TestReplanLane_ClosedIssueClearsAlert.
+			lane.Run(context.Background())
+			if len(s.alerts) != tc.wantAlerts {
+				t.Fatalf("alerts = %+v, want %d", s.alerts, tc.wantAlerts)
+			}
+		})
 	}
 }
 
@@ -578,7 +643,7 @@ func TestReplanLane_ClosedIssueClearsAlert(t *testing.T) {
 	)
 
 	// First run: issue is active (in refs), alert is raised
-	lane.SetActiveIssueRefs(map[string]struct{}{"gh-acme/widgets#123": {}}, map[string]struct{}{"acme/widgets": {}})
+	lane.SetActiveIssueRefs(map[string]struct{}{"gh-acme/widgets#123": {}}, map[string]struct{}{"acme/widgets": {}}, "acme")
 	if n := lane.Run(context.Background()); n != 0 {
 		t.Fatalf("expected 0 replans at cap, got %d", n)
 	}
@@ -594,7 +659,7 @@ func TestReplanLane_ClosedIssueClearsAlert(t *testing.T) {
 		ReplanLaneConfig{IntervalS: 1, Stall: StallConfig{StallThreshold: time.Nanosecond, MaxReplans: 3}},
 		nil,
 	)
-	lane2.SetActiveIssueRefs(map[string]struct{}{"gh-acme/widgets#124": {}}, map[string]struct{}{"acme/widgets": {}})
+	lane2.SetActiveIssueRefs(map[string]struct{}{"gh-acme/widgets#124": {}}, map[string]struct{}{"acme/widgets": {}}, "acme")
 	if n := lane2.Run(context.Background()); n != 0 {
 		t.Fatalf("expected 0 replans for closed issue, got %d", n)
 	}

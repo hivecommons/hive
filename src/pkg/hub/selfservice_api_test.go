@@ -816,3 +816,166 @@ func TestSelfServiceStoredTokenRefusal(t *testing.T) {
 		})
 	}
 }
+
+func (env *selfServiceTestEnv) action(t *testing.T, user, id, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	return env.request(t, user, http.MethodPost, "/api/hub/selfservice/hives/"+id+"/action", body, env.s.handleSelfServiceOwnerAction)
+}
+
+// decodeList returns the caller's hive views from a list response.
+func decodeList(t *testing.T, rec *httptest.ResponseRecorder) []selfServiceHiveView {
+	t.Helper()
+	var resp struct {
+		Hives []selfServiceHiveView `json:"hives"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode list response: %v", err)
+	}
+	return resp.Hives
+}
+
+// TestSelfServiceAPIOwnerActionQueuesAndLists pins the happy path of the
+// owner-action endpoint (#24791): the owner queues a breaker engage, the
+// response names the action, and the list route shows it as pending (not yet
+// taken by a heartbeat) with the safe fields only.
+func TestSelfServiceAPIOwnerActionQueuesAndLists(t *testing.T) {
+	env := newSelfServiceTestEnv(t)
+	id, _ := env.registerHappy(t)
+
+	rec := env.action(t, selfServiceTestUser, id, `{"kind":"breaker","args":{"state":"engage"}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("action: status %d body %s", rec.Code, rec.Body.String())
+	}
+	var queued struct {
+		OK       bool   `json:"ok"`
+		ActionID string `json:"action_id"`
+		Status   string `json:"status"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &queued); err != nil {
+		t.Fatalf("decode action response: %v", err)
+	}
+	if !queued.OK || queued.ActionID == "" || queued.Status != "queued" {
+		t.Fatalf("action response missing ok/action_id/status: %s", rec.Body.String())
+	}
+
+	views := decodeList(t, env.list(t, selfServiceTestUser))
+	if len(views) != 1 {
+		t.Fatalf("list returned %d hives, want 1", len(views))
+	}
+	acts := views[0].PendingActions
+	if len(acts) != 1 {
+		t.Fatalf("list shows %d pending actions, want 1: %+v", len(acts), views[0].PendingActions)
+	}
+	if acts[0].ID != queued.ActionID || acts[0].Kind != OwnerActionBreaker || acts[0].Acknowledged {
+		t.Fatalf("pending action view mismatch: %+v", acts[0])
+	}
+	if acts[0].RequestedBy != selfServiceTestUser || acts[0].RequestedAt == "" {
+		t.Fatalf("pending action missing requested_by/requested_at: %+v", acts[0])
+	}
+}
+
+// TestSelfServiceAPIOwnerActionValidation pins the arg contract: an unknown
+// kind, an upgrade without target or channel, a switch_channel off the three
+// channels, and a breaker state that is neither engage nor release are all
+// refused before anything is queued.
+func TestSelfServiceAPIOwnerActionValidation(t *testing.T) {
+	env := newSelfServiceTestEnv(t)
+	id, _ := env.registerHappy(t)
+	for _, body := range []string{
+		`{"kind":"self_destruct"}`,
+		`{"kind":"upgrade"}`,
+		`{"kind":"upgrade","args":{}}`,
+		`{"kind":"switch_channel","args":{"channel":"beta"}}`,
+		`{"kind":"breaker"}`,
+		`{"kind":"breaker","args":{"state":"toggle"}}`,
+	} {
+		rec := env.action(t, selfServiceTestUser, id, body)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("action %s: status %d, want 400 (%s)", body, rec.Code, rec.Body.String())
+		}
+	}
+	if views := decodeList(t, env.list(t, selfServiceTestUser)); len(views[0].PendingActions) != 0 {
+		t.Errorf("a refused action was queued anyway: %+v", views[0].PendingActions)
+	}
+}
+
+// TestSelfServiceAPIOwnerActionOnlyOwner pins that a login that does not own
+// the hive cannot queue an action: same 404 as the other self-service routes,
+// and nothing is queued.
+func TestSelfServiceAPIOwnerActionOnlyOwner(t *testing.T) {
+	env := newSelfServiceTestEnv(t)
+	id, _ := env.registerHappy(t)
+	rec := env.action(t, selfServiceTestOther, id, `{"kind":"restart"}`)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("another user's action: status %d, want 404", rec.Code)
+	}
+	if views := decodeList(t, env.list(t, selfServiceTestUser)); len(views[0].PendingActions) != 0 {
+		t.Errorf("a refused action was queued anyway: %+v", views[0].PendingActions)
+	}
+}
+
+// TestSelfServiceAPIOwnerActionDeliveredOnce pins the heartbeat delivery
+// contract the My Hives badges render: a queued action is handed over exactly
+// once, the record flips to acknowledged, and the list shows it as delivered
+// rather than pending.
+func TestSelfServiceAPIOwnerActionDeliveredOnce(t *testing.T) {
+	env := newSelfServiceTestEnv(t)
+	id, _ := env.registerHappy(t)
+	if rec := env.action(t, selfServiceTestUser, id, `{"kind":"restart"}`); rec.Code != http.StatusOK {
+		t.Fatalf("action: status %d body %s", rec.Code, rec.Body.String())
+	}
+
+	first := env.s.pendingOwnerActionForHeartbeat(id)
+	if first == nil || first.Kind != string(OwnerActionRestart) || first.ID == "" {
+		t.Fatalf("first delivery: %+v, want the queued restart", first)
+	}
+	if second := env.s.pendingOwnerActionForHeartbeat(id); second != nil {
+		t.Fatalf("second delivery returned %+v, want none", second)
+	}
+
+	views := decodeList(t, env.list(t, selfServiceTestUser))
+	acts := views[0].PendingActions
+	if len(acts) != 1 {
+		t.Fatalf("list shows %d actions, want 1", len(acts))
+	}
+	if !acts[0].Acknowledged {
+		t.Errorf("delivered action %s still shows as pending", acts[0].ID)
+	}
+}
+
+// TestSelfServiceAPIOwnerActionOldestFirst pins the ordering contract: with
+// two pending actions the heartbeat delivers the older one first, and the
+// list view sorts oldest first. The actions are seeded through the store
+// with distinct stamps because the endpoint stamps real time.Now(), which is
+// only second-granular in RFC3339 and cannot order two rapid queues.
+func TestSelfServiceAPIOwnerActionOldestFirst(t *testing.T) {
+	env := newSelfServiceTestEnv(t)
+	id, _ := env.registerHappy(t)
+	seed := func(actionID, kind, requestedAt string) {
+		t.Helper()
+		if _, err := env.s.selfService.update(id, "", func(n *SelfServiceHive) error {
+			if n.PendingOwnerActions == nil {
+				n.PendingOwnerActions = make(map[string]*PendingOwnerAction)
+			}
+			n.PendingOwnerActions[actionID] = &PendingOwnerAction{
+				ID: actionID, Kind: OwnerActionKind(kind), RequestedBy: selfServiceTestUser,
+				RequestedAt: requestedAt, Acknowledged: false,
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("seed %s: %v", actionID, err)
+		}
+	}
+	seed("oa-newer", "breaker", "2026-11-13T12:01:00Z")
+	seed("oa-older", "restart", "2026-11-13T12:00:00Z")
+
+	delivered := env.s.pendingOwnerActionForHeartbeat(id)
+	if delivered == nil || delivered.ID != "oa-older" {
+		t.Fatalf("delivery picked %+v, want the older oa-older", delivered)
+	}
+	views := decodeList(t, env.list(t, selfServiceTestUser))
+	acts := views[0].PendingActions
+	if len(acts) != 2 || acts[0].ID != "oa-older" || acts[1].ID != "oa-newer" {
+		t.Fatalf("list is not oldest first: %+v", acts)
+	}
+}

@@ -20,6 +20,7 @@ type upgradeProgressInput struct {
 	// open window (SaaSHive.AutoUpgradeHoldReason), with its timestamp.
 	HoldReason string
 	HoldAt     time.Time
+	Reschedule *upgradeReschedule
 	History    []spoke.UpgradeAttempt
 	Now        time.Time
 }
@@ -124,8 +125,7 @@ func upgradeProgressFor(in upgradeProgressInput) *spoke.UpgradeProgress {
 		return p
 	}
 
-	history := spoke.UpgradeHistoryForDisplay(in.History, time.Time{})
-	last, hasLast := latestClosedAttempt(history)
+	last, hasLast := latestClosedAttempt(in.History)
 	// A newer closed attempt supersedes a stale schedule hold.
 	daily := false
 	if in.AutoUpgrade {
@@ -135,10 +135,17 @@ func upgradeProgressFor(in upgradeProgressInput) *spoke.UpgradeProgress {
 		}
 	}
 	nextWindow := ""
+	holdOpen := false
 	if daily {
 		nextWindow = nextScheduledAutoUpgradeAt(in.Mode, in.LastFired, now)
+		if in.Reschedule == nil {
+			holdOpen = scheduledUpgradeWindowOpen(in.Mode, in.LastFired, now)
+		} else if in.Reschedule.today(now) && scheduledWindowToday(in.Mode, in.LastFired, in.Channel, now).FireDate != "" {
+			nextWindow = rfc(in.Reschedule.At)
+			holdOpen = true
+		}
 	}
-	if daily && in.HoldReason != "" && scheduledUpgradeWindowOpen(in.Mode, in.LastFired, now) &&
+	if holdOpen && in.HoldReason != "" &&
 		(!hasLast || in.HoldAt.After(last.EndedAt)) {
 		return &spoke.UpgradeProgress{
 			State:        spoke.UpgradeStateDelayed,
@@ -164,14 +171,8 @@ func upgradeProgressFor(in upgradeProgressInput) *spoke.UpgradeProgress {
 		switch last.Outcome {
 		case spoke.UpgradeOutcomeDone:
 			p.Detail = "upgraded to " + orDash(last.Target) + " " + ago
-		case spoke.UpgradeOutcomeDelayed:
-			p.Detail = "delayed: " + last.Reason
 		default:
-			if last.Trigger == spoke.UpgradeTriggerWindow {
-				p.Detail = "missed window " + ago + ": " + last.Reason
-			} else {
-				p.Detail = "missed " + ago + ": " + last.Reason
-			}
+			p.Detail = "missed " + ago + ": " + last.Reason
 		}
 		return p
 	}
@@ -188,12 +189,12 @@ func upgradeProgressFor(in upgradeProgressInput) *spoke.UpgradeProgress {
 	return p
 }
 
-// latestClosedAttempt returns the most recently ended row of a history.
+// latestClosedAttempt returns the most recently ended actual roll attempt.
 func latestClosedAttempt(history []spoke.UpgradeAttempt) (spoke.UpgradeAttempt, bool) {
 	var best spoke.UpgradeAttempt
 	found := false
 	for _, a := range history {
-		if a.Open() || a.EndedAt.IsZero() {
+		if a.Open() || a.EndedAt.IsZero() || a.Trigger == spoke.UpgradeTriggerWindow || a.Outcome == spoke.UpgradeOutcomeDelayed {
 			continue
 		}
 		if !found || a.EndedAt.After(best.EndedAt) {
@@ -214,6 +215,7 @@ func (s *HubServer) upgradeProgressForRow(entry *RegistryEntry, sh *SaaSHive, ch
 		in.LastFired = sh.AutoUpgradeLastFired
 		in.HoldReason = sh.AutoUpgradeHoldReason
 		in.HoldAt = sh.AutoUpgradeHoldAt
+		in.Reschedule = sh.AutoUpgradeReschedule
 	}
 	if s != nil && s.upgradeHistory != nil {
 		in.History = s.upgradeHistory.recent(entry.ID)

@@ -1,0 +1,1 @@
+- Live Activity now shows the "opened PR" line of a completed run, and its link, in the hive's success green, so runs that produced a pull request stand out from the accent-blue issue link above them ([#24813](https://github.com/hivecommons/hive/issues/24813)).

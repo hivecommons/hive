@@ -475,9 +475,10 @@ forget, the role checks and retention pruning are merged and tested.
 - The read-only role previously saw and edited its own "me" profile through
   `POST /api/customers/me/edit`; that path is gone, and the dashboard's
   read-only write gate no longer exempts it or the graph endpoint.
-- The aggregate customers widget panel is served to the same roles; the
-  read-only widget token gets its empty fallback, since customer counts are
-  customer information too.
+- The aggregate customers widget panel is served to the same roles for
+  interactive sessions; the read-only widget token and the Linux widget keys
+  get the derived aggregate (no names or domains), and a plain read-role
+  session gets the empty fallback.
 - The handlers apply the rules and the store's service applies them again on
   the viewer it is handed, so the two cannot drift apart silently. A test
   walks the role matrix over every route.

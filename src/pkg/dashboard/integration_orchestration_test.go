@@ -272,9 +272,14 @@ func TestAllowDurableErrOncePerWindowPerEvent(t *testing.T) {
 
 // Regression for #22635: integrationStore caches a SetPolicies failure from
 // the journal index bound, and integrationRelease used to return that cached
-// error before the bound-safe release could reach the store.
+// error before the bound-safe release could reach the store. Compaction
+// (#24590) normally keeps the journal below the bound, so this test makes
+// compaction fail in order to reach it.
 func TestIntegrationReleaseSurvivesPolicyRefusalAtJournalBound(t *testing.T) {
 	s := orchestrationServer(t, config.IntegrationEnforce)
+	if err := os.MkdirAll(filepath.Join(s.integration.path+".compact", "blocker"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now().UTC()
 	f, err := os.Create(s.integration.path)
 	if err != nil {

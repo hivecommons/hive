@@ -14,15 +14,19 @@ import (
 
 // relaySeams records which instance directory each verb read or stopped.
 type relaySeams struct {
-	statusDirs []string
-	stopDirs   []string
-	states     []string
+	statusDirs  []string
+	stopDirs    []string
+	drainDirs   []string
+	resumeDirs  []string
+	states      []string
+	controlDone bool
 }
 
 func withRelaySeams(t *testing.T, states ...string) *relaySeams {
 	t.Helper()
 	s := &relaySeams{states: states}
 	prevStatus, prevStop, prevInterval := relayInstanceStatus, relayInstanceStop, relayWatchInterval
+	prevDrain, prevResume := relayInstanceDrain, relayInstanceResume
 	relayInstanceStatus = func(_ context.Context, name, hive string, instance *hivectl.ProfileStore) hivectl.RelayStatusV1 {
 		s.statusDirs = append(s.statusDirs, filepath.Dir(instance.Path()))
 		state := hivectl.RelayStateStopped
@@ -39,9 +43,24 @@ func withRelaySeams(t *testing.T, states ...string) *relaySeams {
 		s.stopDirs = append(s.stopDirs, filepath.Dir(instance.Path()))
 		return 1, nil
 	}
+	// drain and resume report a change the first time only, as the real
+	// ones do for a repeated request.
+	relayInstanceDrain = func(_ context.Context, instance *hivectl.ProfileStore) (bool, error) {
+		s.drainDirs = append(s.drainDirs, filepath.Dir(instance.Path()))
+		changed := !s.controlDone
+		s.controlDone = true
+		return changed, nil
+	}
+	relayInstanceResume = func(_ context.Context, instance *hivectl.ProfileStore) (bool, error) {
+		s.resumeDirs = append(s.resumeDirs, filepath.Dir(instance.Path()))
+		changed := s.controlDone
+		s.controlDone = false
+		return changed, nil
+	}
 	relayWatchInterval = time.Millisecond
 	t.Cleanup(func() {
 		relayInstanceStatus, relayInstanceStop, relayWatchInterval = prevStatus, prevStop, prevInterval
+		relayInstanceDrain, relayInstanceResume = prevDrain, prevResume
 	})
 	return s
 }
@@ -131,9 +150,96 @@ func TestRelayStopStopsTheInstanceAndReportsStopped(t *testing.T) {
 	if len(s.stopDirs) != 1 || s.stopDirs[0] != filepath.Join(h.dir, "instances", "acme-opus") {
 		t.Fatalf("stopped %v", s.stopDirs)
 	}
-	var got hivectl.RelayStatusV1
-	if err := json.Unmarshal(h.out.Bytes(), &got); err != nil || got.State != "stopped" || got.Schema != hivectl.RelayStatusSchemaV1 {
-		t.Fatalf("stop output = %s (%v)", h.out.String(), err)
+	res := decodeOneResult(t, h.out.String())
+	if !res.OK || !res.Changed || res.Command != "relay stop" || res.Target != "acme-opus" {
+		t.Fatalf("stop result = %+v", res)
+	}
+	data, _ := res.Data.(map[string]any)
+	if data["schema"] != hivectl.RelayStatusSchemaV1 || data["state"] != "stopped" {
+		t.Fatalf("stop result data = %v, want the relay status", res.Data)
+	}
+	if !strings.Contains(h.errs.String(), "acme-opus: stopped") {
+		t.Fatalf("stderr = %q, want the human status line", h.errs.String())
+	}
+}
+
+func TestRelayStopOfAStoppedRelayReportsNoChange(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	withRelaySeams(t, hivectl.RelayStateStopped)
+	relayInstanceStop = func(context.Context, *hivectl.ProfileStore) (int, error) { return 0, nil }
+
+	if err := h.run(t, "", "relay", "stop", "acme-opus", "-o", "json"); err != nil {
+		t.Fatalf("relay stop: %v", err)
+	}
+	if res := decodeOneResult(t, h.out.String()); !res.OK || res.Changed {
+		t.Fatalf("stop result = %+v, want ok and unchanged", res)
+	}
+}
+
+func TestRelayDrainAndResumeAreIdempotentResults(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	s := withRelaySeams(t, hivectl.RelayStateIdle)
+
+	for i, want := range []bool{true, false} {
+		if err := h.run(t, "", "relay", "drain", "acme-opus", "-o", "json"); err != nil {
+			t.Fatalf("relay drain #%d: %v", i+1, err)
+		}
+		res := decodeOneResult(t, h.out.String())
+		if !res.OK || res.Changed != want || res.Command != "relay drain" || res.Target != "acme-opus" {
+			t.Fatalf("drain #%d result = %+v, want changed=%t", i+1, res, want)
+		}
+		if data, _ := res.Data.(map[string]any); data["schema"] != hivectl.RelayStatusSchemaV1 {
+			t.Fatalf("drain #%d data = %v, want the relay status", i+1, res.Data)
+		}
+	}
+	for i, want := range []bool{true, false} {
+		if err := h.run(t, "", "relay", "resume", "acme-opus", "-o", "json"); err != nil {
+			t.Fatalf("relay resume #%d: %v", i+1, err)
+		}
+		if res := decodeOneResult(t, h.out.String()); !res.OK || res.Changed != want || res.Command != "relay resume" {
+			t.Fatalf("resume #%d result = %+v, want changed=%t", i+1, res, want)
+		}
+	}
+	want := filepath.Join(h.dir, "instances", "acme-opus")
+	if len(s.drainDirs) != 2 || s.drainDirs[0] != want || len(s.resumeDirs) != 2 || s.resumeDirs[0] != want {
+		t.Fatalf("drained %v, resumed %v; want the instance dir %s", s.drainDirs, s.resumeDirs, want)
+	}
+}
+
+func TestRelayDrainOfAStoppedRelayFails(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	withRelaySeams(t)
+	relayInstanceDrain = func(context.Context, *hivectl.ProfileStore) (bool, error) {
+		return false, hivectl.ErrRelayNotRunning
+	}
+
+	err := h.run(t, "", "relay", "drain", "acme-opus", "-o", "json")
+	if err == nil || ExitCode(err) != ExitFailure {
+		t.Fatalf("err = %v (exit %d), want a failure", err, ExitCode(err))
+	}
+	res := decodeOneResult(t, h.out.String())
+	if res.OK || res.Error == nil || res.Error.Code != "failure" || !strings.Contains(res.Error.Message, "not running") {
+		t.Fatalf("drain result = %+v", res)
+	}
+}
+
+func TestRelayDrainUnknownNameIsAUsageResult(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	s := withRelaySeams(t)
+
+	err := h.run(t, "", "relay", "drain", "nope", "-o", "json")
+	if err == nil || ExitCode(err) != ExitUsage {
+		t.Fatalf("err = %v (exit %d), want a usage error", err, ExitCode(err))
+	}
+	if res := decodeOneResult(t, h.out.String()); res.OK || res.Error == nil || res.Error.Code != "usage" {
+		t.Fatalf("drain result = %+v", res)
+	}
+	if len(s.drainDirs) != 0 {
+		t.Fatalf("drained %v for an unknown name", s.drainDirs)
 	}
 }
 

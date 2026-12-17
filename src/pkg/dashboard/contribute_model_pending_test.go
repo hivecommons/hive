@@ -192,7 +192,7 @@ func TestModelPendingRelayGetsNoPushedFix(t *testing.T) {
 	c.modelPendingSince = time.Now()
 	c.mu.Unlock()
 	hub.fixQueue().Enqueue("alice", fixqueue.Item{Repo: "org/r", Number: 20, OpenedAt: time.Now().Add(-time.Hour), Cause: fixqueue.Cause{Check: "build"}})
-	hub.dispatchFixes("alice", []*ContributorConnection{c}, false)
+	hub.dispatchFixes([]*ContributorConnection{c}, false)
 	if len(*got) != 0 {
 		t.Fatalf("a pending relay must not be pushed a fix, got %d dispatches", len(*got))
 	}
@@ -202,7 +202,7 @@ func TestModelPendingRelayGetsNoPushedFix(t *testing.T) {
 	c.mu.Lock()
 	c.modelPendingSince = time.Time{}
 	c.mu.Unlock()
-	hub.dispatchFixes("alice", []*ContributorConnection{c}, false)
+	hub.dispatchFixes([]*ContributorConnection{c}, false)
 	if len(*got) != 1 {
 		t.Fatalf("once settled the fix must be dispatched, got %d", len(*got))
 	}

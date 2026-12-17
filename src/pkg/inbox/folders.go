@@ -40,6 +40,10 @@ var (
 	ErrFolderNotFound = errors.New("no such folder")
 	// ErrFolderNameRequired refuses an empty folder name.
 	ErrFolderNameRequired = errors.New("a folder needs a name")
+	// ErrFolderDuplicateName refuses a create or rename that would give two
+	// folders the same name: the rail would show two rows the user cannot
+	// tell apart, so the second one is rejected with a clear message instead.
+	ErrFolderDuplicateName = errors.New("a folder with that name already exists")
 	// ErrTooManyFolders refuses a create past MaxFoldersPerUser.
 	ErrTooManyFolders = fmt.Errorf("at most %d folders", MaxFoldersPerUser)
 )
@@ -169,14 +173,17 @@ func (s *FolderStore) newFolderID() string {
 	return fmt.Sprintf("%s%d", folderIDPrefix, s.now().UnixNano())
 }
 
-// Folders returns the identity's folders in creation order (never nil).
+// Folders returns the identity's folders in creation order, never nil: an
+// identity that has never created a folder gets an empty list, not a missing
+// one, so the listing payload always carries the folders field and the
+// client always renders the rail (with its New folder control).
 func (s *FolderStore) Folders(user string) []Folder {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.load()
-	var out []Folder
+	out := []Folder{}
 	if st := s.state(user); st != nil {
-		out = append([]Folder(nil), st.Folders...)
+		out = append(out, st.Folders...)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
@@ -203,6 +210,17 @@ func (s *FolderStore) Folder(user, id string) (Folder, bool) {
 	return *f, true
 }
 
+// nameTaken reports whether the identity already has a folder named name,
+// ignoring the folder with id skip (a rename to its own name is not a clash).
+func nameTaken(st *folderUserState, name, skip string) bool {
+	for i := range st.Folders {
+		if st.Folders[i].ID != skip && st.Folders[i].Name == name {
+			return true
+		}
+	}
+	return false
+}
+
 // CreateFolder adds a folder for the identity.
 func (s *FolderStore) CreateFolder(user, name string) (Folder, error) {
 	name, err := cleanFolderName(name)
@@ -215,6 +233,9 @@ func (s *FolderStore) CreateFolder(user, name string) (Folder, error) {
 	st := s.user(user)
 	if len(st.Folders) >= MaxFoldersPerUser {
 		return Folder{}, ErrTooManyFolders
+	}
+	if nameTaken(st, name, "") {
+		return Folder{}, ErrFolderDuplicateName
 	}
 	f := Folder{ID: s.newFolderID(), Name: name, CreatedAt: s.now()}
 	st.Folders = append(st.Folders, f)
@@ -235,6 +256,9 @@ func (s *FolderStore) RenameFolder(user, id, name string) error {
 	f, ok := findFolder(st, id)
 	if !ok {
 		return ErrFolderNotFound
+	}
+	if nameTaken(st, name, id) {
+		return ErrFolderDuplicateName
 	}
 	f.Name = name
 	return s.save()

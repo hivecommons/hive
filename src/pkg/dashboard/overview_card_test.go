@@ -31,6 +31,13 @@ func cardTestWaiting() *Ownership {
 	return &o
 }
 
+// cardTestWaitingCode is a stored waiting decision that carries its reason
+// code, as a stuck delegated decision does.
+func cardTestWaitingCode(code string) *Ownership {
+	o := waitingElsewhereCode(code, "Hive cannot act: workflows permission missing")
+	return &o
+}
+
 // cardTestStash is a stash with one withheld verdict for octo/demo#n.
 func cardTestStash(n int, item AdmissionWithheldItem) *cardStash {
 	item.Repo, item.Number, item.Key = cardTestRepo, n, cardTestRepo+"#"+strconv.Itoa(n)
@@ -71,6 +78,7 @@ func TestDecideIssueCardPrecedence(t *testing.T) {
 		{"waiting: open linked PR", cardIssueRow{repoFull: cardTestRepo, issue: linked, ownership: cardTestWaiting()}, cardTestInputs(nil), cardBandCoveredByPR, "wait:covered"},
 		{"waiting: hive PR closes the decision park", cardIssueRow{repoFull: cardTestRepo, work: cardWork(6, repoWorkBucketFiltered, config.DefaultNeedsDecisionLabel, config.DefaultNeedsDecisionLabel), nonActionable: true, hiveClosingPR: 60, ownership: cardTestWaiting()}, cardTestInputs(nil), cardBandCoveredByPR, "wait:hive_pr_closes"},
 		{"waiting: another decision blocks it", cardIssueRow{repoFull: cardTestRepo, work: cardWork(7, repoWorkBucketFiltered, config.DefaultNeedsDecisionLabel, config.DefaultNeedsDecisionLabel), nonActionable: true, ownership: cardTestWaiting()}, cardTestInputs(nil), cardBandWaitingOnItem, "wait:decision_blocker"},
+		{"waiting: stuck delegated decision", cardIssueRow{repoFull: cardTestRepo, work: cardWork(13, repoWorkBucketFiltered, config.DefaultNeedsDecisionLabel, config.DefaultNeedsDecisionLabel), nonActionable: true, ownership: cardTestWaitingCode(OwnershipReasonHiveCapabilityGap)}, cardTestInputs(nil), cardBandWaitingOnItem, "wait:hive_capability_gap"},
 		{"waiting: reporter", cardIssueRow{repoFull: cardTestRepo, work: cardWork(8, repoWorkBucketFiltered, ownershipLabelReporterConfirmation, ownershipLabelReporterConfirmation), nonActionable: true, ownership: cardTestWaiting()}, cardTestInputs(nil), cardBandReporterConfirm, "wait:reporter"},
 		{"waiting: a PR closes the filtered issue", cardIssueRow{repoFull: cardTestRepo, work: cardWork(9, repoWorkBucketFiltered, github.IssueFilterReason), nonActionable: true, closingPR: 90, ownership: cardTestWaiting()}, cardTestInputs(nil), cardBandCoveredByPR, "wait:closing_pr"},
 		{"waiting: open blocked-by link", cardIssueRow{repoFull: cardTestRepo, issue: blockedBy, ownership: cardTestWaiting()}, cardTestInputs(nil), cardBandWaitingOnItem, "wait:blocked_by"},
@@ -437,6 +445,7 @@ func TestDecidePRCardPrecedence(t *testing.T) {
 			return p
 		}(), held: true, ownership: cardTestWaiting()}, cardBandHumanHold, "wait:hold"},
 		{"waiting: adjudicator", cardPRRow{repoFull: cardTestRepo, pr: adjudicated, ownership: cardTestWaiting()}, cardBandWorking, "wait:adjudicator"},
+		{"waiting: stuck delegated decision", cardPRRow{repoFull: cardTestRepo, pr: cardPR(1, "alice"), ownership: cardTestWaitingCode(OwnershipReasonHiveCapabilityGap)}, cardBandWaitingOnItem, "wait:hive_capability_gap"},
 		{"waiting: answered, hive", cardPRRow{repoFull: cardTestRepo, pr: hive, ownership: cardTestWaiting()}, cardBandWorking, "wait:answered:hive"},
 		{"waiting: answered, person", cardPRRow{repoFull: cardTestRepo, pr: cardPR(1, "alice"), ownership: cardTestWaiting()}, cardBandAuthorUpdate, "wait:answered:person"},
 		{"waiting: answered, clanker", cardPRRow{repoFull: cardTestRepo, pr: clanker, ownership: cardTestWaiting()}, cardBandAuthorUpdate, "wait:answered:clanker"},

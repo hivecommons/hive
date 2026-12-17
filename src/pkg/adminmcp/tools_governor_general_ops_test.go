@@ -60,6 +60,7 @@ func govGeneralFixture() map[string]any {
 		"api_budget_pacing":                false,
 		"write_for_floor_tier":             false,
 		"plain_text_agent_footer":          false,
+		"description":                      "",
 		"write_for_floor_tier_writers": []any{
 			map[string]any{"agent": "architect", "backend": "claude", "model": "big-model"},
 			map[string]any{"agent": "scanner", "backend": "codex", "model": ""},
@@ -235,6 +236,8 @@ func TestGovernorGeneralSettingsRejectsBadArguments(t *testing.T) {
 		"negative knob":         {map[string]any{"webhook_wake_min_gap_s": -1}, "webhook_wake_min_gap_s must be 0 (default) or greater"},
 		"knob over a day":       {map[string]any{"eval_interval_max_s": 90000}, "eval_interval_max_s must be at most 86400"},
 		"unknown explain mode":  {map[string]any{"explain_mode": "verbose"}, "explain_mode must be off, brief or full"},
+		"description link":      {map[string]any{"description": "see https://example.com"}, "without markup or links"},
+		"description not text":  {map[string]any{"description": 5}, "description must be a string"},
 		"max under interval":    {map[string]any{"eval_interval_max_s": 60}, "eval_interval_max_s (60) must be greater than or equal to eval_interval_s (120)"},
 		"interval over max":     {map[string]any{"eval_interval_s": 3600}, "eval_interval_max_s (1800) must be greater than or equal to eval_interval_s (3600)"},
 		"already as requested":  {map[string]any{"eval_interval_s": 120, "api_budget_pacing": false}, "changes nothing"},

@@ -250,6 +250,62 @@ open **📡 Fleet activity** (next to **🔬 Evidence**) or
 every 15 seconds and says which hives are stale or not reporting. See
 [Hub Fleet activity page](hub-fleet-activity.md).
 
+## 5. Run owner actions on a self-hosted hive
+
+If you registered your own hive through the self-service form, the
+**Self-hosted hives** list on **My Hives** has an owner-action button row on
+every entry: **Upgrade**, **Restart**, **Pause** and **Resume**, next to
+**Rotate key** and **Remove**. Only the GitHub login that registered the hive
+sees them; a hub admin cannot queue an action for someone else's hive.
+
+- **Upgrade** asks for a release channel (`stable`, `candidate` or `edge`) or
+  a commit SHA, and queues an upgrade to it.
+- **Restart** queues a restart of the hive.
+- **Pause** and **Resume** engage and release the fleet breaker, the same
+  mechanism as the pause button on the hive's own dashboard.
+
+Clicking a button does not run anything at once. The hub queues the action,
+and the hive picks it up in the reply to the heartbeat it already sends every
+couple of minutes. This needs no inbound connection, so it works for a hive
+behind a tailnet or NAT. The list shows what is queued: an amber
+`pending <kind>` badge while the action waits for the next heartbeat, and a
+`delivered <kind>` badge once the hive has taken it. Each action is delivered
+at most once, oldest first, and the hive reports the action's ID back on its
+next heartbeat, so a dropped reply does not double-execute.
+
+### The spoke opt-in: `hub.owner_actions`
+
+The hub can never widen what a hive accepts. A queued action only runs when
+the hive itself lists its kind under `hub:` in its `hive.yaml`:
+
+```yaml
+hub:
+  owner_actions:
+    - upgrade
+    - restart
+    - breaker
+    - reset_agent_restarts
+```
+
+With the list empty or absent — the default — nothing is ever acted on: the
+hive takes the action, acknowledges it and logs it, and the My Hives entry
+still shows it as delivered. A hive that opts into `upgrade` but not
+`restart` ignores a queued restart the same way. When the spoke takes an
+action it also checks that the reply's signature verifies (it needs
+`HIVE_SSO_PUBLIC_KEY`, which the registration snippets set) and that the
+requester is the hive's registered owner; the hub's credential fence zeroes
+the action for anyone else before it ever reaches the hive.
+
+Two follow-ups to this feature are still open: the spoke-side wiring that
+hands a delivered action to the upgrade, restart and breaker paths
+([#24790](https://github.com/hivecommons/hive/issues/24790)), and the
+decision on the trust boundary — whether a hub-signed reply is sufficient
+proof of the owner's request, or the owner must hold a key enrolled locally
+on the hive
+([#24789](https://github.com/hivecommons/hive/issues/24789)). Until #24790
+lands, a delivered action is acknowledged and logged by the spoke but does
+not yet execute.
+
 ## Common problems and fixes
 
 | Symptom | Likely cause | Fix |

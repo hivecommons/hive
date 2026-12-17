@@ -1518,7 +1518,16 @@
         }
         return { value: n, label: label };
       });
-      const answer = await hivePrompt({ title: 'Publish spec', label: 'Spec this session handed over (read-only; the title comes from the file). The hive pushes hive-session/' + s.id + ' and files the spec in ' + s.workspace_repo + '. To change the title, edit the issue after publishing, or ask the session to change it in the file and open Publish spec… again.', confirmLabel: 'Publish', choices: choices, select: { label: 'Publish as', value: sessionKind, options: SESSIONS_PUBLISH_KINDS }, validate: sessionsCheckPublishName });
+      const specLabel = choices.length > 1 ? 'Choose one of ' + choices.length + ' specs.' : 'Spec this session handed over.';
+      const answer = await hivePrompt({
+        title: 'Publish spec',
+        wide: true,
+        label: specLabel + ' Titles come from the hand-off files and are read-only. The hive pushes hive-session/' + s.id + ' and files the spec in ' + s.workspace_repo + '. To change the title, edit the issue after publishing, or ask the session to change it in the file and open Publish spec… again.',
+        confirmLabel: 'Publish',
+        choices: choices,
+        select: { label: 'Publish as', value: sessionKind, options: SESSIONS_PUBLISH_KINDS },
+        validate: sessionsCheckPublishName,
+      });
       if (!answer) return;
       const name = typeof answer === 'string' ? answer : answer.value;
       const kind = (answer && typeof answer === 'object' && answer.select) ? sessionsPublishKind(answer.select) : sessionKind;
