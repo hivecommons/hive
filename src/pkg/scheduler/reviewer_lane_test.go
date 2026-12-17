@@ -254,6 +254,31 @@ func TestBuildAgentMessage_RoutesReviewerRole(t *testing.T) {
 	}
 }
 
+// Role, not the agent's key, decides the lane. An agent named anything with
+// role reviewer is routed, and an agent keyed "reviewer" whose role is worker
+// is NOT routed: the configured role outranks the name convention. A neutral
+// non-reviewer role never receives the kick.
+func TestBuildAgentMessage_ReviewerLaneKeysOnRoleNotName(t *testing.T) {
+	s := reviewerTestScheduler(t, 5, reviewerFixture)
+	s.cfg.Agents["gatekeeper"] = config.AgentConfig{Role: "reviewer", Mode: "ISSUES_AND_PRS"}
+	s.cfg.Agents["reviewer"] = config.AgentConfig{Role: "worker", Mode: "ISSUES_AND_PRS"}
+
+	roleBased := s.BuildAgentMessage("gatekeeper", nil, &github.ActionableResult{})
+	if !strings.Contains(roleBased, "[agent:gatekeeper]") || !strings.Contains(roleBased, "ADJUDICATION CONTRACT") {
+		t.Errorf("role: reviewer agent named gatekeeper must get the adjudication kick:\n%s", roleBased)
+	}
+
+	nameOnly := s.BuildAgentMessage("reviewer", nil, &github.ActionableResult{})
+	if strings.Contains(nameOnly, "ADJUDICATION CONTRACT") {
+		t.Errorf("an agent keyed reviewer with role worker must not get the lane kick:\n%s", nameOnly)
+	}
+
+	nonReviewer := s.BuildAgentMessage("scanner", nil, &github.ActionableResult{})
+	if strings.Contains(nonReviewer, "ADJUDICATION CONTRACT") {
+		t.Errorf("a non-reviewer role must not receive the reviewer kick:\n%s", nonReviewer)
+	}
+}
+
 // #5617 item 4: "oldest first" now means the PR's real creation time. The old
 // (repo, number) proxy sorted by repo NAME first, so against the per-kick cap
 // an old escalated PR in a late-alphabet repo was starved behind newer ones in

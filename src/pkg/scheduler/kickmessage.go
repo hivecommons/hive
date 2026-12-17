@@ -699,7 +699,7 @@ func (s *Scheduler) buildAgentMessageFor(agentName, repo string, includeRepos bo
 	// L5/L6 packs ship the lane as a separate template-less "adjudicator"
 	// agent (hivecommons/hive#9477). A kick_template on a reviewer-role
 	// agent shadows the lane.
-	if s.agentRole(agentName) == RoleReviewer {
+	if strings.EqualFold(strings.TrimSpace(s.agentRole(agentName)), RoleReviewer) {
 		return s.buildReviewerLaneMessage(agentName, actionable)
 	}
 	switch baseName {
