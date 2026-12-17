@@ -40,6 +40,8 @@ func inboxRouteCases() []inboxRouteCase {
 		{http.MethodPost, "/api/inbox/dismiss", `{"items":[{"source":"plaud","item_id":"rec-1"}]}`},
 		{http.MethodPost, "/api/inbox/complete", `{"source":"plaud","item_id":"rec-1","url":"https://github.com/o/r/issues/1"}`},
 		{http.MethodPost, "/api/inbox/delete", `{"items":[{"source":"plaud","item_id":"rec-1"}]}`},
+		{http.MethodPost, "/api/inbox/rename", `{"source":"plaud","item_id":"rec-1","name":"Board review"}`},
+		{http.MethodPost, "/api/inbox/rename/reset", `{"source":"plaud","item_id":"rec-1"}`},
 		{http.MethodPost, "/api/inbox/folders", `{"name":"Specs"}`},
 		{http.MethodPost, "/api/inbox/folders/fld-1/rename", `{"name":"x"}`},
 		{http.MethodPost, "/api/inbox/folders/fld-1/delete", `{}`},

@@ -20,6 +20,13 @@
        state, fact link), a clamped preview, then one row of icon buttons. */
     .inbox-title { margin-bottom: 0; }
     .inbox-meta { overflow-wrap: anywhere; }
+    /* Inline rename: the field replaces the row's title, with Save, Cancel
+       and the source's own title beside it for provenance. */
+    .inbox-rename-edit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-1); }
+    .inbox-rename-input { flex: 1 1 14rem; min-width: 0; margin: var(--sp-0); min-height: var(--tap-target); }
+    .inbox-rename-hint { opacity: .8; }
+    .inbox-rename-original { font-style: italic; overflow-wrap: anywhere; }
+    .inbox-meta-original { font-style: italic; }
     .inbox-meta-id { font-family: var(--font-mono); font-size: var(--fs-2xs, var(--fs-xs)); color: var(--text-faint); }
     .inbox-meta-state { font-weight: var(--fw-semibold); color: var(--text-muted); }
     .inbox-meta-state[data-status="ok"] { color: var(--green); }
