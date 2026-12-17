@@ -1,1 +1,0 @@
-- The Activity Monitor's foot pager is tappable on a phone again: the fixed chat button and bottom bar no longer cover the Next chip, the page reserves the whole bottom chrome band instead of the bar alone, and a reveal stops the pager above it ([#24831](https://github.com/hivecommons/hive/issues/24831)).

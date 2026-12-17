@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/crux/agentmode"
 )
 
 // ciPollCommands returns each CI-status command in pane as its normalized
@@ -111,9 +112,13 @@ func repeatedCIPollCommandLines(pane string, baseline []string) []string {
 }
 
 // reviewLaneAgent mirrors the review swarm's own admission rule
-// (review.hasReviewCapability): a name or role carrying "review" is a
-// reviewer. pkg/review is not imported here (cycle risk); the token is tiny.
+// (review.hasReviewCapability): role reviewer is a reviewer, and (legacy) a
+// name or role carrying "review" is one too. pkg/review is not imported here
+// (cycle risk); the token is tiny.
 func reviewLaneAgent(agent *AgentProcess) bool {
+	if strings.EqualFold(strings.TrimSpace(agent.Config.Role), agentmode.ReviewerRole) {
+		return true
+	}
 	for _, f := range []string{agent.Name, agent.Config.Role} {
 		if strings.Contains(strings.ToLower(f), "review") {
 			return true

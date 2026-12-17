@@ -39,6 +39,8 @@ func TestDashboardSelfServiceUXSymbols(t *testing.T) {
 		"upgradeSelfServiceHive",
 		"restartSelfServiceHive",
 		"breakerSelfServiceHive",
+		"selfServiceBuild",
+		"selfServiceBuildLine",
 	} {
 		if !strings.Contains(html, "function "+fn+"(") &&
 			!strings.Contains(html, "async function "+fn+"(") {
@@ -257,5 +259,32 @@ func TestDashboardSelfServiceUXOwnerActions(t *testing.T) {
 	// nor a 7-40 hex SHA, so a typo cannot queue an upgrade to nothing.
 	if !strings.Contains(html, "/^[0-9a-f]{7,40}$/.test(value)") {
 		t.Error("the upgrade prompt does not validate a commit SHA")
+	}
+}
+
+// TestDashboardSelfServiceUXBuildLine pins the self-hosted build line
+// (#24914): the list maps the API's build object, the row renders it, and
+// every reported string goes through esc()/escAttr().
+func TestDashboardSelfServiceUXBuildLine(t *testing.T) {
+	html := dashScript(t)
+	for _, want := range []string{
+		`build: selfServiceBuild(v.build)`,
+		`commitsBehind: (typeof b.commits_behind === 'number')`,
+		`upgradeFailed: !!b.upgrade_failed`,
+		`selfServiceBuildLine(h) +`,
+		`esc(b.gitHash)`,
+		`esc(b.version)`,
+		`esc(b.channel)`,
+		`esc(b.imageTag)`,
+		`escAttr(b.upgradeError)`,
+		`esc(b.upgradeError)`,
+		`up to date`,
+		`' behind</span>'`,
+		`upgrade failed`,
+		`ss-badge fail`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("dashboardHTML is missing %q", want)
+		}
 	}
 }

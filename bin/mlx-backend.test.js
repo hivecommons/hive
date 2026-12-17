@@ -1,5 +1,8 @@
 'use strict';
 
+// hivecommons/hive#24860
+require('./lib/test-agent-pane-guard.js');
+
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const fs = require('node:fs');

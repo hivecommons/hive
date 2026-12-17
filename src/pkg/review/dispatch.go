@@ -196,6 +196,10 @@ type DispatchOptions struct {
 	// (hivecommons/hive#20677). A PR with no push-capable candidate is held
 	// for a human at once. Nil keeps the old selection.
 	FixerPushBlocked func(string) bool
+	// FixerExtraLanes are further push-capable agents tried after the built-in
+	// PushCapableFixerFallbacks when every configured fixer cannot push
+	// (hivecommons/hive#24923).
+	FixerExtraLanes []string
 	// FixerLanePushCapable admits a PushCapableFixerFallbacks lane. The lanes
 	// are tried only after a configured candidate was skipped as
 	// push-blocked, so a hive where nobody is blocked routes exactly as
@@ -2355,7 +2359,7 @@ func selectFixerAgent(pr PullRequest, opts DispatchOptions) string {
 	// Only a hive whose configured fixer cannot push falls back to the
 	// built-in builder lanes (#20677).
 	if blocked && opts.FixerLanePushCapable != nil {
-		for _, lane := range PushCapableFixerFallbacks {
+		for _, lane := range append(append([]string(nil), PushCapableFixerFallbacks...), opts.FixerExtraLanes...) {
 			if opts.FixerLanePushCapable(lane) && fixerUsable(lane, opts) {
 				return lane
 			}
@@ -2660,8 +2664,9 @@ func reviewCapableAgents(opts DispatchOptions) []AgentCapability {
 
 // ReviewCapable reports whether one agent is a reviewer under the same rule
 // the dispatcher uses to hand out review kicks: when review.reviewer_agents
-// names lanes, membership in that set decides; otherwise the agent's name,
-// role, aliases or keywords must carry the review token. The relay uses it to
+// names lanes, membership in that set decides; otherwise the agent's role is
+// reviewer, or (legacy) its name, aliases or keywords carry the review token.
+// The relay uses it to
 // decide whose dispatch-less verdicts may be recorded. A replica is review-
 // capable when its base agent is a listed reviewer.
 func ReviewCapable(a AgentCapability, reviewerAgents map[string]bool) bool {
@@ -2687,6 +2692,12 @@ func ReviewerAgentSet(names []string) map[string]bool {
 }
 
 func hasReviewCapability(a AgentCapability) bool {
+	// Role is the authority: an operator-added reviewer may be named
+	// anything. The token scan below stays for the legacy pack agents whose
+	// Role defaults to their name and for alias/keyword declarations.
+	if strings.EqualFold(strings.TrimSpace(a.Role), config.RoleReviewer) {
+		return true
+	}
 	fields := append([]string{a.Name, a.Role}, a.Aliases...)
 	fields = append(fields, a.LaneKeywords...)
 	fields = append(fields, a.DetectKeywords...)

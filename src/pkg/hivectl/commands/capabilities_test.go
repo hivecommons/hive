@@ -94,6 +94,8 @@ func TestCapabilitiesAdvertiseOnlyCommandsThatExist(t *testing.T) {
 		hivectl.FeatureHivesShares:             {"hives", "strategy"},
 		hivectl.FeatureHivesJSON:               {"hives", "repos"},
 		hivectl.FeatureHivesRelayEdit:          {"hives", "relay", "edit"},
+		hivectl.FeatureRelayPause:              {"relay", "pause"},
+		hivectl.FeatureRelayHandBack:           {"relay", "hand-back"},
 	}
 	root := NewRootCommand(strings.NewReader(""), &strings.Builder{}, &strings.Builder{})
 	for _, feature := range hivectl.Features() {

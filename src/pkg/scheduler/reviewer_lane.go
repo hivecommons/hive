@@ -17,7 +17,14 @@ const (
 	// RoleReviewer is the AgentConfig.Role value that routes an agent into
 	// the escalated-PR adjudication lane. Config loading defaults Role to the
 	// agent's name, so an agent literally named "reviewer" (with no template
-	// shadowing it) also lands here.
+	// shadowing it) also lands here. When two or more agents carry the role,
+	// each is handed the same escalated work list (oldest first, capped per
+	// kick); the lane has no per-agent lock, so overlapping kicks may both
+	// adjudicate the same PR once, after which the verdict label
+	// (reviewer-passed, reviewer-recommend-close or reviewer-handoff) removes
+	// the row from every reviewer's list. The review-swarm autoscaler still
+	// manages exactly one lane (ReviewerAutoscaleLane), so scaling stays
+	// deterministic.
 	RoleReviewer = "reviewer"
 
 	// reviewerLaneMinACMMLevel is the HARD gate: the reviewer work list and
@@ -173,7 +180,7 @@ func (s *Scheduler) ReviewerLaneQueuedWork(agentName string) *int {
 // cannot be checked without a network fetch, and the conservative answer
 // keeps the watchdog's alert rather than excusing the agent.
 func (s *Scheduler) routesToReviewerLane(agentName string) bool {
-	if s.agentRole(agentName) != RoleReviewer {
+	if !strings.EqualFold(strings.TrimSpace(s.agentRole(agentName)), RoleReviewer) {
 		return false
 	}
 	baseName := s.cfg.BaseAgentName(agentName)

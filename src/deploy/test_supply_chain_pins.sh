@@ -269,8 +269,38 @@ else
   fi
 fi
 
+# --- 9. Cline must install from the committed lockfile (#24912) ---------------
+# `npm install cline@X` re-resolves cline's whole dependency tree on every
+# build, so a dependency publish (ai@7.1.12/7.1.13 on 2026-12-17) that npm
+# advertises before every registry replica serves its tarball failed image
+# builds for unrelated PRs — twice, outlasting the #16667 retry window. Both
+# Dockerfiles must `npm ci` from src/deploy/cline/package-lock.json instead
+# (which resolves nothing), and must not resolve cline fresh. The lockfile
+# contents, its CLINE_VERSION drift guard and the retry behaviour are checked
+# in detail by test_cline_install_retry.py below.
+for df in "$DOCKERFILE" "$DOCKERFILE_CONTRIB"; do
+  rel="${df#"$(dirname "$V2_DIR")"/}"
+  floating_cline="$(grep -nE '^[[:space:]]*RUN .*npm install [^#]*cline@' "$df" || true)"
+  if [ -n "$floating_cline" ]; then
+    fail "$rel installs cline via fresh npm install resolution" \
+         "found: $floating_cline"
+  else
+    pass "$rel installs cline without fresh npm install resolution"
+  fi
+
+  if grep -q 'COPY src/deploy/cline/package.json src/deploy/cline/package-lock.json /opt/hive/cline/' "$df" \
+     && grep -q 'npm ci --ignore-scripts --no-fund --no-audit --prefix /opt/hive/cline' "$df"; then
+    pass "$rel installs cline from the committed lockfile"
+  else
+    fail "$rel installs cline from the committed lockfile" \
+         "expected the COPY of src/deploy/cline/* and 'npm ci --prefix /opt/hive/cline'"
+  fi
+done
+
 # Execute the real Cline install RUN bodies with mocked npm/links/sleep. This
-# keeps the bounded retry covered by the existing supply-chain CI step.
+# keeps the bounded retry covered by the existing supply-chain CI step, and
+# (#24912) proves the locked install survives a registry propagation window
+# that fails every fresh `npm install` resolution.
 if python3 "$V2_DIR/deploy/test_cline_install_retry.py"; then
   pass "Cline installs tolerate transient registry failures and fail closed"
 else

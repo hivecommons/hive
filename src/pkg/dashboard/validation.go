@@ -72,6 +72,7 @@ var knownRoles = map[string]bool{
 	"outreach":      true,
 	"brainstorm":    true,
 	"redteam":       true,
+	"reviewer":      true,
 	"worker":        true,
 }
 

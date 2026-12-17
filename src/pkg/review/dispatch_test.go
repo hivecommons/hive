@@ -539,6 +539,27 @@ func TestReviewCapableUsesConfiguredSetOverNameToken(t *testing.T) {
 	}
 }
 
+// A reviewer is identified by its ROLE, so an operator-added agent with an
+// arbitrary name is admitted. A non-reviewer role is not. The author/reviewer
+// split still holds: a role-based reviewer is not offered its own PR.
+func TestReviewCapableByRoleAndAuthorSplit(t *testing.T) {
+	if !ReviewCapable(AgentCapability{Name: "gatekeeper", Role: "reviewer"}, nil) {
+		t.Fatal("role reviewer with an unrelated name must be review-capable")
+	}
+	if ReviewCapable(AgentCapability{Name: "fixer", Role: "worker"}, nil) {
+		t.Fatal("a non-reviewer role with a neutral name must not be review-capable")
+	}
+	all := []AgentCapability{
+		{Name: "gatekeeper", Role: "reviewer"},
+		{Name: "beta", Role: "reviewer"},
+	}
+	for _, r := range reviewersForPR(all, "gatekeeper", "gatekeeper") {
+		if r.Name == "gatekeeper" {
+			t.Fatal("a role-based reviewer must not review the PR it authored")
+		}
+	}
+}
+
 func TestReviewersForPRExcludesAuthorFamily(t *testing.T) {
 	all := []AgentCapability{reviewer("alpha"), replica("alpha-2", "alpha"), replica("alpha-3", "alpha"), reviewer("beta")}
 	tests := []struct {

@@ -425,10 +425,11 @@ func claimRepoMatches(issueRepo, repo string) bool {
 // single issues (hivecommons/hive#22416): correlated work goes first because
 // one bundle closes several issues per merge cycle. The partition is stable -
 // bundles keep their priority order among themselves, and so do singles.
-// The one row that stays ahead of every bundle is an explicitly prioritised
-// human issue (human-filed AND priority-labelled, the top tier of
-// github.RankActionableIssues): the priority label is a person ordering that
-// issue first, and issuePriorityNote promises it is listed first.
+// The rows that stay ahead of every bundle are the explicitly prioritised
+// ones (an end-user customer's issue, or a human-filed and priority-labelled
+// issue: the top of github.RankActionableIssues). Those are a person
+// ordering that issue first, and issuePriorityNote promises they are listed
+// first.
 func bundlesFirst(entries []workEntry) []workEntry {
 	out := make([]workEntry, 0, len(entries))
 	var bundles, singles []workEntry
@@ -446,9 +447,10 @@ func bundlesFirst(entries []workEntry) []workEntry {
 	return append(out, singles...)
 }
 
-// explicitlyPrioritised reports an issue a person filed and priority-labelled.
+// explicitlyPrioritised reports an end-user customer's issue, or an issue a
+// person filed and priority-labelled.
 func explicitlyPrioritised(issue github.Issue) bool {
-	return issue.AuthorIsHuman && github.ActionableIssuePriorityLabel(issue) != ""
+	return issue.EndUser || (issue.AuthorIsHuman && github.ActionableIssuePriorityLabel(issue) != "")
 }
 
 // hasBundleEntry reports whether any shown row is a work package.
@@ -463,4 +465,4 @@ func hasBundleEntry(entries []workEntry) bool {
 
 // bundlePriorityNote follows issuePriorityNote when the list offers a work
 // package, so the agent reads the order the way it was meant.
-const bundlePriorityNote = "Work packages are listed ahead of single issues (only a human-filed priority-labelled issue precedes them): take a work package first, because one bundle closes several issues in one merge cycle.\n"
+const bundlePriorityNote = "Work packages are listed ahead of single issues (only an end-user customer's issue, or a human-filed priority-labelled issue, precedes them): take a work package first, because one bundle closes several issues in one merge cycle.\n"
