@@ -855,15 +855,21 @@ jobs:
         - name: hive
           file: src/Dockerfile
           smoke: 'true'
+          cache_from: |
+            type=gha,scope=tmux-linux-amd64
+            type=registry,ref=ghcr.io/${{ github.repository_owner }}/hive-buildcache:whisper-linux-amd64
         - name: hub
           file: src/Dockerfile.hub
           smoke: 'false'
+          cache_from: ''
         - name: contributor
           file: src/Dockerfile.contributor
           smoke: 'false'
+          cache_from: type=gha,scope=contributor-linux-amd64
         - name: mx
           file: src/Dockerfile.mx
           smoke: 'false'
+          cache_from: ''
     steps:
     - name: Non-code diff selection
       id: select
@@ -911,8 +917,35 @@ jobs:
       if: env.skip != 'true' && steps.select.outputs.run == 'true'
       uses: ./.github/actions/docker-base-registry
     - name: Build Docker image
+      id: build
       if: env.skip != 'true' && steps.select.outputs.run == 'true'
-      run: python3 .github/scripts/docker_base_registry_retry.py run -- docker buildx build --load --network host --build-arg BASE_REGISTRY="$BASE_REGISTRY" -f "${{ matrix.file }}" -t "hive-ci-${{ matrix.name }}:test" .
+      continue-on-error: true
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+      with:
+        context: .
+        file: ${{ matrix.file }}
+        load: true
+        network: host
+        tags: hive-ci-${{ matrix.name }}:test
+        build-args: |
+          BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+        cache-from: ${{ matrix.cache_from }}
+    - name: Retry decision (mirror.gcr.io 429 falls back to docker.io)
+      id: build_mirror_retry
+      if: steps.build.outcome == 'failure'
+      run: python3 .github/scripts/docker_base_registry_retry.py buildx-history
+    - name: Build Docker image (docker.io retry)
+      if: steps.build_mirror_retry.outputs.retry == 'true'
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+      with:
+        context: .
+        file: ${{ matrix.file }}
+        load: true
+        network: host
+        tags: hive-ci-${{ matrix.name }}:test
+        build-args: |
+          BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+        cache-from: ${{ matrix.cache_from }}
     - name: Smoke test
       if: env.skip != 'true' && steps.select.outputs.run == 'true' && matrix.smoke == 'true'
       shell: bash
