@@ -42,6 +42,7 @@ Proposals and designs here are not commitments; check each page for its status.
 - [RFC #7629: Standby contributors](rfc-7629-standby-contributors.md)
 - [RFC #24999: Local model backend and per-relay budgets](rfc-24999-local-model-and-budget.md)
 - [RFC #24265: Reduce human involvement in the merge and decision loop](rfc-24265-delegate-operator-merge-loop.md)
+- [RFC #24999: Local model server and budget declaration for relays](rfc-24999-local-model-and-budget.md)
 - [Contribute-app distribution roadmap](contribute-distribution-roadmap.md)
 - [Proposed upstream issue: Goose-at-scale guide](goose-at-scale-upstream-proposal.md)
 - [OpenAI Symphony specification alignment review](design/symphony-spec-alignment.md)
