@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.261.3)
+
+### Fixed
+
+- Sandbox Jobs enrolled in the GitHub read relay no longer lose non-GitHub HTTPS (Artifactory, PyPI): the relay trust bundle now carries the system roots after the relay CA, and the agent launcher merges the Job image's own roots (corporate CAs included) before `SSL_CERT_FILE`, `CURL_CA_BUNDLE` and `REQUESTS_CA_BUNDLE` are used; hosts that resolve to private addresses stay direct through `agent_sandbox.job.github_read_proxy.no_proxy` ([#24623](https://github.com/hivecommons/hive/issues/24623)).
+
+### Security
+
+- Each sandbox Job's GitHub read relay key is now scoped to the repository its kick works on plus public repositories, so one Job can no longer read another private project repo through the shared read token; out-of-scope private repos are refused for REST, git, raw and GraphQL `repository(owner:, name:)` reads, before the response cache is consulted ([#24623](https://github.com/hivecommons/hive/issues/24623), follow-up to [#24719](https://github.com/hivecommons/hive/pull/24719)).
+
 ## 2026-12-17 (v6.261.2)
 
 ### Fixed
