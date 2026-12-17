@@ -1,0 +1,1 @@
+- Sandbox Jobs enrolled in Hive's GitHub read relay get instructions for reading PR metadata, discussion, and diffs through the relay without a `gh` login ([#24623](https://github.com/hivecommons/hive/issues/24623)).

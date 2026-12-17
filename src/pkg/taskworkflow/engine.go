@@ -4,10 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // The runner (design "Runner"). One Engine owns every run's state machine
@@ -126,6 +129,15 @@ var (
 	ErrRunEnded        = errors.New("run has already ended")
 	ErrNotAwaiting     = errors.New("step is not awaiting approval")
 	ErrReportNoAttempt = errors.New("no running attempt matches this report")
+	// ErrResultInvalid refuses a succeeded result that does not satisfy the
+	// step's result_schema; the step stays running so the agent can report
+	// again.
+	ErrResultInvalid = errors.New("result does not satisfy the step's result_schema")
+	// ErrProgressInvalid refuses a malformed progress report.
+	ErrProgressInvalid = errors.New("invalid progress report")
+	// ErrProgressRateLimited refuses a progress report sent too soon after
+	// the previous one.
+	ErrProgressRateLimited = errors.New("progress reported too often")
 	// ErrRunActive refuses a start while the workflow already has as many
 	// active runs as its spec.max_active_runs allows (one by default),
 	// whatever started them.
@@ -395,6 +407,12 @@ func (e *Engine) CompleteWait(name, runID, stepID string, succeeded bool, result
 		e.mu.Unlock()
 		return false, ErrStepNotWaiting
 	}
+	if succeeded && st != nil {
+		if err := ValidateResult(st.ResultSchema, result); err != nil {
+			e.mu.Unlock()
+			return false, fmt.Errorf("%w: %v", ErrResultInvalid, err)
+		}
+	}
 	now := e.now()
 	res, trunc := truncateResult(result)
 	a.Result, a.ResultTruncated = res, trunc
@@ -553,6 +571,14 @@ func (e *Engine) ApplyReport(rep Report) error {
 	case a.Agent != rep.Agent:
 		return refuse(fmt.Sprintf("attempt was kicked on %s, not %s", a.Agent, rep.Agent))
 	}
+	if rep.Succeeded {
+		if st := r.Spec.Step(rep.StepID); st != nil {
+			if err := ValidateResult(st.ResultSchema, rep.Result); err != nil {
+				e.mu.Unlock()
+				return fmt.Errorf("%w: %v", ErrResultInvalid, err)
+			}
+		}
+	}
 	now := e.now()
 	if a.KickedAt == nil {
 		// The report proves delivery even if the runner has not seen it yet.
@@ -579,6 +605,98 @@ func (e *Engine) ApplyReport(rep Report) error {
 		e.notifyStep(event.run, event.step)
 	}
 	return err
+}
+
+// Progress limits.
+const (
+	// MaxProgressMessageBytes caps a progress message.
+	MaxProgressMessageBytes = 500
+	// MaxProgressURLBytes caps a progress log link.
+	MaxProgressURLBytes = 2048
+	// MinProgressInterval is the least time between two progress reports of
+	// one attempt; a faster report is refused with ErrProgressRateLimited.
+	MinProgressInterval = 2 * time.Second
+)
+
+// ProgressReport is a hive-step-progress report; Agent is attributed the
+// same way as a Report's.
+type ProgressReport struct {
+	Agent   string
+	RunID   string
+	StepID  string
+	Attempt int
+	Message string
+	// Percent is 0 to 100, or nil.
+	Percent *int
+	LogURL  string
+}
+
+// ApplyProgress stores the latest progress on the step's running attempt.
+// It is accepted under the same conditions as a report. It never changes
+// the step's status or its timeout.
+func (e *Engine) ApplyProgress(p ProgressReport) error {
+	msg := strings.TrimSpace(p.Message)
+	switch {
+	case msg == "" && p.Percent == nil && p.LogURL == "":
+		return fmt.Errorf("%w: give a message, a percent or a log url", ErrProgressInvalid)
+	case len(msg) > MaxProgressMessageBytes:
+		return fmt.Errorf("%w: message is longer than %d bytes", ErrProgressInvalid, MaxProgressMessageBytes)
+	case !utf8.ValidString(msg) || strings.ContainsFunc(msg, func(r rune) bool { return unicode.IsControl(r) }):
+		return fmt.Errorf("%w: message must be printable text on one line", ErrProgressInvalid)
+	case p.Percent != nil && (*p.Percent < 0 || *p.Percent > 100):
+		return fmt.Errorf("%w: percent must be between 0 and 100", ErrProgressInvalid)
+	}
+	if p.LogURL != "" {
+		u, err := url.Parse(p.LogURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(p.LogURL) > MaxProgressURLBytes {
+			return fmt.Errorf("%w: log url must be an http or https link of at most %d bytes", ErrProgressInvalid, MaxProgressURLBytes)
+		}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	refuse := func(reason string) error {
+		return fmt.Errorf("%w: %s", ErrReportNoAttempt, reason)
+	}
+	r, ok := e.runs[p.RunID]
+	if !ok {
+		return refuse("run is not active")
+	}
+	s := r.Step(p.StepID)
+	if s == nil {
+		return refuse("unknown step")
+	}
+	a := s.current()
+	switch {
+	case a == nil || a.N != p.Attempt:
+		return refuse("attempt is not the step's current attempt")
+	case !a.Status.Active():
+		return refuse("attempt has already finished")
+	case a.Agent != p.Agent:
+		return refuse(fmt.Sprintf("attempt was kicked on %s, not %s", a.Agent, p.Agent))
+	}
+	now := e.now()
+	if a.Progress != nil && now.Sub(a.Progress.At) < MinProgressInterval {
+		return fmt.Errorf("%w: at most one report every %s", ErrProgressRateLimited, MinProgressInterval)
+	}
+	if a.KickedAt == nil {
+		a.KickedAt = timePtr(now)
+	}
+	// A report that omits a field keeps the previous value, so a step can
+	// send a bare percent after a message.
+	next := Progress{Message: msg, Percent: p.Percent, LogURL: p.LogURL, At: now}
+	if a.Progress != nil {
+		if next.Message == "" {
+			next.Message = a.Progress.Message
+		}
+		if next.Percent == nil {
+			next.Percent = a.Progress.Percent
+		}
+		if next.LogURL == "" {
+			next.LogURL = a.Progress.LogURL
+		}
+	}
+	a.Progress = &next
+	return e.store.SaveRun(r)
 }
 
 // failAttemptLocked ends an attempt as failed and moves its step to

@@ -15,14 +15,15 @@ import (
 // RelayStatus is the relay's local, credential-free snapshot of its adopted
 // scope and work. It is advisory until matched to a live PID record.
 type RelayStatus struct {
-	PID                 int                       `json:"pid"`
-	StartedAt           string                    `json:"started_at"`
-	Session             string                    `json:"session"`
-	AdoptedScopeVersion uint64                    `json:"adopted_scope_version"`
-	AdoptedAt           string                    `json:"adopted_at"`
-	Subscriptions       []RelaySubscriptionStatus `json:"subscriptions"`
-	CurrentTask         *RelayCurrentTask         `json:"current_task"`
-	IdleReason          *string                   `json:"idle_reason"`
+	PID                        int                       `json:"pid"`
+	StartedAt                  string                    `json:"started_at"`
+	Session                    string                    `json:"session"`
+	ContributorProtocolVersion string                    `json:"contributor_protocol_version,omitempty"`
+	AdoptedScopeVersion        uint64                    `json:"adopted_scope_version"`
+	AdoptedAt                  string                    `json:"adopted_at"`
+	Subscriptions              []RelaySubscriptionStatus `json:"subscriptions"`
+	CurrentTask                *RelayCurrentTask         `json:"current_task"`
+	IdleReason                 *string                   `json:"idle_reason"`
 }
 
 type RelaySubscriptionStatus struct {
@@ -98,6 +99,34 @@ func (s *ProfileStore) Acknowledgement(subscription string, savedScopeVersion ui
 	if err != nil {
 		return "unknown"
 	}
+	if !s.relayStatusIsLive(context.Background(), status) {
+		return "unknown"
+	}
+	id, err := NormalizeHiveID(subscription)
+	if err != nil {
+		return "unknown"
+	}
+	found := false
+	acknowledged := status.AdoptedScopeVersion >= savedScopeVersion
+	for _, sub := range status.Subscriptions {
+		if sub.Hive != id {
+			continue
+		}
+		found = true
+		if sub.AcknowledgedScopeVersion == nil || *sub.AcknowledgedScopeVersion < savedScopeVersion {
+			acknowledged = false
+		}
+	}
+	if !found {
+		return "unknown"
+	}
+	if acknowledged {
+		return "acknowledged"
+	}
+	return "pending"
+}
+
+func (s *ProfileStore) relayStatusIsLive(ctx context.Context, status *RelayStatus) bool {
 	// The status snapshot names its PID, so pair it with whichever record in
 	// this config dir carries that PID: one dir can hold several per-instance
 	// records (#24315), and only the matching one may speak for this status.
@@ -130,42 +159,21 @@ func (s *ProfileStore) Acknowledgement(subscription string, savedScopeVersion ui
 		break
 	}
 	if !matched {
-		return "unknown"
+		return false
 	}
 	if pidFile.ContainerName != "" {
 		runtime := strings.TrimSpace(pidFile.ContainerRuntime)
 		if runtime == "" {
 			runtime = "docker"
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		out, err := runRelayCommand(ctx, runtime, "inspect", "-f", "{{.State.Running}}", pidFile.ContainerName)
 		if err != nil || strings.TrimSpace(string(out)) != "true" {
-			return "unknown"
+			return false
 		}
 	} else if err := signalRelayPID(pidFile.PID, syscall.Signal(0)); err != nil {
-		return "unknown"
+		return false
 	}
-	id, err := NormalizeHiveID(subscription)
-	if err != nil {
-		return "unknown"
-	}
-	found := false
-	acknowledged := status.AdoptedScopeVersion >= savedScopeVersion
-	for _, sub := range status.Subscriptions {
-		if sub.Hive != id {
-			continue
-		}
-		found = true
-		if sub.AcknowledgedScopeVersion == nil || *sub.AcknowledgedScopeVersion < savedScopeVersion {
-			acknowledged = false
-		}
-	}
-	if !found {
-		return "unknown"
-	}
-	if acknowledged {
-		return "acknowledged"
-	}
-	return "pending"
+	return true
 }

@@ -180,6 +180,17 @@ type Attempt struct {
 	KickedAt        *time.Time    `json:"kicked_at,omitempty"`
 	TurnEndedAt     *time.Time    `json:"turn_ended_at,omitempty"`
 	FinishedAt      *time.Time    `json:"finished_at,omitempty"`
+	// Progress is the latest hive-step-progress report of a running attempt.
+	Progress *Progress `json:"progress,omitempty"`
+}
+
+// Progress is what a running step last published.
+type Progress struct {
+	Message string `json:"message,omitempty"`
+	// Percent is 0 to 100, or nil when the step gave none.
+	Percent *int      `json:"percent,omitempty"`
+	LogURL  string    `json:"log_url,omitempty"`
+	At      time.Time `json:"at"`
 }
 
 // Step returns the run's state for step id, or nil.

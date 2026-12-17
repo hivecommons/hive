@@ -41,6 +41,8 @@ type ContributorRelay struct {
 	// IsolationClass is the launcher's isolation signal ("microvm-krun" for krun),
 	// kept on headless records, whose Mode is "headless".
 	IsolationClass string `json:"isolation_class,omitempty"`
+	// AgentSession is a native relay's tmux session, ended with it on stop.
+	AgentSession string `json:"agent_session,omitempty"`
 }
 
 type relayPIDFile = ContributorRelay

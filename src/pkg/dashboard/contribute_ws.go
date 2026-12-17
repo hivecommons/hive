@@ -25,6 +25,7 @@ import (
 	"github.com/hivecommons/hive/pkg/consolediag"
 	"github.com/hivecommons/hive/pkg/fixqueue"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	standbypkg "github.com/hivecommons/hive/pkg/standby"
 	"github.com/hivecommons/hive/pkg/worksource"
@@ -176,7 +177,17 @@ type ContributorConnection struct {
 	// is withholding `ready`: the socket stays up and heartbeats, but the
 	// relay asks for no work. RoleCoverage skips such a connection. A relay
 	// that never sends quota_hold leaves it false, which is today's reading.
-	quotaHeld    bool
+	quotaHeld bool
+	// pausedTaskID and pausedAt are the relay's report (task_paused,
+	// capability task_pause_v1, hivecommons/hive#24537) that it has frozen
+	// currentTask. They count only while pausedTaskID names currentTask, so
+	// every path that clears or replaces the task ends the pause with it.
+	// pauseClaimRenewedAt throttles the claim renewal the pause sweep does in
+	// place of task_progress.
+	pausedTaskID        string
+	pausedAt            time.Time
+	pauseClaimRenewedAt time.Time
+
 	prewalk      prewalkInfo // omp prewalk's planner and executor (#21253); display only
 	role         string      // empty = task-driven mode, "scanner"/"reviewer"/etc. = role mode
 	clientRole   string      // relay-requested HIVE_AGENT_ROLE; owner assignment may override it
@@ -877,6 +888,10 @@ type WSMessage struct {
 	// probing (e.g. token_refresh, task_unavailable_reasons). Additive; old
 	// clients ignore the unknown field.
 	ServerCapabilities []string `json:"server_capabilities,omitempty"`
+	// TaskPauseMaxHoldS is, on auth_ok, the longest a paused task keeps its
+	// lease on this hub (capability task_pause_v1, hivecommons/hive#24537).
+	// Omitted when the hive refuses pauses.
+	TaskPauseMaxHoldS int `json:"task_pause_max_hold_s,omitempty"`
 	// ConnectionID is the hub's per-socket id, advertised on auth_ok so relay
 	// close logs can be correlated with hub disconnect/cleanup logs for #5090.
 	ConnectionID string `json:"connection_id,omitempty"`
@@ -1661,6 +1676,10 @@ type ContributeWSHub struct {
 	// fixSendMu, then the scheduler; nothing else is taken under it.
 	fixSendMu  sync.Mutex
 	fixSending map[string]bool
+	// directionRequests is the recorded author-direction store
+	// requeueDirectedWork reads. Nil means the process-wide
+	// review.DefaultHumanChangeRequests(); a test hook.
+	directionRequests func() review.HumanChangeRequestStore
 	// prOpenFn overrides the forge-cache lookup the fleet snapshot uses to
 	// drop merged/closed PRs from a contributor's rework; a test hook.
 	prOpenFn func(repo string, number int) (open, known bool)
@@ -2020,6 +2039,11 @@ type ContributeWSHub struct {
 	// contribute_blocked_tooling.go); nil means use GHClient. Tests substitute
 	// a fake.
 	toolingBlockedReleaser func(ctx context.Context, repo string, number int, reporter, reason string) error
+	// credentialProblems is the latest tooling-blocked verdict each
+	// contributor reported, shown on their Operations row
+	// (contribute_credential_problem.go, hivecommons/hive#24385).
+	credentialProblemsMu sync.Mutex
+	credentialProblems   map[string]ContributorCredentialProblemView
 	// gateParkReleaser is the seam for lifting the decision label a relay
 	// applied on a needs-decision verdict that cites only the target repo's
 	// own confirmation gate (contribute_gate_park.go); nil means use
@@ -2747,6 +2771,8 @@ func abandonReason(cause string) string {
 		return "abandoned: relay asked for new work while still holding this task"
 	case abandonCauseDisconnect:
 		return "abandoned: connection lost with the task still held"
+	case abandonCauseRelease:
+		return "released: the contributor handed the task back"
 	default:
 		return "abandoned: task ended without a terminal report"
 	}
@@ -3562,6 +3588,12 @@ func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 			s.handleStandbyRelease(msg)
 		case "quota_hold":
 			s.handleQuotaHold(msg)
+		case "task_paused":
+			s.handleTaskPaused(msg)
+		case "task_resumed":
+			s.handleTaskResumed(msg)
+		case "task_release":
+			s.handleTaskRelease(msg)
 		case "busy_elsewhere":
 			s.handleBusyElsewhere(msg)
 		case "knowledge_state":
@@ -4188,7 +4220,8 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		// set so a client can learn what this deployed hub supports without
 		// probing. Additive — an existing client ignores these unknown fields.
 		ProtocolVersion:    contributorProtocolVersion,
-		ServerCapabilities: serverCapabilities(),
+		ServerCapabilities: h.advertisedServerCapabilities(),
+		TaskPauseMaxHoldS:  int(h.taskPauseMaxHold() / time.Second),
 		ConnectionID:       s.connID,
 		// #7932: state the read limit rather than enforcing it silently.
 		MaxMessageBytes:              wsMaxMessageSize,
@@ -6108,6 +6141,12 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				if completedTask != nil {
 					go h.releaseToolingBlockedIssue(completedTask, s.contributor.profile.GitHubUsername, verdictReason)
 				}
+				// The failure is the contributor's, not the issue's: put it on
+				// their Operations row so they can fix their token
+				// (hivecommons/hive#24385).
+				if !blockedWithoutReason {
+					h.recordContributorCredentialProblem(contributorFlapIdentity(s.contributor), completedTask, verdictReason, time.Now())
+				}
 			}
 			// A blocked verdict that names its blocker (owner/repo#N, #N, an
 			// issue or PR URL) is recorded as a native "blocked by" link or a
@@ -6216,6 +6255,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				switch {
 				case verifiedPR != "":
 					h.clearContributorRepoPushHold(contributorFlapIdentity(s.contributor), completedTask.Repo)
+					h.clearContributorCredentialProblem(contributorFlapIdentity(s.contributor))
 				case verdict == completionVerdictIdle:
 					h.announceRepoPushHold(s.contributor, completedTask, verdictReason, pushHold)
 				}
@@ -7125,6 +7165,7 @@ func (h *ContributeWSHub) tickLeaseLifecycle(now time.Time) {
 	// remove it) but that has stopped renewing its task lease is exactly the
 	// "connected but wedged" case the issue describes; this releases its task
 	// through the SAME cooldown+generation-bump path a manual requeue uses.
+	h.sweepPausedTasks(now)
 	h.reclaimExpiredLeases(now)
 
 	// A run stage waiting on a taker must outlive leaseTTL; extend those

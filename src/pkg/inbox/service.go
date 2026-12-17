@@ -113,6 +113,24 @@ type Service struct {
 	// email holds files mailed to hive@<host> (email_source.go); nil until
 	// EnableEmail.
 	email *EmailSource
+	// folders holds per-identity user-created folders (folders.go); nil
+	// until EnableFolders, and then absent from the listing payload.
+	folders *FolderStore
+}
+
+// EnableFolders registers the folder sidecar store; the dashboard then shows
+// folders, and GET /api/inbox carries them.
+func (s *Service) EnableFolders(f *FolderStore) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.folders = f
+}
+
+// Folders returns the folder store, or nil when folders are not enabled.
+func (s *Service) Folders() *FolderStore {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.folders
 }
 
 // NewService builds a service for cfg with the given sources/destinations.
@@ -562,12 +580,4 @@ func (s *Service) now() time.Time {
 		return s.Now().UTC()
 	}
 	return time.Now().UTC()
-}
-
-func sortItems(items []Item) {
-	for i := 1; i < len(items); i++ {
-		for j := i; j > 0 && items[j].RecordedAt.After(items[j-1].RecordedAt); j-- {
-			items[j], items[j-1] = items[j-1], items[j]
-		}
-	}
 }

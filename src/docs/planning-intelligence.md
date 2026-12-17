@@ -268,8 +268,9 @@ the digest and the loop resumes normally, up to the cap.
 `max_replans` therefore bounds only the case where each replan produces a
 different plan that still does not converge: `max_replans × interval_s` is the
 wall-clock budget (2.5h at the defaults). The dashboard alert
-(`plan-stall-<epic>`) is reasserted every scan with the current stall duration,
-and the out-of-band notification is sent once per action change, so a plan that
+(`plan-stall-<epic>`) is reasserted every scan, with the stall duration frozen
+at the first emission of the current action (it resets when the action changes
+or the plan stops being stalled), and the out-of-band notification is sent once per action change, so a plan that
 stays stuck does not page the operator every interval.
 
 ### Optional Jev typed-decision backend

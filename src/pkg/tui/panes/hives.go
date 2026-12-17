@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/hivecommons/hive/pkg/hivectl"
 	"github.com/hivecommons/hive/pkg/tui/theme"
 )
 
@@ -190,11 +191,12 @@ type HivesAction struct {
 	NewName    string
 	Strategy   string
 	Repository string
-	// Relay, Backend, Model and Effort describe a relay action.
-	Relay   string
-	Backend string
-	Model   string
-	Effort  string
+	// These settings describe a relay action.
+	Relay        string
+	Backend      string
+	Model        string
+	Effort       string
+	QuotaReserve hivectl.QuotaReserve
 }
 
 // NewHivesOverlay returns the overlay in its loading state.

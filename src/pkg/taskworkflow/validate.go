@@ -171,9 +171,45 @@ func (v *validator) checkParams() map[string]Param {
 			v.errorf(CodeDuplicateParam, "params."+p.Name, "param %q is declared twice", p.Name)
 			continue
 		}
+		v.checkParamConstraints(p)
 		out[p.Name] = p
 	}
 	return out
+}
+
+// MaxParamEnum and MaxParamPatternLen bound a param's constraints.
+const (
+	MaxParamEnum       = 64
+	MaxParamPatternLen = 512
+)
+
+func (v *validator) checkParamConstraints(p Param) {
+	subject := "params." + p.Name
+	if len(p.Enum) > MaxParamEnum {
+		v.errorf(CodeLimit, subject, "param %q has %d enum values, at most %d", p.Name, len(p.Enum), MaxParamEnum)
+	}
+	seen := map[string]bool{}
+	for _, e := range p.Enum {
+		if seen[e] {
+			v.errorf(CodeBadField, subject, "param %q lists enum value %q twice", p.Name, e)
+		}
+		seen[e] = true
+	}
+	if len(p.Pattern) > MaxParamPatternLen {
+		v.errorf(CodeLimit, subject, "param %q pattern is longer than %d characters", p.Name, MaxParamPatternLen)
+		return
+	}
+	if p.Pattern != "" {
+		if _, err := regexp.Compile(p.Pattern); err != nil {
+			v.errorf(CodeBadField, subject, "param %q pattern is not a valid expression: %v", p.Name, err)
+			return
+		}
+	}
+	if p.Default != "" {
+		if err := p.checkConstraints(p.Default); err != nil {
+			v.errorf(CodeBadField, subject, "default does not satisfy the constraints: %v", err)
+		}
+	}
 }
 
 func (v *validator) checkPools() {
@@ -276,6 +312,11 @@ func (v *validator) checkSteps() map[string]*Step {
 			v.checkWaitStep(subject, st)
 		default:
 			v.errorf(CodeBadField, subject, "step %q wait %q must be empty or %q", st.ID, st.Wait, WaitCallback)
+		}
+		if len(st.ResultSchema) > 0 {
+			if why := checkSchema(st.ResultSchema, 0); why != "" {
+				v.errorf(CodeBadField, subject, "step %q result_schema is not usable: %s", st.ID, why)
+			}
 		}
 		if utf8.RuneCountInString(st.Prompt) > MaxPromptLen {
 			v.errorf(CodeLimit, subject, "step %q prompt is longer than %d characters", st.ID, MaxPromptLen)

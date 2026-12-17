@@ -21,8 +21,8 @@ func toolRulesToLaunchCmdWithBobSession(binary, model, backend string, tools *co
 		// default branch below, which would append `--model` and crash bob
 		// with "Cannot read properties of undefined (reading 'maxTokens')".
 		// A bob agent with tools configured therefore launches identically to
-		// one without; the deny patterns are silently inapplicable, exactly as
-		// they already were before this branch existed.
+		// one without on the command line; the deny patterns are applied as Bob
+		// settings by applyBobAgentConfig instead.
 		return bobLaunchCmd(binary, bobLabel)
 	case "claude":
 		bareFlag := ""

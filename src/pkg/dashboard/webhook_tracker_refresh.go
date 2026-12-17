@@ -636,7 +636,12 @@ func (s *Server) replayWebhookPatchesLocked(status *StatusPayload, now time.Time
 			if held := frontendRepoItemUpdatedAt(*repo, snap.Number, snap.IsPR); !held.IsZero() && !snap.UpdatedAt.IsZero() && held.After(snap.UpdatedAt) {
 				continue
 			}
-			n := patchFrontendRepoItem(repo, snap)
+			// Linking or closing a blocker need not move the issue's
+			// updated_at, so the check above cannot tell whether a listed
+			// row's blockers are newer than this read: the row keeps its own.
+			listed := snap
+			listed.Patch.Issue = nil
+			n := patchFrontendRepoItem(repo, listed)
 			if n == 0 && snap.Open() {
 				n = insertFrontendRepoItem(repo, snap)
 			}
@@ -894,6 +899,13 @@ func patchIssue(issue github.Issue, snap github.WebhookItemSnapshot) github.Issu
 	}
 	if snap.State != "" {
 		issue.State = snap.State
+	}
+	// The re-read knows the issue's open blockers, so a link added or a
+	// blocker closed since the row was listed counts for admission now
+	// (hivecommons/hive#24527). A snapshot without a classified issue says
+	// nothing about them.
+	if snap.Patch.Issue != nil {
+		issue.DependsOn = append([]github.IssueDependency(nil), snap.Patch.Issue.DependsOn...)
 	}
 	return issue
 }

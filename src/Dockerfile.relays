@@ -24,6 +24,7 @@ COPY --chmod=0755 bin/hive-review.sh /usr/local/bin/hive-review
 COPY --chmod=0755 bin/hive-open-issue.sh /usr/local/bin/hive-open-issue
 COPY --chmod=0755 bin/hive-topic.sh /usr/local/bin/hive-topic
 COPY --chmod=0755 bin/hive-step-done.sh /usr/local/bin/hive-step-done
+COPY --chmod=0755 bin/hive-step-progress.sh /usr/local/bin/hive-step-progress
 # The init container runs non-root (65534 off OpenShift, an SCC uid on it);
 # a non-root default keeps a bare `docker run` honest too.
 USER 65534:65534

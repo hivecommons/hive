@@ -138,6 +138,19 @@
     .twf-node-failed { border-color: var(--status-error); }
     .twf-node-retry-wait, .twf-node-awaiting-approval { border-color: var(--status-warn); }
     .twf-node-skipped, .twf-node-cancelled { opacity: .6; }
+    .twf-graph { display: flex; align-items: flex-start; gap: var(--sp-2); overflow-x: auto; padding: var(--sp-2) var(--sp-0); }
+    .twf-gcol { list-style: none; margin: var(--sp-0); padding: var(--sp-0); display: flex; flex-direction: column; gap: var(--sp-2); }
+    .twf-garrow { color: var(--muted); align-self: center; }
+    .twf-gnode { display: flex; flex-direction: column; background: var(--panel-strong); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); min-width: 8rem; }
+    .twf-gid { font-weight: 700; overflow-wrap: anywhere; }
+    .twf-gst, .twf-gdeps { color: var(--muted); }
+    .twf-gnode-running { border-color: var(--status-info); }
+    .twf-gnode-succeeded { border-color: var(--status-ok); }
+    .twf-gnode-failed { border-color: var(--status-error); }
+    .twf-gnode-retry-wait, .twf-gnode-awaiting-approval { border-color: var(--status-warn); }
+    .twf-gnode-skipped, .twf-gnode-cancelled { opacity: .6; }
+    .twf-failure { color: var(--status-error); font-size: var(--fs-sm); margin: var(--sp-2) var(--sp-0); }
+    .twf-prompt pre, .twf-result pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; }
     .twf-node-head { display: flex; justify-content: space-between; gap: var(--sp-2); align-items: center; }
     .twf-attempts { list-style: none; padding: var(--sp-0); margin: var(--sp-2) var(--sp-0); font-size: var(--fs-xs); }
     .twf-result pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; font-size: var(--fs-xs); }

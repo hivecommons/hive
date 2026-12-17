@@ -7,7 +7,8 @@ import (
 )
 
 // Template references. A prompt may contain {{params.<name>}},
-// {{steps.<id>.result}}, {{steps.<id>.status}}, {{steps.<id>.reason}},
+// {{steps.<id>.result}}, {{steps.<id>.result.<field>}} (a field of a JSON
+// result; dots descend into objects and array indexes), {{steps.<id>.status}}, {{steps.<id>.reason}},
 // {{run.id}}, {{step.id}}, {{step.attempt}} and
 // {{workflow.name}}. Substitution is plain text: no conditionals, loops or
 // functions, and values are inserted verbatim.
@@ -35,6 +36,8 @@ type templateRef struct {
 	name string // param name, step id, or builtin key
 	// field is the step field a refStep reads: result, status or reason.
 	field string
+	// path is the JSON path below result for {{steps.X.result.a.b}}.
+	path []string
 }
 
 // stepFields are the step fields a template may read.
@@ -57,6 +60,15 @@ func parseRef(inner string) (templateRef, bool) {
 		return r, true
 	case strings.HasPrefix(inner, "steps."):
 		rest := strings.TrimPrefix(inner, "steps.")
+		if parts := strings.Split(rest, "."); len(parts) >= 3 && parts[1] == "result" {
+			for _, p := range append([]string{parts[0]}, parts[2:]...) {
+				if p == "" {
+					return r, false
+				}
+			}
+			r.kind, r.name, r.field, r.path = refStep, parts[0], "result", parts[2:]
+			return r, true
+		}
 		for _, f := range stepFields {
 			id, found := strings.CutSuffix(rest, "."+f)
 			if !found {
@@ -143,7 +155,17 @@ func Render(prompt string, ctx RenderContext) (string, error) {
 				src = ctx.Reasons
 			}
 			if v, ok := src[r.name]; ok {
-				return v
+				if len(r.path) == 0 {
+					return v
+				}
+				fv, err := resultField(v, r.path)
+				if err != nil {
+					if firstErr == nil {
+						firstErr = fmt.Errorf("step %q: %w", r.name, err)
+					}
+					return m
+				}
+				return fv
 			}
 			if firstErr == nil {
 				firstErr = fmt.Errorf("step %q has no %s", r.name, r.field)
@@ -166,8 +188,9 @@ func Framing(workflow, runID, stepID string, attempt, maxAttempts int) string {
 		"When the step is finished, report it with exactly one of:\n"+
 		"  %s --status succeeded --result \"<short result>\"\n"+
 		"  %s --status failed --result \"<why>\"\n"+
-		"Use --result-file <path> instead of --result for a longer result.\n\n",
-		workflow, runID, stepID, attempt, maxAttempts, base, base)
+		"Use --result-file <path> instead of --result for a longer result.\n"+
+		"For a long step, publish progress with: hive-step-progress --run %s --step %s --attempt %d --message \"<what is happening>\" [--percent <0-100>] [--log-url <url>]\n\n",
+		workflow, runID, stepID, attempt, maxAttempts, base, base, runID, stepID, attempt)
 }
 
 // MaxKickPromptLen is the kick API's prompt limit (maxKickPromptLen in

@@ -75,6 +75,7 @@ func (s *Server) handleContributorsList(w http.ResponseWriter, r *http.Request) 
 	var heartbeats map[string]time.Time
 	var pushHolds map[string][]ContributorRepoPushHoldView
 	var quotaHolds map[string][]ContributorQuotaHoldView
+	var credentialProblems map[string]*ContributorCredentialProblemView
 	window := config.DefaultPresenceWindow
 	now := time.Now()
 	if s.contributeHub != nil {
@@ -83,6 +84,7 @@ func (s *Server) handleContributorsList(w http.ResponseWriter, r *http.Request) 
 		window = s.contributeHub.presenceWindow()
 		pushHolds = s.contributeHub.RepoPushHolds(now)
 		quotaHolds = s.contributeHub.QuotaHolds(now)
+		credentialProblems = s.contributeHub.CredentialProblems(now)
 	}
 	for i := range profiles {
 		profiles[i].Online = countOnlineContributors(profiles[i:i+1], heartbeats, window, now) == 1
@@ -104,6 +106,7 @@ func (s *Server) handleContributorsList(w http.ResponseWriter, r *http.Request) 
 		}
 		profiles[i].RepoPushHolds = pushHolds[profiles[i].ContributorID]
 		profiles[i].QuotaHolds = quotaHolds[profiles[i].ContributorID]
+		profiles[i].CredentialProblem = credentialProblems[profiles[i].ContributorID]
 	}
 	jsonResponse(w, map[string]any{
 		"contributors":    profiles,
