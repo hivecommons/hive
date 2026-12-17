@@ -1,1 +1,0 @@
-- The "no agent can push a fix" escalation now names the PR owner and its mode, shows the exact `review.fixer_agent` YAML to set, and offers another agent's draft fix branch ready to apply; the hive also falls back to any configured push-capable agent and warns at startup when a hive has none (#24923).

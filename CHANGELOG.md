@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.274.0)
+
+### Added
+
+- My Hives now shows a self-hosted hive's running commit, version, release channel (or pinned tag), how far it is behind its channel, auto-upgrade, and upgrade state (upgrading, restart pending, or failed with its error) from its heartbeats, like hosted rows ([#24914](https://github.com/hivecommons/hive/issues/24914)).
+
+### Fixed
+
+- TLS handshake timeouts while the unpark sweep lists open GitHub issues now count as transient GitHub fetch failures rather than unclassified runtime errors. The warning remains in local logs ([#24833](https://github.com/hivecommons/hive/issues/24833)).
+- Image builds no longer fail when a cline dependency publishes: the hive and contributor images install cline from a committed lockfile (`src/deploy/cline/package-lock.json`) with `npm ci`, so npm's brief advertise-before-replicas-serve window for a freshly published transitive dependency (which outlasted the retry window from #16666 twice on 2026-12-17) can no longer redden unrelated PR builds; bumping cline is now an explicit lockfile + `CLINE_VERSION` change with a drift check that fails the build if the two diverge ([#24912](https://github.com/hivecommons/hive/issues/24912)).
+- The "no agent can push a fix" escalation now names the PR owner and its mode, shows the exact `review.fixer_agent` YAML to set, and offers another agent's draft fix branch ready to apply; the hive also falls back to any configured push-capable agent and warns at startup when a hive has none (#24923).
+
 ## 2026-12-17 (v6.273.0)
 
 ### Added
