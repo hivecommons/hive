@@ -548,7 +548,7 @@ set +e
 output=$(DCO_AUTHOR_LOGIN_MAP="$mixed_map" PR_MERGE_METHOD=merge bash "$CHECKER" "$base_sha" mixedauthorship alice 2>&1)
 rc=$?
 set -e
-if [ "$rc" -eq 0 ] && printf '%s\n' "$output" | grep -q "^Skipping ${mixed_bot_sha}: authored and self-signed"; then
+if [ "$rc" -eq 0 ] && printf '%s\n' "$output" | grep -q "^Skipping ${mixed_bot_sha}: bot-authored and self-signed"; then
   pass "with merge-method/merge a self-signed App commit beside the contributor's passes"
 else
   bad "the labelled mixed-authorship head was rejected (rc=${rc})"
