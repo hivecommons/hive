@@ -106,6 +106,72 @@
     }
   ],
   "paths": {
+    "/api/selfreport/outbox": {
+      "get": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Self-reports queued locally",
+        "description": "Lists self-reports this hive could not deliver upstream (fail-open outbox). Bodies are scrubbed. Requires owner role.",
+        "responses": {
+          "200": {
+            "description": "Queued reports",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "count": {
+                      "type": "integer"
+                    },
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "fingerprint": {
+                            "type": "string"
+                          },
+                          "class": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "body": {
+                            "type": "string"
+                          },
+                          "labels": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "queued_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "last_attempt_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "attempts": {
+                            "type": "integer"
+                          },
+                          "last_error": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/task-workflows/settings": {
       "get": {
         "tags": [

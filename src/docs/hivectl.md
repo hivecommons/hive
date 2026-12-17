@@ -511,6 +511,15 @@ hivectl benchmarks export --hive-id my-hive --public-repo my-org/app --public-re
 
 Privacy matches the HTTP exporter and is anonymized by default: records never carry logins, PR numbers, commit SHAs, prompts, finding text, paths or the hive id. `task.repo` and `source.org` appear only for repositories you list with `--public-repo owner/name`, because offline there is no GitHub client to look visibility up; list only repositories that are public. Differences from the HTTP exporter: bundle signatures are not verified, `cost.basis` is `unknown` (the launch-cost store lives on the running hive), and bundles that predate the `sandbox_runtime` stamp take `--sandbox-runtime` (default `none`). See [Benchmarks](benchmarks.md).
 
+### selfreport: export reports that could not be filed
+
+Use this when a hive cannot write to the report repo (a 403 behind a corporate network, a relay that is down): the report is queued in `/data/selfreport-outbox.json` and `hivectl selfreport export` prints it so you can file it by hand. See [Fleet report](fleet-report.md#the-fail-open-outbox).
+
+```bash
+hivectl selfreport export --format markdown
+hivectl selfreport export --file ./selfreport-outbox.json --out reports.json
+```
+
 ### evidence — benchmark
 
 Use a benchmark when you want to compare PRs reviewed by Hive with those merged without it. You need a readable local evidence tree or a saved report for `--from-json`; the command does not log in to a Hive or send telemetry. It writes report and image files. `--readme FILE` supports legacy marked documents, not the hand-written root README.
