@@ -644,7 +644,7 @@ func TestFleetReworkDispatchHeldByOtherContributorIsNotOrphan(t *testing.T) {
 	if fc.PendingRework == 0 {
 		t.Fatalf("alice should have pending rework: %+v", fc.FleetRework)
 	}
-	if strings.Contains(fc.PendingReworkBlocked, "dropped connection") {
+	if fc.PendingReworkBlocked == FleetReworkBlockedLostDelivery {
 		t.Fatalf("live dispatch held by bob reported as orphan: %q", fc.PendingReworkBlocked)
 	}
 
@@ -653,7 +653,7 @@ func TestFleetReworkDispatchHeldByOtherContributorIsNotOrphan(t *testing.T) {
 	delete(hub.connections, bob.connID)
 	hub.mu.Unlock()
 	fc = snapshotFor(t, hub, "alice")
-	if !strings.Contains(fc.PendingReworkBlocked, "dropped connection") {
+	if fc.PendingReworkBlocked != FleetReworkBlockedLostDelivery {
 		t.Fatalf("dispatch held by no connection must read as orphan: %q", fc.PendingReworkBlocked)
 	}
 }
