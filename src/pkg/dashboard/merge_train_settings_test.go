@@ -66,12 +66,14 @@ func TestMergeTrainSettingsPatchRoundTrip(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("governor PATCH: %d %s", rec.Code, rec.Body.String())
 		}
-		var body map[string]int
+		var body struct {
+			StallWarnS int `json:"merge_train_stall_warn_s"`
+		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)
 		}
-		if got := body["merge_train_stall_warn_s"]; got != seconds {
-			t.Fatalf("echo=%d want %d", got, seconds)
+		if body.StallWarnS != seconds {
+			t.Fatalf("echo=%d want %d", body.StallWarnS, seconds)
 		}
 		rec = doOwnerGet(s, "/api/config/governor")
 		var governor map[string]json.RawMessage
