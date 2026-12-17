@@ -1,1 +1,0 @@
-- Fixed contributor relay exiting after a no-work response instead of scheduling a retry and staying connected. The relay now handles unhandled promise rejections gracefully and wraps all timer callbacks in try/catch to prevent uncaught exceptions from crashing the process.

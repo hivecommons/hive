@@ -41,6 +41,7 @@ func DefaultWriteOps() []WriteOp {
 	ops = append(ops, reviewSettingsWriteOps()...)
 	ops = append(ops, scannerSettingsWriteOps()...)
 	ops = append(ops, sessionsPublishWriteOps()...)
+	ops = append(ops, effectiveModelsOp{})
 	ops = append(ops, contributorQueueWriteOps()...)
 	ops = append(ops, clankerWriteOps()...)
 	ops = append(ops, contributeAdmissionWriteOps()...)

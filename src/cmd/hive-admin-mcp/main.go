@@ -464,6 +464,17 @@ func (p readProvider) Read(ctx context.Context, tool string, args map[string]any
 		}
 		return adminmcp.GitHubAPIUsageResult(data, args)
 	}
+	if tool == adminmcp.EffectiveModelsImpactRead {
+		path, err := adminmcp.EffectiveModelsImpactReadPath(args)
+		if err != nil {
+			return nil, err
+		}
+		client, _, err := p.roster.activeClient()
+		if err != nil {
+			return nil, err
+		}
+		return getPath(ctx, client, path)
+	}
 	if adminmcp.ModelEffectivenessTool(tool) {
 		// window or days is checked before the call; see the dashboard provider.
 		path, err := adminmcp.ModelEffectivenessReadPath(tool, args)

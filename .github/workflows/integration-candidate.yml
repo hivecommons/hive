@@ -430,6 +430,8 @@ jobs:
       run: bash scripts/test-check-release-sha-ancestry.sh
     - name: Changelog fragment compiler properties (#5675)
       run: bash scripts/test-compile-changelog.sh
+    - name: Changelog fragment guard names the fragment (#24596)
+      run: bash scripts/test-check-changelog-fragment.sh
     - name: Release notes extraction fallback (#5934)
       run: bash scripts/test-extract-release-notes.sh
     - name: Release notes size cap under GitHub's body limit

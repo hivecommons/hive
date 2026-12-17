@@ -142,6 +142,7 @@ agents.<key>.sandbox.job.github_read_proxy.enabled # TODO #18865
 agents.<key>.sandbox.job.github_read_proxy.endpoint # TODO #18865
 agents.<key>.sandbox.job.github_read_proxy.listen_addr # TODO #18865
 agents.<key>.sandbox.job.github_read_proxy.no_proxy[] # TODO #18865
+agents.<key>.sandbox.job.github_read_proxy.requests_per_hour # TODO #18865
 agents.<key>.sandbox.job.inference_proxy.enabled # TODO #19619
 agents.<key>.sandbox.job.inference_proxy.endpoint # TODO #19619
 agents.<key>.sandbox.job.inference_proxy.listen_addr # TODO #19619
