@@ -465,10 +465,9 @@ process.stdout.write(JSON.stringify({
 }, null, 1));
 `
 
-// Without the card (an older server) the Overview is exactly today's: the
-// golden file was rendered by origin/v6's own functions (before the card) on
-// the same fixture, and the card code must not change a byte of it.
-func TestOverviewCardFallbackIsTodaysCard(t *testing.T) {
+// Without a card (an older server), the Overview keeps the legacy equation,
+// filters, and charts. The standalone Your turn tile is outside that equation.
+func TestOverviewCardFallbackMatchesGolden(t *testing.T) {
 	html := indexHTML(t)
 	got := runOverviewCardNode(t, overviewCardUIPrelude(t, html)+overviewCardFallbackScript)
 	want, err := os.ReadFile(filepath.Join("testdata", "overview_card_fallback_golden.json"))
@@ -476,7 +475,7 @@ func TestOverviewCardFallbackIsTodaysCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.TrimSpace(got) != strings.TrimSpace(string(want)) {
-		t.Fatalf("the no-card Overview differs from today's.\ngot:\n%s\nwant:\n%s", got, want)
+		t.Fatalf("the no-card Overview differs from the golden render.\ngot:\n%s\nwant:\n%s", got, want)
 	}
 }
 
