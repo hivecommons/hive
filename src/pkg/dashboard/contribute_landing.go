@@ -1347,7 +1347,8 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-log-body .ref{color:var(--text-muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.78rem}
 .cc-log-body a.ref.cc-issue-link{color:var(--cc-accent)}
 .cc-log-body a.ref.cc-issue-link:hover,.cc-log-body a.ref.cc-issue-link:focus-visible{color:var(--cc-accent)}
-.cc-log-body .cc-log-pr{display:block}
+.cc-log-body .cc-log-pr{display:block;color:var(--cc-green);font-weight:600}
+.cc-log-body .cc-log-pr a.ref.cc-issue-link,.cc-log-body .cc-log-pr a.ref.cc-issue-link:hover,.cc-log-body .cc-log-pr a.ref.cc-issue-link:focus-visible{color:var(--cc-green)}
 .cc-log-time{flex-shrink:0;color:var(--text-faint);font-size:.72rem;white-space:nowrap;padding-top:1px}
 /* Achievement pops — tasteful badge toast, top-right, debounced */
 .cc-ach-wrap{position:fixed;top:16px;right:16px;z-index:1150;display:flex;flex-direction:column;gap:var(--sp-4);pointer-events:none}

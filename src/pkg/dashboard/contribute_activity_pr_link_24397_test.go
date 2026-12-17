@@ -183,3 +183,32 @@ assert.ok(!failed.includes('opened PR'), 'only completed rows name a PR');
 		t.Fatalf("ccNarrate render: %v\n%s", err, out)
 	}
 }
+
+// hivecommons/hive#24813: the "opened PR" line on a completed row is shown in
+// the hive's success green, so a run that produced a PR stands out from the
+// accent-blue issue link above it. The link inside the line is green too, via
+// a selector more specific than the accent-blue `.cc-log-body
+// a.ref.cc-issue-link` rule (one more class, .cc-log-pr, so it wins whatever
+// the source order), and the issue link keeps the accent.
+func TestCCLogPRLineIsGreen(t *testing.T) {
+	body := contributeBody(t)
+
+	for _, want := range []string{
+		".cc-log-body .cc-log-pr{display:block;color:var(--cc-green);font-weight:600}",
+		".cc-log-body .cc-log-pr a.ref.cc-issue-link,.cc-log-body .cc-log-pr a.ref.cc-issue-link:hover,.cc-log-body .cc-log-pr a.ref.cc-issue-link:focus-visible{color:var(--cc-green)}",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("served CSS missing the green PR-line rule %q", want)
+		}
+	}
+	// The issue link on the same row keeps the accent color: only the PR line
+	// turns green.
+	for _, want := range []string{
+		".cc-log-body a.ref.cc-issue-link{color:var(--cc-accent)}",
+		".cc-log-body a.ref.cc-issue-link:hover,.cc-log-body a.ref.cc-issue-link:focus-visible{color:var(--cc-accent)}",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("served CSS lost the accent issue-link rule %q", want)
+		}
+	}
+}
