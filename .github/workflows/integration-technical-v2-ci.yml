@@ -411,6 +411,9 @@ jobs:
     - name: hive-review helper tests
       working-directory: .
       run: bash bin/test_hive_review.sh
+    - name: local reviewer farm trust gate and claim tests
+      working-directory: .
+      run: bash bin/reviewer-farm.test.sh
     - name: hive-topic helper tests
       working-directory: .
       run: bash bin/test_hive_topic.sh
