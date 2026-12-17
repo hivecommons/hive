@@ -22,6 +22,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/decisionpolicy"
 	"github.com/hivecommons/hive/pkg/effects"
+	"github.com/hivecommons/hive/pkg/gfi"
 	"github.com/hivecommons/hive/pkg/issueshape"
 	"github.com/hivecommons/hive/pkg/prosefilter"
 	"github.com/hivecommons/hive/pkg/prstatus"
@@ -213,6 +214,12 @@ type IssueRequest struct {
 	// others in between. Without it, the created issue carries a
 	// filed-for-help marker and a later claim of it by Agent is refused.
 	Claim bool `json:"claim,omitempty"` // issue only
+	// ReadyBranch names a pushed branch that already carries the fix for the
+	// issue being filed (hivecommons/hive#24890). The issue is stamped with
+	// the ready-branch marker, so the contributor lane never advertises it
+	// (hivecommons/hive#24891), and it is filed without the filed-for-help
+	// marker, so the filer's claim to open the PR is admitted.
+	ReadyBranch string `json:"ready_branch,omitempty"` // issue only
 }
 
 // IssueResponse is written next to a consumed request as <name>.result.json.
@@ -850,7 +857,11 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			}
 		}
 	}
-	if kind == "issue" && !req.Claim && req.Parent == 0 {
+	readyBranch := strings.TrimSpace(req.ReadyBranch)
+	if kind == "issue" && gfi.ValidReadyBranch(readyBranch) && gfi.ReadyBranch(body) == "" {
+		body = strings.TrimRight(body, "\n") + "\n\n" + gfi.ReadyBranchMarker(readyBranch)
+	}
+	if kind == "issue" && !req.Claim && req.Parent == 0 && !gfi.ValidReadyBranch(readyBranch) {
 		// Filed unclaimed = filed for outside help (#17299): the filer's
 		// later claim is refused by IssueStartBlockReason. --parent children
 		// are the hive's own decomposition backlog, so they stay unmarked.

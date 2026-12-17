@@ -349,3 +349,51 @@ func TestFoldedFindingCommentsDropFiledForHelpMarker(t *testing.T) {
 		}
 	}
 }
+
+// hivecommons/hive#24890: a filer that already has the fix on a pushed branch
+// files with ReadyBranch. The issue carries the ready-branch marker and no
+// filed-for-help marker, so the filer's later claim is admitted.
+func TestIssueRequestWatcher_CreateWithReadyBranchOmitsFiledForHelp(t *testing.T) {
+	f := &createClaimFake{}
+	srv := f.server(t)
+	defer srv.Close()
+	c := issueTestClient(t, srv.URL)
+	dir := withIssueDir(t)
+
+	if _, err := WriteIssueRequest(dir, IssueRequest{
+		Repo: "o/r", Title: "[quality] coverage gap", Body: "tests are written - additional report details", Agent: "quality", ReadyBranch: "quality/cover-gap",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.ProcessIssueRequestsOnce(context.Background())
+
+	if f.created != 1 {
+		t.Fatalf("expected 1 issue created, got %d", f.created)
+	}
+	if strings.Contains(f.createdBody, "hive:filed-for-help") {
+		t.Fatalf("a ready-branch create must not carry the filed-for-help marker: %q", f.createdBody)
+	}
+	if !strings.Contains(f.createdBody, "<!-- hive:ready-branch quality/cover-gap -->") {
+		t.Fatalf("a ready-branch create must carry the ready-branch marker: %q", f.createdBody)
+	}
+}
+
+// Without ReadyBranch the issue is still filed for outside help.
+func TestIssueRequestWatcher_CreateWithoutReadyBranchKeepsFiledForHelp(t *testing.T) {
+	f := &createClaimFake{}
+	srv := f.server(t)
+	defer srv.Close()
+	c := issueTestClient(t, srv.URL)
+	dir := withIssueDir(t)
+
+	if _, err := WriteIssueRequest(dir, IssueRequest{
+		Repo: "o/r", Title: "[quality] product bug", Body: "a bug the lane will not fix - additional report details", Agent: "quality",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.ProcessIssueRequestsOnce(context.Background())
+
+	if !strings.Contains(f.createdBody, "hive:filed-for-help quality") || strings.Contains(f.createdBody, "hive:ready-branch") {
+		t.Fatalf("expected the filed-for-help marker and no ready-branch marker: %q", f.createdBody)
+	}
+}
