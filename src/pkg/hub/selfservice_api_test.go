@@ -962,7 +962,7 @@ func TestSelfServiceAPIOwnerActionDeliveredOnce(t *testing.T) {
 	}
 }
 
-// TestSelfServiceAPIOwnerActionResultRecorded pins that the spoke's reported
+// TestSelfServiceAPIOwnerActionResultRecorded pins that the spoke's first
 // result for a delivered action reaches the list view, and that an ack for an
 // action the hub never delivered is ignored.
 func TestSelfServiceAPIOwnerActionResultRecorded(t *testing.T) {
@@ -979,6 +979,7 @@ func TestSelfServiceAPIOwnerActionResultRecorded(t *testing.T) {
 		t.Fatal("nothing delivered")
 	}
 	env.s.recordOwnerActionResult(id, delivered.ID, "failed: "+strings.Repeat("x", 300))
+	env.s.recordOwnerActionResult(id, delivered.ID, "rejected")
 	views := decodeList(t, env.list(t, selfServiceTestUser))
 	for _, a := range views[0].PendingActions {
 		if a.ID == delivered.ID {

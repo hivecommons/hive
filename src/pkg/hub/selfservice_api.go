@@ -1096,8 +1096,8 @@ func (s *HubServer) pendingOwnerActionForHeartbeat(hiveID string) *OwnerAction {
 	}
 }
 
-// recordOwnerActionResult stores what the spoke reported for a delivered owner
-// action, so My Hives can show whether it ran, failed or was refused.
+// recordOwnerActionResult stores the first result for a delivered owner action,
+// so a later acknowledgment cannot hide its original outcome in My Hives.
 func (s *HubServer) recordOwnerActionResult(hiveID, actionID, result string) {
 	if s.selfService == nil {
 		return
@@ -1111,7 +1111,7 @@ func (s *HubServer) recordOwnerActionResult(hiveID, actionID, result string) {
 	}
 	if _, err := s.selfService.update(hiveID, "", func(n *SelfServiceHive) error {
 		action, ok := n.PendingOwnerActions[actionID]
-		if !ok || action == nil || !action.Acknowledged {
+		if !ok || action == nil || !action.Acknowledged || action.Result != "" {
 			return nil
 		}
 		// Copy so the stored map value is never mutated in place.

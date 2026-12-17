@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -292,4 +293,20 @@ func TestDashboardSelfServiceUXBuildLine(t *testing.T) {
 			t.Errorf("dashboardHTML is missing %q", want)
 		}
 	}
+}
+
+func TestSelfServiceOwnerSignCommandQuotesArguments(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not on PATH; owner-action signing command was not exercised")
+	}
+	script := npsHubJSFunc(t, dashScript(t), "selfServiceOwnerSignCommand") + `
+const assert = require('node:assert/strict');
+const _selfServiceHives = [{id: "byo-alice--lab west", owner: "Alice's account"}];
+assert.equal(
+  selfServiceOwnerSignCommand("byo-alice--lab west", "switch channel", {channel: "owner's choice"}),
+  "hivectl owner-action sign --key-file '<owner-key>' --hive 'byo-alice--lab west' --owner 'Alice'\\''s account' --kind 'switch channel' --arg 'channel=owner'\\''s choice'"
+);
+`
+	runDashboardJS(t, node, script)
 }

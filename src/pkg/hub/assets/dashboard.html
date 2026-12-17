@@ -15174,9 +15174,11 @@
        hive as hub.owner_action_public_key. The hub never holds that key, so
        the owner signs with hivectl and pastes the result here. */
     function selfServiceOwnerSignCommand(id, kind, args) {
+      function shellArg(value) { return "'" + String(value).replace(/'/g, "'\\''") + "'"; }
       var h = (_selfServiceHives || []).filter(function(x) { return x.id === id; })[0] || {};
-      return 'hivectl owner-action sign --key-file <owner-key> --hive ' + id + ' --owner ' + (h.owner || '<your-login>') +
-        ' --kind ' + kind + Object.keys(args).sort().map(function(k) { return ' --arg ' + k + '=' + args[k]; }).join('');
+      return "hivectl owner-action sign --key-file '<owner-key>' --hive " + shellArg(id) +
+        ' --owner ' + shellArg(h.owner || '<your-login>') + ' --kind ' + shellArg(kind) +
+        Object.keys(args).sort().map(function(k) { return ' --arg ' + shellArg(k + '=' + args[k]); }).join('');
     }
     function parseSelfServiceOwnerApproval(text, kind, args) {
       var v;
@@ -15192,7 +15194,7 @@
       args = args || {};
       var pasted = await hivePrompt({
         title: 'Sign ' + kind + ' for ' + id,
-        label: 'The hive runs this only with your own signature. On the machine holding your owner key, run: ' +
+        label: 'The hive runs this only with your own signature. On the machine holding your owner key, replace <owner-key> with its path, then run: ' +
           selfServiceOwnerSignCommand(id, kind, args) + ' and paste its output here.',
         placeholder: '{"id":"oa-…","kind":"' + kind + '","approval":{…}}',
         validate: function(v) {

@@ -78,8 +78,8 @@ func (p *OwnerActionPolicy) dispatch(resp *HeartbeatResponse, callback OwnerActi
 		}
 	}
 	if _, seen := p.consumed[a.ID]; seen {
-		logger.Info("owner action already run; acknowledging the redelivery only", "action_id", a.ID, "kind", a.Kind)
-		return ownerActionAck{ID: a.ID, Result: OwnerActionResultOK}
+		logger.Info("owner action ignored: approval already consumed", "action_id", a.ID, "kind", a.Kind)
+		return ownerActionAck{ID: a.ID, Result: OwnerActionResultRejected}
 	}
 	// Record before acting: a restart may end this process before the ack.
 	p.consumed[a.ID] = a.Approval.ExpiresAt

@@ -138,14 +138,14 @@ func TestOwnerActionRequiresIndependentApproval(t *testing.T) {
 				if calls != 1 || ack != (ownerActionAck{ID: a.ID, Result: OwnerActionResultOK}) {
 					t.Fatalf("verified approval: callback calls = %d, ack = %+v", calls, ack)
 				}
-				policy.dispatch(send(a, true), callback, now, logger)
-				if calls != 1 {
-					t.Fatalf("same owner approval in a new signed heartbeat ran again: calls = %d", calls)
+				rejected := ownerActionAck{ID: a.ID, Result: OwnerActionResultRejected}
+				if ack := policy.dispatch(send(a, true), callback, now, logger); calls != 1 || ack != rejected {
+					t.Fatalf("redelivery: calls = %d, ack = %+v", calls, ack)
 				}
 				// A restart (possibly caused by the action) loses in-memory state;
 				// the persisted record must still stop a redelivery.
 				restarted := NewOwnerActionPolicy(hiveID, c, dashboard)
-				if ack := restarted.dispatch(send(a, true), callback, now, logger); calls != 1 || ack.ID != a.ID {
+				if ack := restarted.dispatch(send(a, true), callback, now, logger); calls != 1 || ack != rejected {
 					t.Fatalf("redelivery after restart: calls = %d, ack = %+v", calls, ack)
 				}
 			} else if calls != 0 || ack != (ownerActionAck{ID: a.ID, Result: OwnerActionResultRejected}) {

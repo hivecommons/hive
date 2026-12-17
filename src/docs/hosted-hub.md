@@ -274,9 +274,13 @@ the outcome on its next heartbeat. The badges on the entry show:
 |---|---|
 | `pending` | Queued; no heartbeat has taken it yet. |
 | `delivered` | Carried in a heartbeat reply; no result reported yet. |
-| `done` | The hive verified the approval and ran the action. |
+| `done` | The hive verified the approval and applied or started the action. |
 | `failed` | The hive verified the approval, but the action failed. Hover for the reason. |
-| `rejected` | The hive refused it: the kind is not in `hub.owner_actions`, the key or owner does not match, or the approval expired. |
+| `rejected` | The hive refused it: the kind is not in `hub.owner_actions`, the key or owner does not match, or the approval expired or was already used. |
+
+On Docker Compose, `done` for an upgrade or channel switch means the helper
+was started, not that it finished. Check the spoke's dashboard upgrade state
+for the outcome. My Hives keeps the first result it receives for each action.
 
 How each action runs depends on how the hive is deployed:
 
@@ -318,8 +322,9 @@ Create the key once, on a machine you control, and paste the printed
 hivectl owner-action keygen --key-file ~/.config/hive/owner-action.key
 ```
 
-When you click a button, My Hives shows the exact signing command for that
-action. Run it and paste its one-line JSON output into the dialog:
+When you click a button, My Hives shows the signing command for that action.
+Replace `<owner-key>` with the path to your key, then run the command and paste
+its one-line JSON output into the dialog:
 
 ```bash
 hivectl owner-action sign --key-file ~/.config/hive/owner-action.key \
