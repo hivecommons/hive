@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const signInTestToken = "gho_signInTestToken123"
@@ -261,5 +262,35 @@ func TestForgetInstanceCredentialsRemovesTheSignInCopy(t *testing.T) {
 	}
 	if _, err := os.Stat(instance.GitHubSignInDir()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("instance sign-in survives: %v", err)
+	}
+}
+
+func TestGitHubSignInSaveAndRemoveWaitForTheProfileLock(t *testing.T) {
+	store := NewProfileStore(t.TempDir())
+	unlock, err := store.lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 2)
+	go func() { done <- store.SaveGitHubSignIn("octocat", signInTestToken) }()
+	go func() { _, err := store.RemoveGitHubSignIn(); done <- err }()
+	select {
+	case err := <-done:
+		t.Fatalf("a sign-in change finished while the profile lock was held (err=%v)", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if _, err := os.Stat(store.GitHubAuthEnvPath()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("gh-auth.env written while the lock was held (%v)", err)
+	}
+	unlock()
+	for i := 0; i < 2; i++ {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("sign-in change did not finish after the lock was released")
+		}
 	}
 }
