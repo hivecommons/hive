@@ -21,8 +21,8 @@ fall into three classes that are enforced in code. This document names them.
 | Tier | Meaning | Backends today | Enforcement point |
 | --- | --- | --- | --- |
 | **T1 - core (headless-pod)** | Runs unattended in a TTY-less pod from staged or env-injected credentials | `claude`, `litellm`, `copilot`, `codex`, `goose` | `HEADLESS_BACKENDS` in the `Justfile` (`contribute-k8s`) and `K8S_HEADLESS_BACKENDS` in `src/pkg/dashboard/api_contribute.go` |
-| **T2 - supported (confined)** | Has a confinement floor hive can wire on the contributor local path: an OS sandbox, or at least a host-state deny-list | `claude`/`litellm`, `codex`, `copilot`, `muse` (sandboxed); `opencode` (deny-listed) | `backend_perm_flag` and the `*_local_perm_flag_shell` helpers in `config/backends.conf` |
-| **T3 - experimental (unconfined)** | No confinement hive can wire; local mode refuses to launch without a per-backend opt-in, container mode is the default | `goose`, `agy`, `bob` (T2 candidate, see below), `pi`, `aider`, `kilo`, `omp`, `openhands`, `omnigent`, `qwen` (headless-only, host), `crush` (headless-only, host), `droid` (headless-only, host), `codewhale` (headless-only, host), `kiro` (headless-only, host), `grok` (headless-only, host), `hermes` (headless-only, host), `openclaw` (headless-only, host) | `unconfined_local_perm_flag_shell` and `HIVE_<BACKEND>_DANGEROUSLY_RUN_UNCONFINED=1` (#4918) |
+| **T2 - supported (confined)** | Has a confinement floor hive can wire on the contributor local path: an OS sandbox, or at least a host-state deny-list | `claude`/`litellm`, `codex`, `copilot`, `muse` (sandboxed); `opencode` (deny-listed); `bob` (deny-listed, provisional pending live validation, see below) | `backend_perm_flag` and the `*_local_perm_flag_shell` helpers in `config/backends.conf` |
+| **T3 - experimental (unconfined)** | No confinement hive can wire; local mode refuses to launch without a per-backend opt-in, container mode is the default | `goose`, `agy`, `pi`, `aider`, `kilo`, `omp`, `openhands`, `omnigent`, `qwen` (headless-only, host), `crush` (headless-only, host), `droid` (headless-only, host), `codewhale` (headless-only, host), `kiro` (headless-only, host), `grok` (headless-only, host), `hermes` (headless-only, host), `openclaw` (headless-only, host) | `unconfined_local_perm_flag_shell` and `HIVE_<BACKEND>_DANGEROUSLY_RUN_UNCONFINED=1` (#4918) |
 
 Tier assignment is per launch path. `goose` is T1 on the pod path (it has a
 one-shot `goose run` and an env-key credential) and T3 on the local path (no
@@ -672,12 +672,11 @@ scanner/sink is added.
 
 ## Bob and the T2 bar
 
-Bob stays **T3**, as a T2 candidate (#24445). The local deny-list is built
-and unit tested, but it has not been run against a live Bob session, and
-criterion 4 below is open. Bob becomes **T2 (provisional, pending live
-validation by the App Connect team)** only when every row except 9b is met;
-this page does not claim live verification, and a failing bypass case in the
-validation kit keeps Bob at T3.
+Bob is **T2 (provisional, pending live validation by the App Connect team)**
+(#24445): every row except 9b below is met. The local deny-list is built and
+unit tested, but it has not been run against a live Bob session, and this
+page does not claim live verification. A failing bypass case in the validation
+kit drops Bob back to T3.
 
 Bob is not sandboxed: no OS sandbox is documented in Bob Shell. The T2 claim is
 the *deny-listed* form of criterion 9. The local launch writes the host-state
@@ -694,7 +693,7 @@ files are written into the agent's work directories, not `~/.bob`.
 | 1 | List parity | Met | `bob` is in `KNOWN_BACKENDS`, `backend_binary`, `backend_perm_flag` and `CLIBackends` |
 | 2 | Declared local posture | Met | `localBackendPostures["bob"] = postureDenylisted` |
 | 3 | Flag-honoring proof | Met on Bob 1.0.6, unproven on 2.x | `bob --approval-mode bogus -p hi` exits 1 with `Choices: "default", "auto_edit", "yolo"`, and `--auth-method bogus` exits 1 (run on 1.0.6 while writing this change). The 2.x `chat --auto-approve` form is probed by `scripts/bob-guard-validate.sh` |
-| 4 | Honest credential detection | Not met as written | `detect_cli` runs `bob --version`, which exits 0 with no key; the entrypoint does separately refuse to start without `BOB_API_KEY` (`backend_bob_prepare_env`) |
+| 4 | Honest credential detection | Met | `detect_cli` probes the credential the entrypoint itself requires (`BOB_API_KEY`, or the 1.x `BOBSHELL_API_KEY` alias) instead of `bob --version`, which exits 0 with no key; pinned by `TestDetectCliBobRefusesBareVersionProbe` |
 | 5 | Documentation rows | Met | backend-setup, sandbox-isolation matrix and contributor-relay rows updated |
 | 6 | Pinned install | Met | the `bobshell` layer in `src/Dockerfile.contributor` and `src/Dockerfile` |
 | 7 | Changelog fragment | Met | `changelog.d/added-24445-bob-local-deny-guard.md` |
@@ -702,10 +701,9 @@ files are written into the agent's work directories, not `~/.bob`.
 | 9 | Deny-listed floor wired and tested | Wired and unit tested; live behavior unverified | `bob_local_guard_install`, `src/crux/bobguard` tests, `TestBobLocal*` matrix tests, the lists-agree test, and `HIVE_BOB_DANGEROUSLY_ALLOW_HOST_STATE` as the opt-out |
 | 9b | Live proof that a denied command is refused | **Not done** | needs a Bob session and API key; run [the validation kit](bob-guard-validation.md) |
 
-Criterion 4 is a pre-existing gap this change did not close, so the
-provisional T2 label is not applied yet. To close it, make `detect_cli` probe
-the credential, not just `bob --version`; then the label can be applied while
-row 9b stays open for the App Connect team.
+Criterion 4 was the last code-scoped gap: `detect_cli` now probes the
+credential, not just `bob --version`, so the provisional T2 label above is
+applied while row 9b stays open for the App Connect team.
 
 Unknowns the kit settles: whether Bob honors the workspace `.bob/` hook and
 `deniedCommands`, whether launching below the root still loads it, and what
