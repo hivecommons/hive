@@ -47,6 +47,10 @@ const (
 	FeatureRelayStop   = "relay.stop"
 	FeatureRelayDrain  = "relay.drain"
 	FeatureRelayResume = "relay.resume"
+	// FeatureRelayStart means `relay start` launches a relay under a detached
+	// `relay supervise` process, and `relay status` reports that supervisor
+	// (#24866).
+	FeatureRelayStart = "relay.start"
 	// FeatureRelayStatusQuota means `relay status` carries the quota reading
 	// (quota.source, left_percent, reserve_percent) (#24846 H6).
 	FeatureRelayStatusQuota = "relay.status_quota"
@@ -128,7 +132,7 @@ func Features() []string {
 	features := []string{
 		FeatureProfilesPreserveUnknown, FeatureAILoginClaude, FeatureGitHubSignInStdin, FeatureResult,
 		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume, FeatureRelayStatusQuota,
-		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable,
+		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable, FeatureRelayStart,
 		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit, FeatureHivesAuditJSON, FeatureHivesAuditCost,
 		FeatureRelayPause, FeatureRelayHandBack,
 	}

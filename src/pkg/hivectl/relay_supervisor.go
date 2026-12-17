@@ -1,0 +1,418 @@
+package hivectl
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// `hivectl relay start` and its detached supervisor (#24866).
+//
+// `relay start` forks `hivectl relay supervise <name>` into its own session
+// and returns once the relay has written its first status. The supervisor
+// owns the relay's launcher for the whole run, the way the foreground
+// `just contribute-hive` process owns it today: the launcher's staging dirs,
+// credential sync-back and container cleanup all run under it, and it exits
+// only when the launcher has. It records itself in the instance directory so
+// `relay stop` can wait for it and `relay status` can tell when it died.
+
+const (
+	relaySupervisorFileName = "relay-supervisor.json"
+	// RelayLaunchLogFileName is where the supervisor and its launcher write
+	// their output; the TUI's launcher writes the same file.
+	RelayLaunchLogFileName = "relay-launch.log"
+	// RelayQuotaReserveEnv carries `relay start --quota-reserve` to the
+	// launcher, which writes it into this run's instance projection.
+	RelayQuotaReserveEnv = "HIVE_RELAY_QUOTA_RESERVE_PCT"
+	// RelayLauncherEnv names the Justfile the supervisor runs the launcher
+	// from; `just contribute-tui` exports the same variable.
+	RelayLauncherEnv = "HIVE_JUSTFILE"
+)
+
+// Supervisor states reported in RelayStatusV1.Supervisor.
+const (
+	RelaySupervisorRunning = "running"
+	RelaySupervisorDead    = "dead"
+)
+
+// RelaySupervisorV1 is the supervisor half of a relay's status: absent when
+// the relay was not started by `relay start`.
+type RelaySupervisorV1 struct {
+	PID   int    `json:"pid" yaml:"pid"`
+	State string `json:"state" yaml:"state"`
+}
+
+// relaySupervisorRecord is relay-supervisor.json.
+type relaySupervisorRecord struct {
+	PID         int    `json:"pid"`
+	LauncherPID int    `json:"launcher_pid,omitempty"`
+	StartedAt   string `json:"started_at"`
+}
+
+var (
+	// relaySupervisorGrace is how long `relay stop` gives the supervisor's
+	// launcher to stop the relay and clean up after it before killing it —
+	// the same bound the TUI puts on `just contribute-stop`.
+	relaySupervisorGrace = 60 * time.Second
+	// relayStartPoll is how often `relay start` re-reads the relay's status.
+	relayStartPoll = 500 * time.Millisecond
+	// spawnRelaySupervisor starts the detached supervisor process; tests
+	// replace it.
+	spawnRelaySupervisor = startSupervisorProcess
+)
+
+// RelaySupervisorPath is the supervisor record in an instance directory.
+func (s *ProfileStore) RelaySupervisorPath() string {
+	return filepath.Join(s.dir, relaySupervisorFileName)
+}
+
+// RelayLaunchLogPath is the supervisor's log in an instance directory.
+func (s *ProfileStore) RelayLaunchLogPath() string {
+	return filepath.Join(s.dir, RelayLaunchLogFileName)
+}
+
+func readRelaySupervisor(instance *ProfileStore) (*relaySupervisorRecord, error) {
+	data, err := os.ReadFile(instance.RelaySupervisorPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var rec relaySupervisorRecord
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return nil, fmt.Errorf("parse relay supervisor record: %w", err)
+	}
+	return &rec, nil
+}
+
+func writeRelaySupervisor(instance *ProfileStore, rec relaySupervisorRecord) error {
+	data, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	return instance.writeFile(instance.RelaySupervisorPath(), "relay-supervisor-*.json.tmp", append(data, '\n'))
+}
+
+// removeRelaySupervisor drops the record only while it still names pid, so a
+// supervisor that exits late never removes a newer one's record.
+func removeRelaySupervisor(instance *ProfileStore, pid int) {
+	if rec, err := readRelaySupervisor(instance); err == nil && rec != nil && rec.PID == pid {
+		_ = os.Remove(instance.RelaySupervisorPath())
+	}
+}
+
+// relaySupervisorAlive reports whether rec's process is still a relay
+// supervisor; a recycled PID running anything else counts as dead.
+func relaySupervisorAlive(ctx context.Context, rec *relaySupervisorRecord) bool {
+	if rec == nil || rec.PID <= 0 || signalRelayPID(rec.PID, 0) != nil {
+		return false
+	}
+	args, err := relayProcessArgs(ctx, rec.PID)
+	return err == nil && strings.Contains(args, "relay supervise")
+}
+
+// relaySupervisorState is the supervisor half of the status; nil when there
+// is no record.
+func relaySupervisorState(ctx context.Context, instance *ProfileStore) *RelaySupervisorV1 {
+	rec, err := readRelaySupervisor(instance)
+	if err != nil || rec == nil {
+		return nil
+	}
+	state := RelaySupervisorDead
+	if relaySupervisorAlive(ctx, rec) {
+		state = RelaySupervisorRunning
+	}
+	return &RelaySupervisorV1{PID: rec.PID, State: state}
+}
+
+// withSupervisor reports a dead supervisor instead of a healthy relay. A live
+// relay whose supervisor died runs without its credential re-staging and
+// cleanup, so it is an error; a stopped one (after a crash or a reboot) is
+// stopped, with the reason saying why.
+func withSupervisor(ctx context.Context, status RelayStatusV1, instance *ProfileStore) RelayStatusV1 {
+	sup := relaySupervisorState(ctx, instance)
+	status.Supervisor = sup
+	if sup == nil || sup.State != RelaySupervisorDead {
+		return status
+	}
+	if status.State != RelayStateStopped {
+		status.State = RelayStateError
+	}
+	status.Reason = "supervisor_dead"
+	return status
+}
+
+// SuperviseRelay runs launcher as the relay's supervisor and returns when it
+// exits. While it runs, the instance directory records this process and the
+// launcher; a signal on stop is passed to the launcher's whole process group,
+// so the launcher's own cleanup (stopping the container, deleting its staging
+// dirs, syncing credentials back) runs before the supervisor exits.
+func SuperviseRelay(ctx context.Context, instance *ProfileStore, launcher *exec.Cmd, stop <-chan os.Signal) error {
+	if live, _ := readRelaySupervisor(instance); live != nil && live.PID != os.Getpid() && relaySupervisorAlive(ctx, live) {
+		return fmt.Errorf("relay already has a supervisor (pid %d)", live.PID)
+	}
+	launcher.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := launcher.Start(); err != nil {
+		return fmt.Errorf("start relay launcher: %w", err)
+	}
+	self := os.Getpid()
+	rec := relaySupervisorRecord{PID: self, LauncherPID: launcher.Process.Pid, StartedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	if err := writeRelaySupervisor(instance, rec); err != nil {
+		_ = syscall.Kill(-launcher.Process.Pid, syscall.SIGTERM)
+		_ = launcher.Wait()
+		return fmt.Errorf("record relay supervisor: %w", err)
+	}
+	defer removeRelaySupervisor(instance, self)
+	done := make(chan error, 1)
+	go func() { done <- launcher.Wait() }()
+	for {
+		select {
+		case err := <-done:
+			return err
+		case sig := <-stop:
+			s, ok := sig.(syscall.Signal)
+			if !ok {
+				s = syscall.SIGTERM
+			}
+			_ = syscall.Kill(-launcher.Process.Pid, s)
+		}
+	}
+}
+
+// StopRelaySupervisor ends a live supervisor and waits for it: SIGTERM, which
+// it passes to its launcher, then SIGKILL to both after relaySupervisorGrace.
+// A record left by a dead supervisor is removed. It reports whether a live
+// supervisor was stopped.
+func StopRelaySupervisor(ctx context.Context, instance *ProfileStore) (bool, error) {
+	rec, err := readRelaySupervisor(instance)
+	if err != nil || rec == nil {
+		return false, err
+	}
+	if !relaySupervisorAlive(ctx, rec) {
+		_ = os.Remove(instance.RelaySupervisorPath())
+		return false, nil
+	}
+	if err := signalRelayPID(rec.PID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return false, fmt.Errorf("stop relay supervisor pid %d: %w", rec.PID, err)
+	}
+	if !waitRelayExit(ctx, rec.PID, relaySupervisorGrace) {
+		if rec.LauncherPID > 0 {
+			_ = signalRelayPID(-rec.LauncherPID, syscall.SIGKILL)
+		}
+		if err := signalRelayPID(rec.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return true, fmt.Errorf("kill relay supervisor pid %d: %w", rec.PID, err)
+		}
+		if !waitRelayExit(ctx, rec.PID, relayStopGrace) {
+			return true, fmt.Errorf("relay supervisor pid %d did not exit", rec.PID)
+		}
+	}
+	removeRelaySupervisor(instance, rec.PID)
+	return true, nil
+}
+
+// ErrRelayLauncherMissing means `relay start` found no launcher to run.
+var ErrRelayLauncherMissing = errors.New("no relay launcher found")
+
+// ResolveRelayLauncher finds the Justfile whose contribute-hive-instance
+// recipe launches a relay: $HIVE_JUSTFILE, else the nearest Justfile above
+// dir that has the recipe. The launcher also needs `just` on PATH.
+func ResolveRelayLauncher(dir string) (string, error) {
+	if path := os.Getenv(RelayLauncherEnv); path != "" {
+		if !hasLaunchRecipe(path) {
+			return "", fmt.Errorf("%w: %s=%s has no contribute-hive-instance recipe", ErrRelayLauncherMissing, RelayLauncherEnv, path)
+		}
+		return filepath.Abs(path)
+	}
+	for d := dir; ; {
+		for _, name := range []string{"Justfile", "justfile"} {
+			if path := filepath.Join(d, name); hasLaunchRecipe(path) {
+				return path, nil
+			}
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			break
+		}
+		d = parent
+	}
+	return "", fmt.Errorf("%w: run from a hive checkout or set %s to its Justfile (a launch without a checkout is tracked in hivecommons/hive#24866)", ErrRelayLauncherMissing, RelayLauncherEnv)
+}
+
+func hasLaunchRecipe(path string) bool {
+	data, err := os.ReadFile(path) // #nosec G304 -- operator-chosen Justfile, only read
+	return err == nil && strings.Contains(string(data), "\ncontribute-hive-instance ")
+}
+
+// RelayStartOptions says which relay `relay start` launches and how.
+type RelayStartOptions struct {
+	Name     string
+	Hive     string
+	Instance *ProfileStore
+	// Executable is the hivectl that runs `relay supervise`.
+	Executable string
+	// Launcher is the Justfile the supervisor launches the relay from.
+	Launcher string
+	// QuotaReserve is this run's reserve percentage; empty keeps the saved one.
+	QuotaReserve string
+	// Wait bounds how long start waits for the relay's first status.
+	Wait time.Duration
+}
+
+// RelayStartError is a start that did not reach a first status. Log names the
+// supervisor's log; Tail is its last lines.
+type RelayStartError struct {
+	Reason string
+	Log    string
+	Tail   string
+}
+
+func (e *RelayStartError) Error() string {
+	msg := e.Reason + "; see " + e.Log
+	if e.Tail != "" {
+		msg += "\n" + e.Tail
+	}
+	return msg
+}
+
+// StartRelayInstance starts the relay under a detached supervisor and returns
+// its status once the relay has written its first status file. It reports
+// whether it started anything: a relay that is already running, or already
+// starting under a live supervisor, is waited for and reported unchanged.
+func StartRelayInstance(ctx context.Context, opts RelayStartOptions) (RelayStatusV1, bool, error) {
+	status := func() RelayStatusV1 { return InstanceRelayStatus(ctx, opts.Name, opts.Hive, opts.Instance) }
+	if live, err := RunningContributor(ctx, opts.Instance); err != nil {
+		return status(), false, err
+	} else if live != nil {
+		return status(), false, nil
+	}
+	rec, err := readRelaySupervisor(opts.Instance)
+	if err != nil {
+		return status(), false, err
+	}
+	if relaySupervisorAlive(ctx, rec) {
+		return waitRelayStarted(ctx, opts, nil, false)
+	}
+	if rec != nil {
+		_ = os.Remove(opts.Instance.RelaySupervisorPath())
+	}
+	if opts.QuotaReserve != "" {
+		if err := (QuotaReserve{MinRemainingPct: opts.QuotaReserve}).Validate(); err != nil {
+			return status(), false, err
+		}
+	}
+	// The status file and PID record of a previous run must not read as
+	// this run's first status.
+	_ = os.Remove(filepath.Join(opts.Instance.dir, "relay-status.json"))
+	exited, err := spawnRelaySupervisor(opts)
+	if err != nil {
+		return status(), false, err
+	}
+	return waitRelayStarted(ctx, opts, exited, true)
+}
+
+// waitRelayStarted polls until the relay's status file belongs to a live
+// relay, the supervisor exits, or opts.Wait runs out.
+func waitRelayStarted(ctx context.Context, opts RelayStartOptions, exited <-chan error, started bool) (RelayStatusV1, bool, error) {
+	wait := opts.Wait
+	if wait <= 0 {
+		wait = 10 * time.Minute
+	}
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	logPath := opts.Instance.RelayLaunchLogPath()
+	for {
+		status := InstanceRelayStatus(ctx, opts.Name, opts.Hive, opts.Instance)
+		if status.Supervisor != nil && status.Supervisor.State == RelaySupervisorDead {
+			return status, started, &RelayStartError{Reason: "the relay supervisor died", Log: logPath, Tail: logTail(logPath, 20)}
+		}
+		if relayHasStarted(status) {
+			return status, started, nil
+		}
+		select {
+		case err := <-exited:
+			reason := "the relay supervisor exited before the relay wrote its first status"
+			if err != nil {
+				reason += " (" + err.Error() + ")"
+			}
+			return status, started, &RelayStartError{Reason: reason, Log: logPath, Tail: logTail(logPath, 20)}
+		case <-deadline.C:
+			return status, started, &RelayStartError{Reason: fmt.Sprintf("the relay wrote no status within %s; its supervisor is still starting it", wait), Log: logPath, Tail: logTail(logPath, 20)}
+		case <-ctx.Done():
+			return status, started, ctx.Err()
+		case <-time.After(relayStartPoll):
+		}
+	}
+}
+
+// relayHasStarted is true once the status file is the live relay's own.
+func relayHasStarted(s RelayStatusV1) bool {
+	switch s.State {
+	case RelayStateStopped:
+		return false
+	case RelayStateError:
+		switch s.Reason {
+		case "status_unavailable", "status_stale", "status_unreadable", "pid_record_unreadable":
+			return false
+		}
+	}
+	return true
+}
+
+// startSupervisorProcess runs `hivectl relay supervise <name>` in its own
+// session with its output in the instance's launch log. The channel receives
+// its exit, so a start that fails early is reported rather than waited out.
+func startSupervisorProcess(opts RelayStartOptions) (<-chan error, error) {
+	if err := os.MkdirAll(opts.Instance.dir, 0o700); err != nil {
+		return nil, fmt.Errorf("create relay instance dir: %w", err)
+	}
+	logFile, err := os.OpenFile(opts.Instance.RelayLaunchLogPath(), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open relay launch log: %w", err)
+	}
+	defer func() { _ = logFile.Close() }()
+	args := []string{"relay", "supervise", opts.Name}
+	// Fixed argv, no shell: the executable is this hivectl and the name passed
+	// ValidateRelayName or names a saved hive.
+	cmd := exec.Command(opts.Executable, args...) // #nosec G204 -- this binary, validated relay name
+	cmd.Env = append(os.Environ(), RelayLauncherEnv+"="+opts.Launcher, "HIVECTL="+opts.Executable)
+	if opts.QuotaReserve != "" {
+		cmd.Env = append(cmd.Env, RelayQuotaReserveEnv+"="+opts.QuotaReserve)
+	}
+	cmd.Dir = filepath.Dir(opts.Launcher)
+	cmd.Stdout, cmd.Stderr = logFile, logFile
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("start relay supervisor: %w", err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	return exited, nil
+}
+
+// logTail returns the last n lines of path, or "" when it cannot be read.
+func logTail(path string, n int) string {
+	f, err := os.Open(path) // #nosec G304 -- the instance's own launch log
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	const maxRead = 64 << 10
+	if info, err := f.Stat(); err == nil && info.Size() > maxRead {
+		_, _ = f.Seek(info.Size()-maxRead, io.SeekStart)
+	}
+	data, _ := io.ReadAll(f)
+	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
+}

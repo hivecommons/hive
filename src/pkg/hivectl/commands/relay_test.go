@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -364,5 +365,93 @@ func TestRelayStopUnknownNameIsAUsageError(t *testing.T) {
 	}
 	if len(s.stopDirs) != 0 {
 		t.Fatalf("stopped %v for an unknown name", s.stopDirs)
+	}
+}
+
+// withRelayStart fakes the start seams and a hive checkout's Justfile, and
+// records what start was asked to launch.
+func withRelayStart(t *testing.T, started bool, err error) *hivectl.RelayStartOptions {
+	t.Helper()
+	justfile := filepath.Join(t.TempDir(), "Justfile")
+	if werr := os.WriteFile(justfile, []byte("x:\n\ncontribute-hive-instance profile:\n    true\n"), 0o600); werr != nil {
+		t.Fatal(werr)
+	}
+	t.Setenv(hivectl.RelayLauncherEnv, justfile)
+	got := &hivectl.RelayStartOptions{}
+	prevStart, prevExe, prevLook := relayInstanceStart, relayExecutable, relayLookPath
+	relayInstanceStart = func(_ context.Context, opts hivectl.RelayStartOptions) (hivectl.RelayStatusV1, bool, error) {
+		*got = opts
+		id, _ := hivectl.NormalizeHiveID(opts.Hive)
+		return hivectl.RelayStatusV1{Schema: hivectl.RelayStatusSchemaV1, Name: opts.Name, Hive: id, State: hivectl.RelayStateIdle}, started, err
+	}
+	relayExecutable = func() (string, error) { return "/usr/local/bin/hivectl", nil }
+	relayLookPath = func(string) (string, error) { return "/usr/bin/just", nil }
+	t.Cleanup(func() { relayInstanceStart, relayExecutable, relayLookPath = prevStart, prevExe, prevLook })
+	return got
+}
+
+func TestRelayStartReportsTheFirstStatus(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	got := withRelayStart(t, true, nil)
+
+	if err := h.run(t, "", "relay", "start", "acme-opus", "--quota-reserve", "25", "-o", "json"); err != nil {
+		t.Fatalf("relay start: %v", err)
+	}
+	if got.Name != "acme-opus" || got.QuotaReserve != "25" || got.Executable != "/usr/local/bin/hivectl" ||
+		got.Instance == nil || filepath.Dir(got.Instance.Path()) != filepath.Join(h.dir, "instances", "acme-opus") {
+		t.Fatalf("started %+v", got)
+	}
+	res := decodeOneResult(t, h.out.String())
+	if !res.OK || !res.Changed || res.Command != "relay start" || res.Target != "acme-opus" {
+		t.Fatalf("start result = %+v", res)
+	}
+	if data, _ := res.Data.(map[string]any); data["schema"] != hivectl.RelayStatusSchemaV1 || data["state"] != hivectl.RelayStateIdle {
+		t.Fatalf("start result data = %v, want the relay status", res.Data)
+	}
+}
+
+func TestRelayStartOfARunningRelayReportsNoChange(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	withRelayStart(t, false, nil)
+
+	if err := h.run(t, "", "relay", "start", "acme-opus", "-o", "json"); err != nil {
+		t.Fatalf("relay start: %v", err)
+	}
+	if res := decodeOneResult(t, h.out.String()); !res.OK || res.Changed {
+		t.Fatalf("start result = %+v, want ok and unchanged", res)
+	}
+}
+
+func TestRelayStartRejectsAnInvalidQuotaReserve(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	got := withRelayStart(t, true, nil)
+
+	err := h.run(t, "", "relay", "start", "acme-opus", "--quota-reserve", "101", "-o", "json")
+	if err == nil || ExitCode(err) != ExitUsage {
+		t.Fatalf("err = %v (exit %d), want a usage error", err, ExitCode(err))
+	}
+	if res := decodeOneResult(t, h.out.String()); res.OK || res.Error == nil || res.Error.Code != "usage" {
+		t.Fatalf("start result = %+v", res)
+	}
+	if got.Name != "" {
+		t.Fatalf("started %+v despite the invalid reserve", got)
+	}
+}
+
+func TestRelayStartFailureCarriesTheLaunchLog(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	withRelayStart(t, true, &hivectl.RelayStartError{Reason: "the relay supervisor exited", Log: "/x/relay-launch.log", Tail: "Not set up yet"})
+
+	err := h.run(t, "", "relay", "start", "acme-opus", "-o", "json")
+	if err == nil || ExitCode(err) != ExitFailure {
+		t.Fatalf("err = %v (exit %d), want a failure", err, ExitCode(err))
+	}
+	res := decodeOneResult(t, h.out.String())
+	if res.OK || res.Error == nil || !strings.Contains(res.Error.Message, "relay-launch.log") || !strings.Contains(res.Error.Message, "Not set up yet") {
+		t.Fatalf("start result = %+v", res)
 	}
 }

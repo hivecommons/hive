@@ -3365,6 +3365,21 @@ contribute-hive-instance profile backend="" mode="docker":
     else
       rm -f -- "${INSTANCE_DIR}/gh/hosts.yml"
     fi
+    # #24866: `hivectl relay start --quota-reserve N` sets this run's reserve.
+    # The projection above is rewritten on every launch, so the override lasts
+    # for this run only and the relay's saved reserve is left as it is.
+    if [[ -n "${HIVE_RELAY_QUOTA_RESERVE_PCT:-}" ]]; then
+      _reserve="${HIVE_RELAY_QUOTA_RESERVE_PCT}"
+      if [[ ! "$_reserve" =~ ^[0-9]+$ ]] || (( 10#$_reserve > 100 )); then
+        echo "ERROR: HIVE_RELAY_QUOTA_RESERVE_PCT must be a whole percentage from 0 to 100, got '${_reserve}'." >&2
+        exit 1
+      fi
+      _env_tmp="$(mktemp "${INSTANCE_DIR}/contributor.env.XXXXXX")"
+      chmod 600 "$_env_tmp"
+      grep -v '^HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT=' "${INSTANCE_DIR}/contributor.env" > "$_env_tmp" || true
+      printf 'HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT=%s\n' "$((10#$_reserve))" >> "$_env_tmp"
+      mv -- "$_env_tmp" "${INSTANCE_DIR}/contributor.env"
+    fi
     # contribute-hive lets the environment override contributor.env; a relay's
     # own model and effort must not be replaced by whatever this shell exports.
     while IFS='=' read -r _key _value; do

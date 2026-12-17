@@ -59,6 +59,9 @@ type RelayStatusV1 struct {
 	HandBack *RelayHandBackV1 `json:"hand_back,omitempty" yaml:"hand_back,omitempty"`
 	// UpdatedAt is when the relay last wrote its status file, when known.
 	UpdatedAt string `json:"updated_at,omitempty" yaml:"updated_at,omitempty"`
+	// Supervisor is the `hivectl relay supervise` process of a relay started
+	// with `hivectl relay start` (#24866); absent for any other launch.
+	Supervisor *RelaySupervisorV1 `json:"supervisor,omitempty" yaml:"supervisor,omitempty"`
 }
 
 // RelayIsolationV1 says how the relay runs: "docker", "podman" or "native",
@@ -146,8 +149,13 @@ type relayStatusSnapshot struct {
 // InstanceRelayStatus reports the v1 status of the relay whose instance
 // directory is instance. hive is the saved hive it serves (any spelling
 // NormalizeHiveID accepts; empty omits it). It never starts or signals
-// anything: liveness is read the way RunningContributor reads it.
+// anything: liveness is read the way RunningContributor reads it. A relay
+// whose supervisor died is reported with reason "supervisor_dead".
 func InstanceRelayStatus(ctx context.Context, name, hive string, instance *ProfileStore) RelayStatusV1 {
+	return withSupervisor(ctx, instanceRelayStatus(ctx, name, hive, instance), instance)
+}
+
+func instanceRelayStatus(ctx context.Context, name, hive string, instance *ProfileStore) RelayStatusV1 {
 	status := RelayStatusV1{Schema: RelayStatusSchemaV1, Name: name}
 	if hive != "" {
 		if id, err := NormalizeHiveID(hive); err == nil {
@@ -312,8 +320,19 @@ var (
 // guest), a native relay by SIGTERM, then SIGKILL after relayStopGrace. In
 // both cases the relay's own shutdown drops its hub connection, which releases
 // any task it held. Stopping a relay that is not running succeeds with 0.
+//
+// A relay started by `hivectl relay start` is stopped through its supervisor
+// first, and this returns only once the supervisor has exited, so the
+// launcher's cleanup (staging dirs, credential sync-back) has finished.
 func StopRelayInstance(ctx context.Context, instance *ProfileStore) (int, error) {
 	stopped := 0
+	supervised, err := StopRelaySupervisor(ctx, instance)
+	if err != nil {
+		return stopped, err
+	}
+	if supervised {
+		stopped++
+	}
 	for _, path := range instance.RelayPIDPaths() {
 		r, err := runningContributorAt(ctx, path)
 		if err != nil {
@@ -326,14 +345,16 @@ func StopRelayInstance(ctx context.Context, instance *ProfileStore) (int, error)
 			if err := StopContributor(ctx, instance, *r); err != nil {
 				return stopped, err
 			}
-			stopped++
+			if !supervised {
+				stopped++
+			}
 			continue
 		}
 		ok, err := stopNativeRelay(ctx, path, r)
 		if err != nil {
 			return stopped, err
 		}
-		if ok {
+		if ok && !supervised {
 			stopped++
 		}
 	}
