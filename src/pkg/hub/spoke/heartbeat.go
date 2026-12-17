@@ -3018,6 +3018,12 @@ type HeartbeatProjectConfig struct {
 	// is only meaningful when Forge is "forgejo"; empty = leave the spoke's
 	// forgejo.forgejo_url unchanged.
 	ForgejoURL string `json:"forgejo_url,omitempty"`
+	// Description is the project.description the hive's owner gave in the
+	// hub's Request-a-Hive wizard (#24810). The hub sends it only with an
+	// undelivered claim, and the spoke adopts it only while its own
+	// project.description is blank, so an owner's Settings edit always wins.
+	// Empty = leave the spoke's description unchanged.
+	Description string `json:"description,omitempty"`
 }
 
 // HeartbeatGatewayConfig carries an OpenRouter model gateway (funded via the

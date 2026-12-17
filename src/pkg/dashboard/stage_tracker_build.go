@@ -501,6 +501,11 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		add(it)
 	}
 	addPR := func(repoName string, decisions map[string]Ownership, pr github.PullRequest, verdict *github.MergeVerdict, bucket, bucketReason string) {
+		// A closed or merged PR has no stage; it is finished work, not a row.
+		// The enumeration snapshot may still carry it until the next pass.
+		if strings.EqualFold(pr.State, "closed") {
+			return
+		}
 		pr.Repo = nonEmpty(pr.Repo, repoName)
 		rec, ok := lookup(repoName, pr.Number)
 		if ok && rec.Superseded() {

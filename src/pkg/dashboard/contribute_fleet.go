@@ -344,6 +344,9 @@ type FleetWorkItem struct {
 	// Mode is the fix-pr dispatch mode (spawn / preempt / boundary) for a
 	// repair running beside or instead of the primary task; empty otherwise.
 	Mode string `json:"mode,omitempty"`
+	// PrimaryRef and PrimaryURL mirror the main task from the in-flight repair.
+	PrimaryRef string `json:"primary_ref,omitempty"`
+	PrimaryURL string `json:"primary_url,omitempty"`
 	// URL links the row to its issue or PR when the task carried one.
 	URL string `json:"url,omitempty"`
 	// Who is FleetWhoContributor for a relay-connected contributor's row and
@@ -577,6 +580,8 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 				Who:            FleetWhoContributor,
 				WorkKind:       in.Kind,
 				Mode:           in.Mode,
+				PrimaryRef:     in.PrimaryRef,
+				PrimaryURL:     in.PrimaryURL,
 				URL:            in.URL,
 			})
 		}

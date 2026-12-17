@@ -39,11 +39,14 @@ const (
 
 // RelayStatusV1 is the machine-readable, credential-free status of one relay.
 type RelayStatusV1 struct {
-	Schema    string            `json:"schema" yaml:"schema"`
-	Name      string            `json:"name" yaml:"name"`
-	Hive      string            `json:"hive,omitempty" yaml:"hive,omitempty"`
-	State     string            `json:"state" yaml:"state"`
-	Reason    string            `json:"reason,omitempty" yaml:"reason,omitempty"`
+	Schema string `json:"schema" yaml:"schema"`
+	Name   string `json:"name" yaml:"name"`
+	Hive   string `json:"hive,omitempty" yaml:"hive,omitempty"`
+	State  string `json:"state" yaml:"state"`
+	Reason string `json:"reason,omitempty" yaml:"reason,omitempty"`
+	// Login names the expired sign-in ("ai_tool" or "github") while Reason is
+	// "login_expired" (#24538).
+	Login     string            `json:"login,omitempty" yaml:"login,omitempty"`
 	Isolation *RelayIsolationV1 `json:"isolation,omitempty" yaml:"isolation,omitempty"`
 	Task      *RelayTaskV1      `json:"task" yaml:"task"`
 	// Quota is the reading the relay's quota guard decides on (#24846 H6).
@@ -93,9 +96,17 @@ type relayStatusSnapshot struct {
 		StartedAt  string  `json:"started_at"`
 		Draining   bool    `json:"draining"`
 	} `json:"current_task"`
-	Quota      *RelayQuotaV1 `json:"quota"`
-	IdleReason *string       `json:"idle_reason"`
-	CLIReason  *string       `json:"cli_reason"`
+	Quota *RelayQuotaV1 `json:"quota"`
+	// QuotaHoldReason is the relay's own name for why its quota guard holds,
+	// e.g. "quota_unmeasurable" when no reading is available.
+	QuotaHoldReason *string `json:"quota_hold_reason"`
+	// LoginHold is set while an expired login holds the relay.
+	LoginHold *struct {
+		Reason string `json:"reason"`
+		Login  string `json:"login"`
+	} `json:"login_hold"`
+	IdleReason *string `json:"idle_reason"`
+	CLIReason  *string `json:"cli_reason"`
 	// Drain is true while the relay honours a `hivectl relay drain` request.
 	Drain bool `json:"drain"`
 }
@@ -163,9 +174,17 @@ func InstanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 		status.State, status.Reason = RelayStateIdle, "drained"
 		return status
 	}
+	if snap.LoginHold != nil {
+		status.State, status.Reason = RelayStateHeld, "login_expired"
+		status.Login = snap.LoginHold.Login
+		return status
+	}
 	for _, sub := range snap.Subscriptions {
 		if sub.Readiness == "quota-held" {
 			status.State, status.Reason = RelayStateHeld, "quota_held"
+			if snap.QuotaHoldReason != nil && *snap.QuotaHoldReason == "quota_unmeasurable" {
+				status.Reason = "quota_unmeasurable"
+			}
 			return status
 		}
 	}

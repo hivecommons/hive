@@ -6,7 +6,7 @@ These rules apply to every AI agent (hive agents, Copilot CLI, Claude Code, Code
 
 - **Do not run `go test`, `go build ./...`, `go vet`, `golangci-lint`, or the docs/citation guards locally.** Commit, push, open the PR and read `gh pr checks <n>` plus the failing job log. If CI fails, fix from the log and push again; do not "reproduce locally first". CI is the sole verdict.
 - The only local check worth running is `gofmt -l` on files you changed.
-- **Never run this repository's test suite from inside an agent pane.** Parts of it manage real processes and can kill your own session.
+- **Never run this repository's test suite from inside an agent pane.** Parts of it manage real processes and can kill your own session. `pkg/dashboard`'s test binary enforces this: it exits at once with a message when `HIVE_AGENT_SESSION`, `HIVE_AGENT_ID`, `HIVE_AGENT` or `HIVE_CONTRIBUTOR_MODE=true` is set. Humans can override with `HIVE_ALLOW_LOCAL_GO_TEST=1`; CI sets none of these.
 
 ## Working style
 

@@ -34,6 +34,10 @@ import (
 //     Observed on 2026-11-08: a relay held at 15% of its weekly window kept
 //     the scanner lane "covered" while nobody worked it. A relay too old to
 //     send quota_hold is still counted, as before;
+//   - it has not reported an expired login (login_hold, capability
+//     login_hold_v1): the CLI refuses every prompt until someone signs in, so
+//     the relay is connected and covering nothing. A relay too old to send
+//     login_hold is still counted, as before;
 //   - it has not reported that it is busy on another hive (busy_elsewhere,
 //     capability busy_elsewhere_v1) while holding no task from this one. A
 //     relay subscribed to several hives works one task at a time; while that
@@ -101,7 +105,7 @@ func (h *ContributeWSHub) RoleCoverage(now time.Time) map[string]governor.Contri
 			login = strings.TrimSpace(c.profile.GitHubUsername)
 			tier = c.profile.TrustTier
 		}
-		notTakingWork := c.standbyDeclared || len(c.standby) > 0 || c.quotaHeld || c.busyElsewhereLocked()
+		notTakingWork := c.standbyDeclared || len(c.standby) > 0 || c.quotaHeld || c.loginHeld || c.busyElsewhereLocked()
 		queueEmpty := c.noWorkForWindowLocked(now)
 		c.mu.Unlock()
 		if role == "" || !fresh || login == "" || notTakingWork || queueEmpty {

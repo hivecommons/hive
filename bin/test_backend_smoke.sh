@@ -91,6 +91,8 @@ skip() {
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RELAY="$ROOT/bin/contributor-relay.js"
+# The fake hub has no quota reading; without the opt-out the relay holds (#24538).
+export HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit
 REAL_HOME="$HOME"
 
 SMOKE_BACKENDS="${HIVE_SMOKE_BACKENDS:-claude codex}"

@@ -87,6 +87,13 @@ type ProvisionRequest struct {
 	// before this field existed round-trip unchanged.
 	Country string `json:"country,omitempty"`
 
+	// Description is the requester's one-line answer to "what does this hive
+	// work on?" (#24810), checked with config.ValidateHiveDescription when the
+	// request is filed. Approval copies it onto the hive record, and the claim
+	// push delivers it to the spoke as project.description, the text a hub lists
+	// next to the hive's name. Empty means the requester left it blank.
+	Description string `json:"description,omitempty"`
+
 	// Decision audit. Previously a request only carried its final Status, so
 	// once it left "pending" there was no record of WHO decided, WHEN, or —
 	// for an approval — which hive the requester actually got. That made the
@@ -400,6 +407,9 @@ func (s *HubServer) handleRequestProvision(w http.ResponseWriter, r *http.Reques
 		FullName    string `json:"full_name"`
 		SlackID     string `json:"slack_id"`
 		Country     string `json:"country"`
+		// Description is optional: what the hive works on, for contributors
+		// choosing a hive (#24810).
+		Description string `json:"description"`
 		// Forge optionally names a non-GitHub forge family for the request
 		// (#22076): "forgejo" today. Absent, "" and "github" all mean the
 		// GitHub path below, so every existing caller is unchanged.
@@ -432,6 +442,14 @@ func (s *HubServer) handleRequestProvision(w http.ResponseWriter, r *http.Reques
 	// country is two uppercase letters, and a client that never sends the field
 	// behaves exactly as before this shipped.
 	body.Country = normalizeCountryCode(body.Country)
+	// The description is public text a hub lists next to the hive's name, so it
+	// gets the same rules as the dashboard's Settings field: refused rather
+	// than silently rewritten, so the requester sees why.
+	body.Description = strings.TrimSpace(body.Description)
+	if err := config.ValidateHiveDescription(body.Description); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "description: "+err.Error())
+		return
+	}
 	// Accept a pasted org/repo URL, not just a bare name. Users read
 	// "GitHub Organization" and paste the org's URL; the old validator rejected
 	// ":" and "/" and returned a bare "invalid org name" that explained nothing.
@@ -593,6 +611,7 @@ func (s *HubServer) handleRequestProvision(w http.ResponseWriter, r *http.Reques
 		FullName:     body.FullName,
 		SlackID:      body.SlackID,
 		Country:      body.Country,
+		Description:  body.Description,
 		RequestedAt:  time.Now().UTC().Format(time.RFC3339),
 		Status:       provisionStatusPending,
 	}
@@ -722,6 +741,9 @@ func (s *HubServer) handleApproveProvision(w http.ResponseWriter, r *http.Reques
 	// requested value in its own field is what lets the delivery reconcile below
 	// remain correct — and idempotent — across any number of heartbeats.
 	h.RequestedACMMLevel = acmm
+	// Always overwrite, blank included: a recycled placeholder must not carry
+	// the previous tenant's description to the new owner's hive (#24810).
+	h.Description = pr.Description
 	// Re-arm the level handshake for this claim. A placeholder is reused across
 	// assignments, so a flag left true by a previous tenancy would suppress
 	// delivery for the new owner.
@@ -1516,7 +1538,17 @@ func projectConfigForHiveID(hiveID, curOrg string, curRepos []string, curPrimary
 		}
 	}
 
+	// The requester's description (#24810) rides the claim push only, never a
+	// later URL/ACMM/forge push: once the claim is delivered the spoke's
+	// Settings own project.description, and re-sending it would undo an owner
+	// who cleared it. The spoke also adopts it only while its own is blank.
+	pushDescription := ""
+	if needClaimPush {
+		pushDescription = h.Description
+	}
+
 	return &HeartbeatProjectConfig{
+		Description:  pushDescription,
 		Org:          h.Org,
 		Repos:        pushRepos,
 		PrimaryRepo:  pushPrimary,

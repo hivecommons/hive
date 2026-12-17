@@ -333,6 +333,12 @@
     .hub-skin-option:hover, .hub-skin-option:focus-visible { background: color-mix(in srgb, var(--hub-dashboard-accent) 12%, transparent); }
     .hub-skin-option[aria-pressed="true"] { background: color-mix(in srgb, var(--hub-dashboard-accent) 18%, transparent); font-weight: 700; }
     .hub-skin-more { color: var(--hub-dashboard-muted); font-size: var(--fs-xs); padding: var(--sp-2) var(--sp-3); }
+    /* Named hub sections ("Your Hives", "Hub Banner") share one header recipe:
+       the row wrapper carries the space beneath, the h2 carries the page's
+       section heading type + accent. One rule, so the two headers can never
+       drift apart. */
+    .hub-section-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-6); }
+    .hub-section-heading { font-size: 1.3rem; color: var(--hub-dashboard-accent); margin: var(--sp-0); }
     .hub-skin-more:hover, .hub-skin-more:focus-visible { color: var(--hub-dashboard-text); }
 
     /* ── Beginner rows (hub My Hives, beginner tier) ──
@@ -351,6 +357,13 @@
        0 so it yields space inside the flex head) rather than wrapping over
        three lines; the state and the action never shrink (flex: none). */
     .hub-beginner-name { font-size: var(--fs-lg); font-weight: 800; color: var(--hub-dashboard-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 auto; }
+    /* The name reads as a URL to the hive, not as a bold label: the shared
+       .hive-name-link affordance (blue + the ↗ outbound glyph) carries the
+       colour and the arrow, and this compound rule adds the underline (it
+       wins over .hive-name-link's text-decoration:none by specificity, not
+       source order). Both classes ride the same anchor, so the ellipsis and
+       flex behaviour above still apply. */
+    .hive-name-link.hub-beginner-name-link { text-decoration: underline; }
     .hub-beginner-state { font-size: var(--fs-sm); font-weight: 700; white-space: nowrap; flex: none; }
     .hub-beginner-state--ready { color: var(--green); }
     .hub-beginner-state--attention { color: var(--amber); }
@@ -361,9 +374,11 @@
     .hub-beginner-open { margin-left: auto; flex: none; }
     .hub-beginner-facts { font-size: var(--fs-sm); color: var(--muted); display: flex; align-items: baseline; gap: var(--sp-2) var(--sp-6); flex-wrap: wrap; }
     .hub-beginner-facts a { color: var(--blue); font-weight: 600; }
-    /* The row's people strip: one linked face per person, owner first, each
-       with their country flag beside it when their record carries one. flex:
-       none so the strip keeps its width while the hive name ellipsizes. */
+    /* The row's people strip: one linked face per person, owner first. flex:
+       none so the strip keeps its width while the hive name ellipsizes. The
+       faces alone identify the people; no country flag rides here, because a
+       flag beside a name in a hive listing reads as the hive's country, not
+       the person's, and this row is about the hive. */
     .hub-beginner-people { display: inline-flex; align-items: center; gap: var(--sp-2); flex: none; }
     .hub-beginner-person { display: inline-flex; align-items: center; line-height: 0; }
     /* Wrapper for a member face that has no profile anchor (a non-GitHub
@@ -501,10 +516,11 @@
     .alert-panel.has-critical { border-color: var(--hub-danger-line); background: color-mix(in srgb, var(--red) 6%, transparent); }
     .alert-panel.has-warning { border-color: var(--hub-warning-line); background: color-mix(in srgb, var(--amber) 5%, transparent); }
     .alert-panel-clean { display: flex; align-items: center; gap: var(--sp-4); font-size: var(--fs-sm); color: var(--muted); }
-    .alert-panel-summary { cursor: pointer; justify-content: space-between; }
     .alert-ok { color: var(--green); }
-    .alert-expand-icon { transition: transform .2s; color: var(--muted); }
-    .alert-panel-detail { display: none; margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--border); }
+    /* The detail is the whole panel on the operator tiers, so it is visible
+       by default; tier gating hides the whole #fleet-alerts-panel instead
+       (renderAlertsPanel returns before drawing it for Beginner). */
+    .alert-panel-detail { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--border); }
     .access-note { border-radius: var(--r); padding: var(--sp-5) var(--sp-6); margin-bottom: var(--sp-4); display: flex; align-items: center; gap: 10px; }
     .access-note--warning { background: var(--hub-warning-bg); border: 1px solid var(--hub-warning-line); }
     .access-note--success { background: var(--hub-success-bg); border: 1px solid var(--hub-success-line); }
@@ -1465,11 +1481,11 @@
     </div>
 
     <!-- Spoke pointer: "Your hive X is ready → Open your hive". Sits ABOVE
-         usage/attention/the list so it is the first thing a new owner reads,
-         and tells them the hub is not their hive. Beginner-only (#24723
-         follow-up): the guidance is written for someone who has never seen a
-         hive, which is exactly the Beginner audience, and it was previously
-         hidden from them by an intermediate gate. See renderSpokePointer(). -->
+         usage/attention/the list so it is the first thing a new owner reads.
+         Beginner-only (#24723 follow-up): the guidance is written for someone
+         who has never seen a hive, which is exactly the Beginner audience, and
+         it was previously hidden from them by an intermediate gate. See
+         renderSpokePointer(). -->
     <div id="spoke-pointer" data-experience-control="spoke-pointer" data-ux-tier="beginner" hidden aria-live="polite"></div>
     <!-- Usage renders ABOVE the attention strip on purpose: the strip's drift
          pills filter the hive list, so the strip and the list it narrows must
@@ -1481,13 +1497,19 @@
     <div id="usage-panel" data-hive-section="usage-panel" data-experience-control="usage-panel" data-ux-tier="intermediate" style="display:none;margin-bottom:var(--sp-8)"></div>
     <div id="hive-drift-summary" data-experience-control="drift-summary" data-ux-tier="intermediate" style="display:none"></div>
     <div id="fleet-summary-tiles" data-experience-control="fleet-summary-tiles" data-ux-tier="intermediate" style="display:none"></div>
-    <!-- The panel container itself is NOT tier-gated: beginner needs the
-         "N hive(s) need attention" line inside it. renderAlertsPanel gates
-         the summary line (beginner only) and the detail block separately. -->
+    <!-- The panel container itself is NOT tier-gated in markup:
+         renderAlertsPanel decides, because Beginner renders nothing here at
+         all (its rows already carry the "Needs attention" state word) while
+         intermediate and Full get the attention detail. -->
     <div id="fleet-alerts-panel" style="display:none"></div>
     <div id="hive-view-bar" data-experience-control="view-bar" data-ux-tier="advanced" style="display:none"></div>
     <div id="hive-filter-bar" data-experience-control="filter-bar" data-ux-tier="intermediate" style="display:none"></div>
     <div id="bulk-action-bar" data-experience-control="bulk-bar" data-ux-tier="advanced" style="display:none"></div>
+    <!-- Named section header for the hive list, styled by the same
+         .hub-section-heading rule as the "Hub Banner" section header further
+         down so the page reads as named sections rather than one
+         undifferentiated column. -->
+    <div class="hub-section-header"><h2 class="hub-section-heading">Your Hives</h2></div>
     <div class="hive-layout">
       <div class="facet-shell" id="hive-facet-shell" data-experience-control="facet-rail" data-ux-tier="intermediate">
         <button type="button" class="facet-rail-tab" id="hive-facet-toggle"
@@ -1606,8 +1628,8 @@
     </div>
 
     <div id="hub-banner-section" style="display:none;margin-top:48px">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--sp-6)">
-        <h2 style="font-size:1.3rem;color:var(--hub-dashboard-accent)">Hub Banner</h2>
+      <div class="hub-section-header">
+        <h2 class="hub-section-heading">Hub Banner</h2>
         <button class="hv-btn btn-primary btn-primary btn-danger" id="btn-clear-banner" style="display:none" onclick="clearHubBanner()">Clear All Banners</button>
       </div>
       <div id="active-banner-display" style="display:none;padding:var(--sp-6);border-radius:8px;border:1px solid var(--border);background:var(--surface);margin-bottom:var(--sp-6)">
@@ -1827,8 +1849,7 @@
       'version-detail':        { tier: 'advanced' },     // Version SHA badge, behind count, next check, Upgrade now, auto-upgrade select (Full only)
       'fleet-table-advanced':        { tier: 'advanced' },     // Wide fleet table advanced columns (Full only)
       'public-hives-expanded':        { tier: 'intermediate' }, // Public Hives list expanded by default (intermediate+)
-      'alerts-detail':        { tier: 'intermediate' }, // Attention needed detail (vs beginner's one-line summary) (intermediate+)
-      'beginner-alert-line':        { tier: 'beginner' },     // Beginner's one-line "N hive(s) need attention" summary (beginner only)
+      'alerts-detail':        { tier: 'intermediate' }, // Attention needed detail; Beginner carries no page-level strip, only the per-row state word (intermediate+)
       'usage-split':        { tier: 'advanced' },     // Per-owner/per-cluster split (vs totals) (Full only)
       'channel-detail':        { tier: 'advanced' },     // Candidate/edge SHA lines (Full only)
     };
@@ -1853,6 +1874,20 @@
     function hubExperienceShows(normalized, requiredTier) {
       if (requiredTier === 'beginner') return normalized === 'beginner';
       return hubExperienceTierRank(normalized) >= hubExperienceTierRank(requiredTier);
+    }
+    /* hubAdminSectionsVisible: whether the hub-admin-only sections (the
+       "Hub Admin - Users" card and the "Hub Banner" card) may render for this
+       viewer. TWO gates, both required:
+         - isAdmin: the same data.hub_admin signal that drives the "Hub Admin"
+           role text in the navbar. A read-only "View as <user>" session
+           reports hub_admin=false, so an impersonating admin cannot leak the
+           operator console into the user's own view.
+         - tier: Beginner is a task view for someone who has never seen a
+           hive; a user roster and a banner composer are not part of it.
+       Pure so both the render path and the tier switch can call it, and so
+       it can be exercised without a DOM. */
+    function hubAdminSectionsVisible(isAdmin, tier) {
+      return !!isAdmin && tier !== 'beginner';
     }
     function hubExperienceApplyTier(tier) {
       var normalized = HUB_EXPERIENCE_TIERS.indexOf(tier) >= 0 ? tier : HUB_EXPERIENCE_DEFAULT_TIER;
@@ -1888,11 +1923,18 @@
       // Body classes for CSS fallbacks
       document.body.classList.remove('xp-tier-beginner', 'xp-tier-intermediate', 'xp-tier-advanced');
       document.body.classList.add('xp-tier-' + normalized);
+      /* Admin-only sections are gated on BOTH admin identity and tier, so a
+         tier switch must re-evaluate them: switching to Beginner has to hide
+         "Hub Admin - Users" and "Hub Banner" immediately, and switching back
+         has to restore them for an admin. Guarded because an extracted-script
+         harness evaluates this section without the rest of the page. */
+      if (typeof hubApplyAdminSectionVisibility === 'function') hubApplyAdminSectionVisibility();
     }
     /* hubExperienceRepaint re-renders the blocks whose CONTENT depends on the
        tier (not just their visibility): the beginner card list vs the fleet
-       table, the beginner alerts line vs the detail, and the usage summary
-       line. Guarded so it is a no-op before the first data lands. */
+       table, the attention detail (which Beginner omits entirely), and the
+       usage summary line. Guarded so it is a no-op before the first data
+       lands. */
     function hubExperienceRepaint() {
       try {
         if (typeof renderAlertsPanel === 'function') renderAlertsPanel();
@@ -5672,7 +5714,7 @@
        When displayUrl is empty (unclaimed placeholder, or vanity adoption
        skipped) there is nothing friendlier to show, so href stays the /open
        url and behavior is byte-for-byte what it was before. */
-    function ssoDisplayLink(openUrl, displayUrl, text, cls) {
+    function ssoDisplayLink(openUrl, displayUrl, text, cls, extraCls) {
       var shown = displayUrl || openUrl;
       var navAttr = displayUrl ? ' ' + SSO_NAV_ATTR + '="' + esc(openUrl) + '"' : '';
       /* The bold hive-name variant carries the "Open hive ↗" glyph
@@ -5682,8 +5724,9 @@
       var isName = cls === 'hive-name-link';
       var glyph = isName ? '<span class="open-glyph" aria-hidden="true">↗</span>' : '';
       var title = isName ? 'Open this hive’s dashboard (Guide, settings, GitHub App install live there)' : 'Open dashboard';
+      var allClasses = cls + (extraCls ? ' ' + extraCls : '');
       return '<a href="' + esc(shown) + '" target="_blank"' + navAttr +
-        ' class="' + cls + '" title="' + title + '">' + esc(text) + glyph + '</a>';
+        ' class="' + allClasses + '" title="' + title + '">' + esc(text) + glyph + '</a>';
     }
 
     /* One delegated listener rather than per-row handlers: the table is
@@ -7225,29 +7268,23 @@
       el.style.display = '';
     }
 
-    /* renderAlertsPanel draws the "Attention needed" panel above the hive list.
+    /* renderAlertsPanel draws the "Attention needed" detail above the hive list.
        When the fleet is clean it renders one quiet line instead of hiding
        entirely, so the operator can trust that the check actually ran.
-       Experience tier gating: beginner sees a summary line that expands on click;
-       intermediate+ sees full detail. */
-    /* Beginner expansion state for the alerts panel: once a beginner clicks
-       the "N hive(s) need attention" line, the detail stays open across the
-       30s poll re-renders until the tier changes. */
-    var _alertDetailExpanded = false;
-    /* hubBeginnerShowAttention is the one link a beginner gets for problems:
-       it opens the attention detail and scrolls it into view. Plain words,
-       no severity pills, no type chips. */
-    function hubBeginnerShowAttention() {
-      _alertDetailExpanded = true;
-      if (typeof renderAlertsPanel === 'function') renderAlertsPanel();
-      var panel = document.getElementById('fleet-alerts-panel');
-      if (panel && typeof panel.scrollIntoView === 'function') {
-        panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-    }
+       Experience tier gating: the panel belongs to the operator tiers only.
+       Beginner already carries a plain state word on every row ("Needs
+       attention"), so a second page-level summary repeated the same fact -
+       and counted ALERTS rather than hives, which is how "2 hives need
+       attention" could sit above a list of one. */
     function renderAlertsPanel() {
       var panel = document.getElementById('fleet-alerts-panel');
       if (!panel) return;
+      var isBeginner = (typeof hubExperiencePersistedTier === 'function' && hubExperiencePersistedTier() === 'beginner');
+      if (isBeginner) {
+        panel.style.display = 'none';
+        panel.innerHTML = '';
+        return;
+      }
       var summary = _fleetAlerts || EMPTY_ALERT_SUMMARY;
       var all = summary.alerts || [];
       var counts = summary.countsBySeverity || {};
@@ -7274,9 +7311,6 @@
           ackedRows + '</div>';
         return;
       }
-
-      // Check experience tier for gating detail level
-      var isBeginner = (typeof hubExperiencePersistedTier === 'function' && hubExperiencePersistedTier() === 'beginner');
 
       var cls = 'alert-panel';
       if (counts.critical) cls += ' has-critical';
@@ -7316,21 +7350,9 @@
           (_alertShowAcked ? 'Hide' : 'Show') + ' ' + ackedTotal + ' acknowledged</button>'
         : '';
 
-      /* ONE markup for every tier: the beginner summary line is gated
-         data-ux-tier="beginner" (beginner only, via CSS), and the detail
-         block carries data-experience-control="alerts-detail" with the
-         xp-tier-hidden class applied at render time while the viewer is a
-         beginner who has not clicked the line yet. hubBeginnerShowAttention
-         clears that state; intermediate and Full always see the detail. */
-      var detailHidden = isBeginner && !_alertDetailExpanded;
-      var beginnerLine = '<div class="alert-panel-clean alert-panel-summary" data-experience-control="beginner-alert-line" data-ux-tier="beginner">' +
-        '<a href="#" onclick="hubBeginnerShowAttention();return false" style="display:flex;align-items:center;gap:var(--sp-3);color:inherit;text-decoration:none">' +
-          '<span class="alert-ok">&#9888;</span>' +
-          '<span><b>' + total + (total === 1 ? ' hive needs' : ' hives need') + ' attention.</b> See what needs fixing.</span>' +
-        '</a>' +
-        '<span class="alert-expand-icon"' + (detailHidden ? '' : ' rotated') + '>&#9656;</span>' +
-      '</div>';
-      var detail = '<div id="fleet-alerts-detail" data-experience-control="alerts-detail" class="alert-panel-detail' + (detailHidden ? ' xp-tier-hidden' : '') + '">' +
+      /* Operator tiers only (Beginner returned above): the detail block is
+         the whole panel, so the panel carries no summary line of its own. */
+      var detail = '<div id="fleet-alerts-detail" data-experience-control="alerts-detail" class="alert-panel-detail">' +
         '<div class="alert-panel-head">' +
           '<div class="alert-panel-title"><span>&#9888;</span><span>Attention needed</span></div>' +
           '<div style="display:flex;gap:var(--sp-3);flex-wrap:wrap">' + pills + '</div>' +
@@ -7341,7 +7363,7 @@
         ackNote +
       '</div>';
 
-      panel.innerHTML = '<div class="' + cls + '">' + beginnerLine + detail + '</div>';
+      panel.innerHTML = '<div class="' + cls + '">' + detail + '</div>';
     }
 
     /* ALERT_SEVERITY_COLORS maps a severity to its chip colour, derived from
@@ -8193,6 +8215,18 @@
       renderHives(_allDashHives, true);
     }
 
+    /* hubHiveRendersInTier: whether this tier actually draws a row/card for
+       the hive. The attention counts MUST be taken over this same set, or the
+       headline can claim more hives than the viewer can see: Beginner drops
+       placeholders and any hive with no usable open link, while the operator
+       tiers draw every assigned hive. Counting over the rendered set is what
+       keeps "N hives need attention" equal to the list beneath it. */
+    function hubHiveRendersInTier(h, tier) {
+      if (!h || isPlaceholderHive(h)) return false;
+      if (tier === 'beginner') return !!spokeOpenLink(h, 'x', 'hive-name-link');
+      return true;
+    }
+
     /* renderDriftSummary draws the "N hives need attention" strip above the
        table, broken down by drift kind and clickable to filter.
 
@@ -8200,17 +8234,21 @@
        the status chips: an unassigned placeholder is never flagged for the
        claimed-hive concerns (no App, ACMM 0, no agents) server-side, and
        scoping the summary the same way keeps the headline count equal to the
-       number of rows a human can actually act on. */
+       number of rows a human can actually act on. Hives this tier does not
+       render are skipped as well, so the headline can never exceed the list
+       the viewer sees. */
     function renderDriftSummary(assignedHives) {
       var el = document.getElementById('hive-drift-summary');
       if (!el) return;
       var hives = assignedHives || [];
+      var tier = (typeof hubExperiencePersistedTier === 'function') ? hubExperiencePersistedTier() : HUB_EXPERIENCE_DEFAULT_TIER;
 
       var hivesWithDrift = 0;
       var worstOverall = '';
       var kindCounts = {};   // kind -> number of HIVES carrying it
       var kindWorst = {};    // kind -> worst severity seen for that kind
       for (var i = 0; i < hives.length; i++) {
+        if (!hubHiveRendersInTier(hives[i], tier)) continue;
         var d = driftOf(hives[i]);
         if (!d.count) continue;
         hivesWithDrift++;
@@ -10157,12 +10195,12 @@
        resolved base (vanity host) as the display url (ssoDisplayLink); other
        rows link their resolved base. Empty when the row itself would render a
        non-link name. */
-    function spokeOpenLink(h, text, cls) {
+    function spokeOpenLink(h, text, cls, extraCls) {
       var rb = resolvedBase(h);
       var openUrl = hiveOpenURL(h);
       var dh = openUrl || rb;
       if (!dh) return '';
-      return ssoDisplayLink(dh, openUrl && rb ? rb : '', text, cls);
+      return ssoDisplayLink(dh, openUrl && rb ? rb : '', text, cls, extraCls);
     }
 
     function spokePointerFixLine(h) {
@@ -10174,7 +10212,6 @@
         '<span class="spoke-callout-crumb"><span>Open it</span> &rarr; <span>&#129517; Guide</span> &rarr; <span>Install the Forge App</span></span></div>';
     }
 
-    var SPOKE_POINTER_LIST_LINE = '<div class="spoke-callout-line">The hub only <b>lists</b> hives. Your hive’s own dashboard, <b>&#129517; Guide</b>, settings and the <b>GitHub App install</b> live inside the hive.</div>';
     var SPOKE_POINTER_MENU_LINE = '<div class="spoke-callout-line">Use <span class="spoke-kbd-dots" aria-label="the row menu">&#8942;</span> on your hive’s row to manage <b>permissions</b>, <b>pause</b>, <b>funding</b> or <b>delete</b>.</div>';
 
     function spokeDismissButton(idsCsv) {
@@ -10186,8 +10223,7 @@
       return '<div class="spoke-callout" role="status" data-hive-id="' + escAttr(h.id) + '">' +
         '<div class="spoke-callout-title"><span>Your hive</span>' + spokeOpenLink(h, name, 'hive-name-link') +
         '<span>is ready</span><span class="text-muted">&rarr;</span>' + spokeOpenLink(h, 'Open your hive ↗', 'spoke-open-btn') + '</div>' +
-        SPOKE_POINTER_LIST_LINE + spokePointerFixLine(h) + SPOKE_POINTER_MENU_LINE +
-        spokeDismissButton(String(h.id)) + '</div>';
+        SPOKE_POINTER_MENU_LINE + spokePointerFixLine(h) + spokeDismissButton(String(h.id)) + '</div>';
     }
 
     function spokeCalloutCompact(hives) {
@@ -10202,7 +10238,7 @@
       var ids = hives.map(function(h) { return String(h.id); }).join(',');
       return '<div class="spoke-callout" role="status">' +
         '<div class="spoke-callout-title"><span>Your hives are ready</span><span class="text-muted">&rarr;</span>' + links + '</div>' +
-        SPOKE_POINTER_LIST_LINE + fix + SPOKE_POINTER_MENU_LINE + spokeDismissButton(ids) + '</div>';
+        SPOKE_POINTER_MENU_LINE + fix + spokeDismissButton(ids) + '</div>';
     }
 
     /* renderSpokePointer draws the callout(s) for the viewer's own hives:
@@ -10243,15 +10279,16 @@
     /* ---- Beginner rows --------------------------------------------------
        The beginner tier replaces the fleet table with ONE full-width row per
        assigned hive, written for someone who has never seen a hive. Each row
-       carries exactly: the hive's name (one line where possible), a plain
-       state word (Ready / Needs attention / Setting up), what the hive works
-       on (the repo as owner/name, linked to the forge it lives on), one
-       honest activity line, and exactly one primary action ("Open your
-       hive"). The page-level "N hives need attention" line (the alerts
-       panel's beginner summary) is the single pointer into what needs
-       fixing, so the row itself carries no fix link. No severity pills, no
-       type chips, no hashes, no "behind by 24". Placeholders (unassigned
-       pool slots) are operator inventory and never render here. */
+       carries exactly: the hive's name (one line where possible, linked to
+       the hive), a plain state word (Ready / Needs attention / Setting up),
+       what the hive works on (the repo as owner/name, linked to the forge it
+       lives on), one honest activity line, and exactly one primary action
+       ("Open your hive"). The row's own state word is the whole attention
+       story on this tier - there is no page-level "N hives need attention"
+       strip above the list, since it repeated that word and counted alerts
+       rather than hives. No severity pills, no type chips, no hashes, no
+       "behind by 24". Placeholders (unassigned pool slots) are operator
+       inventory and never render here. */
     function hiveBeginnerNeedsAttention(h) {
       if (!h) return false;
       if (!h.online) return true;
@@ -10382,9 +10419,7 @@
     /* beginnerPersonHTML: one face for the row's people strip. GitHub members
        go through accessFace -> linkedAvatar -> avatarProfileLink, so the face
        links to their profile; a non-GitHub (OIDC) member gets the
-       provider-stored avatar or initials, wrapped so the tooltip survives. The
-       country flag sits beside the face and renders not at all when the member
-       has no country on file. */
+       provider-stored avatar or initials, wrapped so the tooltip survives. */
     function beginnerPersonHTML(a) {
       var uname = String((a && a.username) || '');
       var role = String((a && a.role) || '');
@@ -10395,7 +10430,7 @@
       if ((a.provider || identityProviderFromKey(uname)) !== 'github') {
         face = '<span class="hub-beginner-person-face" title="' + escAttr(title) + '">' + face + '</span>';
       }
-      return '<span class="hub-beginner-person">' + face + countryFlagHTML(a.country) + '</span>';
+      return '<span class="hub-beginner-person">' + face + '</span>';
     }
 
     function beginnerPeopleHTML(h) {
@@ -10469,6 +10504,19 @@
         '</div>';
     }
 
+    /* beginnerNameHTML: the row's hive name as the DOOR to the hive, not a
+       label. It reuses the page's existing outbound affordance - the
+       .hive-name-link class that carries the blue colour and the ↗ glyph via
+       ssoDisplayLink - and adds .hub-beginner-name-link for the underline, so
+       the name reads as a URL. .hub-beginner-name keeps the one-line ellipsis
+       and flex sizing the row needs. Falls back to plain text only when the
+       hive has no usable link (renderBeginnerHives already drops those rows). */
+    function beginnerNameHTML(h, text) {
+      var link = spokeOpenLink(h, text, 'hive-name-link', 'hub-beginner-name hub-beginner-name-link');
+      if (link) return link;
+      return '<span class="hub-beginner-name">' + esc(text) + '</span>';
+    }
+
     function renderBeginnerHives(assignedHives) {
       var out = '';
       (assignedHives || []).forEach(function (h) {
@@ -10492,7 +10540,7 @@
         out += '<div class="hub-beginner-card">' +
           '<div class="hub-beginner-card-head">' +
             (people ? people : '') +
-            '<span class="hub-beginner-name">' + esc(label.line1) + '</span>' +
+            beginnerNameHTML(h, label.line1) +
             '<span class="hub-beginner-state ' + state.cls + '">' + state.word + '</span>' +
             open +
           '</div>' +
@@ -15303,19 +15351,63 @@
       if (el) el.style.display = _adminExpandedUsers[username] ? '' : 'none';
     }
     var _adminLoading = false;
+    /* hubAdminSectionNodes: the four controls the admin console owns. Kept in
+       one place so every path that shows or hides them agrees. */
+    function hubAdminSectionNodes() {
+      return {
+        nps: document.getElementById('nps-section'),
+        users: document.getElementById('admin-section'),
+        banner: document.getElementById('hub-banner-section'),
+        sendBanner: document.getElementById('btn-send-banner-top')
+      };
+    }
+    /* hubApplyAdminSectionVisibility pushes the (admin identity AND tier) gate
+       onto the DOM. Hiding always wins. SHOWING only happens once the server
+       has confirmed the viewer is an admin (_adminLoaded), so a slow or
+       failed auth payload can never flash the console; after that, a tier
+       switch back above Beginner restores it immediately instead of waiting
+       for the next poll. The NPS card is left alone - loadAdminNPS owns its
+       own visibility (#20197). */
+    function hubApplyAdminSectionVisibility() {
+      var nodes = hubAdminSectionNodes();
+      var allowed = hubAdminSectionsVisible(_isAdmin, hubExperiencePersistedTier());
+      if (!allowed) {
+        if (nodes.nps) nodes.nps.hidden = true;
+        if (nodes.users) nodes.users.style.display = 'none';
+        if (nodes.banner) nodes.banner.style.display = 'none';
+        if (nodes.sendBanner) nodes.sendBanner.style.display = 'none';
+        return;
+      }
+      if (!_adminLoaded) return;
+      if (nodes.users) nodes.users.style.display = '';
+      if (nodes.banner) nodes.banner.style.display = '';
+      if (nodes.sendBanner) nodes.sendBanner.style.display = '';
+    }
     async function loadAdminUsers() {
+      /* Two gates before we even ask: a non-admin (including a read-only
+         "View as <user>" session) and Beginner never get the operator
+         sections, so no admin request is made on their behalf and no
+         late-arriving response can paint them in. */
+      if (!hubAdminSectionsVisible(_isAdmin, hubExperiencePersistedTier())) {
+        hubApplyAdminSectionVisibility();
+        return;
+      }
       if (_adminLoading) return;
       _adminLoading = true;
       try {
         var resp = await fetch('/api/saas/admin/users');
         if (resp.status === 403) {
-          if (!_adminLoaded) { document.getElementById('nps-section').hidden = true; document.getElementById('admin-section').style.display = 'none'; document.getElementById('hub-banner-section').style.display = 'none'; document.getElementById('btn-send-banner-top').style.display = 'none'; }
+          if (!_adminLoaded) { hubApplyAdminSectionVisibility(); }
           return;
         }
         _adminLoaded = true;
+        /* A successful response still passes the same gate: an impersonated
+           session must never reveal the console even if the endpoint answers
+           (for example a read-only passthrough that reads as the real admin). */
+        hubApplyAdminSectionVisibility();
+        if (!hubAdminSectionsVisible(_isAdmin, hubExperiencePersistedTier())) return;
         /* nps-section is unhidden by loadAdminNPS, and only when NPS is on
            for this hub or has responses (#20197). */
-        document.getElementById('admin-section').style.display = '';
         var navFleet = document.getElementById('nav-fleet');
         if (navFleet) navFleet.style.display = '';
         /* The section is display:none until the admin check passes, so this is
@@ -15323,8 +15415,6 @@
            onto real DOM. Idempotent, so running it on every poll is fine. */
         applyAdminNPSCollapsed();
         applyAdminUsersCollapsed();
-        document.getElementById('hub-banner-section').style.display = '';
-        document.getElementById('btn-send-banner-top').style.display = '';
         loadActiveBanner();
         loadHubNotifications();
         loadHubAdmins();
@@ -15339,7 +15429,7 @@
         /* NPS card (#9610): same admin poll, same not-awaited rule. */
         loadAdminNPS();
       } catch(e) {
-        if (!_adminLoaded) { document.getElementById('nps-section').hidden = true; document.getElementById('admin-section').style.display = 'none'; }
+        if (!_adminLoaded) hubApplyAdminSectionVisibility();
       } finally {
         _adminLoading = false;
       }

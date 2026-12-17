@@ -678,3 +678,71 @@ func TestExport(t *testing.T) {
 		t.Fatalf("export without an index = %+v, %v", out, err)
 	}
 }
+
+// TestOwnerListPlusMeEqualsAggregateTotal pins why the owner page's people
+// array is one shorter than the Customers widget's Total: List returns the
+// viewer's own profile as Me and deliberately omits it from People, while the
+// widget aggregate counts every profile in the store. The Customers page
+// already compensates with (People + 1) in its summary, so the two surfaces
+// describe the same base. Adding a second viewer does not move the aggregate:
+// only the owner's own Me row is excluded, and ensure-me makes it a real
+// stored profile first.
+func TestOwnerListPlusMeEqualsAggregateTotal(t *testing.T) {
+	s := newService(t)
+	for _, login := range []string{"ada", "grace"} {
+		if _, err := s.Add(ownerV, login, []Identity{{Kind: KindGitHub, Value: login}}); err != nil {
+			t.Fatalf("Add %s: %v", login, err)
+		}
+	}
+
+	list, err := s.List(ownerV)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	stats := s.Stats()
+
+	// The aggregate counts Me; the list returns it separately.
+	if len(list.People) != 2 {
+		t.Fatalf("owner People = %d, want 2 (Me excluded)", len(list.People))
+	}
+	if list.Me.Identity(KindHiveUser) != ownerV.User {
+		t.Fatalf("owner Me = %+v", list.Me)
+	}
+	for _, p := range list.People {
+		if p.ID == list.Me.ID {
+			t.Fatalf("Me (%s) appears in People", list.Me.ID)
+		}
+	}
+	if stats.Total != len(list.People)+1 {
+		t.Fatalf("Total = %d, want owner People %d + Me", stats.Total, len(list.People))
+	}
+	if stats.Total != 3 {
+		t.Fatalf("Total = %d, want 3 (two added plus ensure-me)", stats.Total)
+	}
+
+	// Forgotten profiles leave the store, so they leave both counts together:
+	// a delete cannot make the list and the aggregate disagree.
+	forgotten := list.People[0]
+	if _, err := s.Forget(ownerV, forgotten.ID); err != nil {
+		t.Fatalf("Forget: %v", err)
+	}
+	after, err := s.List(ownerV)
+	if err != nil {
+		t.Fatalf("List after Forget: %v", err)
+	}
+	if got := s.Stats().Total; got != len(after.People)+1 {
+		t.Fatalf("after Forget Total = %d, want People %d + Me", got, len(after.People))
+	}
+
+	// A non-owner full viewer sees the owner's Me as an ordinary person but
+	// not their own, so the split is per viewer, not a global exclusion.
+	// Listing as that viewer also ensures their profile, which the aggregate
+	// then counts.
+	rwList, err := s.List(rwV)
+	if err != nil {
+		t.Fatalf("read-write List: %v", err)
+	}
+	if len(rwList.People)+1 != s.Stats().Total {
+		t.Fatalf("read-write People = %d, want one fewer than Total %d", len(rwList.People), s.Stats().Total)
+	}
+}

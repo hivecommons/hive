@@ -11,6 +11,48 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.269.1)
+
+### Changed
+
+- The hub My Hives page now names the hive list "Your Hives", shows each beginner hive name as an underlined outbound link with the usual arrow, drops the country flags from the row faces, and removes the redundant "N hives need attention" beginner strip whose count reported alerts rather than hives. The "Hub Admin - Users" and "Hub Banner" sections are now hidden from non-admins (including a read-only "View as" session) and from the Beginner tier.
+
+### Fixed
+
+- Fix-loop stall alerts now use the same head age across CI reruns, so a rerun without a push cannot postpone escalation or produce a duplicate audit event ([#24842](https://github.com/hivecommons/hive/issues/24842)).
+
+## 2026-12-17 (v6.269.0)
+
+### Added
+
+- The Request-a-Hive wizard now asks what the hive works on, prefilled from the repository's GitHub description, and the provisioned hive starts with that text as its `project.description`, so contributors choosing a hive see more than a project name. The field follows the same 200-character plain-text rules as the dashboard's Settings field ([#24810](https://github.com/hivecommons/hive/issues/24810)).
+
+### Fixed
+
+- Inbox stars now stick, a starred item highlights its whole card, and the rename pencil sits on the title line beside the name it edits ([#24826](https://github.com/hivecommons/hive/pull/24826)). Flag, read and folder moves sent the item id under the wrong field name, so the server answered 200 with nothing changed and the star vanished on the next refresh; those writes now carry `item_id`, a write that addresses no item is refused, and the Inbox keeps each viewer's mail state across reloads.
+- The fix-pr lease sweep no longer re-arms an expired lease for a connected relay that has reported no `task_progress` since the lease was armed: the dispatch is revoked on that connection (`task_revoke`) and requeued with reason `relay-never-reported`, so a relay that has gone quiet no longer holds its rework — and every other relay's fix slot — until its socket drops. A relay that keeps reporting progress keeps its dispatch as before, and a fix running as the relay's primary task now renews its lease through its own progress reports. Fixes hivecommons/hive#24852.
+
+## 2026-12-17 (v6.268.1)
+
+### Fixed
+
+- The Activity Monitor no longer lists closed or merged PRs in the "Needs human" chip or tracker rows. The `addPR` builder now filters out `State == "closed"` items before they enter the tracker, matching the behavior `addIssue` already had for issues. Fixes stale rows that inflated the count and caused decision endpoint "is not open" errors ([#24830](https://github.com/hivecommons/hive/pull/24830)).
+
+## 2026-12-17 (v6.268.0)
+
+### Added
+
+- `hivectl hives set --shares` and the `shares` Commons strategy split a relay's tasks between its hives by share, `hivectl hives relay edit` changes a saved relay's model and effort, and `hives repos` edits, `hives strategy` and `hives set` print `hive.result` objects with `-o json`; all three are advertised in `hivectl capabilities` ([#24846](https://github.com/hivecommons/hive/issues/24846), H7, H8, H11).
+- Contributor registration can name the client it came through (`client: {name, version}`); hivectl sends `hivectl` by default (override with `--client-name`/`--client-version` or `HIVE_CLIENT_NAME`/`HIVE_CLIENT_VERSION`), the terminal UI `terminal-ui`, the hivectl web page `web` and `just contribute-setup` `contribute-setup`. The hub keeps the first registration's client and the hive owner sees counts per client at `GET /api/contributors/registration-clients`.
+
+### Changed
+
+- The fleet card's "Not dispatched" line under a rework alert now appears only when the contributor or an operator can act on it (relay offline, too old for fix-pr, repo scope unconfirmed, quota-held, or rework given up after repeated failures), in plain words with times in the viewer's zone; self-clearing dispatcher reasons and the fix queue depth move under Relay details ([#24840](https://github.com/hivecommons/hive/issues/24840)).
+
+### Fixed
+
+- The sandbox GitHub read relay now accepts a plain-HTTP `CONNECT` on its port as well as TLS, so Python `urllib` and `http.client` (which cannot do TLS to a proxy) reach `api.github.com` through the relay instead of failing with "Remote end closed connection without response" (#24623).
+
 ## 2026-12-17 (v6.267.0)
 
 ### Added

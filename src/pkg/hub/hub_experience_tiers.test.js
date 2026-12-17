@@ -184,6 +184,34 @@ test('clicking outside the tier options does not switch tiers', () => {
     'an unrelated click must not change the tier');
 });
 
+test('admin sections require BOTH hub_admin and a non-beginner tier', () => {
+  const h = harness();
+  // The shipped predicate is what loadAdminUsers and the tier switch call.
+  // A non-admin (including a read-only "View as <user>" session, whose auth
+  // payload reports hub_admin=false) never sees the operator console, and
+  // neither does anyone on Beginner, however privileged.
+  assert.equal(typeof h.context.hubAdminSectionsVisible, 'function',
+    'hubAdminSectionsVisible must be defined in the shipped experience section');
+  const visible = h.context.hubAdminSectionsVisible;
+
+  assert.equal(visible(true, 'intermediate'), true, 'an admin at Intermediate sees the console');
+  assert.equal(visible(true, 'advanced'), true, 'an admin at Full sees the console');
+  assert.equal(visible(true, 'beginner'), false, 'Beginner hides the console even for an admin');
+  assert.equal(visible(false, 'beginner'), false, 'a non-admin beginner never sees the console');
+  assert.equal(visible(false, 'intermediate'), false, 'a read-only non-admin at Intermediate must not see the console');
+  assert.equal(visible(false, 'advanced'), false, 'a read-only non-admin at Full must not see the console');
+  assert.equal(visible(undefined, 'advanced'), false, 'an unresolved identity is not an admin');
+});
+
+test('switching to Beginner re-evaluates the admin sections without throwing', () => {
+  const h = harness();
+  // The harness has no admin DOM nodes, which is the point: the extracted
+  // section must survive the call (the real applier is guarded by typeof) and
+  // still apply the tier class so CSS-side hiding works.
+  assert.doesNotThrow(() => h.fire('click', { target: h.tierButtons[0] }));
+  assert.ok(h.body.classList.contains('xp-tier-beginner'));
+});
+
 test('settings popover opens on click, Escape closes it and returns focus', () => {
   const h = harness();
   // Clicking the gear opens the popover and moves focus into it.

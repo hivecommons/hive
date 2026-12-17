@@ -33,12 +33,10 @@ type fixLoopHead struct {
 	audited bool
 }
 
-// fixLoopStallTracker remembers, across eval cycles, when this process first
-// saw each red hive PR's current head. The snapshot carries no head push
-// time, and the PR's updatedAt moves with every comment (the hive's own CI
-// triage notes kept dead loops looking busy, #24842), so the first-seen time
-// of the head SHA is the stall clock. A restart resets it, which only delays
-// an alert by up to one stall window.
+// fixLoopStallTracker remembers when this process first saw each tracked PR's
+// current head, regardless of CI status. The snapshot carries no head push
+// time, and comments move updatedAt, so the head's first-seen time is the
+// stall clock. A restart resets it.
 type fixLoopStallTracker struct {
 	mu    sync.Mutex
 	heads map[string]fixLoopHead
@@ -46,16 +44,13 @@ type fixLoopStallTracker struct {
 
 var fixLoopStalls = &fixLoopStallTracker{heads: map[string]fixLoopHead{}}
 
-// fixLoopStallCandidate reports whether pr is a hive PR whose red CI is the
-// fix loop's to repair: settled red, pushable, and not deferred to a shared
-// incident, external CI or an infrastructure triage.
-func fixLoopStallCandidate(pr github.PullRequest) bool {
-	if !pr.AppAuthored && !pr.HiveAttributed {
-		return false
-	}
-	if pr.Draft || pr.FromFork || pr.HeadSHA == "" {
-		return false
-	}
+func fixLoopStallTrackable(pr github.PullRequest) bool {
+	return (pr.AppAuthored || pr.HiveAttributed) && !pr.Draft && !pr.FromFork && pr.HeadSHA != ""
+}
+
+// fixLoopStallSettledRed reports whether CI is red and the fix loop's to
+// repair, rather than still running or deferred to another triage path.
+func fixLoopStallSettledRed(pr github.PullRequest) bool {
 	if pr.CIStatus != "failure" || pr.CIChecksRunning {
 		return false
 	}
@@ -84,7 +79,7 @@ func runFixLoopStallDetector(cfg *config.Config, actionable *github.ActionableRe
 	defer tracker.mu.Unlock()
 	seen := map[string]struct{}{}
 	for _, pr := range actionable.PRs.Items {
-		if !fixLoopStallCandidate(pr) {
+		if !fixLoopStallTrackable(pr) {
 			continue
 		}
 		key := fmt.Sprintf("%s#%d", pr.Repo, pr.Number)
@@ -94,7 +89,7 @@ func runFixLoopStallDetector(cfg *config.Config, actionable *github.ActionableRe
 			h = fixLoopHead{sha: pr.HeadSHA, since: now}
 		}
 		stalled := now.Sub(h.since)
-		if stalled >= stallAfter {
+		if stalled >= stallAfter && fixLoopStallSettledRed(pr) {
 			id := fixLoopStallAlertPrefix + key
 			keep[id] = struct{}{}
 			sink.AddSystemAlert(id, "warning", fmt.Sprintf(
@@ -103,7 +98,7 @@ func runFixLoopStallDetector(cfg *config.Config, actionable *github.ActionableRe
 			if !h.audited {
 				h.audited = true
 				sink.AuditLog("system", fixLoopStallAuditAction, fmt.Sprintf(
-					"pr=%s head=%s red_since=%s stall_after=%s",
+					"pr=%s head=%s head_first_seen=%s stall_after=%s",
 					key, pr.HeadSHA, h.since.UTC().Format(time.RFC3339), stallAfter), pr.HiveAgent)
 				logger.Warn("fix loop stalled on red PR", "pr", key, "head", pr.HeadSHA, "since", h.since, "agent", pr.HiveAgent)
 			}

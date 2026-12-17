@@ -565,10 +565,6 @@
       } else {
         actions += '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-share" data-action="inboxShare" data-arg0="' + src + '" data-arg1="' + id + '" aria-label="Share" title="Share: file this item in the hive, or copy a link to it (not the recording)" data-arg-types="s,s,t" aria-haspopup="menu" aria-expanded="false">' + inboxIconSvg('share') + '</button>';
       }
-      // ✏ Rename: every item kind has one (inbox-rename.js), so an item
-      // the source never named (a Plaud recording listed as its timestamp)
-      // can be given a name a person recognizes.
-      if (typeof inboxRenameButtonHtml === 'function') actions += inboxRenameButtonHtml(it);
       // Move to folder: the keyboard-accessible filing path, so drag and
       // drop is never the only way (inbox-folders.js).
       if (typeof inboxMoveButtonHtml === 'function') actions += inboxMoveButtonHtml(it);
@@ -584,13 +580,19 @@
       const unread = typeof inboxMailIsUnread === 'function' ? inboxMailIsUnread(it) : false;
       const flagged = !!it.flagged;
       const cursor = typeof _inboxMailCursor !== 'undefined' && _inboxMailCursor === key;
-      return '<div class="kb-fact-item inbox-item' + (canFile ? ' inbox-item-draggable' : '') + (typeof _inboxReadingKey !== 'undefined' && _inboxReadingKey === key ? ' is-reading' : '') + (unread ? ' is-unread' : '') + (cursor ? ' is-cursor' : '') + '" data-inbox-key="' + escapeHtml(key) + '"' + (canFile ? ' draggable="true" data-inbox-drag="' + escapeHtml(key) + '"' : '') + (it.thread_id ? ' data-thread-id="' + escapeHtml(it.thread_id) + '"' : '') + '>' +
+      // The ✏ sits on the title line, beside the text it edits (the row's
+      // action cluster is for what the item *does*). It stays a real button
+      // and a sibling of the title, never nested inside the title's own
+      // role="button", so a click renames instead of opening the reader.
+      const titleLine = (typeof inboxRenameEditing === 'function' && inboxRenameEditing(key))
+        ? inboxRenameEditorHtml(it)
+        : '<div class="kb-fact-title inbox-title' + (unread ? ' is-unread' : '') + '"' + (titleTip ? ' title="' + titleTip + '"' : '') + ' data-action="inboxOpenReading" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" data-keydown-action="inboxOpenReading" data-keys="Enter" role="button" tabindex="0" aria-label="Read ' + escapeHtml(tp.title) + ' in the reading pane">' + (unread ? '<span class="inbox-unread-dot" title="Unread" aria-hidden="true"></span>' : '') + escapeHtml(tp.title) + '</div>' +
+          (typeof inboxRenameButtonHtml === 'function' ? inboxRenameButtonHtml(it) : '');
+      return '<div class="kb-fact-item inbox-item' + (canFile ? ' inbox-item-draggable' : '') + (typeof _inboxReadingKey !== 'undefined' && _inboxReadingKey === key ? ' is-reading' : '') + (unread ? ' is-unread' : '') + (flagged ? ' is-flagged' : '') + (cursor ? ' is-cursor' : '') + '" data-inbox-key="' + escapeHtml(key) + '"' + (canFile ? ' draggable="true" data-inbox-drag="' + escapeHtml(key) + '"' : '') + (it.thread_id ? ' data-thread-id="' + escapeHtml(it.thread_id) + '"' : '') + '>' +
         (inboxCanShare(window._hiveRole) ? '<label class="inbox-check"><input type="checkbox" data-change-action="inboxToggleSelect" data-arg0="' + src + '" data-arg1="' + id + '"' + checked + ' aria-label="Select ' + escapeHtml(tp.title) + '"></label>' : '') +
         '<div class="inbox-icon" title="' + src + '">' + inboxSourceIcon(it.source) + (flagged ? '<span class="inbox-flag-mark" title="Flagged" aria-hidden="true">★</span>' : '') + '</div>' +
         '<div class="kb-fact-body">' +
-        (typeof inboxRenameEditing === 'function' && inboxRenameEditing(key)
-          ? inboxRenameEditorHtml(it)
-          : '<div class="kb-fact-title inbox-title' + (unread ? ' is-unread' : '') + '"' + (titleTip ? ' title="' + titleTip + '"' : '') + ' data-action="inboxOpenReading" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" data-keydown-action="inboxOpenReading" data-keys="Enter" role="button" tabindex="0" aria-label="Read ' + escapeHtml(tp.title) + ' in the reading pane">' + (unread ? '<span class="inbox-unread-dot" title="Unread" aria-hidden="true"></span>' : '') + escapeHtml(tp.title) + '</div>') +
+        '<div class="inbox-title-line">' + titleLine + '</div>' +
         '<div class="muted-xs inbox-meta">' + meta + '</div>' +
         inboxSummaryHtml(it, key) +
         '<div class="inbox-media" data-inbox-media="' + escapeHtml(key) + '"></div>' +
@@ -1159,6 +1161,14 @@
     let _inboxSessionKeys = [];
     function inboxSessionCanSend() { return window._hiveRole === 'owner' || window._hiveRole === 'read-write'; }
     function inboxKeyRef(key) { const i = key.indexOf('/'); return { source: key.slice(0, i), id: key.slice(i + 1) }; }
+    // inboxWireItems maps row keys to the item reference every inbox write
+    // takes on the wire: {source, item_id}. The server's request structs
+    // name the id field item_id (api_inbox_mail.go, api_inbox_folders.go),
+    // so sending the row key's short "id" decodes to an empty item_id and
+    // the write silently matches nothing (#24826 follow-up).
+    function inboxWireItems(keys) {
+      return (keys || []).map(k => { const i = k.indexOf('/'); return { source: k.slice(0, i), item_id: k.slice(i + 1) }; });
+    }
     function inboxSessionName(items) {
       const first = (items[0] && (items[0].title || items[0].id)) || 'Inbox';
       const name = Array.from(String(first).trim()).slice(0, INBOX_SESSION_NAME_MAX).join('');

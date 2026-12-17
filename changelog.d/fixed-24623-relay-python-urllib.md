@@ -1,1 +1,0 @@
-- The sandbox GitHub read relay now accepts a plain-HTTP `CONNECT` on its port as well as TLS, so Python `urllib` and `http.client` (which cannot do TLS to a proxy) reach `api.github.com` through the relay instead of failing with "Remote end closed connection without response" (#24623).

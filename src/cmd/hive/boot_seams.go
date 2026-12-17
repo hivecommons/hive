@@ -91,6 +91,25 @@ func adoptHubDeliveredClusterID(hub *config.HubConfig, delivered string) bool {
 	return true
 }
 
+// adoptHubDeliveredDescription fills an empty project.description with the
+// description the hub delivered with a claim (the owner's answer in the
+// Request-a-Hive wizard, #24810) and reports whether it did. A description the
+// spoke already has is never overwritten: after the claim the dashboard's
+// Settings field owns it. A delivered value that fails
+// config.ValidateHiveDescription is ignored, because config validation would
+// otherwise refuse to load the saved file.
+func adoptHubDeliveredDescription(project *config.ProjectConfig, delivered string) bool {
+	delivered = strings.TrimSpace(delivered)
+	if project == nil || delivered == "" || strings.TrimSpace(project.Description) != "" {
+		return false
+	}
+	if config.ValidateHiveDescription(delivered) != nil {
+		return false
+	}
+	project.Description = delivered
+	return true
+}
+
 // maxACMMLevel is the highest ACMM maturity pack a hive can apply.
 const maxACMMLevel = 6
 
