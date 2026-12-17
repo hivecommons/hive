@@ -112,7 +112,19 @@
       background: #080b0fc7;
       border-bottom: 1px solid #ffffff14;
       display: grid;
-      grid-template-columns: 1fr auto 1fr;
+      /* The nav track is minmax(0, max-content), NOT a bare auto track.
+         A bare auto track is content-sized and cannot shrink, so once the
+         brand + nav + right cluster outgrew the bar (~1280px with a signed-in
+         viewer's avatar, flag, login and role in the nav) the grid overflowed
+         and the nav's flex row squeezed its nowrap links until the trailing
+         avatar cluster painted on top of the last nav item. With a 0 minimum
+         the nav track absorbs exactly the deficit between the side tracks'
+         min-content and the bar, and the links ellipsize inside it (see the
+         nav rules below) - the three clusters can never share pixels at any
+         width, while at wide widths the track still sizes to max-content and
+         the bar keeps its centered look. Below 900px the media query stacks
+         the bar into one column, so this only has to hold above it. */
+      grid-template-columns: 1fr minmax(0, max-content) 1fr;
       align-items: center;
       gap: var(--sp-8);
       padding: var(--hub-header-pad-y) clamp(1rem, 4vw, 4.5rem);
@@ -132,8 +144,17 @@
       font-size: 1.2rem;
       display: grid;
     }
-    .site-header nav { color: var(--muted); gap: 1.35rem; font-size: var(--fs-md); flex-wrap: nowrap; }
-    .site-header nav a { color: var(--muted); white-space: nowrap; }
+    /* min-width: 0 lets the nav grid item follow its minmax(0, ...) track
+       below the nav's own min-content instead of overflowing it; overflow:
+       hidden then clips whatever cannot shrink (the avatar cluster at an
+       extreme squeeze) INSIDE the nav's box, so nav content can never paint
+       over the settings chip, version badge or Logout in the next track. */
+    .site-header nav { color: var(--muted); gap: 1.35rem; font-size: var(--fs-md); flex-wrap: nowrap; min-width: 0; overflow: hidden; }
+    /* overflow: hidden also zeroes each link's automatic flex minimum, so a
+       link may shrink below its word width - and text-overflow: ellipsis then
+       truncates it with an ellipsis BEFORE anything can overlap. The nav
+       items yield space; the avatar cluster (.nav-user, flex: none) does not. */
+    .site-header nav a { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .site-header nav a:hover, .header-link:hover { color: var(--text); text-decoration: none; }
     .header-link {
       border: 1px solid var(--line);
@@ -226,7 +247,12 @@
     .hub-build-pause.is-paused .hub-build-pause-btn { border-color: var(--red); color: var(--red); }
     .hub-build-pause.is-paused .hub-build-pause-label { color: var(--red); font-weight: 700; }
     .hub-build-pause-label { color: var(--muted); }
-    .nav-user { display: inline-flex; align-items: center; gap: var(--sp-3); white-space: nowrap; color: var(--text); }
+    /* flex: none keeps the viewer's identity (avatar, flag, login, role) at
+       its natural width: the nav links ellipsize first, and this cluster is
+       never shrunk under - or painted over - anything. It stays in the nav's
+       flex flow (never absolutely positioned), so it occupies its own pixels
+       by construction. */
+    .nav-user { display: inline-flex; align-items: center; gap: var(--sp-3); white-space: nowrap; color: var(--text); flex: none; }
     .nav-avatar { width: 28px; height: 28px; border-radius: 50%; }
     /* The country flag beside an avatar. Sized just under the surrounding text
        so it reads as a marker rather than as a second avatar, and given a fixed
@@ -309,20 +335,32 @@
     .hub-skin-more { color: var(--hub-dashboard-muted); font-size: var(--fs-xs); padding: var(--sp-2) var(--sp-3); }
     .hub-skin-more:hover, .hub-skin-more:focus-visible { color: var(--hub-dashboard-text); }
 
-    /* ── Beginner cards (hub My Hives, beginner tier) ──
-       The beginner tier replaces the fleet table with one compact card per
-       assigned hive: name, a plain state word and exactly one primary action.
-       Written for someone who has never seen a hive - no hashes, versions,
-       token counts or operator vocabulary. */
+    /* ── Beginner rows (hub My Hives, beginner tier) ──
+       The beginner tier replaces the fleet table with ONE full-width row per
+       assigned hive: the hive's name, a plain state word and exactly one
+       primary action on the head line, with the supporting facts (what the
+       hive works on, one honest activity line) beneath. Written for someone
+       who has never seen a hive - no hashes, versions, token counts or
+       operator vocabulary. Full width, not narrow cards: a row reads as one
+       hive per line and leaves room for the facts, where the old 560px
+       column wrapped a name over three lines and left the page empty. */
     .hub-beginner-cards { display: grid; gap: var(--sp-5); margin-bottom: var(--sp-8); }
-    .hub-beginner-card { border: 1px solid var(--hub-dashboard-line); border-radius: var(--r-lg); background: var(--hub-dashboard-surface); padding: var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-4); max-width: 560px; }
-    .hub-beginner-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-4); flex-wrap: wrap; }
-    .hub-beginner-name { font-size: var(--fs-lg); font-weight: 800; color: var(--hub-dashboard-text); word-break: break-word; }
-    .hub-beginner-state { font-size: var(--fs-sm); font-weight: 700; white-space: nowrap; }
+    .hub-beginner-card { border: 1px solid var(--hub-dashboard-line); border-radius: var(--r-lg); background: var(--hub-dashboard-surface); padding: var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-3); }
+    .hub-beginner-card-head { display: flex; align-items: center; gap: var(--sp-4); flex-wrap: wrap; }
+    /* The name stays on one line where possible (nowrap + ellipsis, min-width
+       0 so it yields space inside the flex head) rather than wrapping over
+       three lines; the state and the action never shrink (flex: none). */
+    .hub-beginner-name { font-size: var(--fs-lg); font-weight: 800; color: var(--hub-dashboard-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 auto; }
+    .hub-beginner-state { font-size: var(--fs-sm); font-weight: 700; white-space: nowrap; flex: none; }
     .hub-beginner-state--ready { color: var(--green); }
     .hub-beginner-state--attention { color: var(--amber); }
-    .hub-beginner-fix { font-size: var(--fs-sm); color: var(--hub-dashboard-accent); }
-    .hub-beginner-open { align-self: flex-start; }
+    .hub-beginner-state--setup { color: var(--blue); }
+    /* margin-left: auto rides the head line's free space, so the action sits
+       at the row's right edge on wide screens and drops to its own line only
+       when the head genuinely cannot hold it. */
+    .hub-beginner-open { margin-left: auto; flex: none; }
+    .hub-beginner-facts { font-size: var(--fs-sm); color: var(--muted); display: flex; align-items: baseline; gap: var(--sp-2) var(--sp-6); flex-wrap: wrap; }
+    .hub-beginner-facts a { color: var(--blue); font-weight: 600; }
     .hub-beginner-quiet { margin-top: var(--sp-3); font-size: var(--fs-sm); color: var(--muted); }
 
     /* ── Light mode (settings popover dark-mode toggle) ──
@@ -1742,7 +1780,7 @@
       'filter-bar':        { tier: 'intermediate' }, // Status filter chips row (intermediate+)
       'bulk-bar':        { tier: 'advanced' },     // Bulk action bar (Full only)
       'fleet-table':        { tier: 'intermediate' }, // The fleet table itself; beginner gets cards instead (intermediate+)
-      'beginner-cards':        { tier: 'beginner' },     // Beginner's compact per-hive card list (beginner only)
+      'beginner-cards':        { tier: 'beginner' },     // Beginner's full-width per-hive row list (beginner only)
       'beginner-intro':        { tier: 'beginner' },     // Plain-words "what is a hive" intro (beginner only)
       'beginner-empty':        { tier: 'beginner' },     // Teaching empty state (beginner only)
       'operator-empty':        { tier: 'intermediate' }, // The operator empty state with both CTAs (intermediate+)
@@ -10169,19 +10207,77 @@
       }, 0);
     }
 
-    /* ---- Beginner cards --------------------------------------------------
-       The beginner tier replaces the fleet table with ONE compact card per
-       assigned hive, written for someone who has never seen a hive: the
-       project name, a plain state word (Ready / Needs attention) and exactly
-       one primary action ("Open your hive"). A hive that has drift signals,
-       unacknowledged fleet alerts or no heartbeat says "Needs attention" and
-       carries one plain-words link into the attention detail - no severity
-       pills, no type chips, no hashes, no "behind by 24". Placeholders
-       (unassigned pool slots) are operator inventory and never render here. */
+    /* ---- Beginner rows --------------------------------------------------
+       The beginner tier replaces the fleet table with ONE full-width row per
+       assigned hive, written for someone who has never seen a hive. Each row
+       carries exactly: the hive's name (one line where possible), a plain
+       state word (Ready / Needs attention / Setting up), what the hive works
+       on (the repo as owner/name, linked to the forge it lives on), one
+       honest activity line, and exactly one primary action ("Open your
+       hive"). The page-level "N hives need attention" line (the alerts
+       panel's beginner summary) is the single pointer into what needs
+       fixing, so the row itself carries no fix link. No severity pills, no
+       type chips, no hashes, no "behind by 24". Placeholders (unassigned
+       pool slots) are operator inventory and never render here. */
     function hiveBeginnerNeedsAttention(h) {
       if (!h) return false;
       if (!h.online) return true;
       return spokeAttentionKinds(h).length > 0;
+    }
+    /* hiveBeginnerState: the row's plain state word. A hive the hub has
+       NEVER heard from (no heartbeat at all) is "Setting up" - it exists,
+       the spoke just has not checked in yet, and that is a different
+       sentence from "something is broken". Once any heartbeat has landed,
+       offline hives and hives with drift signals or unacknowledged fleet
+       alerts are "Needs attention"; everything else is "Ready". */
+    function hiveBeginnerState(h) {
+      if (!h || !h.lastHeartbeat) {
+        return { word: 'Setting up', cls: 'hub-beginner-state--setup' };
+      }
+      if (hiveBeginnerNeedsAttention(h)) {
+        return { word: 'Needs attention', cls: 'hub-beginner-state--attention' };
+      }
+      return { word: 'Ready', cls: 'hub-beginner-state--ready' };
+    }
+    /* hubBeginnerLastActive: the row's ONE activity line, honest by
+       construction. The only activity evidence the payload carries is the
+       spoke's last heartbeat; when there is none the line says "No activity
+       yet" - never a relative time fabricated from now() or the page load.
+       Ages are computed from the payload's own timestamp, like timelineAgo,
+       but spelled out in words because this row is the reader's first hive. */
+    function hubBeginnerLastActive(h) {
+      var t = h && h.lastHeartbeat ? Date.parse(h.lastHeartbeat) : NaN;
+      if (isNaN(t)) return 'No activity yet';
+      var mins = Math.floor((Date.now() - t) / TIMELINE_MS_PER_MIN);
+      if (mins < 1) return 'Last active just now';
+      if (mins < TIMELINE_MIN_PER_HOUR) {
+        return 'Last active ' + mins + (mins === 1 ? ' minute ago' : ' minutes ago');
+      }
+      var hours = Math.floor(mins / TIMELINE_MIN_PER_HOUR);
+      if (hours < TIMELINE_HOURS_PER_DAY) {
+        return 'Last active ' + hours + (hours === 1 ? ' hour ago' : ' hours ago');
+      }
+      var days = Math.floor(hours / TIMELINE_HOURS_PER_DAY);
+      return 'Last active ' + days + (days === 1 ? ' day ago' : ' days ago');
+    }
+    /* hubBeginnerRepoFact: the row's "what it works on" fact - the repo as
+       owner/name, linked to the forge the repo actually lives on (GitHub,
+       GHE host or the hive's own Forgejo/Gitea/GitLab). The DISPLAY path is
+       the doubling-safe label line (hiveLabel().line2, mirroring
+       repoDisplayLine); the HREF is built from the same owner/repo split the
+       fleet table's repo link uses, never org + '/' + primaryRepo, which
+       doubles the owner when primaryRepo already carries 'owner/repo'.
+       Empty when the hive has no repo on record - the row then simply shows
+       one fact fewer rather than a fabricated anchor. */
+    function hubBeginnerRepoFact(h, label) {
+      var path = label.line2;
+      if (!path) return '';
+      var hasRepoPath = h.primaryRepo && h.primaryRepo.indexOf('/') !== -1;
+      var owner = hasRepoPath ? h.primaryRepo.split('/')[0] : h.org;
+      var repo = hasRepoPath ? h.primaryRepo.split('/').slice(1).join('/') : h.primaryRepo;
+      var href = hiveRepoURL(h, owner, repo);
+      if (!href) return '<span>' + esc(path) + '</span>';
+      return '<a href="' + escAttr(href) + '" target="_blank" rel="noopener" title="Open the repository">' + esc(path) + '</a>';
     }
     function renderBeginnerHives(assignedHives) {
       var out = '';
@@ -10190,18 +10286,18 @@
         var label = hiveLabel(h);
         var open = spokeOpenLink(h, 'Open your hive', 'hv-btn btn-primary hub-beginner-open');
         if (!open) return; /* no usable link: nothing to open, nothing to say */
-        var attention = hiveBeginnerNeedsAttention(h);
+        var state = hiveBeginnerState(h);
+        var repoFact = hubBeginnerRepoFact(h, label);
         out += '<div class="hub-beginner-card">' +
           '<div class="hub-beginner-card-head">' +
             '<span class="hub-beginner-name">' + esc(label.line1) + '</span>' +
-            (attention
-              ? '<span class="hub-beginner-state hub-beginner-state--attention">Needs attention</span>'
-              : '<span class="hub-beginner-state hub-beginner-state--ready">Ready</span>') +
+            '<span class="hub-beginner-state ' + state.cls + '">' + state.word + '</span>' +
+            open +
           '</div>' +
-          (attention
-            ? '<a href="#" class="hub-beginner-fix" onclick="hubBeginnerShowAttention();return false">Something needs fixing in your hive - see what</a>'
-            : '') +
-          open +
+          '<div class="hub-beginner-facts">' +
+            (repoFact ? '<span>Works on ' + repoFact + '</span>' : '') +
+            '<span>' + hubBeginnerLastActive(h) + '</span>' +
+          '</div>' +
         '</div>';
       });
       return out ? '<div class="hub-beginner-cards">' + out + '</div>' : '';
@@ -11210,11 +11306,12 @@
         '<div data-experience-control="fleet-quadrant" data-ux-tier="intermediate">' +
         fleetQuadrantHeaderHTML() + fleetQuadrantFallbackHTML() +
         '</div>' +
-        /* Beginner's card list: one compact card per assigned hive (name,
-           plain state word, ONE primary action), rendered from the same
-           data the table below uses. Gated data-ux-tier="beginner" so it
-           exists in every tier's DOM (nothing becomes unreachable) and CSS
-           swaps it against the table when the tier changes. */
+        /* Beginner's row list: one full-width row per assigned hive (name,
+           plain state word, repo, activity line, ONE primary action),
+           rendered from the same data the table below uses. Gated
+           data-ux-tier="beginner" so it exists in every tier's DOM (nothing
+           becomes unreachable) and CSS swaps it against the table when the
+           tier changes. */
         '<div id="hub-beginner-hives" data-experience-control="beginner-cards" data-ux-tier="beginner">' +
         renderBeginnerHives(assignedAll) +
         '</div>' +
