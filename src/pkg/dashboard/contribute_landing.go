@@ -3587,7 +3587,7 @@ function effectiveUsageCost(split){
 }
 function effectiveCloseReasons(x){
   var r=x.closed_unmerged_reasons||{};
-  return Number(x.closed_unmerged||0)+' closed: '+Number(r.superseded||0)+' superseded · '+Number(r.duplicate||0)+' duplicate · '+Number(r.other||0)+' other';
+  return Number(x.closed_unmerged||0)+' closed: '+Number(r.superseded||0)+' superseded · '+Number(r.duplicate||0)+' duplicate · '+Number(r.other||0)+' other'+(Number(r.moved||0)>0?' · '+Number(r.moved)+' moved into a replacement PR':'');
 }
 function loadEffectiveModelsIfOpen(){
   if(effectiveModelsRequested||ccOpsSectionRead('effective-models-card'))return;
