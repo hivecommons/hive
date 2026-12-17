@@ -174,9 +174,10 @@ func (c *Engine) stageDCO(ctx context.Context, store *stagelabels.Store, key str
 			// so read the commits once more for that case only. The same
 			// for the sign-off attribution split (#24908): a record cached
 			// before it existed reads as unknown, never as zero, so the
-			// maintainer-fix election is not silently skipped.
+			// maintainer-fix election is not silently skipped. A self-squash
+			// head never uses that split, so it needs no re-read.
 			other, mismatched, signoffCached := rec.DCOSignoffFor(obs.HeadSHA)
-			if (u > 0 || rec.DCOSquashUnsafeKnown) && (u == 0 || rec.DCOSplitKnown(obs.HeadSHA) || !rec.AdoptedInPlace()) && signoffCached {
+			if (u > 0 || rec.DCOSquashUnsafeKnown) && (u == 0 || rec.DCOSplitKnown(obs.HeadSHA) || !rec.AdoptedInPlace()) && (signoffCached || selfSquash) {
 				unsafe := rec.DCOSquashUnsafeHive
 				if selfSquash {
 					unsafe, other, mismatched = 0, 0, 0

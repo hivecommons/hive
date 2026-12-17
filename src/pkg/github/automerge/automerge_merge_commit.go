@@ -171,7 +171,7 @@ func MergeCommitComment(obs stageObservation, stats dcoStats) string {
 		fmt.Fprintf(&b, "%d of %d commits on `%s` are another author's own fixes, signed off by that author rather than by @%s. ", stats.squashUnsafeOther, stats.total, shortSHA(obs.HeadSHA), nonEmpty(obs.Author, "the contributor"))
 		b.WriteString("A squash would land them under @")
 		b.WriteString(nonEmpty(obs.Author, "the contributor"))
-		b.WriteString("'s name with someone else's sign-off — the `Sign-off survives the squash` check's foreign-signoff — and @")
+		b.WriteString("'s name with someone else's sign-off (the `Sign-off survives the squash` check's foreign-signoff), and @")
 		b.WriteString(nonEmpty(obs.Author, "the contributor"))
 		b.WriteString(" did not make those commits and cannot re-sign them, so this PR merges with a **merge commit** instead (`")
 	}
