@@ -53,6 +53,7 @@ func TestOnboardingStatus_StepOrderAndIDs(t *testing.T) {
 }
 
 func TestOnboardingStatus_DescriptionReminder(t *testing.T) {
+	t.Setenv(config.HubURLEnvVar, "")
 	off := false
 	cfg := &config.Config{}
 	cfg.Dashboard.Onboarding.Gate = &off
@@ -87,7 +88,18 @@ func TestOnboardingStatus_DescriptionReminder(t *testing.T) {
 		t.Fatalf("hub enabled without a url: %+v", st)
 	}
 
+	// A hosted or BYO spoke: hub.enabled is unset in hive.yaml, but boot
+	// enables the hub from HIVE_HUB_URL and the hive heartbeats and is
+	// listed, so the owner must get the reminder.
+	cfg.Hub.Enabled = false
 	cfg.Hub.URL = "https://hive.hivecommons.dev"
+	t.Setenv(config.HubURLEnvVar, "https://hub.env.example.com")
+	st = onboardingStatusFor(nil, cfg)
+	if !st.PublicHive || !st.DescriptionMissing {
+		t.Fatalf("hub enabled by %s with is_public on: %+v", config.HubURLEnvVar, st)
+	}
+	t.Setenv(config.HubURLEnvVar, "")
+
 	cfg.Dashboard.Onboarding.Gate = nil
 	cfg.Hub.IsPublic = false
 	cfg.Project.Description = ""

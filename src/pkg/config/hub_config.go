@@ -785,11 +785,26 @@ type TierRate struct {
 	MaxConcurrent int `yaml:"max_concurrent" json:"max_concurrent"`
 }
 
+// WithEnv applies the HubURLEnvVar (HIVE_HUB_URL) override the way boot does:
+// a non-empty value both enables the hub AND replaces the URL, because hosted
+// and BYO spokes are pointed at their hub by environment, not hive.yaml. Pass
+// os.Getenv(HubURLEnvVar). cmd/hive's resolveHubTarget uses it, so anything
+// asking "is this hive on a hub" must ask WithEnv(...).HeartbeatsToHub() to
+// see what boot saw.
+func (h HubConfig) WithEnv(envHubURL string) HubConfig {
+	if envHubURL != "" {
+		h.URL = envHubURL
+		h.Enabled = true
+	}
+	return h
+}
+
 // HeartbeatsToHub reports whether this hive heartbeats to a hub: the hub must
 // be enabled AND have a URL. defaults.go fills an empty URL with the public
 // hub and sets IsPublic, so URL and IsPublic alone do not mean the hive is
 // connected. cmd/hive's boot starts the heartbeat on this same predicate, so
 // callers asking "is this hive on a hub" cannot drift from what boot does.
+// Call it on WithEnv's result; the raw yaml view misses HIVE_HUB_URL.
 func (h HubConfig) HeartbeatsToHub() bool {
 	return h.Enabled && h.URL != ""
 }
