@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.265.0)
+
+### Added
+
+- The public hive list and its registry API now show each hive's configured description, so contributors can see what a hive works on before joining. ([#24809](https://github.com/hivecommons/hive/issues/24809))
+
+### Changed
+
+- The Beginner view of My Hives now shows each hive's people (owner and members, as linked avatars with their country flag), its repository, plain state, recent activity, and the pull-request outcome and models its agents run on, and the "Your hive is ready" callout with its row-menu guidance now appears on Beginner instead of Intermediate. The Beginner content column also spans the full page again after the hidden facet rail had squeezed it into a narrow strip.
+
+### Fixed
+
+- Plain `curl` in a sandbox Job enrolled in the GitHub read relay no longer exits 60 (self-signed certificate) without `--proxy-cacert`: hive now writes a `.curlrc` with `proxy-cacert` for the relay bundle and sets `CURL_HOME` to its directory ([#24623](https://github.com/hivecommons/hive/issues/24623)).
+
 ## 2026-12-17 (v6.264.0)
 
 ### Added
