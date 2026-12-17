@@ -40137,6 +40137,46 @@
         }
       }
     },
+    "/api/doctors/identity": {
+      "get": {
+        "tags": [
+          "Agents"
+        ],
+        "summary": "Identity rows for the Hive Doctors panel",
+        "description": "Returns this hive's self-report identity table (hive, hive name, spoke link, anonymous instance, owner(s), version, commit and the like), built by the same function that renders the identity block of the hive's own filed reports, so the panel and the report cannot drift in fields or labels (#24939). Owners are omitted when the fleet report is configured not to include them. Fetched on demand when a doctor row is opened in the left menu rather than carried in the agent-status payload. Any authenticated dashboard viewer. Read-only.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The identity rows, in report order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "description": "Row label, as the self-report shows it."
+                          },
+                          "value": {
+                            "type": "string",
+                            "description": "Row value, as the self-report shows it."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/providers/headroom": {
       "get": {
         "tags": [
