@@ -1,0 +1,1 @@
+- Admin MCP can preview the impact of model effectiveness settings on 7-day, 30-day, and all-time verdicts and save the selected settings after confirmation ([#24700](https://github.com/hivecommons/hive/issues/24700)).
