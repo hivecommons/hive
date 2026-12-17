@@ -1,0 +1,1 @@
+- `hivectl version` reports the CLI build and the local contributor relay's protocol version offline, with JSON output for scripts.

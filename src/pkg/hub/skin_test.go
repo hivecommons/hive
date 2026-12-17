@@ -248,7 +248,7 @@ func TestHubDashboardUsesSkinEngineMarkup(t *testing.T) {
 		`data-hive-section="scale-controls-section"`,
 		`data-hive-section="reach-section"`,
 		`data-hive-section="notifications-section"`,
-		`id="hub-skin-card"`,
+		`id="hub-skins-section"`,
 		`id="hub-skin-picker"`,
 		`function loadHubSkinCard(`,
 		`function hubSkinApply(`,

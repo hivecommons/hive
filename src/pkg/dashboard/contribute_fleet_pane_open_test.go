@@ -100,6 +100,7 @@ function ccPaneScrollsRestore() {}
 		jsSnippet(t, body, "var ccOpenPanes={};", "\n") +
 		jsFunc(t, body, "clankerPaneBlock") + "\n" +
 		jsSnippet(t, body, "onEl('clanker-list','toggle',", "},true);") + "\n" +
+		jsFunc(t, body, "ccPersonName") + "\n" +
 		jsFunc(t, body, "renderClankers") + `
 renderClankers(card('first'));
 assert.match(fleet.html, /<summary>agent pane &middot; 15 lines<\/summary>/, 'pane summary');
@@ -149,6 +150,7 @@ const window = {getSelection() { return sel; }};
 		jsFunc(t, body, "ccPaneScrollsRead") + "\n" +
 		jsFunc(t, body, "ccPaneScrollsRestore") + "\n" +
 		jsSnippet(t, body, "document.addEventListener('selectionchange',", "\n});") + "\n" +
+		jsFunc(t, body, "ccPersonName") + "\n" +
 		jsFunc(t, body, "renderClankers") + `
 renderClankers(card('a'));
 toggle(true);

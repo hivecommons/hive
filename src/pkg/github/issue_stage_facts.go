@@ -31,6 +31,13 @@ func issueFactsForRef(in IssueStageInput, ref stageengine.Ref, prStage func(repo
 	if in.Claim != nil && in.Claim.PRNumber > 0 && !in.Claim.MergedPR && in.Claim.Decision == ClaimDecisionCoveredByOpenPR {
 		in.Bucket = workBucketClaimedByPR
 	}
+	// A live human or agent claim (from marker or assignee) moves the issue
+	// from actionable to claimed. The bucket is empty ("") for actionable
+	// issues; only override when it has not been set to something else
+	// (reporter_triage, filtered, etc.).
+	if in.ClaimedBy != "" && in.Bucket == "" {
+		in.Bucket = workBucketClaimed
+	}
 	f := stageengine.Facts{
 		Ref:    ref,
 		Labels: append([]string(nil), in.Labels...),
