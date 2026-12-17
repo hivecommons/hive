@@ -96,6 +96,11 @@ const (
 	AuditVersion  = 1
 	AuditSchemaV1 = "hive.audit/v1"
 
+	// FeatureHivesAuditCost means the terminal rows of `hivectl hives audit
+	// --json` carry cost_usd, cost_status (priced, estimated or unknown),
+	// cost_price_source and, when unknown, cost_reason (#24846 H18).
+	FeatureHivesAuditCost = "hives.audit_cost"
+
 	// ResultSchema is the schema name of the result object state-changing
 	// commands print; its version is ResultVersion.
 	ResultSchema  = "hive.result"
@@ -124,7 +129,7 @@ func Features() []string {
 		FeatureProfilesPreserveUnknown, FeatureAILoginClaude, FeatureGitHubSignInStdin, FeatureResult,
 		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume, FeatureRelayStatusQuota,
 		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable,
-		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit, FeatureHivesAuditJSON,
+		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit, FeatureHivesAuditJSON, FeatureHivesAuditCost,
 		FeatureRelayPause, FeatureRelayHandBack,
 	}
 	sort.Strings(features)

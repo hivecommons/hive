@@ -5301,6 +5301,10 @@ function recordActivityForFrame(msg) {
   if (!facts) return;
   activityAttempts.delete(key);
   endCommandAudit(facts);
+  // The terminal frame's token counts and model go on the row so `hivectl
+  // hives audit` can price the task (#24846 H18); counts only, never a price.
+  if (msg.usage && typeof msg.usage === 'object') facts.usage = msg.usage;
+  if (typeof msg.model === 'string' && msg.model) facts.model = msg.model;
   appendTaskActivity(facts, msg.type === 'task_complete' ? 'success' : 'failure');
 }
 
@@ -5370,7 +5374,8 @@ function appendTaskActivity(facts, outcome, now = Date.now()) {
     started_at: facts.started_at || new Date(now).toISOString(),
     ended_at: new Date(now).toISOString(),
     backend: BACKEND,
-    model: MODEL || undefined,
+    model: MODEL || facts.model || undefined,
+    usage: facts.usage || undefined,
   };
   try {
     const existing = readActivityRecords();
