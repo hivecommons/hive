@@ -1,1 +1,0 @@
-- Keep issues open when a PR's reference line says the work is partial, including wording such as “first slice”, “still open”, and “still to do” ([#24605](https://github.com/hivecommons/hive/issues/24605)).
