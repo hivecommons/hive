@@ -6726,24 +6726,25 @@ function renderWork(list){
 // contributor sees only the names (a raw /regex/ is unreadable and fills a
 // phone screen), and the stored patterns sit behind a collapsed "Show patterns"
 // for a viewer who can edit the hub settings (canEdit = adminEnabled, i.e.
-// /api/role reported owner or read-write). With no readable names the row keeps
-// the stored list, matching the "Models this hive accepts" box (#24277).
+// /api/role reported owner or read-write). With no readable names the row lists
+// the names the server read out of the patterns (#24561). The server sends a
+// /regex/ and model_names_warning only to a viewer who can edit the settings.
 function ccModelAllowlistCell(p,canEdit){
   function list(a){return (a&&a.length)?a.map(esc).join(', '):'&mdash;';}
   var strict=p.reject_unknown_models?'strict &middot; ':'';
   var n=p.model_notice;
+  var stored=(canEdit&&p.allow_models&&p.allow_models.length)
+    ?' <details class="ops-model-patterns"><summary class="ops-note">Show patterns</summary><span class="ops-note">'+list(p.allow_models)+'</span></details>'
+    :'';
+  var warning=(canEdit&&p.model_names_warning)
+    ?'<div class="ops-note">'+esc(p.model_names_warning)+' <a href="/#settings/hub.contribute_accepted_model_names[]">Open this setting</a></div>'
+    :'';
   if(n&&n.models_enforced&&n.model_guidance){
     var examples=n.models&&n.models.length?' Examples of accepted model patterns: '+list(n.models):'';
-    var raw=(canEdit&&p.allow_models&&p.allow_models.length)
-      ?' <details class="ops-model-patterns"><summary class="ops-note">Show patterns</summary><span class="ops-note">'+list(p.allow_models)+'</span></details>'
-      :'';
-    return strict+esc(n.model_guidance)+examples+raw;
+    return strict+esc(n.model_guidance)+examples+stored+warning;
   }
-  if(n&&n.models_enforced&&!n.models_are_patterns&&n.models&&n.models.length){
-    var patterns=(canEdit&&p.allow_models&&p.allow_models.length)
-      ?' <details class="ops-model-patterns"><summary class="ops-note">Show patterns</summary><span class="ops-note">'+list(p.allow_models)+'</span></details>'
-      :'';
-    return strict+list(n.models)+patterns;
+  if(n&&n.models_enforced&&n.models&&n.models.length){
+    return strict+list(n.models)+(list(n.models)===list(p.allow_models)?'':stored)+warning;
   }
   return strict+list(p.allow_models);
 }
@@ -6818,7 +6819,7 @@ function ccFmtDuration(sec){
 function ccScenarioLabel(sc){
   var map={verdict_complete:'completed on its own verdict',idle_complete:'completed via idle fallback',headless_complete:'completed (headless)',
     env_failure:'environment failure',task_failure:'failed on the work',unspecified_failure:'failed (unspecified)',
-    abandoned_handback:'handed back (relay asked for new work)',abandoned_disconnect:'handed back (connection lost)',abandoned_other:'handed back'};
+    abandoned_handback:'handed back (relay asked for new work)',abandoned_disconnect:'handed back (connection lost)',abandoned_release:'released by the contributor (no failure)',abandoned_other:'handed back'};
   return map[sc]||(sc||'').replace(/_/g,' ');
 }
 // ccModelEvidenceFailTip (#18721) is the tooltip on a wall post's "failed"
@@ -6828,7 +6829,7 @@ function ccScenarioLabel(sc){
 // title attribute; empty when the server sent no split (an older hub).
 function ccModelEvidenceFailTip(me){
   var sc=(me&&me.scenarios)||{},lines=[];
-  var order=['verdict_complete','idle_complete','headless_complete','env_failure','task_failure','unspecified_failure','abandoned_handback','abandoned_disconnect','abandoned_other'];
+  var order=['verdict_complete','idle_complete','headless_complete','env_failure','task_failure','unspecified_failure','abandoned_handback','abandoned_disconnect','abandoned_release','abandoned_other'];
   Object.keys(sc).filter(function(k){return order.indexOf(k)<0;}).sort().forEach(function(k){order.push(k);});
   order.forEach(function(k){if(sc[k])lines.push(ccScenarioLabel(k)+': '+sc[k]);});
   var fk=me&&me.failure_kinds;
@@ -6971,7 +6972,8 @@ function ccDecisionLabel(ev){
     abandoned:'a held task ended with no terminal report',
     resume_rejected:'a resume was refused \u2014 no matching server-issued lease',
     lease_expired:'the hub auto-released the task after its lease went unrenewed',
-    refused:'the hub declined to hand out work'};
+    refused:'the hub declined to hand out work',
+    handed_back:'the task was handed back (or its pause hold ran out) \u2014 no failure booked'};
   return map[ev]||(ev||'').replace(/_/g,' ');
 }
 function ccRenderDecisions(user,data){

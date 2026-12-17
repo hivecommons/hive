@@ -72,6 +72,55 @@ func TestAddRelayProjectsTwoInstancesOnOneHive(t *testing.T) {
 	}
 }
 
+func TestProjectProfileQuotaReserves(t *testing.T) {
+	store := NewProfileStore(t.TempDir())
+	if err := os.WriteFile(store.Path(), []byte(`
+version: 1
+active: acme
+profiles:
+  - name: acme
+    hub: wss://acme.example/contribute
+    quota_reserve:
+      min_remaining_pct: 15
+    relays:
+      - name: acme-codex
+        backend: codex
+        model: gpt-5
+        quota_reserve:
+          min_remaining_pct: 10
+          short_min_remaining_pct: 0
+          weekly_min_remaining_pct: 25
+      - name: acme-default
+        backend: codex
+        model: gpt-5
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string][3]string{
+		"acme":         {"15", "", ""},
+		"acme-codex":   {"10", "0", "25"},
+		"acme-default": {},
+	} {
+		dir, err := store.ProjectProfile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env, err := readEnvFile(filepath.Join(dir, "contributor.env"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, key := range []string{
+			"HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT",
+			"HIVE_CONTRIBUTOR_QUOTA_SHORT_MIN_REMAINING_PCT",
+			"HIVE_CONTRIBUTOR_QUOTA_WEEKLY_MIN_REMAINING_PCT",
+		} {
+			if got := env.value(key); got != want[i] {
+				t.Errorf("%s: %s = %q, want %q", name, key, got, want[i])
+			}
+		}
+	}
+}
+
 func TestRelayNamesShareTheInstanceNamespace(t *testing.T) {
 	set := relayFixture()
 	set.Profiles = append(set.Profiles, Profile{Name: "other", Hub: "wss://other.example/contribute", RegistrationToken: "t"})
@@ -129,7 +178,7 @@ func TestUpdateAndRemoveRelay(t *testing.T) {
 	if err := set.AddRelay("acme", Relay{Name: "r", Backend: "claude", Model: "m"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := set.UpdateRelay("R", "codex", "gpt", "high"); err != nil {
+	if _, err := set.UpdateRelay("R", Relay{Backend: "codex", Model: "gpt", Effort: "high"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, r := set.FindRelay("r"); r == nil || r.Backend != "codex" || r.Model != "gpt" || r.Effort != "high" {

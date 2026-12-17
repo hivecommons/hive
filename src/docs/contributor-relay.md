@@ -696,7 +696,7 @@ Important environment variables:
 | `HIVE_OPENCODE_DANGEROUSLY_ALLOW_HOST_STATE` | unset | Drops opencode's host-state command deny-list (`permission.bash`). opencode has no filesystem sandbox to fall back to either way — this only removes the command-name floor. |
 | `HIVE_GOOSE_DANGEROUSLY_RUN_UNCONFINED` | unset | **Required** for `just contribute-hive goose local` to launch at all. goose has no sandbox, filesystem allowlist, or command deny-list hive can wire; local mode refuses to launch without this. |
 | `HIVE_AGY_DANGEROUSLY_RUN_UNCONFINED` | unset | **Required** for `just contribute-hive agy local` to launch at all. Same reasoning as goose above — agy's execution modes govern approval only, not filesystem confinement. Container mode (the default) needs no such flag: it now ships the `agy` binary and runs it inside the container boundary. |
-| `HIVE_BOB_DANGEROUSLY_RUN_UNCONFINED` | unset | **Required** for `just contribute-hive bob local` to launch at all. Bob Shell documents no sandbox or path-restriction mechanism of any kind. |
+| `HIVE_BOB_DANGEROUSLY_ALLOW_HOST_STATE` | unset | `1` skips Bob's host-state command deny-list on `just contribute-hive bob local` and in the Bob container. By default Hive writes `deniedCommands` and a `PreToolUse` guard hook (`hive-bob-guard`) into the workspace `.bob/settings.json`, and refuses to launch if that cannot be done. Provisional, pending live validation: see [Bob guard validation](bob-guard-validation.md). |
 | `HIVE_PI_DANGEROUSLY_RUN_UNCONFINED` | unset | **Required** for `just contribute-hive pi local` to launch at all. pi ships with no sandbox by default; directory confinement exists only via a third-party extension hive does not depend on. |
 | `HIVE_AIDER_DANGEROUSLY_RUN_UNCONFINED` | unset | **Required** for `just contribute-hive aider local` to launch at all. aider has no sandbox or OS isolation option of any kind. |
 | `HIVE_KILO_DANGEROUSLY_RUN_UNCONFINED` | unset | **Required** for `just contribute-hive kilo local` to launch at all. kilo's `--auto` is an unattended auto-approve flag, not a boundary; kilo has no verified sandbox, filesystem allowlist, or command deny-list hive can wire. |
@@ -1796,7 +1796,7 @@ Contributors declare their CLI backend and model when the relay connects. The **
 |---|---|---|
 | **Allowed Models** | `contribute_allow_models` | Patterns for acceptable models — presets (`claude-opus*`, `claude-sonnet*`, `gpt-*`, `gemini*`, `deepseek*`) or custom wildcards/regex. A provider-prefixed name such as `anthropic/claude-opus-5-5` is checked both as reported and without its prefix, so `claude-opus*` admits it. **Empty list = all models accepted.** |
 | **Reject Unknown Models** | `contribute_reject_unknown_models` | When on (and the allowlist is non-empty), a contributor whose model matches nothing on the list is rejected **at connect time**. The rejection message shows the same model guidance as the contributor page, including the request link. A relay that connects before it has detected its model is admitted as pending instead: it is assigned no work until a later `ready` names a model, that name is checked against the list the same way, and a relay that names none within 5 minutes is rejected with a message saying how to set one. The 5-minute limit is checked when the relay next sends `ready` or declares standby, so a pending relay that sends neither keeps its connection, still with no work, until it disconnects. The check is not only at connect: every `ready` or standby declaration that names a model is filtered the same way (a contributor's model exception included), so a relay that changes model on the same connection, through `AGENT_MODEL_ROTATION` or a model switch inside its CLI, gets no work while it names a model the hive refuses. It is answered `task_unavailable` with reason `model_not_accepted` and model guidance, and stays connected; the next `ready` that names an accepted model gets work again. |
-| **Accepted models shown to contributors** | `contribute_accepted_model_names` | Readable names, such as `Claude Opus 5`, shown in place of the patterns. Display only: admission still follows `contribute_allow_models`. With no names, simple patterns can be shown; regular expressions are hidden and contributors are directed to a maintainer. The Model Filter settings warn when an enforced regular expression has no readable names configured, or when the configured names and patterns do not match. |
+| **Accepted models shown to contributors** | `contribute_accepted_model_names` | Readable names, such as `Claude Opus 5`, shown in place of the patterns. Display only: admission still follows `contribute_allow_models`. With no names, the patterns are listed instead, and a regular expression is spelled out as the names it accepts: `/claude-(opus\|sonnet)-5/` shows as `claude-opus-5, claude-sonnet-5`. The expression itself is never shown to contributors. Where it also accepts models that cannot be listed, such as any point version, contributors are told to ask a maintainer. The Model Filter settings and the Operations tab warn owners about that, and the settings warn when the configured names and patterns do not match. Owners and read-write users can open the stored patterns under **Show patterns** on the Operations tab. |
 | **Model request link** | `contribute_model_request_url` | Where "Want to use a different model? Put in a request with a maintainer." points. Empty = a new issue on the hive's primary repository. Must be an absolute `http`/`https` URL. |
 
 The /contribute page shows an **accepted models** notice on its Onboarding tab, before the setup steps, and on its Operations tab. The notice is built from the live settings on each page load. It lists the models only while the allowlist is enforced, meaning `contribute_reject_unknown_models` is on **and** the allowlist is not empty, because otherwise every model is admitted. The effort floor below is enforced on its own and is shown whenever it is set.
@@ -2970,6 +2970,74 @@ Every other hub that advertises `busy_elsewhere_v1` in
   is exactly what it was before.
 
 The local PR-review cycle belongs to no hive and is not reported.
+
+### Pausing a task and handing it back (`task_pause_v1`, `task_release_v1`)
+
+A contributor who steps away can freeze their agent without losing the task,
+and one who stops can give the task back at once instead of stranding the issue
+until the lease runs out
+([#24537](https://github.com/hivecommons/hive/issues/24537)). Both are
+negotiated: a relay or a hub without them behaves exactly as before.
+
+`auth_ok` advertises the tokens and the hive's maximum hold:
+
+```jsonc
+{ "server_capabilities": [..., "task_release_v1", "task_pause_v1"], "task_pause_max_hold_s": 3600 }
+```
+
+**Pause.** The relay reports a frozen task, and that it is running again:
+
+```jsonc
+{ "type": "task_paused",  "task_id": "ct-...", "task_gen": 7 }
+{ "type": "task_resumed", "task_id": "ct-...", "task_gen": 7 }
+```
+
+- While paused the hub keeps the lease, the issue claim and the issue hold,
+  and the wedged-task backstop leaves the task alone. The lease runs to
+  `paused_at + task_pause_max_hold_s` instead of the progress-renewed 30
+  minutes, and the hub renews the issue claim itself every ten minutes in place
+  of the `task_progress` renewals a frozen agent no longer sends.
+- `task_resumed` puts the task back on the ordinary progress lease, renewed
+  from that moment.
+- When the hold passes the hub releases the task as a hand-back (below, no
+  failure booked) and sends `task_revoke` with reason `pause_hold_expired`.
+- `paused_at` is stored on the lease, so a pause survives a reconnect and a hub
+  restart without its clock restarting: the relay re-states `task_paused`
+  after it re-adopts the task, and the hold still ends at the first pause's
+  deadline.
+- A frame for a task the connection does not hold, or under a stale
+  `task_gen`, is ignored, as is any pause on a hive that refuses them.
+- The maximum is `contribute.pause_max_hold_s` (seconds; default 3600, capped
+  at 14400, i.e. 4 hours). `0` refuses pauses: the hub then omits `task_pause_v1` and
+  `task_pause_max_hold_s`.
+- The relay is expected to stop its own progress watchdog while paused and
+  restart it on resume, send no `ready`, and decline pushed assignments.
+
+**Hand-back.** The relay gives a running task back on purpose:
+
+```jsonc
+// relay -> hub
+{ "type": "task_release", "task_id": "ct-...", "task_gen": 7,
+  "reason": "contributor_paused_too_long | contributor_quit | contributor_hand_back" }
+// hub -> relay
+{ "type": "task_released", "task_id": "ct-..." }
+```
+
+- The hub revokes the lease, releases the issue claim (with the forge release
+  marker, as for every other release; a claim kept for a covering PR stays) and
+  the issue hold, bumps the generation, and books no failure, no quarantine
+  step and no reclaim cooldown. The issue can go to another contributor on the
+  next selection.
+- Any other `reason` reads as `contributor_hand_back`.
+- The hub always answers `task_released`, also for a task it no longer holds
+  against that connection, so a stopping relay is never left waiting.
+- The run log records the task as `abandoned` with scenario
+  `abandoned_release`, and the Operations tab's decisions as `handed_back`;
+  neither counts as a failure.
+
+Compare an unsolicited `ready` while holding a task, which the hub still books
+as `abandoned_handback` with a failure cooldown, and `task_failed`, which counts
+toward the issue's quarantine.
 
 ### Provider adapter sources
 

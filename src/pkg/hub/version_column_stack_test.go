@@ -44,8 +44,10 @@ func TestVersionCellIsTwoWrappingLines(t *testing.T) {
 	expr := versionCellExpr(t)
 	for _, frag := range []string{
 		`'<div class="version-stack">'`,
-		`'<div class="version-line version-line-id">' + branch + ' ' + shaLine + '</div>'`,
-		`'<div class="version-line version-line-status">' + statusLine + '</div>'`,
+		// The SHA line and the status line carry the version-detail gate
+		// (Full-only) inside their spans; the two-line shape is unchanged.
+		`'<div class="version-line version-line-id">' + branch + ' <span data-experience-control="version-detail" data-ux-tier="advanced">' + shaLine + '</span></div>'`,
+		`'<div class="version-line version-line-status" data-experience-control="version-detail" data-ux-tier="advanced">' + statusLine + '</div>'`,
 		`var statusLine = (upgradeIcon || '') + (autoUpgradeCheck ? ' ' + autoUpgradeCheck : '');`,
 	} {
 		if !strings.Contains(expr, frag) {

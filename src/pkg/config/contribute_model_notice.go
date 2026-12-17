@@ -18,12 +18,12 @@ type ContributeModelNotice struct {
 	// must not suggest otherwise.
 	ModelsEnforced bool `json:"models_enforced"`
 	// Models is what to show for the accepted models: the owner's display
-	// names (contribute_accepted_model_names) when set, else the non-regex
-	// allowlist patterns. Empty unless ModelsEnforced.
+	// names (contribute_accepted_model_names) when set, else the allowlist with
+	// each regex replaced by the names it spells out. Empty unless ModelsEnforced.
 	Models []string `json:"models,omitempty"`
 	// ModelsArePatterns distinguishes simple patterns from display names.
 	ModelsArePatterns bool `json:"models_are_patterns,omitempty"`
-	// ModelGuidance explains where to ask about models matched by hidden regexes.
+	// ModelGuidance says where to ask when Models may not be the whole list.
 	ModelGuidance string `json:"model_guidance,omitempty"`
 	// MinReasoningEffort is the effort floor, enforced on its own and shown
 	// whenever it is set.
@@ -44,6 +44,15 @@ func (n ContributeModelNotice) Empty() bool {
 // ContributeModelRequestLine is the plain-text request sentence shared by the
 // contributor page and the relay's rejection message.
 const ContributeModelRequestLine = "Want to use a different model? Put in a request with a maintainer."
+
+const (
+	// contributeModelsHidden is the guidance when an allowlist entry cannot be
+	// listed at all.
+	contributeModelsHidden = "This hive accepts only certain models. Ask a maintainer which ones."
+	// contributeModelsPartlyListed is the guidance when every entry is listed
+	// but some also accept other versions.
+	contributeModelsPartlyListed = "This hive accepts only certain models. Ask a maintainer if yours is not listed."
+)
 
 // NormalizeContributeAcceptedModelNames trims each display name, drops empty
 // entries and case-insensitive duplicates, and keeps the owner's order.
@@ -111,10 +120,13 @@ func (h HubConfig) ContributeModelNotice(primaryRepo string) ContributeModelNoti
 		if names := NormalizeContributeAcceptedModelNames(h.ContributeAcceptedModelNames); len(names) > 0 {
 			n.Models = names
 		} else {
-			n.Models = h.ContributeDisplayModelPatterns()
-			n.ModelsArePatterns = len(n.Models) > 0
-			if len(n.Models) < len(h.ContributeAllowModels) {
-				n.ModelGuidance = "This hive accepts only certain models. Ask a maintainer which ones."
+			models, complete, hidden := h.contributeListedModels()
+			n.Models = models
+			n.ModelsArePatterns = len(models) > 0
+			if hidden {
+				n.ModelGuidance = contributeModelsHidden
+			} else if !complete {
+				n.ModelGuidance = contributeModelsPartlyListed
 			}
 		}
 	}
@@ -127,7 +139,7 @@ func (h HubConfig) ContributeModelNotice(primaryRepo string) ContributeModelNoti
 }
 
 // ContributeDisplayModelPatterns returns the allowlist entries that can be
-// shown to contributors. Provider-prefixed model IDs are not regexes.
+// shown to contributors as written. Provider-prefixed model IDs are not regexes.
 func (h HubConfig) ContributeDisplayModelPatterns() []string {
 	var patterns []string
 	for _, pattern := range h.ContributeAllowModels {
@@ -139,13 +151,11 @@ func (h HubConfig) ContributeDisplayModelPatterns() []string {
 }
 
 // ContributeModelNamesWarning is shown to owners when contributors can't see
-// the models matched by an enforced regex because no display names are set.
+// every model an enforced regex accepts because no display names are set.
 func (h HubConfig) ContributeModelNamesWarning() string {
 	if h.ContributeModelsEnforced() && len(NormalizeContributeAcceptedModelNames(h.ContributeAcceptedModelNames)) == 0 {
-		for _, pattern := range h.ContributeAllowModels {
-			if isContributeModelRegex(pattern) {
-				return "Contributors won’t see which models the hidden regular expressions accept. Fill in Accepted models shown to contributors to tell them."
-			}
+		if _, complete, _ := h.contributeListedModels(); !complete {
+			return "Contributors can’t see every model your regular expressions accept. Fill in Accepted models shown to contributors to tell them."
 		}
 	}
 	return ""

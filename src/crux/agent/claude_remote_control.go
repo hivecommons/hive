@@ -103,17 +103,45 @@ func (m *Manager) ensureClaudeRemoteControlDefault(agent *AgentProcess) {
 		m.moveSharedClaudeSettingsAside(agent.Name, path, reason)
 		return
 	}
+	optedIn := false
 	if enabled, explicit := readRemoteControlSetting(path); explicit && enabled {
 		// Receipt, not an error: the operator opted in and hive honored it.
+		optedIn = true
 		m.logger.Info("claude remote control left ON by explicit operator setting",
 			"agent", agent.Name, "path", path, "key", remoteControlSettingKey)
 	}
 	home := AgentHome(agent.Name, agent.UID, "claude")
 	if m.remoteControlBridgeUsed(home) {
-		m.logger.Warn("claude remote control bridge has run for this agent despite the startup pin — history predating the pin, an explicit operator opt-in, or the pin not being honored",
-			"agent", agent.Name, "session_file", claudeSessionFile(home),
-			"marker", remoteControlUsedKey)
+		m.logRemoteControlBridgeEvidence(agent.Name, claudeSessionFile(home), optedIn)
 	}
+}
+
+// remoteControlEvidenceKeyPrefix namespaces this file's warn-once keys inside
+// Manager.firstRunNoticeLogged, apart from the first-run notice's bare agent-name keys.
+const remoteControlEvidenceKeyPrefix = "rc-evidence:"
+
+// logRemoteControlBridgeEvidence records that the agent's session file carries
+// the hasUsedRemoteControl marker. The CLI never clears that marker, so once
+// it is set every later launch of the agent sees it again: a WARN per launch
+// turned one historical fact into a repeating error that was self-reported
+// fleet-wide as unclassified_error_repeated (hivecommons/hive#24411). The
+// marker is therefore logged at WARN once per agent per hive process, and
+// relaunches after that log at DEBUG. When the operator explicitly opted in
+// the bridge is expected to have run, so the evidence is INFO, not a warning.
+//
+// The once-per-agent state shares firstRunNoticeLogged under a key prefix so
+// manager.go does not grow past its file-size ratchet.
+func (m *Manager) logRemoteControlBridgeEvidence(agentName, sessionFile string, optedIn bool) {
+	attrs := []any{"agent", agentName, "session_file", sessionFile, "marker", remoteControlUsedKey}
+	if _, seen := m.firstRunNoticeLogged.LoadOrStore(remoteControlEvidenceKeyPrefix+agentName, struct{}{}); seen {
+		m.logger.Debug("claude remote control bridge marker still present for this agent", attrs...)
+		return
+	}
+	if optedIn {
+		m.logger.Info("claude remote control bridge has run for this agent; remote control is ON by explicit operator setting", attrs...)
+		return
+	}
+	m.logger.Warn("claude remote control bridge has run for this agent despite the startup pin — history predating the pin, an explicit operator opt-in, or the pin not being honored", attrs...)
 }
 
 // readRemoteControlSetting reports the value of remoteControlAtStartup in the
