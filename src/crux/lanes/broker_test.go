@@ -19,6 +19,8 @@ import (
 const (
 	testWait    = 10 * time.Second
 	fixturePoll = 25 * time.Millisecond
+	// Starting JetStream on a busy CI runner can take longer than an ordinary test operation.
+	brokerStartupTimeout = 30 * time.Second
 )
 
 func testServer(t *testing.T) (*server.Server, *server.Options) {
@@ -49,9 +51,9 @@ func startServer(t *testing.T, opts *server.Options) *server.Server {
 		t.Fatal(err)
 	}
 	go s.Start()
-	if !s.ReadyForConnections(testWait) {
+	if !s.ReadyForConnections(brokerStartupTimeout) {
 		s.Shutdown()
-		t.Fatal("broker not ready")
+		t.Fatalf("embedded NATS broker did not become ready within %s", brokerStartupTimeout)
 	}
 	return s
 }
